@@ -40,9 +40,9 @@ func printDevUsage(w io.Writer) {
 // stderr; on failure the caller exits non-zero.
 func loadProgramSource(path string) (src, label, absPath, baseDir string, ok bool) {
 	if path == "-" {
-		bytes, err := io.ReadAll(os.Stdin)
+		bytes, err := readSource("-")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "jennifer: reading stdin: %v\n", err)
+			fmt.Fprintf(os.Stderr, "jennifer: %v\n", err)
 			return "", "", "", "", false
 		}
 		cwd, err := os.Getwd()
@@ -52,7 +52,7 @@ func loadProgramSource(path string) (src, label, absPath, baseDir string, ok boo
 		}
 		return string(bytes), "<stdin>", "<stdin>", cwd, true
 	}
-	bytes, err := os.ReadFile(path)
+	bytes, err := readSource(path)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "jennifer: %v\n", err)
 		return "", "", "", "", false

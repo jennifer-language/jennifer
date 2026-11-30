@@ -13,8 +13,24 @@ once the release is tagged) that explains the change in depth.
 
 Milestone M30.
 
+### Breaking changes
+
+- **A task started in a module cannot change the entry program's globals**
+  (M30.17). A `web` handler or a `jsonrpc` method assigning a top-level
+  variable, or writing into the map or list one holds, throws `"runtime"`;
+  state shared between requests goes into a `kv` store, the `session` module or
+  a channel. Such tasks still read the globals, without a copy, while the main
+  program changes them. A task the entry program spawned reaches it through
+  `meta.callMain` or a module-called `func` value against its own snapshot,
+  as the rest of the task does, and no longer changes the main program's
+  globals.
+
 ### Fixed
 
+- Tasks re-entering the entry program through a module no longer crash with
+  Go's `concurrent map writes` (two handlers writing one global, or a handler
+  and the main program), and a `meta.callMain` handler waiting on a task that
+  also called `meta.callMain` no longer deadlocks (M30.17).
 - Parser: postfix chains (`$x.a.a...`, `f()()...`, `$x[0][0]...`) and index
   operands nested in index brackets (`$xs[$xs[...]]`) count against the
   expression nesting cap (1000, 64 on `jennifer-tiny`). A long enough chain

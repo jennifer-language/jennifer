@@ -241,7 +241,7 @@ func moduleDeclaresItsNamespaces(path string, toks []lexer.Token) bool {
 	if err != nil {
 		return true
 	}
-	src, _ := os.ReadFile(path)
+	src, _ := readSource(path)
 	diags := lint.Check(prog, toks, string(src), path, map[string]bool{"L112": true}, lint.DefaultConfig())
 	for _, d := range diags {
 		fmt.Fprintf(os.Stderr, "%s:%d:%d: %s; the module under test must declare it itself (the test file's `use` / `import` does not reach a real import of the module) [%s]\n",
@@ -254,7 +254,7 @@ func moduleDeclaresItsNamespaces(path string, toks []lexer.Token) bool {
 // tokenizeForSplice reads, lexes, and preprocesses a file for splicing into
 // another token stream, reporting any error to stderr.
 func tokenizeForSplice(path string) ([]lexer.Token, bool) {
-	src, err := os.ReadFile(path)
+	src, err := readSource(path)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "jennifer test: %v\n", err)
 		return nil, false

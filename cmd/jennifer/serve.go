@@ -101,7 +101,7 @@ func parseServeArgs(args []string) (string, bool, serveFlags, error) {
 	// A `.j` extension is required, except for a `#!`-shebang executable script
 	// (see sourceExtensionOK) - so `#!/usr/bin/env -S jennifer serve` works from a
 	// bare command name too. The file is read (serve needs it to exist regardless).
-	srcBytes, rerr := os.ReadFile(file)
+	srcBytes, rerr := readSource(file)
 	if rerr != nil {
 		return "", false, f, rerr
 	}

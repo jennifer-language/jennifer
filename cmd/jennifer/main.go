@@ -4,6 +4,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -17,6 +18,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lib/os"
 	sqllib "jennifer-lang.dev/jennifer/internal/lib/sql"
 	termlib "jennifer-lang.dev/jennifer/internal/lib/term"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
@@ -335,7 +337,7 @@ func isVerboseFlag(s string) bool {
 // preprocesses, and parses a resolved module file into a program the loader
 // then resolves and runs. Errors carry the module file's position.
 func loadModuleProgram(path string) (*parser.Program, error) {
-	srcBytes, err := os.ReadFile(path)
+	srcBytes, err := readSource(path)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read module %q: %v", path, err)
 	}
@@ -369,6 +371,38 @@ func sourceExtensionOK(path, src string) bool {
 	return filepath.Ext(path) == ".j" || strings.HasPrefix(src, "#!")
 }
 
+// readSource reads a source file, or stdin for "-", refusing more than
+// limits.MaxSourceBytes: the cap an `include`d file already has. A file's size
+// is checked from its stat before the read, and the read itself is bounded too
+// (a device or a file still growing).
+func readSource(path string) ([]byte, error) {
+	r := io.Reader(os.Stdin)
+	label := "stdin"
+	if path != "-" {
+		f, err := os.Open(path)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		label = path
+		if info, err := f.Stat(); err == nil && info.Mode().IsRegular() && info.Size() > limits.MaxSourceBytes {
+			return nil, fmt.Errorf("%s: source is too large (%d bytes; limit %d)", label, info.Size(), limits.MaxSourceBytes)
+		}
+		r = f
+	}
+	data, err := limits.ReadAll(r, limits.MaxSourceBytes)
+	if errors.Is(err, limits.ErrTooLarge) {
+		return nil, fmt.Errorf("%s: source is too large (over %d bytes)", label, limits.MaxSourceBytes)
+	}
+	if err != nil {
+		if path == "-" {
+			return nil, fmt.Errorf("reading stdin: %v", err)
+		}
+		return nil, err
+	}
+	return data, nil
+}
+
 func runFile(path string, searchDirs []string, vendorFlag string) int {
 	return runFileHook(path, searchDirs, vendorFlag, nil)
 }
@@ -385,9 +419,9 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 		baseDir string // base for relative file imports
 	)
 	if path == "-" {
-		bytes, err := io.ReadAll(os.Stdin)
+		bytes, err := readSource("-")
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "jennifer: reading stdin: %v\n", err)
+			fmt.Fprintf(os.Stderr, "jennifer: %v\n", err)
 			return 1
 		}
 		src = string(bytes)
@@ -402,7 +436,7 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 		}
 		baseDir = cwd
 	} else {
-		srcBytes, err := os.ReadFile(path)
+		srcBytes, err := readSource(path)
 		if err != nil {
 			fmt.Fprintf(os.Stderr, "jennifer: %v\n", err)
 			return 1

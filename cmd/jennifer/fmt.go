@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/lexer"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
 )
 
@@ -136,7 +137,31 @@ func formatFile(path string) (src, formatted string, ok bool) {
 		printErrorContext(src, absPath, err)
 		return "", "", false
 	}
+	if t, deep := tooDeepBracket(tokens); deep {
+		fmt.Fprintf(os.Stderr, "%s:%d:%d: bracket nesting exceeds %d levels\n", label, t.Line, t.Col, limits.MaxNestingDepth)
+		return "", "", false
+	}
 	return src, formatTokens(tokens), true
+}
+
+// tooDeepBracket returns the first opening bracket nested deeper than
+// limits.MaxNestingDepth. The formatter works on tokens, not the parse tree, so
+// it checks the depth the parser would refuse itself: each level indents every
+// line inside it, so the output grows with the square of the depth.
+func tooDeepBracket(tokens []lexer.Token) (lexer.Token, bool) {
+	depth := 0
+	for _, t := range tokens {
+		switch t.Type {
+		case lexer.TOKEN_LPAREN, lexer.TOKEN_LBRACKET, lexer.TOKEN_LBRACE:
+			depth++
+			if depth > limits.MaxNestingDepth {
+				return t, true
+			}
+		case lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET, lexer.TOKEN_RBRACE:
+			depth--
+		}
+	}
+	return lexer.Token{}, false
 }
 
 func fmtToStdout(path string) int {
