@@ -25,3 +25,14 @@ Milestone M30.
   now counts toward the call-depth cap, as operators and blocks did; about 45
   nested arguments or 60 nested `try` blocks reached the Go stack limit
   first, an uncatchable crash.
+- `images.decode` and `images.info` refuse an image whose header declares a
+  width or height of 0 (`"images"`); a 0x0 GIF decoded to an image that
+  `resize` crashed on. `images.fit` with a huge bound on one side (the "width
+  only" call) scaled by the wrong side.
+- The entry source (a file, or stdin for `-`) and module files are refused
+  over 64 MiB (8 MiB on `jennifer-tiny`), the cap `include`d files had, in
+  every subcommand; a 300 MB stdin to `jennifer tokens -` took 3.4 GB. The
+  tokens of all interpolation slots of a source count against one budget of
+  1,048,576 (262,144); each slot was lexed with a fresh one. `jennifer fmt`
+  refuses bracket nesting past 1000 levels, whose indented output grew with
+  the square of the depth.

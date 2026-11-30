@@ -140,6 +140,44 @@ io.printf("survived=%t\n", $caught);`
 	}
 }
 
+// TestCallDepthCountsEveryNestingConstruct proves a recursive call nested in
+// any construct that adds Go frames per level (call arguments, literals, index
+// operands, `len`, try / catch, for-each bodies) trips the catchable guard. Each
+// case nests the recursive call 200 levels deep in one construct; uncharged,
+// the Go stack overflows (an uncatchable fatal) long before the call cap.
+func TestCallDepthCountsEveryNestingConstruct(t *testing.T) {
+	const d = 200
+	call := `f($n + 1)`
+	forEach := ""
+	for k := 0; k < d; k++ {
+		forEach += fmt.Sprintf("for (def x%d in [1]) { ", k)
+	}
+	cases := map[string]string{
+		"call args":   "return " + strings.Repeat("id(", d) + call + strings.Repeat(")", d) + ";",
+		"list lit":    "return " + strings.Repeat("[", d) + call + strings.Repeat("]", d) + ";",
+		"map lit":     "return " + strings.Repeat(`{"k": `, d) + call + strings.Repeat("}", d) + ";",
+		"index":       "return " + strings.Repeat("$xs[", d) + call + strings.Repeat("]", d) + ";",
+		"len":         "return " + strings.Repeat("len([", d) + call + strings.Repeat("])", d) + ";",
+		"try / catch": strings.Repeat("try { ", d) + "return " + call + ";" + strings.Repeat(" } catch (e) { throw $e; }", d),
+		"for-each":    forEach + "return " + call + ";" + strings.Repeat(" }", d),
+	}
+	for name, body := range cases {
+		src := `use io;
+def xs as list of int init [0];
+func id(x as int) { return $x; }
+func f(n as int) { ` + body + ` }
+try { f(0); } catch (e) { io.printf("kind=%s\n", $e.kind); }`
+		out, err := run(t, src)
+		if err != nil {
+			t.Errorf("%s: recursion should be catchable, got error: %v", name, err)
+			continue
+		}
+		if !strings.Contains(out, "kind=limit") {
+			t.Errorf("%s: expected catchable kind=limit, got: %q", name, out)
+		}
+	}
+}
+
 // TestCallDepthGuardsSpawnBody proves a spawn body is depth-guarded on its own
 // goroutine: runaway recursion inside spawn is re-raised at task.wait and is
 // catchable there, rather than segfaulting the goroutine.

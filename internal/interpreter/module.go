@@ -319,7 +319,9 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 	borrowCtx := callee.methodBorrowCtx(md)
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range md.Params {
+		env.depth.n++
 		v, err := i.evalExpr(c.Args[idx], env)
+		env.depth.n--
 		if err != nil {
 			releaseBlockEnv(callFrame)
 			return Value{}, err

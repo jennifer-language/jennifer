@@ -3177,7 +3177,9 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 			file, line, col := posFor(st)
 			return blockResult{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
+		iterEnv.depth.n++
 		res, err := i.execStmts(st.Body.Stmts, iterEnv)
+		iterEnv.depth.n--
 		if len(iterEnv.deferred) > 0 {
 			res, err = i.finishFrame(iterEnv, res, err)
 		}
@@ -3387,7 +3389,9 @@ func (i *Interpreter) runPatternArm(arm *parser.MatchArm, bind string, subject V
 		file, line, col := posFor(arm)
 		return blockResult{}, &runtimeError{Msg: derr.Error(), File: file, Line: line, Col: col}
 	}
+	frame.depth.n++
 	res, err := i.execStmts(arm.Body.Stmts, frame)
+	frame.depth.n--
 	if len(frame.deferred) > 0 {
 		res, err = i.finishFrame(frame, res, err)
 	}
@@ -3721,7 +3725,9 @@ func (i *Interpreter) execTry(st *parser.TryStmt, env *Environment) (blockResult
 	// a `def` skipped by a throw is out of scope afterward rather than leaving
 	// a zeroed slot in the enclosing frame that reads as null.
 	bodyEnv := borrowBlockEnv(env, st.Body.NumSlots)
+	bodyEnv.depth.n++
 	res, err := i.execStmts(st.Body.Stmts, bodyEnv)
+	bodyEnv.depth.n--
 	// Body defers run at body exit, before the catch. A defer that throws is
 	// itself catchable here (it is lexically part of the try body).
 	if len(bodyEnv.deferred) > 0 {
@@ -3768,7 +3774,9 @@ func (i *Interpreter) execTry(st *parser.TryStmt, env *Environment) (blockResult
 		releaseBlockEnv(catchEnv)
 		return blockResult{}, &runtimeError{Msg: err.Error(), File: st.CatchFile, Line: st.CatchLine, Col: st.CatchCol}
 	}
+	catchEnv.depth.n++
 	res, err = i.execStmts(st.CatchBody.Stmts, catchEnv)
+	catchEnv.depth.n--
 	if len(catchEnv.deferred) > 0 {
 		res, err = i.finishFrame(catchEnv, res, err)
 	}
@@ -3805,7 +3813,9 @@ func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environ
 			b.WriteString(part.Lit)
 			continue
 		}
+		env.depth.n++
 		v, err := i.evalExpr(part.Expr, env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
@@ -3952,7 +3962,9 @@ func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (Value, 
 	out := make([]Value, 0, len(ex.Elements))
 	h := 0
 	for _, e := range ex.Elements {
+		env.depth.n++
 		v, err := i.evalExpr(e, env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
@@ -3993,7 +4005,9 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (Value, er
 	var nonHashable []Value
 	h := 0
 	for k, keyExpr := range ex.Keys {
+		env.depth.n++
 		key, err := i.evalExpr(keyExpr, env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
@@ -4015,7 +4029,9 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (Value, er
 			}
 			nonHashable = append(nonHashable, key)
 		}
+		env.depth.n++
 		val, err := i.evalExpr(ex.Values[k], env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
@@ -4173,7 +4189,9 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 			file, line, col := posFor(ex)
 			return Value{}, &runtimeError{Msg: fmt.Sprintf("missing field %q in struct %q literal", decl.Name, ex.Name), File: file, Line: line, Col: col}
 		}
+		env.depth.n++
 		v, err := i.evalExpr(lit.Expr, env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
@@ -4466,7 +4484,9 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value
 			file, line, col := posFor(ex)
 			return Value{}, &runtimeError{Msg: fmt.Sprintf("missing field %q in variant %s.%s literal", decl.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 		}
+		env.depth.n++
 		v, err := i.evalExpr(lit.Expr, env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
@@ -4537,7 +4557,9 @@ func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environme
 			return v, verr
 		}
 	}
+	env.depth.n++
 	parent, err := i.evalExpr(ex.Target, env)
+	env.depth.n--
 	if err != nil {
 		return Value{}, err
 	}
@@ -4563,11 +4585,15 @@ func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environme
 // positioned runtime errors (no null fallback - that's the decision
 // from milestones.md). Bytes read as int in [0, 255].
 func (i *Interpreter) evalIndex(ex *parser.IndexExpr, env *Environment) (Value, error) {
+	env.depth.n++
 	parent, err := i.evalExpr(ex.Target, env)
+	env.depth.n--
 	if err != nil {
 		return Value{}, err
 	}
+	env.depth.n++
 	idx, err := i.evalExpr(ex.Index, env)
+	env.depth.n--
 	if err != nil {
 		return Value{}, err
 	}
@@ -4640,11 +4666,15 @@ func (i *Interpreter) evalRange(ex *parser.RangeExpr, env *Environment) (Value, 
 // rangeBounds evaluates a range's endpoints (both required) and checks they are
 // int with lo <= hi.
 func (i *Interpreter) rangeBounds(loE, hiE parser.Expr, env *Environment, node parser.Node) (int64, int64, error) {
+	env.depth.n++
 	lv, err := i.evalExpr(loE, env)
+	env.depth.n--
 	if err != nil {
 		return 0, 0, err
 	}
+	env.depth.n++
 	hv, err := i.evalExpr(hiE, env)
+	env.depth.n--
 	if err != nil {
 		return 0, 0, err
 	}
@@ -4677,7 +4707,9 @@ func (i *Interpreter) execForEachRange(st *parser.ForEachStmt, rng *parser.Range
 			file, line, col := posFor(st)
 			return blockResult{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
+		iterEnv.depth.n++
 		res, rerr := i.execStmts(st.Body.Stmts, iterEnv)
+		iterEnv.depth.n--
 		if len(iterEnv.deferred) > 0 {
 			res, rerr = i.finishFrame(iterEnv, res, rerr)
 		}
@@ -4699,7 +4731,9 @@ func (i *Interpreter) execForEachRange(st *parser.ForEachStmt, rng *parser.Range
 // bytes, or string (rune-indexed). Open ends default to 0 / len. The result is
 // a value-semantic copy, never a view.
 func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (Value, error) {
+	env.depth.n++
 	coll, err := i.evalExpr(ex.Target, env)
+	env.depth.n--
 	if err != nil {
 		return Value{}, err
 	}
@@ -4776,7 +4810,9 @@ func (i *Interpreter) sliceBounds(loE, hiE parser.Expr, n int, env *Environment,
 	// the out-of-bounds error (the same trap the hkdf length guard closes).
 	lo, hi := int64(0), int64(n)
 	if loE != nil {
+		env.depth.n++
 		lv, err := i.evalExpr(loE, env)
+		env.depth.n--
 		if err != nil {
 			return 0, 0, err
 		}
@@ -4787,7 +4823,9 @@ func (i *Interpreter) sliceBounds(loE, hiE parser.Expr, n int, env *Environment,
 		lo = lv.Int()
 	}
 	if hiE != nil {
+		env.depth.n++
 		hv, err := i.evalExpr(hiE, env)
+		env.depth.n--
 		if err != nil {
 			return 0, 0, err
 		}
@@ -4804,15 +4842,19 @@ func (i *Interpreter) sliceBounds(loE, hiE parser.Expr, n int, env *Environment,
 	return int(lo), int(hi), nil
 }
 
-// Operand evaluation in evalBinary / evalLogical / evalUnary counts the descent
-// into the shared call-depth counter (`env.depth.n++` around each operand).
-// Expression nesting deepens only through those operands, so charging them
-// keeps the guard aware of a recursive call wrapped in many operators (e.g.
-// `return (1+(1+(... f(n-1) ...)))`), which would otherwise overflow the Go
-// stack at a recursion depth far below the call cap. Increment-only, like
-// execBlock. The bump is written inline at each operand, not through a helper:
-// a helper is not inlined, and a call plus a copy of the large Value result on
-// every operand cost tight numeric loops about a fifth of their speed.
+// Every evaluation of a sub-expression counts the descent into the shared
+// call-depth counter (`env.depth.n++` around it): the operands in evalBinary /
+// evalLogical / evalUnary, call arguments and callees, literal elements and
+// field values, index / slice / field-access targets and bounds, `len` operands
+// and interpolation slots. So do the statement bodies that run without
+// execBlock (for-each, match arms, try and catch). Each of these adds Go frames
+// per nesting level, so charging them keeps the guard aware of a recursive call
+// wrapped in many of them (e.g. `return id(id(... f(n-1) ...))` or nested
+// `try` blocks), which would otherwise overflow the Go stack at a recursion
+// depth far below the call cap. Increment-only, like execBlock. The bump is
+// written inline at each site, not through a helper: a helper is not inlined,
+// and a call plus a copy of the large Value result on every operand cost tight
+// numeric loops about a fifth of their speed.
 
 func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (Value, error) {
 	// constant-fold shortcut. Set by the resolver when both
@@ -5325,7 +5367,9 @@ func floorDiv(a, b float64) float64 {
 // invocation is a parser-level primary expression rather than a
 // library function call.
 func (i *Interpreter) evalLen(ex *parser.LenExpr, env *Environment) (Value, error) {
+	env.depth.n++
 	v, err := i.evalExpr(ex.Operand, env)
+	env.depth.n--
 	if err != nil {
 		return Value{}, err
 	}
@@ -5707,7 +5751,9 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range m.Params {
 		a := argExprs[idx]
+		env.depth.n++
 		v, err := i.evalExpr(a, env)
+		env.depth.n--
 		if err != nil {
 			releaseBlockEnv(callFrame)
 			return Value{}, err
@@ -5811,7 +5857,9 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 // checks, value-semantics arg copies, and the call-depth guard are identical to
 // a named method call.
 func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (Value, error) {
+	env.depth.n++
 	fv, err := i.evalExpr(c.Callee, env)
+	env.depth.n--
 	if err != nil {
 		return Value{}, err
 	}
@@ -5838,7 +5886,9 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 	if fv.FnHome() != nil && fv.FnHome() != i {
 		args := make([]Value, len(c.Args))
 		for idx, a := range c.Args {
+			env.depth.n++
 			v, err := i.evalExpr(a, env)
+			env.depth.n--
 			if err != nil {
 				return Value{}, err
 			}
@@ -5882,7 +5932,9 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 		callFrame.borrowDefs = borrowCtx
 		for idx, p := range m.Params {
 			a := c.Args[idx]
+			env.depth.n++
 			v, err := i.evalExpr(a, env)
+			env.depth.n--
 			if err != nil {
 				releaseBlockEnv(callFrame)
 				return Value{}, err
@@ -5974,7 +6026,9 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 		}
 		args := make([]Value, 0, len(c.Args))
 		for _, a := range c.Args {
+			env.depth.n++
 			v, err := i.evalExpr(a, env)
+			env.depth.n--
 			if err != nil {
 				return Value{}, err
 			}
@@ -6084,7 +6138,9 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	}
 	args := make([]Value, 0, len(c.Args))
 	for idx, a := range c.Args {
+		env.depth.n++
 		v, err := i.evalExpr(a, env)
+		env.depth.n--
 		if err != nil {
 			return Value{}, err
 		}
