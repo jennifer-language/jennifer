@@ -100,11 +100,17 @@ var ErrChannelClosed = errors.New("send on a closed channel")
 // retries shortly instead of sleeping. Once the sender parks, a non-blocking
 // receive takes the value directly.
 func (c *ChannelState) Send(v Value, cancel <-chan struct{}) error {
+	// Counted before the closed check: a close either is seen here, or sees
+	// this send in flight and holds back quiet until it returns (CloseOnce).
+	c.pending.Add(1)
+	defer func() {
+		if c.pending.Add(-1) == 0 && c.closed.Load() {
+			c.markQuiet()
+		}
+	}()
 	if c.closed.Load() {
 		return ErrChannelClosed
 	}
-	c.pending.Add(1)
-	defer c.pending.Add(-1)
 	c.waiters.notify()
 	select {
 	case c.Ch <- v:
@@ -134,7 +140,13 @@ func (c *ChannelState) TryRecv() (v Value, ok, ready bool) {
 	if !c.closed.Load() {
 		return Value{}, false, false
 	}
-	// Closed: take a value a send completed just before the close, if any.
+	// Closed, but a send may still be in flight: not ready until it is done.
+	select {
+	case <-c.quiet:
+	default:
+		return Value{}, false, false
+	}
+	// Closed and quiet: take a value a send completed before, if any.
 	select {
 	case v = <-c.Ch:
 		return v, true, true
@@ -154,6 +166,11 @@ func (c *ChannelState) Recv(cancel <-chan struct{}) (v Value, ok bool, err error
 	case v = <-c.Ch:
 		return v, true, nil
 	case <-c.done:
+		select {
+		case <-c.quiet:
+		case <-cancel:
+			return Value{}, false, ErrTaskCancelled()
+		}
 		v, ok, _ = c.TryRecv()
 		return v, ok, nil
 	case <-cancel:
@@ -174,6 +191,13 @@ func (c *ChannelState) RecvTimeout(cancel <-chan struct{}, timeout <-chan time.T
 	case v = <-c.Ch:
 		return v, true, false, nil
 	case <-c.done:
+		select {
+		case <-c.quiet:
+		case <-cancel:
+			return Value{}, false, false, ErrTaskCancelled()
+		case <-timeout:
+			return Value{}, false, true, nil
+		}
 		v, ok, _ = c.TryRecv()
 		return v, ok, false, nil
 	case <-cancel:

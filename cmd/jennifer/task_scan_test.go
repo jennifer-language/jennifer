@@ -135,3 +135,56 @@ func captureStderr(t *testing.T, f func()) string {
 	os.Stderr = old
 	return <-done
 }
+
+// A struct of a module the program reaches only through another module
+// (outer.Wrap holding an inner.Thing) takes field writes like any struct; the
+// definition lookup searched only the program's own imports and failed with
+// an internal error.
+func TestTransitiveModuleStructFieldWrite(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"inner.j": `export def struct Thing { n as int, tags as list of string };
+export func mk() { return Thing{n: 1, tags: ["a"]}; }
+`,
+		"outer.j": `import "./inner.j" as inner;
+export def struct Wrap { t as inner.Thing, label as string };
+export func make() { return Wrap{t: inner.mk(), label: "w"}; }
+`,
+		"app.j": `use testing;
+import "./outer.j" as outer;
+def w as outer.Wrap init outer.make();
+$w.t.n = 5;
+$w.t.tags[] = "b";
+testing.assertEqual($w.t.n, 5);
+testing.assertEqual(len($w.t.tags), 2);
+`,
+	})
+	var code int
+	stderr := captureStderr(t, func() { code = runFile(filepath.Join(dir, "app.j"), nil, "") })
+	if code != 0 {
+		t.Fatalf("exit code %d; stderr:\n%s", code, stderr)
+	}
+}
+
+// Runaway recursion that bounces between the program and a module stops with
+// a "limit" error that carries a position, also when it trips at the module
+// boundary (a module call, or a func value called back from the module).
+func TestBoundaryDepthErrorHasPosition(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"bounce.j": `export func bounce(fn as func, n as int) { return $fn($n); }
+`,
+		"app.j": `use testing;
+import "./bounce.j" as b;
+func f(n as int) { return b.bounce(f, $n + 1); }
+def line as int init 0;
+def kind as string init "";
+try { f(0); } catch (e) { $line = $e.line; $kind = $e.kind; }
+testing.assertEqual($kind, "limit");
+testing.assertTrue($line > 0);
+`,
+	})
+	var code int
+	stderr := captureStderr(t, func() { code = runFile(filepath.Join(dir, "app.j"), nil, "") })
+	if code != 0 {
+		t.Fatalf("exit code %d; stderr:\n%s", code, stderr)
+	}
+}

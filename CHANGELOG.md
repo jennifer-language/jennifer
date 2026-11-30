@@ -46,6 +46,30 @@ Milestone M30.
 - A write over the task allocation budget changes nothing; the budget was
   charged after an index, field or append write had already changed the
   value in place.
+- A struct of a module the program reaches only through another module
+  (`outer.Wrap` holding an `inner.Thing`) takes field writes; they failed
+  with an internal "definition missing" error.
+- The variable of a for-each over a collection without an element type (a
+  literal, a function's result) has the type of its element, and a catch
+  variable bound to a thrown non-`Error` value the type of that value; both
+  had no type, so no value could be assigned to them.
+- The "call stack too deep" and recursion-memory `"limit"` errors raised at a
+  module boundary carry a position.
+- A `channel.send` racing `channel.close` either fails or delivers: a receiver
+  could find the channel closed and drained just before the send's value
+  landed, which was then never received.
+- `net.readN` and `net.readAll` that time out put the bytes they had read
+  back in front of the stream; the start of the frame was lost. A read
+  deadline set by another task while a read is in flight is no longer
+  replaced by the one that read started with.
+- `fs.watch` takes its baseline before it returns, so a change made right
+  after the call is reported. `fs.next` refuses a path that is not valid
+  UTF-8 (kind `"fs"`). `fs.close` on a handle another task is blocked reading
+  (a pipe) wakes that read with kind `"closed"`; it hung. `fs.exists`,
+  `isFile` and `isDir` answer false for a path through a regular file
+  (`f.txt/x`). `fs.Stat.mtimeNanos` outside the years 1678 to 2262 is an
+  error instead of a wrapped number. `fs.readLine` keeps a `\r` that ends an
+  unterminated last line.
 - Parser: postfix chains (`$x.a.a...`, `f()()...`, `$x[0][0]...`) and index
   operands nested in index brackets (`$xs[$xs[...]]`) count against the
   expression nesting cap (1000, 64 on `jennifer-tiny`). A long enough chain

@@ -250,6 +250,11 @@ type ChannelState struct {
 	// pending counts Sends in flight (see waitset.go).
 	waiters waitSet
 	pending atomic.Int32
+	// quiet is closed once the channel is closed and no Send is in flight any
+	// more: a receiver reports "closed and drained" only after it, so a send
+	// that completed while the close happened is never left unreceived.
+	quiet     chan struct{}
+	quietOnce sync.Once
 }
 
 // NewChannelState returns an open channel with the given buffer capacity.
@@ -258,6 +263,7 @@ func NewChannelState(capacity int) *ChannelState {
 		Ch:       make(chan Value, capacity),
 		Capacity: capacity,
 		done:     make(chan struct{}),
+		quiet:    make(chan struct{}),
 	}
 }
 
@@ -273,9 +279,15 @@ func (c *ChannelState) CloseOnce() bool {
 		return false
 	}
 	close(c.done)
+	if c.pending.Load() == 0 {
+		c.markQuiet()
+	}
 	c.waiters.notify()
 	return true
 }
+
+// markQuiet closes quiet, once.
+func (c *ChannelState) markQuiet() { c.quietOnce.Do(func() { close(c.quiet) }) }
 
 // IsDone reports whether the spawned body has finished (Result / Err
 // are safe to read). Non-blocking; used by the registry scan at exit
@@ -1159,6 +1171,41 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 // parser.Type. For lists and maps the inner types are compared too -
 // `list of int` does not accept a value built as `list of string`. Empty
 // containers with the right shape pass.
+// shallowType is the type of v as far as v itself records it: the kind, a
+// struct's or enum's identity, and the element / key / value types a
+// collection carries (nil, which matches any, when it carries none). It types a
+// binding that has no declared type of its own: the variable of a for-each over
+// an untyped collection, the catch variable of a value that is not an Error.
+func shallowType(v Value) parser.Type {
+	switch v.Kind {
+	case KindInt:
+		return parser.PrimitiveType(parser.TypeInt)
+	case KindFloat:
+		return parser.PrimitiveType(parser.TypeFloat)
+	case KindString:
+		return parser.PrimitiveType(parser.TypeString)
+	case KindBool:
+		return parser.PrimitiveType(parser.TypeBool)
+	case KindNull:
+		return parser.PrimitiveType(parser.TypeNull)
+	case KindBytes:
+		return parser.PrimitiveType(parser.TypeBytes)
+	case KindList:
+		return parser.Type{Kind: parser.TypeList, Element: v.ElemTyp()}
+	case KindMap:
+		return parser.Type{Kind: parser.TypeMap, KeyType: v.KeyTyp(), ValType: v.ValTyp()}
+	case KindStruct, KindObject, KindEnum:
+		return parser.Type{Kind: parser.TypeStruct, StructName: v.StructName(), StructNS: v.StructNS(), ModPath: v.ModPath()}
+	case KindTask:
+		return parser.Type{Kind: parser.TypeTask}
+	case KindChannel:
+		return parser.Type{Kind: parser.TypeChannel}
+	case KindFunc:
+		return parser.Type{Kind: parser.TypeFunc}
+	}
+	return parser.Type{}
+}
+
 func (v Value) MatchesDeclared(t parser.Type) bool {
 	switch t.Kind {
 	case parser.TypeInt:

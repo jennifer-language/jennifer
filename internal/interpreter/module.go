@@ -367,14 +367,17 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 	if dc.n > limits.MaxCallDepth || stackTooDeep(dc) {
 		dc.n--
 		releaseBlockEnv(callFrame)
+		file, line, col := posFor(c)
 		return Value{}, &runtimeError{
 			Kind: "limit",
 			Msg:  fmt.Sprintf("call stack too deep: exceeded the depth limit of %d nested calls, blocks, and expressions (possible infinite recursion)", limits.MaxCallDepth),
+			File: file, Line: line, Col: col,
 		}
 	}
 	if err := chainBytesLimitErr(callFrame); err != nil {
 		dc.n--
 		releaseBlockEnv(callFrame)
+		err.File, err.Line, err.Col = posFor(c)
 		return Value{}, err
 	}
 	res, err := callee.execBlock(md.Body, callFrame)
@@ -824,6 +827,14 @@ func (i *Interpreter) moduleByPath(path string) *loadedModule {
 	}
 	for _, m := range i.moduleAliases {
 		if m.path == path {
+			return m
+		}
+	}
+	// A module imported only by another module: its structs reach this
+	// program inside the other module's values (`outer.Wrap` holding an
+	// `inner.Thing`). The run's registry holds every loaded module.
+	if i.modReg != nil {
+		if m, ok := i.modReg.cache[path]; ok {
 			return m
 		}
 	}
