@@ -31,11 +31,15 @@ func TestWebOnErrorObservesTypedError(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 use httpd;
 use task;
+use kv;
 import %q as web;
 import %q as http;
 
-def observedKind as string init "none";
-def observedMsg as string init "none";
+# Handlers run in tasks the web module starts, which may read the program's
+# globals but not change them: what they record goes into a kv store.
+def observed as kv.Store init kv.open();
+kv.set($observed, "kind", "none", 0);
+kv.set($observed, "message", "none", 0);
 
 def struct HttpError { kind as string, message as string, status as int };
 
@@ -53,12 +57,12 @@ func boomStruct(ctx as web.Context) {
 # its typed fields. If Error were still stamped with the module identity across
 # meta.callMain, this parameter would fail to bind and nothing would be recorded.
 func recordError(e as Error) {
-    $observedKind = $e.kind;
-    $observedMsg = $e.message;
+    kv.set($observed, "kind", $e.kind, 0);
+    kv.set($observed, "message", $e.message, 0);
 }
 
 func showObserved(ctx as web.Context) {
-    web.text($ctx, 200, $observedKind + ":" + $observedMsg);
+    web.text($ctx, 200, kv.get($observed, "kind") + ":" + kv.get($observed, "message"));
 }
 
 def app as web.App init web.new();

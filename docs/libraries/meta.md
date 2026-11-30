@@ -153,6 +153,15 @@ entry program is its own host). Struct arguments are re-tagged across the
 boundary automatically, so a module can pass one of its own struct values
 (e.g. a `web.Context`) to an entry-program handler that declares it.
 
+Which globals the entry-program function sees depends on who calls it (the
+same holds for a cross-boundary `func` value):
+
+| Caller | Globals |
+|---|---|
+| the main program (no task) | the live globals, read and written |
+| a task the entry program spawned | the task's own snapshot, as in the rest of the task; writes stay in it |
+| a task started inside a module (a `web` worker) | the live globals, **read-only**: a write throws `"runtime"`. Shared state belongs in a `kv` store or a channel |
+
 ## Build flow
 
 `meta.VERSION` is set at build time by a small codegen step. The Makefile runs `scripts/gen-version.sh` before `tinygo build` /

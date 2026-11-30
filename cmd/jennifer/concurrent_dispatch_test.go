@@ -80,17 +80,18 @@ testing.assertEqual(len($results), 40);
 	}
 }
 
-// TestConcurrentHostDispatchGlobalWriteRaceFree is the race gate for concurrent
-// handlers that WRITE a shared host global through meta.callMain. Unserialized
-// this was a fatal `concurrent map writes` crash (and lost increments); host
-// re-entry is now serialized per call chain, so every increment lands and the
-// map write is safe. Run under -race; a clean pass plus the exact count is the
-// gate.
-func TestConcurrentHostDispatchGlobalWriteRaceFree(t *testing.T) {
+// TestHostTaskReentryWritesItsSnapshot: a task the entry program spawned that
+// reaches the entry program again through a module (meta.callMain, or a func
+// value the module calls) runs against its own global snapshot, as the rest of
+// its code does. Its writes stay in that snapshot; the main program's globals
+// are untouched, and concurrent tasks never share a frame (this was a fatal
+// "concurrent map writes"). Run under -race.
+func TestHostTaskReentryWritesItsSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "hitmod.j")
 	if err := os.WriteFile(modPath, []byte(`use meta;
 export func hit() { return meta.callMain("bump"); }
+export func call(fn as func) { return $fn(); }
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -99,21 +100,86 @@ use testing;
 import %q as m;
 def hits as int init 0;
 def cache as map of string to int init {};
-func bump() { $hits = $hits + 1; $cache["k"] = $hits; return 0; }
+func bump() { $hits = $hits + 1; $cache["k"] = $hits; return $hits; }
 def tasks as list of task of int init [];
 for (def w in 0..8) {
-    $tasks[] = spawn { for (def k in 0..500) { m.hit(); } return 0; };
+    $tasks[] = spawn {
+        def last as int init 0;
+        for (def k in 0..250) { $last = m.hit(); $last = m.call(bump); }
+        return $last;
+    };
 }
-task.waitAll($tasks);
-testing.assertEqual($hits, 4000);
-testing.assertEqual($cache["k"], 4000);
+for (def r in task.waitAll($tasks)) { testing.assertEqual($r, 500); }
+testing.assertEqual($hits, 0);
+testing.assertEqual(len($cache), 0);
 `, modPath)
 	progPath := filepath.Join(dir, "app.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	if _, code := loadForTest(progPath); code != testExitPass {
-		t.Fatalf("concurrent global-write program failed with code %d", code)
+		t.Fatalf("host-task re-entry program failed with code %d", code)
+	}
+}
+
+// TestModuleTaskReadsHostReadOnly: a task started inside a module (a web
+// server's per-request worker) runs entry-program code against the live
+// globals, which it may read while the main program keeps writing them, and
+// may not write. Run under -race: the main program's writes and the tasks'
+// reads overlap throughout.
+func TestModuleTaskReadsHostReadOnly(t *testing.T) {
+	dir := t.TempDir()
+	modPath := filepath.Join(dir, "workers.j")
+	if err := os.WriteFile(modPath, []byte(`use meta;
+use task;
+export func readers(fn as func, n as int) {
+    def ts as list of task of int init [];
+    for (def w in 0..$n) {
+        $ts[] = spawn {
+            def seen as int init 0;
+            for (def k in 0..300) { $seen = $fn(); meta.callMain("peek"); }
+            return $seen;
+        };
+    }
+    return $ts;
+}
+export func writerTask(name as string) {
+    return spawn { return meta.callMain($name); };
+}
+`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prog := fmt.Sprintf(`use task;
+use testing;
+import %q as w;
+def table as map of string to int init {"a": 1};
+def xs as list of int init [];
+func peek() { return len($table) + len($xs); }
+func change() { $table["b"] = 2; return 0; }
+func grow() { $xs[] = 1; return 0; }
+func tryChange() { task.wait(w.writerTask("change")); }
+func tryGrow() { task.wait(w.writerTask("grow")); }
+def ts as list of task of int init w.readers(peek, 6);
+# The main program writes the globals the tasks are reading.
+for (def i in 0..2000) {
+    $table["k" + convert.toString($i %% 50)] = $i;
+    $xs[] = $i;
+}
+for (def r in task.waitAll($ts)) { testing.assertTrue($r >= 1); }
+testing.assertEqual(len($xs), 2000);
+# A module task's write to a main-program global throws, and changes nothing.
+testing.assertThrows("tryChange", "runtime");
+testing.assertThrows("tryGrow", "runtime");
+testing.assertEqual(len($table), 51);
+testing.assertEqual(len($xs), 2000);
+`, modPath)
+	prog = "use convert;\n" + prog
+	progPath := filepath.Join(dir, "app.j")
+	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := loadForTest(progPath); code != testExitPass {
+		t.Fatalf("read-only module task program failed with code %d", code)
 	}
 }
 

@@ -86,9 +86,24 @@ func (c BuiltinCtx) Invoke(fn Value, args ...Value) (Value, error) {
 	// imports. Struct identities are the same on both sides, so the arguments,
 	// result and a thrown value cross as they are.
 	if home := fn.FnHome(); home != nil && home != c.interp {
-		return home.callMethodWithDepth(fn.Fn(), c.Depth, args...)
+		return home.callFromModule(fn.Fn(), c.Depth, args)
 	}
 	return c.interp.callMethodWithDepthRoot(fn.Fn(), c.Depth, c.root, 0, args...)
+}
+
+// callFromModule runs one of this interpreter's functions, called as a func
+// value from another interpreter's code. When this is the entry program, the
+// global frame depends on the calling chain (hostgate.go).
+func (i *Interpreter) callFromModule(m *parser.MethodDef, chain *CallChain, args []Value) (Value, error) {
+	if !i.isHost() {
+		return i.callMethodWithDepth(m, chain, args...)
+	}
+	root, ro := i.enterHost(chain)
+	v, err := i.callMethodWithDepthRoot(m, chain, root, 0, args...)
+	if ro {
+		i.exitHost(chain)
+	}
+	return v, err
 }
 
 // CallByName invokes a top-level method of this call's interpreter by name,
@@ -258,19 +273,10 @@ type Interpreter struct {
 	sharedMu    sync.Mutex
 	sharedState map[string]any
 
-	// Host re-entry serialization. A module dispatched from several concurrent
-	// spawn workers (a web server spawns a worker per request) re-enters the
-	// entry program through meta.callMain, all running on the one shared host
-	// global frame - so a handler doing `$hits = $hits + 1` or a global-map write
-	// races, and the map write is a fatal `concurrent map writes` crash. hostMu
-	// serializes those dispatches; it lives on the host interpreter (the shared
-	// re-entry target). hostOwner / hostReentry make it reentrant per call chain
-	// (identified by its goroutine-local depth counter) so a host -> module ->
-	// callMain chain on one worker does not deadlock against itself. Only ever
-	// touched through enterHostDispatch / exitHostDispatch.
-	hostMu      sync.Mutex
-	hostOwner   atomic.Pointer[CallChain]
-	hostReentry int
+	// gate orders the writes to this (host) interpreter's live globals against
+	// the tasks spawned in modules that read them while running host code; see
+	// hostgate.go. Unused on a module interpreter.
+	gate hostGate
 
 	// spawned task registry. Every `spawn { ... }` appends its
 	// TaskState here; the CLI scans the slice on shutdown to surface
@@ -1251,46 +1257,13 @@ func (i *Interpreter) CallHostWithDepth(name string, callerDepth *CallChain, arg
 	if host == i {
 		return i.CallByNameWithDepth(name, callerDepth, args...)
 	}
-	// Serialize this cross-interpreter re-entry: concurrent workers (a web server
-	// spawns one per request) all land on the single host global frame, so an
-	// unserialized handler mutating a global is a fatal `concurrent map writes`.
-	// Reentrant per call chain, so a host -> module -> callMain chain on one
-	// worker does not deadlock.
-	host.enterHostDispatch(callerDepth)
-	defer host.exitHostDispatch(callerDepth)
-	return host.CallByNameWithDepth(name, callerDepth, args...)
-}
-
-// enterHostDispatch / exitHostDispatch serialize cross-interpreter re-entry into
-// this (host) interpreter, reentrant per call chain. chain is the caller's
-// goroutine-local depth counter, unique per worker goroutine and threaded
-// unchanged through a chain's nested host dispatches; comparing it detects a
-// chain re-entering the host (host -> module -> callMain) so it does not block
-// on the lock it already holds. A nil chain (a root entry, never a concurrent
-// worker) skips serialization. hostReentry is only ever read/written by the
-// chain that holds hostMu, so it needs no separate guard.
-func (i *Interpreter) enterHostDispatch(chain *CallChain) {
-	if chain == nil {
-		return
+	// The global frame depends on the chain: the live one, the task's own
+	// snapshot, or the live one read-only (hostgate.go).
+	root, ro := host.enterHost(callerDepth)
+	if ro {
+		defer host.exitHost(callerDepth)
 	}
-	if i.hostOwner.Load() == chain {
-		i.hostReentry++
-		return
-	}
-	i.hostMu.Lock()
-	i.hostOwner.Store(chain)
-	i.hostReentry = 1
-}
-
-func (i *Interpreter) exitHostDispatch(chain *CallChain) {
-	if chain == nil || i.hostOwner.Load() != chain {
-		return
-	}
-	i.hostReentry--
-	if i.hostReentry == 0 {
-		i.hostOwner.Store(nil)
-		i.hostMu.Unlock()
-	}
+	return host.CallByNameWithRoot(name, callerDepth, root, args...)
 }
 
 // SetModuleContext marks this interpreter as running a module (rather than a
@@ -2119,6 +2092,16 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			val = stampDeclaredType(ZeroFor(st.VarType), st.VarType)
 		}
 	}
+	// A top-level def in the entry program adds a binding tasks may be reading
+	// the frame around; it takes the host gate like any write (hostgate.go).
+	if env.gate != nil {
+		g, err := env.hostWriteGate(env, st.VarName)
+		if err != nil {
+			file, line, col := posFor(st)
+			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		}
+		defer env.hostWriteDone(g)
+	}
 	// prefer the slot-based DefineAt when the resolver
 	// already assigned this def a slot. Falls back to name-based
 	// Define for REPL / ad-hoc AST paths.
@@ -2410,6 +2393,10 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 		file, line, col := posFor(st)
 		return &runtimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
 	}
+	if err := env.hostReadOnly(rootVar); err != nil {
+		file, line, col := posFor(st)
+		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+	}
 
 	newVal, err := i.evalExpr(st.Value, env)
 	if err != nil {
@@ -2425,6 +2412,18 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	if err != nil {
 		return err
 	}
+	// The root may be a global of the entry program that tasks read; the
+	// write takes the host gate from here to its end (hostgate.go), after the
+	// value and the indexes were evaluated, so the gate is never held while
+	// code that may block runs.
+	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil {
+		g, err := env.hostWriteGate(f, rootVar.Name)
+		if err != nil {
+			file, line, col := posFor(st)
+			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		}
+		defer env.hostWriteDone(g)
+	}
 	// Re-fetch the root binding: the RHS or an index expression may have
 	// reassigned the same variable as a side effect (a method call that
 	// writes the global), and committing the pre-evaluation copy would
@@ -2433,6 +2432,11 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	if err != nil {
 		file, line, col := posFor(st)
 		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+	}
+	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil && f.gate.takeShared(rootVar.Name) {
+		// A task has read this value without a copy (hostgate.go): change a
+		// copy of it instead, which the write below stores.
+		binding.Value = binding.Value.DeepCopy()
 	}
 	// Mutate the binding's own backing in place - no other live binding
 	// aliases it (eager copies at every store site guarantee that), so this
@@ -2475,6 +2479,10 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 		file, line, col := posFor(st)
 		return &runtimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
 	}
+	if err := env.hostReadOnly(rootVar); err != nil {
+		file, line, col := posFor(st)
+		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+	}
 	_, bare := st.Target.(*parser.VarExpr)
 	if bare && binding.Value.Kind != KindList && binding.Value.Kind != KindBytes {
 		file, line, col := posFor(st)
@@ -2490,6 +2498,18 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 			return err
 		}
 	}
+	// The root may be a global of the entry program that tasks read; the
+	// write takes the host gate from here to its end (hostgate.go), after the
+	// value and the indexes were evaluated, so the gate is never held while
+	// code that may block runs.
+	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil {
+		g, err := env.hostWriteGate(f, rootVar.Name)
+		if err != nil {
+			file, line, col := posFor(st)
+			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		}
+		defer env.hostWriteDone(g)
+	}
 	// Re-fetch the root binding: the RHS (or an index expression) may have
 	// reassigned the same variable as a side effect, and appending onto the
 	// pre-evaluation copy would silently discard that write. The root's Kind
@@ -2498,6 +2518,11 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 	if err != nil {
 		file, line, col := posFor(st)
 		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+	}
+	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil && f.gate.takeShared(rootVar.Name) {
+		// A task has read this value without a copy (hostgate.go): change a
+		// copy of it instead, which the write below stores.
+		binding.Value = binding.Value.DeepCopy()
 	}
 	// Mutate the binding's own backing in place - no other live binding
 	// aliases it (eager copies at every store site guarantee that), so this
@@ -2590,6 +2615,10 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 		file, line, col := posFor(st)
 		return &runtimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
 	}
+	if err := env.hostReadOnly(rootVar); err != nil {
+		file, line, col := posFor(st)
+		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+	}
 	newVal, err := i.evalExpr(st.Value, env)
 	if err != nil {
 		return err
@@ -2602,6 +2631,18 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	if err != nil {
 		return err
 	}
+	// The root may be a global of the entry program that tasks read; the
+	// write takes the host gate from here to its end (hostgate.go), after the
+	// value and the indexes were evaluated, so the gate is never held while
+	// code that may block runs.
+	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil {
+		g, err := env.hostWriteGate(f, rootVar.Name)
+		if err != nil {
+			file, line, col := posFor(st)
+			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		}
+		defer env.hostWriteDone(g)
+	}
 	// Re-fetch the root binding: the RHS or an index expression may have
 	// reassigned the same variable as a side effect, and committing the
 	// pre-evaluation copy would silently discard that write.
@@ -2609,6 +2650,11 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	if err != nil {
 		file, line, col := posFor(st)
 		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+	}
+	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil && f.gate.takeShared(rootVar.Name) {
+		// A task has read this value without a copy (hostgate.go): change a
+		// copy of it instead, which the write below stores.
+		binding.Value = binding.Value.DeepCopy()
 	}
 	// Mutate the binding's own backing in place - no other live binding
 	// aliases it (eager copies at every store site guarantee that), so this
@@ -5446,12 +5492,18 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 	// marks only the spawned goroutine.
 	if spawnEnv.depth != nil {
 		spawnEnv.depth.cancel = state
+		// A task of the entry program's own code reaches the entry program
+		// again through a module against its own snapshot (hostgate.go).
+		if i.isHost() {
+			spawnEnv.depth.hostRoot = spawnEnv.root
+		}
 		// A task spawned under an allocation budget counts toward the same one.
 		if b := env.allocBudget(); b != nil {
 			spawnEnv.depth.budget = b
 		}
 	}
 
+	i.enableHostGate()
 	go i.runSpawn(state, ex, spawnEnv)
 	return wrapTask(state), nil
 }
@@ -5690,17 +5742,13 @@ func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptu
 		}
 		// Globals are slot-backed, so copyBindingsFilteredInto reconstructs their
 		// name->value view from root.slots (plus any name-map fallback bindings).
-		//
-		// The launching goroutine owns `root` EXCEPT when it is the shared host
-		// global: a concurrent worker handler can be writing it through
-		// meta.callMain at this instant (a web server snapshots a per-request
-		// worker while earlier handlers run), which would race this read. Serialize
-		// that one case against host dispatch on the same reentrant lock the
-		// dispatch uses, so a handler that itself spawns does not deadlock.
-		if host := i.Host(); root == host.global {
-			host.enterHostDispatch(env.depth)
+		// The live host globals are only written by the main goroutine, through
+		// the host gate; a read-only task launching from host code copies them
+		// under the gate too (hostgate.go).
+		if env.roRead(root) {
+			root.gate.mu.Lock()
 			root.copyBindingsFilteredInto(globalSnap.vars, want)
-			host.exitHostDispatch(env.depth)
+			root.gate.mu.Unlock()
 		} else {
 			root.copyBindingsFilteredInto(globalSnap.vars, want)
 		}
@@ -5894,7 +5942,7 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 			}
 			args[idx] = snapArg(v, c.ArgSnap, idx)
 		}
-		return fv.FnHome().callMethodWithDepth(fv.Fn(), env.depth, args...)
+		return fv.FnHome().callFromModule(fv.Fn(), env.depth, args)
 	}
 	return i.callUserMethod(fv.Fn(), c.Args, c.ArgSnap, env, fv.Fn().Name, c)
 }

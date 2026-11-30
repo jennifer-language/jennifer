@@ -896,7 +896,7 @@ namespace" against the wrong interpreter.
 
 So `evalCallValue`, when `fv.FnHome != nil && fv.FnHome != i`, dispatches the call
 to the home: it evaluates the arguments in the caller, then runs
-`home.callMethodWithDepth(fv.Fn, env.depth, args...)` - the body executes in its
+`home.callFromModule(fv.Fn, env.depth, args)` - the body executes in its
 home context, its aliases resolve, and `env.depth` threads the caller's
 call-depth counter so recursion bouncing through a cross-boundary func call still
 trips the catchable guard (as it does through `dispatchModuleMethod` /
@@ -919,6 +919,32 @@ identity is the same in every interpreter, so the webapi authenticator's
 `webapi.Identity` is the identity the module's own code expects. `FnHome` is a shared pointer, copied with the (immutable) func value
 like `Fn`, and never mutated. Pinned by `cmd/jennifer/funcvalue_home_test.go` and
 `args_dispatch_test.go`.
+
+### Re-entering the entry program from a task
+
+`meta.callMain` and a cross-boundary `func` value whose home is the entry
+program (the host) pick the host global frame from the calling chain
+(`enterHost`, `hostgate.go`):
+
+| Chain | Frame | Writes |
+|---|---|---|
+| main goroutine, or a root entry (`CallChain.cancel == nil`) | live `i.global` | yes |
+| task spawned by host code (`CallChain.hostRoot`, set in `evalSpawn`) | the task's global snapshot | yes, into the snapshot |
+| task spawned in a module | live `i.global` (`CallChain.roGlobal`) | no: `"runtime"` error |
+
+Only the main goroutine writes the live host frame. From the run's first
+spawn (`enableHostGate`; every task descends from a main-goroutine spawn, so
+the gate is set before any reader exists) the frame carries `gate`: a
+read-only chain takes its mutex for each single read (`GetAt`,
+`GetBindingAt`, `lookupIn`, the spawn snapshot copy; `slotBinding` declines
+so the int fast path falls back to them), and the main goroutine takes it for
+each write (`AssignAt`, `Assign`, top-level `execDefine`, and index, append
+and field writes from the root re-fetch to `assignRoot`). Nothing holds it
+across a call or a wait. A read hands out the value without a copy and records
+the name in `hostGate.shared`; an in-place write to a shared name copies the
+root value first (`takeShared`), and a whole-value write forgets the name, so
+a value a task read never changes under it. A read-only chain's write is
+refused before its value is evaluated (`hostReadOnly`).
 
 ## Builtins and libraries
 
@@ -1204,7 +1230,7 @@ func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptu
     globalSnap := NewEnvironment(nil)
     var want map[string]bool       // nil = copy every global
     if caps != nil && !caps.AllGlobals { want = caps.Globals }
-    root.copyBindingsFilteredInto(globalSnap.vars, want) // under host.hostMu when root is the shared host global
+    root.copyBindingsFilteredInto(globalSnap.vars, want) // under the host gate for a read-only task
     localSnap := NewEnvironment(globalSnap)
     for cur := env; cur != nil && cur != root; cur = cur.parent {
         cur.copyBindingsInto(localSnap.vars) // nearer frames win

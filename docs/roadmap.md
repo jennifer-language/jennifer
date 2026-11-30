@@ -588,17 +588,34 @@ allowlist than `import`.
 
 #### M30.17 - host re-entry from spawned tasks (was M28.20)
 
-**Planned.** A spawned task that calls a module function which calls
-`meta.callMain` runs the host function against the live host globals while the
-main program keeps running: a data race the race detector reports, with or
-without borrow. `hostMu` serializes `callMain` callers against each other (which
-is why concurrent `web` handlers are safe, the main program being parked in
-`web.serveOn`), but not against the main program. Options: hold `hostMu` while
-the main program runs statements whenever host re-entry from a spawn is possible
-(serializing it with those tasks), give each such task a host snapshot like a
-plain spawn (changing what `callMain` from a task can observe and mutate), or
-make it a documented rule that `callMain` from a task is only valid while the
-main program is blocked. Needs a decision, then the matching tests under `-race`.
+**Done.** A task that reached the entry program through a module
+(`meta.callMain`, or a `func` value the module calls, as `web` calls its
+handlers) ran against the live host globals beside the main program: two
+handlers writing a global map, or a handler and the main program, ended in
+Go's uncatchable `concurrent map writes`, and a `callMain` handler that waited
+on a task which itself reached `callMain` deadlocked on `hostMu`.
+
+`hostMu` is gone; the calling chain picks the frame:
+
+| Caller | Globals |
+|---|---|
+| the main program | live, read and written |
+| a task spawned by the entry program's code | the task's own snapshot, as for the rest of the task |
+| a task spawned in a module (a `web` worker) | live, read-only: a write throws `"runtime"` |
+
+A snapshot per module task was rejected: the snapshot is taken at spawn, when
+nothing knows which globals a handler will read, so every request would
+deep-copy every global. Only the main program writes the live frame; from the
+run's first spawn, each such write and each read by a read-only task holds a
+mutex for that one access, never across a call or a wait. A read hands out the
+value without a copy and marks it shared; the main program's next in-place
+write to it copies the value first. Tests under `-race`:
+`TestHostTaskReentryWritesItsSnapshot`, `TestModuleTaskReadsHostReadOnly`.
+
+**Breaking:** a `web` handler (or a `jsonrpc` method) that assigns a global of
+the entry program throws; such state goes into a `kv` store or over a channel.
+A task the entry program spawned no longer changes the main program's globals
+through `meta.callMain`.
 
 #### M30.19 - `strings.graphemes`: user-perceived characters
 

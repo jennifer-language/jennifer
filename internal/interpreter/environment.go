@@ -92,6 +92,7 @@ func releaseBlockEnv(e *Environment) {
 	e.chainBytes = nil
 	e.frameBytes = 0
 	e.borrowDefs = false
+	e.gate = nil
 	e.slots = e.slots[:0]
 	// Drop any deferred calls so a pooled frame never carries a stale one into
 	// its next use. finishFrame runs them before release, so this is normally
@@ -192,6 +193,11 @@ type Environment struct {
 	// same soundness gate as a borrowed parameter. False on the global root, a
 	// spawn snapshot root, and every top-level frame, so those defs always copy.
 	borrowDefs bool
+	// gate is set only on the entry program's live global frame, from the run's
+	// first spawn on: writes to its bindings then go through the gate, so a task
+	// reading them from another module's call (see hostgate.go) never sees a
+	// write in progress.
+	gate *hostGate
 }
 
 // rootCancel returns this frame's goroutine-local task state (the running spawn's
@@ -276,6 +282,20 @@ type callChainState struct {
 	// one nil check. A spawn copies its parent chain's pointer, so tasks spawned
 	// under a budget share it.
 	budget *AllocBudget
+	// hostRoot is the global snapshot of a task spawned by the entry program's
+	// own code. When the task reaches the entry program again through a module
+	// (meta.callMain, a func value called there), it runs against this snapshot,
+	// as the rest of its code does. nil on the main goroutine and on a task
+	// spawned in a module.
+	hostRoot *Environment
+	// roGlobal is the entry program's live global frame while this chain, a
+	// task spawned in a module, runs entry-program code (roReads deep): it may
+	// read those globals, under the host gate, but not write them.
+	roGlobal *Environment
+	roReads  int
+	// gateHeld marks a write statement holding the host gate, so the binding
+	// write it ends with does not take the gate again.
+	gateHeld bool
 }
 
 type chainCell struct {
@@ -388,6 +408,15 @@ func (e *Environment) lookupLocal(name string) (Binding, int, bool) {
 	return Binding{}, -1, false
 }
 
+// lookupIn is cur.lookupLocal for a read by this frame's chain, through the
+// host gate when the chain reads the live host globals read-only.
+func (e *Environment) lookupIn(cur *Environment, name string) (Binding, int, bool) {
+	if cur.gate != nil && e.roRead(cur) {
+		return cur.sharedLookup(name)
+	}
+	return cur.lookupLocal(name)
+}
+
 // GetAt reads a binding by (depth, slot). Walks depth parent pointers
 // then indexes into slots. Returns the fallback name-based Get error
 // on a bad address so the runtime error text stays uniform.
@@ -406,6 +435,13 @@ func (e *Environment) GetAt(depth, slot int, name string) (Value, error) {
 			return b.Value, nil
 		}
 		return Value{}, fmt.Errorf("undefined variable %q", name)
+	}
+	if cur.gate != nil && e.roRead(cur) {
+		b := cur.sharedSlot(slot)
+		if b.Name == "" {
+			return Value{}, beforeDefinition(name, "read")
+		}
+		return b.Value, nil
 	}
 	b := &cur.slots[slot]
 	if b.Name == "" {
@@ -439,6 +475,9 @@ func (e *Environment) GetBindingAt(depth, slot int, name string) (Binding, error
 			return b, nil
 		}
 		return Binding{}, fmt.Errorf("undefined %q", name)
+	}
+	if cur.gate != nil && e.roRead(cur) {
+		return cur.sharedSlot(slot), nil
 	}
 	return cur.slots[slot], nil
 }
@@ -495,6 +534,20 @@ func (e *Environment) AssignAt(depth, slot int, name string, val Value) error {
 		// Fall back to the name path.
 		return e.Assign(name, val)
 	}
+	if cur.gate != nil {
+		g, err := e.hostWriteGate(cur, name)
+		if err != nil {
+			return err
+		}
+		err = cur.assignSlot(slot, name, val)
+		e.hostWriteDone(g)
+		return err
+	}
+	return cur.assignSlot(slot, name, val)
+}
+
+// assignSlot is AssignAt's write to slot in this frame.
+func (cur *Environment) assignSlot(slot int, name string, val Value) error {
 	b := cur.slots[slot]
 	if b.Name == "" {
 		return beforeDefinition(name, "assigned")
@@ -507,6 +560,9 @@ func (e *Environment) AssignAt(depth, slot int, name string, val Value) error {
 	}
 	b.Value = val
 	cur.slots[slot] = b
+	if cur.gate != nil {
+		cur.gate.unshare(name)
+	}
 	// The slot is authoritative for a slot-backed binding; name-based readers
 	// (Get / GetBinding / snapshotForSpawn) consult the slot when Slot >= 0, so
 	// we no longer mirror the whole Binding into cur.vars on this hot write
@@ -533,7 +589,14 @@ func (e *Environment) Define(name string, val Value, declType parser.Type, isCon
 // cur.slots[Slot] so a subsequent GetAt sees the update.
 func (e *Environment) Assign(name string, val Value) error {
 	for cur := e; cur != nil; cur = cur.parent {
-		if b, si, ok := cur.lookupLocal(name); ok {
+		if b, si, ok := e.lookupIn(cur, name); ok {
+			if cur.gate != nil {
+				g, err := e.hostWriteGate(cur, name)
+				if err != nil {
+					return err
+				}
+				defer e.hostWriteDone(g)
+			}
 			if b.IsConst {
 				return fmt.Errorf("cannot assign to constant %q", name)
 			}
@@ -541,6 +604,9 @@ func (e *Environment) Assign(name string, val Value) error {
 				return fmt.Errorf("cannot assign %s to %s variable %q", val.Kind, b.DeclType, name)
 			}
 			b.Value = val
+			if cur.gate != nil {
+				cur.gate.unshare(name)
+			}
 			if si >= 0 {
 				cur.slots[si] = b
 			} else {
@@ -556,7 +622,7 @@ func (e *Environment) Assign(name string, val Value) error {
 // returned by lookupLocal comes straight from the (authoritative) slot.
 func (e *Environment) Get(name string) (Value, error) {
 	for cur := e; cur != nil; cur = cur.parent {
-		if b, _, ok := cur.lookupLocal(name); ok {
+		if b, _, ok := e.lookupIn(cur, name); ok {
 			return b.Value, nil
 		}
 	}
@@ -567,7 +633,7 @@ func (e *Environment) Get(name string) (Value, error) {
 // Used by callers that need to distinguish constants from variables.
 func (e *Environment) GetBinding(name string) (Binding, error) {
 	for cur := e; cur != nil; cur = cur.parent {
-		if b, _, ok := cur.lookupLocal(name); ok {
+		if b, _, ok := e.lookupIn(cur, name); ok {
 			return b, nil
 		}
 	}

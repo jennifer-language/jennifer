@@ -230,21 +230,22 @@ func TestWebCookiesAndSession(t *testing.T) {
 use httpd;
 use task;
 use convert;
-use maps;
 use strings;
+use kv;
 import %q as web;
 import %q as http;
 
-# The app owns its session store (here a simple in-program map keyed by id);
-# web only manages the id cookie.
-def store as map of string to int init {};
+# The app owns its session store (here a kv store keyed by id: handlers run
+# in tasks, which cannot change the program's globals); web only manages the
+# id cookie.
+def store as kv.Store init kv.open();
 
 func hit(ctx as web.Context) {
     def id as string init web.sessionId($ctx, "sid");
     def n as int init 0;
-    if (maps.has($store, $id)) { $n = $store[$id]; }
+    if (kv.has($store, $id)) { $n = convert.toInt(kv.get($store, $id)); }
     $n = $n + 1;
-    $store[$id] = $n;
+    kv.set($store, $id, convert.toString($n), 0);
     web.text($ctx, 200, convert.toString($n));
 }
 

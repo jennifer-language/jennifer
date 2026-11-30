@@ -21,15 +21,11 @@
  * next, so a handler that blocks (a `sql` query, an outbound `http` call, a slow
  * filesystem read) no longer stalls every other request. In-flight concurrency
  * is bounded by the `httpd` engine's accept rate. Dispatch calls each handler
- * func value, which runs in its home (entry-program) context, and that
- * cross-boundary call path is
- * race-safe: each worker carries its own call-depth counter, and reads of shared
- * program state (globals, constants, maps) are safe. The one thing that is *not*
- * safe by construction is a handler **writing** a shared top-level variable of
- * the entry program: those workers run against the same host globals (unlike a
- * top-level `spawn`, which snapshots), so two handlers mutating one global race.
- * Keep per-request mutable state in the request/response or a synchronized store
- * (the `session` module), not in a top-level `def` a handler assigns.
+ * func value, which runs in its home (entry-program) context. The workers are
+ * tasks started in this module, so a handler reads the entry program's live
+ * globals but may not change them: assigning a top-level variable throws
+ * `"runtime"`. Keep state shared between requests in a `kv` store, the `session`
+ * module or a channel.
  * @module web
  * @example
  * import "web.j" as web;

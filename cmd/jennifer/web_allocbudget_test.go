@@ -32,17 +32,21 @@ use httpd;
 use task;
 use math;
 use convert;
+use kv;
 import %q as web;
 import %q as http;
 
-def observed as string init "none";
+# Handlers run in tasks the web module starts, which may read the program's
+# globals but not change them: what they record goes into a kv store.
+def observed as kv.Store init kv.open();
+kv.set($observed, "kind", "none", 0);
 
 func recordError(e as Error) {
-    $observed = $e.kind;
+    kv.set($observed, "kind", $e.kind, 0);
 }
 
 func showObserved(ctx as web.Context) {
-    web.text($ctx, 200, $observed);
+    web.text($ctx, 200, kv.get($observed, "kind"));
 }
 
 func grow() {

@@ -34,6 +34,9 @@ func (e *Environment) slotBinding(depth, slot int) *Binding {
 	if slot < 0 || slot >= len(cur.slots) {
 		return nil
 	}
+	if cur.gate != nil && e.roRead(cur) {
+		return nil // a read-only task reads the live host globals through the gate
+	}
 	return &cur.slots[slot]
 }
 

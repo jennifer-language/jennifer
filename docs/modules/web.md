@@ -20,21 +20,19 @@ read - does not stall the requests behind it; each runs on its own worker.
 In-flight concurrency is bounded by the `httpd` engine's in-flight limit.
 
 Dispatch calls each handler `func` value, which runs in its home (entry-program)
-context; that cross-boundary call path is **race-safe**: each worker carries its
-own call-depth counter, and reads of shared program state (top-level constants, variables, and
-the maps / lists they hold) are safe to do from many handlers at once.
+context. The workers are tasks started in the `web` module, so a handler
+**reads** the entry program's live top-level constants and variables (and the
+maps / lists they hold), without a copy, while the main program may go on
+changing them; a value a handler has read never changes under it.
 
-The one thing that is **not** safe by construction is a handler **writing** a
-shared top-level variable of the entry program. Unlike a top-level `spawn` (which
-deep-copies the scope it captures, so a data race is impossible), handler workers
-run against the *same* entry-program globals - so two handlers that mutate one
-top-level `def` at overlapping times race on it, like threads sharing memory.
-Keep per-request mutable state where it belongs:
+A handler **cannot change** a top-level variable of the entry program: assigning
+one, or writing into the map or list it holds, throws `"runtime"`. Keep mutable
+state where it belongs:
 
 - **In the request / response.** The `web.Context` and its helpers are per-request.
-- **In a synchronized store**, not a bare global a handler assigns. Server-side
-  session state goes through the `session` module; a counter or cache that several
-  handlers update needs its own synchronization, not a top-level `def`.
+- **In a synchronized store.** Server-side session state goes through the
+  `session` module; a counter or cache that several handlers update goes into a
+  `kv` store (`kv.incr`, `kv.set`), or over a channel to a task that owns it.
 - **Offload slow, response-independent work** (sending mail, writing an audit log)
   to a `spawn` the handler does not wait on.
 
@@ -60,8 +58,8 @@ func listDecks(ctx as web.Context) {
 }
 ```
 
-When the document **changes while the server runs**, a top-level `def` cannot be
-reassigned safely from concurrent handlers. Publish each new version through a
+When the document **changes while the server runs**, a handler cannot reassign
+the top-level `def`. Publish each new version through a
 `kv` store instead: `kv.setValue($cache, "registry", $db.data, 0)` replaces the
 shared value atomically, and `kv.getValue($cache, "registry")` hands each request
 the current one, again without copying the tree. See
