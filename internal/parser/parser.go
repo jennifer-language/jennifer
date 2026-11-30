@@ -1093,8 +1093,19 @@ func (p *parser) parseAppend(vref lexer.Token, target Expr) (Stmt, bool, error) 
 func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 	vref, _ := p.match(lexer.TOKEN_VARREF)
 	var target Expr = &VarExpr{pos: pos{File: vref.File, Line: vref.Line, Col: vref.Col}, Name: vref.Lexeme, Depth: -1, Slot: -1}
-	// Consume any mix of `[expr]` and `.field` suffixes.
+	// Consume any mix of `[expr]` and `.field` suffixes, each charged against
+	// exprDepth as in parsePrimary. The charge stays while parseExprFrom continues
+	// the chain as an expression (it is the leftmost leaf of that tree) and is
+	// released before the assigned value, a sibling subtree.
+	saved := p.exprDepth
+	defer func() { p.exprDepth = saved }()
 	for {
+		switch p.peek().Type {
+		case lexer.TOKEN_LBRACKET, lexer.TOKEN_DOT:
+			if err := p.deepenExpr(); err != nil {
+				return nil, false, err
+			}
+		}
 		switch p.peek().Type {
 		case lexer.TOKEN_LBRACKET:
 			if p.peekN(1).Type == lexer.TOKEN_RBRACKET {
@@ -1136,6 +1147,7 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 		}
 		return &ExprStmt{pos: pos{File: vref.File, Line: vref.Line, Col: vref.Col}, Expr: expr}, true, nil
 	}
+	p.exprDepth = saved
 	val, err := p.parseExpr()
 	if err != nil {
 		return nil, false, err
@@ -2353,7 +2365,20 @@ func (p *parser) parsePrimary() (Expr, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Every suffix wraps the chain in one more AST level, and an index operand
+	// recurses into the ladder from inside that level, so each suffix is charged
+	// against exprDepth like an operator step: `$x.a.a...`, `f()()...` and
+	// `$xs[$xs[...]]` stop at the cap instead of building a tree the evaluator
+	// or a later walk overflows the Go stack on.
+	saved := p.exprDepth
+	defer func() { p.exprDepth = saved }()
 	for {
+		switch p.peek().Type {
+		case lexer.TOKEN_LBRACKET, lexer.TOKEN_DOT, lexer.TOKEN_LPAREN:
+			if err := p.deepenExpr(); err != nil {
+				return nil, err
+			}
+		}
 		switch p.peek().Type {
 		case lexer.TOKEN_LBRACKET:
 			bra := p.peek()

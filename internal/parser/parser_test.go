@@ -152,6 +152,46 @@ func TestDeeplyNestedExpressionRejected(t *testing.T) {
 	}
 }
 
+// Postfix suffixes (`.field`, `[i]`, `(args)`) add one AST level each, and an
+// index operand recurses into the ladder from inside that level. Both are
+// charged against the expression cap, in expressions and in the lvalue chain of
+// an assignment statement, so neither a long chain nor nested index operands
+// build a tree past it.
+func TestPostfixChainsAndIndexOperandsRejected(t *testing.T) {
+	n := limits.MaxNestingDepth + 1
+	nestIdx := strings.Repeat("$xs[", n) + "0" + strings.Repeat("]", n)
+	cases := map[string]string{
+		"field chain":   "def y as int init $x" + strings.Repeat(".a", n) + ";",
+		"call chain":    "def y as int init f" + strings.Repeat("()", n) + ";",
+		"index chain":   "def y as int init $x" + strings.Repeat("[0]", n) + ";",
+		"index operand": "def y as int init " + nestIdx + ";",
+		"slice operand": "def y as int init " + strings.Repeat("$xs[", n) + "0" + strings.Repeat("..]", n) + ";",
+		"lvalue chain":  "$x" + strings.Repeat(".a", n) + " = 1;",
+		"lvalue index":  nestIdx + " = 1;",
+		"expr stmt":     "$x" + strings.Repeat(".a", n) + " + 1;",
+	}
+	for name, src := range cases {
+		_, err := Parse(src)
+		if err == nil || !strings.Contains(err.Error(), "nesting exceeds") {
+			t.Errorf("%s: expected nesting-limit parse error, got %v", name, err)
+		}
+	}
+	// Chains under the cap parse, and an assignment's value does not inherit the
+	// depth its lvalue chain used.
+	under := limits.MaxNestingDepth - 4
+	half := limits.MaxNestingDepth / 2
+	ok := map[string]string{
+		"field chain":  "def y as int init $x" + strings.Repeat(".a", under) + ";",
+		"index chain":  "def y as int init $x" + strings.Repeat("[0]", under) + ";",
+		"lvalue+value": "$x" + strings.Repeat(".a", half+2) + " = " + strings.Repeat("(", half+2) + "1" + strings.Repeat(")", half+2) + ";",
+	}
+	for name, src := range ok {
+		if _, err := Parse(src); err != nil {
+			t.Errorf("%s under the cap should parse, got %v", name, err)
+		}
+	}
+}
+
 // Statement-block nesting (if/while/... bodies via parseBlock) and compound-type
 // nesting (list of / map of via parseType) share the expression guard's rationale:
 // unbounded, they overflow the recover-less Go stack (fatal on the fixed TinyGo
