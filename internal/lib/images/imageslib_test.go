@@ -5,9 +5,11 @@ package imageslib
 
 import (
 	"bytes"
+	"encoding/hex"
 	"image"
 	"image/color"
 	"image/png"
+	"math"
 	"strings"
 	"testing"
 
@@ -324,6 +326,29 @@ func TestFit(t *testing.T) {
 	if w, h := size(t, call(t, fitFn, src, num(800), num(800))); w != 400 || h != 300 {
 		t.Errorf("fit must not enlarge: %dx%d", w, h)
 	}
+	// A huge bound on one side means "the other side only"; the products of
+	// the ratio comparison must not overflow and pick the wrong side.
+	big := interpreter.IntVal(math.MaxInt64)
+	if w, h := size(t, call(t, fitFn, src, num(200), big)); w != 200 || h != 150 {
+		t.Errorf("fit width only: %dx%d", w, h)
+	}
+	if w, h := size(t, call(t, fitFn, src, big, num(150))); w != 200 || h != 150 {
+		t.Errorf("fit height only: %dx%d", w, h)
+	}
+	if w, h := size(t, call(t, fitFn, src, interpreter.IntVal(1<<62), num(150))); w != 200 || h != 150 {
+		t.Errorf("fit 2^62 width: %dx%d", w, h)
+	}
+}
+
+// A GIF whose logical screen is 0x0 is not an image: decode and info refuse it
+// as data, instead of returning a 0x0 image that resize divides by.
+func TestZeroSizeImageRefused(t *testing.T) {
+	gif0, err := hex.DecodeString("47494638396100000000800000000000ffffff2c00000000000000000002012c003b")
+	if err != nil {
+		t.Fatal(err)
+	}
+	fails(t, decodeFn, "has no pixels", raw(gif0))
+	fails(t, infoFn, "has no pixels", raw(gif0))
 }
 
 func TestCropRotateFlip(t *testing.T) {

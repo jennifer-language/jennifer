@@ -37,9 +37,9 @@ down.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `images.decode(data)` | `images.Image` | Decode PNG, JPEG or GIF `bytes`; the format is detected. A GIF yields its first frame, placed on a transparent canvas of the logical screen size (what `info` reports). Images over 64 Mpx (8 Mpx on `jennifer-tiny`) are refused, see below. |
+| `images.decode(data)` | `images.Image` | Decode PNG, JPEG or GIF `bytes`; the format is detected. A GIF yields its first frame, placed on a transparent canvas of the logical screen size (what `info` reports). Images over 64 Mpx (8 Mpx on `jennifer-tiny`) are refused, see below, as is a header that declares a width or height of 0 (`"images"`). |
 | `images.decodeWith(data, o)` | `images.Image` | Same, with the pixel cap of an `images.DecodeOptions{maxPixels}`. |
-| `images.info(data)` | `images.Info` | Format (`"png"`, `"jpeg"`, `"gif"`) and size from the header alone, without decoding the pixels. |
+| `images.info(data)` | `images.Info` | Format (`"png"`, `"jpeg"`, `"gif"`) and size from the header alone, without decoding the pixels. A width or height of 0 is refused (`"images"`). |
 | `images.encode(format, img[, quality])` | `bytes` | `format` is `"png"`, `"jpeg"` or `"gif"`; `quality` (`1`..`100`, default `90`) is for `"jpeg"` only. |
 | `images.create(width, height[, color])` | `images.Image` | A new image filled with `color` (default transparent). |
 | `images.fromPixels(width, height, data)` | `images.Image` | Build from raw RGBA `bytes`: `width * height * 4`, row by row. |

@@ -297,6 +297,9 @@ func decodeImage(ctx interpreter.BuiltinCtx, fn string, data []byte, limit int64
 	if err != nil {
 		return interpreter.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
 	}
+	if err := checkHeaderSize(fn, cfg); err != nil {
+		return interpreter.Null(), err
+	}
 	if int64(cfg.Width)*int64(cfg.Height) > limit {
 		return interpreter.Null(), limitErr(ctx, fn, cfg.Width, cfg.Height, limit)
 	}
@@ -305,10 +308,20 @@ func decodeImage(ctx interpreter.BuiltinCtx, fn string, data []byte, limit int64
 		return interpreter.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
 	}
 	img, gray := toNRGBA(src)
-	if screen := image.Rect(0, 0, cfg.Width, cfg.Height); format == "gif" && !screen.Empty() && src.Bounds() != screen {
+	if screen := image.Rect(0, 0, cfg.Width, cfg.Height); format == "gif" && src.Bounds() != screen {
 		img = onScreen(img, src.Bounds().Min, screen)
 	}
 	return wrap(img, gray), nil
+}
+
+// checkHeaderSize refuses an image whose header declares no pixels (a GIF
+// logical screen of 0x0, say). Every constructor refuses a size below 1, and
+// the geometry functions divide by the width and height.
+func checkHeaderSize(fn string, cfg image.Config) error {
+	if cfg.Width < 1 || cfg.Height < 1 {
+		return dataerr.New(dataKind, "%s: image size %dx%d has no pixels", fn, cfg.Width, cfg.Height)
+	}
+	return nil
 }
 
 // onScreen places a GIF's first frame, decoded at its own size, at its offset
@@ -339,6 +352,9 @@ func infoFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	if err != nil {
 		return interpreter.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
+	}
+	if err := checkHeaderSize(fn, cfg); err != nil {
+		return interpreter.Null(), err
 	}
 	return interpreter.NamespacedStructVal(LibraryName, "Info", []interpreter.StructField{
 		{Name: "format", Value: interpreter.StringVal(format)},
@@ -767,6 +783,10 @@ func fitFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if sw <= bw && sh <= bh {
 		return args[0], nil
 	}
+	// The result never enlarges, so a bound past the source size (a huge one
+	// meaning "this side only") is the source size. That also keeps the
+	// products below within the pixel cap, where they cannot overflow.
+	bw, bh = min(bw, sw), min(bh, sh)
 	// Scale by the tighter of the two ratios, comparing bw/sw with bh/sh
 	// exactly in integers.
 	w, h := bw, bh
