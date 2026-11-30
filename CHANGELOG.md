@@ -37,6 +37,15 @@ Milestone M30.
   waits for running tasks and reports unwaited errors as `run` does, and
   `jennifer test` waits after each test for the tasks it left unobserved and
   fails that test on the first error one ended with.
+- A value is the one its expression had when it was evaluated, also when
+  code evaluated after it changes the global it read in place: the left
+  operand of an operator, the value of an index, field or append write, a
+  `match` subject, the target of an index or slice, and a call's result
+  passed as an argument. `defer clear(); return $buf;` returns `$buf` as it
+  was before the deferred call.
+- A write over the task allocation budget changes nothing; the budget was
+  charged after an index, field or append write had already changed the
+  value in place.
 - Parser: postfix chains (`$x.a.a...`, `f()()...`, `$x[0][0]...`) and index
   operands nested in index brackets (`$xs[$xs[...]]`) count against the
   expression nesting cap (1000, 64 on `jennifer-tiny`). A long enough chain

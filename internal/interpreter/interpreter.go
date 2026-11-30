@@ -1181,14 +1181,19 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 	if dc.n > limits.MaxCallDepth || stackTooDeep(dc) {
 		dc.n--
 		releaseBlockEnv(callFrame)
+		// No call node reaches this entry: the error points at the function
+		// being entered.
+		file, line, col := posFor(m)
 		return Value{}, &runtimeError{
 			Kind: "limit",
 			Msg:  fmt.Sprintf("call stack too deep: exceeded the depth limit of %d nested calls, blocks, and expressions (possible infinite recursion)", limits.MaxCallDepth),
+			File: file, Line: line, Col: col,
 		}
 	}
 	if err := chainBytesLimitErr(callFrame); err != nil {
 		dc.n--
 		releaseBlockEnv(callFrame)
+		err.File, err.Line, err.Col = posFor(m)
 		return Value{}, err
 	}
 	res, err := i.execBlock(m.Body, callFrame)
@@ -2428,6 +2433,9 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	if err != nil {
 		return err
 	}
+	if st.SnapValue {
+		newVal = newVal.Copy() // the target's indexes may change the global it read (argsnap.go)
+	}
 
 	// Route through the unified lvalue walker so mixed chains like
 	// `$p.field[0] = ...` work alongside the original `$xs[i][j]` form.
@@ -2467,17 +2475,22 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	// Mutate the binding's own backing in place - no other live binding
 	// aliases it (eager copies at every store site guarantee that), so this
 	// stays amortised O(N) for append-in-a-loop.
+	if b := env.allocBudget(); b != nil {
+		// Charged before the write, so a write over budget changes nothing (the
+		// root's backing is changed in place): the stored copy, plus the cells
+		// of a new key when the root is a map (growth deeper in the chain is not
+		// seen; an overwritten key is charged as if new).
+		n := copyBytes(newVal)
+		if binding.Value.Kind == KindMap {
+			n += 2 * valueCellBytes
+		}
+		if err := b.chargeAt(n, st); err != nil {
+			return err
+		}
+	}
 	rootCopy := binding.Value
 	if err := i.applyLvalueWrite(&rootCopy, steps, newVal, st); err != nil {
 		return err
-	}
-	if b := env.allocBudget(); b != nil {
-		// The stored copy, plus the cells a new key or field added to the root
-		// container (growth deeper in the chain is not seen).
-		grown := elemBytes(rootCopy, false) - elemBytes(binding.Value, false)
-		if err := b.chargeAt(copyBytes(newVal)+max(grown, 0), st); err != nil {
-			return err
-		}
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
 		file, line, col := posFor(st)
@@ -2517,6 +2530,9 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 	newVal, err := i.evalExpr(st.Value, env)
 	if err != nil {
 		return err
+	}
+	if st.SnapValue {
+		newVal = newVal.Copy() // the target's indexes may change the global it read (argsnap.go)
 	}
 	var steps []lvalueStep
 	if !bare {
@@ -2565,13 +2581,9 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 		}
 		container.nest = 0 // the append changes every container on the path
 	}
-	if err := appendInto(container, newVal, st); err != nil {
-		return err
-	}
-	if container.Kind == KindList {
-		i.recordCopy(newVal, st) // appendInto stored a copy of newVal
-	}
 	if b := env.allocBudget(); b != nil {
+		// Charged before the append, which changes the root's backing in place,
+		// so an append over budget changes nothing.
 		n := int64(1) // one byte
 		if container.Kind == KindList {
 			n = valueCellBytes + copyBytes(newVal)
@@ -2579,6 +2591,12 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 		if err := b.chargeAt(n, st); err != nil {
 			return err
 		}
+	}
+	if err := appendInto(container, newVal, st); err != nil {
+		return err
+	}
+	if container.Kind == KindList {
+		i.recordCopy(newVal, st) // appendInto stored a copy of newVal
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
 		file, line, col := posFor(st)
@@ -2649,6 +2667,9 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	if err != nil {
 		return err
 	}
+	if st.SnapValue {
+		newVal = newVal.Copy() // the target's indexes may change the global it read (argsnap.go)
+	}
 	// Build the lvalue step list outside-to-leaf - the AST nests with
 	// the leaf-most step on the outside (e.g. `$p.a.b.c = ...` has
 	// FieldAccess(c, FieldAccess(b, FieldAccess(a, VarExpr(p)))) so we
@@ -2685,17 +2706,22 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	// Mutate the binding's own backing in place - no other live binding
 	// aliases it (eager copies at every store site guarantee that), so this
 	// stays amortised O(N) for append-in-a-loop.
+	if b := env.allocBudget(); b != nil {
+		// Charged before the write, so a write over budget changes nothing (the
+		// root's backing is changed in place): the stored copy, plus the cells
+		// of a new key when the root is a map (growth deeper in the chain is not
+		// seen; an overwritten key is charged as if new).
+		n := copyBytes(newVal)
+		if binding.Value.Kind == KindMap {
+			n += 2 * valueCellBytes
+		}
+		if err := b.chargeAt(n, st); err != nil {
+			return err
+		}
+	}
 	rootCopy := binding.Value
 	if err := i.applyLvalueWrite(&rootCopy, steps, newVal, st); err != nil {
 		return err
-	}
-	if b := env.allocBudget(); b != nil {
-		// The stored copy, plus the cells a new key or field added to the root
-		// container (growth deeper in the chain is not seen).
-		grown := elemBytes(rootCopy, false) - elemBytes(binding.Value, false)
-		if err := b.chargeAt(copyBytes(newVal)+max(grown, 0), st); err != nil {
-			return err
-		}
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
 		file, line, col := posFor(st)
@@ -3242,9 +3268,15 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		// returns: Jennifer has no closure that could retain the frame, and a
 		// spawn in the body captures a deep-copied snapshot, not this env.
 		iterEnv := borrowBlockEnv(env, st.Body.NumSlots)
+		// A collection that records no element type (a literal, a function's
+		// result) gives the variable the type of the element it holds.
+		t := iterType
+		if t.Kind == parser.TypeInvalid {
+			t = shallowType(iter)
+		}
 		// iter comes from the loop's own deep-copied snapshot (below), so it is
 		// already private - no second copy needed here.
-		if err := iterEnv.DefineAt(st.IterSlot, st.VarName, iter, iterType, false); err != nil {
+		if err := iterEnv.DefineAt(st.IterSlot, st.VarName, iter, t, false); err != nil {
 			releaseBlockEnv(iterEnv)
 			file, line, col := posFor(st)
 			return blockResult{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
@@ -3348,6 +3380,9 @@ func (i *Interpreter) execMatch(st *parser.MatchStmt, env *Environment) (blockRe
 	subject, err := i.evalExpr(st.Subject, env)
 	if err != nil {
 		return blockResult{}, err
+	}
+	if st.SnapSubject {
+		subject = subject.Copy() // an arm's values may change the global it read (argsnap.go)
 	}
 	isEnum := subject.Kind == KindEnum
 	for ai := range st.Arms {
@@ -3843,9 +3878,9 @@ func (i *Interpreter) execTry(st *parser.TryStmt, env *Environment) (blockResult
 	declType := parser.StructType(canonicalErrorStructName)
 	if caught.Kind != KindStruct || caught.StructName() != canonicalErrorStructName {
 		// User threw a non-Error value (any kind is permitted by the
-		// spec). Bind without a declared type stamp; the catch body
-		// uses convert.typeOf / runtime checks if it needs to inspect.
-		declType = parser.Type{}
+		// spec). The variable takes the type of that value, so the catch
+		// body can assign it one of the same type.
+		declType = shallowType(caught)
 	}
 	catchEnv := borrowBlockEnv(env, st.CatchBody.NumSlots)
 	if err := catchEnv.DefineAt(st.CatchSlot, st.CatchName, i.eagerCopy(caught, posNode{file: st.CatchFile, line: st.CatchLine, col: st.CatchCol}), declType, false); err != nil {
@@ -4669,6 +4704,9 @@ func (i *Interpreter) evalIndex(ex *parser.IndexExpr, env *Environment) (Value, 
 	if err != nil {
 		return Value{}, err
 	}
+	if ex.SnapTarget {
+		parent = parent.Copy() // the index may change the global it read (argsnap.go)
+	}
 	env.depth.n++
 	idx, err := i.evalExpr(ex.Index, env)
 	env.depth.n--
@@ -4814,6 +4852,9 @@ func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (Value, 
 	env.depth.n--
 	if err != nil {
 		return Value{}, err
+	}
+	if ex.SnapTarget {
+		coll = coll.Copy() // the bounds may change the global it read (argsnap.go)
 	}
 	var n int
 	switch coll.Kind {
@@ -4963,6 +5004,9 @@ func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (Value,
 	env.depth.n--
 	if err != nil {
 		return Value{}, err
+	}
+	if b.SnapLeft {
+		lv = lv.Copy() // Right may change the global Left read (argsnap.go)
 	}
 	env.depth.n++
 	rv, err := i.evalExpr(b.Right, env)
@@ -6271,14 +6315,19 @@ func builtinError(err error, file string, line, col int) error {
 		// re-wrapping: re-wrapping dropped the Kind (catch saw "runtime") and
 		// doubled the "runtime error at FILE:L:C: runtime error at ..." prefix.
 		// Backfill only a missing position so an error with none still points
-		// somewhere (the callback call site).
-		if e.File == "" {
-			e.File = file
+		// somewhere (the callback call site). The fill goes into a copy: the
+		// error may be shared (a failed task's error reaches every waiter).
+		if e.File != "" && e.Line != 0 {
+			return e
 		}
-		if e.Line == 0 {
-			e.Line, e.Col = line, col
+		c := *e
+		if c.File == "" {
+			c.File = file
 		}
-		return e
+		if c.Line == 0 {
+			c.Line, c.Col = line, col
+		}
+		return &c
 	}
 	// A Go error that names its kind (limits.CapError: kind "limit"), however
 	// deeply a library wrapped it with %w, keeps that kind; the message is the

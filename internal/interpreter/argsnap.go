@@ -5,7 +5,13 @@ package interpreter
 
 import "jennifer-lang.dev/jennifer/internal/parser"
 
-// Argument snapshots. Value semantics say an argument is the value its
+// Argument snapshots. The same holds for the left operand of a binary
+// operator, the value of an index / field / append write (evaluated before the
+// target's indexes), a match subject (before the arms' values), and the target
+// of an index or slice (before the index or bounds): each is stamped with its
+// own Snap flag.
+//
+// Value semantics say an argument is the value its
 // expression had when it was evaluated. Evaluating a variable does not copy its
 // backing, though: the copy happens when the argument is bound (a copying
 // parameter bind), or never (a borrowed parameter, a builtin, which only reads).
@@ -77,7 +83,9 @@ func (w *argSnapWalker) snaps(args []parser.Expr) []bool {
 }
 
 // aliasesGlobal reports whether e evaluates to (part of) a global's backing
-// without copying it: the global itself, or an element / field reached from it.
+// without copying it: the global itself, or an element / field reached from it,
+// or the result of a call, which may return a global (`return $g;` hands back
+// the binding's value; the copy happens where the result is stored).
 func (w *argSnapWalker) aliasesGlobal(e parser.Expr) bool {
 	switch n := e.(type) {
 	case *parser.VarExpr:
@@ -86,6 +94,8 @@ func (w *argSnapWalker) aliasesGlobal(e parser.Expr) bool {
 		return w.aliasesGlobal(n.Target)
 	case *parser.FieldAccessExpr:
 		return w.aliasesGlobal(n.Target)
+	case *parser.CallExpr, *parser.QualifiedCallExpr, *parser.CallValueExpr:
+		return true
 	}
 	return false
 }
@@ -191,12 +201,16 @@ func (w *argSnapWalker) stmt(s parser.Stmt) {
 	case *parser.AssignStmt:
 		w.expr(st.Value)
 	case *parser.IndexAssignStmt:
+		// The value is evaluated before the target's indexes.
+		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayMutateGlobals(st.Target)
 		w.expr(st.Target)
 		w.expr(st.Value)
 	case *parser.AppendStmt:
+		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayMutateGlobals(st.Target)
 		w.expr(st.Target)
 		w.expr(st.Value)
 	case *parser.FieldAssignStmt:
+		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayMutateGlobals(st.Target)
 		w.expr(st.Target)
 		w.expr(st.Value)
 	case *parser.IfStmt:
@@ -236,6 +250,13 @@ func (w *argSnapWalker) stmt(s parser.Stmt) {
 		w.block(st.CatchBody)
 	case *parser.MatchStmt:
 		w.expr(st.Subject)
+		if w.aliasesGlobal(st.Subject) {
+			for idx := range st.Arms {
+				if st.Arms[idx].Variant == "" && w.anyMutates(st.Arms[idx].Values) {
+					st.SnapSubject = true
+				}
+			}
+		}
 		for idx := range st.Arms {
 			// A pattern arm's head stays in Values but is never evaluated.
 			if st.Arms[idx].Variant == "" {
@@ -278,6 +299,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 		n.ArgSnap = w.snaps(n.Args)
 		w.exprs(n.Args)
 	case *parser.BinaryExpr:
+		n.SnapLeft = w.aliasesGlobal(n.Left) && w.mayMutateGlobals(n.Right)
 		w.expr(n.Left)
 		w.expr(n.Right)
 	case *parser.UnaryExpr:
@@ -285,6 +307,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 	case *parser.LenExpr:
 		w.expr(n.Operand)
 	case *parser.IndexExpr:
+		n.SnapTarget = w.aliasesGlobal(n.Target) && w.mayMutateGlobals(n.Index)
 		w.expr(n.Target)
 		w.expr(n.Index)
 	case *parser.FieldAccessExpr:
@@ -293,6 +316,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 		w.expr(n.Lo)
 		w.expr(n.Hi)
 	case *parser.SliceExpr:
+		n.SnapTarget = w.aliasesGlobal(n.Target) && (w.mayMutateGlobals(n.Lo) || w.mayMutateGlobals(n.Hi))
 		w.expr(n.Target)
 		w.expr(n.Lo)
 		w.expr(n.Hi)

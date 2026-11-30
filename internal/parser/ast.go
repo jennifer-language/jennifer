@@ -416,6 +416,10 @@ type IndexAssignStmt struct {
 	pos
 	Target *IndexExpr
 	Value  Expr
+	// SnapValue is set (by the interpreter's argument-snapshot pass) when Value may
+	// alias a global that evaluating the target's indexes may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapValue bool
 }
 
 func (*IndexAssignStmt) stmtNode() {}
@@ -432,6 +436,10 @@ type AppendStmt struct {
 	pos
 	Target Expr
 	Value  Expr
+	// SnapValue is set (by the interpreter's argument-snapshot pass) when Value may
+	// alias a global that evaluating the target's indexes may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapValue bool
 }
 
 func (*AppendStmt) stmtNode() {}
@@ -445,6 +453,10 @@ type FieldAssignStmt struct {
 	pos
 	Target *FieldAccessExpr
 	Value  Expr
+	// SnapValue is set (by the interpreter's argument-snapshot pass) when Value may
+	// alias a global that evaluating the target's indexes may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapValue bool
 }
 
 func (*FieldAssignStmt) stmtNode() {}
@@ -498,6 +510,10 @@ type MatchStmt struct {
 	// visible through it); the interpreter validates these once modules are
 	// loaded. nil for a value match and for a fully-checked local enum match.
 	EnumType *Type
+	// SnapSubject is set (by the interpreter's argument-snapshot pass) when Subject may
+	// alias a global that evaluating an arm's values may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapSubject bool
 }
 
 func (*MatchStmt) stmtNode() {}
@@ -767,6 +783,10 @@ type IndexExpr struct {
 	pos
 	Target Expr
 	Index  Expr
+	// SnapTarget is set (by the interpreter's argument-snapshot pass) when Target may
+	// alias a global that evaluating Index may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapTarget bool
 }
 
 func (*IndexExpr) exprNode() {}
@@ -792,6 +812,10 @@ type SliceExpr struct {
 	Target Expr
 	Lo     Expr
 	Hi     Expr
+	// SnapTarget is set (by the interpreter's argument-snapshot pass) when Target may
+	// alias a global that evaluating Lo or Hi may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapTarget bool
 }
 
 func (*SliceExpr) exprNode() {}
@@ -1140,6 +1164,10 @@ type BinaryExpr struct {
 	// negative) are left unfolded so the runtime hits them with
 	// proper source-position information.
 	Folded Expr
+	// SnapLeft is set (by the interpreter's argument-snapshot pass) when Left may
+	// alias a global that evaluating Right may change in place: the evaluator copies it
+	// as soon as it is evaluated, as for CallExpr.ArgSnap.
+	SnapLeft bool
 }
 
 func (*BinaryExpr) exprNode() {}
