@@ -31,6 +31,12 @@ Milestone M30.
   Go's `concurrent map writes` (two handlers writing one global, or a handler
   and the main program), and a `meta.callMain` handler waiting on a task that
   also called `meta.callMain` no longer deadlocks (M30.17).
+- Tasks are waited for at exit wherever they were spawned: one spawned in a
+  module function was neither waited for nor reported (exit code 0), nor was
+  one a task spawned after the exit-time scan began. `jennifer profile` now
+  waits for running tasks and reports unwaited errors as `run` does, and
+  `jennifer test` waits after each test for the tasks it left unobserved and
+  fails that test on the first error one ended with.
 - Parser: postfix chains (`$x.a.a...`, `f()()...`, `$x[0][0]...`) and index
   operands nested in index brackets (`$xs[$xs[...]]`) count against the
   expression nesting cap (1000, 64 on `jennifer-tiny`). A long enough chain

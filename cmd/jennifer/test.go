@@ -293,6 +293,7 @@ func runSingleTest(in *interpreter.Interpreter, name string) int {
 		return testExitFailure
 	}
 	rec := timeCall(in, name)
+	failOnTaskErrors(in, &rec)
 	if rec.Passed {
 		fmt.Printf("PASS %s (%d ms)\n", name, rec.Ms)
 		return testExitPass
@@ -325,7 +326,22 @@ func runInProcessTest(in *interpreter.Interpreter, name string, hasSetUp, hasTea
 			rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = k, "tearDown: "+m, f, l, c
 		}
 	}
+	failOnTaskErrors(in, &rec)
 	return rec
+}
+
+// failOnTaskErrors waits for the tasks a test left unobserved, as a program
+// running to its end does, and fails a passing test with the first error one
+// of them ended with. The scan marks them observed, so the next test does not
+// report them again.
+func failOnTaskErrors(in *interpreter.Interpreter, rec *testinglib.Record) {
+	errs := in.TakeTaskErrors(true)
+	if len(errs) == 0 || !rec.Passed {
+		return
+	}
+	k, m, f, l, c := interpreter.ClassifyError(errs[0])
+	rec.Passed = false
+	rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = k, "unwaited spawn error: "+m, f, l, c
 }
 
 // runIsolatedTest fires this binary as a subprocess to run one test with a

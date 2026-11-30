@@ -130,8 +130,6 @@ func runProfile(args []string) int {
 	code := 0
 	hadError := false
 	runErr := in.Run(prog)
-	col.SetWall(start, time.Now())
-	close(runDone)
 	if runErr != nil {
 		if ex, ok := runErr.(*interpreter.ExitSignal); ok {
 			code = ex.Code
@@ -140,6 +138,18 @@ func runProfile(args []string) int {
 			printErrorContext(src, absPath, runErr)
 			code = 1
 			hadError = true
+		}
+	}
+	// The tasks the program left running finish inside the profile, as they
+	// would under `run`, and their errors are reported the same way.
+	unwaitedExit, unwaited := exitTaskScan(in, runErr, label, src, absPath)
+	col.SetWall(start, time.Now())
+	close(runDone)
+	if runErr == nil {
+		if unwaitedExit != nil {
+			code = unwaitedExit.Code
+		} else if unwaited > 0 {
+			code = 1
 		}
 	}
 

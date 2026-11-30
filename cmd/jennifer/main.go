@@ -533,33 +533,7 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 		}
 	}
 
-	// The exit-time loud-fail: a spawned task that ended with an error and was
-	// never task.wait'd / task.discard'd has its error printed to stderr and
-	// bumps the exit code. A program that ran to its end waits for tasks still in
-	// flight (they have not been observed either; dropping their outcome would be
-	// silent). One that ended by `exit` or an uncaught error reports only the
-	// tasks already finished: `exit` ends the whole program, so a task blocked
-	// where no cancellation reaches (net.accept, term.readByte) cannot hold it.
-	var unwaited []error
-	if runErr != nil {
-		unwaited = in.FinishedTaskErrors()
-	} else {
-		unwaited = in.UnwaitedTaskErrors()
-	}
-	var unwaitedExit *interpreter.ExitSignal
-	for _, e := range unwaited {
-		if ex, ok := e.(*interpreter.ExitSignal); ok {
-			// An unwaited spawn invoked `exit EXPR;` - that exit code
-			// becomes the program's exit code, dominating any other
-			// unwaited error.
-			if unwaitedExit == nil {
-				unwaitedExit = ex
-			}
-			continue
-		}
-		fmt.Fprintf(os.Stderr, "%s: unwaited spawn error: %s\n", label, e.Error())
-		printErrorContext(src, absPath, e)
-	}
+	unwaitedExit, unwaited := exitTaskScan(in, runErr, label, src, absPath)
 
 	if runErr != nil {
 		// `exit;` / `exit EXPR;` - user-requested clean
@@ -573,10 +547,45 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 	if unwaitedExit != nil {
 		return unwaitedExit.Code
 	}
-	if len(unwaited) > 0 {
+	if unwaited > 0 {
 		return 1
 	}
 	return 0
+}
+
+// exitTaskScan is the exit-time loud-fail, shared by run and profile: a spawned
+// task that ended with an error and was never task.wait'd / task.discard'd has
+// its error printed to stderr. A program that ran to its end waits for tasks
+// still in flight (they have not been observed either; dropping their outcome
+// would be silent). One that ended by `exit` or an uncaught error reports only
+// the tasks already finished: `exit` ends the whole program, so a task blocked
+// where no cancellation reaches (net.accept, term.readByte) cannot hold it. It
+// returns the `exit` an unwaited task ran (its code becomes the program's) and
+// the number of other errors printed.
+func exitTaskScan(in *interpreter.Interpreter, runErr error, label, src, absPath string) (*interpreter.ExitSignal, int) {
+	var errs []error
+	if runErr != nil {
+		errs = in.FinishedTaskErrors()
+	} else {
+		errs = in.UnwaitedTaskErrors()
+	}
+	var unwaitedExit *interpreter.ExitSignal
+	n := 0
+	for _, e := range errs {
+		if ex, ok := e.(*interpreter.ExitSignal); ok {
+			// An unwaited spawn invoked `exit EXPR;` - that exit code
+			// becomes the program's exit code, dominating any other
+			// unwaited error.
+			if unwaitedExit == nil {
+				unwaitedExit = ex
+			}
+			continue
+		}
+		fmt.Fprintf(os.Stderr, "%s: unwaited spawn error: %s\n", label, e.Error())
+		printErrorContext(src, absPath, e)
+		n++
+	}
+	return unwaitedExit, n
 }
 
 // installLibraries activates every standard library on a fresh interpreter.

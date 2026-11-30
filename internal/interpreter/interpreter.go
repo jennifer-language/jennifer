@@ -961,31 +961,57 @@ func (i *Interpreter) FinishedTaskErrors() []error {
 }
 
 func (i *Interpreter) unwaitedTaskErrors(wait bool) []error {
-	i.tasksMu.Lock()
-	snapshot := append([]*TaskState(nil), i.tasks...)
-	i.tasksMu.Unlock()
+	return i.takeTaskErrors(wait, false)
+}
 
+// TakeTaskErrors is UnwaitedTaskErrors (wait true) or FinishedTaskErrors (wait
+// false) that also marks every task it reports observed, so a later scan does
+// not report it again: the test runner scans after each test.
+func (i *Interpreter) TakeTaskErrors(wait bool) []error {
+	return i.takeTaskErrors(wait, true)
+}
+
+// takeTaskErrors scans the run's registry, which lives on the entry program
+// (a task spawned inside a module registers there too). Waiting, it repeats
+// until a pass finds no task it has not seen: a task it waited for may have
+// spawned another meanwhile.
+func (i *Interpreter) takeTaskErrors(wait, mark bool) []error {
+	h := i.Host()
+	seen := map[*TaskState]bool{}
 	var errs []error
-	for _, t := range snapshot {
-		if t == nil || t.Observed.Load() {
-			continue
-		}
-		if wait {
-			// A task already done receives on its closed channel at once, so this
-			// is no slower than a done check in the common case.
-			<-t.Done
-		} else {
-			select {
-			case <-t.Done:
-			default:
-				continue // still running: abandoned by the process exit
+	for {
+		h.tasksMu.Lock()
+		snapshot := append([]*TaskState(nil), h.tasks...)
+		h.tasksMu.Unlock()
+		fresh := false
+		for _, t := range snapshot {
+			if t == nil || seen[t] || t.Observed.Load() {
+				continue
+			}
+			if wait {
+				// A task already done receives on its closed channel at once, so
+				// this is no slower than a done check in the common case.
+				<-t.Done
+			} else {
+				select {
+				case <-t.Done:
+				default:
+					continue // still running: abandoned by the process exit
+				}
+			}
+			seen[t] = true
+			fresh = true
+			if mark {
+				t.Observed.Store(true)
+			}
+			if t.Err != nil {
+				errs = append(errs, t.Err)
 			}
 		}
-		if t.Err != nil {
-			errs = append(errs, t.Err)
+		if !wait || !fresh {
+			return errs
 		}
 	}
-	return errs
 }
 
 // MarkObserved flips the Observed flag on a task so the exit-time
@@ -3685,6 +3711,12 @@ func (i *Interpreter) finishFrame(env *Environment, res blockResult, err error) 
 	if len(env.deferred) == 0 {
 		return res, err
 	}
+	// `return $g;` yields the binding's value without a copy (the caller copies
+	// it), and a deferred call that changes $g in place would change the value
+	// already returned: take it out of reach first.
+	if res.hasReturn && isCompoundCopyKind(res.value.Kind) {
+		res.value = res.value.DeepCopy()
+	}
 	derr := i.runDeferredCalls(env, errdeferFires(err))
 	if derr == nil {
 		return res, err
@@ -5535,6 +5567,9 @@ func (i *Interpreter) runSpawn(state *TaskState, ex *parser.SpawnExpr, spawnEnv 
 // registerTask appends a freshly-spawned task to the per-run registry.
 // The registry feeds the exit-time loud-fail scan (UnwaitedTaskErrors).
 func (i *Interpreter) registerTask(state *TaskState) {
+	// One registry per run, on the entry program, wherever the spawn is: the
+	// exit-time scan and the diagnostics read it there.
+	i = i.Host()
 	i.tasksMu.Lock()
 	// Prune already-observed tasks (irrelevant to the exit-time loud-fail
 	// scan) so a long-running spawner - a server that spawns per request /
@@ -5627,15 +5662,16 @@ func (i *Interpreter) dumpDiagnostics(node positioned) {
 	}
 	file, line, col := posOf(node)
 
-	i.tasksMu.Lock()
-	spawned := i.spawnTotal
+	h := i.Host()
+	h.tasksMu.Lock()
+	spawned := h.spawnTotal
 	live := 0
-	for _, t := range i.tasks {
+	for _, t := range h.tasks {
 		if t != nil && !t.IsDone() {
 			live++
 		}
 	}
-	i.tasksMu.Unlock()
+	h.tasksMu.Unlock()
 
 	// The runtime read (ReadMemStats stops the world briefly) is behind a
 	// build-tag helper: fine for a rare, user-triggered dump, and TinyGo's
@@ -5661,9 +5697,10 @@ func mib(b uint64) string {
 // Non-blocking. Used by EvalInteractive to refuse table-mutating REPL
 // input while a task's goroutine may still be reading those tables.
 func (i *Interpreter) hasLiveTasks() bool {
-	i.tasksMu.Lock()
-	defer i.tasksMu.Unlock()
-	for _, s := range i.tasks {
+	h := i.Host()
+	h.tasksMu.Lock()
+	defer h.tasksMu.Unlock()
+	for _, s := range h.tasks {
 		if !s.IsDone() {
 			return true
 		}
