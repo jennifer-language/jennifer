@@ -192,6 +192,23 @@ func TestPostfixChainsAndIndexOperandsRejected(t *testing.T) {
 	}
 }
 
+// Interpolation slots are lexed one by one, outside the lexer's per-stream
+// token budget, so the parser counts their tokens across the whole parse:
+// strings full of slots cannot hold more tokens than a source file may.
+func TestInterpolationSlotTokensBudgeted(t *testing.T) {
+	slot := "{" + strings.TrimSuffix(strings.Repeat("1+", 499), "+") + "}" // 997 tokens
+	n := limits.MaxTokens/997 + 2
+	src := `def s as string init "` + strings.Repeat(slot, n/2) + `";` +
+		` def u as string init "` + strings.Repeat(slot, n-n/2) + `";`
+	if _, err := Parse(src); err == nil || !strings.Contains(err.Error(), "interpolation slots hold more than") {
+		t.Fatalf("expected the slot token budget error, got %v", err)
+	}
+	ok := `def s as string init "` + strings.Repeat(slot, 100) + `";`
+	if _, err := Parse(ok); err != nil {
+		t.Fatalf("100 slots should parse, got %v", err)
+	}
+}
+
 // Statement-block nesting (if/while/... bodies via parseBlock) and compound-type
 // nesting (list of / map of via parseType) share the expression guard's rationale:
 // unbounded, they overflow the recover-less Go stack (fatal on the fixed TinyGo

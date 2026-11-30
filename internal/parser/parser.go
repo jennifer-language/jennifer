@@ -143,6 +143,12 @@ type parser struct {
 	// down the nesting via the sub-parser and reset per top-level string: nil on
 	// the root parser, set on the sub-parsers a nested interpolation spawns.
 	sublexBudget *int
+	// slotTokens counts the tokens lexed from interpolation slots across the
+	// whole parse, against limits.MaxTokens. The lexer's token budget covers the
+	// main stream only, and each slot is lexed again on its own, so without this
+	// a few strings full of slots could hold any number of tokens. One counter
+	// for the root parser and every sub-parser; nil until the first slot.
+	slotTokens *int
 	// noStructLit suppresses parsing a trailing `Name{...}` as a struct literal in
 	// a header position where the `{` must instead open a block - specifically a
 	// `match` subject and a `when` value. Zero value (false) = struct literals
@@ -2465,7 +2471,17 @@ func (p *parser) buildInterpString(t lexer.Token) (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		sub := &parser{tokens: stripTrivia(toks), exprDepth: p.exprDepth, sublexBudget: budget}
+		if p.slotTokens == nil {
+			p.slotTokens = new(int)
+		}
+		*p.slotTokens += len(toks)
+		if *p.slotTokens > limits.MaxTokens {
+			return nil, &ParseError{
+				Msg:  fmt.Sprintf("interpolation slots hold more than %d tokens in total; the source is too large", limits.MaxTokens),
+				File: t.File, Line: sp.Line, Col: sp.Col,
+			}
+		}
+		sub := &parser{tokens: stripTrivia(toks), exprDepth: p.exprDepth, sublexBudget: budget, slotTokens: p.slotTokens}
 		expr, err := sub.parseExpr()
 		if err != nil {
 			return nil, err
