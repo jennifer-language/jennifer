@@ -2773,7 +2773,16 @@ def struct IWord {
     glue as bool,
     tight as bool,
     role as string,
-    lost as string
+    lost as string,
+    carried as list of LostRun
+};
+
+# Source words dropped whole in one font and role, reported with a word drawn
+# later: the characters are checked against the font they were dropped in.
+def struct LostRun {
+    text as string,
+    font as string,
+    role as string
 };
 
 # The running layout: the page being filled, the pen `y` (the top of the next
@@ -2979,8 +2988,9 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
     def joined as bool init false;
     def bodyKey as string init fontKey($kit, "body");
     # Source words dropped whole (every character undrawable, substitute ""):
-    # reported with the next word drawn, else the last one.
-    def pending as string init "";
+    # reported with the next word drawn, else the last one, each run under
+    # the font and role it was dropped in.
+    def pending as list of LostRun init [];
     for (def n in $nodes) {
         # A hard line break is a sentinel word packLines turns into a line end.
         if (typeOf($n) == "line_break") {
@@ -2991,7 +3001,8 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
                 glue: false,
                 tight: false,
                 role: "body",
-                lost: ""
+                lost: "",
+                carried: []
             };
             $joined = false;
             continue;
@@ -3023,13 +3034,20 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
                 $lost = $rawParts[$k];
             }
             if (len($parts[$k]) == 0) {
-                $pending = joinLost($pending, $lost);
+                $pending = withLost($pending, $lost, $f, $role);
                 continue;
             }
-            if ($pending != "") {
-                $lost = joinLost($pending, $lost);
-                $pending = "";
+            # Runs dropped in this word's font and role read as one context
+            # with it; the others are reported under their own.
+            def carried as list of LostRun init [];
+            for (def run in $pending) {
+                if ($run.font == $f and $run.role == $role) {
+                    $lost = joinLost($run.text, $lost);
+                } else {
+                    $carried[] = $run;
+                }
             }
+            $pending = [];
             def pieces as list of string init cjkPieces($f, $parts[$k]);
             for (def q in 0..len($pieces)) {
                 # The first piece carries the report.
@@ -3040,35 +3058,61 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
                     glue: $q == 0 and $k == 0 and $joined,
                     tight: $q > 0,
                     role: $role,
-                    lost: $lost
+                    lost: $lost,
+                    carried: $carried
                 };
                 $lost = "";
+                $carried = [];
             }
         }
         if (len($t) > 0) {
             $joined = not strings.endsWith($t, " ");
         }
     }
-    if ($pending != "") {
+    if (len($pending) > 0) {
         def last as int init len($out) - 1;
         while ($last >= 0 and $out[$last].text == "\n") {
             $last = $last - 1;
         }
         if ($last >= 0) {
-            $out[$last].lost = joinLost($out[$last].lost, $pending);
+            for (def run in $pending) {
+                if ($run.font == $out[$last].font and $run.role == $out[$last].role) {
+                    $out[$last].lost = joinLost($out[$last].lost, $run.text);
+                } else {
+                    $out[$last].carried[] = $run;
+                }
+            }
         } else {
-            # Nothing of the run is drawn: an empty word carries the report.
+            # Nothing of the run is drawn: an empty word carries the report,
+            # in the font and role of the first run dropped.
             $out[] = IWord{
                 text: "",
-                font: $bodyKey,
+                font: $pending[0].font,
                 width: 0.0,
                 glue: false,
                 tight: false,
-                role: "body",
-                lost: $pending
+                role: $pending[0].role,
+                lost: $pending[0].text,
+                carried: $pending[1..]
             };
         }
     }
+    return $out;
+}
+
+# withLost adds a source word dropped in `font` and `role` to the pending
+# runs, joining it to the last run when that was dropped in the same.
+func withLost(runs as list of LostRun, word as string, font as string, role as string) {
+    if ($word == "") {
+        return $runs;
+    }
+    def out as list of LostRun init $runs;
+    def n as int init len($out);
+    if ($n > 0 and $out[$n - 1].font == $font and $out[$n - 1].role == $role) {
+        $out[$n - 1].text = joinLost($out[$n - 1].text, $word);
+        return $out;
+    }
+    $out[] = LostRun{text: $word, font: $font, role: $role};
     return $out;
 }
 
@@ -3192,6 +3236,9 @@ func placeInlineLines(state as Layout, lines as Packed, size as int) {
             $first = false;
             if ($w.text != "") {
                 $ops = addTextOps($ops, $state.kit, $w.font, $cx, $baseline, $size, $w.text);
+            }
+            for (def run in $w.carried) {
+                $state = noteLost($state, $run.font, $run.role, $run.text, $baseline);
             }
             if ($w.lost != "") {
                 $state = noteLost($state, $w.font, $w.role, $w.lost, $baseline);

@@ -141,7 +141,8 @@ func testPackLinesRespectsWidth() {
             glue: false,
             tight: false,
             role: "body",
-            lost: ""
+            lost: "",
+            carried: []
         },
         IWord{
             text: "bbbb",
@@ -150,7 +151,8 @@ func testPackLinesRespectsWidth() {
             glue: false,
             tight: false,
             role: "body",
-            lost: ""
+            lost: "",
+            carried: []
         },
         IWord{
             text: "cccc",
@@ -159,7 +161,8 @@ func testPackLinesRespectsWidth() {
             glue: false,
             tight: false,
             role: "body",
-            lost: ""
+            lost: "",
+            carried: []
         }
     ];
     # A wide column fits all three on one line.
@@ -219,7 +222,8 @@ func testPackLinesKeepsGluedWordsTogether() {
             glue: false,
             tight: false,
             role: "body",
-            lost: ""
+            lost: "",
+            carried: []
         },
         IWord{
             text: "bbbb",
@@ -228,7 +232,8 @@ func testPackLinesKeepsGluedWordsTogether() {
             glue: false,
             tight: false,
             role: "body",
-            lost: ""
+            lost: "",
+            carried: []
         },
         IWord{
             text: ",",
@@ -237,7 +242,8 @@ func testPackLinesKeepsGluedWordsTogether() {
             glue: true,
             tight: false,
             role: "body",
-            lost: ""
+            lost: "",
+            carried: []
         }
     ];
     # Room for "aaaa bbbb" but not the comma after it.
@@ -1217,4 +1223,22 @@ func testBookmarksAttachedOnce() {
         $one = pdf.bookmark($one, $e.page, $e.y, $e.title, $e.level);
     }
     testing.assertEqual(pdf.bookmarks(pdf.document(), $doc.outline).outline, $one.outline);
+}
+
+# A word dropped whole (substitute "") is checked under its own font and role,
+# not the next word's: an arrow the body face has but Helvetica-Bold lacks is
+# reported from a strong span either way (M30.32).
+func testDroppedWordKeepsItsFont() {
+    def doc as Node init tDoc([
+        tNode("paragraph", [tText("a "), tSpan("strong", "→"), tText(" b")])
+    ]);
+    for (def sub in ["", "?"]) {
+        def o as PdfOptions init pdfDefaults();
+        $o.bodyFace = faceFixture("Face");
+        $o.unencodable = $sub;
+        def res as PdfResult init layoutPdf($doc, $o);
+        testing.assertEqual(len($res.missing), 1);
+        testing.assertEqual($res.missing[0].char, "→");
+        testing.assertEqual($res.missing[0].role, "bold");
+    }
 }
