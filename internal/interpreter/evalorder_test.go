@@ -129,3 +129,38 @@ try {
 		}
 	}
 }
+
+// The for-each and spawn snapshots are deep copies, charged to the task's
+// allocation budget like any other copy.
+func TestBudgetChargesSnapshots(t *testing.T) {
+	for name, body := range map[string]string{
+		"for-each": `for (def k in 0..200) { for (def r in $rows) { $c = $c + 1; break; } }`,
+		"spawn":    `for (def k in 0..200) { def t as task of int init spawn { return len($rows); }; task.wait($t); }`,
+	} {
+		src := `use io;
+use task;
+func main() {
+    def rows as list of list of int init [];
+    for (def i in 0..2000) { $rows[] = [1, 2, 3, 4, 5]; }
+    def c as int init 0;
+    task.setAllocBudget(1024 * 1024);
+    try { ` + body + ` io.printf("none\n"); } catch (e) { io.printf("%s\n", $e.kind); }
+}
+main();`
+		prog, err := parser.Parse(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := interpreter.New()
+		var buf bytes.Buffer
+		in.Out = &buf
+		iolib.Install(in)
+		tasklib.Install(in)
+		if err := in.Run(prog); err != nil {
+			t.Fatal(err)
+		}
+		if strings.TrimSpace(buf.String()) != "limit" {
+			t.Errorf("%s: got %q, want limit", name, buf.String())
+		}
+	}
+}

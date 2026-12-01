@@ -57,3 +57,37 @@ func TestFmtRefusesDeepNesting(t *testing.T) {
 		t.Fatal("nesting of 50 should format")
 	}
 }
+
+// profile --out is checked before the run: never the program's own source,
+// and a path that cannot be created fails before the program runs.
+func TestProfileOutCheckedFirst(t *testing.T) {
+	dir := t.TempDir()
+	prog := filepath.Join(dir, "p.j")
+	if err := os.WriteFile(prog, []byte("use io;\nio.printf(\"ran\\n\");\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runProfile([]string{"--out", prog, prog}); code != 2 {
+		t.Errorf("--out the source: exit %d, want 2", code)
+	}
+	if b, _ := os.ReadFile(prog); !strings.Contains(string(b), "io.printf") {
+		t.Fatal("the source was overwritten")
+	}
+	if code := runProfile([]string{"--out", filepath.Join(dir, "missing", "p.txt"), prog}); code != 2 {
+		t.Errorf("--out in a missing dir: exit %d, want 2", code)
+	}
+}
+
+// test --timeout needs --isolated; lint --checks must name an ID, once.
+func TestTimeoutAndChecksFlags(t *testing.T) {
+	if _, ok := parseTestArgs([]string{"--timeout=100", "x_test.j"}); ok {
+		t.Error("--timeout without --isolated should be refused")
+	}
+	if _, ok := parseTestArgs([]string{"--timeout=0", "--isolated", "x_test.j"}); ok {
+		t.Error("--timeout=0 should be refused")
+	}
+	for _, args := range [][]string{{"--checks=", "x.j"}, {"--checks=,,", "x.j"}, {"--checks=L101", "--checks=L102", "x.j"}} {
+		if _, ok := parseLintArgs(args); ok {
+			t.Errorf("lint %v should be refused", args)
+		}
+	}
+}

@@ -326,13 +326,24 @@ func toIntFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	if !isInteger(d) {
-		return interpreter.Null(), raise(ctx, "toInt", fmt.Errorf("%s has a fractional part; round it first", d))
+		return interpreter.Null(), raise(ctx, "toInt", fmt.Errorf("%s has a fractional part; round it first", shortDecimal(d)))
 	}
 	n := new(big.Int).Quo(d.coef, pow10(d.scale))
 	if !n.IsInt64() {
-		return interpreter.Null(), raise(ctx, "toInt", fmt.Errorf("%s does not fit an int", d))
+		return interpreter.Null(), raise(ctx, "toInt", fmt.Errorf("%s does not fit an int", shortDecimal(d)))
 	}
 	return interpreter.IntVal(n.Int64()), nil
+}
+
+// shortDecimal is d's text for an error message: whole up to 40 characters,
+// else its first digits and its length, so a million-digit value does not
+// become a megabyte message.
+func shortDecimal(d dec) string {
+	s := d.String()
+	if len(s) <= 40 {
+		return s
+	}
+	return fmt.Sprintf("%s... (%d characters)", s[:24], len(s))
 }
 
 // toFloatFn implements `decimal.toFloat(d)`: the nearest float.
@@ -346,7 +357,7 @@ func toFloatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	f, err := strconv.ParseFloat(d.String(), 64)
 	if err != nil {
-		return interpreter.Null(), raise(ctx, "toFloat", fmt.Errorf("%s is out of float range", d))
+		return interpreter.Null(), raise(ctx, "toFloat", fmt.Errorf("%s is out of float range", shortDecimal(d)))
 	}
 	return interpreter.FloatVal(f), nil
 }

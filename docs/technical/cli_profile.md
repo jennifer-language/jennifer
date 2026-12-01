@@ -5,7 +5,8 @@ attributes work back to Jennifer source positions (`file:line:col`) and the
 functions holding them - the gap `go tool pprof` leaves, since it profiles the
 *interpreter binary*, not the `.j` program inside it. The program's own output is
 redirected to **stderr** so the profile owns **stdout** cleanly, even in the
-binary form; with `--out FILE` the report goes to the file and the program keeps
+binary form; with `--out FILE` (checked before the run: created if missing, and
+never the program's own source) the report goes to the file and the program keeps
 its stdout:
 
 ```sh

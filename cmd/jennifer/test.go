@@ -6,12 +6,14 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -90,7 +92,7 @@ func runTest(args []string) int {
 	recs := make([]testinglib.Record, 0, len(tests))
 	for _, name := range tests {
 		if opts.isolated && cov == nil {
-			recs = append(recs, runIsolatedTest(opts.path, name))
+			recs = append(recs, runIsolatedTest(opts.path, name, opts.timeout))
 		} else {
 			recs = append(recs, runInProcessTest(in, name, hasSetUp, hasTearDown))
 		}
@@ -348,14 +350,28 @@ func failOnTaskErrors(in *interpreter.Interpreter, rec *testinglib.Record) {
 // clean interpreter state, recording the child's exit code and output.
 // Coarser than in-process (no structured kind/position), the trade for
 // isolation.
-func runIsolatedTest(path, name string) testinglib.Record {
+func runIsolatedTest(path, name string, timeout time.Duration) testinglib.Record {
 	self, err := os.Executable()
 	if err != nil {
 		return testinglib.Record{Name: name, Passed: false, ErrorKind: "isolated", ErrorMessage: "cannot locate self: " + err.Error()}
 	}
+	ctx := context.Background()
+	if timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, timeout)
+		defer cancel()
+	}
 	start := time.Now()
-	out, runErr := exec.Command(self, "test", "--testing-single="+name, path).CombinedOutput()
+	cmd := exec.CommandContext(ctx, self, "test", "--testing-single="+name, path)
+	cmd.WaitDelay = time.Second
+	out, runErr := cmd.CombinedOutput()
 	rec := testinglib.Record{Name: name, Ms: time.Since(start).Milliseconds(), Passed: runErr == nil}
+	if ctx.Err() == context.DeadlineExceeded {
+		rec.Passed = false
+		rec.ErrorKind = "timeout"
+		rec.ErrorMessage = fmt.Sprintf("still running after %d ms; stopped", timeout.Milliseconds())
+		return rec
+	}
 	if !rec.Passed {
 		rec.ErrorKind = "isolated"
 		rec.ErrorMessage = strings.TrimSpace(string(out))
@@ -415,6 +431,7 @@ type testOptions struct {
 	coverage       bool
 	coverageFormat string
 	profile        bool
+	timeout        time.Duration // per test, --isolated only; 0 = none
 }
 
 func parseTestArgs(args []string) (testOptions, bool) {
@@ -449,6 +466,13 @@ func parseTestArgs(args []string) (testOptions, bool) {
 			opts.isolated = true
 		case a == "--allow-empty":
 			opts.allowEmpty = true
+		case strings.HasPrefix(a, "--timeout="):
+			ms, err := strconv.ParseInt(strings.TrimPrefix(a, "--timeout="), 10, 64)
+			if err != nil || ms < 1 || ms > int64(24*time.Hour/time.Millisecond) {
+				fmt.Fprintf(os.Stderr, "jennifer test: --timeout takes milliseconds from 1 to 86400000, got %q\n", strings.TrimPrefix(a, "--timeout="))
+				return opts, false
+			}
+			opts.timeout = time.Duration(ms) * time.Millisecond
 		case strings.HasPrefix(a, "--testing-single="):
 			opts.single = strings.TrimPrefix(a, "--testing-single=")
 		case a == "-" || !strings.HasPrefix(a, "-"):
@@ -471,6 +495,12 @@ func parseTestArgs(args []string) (testOptions, bool) {
 		fmt.Fprintf(os.Stderr, "jennifer test: unknown --coverage format %q (want text or json)\n", opts.coverageFormat)
 		return opts, false
 	}
+	// A test running in this process cannot be stopped from outside; a
+	// subprocess can.
+	if opts.timeout > 0 && !opts.isolated {
+		fmt.Fprintln(os.Stderr, "jennifer test: --timeout needs --isolated (a test in the shared interpreter cannot be stopped)")
+		return opts, false
+	}
 	if len(positionals) != 1 {
 		fmt.Fprintln(os.Stderr, "jennifer test: expected exactly one source file")
 		testUsage(os.Stderr)
@@ -481,13 +511,14 @@ func parseTestArgs(args []string) (testOptions, bool) {
 }
 
 func testUsage(w *os.File) {
-	fmt.Fprintln(w, "usage: jennifer test [--filter=REGEX] [--format=text|tap|junit] [--isolated] [--allow-empty] [--coverage[=text|json]] [--profile] <file.j>")
+	fmt.Fprintln(w, "usage: jennifer test [--filter=REGEX] [--format=text|tap|junit] [--isolated [--timeout=MS]] [--allow-empty] [--coverage[=text|json]] [--profile] <file.j>")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Discover and run the test functions in a Jennifer source file.")
 	fmt.Fprintln(w, "  default            run functions whose name starts with `test`")
 	fmt.Fprintln(w, "  --filter=REGEX     run functions matching the regex instead")
 	fmt.Fprintln(w, "  --format=FMT       text (default), tap, or junit report")
 	fmt.Fprintln(w, "  --isolated         run each test in a fresh interpreter subprocess")
+	fmt.Fprintln(w, "  --timeout=MS       with --isolated: fail a test still running after MS ms")
 	fmt.Fprintln(w, "  --allow-empty      exit 0 when no test function is found (default: exit 2)")
 	fmt.Fprintln(w, "  --coverage[=FMT]   also report statement coverage: text (default) or json")
 	fmt.Fprintln(w, "                     (json owns stdout; the test report moves to stderr)")

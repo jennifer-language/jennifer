@@ -3299,6 +3299,13 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 	// copies too late, after the mutation). One deep copy up front is O(n) once
 	// and always consistent; the per-iteration bind then needs no further copy.
 	snap := coll.Copy()
+	// The snapshot is a deep copy, so it counts against the task's allocation
+	// budget like any other copy.
+	if bud := env.allocBudget(); bud != nil {
+		if err := bud.chargeAt(copyBytes(snap), st); err != nil {
+			return blockResult{}, err
+		}
+	}
 	switch coll.Kind {
 	case KindList:
 		snapshot := snap.List()
@@ -3932,7 +3939,13 @@ func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environ
 		if err != nil {
 			return Value{}, err
 		}
-		b.WriteString(v.Display())
+		d := v.Display()
+		// The same cap as `+` (evalArithmetic).
+		if b.Len()+len(d) > limits.MaxStringBytes {
+			file, line, col := posFor(ex)
+			return Value{}, &runtimeError{Kind: "limit", Msg: fmt.Sprintf("interpolated string exceeds the %d-byte limit", limits.MaxStringBytes), File: file, Line: line, Col: col}
+		}
+		b.WriteString(d)
 	}
 	if bud := env.allocBudget(); bud != nil {
 		if err := bud.chargeAt(int64(b.Len()), ex); err != nil {
@@ -5310,6 +5323,12 @@ func floatSign(a, b float64) int {
 func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file string, line, col int) (Value, error) {
 	// String concatenation with `+`
 	if op == parser.OpAdd && lv.Kind == KindString && rv.Kind == KindString {
+		// The cap a library-built string has (strings.replicate / join): a
+		// doubling loop ends in a catchable "limit", not Go's out-of-memory
+		// fatal.
+		if n := len(lv.Str()) + len(rv.Str()); n > limits.MaxStringBytes {
+			return Value{}, &runtimeError{Kind: "limit", Msg: fmt.Sprintf("string concatenation of %d bytes exceeds the %d-byte limit", n, limits.MaxStringBytes), File: file, Line: line, Col: col}
+		}
 		return StringVal(lv.Str() + rv.Str()), nil
 	}
 	// Pure-int fast path keeps int results exact for +, -, *, div, %.
@@ -5549,6 +5568,19 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 		i.prof.RecordSpawnCopy(file, line, col, time.Since(start))
 	} else {
 		spawnEnv = i.snapshotForSpawn(env, ex.Captures)
+	}
+	// The snapshot deep-copies what the body captures: charged to the
+	// spawning task's allocation budget, which the new task shares.
+	if bud := env.allocBudget(); bud != nil {
+		n := int64(0)
+		for cur := spawnEnv; cur != nil; cur = cur.parent {
+			for _, b := range cur.vars {
+				n += copyBytes(b.Value)
+			}
+		}
+		if err := bud.chargeAt(n, ex); err != nil {
+			return Value{}, err
+		}
 	}
 	if i.prof != nil {
 		i.prof.RecordTask()

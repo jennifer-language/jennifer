@@ -313,12 +313,22 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 		return interpreter.Null(), fmt.Errorf("%s: %s: configuring the port: %s", fn, path, explain(err))
 	}
 	portsMu.Lock()
+	// The registry is capped like net's, fs's and sql's, so a program that
+	// leaks ports gets a catchable "limit", not the OS descriptor ceiling.
+	if len(ports) >= maxPorts {
+		portsMu.Unlock()
+		_ = f.Close()
+		return interpreter.Null(), limits.Capf("%s: too many open serial.Port (limit %d); close some with serial.close", fn, maxPorts)
+	}
 	nextID++
 	id := nextID
 	ports[id] = &portState{f: f, exclusive: !c.shared, marked: c.parity != "none"}
 	portsMu.Unlock()
 	return devio.Handle(LibraryName, "Port", id), nil
 }
+
+// maxPorts bounds the open-port registry.
+const maxPorts = 256
 
 // serial.open(path, baud) -> serial.Port, the 8N1 shorthand.
 func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {

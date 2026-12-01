@@ -79,7 +79,7 @@ the same way. A received `0xFF` reads as `0xFF`.
 | `"serial"` | a byte received with a parity or framing error, or a break, while parity is on |
 | `"timeout"` | a read or write past its deadline |
 | `"closed"` | a port closed by another task while a read waits, a hung-up port, any call on a closed handle |
-| `"limit"` | a read length over 256 MiB |
+| `"limit"` | a read length over 256 MiB, more than 256 open ports |
 | `"runtime"` | misuse (a bad option, a non-standard baud rate) and an operating-system failure |
 
 Errors name the call and path (`serial.open: /dev/ttyUSB0: permission denied

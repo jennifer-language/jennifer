@@ -409,7 +409,18 @@ func parseLintArgs(args []string) (lintOptions, bool) {
 			opts.showHelp = true
 			return opts, true
 		case strings.HasPrefix(a, "--checks="):
-			opts.checks = strings.TrimPrefix(a, "--checks=")
+			// One --checks, naming at least one ID: an empty spec or a second
+			// flag silently ran every check, or only the last list.
+			spec := strings.TrimPrefix(a, "--checks=")
+			if opts.hasChecks {
+				fmt.Fprintln(os.Stderr, "jennifer lint: --checks given twice; list every ID in one --checks")
+				return opts, false
+			}
+			if strings.Trim(spec, ", ") == "" {
+				fmt.Fprintln(os.Stderr, "jennifer lint: --checks needs at least one ID")
+				return opts, false
+			}
+			opts.checks = spec
 			opts.hasChecks = true
 		case strings.HasPrefix(a, "--format="):
 			opts.format = strings.TrimPrefix(a, "--format=")

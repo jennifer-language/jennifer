@@ -50,7 +50,7 @@ func kMeansArgs(name string, args []interpreter.Value) ([][]float64, int, error)
 }
 
 // kMeansWithFn implements `ml.kMeansWith(X, k, ml.KMeansOptions{maxIter})`.
-func kMeansWithFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kMeansWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	const name = "kMeansWith"
 	if len(args) != 3 {
 		return interpreter.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, k, ml.KMeansOptions), got %d", name, len(args))
@@ -67,11 +67,11 @@ func kMeansWithFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpret
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	return trainKMeans(name, x, k, maxIter)
+	return trainKMeans(name, x, k, maxIter, ctx.Cancel)
 }
 
 // kMeansFn takes the deprecated chained optional argument (X, k [, maxIter]).
-func kMeansFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kMeansFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
 		return interpreter.Null(), fmt.Errorf("ml.kMeans expects 2 or 3 arguments (X, k [, maxIter]), got %d", len(args))
 	}
@@ -86,12 +86,15 @@ func kMeansFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 		}
 		maxIter = int(args[2].Int())
 	}
-	return trainKMeans("kMeans", x, k, maxIter)
+	return trainKMeans("kMeans", x, k, maxIter, ctx.Cancel)
 }
 
-func trainKMeans(name string, x [][]float64, k, maxIter int) (interpreter.Value, error) {
-	cen, err := kMeansFit(x, k, maxIter)
+func trainKMeans(name string, x [][]float64, k, maxIter int, ts *interpreter.TaskState) (interpreter.Value, error) {
+	cen, err := kMeansFit(x, k, maxIter, ts)
 	if err != nil {
+		if cancelled(ts) {
+			return interpreter.Null(), err
+		}
 		return interpreter.Null(), fmt.Errorf("ml.%s: %v", name, err)
 	}
 	return storeModel(&kMeansModel{centroids: cen, nf: len(x[0])}), nil
@@ -99,11 +102,14 @@ func trainKMeans(name string, x [][]float64, k, maxIter int) (interpreter.Value,
 
 // kMeansFit runs Lloyd's algorithm with k-means++ seeding, drawing from `math`'s
 // shared random source (so `math.randSeed` makes it reproducible).
-func kMeansFit(x [][]float64, k, maxIter int) ([][]float64, error) {
+func kMeansFit(x [][]float64, k, maxIter int, ts *interpreter.TaskState) ([][]float64, error) {
 	n, d := len(x), len(x[0])
 	centroids := kmeansppSeed(x, k)
 	assign := make([]int, n)
 	for iter := 0; iter < maxIter; iter++ {
+		if cancelled(ts) {
+			return nil, interpreter.ErrTaskCancelled()
+		}
 		changed := false
 		for i, row := range x {
 			best, bestD := 0, math.Inf(1)

@@ -52,6 +52,14 @@ func runProfile(args []string) int {
 		return 0
 	}
 
+	// The report file is checked before the run, not found unwritable after
+	// it, and never the program's own source.
+	if opts.out != "" {
+		if err := checkProfileOut(opts.out, opts.path); err != nil {
+			fmt.Fprintf(os.Stderr, "jennifer profile: %v\n", err)
+			return 2
+		}
+	}
 	src, label, absPath, baseDir, loaded := loadProgramSource(opts.path)
 	if !loaded {
 		return 2
@@ -227,6 +235,24 @@ func (r *profileReport) snapshot() {
 	if r.writeFile(path) {
 		fmt.Fprintf(os.Stderr, "jennifer profile: snapshot written to %s\n", path)
 	}
+}
+
+// checkProfileOut refuses an --out path that is the program's source file, or
+// one that cannot be created: it opens (and creates) it for writing up front.
+// The report replaces its content after the run.
+func checkProfileOut(out, source string) error {
+	if source != "-" {
+		if si, err := os.Stat(source); err == nil {
+			if oi, err := os.Stat(out); err == nil && os.SameFile(si, oi) {
+				return fmt.Errorf("--out %s is the program's source file", out)
+			}
+		}
+	}
+	f, err := os.OpenFile(out, os.O_WRONLY|os.O_CREATE, 0o644)
+	if err != nil {
+		return err
+	}
+	return f.Close()
 }
 
 // writeFile writes the report to path. The caller holds r.mu.
