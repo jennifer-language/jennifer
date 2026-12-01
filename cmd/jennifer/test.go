@@ -198,7 +198,11 @@ func loadForTestProg(path string, cov *profile.Collector) (*interpreter.Interpre
 	// be tested through its overlay: local imports resolve relative to the test
 	// file's directory (a shipped overlay's sibling module), bare names through
 	// the default system module dir. Harmless for a file with no imports.
-	sm, _ := setupSysmoddir("")
+	sm, smErr := setupSysmoddir("")
+	if smErr != nil {
+		fmt.Fprintf(os.Stderr, "jennifer test: %v\n", smErr)
+		return nil, nil, testExitFailure
+	}
 	in.EnableModules(baseDir, []string{sm.Dir}, loadModuleProgram, installLibraries)
 	in.SetVendorRoot(module.FindVendorRoot("", baseDir))
 	if moduleContext {
@@ -288,14 +292,14 @@ func spliceTokens(base, overlay []lexer.Token) []lexer.Token {
 // runSingleTest runs one method and prints a single concise result line
 // (returning 0 on pass, 1 on fail). It is the per-test subprocess --isolated
 // fires: on failure the parent captures this one line as the test's message.
-// Unknown method names are rejected.
+// setUp and tearDown run around it. Unknown method names are rejected.
 func runSingleTest(in *interpreter.Interpreter, name string) int {
 	if !hasMethod(in, name) {
 		fmt.Fprintf(os.Stderr, "jennifer test: no function %q in the source file\n", name)
 		return testExitFailure
 	}
-	rec := timeCall(in, name)
-	failOnTaskErrors(in, &rec)
+	// The hooks run around the test as they do in process.
+	rec := runInProcessTest(in, name, hasMethod(in, "setUp"), hasMethod(in, "tearDown"))
 	if rec.Passed {
 		fmt.Printf("PASS %s (%d ms)\n", name, rec.Ms)
 		return testExitPass
@@ -507,6 +511,12 @@ func parseTestArgs(args []string) (testOptions, bool) {
 		return opts, false
 	}
 	opts.path = positionals[0]
+	// Each isolated test is a subprocess that reads the file again; stdin is
+	// read once, by this process.
+	if opts.isolated && opts.path == "-" {
+		fmt.Fprintln(os.Stderr, "jennifer test: --isolated cannot read the source from stdin (-); pass a file")
+		return opts, false
+	}
 	return opts, true
 }
 

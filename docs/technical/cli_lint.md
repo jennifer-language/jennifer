@@ -136,7 +136,9 @@ findings, never add them, so there is no conflict to resolve.
 **Imported modules.** `lint` resolves each `import` exactly as `run` does -
 relative to the linted file's directory, then the system module dir and any
 `-I DIR`, `@` decks under the vendor root - taking the same `--sysmoddir DIR`,
-`-I DIR` (repeatable) and `--vendor DIR` flags. Each resolved module is parsed
+`-I DIR` (repeatable) and `--vendor DIR` flags. A system module dir that does
+not exist (`--sysmoddir`, `JENNIFER_SYSMODDIR`) is refused, exit 2, as `run`
+refuses it. Each resolved module is parsed
 (`loadModuleProgram`, with its own requirement header checked) and handed to the
 checks in `Config.Modules`, keyed by the prefix the import binds, so `L109`,
 `L110`, `L111`, `L113` and `L114` check a call, literal or type into it against

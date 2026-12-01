@@ -61,7 +61,7 @@ PASS testGreeting (0 ms)
 | `--format=text`   | Human-readable, one line per test (default).                                                 |
 | `--format=tap`    | TAP version 14 - CI-friendly, with a YAML diagnostic block per failure.                       |
 | `--format=junit`  | JUnit XML - for CI dashboards that consume it.                                                |
-| `--isolated`      | Run each test in a fresh interpreter subprocess: clean state per test, coarser reporting (a pass/fail line, no in-process kind / position). |
+| `--isolated`      | Run each test in a fresh interpreter subprocess: clean state per test, coarser reporting (a pass/fail line, no in-process kind / position). `setUp` / `tearDown` run in the subprocess. Needs a file, not `-`. |
 | `--timeout=MS`    | With `--isolated`: a test still running after `MS` milliseconds is stopped and fails with kind `timeout`. Refused without `--isolated`, since a test in the shared interpreter cannot be stopped. |
 | `--allow-empty`   | Exit `0` when no test function is found (none by the `test*` convention, or none matching `--filter`). Without it an empty suite exits `2`. |
 | `--coverage[=FMT]`| Also report statement coverage: which executable positions in the tested file(s) ran. `text` (default) prints a per-file and total percentage plus the never-executed positions; `json` emits a machine-readable form. Runs in-process (so it overrides `--isolated`). |
@@ -169,8 +169,10 @@ executes for setup), then:
 - **Report** - `--format=text|tap|junit` via `testinglib.RenderReport`; the
   exit-code split above.
 - **`--isolated`** - `os.Executable()` re-invokes the binary as
-  `jennifer test --testing-single=METHOD FILE.j` (runs exactly one function,
-  prints a one-line result); the parent records the child's exit code and line.
+  `jennifer test --testing-single=METHOD FILE.j` (runs exactly one function
+  between `setUp` and `tearDown`, prints a one-line result); the parent records
+  the child's exit code and line. Each child reads the file again, so `-`
+  (stdin) is refused with `--isolated`.
 
 **Catchable builtin errors.** A Go builtin can raise a *catchable* Jennifer
 error with a custom `kind`: `builtinError` passes an `*ErrorSignal` /

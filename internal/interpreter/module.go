@@ -1032,6 +1032,9 @@ func (i *Interpreter) loadModule(importPath string, at parser.Node) (*loadedModu
 	sub.host = i.Host()                  // entry program, so meta.callMain reaches its handlers
 	sub.moduleNS = moduleStem(canonical) // stem, the display half of its own types' identity
 	sub.modulePath = canonical           // canonical path, the identity half
+	// The module writes and reads where the entry program does: `profile`
+	// moves program output to stderr, a test captures it in a buffer.
+	sub.Out, sub.Err, sub.In = i.Out, i.Err, i.In
 	// Under `jennifer profile` (profModules on), instrument the module too: share
 	// the entry program's collector so the module's statements record against
 	// their own file positions, and carry the flag onward so a module the module

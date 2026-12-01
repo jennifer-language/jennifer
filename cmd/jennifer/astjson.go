@@ -405,6 +405,53 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitNodeField(b, "body", v.Body, indent+1)
 		endObj(b, indent)
 
+	case *parser.FieldAssignStmt:
+		startObj(b, indent)
+		emitTypeAndPos(b, "FieldAssignStmt", v, indent+1)
+		emitNodeField(b, "target", v.Target, indent+1)
+		emitNodeField(b, "value", v.Value, indent+1)
+		endObj(b, indent)
+
+	case *parser.TryStmt:
+		startObj(b, indent)
+		emitTypeAndPos(b, "TryStmt", v, indent+1)
+		emitNodeField(b, "body", v.Body, indent+1)
+		emitStringField(b, "catchName", v.CatchName, indent+1)
+		emitNodeField(b, "catchBody", v.CatchBody, indent+1)
+		endObj(b, indent)
+
+	case *parser.ThrowStmt:
+		startObj(b, indent)
+		emitTypeAndPos(b, "ThrowStmt", v, indent+1)
+		emitNodeField(b, "value", v.Value, indent+1)
+		endObj(b, indent)
+
+	case *parser.StructLit:
+		startObj(b, indent)
+		emitTypeAndPos(b, "StructLit", v, indent+1)
+		if v.NS != "" {
+			emitStringField(b, "ns", v.NS, indent+1)
+		}
+		if v.Enum != "" {
+			emitStringField(b, "enum", v.Enum, indent+1)
+		}
+		emitStringField(b, "name", v.Name, indent+1)
+		emitLitFieldsField(b, "fields", v.Fields, indent+1)
+		endObj(b, indent)
+
+	case *parser.FieldAccessExpr:
+		startObj(b, indent)
+		emitTypeAndPos(b, "FieldAccessExpr", v, indent+1)
+		emitNodeField(b, "target", v.Target, indent+1)
+		emitStringField(b, "field", v.Field, indent+1)
+		endObj(b, indent)
+
+	case *parser.LenExpr:
+		startObj(b, indent)
+		emitTypeAndPos(b, "LenExpr", v, indent+1)
+		emitNodeField(b, "operand", v.Operand, indent+1)
+		endObj(b, indent)
+
 	default:
 		// Forward-compat: unknown node kind shows up as a small object with
 		// just its Go type name. We hit this if a new AST node lands without
@@ -573,6 +620,39 @@ func emitFieldsField(b *bytes.Buffer, key string, fields []parser.StructField, i
 		b.WriteString("{\n")
 		emitStringField(b, "name", f.Name, indent+2)
 		emitStringField(b, "type", f.Type.String(), indent+2)
+		trimTrailingComma(b)
+		writeIndent(b, indent+1)
+		b.WriteByte('}')
+		if i < len(fields)-1 {
+			b.WriteString(",\n")
+		} else {
+			b.WriteByte('\n')
+		}
+	}
+	writeIndent(b, indent)
+	b.WriteString("],\n")
+}
+
+// emitLitFieldsField renders a struct or enum literal's fields as name/value
+// pairs with their positions.
+func emitLitFieldsField(b *bytes.Buffer, key string, fields []parser.StructLitField, indent int) {
+	writeIndent(b, indent)
+	fmt.Fprintf(b, "%q: ", key)
+	if len(fields) == 0 {
+		b.WriteString("[],\n")
+		return
+	}
+	b.WriteString("[\n")
+	for i, f := range fields {
+		writeIndent(b, indent+1)
+		b.WriteString("{\n")
+		emitStringField(b, "name", f.Name, indent+2)
+		if f.File != "" {
+			emitStringField(b, "file", f.File, indent+2)
+		}
+		emitField(b, "line", strconv.Itoa(f.Line), indent+2)
+		emitField(b, "col", strconv.Itoa(f.Col), indent+2)
+		emitNodeField(b, "value", f.Expr, indent+2)
 		trimTrailingComma(b)
 		writeIndent(b, indent+1)
 		b.WriteByte('}')

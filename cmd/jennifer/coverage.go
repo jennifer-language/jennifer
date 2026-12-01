@@ -36,6 +36,7 @@ func statementPositions(prog *parser.Program) (map[profile.Position]struct{}, ma
 	}
 	var visitStmt func(s parser.Stmt)
 	var visitBlock func(b *parser.Block)
+	var visitExpr func(e parser.Expr)
 	visitBlock = func(b *parser.Block) {
 		if b == nil {
 			return
@@ -44,28 +45,112 @@ func statementPositions(prog *parser.Program) (map[profile.Position]struct{}, ma
 			visitStmt(s)
 		}
 	}
+	visitExprs := func(es ...parser.Expr) {
+		for _, e := range es {
+			visitExpr(e)
+		}
+	}
+	// visitExpr finds the spawn bodies inside an expression: their
+	// statements run (on the task's goroutine) and count like any other.
+	visitExpr = func(e parser.Expr) {
+		switch ex := e.(type) {
+		case *parser.SpawnExpr:
+			for _, s := range ex.Body {
+				visitStmt(s)
+			}
+		case *parser.BinaryExpr:
+			visitExprs(ex.Left, ex.Right)
+		case *parser.UnaryExpr:
+			visitExpr(ex.Operand)
+		case *parser.LenExpr:
+			visitExpr(ex.Operand)
+		case *parser.CallExpr:
+			visitExprs(ex.Args...)
+		case *parser.QualifiedCallExpr:
+			visitExprs(ex.Args...)
+		case *parser.CallValueExpr:
+			visitExpr(ex.Callee)
+			visitExprs(ex.Args...)
+		case *parser.IndexExpr:
+			visitExprs(ex.Target, ex.Index)
+		case *parser.SliceExpr:
+			visitExprs(ex.Target, ex.Lo, ex.Hi)
+		case *parser.RangeExpr:
+			visitExprs(ex.Lo, ex.Hi)
+		case *parser.FieldAccessExpr:
+			visitExpr(ex.Target)
+		case *parser.ListLit:
+			visitExprs(ex.Elements...)
+		case *parser.MapLit:
+			visitExprs(ex.Keys...)
+			visitExprs(ex.Values...)
+		case *parser.StructLit:
+			for _, f := range ex.Fields {
+				visitExpr(f.Expr)
+			}
+		case *parser.InterpStringExpr:
+			for _, p := range ex.Parts {
+				visitExpr(p.Expr)
+			}
+		}
+	}
 	visitStmt = func(s parser.Stmt) {
 		if s == nil {
 			return
 		}
 		add(s) // execStmt records the position of every statement it runs
 		switch st := s.(type) {
+		case *parser.DefineStmt:
+			visitExpr(st.InitExpr)
+		case *parser.AssignStmt:
+			visitExpr(st.Value)
+		case *parser.IndexAssignStmt:
+			visitExprs(st.Target, st.Value)
+		case *parser.AppendStmt:
+			visitExprs(st.Target, st.Value)
+		case *parser.FieldAssignStmt:
+			visitExprs(st.Target, st.Value)
+		case *parser.ExprStmt:
+			visitExpr(st.Expr)
+		case *parser.ReturnStmt:
+			visitExpr(st.Value)
+		case *parser.ThrowStmt:
+			visitExpr(st.Value)
+		case *parser.ExitStmt:
+			visitExpr(st.Code)
+		case *parser.DeferStmt:
+			visitExpr(st.Call)
 		case *parser.IfStmt:
+			visitExpr(st.Cond)
 			visitBlock(st.Then)
-			for _, b := range st.ElseIfBodies {
+			for k, b := range st.ElseIfBodies {
+				visitExpr(st.ElseIfs[k])
 				visitBlock(b)
 			}
 			visitBlock(st.Else)
+		case *parser.MatchStmt:
+			visitExpr(st.Subject)
+			for _, arm := range st.Arms {
+				if arm.Variant == "" {
+					visitExprs(arm.Values...)
+				}
+				visitBlock(arm.Body)
+			}
+			visitBlock(st.Else)
 		case *parser.WhileStmt:
+			visitExpr(st.Cond)
 			visitBlock(st.Body)
 		case *parser.ForStmt:
 			visitStmt(st.Init) // execFor runs init / step through execStmt too
 			visitStmt(st.Step)
+			visitExpr(st.Cond)
 			visitBlock(st.Body)
 		case *parser.ForEachStmt:
+			visitExpr(st.Coll)
 			visitBlock(st.Body)
 		case *parser.RepeatStmt:
 			visitBlock(st.Body)
+			visitExpr(st.Cond)
 		case *parser.TryStmt:
 			visitBlock(st.Body)
 			visitBlock(st.CatchBody)
@@ -98,9 +183,8 @@ type fileCoverage struct {
 // it as `text` (default) or `json`.
 func renderCoverage(prog *parser.Program, hits map[profile.Position]int64, format string) (string, error) {
 	total, files := statementPositions(prog)
-	// Union in hit positions in the tested files (e.g. spawn-body statements
-	// the static walk does not enter): they ran, so they are covered members of
-	// the denominator.
+	// Union in hit positions in the tested files that the static walk did not
+	// list: they ran, so they are covered members of the denominator.
 	for p := range hits {
 		if files[p.File] {
 			total[p] = struct{}{}

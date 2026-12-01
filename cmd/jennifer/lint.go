@@ -45,6 +45,12 @@ func runLint(args []string) int {
 		lintUsage(os.Stdout)
 		return lintExitClean
 	}
+	// A module dir that is not there would silently turn off every check
+	// into imported modules; refuse it as `run` does.
+	if err := module.ResolveSysmoddir(opts.sysmoddir, os.Getenv).Validate(os.Stat); err != nil {
+		fmt.Fprintf(os.Stderr, "jennifer lint: %v\n", err)
+		return lintExitFailure
+	}
 	// Compute findings per file, then emit. `--format=json` aggregates every
 	// file's findings into ONE array - a stream of per-file `[...]` documents
 	// is not valid JSON - while human and github stream per file (line-oriented
