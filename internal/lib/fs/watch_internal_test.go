@@ -89,7 +89,7 @@ func TestWatcherDetectsChange(t *testing.T) {
 	}
 
 	w := &watcher{root: dir, events: make(chan watchEvent, watchBuffer), done: make(chan struct{})}
-	go w.run(20 * time.Millisecond)
+	go w.run(20*time.Millisecond, scanTree(dir))
 	defer w.stop()
 
 	// Let the initial snapshot settle, then modify the file.

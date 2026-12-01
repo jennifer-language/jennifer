@@ -793,6 +793,10 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	// The read lock first, then the reader: a read that timed out may have
+	// replaced s.r to put back what it took (pushBack).
+	s.readMu.Lock()
+	defer s.readMu.Unlock()
 	s.mu.Lock()
 	r := s.r
 	c := s.c
@@ -807,8 +811,6 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	var out []byte
 	tmp := make([]byte, 32*1024)
-	s.readMu.Lock()
-	defer s.readMu.Unlock()
 	w := watchCancel(ctx, c)
 	if idle > 0 || w != nil {
 		// The idle re-arm below (or a cancel) overwrites the conn's read
@@ -816,7 +818,7 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		// none) on every exit so a later plain read doesn't inherit a stale
 		// deadline and spuriously time out. Same restore contract as the eof
 		// probe. Deferred first, so it runs after the watch has stopped.
-		defer func() { _ = c.SetReadDeadline(userDeadline) }()
+		defer s.restoreReadDeadline(c)
 	}
 	defer w.stop()
 	arm := idleArmer(c, w, idle, userDeadline)
@@ -843,6 +845,9 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 				s.mu.Unlock()
 				return interpreter.BytesVal(out), nil
 			}
+			// A timeout leaves the stream where it was: what was read goes
+			// back in front of the next read.
+			s.pushBack(r, out)
 			return interpreter.Null(), failure(ctx, "net.readAll", "read", rerr)
 		}
 	}
@@ -887,6 +892,8 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	s.readMu.Lock() // before reading s.r, as in readAll
+	defer s.readMu.Unlock()
 	s.mu.Lock()
 	r := s.r
 	c := s.c
@@ -895,14 +902,12 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if idleMs > 0 {
 		idle = clampMillis(idleMs)
 	}
-	s.readMu.Lock()
-	defer s.readMu.Unlock()
 	w := watchCancel(ctx, c)
 	if idle > 0 || w != nil {
 		// Restore the net.setReadDeadline deadline (zero when none) on every exit,
 		// as in readAll: the per-chunk idle re-arm (or a cancel) must not leak
 		// into later reads on this conn.
-		defer func() { _ = c.SetReadDeadline(userDeadline) }()
+		defer s.restoreReadDeadline(c)
 	}
 	arm := idleArmer(c, w, idle, userDeadline)
 	// The buffer grows with the bytes that arrive, so a wire-derived n from a
@@ -918,6 +923,9 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			s.mu.Unlock()
 			return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("net.readN: connection closed after %d of %d bytes", len(buf), n))
 		}
+		// A timeout leaves the stream where it was: the part of the frame
+		// that arrived goes back in front of the next read.
+		s.pushBack(r, buf)
 		return interpreter.Null(), failure(ctx, "net.readN", "read", rerr)
 	}
 	return interpreter.BytesVal(buf), nil
@@ -1108,12 +1116,12 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// Snapshot the reader pointer under the lock (a concurrent startTLS may
 	// swap it); do the blocking read outside the lock so net.setReadDeadline can
 	// still interrupt it.
+	s.readMu.Lock() // before reading s.r, as in readAll
 	s.mu.Lock()
 	r := s.r
 	c := s.c
 	idle, userDeadline := s.idle, s.deadline
 	s.mu.Unlock()
-	s.readMu.Lock()
 	w := watchCancel(ctx, c)
 	// An idle timeout arms the deadline for this read (one underlying read at
 	// most) and the setReadDeadline one is restored after it, before readMu
@@ -1126,12 +1134,12 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	read, rerr := r.Read(buf)
 	if w.stop() {
-		_ = c.SetReadDeadline(userDeadline)
+		s.restoreReadDeadline(c)
 		s.readMu.Unlock()
 		return interpreter.Null(), interpreter.ErrTaskCancelled()
 	}
 	if armed {
-		_ = c.SetReadDeadline(userDeadline)
+		s.restoreReadDeadline(c)
 	}
 	s.readMu.Unlock()
 	if rerr != nil {
@@ -1235,11 +1243,39 @@ func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error
 	} else {
 		s.writeDeadline = when
 	}
+	// Armed under mu, as restoreReadDeadline re-arms it, so the last one set
+	// is the one on the connection.
+	derr := armDeadline(c, when, kind)
 	s.mu.Unlock()
-	if derr := armDeadline(c, when, kind); derr != nil {
+	if derr != nil {
 		return interpreter.Null(), fmt.Errorf("%s: %v", fnName, derr)
 	}
 	return interpreter.Null(), nil
+}
+
+// restoreReadDeadline re-arms the read deadline net.setReadDeadline set (zero
+// when none) after a read armed its own. It reads the deadline now, under mu,
+// not when the read began: a task may have set a new one meanwhile.
+func (s *connState) restoreReadDeadline(c stdnet.Conn) {
+	s.mu.Lock()
+	_ = c.SetReadDeadline(s.deadline)
+	s.mu.Unlock()
+}
+
+// pushBack puts the bytes a read took before it timed out back in front of
+// the stream, so the next read sees them again (a poll-with-timeout loop must
+// not lose the start of a frame). The caller holds readMu and r is s.r; the
+// replacement reader holds those bytes, then what r had buffered, then the
+// connection.
+func (s *connState) pushBack(r *bufio.Reader, taken []byte) {
+	if len(taken) == 0 {
+		return
+	}
+	buffered, _ := r.Peek(r.Buffered())
+	data := append(append([]byte(nil), taken...), buffered...)
+	s.mu.Lock()
+	s.r = bufio.NewReader(io.MultiReader(bytes.NewReader(data), s.c))
+	s.mu.Unlock()
 }
 
 // setReadDeadlineFn arms or clears a read-only deadline: the poll-with-timeout
@@ -1332,7 +1368,6 @@ func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		s.mu.Unlock()
 		return interpreter.BoolVal(true), nil
 	}
-	r, c := s.r, s.c
 	s.mu.Unlock()
 	// If another task is blocked in readBytes right now, answer "not EOF"
 	// without touching the reader at all: bufio.Reader is not
@@ -1342,6 +1377,9 @@ func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if !s.readMu.TryLock() {
 		return interpreter.BoolVal(false), nil
 	}
+	s.mu.Lock()
+	r, c := s.r, s.c
+	s.mu.Unlock()
 	// Buffered data means definitely not EOF, decided without any I/O.
 	if r.Buffered() > 0 {
 		s.readMu.Unlock()
@@ -1355,12 +1393,9 @@ func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// window) or a timeout ("no data yet", not EOF) on an open, idle
 	// connection. Afterwards the deadline armed via net.setReadDeadline (if any)
 	// is restored.
-	s.mu.Lock()
-	userDeadline := s.deadline
-	s.mu.Unlock()
 	_ = c.SetReadDeadline(time.Now().Add(eofProbeTimeout))
 	_, peekErr := r.Peek(1)
-	_ = c.SetReadDeadline(userDeadline)
+	s.restoreReadDeadline(c)
 	s.readMu.Unlock()
 	if errors.Is(peekErr, io.EOF) {
 		s.mu.Lock()

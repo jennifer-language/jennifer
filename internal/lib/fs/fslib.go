@@ -30,6 +30,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"syscall"
+	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -480,7 +482,7 @@ func existsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if statErr == nil {
 		return interpreter.BoolVal(true), nil
 	}
-	if os.IsNotExist(statErr) {
+	if missing(statErr) {
 		return interpreter.BoolVal(false), nil
 	}
 	// Permission denied and other unusual errors get surfaced. Users
@@ -498,7 +500,7 @@ func isFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	info, statErr := os.Stat(path)
 	if statErr != nil {
-		if os.IsNotExist(statErr) {
+		if missing(statErr) {
 			return interpreter.BoolVal(false), nil
 		}
 		return interpreter.Null(), fmt.Errorf("fs.isFile: %s: %s", path, osErr(statErr, path))
@@ -516,7 +518,7 @@ func isDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	info, statErr := os.Stat(path)
 	if statErr != nil {
-		if os.IsNotExist(statErr) {
+		if missing(statErr) {
 			return interpreter.BoolVal(false), nil
 		}
 		return interpreter.Null(), fmt.Errorf("fs.isDir: %s: %s", path, osErr(statErr, path))
@@ -528,7 +530,12 @@ func isDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // `path` is what the caller passed in (or, for walk entries, the joined
 // absolute-ish path used to reach the entry). Size is -1 for directories
 // so callers can't accidentally interpret it as "empty directory."
-func makeStat(path string, info os.FileInfo) Value {
+func makeStat(fn, path string, info os.FileInfo) (Value, error) {
+	// UnixNano is undefined outside about 1678..2262 and wraps silently.
+	mt := info.ModTime()
+	if mt.Before(minNanoTime) || mt.After(maxNanoTime) {
+		return interpreter.Null(), dataerr.New(dataKind, "%s: %s: modification time %s is outside the range mtimeNanos holds (years 1678 to 2262)", fn, path, mt.UTC().Format(time.RFC3339))
+	}
 	size := info.Size()
 	if info.IsDir() {
 		size = -1
@@ -537,9 +544,21 @@ func makeStat(path string, info os.FileInfo) Value {
 		{Name: "path", Value: interpreter.StringVal(path)},
 		{Name: "size", Value: interpreter.IntVal(size)},
 		{Name: "isDir", Value: interpreter.BoolVal(info.IsDir())},
-		{Name: "mtimeNanos", Value: interpreter.IntVal(info.ModTime().UnixNano())},
+		{Name: "mtimeNanos", Value: interpreter.IntVal(mt.UnixNano())},
 		{Name: "mode", Value: interpreter.IntVal(unixMode(info.Mode()))},
-	})
+	}), nil
+}
+
+// The modification times an int64 of nanoseconds since 1970 holds.
+var (
+	minNanoTime = time.Unix(0, math.MinInt64)
+	maxNanoTime = time.Unix(0, math.MaxInt64)
+)
+
+// missing reports whether a stat error means the path does not resolve: no
+// such entry, or a component of it that is not a directory (`file.txt/x`).
+func missing(err error) bool {
+	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
 }
 
 func statFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
@@ -554,7 +573,7 @@ func statFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if statErr != nil {
 		return interpreter.Null(), fmt.Errorf("fs.stat: %s: %s", path, osErr(statErr, path))
 	}
-	return makeStat(path, info), nil
+	return makeStat("fs.stat", path, info)
 }
 
 // chmodFn sets a file's permission bits: fs.chmod(path, mode). mode is the
@@ -763,6 +782,9 @@ func readNames(fn, path string) ([]string, error) {
 	if readErr != nil {
 		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(readErr, path))
 	}
+	if len(entries) > limits.MaxSplitParts {
+		return nil, limits.Capf("%s: %s holds more than %d entries", fn, path, limits.MaxSplitParts)
+	}
 	names := make([]string, len(entries))
 	for i, e := range entries {
 		names[i] = e.Name()
@@ -861,6 +883,9 @@ func walkTree(fn, path string) ([]walkEntry, error) {
 				return werr
 			}
 			if info != nil && info.IsDir() {
+				if len(results) >= limits.MaxSplitParts {
+					return errWalkCap
+				}
 				results = append(results, walkEntry{walkReported(path, walkRoot, p), info})
 			}
 			return nil
@@ -872,14 +897,25 @@ func walkTree(fn, path string) ([]walkEntry, error) {
 		if info.Mode()&os.ModeSymlink != 0 {
 			return nil
 		}
+		// A list one entry per file: capped as io.readLines caps its lines,
+		// so a huge tree is a catchable "limit", not memory without bound.
+		if len(results) >= limits.MaxSplitParts {
+			return errWalkCap
+		}
 		results = append(results, walkEntry{walkReported(path, walkRoot, p), info})
 		return nil
 	})
+	if walkErr == errWalkCap {
+		return nil, limits.Capf("%s: %s holds more than %d entries", fn, path, limits.MaxSplitParts)
+	}
 	if walkErr != nil {
 		return nil, fmt.Errorf("%s: %s: %s", fn, path, osErr(walkErr, path, walkRoot))
 	}
 	return results, nil
 }
+
+// errWalkCap stops walkTree's walk at limits.MaxSplitParts entries.
+var errWalkCap = errors.New("walk cap")
 
 // walkFn implements fs.walk(path) -> list of fs.Stat. A path that is not
 // valid UTF-8 throws kind "fs" (fs.walkBytes reads any).
@@ -900,7 +936,11 @@ func walkFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		if err := checkName("fs.walk", path, "entry", e.path, "fs.walkBytes"); err != nil {
 			return interpreter.Null(), err
 		}
-		results[i] = makeStat(e.path, e.info)
+		st, err := makeStat("fs.walk", e.path, e.info)
+		if err != nil {
+			return interpreter.Null(), err
+		}
+		results[i] = st
 	}
 	statType := parser.NamespacedStructType(LibraryName, "Stat")
 	return interpreter.ListVal(statType, results), nil
@@ -922,7 +962,10 @@ func walkBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	results := make([]Value, len(entries))
 	for i, e := range entries {
-		st := makeStat(e.path, e.info)
+		st, err := makeStat("fs.walkBytes", e.path, e.info)
+		if err != nil {
+			return interpreter.Null(), err
+		}
 		fields := append([]interpreter.StructField(nil), st.Fields()...)
 		fields[0].Value = interpreter.BytesVal([]byte(e.path))
 		results[i] = interpreter.NamespacedStructVal(LibraryName, "StatBytes", fields)

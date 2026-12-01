@@ -87,7 +87,8 @@ def struct fs.Stat {
 `fs.StatBytes` (from `fs.walkBytes`) has the same fields with `path as bytes`.
 
 `mtimeNanos` is an `int`, not a `time.Time`, which keeps `fs`
-independent of the `time` library. Converting is one line:
+independent of the `time` library. It holds the years 1678 to 2262; a file
+time outside them is an error of kind `"fs"`. Converting is one line:
 
 ```jennifer
 use fs;
@@ -182,9 +183,9 @@ mode string would hide the recursive intent at the call site).
 | `fs.removeAll(path)`    | `null`            | Recursive delete. Explicit second verb.                        |
 | `fs.rename(old, new)`   | `null`            | Same-filesystem rename; cross-fs is a boundary error. An existing **file** at `new` is replaced, atomically on Linux / macOS (POSIX `rename(2)`): the write-temp-then-rename way to save a config or certificate with no window where the file is missing. Replacing a directory errors. |
 | `fs.syncDir(path)`      | `null`            | Flush the directory's entries to the storage device (open read-only, `fsync`), so a file created, renamed or removed in it survives a crash. A path that is not a directory errors. A no-op on Windows (no directory flush). See [Durable replace](#durable-replace). |
-| `fs.list(path)`         | `list of string`  | Sorted entry names. Non-recursive. A name that is not valid UTF-8 throws kind `"fs"`. |
+| `fs.list(path)`         | `list of string`  | Sorted entry names. Non-recursive. A name that is not valid UTF-8 throws kind `"fs"`. More than 4,194,304 entries (262,144 on `jennifer-tiny`) throws kind `"limit"`, as for `fs.walk`. |
 | `fs.listBytes(path)`    | `list of bytes`   | `fs.list` with each name as `bytes`, whatever the filesystem holds. |
-| `fs.walk(path)`         | `list of fs.Stat` | Depth-first, sorted, includes `path` itself as the first entry. Skips symlinks below the root (a symlinked root is followed). An unreadable directory below the root is listed but not descended into; an unreadable root is an error. A path that is not valid UTF-8 throws kind `"fs"`. |
+| `fs.walk(path)`         | `list of fs.Stat` | Depth-first, sorted, includes `path` itself as the first entry. Skips symlinks below the root (a symlinked root is followed). An unreadable directory below the root is listed but not descended into; an unreadable root is an error. A path that is not valid UTF-8 throws kind `"fs"`. More than 4,194,304 entries (262,144 on `jennifer-tiny`) throws kind `"limit"`. |
 | `fs.walkBytes(path)`    | `list of fs.StatBytes` | `fs.walk` with each path as `bytes`: `fs.StatBytes` is `fs.Stat` with `path as bytes`. |
 
 Linux filesystems store any byte but `/` and NUL in a name. `list`, `walk`,
@@ -209,7 +210,8 @@ fs.removeAll("build/output/cache");       # explicit intent
 return its **path** (not an open handle), for use with the ordinary path-based
 verbs. Creation is atomic (the OS reserves the name, so two concurrent callers
 never collide) and restrictive (`0600` for a file, `0700` for a directory), so
-scratch data holding secrets is not world-readable.
+scratch data holding secrets is not world-readable. `prefix` and `suffix` may
+not contain a path separator, NUL or `*`.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
@@ -274,8 +276,8 @@ Unknown mode strings error with the known set listed.
 | Call                       | Returns    | Notes                                                                     |
 | -------------------------- | ---------- | ------------------------------------------------------------------------- |
 | `fs.open(path, mode)`      | `fs.File`  | Opens per the mode string.                                                |
-| `fs.close($f)`             | `null`     | Removes the handle from the registry; later ops on the id throw kind `"closed"`. A second `close` does nothing. |
-| `fs.readLine($f)`          | `string`   | One line; `\r\n` / `\n` stripped. Errors on EOF; check `fs.eof` first. A line over 256 MiB (32 MiB on `jennifer-tiny`) is an error. An invalid UTF-8 line is consumed and is an error with the offset in the line; use `fs.readBytes($f, n)` for binary data. |
+| `fs.close($f)`             | `null`     | Removes the handle from the registry; later ops on the id throw kind `"closed"`. A second `close` does nothing. A read another task is blocked in (a pipe with no data) ends with kind `"closed"`. |
+| `fs.readLine($f)`          | `string`   | One line; `\r\n` / `\n` stripped (a `\r` ending an unterminated last line is data and stays). Errors on EOF; check `fs.eof` first. A line over 256 MiB (32 MiB on `jennifer-tiny`) is an error. An invalid UTF-8 line is consumed and is an error with the offset in the line; use `fs.readBytes($f, n)` for binary data. |
 | `fs.readChars($f, n)`      | `string`   | Up to `n` runes, UTF-8 decoded. Partial result on EOF, sticky-EOF flip. `n` above 64 Mi (8 Mi on `jennifer-tiny`) is an error. An invalid byte is an error with its offset in this call's read (bytes before it consumed); use `fs.readBytes($f, n)` for binary data. |
 | `fs.readBytes($f, n)`      | `bytes`    | Up to `n` bytes, `n` <= 256 MiB (32 MiB on `jennifer-tiny`); the buffer grows with the data read. Partial result on EOF, sticky-EOF flip. |
 | `fs.writeString($f, s)`    | `null`     | Read-mode handle errors.                                                  |
@@ -403,7 +405,7 @@ other work (a dev server rebuilding on save, a live reloader).
 | ------------------------ | ------------ | ---------------------------------------------------------------------------- |
 | `fs.watch(path)`         | `fs.Watcher` | Watch a file, or a directory recursively. Default poll ~300 ms.              |
 | `fs.watchWith(path, fs.WatchOptions)` | `fs.Watcher` | Same, polling every `WatchOptions.intervalMs`: `0` is the ~300 ms default, otherwise at least 20 and small enough to fit a duration (a smaller, negative or larger value is a catchable error). |
-| `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released). |
+| `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released). A changed path that is not valid UTF-8 throws kind `"fs"` (the event is consumed). The baseline the changes are measured against is taken before `fs.watch` returns. |
 | `fs.hasEvent($w)`        | `bool`       | Whether an event is queued (non-blocking peek).                              |
 | `fs.close($w)`           | `null`       | Stop the watcher. `fs.close` is polymorphic over `fs.File` and `fs.Watcher`. |
 

@@ -207,14 +207,24 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	delete(handles, id)
 	handlesMu.Unlock()
-	h.mu.Lock()
-	defer h.mu.Unlock()
+	// Closed without h.mu: a read blocked on a pipe holds it for as long as it
+	// waits, and closing the file is what wakes that read (it then fails with
+	// kind "closed"). os.File.Close is safe beside a read in progress.
 	if h.f != nil {
 		if cerr := h.f.Close(); cerr != nil {
 			return interpreter.Null(), fmt.Errorf("fs.close: %s: %s", h.path, osErr(cerr, h.path))
 		}
 	}
 	return interpreter.Null(), nil
+}
+
+// handleErr is the error of an I/O call on h: kind "closed" when fs.close
+// closed the file while the call was in progress, else the OS error.
+func handleErr(fn string, h *handleState, err error) error {
+	if errors.Is(err, os.ErrClosed) {
+		return interpreter.KindedError("closed", fmt.Sprintf("%s: %s: the file was closed", fn, h.path))
+	}
+	return fmt.Errorf("%s: %s: %s", fn, h.path, osErr(err, h.path))
 }
 
 // syncFn implements fs.sync(fs.File): flush the file's written data all the way
@@ -240,7 +250,7 @@ func syncFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	if serr := h.f.Sync(); serr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.sync: %s: %s", h.path, osErr(serr, h.path))
+		return interpreter.Null(), handleErr("fs.sync", h, serr)
 	}
 	return interpreter.Null(), nil
 }
@@ -282,7 +292,7 @@ func readLineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), limits.Capf("fs.readLine: %s: line exceeds the %d-byte limit", h.path, maxLineBytes)
 	}
 	if rerr != nil && !errors.Is(rerr, io.EOF) {
-		return interpreter.Null(), fmt.Errorf("fs.readLine: %s: %s", h.path, osErr(rerr, h.path))
+		return interpreter.Null(), handleErr("fs.readLine", h, rerr)
 	}
 	line := string(raw)
 	if errors.Is(rerr, io.EOF) {
@@ -299,10 +309,12 @@ func readLineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return interpreter.StringVal(stripTrailingNewline(line)), nil
 }
 
-// stripTrailingNewline handles both LF and CRLF terminators.
+// stripTrailingNewline removes an LF or CRLF terminator. A CR without an LF
+// after it (an unterminated last line ending in CR) is data and stays.
 func stripTrailingNewline(s string) string {
-	s = strings.TrimSuffix(s, "\n")
-	s = strings.TrimSuffix(s, "\r")
+	if t, ok := strings.CutSuffix(s, "\n"); ok {
+		return strings.TrimSuffix(t, "\r")
+	}
 	return s
 }
 
@@ -341,7 +353,7 @@ func readCharsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 				h.sticky = true
 				break
 			}
-			return interpreter.Null(), fmt.Errorf("fs.readChars: %s: %s", h.path, osErr(rerr, h.path))
+			return interpreter.Null(), handleErr("fs.readChars", h, rerr)
 		}
 		// U+FFFD with size 1 is an invalid byte; a genuine U+FFFD in the file
 		// decodes with size 3 and is valid content.
@@ -396,7 +408,7 @@ func readBytesDispatchFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error
 			h.sticky = true
 			return interpreter.BytesVal(buf), nil
 		}
-		return interpreter.Null(), fmt.Errorf("fs.readBytes: %s: %s", h.path, osErr(rerr, h.path))
+		return interpreter.Null(), handleErr("fs.readBytes", h, rerr)
 	}
 	return interpreter.BytesVal(buf), nil
 }
@@ -438,7 +450,7 @@ func writeHandleStringFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) 
 		return interpreter.Null(), err
 	}
 	if _, werr := h.f.WriteString(args[1].Str()); werr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.writeString: %s: %s", h.path, osErr(werr, h.path))
+		return interpreter.Null(), handleErr("fs.writeString", h, werr)
 	}
 	return interpreter.Null(), nil
 }
@@ -467,7 +479,7 @@ func writeHandleBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	if _, werr := h.f.Write(args[1].Bytes()); werr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.writeBytes: %s: %s", h.path, osErr(werr, h.path))
+		return interpreter.Null(), handleErr("fs.writeBytes", h, werr)
 	}
 	return interpreter.Null(), nil
 }
@@ -537,7 +549,7 @@ func seekFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), fmt.Errorf(`fs.seek: fs.File %q was opened in mode "append", which always writes at the end; open with mode "write" to write at an offset`, h.path)
 	}
 	if _, serr := h.f.Seek(off, io.SeekStart); serr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.seek: %s: %s", h.path, osErr(serr, h.path))
+		return interpreter.Null(), handleErr("fs.seek", h, serr)
 	}
 	if h.reader != nil {
 		h.reader.Reset(h.f)
@@ -573,7 +585,7 @@ func tellFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	pos, serr := h.f.Seek(0, whence)
 	if serr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.tell: %s: %s", h.path, osErr(serr, h.path))
+		return interpreter.Null(), handleErr("fs.tell", h, serr)
 	}
 	if h.reader != nil {
 		pos -= int64(h.reader.Buffered())

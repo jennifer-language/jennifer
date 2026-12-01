@@ -209,6 +209,9 @@ func checkWatchInterval(fn string, ms int64) (int64, error) {
 
 // startWatcher registers a watcher on path and starts its poll loop.
 func startWatcher(path string, intervalMs int64) (Value, error) {
+	// The baseline is taken before fs.watch returns, so a change the program
+	// makes right after the call is a change against it, not part of it.
+	snap := scanTree(path)
 	watchMu.Lock()
 	if len(watchers) >= maxWatchers {
 		watchMu.Unlock()
@@ -224,7 +227,7 @@ func startWatcher(path string, intervalMs int64) (Value, error) {
 	watchers[id] = w
 	watchMu.Unlock()
 
-	go w.run(time.Duration(intervalMs) * time.Millisecond)
+	go w.run(time.Duration(intervalMs)*time.Millisecond, snap)
 	return makeWatcher(id), nil
 }
 
@@ -256,6 +259,11 @@ func watchNextFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// pull loop can be released by fs.close from another task).
 	select {
 	case e := <-w.events:
+		// A path that is not valid UTF-8 is refused as fs.list refuses the
+		// name (M29.50); the event is consumed.
+		if err := checkName("fs.next", w.root, "path", e.path, ""); err != nil {
+			return interpreter.Null(), err
+		}
 		return makeEvent(e), nil
 	case <-w.done:
 		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("fs.next: fs.Watcher id %d was closed", id))
@@ -294,8 +302,9 @@ func closeWatcher(id int64) error {
 }
 
 // run is the poll loop: every `interval`, re-scan the tree, diff against the
-// last snapshot, and deliver the change events.
-func (w *watcher) run(interval time.Duration) {
+// last snapshot (the first one taken by startWatcher), and deliver the change
+// events.
+func (w *watcher) run(interval time.Duration, snap map[string]snapEntry) {
 	// Defence in depth: the interpreter has no top-level recover, so any panic on
 	// this goroutine would crash the whole process. Convert one into a clean stop
 	// (fs.next / hasEvent then report the watcher closed) rather than a crash. The
@@ -306,7 +315,6 @@ func (w *watcher) run(interval time.Duration) {
 			w.stop()
 		}
 	}()
-	snap := scanTree(w.root)
 	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
