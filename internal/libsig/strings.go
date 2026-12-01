@@ -26,6 +26,7 @@ replace(string, string, string) string
 replicate(string, int) string
 split(string, string) list of string
 chars(string) list of string
+graphemes(string) list of string
 join(list of string, string?) string
 `)
 }

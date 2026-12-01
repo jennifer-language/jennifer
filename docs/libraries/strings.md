@@ -60,6 +60,7 @@ io.printf("%s\n", "hello"[1..4]);                      # "ell" (a slice)
 | `strings.replicate(s, n)`                     | string         | `n` copies concatenated; `n` must be non-negative         |
 | `strings.split(s, sep)`                       | list of string | Split on a non-empty separator; preserves empty segments. More than 4194304 parts (262144 on `jennifer-tiny`) is an error |
 | `strings.chars(s)`                            | list of string | One single-rune string per Unicode code point; same part limit as `split` |
+| `strings.graphemes(s)`                        | list of string | The extended grapheme clusters of Unicode UAX #29 (Unicode 17.0.0): the user-perceived characters; same part limit as `split` |
 | `strings.join(parts[, sep])`                  | string         | Concatenate a `list of string` with `sep` between entries; Without `sep` the parts are joined with `""`, as `binary.join` does. A result over 256 MiB (32 MiB on `jennifer-tiny`) is an error |
 
 `strings.split` and `strings.chars` complement each other: use
@@ -67,6 +68,22 @@ io.printf("%s\n", "hello"[1..4]);                      # "ell" (a slice)
 point), `strings.split(s, sep)` to break on a delimiter substring.
 `strings.join` is the inverse of `strings.split` for any non-empty
 separator: `strings.join(strings.split(s, sep), sep) == s`.
+
+A rune is not always what a reader sees as one character. "é" written as `e`
+plus U+0301 is 3 bytes, 2 runes and 1 grapheme; 👍🏽 is 8 bytes, 2 runes and 1
+grapheme; a flag is two regional indicators; a family emoji is several people
+joined by U+200D. `strings.graphemes(s)` splits into these clusters, so
+`len(strings.graphemes(s))` is the length a reader counts, and reversing or
+cutting the list keeps each character whole:
+
+```jennifer
+def s as string init "noe\u0308l 🇩🇪";
+io.printf("%d %d\n", len(strings.chars($s)), len(strings.graphemes($s)));   # 8 6
+io.printf("%s\n", strings.join(lists.reverse(strings.graphemes($s))));      # 🇩🇪 lëon
+```
+
+The break rules follow Unicode 17.0.0, the version of Go's `unicode` package
+the interpreter is built with.
 
 ## Indexing rules
 

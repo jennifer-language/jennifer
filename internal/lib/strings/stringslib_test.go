@@ -282,6 +282,10 @@ func TestSplitCharsJoin(t *testing.T) {
 	if got := listStrs(chars); len(got) != 5 || got[1] != "é" {
 		t.Errorf("chars: got %q", got)
 	}
+	// graphemes: one entry per user-perceived character (M30.19)
+	if got := listStrs(callFn(t, in, "graphemes", sv("noe\u0308l 🇩🇪"))); len(got) != 6 || got[2] != "e\u0308" || got[5] != "🇩🇪" {
+		t.Errorf("graphemes: got %q", got)
+	}
 	// join is the inverse of split for a non-empty separator
 	if got := callFn(t, in, "join", parts, sv(",")).Str(); got != "a,,b" {
 		t.Errorf("join(split(...)): got %q, want %q", got, "a,,b")

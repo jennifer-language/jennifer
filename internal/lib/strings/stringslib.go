@@ -17,6 +17,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"jennifer-lang.dev/jennifer/internal/graphemes"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
@@ -63,6 +64,7 @@ func Install(in *interpreter.Interpreter) {
 	// in 0.28.0).
 	in.RegisterNamespaced(LibraryName, "split", splitFn)
 	in.RegisterNamespaced(LibraryName, "chars", charsFn)
+	in.RegisterNamespaced(LibraryName, "graphemes", graphemesFn)
 	in.RegisterNamespaced(LibraryName, "join", joinFn)
 }
 
@@ -594,6 +596,31 @@ func charsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 	for _, r := range s {
 		out = append(out, interpreter.StringVal(string(r)))
 	}
+	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+}
+
+// graphemesFn implements `strings.graphemes(s) -> list of string`: the
+// extended grapheme clusters of Unicode UAX #29 (M30.19), the user-perceived
+// characters, so reversing or cutting the list keeps each one whole.
+func graphemesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	if err := arityN("graphemes", args, 1); err != nil {
+		return interpreter.Null(), err
+	}
+	s, err := requireString("graphemes", args, 0)
+	if err != nil {
+		return interpreter.Null(), err
+	}
+	// Never more clusters than runes: the rune count bounds the list first.
+	if n := utf8.RuneCountInString(s); n > limits.MaxSplitParts {
+		if n = graphemes.Count(s); n > limits.MaxSplitParts {
+			return interpreter.Null(), limits.Capf("strings.graphemes: %d clusters exceed the limit of %d; slice with $s[a..b] instead", n, limits.MaxSplitParts)
+		}
+	}
+	var out []interpreter.Value
+	graphemes.Each(s, func(c string) bool {
+		out = append(out, interpreter.StringVal(c))
+		return true
+	})
 	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
