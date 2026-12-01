@@ -54,3 +54,30 @@ func TestCompare(t *testing.T) {
 		}
 	}
 }
+
+// Version components are digits without a leading zero, and a pre-release of
+// X.Y.Z sorts before X.Y.Z: it meets neither a floor of X.Y.Z nor fails a bound
+// of X.Y.Z.
+func TestStrictComponentsAndPreRelease(t *testing.T) {
+	for _, v := range []string{"00000.01.0000", "0.01.0", "+0.1.0", "0.1.+0"} {
+		if err := CheckConstraint(v); err == nil {
+			t.Errorf("CheckConstraint(%q): want an error", v)
+		}
+	}
+	withVersion("0.29.0-rc1", func() {
+		if ok, _ := AtLeast("0.29.0"); ok {
+			t.Error("0.29.0-rc1 must not meet >=0.29.0")
+		}
+		if ok, _ := AtLeast("0.28.0"); !ok {
+			t.Error("0.29.0-rc1 must meet >=0.28.0")
+		}
+		if ok, _ := Below("0.29.0"); !ok {
+			t.Error("0.29.0-rc1 must be below 0.29.0")
+		}
+	})
+	withVersion("0.29.0+build.5", func() {
+		if ok, _ := AtLeast("0.29.0"); !ok {
+			t.Error("build metadata does not lower a version")
+		}
+	})
+}

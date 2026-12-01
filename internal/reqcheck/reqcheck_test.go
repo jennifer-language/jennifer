@@ -264,3 +264,10 @@ func TestHeaderNestedBlockComments(t *testing.T) {
 		}
 	}
 }
+
+// `<` with nothing after it is refused, not read as "no upper bound".
+func TestDanglingUpperBoundRefused(t *testing.T) {
+	if _, _, err := ParseVersionRange(">=0.1.0 <"); err == nil {
+		t.Fatal("want an error for a dangling `<`")
+	}
+}

@@ -920,3 +920,25 @@ func TestChainedAppendParses(t *testing.T) {
 		t.Errorf("`$s.items[];` without `=`: want the write-only error, got %v", err)
 	}
 }
+
+// A struct literal is a normal expression inside `len( ... )` and inside a
+// block, also when they sit in a `when` value (which otherwise reads `Name {`
+// as the arm's body).
+func TestStructLiteralInsideLenAndSpawnInWhen(t *testing.T) {
+	for _, src := range []string{
+		`def struct P { name as string }; match (1) { when len(P{name: "a"}.name) { } else { } }`,
+		`def struct P { x as int }; match (1) { when spawn { def p as P init P{x: 1}; return 1; } { } else { } }`,
+	} {
+		if _, err := Parse(src); err != nil {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}
+
+// A BOM is stripped at the start of a file only: one at the start of an
+// interpolation slot is an unexpected character, as anywhere else.
+func TestBOMInSlotRefused(t *testing.T) {
+	if _, err := Parse("def s as string init \"{\ufeff1}\";"); err == nil {
+		t.Fatal("want an error for a BOM in a slot")
+	}
+}

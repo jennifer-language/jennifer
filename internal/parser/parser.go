@@ -690,6 +690,9 @@ func (p *parser) parseEnumDef() (*EnumDef, error) {
 }
 
 func (p *parser) parseBlock() (*Block, error) {
+	// A block's statements are a normal context, also when the block sits in
+	// one that suppresses struct literals (a `spawn { ... }` in a `when` value).
+	defer p.allowStructLit()()
 	lb, err := p.expect(lexer.TOKEN_LBRACE, "to begin block")
 	if err != nil {
 		return nil, err
@@ -2554,7 +2557,9 @@ func (p *parser) parsePrimaryAtom() (Expr, error) {
 		if _, err := p.expect(lexer.TOKEN_LPAREN, "after `len`"); err != nil {
 			return nil, err
 		}
+		restore := p.allowStructLit() // bracketed: a normal expression context
 		operand, err := p.parseExpr()
+		restore()
 		if err != nil {
 			return nil, err
 		}

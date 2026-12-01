@@ -64,6 +64,17 @@ brace or quote inside it never disturbs the count; `\{` / `\}` are literal brace
 and a bare unescaped `}` is a positioned lex error. A raw `'...'` string is
 returned verbatim as a plain `STRING`, never interpolated.
 
+## Source text
+
+A source file is UTF-8 with LF or CRLF line endings. `TokenizeWithFile`
+strips one leading BOM (U+FEFF) and then refuses, as a positioned lex error,
+bytes that are not valid UTF-8 and a carriage return with no line feed after
+it. Without the check, the `[]rune` conversion turned each invalid byte into
+U+FFFD (a Latin-1 file ran with altered strings, and `fmt` rewrote it), and a
+lone CR ended no line, so a `#` comment ran on to the end of the file. The
+text of an interpolation slot is lexed again with `TokenizeAt`, which strips
+nothing: a BOM there is an unexpected character.
+
 ## Whitespace handling
 
 Spaces, tabs and newlines are discarded between tokens; they only

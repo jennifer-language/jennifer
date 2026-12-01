@@ -180,14 +180,44 @@ func stripTrivia(toks []lexer.Token) []lexer.Token {
 	return out
 }
 
+// fieldNameAt reports whether the `include` at tokens[i] is a field name: it
+// follows a `.` (out holds the tokens emitted so far), or `as` / `:` follows it.
+func fieldNameAt(tokens, out []lexer.Token, i int) bool {
+	if prev := lastCode(out); prev != nil && prev.Type == lexer.TOKEN_DOT {
+		return true
+	}
+	for j := i + 1; j < len(tokens); j++ {
+		switch tokens[j].Type {
+		case lexer.TOKEN_COMMENT_LINE, lexer.TOKEN_COMMENT_BLOCK, lexer.TOKEN_BLANK_LINE:
+			continue
+		case lexer.TOKEN_AS, lexer.TOKEN_COLON:
+			return true
+		}
+		return false
+	}
+	return false
+}
+
+// lastCode is the last token of ts that is not a comment or blank line.
+func lastCode(ts []lexer.Token) *lexer.Token {
+	for j := len(ts) - 1; j >= 0; j-- {
+		if t := ts[j].Type; t != lexer.TOKEN_COMMENT_LINE && t != lexer.TOKEN_COMMENT_BLOCK && t != lexer.TOKEN_BLANK_LINE {
+			return &ts[j]
+		}
+	}
+	return nil
+}
+
 func processTokens(tokens []lexer.Token, baseDir string, visited map[string]bool, ctx *expandCtx) ([]lexer.Token, error) {
 	out := make([]lexer.Token, 0, len(tokens))
 	i := 0
 	for i < len(tokens) {
 		tok := tokens[i]
 
-		// `include "path/file.j";` - textual file splice
-		if tok.Type == lexer.TOKEN_INCLUDE {
+		// `include "path/file.j";` - textual file splice. The parser takes a
+		// keyword as a field name (`$s.include`, `include as bool` in a struct,
+		// `include: x` in a literal), so there it is not a directive.
+		if tok.Type == lexer.TOKEN_INCLUDE && !fieldNameAt(tokens, out, i) {
 			expanded, advance, err := handleInclude(tokens, i, baseDir, visited, ctx)
 			if err != nil {
 				return nil, err
@@ -367,7 +397,7 @@ func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.T
 				File: originTok.File, Line: originTok.Line, Col: originTok.Col,
 			}
 		}
-		toks, terr := lexer.TokenizeWithFile(string(srcBytes), fullPath)
+		toks, terr := lexer.TokenizeWithFile(string(srcBytes), absPath)
 		if terr != nil {
 			return nil, terr
 		}
@@ -395,7 +425,10 @@ func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.T
 	// O(1) per inclusion instead of O(depth), so a deep chain is linear, not
 	// quadratic in time and memory.
 	visited[absPath] = true
-	expanded, err := processTokens(incToks, filepath.Dir(fullPath), visited, ctx)
+	// Nested includes resolve against the real file's directory, as modules
+	// and the entry program do (module.RealPath): an include reached through
+	// a symlink finds its neighbours where the file is, not where the link is.
+	expanded, err := processTokens(incToks, filepath.Dir(absPath), visited, ctx)
 	delete(visited, absPath)
 	if err != nil {
 		return nil, err

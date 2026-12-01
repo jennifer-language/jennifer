@@ -60,7 +60,19 @@ func AtLeast(min string) (bool, error) {
 	if curMin != reqMin {
 		return curMin > reqMin, nil
 	}
-	return curPat >= reqPat, nil
+	if curPat != reqPat {
+		return curPat > reqPat, nil
+	}
+	// X.Y.Z-rc1 comes before X.Y.Z (semver 11): it does not meet a floor of
+	// X.Y.Z. (A dev build returned above.)
+	return !hasPreRelease(Version), nil
+}
+
+// hasPreRelease reports whether v carries a pre-release suffix (`-...` before
+// any `+build`).
+func hasPreRelease(v string) bool {
+	core, _, _ := strings.Cut(v, "+")
+	return strings.Contains(core, "-")
 }
 
 // Below reports whether the running interpreter is below an exclusive upper bound
@@ -85,7 +97,8 @@ func Below(max string) (bool, error) {
 		return true, nil
 	}
 	c, _ := Compare(Version, max)
-	return c < 0, nil
+	// X.Y.Z-rc1 is below X.Y.Z (Compare looks at the core only).
+	return c < 0 || (c == 0 && hasPreRelease(Version)), nil
 }
 
 // Compare orders two versions by their "major.minor.patch" core (anything after a
@@ -151,8 +164,16 @@ func parseCore(v string) (maj, min, pat int, err error) {
 		return 0, 0, 0, fmt.Errorf("version %q is not major.minor.patch", v)
 	}
 	for i, p := range parts {
+		// Digits only (Atoi also takes a sign), and no leading zero: `01` and
+		// `+1` are not version components.
+		if p == "" || strings.Trim(p, "0123456789") != "" {
+			return 0, 0, 0, fmt.Errorf("version %q has a non-numeric component", v)
+		}
+		if len(p) > 1 && p[0] == '0' {
+			return 0, 0, 0, fmt.Errorf("version %q has a component with a leading zero", v)
+		}
 		n, e := strconv.Atoi(p)
-		if e != nil || n < 0 {
+		if e != nil {
 			return 0, 0, 0, fmt.Errorf("version %q has a non-numeric component", v)
 		}
 		switch i {

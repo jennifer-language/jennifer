@@ -457,3 +457,48 @@ func itoa(n int) string {
 	}
 	return string(b)
 }
+
+// `include` names a field after `.`, and before `as` or `:` (the parser takes
+// keywords as field names there); only a statement-position `include` splices.
+func TestIncludeAsFieldName(t *testing.T) {
+	for _, src := range []string{
+		`def struct S { include as bool };`,
+		`def s as S init S{include: true};`,
+		`io.printf("%v", $s.include);`,
+	} {
+		toks, err := lexer.Tokenize(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Process(toks, "", ""); err != nil {
+			t.Errorf("%s: %v", src, err)
+		}
+	}
+}
+
+// An included file reached through a symlink resolves its own includes next
+// to the real file, as a module does.
+func TestIncludeThroughSymlinkUsesRealDir(t *testing.T) {
+	dir := t.TempDir()
+	for _, d := range []string{"a", "b"} {
+		if err := os.Mkdir(filepath.Join(dir, d), 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b", "helper.j"), []byte("def const H as int init 7;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "b", "real.j"), []byte("include \"helper.j\";\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join("..", "b", "real.j"), filepath.Join(dir, "a", "link.j")); err != nil {
+		t.Skip("symlink:", err)
+	}
+	toks, err := lexer.Tokenize(`include "link.j";`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Process(toks, filepath.Join(dir, "a"), ""); err != nil {
+		t.Fatalf("nested include through a symlink: %v", err)
+	}
+}

@@ -6,6 +6,7 @@ package lexer
 import (
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 )
@@ -28,13 +29,41 @@ type Lexer struct {
 }
 
 func New(source string) *Lexer {
-	runes := []rune(source)
-	// Strip a single leading UTF-8 BOM (U+FEFF): BOM-writing editors would
-	// otherwise make the whole file unlexable and defeat shebang detection.
-	if len(runes) > 0 && runes[0] == '\uFEFF' {
-		runes = runes[1:]
+	return &Lexer{src: []rune(source), pos: 0, line: 1, col: 1}
+}
+
+// checkSource refuses a source text the lexer would otherwise change or
+// misread: bytes that are not valid UTF-8 (a []rune conversion turns each into
+// U+FFFD, so a Latin-1 file ran with altered strings and `fmt` rewrote it), and
+// a carriage return with no line feed after it (an old Mac line ending: it ends
+// no line, so a `#` comment ran on to the end of the file).
+func checkSource(source, file string) error {
+	if off := limits.InvalidUTF8At(source); off >= 0 {
+		line, col := positionAt(source, off)
+		return &LexError{File: file, Line: line, Col: col, Msg: fmt.Sprintf("invalid UTF-8 (byte 0x%02X); a source file must be UTF-8", source[off])}
 	}
-	return &Lexer{src: runes, pos: 0, line: 1, col: 1}
+	for i := strings.IndexByte(source, '\r'); i >= 0; {
+		if i+1 >= len(source) || source[i+1] != '\n' {
+			line, col := positionAt(source, i)
+			return &LexError{File: file, Line: line, Col: col, Msg: "a carriage return without a line feed after it; use LF or CRLF line endings"}
+		}
+		j := strings.IndexByte(source[i+1:], '\r')
+		if j < 0 {
+			break
+		}
+		i += 1 + j
+	}
+	return nil
+}
+
+// positionAt is the 1-based line and column (in runes) of byte offset off.
+func positionAt(source string, off int) (line, col int) {
+	before := source[:off]
+	line = 1 + strings.Count(before, "\n")
+	if k := strings.LastIndexByte(before, '\n'); k >= 0 {
+		before = before[k+1:]
+	}
+	return line, 1 + utf8.RuneCountInString(before)
 }
 
 // isASCIIDigit reports whether r is an ASCII digit. Number literals use this
@@ -80,6 +109,13 @@ func Tokenize(source string) ([]Token, error) {
 // TokenizeWithFile is like Tokenize but tags every produced token with the file name.
 // Use it when the source comes from a known file so cross-file diagnostics work.
 func TokenizeWithFile(source, file string) ([]Token, error) {
+	// Strip a single leading UTF-8 BOM (U+FEFF): BOM-writing editors would
+	// otherwise make the whole file unlexable and defeat shebang detection.
+	// Only a file's start: an interpolation slot (TokenizeAt) keeps its text.
+	source = strings.TrimPrefix(source, "\uFEFF")
+	if err := checkSource(source, file); err != nil {
+		return nil, err
+	}
 	return NewWithFile(source, file).tokenizeAll()
 }
 
@@ -574,39 +610,64 @@ func (l *Lexer) readCookedEscape(startLine, startCol int) (rune, error) {
 }
 
 // scanInterpSlot reads the expression source of a `{expr}` slot, starting just
-// past the opening brace, and returns it (exclusive of the closing brace). Braces
-// balance (a `{...}` map literal in the slot nests), and a nested string literal
-// is copied verbatim so a brace or quote inside it never disturbs the depth count.
+// past the opening brace, and returns it (exclusive of the closing brace).
 // strLine / strCol point at the enclosing string's opening quote, for the
 // unterminated-slot error.
 func (l *Lexer) scanInterpSlot(strLine, strCol int) (string, error) {
 	var b strings.Builder
+	if err := l.copySlot(&b, strLine, strCol, 0); err != nil {
+		return "", err
+	}
+	s := b.String()
+	return s[:len(s)-1], nil // without the closing brace
+}
+
+// copySlot copies a slot's text verbatim into b, from just past its opening
+// brace through its closing brace. Braces balance (a `{...}` map literal in the
+// slot nests); a nested string literal is copied whole, its own slots included
+// (copyNestedString), and so are comments, so a brace or quote inside either
+// never disturbs the depth count. nest counts the strings this slot sits in.
+func (l *Lexer) copySlot(b *strings.Builder, strLine, strCol, nest int) error {
 	depth := 1 // the opening brace has already been consumed
 	for {
 		if l.pos >= len(l.src) {
-			return "", &LexError{File: l.file, Msg: "unterminated interpolation slot `{` in string literal", Line: strLine, Col: strCol}
+			return &LexError{File: l.file, Msg: "unterminated interpolation slot `{` in string literal", Line: strLine, Col: strCol}
 		}
 		ch := l.src[l.pos]
 		switch ch {
 		case '{':
 			depth++
 			if depth > limits.MaxNestingDepth {
-				return "", &LexError{File: l.file, Msg: fmt.Sprintf("interpolation slot nesting exceeds %d levels", limits.MaxNestingDepth), Line: strLine, Col: strCol}
+				return &LexError{File: l.file, Msg: fmt.Sprintf("interpolation slot nesting exceeds %d levels", limits.MaxNestingDepth), Line: strLine, Col: strCol}
 			}
 			b.WriteRune(ch)
 			l.advance()
 		case '}':
+			b.WriteRune(ch)
+			l.advance()
 			depth--
 			if depth == 0 {
-				l.advance() // consume the closing brace
-				return b.String(), nil
+				return nil
+			}
+		case '"', '\'':
+			if err := l.copyNestedString(b, ch, nest); err != nil {
+				return err
+			}
+		case '#':
+			// A line comment runs to the end of the line, braces and all.
+			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+				b.WriteRune(l.src[l.pos])
+				l.advance()
+			}
+		case '/':
+			if l.pos+1 < len(l.src) && l.src[l.pos+1] == '*' {
+				if err := l.copyBlockComment(b); err != nil {
+					return err
+				}
+				continue
 			}
 			b.WriteRune(ch)
 			l.advance()
-		case '"', '\'':
-			if err := l.copyNestedString(&b, ch); err != nil {
-				return "", err
-			}
 		case '\\':
 			// A backslash only ever appears inside a string literal, which
 			// copyNestedString handles. A bare `\` in slot code (a `\"` from the old
@@ -627,12 +688,41 @@ func (l *Lexer) scanInterpSlot(strLine, strCol int) (string, error) {
 	}
 }
 
+// copyBlockComment copies a `/* ... */` comment (which nests) verbatim into b.
+func (l *Lexer) copyBlockComment(b *strings.Builder) error {
+	line, col := l.line, l.col
+	depth := 0
+	for l.pos < len(l.src) {
+		if l.src[l.pos] == '/' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '*' {
+			depth++
+			b.WriteString("/*")
+			l.advance()
+			l.advance()
+			continue
+		}
+		if l.src[l.pos] == '*' && l.pos+1 < len(l.src) && l.src[l.pos+1] == '/' {
+			depth--
+			b.WriteString("*/")
+			l.advance()
+			l.advance()
+			if depth == 0 {
+				return nil
+			}
+			continue
+		}
+		b.WriteRune(l.src[l.pos])
+		l.advance()
+	}
+	return &LexError{File: l.file, Msg: "unterminated block comment in interpolation slot", Line: line, Col: col}
+}
+
 // copyNestedString copies a string literal that appears inside an interpolation
 // slot verbatim into b, from its opening quote through its matching close quote,
 // so its braces / quotes do not disturb the slot's brace balancing. Cooked-string
-// escapes are honored (an escaped quote does not end the literal). The sub-lexer
-// re-lexes the copied text later, so any interpolation inside it is handled then.
-func (l *Lexer) copyNestedString(b *strings.Builder, quote rune) error {
+// escapes are honored (an escaped quote does not end the literal), and a cooked
+// string's own `{...}` slots are copied whole (copySlot), so a quote inside one
+// does not end the string. The sub-lexer re-lexes the copied text later.
+func (l *Lexer) copyNestedString(b *strings.Builder, quote rune, nest int) error {
 	strLine, strCol := l.line, l.col
 	raw := quote == '\''
 	b.WriteRune(quote)
@@ -653,6 +743,15 @@ func (l *Lexer) copyNestedString(b *strings.Builder, quote rune) error {
 			continue
 		}
 		l.advance()
+		if !raw && ch == '{' {
+			if nest+1 > limits.MaxNestingDepth {
+				return &LexError{File: l.file, Msg: fmt.Sprintf("interpolation slot nesting exceeds %d levels", limits.MaxNestingDepth), Line: strLine, Col: strCol}
+			}
+			if err := l.copySlot(b, strLine, strCol, nest+1); err != nil {
+				return err
+			}
+			continue
+		}
 		if ch == quote {
 			return nil
 		}

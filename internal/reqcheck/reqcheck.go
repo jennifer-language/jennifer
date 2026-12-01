@@ -118,7 +118,8 @@ func ParseVersionRange(val string) (min, max string, err error) {
 	if i := strings.Index(rest, "<"); i >= 0 {
 		min = rest[:i]
 		max = rest[i+1:]
-		if strings.HasPrefix(max, "=") {
+		// `<` with nothing after it is no bound, not "no upper bound".
+		if max == "" || strings.HasPrefix(max, "=") {
 			return "", "", fmt.Errorf("version pragma must be %s, got %q", VersionRangeForm, trunc(val))
 		}
 	}
