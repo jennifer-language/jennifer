@@ -18,8 +18,8 @@ import (
 // checkUnusedLocal (L101) flags a local `def` binding that is never read.
 // It reuses the shared scope walk: a binding is reportable only when it is a
 // local `def` (not a param, for-each iterator, catch var, or global) and is
-// not declared inside a spawn body (the resolver's spawn carve-out means the
-// linter inherits the same blind spot for spawn-local declarations). A read
+// not declared inside a spawn body (spawn-local declarations are not
+// reported). A read
 // anywhere - including inside a spawn body that captured the enclosing scope
 // - marks the binding used, so outer locals used only from a spawn are not
 // falsely flagged.
@@ -568,8 +568,8 @@ func (c *checkCtx) nestStmt(st parser.Stmt, depth int) {
 
 // nestExpr descends into any spawn bodies reachable from e, counting each
 // spawn block as one nesting level - the same way a control-flow block counts.
-// The resolver skips spawn bodies, so without this a deeply-nested spawn body
-// would go unflagged by L202.
+// A spawn body is reached only through an expression, so without this a
+// deeply-nested spawn body would go unflagged by L202.
 func (c *checkCtx) nestExpr(e parser.Expr, depth int) {
 	if e == nil {
 		return

@@ -131,12 +131,15 @@ try {
 }
 
 // The for-each and spawn snapshots are deep copies, charged to the task's
-// allocation budget like any other copy.
+// allocation budget like any other copy. A for-each whose body writes neither
+// its source nor its variable iterates in place: no snapshot, no charge.
 func TestBudgetChargesSnapshots(t *testing.T) {
-	for name, body := range map[string]string{
-		"for-each": `for (def k in 0..200) { for (def r in $rows) { $c = $c + 1; break; } }`,
-		"spawn":    `for (def k in 0..200) { def t as task of int init spawn { return len($rows); }; task.wait($t); }`,
+	for name, c := range map[string]struct{ body, want string }{
+		"for-each":           {`for (def k in 0..200) { for (def r in $rows) { $c = $c + 1; $rows[0] = [0]; break; } }`, "limit"},
+		"read-only for-each": {`for (def k in 0..200) { for (def r in $rows) { $c = $c + 1; break; } }`, "none"},
+		"spawn":              {`for (def k in 0..200) { def t as task of int init spawn { return len($rows); }; task.wait($t); }`, "limit"},
 	} {
+		body := c.body
 		src := `use io;
 use task;
 func main() {
@@ -159,8 +162,8 @@ main();`
 		if err := in.Run(prog); err != nil {
 			t.Fatal(err)
 		}
-		if strings.TrimSpace(buf.String()) != "limit" {
-			t.Errorf("%s: got %q, want limit", name, buf.String())
+		if strings.TrimSpace(buf.String()) != c.want {
+			t.Errorf("%s: got %q, want %s", name, buf.String(), c.want)
 		}
 	}
 }

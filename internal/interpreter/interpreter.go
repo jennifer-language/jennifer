@@ -1667,8 +1667,7 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 		i.In = os.Stdin
 	}
 	// Spawned tasks resolve method calls, struct lookups, and namespace
-	// prefixes by name from their own goroutines (the resolver skips spawn
-	// bodies). New methods / structs / imports write those shared tables,
+	// prefixes by name from their own goroutines. New methods / structs / imports write those shared tables,
 	// which would be a data race against a still-running task - Go's
 	// "concurrent map read and map write" is fatal and uncatchable. Refuse
 	// the mutating input while any task is live; plain statements are fine
@@ -3324,7 +3323,8 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 			t = shallowType(iter)
 		}
 		// iter comes from the loop's own deep-copied snapshot (below), so it is
-		// already private - no second copy needed here.
+		// already private - no second copy needed here; or, for a borrowing
+		// loop, it aliases an element nothing writes while the loop runs.
 		if err := iterEnv.DefineAt(st.IterSlot, st.VarName, iter, t, false); err != nil {
 			releaseBlockEnv(iterEnv)
 			file, line, col := posFor(st)
@@ -3347,12 +3347,21 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 	// value-semantics violation the per-iteration copy could not prevent (it
 	// copies too late, after the mutation). One deep copy up front is O(n) once
 	// and always consistent; the per-iteration bind then needs no further copy.
-	snap := coll.Copy()
-	// The snapshot is a deep copy, so it counts against the task's allocation
-	// budget like any other copy.
-	if bud := env.allocBudget(); bud != nil {
-		if err := bud.chargeAt(copyBytes(snap), st); err != nil {
-			return blockResult{}, err
+	//
+	// The resolver marks a loop whose body writes neither the source's roots
+	// nor the loop variable (ForEachStmt.Borrow): nothing can change the
+	// source while it runs, so it iterates the source in place, and the loop
+	// variable aliases each element read-only. A loop that leaves early then
+	// pays nothing for the elements it never reaches.
+	snap := coll
+	if !(st.Borrow && (!st.BorrowGate || env.borrowDefs)) {
+		snap = coll.Copy()
+		// The snapshot is a deep copy, so it counts against the task's
+		// allocation budget like any other copy.
+		if bud := env.allocBudget(); bud != nil {
+			if err := bud.chargeAt(copyBytes(snap), st); err != nil {
+				return blockResult{}, err
+			}
 		}
 	}
 	switch coll.Kind {
@@ -3452,11 +3461,10 @@ func (i *Interpreter) execMatch(st *parser.MatchStmt, env *Environment) (blockRe
 			}
 			continue
 		}
-		// A value arm, OR - in a `spawn` / REPL body the resolver deliberately
-		// skips (implementation-note 11) - an enum-pattern arm the resolver never
-		// rewrote. If the subject is an enum, read the arm head as a variant
-		// pattern at runtime before falling back to `==`, so pattern matching
-		// works inside `spawn` too.
+		// A value arm, OR - in code the resolver did not see (REPL input) -
+		// an enum-pattern arm it never rewrote. If the subject is an enum,
+		// read the arm head as a variant pattern at runtime before falling
+		// back to `==`.
 		if isEnum && len(arm.Values) == 1 {
 			if variant, bind, ok := i.enumArmPattern(arm.Values[0], subject); ok {
 				if subject.Variant() == variant {
@@ -5700,7 +5708,7 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 func (i *Interpreter) runSpawn(state *TaskState, ex *parser.SpawnExpr, spawnEnv *Environment) {
 	defer state.finish()
 
-	res, err := i.execBlock(&parser.Block{Stmts: ex.Body}, spawnEnv)
+	res, err := i.execSpawnBody(ex, spawnEnv)
 	if err != nil {
 		state.Err = err
 		return
@@ -5714,6 +5722,26 @@ func (i *Interpreter) runSpawn(state *TaskState, ex *parser.SpawnExpr, spawnEnv 
 	} else {
 		state.Result = Null()
 	}
+}
+
+// execSpawnBody runs a spawn body in its own frame (execBlock's, sized by
+// the resolver), with the enclosing locals it reads through slots bound
+// from the snapshot first.
+func (i *Interpreter) execSpawnBody(ex *parser.SpawnExpr, spawnEnv *Environment) (blockResult, error) {
+	env := borrowBlockEnv(spawnEnv, ex.NumSlots)
+	for _, c := range ex.Captured {
+		if b, ok := spawnEnv.vars[c.Name]; ok {
+			_ = env.DefineAt(c.Slot, c.Name, b.Value, b.DeclType, b.IsConst)
+		}
+	}
+	env.depth.n++
+	res, err := i.execStmts(ex.Body, env)
+	if len(env.deferred) > 0 {
+		res, err = i.finishFrame(env, res, err)
+	}
+	env.depth.n--
+	releaseBlockEnv(env)
+	return res, err
 }
 
 // registerTask appends a freshly-spawned task to the per-run registry.
@@ -5943,10 +5971,17 @@ func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptu
 		}
 	}
 	localSnap := NewEnvironment(globalSnap)
+	// Only the enclosing locals the body reads (M30.7): a function it calls
+	// cannot see them, so the capture scan names them all. nil copies every
+	// local, the fallback for a body the scan could not bound.
+	var wantLocals map[string]bool
+	if caps != nil && !caps.AllLocals {
+		wantLocals = caps.Locals
+	}
 	for cur := env; cur != nil && cur != root; cur = cur.parent {
-		// Inner frames shadow outer ones: copyBindingsInto leaves a name already
-		// captured by a nearer frame untouched.
-		cur.copyBindingsInto(localSnap.vars)
+		// Inner frames shadow outer ones: a name already captured by a nearer
+		// frame is left untouched.
+		cur.copyBindingsFilteredInto(localSnap.vars, wantLocals)
 	}
 	return localSnap
 }

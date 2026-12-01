@@ -561,6 +561,14 @@ type ForEachStmt struct {
 	// frame chained on top of the enclosing scope; the body's own
 	// defs get slots after IterSlot in the same frame (via Body.NumSlots).
 	IterSlot int
+	// Borrow: the loop may iterate its source in place, without the deep
+	// snapshot, because the body writes neither a binding the source could
+	// alias nor the loop variable (markBorrowableDefs). BorrowGate: one of
+	// those bindings is not a local of the method (a global), so the runtime
+	// also needs the method's borrow context (env.borrowDefs), as a borrowed
+	// `def` does.
+	Borrow     bool
+	BorrowGate bool
 }
 
 func (*ForEachStmt) stmtNode() {}
@@ -983,12 +991,26 @@ type SpawnExpr struct {
 	// means "not analysed" and AllGlobals means "could not bound the set" - both
 	// fall back to copying all globals, so the default is always correct.
 	Captures *SpawnCaptures
+	// NumSlots sizes the frame the body runs in, as Block.NumSlots does; set
+	// by the resolver (0 for an unresolved body, which binds by name).
+	NumSlots int
+	// Captured lists the enclosing locals the body reads through a slot of
+	// its frame; the task binds each from its snapshot before the body runs.
+	Captured []CapturedSlot
+}
+
+// CapturedSlot is one enclosing local a spawn body reads through a slot.
+type CapturedSlot struct {
+	Name string
+	Slot int
 }
 
 // SpawnCaptures is the result of the spawn-capture analysis for one SpawnExpr.
 type SpawnCaptures struct {
 	AllGlobals bool            // copy every global (a dynamic/unresolved call reaches unknown globals)
 	Globals    map[string]bool // the specific global names needed, when AllGlobals is false
+	AllLocals  bool            // copy every enclosing local (the body has a node the scan cannot bound)
+	Locals     map[string]bool // the enclosing local names the body reads, when AllLocals is false
 }
 
 func (*SpawnExpr) exprNode() {}

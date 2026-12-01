@@ -138,3 +138,58 @@ func TestComputeSpawnCaptures(t *testing.T) {
 		})
 	}
 }
+
+// A spawn snapshot copies only the enclosing locals its body reads (M30.7):
+// the stamped Locals name them, nested spawns and the arguments of a
+// func-value call included, and the snapshot holds nothing else.
+func TestSpawnCapturesOnlyReadLocals(t *testing.T) {
+	src := `func keep(x as int) { return $x > 0; }
+func run() {
+    def big as list of int init 0..1000;
+    def used as int init 7;
+    def viaValue as int init 1;
+    def inner as int init 5;
+    def f as func init keep;
+    def t as task of int init spawn {
+        def n as int init $used;
+        if ($f($viaValue)) { $n = $n + 1; }
+        def u as task of int init spawn { return $inner; };
+        return $n;
+    };
+}
+run();`
+	prog, err := parser.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := New()
+	var buf bytes.Buffer
+	in.Out = &buf
+	if err := in.Run(prog); err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	run := in.methods["run"]
+	outer := in.scanGlobalRefs(run.Body.Stmts, run.Params).spawns[0].Captures
+	if outer == nil || outer.AllLocals {
+		t.Fatalf("outer spawn captures = %+v, want a bounded locals set", outer)
+	}
+	for _, n := range []string{"used", "f", "viaValue", "inner"} {
+		if !outer.Locals[n] {
+			t.Errorf("local %q the body reads is not captured", n)
+		}
+	}
+	if outer.Locals["big"] {
+		t.Error("local big, never read by the body, is captured")
+	}
+	// The snapshot built from a frame holding both holds only the read one.
+	env := NewEnvironment(in.global)
+	_ = env.Define("big", IntVal(1), parser.Type{}, false)
+	_ = env.Define("used", IntVal(2), parser.Type{}, false)
+	snap := in.snapshotForSpawn(env, &parser.SpawnCaptures{AllGlobals: true, Locals: map[string]bool{"used": true}})
+	if _, ok := snap.vars["big"]; ok {
+		t.Error("snapshot copied an unread local")
+	}
+	if b, ok := snap.vars["used"]; !ok || b.Value.Int() != 2 {
+		t.Errorf("snapshot local used = %+v, %v", b, ok)
+	}
+}

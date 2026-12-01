@@ -124,15 +124,30 @@ func (i *Interpreter) stampSpawn(sp *parser.SpawnExpr, summ map[*parser.MethodDe
 	if caps.AllGlobals {
 		caps.Globals = nil
 	}
+	// The enclosing locals the snapshot needs are the names the body itself
+	// reads (a function it calls cannot see them): the refs, which hold every
+	// name not defined in the body, nested spawns included.
+	if sc.unknown {
+		caps.AllLocals = true
+	} else {
+		caps.Locals = make(map[string]bool, len(sc.refs))
+		for name := range sc.refs {
+			caps.Locals[name] = true
+		}
+	}
 	sp.Captures = caps
 }
 
 // refScan accumulates the result of walking one body for global references.
 type refScan struct {
-	in      *Interpreter
-	locals  map[string]bool
-	refs    map[string]bool
-	all     bool
+	in     *Interpreter
+	locals map[string]bool
+	refs   map[string]bool
+	all    bool
+	// unknown: the walk met a node it cannot bound, so refs may miss a
+	// name the body reads directly (all is then set too). The locals filter
+	// needs this, not all: a call the body makes cannot read its locals.
+	unknown bool
 	callees []*parser.MethodDef
 	spawns  []*parser.SpawnExpr
 }
@@ -181,7 +196,7 @@ func (s *refScan) walkStmt(st parser.Stmt) {
 		if root := lvalueRoot(n.Target); root != "" {
 			s.use(root)
 		} else {
-			s.all = true
+			s.all, s.unknown = true, true
 		}
 		s.walkExpr(n.Target)
 		s.walkExpr(n.Value)
@@ -252,7 +267,7 @@ func (s *refScan) walkStmt(st parser.Stmt) {
 		*parser.StructDef, *parser.EnumDef, *parser.MethodDef:
 		// No global reference, no call, no nested body reachable here.
 	default:
-		s.all = true // unknown statement: cannot bound its references
+		s.all, s.unknown = true, true // unknown statement: cannot bound its references
 	}
 }
 
@@ -312,8 +327,8 @@ func (s *refScan) walkExpr(e parser.Expr) {
 			s.walkExpr(p.Expr)
 		}
 	case *parser.CallExpr:
-		// The resolver skips spawn bodies, so Method is nil for a call inside
-		// one; resolve the callee by name against the method table instead. A
+		// Method is nil for a call the resolver did not see (REPL input);
+		// resolve the callee by name against the method table instead. A
 		// name that is not a user method is a bare builtin or unresolved call,
 		// which could reach any global.
 		m := n.Method
@@ -332,6 +347,11 @@ func (s *refScan) walkExpr(e parser.Expr) {
 		s.qualifiedCall(n)
 	case *parser.CallValueExpr:
 		s.all = true // dynamic dispatch through a func value: unknown target
+		// Its callee expression and arguments are this body's own reads.
+		s.walkExpr(n.Callee)
+		for _, a := range n.Args {
+			s.walkExpr(a)
+		}
 	case *parser.SpawnExpr:
 		// Descend into a nested spawn: it snapshots from this frame, so this
 		// snapshot must hold whatever the nested one needs. Its own locals are
@@ -339,7 +359,7 @@ func (s *refScan) walkExpr(e parser.Expr) {
 		s.spawns = append(s.spawns, n)
 		s.walkStmts(n.Body)
 	default:
-		s.all = true // unknown expression: cannot bound its references
+		s.all, s.unknown = true, true // unknown expression: cannot bound its references
 	}
 }
 
@@ -350,7 +370,6 @@ func (s *refScan) qualifiedCall(n *parser.QualifiedCallExpr) {
 		// nothing here beyond its arguments (see computeEntryGlobalSafe).
 		if mt, ok := n.Fn.(moduleMethodTarget); !ok || !mt.method.ReentryFree {
 			s.all = true // a module call can re-enter the host and read any global
-			return
 		}
 		for _, a := range n.Args {
 			s.walkExpr(a)
@@ -363,7 +382,6 @@ func (s *refScan) qualifiedCall(n *parser.QualifiedCallExpr) {
 	}
 	if jCallbackBuiltins[[2]string{ns, n.Callee}] {
 		s.all = true // runs arbitrary .j code, which may read any global
-		return
 	}
 	for _, a := range n.Args {
 		s.walkExpr(a)

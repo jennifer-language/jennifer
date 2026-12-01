@@ -124,6 +124,15 @@ type scopeFrame struct {
 	// close over the caller's locals; globals are the only thing
 	// visible above a method's params).
 	isRoot bool
+	// spawn marks the top frame of a `spawn` body. The body runs against a
+	// snapshot of what it captures, held by name, so a name found beyond
+	// this frame resolves to no slot (looked up by name at run time); the
+	// enclosing frames still answer whether it exists, is a constant, its
+	// type, and whether a body `def` would shadow it.
+	spawn bool
+	// spawnExpr is the spawn this frame belongs to, which records the
+	// captured locals given slots here (SpawnExpr.Captured).
+	spawnExpr *SpawnExpr
 }
 
 type slotInfo struct {
@@ -339,6 +348,62 @@ func markBorrowableDefs(m *MethodDef) {
 		return // an unrecognised write shape: borrow nothing, as params do
 	}
 	markDefsIn(m.Body.Stmts, &w)
+	markForEachBorrows(m)
+}
+
+// markForEachBorrows flags each for-each in m that may iterate its source
+// without the deep snapshot (ForEachStmt.Borrow). The snapshot only keeps the
+// loop's own run independent of writes made during it, so the scan covers the
+// loop body alone: it must write neither a binding the source could alias
+// (aliasRoots, bounded) nor the loop variable, which then aliases each element.
+// A call in the body cannot write the method's locals; a global root is left to
+// the runtime gate (BorrowGate), as for a borrowed `def`.
+func markForEachBorrows(m *MethodDef) {
+	locals := map[string]bool{}
+	for _, p := range m.Params {
+		locals[p.Name] = true
+	}
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		switch st := s.(type) {
+		case *DefineStmt:
+			locals[st.VarName] = true
+		case *ForEachStmt:
+			locals[st.VarName] = true
+		case *TryStmt:
+			locals[st.CatchName] = true
+		case *MatchStmt:
+			for _, arm := range st.Arms {
+				if arm.Bind != "" {
+					locals[arm.Bind] = true
+				}
+			}
+		}
+	})
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		fe, ok := s.(*ForEachStmt)
+		if !ok {
+			return
+		}
+		fe.Borrow, fe.BorrowGate = false, false
+		roots, bounded := aliasRoots(fe.Coll)
+		if !bounded {
+			return
+		}
+		w := writeScan{written: map[string]bool{}}
+		w.stmts(fe.Body.Stmts)
+		if w.conservative || w.written[fe.VarName] {
+			return
+		}
+		for r := range roots {
+			if w.written[r] {
+				return
+			}
+			if !locals[r] {
+				fe.BorrowGate = true
+			}
+		}
+		fe.Borrow = true
+	})
 }
 
 // markDefsIn walks the statement tree stamping each borrowable DefineStmt. It
@@ -688,11 +753,35 @@ func (r *resolver) lookupChain(name string) (slotInfo, bool) {
 // number of parent-pointer walks from the innermost frame. Returns
 // (-1, -1, false, false) when the name isn't in scope.
 func (r *resolver) lookup(name string) (depth, slot int, isConst, ok bool) {
+	return r.lookupFrom(name, len(r.scopes)-1)
+}
+
+// lookupFrom is lookup starting at frame top instead of the innermost one.
+func (r *resolver) lookupFrom(name string, top int) (depth, slot int, isConst, ok bool) {
 	// Walk innermost -> outermost.
 	depth = 0
-	for i := len(r.scopes) - 1; i >= 0; i-- {
+	for i := top; i >= 0; i-- {
 		if info, hit := r.scopes[i].slots[name]; hit {
 			return depth, info.Slot, info.IsConst, true
+		}
+		if f := r.scopes[i]; f.spawn {
+			// Captured from the enclosing scope. An enclosing local gets a
+			// slot in the spawn frame, bound from the snapshot when the task
+			// starts. A global or a constant stays name-based: a function the
+			// body calls reads globals from the snapshot's global frame, which
+			// must see the body's writes.
+			fi, info, found := r.findFrame(name, i-1)
+			if !found {
+				return -1, -1, false, false
+			}
+			if fi == 0 || info.IsConst {
+				return -1, -1, info.IsConst, true
+			}
+			slot := f.count
+			f.slots[name] = slotInfo{Slot: slot, ReadOnly: info.ReadOnly, DeclType: info.DeclType}
+			f.count++
+			f.spawnExpr.Captured = append(f.spawnExpr.Captured, CapturedSlot{Name: name, Slot: slot})
+			return depth, slot, false, true
 		}
 		depth++
 		if r.scopes[i].isRoot && i > 0 {
@@ -709,6 +798,23 @@ func (r *resolver) lookup(name string) (depth, slot int, isConst, ok bool) {
 		}
 	}
 	return -1, -1, false, false
+}
+
+// findFrame returns the index of the frame lookupFrom(name, top) finds name
+// in, and its slot info. Spawn frames are walked through like any block.
+func (r *resolver) findFrame(name string, top int) (int, slotInfo, bool) {
+	for i := top; i >= 0; i-- {
+		if info, hit := r.scopes[i].slots[name]; hit {
+			return i, info, true
+		}
+		if r.scopes[i].isRoot && i > 0 {
+			if info, hit := r.scopes[0].slots[name]; hit {
+				return 0, info, true
+			}
+			return -1, slotInfo{}, false
+		}
+	}
+	return -1, slotInfo{}, false
 }
 
 // isMethod reports whether name is a top-level user method.
@@ -821,8 +927,7 @@ func (r *resolver) subjectType(e Expr) *Type {
 // declared type, a string / bytes index is no enum. Field access only descends
 // through a local struct: a module struct's definition is not resolver-visible,
 // and resolving it against a same-named local one would pick the wrong field
-// types. The batch resolver and checkSpawnEnums share it, each with its own
-// lookup, so a `match` inside a `spawn` resolves the same subjects.
+// types.
 func (r *resolver) subjectTypeWith(e Expr, lookup func(name string) *Type) *Type {
 	switch ex := e.(type) {
 	case *VarExpr:
@@ -896,183 +1001,6 @@ func (r *resolver) localEnumOf(t *Type) *EnumDef {
 // interpreter to validate once the module is loaded.
 func deferrableEnumType(t *Type) bool {
 	return t != nil && t.Kind == TypeStruct && (t.StructNS != "" || t.ModPath != "")
-}
-
-// checkSpawnEnums applies enum-match checking inside a `spawn` body. Spawn
-// bodies are deliberately not slot-resolved (see resolveExpr's SpawnExpr case),
-// which used to mean they escaped enum checking altogether - a non-exhaustive
-// match inside a spawn simply fell through at runtime, with none of the
-// compile-time guarantee the feature exists to give. This walk is types-only: it
-// allocates no slots and rewrites no references, so the runtime's name-based
-// lookup for spawn bodies is untouched. It only tracks declared types well
-// enough to find each match's subject enum, tag the arms as variant patterns
-// (leaving BindSlot at -1 so the payload binds by name), and run the same checks
-// the batch path runs. A match whose arms are not all variant-shaped is left
-// alone, so an ordinary value match inside a spawn keeps working.
-func (r *resolver) checkSpawnEnums(body []Stmt) error {
-	if len(body) == 0 {
-		return nil
-	}
-	// types is a scope stack of declared types layered over the enclosing
-	// resolver scopes, which a spawn body captures by value.
-	types := []map[string]*Type{{}}
-	lookup := func(name string) *Type {
-		for i := len(types) - 1; i >= 0; i-- {
-			if t, hit := types[i][name]; hit {
-				return t
-			}
-		}
-		return r.bindingType(name)
-	}
-	subjectType := func(e Expr) *Type {
-		return namedTypeOf(r.subjectTypeWith(e, lookup))
-	}
-	var walkStmts func(ss []Stmt) error
-	var walkBlock func(bl *Block) error
-	var walkExpr func(e Expr) error
-	// tag rewrites the arms of a variant-shaped match into patterns without
-	// touching slots, so both the runtime fast path and checkEnumArms can read
-	// them. Values is left in place: nothing consumes it once Variant is set.
-	// tag rewrites every arm head into (Variant, Bind). It reports ok=false when
-	// some arm is not pattern-shaped at all, in which case the match is left as
-	// an ordinary value match.
-	tag := func(st *MatchStmt) (bool, error) {
-		for ai := range st.Arms {
-			if len(st.Arms[ai].Values) != 1 {
-				return false, nil
-			}
-			variant, bind, ok, perr := r.patternExpr(st.Arms[ai].Values[0])
-			if perr != nil {
-				return false, perr
-			}
-			if !ok {
-				return false, nil
-			}
-			st.Arms[ai].Variant = variant
-			st.Arms[ai].Bind = bind
-		}
-		return true, nil
-	}
-	walkMatch := func(st *MatchStmt) error {
-		if len(st.Arms) == 0 {
-			return nil
-		}
-		t := subjectType(st.Subject)
-		// A locally declared enum subject is known to be an enum, so any
-		// pattern-shaped head is a variant - exactly as the batch path reads it.
-		// That matters for variants spelled like constants (`when A`), which the
-		// conservative shape test below deliberately does not claim.
-		if ed := r.localEnumOf(t); ed != nil {
-			ok, err := tag(st)
-			if err != nil || !ok {
-				return err
-			}
-			return checkEnumMatchArms(st, ed, ed.Name)
-		}
-		// A module type cannot be confirmed to be an enum from here, so only
-		// commit when every head is unambiguously a variant pattern; the
-		// interpreter finishes the check once the module is loaded.
-		if deferrableEnumType(t) && allArmsVariantShaped(st.Arms) {
-			ok, err := tag(st)
-			if err != nil || !ok {
-				return err
-			}
-			st.EnumType = t
-			if r.prog != nil {
-				r.prog.PendingEnumMatches = append(r.prog.PendingEnumMatches, st)
-			}
-		}
-		return nil
-	}
-	walkExpr = func(e Expr) error {
-		if sp, ok := e.(*SpawnExpr); ok {
-			return r.checkSpawnEnums(sp.Body)
-		}
-		return nil
-	}
-	walkBlock = func(bl *Block) error {
-		if bl == nil {
-			return nil
-		}
-		types = append(types, map[string]*Type{})
-		err := walkStmts(bl.Stmts)
-		types = types[:len(types)-1]
-		return err
-	}
-	walkStmts = func(ss []Stmt) error {
-		for _, s := range ss {
-			switch st := s.(type) {
-			case *DefineStmt:
-				types[len(types)-1][st.VarName] = declTypeOf(&st.VarType)
-				if err := walkExpr(st.InitExpr); err != nil {
-					return err
-				}
-			case *MatchStmt:
-				if err := walkMatch(st); err != nil {
-					return err
-				}
-				for ai := range st.Arms {
-					if err := walkBlock(st.Arms[ai].Body); err != nil {
-						return err
-					}
-				}
-				if err := walkBlock(st.Else); err != nil {
-					return err
-				}
-			case *Block:
-				if err := walkBlock(st); err != nil {
-					return err
-				}
-			case *IfStmt:
-				if err := walkBlock(st.Then); err != nil {
-					return err
-				}
-				for idx := range st.ElseIfBodies {
-					if err := walkBlock(st.ElseIfBodies[idx]); err != nil {
-						return err
-					}
-				}
-				if err := walkBlock(st.Else); err != nil {
-					return err
-				}
-			case *WhileStmt:
-				if err := walkBlock(st.Body); err != nil {
-					return err
-				}
-			case *RepeatStmt:
-				if err := walkBlock(st.Body); err != nil {
-					return err
-				}
-			case *ForStmt:
-				types = append(types, map[string]*Type{})
-				if d, ok := st.Init.(*DefineStmt); ok {
-					types[len(types)-1][d.VarName] = declTypeOf(&d.VarType)
-				}
-				err := walkBlock(st.Body)
-				types = types[:len(types)-1]
-				if err != nil {
-					return err
-				}
-			case *ForEachStmt:
-				if err := walkBlock(st.Body); err != nil {
-					return err
-				}
-			case *TryStmt:
-				if err := walkBlock(st.Body); err != nil {
-					return err
-				}
-				if err := walkBlock(st.CatchBody); err != nil {
-					return err
-				}
-			case *ExprStmt:
-				if err := walkExpr(st.Expr); err != nil {
-					return err
-				}
-			}
-		}
-		return nil
-	}
-	return walkStmts(body)
 }
 
 // allArmsVariantShaped reports whether every arm of a match is a single
@@ -1263,49 +1191,6 @@ func (r *resolver) resolveDeferredEnumMatch(st *MatchStmt, t *Type) error {
 	}
 	if st.Else != nil {
 		return r.resolveBlock(st.Else)
-	}
-	return nil
-}
-
-// checkEnumMatchArms validates an already-tagged pattern match against its enum
-// without touching slots: every arm names a real variant, none is covered twice,
-// a binder only appears where there is a payload, and the arms are exhaustive
-// unless an `else` is present. Used for spawn bodies, which are tagged but not
-// slot-resolved; the batch path interleaves the same checks with slot
-// allocation in resolveEnumMatch.
-func checkEnumMatchArms(st *MatchStmt, ed *EnumDef, typeName string) error {
-	variantByName := make(map[string]*EnumVariant, len(ed.Variants))
-	for vi := range ed.Variants {
-		variantByName[ed.Variants[vi].Name] = &ed.Variants[vi]
-	}
-	covered := make(map[string]bool, len(ed.Variants))
-	for ai := range st.Arms {
-		arm := &st.Arms[ai]
-		file, line, col := posFor(arm)
-		vdef, isVariant := variantByName[arm.Variant]
-		if !isVariant {
-			return &ParseError{Msg: fmt.Sprintf("%q is not a variant of enum %s", arm.Variant, typeName), File: file, Line: line, Col: col}
-		}
-		if covered[arm.Variant] {
-			return &ParseError{Msg: fmt.Sprintf("variant %s is covered more than once in this `match`", arm.Variant), File: file, Line: line, Col: col}
-		}
-		covered[arm.Variant] = true
-		if arm.Bind != "" && len(vdef.Fields) == 0 {
-			return &ParseError{Msg: fmt.Sprintf("variant %s has no payload to bind (write `when %s`)", arm.Variant, arm.Variant), File: file, Line: line, Col: col}
-		}
-	}
-	if st.Else != nil {
-		return nil
-	}
-	var missing []string
-	for vi := range ed.Variants {
-		if !covered[ed.Variants[vi].Name] {
-			missing = append(missing, ed.Variants[vi].Name)
-		}
-	}
-	if len(missing) > 0 {
-		file, line, col := posFor(st)
-		return &ParseError{Msg: fmt.Sprintf("`match` on enum %s is not exhaustive: missing %s (cover every variant or add an `else`)", typeName, joinNames(missing)), File: file, Line: line, Col: col}
 	}
 	return nil
 }
@@ -1784,21 +1669,23 @@ func (r *resolver) resolveExpr(e Expr) error {
 	case *LenExpr:
 		return r.resolveExpr(ex.Operand)
 	case *SpawnExpr:
-		// Spawn bodies are deliberately left unresolved.
-		// The runtime's snapshotForSpawn produces a two-frame
-		// duplex (globals-snap + locals-snap) that doesn't line up
-		// with the resolver's single-frame view of "the enclosing
-		// scope," and inventing depth arithmetic to reconcile the
-		// two would be brittle. Spawn bodies fall back to
-		// name-based lookup at runtime - not hot-loop territory,
-		// so the perf regression is limited to coarse-grained
-		// concurrency dispatch.
-		//
-		// Skipping *slot* analysis must not skip semantic analysis: an enum
-		// `match` inside a spawn still has to be exhaustive. checkSpawnEnums
-		// walks the body types-only - no slots, no reference rewrites - and
-		// applies the same enum checks the batch path applies.
-		return r.checkSpawnEnums(ex.Body)
+		// The body's own bindings get slots in its frame (the block the task
+		// runs, sized by NumSlots), so its loops run on the slot fast paths.
+		// A captured enclosing local takes a slot here too, bound from the
+		// snapshot at start; a captured global stays name-based (see
+		// lookupFrom).
+		ex.Captured = ex.Captured[:0]
+		frame := &scopeFrame{slots: map[string]slotInfo{}, spawn: true, spawnExpr: ex}
+		r.push(frame)
+		for _, st := range ex.Body {
+			if err := r.resolveStmt(st); err != nil {
+				r.pop()
+				return err
+			}
+		}
+		ex.NumSlots = frame.count
+		r.pop()
+		return nil
 	case *IndexExpr:
 		if err := r.resolveExpr(ex.Target); err != nil {
 			return err

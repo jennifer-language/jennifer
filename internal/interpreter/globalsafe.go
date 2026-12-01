@@ -414,8 +414,8 @@ func (s *globalHazardScan) walkExpr(e parser.Expr) {
 			s.walkExpr(p.Expr)
 		}
 	case *parser.CallExpr:
-		// The resolver skips spawn bodies, so Method is nil for a call inside
-		// one; resolve the callee by name against the method table instead.
+		// Method is nil for a call the resolver did not see (REPL input);
+		// resolve the callee by name against the method table instead.
 		m := n.Method
 		if m == nil {
 			m = s.in.methods[n.Callee]

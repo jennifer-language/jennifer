@@ -357,8 +357,7 @@ func (s *scoped) doExpr(e parser.Expr) {
 	case *parser.SpawnExpr:
 		// Spawn bodies get their own frame. References inside still mark
 		// outer bindings used (the spawn captures the enclosing scope), but
-		// bindings declared inside are non-reportable (spawnDepth > 0),
-		// matching the resolver's spawn carve-out.
+		// bindings declared inside are non-reportable (spawnDepth > 0).
 		s.spawnDepth++
 		s.push(false)
 		s.stmts(n.Body)
