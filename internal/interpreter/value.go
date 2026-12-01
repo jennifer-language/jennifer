@@ -580,7 +580,13 @@ func IntVal(n int64) Value { return Value{Kind: KindInt, word: uint64(n)} }
 func FloatVal(f float64) Value { return Value{Kind: KindFloat, word: math.Float64bits(f)} }
 
 func StringVal(s string) Value {
-	n := utf8.RuneCountInString(s)
+	return stringValRunes(s, utf8.RuneCountInString(s))
+}
+
+// stringValRunes is StringVal for a string whose rune count n the caller
+// already knows (a slice of a counted string, a concatenation of two), so
+// building it costs no O(len) recount.
+func stringValRunes(s string, n int) Value {
 	if n > math.MaxInt32 {
 		n = 0 // beyond the cache's range: runeLen counts on use
 	}

@@ -77,7 +77,7 @@ func Process(tokens []lexer.Token, baseDir, selfPath string) ([]lexer.Token, err
 	// formatter doesn't go through the preprocessor; the parser
 	// strips any survivors as a defensive last step.
 	tokens = stripTrivia(tokens)
-	return processTokens(tokens, baseDir, visited, &expandCtx{cache: map[string][]lexer.Token{}})
+	return processTokens(tokens, baseDir, visited, &expandCtx{cache: map[string][]lexer.Token{}}, make([]lexer.Token, 0, len(tokens)), false)
 }
 
 // maxSplicedTokens bounds the total tokens spliced in across every `include`
@@ -208,8 +208,12 @@ func lastCode(ts []lexer.Token) *lexer.Token {
 	return nil
 }
 
-func processTokens(tokens []lexer.Token, baseDir string, visited map[string]bool, ctx *expandCtx) ([]lexer.Token, error) {
-	out := make([]lexer.Token, 0, len(tokens))
+// processTokens appends the expansion of tokens to out and returns it. Every
+// level of an include chain appends to the one output slice, so a token is
+// copied once however deep its file sits; nested drops the included file's
+// EOF on the way.
+func processTokens(tokens []lexer.Token, baseDir string, visited map[string]bool, ctx *expandCtx, out []lexer.Token, nested bool) ([]lexer.Token, error) {
+	base := len(out) // this file's own output starts here
 	i := 0
 	for i < len(tokens) {
 		tok := tokens[i]
@@ -217,12 +221,13 @@ func processTokens(tokens []lexer.Token, baseDir string, visited map[string]bool
 		// `include "path/file.j";` - textual file splice. The parser takes a
 		// keyword as a field name (`$s.include`, `include as bool` in a struct,
 		// `include: x` in a literal), so there it is not a directive.
-		if tok.Type == lexer.TOKEN_INCLUDE && !fieldNameAt(tokens, out, i) {
-			expanded, advance, err := handleInclude(tokens, i, baseDir, visited, ctx)
+		if tok.Type == lexer.TOKEN_INCLUDE && !fieldNameAt(tokens, out[base:], i) {
+			var advance int
+			var err error
+			out, advance, err = handleInclude(tokens, i, baseDir, visited, ctx, out)
 			if err != nil {
 				return nil, err
 			}
-			out = append(out, expanded...)
 			i += advance
 			continue
 		}
@@ -252,7 +257,9 @@ func processTokens(tokens []lexer.Token, baseDir string, visited map[string]bool
 			continue
 		}
 
-		out = append(out, tok)
+		if !(nested && tok.Type == lexer.TOKEN_EOF) {
+			out = append(out, tok)
+		}
 		i++
 	}
 	return out, nil
@@ -264,9 +271,9 @@ func processTokens(tokens []lexer.Token, baseDir string, visited map[string]bool
 //	include NAME ;          (looks like a library form - error: use `use NAME;`)
 //	include NAME.j ;        (old unquoted form - error: quote the path)
 //
-// Returns the spliced tokens (empty if it was a pass-through) and the number
-// of input tokens consumed.
-func handleInclude(tokens []lexer.Token, i int, baseDir string, visited map[string]bool, ctx *expandCtx) ([]lexer.Token, int, error) {
+// Returns out with the spliced tokens appended and the number of input tokens
+// consumed.
+func handleInclude(tokens []lexer.Token, i int, baseDir string, visited map[string]bool, ctx *expandCtx, out []lexer.Token) ([]lexer.Token, int, error) {
 	inc := tokens[i]
 	// Defensive: `include` is never the final token today (the lexer always
 	// appends TOKEN_EOF), but reading tokens[i+1] on that invariant held at a
@@ -285,11 +292,11 @@ func handleInclude(tokens []lexer.Token, i int, baseDir string, visited map[stri
 				File: next.File, Line: next.Line, Col: next.Col,
 			}
 		}
-		spliced, err := spliceFile(path, baseDir, visited, next, ctx)
+		out, err := spliceFile(path, baseDir, visited, next, ctx, out)
 		if err != nil {
 			return nil, 0, err
 		}
-		return spliced, 3, nil // include STRING ;
+		return out, 3, nil // include STRING ;
 	}
 
 	// `include NAME ;` - looks like the library form
@@ -342,7 +349,7 @@ func validateModuleImport(tokens []lexer.Token, i int) error {
 	return nil
 }
 
-func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.Token, ctx *expandCtx) ([]lexer.Token, error) {
+func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.Token, ctx *expandCtx, out []lexer.Token) ([]lexer.Token, error) {
 	fullPath := path
 	if !filepath.IsAbs(fullPath) {
 		fullPath = filepath.Join(baseDir, path)
@@ -428,18 +435,10 @@ func spliceFile(path, baseDir string, visited map[string]bool, originTok lexer.T
 	// Nested includes resolve against the real file's directory, as modules
 	// and the entry program do (module.RealPath): an include reached through
 	// a symlink finds its neighbours where the file is, not where the link is.
-	expanded, err := processTokens(incToks, filepath.Dir(absPath), visited, ctx)
+	out, err := processTokens(incToks, filepath.Dir(absPath), visited, ctx, out, true)
 	delete(visited, absPath)
 	if err != nil {
 		return nil, err
-	}
-	// drop trailing EOF
-	out := make([]lexer.Token, 0, len(expanded))
-	for _, t := range expanded {
-		if t.Type == lexer.TOKEN_EOF {
-			continue
-		}
-		out = append(out, t)
 	}
 	return out, nil
 }

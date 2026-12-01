@@ -161,15 +161,33 @@ func encodeFn(args []interpreter.Value, pretty bool) (interpreter.Value, error) 
 // the declarations written so far on the open elements, innermost last.
 type outScope struct {
 	b []nsBinding
+	// at maps a prefix to the positions in b that bind it, innermost last,
+	// so a lookup costs one map read however many bindings are in force.
+	at map[string][]int
 }
 
 type nsBinding struct{ prefix, uri string }
 
+func (s *outScope) push(prefix, uri string) {
+	if s.at == nil {
+		s.at = map[string][]int{}
+	}
+	s.at[prefix] = append(s.at[prefix], len(s.b))
+	s.b = append(s.b, nsBinding{prefix, uri})
+}
+
+// truncate drops the bindings pushed since b had length mark.
+func (s *outScope) truncate(mark int) {
+	for i := len(s.b) - 1; i >= mark; i-- {
+		p := s.b[i].prefix
+		s.at[p] = s.at[p][:len(s.at[p])-1]
+	}
+	s.b = s.b[:mark]
+}
+
 func (s *outScope) lookup(prefix string) (string, bool) {
-	for i := len(s.b) - 1; i >= 0; i-- {
-		if s.b[i].prefix == prefix {
-			return s.b[i].uri, true
-		}
+	if st := s.at[prefix]; len(st) > 0 {
+		return s.b[st[len(st)-1]].uri, true
 	}
 	return (*nsScope)(nil).lookup(prefix)
 }
@@ -182,7 +200,7 @@ func (s *outScope) lookup(prefix string) (string, bool) {
 func (s *outScope) declarations(e *element) ([]nsBinding, error) {
 	for _, a := range e.attrs {
 		if p, decl := isNSDecl(a.name); decl {
-			s.b = append(s.b, nsBinding{p, a.value})
+			s.push(p, a.value)
 		}
 	}
 	var extra []nsBinding
@@ -201,7 +219,7 @@ func (s *outScope) declarations(e *element) ([]nsBinding, error) {
 			}
 		}
 		extra = append(extra, nsBinding{prefix, uri})
-		s.b = append(s.b, nsBinding{prefix, uri})
+		s.push(prefix, uri)
 		return nil
 	}
 	if e.aware {
@@ -241,7 +259,7 @@ func encodeNode(sb *strings.Builder, n node, pretty bool, depth int, sc *outScop
 		return nil
 	}
 	mark := len(sc.b)
-	defer func() { sc.b = sc.b[:mark] }()
+	defer sc.truncate(mark)
 	extra, err := sc.declarations(e)
 	if err != nil {
 		return err

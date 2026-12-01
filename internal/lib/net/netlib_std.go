@@ -1112,7 +1112,6 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	buf := make([]byte, n)
 	// Snapshot the reader pointer under the lock (a concurrent startTLS may
 	// swap it); do the blocking read outside the lock so net.setReadDeadline can
 	// still interrupt it.
@@ -1122,6 +1121,20 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	c := s.c
 	idle, userDeadline := s.idle, s.deadline
 	s.mu.Unlock()
+	// One read returns what is buffered, or what one underlying read brings,
+	// so a buffer of n bytes is mostly unused: read into what is buffered, or
+	// else a pooled chunk, and copy out the bytes that arrived.
+	var buf []byte
+	pooled := false
+	if b := r.Buffered(); b > 0 {
+		buf = make([]byte, min(int(n), b))
+	} else if n > readChunk {
+		cp := readChunkPool.Get().(*[]byte)
+		defer readChunkPool.Put(cp)
+		buf, pooled = *cp, true
+	} else {
+		buf = make([]byte, n)
+	}
 	w := watchCancel(ctx, c)
 	// An idle timeout arms the deadline for this read (one underlying read at
 	// most) and the setReadDeadline one is restored after it, before readMu
@@ -1147,7 +1160,7 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			s.mu.Lock()
 			s.sticky = true
 			s.mu.Unlock()
-			return interpreter.BytesVal(buf[:read]), nil
+			return interpreter.BytesVal(ownBytes(buf, read, pooled)), nil
 		}
 		// A deadline set by net.setReadDeadline surfaces as a catchable
 		// Error{kind: "timeout"}, so a poll-with-timeout loop can tell "no data
@@ -1156,7 +1169,24 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		// 0) before the next read.
 		return interpreter.Null(), failure(ctx, "net.readBytes", "read", rerr)
 	}
-	return interpreter.BytesVal(buf[:read]), nil
+	return interpreter.BytesVal(ownBytes(buf, read, pooled)), nil
+}
+
+// readChunk is the most one net.readBytes reads when nothing is buffered
+// and the caller asks for more; readChunkPool holds those buffers.
+const readChunk = 64 << 10
+
+var readChunkPool = sync.Pool{New: func() any {
+	b := make([]byte, readChunk)
+	return &b
+}}
+
+// ownBytes returns buf[:read], copied out when buf is a pooled chunk.
+func ownBytes(buf []byte, read int, pooled bool) []byte {
+	if pooled {
+		return append([]byte(nil), buf[:read]...)
+	}
+	return buf[:read]
 }
 
 // deadlineKind selects which direction a deadline governs. There is no combined

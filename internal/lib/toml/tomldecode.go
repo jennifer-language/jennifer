@@ -126,6 +126,14 @@ type decoder struct {
 	// redefinition state is scoped per element.
 	arrayIdx map[string]int
 	curPath  []string // dotted path of the current [header] context (for key paths)
+	// curKeys are the state keys of curPath's prefixes and curTail the key a
+	// key/value line's own segments extend (curPath's key, with its element
+	// index when it names an array of tables). Computed on the first line
+	// under a header (curReady), so a line costs map lookups for its own
+	// segments only, not for every segment of a deep header again.
+	curKeys  []string
+	curTail  string
+	curReady bool
 	// err is the first lexical error found by a scanner with no error
 	// return (a control character in a comment, a bare CR); run reports it.
 	err error
@@ -143,15 +151,22 @@ type decoder struct {
 // itself, not a child of its newest element. One pass for all prefixes, so a
 // k-segment key costs O(k) map lookups, not O(k^2).
 func (d *decoder) stateKeys(segs []string) []string {
-	keys := make([]string, len(segs))
+	return d.extendKeys("", segs, make([]string, 0, len(segs)))
+}
+
+// extendKeys appends to keys the state keys of segs under the path whose key
+// is prefix (stateKeys with a head already encoded).
+func (d *decoder) extendKeys(prefix string, segs []string, keys []string) []string {
 	var b strings.Builder
+	b.WriteString(prefix)
 	for i, seg := range segs {
 		writeSeg(&b, seg)
 		// A Builder never rewrites bytes it has handed out, so each String()
 		// stays valid as the builder grows.
-		keys[i] = b.String()
+		k := b.String()
+		keys = append(keys, k)
 		if i < len(segs)-1 {
-			if idx, ok := d.arrayIdx[keys[i]]; ok {
+			if idx, ok := d.arrayIdx[k]; ok {
 				// A segment starts with its length's digits, so the `#` of an
 				// index tag cannot be read as part of a path.
 				fmt.Fprintf(&b, "#%d", idx)
@@ -387,6 +402,7 @@ func (d *decoder) parseTableHeader(root node) (node, error) {
 	}
 	d.defined[key] = true
 	d.curPath = segs
+	d.curReady = false
 	return cur, nil
 }
 
@@ -440,6 +456,7 @@ func (d *decoder) parseArrayTableHeader(root node) (node, error) {
 		d.b.Push(v, elem)
 		d.arrayIdx[key]++
 		d.curPath = segs
+		d.curReady = false
 		return elem, nil
 	}
 	if err := d.countNode(); err != nil {
@@ -451,6 +468,7 @@ func (d *decoder) parseArrayTableHeader(root node) (node, error) {
 	d.arrays[key] = true
 	d.arrayIdx[key] = 0
 	d.curPath = segs
+	d.curReady = false
 	return elem, nil
 }
 
@@ -503,21 +521,35 @@ func (d *decoder) parseKeyValue(current node) error {
 	if err != nil {
 		return err
 	}
-	// Full path relative to the current [header] context, for redefinition state.
-	full := append(append([]string{}, d.curPath...), segs...)
-	keys := d.stateKeys(full)
+	// State keys of the full path (the current [header] context, then the
+	// line's own segments) for redefinition state.
+	if !d.curReady {
+		d.curKeys = d.stateKeys(d.curPath)
+		d.curTail = ""
+		if n := len(d.curKeys); n > 0 {
+			d.curTail = d.curKeys[n-1]
+			if idx, ok := d.arrayIdx[d.curTail]; ok {
+				d.curTail += fmt.Sprintf("#%d", idx)
+			}
+		}
+		d.curReady = true
+	}
+	keys := d.extendKeys(d.curTail, segs, make([]string, 0, len(segs)))
+	dotted := func(i int) string { // the full path through segs[i], for errors
+		return strings.Join(append(append([]string{}, d.curPath...), segs[:i+1]...), ".")
+	}
 	cur := current
 	for i := 0; i < len(segs)-1; i++ {
-		k := keys[len(d.curPath)+i]
+		k := keys[i]
 		// A dotted key may not reach through a closed inline table, into a
 		// table a [header] defined, or into an array of tables.
 		switch {
 		case d.inline[k]:
-			return d.errf("cannot extend inline table %q", strings.Join(full[:len(d.curPath)+i+1], "."))
+			return d.errf("cannot extend inline table %q", dotted(i))
 		case d.defined[k]:
-			return d.errf("cannot extend table %q, defined by a header, with a dotted key", strings.Join(full[:len(d.curPath)+i+1], "."))
+			return d.errf("cannot extend table %q, defined by a header, with a dotted key", dotted(i))
 		case d.arrays[k]:
-			return d.errf("cannot extend array of tables %q with a dotted key", strings.Join(full[:len(d.curPath)+i+1], "."))
+			return d.errf("cannot extend array of tables %q with a dotted key", dotted(i))
 		}
 		cur, err = d.descendTable(cur, segs[i], k)
 		if err != nil {

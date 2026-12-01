@@ -1995,16 +1995,64 @@ func literalElemBytes(src parser.Expr, v Value) int64 {
 // allocation budget: one cell per field, plus the copy of each field whose
 // source is not fresh (literalElemBytes) and each zero value a left-out field
 // took.
-func literalFieldsBytes(out []StructField, provided map[string]*parser.StructLitField) int64 {
+func literalFieldsBytes(out []StructField, lits []parser.StructLitField, idx []int) int64 {
 	n := valueCellBytes * int64(len(out))
-	for _, f := range out {
-		if lit, ok := provided[f.Name]; ok {
-			n += literalElemBytes(lit.Expr, f.Value)
+	for k, f := range out {
+		if k < len(idx) && idx[k] >= 0 {
+			n += literalElemBytes(lits[idx[k]].Expr, f.Value)
 		} else {
 			n += copyBytes(f.Value)
 		}
 	}
 	return n
+}
+
+// matchLitFields pairs a literal's fields with the declared ones: idx[k] is
+// the index in lits of declared field k, or -1 when the literal leaves it out.
+// unknown is the first literal field the declaration lacks. Literals usually
+// list their fields in declaration order, so the walk is linear then and
+// allocates nothing for up to len(buf) fields.
+func matchLitFields(lits []parser.StructLitField, decls []parser.StructField, buf []int) (idx []int, unknown *parser.StructLitField) {
+	idx = buf[:0]
+	if len(decls) > cap(buf) {
+		idx = make([]int, 0, len(decls))
+	}
+	matched, next := 0, 0
+	for _, d := range decls {
+		j := -1
+		if next < len(lits) && lits[next].Name == d.Name {
+			j = next
+		} else {
+			for k := range lits {
+				if lits[k].Name == d.Name {
+					j = k
+					break
+				}
+			}
+		}
+		if j >= 0 {
+			matched++
+			next = j + 1
+		}
+		idx = append(idx, j)
+	}
+	if matched < len(lits) {
+		// Field names in a literal are unique (a parse error otherwise), so
+		// some literal field matched no declaration.
+		for k := range lits {
+			found := false
+			for _, d := range decls {
+				if d.Name == lits[k].Name {
+					found = true
+					break
+				}
+			}
+			if !found {
+				return idx, &lits[k]
+			}
+		}
+	}
+	return idx, nil
 }
 
 // literalElementValue returns the value to store for a list element / map value
@@ -2736,6 +2784,7 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 type lvalueStep struct {
 	isField bool
 	field   string
+	slot    *int32 // the field node's index hint (fieldIndex)
 	index   Value
 	// Position info for any error raised at this step.
 	file string
@@ -2752,7 +2801,7 @@ func (i *Interpreter) collectLvalueSteps(leaf parser.Expr, env *Environment, st 
 		switch n := cur.(type) {
 		case *parser.FieldAccessExpr:
 			fl, ln, cl := posFor(n)
-			steps = append(steps, lvalueStep{isField: true, field: n.Field, file: fl, line: ln, col: cl})
+			steps = append(steps, lvalueStep{isField: true, field: n.Field, slot: &n.Slot, file: fl, line: ln, col: cl})
 			cur = n.Target
 		case *parser.IndexExpr:
 			fl, ln, cl := posFor(n)
@@ -2814,10 +2863,8 @@ func (i *Interpreter) lvalueStepInto(parent *Value, step lvalueStep) (*Value, er
 		if parent.Kind != KindStruct {
 			return nil, &runtimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", step.field, parent.Kind), File: step.file, Line: step.line, Col: step.col}
 		}
-		for k := range parent.Fields() {
-			if parent.Fields()[k].Name == step.field {
-				return &parent.Fields()[k].Value, nil
-			}
+		if k := fieldIndex(parent.Fields(), step.field, step.slot); k >= 0 {
+			return &parent.Fields()[k].Value, nil
 		}
 		return nil, &runtimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), step.field), File: step.file, Line: step.line, Col: step.col}
 	}
@@ -2839,21 +2886,23 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 		if !ok {
 			return &runtimeError{Msg: fmt.Sprintf("internal: struct %q definition missing at assignment", parent.StructName()), File: step.file, Line: step.line, Col: step.col}
 		}
-		for _, decl := range def.Fields {
-			if decl.Name != step.field {
-				continue
-			}
+		// The value stores its fields in declaration order, so one index
+		// serves both the definition and the value.
+		if dk := fieldDeclIndex(def.Fields, step.field, step.slot); dk >= 0 {
+			decl := &def.Fields[dk]
 			// A module struct's field types were stamped with the module's
 			// identity when it loaded, so they match the values on either side.
 			declType := decl.Type
 			if !newVal.MatchesDeclared(declType) {
 				return &runtimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, parent.StructName(), declType, valueTypeLabel(newVal)), File: step.file, Line: step.line, Col: step.col}
 			}
-			for k := range parent.Fields() {
-				if parent.Fields()[k].Name == decl.Name {
-					parent.Fields()[k].Value = stampDeclaredType(i.eagerCopy(newVal, st), declType)
-					return nil
-				}
+			k := dk
+			if k >= len(parent.Fields()) || parent.Fields()[k].Name != decl.Name {
+				k = fieldIndex(parent.Fields(), decl.Name, nil)
+			}
+			if k >= 0 {
+				parent.Fields()[k].Value = stampDeclaredType(i.eagerCopy(newVal, st), declType)
+				return nil
 			}
 			// Defensive: the field is declared but the runtime value is missing.
 			parent.SetFields(append(parent.Fields(), StructField{Name: decl.Name, Value: stampDeclaredType(i.eagerCopy(newVal, st), declType)}))
@@ -4254,28 +4303,19 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 			resolvedNS, resolvedModPath = i.ownTypeIdentity()
 		}
 	}
-	// Index the literal's fields by name for the cross-check.
-	provided := make(map[string]*parser.StructLitField, len(ex.Fields))
-	for k := range ex.Fields {
-		provided[ex.Fields[k].Name] = &ex.Fields[k]
-	}
-	// Reject unknown fields up-front so the user gets one clear error
-	// instead of "missing field X" followed by "stray field Y".
-	declared := make(map[string]bool, len(def.Fields))
-	for _, f := range def.Fields {
-		declared[f.Name] = true
-	}
-	for _, f := range ex.Fields {
-		if !declared[f.Name] {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown field %q in struct %q", f.Name, ex.Name), File: f.File, Line: f.Line, Col: f.Col}
-		}
+	// Pair the literal's fields with the declared ones. Reject unknown fields
+	// up-front so the user gets one clear error instead of "missing field X"
+	// followed by "stray field Y".
+	var buf [16]int
+	idx, unknown := matchLitFields(ex.Fields, def.Fields, buf[:])
+	if unknown != nil {
+		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown field %q in struct %q", unknown.Name, ex.Name), File: unknown.File, Line: unknown.Line, Col: unknown.Col}
 	}
 	out := make([]StructField, 0, len(def.Fields))
 	h := 0
 	var zeroStruct Value // built on the first left-out field of a bundled-module struct
-	for _, decl := range def.Fields {
-		lit, ok := provided[decl.Name]
-		if !ok {
+	for k, decl := range def.Fields {
+		if idx[k] < 0 {
 			if zero, optional := errorLocationZero(ex, decl.Name); optional {
 				out = append(out, StructField{Name: decl.Name, Value: zero})
 				continue
@@ -4315,6 +4355,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 			file, line, col := posFor(ex)
 			return Value{}, &runtimeError{Msg: fmt.Sprintf("missing field %q in struct %q literal", decl.Name, ex.Name), File: file, Line: line, Col: col}
 		}
+		lit := &ex.Fields[idx[k]]
 		env.depth.n++
 		v, err := i.evalExpr(lit.Expr, env)
 		env.depth.n--
@@ -4341,7 +4382,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 		sv.nest = uint16(h + 1)
 	}
 	if b := env.allocBudget(); b != nil {
-		if err := b.chargeAt(literalFieldsBytes(out, provided), ex); err != nil {
+		if err := b.chargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
 			return Value{}, err
 		}
 	}
@@ -4589,27 +4630,19 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value
 		file, line, col := posFor(ex)
 		return Value{}, &runtimeError{Msg: fmt.Sprintf("variant %s.%s has no payload; write it as %s.%s, without braces", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 	}
-	provided := make(map[string]*parser.StructLitField, len(ex.Fields))
-	for k := range ex.Fields {
-		provided[ex.Fields[k].Name] = &ex.Fields[k]
-	}
-	declared := make(map[string]bool, len(vdef.Fields))
-	for _, f := range vdef.Fields {
-		declared[f.Name] = true
-	}
-	for _, f := range ex.Fields {
-		if !declared[f.Name] {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown field %q in variant %s.%s", f.Name, def.Name, ex.Name), File: f.File, Line: f.Line, Col: f.Col}
-		}
+	var buf [16]int
+	idx, unknown := matchLitFields(ex.Fields, vdef.Fields, buf[:])
+	if unknown != nil {
+		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown field %q in variant %s.%s", unknown.Name, def.Name, ex.Name), File: unknown.File, Line: unknown.Line, Col: unknown.Col}
 	}
 	out := make([]StructField, 0, len(vdef.Fields))
 	h := 0
-	for _, decl := range vdef.Fields {
-		lit, ok := provided[decl.Name]
-		if !ok {
+	for k, decl := range vdef.Fields {
+		if idx[k] < 0 {
 			file, line, col := posFor(ex)
 			return Value{}, &runtimeError{Msg: fmt.Sprintf("missing field %q in variant %s.%s literal", decl.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 		}
+		lit := &ex.Fields[idx[k]]
 		env.depth.n++
 		v, err := i.evalExpr(lit.Expr, env)
 		env.depth.n--
@@ -4628,7 +4661,7 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value
 	ev := EnumValOf(literalIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
 	ev.nest = uint16(h + 1)
 	if b := env.allocBudget(); b != nil {
-		if err := b.chargeAt(literalFieldsBytes(out, provided), ex); err != nil {
+		if err := b.chargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
 			return Value{}, err
 		}
 	}
@@ -4697,13 +4730,50 @@ func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environme
 		file, line, col := posFor(ex)
 		return Value{}, &runtimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", ex.Field, parent.Kind), File: file, Line: line, Col: col}
 	}
-	for _, f := range parent.Fields() {
-		if f.Name == ex.Field {
-			return f.Value, nil
-		}
+	if k := fieldIndex(parent.Fields(), ex.Field, &ex.Slot); k >= 0 {
+		return parent.Fields()[k].Value, nil
 	}
 	file, line, col := posFor(ex)
 	return Value{}, &runtimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), ex.Field), File: file, Line: line, Col: col}
+}
+
+// fieldIndex returns the index of the field called name, or -1. hint, when
+// not nil, is a node's remembered index (FieldAccessExpr.Slot): tried first,
+// and updated after a scan, so repeated access through one node costs one
+// name compare whatever the field's position.
+func fieldIndex(fields []StructField, name string, hint *int32) int {
+	if hint != nil {
+		if h := int(atomic.LoadInt32(hint)); h < len(fields) && fields[h].Name == name {
+			return h
+		}
+	}
+	for k := range fields {
+		if fields[k].Name == name {
+			if hint != nil {
+				atomic.StoreInt32(hint, int32(k))
+			}
+			return k
+		}
+	}
+	return -1
+}
+
+// fieldDeclIndex is fieldIndex over a struct definition's fields.
+func fieldDeclIndex(fields []parser.StructField, name string, hint *int32) int {
+	if hint != nil {
+		if h := int(atomic.LoadInt32(hint)); h < len(fields) && fields[h].Name == name {
+			return h
+		}
+	}
+	for k := range fields {
+		if fields[k].Name == name {
+			if hint != nil {
+				atomic.StoreInt32(hint, int32(k))
+			}
+			return k
+		}
+	}
+	return -1
 }
 
 // evalIndex implements read access for `$xs[i]`, `$m["k"]`, or arbitrary
@@ -4921,14 +4991,14 @@ func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (Value, 
 			// so this allocates nothing - unlike `[]rune(s)`, which allocated a
 			// 4-byte-per-rune copy of the whole string on every slice (a per-char
 			// loop was quadratic in allocation).
-			return StringVal(s[lo:hi]), nil
+			return stringValRunes(s[lo:hi], hi-lo), nil
 		}
 		// Non-ASCII: find the byte offsets of rune lo and rune hi by decoding,
 		// rather than materialising the whole string as []rune. The walk
 		// resumes from the string's rune cursor (runecursor.go), so slicing
 		// forward through a string is O(n) overall.
 		blo, bhi := runeSpan(s, lo, hi)
-		return StringVal(s[blo:bhi]), nil
+		return stringValRunes(s[blo:bhi], hi-lo), nil
 	}
 }
 
@@ -5329,7 +5399,13 @@ func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file stri
 		if n := len(lv.Str()) + len(rv.Str()); n > limits.MaxStringBytes {
 			return Value{}, &runtimeError{Kind: "limit", Msg: fmt.Sprintf("string concatenation of %d bytes exceeds the %d-byte limit", n, limits.MaxStringBytes), File: file, Line: line, Col: col}
 		}
-		return StringVal(lv.Str() + rv.Str()), nil
+		r := rv.Str()
+		if r != "" && r[0] >= 0x80 && r[0] < 0xC0 {
+			// A continuation byte first can complete a sequence the left side
+			// ends with, so the counts do not add up: count the result.
+			return StringVal(lv.Str() + r), nil
+		}
+		return stringValRunes(lv.Str()+r, lv.runeLen()+rv.runeLen()), nil
 	}
 	// Pure-int fast path keeps int results exact for +, -, *, div, %.
 	// `/` is NOT in the int fast path: per Python 3 semantics it always

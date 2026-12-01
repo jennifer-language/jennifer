@@ -859,6 +859,11 @@ type FieldAccessExpr struct {
 	pos
 	Target Expr
 	Field  string
+	// Slot is the interpreter's guess at the field's index in the struct
+	// value, from the last access through this node (read and written with
+	// sync/atomic: spawned tasks share the node). A hint only: every use
+	// checks the name at that index.
+	Slot int32
 }
 
 func (*FieldAccessExpr) exprNode() {}

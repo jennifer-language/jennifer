@@ -330,6 +330,11 @@ func TestStubResolver(t *testing.T) {
 	if sawJhost {
 		t.Error("a name the hosts file lists went to the server")
 	}
+	// The parsed hosts file is reused, but an edit applies to the next lookup.
+	writeFile(t, dir, "hosts", "10.9.8.7 jhost.test\n")
+	if got, err := r.LookupHost(ctx, "jhost.test"); err != nil || !reflect.DeepEqual(got, []string{"10.9.8.7"}) {
+		t.Errorf("jhost.test after editing the hosts file -> %v, %v", got, err)
+	}
 }
 
 // A variable naming a missing file fails every lookup, naming the variable.

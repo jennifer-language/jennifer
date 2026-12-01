@@ -6,7 +6,6 @@ package intllib
 import (
 	"fmt"
 	"math"
-	"math/big"
 	"strconv"
 	"strings"
 
@@ -165,22 +164,24 @@ func roundHalfEven(text string, digits int) (bool, string, string, error) {
 	if whole == "" || strings.Trim(whole+frac, "0123456789") != "" {
 		return false, "", "", fmt.Errorf("value %q is not a decimal number", text)
 	}
-	for len(frac) < digits {
-		frac += "0"
+	if len(frac) < digits {
+		frac += strings.Repeat("0", digits-len(frac))
 	}
 	keep, rest := frac[:digits], frac[digits:]
-	n, _ := new(big.Int).SetString(whole+keep, 10)
+	// Digit-string arithmetic, linear in the length: big.Int's decimal
+	// conversions are quadratic, and a decimal.Decimal may have a million
+	// digits.
+	d := []byte(whole + keep)
 	if rest != "" {
 		half := "5" + strings.Repeat("0", len(rest)-1)
-		switch c := strings.Compare(padLeft(rest, len(half)), half); {
-		case c > 0:
-			n.Add(n, big.NewInt(1))
-		case c == 0 && n.Bit(0) == 1:
-			n.Add(n, big.NewInt(1))
+		switch c := strings.Compare(rest, half); {
+		case c > 0, c == 0 && (d[len(d)-1]-'0')%2 == 1:
+			d = incrementDigits(d)
 		}
 	}
-	s := n.String()
-	if n.Sign() == 0 {
+	s := strings.TrimLeft(string(d), "0")
+	if s == "" {
+		s = "0"
 		neg = false
 	}
 	if len(s) <= digits {
@@ -189,11 +190,16 @@ func roundHalfEven(text string, digits int) (bool, string, string, error) {
 	return neg, s[:len(s)-digits], s[len(s)-digits:], nil
 }
 
-func padLeft(s string, n int) string {
-	for len(s) < n {
-		s = "0" + s
+// incrementDigits adds one to a decimal digit string.
+func incrementDigits(d []byte) []byte {
+	for i := len(d) - 1; i >= 0; i-- {
+		if d[i] < '9' {
+			d[i]++
+			return d
+		}
+		d[i] = '0'
 	}
-	return s
+	return append([]byte{'1'}, d...)
 }
 
 // group inserts the locale's group separator into the integer digits: the
@@ -210,8 +216,12 @@ func group(whole string, s numberStyle) string {
 		if start < 0 {
 			start = 0
 		}
-		parts = append([]string{whole[start:end]}, parts...)
+		parts = append(parts, whole[start:end])
 		end = start
+	}
+	// Collected right to left; prepending each group was quadratic.
+	for i, j := 0, len(parts)-1; i < j; i, j = i+1, j-1 {
+		parts[i], parts[j] = parts[j], parts[i]
 	}
 	return strings.Join(parts, s.group)
 }

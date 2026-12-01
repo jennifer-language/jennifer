@@ -100,6 +100,16 @@ func TestSetEncodesSorted(t *testing.T) {
 	if got := der(t, seq); !bytes.Equal(got, []byte{0x30, 0x06, 0x02, 0x01, 0x03, 0x02, 0x01, 0x01}) {
 		t.Errorf("sequence reordered: % x", got)
 	}
+	// A SET after other content is reordered in place, its siblings untouched.
+	outer := mustBuild(t, sequenceFn, interpreter.ListVal(childListType, []interpreter.Value{
+		mustBuild(t, integerFn, interpreter.IntVal(9)),
+		set,
+		mustBuild(t, integerFn, interpreter.IntVal(7)),
+	}))
+	want = append(append([]byte{0x30, 0x11, 0x02, 0x01, 0x09}, want...), 0x02, 0x01, 0x07)
+	if got := der(t, outer); !bytes.Equal(got, want) {
+		t.Errorf("nested set encodes % x, want % x", got, want)
+	}
 }
 
 // TestRestrictedStringCharsets pins that printableString and ia5String reject

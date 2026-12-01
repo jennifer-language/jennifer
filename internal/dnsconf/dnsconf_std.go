@@ -78,6 +78,30 @@ func Install(r *net.Resolver, c Config) {
 // stub answers one Go resolver exchange per dial.
 type stub struct {
 	conf Config
+
+	// The parsed files of the last load, reused while each file keeps its
+	// size and modification time (a 200,000-line hosts file is otherwise
+	// parsed again for every query of every lookup).
+	mu         sync.Mutex
+	resolvKey  fileKey
+	servers    []string
+	hostsKey   fileKey
+	hostsCache *hostsTable
+}
+
+// fileKey identifies one version of a file for the stub's cache.
+type fileKey struct {
+	path  string
+	size  int64
+	mtime time.Time
+}
+
+func statKey(path string) (fileKey, error) {
+	fi, err := os.Stat(path)
+	if err != nil {
+		return fileKey{}, err
+	}
+	return fileKey{path, fi.Size(), fi.ModTime()}, nil
 }
 
 // attemptTimeout bounds one exchange with one server when the caller set no
@@ -102,27 +126,51 @@ func (s *stub) dial(ctx context.Context, network, _ string) (net.Conn, error) {
 	return client, nil
 }
 
-// load reads the chosen files on every exchange, so an edit applies to the
-// next lookup (Go re-reads /etc/resolv.conf every few seconds too).
+// load reads the chosen files for an exchange, so an edit applies to the
+// next lookup (Go re-reads /etc/resolv.conf every few seconds too). A file
+// whose size and modification time are unchanged is not parsed again.
 func (s *stub) load() ([]string, *hostsTable, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	servers := defaultServers
 	if p := s.conf.Resolv.Path; p != "" {
-		data, err := os.ReadFile(p)
+		key, err := statKey(p)
 		if err != nil {
 			return nil, nil, err
 		}
-		if ns := parseResolvConf(data); len(ns) > 0 {
-			servers = ns
+		if key != s.resolvKey || s.servers == nil {
+			data, err := os.ReadFile(p)
+			if err != nil {
+				return nil, nil, err
+			}
+			s.servers = parseResolvConf(data)
+			if s.servers == nil {
+				s.servers = []string{}
+			}
+			s.resolvKey = key
+		}
+		if len(s.servers) > 0 {
+			servers = s.servers
 		}
 	}
 	var hosts *hostsTable
 	if f := s.conf.Hosts; f.Path != "" && (f.Source == SourceEnv || f.Source == SourceBuild) {
-		data, err := os.ReadFile(f.Path)
+		key, err := statKey(f.Path)
 		if err != nil {
 			return nil, nil, err
 		}
-		hosts = parseHosts(data)
-		hosts.search = searchList()
+		if key != s.hostsKey || s.hostsCache == nil {
+			data, err := os.ReadFile(f.Path)
+			if err != nil {
+				return nil, nil, err
+			}
+			s.hostsCache, s.hostsKey = parseHosts(data), key
+		}
+		// A copy carries this lookup's search list; the cached table is
+		// shared by concurrent exchanges and never written.
+		h := *s.hostsCache
+		h.search = searchList()
+		hosts = &h
 	}
 	return servers, hosts, nil
 }

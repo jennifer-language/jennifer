@@ -445,13 +445,39 @@ func (enc *encoder) write(out []byte, e *elem) []byte {
 		return append(out, e.content...)
 	}
 	if e.class == classUniversal && e.tag == tagSet && len(e.children) > 1 {
-		parts := make([][]byte, len(e.children))
+		// DER orders a SET's elements by their encodings. Write them in place
+		// and reorder only when they are out of order, so a nested SET's
+		// content is not copied once per level it sits below.
+		start := len(out)
+		ends := make([]int, len(e.children))
 		for i, ch := range e.children {
-			parts[i] = enc.write(nil, ch)
+			out = enc.write(out, ch)
+			ends[i] = len(out)
 		}
-		sort.Slice(parts, func(i, j int) bool { return bytes.Compare(parts[i], parts[j]) < 0 })
-		for _, p := range parts {
-			out = append(out, p...)
+		part := func(b []byte, i int) []byte {
+			lo := start
+			if i > 0 {
+				lo = ends[i-1]
+			}
+			return b[lo-start : ends[i]-start]
+		}
+		region := out[start:]
+		sorted := true
+		for i := 1; i < len(ends) && sorted; i++ {
+			sorted = bytes.Compare(part(region, i-1), part(region, i)) <= 0
+		}
+		if sorted {
+			return out
+		}
+		src := append([]byte(nil), region...)
+		order := make([]int, len(ends))
+		for i := range order {
+			order[i] = i
+		}
+		sort.SliceStable(order, func(a, b int) bool { return bytes.Compare(part(src, order[a]), part(src, order[b])) < 0 })
+		w := region[:0]
+		for _, i := range order {
+			w = append(w, part(src, i)...)
 		}
 		return out
 	}

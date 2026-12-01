@@ -38,19 +38,40 @@ func markOwnership(p *Program) {
 	// assumptions, until nothing changes. Sound for recursion: an actual
 	// returned value comes from a finite chain of calls that ends in a return
 	// that is owned on its own terms.
-	for changed := true; changed; {
-		changed = false
-		for _, m := range p.Methods {
-			owned[m] = ownedLocals(m)
-			if !m.ReturnsOwned {
-				continue
-			}
-			for _, e := range returnValues(m.Body.Stmts, nil) {
-				if !ownedExpr(e, owned[m]) {
-					m.ReturnsOwned = false
-					changed = true
-					break
+	//
+	// A method's verdict reads the flags of the methods it returns the result
+	// of or initialises a `def` from (ownedExpr, freshOrOwnedInit), so only
+	// those callers are checked again when a flag clears: a worklist, linear in
+	// the program instead of one full pass per link of a call chain.
+	callers := map[*MethodDef][]*MethodDef{}
+	for _, m := range p.Methods {
+		for _, c := range ownershipCallees(m) {
+			callers[c] = append(callers[c], m)
+		}
+	}
+	work := append([]*MethodDef(nil), p.Methods...)
+	queued := make(map[*MethodDef]bool, len(p.Methods))
+	for _, m := range p.Methods {
+		queued[m] = true
+	}
+	for len(work) > 0 {
+		m := work[len(work)-1]
+		work = work[:len(work)-1]
+		queued[m] = false
+		if !m.ReturnsOwned {
+			continue
+		}
+		ol := ownedLocals(m)
+		for _, e := range returnValues(m.Body.Stmts, nil) {
+			if !ownedExpr(e, ol) {
+				m.ReturnsOwned = false
+				for _, c := range callers[m] {
+					if c.ReturnsOwned && !queued[c] {
+						queued[c] = true
+						work = append(work, c)
+					}
 				}
+				break
 			}
 		}
 	}
@@ -58,6 +79,26 @@ func markOwnership(p *Program) {
 		owned[m] = ownedLocals(m)
 		markMoveArgs(m.Body.Stmts, owned[m], false)
 	}
+}
+
+// ownershipCallees lists the methods whose ReturnsOwned flag m's own verdict
+// reads: those called directly by a `return` value or a `def` initializer.
+func ownershipCallees(m *MethodDef) []*MethodDef {
+	var out []*MethodDef
+	add := func(e Expr) {
+		if c, ok := e.(*CallExpr); ok && c.Method != nil {
+			out = append(out, c.Method)
+		}
+	}
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		switch st := s.(type) {
+		case *ReturnStmt:
+			add(st.Value)
+		case *DefineStmt:
+			add(st.InitExpr)
+		}
+	})
+	return out
 }
 
 // ownedLocals returns the parameter and local names of m whose bindings solely

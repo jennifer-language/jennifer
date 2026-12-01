@@ -491,6 +491,7 @@ func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
 		return d.errf(format, a...)
 	}
 	scope := parent
+	decls := 0
 	for i := range e.attrs {
 		a := &e.attrs[i]
 		if !validQName(a.name) {
@@ -517,6 +518,18 @@ func (d *decoder) resolveNames(start int, e *element, parent *nsScope) error {
 			return fail("%s=\"\" is not allowed: a prefix cannot be undeclared", a.name)
 		}
 		scope = &nsScope{prefix: p, uri: a.value, parent: scope}
+		decls++
+	}
+	if decls > manyDecls {
+		// One indexed link for all of them (the attribute check refused a
+		// prefix declared twice, so none shadows another).
+		index := make(map[string]string, decls)
+		for s := scope; s != parent; s = s.parent {
+			if _, inner := index[s.prefix]; !inner {
+				index[s.prefix] = s.uri
+			}
+		}
+		scope = &nsScope{parent: parent, index: index}
 	}
 	e.scope = scope
 	if !validQName(e.name) {

@@ -129,8 +129,8 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
 - **Soft limit: 100 columns.** `fmt` keeps lines under 100 columns where it
   can without changing meaning. It has two levers: it **wraps a literal**
   (struct / enum / map / list) to one element per line (see
-  [Braces](#braces)), and it **breaks a binary-operator chain** (`+`, `and`,
-  `or`) after the operator. The operator break fills the line first, then
+  [Braces](#braces)), and it **breaks a binary-operator chain** (`+`, `*`,
+  `==`, `and`, any binary operator) after the operator. The operator break fills the line first, then
   hangs the operator at end-of-line and indents the continuation one level
   deeper - so it breaks at the last joiner whose next operand would still fit,
   not the first one past the limit:

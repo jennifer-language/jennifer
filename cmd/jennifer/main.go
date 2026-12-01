@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -614,6 +615,47 @@ func printErrorContext(src, mainFile string, err error) {
 
 // printErrorContextTo is the writer-parametric form. The REPL uses it to
 // route caret output through a crlfWriter when stdin is in raw mode.
+// lineCache keeps the last file printErrorContextTo showed a line of: its
+// text (read from disk for an included file) and where each line starts, so
+// lint's many findings in one file cost a lookup each instead of a re-read
+// and a split of the whole file.
+var lineCache struct {
+	sync.Mutex
+	key, src string
+	starts   []int
+}
+
+// contextLine returns line n (1-based) of the file key, whose text is src, or
+// read from key when src is "".
+func contextLine(key, src string, n int) (string, bool) {
+	lineCache.Lock()
+	defer lineCache.Unlock()
+	c := &lineCache
+	if c.starts == nil || c.key != key || (src != "" && c.src != src) {
+		if src == "" {
+			b, err := os.ReadFile(key)
+			if err != nil {
+				return "", false // can't load the included file: no snippet
+			}
+			src = string(b)
+		}
+		c.key, c.src, c.starts = key, src, []int{0}
+		for i := 0; i < len(src); i++ {
+			if src[i] == '\n' {
+				c.starts = append(c.starts, i+1)
+			}
+		}
+	}
+	if n < 1 || n > len(c.starts) {
+		return "", false
+	}
+	end := len(c.src)
+	if n < len(c.starts) {
+		end = c.starts[n] - 1
+	}
+	return c.src[c.starts[n-1]:end], true
+}
+
 func printErrorContextTo(w io.Writer, src, mainFile string, err error) {
 	p, ok := err.(positioned)
 	if !ok {
@@ -625,21 +667,15 @@ func printErrorContextTo(w io.Writer, src, mainFile string, err error) {
 	}
 
 	// If the error names a different file, load it. Otherwise use src.
-	source := src
+	key, source := mainFile, src
 	if file != "" && file != mainFile && file != "<stdin>" {
-		bytes, ferr := os.ReadFile(file)
-		if ferr != nil {
-			// Can't load the imported file - skip the snippet.
-			return
-		}
-		source = string(bytes)
+		key, source = file, ""
 	}
-
-	lines := strings.Split(source, "\n")
-	if line < 1 || line > len(lines) {
+	text, ok := contextLine(key, source, line)
+	if !ok {
 		return
 	}
-	srcLine, caretCol := clipToWindow(lines[line-1], col)
+	srcLine, caretCol := clipToWindow(text, col)
 	fmt.Fprintf(w, "  %s\n", srcLine)
 	if col > 0 {
 		fmt.Fprintf(w, "  %s^\n", caretIndent(srcLine, caretCol))

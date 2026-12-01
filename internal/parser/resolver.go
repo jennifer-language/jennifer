@@ -3,7 +3,10 @@
 
 package parser
 
-import "fmt"
+import (
+	"fmt"
+	"strings"
+)
 
 // Scope analyser that resolves every variable / constant
 // reference to a (Depth, Slot) coordinate at parse time. Depth is the
@@ -58,6 +61,8 @@ type resolver struct {
 	// enum-typed subject can resolve bare variant patterns and check
 	// exhaustiveness at parse time.
 	enums map[string]*EnumDef
+	// variantEnum maps a variant name to the first enum declaring it.
+	variantEnum map[string]*EnumDef
 	// prog is the program being resolved, so a deferred enum match can
 	// register itself on PendingEnumMatches for the interpreter to validate
 	// after modules load.
@@ -173,6 +178,7 @@ func (r *resolver) resolveProgram(p *Program) error {
 		r.structs[s.Name] = s
 	}
 	r.enums = make(map[string]*EnumDef, len(p.Enums))
+	r.variantEnum = map[string]*EnumDef{}
 	for _, e := range p.Enums {
 		// Enums and structs share the type namespace (mirrors the interpreter's
 		// hoist): an enum may not collide with a struct or another enum.
@@ -187,6 +193,11 @@ func (r *resolver) resolveProgram(p *Program) error {
 			return dupDeclError("enum", e.Name, prev, e)
 		}
 		r.enums[e.Name] = e
+		for vi := range e.Variants {
+			if _, seen := r.variantEnum[e.Variants[vi].Name]; !seen {
+				r.variantEnum[e.Variants[vi].Name] = e
+			}
+		}
 	}
 	// Struct definitions themselves declare no runtime bindings, so
 	// they don't consume slots. StructDef's InitExpr side (if the
@@ -858,15 +869,11 @@ func (r *resolver) rejectBinderPatternOnUntypedSubject(v Expr) error {
 	if _, ok := call.Args[0].(*ConstRefExpr); !ok {
 		return nil
 	}
-	for _, ed := range r.enums {
-		for vi := range ed.Variants {
-			if ed.Variants[vi].Name == call.Callee {
-				file, line, col := posFor(v)
-				return &ParseError{
-					Msg:  fmt.Sprintf("`when %s(...)` destructures enum %s, but this `match` subject is not statically an enum type; assign the subject to a variable first (`def s as %s init ...;` then `match ($s)`)", call.Callee, ed.Name, ed.Name),
-					File: file, Line: line, Col: col,
-				}
-			}
+	if ed, ok := r.variantEnum[call.Callee]; ok {
+		file, line, col := posFor(v)
+		return &ParseError{
+			Msg:  fmt.Sprintf("`when %s(...)` destructures enum %s, but this `match` subject is not statically an enum type; assign the subject to a variable first (`def s as %s init ...;` then `match ($s)`)", call.Callee, ed.Name, ed.Name),
+			File: file, Line: line, Col: col,
 		}
 	}
 	return nil
@@ -1303,17 +1310,16 @@ func checkEnumMatchArms(st *MatchStmt, ed *EnumDef, typeName string) error {
 	return nil
 }
 
-// joinNames renders a variant-name list for an exhaustiveness error.
+// joinNames renders a variant-name list for an exhaustiveness error: the
+// first maxListedNames names, then how many more are missing.
 func joinNames(names []string) string {
-	out := ""
-	for i, n := range names {
-		if i > 0 {
-			out += ", "
-		}
-		out += n
+	if len(names) <= maxListedNames {
+		return strings.Join(names, ", ")
 	}
-	return out
+	return fmt.Sprintf("%s and %d more", strings.Join(names[:maxListedNames], ", "), len(names)-maxListedNames)
 }
+
+const maxListedNames = 10
 
 func (r *resolver) resolveStmt(s Stmt) error {
 	switch st := s.(type) {

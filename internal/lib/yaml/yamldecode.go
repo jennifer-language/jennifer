@@ -310,7 +310,10 @@ func (c *converter) mergeSources(n *yaml.Node, depth int) ([]node, error) {
 		}
 		return out, nil
 	}
-	v, err := c.node(nn, depth+1)
+	// Convert n itself, not the unwrapped anchor: an alias then reuses the
+	// anchor's converted value (and charges its expansion to the node budget)
+	// instead of converting the anchored mapping again for every `<<: *x`.
+	v, err := c.node(n, depth+1)
 	if err != nil {
 		return nil, err
 	}

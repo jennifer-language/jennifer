@@ -376,15 +376,34 @@ func errorReturningFuncs(prog *parser.Program, shaped errorShape) map[string]boo
 			set[name] = true
 		}
 	}
-	for changed := true; changed; {
-		changed = false
-		for name := range set {
-			for _, callee := range sums[name].calls {
-				if !set[callee] {
-					delete(set, name)
-					changed = true
-					break
-				}
+	// Greatest fixpoint over the `return f();` edges: drop a function that
+	// returns a call to one outside the set, then recheck only its callers (a
+	// worklist; rescanning the whole set per round was quadratic on a chain).
+	callers := map[string][]string{}
+	var work []string
+	for name := range set {
+		for _, callee := range sums[name].calls {
+			callers[callee] = append(callers[callee], name)
+		}
+	}
+	for name := range set {
+		for _, callee := range sums[name].calls {
+			if !set[callee] {
+				work = append(work, name)
+				break
+			}
+		}
+	}
+	for _, name := range work {
+		delete(set, name)
+	}
+	for len(work) > 0 {
+		gone := work[len(work)-1]
+		work = work[:len(work)-1]
+		for _, c := range callers[gone] {
+			if set[c] {
+				delete(set, c)
+				work = append(work, c)
 			}
 		}
 	}

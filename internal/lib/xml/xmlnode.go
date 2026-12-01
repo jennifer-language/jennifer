@@ -72,7 +72,15 @@ type attr struct {
 type nsScope struct {
 	prefix, uri string
 	parent      *nsScope
+	// index, when set, makes this link stand for many bindings at once (an
+	// element declaring more than manyDecls prefixes): prefix and uri are
+	// unused, and a lookup costs one map read instead of a walk past each.
+	index map[string]string
 }
+
+// manyDecls is the number of declarations on one element beyond which they
+// are kept in one indexed link (nsScope.index).
+const manyDecls = 8
 
 // The two namespaces bound by definition (Namespaces in XML 1.0, section 3).
 const (
@@ -85,6 +93,12 @@ const (
 // an unbound other prefix reports false.
 func (s *nsScope) lookup(prefix string) (string, bool) {
 	for ; s != nil; s = s.parent {
+		if s.index != nil {
+			if uri, ok := s.index[prefix]; ok {
+				return uri, true
+			}
+			continue
+		}
 		if s.prefix == prefix {
 			return s.uri, true
 		}

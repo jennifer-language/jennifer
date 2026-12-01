@@ -1038,8 +1038,12 @@ func (f *fmtState) nextOperandWidth(i int) (int, int) {
 			if depth == 0 {
 				return width, 0
 			}
-		case lexer.TOKEN_PLUS, lexer.TOKEN_AND, lexer.TOKEN_OR:
-			if depth == 0 && j > i {
+		default:
+			// Every binary joiner is a wrap point (isBinaryJoiner), so the
+			// operand ends at the next one; stopping only at `+` / `and` / `or`
+			// measured the rest of a `*` or comparison chain at every joiner.
+			if depth == 0 && j > i && isBinaryJoiner(t.Type) &&
+				(t.Type != lexer.TOKEN_MINUS || isOperandToken(f.tokens[j-1])) {
 				return width, 1 + tokenWidth(t) // space + the hanging joiner
 			}
 		}
