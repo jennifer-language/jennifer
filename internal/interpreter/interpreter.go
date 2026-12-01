@@ -1001,6 +1001,11 @@ func (i *Interpreter) takeTaskErrors(wait, mark bool) []error {
 			}
 			seen[t] = true
 			fresh = true
+			// The task that owns t may have waited for or discarded it while
+			// this scan waited: then it is observed, not an unseen error.
+			if t.Observed.Load() {
+				continue
+			}
 			if mark {
 				t.Observed.Store(true)
 			}
