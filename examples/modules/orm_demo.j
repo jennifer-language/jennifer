@@ -97,13 +97,13 @@ func runCrud(conn as sql.Connection, s as orm.Schema) {
     $ada["name"] = "ada";
     $ada["age"] = "36";
     orm.insert($sess, $s, $ada); # INSERT
-    
+
     def found as map of string to string init orm.find($sess, $s, "1"); # SELECT by id
     io.printf("found: %s\n", $found["name"]);
 
     $found["age"] = "37";
     orm.update($sess, $s, $found); # UPDATE by primary key
-    
+
     def adults as list of map of string to string init orm.all(
         $sess,
         orm.where(orm.from($s), "age", ">=", "18")); # SELECT with a filter
@@ -160,12 +160,12 @@ func runWrites(conn as sql.Connection) {
     $b["sku"] = "B";
     $b["qty"] = "9";
     orm.insertMany($sess, $s, [$a, $b]); # one multi-row INSERT
-    
+
     def a2 as map of string to string init {};
     $a2["sku"] = "A";
     $a2["qty"] = "10";
     orm.upsert($sess, $s, $a2, ["sku"]); # A already exists -> updated in place
-    
+
     def zero as map of string to string init {};
     $zero["qty"] = "0";
     orm.updateWhere($sess, $s, $zero, orm.where(orm.from($s), "qty", ">", "5"));

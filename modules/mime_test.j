@@ -252,7 +252,7 @@ func testBinaryAttachmentRoundTrip() {
     def back as Part init parse(encode($msg));
 
     testing.assertEqual(len(walk($back)), 2); # two leaves
-    
+
     def atts as list of Part init attachments($back);
     testing.assertEqual(len($atts), 1);
     testing.assertEqual(filename($atts[0]), "logo.png");

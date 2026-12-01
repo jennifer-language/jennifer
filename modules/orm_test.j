@@ -532,7 +532,7 @@ func testRelationBuilders() {
     testing.assertEqual($r.target, "posts");
     testing.assertEqual($r.foreignKey, "authorId");
     testing.assertEqual($r.localKey, "id"); # authors' primary key
-    
+
     def posts as Schema init belongsTo(
         schema("posts", "id", Dialect.Postgres),
         "author",
@@ -542,7 +542,7 @@ func testRelationBuilders() {
     testing.assertEqual($b.kind, RelationKind.BelongsTo);
     testing.assertEqual($b.foreignKey, "authorId"); # on this (posts) table
     testing.assertEqual($b.localKey, "id"); # target's key by convention
-    
+
     def m2m as Schema init manyToMany(
         schema("posts", "id", Dialect.Postgres),
         "tags",

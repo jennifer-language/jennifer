@@ -18,7 +18,7 @@ func process(items as list of int) {
     defer release("db"); # released last (LIFO)
     acquire("file");
     defer release("file"); # released first
-    
+
     for (def n in $items) {
         defer io.printf("  done %d\n", $n); # runs at the end of each iteration
         io.printf("  work %d\n", $n);
