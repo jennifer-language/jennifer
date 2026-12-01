@@ -227,17 +227,13 @@ func normFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		if err != nil {
 			return interpreter.Null(), err
 		}
-		s := 0.0
-		for _, row := range m {
-			s += sumSquares(row)
-		}
-		return scalarVal("norm", math.Sqrt(s))
+		return scalarVal("norm", l2(m...))
 	}
 	v, err := vector("norm", args, 0)
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	return scalarVal("norm", math.Sqrt(sumSquares(v)))
+	return scalarVal("norm", l2(v))
 }
 
 // normalizeFn returns the unit vector v / norm(v). The zero vector has no
@@ -250,7 +246,7 @@ func normalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	n := math.Sqrt(sumSquares(v))
+	n := l2(v)
 	// A non-finite norm means the magnitudes overflowed; dividing by +Inf would
 	// silently yield a bogus all-zero "unit vector", so reject it (strict, and
 	// consistent with linalg.norm) rather than return a wrong answer.
@@ -275,12 +271,11 @@ func distanceFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	s := 0.0
+	d := make([]float64, len(a))
 	for i := range a {
-		d := a[i] - b[i]
-		s += d * d
+		d[i] = a[i] - b[i]
 	}
-	return scalarVal("distance", math.Sqrt(s))
+	return scalarVal("distance", l2(d))
 }
 
 // scaleFn multiplies every element of a vector or a matrix by a scalar.
@@ -618,12 +613,30 @@ func zerosFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 
 // ---- shared helpers ----
 
-func sumSquares(v []float64) float64 {
-	s := 0.0
-	for _, f := range v {
-		s += f * f
+// l2 is the Euclidean norm of the values of vs taken together, scaled by the
+// largest magnitude before squaring (as hypot is), so components below about
+// 1e-162 do not underflow to 0 and above about 1e154 do not overflow, when the
+// norm itself is representable.
+func l2(vs ...[]float64) float64 {
+	scale := 0.0
+	for _, v := range vs {
+		for _, f := range v {
+			if a := math.Abs(f); a > scale || math.IsNaN(a) {
+				scale = a
+			}
+		}
 	}
-	return s
+	if scale == 0 || math.IsInf(scale, 0) || math.IsNaN(scale) {
+		return scale
+	}
+	s := 0.0
+	for _, v := range vs {
+		for _, f := range v {
+			r := f / scale
+			s += r * r
+		}
+	}
+	return scale * math.Sqrt(s)
 }
 
 func twoVectors(name string, args []interpreter.Value) ([]float64, []float64, error) {

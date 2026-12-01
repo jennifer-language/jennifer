@@ -144,7 +144,8 @@ func TestErrors(t *testing.T) {
 // could escape into the type system and corrupt comparisons.
 func TestNonFiniteResultsRejected(t *testing.T) {
 	huge := math.Pow(2, 1023) // 8.988e307, finite but near the float64 ceiling
-	big3 := floatList(huge, huge, huge)
+	// Not constant: a constant list's mean is its value, exactly.
+	big3 := floatList(huge, huge, huge/2)
 	two := floatList(huge, -huge)
 	single := []struct {
 		name string

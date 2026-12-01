@@ -433,3 +433,17 @@ func TestLabelToIntRejectsOutOfRange(t *testing.T) {
 		t.Error("labelToInt(1e300) should error")
 	}
 }
+
+// A constant column gets scale 1 (zero variance), so transform maps its
+// value to 0, also when the naive mean misses the value (0.1 three times).
+func TestStandardScalerConstantColumn(t *testing.T) {
+	X := mat([]float64{0.1, 1}, []float64{0.1, 2}, []float64{0.1, 3})
+	sc := ok(t, standardScalerFn, X)
+	st := ok(t, transformFn, sc, mat([]float64{0.1, 2}, []float64{0.2, 2}))
+	if got := st.List()[0].List()[0].Float(); got != 0 {
+		t.Errorf("constant value transformed to %v, want 0", got)
+	}
+	if got := st.List()[1].List()[0].Float(); !near(got, 0.1, 1e-12) {
+		t.Errorf("0.2 transformed to %v, want 0.1 (scale 1)", got)
+	}
+}

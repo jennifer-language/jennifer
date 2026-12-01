@@ -216,12 +216,30 @@ func arity1(name string, args []interpreter.Value) error {
 	return nil
 }
 
+// meanOf is the arithmetic mean, corrected by one pass over the residuals: the
+// naive sum's rounding error left the mean of a constant list off its value
+// (0.1 three times gave 0.10000000000000002), so the variance was not 0 and
+// every "constant list" check missed. A constant list's mean is its value.
 func meanOf(fs []float64) float64 {
+	if len(fs) == 0 {
+		return math.NaN()
+	}
+	constant := true
 	s := 0.0
 	for _, f := range fs {
 		s += f
+		constant = constant && f == fs[0]
 	}
-	return s / float64(len(fs))
+	if constant {
+		return fs[0]
+	}
+	n := float64(len(fs))
+	m := s / n
+	r := 0.0
+	for _, f := range fs {
+		r += f - m
+	}
+	return m + r/n
 }
 
 // popVariance is the population variance (sum of squared deviations / n).

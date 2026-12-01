@@ -401,7 +401,10 @@ func tapDescription(s string) string {
 // comment or mapping, and no raw escape sequence reaches the log).
 func tapMessage(sb *strings.Builder, msg string) {
 	if strings.ContainsAny(msg, "\n\r") && !hasControlsBesidesNewlines(msg) {
-		sb.WriteString("  message: |\n")
+		// The explicit indentation indicator (2, relative to the `message:`
+		// key) keeps a first line that starts with spaces from setting the
+		// block's indentation, which would leave later lines outside it.
+		sb.WriteString("  message: |2\n")
 		norm := strings.ReplaceAll(msg, "\r\n", "\n")
 		norm = strings.ReplaceAll(norm, "\r", "\n")
 		for _, line := range strings.Split(norm, "\n") {

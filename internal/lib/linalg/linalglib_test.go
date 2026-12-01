@@ -226,9 +226,10 @@ func TestNormAndNormalize(t *testing.T) {
 	if v, err := call(normFn, mat([]float64{3, 0}, []float64{0, 4})); err != nil || v.Float() != 5 {
 		t.Fatalf("frobenius norm = %v, %v; want 5", v, err)
 	}
-	// Strict: a magnitude overflow must error, not silently return a zero vector
-	// (which dividing by +Inf would yield) - consistent with norm.
-	big := math.Pow(10, 308)
+	// Strict: a norm past the float64 range must error, not silently return a
+	// zero vector (which dividing by +Inf would yield) - consistent with norm.
+	// (Components near the ceiling whose norm fits normalize fine.)
+	big := math.MaxFloat64
 	if _, err := call(normalizeFn, vec(big, big)); err == nil {
 		t.Error("normalize of an overflowing vector: expected an error, got nil")
 	}
@@ -352,5 +353,37 @@ func TestNonFiniteRejected(t *testing.T) {
 	}
 	if _, err := call(matmulFn, mat([]float64{big, big}), mat([]float64{big}, []float64{big})); err == nil {
 		t.Error("matmul overflow: expected an error, got nil")
+	}
+}
+
+// Norms scale by the largest component before squaring: tiny and huge
+// components give their representable norm instead of 0 or an overflow.
+func TestNormNoUnderOrOverflow(t *testing.T) {
+	for _, tc := range []struct {
+		v    interpreter.Value
+		want float64
+	}{
+		{vec(1e-200, 1e-200), math.Sqrt2 * 1e-200},
+		{vec(3e200, 4e200), 5e200},
+		{vec(3, 4), 5},
+	} {
+		v, err := call(normFn, tc.v)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if math.Abs(v.Float()-tc.want) > tc.want*1e-15 {
+			t.Errorf("norm = %v, want %v", v.Float(), tc.want)
+		}
+	}
+	u, err := call(normalizeFn, vec(3e-200, 4e-200))
+	if err != nil {
+		t.Fatalf("normalize of a tiny vector: %v", err)
+	}
+	if f := floats(t, u); math.Abs(f[0]-0.6) > 1e-15 || math.Abs(f[1]-0.8) > 1e-15 {
+		t.Errorf("normalize = %v", f)
+	}
+	d, err := call(distanceFn, vec(0, 0), vec(3e200, 4e200))
+	if err != nil || math.Abs(d.Float()-5e200) > 5e185 {
+		t.Errorf("distance = %v, %v", d, err)
 	}
 }
