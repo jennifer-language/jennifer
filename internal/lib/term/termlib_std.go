@@ -44,7 +44,9 @@ const maxRawStates = 256
 var (
 	statesMu sync.Mutex
 	states   = map[int]*rawEntry{}
-	nextID   int
+	// Ids start at 1, as in the other registries: the zero term.State (id 0)
+	// names no raw state.
+	nextID = 1
 )
 
 // RestoreAll restores every terminal still in raw mode (an un-restored makeRaw)
@@ -83,7 +85,7 @@ var restoreTerm = term.Restore
 func ResetForTest() {
 	statesMu.Lock()
 	states = map[int]*rawEntry{}
-	nextID = 0
+	nextID = 1
 	statesMu.Unlock()
 	stdinbuf.ResetForTest()
 }

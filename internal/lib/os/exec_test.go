@@ -73,6 +73,19 @@ func TestRunNonZeroExitIsValue(t *testing.T) {
 	}
 }
 
+// A child killed by a signal reports 128 + the signal number (137 for KILL),
+// as a shell does; ProcessState.ExitCode gave -1, losing the signal.
+func TestRunSignalledExitCode(t *testing.T) {
+	skipIfNotLinux(t)
+	v, err := runFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("/bin/sh", "-c", "kill -9 $$")})
+	if err != nil {
+		t.Fatalf("err: %v", err)
+	}
+	if _, code := resultStdout(v); code != 137 {
+		t.Errorf("exit code = %d, want 137", code)
+	}
+}
+
 // resultStdout pulls stdout + exit code out of an os.Result value.
 func resultStdout(v interpreter.Value) (string, int64) {
 	var out string

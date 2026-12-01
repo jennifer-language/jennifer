@@ -65,6 +65,11 @@ func checkNameComponent(fnName, role, s string) error {
 	if strings.ContainsAny(s, "/\\\x00") {
 		return fmt.Errorf("%s: %s must not contain a path separator or NUL, got %q", fnName, role, s)
 	}
+	// The random part goes where the pattern's last `*` is: a `*` in the
+	// prefix or suffix would move it and stay in the name.
+	if strings.Contains(s, "*") {
+		return fmt.Errorf("%s: %s must not contain `*`, got %q", fnName, role, s)
+	}
 	return nil
 }
 

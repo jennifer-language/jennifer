@@ -20,6 +20,7 @@ path(httpd.Request) string
 query(httpd.Request, string) string
 rawQuery(httpd.Request) string
 header(httpd.Request, string) string
+host(httpd.Request) string
 body(httpd.Request) bytes
 remoteAddr(httpd.Request) string
 isOpen(httpd.Request) bool

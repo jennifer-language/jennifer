@@ -575,30 +575,27 @@ func hasDotSegment(p string) bool {
 	return false
 }
 
-// invalidRequestText names the first part of r that is not valid UTF-8 once
-// decoded ("path", "query", "header NAME"), or returns "" when all are valid.
-// It also returns the decoded query, nil when the query was not parsed.
-// Checking the decoded form catches %FF; a raw query without `%` decodes to
-// valid text iff it is valid itself, so it is parsed only when needed.
-func invalidRequestText(r *http.Request) (string, url.Values) {
+// invalidRequestText names the first part of r that is malformed ("query":
+// a bad percent escape or a `;` separator, which url.Query would drop
+// silently) or not valid UTF-8 once decoded ("path", "query", "header NAME"),
+// with the reason; it returns "" when all are valid. It also returns the
+// decoded query (nil when there is none), so the accessors read the same.
+func invalidRequestText(r *http.Request) (part, reason string, q url.Values) {
 	if !utf8.ValidString(r.URL.Path) {
-		return "path", nil
+		return "path", "is not valid UTF-8", nil
 	}
-	var q url.Values
 	if raw := r.URL.RawQuery; raw != "" {
-		if !utf8.ValidString(raw) {
-			return "query", nil
+		var err error
+		if q, err = url.ParseQuery(raw); err != nil {
+			return "query", "is malformed", nil
 		}
-		if strings.IndexByte(raw, '%') >= 0 {
-			q = r.URL.Query()
-			for k, vs := range q {
-				if !utf8.ValidString(k) {
-					return "query", nil
-				}
-				for _, v := range vs {
-					if !utf8.ValidString(v) {
-						return "query", nil
-					}
+		for k, vs := range q {
+			if !utf8.ValidString(k) {
+				return "query", "is not valid UTF-8", nil
+			}
+			for _, v := range vs {
+				if !utf8.ValidString(v) {
+					return "query", "is not valid UTF-8", nil
 				}
 			}
 		}
@@ -606,11 +603,11 @@ func invalidRequestText(r *http.Request) (string, url.Values) {
 	for name, vs := range r.Header {
 		for _, v := range vs {
 			if !utf8.ValidString(v) {
-				return "header " + name, nil
+				return "header " + name, "is not valid UTF-8", nil
 			}
 		}
 	}
-	return "", q
+	return "", "", q
 }
 
 // reserve takes n bytes of the body-buffer budget, or reports false when that
@@ -647,10 +644,10 @@ func makeHandler(st *serverState) http.Handler {
 		// valid UTF-8. A request carrying other bytes (a decoded %FF, latin-1
 		// obs-text) is refused here, before its body is read; the accessors'
 		// own checks stay as a second line.
-		part, query := invalidRequestText(r)
+		part, reason, query := invalidRequestText(r)
 		if part != "" {
 			w.Header().Set("Connection", "close")
-			http.Error(w, "bad request: "+part+" is not valid UTF-8", http.StatusBadRequest)
+			http.Error(w, "bad request: "+part+" "+reason, http.StatusBadRequest)
 			return
 		}
 		// Read the body first, outside the admission slots: a client trickling
@@ -838,7 +835,7 @@ func makeHandler(st *serverState) http.Handler {
 					return
 				}
 			}
-			http.ServeFile(w, r, filePath)
+			serveNamedFile(w, r, filePath)
 			return
 		}
 		w.WriteHeader(status)
@@ -1415,7 +1412,29 @@ func headerFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	return reqText("httpd.header", rs.r.Header.Get(name))
+	// Repeated header lines are one value, joined with ", " (RFC 9110 5.3);
+	// Cookie lines with "; " (RFC 9113 8.2.3: HTTP/2 splits the cookies over
+	// several). net/http moves Host out of the header map into r.Host.
+	switch http.CanonicalHeaderKey(name) {
+	case "Host":
+		return reqText("httpd.header", rs.r.Host)
+	case "Cookie":
+		return reqText("httpd.header", strings.Join(rs.r.Header.Values(name), "; "))
+	}
+	return reqText("httpd.header", strings.Join(rs.r.Header.Values(name), ", "))
+}
+
+// hostFn implements `httpd.host(req) -> string`: the Host the client asked
+// for (the request line's authority, else the Host header).
+func hostFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 1 {
+		return interpreter.Null(), fmt.Errorf("httpd.host expects 1 argument (httpd.Request), got %d", len(args))
+	}
+	rs, err := reqField("httpd.host", args)
+	if err != nil {
+		return interpreter.Null(), err
+	}
+	return reqText("httpd.host", rs.r.Host)
 }
 
 func bodyFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
@@ -1832,6 +1851,27 @@ func (f hideDotFile) ReadDir(n int) ([]iofs.DirEntry, error) {
 			return out, err
 		}
 	}
+}
+
+// serveNamedFile serves the file the program named. http.ServeFile would
+// answer a request URL ending in "/index.html" with a redirect to "./"
+// whatever file was named, so a regular file goes through http.ServeContent,
+// which looks at nothing in the URL. A directory, or a file that cannot be
+// opened, keeps http.ServeFile's handling (its redirect and listing rules,
+// 404 / 403).
+func serveNamedFile(w http.ResponseWriter, r *http.Request, name string) {
+	f, err := os.Open(name)
+	if err != nil {
+		http.ServeFile(w, r, name)
+		return
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() {
+		http.ServeFile(w, r, name)
+		return
+	}
+	http.ServeContent(w, r, filepath.Base(name), fi.ModTime(), f)
 }
 
 // unlistedDir reports whether p is a directory http.ServeFile would list: one

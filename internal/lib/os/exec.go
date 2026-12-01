@@ -307,17 +307,17 @@ func runCommand(fnName string, args []interpreter.Value, asBytes bool) (interpre
 		// ExitError means the process ran and reported non-zero exit;
 		// that's a result, not a boundary error.
 		if exitErr, ok := err.(*exec.ExitError); ok {
-			return result(exitErr.ExitCode())
+			return result(exitCode(exitErr.ProcessState))
 		}
 		// WaitDelay fired: the process exited and reported a code, but a
 		// backgrounded descendant kept the pipes open past the grace. The
 		// process's own result is valid - return it rather than a boundary error.
 		if cmd.ProcessState != nil && errors.Is(err, exec.ErrWaitDelay) {
-			return result(cmd.ProcessState.ExitCode())
+			return result(exitCode(cmd.ProcessState))
 		}
 		return interpreter.Null(), fmt.Errorf("%s: %v", fnName, err)
 	}
-	return result(cmd.ProcessState.ExitCode())
+	return result(exitCode(cmd.ProcessState))
 }
 
 // spawnOptions reads os.spawn's options map: only the keys "stdout" and
@@ -644,7 +644,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 		err := cmd.Wait()
 		handlesMu.Lock()
 		if cmd.ProcessState != nil {
-			state.exitCode = int64(cmd.ProcessState.ExitCode())
+			state.exitCode = int64(exitCode(cmd.ProcessState))
 			// WaitDelay fired because a descendant held the pipes open past the
 			// grace; the process itself exited and reported a code, so this is a
 			// clean result, not a wait failure (os.wait must not report it as one).

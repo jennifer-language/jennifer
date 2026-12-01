@@ -84,6 +84,20 @@ func TestMakeTempRejectsSeparator(t *testing.T) {
 	}
 }
 
+// A `*` in the prefix or suffix is refused: the random part goes where the
+// pattern's last `*` is, so it would move and leave a literal `*`.
+func TestMakeTempRejectsStar(t *testing.T) {
+	for _, arg := range []string{
+		`fs.makeTempFile("", "a", "*.txt")`,
+		`fs.makeTempDir("", "a*")`,
+	} {
+		_, err := runProg(t, "use fs;\ndef bad as string init "+arg+";")
+		if err == nil || !strings.Contains(err.Error(), "must not contain `*`") {
+			t.Errorf("%s: error = %v, want the `*` refusal", arg, err)
+		}
+	}
+}
+
 // TestMakeTempMissingParent proves makeTempDir does not create parents
 // (mkdir, not mkdir -p): a missing dir is an error, not a silent mkdir -p.
 func TestMakeTempMissingParent(t *testing.T) {

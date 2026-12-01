@@ -85,6 +85,7 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "query", queryFn)
 	in.RegisterNamespaced(LibraryName, "rawQuery", rawQueryFn)
 	in.RegisterNamespaced(LibraryName, "header", headerFn)
+	in.RegisterNamespaced(LibraryName, "host", hostFn)
 	in.RegisterNamespaced(LibraryName, "body", bodyFn)
 	in.RegisterNamespaced(LibraryName, "remoteAddr", remoteAddrFn)
 	in.RegisterNamespaced(LibraryName, "isOpen", isOpenFn)

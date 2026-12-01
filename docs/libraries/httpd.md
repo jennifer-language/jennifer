@@ -67,7 +67,8 @@ for (def i in 0..4) {
 | `httpd.path(req)` | `string` | URL path, decoded, e.g. `/users/42`. Never has a `.` or `..` segment and is always valid UTF-8: the engine answers other requests `400` itself (see below the table). |
 | `httpd.query(req, name)` | `string` | Query parameter (`""` if absent), decoded. |
 | `httpd.rawQuery(req)` | `string` | The query string as sent, without the `?` (`""` if none): still percent-encoded, every key and repeat in order. For rebuilding a URL (a redirect that keeps the query); parse it with `uri.parseQuery`. |
-| `httpd.header(req, name)` | `string` | Request header (`""` if absent; case-insensitive name). |
+| `httpd.header(req, name)` | `string` | Request header (`""` if absent; case-insensitive name). Repeated header lines come back as one value joined with `", "` (RFC 9110 5.3), `Cookie` lines with `"; "`. `Host` is the host the client asked for, as `httpd.host`. |
+| `httpd.host(req)` | `string` | The host the client asked for: the request line's authority, else the `Host` header (with its port, if it names one). |
 | `httpd.body(req)` | `bytes` | The request body (buffered; a body over the 10 MiB cap is answered 413 by the engine). |
 | `httpd.remoteAddr(req)` | `string` | Client `host:port`. |
 | `httpd.isOpen(req)` | `bool` | Whether the request still awaits its answer: `false` once it is answered, by the program or by the engine after the [respond timeout](#the-respond-timeout). A slow handler checks it before work whose reply could no longer be sent. |
@@ -94,8 +95,10 @@ own double answer).
 answers **400** itself, before reading the body and before `accept` sees the
 request, when the decoded path, the raw query, any decoded query key or value,
 or any header value is not valid UTF-8 (`/a%FF`, `?x=%C3`, a latin-1 header
-byte). The body reads `bad request: path is not valid UTF-8` (`query`,
-`header NAME`). The accessors check again and error (`httpd.path: invalid
+byte), and when the query is malformed: a bad percent escape (`?a=%zz`) or a
+`;` separator, which a lenient parser would drop silently. The body reads
+`bad request: path is not valid UTF-8` (`query`, `header NAME`; `query is
+malformed`). The accessors check again and error (`httpd.path: invalid
 UTF-8 at byte 2`) should a request reach them some other way. The request body
 is `bytes` and is not checked.
 

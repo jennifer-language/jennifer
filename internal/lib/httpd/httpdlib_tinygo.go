@@ -57,6 +57,7 @@ func rawQueryFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.rawQuery")
 }
 func headerFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.header") }
+func hostFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.host") }
 func bodyFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.body") }
 func remoteAddrFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.remoteAddr")
