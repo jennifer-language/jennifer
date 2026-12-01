@@ -37,7 +37,9 @@ also rejects any member whose name is an absolute path, starts with a drive
 letter (`C:/x`, and the drive-relative `C:foo`, on every platform), or contains a `..`
 segment (a "zip-slip" name), so a naive extraction loop
 (`fs.writeBytes($dir + "/" + $e.name, $e.data)`) can't be tricked into
-writing outside the target directory. Peak memory is a small multiple of the
+writing outside the target directory. A name that is not valid UTF-8, and a
+name given twice (`a.txt` and `./a.txt` are one), are refused too, so the loop
+never overwrites one member with another; `pack` refuses the same names. Peak memory is a small multiple of the
 cap; lower it with `unpackWith` on constrained hosts. A `..` segment is refused even when the
 path would stay inside after cleaning (`a/../b`): `unpack` returns each name
 exactly as stored, so a caller that keeps only part of it (stripping a wrapper

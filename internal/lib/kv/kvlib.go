@@ -235,6 +235,7 @@ func loadFile(path string) (map[string]entry, fileVersion, error) {
 // parseFile decodes the content of a store file.
 func parseFile(path string, data []byte) (map[string]entry, error) {
 	m := map[string]entry{}
+	seen := map[string]bool{}
 	now := time.Now()
 	// A malformed line is an error, not a skipped entry: a file that is not a
 	// kv store (or a damaged one) must not open as an empty or partial store,
@@ -251,12 +252,22 @@ func parseFile(path string, data []byte) (map[string]entry, error) {
 		if len(parts) != 3 {
 			return nil, dataerr.New("kv", "%s:%d: malformed entry (want \"key value expiry\")", path, i+1)
 		}
+		// The parser reads exactly what the writer writes: canonical base64
+		// (DecodeString also takes CR / LF inside, and non-zero padding bits),
+		// a digits-only expiry, and each key once.
 		kb, e1 := base64.StdEncoding.DecodeString(parts[0])
 		vb, e2 := base64.StdEncoding.DecodeString(parts[1])
 		exp, e3 := strconv.ParseInt(parts[2], 10, 64)
-		if e1 != nil || e2 != nil || e3 != nil || exp < 0 {
+		if e1 != nil || e2 != nil || e3 != nil || exp < 0 ||
+			base64.StdEncoding.EncodeToString(kb) != parts[0] ||
+			base64.StdEncoding.EncodeToString(vb) != parts[1] ||
+			strings.Trim(parts[2], "0123456789") != "" {
 			return nil, dataerr.New("kv", "%s:%d: malformed entry (want \"key value expiry\")", path, i+1)
 		}
+		if seen[string(kb)] {
+			return nil, dataerr.New("kv", "%s:%d: key appears twice", path, i+1)
+		}
+		seen[string(kb)] = true
 		var expires time.Time
 		if exp != 0 {
 			expires = time.Unix(0, exp)

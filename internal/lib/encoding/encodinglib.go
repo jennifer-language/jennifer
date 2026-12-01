@@ -188,6 +188,9 @@ func decodeText(format string, s string) ([]byte, error) {
 	case "base64-url":
 		return canonicalDecode(format, s, base64.URLEncoding.DecodeString, base64.URLEncoding.EncodeToString)
 	case "ascii85":
+		if err := checkASCII85Groups(s); err != nil {
+			return nil, err
+		}
 		dst := make([]byte, 4*len(s)+4)
 		ndst, _, err := ascii85.Decode(dst, []byte(s), true)
 		if err != nil {
@@ -537,4 +540,46 @@ func codecsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 		out[i] = interpreter.StringVal(name)
 	}
 	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+}
+
+// checkASCII85Groups refuses a group of five characters whose value passes
+// 2^32-1 (`s8W-"` and above): ascii85.Decode accumulates it in a uint32 and
+// returns the wrapped bytes. A final short group is padded with `u` as the
+// decoder pads it. White space is skipped and `z` stands for a zero group, as
+// in the decoder; other bytes are left to the decoder's own error.
+func checkASCII85Groups(s string) error {
+	var v uint64
+	n := 0
+	check := func() error {
+		if v > 0xFFFFFFFF {
+			return fmt.Errorf("ascii85: group %d decodes past 32 bits", n)
+		}
+		return nil
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		switch {
+		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' || c == 0:
+			continue
+		case c == 'z' && n%5 == 0:
+			continue
+		case c < '!' || c > 'u':
+			return nil
+		}
+		v = v*85 + uint64(c-'!')
+		n++
+		if n%5 == 0 {
+			if err := check(); err != nil {
+				return err
+			}
+			v = 0
+		}
+	}
+	if r := n % 5; r > 0 {
+		for ; r < 5; r++ {
+			v = v*85 + 84
+		}
+		return check()
+	}
+	return nil
 }

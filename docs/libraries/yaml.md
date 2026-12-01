@@ -122,6 +122,9 @@ negative one, is a `"runtime"` error naming the allowed range.
 def doc as yaml.Value init yaml.decodeWith($text, yaml.DecodeOptions{maxDepth: 16, maxNodes: 10000});
 ```
 
+`yaml.encode` refuses a value nested deeper than 128 levels (kind `"limit"`):
+its text would not decode again.
+
 `yaml.decode` guards against resource-exhaustion input with normal (catchable)
 decode errors: a raw-text pre-scan rejects structural nesting deeper than 128
 levels **before** the parse runs (the underlying parser is recursive, so a

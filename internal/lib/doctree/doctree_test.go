@@ -20,9 +20,9 @@ import (
 var testLib = &Lib{
 	Name:    "t",
 	HasNull: true,
-	TimeNode: func(v interpreter.Value) (Node, bool) {
-		text, ok := TimeRFC3339(v)
-		return Datetime(text, 7), ok
+	TimeNode: func(v interpreter.Value) (Node, bool, error) {
+		text, ok, err := TimeRFC3339(v)
+		return Datetime(text, 7), ok, err
 	},
 }
 

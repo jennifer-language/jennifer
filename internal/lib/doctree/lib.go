@@ -39,7 +39,7 @@ type Lib struct {
 	// TimeNode, when set, stores a `time.Time` struct as a datetime node
 	// (toml, yaml); without it a time.Time is an ordinary struct, stored as a
 	// map of its fields (json). It also enables `isDatetime` / `asDatetime`.
-	TimeNode func(v interpreter.Value) (Node, bool)
+	TimeNode func(v interpreter.Value) (Node, bool, error)
 	// AsTime converts a datetime node to a Go time for `asDatetime`; an error
 	// refuses the node (toml's local forms, which have no offset).
 	AsTime func(n Node) (stdtime.Time, error)
@@ -203,7 +203,9 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 		return Map(keys, elems), nil
 	case interpreter.KindStruct:
 		if l.TimeNode != nil {
-			if dt, ok := l.TimeNode(v); ok {
+			if dt, ok, err := l.TimeNode(v); err != nil {
+				return Node{}, err
+			} else if ok {
 				return dt, nil
 			}
 		}
@@ -268,13 +270,19 @@ func TimeParts(v interpreter.Value) (nanos, offset int64, ok bool) {
 }
 
 // TimeRFC3339 renders a `time.Time` struct as RFC 3339 text in its own offset.
-func TimeRFC3339(v interpreter.Value) (string, bool) {
+// ok is false for a value that is not a time.Time. An offset RFC 3339 cannot
+// write (beyond 23:59, or not whole minutes) is an error: the text would be
+// one the decoders refuse (`+100:00`), or name another instant.
+func TimeRFC3339(v interpreter.Value) (text string, ok bool, err error) {
 	nanos, offset, ok := TimeParts(v)
 	if !ok {
-		return "", false
+		return "", false, nil
+	}
+	if offset <= -86400 || offset >= 86400 || offset%60 != 0 {
+		return "", true, fmt.Errorf("time.Time offset %d seconds has no RFC 3339 form (whole minutes within 24 hours)", offset)
 	}
 	loc := stdtime.FixedZone("", int(offset))
-	return stdtime.Unix(0, nanos).In(loc).Format(stdtime.RFC3339Nano), true
+	return stdtime.Unix(0, nanos).In(loc).Format(stdtime.RFC3339Nano), true, nil
 }
 
 // Install registers the `NAME.Value` type (its zero value is null) and the

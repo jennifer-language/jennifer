@@ -77,7 +77,8 @@ io.printf("%s\n", kv.get($store, "greeting"));
   unchanged in memory too, so memory and file never disagree (a delete that could
   not be written does not reappear after the next `openFile`). A new store file
   is created 0600; an existing file keeps its mode. A file that is not a kv
-  store, or a damaged one (a malformed or unterminated line), fails to open
+  store, or a damaged one (a malformed or unterminated line, a key given twice,
+base64 that is not what the writer writes, a signed expiry), fails to open
   with the file and line, instead of opening as an empty or partial store that
   the next write would save over. Opening a path that is already open in this
   run returns a handle to the same store (each `openFile` needs its own

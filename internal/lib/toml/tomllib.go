@@ -55,12 +55,12 @@ func display(n node) (string, error) {
 }
 
 // timeNode stores a time.Time as an offset date-time.
-func timeNode(v interpreter.Value) (node, bool) {
-	text, ok := doctree.TimeRFC3339(v)
-	if !ok {
-		return node{}, false
+func timeNode(v interpreter.Value) (node, bool, error) {
+	text, ok, err := doctree.TimeRFC3339(v)
+	if !ok || err != nil {
+		return node{}, ok, err
 	}
-	return doctree.Datetime(text, formOffsetDatetime), true
+	return doctree.Datetime(text, formOffsetDatetime), true, nil
 }
 
 // asTime reads an offset date-time as a Go time. A local form names no
@@ -185,6 +185,20 @@ func decodeWithFn(args []interpreter.Value) (node, error) {
 // the layout by the recorded form. Zone-less forms parse as UTC: a local date
 // is taken at midnight, a local time on the Unix epoch date.
 func parseDatetimeText(text string, form uint8) (stdtime.Time, error) {
+	// A leap second (second 60) is valid RFC 3339, which TOML follows, and Go's
+	// layouts refuse it: parse it as second 59 and add the second, which
+	// lands on the next minute as POSIX time counts it.
+	start := 11 // after YYYY-MM-DD and the separator
+	if form == formLocalTime {
+		start = 0
+	}
+	if form != formLocalDate && len(text) >= start+8 && text[start+6:start+8] == "60" {
+		t, err := parseDatetimeText(text[:start+6]+"59"+text[start+8:], form)
+		if err != nil {
+			return t, err
+		}
+		return t.Add(stdtime.Second), nil
+	}
 	switch form {
 	case formOffsetDatetime:
 		return stdtime.Parse(stdtime.RFC3339Nano, text)

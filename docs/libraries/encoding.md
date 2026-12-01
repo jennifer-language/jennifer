@@ -55,7 +55,7 @@ these grow or reshape the bytes without reducing information (for that, see
 | `"base32-hex"`       | RFC 4648 §7   | Extended-hex alphabet (`0`-`9` `A`-`V`), `=` padding. Canonical only (see below).|
 | `"base64"`           | RFC 4648 §4   | Standard alphabet (`+` `/`, `=` padding). Canonical only (see below).          |
 | `"base64-url"`       | RFC 4648 §5   | URL / filename-safe alphabet (`-` `_`). Canonical only (see below).            |
-| `"ascii85"`          | Adobe / btoa  | Base-85, the `!`..`u` alphabet, with `z` for an all-zero group.               |
+| `"ascii85"`          | Adobe / btoa  | Base-85, the `!`..`u` alphabet, with `z` for an all-zero group. A group past 2^32-1 (`s8W-"` and up) is an error. |
 | `"z85"`              | ZeroMQ RFC 32 | Base-85, a source-safe alphabet, no padding. Input must be a multiple of 4 bytes (decode input a multiple of 5 chars). |
 | `"quoted-printable"` | RFC 2045      | MIME transfer encoding (see below).                                           |
 | `"uri-percent"`      | RFC 3986      | RFC 3986 percent-encoding (see below). Space is `%20`.                         |

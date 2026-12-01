@@ -237,6 +237,7 @@ func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		return interpreter.Null(), fmt.Errorf("archive.pack: second argument must be a list of archive.Entry, got %s", args[1].Kind)
 	}
 	entries := make([]entry, 0, len(args[1].List()))
+	packed := map[string]bool{}
 	for i, ev := range args[1].List() {
 		e, err := extractEntry(i, ev)
 		if err != nil {
@@ -247,6 +248,10 @@ func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		if err := checkEntryName(e.name); err != nil {
 			return interpreter.Null(), fmt.Errorf("archive.pack: %v", err)
 		}
+		if packed[memberKey(e.name)] {
+			return interpreter.Null(), fmt.Errorf("archive.pack: archive entry %q appears more than once", e.name)
+		}
+		packed[memberKey(e.name)] = true
 		// Permission bits only: a higher bit is a file type to Go's archive
 		// writers (a zip member with the symlink bit is written as a symlink).
 		if e.mode < 0 || e.mode > 0o7777 {
@@ -473,6 +478,10 @@ func checkEntryName(name string) error {
 	if name == "" {
 		return fmt.Errorf("archive entry has an empty name")
 	}
+	// Entry.name is a string, and a Jennifer string is UTF-8.
+	if off := limits.InvalidUTF8At(name); off >= 0 {
+		return fmt.Errorf("archive entry name %q is not valid UTF-8 at byte %d", name, off)
+	}
 	norm := strings.ReplaceAll(name, "\\", "/")
 	if strings.HasPrefix(norm, "/") {
 		return fmt.Errorf("archive entry %q has an absolute path", name)
@@ -664,6 +673,11 @@ func unpackTarMembers(src io.Reader, caps unpackCaps, ceiling int64) ([]entry, e
 		} else if data, err = readCapped(tr, &budget, caps, min(hdr.Size, ceiling)); err != nil {
 			return nil, err
 		}
+		// One member per name (`a.txt` and `./a.txt` are one): an extraction
+		// loop writing each entry would let the last one win silently.
+		if _, dup := byName[memberKey(hdr.Name)]; dup {
+			return nil, fmt.Errorf("archive entry %q appears more than once", hdr.Name)
+		}
 		byName[memberKey(hdr.Name)] = len(entries)
 		// Mask to permission bits (0o777) like the zip path (f.Mode().Perm()): a
 		// tar header carries setuid / setgid / sticky and file-type bits verbatim,
@@ -740,6 +754,7 @@ func unpackZip(b []byte, caps unpackCaps) ([]entry, error) {
 	}
 	var entries []entry
 	budget := caps.total
+	seen := map[string]bool{}
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -747,6 +762,11 @@ func unpackZip(b []byte, caps unpackCaps) ([]entry, error) {
 		if err := checkEntryName(f.Name); err != nil {
 			return nil, err
 		}
+		// One member per name, as in a tar (unpackTar).
+		if seen[memberKey(f.Name)] {
+			return nil, fmt.Errorf("archive entry %q appears more than once", f.Name)
+		}
+		seen[memberKey(f.Name)] = true
 		if kind := zipSpecialKind(f.Mode()); kind != "" {
 			if caps.skipSpecial {
 				continue

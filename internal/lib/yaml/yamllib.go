@@ -54,12 +54,12 @@ func display(n node) (string, error) {
 }
 
 // timeNode stores a time.Time as a timestamp.
-func timeNode(v interpreter.Value) (node, bool) {
-	text, ok := doctree.TimeRFC3339(v)
-	if !ok {
-		return node{}, false
+func timeNode(v interpreter.Value) (node, bool, error) {
+	text, ok, err := doctree.TimeRFC3339(v)
+	if !ok || err != nil {
+		return node{}, ok, err
 	}
-	return doctree.Datetime(text, 0), true
+	return doctree.Datetime(text, 0), true, nil
 }
 
 // asTime reparses a timestamp's verbatim text through yaml.v3 (the same

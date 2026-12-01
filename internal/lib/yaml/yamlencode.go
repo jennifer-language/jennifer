@@ -19,6 +19,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/limits"
 )
 
 // encodeYaml renders v as a YAML document. A plain value converts as it would
@@ -33,8 +34,12 @@ func encodeYaml(v interpreter.Value, flow bool) (string, error) {
 	return encodeNode(n, flow)
 }
 
-// encodeNode renders a tree node as a YAML document.
+// encodeNode renders a tree node as a YAML document. A tree deeper than decode
+// reads (maxParseDepth) is refused: the text would not decode again.
 func encodeNode(n node, flow bool) (string, error) {
+	if n.ExceedsDepth(maxParseDepth) {
+		return "", limits.Capf("yaml.encode: value nesting exceeds %d levels, the depth yaml.decode reads", maxParseDepth)
+	}
 	out, err := yaml.Marshal(toYaml(n, flow))
 	if err != nil {
 		return "", err
@@ -102,9 +107,12 @@ func toYaml(n node, flow bool) *yaml.Node {
 		y := &yaml.Node{Kind: yaml.MappingNode, Style: style, Content: make([]*yaml.Node, 0, 2*n.Len())}
 		for i, e := range n.Elems() {
 			k := &yaml.Node{Kind: yaml.ScalarNode, Value: n.Key(i)}
-			if k.Value == "<<" {
+			if k.Value == "<<" || strings.ContainsAny(k.Value, "\n\r\t") {
 				// A plain `<<` key is a merge key on decode (a tag does not
-				// change how yaml.v3 emits it); quoted, it stays a string.
+				// change how yaml.v3 emits it); quoted, it stays a string. A
+				// key with a line break or tab is written as a block scalar
+				// that reads back as another key or not at all; quoted, it
+				// round-trips.
 				k.Style = yaml.DoubleQuotedStyle
 			}
 			y.Content = append(y.Content, k, toYaml(e, flow))

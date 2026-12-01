@@ -146,23 +146,27 @@ func (d *decoder) stateKeys(segs []string) []string {
 	keys := make([]string, len(segs))
 	var b strings.Builder
 	for i, seg := range segs {
-		if i > 0 {
-			b.WriteByte(0)
-		}
-		b.WriteString(seg)
+		writeSeg(&b, seg)
 		// A Builder never rewrites bytes it has handed out, so each String()
 		// stays valid as the builder grows.
 		keys[i] = b.String()
 		if i < len(segs)-1 {
 			if idx, ok := d.arrayIdx[keys[i]]; ok {
-				// The \x00 separator can't appear in a bare key and the
-				// \x00\x01 index tag is vanishingly unlikely in a quoted key,
-				// so neither collides with a plain path.
-				fmt.Fprintf(&b, "\x00\x01%d", idx)
+				// A segment starts with its length's digits, so the `#` of an
+				// index tag cannot be read as part of a path.
+				fmt.Fprintf(&b, "#%d", idx)
 			}
 		}
 	}
 	return keys
+}
+
+// writeSeg appends one path segment to a state key, prefixed with its length:
+// a quoted key may hold any character, so no separator byte could keep
+// `a."b.c"` and `"a.b".c` (or a key holding the separator) apart.
+func writeSeg(b *strings.Builder, seg string) {
+	fmt.Fprintf(b, "%d:", len(seg))
+	b.WriteString(seg)
 }
 
 func (d *decoder) errf(format string, a ...interface{}) error {
@@ -720,27 +724,32 @@ func (d *decoder) parseMultilineBasicString() (string, error) {
 			return "", d.errf("lone carriage return in multiline string")
 		}
 		if c == '\\' {
-			// Line-ending backslash: trim the newline and following whitespace.
+			// Line-ending backslash: trim the newline and the white space and
+			// newlines after it. A CR counts only as part of a CR LF: TOML
+			// allows a carriage return nowhere else.
 			j := d.pos + 1
-			for j < len(d.src) && (d.src[j] == ' ' || d.src[j] == '\t' || d.src[j] == '\r') {
+			for j < len(d.src) && (d.src[j] == ' ' || d.src[j] == '\t') {
+				j++
+			}
+			if j+1 < len(d.src) && d.src[j] == '\r' && d.src[j+1] == '\n' {
 				j++
 			}
 			if j < len(d.src) && d.src[j] == '\n' {
-				for d.pos < len(d.src) && (d.src[d.pos] == ' ' || d.src[d.pos] == '\t' || d.src[d.pos] == '\r' || d.src[d.pos] == '\n' || d.src[d.pos] == '\\') {
-					if d.src[d.pos] == '\n' {
+				d.pos = j
+				for d.pos < len(d.src) {
+					switch c := d.src[d.pos]; {
+					case c == ' ' || c == '\t':
+						d.pos++
+						continue
+					case c == '\n':
 						d.line++
+						d.pos++
+						continue
+					case c == '\r' && d.pos+1 < len(d.src) && d.src[d.pos+1] == '\n':
+						d.pos++
+						continue
 					}
-					d.pos++
-					if d.pos > 0 && d.src[d.pos-1] == '\\' {
-						// consume trailing whitespace/newlines after the backslash
-						for d.pos < len(d.src) && (d.src[d.pos] == ' ' || d.src[d.pos] == '\t' || d.src[d.pos] == '\r' || d.src[d.pos] == '\n') {
-							if d.src[d.pos] == '\n' {
-								d.line++
-							}
-							d.pos++
-						}
-						break
-					}
+					break
 				}
 				continue
 			}
@@ -981,7 +990,10 @@ func inlineAssign(tbl node, segs []string, val node, d *decoder, prefix string, 
 		return nil
 	}
 	// Dotted: descend/create a sub-table.
-	path := prefix + "\x00" + segs[0]
+	var pb strings.Builder
+	pb.WriteString(prefix)
+	writeSeg(&pb, segs[0])
+	path := pb.String()
 	pos := d.b.Lookup(tbl, segs[0])
 	if pos < 0 {
 		if err := d.countNode(); err != nil {
