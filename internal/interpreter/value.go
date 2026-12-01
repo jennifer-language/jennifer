@@ -286,8 +286,15 @@ func (c *ChannelState) CloseOnce() bool {
 	return true
 }
 
-// markQuiet closes quiet, once.
-func (c *ChannelState) markQuiet() { c.quietOnce.Do(func() { close(c.quiet) }) }
+// markQuiet closes quiet, once, and wakes the channel.select callers: a
+// closed channel reads as ready only once it is quiet, so a select that polled
+// it before (closed, a send still in flight) must poll again.
+func (c *ChannelState) markQuiet() {
+	c.quietOnce.Do(func() {
+		close(c.quiet)
+		c.waiters.notify()
+	})
+}
 
 // IsDone reports whether the spawned body has finished (Result / Err
 // are safe to read). Non-blocking; used by the registry scan at exit

@@ -115,6 +115,43 @@ func (i *Interpreter) computeEntryGlobalSafe(prog *parser.Program) {
 		m.ReentryFree = !st.reenters
 	}
 
+	// Which globals each method may write, itself or through its callees, for
+	// the evaluation-order snapshots (argsnap.go): a value read from one
+	// global needs a copy only when what runs after it may write that one.
+	writes := make(map[*parser.MethodDef]*globalWrites, len(scans))
+	for m, scan := range scans {
+		gw := &globalWrites{names: map[string]bool{}, any: scan.writesAny}
+		for n := range scan.writes {
+			gw.names[n] = true
+		}
+		writes[m] = gw
+	}
+	var work []*parser.MethodDef
+	for m := range writes {
+		work = append(work, m)
+	}
+	for len(work) > 0 {
+		m := work[len(work)-1]
+		work = work[:len(work)-1]
+		from := writes[m]
+		for _, caller := range states[m].callers {
+			to := writes[caller]
+			grew := false
+			if from.any && !to.any {
+				to.any, grew = true, true
+			}
+			for n := range from.names {
+				if !to.names[n] {
+					to.names[n], grew = true, true
+				}
+			}
+			if grew {
+				work = append(work, caller)
+			}
+		}
+	}
+	i.methodWrites = writes
+
 	// A spawn body re-enters when it holds a re-entering node itself or calls a
 	// method that (transitively) re-enters. Spawns sit in method bodies and in
 	// the top-level code.
@@ -234,11 +271,22 @@ type globalHazardScan struct {
 	locals   map[string]bool
 	unsafe   bool
 	reenters bool
-	callees  []*parser.MethodDef
+	// writes names the globals the method writes itself; writesAny is set for
+	// a write the scan cannot name (re-entry, an unnamed lvalue root).
+	writes    map[string]bool
+	writesAny bool
+	callees   []*parser.MethodDef
 	// inSpawn counts the enclosing spawn bodies at the current walk position.
 	inSpawn       int
 	spawnReenters bool
 	spawnCallees  []*parser.MethodDef
+}
+
+// globalWrites is what a method may write among the live globals: the names,
+// or any global at all.
+type globalWrites struct {
+	names map[string]bool
+	any   bool
 }
 
 // reentry records a node that can run arbitrary .j code (and so write the live
@@ -250,6 +298,7 @@ func (s *globalHazardScan) reentry() {
 	}
 	s.unsafe = true
 	s.reenters = true
+	s.writesAny = true
 }
 
 // call records a statically-named user-method callee.
@@ -277,6 +326,14 @@ func (s *globalHazardScan) writesGlobal(root string) {
 		// rejected at resolve, so any legal write to a non-local hits a mutable
 		// global). Empty root means an unrecognised lvalue shape - conservative.
 		s.unsafe = true
+		if root == "" {
+			s.writesAny = true
+		} else {
+			if s.writes == nil {
+				s.writes = map[string]bool{}
+			}
+			s.writes[root] = true
+		}
 	}
 }
 

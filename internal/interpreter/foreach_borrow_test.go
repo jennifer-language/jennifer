@@ -53,6 +53,27 @@ func main() {
     io.printf("%d %d\n", $seen, $rows[0][0]);
 }
 main();`, "3 1"},
+		// The source is a user-method result that aliases a global the body
+		// (or a callee) changes: the loop keeps its snapshot.
+		"global returned by a call, changed by a callee": {`use io;
+def g as list of list of int init [[1], [2], [3]];
+func rows() { return $g; }
+func bump() { $g[2][0] = 99; }
+func main() {
+    def s as int init 0;
+    for (def r in rows()) { bump(); $s = $s + $r[0]; }
+    io.printf("%d\n", $s);
+}
+main();`, "6"},
+		"global returned by a call, changed in the body": {`use io;
+def g as list of list of int init [[1], [2], [3]];
+func rows() { return $g; }
+func main() {
+    def s as int init 0;
+    for (def r in rows()) { $g[2][0] = 99; $s = $s + $r[0]; }
+    io.printf("%d\n", $s);
+}
+main();`, "6"},
 		// The body writes the source: snapshot, later iterations see the
 		// values at entry.
 		"source written in the body": {`use io;
@@ -87,6 +108,7 @@ func f(xs as list of int) {
     for (def c in $xs) { $c = 1; }
     for (def d in $g) { }
     for (def e in [1, 2]) { }
+    for (def h in f($xs)) { }
     return $ys;
 }`)
 	if err != nil {
@@ -101,6 +123,7 @@ func f(xs as list of int) {
 		"c": {false, false}, // the body writes the loop variable
 		"d": {true, true},   // a global source: gated at run time
 		"e": {true, false},  // a fresh literal
+		"h": {true, true},   // a call result may alias a global: gated
 	}
 	for _, s := range prog.Methods[0].Body.Stmts {
 		fe, ok := s.(*parser.ForEachStmt)

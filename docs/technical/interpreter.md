@@ -212,10 +212,10 @@ global of its own, but a function reaching `meta.callMain` can mutate a
   time, from outside the call chain the analysis follows; when any spawn in
   the run (in a function or the top-level code, entry program or module) can
   re-enter, the host's `spawnReentry` flag turns the `GlobalSafe` widening
-  off for the whole run. The resolver leaves spawn-body calls without a
-  `Method`, so the scan looks a spawn-body callee up by name in the method
-  table (as `computeSpawnCaptures` does); only a name that is not a user
-  function counts as unresolved, so an ordinary worker spawn keeps borrow on.
+  off for the whole run. A call the resolver did not see (REPL input) has no
+  `Method`, so the scan looks its callee up by name in the method table (as
+  `computeSpawnCaptures` does); only a name that is not a user function counts
+  as unresolved, so an ordinary worker spawn keeps borrow on.
   The analysis runs for every program with mutable globals, not only when
   some parameter is borrowable, because a borrowable local `def` depends on
   it too. The callback set must be a denylist because a func-value
@@ -626,7 +626,8 @@ Four more fast paths on top of the function-call frame work:
   `fastAssign` stores into a resolved, non-const `int` / `bool` binding in
   place. `evalBinary`, `evalBool`, `evalLogical` and `execAssign` try them
   first. They are pure and give up on anything they do not handle exactly - a
-  non-int value, an unresolved slot (REPL, spawn bodies), an out-of-range
+  non-int value, an unresolved slot (REPL input, a name a spawn body
+  captures from a global), a binding of the gated host globals (a write), an out-of-range
   index, an overflow, a zero divisor, a declared type other than `int` /
   `bool` - and the general path then re-evaluates the same side-effect-free
   operands, so every error keeps its message and position. Pinned by
@@ -1247,7 +1248,9 @@ func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptu
 Bindings are slot-backed, so `copyBindingsInto` / `copyBindingsFilteredInto`
 rebuild the name->value view from each frame's `slots` (plus any name-map
 fallback bindings) as detached deep copies; the snapshot frames themselves
-are name-keyed, which is why the resolver leaves spawn bodies unresolved.
+are name-keyed, so a spawn body reads a captured global by name, and a
+captured local through a slot of its own frame bound from the snapshot when
+the task starts.
 
 The two-frame shape is what lets user-function calls inside the
 spawn keep their normal scoping. A user function's call frame

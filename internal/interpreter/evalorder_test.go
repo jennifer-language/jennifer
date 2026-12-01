@@ -167,3 +167,24 @@ main();`
 		}
 	}
 }
+
+// An index that writes another global does not make the indexed global a
+// copy (a 100k list copied per access was quadratic); one that writes the
+// indexed global still reads the value from before it ran.
+func TestIndexSnapshotOnlyForTheWrittenGlobal(t *testing.T) {
+	out, err := run(t, `use io;
+def xs as list of int init 0..100000;
+def calls as int init 0;
+def ys as list of int init [1, 2, 3];
+func idx(k as int) { $calls = $calls + 1; return $k; }
+func grow(k as int) { $ys[0] = 100; return $k; }
+def s as int init 0;
+for (def k in 0..20000) { $s = $s + $xs[idx($k)]; }
+io.printf("%d %d %d\n", $s, $calls, $ys[grow(0)]);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.TrimSpace(out) != "199990000 20000 1" {
+		t.Errorf("got %q", out)
+	}
+}

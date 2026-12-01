@@ -197,8 +197,7 @@ match ($p) {
 	}
 }
 
-// A module enum matched inside a spawn body also gets checked, even though
-// spawn bodies are deliberately left unresolved for slot purposes.
+// A module enum matched inside a spawn body also gets checked.
 func TestModuleEnumMatchInSpawnIsChecked(t *testing.T) {
 	_, err := runModuleMain(t, map[string]string{
 		"shapes.j": enumShapesModule,

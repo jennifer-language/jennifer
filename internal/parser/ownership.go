@@ -105,9 +105,10 @@ func ownershipCallees(m *MethodDef) []*MethodDef {
 // own their values: a parameter that is copied in (not borrowed), and a mutable
 // `def` stored by copy - one not borrowed, or one whose initializer is a fresh
 // literal or an owning call, which the bind site stores ahead of a borrow. It
-// reads ReturnsOwned, so markOwnership recomputes it as those flags settle. A for-each iterator, a catch name and a match
-// binder may hold a value that shares its backing, a constant is left out to
-// stay conservative, and a name bound more than one way is not owned.
+// reads ReturnsOwned, so markOwnership recomputes it as those flags settle.
+// A for-each iterator, a catch name and a match binder may hold a value that
+// shares its backing, a constant is left out to stay conservative, and a name
+// bound more than one way is not owned.
 func ownedLocals(m *MethodDef) map[string]bool {
 	owned := map[string]bool{}
 	not := map[string]bool{}

@@ -104,7 +104,12 @@ func (w *argSnapWalker) aliasesGlobal(e parser.Expr) bool {
 // global: a call to a method not proven GlobalSafe, a dynamic or unresolved
 // call, a module call (meta.callMain re-entry), a callback builtin, or a spawn.
 // Unknown nodes count as mutating.
-func (w *argSnapWalker) mayMutateGlobals(e parser.Expr) bool {
+func (w *argSnapWalker) mayMutateGlobals(e parser.Expr) bool { return w.mayWrite(e, nil) }
+
+// mayWrite is mayMutateGlobals narrowed to the globals in roots (nil: any): a
+// method that writes only other globals does not count. A value read from
+// $xs needs no copy before `idx()` runs when idx writes only a counter.
+func (w *argSnapWalker) mayWrite(e parser.Expr, roots map[string]bool) bool {
 	if e == nil {
 		return false
 	}
@@ -114,33 +119,33 @@ func (w *argSnapWalker) mayMutateGlobals(e parser.Expr) bool {
 		*parser.QualifiedConstRefExpr, *parser.PreEval:
 		return false
 	case *parser.BinaryExpr:
-		return w.mayMutateGlobals(n.Left) || w.mayMutateGlobals(n.Right)
+		return w.mayWrite(n.Left, roots) || w.mayWrite(n.Right, roots)
 	case *parser.UnaryExpr:
-		return w.mayMutateGlobals(n.Operand)
+		return w.mayWrite(n.Operand, roots)
 	case *parser.LenExpr:
-		return w.mayMutateGlobals(n.Operand)
+		return w.mayWrite(n.Operand, roots)
 	case *parser.IndexExpr:
-		return w.mayMutateGlobals(n.Target) || w.mayMutateGlobals(n.Index)
+		return w.mayWrite(n.Target, roots) || w.mayWrite(n.Index, roots)
 	case *parser.FieldAccessExpr:
-		return w.mayMutateGlobals(n.Target)
+		return w.mayWrite(n.Target, roots)
 	case *parser.RangeExpr:
-		return w.mayMutateGlobals(n.Lo) || w.mayMutateGlobals(n.Hi)
+		return w.mayWrite(n.Lo, roots) || w.mayWrite(n.Hi, roots)
 	case *parser.SliceExpr:
-		return w.mayMutateGlobals(n.Target) || w.mayMutateGlobals(n.Lo) || w.mayMutateGlobals(n.Hi)
+		return w.mayWrite(n.Target, roots) || w.mayWrite(n.Lo, roots) || w.mayWrite(n.Hi, roots)
 	case *parser.ListLit:
-		return w.anyMutates(n.Elements)
+		return w.anyWrites(n.Elements, roots)
 	case *parser.MapLit:
-		return w.anyMutates(n.Keys) || w.anyMutates(n.Values)
+		return w.anyWrites(n.Keys, roots) || w.anyWrites(n.Values, roots)
 	case *parser.StructLit:
 		for _, f := range n.Fields {
-			if w.mayMutateGlobals(f.Expr) {
+			if w.mayWrite(f.Expr, roots) {
 				return true
 			}
 		}
 		return false
 	case *parser.InterpStringExpr:
 		for _, p := range n.Parts {
-			if w.mayMutateGlobals(p.Expr) {
+			if w.mayWrite(p.Expr, roots) {
 				return true
 			}
 		}
@@ -151,10 +156,13 @@ func (w *argSnapWalker) mayMutateGlobals(e parser.Expr) bool {
 		if m == nil {
 			m = w.in.methods[n.Callee]
 		}
-		if m == nil || !m.GlobalSafe {
+		if m == nil {
 			return true
 		}
-		return w.anyMutates(n.Args)
+		if !m.GlobalSafe && w.methodMayWrite(m, roots) {
+			return true
+		}
+		return w.anyWrites(n.Args, roots)
 	case *parser.QualifiedCallExpr:
 		if _, isModule := w.in.moduleAliases[n.Prefix]; isModule {
 			return true
@@ -166,20 +174,51 @@ func (w *argSnapWalker) mayMutateGlobals(e parser.Expr) bool {
 		if jCallbackBuiltins[[2]string{ns, n.Callee}] {
 			return true
 		}
-		return w.anyMutates(n.Args)
+		return w.anyWrites(n.Args, roots)
 	case *parser.CallValueExpr, *parser.SpawnExpr:
 		return true
 	}
 	return true
 }
 
-func (w *argSnapWalker) anyMutates(es []parser.Expr) bool {
+func (w *argSnapWalker) anyMutates(es []parser.Expr) bool { return w.anyWrites(es, nil) }
+
+func (w *argSnapWalker) anyWrites(es []parser.Expr, roots map[string]bool) bool {
 	for _, e := range es {
-		if w.mayMutateGlobals(e) {
+		if w.mayWrite(e, roots) {
 			return true
 		}
 	}
 	return false
+}
+
+// methodMayWrite reports whether m (not GlobalSafe) may write one of roots
+// (nil: any global), by its write set when the analysis recorded one.
+func (w *argSnapWalker) methodMayWrite(m *parser.MethodDef, roots map[string]bool) bool {
+	gw := w.in.methodWrites[m]
+	if roots == nil || gw == nil || gw.any {
+		return true
+	}
+	for r := range roots {
+		if gw.names[r] {
+			return true
+		}
+	}
+	return false
+}
+
+// globalRoots returns the globals a value of e aliases, or nil when it may
+// alias any (a call result): the roots mayWrite narrows to.
+func (w *argSnapWalker) globalRoots(e parser.Expr) map[string]bool {
+	switch n := e.(type) {
+	case *parser.VarExpr:
+		return map[string]bool{n.Name: true}
+	case *parser.IndexExpr:
+		return w.globalRoots(n.Target)
+	case *parser.FieldAccessExpr:
+		return w.globalRoots(n.Target)
+	}
+	return nil
 }
 
 func (w *argSnapWalker) stmts(stmts []parser.Stmt) {
@@ -202,15 +241,15 @@ func (w *argSnapWalker) stmt(s parser.Stmt) {
 		w.expr(st.Value)
 	case *parser.IndexAssignStmt:
 		// The value is evaluated before the target's indexes.
-		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayMutateGlobals(st.Target)
+		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayWrite(st.Target, w.globalRoots(st.Value))
 		w.expr(st.Target)
 		w.expr(st.Value)
 	case *parser.AppendStmt:
-		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayMutateGlobals(st.Target)
+		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayWrite(st.Target, w.globalRoots(st.Value))
 		w.expr(st.Target)
 		w.expr(st.Value)
 	case *parser.FieldAssignStmt:
-		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayMutateGlobals(st.Target)
+		st.SnapValue = w.aliasesGlobal(st.Value) && w.mayWrite(st.Target, w.globalRoots(st.Value))
 		w.expr(st.Target)
 		w.expr(st.Value)
 	case *parser.IfStmt:
@@ -252,7 +291,7 @@ func (w *argSnapWalker) stmt(s parser.Stmt) {
 		w.expr(st.Subject)
 		if w.aliasesGlobal(st.Subject) {
 			for idx := range st.Arms {
-				if st.Arms[idx].Variant == "" && w.anyMutates(st.Arms[idx].Values) {
+				if st.Arms[idx].Variant == "" && w.anyWrites(st.Arms[idx].Values, w.globalRoots(st.Subject)) {
 					st.SnapSubject = true
 				}
 			}
@@ -299,7 +338,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 		n.ArgSnap = w.snaps(n.Args)
 		w.exprs(n.Args)
 	case *parser.BinaryExpr:
-		n.SnapLeft = w.aliasesGlobal(n.Left) && w.mayMutateGlobals(n.Right)
+		n.SnapLeft = w.aliasesGlobal(n.Left) && w.mayWrite(n.Right, w.globalRoots(n.Left))
 		w.expr(n.Left)
 		w.expr(n.Right)
 	case *parser.UnaryExpr:
@@ -307,7 +346,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 	case *parser.LenExpr:
 		w.expr(n.Operand)
 	case *parser.IndexExpr:
-		n.SnapTarget = w.aliasesGlobal(n.Target) && w.mayMutateGlobals(n.Index)
+		n.SnapTarget = w.aliasesGlobal(n.Target) && w.mayWrite(n.Index, w.globalRoots(n.Target))
 		w.expr(n.Target)
 		w.expr(n.Index)
 	case *parser.FieldAccessExpr:
@@ -316,7 +355,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 		w.expr(n.Lo)
 		w.expr(n.Hi)
 	case *parser.SliceExpr:
-		n.SnapTarget = w.aliasesGlobal(n.Target) && (w.mayMutateGlobals(n.Lo) || w.mayMutateGlobals(n.Hi))
+		n.SnapTarget = w.aliasesGlobal(n.Target) && (w.mayWrite(n.Lo, w.globalRoots(n.Target)) || w.mayWrite(n.Hi, w.globalRoots(n.Target)))
 		w.expr(n.Target)
 		w.expr(n.Lo)
 		w.expr(n.Hi)

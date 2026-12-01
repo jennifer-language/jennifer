@@ -71,9 +71,8 @@ def e as S init S.Empty{};
 	}
 }
 
-// Spawn bodies are deliberately left unresolved for slot analysis. That must
-// not extend to semantic analysis: a non-exhaustive enum match inside a spawn
-// used to load and silently fall through.
+// A non-exhaustive enum match inside a spawn body is refused like any other;
+// it used to load and silently fall through.
 func TestEnumSpawnMatchExhaustiveness(t *testing.T) {
 	_, err := run(t, `
 def enum S { A, B, C };

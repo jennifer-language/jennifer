@@ -233,6 +233,9 @@ type Interpreter struct {
 	// unrepresentable, exactly as in a module. Left false for the REPL, whose
 	// mutable global set grows across inputs.
 	entryGlobalsImmutable bool
+	// methodWrites is the per-method global write sets computeEntryGlobalSafe
+	// finds, read by stampArgSnapshots during Run's setup and dropped after.
+	methodWrites map[*parser.MethodDef]*globalWrites
 
 	// spawnReentry is set (on the host, for the whole run) when some spawn body
 	// can re-enter the host and write its live globals (computeEntryGlobalSafe),
@@ -1426,6 +1429,7 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	} else {
 		i.computeEntryGlobalSafe(prog)
 		i.stampArgSnapshots(prog)
+		i.methodWrites = nil
 	}
 	// Stamp every declared struct type once, single-threaded, before any
 	// statement (and therefore any spawn) runs, so the per-execution
@@ -1672,7 +1676,8 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 		i.In = os.Stdin
 	}
 	// Spawned tasks resolve method calls, struct lookups, and namespace
-	// prefixes by name from their own goroutines. New methods / structs / imports write those shared tables,
+	// prefixes by name from their own goroutines. New methods / structs /
+	// imports write those shared tables,
 	// which would be a data race against a still-running task - Go's
 	// "concurrent map read and map write" is fatal and uncatchable. Refuse
 	// the mutating input while any task is live; plain statements are fine
@@ -2392,6 +2397,15 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	// An int / bool variable takes an int / bool operand in place (intfast.go).
 	if fastAssign(st, env) {
 		return nil
+	}
+	// A read-only host entry refuses the write before the value runs, as the
+	// index, append and field writes do, so a refused write has no effects.
+	if env.depth != nil && env.depth.roGlobal != nil {
+		v := &parser.VarExpr{Name: st.VarName, Depth: st.Depth, Slot: st.Slot}
+		if err := env.hostReadOnly(v); err != nil {
+			file, line, col := posFor(st)
+			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		}
 	}
 	val, err := i.evalExpr(st.Value, env)
 	if err != nil {

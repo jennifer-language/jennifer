@@ -342,13 +342,15 @@ func markBorrowableParams(m *MethodDef) {
 // at the bind site (rhsFreshLiteral), so the flag matters only for the reference
 // shapes: a field / index extraction or a user-method return bound to a local.
 func markBorrowableDefs(m *MethodDef) {
+	// Each loop checks its own body, conservatively, so this runs even when
+	// the method-wide scan below gives up; it also resets the flags.
+	markForEachBorrows(m)
 	w := writeScan{written: map[string]bool{}}
 	w.stmts(m.Body.Stmts)
 	if w.conservative {
 		return // an unrecognised write shape: borrow nothing, as params do
 	}
 	markDefsIn(m.Body.Stmts, &w)
-	markForEachBorrows(m)
 }
 
 // markForEachBorrows flags each for-each in m that may iterate its source
@@ -401,6 +403,11 @@ func markForEachBorrows(m *MethodDef) {
 			if !locals[r] {
 				fe.BorrowGate = true
 			}
+		}
+		// A user-method result may alias a global the roots do not name; as
+		// for a borrowed `def`, the runtime borrow context covers it.
+		if callInAliasChain(fe.Coll) {
+			fe.BorrowGate = true
 		}
 		fe.Borrow = true
 	})
@@ -467,6 +474,20 @@ func markOneDef(st *DefineStmt, w *writeScan) {
 		}
 	}
 	st.Borrow = true
+}
+
+// callInAliasChain reports whether the value of e may come from a user-method
+// call: e is one, or an index / field access into one.
+func callInAliasChain(e Expr) bool {
+	switch n := e.(type) {
+	case *CallExpr:
+		return true
+	case *IndexExpr:
+		return callInAliasChain(n.Target)
+	case *FieldAccessExpr:
+		return callInAliasChain(n.Target)
+	}
+	return false
 }
 
 // aliasRoots returns the set of binding names whose backing the value of e could

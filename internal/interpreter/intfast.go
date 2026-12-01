@@ -40,6 +40,18 @@ func (e *Environment) slotBinding(depth, slot int) *Binding {
 	return &cur.slots[slot]
 }
 
+// gatedFrame reports whether the frame depth levels up carries the host gate
+// (the live host globals once a task may read them): a write there goes through
+// AssignAt, which holds the gate and copies a value a task has read, never
+// through the in-place fast path.
+func (e *Environment) gatedFrame(depth int) bool {
+	cur := e
+	for d := 0; d < depth && cur != nil; d++ {
+		cur = cur.parent
+	}
+	return cur != nil && cur.gate != nil
+}
+
 // varValue returns a pointer to a resolved variable's value, or nil.
 func varValue(ex *parser.VarExpr, env *Environment) *Value {
 	if ex.Slot < 0 {
@@ -217,7 +229,7 @@ func fastAssign(st *parser.AssignStmt, env *Environment) bool {
 		return false
 	}
 	b := env.slotBinding(st.Depth, st.Slot)
-	if b == nil || b.IsConst {
+	if b == nil || b.IsConst || env.gatedFrame(st.Depth) {
 		return false
 	}
 	v := &b.Value
