@@ -453,11 +453,12 @@ files in effect and the ones looked for.
   list, `ndots`, `timeout` and `attempts` still come from `/etc/resolv.conf`
   (or Go's defaults without it), and `/etc/hosts`, when it exists, is read
   before `$JENNIFER_HOSTS`.
-- A name the chosen hosts file lists wins over the search list, as with
-  `/etc/hosts`: `myhost` with a search domain appended (`myhost.corp.example`)
-  is answered "no such host" without asking a nameserver, so the lookup goes
-  on to `myhost` itself. Names in the file that are not valid DNS names (an
-  empty label, a label over 63 bytes) are skipped.
+- A hosts entry applies to the name as written, as in glibc and Go: with
+  `myhost` in the chosen file, `net.lookup("myhost")`, `net.connect`,
+  `net.sendTo` and `sql`'s connections take the file's addresses before the
+  search list is tried, and `myhost.corp.example` is asked of the DNS like
+  any other name. Names in the file that are not valid DNS names (an empty
+  label, a label over 63 bytes) are skipped.
 - `lookupWith` with `dnsServers` reads none of these files. Each query
   carries a random ID; a reply counts only when it echoes the question, and
   only its records for the name asked (or its CNAME chain) are used.

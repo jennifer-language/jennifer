@@ -9,6 +9,8 @@ import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -90,36 +92,49 @@ func TestParseReplyChecksQuestionAndOwners(t *testing.T) {
 	}
 }
 
-// TestHostsNameWithSearchDomain: a name the hosts file lists, with a search
-// domain appended, is NXDOMAIN from the stub and never reaches the server, so
-// Go falls through to the name as written.
+// TestHostsNameWithSearchDomain: a hosts entry applies to the name as
+// written only. A listed name with a search domain appended is the DNS's to
+// answer (the stub forwards it), and HostsLookup gives the file's addresses
+// for the name itself, before Go's resolver and its search list run.
 func TestHostsNameWithSearchDomain(t *testing.T) {
 	f := startFakeDNS(t)
-	old := searchList
-	searchList = func() []string { return []string{"corp.example", "lan"} }
-	t.Cleanup(func() { searchList = old })
-	h := parseHosts([]byte("10.9.9.9 myhost\n"))
-	h.search = searchList()
+	h := parseHosts([]byte("10.9.9.9 myhost\n2001:db8::9 myhost\n10.8.8.8 other\n"))
 	for _, name := range []string{"myhost.corp.example", "MyHost.lan"} {
-		q := buildQuery(9, name, typeA)
-		resp := answerQuery(q, []string{f.addr}, h, false, time.Now().Add(2*time.Second))
-		if len(resp) < 4 || resp[3]&0xF != rcodeNXDomain {
-			t.Errorf("%s: %x, want NXDOMAIN", name, resp)
-		}
+		_ = answerQuery(buildQuery(9, name, typeA), []string{f.addr}, h, false, time.Now().Add(2*time.Second))
 	}
-	// Other names still go to the server.
-	_ = answerQuery(buildQuery(9, "myhost.other.example", typeA), []string{f.addr}, h, false, time.Now().Add(2*time.Second))
 	f.mu.Lock()
-	defer f.mu.Unlock()
-	if want := []string{"myhost.other.example"}; !reflect.DeepEqual(f.queries, want) {
+	if want := []string{"myhost.corp.example", "myhost.lan"}; !reflect.DeepEqual(lowerAll(f.queries), want) {
 		t.Errorf("the server saw %v, want %v", f.queries, want)
 	}
-	if got := parseSearch([]byte("search a.example B.example.\ndomain c.example\n")); !reflect.DeepEqual(got, []string{"c.example"}) {
-		t.Errorf("last line wins: %v", got)
+	f.mu.Unlock()
+
+	file := filepath.Join(t.TempDir(), "hosts")
+	if err := os.WriteFile(file, []byte("2001:db8::9 myhost\n10.9.9.9 myhost\n"), 0o644); err != nil {
+		t.Fatal(err)
 	}
-	if got := parseSearch([]byte("domain c.example\nsearch a.example b.example # x\n")); !reflect.DeepEqual(got, []string{"a.example", "b.example"}) {
-		t.Errorf("search: %v", got)
+	s := &stub{conf: Config{Hosts: File{Path: file, Source: SourceEnv}}}
+	old := hostsStub
+	hostsStub = func() *stub { return s }
+	t.Cleanup(func() { hostsStub = old })
+	addrs, ok := HostsLookup("MyHost.")
+	if !ok || len(addrs) != 2 || addrs[0].String() != "10.9.9.9" || addrs[1].String() != "2001:db8::9" {
+		t.Errorf("HostsLookup(MyHost.) = %v, %v; want 10.9.9.9 then 2001:db8::9", addrs, ok)
 	}
+	if _, ok := HostsLookup("myhost.corp.example"); ok {
+		t.Error("a search variant of a listed name is not the file's")
+	}
+	hostsStub = func() *stub { return nil }
+	if _, ok := HostsLookup("myhost"); ok {
+		t.Error("without a chosen hosts file, HostsLookup leaves the name to Go")
+	}
+}
+
+func lowerAll(xs []string) []string {
+	out := make([]string, len(xs))
+	for i, x := range xs {
+		out[i] = strings.ToLower(strings.TrimSuffix(x, "."))
+	}
+	return out
 }
 
 // TestHostsAnswerBounded: names that are not valid DNS names are skipped,

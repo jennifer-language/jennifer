@@ -34,6 +34,14 @@ import (
 // attempts (its defaults when the file is missing), and /etc/hosts before
 // asking the stub; only the nameservers and the hosts entries come from the
 // chosen files.
+//
+// A hosts entry applies to the name as written only, as in glibc and Go: Go
+// asks for a short name's search variants first, so the stub cannot tell
+// "db.corp.example" asked for itself from the variant of a listed "db". The
+// stub therefore forwards every name the file does not list, and the entry
+// points that take a host name (the net library's lookups, connects and
+// datagram sends, sql's dialers) ask HostsLookup for the name as written
+// before Go's resolver runs.
 
 // CustomResolver is true on the default binary, which routes lookups through
 // the chosen files; jennifer-tiny has no network library.
@@ -42,6 +50,9 @@ const CustomResolver = true
 var (
 	setupOnce sync.Once
 	active    Config
+	// processStub serves net.DefaultResolver when the chosen files are not
+	// the system's; nil otherwise.
+	processStub *stub
 )
 
 // Setup picks the files from the environment once per process and, when they
@@ -51,7 +62,7 @@ func Setup() Config {
 	setupOnce.Do(func() {
 		active = Load()
 		if active.Custom() {
-			Install(net.DefaultResolver, active)
+			processStub = install(net.DefaultResolver, active)
 		}
 	})
 	return active
@@ -70,9 +81,63 @@ func SetForTest(c Config) func() {
 // Install points r at a stub serving c. Exposed for tests, which use their own
 // Resolver instead of the process-wide one.
 func Install(r *net.Resolver, c Config) {
+	install(r, c)
+}
+
+func install(r *net.Resolver, c Config) *stub {
 	s := &stub{conf: c}
 	r.PreferGo = true
 	r.Dial = s.dial
+	return s
+}
+
+// HostsLookup returns the addresses the chosen hosts file lists for host as
+// written (case and a trailing dot ignored), IPv4 first; ok is false when the
+// file does not list it, or when the hosts file in effect is the system's,
+// which Go's resolver reads itself. A lookup of a name the file lists never
+// reaches the DNS or the search list.
+func HostsLookup(host string) (addrs []netip.Addr, ok bool) {
+	Setup()
+	s := hostsStub()
+	if s == nil {
+		return nil, false
+	}
+	t, err := s.hosts()
+	if err != nil || t == nil {
+		return nil, false
+	}
+	list, ok := t.byName[strings.ToLower(strings.TrimSuffix(host, "."))]
+	if !ok {
+		return nil, false
+	}
+	for _, a := range list {
+		if a.Is4() {
+			addrs = append(addrs, a)
+		}
+	}
+	for _, a := range list {
+		if !a.Is4() {
+			addrs = append(addrs, a)
+		}
+	}
+	return addrs, true
+}
+
+// hostsStub is the stub HostsLookup reads; a variable so tests can point it
+// at their own.
+var hostsStub = func() *stub { return processStub }
+
+// SetHostsForTest makes HostsLookup read the hosts file at path ("" for none)
+// and returns the function restoring the previous setting. For the tests of
+// the libraries that dial.
+func SetHostsForTest(path string) func() {
+	old := hostsStub
+	var s *stub
+	if path != "" {
+		s = &stub{conf: Config{Hosts: File{Path: path, Source: SourceEnv}}}
+	}
+	hostsStub = func() *stub { return s }
+	return func() { hostsStub = old }
 }
 
 // stub answers one Go resolver exchange per dial.
@@ -159,26 +224,38 @@ func (s *stub) load() ([]string, *hostsTable, error) {
 			servers = s.servers
 		}
 	}
-	var hosts *hostsTable
-	if f := s.conf.Hosts; f.Path != "" && (f.Source == SourceEnv || f.Source == SourceBuild) {
-		key, err := statKey(f.Path)
-		if err != nil {
-			return nil, nil, err
-		}
-		if !key.same(s.hostsKey) || s.hostsCache == nil {
-			data, err := os.ReadFile(f.Path)
-			if err != nil {
-				return nil, nil, err
-			}
-			s.hostsCache, s.hostsKey = parseHosts(data), key
-		}
-		// A copy carries this lookup's search list; the cached table is
-		// shared by concurrent exchanges and never written.
-		h := *s.hostsCache
-		h.search = searchList()
-		hosts = &h
+	hosts, err := s.hostsLocked()
+	if err != nil {
+		return nil, nil, err
 	}
 	return servers, hosts, nil
+}
+
+// hosts is the chosen hosts file, parsed; nil when the hosts file in effect
+// is the system's. The table is shared and never written.
+func (s *stub) hosts() (*hostsTable, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.hostsLocked()
+}
+
+func (s *stub) hostsLocked() (*hostsTable, error) {
+	f := s.conf.Hosts
+	if f.Path == "" || (f.Source != SourceEnv && f.Source != SourceBuild) {
+		return nil, nil
+	}
+	key, err := statKey(f.Path)
+	if err != nil {
+		return nil, err
+	}
+	if !key.same(s.hostsKey) || s.hostsCache == nil {
+		data, err := os.ReadFile(f.Path)
+		if err != nil {
+			return nil, err
+		}
+		s.hostsCache, s.hostsKey = parseHosts(data), key
+	}
+	return s.hostsCache, nil
 }
 
 // serve runs the stub's end of the pipe: Go's resolver speaks the stream form
@@ -227,18 +304,14 @@ func answerQuery(query []byte, servers []string, hosts *hostsTable, tcp bool, de
 
 // fromHosts answers an A / AAAA / PTR question about a name the hosts file
 // lists: its addresses of that family (none is an empty, successful answer, as
-// for a name the file knows only by its other family), or its names. A listed
-// name with a search domain appended is NXDOMAIN, so Go moves on to the name
-// as written (the file's entry) instead of the DNS answering first, as
-// /etc/hosts takes precedence over the search list.
+// for a name the file knows only by its other family), or its names. A name
+// it does not list, a listed name with a search domain appended among them,
+// is the DNS's to answer (see HostsLookup for the name as written).
 func fromHosts(query []byte, q question, hosts *hostsTable) []byte {
 	switch q.qtype {
 	case typeA, typeAAAA:
 		addrs, ok := hosts.byName[q.name]
 		if !ok {
-			if hosts.searchVariant(q.name) {
-				return reply(query, q, rcodeNXDomain, 0, nil)
-			}
 			return nil
 		}
 		var rd [][]byte

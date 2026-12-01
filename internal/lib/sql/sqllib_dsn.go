@@ -31,6 +31,8 @@ import (
 
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
+
+	"jennifer-lang.dev/jennifer/internal/dnsconf"
 )
 
 // insecureFix is the opt-out every refusal names.
@@ -56,13 +58,43 @@ func isLocalhostName(host string) bool {
 var loopbackAddrs = []string{"127.0.0.1", "::1"}
 
 // loopbackLookup wraps a host lookup so that `localhost` is answered with the
-// loopback addresses without asking the resolver.
+// loopback addresses without asking the resolver, and a name a chosen hosts
+// file lists with the file's addresses (M30.30: the entry applies to the name
+// as written, before Go's resolver tries the search list).
 func loopbackLookup(next func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
 	return func(ctx context.Context, host string) ([]string, error) {
 		if isLocalhostName(host) {
 			return append([]string(nil), loopbackAddrs...), nil
 		}
+		if addrs, ok := dnsconf.HostsLookup(host); ok {
+			out := make([]string, len(addrs))
+			for i, a := range addrs {
+				out[i] = a.String()
+			}
+			return out, nil
+		}
 		return next(ctx, host)
+	}
+}
+
+// hostsDial dials addr at the addresses a chosen hosts file lists for its
+// host, in order (MySQL's driver has no lookup hook, only a dial function).
+func hostsDial(addrs []string) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		_, port, err := net.SplitHostPort(addr)
+		if err != nil {
+			return nil, err
+		}
+		var d net.Dialer
+		var last error
+		for _, ip := range addrs {
+			c, err := d.DialContext(ctx, network, net.JoinHostPort(ip, port))
+			if err == nil {
+				return c, nil
+			}
+			last = err
+		}
+		return nil, last
 	}
 }
 
@@ -322,6 +354,13 @@ func secureMySQLConfig(fn, dsn string, allowInsecure bool) (*mysql.Config, error
 			cfg.DialFunc = loopbackDial
 		}
 		return cfg, nil
+	}
+	if listed, ok := dnsconf.HostsLookup(host); ok && serr == nil && cfg.DialFunc == nil {
+		addrs := make([]string, len(listed))
+		for i, a := range listed {
+			addrs[i] = a.String()
+		}
+		cfg.DialFunc = hostsDial(addrs)
 	}
 	if cfg.TLSConfig == "" {
 		cfg.TLSConfig = "true"

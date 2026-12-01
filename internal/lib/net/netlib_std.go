@@ -21,6 +21,7 @@ import (
 	"io"
 	"math"
 	stdnet "net"
+	"net/netip"
 	"sync"
 	"syscall"
 	"time"
@@ -572,18 +573,32 @@ func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value
 			return interpreter.Null(), err
 		}
 		// DialWithDialer applies the dialer's timeout to the connect and the
-		// handshake as a whole, and leaves no deadline on the connection.
-		tc, dialErr := tls.DialWithDialer(dialer, "tcp", addr, cfg)
+		// handshake as a whole, and leaves no deadline on the connection. The
+		// certificate is checked against the name, also when the hosts file
+		// gave the address.
+		var dialErr error
+		for _, target := range dialTargets(addr) {
+			var tc *tls.Conn
+			if tc, dialErr = tls.DialWithDialer(dialer, "tcp", target, cfg); dialErr == nil {
+				c = tc
+				break
+			}
+		}
 		if dialErr != nil {
 			return interpreter.Null(), tlsDialFailure(ctx, fnName+": "+addr, dialErr)
 		}
-		c = tc
 	} else {
-		tcp, dialErr := dialer.Dial("tcp", addr)
+		var dialErr error
+		for _, target := range dialTargets(addr) {
+			var tcp stdnet.Conn
+			if tcp, dialErr = dialer.Dial("tcp", target); dialErr == nil {
+				c = tcp
+				break
+			}
+		}
 		if dialErr != nil {
 			return interpreter.Null(), failure(ctx, fnName+": "+addr, "connect", dialErr)
 		}
-		c = tcp
 	}
 	connsMu.Lock()
 	if len(conns) >= maxNetHandles {
@@ -1629,7 +1644,7 @@ func sendToFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	peerAddr, resolveErr := stdnet.ResolveUDPAddr("udp", peer)
+	peerAddr, resolveErr := stdnet.ResolveUDPAddr("udp", dialTargets(peer)[0])
 	if resolveErr != nil {
 		msg := fmt.Sprintf("net.sendTo: %s: %v", peer, resolveErr)
 		var dnsErr *stdnet.DNSError
@@ -1815,6 +1830,44 @@ var resolver = stdnet.DefaultResolver
 // not the system's, routes net.DefaultResolver through it (internal/dnsconf).
 func setupDNS() { dnsconf.Setup() }
 
+// dialTargets is what a host:port dials: the addresses a chosen hosts file
+// lists for the host as written, in order, or addr itself for Go's resolver.
+// A hosts entry applies to the name as written only (M30.30), so it is
+// looked up here, before Go's resolver tries the search list.
+func dialTargets(addr string) []string {
+	host, port, err := stdnet.SplitHostPort(addr)
+	if err != nil {
+		return []string{addr}
+	}
+	if _, perr := netip.ParseAddr(host); perr == nil {
+		return []string{addr}
+	}
+	addrs, ok := dnsconf.HostsLookup(host)
+	if !ok || len(addrs) == 0 {
+		return []string{addr}
+	}
+	out := make([]string, len(addrs))
+	for i, a := range addrs {
+		out[i] = stdnet.JoinHostPort(a.String(), port)
+	}
+	return out
+}
+
+// hostsFirst answers a name the chosen hosts file lists from the file, and
+// passes any other to lookup.
+func hostsFirst(lookup func(context.Context, string) ([]string, error)) func(context.Context, string) ([]string, error) {
+	return func(c context.Context, name string) ([]string, error) {
+		if addrs, ok := dnsconf.HostsLookup(name); ok {
+			out := make([]string, len(addrs))
+			for i, a := range addrs {
+				out[i] = a.String()
+			}
+			return out, nil
+		}
+		return lookup(c, name)
+	}
+}
+
 // lookupDeadline runs a lookup under timeout (0 = no deadline). A lookup cut
 // off by the deadline is kind "timeout"; any other failure a NetError with
 // op "lookup" and reason "dns".
@@ -1877,7 +1930,7 @@ func lookupFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	return lookupDeadline(ctx, "net.lookup", host, o.timeout, resolver.LookupHost)
+	return lookupDeadline(ctx, "net.lookup", host, o.timeout, hostsFirst(resolver.LookupHost))
 }
 
 // lookupWithFn implements `net.lookupWith(host, net.LookupOptions)`: lookup
@@ -1890,7 +1943,7 @@ func lookupWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	if len(o.dnsServers) == 0 {
-		return lookupDeadline(ctx, fnName, host, o.timeout, resolver.LookupHost)
+		return lookupDeadline(ctx, fnName, host, o.timeout, hostsFirst(resolver.LookupHost))
 	}
 	return lookupWithin(ctx, fnName, host, o.timeout, true, func(c context.Context, name string) ([]string, error) {
 		return dnsconf.Query(c, o.dnsServers, name)
