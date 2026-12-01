@@ -241,6 +241,20 @@ io.printf("%d\n", applyTo(double, 21));   # 42
 Call one through any function-valued expression, not just a variable:
 `$fns[0]($x)` (a `func` in a list), `makeAdder(1)(2)` (a returned `func`).
 
+Library and module functions are values the same way: `math.sqrt` or
+`strings.upper` without `(` is the library function, `semver.isValid` an
+exported module function, so they go straight into a callback:
+
+```jennifer
+def roots as list of float init lists.map([1.0, 4.0, 9.0], math.sqrt);
+def f as func init strings.upper;
+io.printf("%s %v\n", $f("hi"), $f == strings.upper);   # HI true
+```
+
+A library function checks its arguments when called, as a direct call does;
+a module function runs in its module, so its structs keep their identity. A
+name that is neither a constant nor a function stays an error.
+
 Key properties:
 
 - **Immutable.** Holding a function in a value aliases nothing and can never

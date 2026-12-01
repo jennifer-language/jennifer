@@ -845,6 +845,15 @@ func (i *Interpreter) moduleByPath(path string) *loadedModule {
 // level, from the loaded module's global scope.
 func (i *Interpreter) moduleConst(m *loadedModule, c *parser.QualifiedConstRefExpr) (Value, error) {
 	b, err := m.interp.global.GetBinding(c.Name)
+	if md, isFn := m.interp.methods[c.Name]; isFn && (err != nil || !b.IsConst) {
+		// An exported module function without `(` is the function as a value,
+		// running in its module (M30.20).
+		if !m.exports[c.Name] {
+			file, line, col := posFor(c)
+			return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Name, c.Name, c.Prefix), File: file, Line: line, Col: col}
+		}
+		return FuncValIn(md, m.interp), nil
+	}
 	if err != nil || !b.IsConst {
 		file, line, col := posFor(c)
 		return Value{}, &runtimeError{Msg: fmt.Sprintf("module %q has no constant %q", c.Prefix, c.Name), File: file, Line: line, Col: col}

@@ -60,6 +60,7 @@ function also may not share a name with a top-level variable or constant, and
 
 A function name is also a **function value**: written bare (no `(`), it evaluates
 to a `func` you can store, pass, and call later: `def f as func init greet;`
-then `$f(args)`. The higher-order `lists` helpers (`lists.map` / `filter` /
-`reduce` / ...) take one. See
+then `$f(args)`. Library and module functions too: `lists.map($xs,
+math.sqrt)`, `def v as func init semver.isValid;`. The higher-order `lists`
+helpers (`lists.map` / `filter` / `reduce` / ...) take one. See
 [Function values](types-and-values.md#function-values) for the rules.

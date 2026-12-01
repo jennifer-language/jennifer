@@ -1159,7 +1159,9 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 		// A function value is opaque; display the referenced method name so a
 		// printed value is recognizable (`<func greet>`), or `<func null>` for the
 		// uninitialized zero.
-		if v.Fn() == nil {
+		if _, name := v.BuiltinFn(); name != "" {
+			b.WriteString("<func " + name + ">")
+		} else if v.Fn() == nil {
 			b.WriteString("<func null>")
 		} else {
 			b.WriteString("<func " + v.Fn().Name + ">")
@@ -1348,10 +1350,10 @@ func (v Value) Equal(o Value) bool {
 	// The uninitialized func (`def f as func;`) holds no method, so it is
 	// null: `$f == null` tests whether a callback was set.
 	if v.Kind == KindNull && o.Kind == KindFunc {
-		return o.Fn() == nil
+		return o.IsNullFunc()
 	}
 	if v.Kind == KindFunc && o.Kind == KindNull {
-		return v.Fn() == nil
+		return v.IsNullFunc()
 	}
 	if v.Kind == o.Kind {
 		switch v.Kind {
@@ -1417,8 +1419,10 @@ func (v Value) Equal(o Value) bool {
 			// A func value is an immutable handle to a top-level method; two are
 			// equal when they reference the same method (copies share the pointer).
 			// FnHome follows Fn (a method has one defining interpreter), so Fn
-			// identity is sufficient.
-			return v.Fn() == o.Fn()
+			// identity is sufficient. A builtin value compares by its name.
+			_, vb := v.BuiltinFn()
+			_, ob := o.BuiltinFn()
+			return v.Fn() == o.Fn() && vb == ob
 		case KindTask:
 			// task / channel handles are shared by pointer across copies, so
 			// identity is the natural equality - a copy equals its original.

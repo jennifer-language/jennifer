@@ -3,7 +3,10 @@
 
 package interpreter_test
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // TestFuncValueBareNameAndCall: a bare method name is a function value; call it
 // through a variable.
@@ -261,4 +264,69 @@ func indexOf(s, sub string) int {
 		}
 	}
 	return -1
+}
+
+// TestLibraryFunctionAsValue (M30.20): `math.sqrt` without `(` is a func value,
+// usable as a callback, stored, compared, printed and called; a variadic
+// builtin is a value too, and a call through it checks its arguments.
+func TestLibraryFunctionAsValue(t *testing.T) {
+	out, err := runAllLibs(t, `
+use io;
+use lists;
+use math;
+use strings;
+def f as func init math.sqrt;
+io.printf("%v\n", $f(16.0));
+io.printf("%v\n", lists.map(["a", "b"], strings.upper));
+def fs as list of func init [math.sin, strings.lower];
+io.printf("%s\n", $fs[1]("HI"));
+io.printf("%v %v %v\n", $f == math.sqrt, $f == math.sin, $f == null);
+io.printf("%v\n", $f);
+def p as func init io.printf;
+$p("%d-%d\n", 1, 2);
+try {
+    $f("x");
+} catch (e) {
+    io.printf("%s\n", $e.message);
+}
+`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "4.0\n[\"A\", \"B\"]\nhi\ntrue false false\n<func math.sqrt>\n1-2\nmath.sqrt: requires int or float, got string\n"
+	if out != want {
+		t.Errorf("got %q, want %q", out, want)
+	}
+}
+
+// TestModuleFunctionAsValue (M30.20): an exported module function without `(`
+// is a func value that runs in its module (its struct keeps its identity);
+// a private one is refused.
+func TestModuleFunctionAsValue(t *testing.T) {
+	out, err := runModuleMain(t, map[string]string{
+		"mod.j": `export def struct Box { n as int };
+export func box(n as int) { return Box{n: $n}; }
+func hidden() { return 1; }
+`,
+		"main.j": `use io;
+import "./mod.j" as mod;
+func apply(f as func, n as int) { return $f($n); }
+def b as mod.Box init apply(mod.box, 3);
+def g as func init mod.box;
+io.printf("%d %v %v\n", $b.n, $g == mod.box, $g);
+`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if out != "3 true <func box>\n" {
+		t.Errorf("got %q", out)
+	}
+	_, err = runModuleMain(t, map[string]string{
+		"mod.j":  "func hidden() { return 1; }\nexport func x() { return 1; }\n",
+		"main.j": "import \"./mod.j\" as mod;\ndef h as func init mod.hidden;\n",
+	})
+	if err == nil || !strings.Contains(err.Error(), "not exported") {
+		t.Errorf("a private module function: %v", err)
+	}
 }

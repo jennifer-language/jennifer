@@ -74,11 +74,16 @@ func (c BuiltinCtx) Invoke(fn Value, args ...Value) (Value, error) {
 	if fn.Kind != KindFunc {
 		return Value{}, fmt.Errorf("expected a `func` value, got %s", fn.Kind)
 	}
-	if fn.Fn() == nil {
+	if fn.IsNullFunc() {
 		return Value{}, fmt.Errorf("call of an uninitialized `func` value")
 	}
 	if c.interp == nil {
 		return Value{}, fmt.Errorf("no interpreter bound to this call context")
+	}
+	if bi, _ := fn.BuiltinFn(); bi != nil {
+		v, err := bi(c, args)
+		v.nest = 0
+		return v, err
 	}
 	// A func value defined in another interpreter (a module function handed
 	// out as a value) runs in that home context, as a direct `$f(...)` call
@@ -6161,12 +6166,15 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 			File: file, Line: line, Col: col,
 		}
 	}
-	if fv.Fn() == nil {
+	if fv.IsNullFunc() {
 		file, line, col := posFor(c)
 		return Value{}, &runtimeError{
 			Msg:  "call of an uninitialized `func` value (it was never assigned a function)",
 			File: file, Line: line, Col: col,
 		}
+	}
+	if bi, _ := fv.BuiltinFn(); bi != nil {
+		return i.callBuiltinValue(bi, c, env)
 	}
 	// A func value carrying a home interpreter different from the caller runs its
 	// body in that home context, so the body resolves its own `use` / `import`
@@ -6547,10 +6555,10 @@ func (i *Interpreter) evalQualifiedConst(c *parser.QualifiedConstRefExpr) (Value
 	}
 	if !ok {
 		file, line, col := posFor(c)
-		// A name that is a function in the namespace was likely meant as a call
-		// - point at the missing `()` rather than reporting a phantom constant.
-		if _, isFn := i.NSBuiltins[nsKey{NS: ns, Name: c.Name}]; isFn {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s is a function; call it as %s.%s(...)", c.Prefix, c.Name, c.Prefix, c.Name), File: file, Line: line, Col: col}
+		// A function of the namespace without `(` is the function as a
+		// value (M30.20).
+		if b, isFn := i.NSBuiltins[nsKey{NS: ns, Name: c.Name}]; isFn {
+			return BuiltinFuncVal(ns+"."+c.Name, b), nil
 		}
 		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown constant %q in namespace %q", c.Name, ns), File: file, Line: line, Col: col}
 	}
@@ -6685,6 +6693,8 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 		if ns, ok := i.nsPrefixes[ex.Prefix]; ok {
 			if v, hit := i.NSConstants[nsKey{NS: ns, Name: ex.Name}]; hit && i.nsConstErrors[nsKey{NS: ns, Name: ex.Name}] == nil {
 				ex.Const = v
+			} else if b, isFn := i.NSBuiltins[nsKey{NS: ns, Name: ex.Name}]; isFn && !hit {
+				ex.Const = BuiltinFuncVal(ns+"."+ex.Name, b)
 			}
 		} else if m, ok := i.moduleAliases[ex.Prefix]; ok {
 			// Module-alias constant: stamp the exported const's deep-const value
@@ -6697,6 +6707,10 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 			// names them by.
 			if b, err := m.interp.global.GetBinding(ex.Name); err == nil && b.IsConst && m.exports[ex.Name] {
 				ex.Const = b.Value
+			} else if md, found := m.interp.methods[ex.Name]; found && m.exports[ex.Name] {
+				// An exported module function without `(` is the function as
+				// a value, running in its module (M30.20).
+				ex.Const = FuncValIn(md, m.interp)
 			}
 		}
 	case *parser.CallExpr:
@@ -6753,4 +6767,33 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 			i.walkExprForQualifiedRefs(ex.Parts[p].Expr)
 		}
 	}
+}
+
+// callBuiltinValue calls a library builtin held in a `func` value (M30.20):
+// the arguments evaluated as for a direct call, the builtin's own checks, and
+// its error anchored at the call.
+func (i *Interpreter) callBuiltinValue(bi Builtin, c *parser.CallValueExpr, env *Environment) (Value, error) {
+	args := make([]Value, 0, len(c.Args))
+	for idx, a := range c.Args {
+		env.depth.n++
+		v, err := i.evalExpr(a, env)
+		env.depth.n--
+		if err != nil {
+			return Value{}, err
+		}
+		args = append(args, snapArg(v, c.ArgSnap, idx))
+	}
+	pf, pl, pc := posFor(c)
+	ctx := BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, interp: i, Cancel: env.rootCancel(), root: effectiveGlobal(env)}
+	v, err := bi(ctx, args)
+	if err != nil {
+		return Value{}, builtinError(err, pf, pl, pc)
+	}
+	v.nest = 0 // a library may derive its result from an argument (nesting.go)
+	if bud := env.allocBudget(); bud != nil {
+		if err := bud.chargeAt(allocEstimate(v), c); err != nil {
+			return Value{}, err
+		}
+	}
+	return v, nil
 }

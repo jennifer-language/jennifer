@@ -443,6 +443,40 @@ func (v Value) Obj() *ObjectBox {
 type funcRef struct {
 	fn   *parser.MethodDef
 	home *Interpreter
+	// bi is a library builtin held as a value (`math.sin`, M30.20), named by
+	// its namespace-qualified name; fn and home are nil then.
+	bi     Builtin
+	biName string
+}
+
+// BuiltinFuncVal is a library builtin as a `func` value, named by its
+// namespace and function (`math.sin`). It is called with the builtin's own
+// argument checks; two values of one builtin are equal.
+func BuiltinFuncVal(name string, b Builtin) Value {
+	return Value{Kind: KindFunc, tag: refFunc << 4, ref: unsafe.Pointer(&funcRef{bi: b, biName: name})}
+}
+
+// BuiltinFn returns the builtin a func value holds and its qualified name
+// (nil, "" for a user function, the null func or any other value).
+func (v Value) BuiltinFn() (Builtin, string) {
+	if v.refTag() != refFunc || v.ref == nil {
+		return nil, ""
+	}
+	r := (*funcRef)(v.ref)
+	return r.bi, r.biName
+}
+
+// IsNullFunc reports whether v is the uninitialized func (`def f as func;`),
+// which holds neither a method nor a builtin.
+func (v Value) IsNullFunc() bool {
+	if v.Kind != KindFunc {
+		return false
+	}
+	if v.ref == nil {
+		return true
+	}
+	r := (*funcRef)(v.ref)
+	return r.fn == nil && r.bi == nil
 }
 
 // Fn returns the method a func value references (nil for the uninitialized
