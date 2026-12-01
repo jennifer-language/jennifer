@@ -106,7 +106,7 @@ const LibraryName = "compress"
 // levelList / algoList are the rendered known-value strings for error messages.
 const (
 	levelList = `"fast", "default", "best"`
-	algoList  = `"gzip", "zlib", "deflate"`
+	algoList  = `"gzip", "zlib", "deflate", "lzw"`
 )
 
 // compStream is one live streaming compressor: the algorithm's writer feeding
@@ -145,8 +145,10 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "pack", packFn)
 	in.RegisterNamespaced(LibraryName, "unpack", unpackFn)
 	// The output cap of unpackWith: 0 is the default, math.MAX_INT none.
+	// lateChange reads LZW without early change (PDF's /EarlyChange 0).
 	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []parser.StructField{
 		{Name: "maxBytes", Type: parser.PrimitiveType(parser.TypeInt)},
+		{Name: "lateChange", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
 	in.RegisterNamespaced(LibraryName, "unpackWith", unpackWithFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)
@@ -262,6 +264,12 @@ func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	}
 	var buf bytes.Buffer
 	algo := args[0].Str()
+	if algo == "lzw" {
+		if len(args) == 3 {
+			return interpreter.Null(), lzwOptionsError("compress.pack", "level")
+		}
+		return interpreter.BytesVal(lzwEncode(args[1].Bytes())), nil
+	}
 	w, err := acquireWriter(algo, &buf, level)
 	if err != nil {
 		return interpreter.Null(), fmt.Errorf("compress.pack: %v", err)
@@ -351,7 +359,7 @@ func unpackFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		}
 		limit = args[2].Int()
 	}
-	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit)
+	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit, false)
 }
 
 // unpackWithFn implements `compress.unpackWith(algo, bytes,
@@ -370,7 +378,15 @@ func unpackWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 		return interpreter.Null(), fmt.Errorf("%s: argument 3 must be a compress.UnpackOptions, got %s", fn, o.Kind)
 	}
 	limit := int64(maxDecompressed)
+	late := false
 	for _, f := range o.Fields() {
+		if f.Name == "lateChange" {
+			if f.Value.Kind != interpreter.KindBool {
+				return interpreter.Null(), fmt.Errorf("%s: lateChange must be bool, got %s", fn, f.Value.Kind)
+			}
+			late = f.Value.Bool()
+			continue
+		}
 		if f.Name != "maxBytes" {
 			continue
 		}
@@ -384,7 +400,10 @@ func unpackWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 			limit = f.Value.Int()
 		}
 	}
-	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit)
+	if late && args[0].Str() != "lzw" {
+		return interpreter.Null(), fmt.Errorf("%s: lateChange is an lzw option, not one of %q", fn, args[0].Str())
+	}
+	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit, late)
 }
 
 // unpackArgs checks the (algo, bytes, ...) arguments unpack and unpackWith share.
@@ -402,7 +421,22 @@ func unpackArgs(fn string, args []interpreter.Value) error {
 // to the end). zlib and deflate data is one stream, so any byte after it is a
 // data error; gzip reads every member (RFC 1952 allows concatenated members)
 // and refuses trailing bytes that are not one.
-func unpackBytes(ctx interpreter.BuiltinCtx, fn, algo string, data []byte, limit int64) (interpreter.Value, error) {
+func unpackBytes(ctx interpreter.BuiltinCtx, fn, algo string, data []byte, limit int64, late bool) (interpreter.Value, error) {
+	if algo == "lzw" {
+		early := 1
+		if late {
+			early = 0
+		}
+		out, err := lzwDecode(data, early, limit)
+		if err != nil {
+			var ce *capError
+			if errors.As(err, &ce) {
+				return interpreter.Null(), interpreter.RaiseError("limit", fn+": "+ce.Error(), ctx.File, ctx.Line, ctx.Col)
+			}
+			return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		}
+		return interpreter.BytesVal(out), nil
+	}
 	src := bytes.NewReader(data)
 	r, err := acquireReader(algo, src)
 	if err != nil {
@@ -465,6 +499,9 @@ func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	level, err := levelFor("compress.stream", args, 1)
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if args[0].Str() == "lzw" {
+		return interpreter.Null(), lzwOptionsError("compress.stream", "streaming form; use compress.pack")
 	}
 	var buf bytes.Buffer
 	w, err := writerFor(args[0].Str(), &buf, level)

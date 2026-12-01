@@ -1,7 +1,7 @@
 # `compress` - byte-stream compression
 
-Enable with `use compress;`. gzip, zlib, and raw DEFLATE (`bytes` in,
-`bytes` out), plus a streaming compressor for large data. The algorithm
+Enable with `use compress;`. gzip, zlib, raw DEFLATE and the LZW of PDF and
+TIFF (`bytes` in, `bytes` out), plus a streaming compressor for large data. The algorithm
 is a string argument and comes first, the same shape as
 [`hash`](hash.md)`.compute("sha256", b)` and [`crc`](crc.md)`.compute("crc32", b)`; the `pack` /
 `unpack` verbs pair with [`archive`](archive.md)'s (byte streams here,
@@ -14,10 +14,10 @@ information); this is entropy-based *size reduction*. Backed by Go's
 
 | Call                              | Returns           | Notes                                                          |
 | --------------------------------- | ----------------- | -------------------------------------------------------------- |
-| `compress.pack(algo, b[, level])`| `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"`.         |
+| `compress.pack(algo, b[, level])`| `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"` (no `level`). |
 | `compress.unpack(algo, b)`        | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`). |
-| `compress.unpackWith(algo, b, o)` | `bytes`           | Same, with the cap of a `compress.UnpackOptions{maxBytes}` (see below). |
-| `compress.stream(algo [, level])` | `compress.Stream` | Start a streaming compressor.                                  |
+| `compress.unpackWith(algo, b, o)` | `bytes`           | Same, with a `compress.UnpackOptions{maxBytes, lateChange}` (see below). |
+| `compress.stream(algo [, level])` | `compress.Stream` | Start a streaming compressor (not `"lzw"`).                    |
 | `compress.update(stream, b)`      | `null`            | Feed one chunk of input.                                       |
 | `compress.finalize(stream)`       | `bytes`           | Close and return the full compressed output.                   |
 | `compress.discard(stream)`        | `null`            | Drop a stream without flushing/returning output, releasing its state. On a finalized or discarded stream it does nothing, so `defer compress.discard($s);` is safe. |
@@ -62,15 +62,16 @@ included) are kind `"compress"`.
 | `"gzip"` | RFC 1952: magic + CRC-32 + size | `gzip(1)`-compatible; the reliable HTTP `Content-Encoding: gzip`. Standalone files. |
 | `"zlib"` | RFC 1950: a compact DEFLATE + Adler-32 wrapper | What HTTP `Content-Encoding: deflate` officially means (and the wrapper inside PNG, zip entries, etc.), but that coding is inconsistently implemented in the wild, so prefer `"gzip"` for HTTP. |
 | `"deflate"` | RFC 1951: raw DEFLATE, no framing | Smallest, when you supply your own framing. **Not** the HTTP `deflate` content-coding despite the name (that one is `"zlib"`). |
+| `"lzw"` | LZW as PDF's `LZWDecode` and TIFF use it: MSB-first codes of 9 to 12 bits, clear code 256, end code 257, "early change" | Reading and writing those formats. `pack` writes the early-change form (a clear code first and when the table reaches 4094 entries); `UnpackOptions.lateChange` reads the late-change variant (PDF's `/EarlyChange 0`). |
 
 ### Errors
 
 | Kind | Raised for |
 |---|---|
-| `"compress"` | input `unpack` / `unpackWith` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member |
+| `"compress"` | input `unpack` / `unpackWith` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member; for `"lzw"` a code past the table, a missing end code, or bytes after it |
 | `"limit"` | output past the cap, more than the open-stream cap |
 | `"closed"` | `update` / `finalize` on a finalized or discarded stream (`compress.update: stream 3 has already been finalized or discarded, or never existed`) |
-| `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes` |
+| `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` or a stream for `"lzw"`, `lateChange` for another `algo` |
 
 ### Deprecated
 
