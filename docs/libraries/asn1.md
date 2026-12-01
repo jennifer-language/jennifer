@@ -10,7 +10,14 @@ struct. Values are built with typed constructors and serialised with `encode`.
 
 It is hand-rolled (Go's `encoding/asn1` is DER-only and reflect-bound), so
 both binaries build it. `decode` accepts **BER** (indefinite
-lengths, the alternative encodings LDAP / SNMP permit); `encode` emits DER
+lengths, the alternative encodings LDAP / SNMP permit) but refuses the
+encodings X.690 forbids in BER as well: a tag or OID sub-identifier padded
+with a leading `0x80` octet, the high-tag-number form for a tag below 31, an
+INTEGER / ENUMERATED with a redundant leading octet, a NULL with content, and
+end-of-contents octets outside an indefinite-length element (kind `"asn1"`).
+`asString` refuses PrintableString / IA5String content outside the type's
+character set, and a pointer index is digits without sign or leading zero.
+`encode` emits DER
 lengths and tags, and sorts `SET` children by their encodings. Content of
 decoded elements is re-emitted verbatim, so a BER-decoded value re-encodes as
 DER only if its primitive content was already canonical.

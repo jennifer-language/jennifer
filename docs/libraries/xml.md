@@ -44,8 +44,10 @@ undeclared prefix, say) is an error. See [Namespaces](#namespaces).
 Decoding is strict about well-formedness: an invalid name (`<1a>`), a
 character reference with a sign or an upper-case `&#X`, `--` inside a
 comment, a bare `]]>` in text, an XML declaration anywhere but the very start
-(a byte-order mark may precede it), and input that is not valid UTF-8 are all
-errors. Line ends in text and CDATA are normalized as XML requires (CR LF and
+(a byte-order mark may precede it) or one without a valid `version` (then
+`encoding`, `standalone`, in that order), a second `DOCTYPE` or one without a
+name, and input that is not valid UTF-8 are all errors. A path index is digits
+without sign or leading zero (`a[2]`), and an index on `*` is refused. Line ends in text and CDATA are normalized as XML requires (CR LF and
 a lone CR become LF); a CR written as `&#13;` is kept, and `encode` writes a
 CR in text back that way. The `encoding` named in the declaration is not
 consulted: the text is already a decoded string.

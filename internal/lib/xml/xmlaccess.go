@@ -21,10 +21,10 @@ package xmllib
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -109,11 +109,15 @@ func parsePath(fn, path string) ([]pathStep, error) {
 			if !strings.HasSuffix(p, "]") || i == 0 {
 				return nil, fmt.Errorf("%s: malformed step %q", fn, p)
 			}
-			k, err := strconv.Atoi(p[i+1 : len(p)-1])
-			if err != nil || k < 1 {
+			// Digits only, no sign and no leading zero, as a JSON Pointer index.
+			k, ok := doctree.ArrayIndex(p[i+1 : len(p)-1])
+			if !ok || k < 1 {
 				return nil, fmt.Errorf("%s: index in %q must be a positive (1-based) integer", fn, p)
 			}
 			st.name, st.index, st.hasIndex = p[:i], k, true
+			if st.name == "*" {
+				return nil, fmt.Errorf("%s: an index on `*` is not supported in %q; index a named step", fn, p)
+			}
 		}
 		if st.name == "" {
 			return nil, fmt.Errorf("%s: malformed step %q", fn, p)

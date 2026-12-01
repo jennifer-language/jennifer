@@ -109,7 +109,15 @@ func (e *elem) EqualNative(other interpreter.NativeObject) bool {
 // elemEqual compares two trees; depth is bounded by the decode / build nesting
 // limit, so the recursion is too.
 func elemEqual(a, b *elem, depth int) bool {
-	if a == b {
+	return elemEqualMemo(a, b, depth, map[[2]*elem]bool{})
+}
+
+// elemEqualMemo is elemEqual remembering the pairs it found equal. The builders
+// share children, so a value built as sequence([a, a]) level on level has
+// exponentially many paths over few distinct nodes; each pair is compared
+// once.
+func elemEqualMemo(a, b *elem, depth int, equal map[[2]*elem]bool) bool {
+	if a == b || equal[[2]*elem{a, b}] {
 		return true
 	}
 	if a.class != b.class || a.tag != b.tag || a.constructed != b.constructed ||
@@ -120,10 +128,11 @@ func elemEqual(a, b *elem, depth int) bool {
 		return false
 	}
 	for i := range a.children {
-		if !elemEqual(a.children[i], b.children[i], depth+1) {
+		if !elemEqualMemo(a.children[i], b.children[i], depth+1, equal) {
 			return false
 		}
 	}
+	equal[[2]*elem{a, b}] = true
 	return true
 }
 
@@ -201,6 +210,11 @@ func decodeOne(data []byte, depth int, st *decodeState) (*elem, []byte, error) {
 				return nil, nil, fmt.Errorf("asn1.decode: truncated high-tag-number identifier")
 			}
 			c := data[i]
+			// X.690 8.1.2.4.2: the first continuation octet is never 0x80 (a
+			// padded tag number names the same tag twice).
+			if t == 0 && c == 0x80 {
+				return nil, nil, fmt.Errorf("asn1.decode: high-tag-number identifier padded with a leading 0x80 octet")
+			}
 			i++
 			t = t<<7 | uint64(c&0x7f)
 			if t > maxTagNumber {
@@ -210,7 +224,16 @@ func decodeOne(data []byte, depth int, st *decodeState) (*elem, []byte, error) {
 				break
 			}
 		}
+		// The high form is only for tag numbers of 31 and above.
+		if t < 0x1f {
+			return nil, nil, fmt.Errorf("asn1.decode: tag %d written in the high-tag-number form", t)
+		}
 		tag = int(t)
+	}
+	// Tag 0 of the universal class is the end-of-contents marker, which only
+	// ends an indefinite-length element (consumed by that element's loop).
+	if class == classUniversal && tag == 0 {
+		return nil, nil, fmt.Errorf("asn1.decode: end-of-contents octets outside an indefinite-length element")
 	}
 
 	// Length octet(s).
@@ -293,8 +316,39 @@ func decodeOne(data []byte, depth int, st *decodeState) (*elem, []byte, error) {
 		}
 		return makeElem(class, tag, true, nil, children), rest, nil
 	}
+	if class == classUniversal {
+		if err := checkPrimitive(tag, content); err != nil {
+			return nil, nil, err
+		}
+	}
 	// Primitive: copy the content out of the input slice.
 	return makeElem(class, tag, false, append([]byte(nil), content...), nil), rest, nil
+}
+
+// checkPrimitive refuses universal primitive content X.690 forbids in BER as in
+// DER, so two byte strings never name the same value: a NULL with content, an
+// INTEGER / ENUMERATED with a redundant leading octet (8.3.2), and an OID
+// sub-identifier padded with a leading 0x80 octet (8.19.2).
+func checkPrimitive(tag int, content []byte) error {
+	switch tag {
+	case tagNull:
+		if len(content) != 0 {
+			return fmt.Errorf("asn1.decode: NULL with %d content octets", len(content))
+		}
+	case tagInteger, tagEnumerated:
+		if len(content) > 1 && ((content[0] == 0x00 && content[1]&0x80 == 0) || (content[0] == 0xff && content[1]&0x80 != 0)) {
+			return fmt.Errorf("asn1.decode: %s with a redundant leading octet", typeName(classUniversal, tag))
+		}
+	case tagOID:
+		start := true
+		for _, c := range content {
+			if start && c == 0x80 {
+				return fmt.Errorf("asn1.decode: OID sub-identifier padded with a leading 0x80 octet")
+			}
+			start = c&0x80 == 0
+		}
+	}
+	return nil
 }
 
 // ---- encode (DER) ----
@@ -493,8 +547,8 @@ func encodeOID(dotted string) ([]byte, error) {
 	arcs := make([]uint64, len(parts))
 	for i, p := range parts {
 		a, err := strconv.ParseUint(p, 10, 64)
-		if err != nil {
-			return nil, fmt.Errorf("OID arc %q is not a non-negative integer", p)
+		if err != nil || (len(p) > 1 && p[0] == '0') {
+			return nil, fmt.Errorf("OID arc %q is not a non-negative integer without leading zeros", p)
 		}
 		if a > maxOIDArc {
 			return nil, fmt.Errorf("OID arc %d exceeds the maximum sub-identifier", a)
@@ -531,10 +585,20 @@ func decodeOID(b []byte) (string, error) {
 			}
 			c := b[i]
 			i++
-			if v > maxOIDArc {
+			// No arc past what encodeOID accepts decodes (the first
+			// sub-identifier carries the first two arcs): checked before the
+			// shift, so it cannot wrap, and after it.
+			limit := uint64(maxOIDArc)
+			if len(arcs) == 0 {
+				limit += 80
+			}
+			if v > limit>>7 {
 				return "", fmt.Errorf("OID sub-identifier too large")
 			}
 			v = v<<7 | uint64(c&0x7f)
+			if v > limit {
+				return "", fmt.Errorf("OID sub-identifier too large")
+			}
 			if c&0x80 == 0 {
 				break
 			}

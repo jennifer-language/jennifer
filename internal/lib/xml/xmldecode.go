@@ -86,8 +86,18 @@ func (d *decoder) errf(format string, a ...any) error {
 		}
 		d.lineOff++
 	}
+	// A name or entity quoted from the input is cut short: the message must
+	// not carry megabytes of a hostile document.
+	for i, v := range a {
+		if s, ok := v.(string); ok && len(s) > maxQuoted {
+			a[i] = s[:maxQuoted] + "..."
+		}
+	}
 	return dataerr.New("xml", "%s at line %d, column %d", fmt.Sprintf(format, a...), d.line, d.col)
 }
+
+// maxQuoted bounds a string an error message quotes from the input.
+const maxQuoted = 64
 
 // capf is errf for a reached cap, kind "limit" (limits.CapError).
 func (d *decoder) capf(format string, a ...any) error {
@@ -212,6 +222,7 @@ func decodeXMLIn(src string, seed *nsScope, caps doctree.DecodeCaps) (node, erro
 // nodes. In the prolog (allowDoctype) it also skips an XML declaration and a
 // DOCTYPE.
 func (d *decoder) skipMisc(allowDoctype bool) error {
+	doctype := false
 	for !d.eof() {
 		switch {
 		case isSpace(d.peek()):
@@ -225,6 +236,10 @@ func (d *decoder) skipMisc(allowDoctype bool) error {
 				return err
 			}
 		case allowDoctype && d.startsWith("<!DOCTYPE"):
+			if doctype {
+				return d.errf("a document has one DOCTYPE")
+			}
+			doctype = true
 			if err := d.skipDoctype(); err != nil {
 				return err
 			}
@@ -272,9 +287,77 @@ func (d *decoder) skipPI(decl bool) error {
 	if strings.EqualFold(target, "xml") && !decl {
 		return d.errf("an XML declaration is only allowed at the very start of the document")
 	}
+	if decl {
+		if err := checkXMLDecl(body[len("xml"):]); err != nil {
+			return d.errf("malformed XML declaration: %v", err)
+		}
+	}
 	d.pos += 2 + end + 2
 	return nil
 }
+
+// checkXMLDecl checks the pseudo-attributes of an XML declaration (XML 1.0,
+// production 23), given what follows `<?xml`: `version`, then optionally
+// `encoding` and `standalone`, in that order, each after white space.
+func checkXMLDecl(rest string) error {
+	type attr struct {
+		name string
+		ok   func(string) bool
+		req  bool
+	}
+	attrs := []attr{
+		{"version", func(v string) bool {
+			digits := strings.TrimPrefix(v, "1.")
+			return digits != v && digits != "" && strings.Trim(digits, "0123456789") == ""
+		}, true},
+		{"encoding", func(v string) bool {
+			if v == "" || !isASCIILetter(v[0]) {
+				return false
+			}
+			for i := 1; i < len(v); i++ {
+				c := v[i]
+				if !isASCIILetter(c) && !(c >= '0' && c <= '9') && c != '.' && c != '_' && c != '-' {
+					return false
+				}
+			}
+			return true
+		}, false},
+		{"standalone", func(v string) bool { return v == "yes" || v == "no" }, false},
+	}
+	for _, a := range attrs {
+		trimmed := strings.TrimLeft(rest, " \t\r\n")
+		after, found := strings.CutPrefix(trimmed, a.name)
+		if !found || trimmed == rest {
+			if a.req {
+				return fmt.Errorf("the declaration needs `%s`", a.name)
+			}
+			continue
+		}
+		after = strings.TrimLeft(after, " \t\r\n")
+		after, found = strings.CutPrefix(after, "=")
+		if !found {
+			return fmt.Errorf("`%s` needs `=`", a.name)
+		}
+		after = strings.TrimLeft(after, " \t\r\n")
+		if after == "" || (after[0] != '"' && after[0] != '\'') {
+			return fmt.Errorf("`%s` needs a quoted value", a.name)
+		}
+		end := strings.IndexByte(after[1:], after[0])
+		if end < 0 {
+			return fmt.Errorf("`%s` has an unterminated value", a.name)
+		}
+		if v := after[1 : 1+end]; !a.ok(v) {
+			return fmt.Errorf("`%s` has the invalid value %q", a.name, v)
+		}
+		rest = after[1+end+1:]
+	}
+	if strings.TrimLeft(rest, " \t\r\n") != "" {
+		return fmt.Errorf("unexpected %q", rest)
+	}
+	return nil
+}
+
+func isASCIILetter(c byte) bool { return c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' }
 
 // skipDoctype skips `<!DOCTYPE ... >` unparsed. Quoted literals (external
 // IDs, entity values, attribute defaults) and, in the internal subset `[...]`,
@@ -283,6 +366,18 @@ func (d *decoder) skipPI(decl bool) error {
 // one a conforming parser sees.
 func (d *decoder) skipDoctype() error {
 	i := d.pos + len("<!DOCTYPE")
+	// White space, then the root element's name (XML 1.0, production 28).
+	j := i
+	for j < len(d.s) && isSpace(d.s[j]) {
+		j++
+	}
+	k := j
+	for k < len(d.s) && !isSpace(d.s[k]) && d.s[k] != '>' && d.s[k] != '[' {
+		k++
+	}
+	if j == i || k == j || !validNameChars(d.s[j:k]) {
+		return d.errf("DOCTYPE needs white space and the root element's name")
+	}
 	inSubset := false
 	for i < len(d.s) {
 		c := d.s[i]
@@ -792,9 +887,15 @@ func (d *decoder) parseText() (string, error) {
 }
 
 // parseReference decodes an entity or character reference starting at '&'.
+// maxReference bounds the `&...;` text parseReference reads.
+const maxReference = 256
+
 func (d *decoder) parseReference() (string, error) {
 	amp := d.pos
-	rel := strings.IndexByte(d.s[amp:], ';')
+	// A reference is a name or a character number: short. Look for its `;`
+	// nearby, not anywhere in the rest of the document.
+	window := d.s[amp:min(len(d.s), amp+maxReference)]
+	rel := strings.IndexByte(window, ';')
 	if rel < 0 {
 		return "", d.errf("unterminated entity reference")
 	}

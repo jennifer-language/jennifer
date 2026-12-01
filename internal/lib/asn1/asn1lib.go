@@ -18,7 +18,6 @@ package asn1lib
 
 import (
 	"fmt"
-	"strconv"
 	"strings"
 	"unicode/utf8"
 
@@ -120,8 +119,9 @@ func resolvePointer(fnName string, node *elem, ptr string) (*elem, error) {
 	}
 	cur := node
 	for _, tok := range strings.Split(ptr[1:], "/") {
-		idx, err := strconv.Atoi(tok)
-		if err != nil || idx < 0 {
+		// Digits only, no sign and no leading zero, as a JSON Pointer index.
+		idx, ok := doctree.ArrayIndex(tok)
+		if !ok {
 			return nil, fmt.Errorf("%s: pointer token %q is not a child index", fnName, tok)
 		}
 		if !elemConstructed(cur) {
@@ -310,6 +310,9 @@ func asStringFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		return interpreter.Null(), fmt.Errorf("asn1.asString: element is %s, not a string type", typeName(elemClass(node), elemTag(node)))
 	}
 	b := elemContent(node)
+	if err := checkAlphabet(elemTag(node), b); err != nil {
+		return interpreter.Null(), err
+	}
 	if !utf8.Valid(b) {
 		// A text type holding bytes that are not text is malformed data; an
 		// OCTET STRING read as text is the program's choice (misuse).
@@ -613,4 +616,22 @@ func describe(sb *strings.Builder, node *elem, depth int) {
 	default:
 		sb.WriteString(fmt.Sprintf(" (%d bytes)", len(elemContent(node))))
 	}
+}
+
+// checkAlphabet refuses PrintableString and IA5String content outside the
+// type's character set (X.680 41): a NUL or a non-ASCII byte read as text.
+func checkAlphabet(tag int, b []byte) error {
+	for i, c := range b {
+		ok := true
+		switch tag {
+		case tagPrintableString:
+			ok = c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte(" '()+,-./:=?", c) >= 0
+		case tagIA5String:
+			ok = c < 0x80
+		}
+		if !ok {
+			return dataerr.New("asn1", "asn1.asString: byte 0x%02X at offset %d is outside the %s character set", c, i, typeName(classUniversal, tag))
+		}
+	}
+	return nil
 }
