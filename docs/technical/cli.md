@@ -133,7 +133,8 @@ no entry point, so the file's top-level executes in order and serving happens
 only because the program itself calls `web.run(...)`. On its own, `serve` adds
 only a banner (printed after a clean parse). Its reason to exist is `--watch`.
 Flags may appear before or after the file: `--watch`, `--sysmoddir DIR` and
-`-I DIR` (passed on to the child `run`); `serve` takes no program arguments.
+`-I DIR` or `-I=DIR` (passed on to the child `run`); `serve` takes no program
+arguments.
 
 ```sh
 jennifer serve app.j            # run the app
@@ -142,7 +143,10 @@ jennifer serve app.j --watch    # re-run on every change to the entry file
 
 With `--watch`, `serve` runs the program in a **child process** and restarts
 it whenever the entry file changes: it polls the file's modification time
-every 400 ms and, on a change, kills the child and starts a fresh one. Ctrl-C stops the loop.
+every 400 ms and, on a change, stops the child and starts a fresh one. Ctrl-C stops the loop.
+The child is stopped with SIGTERM, so a program that catches `term` shuts down
+cleanly, and with SIGKILL if it is still running 5 s later. On Linux the
+child also gets SIGTERM when the watcher itself dies.
 
 Two uses fall out of the same mechanism:
 

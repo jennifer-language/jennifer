@@ -1,0 +1,131 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+
+//go:build unix && !tinygo
+
+package main
+
+import (
+	"errors"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"jennifer-lang.dev/jennifer/internal/lexer"
+)
+
+// fmt: a binary `-` after a keyword-named field, the indent before a blank
+// line, CR in comments, an empty file, a comment inside a for header.
+func TestFmtEdgeCases(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"minus after a keyword field",
+			"def x as int init $p.len - 1;\ndef y as int init $p.list - $p.len - 2;\n",
+			"def x as int init $p.len - 1;\ndef y as int init $p.list - $p.len - 2;\n"},
+		{"no spaces on a blank line",
+			"func f() {\n    # note\n\n    return 1;\n}\n",
+			"func f() {\n    # note\n\n    return 1;\n}\n"},
+		{"CRLF comments",
+			"# comment\r\n/* blk\r\n c */\r\ndef x as int init 1;\r\n",
+			"# comment\n/* blk\n c */\ndef x as int init 1;\n"},
+		{"empty file", "", ""},
+		{"comment in a for header",
+			"func f() {\n    for (def i as int init 0; # c\n        $i < 3; $i = $i + 1) {\n    }\n}\n",
+			"func f() {\n    for (def i as int init 0; # c\n        $i < 3; $i = $i + 1) {\n    }\n}\n"},
+	}
+	for _, c := range cases {
+		if got := fmtSource(t, c.src); got != c.want {
+			t.Errorf("%s:\n got %q\nwant %q", c.name, got, c.want)
+		}
+	}
+}
+
+// fmt -w refuses a hard-linked file: the atomic rename would detach the
+// other links, which would keep the old text.
+func TestFmtRefusesHardLinkedFile(t *testing.T) {
+	dir := t.TempDir()
+	a, b := filepath.Join(dir, "a.j"), filepath.Join(dir, "b.j")
+	if err := os.WriteFile(a, []byte("def x as int init 1 ;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Link(a, b); err != nil {
+		t.Skip("no hard links here")
+	}
+	if code := runFmt([]string{"-w", a}); code == 0 {
+		t.Error("fmt -w on a hard-linked file succeeded")
+	}
+	if got, _ := os.ReadFile(b); string(got) != "def x as int init 1 ;\n" {
+		t.Errorf("the other link changed: %q", got)
+	}
+}
+
+// A failed write to stdout is a failure, not a success.
+func TestCheckedStdoutFails(t *testing.T) {
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Close()
+	old := stdout
+	defer func() { stdout = old }()
+	stdout = &checkedWriter{w: w}
+	_, _ = io.WriteString(stdout, "x")
+	w.Close()
+	if code := exitChecked("fmt", 0); code != 2 {
+		t.Errorf("exit = %d after a failed write, want 2", code)
+	}
+}
+
+// Argument strictness: an explicit empty --env, -I as run takes it in serve,
+// and nothing but a verbose flag after version.
+func TestArgumentStrictness(t *testing.T) {
+	for _, args := range [][]string{{"--env=", "x.j"}, {"--env", "", "x.j"}} {
+		if _, _, _, _, _, _, err := parseRunArgs(args); err == nil {
+			t.Errorf("run %q accepted", args)
+		}
+	}
+	dir := t.TempDir()
+	file := filepath.Join(dir, "app.j")
+	if err := os.WriteFile(file, []byte("def x as int init 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, f, err := parseServeArgs([]string{"-I=inc", file}); err != nil || len(f.includes) != 1 || f.includes[0] != "inc" {
+		t.Errorf("serve -I=inc: %v, includes %q", err, f.includes)
+	}
+	if _, _, _, err := parseServeArgs([]string{"-Iinc", file}); err == nil {
+		t.Error("serve -Iinc accepted (run refuses it)")
+	}
+	bin := profileBinary(t)
+	for _, args := range [][]string{{"version", "extra"}, {"-v", "-x"}, {"version", "-v", "-v"}} {
+		var ee *exec.ExitError
+		if err := exec.Command(bin, args...).Run(); !errors.As(err, &ee) || ee.ExitCode() != 2 {
+			t.Errorf("jennifer %q: %v, want exit 2", args, err)
+		}
+	}
+}
+
+// REPL input: an open `[`, string or block comment reads another line; a
+// multi-line submission enters history line by line.
+func TestReplContinuesOpenInput(t *testing.T) {
+	toks, err := lexer.TokenizeWithFile("def xs as list of int init [\n{\"a\": 1}\n", "<repl>")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inputComplete(toks) {
+		t.Error("an open `[` ending in `}` was taken as complete")
+	}
+	for _, src := range []string{"def s as string init 'a\n", "/* open\n"} {
+		_, err := lexer.TokenizeWithFile(src, "<repl>")
+		var le *lexer.LexError
+		if !errors.As(err, &le) || !le.AtEOF {
+			t.Errorf("%q: %v, want an error at the end of input", src, err)
+		}
+	}
+	h := newReplHistory()
+	h.Add("if (true) {\n1;\n}")
+	if len(h.entries) != 3 || strings.Contains(strings.Join(h.entries, ""), "\n") {
+		t.Errorf("history entries = %q, want one per line", h.entries)
+	}
+}

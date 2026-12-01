@@ -86,6 +86,9 @@ type LexError struct {
 	File string
 	Line int
 	Col  int
+	// AtEOF: the source ended inside a string literal or block comment, so
+	// more input could complete it (the REPL reads another line).
+	AtEOF bool
 }
 
 func (e *LexError) Error() string {
@@ -418,7 +421,7 @@ func (l *Lexer) readBlockComment() (Token, bool, error) {
 	depth := 1
 	for depth > 0 {
 		if l.pos >= len(l.src) {
-			return Token{}, false, &LexError{File: l.file, Msg: "unterminated block comment", Line: startLine, Col: startCol}
+			return Token{}, false, &LexError{File: l.file, Msg: "unterminated block comment", Line: startLine, Col: startCol, AtEOF: true}
 		}
 		ch := l.src[l.pos]
 		if ch == '/' {
@@ -487,7 +490,7 @@ func (l *Lexer) readRawString(startLine, startCol int) (Token, error) {
 	var b strings.Builder
 	for {
 		if l.pos >= len(l.src) {
-			return Token{}, &LexError{File: l.file, Msg: "unterminated string literal", Line: startLine, Col: startCol}
+			return Token{}, &LexError{File: l.file, Msg: "unterminated string literal", Line: startLine, Col: startCol, AtEOF: true}
 		}
 		ch := l.src[l.pos]
 		if ch == '\'' {
@@ -517,7 +520,7 @@ func (l *Lexer) readCookedString(startLine, startCol int) (Token, error) {
 	}
 	for {
 		if l.pos >= len(l.src) {
-			return Token{}, &LexError{File: l.file, Msg: "unterminated string literal", Line: startLine, Col: startCol}
+			return Token{}, &LexError{File: l.file, Msg: "unterminated string literal", Line: startLine, Col: startCol, AtEOF: true}
 		}
 		ch := l.src[l.pos]
 		switch {

@@ -212,7 +212,7 @@ func (r *profileReport) final() bool {
 	}
 	r.done = true
 	if r.out == "" {
-		if err := r.write(os.Stdout); err != nil {
+		if err := r.write(stdout); err != nil {
 			fmt.Fprintf(os.Stderr, "jennifer profile: writing %s: %v\n", r.format, err)
 			return false
 		}

@@ -8,6 +8,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -59,7 +60,13 @@ func runTest(args []string) int {
 		cov = profile.NewCollector(profile.ModeStatement, 0)
 	}
 
-	in, prog, code := loadForTestProg(opts.path, cov)
+	// A machine-readable report (TAP, JUnit, JSON coverage) owns stdout, so
+	// the tested program's own output goes to stderr.
+	var progOut io.Writer
+	if opts.format == "tap" || opts.format == "junit" || (opts.coverage && opts.coverageFormat == "json") {
+		progOut = os.Stderr
+	}
+	in, prog, code := loadForTestProg(opts.path, cov, progOut)
 	if in == nil {
 		return code
 	}
@@ -144,7 +151,7 @@ func runTest(args []string) int {
 // hoisted and reachable by name. Returns the ready interpreter, or nil plus an
 // exit code on failure.
 func loadForTest(path string) (*interpreter.Interpreter, int) {
-	in, _, code := loadForTestProg(path, nil)
+	in, _, code := loadForTestProg(path, nil, nil)
 	return in, code
 }
 
@@ -152,7 +159,7 @@ func loadForTest(path string) (*interpreter.Interpreter, int) {
 // statement profiler (if non-nil) before running, so hits are captured from the
 // file's top-level init onward, and it returns the parsed program so a caller
 // can enumerate the executable positions (the coverage denominator).
-func loadForTestProg(path string, cov *profile.Collector) (*interpreter.Interpreter, *parser.Program, int) {
+func loadForTestProg(path string, cov *profile.Collector, out io.Writer) (*interpreter.Interpreter, *parser.Program, int) {
 	src, label, absPath, baseDir, ok := loadProgramSource(path)
 	if !ok {
 		return nil, nil, testExitFailure
@@ -193,6 +200,9 @@ func loadForTestProg(path string, cov *profile.Collector) (*interpreter.Interpre
 		return nil, nil, testExitFailure
 	}
 	in := interpreter.New()
+	if out != nil {
+		in.Out = out
+	}
 	installLibraries(in)
 	// Enable `import "..."` so a module that itself imports sibling modules can
 	// be tested through its overlay: local imports resolve relative to the test

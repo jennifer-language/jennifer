@@ -488,9 +488,9 @@ func renderDiagnostics(diags []lint.Diagnostic, format, mainSrc, mainFile string
 // matching the parse/runtime error rendering.
 func renderHuman(diags []lint.Diagnostic, mainSrc, mainFile string) {
 	for _, d := range diags {
-		fmt.Fprintf(os.Stdout, "%s:%d:%d: %s: %s [%s]\n",
+		fmt.Fprintf(stdout, "%s:%d:%d: %s: %s [%s]\n",
 			d.File, d.Line, d.Col, d.Severity, d.Message, d.ID)
-		printErrorContextTo(os.Stdout, mainSrc, mainFile, &lint.PositionError{
+		printErrorContextTo(stdout, mainSrc, mainFile, &lint.PositionError{
 			File: d.File, Line: d.Line, Col: d.Col,
 		})
 	}
@@ -516,8 +516,8 @@ func renderJSON(diags []lint.Diagnostic) {
 	if err != nil {
 		return
 	}
-	os.Stdout.Write(b)
-	os.Stdout.Write([]byte("\n"))
+	stdout.Write(b)
+	stdout.Write([]byte("\n"))
 }
 
 // renderGitHub prints GitHub Actions workflow-command annotations. Property
@@ -537,7 +537,7 @@ func renderGitHub(diags []lint.Diagnostic) {
 		// raw workflow log shows only the message - so repeat the position in the
 		// message text, making a plain log line self-identifying when many files lint.
 		msg := fmt.Sprintf("%s:%d:%d: [%s] %s", d.File, d.Line, d.Col, d.ID, d.Message)
-		fmt.Fprintf(os.Stdout, "::%s file=%s,line=%d,col=%d::%s\n",
+		fmt.Fprintf(stdout, "::%s file=%s,line=%d,col=%d::%s\n",
 			level, ghProp(d.File), d.Line, d.Col, ghData(msg))
 	}
 }

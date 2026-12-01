@@ -91,7 +91,7 @@ func runFmt(args []string) int {
 				continue
 			}
 			if formatted != src {
-				fmt.Println(f)
+				fmt.Fprintln(stdout, f)
 				anyChanged = true
 			}
 		}
@@ -169,7 +169,7 @@ func fmtToStdout(path string) int {
 	if !ok {
 		return 1
 	}
-	io.WriteString(os.Stdout, formatted)
+	io.WriteString(stdout, formatted)
 	return 0
 }
 
@@ -208,6 +208,12 @@ func fmtInPlace(path string) int {
 		// `chmod -w` a user set deliberately.
 		if mode&0o200 == 0 {
 			fmt.Fprintf(os.Stderr, "jennifer fmt: %s is read-only; not rewriting (chmod +w to format it)\n", path)
+			return 1
+		}
+		// The atomic rename gives the path a new file: its other hard links
+		// would keep the old text.
+		if n := hardLinks(info); n > 1 {
+			fmt.Fprintf(os.Stderr, "jennifer fmt: %s has %d hard links; not rewriting (the rename would detach them)\n", path, n)
 			return 1
 		}
 	}
@@ -334,6 +340,11 @@ func formatTokens(tokens []lexer.Token) string {
 // token, then `finish()` once for the trailing newline.
 type fmtState struct {
 	out strings.Builder
+	// pendingIndent is an indent written after a comment or blank line for
+	// the next line, held back until that line gets a character: a line that
+	// stays empty (a blank line follows) then carries no trailing spaces.
+	// col already counts it.
+	pendingIndent string
 	// trailAfterBlock is set when a leading block comment was just written and
 	// the line comment that follows it on its closing line stays on that line.
 	trailAfterBlock bool
@@ -607,7 +618,9 @@ func (f *fmtState) emit(t, next lexer.Token) {
 	f.prev = t
 	f.hasPrev = true
 	f.atLineStart = false
-	f.prevIsOperand = isOperandToken(t)
+	// A member name after `.` is an operand even when it is spelled like a
+	// keyword (`$p.len - 1`).
+	f.prevIsOperand = isOperandToken(t) || f.beforePrev.Type == lexer.TOKEN_DOT
 	f.prevIsUnaryMinus = isUnaryMinus
 }
 
@@ -627,6 +640,11 @@ func (f *fmtState) nextLineIndent(next lexer.Token) int {
 	// (`"a" + # note`): the operand that follows is a continuation line, so it
 	// hangs one level in, as continuationLine would have put it.
 	if f.continuesExpression() {
+		ind++
+	}
+	// Inside a `for (...)` header the next clause continues the header, so
+	// it hangs one level in, as a wrapped header's clauses do.
+	if f.insideForHeader() {
 		ind++
 	}
 	if ind < 0 {
@@ -673,7 +691,8 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 		// A `# pragma-jennifer-*:` directive is canonicalized to its single-spaced
 		// form so odd input spacing (`#pragma...`, wide gaps) renders uniformly;
 		// every other comment is preserved verbatim.
-		lex := t.Lexeme
+		// A CRLF file is rewritten with LF endings, comments included.
+		lex := strings.TrimSuffix(t.Lexeme, "\r")
 		if canon, ok := reqcheck.CanonicalLine(lex); ok {
 			lex = canon
 		}
@@ -681,9 +700,7 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 		f.writeByte('\n')
 		// Next real token starts a fresh line, indented for what it is (a
 		// following `}` dedents, so it lands one level out).
-		for i := 0; i < f.nextLineIndent(next); i++ {
-			f.writeString(fmtIndent)
-		}
+		f.indentNext(f.nextLineIndent(next))
 		f.atLineStart = true
 	case lexer.TOKEN_COMMENT_BLOCK:
 		// A block comment on its own line (or at file start) is a
@@ -703,7 +720,7 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 			if f.hasPrev && !f.atLineStart {
 				f.newline()
 			}
-			f.writeString(t.Lexeme)
+			f.writeString(strings.ReplaceAll(t.Lexeme, "\r\n", "\n"))
 			// A line comment the source put after the closing `*/` stays there:
 			// a `# lint-disable` in that spot covers the whole block comment,
 			// and moving it to its own line would detach it.
@@ -716,9 +733,7 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 			// End the comment line and indent for the next token (a following
 			// `}` lands one level out).
 			f.writeByte('\n')
-			for i := 0; i < f.nextLineIndent(next); i++ {
-				f.writeString(fmtIndent)
-			}
+			f.indentNext(f.nextLineIndent(next))
 			f.atLineStart = true
 			return
 		}
@@ -729,7 +744,7 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 		if needLeadingSpace {
 			f.writeByte(' ')
 		}
-		f.writeString(t.Lexeme)
+		f.writeString(strings.ReplaceAll(t.Lexeme, "\r\n", "\n"))
 		if strings.HasSuffix(t.Lexeme, "\n") {
 			f.atLineStart = true
 		} else {
@@ -749,9 +764,7 @@ func (f *fmtState) emitTrivia(t, next lexer.Token) {
 			f.writeByte('\n')
 		}
 		f.writeByte('\n')
-		for i := 0; i < f.nextLineIndent(next); i++ {
-			f.writeString(fmtIndent)
-		}
+		f.indentNext(f.nextLineIndent(next))
 		f.atLineStart = true
 	}
 }
@@ -1043,13 +1056,13 @@ func (f *fmtState) nextOperandWidth(i int) (int, int) {
 			// operand ends at the next one; stopping only at `+` / `and` / `or`
 			// measured the rest of a `*` or comparison chain at every joiner.
 			if depth == 0 && j > i && isBinaryJoiner(t.Type) &&
-				(t.Type != lexer.TOKEN_MINUS || isOperandToken(f.tokens[j-1])) {
+				(t.Type != lexer.TOKEN_MINUS || operandAt(f.tokens, j-1)) {
 				return width, 1 + tokenWidth(t) // space + the hanging joiner
 			}
 		}
 		if j > i {
 			prevUnary := f.tokens[j-1].Type == lexer.TOKEN_MINUS &&
-				(j-2 < 0 || !isOperandToken(f.tokens[j-2]))
+				(j-2 < 0 || !operandAt(f.tokens, j-2))
 			width += inlineSepWidth(f.tokens[j-1], t, prevUnary)
 		}
 		width += tokenWidth(t)
@@ -1082,6 +1095,7 @@ func (f *fmtState) prevContainerWraps(cur lexer.Token) bool {
 // counts runes rather than bytes so non-ASCII string literals don't
 // throw off the maxLineLength check.
 func (f *fmtState) writeByte(b byte) {
+	f.flushIndent(b == '\n')
 	f.out.WriteByte(b)
 	if b == '\n' {
 		f.col = 0
@@ -1091,6 +1105,10 @@ func (f *fmtState) writeByte(b byte) {
 }
 
 func (f *fmtState) writeString(s string) {
+	if s == "" {
+		return
+	}
+	f.flushIndent(s[0] == '\n')
 	f.out.WriteString(s)
 	for _, r := range s {
 		if r == '\n' {
@@ -1099,6 +1117,24 @@ func (f *fmtState) writeString(s string) {
 			f.col++
 		}
 	}
+}
+
+// indentNext opens the next line's indent of n levels (see pendingIndent).
+func (f *fmtState) indentNext(n int) {
+	f.pendingIndent = strings.Repeat(fmtIndent, n)
+	f.col += len(f.pendingIndent)
+}
+
+// flushIndent writes a pending indent before the next character, or drops it
+// when that character ends the line.
+func (f *fmtState) flushIndent(newline bool) {
+	if f.pendingIndent == "" {
+		return
+	}
+	if !newline {
+		f.out.WriteString(f.pendingIndent)
+	}
+	f.pendingIndent = ""
 }
 
 // writeToken emits the token's text in its canonical form. Strings get
@@ -1154,7 +1190,11 @@ func (f *fmtState) newlineToCol(col int) {
 }
 
 func (f *fmtState) finish() string {
+	f.pendingIndent = ""
 	s := f.out.String()
+	if strings.TrimSpace(s) == "" {
+		return "" // an empty file stays empty, not one newline
+	}
 	if !strings.HasSuffix(s, "\n") {
 		s += "\n"
 	}
@@ -1286,6 +1326,12 @@ func (f *fmtState) currentBraceKind() byte {
 // the formatter in an expression-start context. A closing `]` ends an index,
 // a slice or a list literal (`$xs[0] - 3`, `[1, 2] - $x` is a type error, not
 // a unary minus), so it is an operand end like `)`.
+// operandAt is isOperandToken for tokens[k] in context: a member name after
+// `.` is an operand whatever it is spelled like (`$p.len`, `$p.list`).
+func operandAt(tokens []lexer.Token, k int) bool {
+	return isOperandToken(tokens[k]) || (k > 0 && tokens[k-1].Type == lexer.TOKEN_DOT)
+}
+
 func isOperandToken(t lexer.Token) bool {
 	switch t.Type {
 	case lexer.TOKEN_INT, lexer.TOKEN_FLOAT, lexer.TOKEN_STRING, lexer.TOKEN_STRING_INTERP,
@@ -1455,7 +1501,7 @@ func inlineContainerWidth(tokens []lexer.Token, open, close int) int {
 		t := tokens[i]
 		if i > open {
 			prevUnary := tokens[i-1].Type == lexer.TOKEN_MINUS &&
-				(i-2 < open || !isOperandToken(tokens[i-2]))
+				(i-2 < open || !operandAt(tokens, i-2))
 			width += inlineSepWidth(tokens[i-1], t, prevUnary)
 		}
 		width += tokenWidth(t)

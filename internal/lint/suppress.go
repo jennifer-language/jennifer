@@ -203,7 +203,7 @@ func embeddedDirective(lexeme string) ([]string, int) {
 // which directive form it is; kind is dirNone for an ordinary comment. An
 // error is returned for a directive that names an unknown ID or names none.
 func parseDirective(lexeme string) (ids []string, kind int, err error) {
-	body := strings.TrimSpace(strings.TrimLeft(lexeme, "#"))
+	body := strings.TrimSpace(strings.TrimPrefix(lexeme, "#")) // one marker: `##` is a plain comment
 	var rest string
 	switch {
 	case strings.HasPrefix(body, "lint-disable-file:"):

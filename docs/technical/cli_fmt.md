@@ -43,8 +43,12 @@ The write is careful about what it touches:
   `link.j` a symlink (it does not replace the link with a regular file).
 - **Read-only files are left alone.** A source with no write permission (`chmod
   -w`) is refused with exit 1, matching `gofmt`; `chmod +w` it to format it.
-- **Line endings.** The output uses LF; a CRLF file is rewritten with LF endings
-  (Jennifer source is LF).
+- **Hard-linked files are left alone.** The rename gives the path a new file, so
+  its other links would keep the old text; such a file is refused with exit 1.
+- **Line endings.** The output uses LF; a CRLF file is rewritten with LF endings,
+  comments included (Jennifer source is LF). An empty file stays empty.
+- **Output errors.** A failed write to stdout (a full disk, a closed pipe) exits
+  2, as it does for `tokens`, `ast`, `lint` and `profile`.
 
 ## Selecting files: use the shell
 

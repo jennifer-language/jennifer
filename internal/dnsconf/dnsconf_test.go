@@ -360,3 +360,17 @@ func TestSystemConfigLeavesDefaultResolver(t *testing.T) {
 		t.Error("the system files need no stub")
 	}
 }
+
+// A line longer than a scanner's 64 KiB token does not end the parse: the
+// entries after it are read.
+func TestHostsAfterALongLine(t *testing.T) {
+	data := "127.0.0.8 before.test\n# " + strings.Repeat("x", 70000) + "\r\n127.0.0.9 after.test\n"
+	h := parseHosts([]byte(data))
+	if len(h.byName["after.test"]) != 1 {
+		t.Errorf("after.test = %v, want one address", h.byName["after.test"])
+	}
+	ns := parseResolvConf([]byte("# " + strings.Repeat("x", 70000) + "\nnameserver 192.0.2.1\n"))
+	if len(ns) != 1 {
+		t.Errorf("nameservers = %v", ns)
+	}
+}

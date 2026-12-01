@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
@@ -64,9 +65,17 @@ func runRepl(searchDirs []string) int {
 	fmt.Println("type :quit (or Ctrl-D) to exit; :help for help")
 
 	// Try to install raw mode. If stdin isn't a TTY (piped input, tests,
-	// CI), withRawMode returns ok=false and we use the bufio fallback.
-	restoreTerm, rawOK := withRawMode(os.Stdin)
+	// CI), termModes returns ok=false and we use the bufio fallback.
+	restoreTerm, rawTerm, rawOK := termModes(os.Stdin)
 	defer restoreTerm()
+	// A submission runs with the terminal cooked, so Ctrl-C raises SIGINT;
+	// the watcher turns that into a stop of the running statement, and any
+	// terminating signal restores the terminal before the process ends.
+	var evaluating, interrupted atomic.Bool
+	if rawOK {
+		stop := watchReplSignals(in, &evaluating, &interrupted, restoreTerm)
+		defer stop()
+	}
 
 	history := newReplHistory()
 
@@ -105,6 +114,7 @@ func runRepl(searchDirs []string) int {
 		// same wrapper, so user programs that write to stdout get both
 		// the CRLF translation and the trailing-newline tracking.
 		in.Out = stdoutWrap
+		in.Err = stderrW // io.eprintf too: raw mode does not turn \n into \r\n
 	} else {
 		stdin := bufio.NewReader(os.Stdin)
 		readLine = func(prompt string) (string, error) {
@@ -160,10 +170,15 @@ func runRepl(searchDirs []string) int {
 
 		buf.WriteString(line)
 
-		// Try to lex what we have. A lex error is final - clear the buffer,
-		// and record the attempt in history so the user can up-arrow to
-		// edit and retry.
+		// Try to lex what we have. A string or block comment still open at
+		// the end reads another line; any other lex error is final - clear
+		// the buffer, and record the attempt in history so the user can
+		// up-arrow to edit and retry.
 		tokens, lerr := lexer.TokenizeWithFile(buf.String(), replFileTag)
+		var le *lexer.LexError
+		if errors.As(lerr, &le) && le.AtEOF && readErr != io.EOF {
+			continue
+		}
 		if lerr != nil {
 			fmt.Fprintf(stderrW, "%s\n", lerr.Error())
 			printErrorContextTo(stderrW, buf.String(), replFileTag, lerr)
@@ -202,7 +217,23 @@ func runRepl(searchDirs []string) int {
 			printErrorContextTo(stderrW, src, replFileTag, parseErr)
 			continue
 		}
+		if rawOK {
+			restoreTerm()
+		}
+		in.RequestExit(0)
+		evaluating.Store(true)
 		val, rerr := in.EvalInteractive(prog)
+		evaluating.Store(false)
+		if rawOK {
+			rawTerm()
+		}
+		if interrupted.Swap(false) {
+			in.RequestExit(0)
+			if _, ok := rerr.(*interpreter.ExitSignal); ok {
+				fmt.Fprintln(stderrW, "interrupted")
+				continue
+			}
+		}
 		if rerr != nil {
 			// `exit;` / `exit EXPR;` terminates the REPL with the
 			// requested code, the same way it terminates a batch run.
@@ -226,7 +257,7 @@ func runRepl(searchDirs []string) int {
 // prompt for another line.
 //
 // The rules:
-//   - All `{` / `(` must be closed.
+//   - All `{` / `(` / `[` must be closed.
 //   - The last non-EOF token must be `;` or `}` (the two statement
 //     terminators), or there must be no real tokens at all (blank/comment-only
 //     input is "complete" - evaluating it is a no-op).
@@ -247,9 +278,9 @@ func inputComplete(tokens []lexer.Token) bool {
 		}
 		lastIdx = i
 		switch t.Type {
-		case lexer.TOKEN_LBRACE, lexer.TOKEN_LPAREN:
+		case lexer.TOKEN_LBRACE, lexer.TOKEN_LPAREN, lexer.TOKEN_LBRACKET:
 			depth++
-		case lexer.TOKEN_RBRACE, lexer.TOKEN_RPAREN:
+		case lexer.TOKEN_RBRACE, lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET:
 			depth--
 		}
 	}

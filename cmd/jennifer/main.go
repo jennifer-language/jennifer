@@ -98,24 +98,30 @@ func main() {
 			usage()
 			os.Exit(2)
 		}
-		os.Exit(dumpTokens(os.Args[2]))
+		os.Exit(exitChecked("tokens", dumpTokens(os.Args[2])))
 	case "ast":
 		if len(os.Args) != 3 {
 			usage()
 			os.Exit(2)
 		}
-		os.Exit(dumpAST(os.Args[2]))
+		os.Exit(exitChecked("ast", dumpAST(os.Args[2])))
 	case "fmt":
-		os.Exit(runFmt(os.Args[2:]))
+		os.Exit(exitChecked("fmt", runFmt(os.Args[2:])))
 	case "lint":
-		os.Exit(runLint(os.Args[2:]))
+		os.Exit(exitChecked("lint", runLint(os.Args[2:])))
 	case "profile":
-		os.Exit(runProfile(os.Args[2:]))
+		os.Exit(exitChecked("profile", runProfile(os.Args[2:])))
 	case "test":
 		os.Exit(runTest(os.Args[2:]))
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	case "version", "--version", "-v":
+		for k, a := range os.Args[2:] {
+			if k > 0 || !isVerboseFlag(a) {
+				fmt.Fprintf(os.Stderr, "jennifer %s: unexpected argument %q (only one verbose flag is allowed)\n", os.Args[1], a)
+				os.Exit(2)
+			}
+		}
 		if len(os.Args) > 2 && isVerboseFlag(os.Args[2]) {
 			printVersionVerbose()
 		} else {
@@ -197,8 +203,11 @@ func parseRunArgs(args []string) (file, sysmoddir, vendor, env string, includes,
 		case strings.HasPrefix(a, "--env="):
 			env = strings.TrimPrefix(a, "--env=")
 			i++
+			if env == "" {
+				return fail("jennifer run: --env needs a profile argument")
+			}
 		case a == "--env":
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || args[i+1] == "" {
 				return fail("jennifer run: --env needs a profile argument")
 			}
 			env, i = args[i+1], i+2

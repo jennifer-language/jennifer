@@ -6,8 +6,6 @@
 package dnsconf
 
 import (
-	"bufio"
-	"bytes"
 	"net"
 	"net/netip"
 	"os"
@@ -29,9 +27,7 @@ var nameserverPort = "53"
 // come from /etc/resolv.conf (see the package doc of the stub).
 func parseResolvConf(data []byte) []string {
 	var out []string
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := sc.Text()
+	for _, line := range fileLines(data) {
 		if i := strings.IndexAny(line, "#;"); i >= 0 {
 			line = line[:i]
 		}
@@ -62,9 +58,7 @@ type hostsTable struct {
 // a name that is not a valid DNS name (an empty or over-long label).
 func parseHosts(data []byte) *hostsTable {
 	t := &hostsTable{byName: map[string][]netip.Addr{}, byAddr: map[string][]string{}}
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := sc.Text()
+	for _, line := range fileLines(data) {
 		if i := strings.IndexByte(line, '#'); i >= 0 {
 			line = line[:i]
 		}
@@ -114,9 +108,7 @@ var searchList = func() []string {
 // `domain` line, lower case without the trailing dot; nil when it has none.
 func parseSearch(data []byte) []string {
 	var out []string
-	sc := bufio.NewScanner(bytes.NewReader(data))
-	for sc.Scan() {
-		line := sc.Text()
+	for _, line := range fileLines(data) {
 		if i := strings.IndexAny(line, "#;"); i >= 0 {
 			line = line[:i]
 		}
@@ -188,4 +180,15 @@ func reverseName(a netip.Addr) string {
 	}
 	sb.WriteString("ip6.arpa")
 	return sb.String()
+}
+
+// fileLines splits a configuration file into lines, a CR before the LF
+// dropped. No line-length limit: a scanner's 64 KiB token cap ended parsing
+// at a long comment line without an error, dropping every entry after it.
+func fileLines(data []byte) []string {
+	lines := strings.Split(string(data), "\n")
+	for i, l := range lines {
+		lines[i] = strings.TrimSuffix(l, "\r")
+	}
+	return lines
 }

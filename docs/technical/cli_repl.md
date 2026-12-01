@@ -82,7 +82,7 @@ Supported input:
 
 | Key                          | Action                                                                       |
 | ---------------------------- | ---------------------------------------------------------------------------- |
-| Printable rune               | Insert at cursor                                                             |
+| Printable rune, Tab          | Insert at cursor (a tab is drawn as one space while editing)                 |
 | Backspace, Ctrl+H            | Delete char before cursor                                                    |
 | Delete (CSI `3~`)            | Delete char at cursor                                                        |
 | Left / Right (CSI `D` / `C`) | Move cursor by one char                                                      |
@@ -94,14 +94,22 @@ Supported input:
 | Ctrl+U                       | Kill from line start to cursor                                               |
 | Ctrl+K                       | Kill from cursor to line end                                                 |
 | Up / Down                    | History navigation                                                           |
-| Ctrl+C                       | Cancel current line (fresh prompt)                                           |
+| Ctrl+C                       | Cancel current line (fresh prompt); while a submission runs, stop it        |
 | Ctrl+D on empty buffer       | EOF (exits the REPL)                                                         |
 | Ctrl+D on non-empty buffer   | Forward-delete                                                               |
 
 Word boundaries use a small punctuation + whitespace ruleset that's
 predictable for source-code editing without needing a full Unicode
 word-break implementation. History is an in-memory ring (`replHistory`,
-100 entries, adjacent duplicates collapsed); it is not saved to disk.
+100 entries, adjacent duplicates collapsed); it is not saved to disk. A
+multi-line submission is stored line by line, since the editor redraws one
+row.
+
+A submission runs with the terminal back in its original (cooked) mode, so
+Ctrl+C raises SIGINT: the REPL asks the interpreter to stop at its next loop
+checkpoint, prints `interrupted` and returns to the prompt. SIGTERM, SIGHUP
+or a SIGINT at the prompt restore the terminal before the process ends
+(unless the session caught the signal with `os.catchSignal`).
 
 Non-TTY stdin falls back to a plain `bufio` line reader, so
 `echo ... | jennifer repl` and integration tests work without the editor.
@@ -115,8 +123,9 @@ restored) goes to `os.Stderr` / `os.Stdout` directly.
 
 The editor only handles single-line editing. Multi-line input via the
 continuation prompt (`... `) is still driven by the surrounding REPL
-loop's `inputComplete()` check, so unclosed `{` / `(` accumulate
-across calls to `editor.readLine`.
+loop's `inputComplete()` check, so unclosed `{` / `(` / `[` accumulate
+across calls to `editor.readLine`, as does a string or block comment still
+open at the end of the line.
 
 ### Syntax highlighting on commit (`cmd/jennifer/highlight.go`)
 

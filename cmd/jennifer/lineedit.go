@@ -120,7 +120,9 @@ func (e *lineEditor) readLine(prompt string) (string, error) {
 		case 0x17: // Ctrl+W - kill word backward
 			e.killWordLeft()
 		case 0x09:
-			// Tab is reserved for future autocomplete; for now ignore.
+			// A literal tab (pasted source: a tab inside a string must
+			// survive). Drawn as one space while editing (redraw).
+			e.insertRune(r)
 		default:
 			if r < 0x20 {
 				// Unhandled control character; swallow.
@@ -407,7 +409,9 @@ func (e *lineEditor) redraw() {
 	b.WriteByte('\r')
 	b.WriteString("\x1b[K")
 	b.WriteString(e.prompt)
-	b.WriteString(string(e.buf))
+	// One column per rune keeps the cursor arithmetic right, so a tab is
+	// drawn as a space here; the committed line shows it as it is.
+	b.WriteString(strings.ReplaceAll(string(e.buf), "\t", " "))
 	if e.cur < len(e.buf) {
 		// Move cursor back to the insertion point.
 		back := len(e.buf) - e.cur
@@ -456,23 +460,25 @@ func isTTY(f *os.File) bool {
 	return term.IsTerminal(int(f.Fd()))
 }
 
-// withRawMode installs raw-mode termios for stdin and returns a restore
-// function that the caller must defer. If the fd isn't a terminal the
-// returned restore is a no-op and ok is false.
-func withRawMode(f *os.File) (restore func(), ok bool) {
+// termModes puts f's terminal into raw mode and returns how to switch it back
+// to its original (cooked) mode, which the caller must defer, and into raw
+// mode again: the REPL edits in raw mode and runs a submission cooked, so
+// Ctrl-C raises SIGINT. If f is not a terminal both are no-ops and ok is
+// false.
+func termModes(f *os.File) (cook, raw func(), ok bool) {
 	fd := int(f.Fd())
 	if !term.IsTerminal(fd) {
-		return func() {}, false
+		return func() {}, func() {}, false
 	}
 	state, err := term.MakeRaw(fd)
 	if err != nil {
-		return func() {}, false
+		return func() {}, func() {}, false
 	}
-	return func() { _ = term.Restore(fd, state) }, true
+	return func() { _ = term.Restore(fd, state) }, func() { _, _ = term.MakeRaw(fd) }, true
 }
 
 // newLineEditor builds an editor over stdin. The caller is responsible for
-// switching the terminal into raw mode beforehand (see withRawMode).
+// switching the terminal into raw mode beforehand (see termModes).
 func newLineEditor(stdin *os.File, stdout io.Writer, history *replHistory) *lineEditor {
 	return &lineEditor{
 		in:      bufio.NewReader(stdin),

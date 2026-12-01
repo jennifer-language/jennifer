@@ -104,9 +104,9 @@ func dumpTokens(path string) int {
 		switch t.Type {
 		case lexer.TOKEN_IDENT, lexer.TOKEN_VARREF,
 			lexer.TOKEN_STRING, lexer.TOKEN_INT, lexer.TOKEN_FLOAT:
-			fmt.Printf("%-*s  %-*s  %q\n", maxPos, pos, maxType, t.Type.String(), t.Lexeme)
+			fmt.Fprintf(stdout, "%-*s  %-*s  %q\n", maxPos, pos, maxType, t.Type.String(), t.Lexeme)
 		default:
-			fmt.Printf("%-*s  %s\n", maxPos, pos, t.Type.String())
+			fmt.Fprintf(stdout, "%-*s  %s\n", maxPos, pos, t.Type.String())
 		}
 	}
 	return 0
@@ -152,6 +152,6 @@ func dumpAST(path string) int {
 	var b bytes.Buffer
 	emitNode(&b, prog, 0)
 	b.WriteByte('\n')
-	io.WriteString(os.Stdout, b.String())
+	io.WriteString(stdout, b.String())
 	return 0
 }

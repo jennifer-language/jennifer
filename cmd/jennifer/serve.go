@@ -84,8 +84,9 @@ func parseServeArgs(args []string) (string, bool, serveFlags, error) {
 			}
 			i++
 			f.includes = append(f.includes, args[i])
-		case strings.HasPrefix(a, "-I"):
-			f.includes = append(f.includes, strings.TrimPrefix(a, "-I"))
+		case strings.HasPrefix(a, "-I="):
+			// `-I DIR` and `-I=DIR`, as `run` and `lint` take them.
+			f.includes = append(f.includes, strings.TrimPrefix(a, "-I="))
 		case strings.HasPrefix(a, "-"):
 			return "", false, f, fmt.Errorf("unknown flag %q", a)
 		default:
@@ -123,6 +124,24 @@ func childRunArgs(file string, f serveFlags) []string {
 	return append(out, file)
 }
 
+// stopGrace is how long a stopped app has to shut down after SIGTERM.
+const stopGrace = 5 * time.Second
+
+// stopChild ends the app gracefully: SIGTERM, so it runs its `term` handler
+// and deferred cleanup, then SIGKILL if it is still running after stopGrace.
+// done closes when the child has exited.
+func stopChild(cmd *exec.Cmd, done <-chan struct{}) {
+	if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+		_ = cmd.Process.Kill() // no SIGTERM on this platform
+	}
+	select {
+	case <-done:
+	case <-time.After(stopGrace):
+		_ = cmd.Process.Kill()
+		<-done
+	}
+}
+
 // fileModTime returns the entry file's modification time in nanoseconds, or 0
 // if it cannot be stat'd (e.g. mid-save).
 func fileModTime(file string) int64 {
@@ -149,6 +168,7 @@ func watchAndServe(file string, f serveFlags) int {
 		cmd.Stdout = os.Stdout
 		cmd.Stderr = os.Stderr
 		cmd.Stdin = os.Stdin
+		setParentDeathSignal(cmd)
 		fmt.Fprintf(os.Stderr, "jennifer serve: starting %s (watching for changes, Ctrl-C to stop)\n", file)
 		if err := cmd.Start(); err != nil {
 			fmt.Fprintf(os.Stderr, "jennifer serve: cannot start: %v\n", err)
@@ -168,8 +188,7 @@ func watchAndServe(file string, f serveFlags) int {
 			select {
 			case <-sigCh:
 				if alive {
-					_ = cmd.Process.Kill()
-					<-done
+					stopChild(cmd, done)
 				}
 				fmt.Fprintln(os.Stderr, "\njennifer serve: stopped")
 				return 0
@@ -181,8 +200,7 @@ func watchAndServe(file string, f serveFlags) int {
 				if m := fileModTime(file); m != 0 && m != lastMod {
 					fmt.Fprintln(os.Stderr, "jennifer serve: change detected, reloading")
 					if alive {
-						_ = cmd.Process.Kill()
-						<-done
+						stopChild(cmd, done)
 					}
 					restart = true
 					break poll
