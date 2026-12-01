@@ -378,7 +378,12 @@ binding doesn't leak out and `def`-rebindings don't accumulate. It
 borrows that frame from `envPool` (like `execBlock`) rather than
 allocating a fresh map + slot slice each pass; `execFor` pools its
 header frame the same way. For lists it walks elements in order; for
-maps it walks keys in insertion order. The underlying map
+maps it walks keys in insertion order. It walks a deep snapshot of the
+source taken at entry, so writes in the body do not change later
+iterations, unless the resolver marked the loop `Borrow`: in a method,
+a body that writes neither a binding the source could alias nor the
+loop variable iterates the source in place (a global source also needs
+the method's borrow context, `BorrowGate`). The underlying map
 representation is an ordered slice (`[]MapEntry`) rather than a Go
 `map[K]V` to make this iteration deterministic and testable.
 
@@ -503,14 +508,14 @@ resolver deviates from "one AST scope = one runtime frame":
   block frame: `execFor` creates one env for the header and
   `execBlock` nests another for the body. The resolver tracks them
   as separate scopes.
-- **Spawn bodies are unresolved.** The runtime's
-  `snapshotForSpawn` produces a two-frame duplex (globals-snap +
-  locals-snap) that doesn't align with the resolver's single-frame
-  view of "the enclosing scope." Rather than invent depth arithmetic
-  to reconcile the two, the resolver skips spawn-body statements
-  entirely and every reference inside falls back to name-based
-  lookup at runtime. Spawn is coarse-grained concurrency dispatch,
-  not hot-loop territory, so the cost is bounded.
+- **A spawn body gets its own frame.** The body's own bindings take
+  slots in the frame the task runs (`SpawnExpr.NumSlots`), so its
+  loops use the slot fast paths. A name the body captures stays
+  name-based (`Slot -1`): `snapshotForSpawn` copies the captured
+  bindings into name-keyed frames (globals-snap + locals-snap) whose
+  layout the enclosing slots do not describe. The enclosing frames
+  still answer whether a captured name exists, is a constant, and
+  its type, and a `def` in the body may not shadow one.
 
 ### Function call frames
 
@@ -1284,11 +1289,11 @@ pass is sound by over-approximation: any shape it cannot bound - a
 call through a func value, a call into a module function that can re-enter
 the host, a callback builtin, or an unrecognised node - stamps
 `AllGlobals`, and the snapshot copies the whole frame. It reuses the
-call-graph fixpoint of the borrow pass's `computeEntryGlobalSafe`, resolving callees in a spawn body against
-the function table (the resolver skips spawn bodies, so
-`CallExpr.Method` is nil there). The locals frame is always copied
-whole - the body may reference any of them and they are cheap. The
-snapshot is still built on the launching goroutine before the body
+call-graph fixpoint of the borrow pass's `computeEntryGlobalSafe`. The
+locals frame holds only the enclosing locals the body (or a spawn nested
+in it) names: a function the body calls cannot see them, so no call
+graph is needed, and a body with a node the scan cannot bound copies
+every local. The snapshot is still built on the launching goroutine before the body
 runs, so the narrowed set stays a launch-time copy, not a live view.
 
 The exceptions are the shared handles. A `task of T` value

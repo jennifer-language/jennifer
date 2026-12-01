@@ -477,7 +477,7 @@ def result as int init task.wait($t);   # also poll / discard / waitAll / waitAn
 ```
 
 `spawn { ... }` runs concurrently and evaluates to a `task of T`. It deep-copies
-its enclosing scope at launch: no shared-memory data races.
+what it reads of its enclosing scope at launch: no shared-memory data races.
 
 **Cancellation + timeouts.** `task.cancel($t)` requests cooperative
 cancellation: the body gets a catchable "task cancelled" at its next loop

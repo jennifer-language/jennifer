@@ -71,8 +71,8 @@ and pipelines are the usual shapes.
 ## Why value-semantics capture matters
 
 **A `spawn` block captures its surrounding scope by deep copy, not
-by reference.** Variables visible at the `spawn` site are copied into
-the spawn frame at the moment of launch; mutations on either side
+by reference.** The variables the body reads are copied into the
+spawn frame at the moment of launch; mutations on either side
 afterwards are independent.
 
 ```jennifer
@@ -94,8 +94,9 @@ Lists, maps, structs and bytes copy on assignment and on parameter binding
 everywhere; concurrency reuses the rule, so **data races are impossible by
 construction**.
 
-The cost: deep-copying a large structure into a spawn frame is O(N),
-measurable for a 10 000-element list. In exchange no data needs a lock, a
+The cost: deep-copying a large structure the body reads into a spawn
+frame is O(N), measurable for a 10 000-element list. Variables the body
+does not read are not copied. In exchange no data needs a lock, a
 mutex or an atomic; a channel passes values, it does not guard them.
 
 ## Patterns

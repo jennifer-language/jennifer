@@ -62,10 +62,8 @@ L114 also walk declared types, which the node walker does not visit, to catch a
 namespace used only in a type annotation), and a
 scope-aware traversal (`scope.go`) mirroring the resolver's frame model
 for the checks that need binding visibility (L101/L104/L110/L111/L117). Both descend
-into `SpawnExpr.Body`, which the resolver deliberately skips: a read
-inside a spawn still marks an outer local used, but a *declaration*
-inside a spawn is left unreported (the resolver's spawn carve-out, which
-the linter inherits). The checks in `internal/lint` run on the parsed AST
+into `SpawnExpr.Body`: a read inside a spawn still marks an outer local
+used, but a *declaration* inside a spawn is left unreported. The checks in `internal/lint` run on the parsed AST
 and track their own bindings and declared types; they do not read the
 resolver's `(Depth, Slot)` annotations. The CLI does run `parser.Resolve`
 first (`lintComputeDiags`), so an undefined name, a shadowing, or an enum
