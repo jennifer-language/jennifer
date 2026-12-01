@@ -41,8 +41,9 @@ def struct time.Zone { offset as int, name as string };
   overflows, raise a catchable error instead of wrapping, like the language's
   integer arithmetic.
 - `time.Zone.offset` - seconds east of UTC (`3600` for CET,
-  `-28800` for PST, `0` for UTC). Capped at +/- 26 hours to catch
-  obvious mistakes.
+  `-28800` for PST, `0` for UTC). A whole number of minutes within
+  +/- 23:59, what RFC 3339 can write; the same range holds for `%z`, a
+  `time.Time` literal's `offset`, and the `toml` / `yaml` encoders.
 - `time.Zone.name` - display string (e.g. `"CET"`, `"UTC"`).
   Free-form; the empty string is allowed but `%z` and the ISO
   formatter use the numeric offset regardless of the name.
@@ -56,7 +57,7 @@ def struct time.Zone { offset as int, name as string };
 | `time.fromUnix(seconds)`          | `time.Time`     | At UTC. `seconds` is `int`.                                                      |
 | `time.fromUnixMilliseconds(ms)`   | `time.Time`     | At UTC. `ms` is `int`.                                                           |
 | `time.fromUnixNanos(ns)`          | `time.Time`     | At UTC. `ns` is `int`.                                                           |
-| `time.fromIso(s)`                 | `time.Time`     | Parse an RFC 3339 string. Accepts `Z` or `+HH:MM`, optional fractional seconds.  |
+| `time.fromIso(s)`                 | `time.Time`     | Parse an RFC 3339 string: `YYYY-MM-DDTHH:MM:SS`, an optional `.` and 1 to 9 fraction digits, then `Z` or `+HH:MM` / `-HH:MM`. Any other shape is an error of kind `"time"`. |
 | `time.parse(s, layout)`           | `time.Time`     | Parse using a strftime layout. See [Format codes](#format-codes) below.          |
 | `time.fromSeconds(n)`             | `time.Duration` | Span of `n` seconds.                                                             |
 | `time.fromMilliseconds(n)`        | `time.Duration` | Span of `n` milliseconds.                                                        |

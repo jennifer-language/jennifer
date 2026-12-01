@@ -541,6 +541,25 @@ func freeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 // isFinite reports whether r is neither NaN nor infinite.
 func isFinite(r float64) bool { return !math.IsNaN(r) && !math.IsInf(r, 0) }
 
+// cancelled reports whether the task running a fit was cancelled
+// (task.cancel); the long loops check it once per epoch, iteration or tree.
+func cancelled(ts *interpreter.TaskState) bool {
+	return ts != nil && ts.Cancelled.Load()
+}
+
+// classLabels refuses a class label that is not an integer: labels are
+// documented as integers, and a fit rounding 0.4 and 0.6 to 0 and 1 (and
+// confusionMatrix listing 0.6 and 1.2 both as 1) merged distinct values
+// without a word.
+func classLabels(name string, y []float64) error {
+	for i, v := range y {
+		if v != math.Trunc(v) || math.IsInf(v, 0) {
+			return fmt.Errorf("ml.%s: class label %g (element %d) is not an integer", name, v, i)
+		}
+	}
+	return nil
+}
+
 // labelToInt rounds a class label (a user-supplied float) to int64, rejecting a
 // value outside the int64 range instead of Go's silent, platform-defined
 // out-of-range conversion (which turns a 1e300 label into MinInt64 - a wrong

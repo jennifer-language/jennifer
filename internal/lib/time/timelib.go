@@ -195,8 +195,8 @@ func extractTime(fnName string, v interpreter.Value) (int64, int64, error) {
 	}
 	// A program can build a time.Time literal; re-check the offset the
 	// constructors enforce so formatting and calendar math stay in range.
-	if offset > maxOffsetSeconds || offset < -maxOffsetSeconds {
-		return 0, 0, fmt.Errorf("%s: offset %d is outside +/-%d seconds", fnName, offset, maxOffsetSeconds)
+	if err := checkOffset(fnName, offset); err != nil {
+		return 0, 0, err
 	}
 	return nanos, offset, nil
 }

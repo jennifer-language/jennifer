@@ -16,11 +16,24 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 )
 
-// maxOffsetSeconds caps |offset| at 26 hours to keep the value in a
-// plausible UTC-offset range. Real zones span -12:00 to +14:00; the
-// extra margin tolerates any historical or non-IANA experiment a user
-// chooses to model. Anything wider is almost certainly a bug.
-const maxOffsetSeconds = 26 * 60 * 60
+// maxOffsetSeconds caps |offset| at 23:59, what RFC 3339 and ISO 8601 can
+// write: one range for every reader and writer of an offset (time.zone, %z,
+// fromIso, the toml / yaml encoders), so a value one of them makes the others
+// read. Real zones span -12:00 to +14:00.
+const maxOffsetSeconds = 23*60*60 + 59*60
+
+// checkOffset refuses an offset RFC 3339 cannot write: beyond 23:59, or not a
+// whole number of minutes (iso and %z would drop the seconds and name another
+// instant).
+func checkOffset(fnName string, offset int64) error {
+	if offset > maxOffsetSeconds || offset < -maxOffsetSeconds {
+		return fmt.Errorf("%s: offset %d is outside +/-%d seconds (23:59)", fnName, offset, maxOffsetSeconds)
+	}
+	if offset%60 != 0 {
+		return fmt.Errorf("%s: offset %d is not a whole number of minutes", fnName, offset)
+	}
+	return nil
+}
 
 // makeZone constructs a `time.Zone{offset, name}` Value.
 func makeZone(offset int64, name string) interpreter.Value {
@@ -57,8 +70,8 @@ func extractZone(fnName string, v interpreter.Value) (int64, string, error) {
 	if !sawOffset || !sawName {
 		return 0, "", fmt.Errorf("%s: time.Zone missing offset/name field", fnName)
 	}
-	if offset > maxOffsetSeconds || offset < -maxOffsetSeconds {
-		return 0, "", fmt.Errorf("%s: offset %d is outside +/-%d seconds", fnName, offset, maxOffsetSeconds)
+	if err := checkOffset(fnName, offset); err != nil {
+		return 0, "", err
 	}
 	return offset, name, nil
 }
@@ -78,11 +91,8 @@ func zoneFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		return interpreter.Null(), fmt.Errorf("time.zone: name must be string, got %s", args[1].Kind)
 	}
 	offset := args[0].Int()
-	if offset > maxOffsetSeconds || offset < -maxOffsetSeconds {
-		return interpreter.Null(), fmt.Errorf(
-			"time.zone: offset %d is outside +/-%d seconds (~26h cap)",
-			offset, maxOffsetSeconds,
-		)
+	if err := checkOffset("time.zone", offset); err != nil {
+		return interpreter.Null(), err
 	}
 	return makeZone(offset, args[1].Str()), nil
 }

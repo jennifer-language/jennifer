@@ -281,6 +281,7 @@ func TestJwkToPemRejectsOversizedModulus(t *testing.T) {
 	// A normal 2048-bit modulus is still accepted (regression guard on the cap).
 	ok := make([]byte, 256) // 2048 bits
 	ok[0] = 0xff
+	ok[255] = 0x01 // a modulus is odd
 	jwk2 := `{"kty":"RSA","e":"AQAB","n":"` + base64.RawURLEncoding.EncodeToString(ok) + `"}`
 	if _, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(jwk2)}); err != nil {
 		t.Fatalf("jwkToPem rejected a normal 2048-bit modulus: %v", err)

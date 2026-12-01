@@ -26,7 +26,8 @@ io.printf("%v\n", ml.predict($model, [[5.0, 5.0]]));  # ~[26.0]
 
 A **feature matrix** `X` is a `list of list of float/int` (one inner list per
 sample, one entry per feature); **labels / targets** `y` are a `list of
-float/int`. Class labels are integers (`0`, `1`, `2`, ...); regression targets
+float/int`. Class labels are integers (`0`, `1`, `2`, ...; a fractional label
+is an error in a classifier fit and in `confusionMatrix`); regression targets
 are any number. `ml.predict` returns a `list of int` for a classifier / cluster
 model and a `list of float` for a regressor.
 

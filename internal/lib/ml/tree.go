@@ -309,6 +309,11 @@ func fitTree(name string, args []interpreter.Value, regress bool) (interpreter.V
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	if !regress {
+		if err := classLabels(name, y); err != nil {
+			return interpreter.Null(), err
+		}
+	}
 	maxDepth := defaultMaxDepth
 	if len(args) == 3 {
 		if args[2].Kind != interpreter.KindInt || args[2].Int() < 1 || args[2].Int() > maxTreeDepth {
@@ -335,6 +340,11 @@ func fitTreeWith(name string, args []interpreter.Value, regress bool) (interpret
 	x, y, err := fitData(name, args)
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if !regress {
+		if err := classLabels(name, y); err != nil {
+			return interpreter.Null(), err
+		}
 	}
 	return trainTree(x, y, maxDepth, regress), nil
 }
@@ -365,22 +375,27 @@ func (m *forestModel) predictOne(x []float64) float64 {
 	return majority(votes)
 }
 
-func randomForestFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	return fitForest("randomForest", args, false)
+func randomForestFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	return fitForest("randomForest", args, false, ctx.Cancel)
 }
-func randomForestRegressorFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	return fitForest("randomForestRegressor", args, true)
+func randomForestRegressorFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	return fitForest("randomForestRegressor", args, true, ctx.Cancel)
 }
 
 // fitForest takes the deprecated chained optional arguments
 // (X, y [, nTrees [, maxDepth]]).
-func fitForest(name string, args []interpreter.Value, regress bool) (interpreter.Value, error) {
+func fitForest(name string, args []interpreter.Value, regress bool, ts *interpreter.TaskState) (interpreter.Value, error) {
 	if len(args) < 2 || len(args) > 4 {
 		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 to 4 arguments (X, y [, nTrees [, maxDepth]]), got %d", name, len(args))
 	}
 	x, y, err := fitData(name, args)
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if !regress {
+		if err := classLabels(name, y); err != nil {
+			return interpreter.Null(), err
+		}
 	}
 	nTrees, maxDepth := defaultNTrees, defaultMaxDepth
 	if len(args) >= 3 {
@@ -395,18 +410,18 @@ func fitForest(name string, args []interpreter.Value, regress bool) (interpreter
 		}
 		maxDepth = int(args[3].Int())
 	}
-	return trainForest(x, y, nTrees, maxDepth, regress), nil
+	return trainForest(x, y, nTrees, maxDepth, regress, ts)
 }
 
-func randomForestWithFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	return fitForestWith("randomForestWith", args, false)
+func randomForestWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	return fitForestWith("randomForestWith", args, false, ctx.Cancel)
 }
-func randomForestRegressorWithFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	return fitForestWith("randomForestRegressorWith", args, true)
+func randomForestRegressorWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	return fitForestWith("randomForestRegressorWith", args, true, ctx.Cancel)
 }
 
 // fitForestWith implements `ml.randomForest[Regressor]With(X, y, ml.ForestOptions)`.
-func fitForestWith(name string, args []interpreter.Value, regress bool) (interpreter.Value, error) {
+func fitForestWith(name string, args []interpreter.Value, regress bool, ts *interpreter.TaskState) (interpreter.Value, error) {
 	if len(args) != 3 {
 		return interpreter.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.ForestOptions), got %d", name, len(args))
 	}
@@ -426,10 +441,15 @@ func fitForestWith(name string, args []interpreter.Value, regress bool) (interpr
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	return trainForest(x, y, nTrees, maxDepth, regress), nil
+	if !regress {
+		if err := classLabels(name, y); err != nil {
+			return interpreter.Null(), err
+		}
+	}
+	return trainForest(x, y, nTrees, maxDepth, regress, ts)
 }
 
-func trainForest(x [][]float64, y []float64, nTrees, maxDepth int, regress bool) interpreter.Value {
+func trainForest(x [][]float64, y []float64, nTrees, maxDepth int, regress bool, ts *interpreter.TaskState) (interpreter.Value, error) {
 	n, d := len(x), len(x[0])
 	mtry := int(sqrtInt(d))
 	if mtry < 1 {
@@ -438,6 +458,9 @@ func trainForest(x [][]float64, y []float64, nTrees, maxDepth int, regress bool)
 	imp, leaf := treeCriteria(regress)
 	trees := make([]*treeNode, nTrees)
 	for t := 0; t < nTrees; t++ {
+		if cancelled(ts) {
+			return interpreter.Null(), interpreter.ErrTaskCancelled()
+		}
 		bx := make([][]float64, n)
 		by := make([]float64, n)
 		for i := 0; i < n; i++ {
@@ -446,7 +469,7 @@ func trainForest(x [][]float64, y []float64, nTrees, maxDepth int, regress bool)
 		}
 		trees[t] = buildTree(bx, by, 0, maxDepth, mtry, imp, leaf, regress)
 	}
-	return storeModel(&forestModel{trees: trees, nf: d, regress: regress})
+	return storeModel(&forestModel{trees: trees, nf: d, regress: regress}), nil
 }
 
 // sqrtInt returns sqrt(n) as a float (local Newton iteration).

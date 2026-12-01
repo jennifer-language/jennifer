@@ -13,6 +13,7 @@ package timelib
 import (
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	stdtime "time"
@@ -73,6 +74,17 @@ func isoFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Valu
 	return interpreter.StringVal(formatISO(goTimeFrom(nanos, offset), offset)), nil
 }
 
+// isoShape is the RFC 3339 shape time.fromIso accepts.
+var isoShape = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,9})?(Z|[+-]\d{2}:\d{2})$`)
+
+// limitText shortens text quoted in an error message.
+func limitText(s string) string {
+	if len(s) > 64 {
+		return s[:64] + "..."
+	}
+	return s
+}
+
 // fromIsoFn implements `time.fromIso(s)`. Accepts RFC 3339 (`T`
 // separator, `Z` or `+HH:MM` zone, optional fractional seconds).
 func fromIsoFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
@@ -81,6 +93,11 @@ func fromIsoFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	}
 	if args[0].Kind != interpreter.KindString {
 		return interpreter.Null(), fmt.Errorf("time.fromIso: input must be string, got %s", args[0].Kind)
+	}
+	// The documented shape only: time.Parse also takes a one-digit hour, a
+	// comma before the fraction, and more than 9 fraction digits (dropped).
+	if !isoShape.MatchString(args[0].Str()) {
+		return interpreter.Null(), dataerr.New("time", "time.fromIso: %q is not YYYY-MM-DDTHH:MM:SS[.fraction of 1 to 9 digits](Z|+HH:MM|-HH:MM)", limitText(args[0].Str()))
 	}
 	t, err := stdtime.Parse(stdtime.RFC3339Nano, args[0].Str())
 	if err != nil {
@@ -548,10 +565,18 @@ func readDigits(input string, pos, lo, hi int) (int, int, error) {
 	}
 	val := 0
 	for _, c := range []byte(input[pos:end]) {
+		if val > maxFieldValue {
+			return 0, 0, fmt.Errorf("number at position %d is too large for a date or time field", pos)
+		}
 		val = val*10 + int(c-'0')
 	}
 	return val, end - pos, nil
 }
+
+// maxFieldValue bounds a parsed field before its next digit: no date or time
+// field comes near it, and a long run of digits (`pad` allows 4096) must not
+// wrap the int into a value that passes the field's range check.
+const maxFieldValue = 1_000_000_000
 
 // readFixedDigits consumes exactly `n` decimal digits from input
 // starting at `pos`. Returns the integer value, bytes consumed, and an
@@ -566,6 +591,9 @@ func readFixedDigits(input string, pos, n int) (int, int, error) {
 		c := input[pos+i]
 		if c < '0' || c > '9' {
 			return 0, 0, fmt.Errorf("non-digit %q at position %d", string(c), pos+i)
+		}
+		if val > maxFieldValue {
+			return 0, 0, fmt.Errorf("number at position %d is too large for a date or time field", pos)
 		}
 		val = val*10 + int(c-'0')
 	}
@@ -606,7 +634,7 @@ func readZoneShort(input string, pos int) (int, int, error) {
 	// Enforce the same bound as time.zone so `%z` can't parse an offset the
 	// zone constructor would reject (e.g. `+9999`).
 	if off > maxOffsetSeconds || off < -maxOffsetSeconds {
-		return 0, 0, fmt.Errorf("zone offset %c%02d%02d exceeds the +/-26h limit", sign, hh, mm)
+		return 0, 0, fmt.Errorf("zone offset %c%02d%02d exceeds 23:59", sign, hh, mm)
 	}
 	return off, 5, nil
 }

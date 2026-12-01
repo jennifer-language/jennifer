@@ -24,6 +24,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"math/big"
+	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -177,6 +178,52 @@ func curveByName(name string) (elliptic.Curve, error) {
 // verification key. This is the missing half that lets `jwt` verify against a
 // JWKS by `kid` without hand-rolling ASN.1. Only public members are read; a JWK
 // carrying private fields (`d`, `p`, ...) still yields only the public key.
+// minJWKRSABits is the smallest RSA modulus jwkToPem turns into a key.
+const minJWKRSABits = 1024
+
+// jwkMembers reads the top-level members of a JWK object, exactly as named:
+// json.Unmarshal into a struct matches names case-insensitively (`"KTY"` read
+// as `kty`) and keeps the last of a repeated member. A repeated member is an
+// error; the string members a public key uses are returned, others skipped.
+func jwkMembers(text string) (map[string]string, error) {
+	dec := json.NewDecoder(strings.NewReader(text))
+	if t, err := dec.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("a JWK is a JSON object")
+	}
+	out := map[string]string{}
+	seen := map[string]bool{}
+	for dec.More() {
+		t, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		name, _ := t.(string)
+		if seen[name] {
+			return nil, fmt.Errorf("member %q appears twice", name)
+		}
+		seen[name] = true
+		var raw json.RawMessage
+		if err := dec.Decode(&raw); err != nil {
+			return nil, err
+		}
+		switch name {
+		case "kty", "n", "e", "crv", "x", "y":
+			var v string
+			if err := json.Unmarshal(raw, &v); err != nil {
+				return nil, fmt.Errorf("member %q is not a string", name)
+			}
+			out[name] = v
+		}
+	}
+	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
+		return nil, fmt.Errorf("unterminated object")
+	}
+	if dec.More() {
+		return nil, fmt.Errorf("data after the object")
+	}
+	return out, nil
+}
+
 func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	if len(args) != 1 || args[0].Kind != interpreter.KindString {
 		return interpreter.Null(), fmt.Errorf("crypto.jwkToPem expects 1 string argument (JWK JSON)")
@@ -189,9 +236,12 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		X   string `json:"x"`
 		Y   string `json:"y"`
 	}
-	if err := json.Unmarshal([]byte(args[0].Str()), &jwk); err != nil {
+	members, err := jwkMembers(args[0].Str())
+	if err != nil {
 		return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid JWK JSON: %v", err)
 	}
+	jwk.Kty, jwk.N, jwk.E = members["kty"], members["n"], members["e"]
+	jwk.Crv, jwk.X, jwk.Y = members["crv"], members["x"], members["y"]
 	var pub crypto.PublicKey
 	switch jwk.Kty {
 	case "RSA":
@@ -211,8 +261,13 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		// A public exponent must be a small positive odd int (typically 65537).
 		// Reject anything that would not fit an int or is nonsensical, so a
 		// malformed JWK is a clean error rather than a huge / invalid key.
-		if n.Sign() <= 0 || e.Sign() <= 0 || !e.IsInt64() || e.Int64() > (1<<31-1) || e.Int64() < 2 {
+		// The exponent is odd and at least 3 (RFC 8017 3.1); the modulus is
+		// odd and at least 1024 bits, below which a key offers no security.
+		if n.Sign() <= 0 || e.Sign() <= 0 || !e.IsInt64() || e.Int64() > (1<<31-1) || e.Int64() < 3 || e.Bit(0) == 0 {
 			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid RSA parameters")
+		}
+		if n.Bit(0) == 0 || n.BitLen() < minJWKRSABits {
+			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA modulus of %d bits is not a usable key (odd, at least %d bits)", n.BitLen(), minJWKRSABits)
 		}
 		// Cap the modulus size (see maxRSABits): this key typically comes from
 		// a remote, attacker-influenced JWKS.

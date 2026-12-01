@@ -144,6 +144,12 @@ func confusionMatrixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (inte
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	if err := classLabels("confusionMatrix", yt); err != nil {
+		return interpreter.Null(), err
+	}
+	if err := classLabels("confusionMatrix", yp); err != nil {
+		return interpreter.Null(), err
+	}
 	// Labels = sorted union of true and predicted.
 	all := append(append([]float64{}, yt...), yp...)
 	labels := uniqueSorted(all)
