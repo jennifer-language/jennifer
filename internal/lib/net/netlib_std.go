@@ -828,6 +828,9 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		}
 		nread, rerr := r.Read(tmp)
 		if rerr != nil && w.stop() {
+			// Cancelled: what was read goes back in front of the stream, as
+			// on a timeout, for whoever reads the connection next.
+			s.pushBack(r, append(out, tmp[:nread]...))
 			return interpreter.Null(), interpreter.ErrTaskCancelled()
 		}
 		if nread > 0 {
@@ -914,6 +917,7 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// peer that then stalls does not commit n bytes up front.
 	buf, rerr := limits.ReadN(r, n, arm)
 	if w.stop() {
+		s.pushBack(r, buf) // the frame (or its start) stays readable, as on a timeout
 		return interpreter.Null(), interpreter.ErrTaskCancelled()
 	}
 	if rerr != nil {
@@ -1292,9 +1296,9 @@ func (s *connState) restoreReadDeadline(c stdnet.Conn) {
 	s.mu.Unlock()
 }
 
-// pushBack puts the bytes a read took before it timed out back in front of
-// the stream, so the next read sees them again (a poll-with-timeout loop must
-// not lose the start of a frame). The caller holds readMu and r is s.r; the
+// pushBack puts the bytes a read took before it timed out or was cancelled
+// back in front of the stream, so the next read sees them again (a
+// poll-with-timeout loop must not lose the start of a frame). The caller holds readMu and r is s.r; the
 // replacement reader holds those bytes, then what r had buffered, then the
 // connection.
 func (s *connState) pushBack(r *bufio.Reader, taken []byte) {

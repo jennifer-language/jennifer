@@ -25,7 +25,8 @@ func runProgram(t *testing.T, files map[string]string) {
 }
 
 // TOML: path keys holding the old separator byte stay apart; a lone CR after a
-// line-ending backslash is refused; a leap second is a valid date-time.
+// line-ending backslash is refused; a leap second is a valid date-time only at
+// 23:59 UTC, with an offset.
 func TestTomlKeysCRAndLeapSecond(t *testing.T) {
 	runProgram(t, map[string]string{"app.j": `use toml;
 use testing;
@@ -34,8 +35,15 @@ func loneCR() { toml.decode("a = \"\"\"x\\  \r  \n  y\"\"\"\n"); }
 toml.decode("[a.b]\n[\"a\\u0000b\"]\nx = 1\n");
 testing.assertThrows("dupTable", "toml");
 testing.assertThrows("loneCR", "toml");
-def v as toml.Value init toml.decode("t = 2016-12-31T23:59:60Z\n");
+def v as toml.Value init toml.decode("t = 2016-12-31T23:59:60Z\nu = 2017-01-01T00:59:60+01:00\n");
 testing.assertTrue(toml.isDatetime(toml.get($v, "/t")));
+testing.assertTrue(toml.isDatetime(toml.get($v, "/u")));
+func midMinute() { toml.decode("t = 2024-03-05T12:00:60Z\n"); }
+func localDT() { toml.decode("t = 2016-12-31T23:59:60\n"); }
+func localT() { toml.decode("t = 23:59:60\n"); }
+testing.assertThrows("midMinute", "toml");
+testing.assertThrows("localDT", "toml");
+testing.assertThrows("localT", "toml");
 `})
 }
 
@@ -142,8 +150,10 @@ func TestASCII85Overflow(t *testing.T) {
 use testing;
 func over() { encoding.fromText("ascii85", "s8W-\""); }
 func uuuuu() { encoding.fromText("ascii85", "uuuuu"); }
+func ctrlFirst() { encoding.fromText("ascii85", "\u0001uuuuu"); }
 testing.assertThrows("over", "encoding");
 testing.assertThrows("uuuuu", "encoding");
+testing.assertThrows("ctrlFirst", "encoding");
 testing.assertEqual(len(encoding.fromText("ascii85", "s8W-!")), 4);
 for (def n in 1..9) {
     def b as bytes init encoding.fromText("hex", "ffffffffffffffff");

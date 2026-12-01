@@ -374,3 +374,34 @@ func TestHostsAfterALongLine(t *testing.T) {
 		t.Errorf("nameservers = %v", ns)
 	}
 }
+
+// A file replaced by another with the same size and modification time (cp -p,
+// rsync -t of an edit) is a new version: the cache key tells them apart.
+func TestCacheKeySeesAReplacedFile(t *testing.T) {
+	dir := t.TempDir()
+	path := writeFile(t, dir, "hosts", "10.1.2.3 a.test\n")
+	k1, err := statKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := writeFile(t, dir, "hosts.new", "10.9.8.7 a.test\n")
+	if err := os.Chtimes(other, k1.mtime, k1.mtime); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(other, path); err != nil {
+		t.Fatal(err)
+	}
+	k2, err := statKey(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if k2.size != k1.size || !k2.mtime.Equal(k1.mtime) {
+		t.Skip("could not keep size and mtime")
+	}
+	if k1.same(k2) {
+		t.Error("a replaced file with the same size and mtime counts as unchanged")
+	}
+	if k3, _ := statKey(path); !k2.same(k3) {
+		t.Error("an unchanged file counts as changed")
+	}
+}

@@ -15,6 +15,7 @@ import (
 	fslib "jennifer-lang.dev/jennifer/internal/lib/fs"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
+	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -34,6 +35,7 @@ func runProg(t *testing.T, src string) (string, error) {
 	in.Out = &buf
 	iolib.Install(in)
 	tasklib.Install(in)
+	timelib.Install(in)
 	fslib.Install(in)
 	runErr := in.Run(prog)
 	// Drain any lingering unwaited tasks (fs+spawn tests below spawn

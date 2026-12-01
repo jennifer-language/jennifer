@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"syscall"
 	"testing"
@@ -35,13 +36,12 @@ func TestCloseWakesBlockedRead(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		out, err = runProg(t, fmt.Sprintf(`use io; use fs; use task;
+		out, err = runProg(t, fmt.Sprintf(`use io; use fs; use task; use time;
 def f as fs.File init fs.open(%q, "read");
 def r as task of string init spawn {
     try { return fs.readLine($f); } catch (e) { return $e.kind; }
 };
-def n as int init 0;
-while ($n < 2000000) { $n = $n + 1; }
+time.sleep(time.fromMilliseconds(200)); # let the read block first
 fs.close($f);
 io.printf("%%s\n", task.wait($r));`, pipe))
 	}()
@@ -66,8 +66,14 @@ func TestMtimeOutsideNanosRange(t *testing.T) {
 	if err := os.WriteFile(file, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	sec := time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
-	ts := []syscall.Timespec{{Sec: sec}, {Sec: sec}}
+	// Timespec.Sec is 32 bits on some platforms (linux/386), too small for
+	// a year past 2038; set it through reflect so the test builds there.
+	var stamp syscall.Timespec
+	if reflect.TypeOf(stamp.Sec).Size() < 8 {
+		t.Skip("32-bit time_t")
+	}
+	reflect.ValueOf(&stamp.Sec).Elem().SetInt(time.Date(2300, 1, 1, 0, 0, 0, 0, time.UTC).Unix())
+	ts := []syscall.Timespec{stamp, stamp}
 	if err := syscall.UtimesNano(file, ts); err != nil {
 		t.Skip("utimes:", err)
 	}

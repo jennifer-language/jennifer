@@ -80,7 +80,7 @@ type stub struct {
 	conf Config
 
 	// The parsed files of the last load, reused while each file keeps its
-	// size and modification time (a 200,000-line hosts file is otherwise
+	// identity, size and modification time (a 200,000-line hosts file is otherwise
 	// parsed again for every query of every lookup).
 	mu         sync.Mutex
 	resolvKey  fileKey
@@ -94,6 +94,7 @@ type fileKey struct {
 	path  string
 	size  int64
 	mtime time.Time
+	info  os.FileInfo // for os.SameFile: a file replaced with the same size and mtime (cp -p)
 }
 
 func statKey(path string) (fileKey, error) {
@@ -101,7 +102,12 @@ func statKey(path string) (fileKey, error) {
 	if err != nil {
 		return fileKey{}, err
 	}
-	return fileKey{path, fi.Size(), fi.ModTime()}, nil
+	return fileKey{path, fi.Size(), fi.ModTime(), fi}, nil
+}
+
+// same reports whether k and o name one version of one file.
+func (k fileKey) same(o fileKey) bool {
+	return o.info != nil && k.path == o.path && k.size == o.size && k.mtime.Equal(o.mtime) && os.SameFile(k.info, o.info)
 }
 
 // attemptTimeout bounds one exchange with one server when the caller set no
@@ -128,7 +134,7 @@ func (s *stub) dial(ctx context.Context, network, _ string) (net.Conn, error) {
 
 // load reads the chosen files for an exchange, so an edit applies to the
 // next lookup (Go re-reads /etc/resolv.conf every few seconds too). A file
-// whose size and modification time are unchanged is not parsed again.
+// whose identity, size and modification time are unchanged is not parsed again.
 func (s *stub) load() ([]string, *hostsTable, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -138,7 +144,7 @@ func (s *stub) load() ([]string, *hostsTable, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if key != s.resolvKey || s.servers == nil {
+		if !key.same(s.resolvKey) || s.servers == nil {
 			data, err := os.ReadFile(p)
 			if err != nil {
 				return nil, nil, err
@@ -159,7 +165,7 @@ func (s *stub) load() ([]string, *hostsTable, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if key != s.hostsKey || s.hostsCache == nil {
+		if !key.same(s.hostsKey) || s.hostsCache == nil {
 			data, err := os.ReadFile(f.Path)
 			if err != nil {
 				return nil, nil, err

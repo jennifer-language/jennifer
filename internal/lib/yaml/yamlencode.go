@@ -38,7 +38,7 @@ func encodeYaml(v interpreter.Value, flow bool) (string, error) {
 // reads (maxParseDepth) is refused: the text would not decode again.
 func encodeNode(n node, flow bool) (string, error) {
 	if n.ExceedsDepth(maxParseDepth) {
-		return "", limits.Capf("yaml.encode: value nesting exceeds %d levels, the depth yaml.decode reads", maxParseDepth)
+		return "", limits.Capf("value nesting exceeds %d levels, the depth yaml.decode reads", maxParseDepth)
 	}
 	out, err := yaml.Marshal(toYaml(n, flow))
 	if err != nil {

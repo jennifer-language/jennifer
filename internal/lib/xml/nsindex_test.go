@@ -50,3 +50,16 @@ func TestManyNamespaceDeclarations(t *testing.T) {
 		t.Errorf("encode changed the document:\n got %s\nwant %s", got, b.String())
 	}
 }
+
+// A character reference longer than the read window is a reached cap (kind
+// "limit"), not malformed input; a stray `&` is still unterminated.
+func TestLongReferenceIsACap(t *testing.T) {
+	long := "<a>&#x" + strings.Repeat("0", 300) + "41;</a>"
+	if _, err := decodeXML(long); err == nil || !strings.Contains(err.Error(), "longer than") {
+		t.Errorf("long reference: %v", err)
+	}
+	stray := "<a>&foo bar" + strings.Repeat(" ", 300) + "</a>"
+	if _, err := decodeXML(stray); err == nil || !strings.Contains(err.Error(), "unterminated") {
+		t.Errorf("stray &: %v", err)
+	}
+}

@@ -903,6 +903,20 @@ func (d *decoder) parseText() (string, error) {
 // maxReference bounds the `&...;` text parseReference reads.
 const maxReference = 256
 
+// refChars reports whether s holds only characters a reference may continue
+// with (a name, `#`, hex digits), so a missing `;` means a long reference,
+// not a stray `&`.
+func refChars(s string) bool {
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !(c == '#' || c == '_' || c == '-' || c == '.' || c == ':' ||
+			c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= 0x80) {
+			return false
+		}
+	}
+	return true
+}
+
 func (d *decoder) parseReference() (string, error) {
 	amp := d.pos
 	// A reference is a name or a character number: short. Look for its `;`
@@ -910,6 +924,10 @@ func (d *decoder) parseReference() (string, error) {
 	window := d.s[amp:min(len(d.s), amp+maxReference)]
 	rel := strings.IndexByte(window, ';')
 	if rel < 0 {
+		if amp+maxReference < len(d.s) && refChars(window[1:]) {
+			// Still a reference when the window ends: longer than read here.
+			return "", d.capf("entity or character reference longer than %d bytes", maxReference)
+		}
 		return "", d.errf("unterminated entity reference")
 	}
 	ent := d.s[amp+1 : amp+rel]

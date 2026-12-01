@@ -753,6 +753,16 @@ func resizeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return wrap(out, m.gray), nil
 }
 
+// boundArg reads an upper bound. One past the int range (on a 32-bit int)
+// is clamped rather than refused: it bounds nothing an image can reach, so
+// it means the same as math.MaxInt.
+func boundArg(fn string, v Value, what string) (int, error) {
+	if v.Kind == interpreter.KindInt && v.Int() > math.MaxInt {
+		return math.MaxInt, nil
+	}
+	return intArg(fn, v, what)
+}
+
 // fitFn implements `images.fit(img, maxWidth, maxHeight[, filter])`: the
 // largest size inside the box that keeps the aspect ratio, never enlarging.
 func fitFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
@@ -764,11 +774,11 @@ func fitFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	bw, err := intArg(fn, args[1], "maxWidth")
+	bw, err := boundArg(fn, args[1], "maxWidth")
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	bh, err := intArg(fn, args[2], "maxHeight")
+	bh, err := boundArg(fn, args[2], "maxHeight")
 	if err != nil {
 		return interpreter.Null(), err
 	}

@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"io"
 	"math/big"
 	"strings"
 
@@ -218,7 +219,9 @@ func jwkMembers(text string) (map[string]string, error) {
 	if t, err := dec.Token(); err != nil || t != json.Delim('}') {
 		return nil, fmt.Errorf("unterminated object")
 	}
-	if dec.More() {
+	// More reports false before a stray `}` or `]` too: only the end of the
+	// input ends a JWK.
+	if _, err := dec.Token(); err != io.EOF {
 		return nil, fmt.Errorf("data after the object")
 	}
 	return out, nil

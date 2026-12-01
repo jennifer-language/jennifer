@@ -187,15 +187,23 @@ func decodeWithFn(args []interpreter.Value) (node, error) {
 func parseDatetimeText(text string, form uint8) (stdtime.Time, error) {
 	// A leap second (second 60) is valid RFC 3339, which TOML follows, and Go's
 	// layouts refuse it: parse it as second 59 and add the second, which
-	// lands on the next minute as POSIX time counts it.
+	// lands on the next minute as POSIX time counts it. RFC 3339 allows it only
+	// at 23:59 UTC, so only an offset date-time can carry one: a local form has
+	// no offset to check it against.
 	start := 11 // after YYYY-MM-DD and the separator
 	if form == formLocalTime {
 		start = 0
 	}
 	if form != formLocalDate && len(text) >= start+8 && text[start+6:start+8] == "60" {
+		if form != formOffsetDatetime {
+			return stdtime.Time{}, fmt.Errorf("second 60 (a leap second) needs an offset, to be checked against 23:59 UTC")
+		}
 		t, err := parseDatetimeText(text[:start+6]+"59"+text[start+8:], form)
 		if err != nil {
 			return t, err
+		}
+		if u := t.UTC(); u.Hour() != 23 || u.Minute() != 59 {
+			return stdtime.Time{}, fmt.Errorf("second 60 (a leap second) is valid only at 23:59 UTC")
 		}
 		return t.Add(stdtime.Second), nil
 	}

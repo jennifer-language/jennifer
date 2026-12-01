@@ -552,14 +552,16 @@ func checkASCII85Groups(s string) error {
 	n := 0
 	check := func() error {
 		if v > 0xFFFFFFFF {
-			return fmt.Errorf("ascii85: group %d decodes past 32 bits", n)
+			return fmt.Errorf("ascii85: group %d decodes past 32 bits", (n+4)/5)
 		}
 		return nil
 	}
 	for i := 0; i < len(s); i++ {
 		c := s[i]
 		switch {
-		case c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f' || c == '\v' || c == 0:
+		case c <= ' ':
+			// The decoder skips every byte up to the space, so the check
+			// does too: stopping at one would let a group after it overflow.
 			continue
 		case c == 'z' && n%5 == 0:
 			continue
