@@ -424,3 +424,48 @@ func TestKatRSAOAEP(t *testing.T) {
 	opErr(t, `unknown algorithm "rsa-oaep-sha512"`, wrapFn, opStr("rsa-oaep-sha512"), opBytes(nil), opBytes(pub))
 	opErr(t, "non-RSA public key", wrapFn, opStr("rsa-oaep-sha256"), opBytes([]byte("k")), opBytes(opFile(t, "ec256.pub")))
 }
+
+// RC4 (M30.26): the RFC 6229 keystreams at offsets 0 and 1536 for a 40-bit and
+// a 256-bit key, the classic short vectors, the round trip, and the bounds.
+func TestRC4(t *testing.T) {
+	null := interpreter.Null()
+	keystream := func(key []byte, n int) []byte {
+		return opCall(t, blockEncryptFn, opStr("rc4"), opBytes(make([]byte, n)), opBytes(key), null).Bytes()
+	}
+	k256 := make([]byte, 32)
+	for i := range k256 {
+		k256[i] = byte(i + 1)
+	}
+	for _, c := range []struct {
+		key         []byte
+		at0, at1536 string
+	}{
+		{[]byte{1, 2, 3, 4, 5}, "b2396305f03dc027ccc3524a0a1118a8", "d8729db41882259bee4f825325f5a130"},
+		{k256, "eaa6bd25880bf93d3f5d1e4ca2611d91", "3e34135c79db010200767651cf263073"},
+	} {
+		ks := keystream(c.key, 1552)
+		if got := hex.EncodeToString(ks[:16]); got != c.at0 {
+			t.Errorf("%d-bit key, offset 0: %s, want %s", len(c.key)*8, got, c.at0)
+		}
+		if got := hex.EncodeToString(ks[1536:]); got != c.at1536 {
+			t.Errorf("%d-bit key, offset 1536: %s, want %s", len(c.key)*8, got, c.at1536)
+		}
+	}
+	for _, c := range [][3]string{
+		{"Key", "Plaintext", "bbf316e8d940af0ad3"},
+		{"Wiki", "pedia", "1021bf0420"},
+		{"Secret", "Attack at dawn", "45a01f645fc35b383552544b9bf5"},
+	} {
+		got := opCall(t, blockEncryptFn, opStr("rc4"), opBytes([]byte(c[1])), opBytes([]byte(c[0])), null).Bytes()
+		if hex.EncodeToString(got) != c[2] {
+			t.Errorf("rc4(%q, %q) = %x, want %s", c[0], c[1], got, c[2])
+		}
+		back := opCall(t, blockDecryptFn, opStr("rc4"), opBytes(got), opBytes([]byte(c[0])), null).Bytes()
+		if string(back) != c[1] {
+			t.Errorf("round trip of %q: %q", c[1], back)
+		}
+	}
+	opErr(t, "an rc4 key is 1 to 256 bytes, got 0", blockEncryptFn, opStr("rc4"), opBytes([]byte("x")), opBytes(nil), null)
+	opErr(t, "an rc4 key is 1 to 256 bytes, got 257", blockEncryptFn, opStr("rc4"), opBytes([]byte("x")), opBytes(make([]byte, 257)), null)
+	opErr(t, `"rc4" takes no IV`, blockEncryptFn, opStr("rc4"), opBytes([]byte("x")), opBytes([]byte("k")), opBytes([]byte("iv")))
+}

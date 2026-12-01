@@ -19,7 +19,7 @@ is a new name, never a new function. The operations:
 | Operation | Functions | Algorithms |
 | --- | --- | --- |
 | [Encryption](#encryption) | `encrypt` / `decrypt` | `"aes-gcm"`, `"chacha20-poly1305"`, `"xchacha20-poly1305"` |
-| [Block cipher modes](#block-cipher-modes) (interop only) | `blockEncrypt` / `blockDecrypt` | `"aes-ecb-nopad"`, `"aes-ecb-pkcs7"`, `"aes-cbc-nopad"`, `"aes-cbc-pkcs7"`, `"aes-ctr"`, `"aes-cfb"` |
+| [Block cipher modes](#block-cipher-modes) (interop only) | `blockEncrypt` / `blockDecrypt` | `"aes-ecb-nopad"`, `"aes-ecb-pkcs7"`, `"aes-cbc-nopad"`, `"aes-cbc-pkcs7"`, `"aes-ctr"`, `"aes-cfb"`, `"rc4"` |
 | [Signatures](#signatures) | `sign` / `verify` | `"ed25519"`, `"rsa-pkcs1-sha256"` / `384` / `512`, `"rsa-pss-sha256"` / `384` / `512`, `"ecdsa-sha256"` / `384` / `512` |
 | [Keys](#keys) | `keypair` / `publicKey` | `"ed25519"`, `"x25519"`, `"mlkem768"`, `"rsa2048"` / `3072` / `4096`, `"p256"` / `"p384"` / `"p521"` |
 | [Key agreement](#key-agreement) | `agree` | `"x25519"` |
@@ -38,6 +38,7 @@ default, and every unknown-name list tags it `(weak)`:
 | `"hkdf-sha1"`, `"pbkdf2-sha1"` | `deriveKey` | SCRAM-SHA-1 (MongoDB, XMPP), legacy PBKDF2 stores |
 | `"rsa-oaep-sha1"` | `wrap` / `unwrap` | formats that fix OAEP-SHA1 |
 | `"aes-ecb-nopad"`, `"aes-ecb-pkcs7"` | `blockEncrypt` / `blockDecrypt` | legacy file formats and vendor protocols |
+| `"rc4"` | `blockEncrypt` / `blockDecrypt` | PDF's standard security handler (revisions 2 to 4) |
 
 md5 is not offered for key derivation at all; [`hash`](hash.md) keeps it (and
 sha1), tagged non-cryptographic, for checksums.
@@ -274,7 +275,7 @@ changed plaintext (or a padding error) without anything noticing.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `crypto.blockEncrypt(algo, data, key, iv)` | `bytes` | `key` 16, 24 or 32 bytes; `iv` 16 bytes, and `null` for ECB. |
+| `crypto.blockEncrypt(algo, data, key, iv)` | `bytes` | `key` 16, 24 or 32 bytes (`"rc4"`: 1 to 256); `iv` 16 bytes, and `null` for ECB and RC4. |
 | `crypto.blockDecrypt(algo, data, key, iv)` | `bytes` | The inverse. |
 
 | `algo` | Mode | Padding |
@@ -283,6 +284,7 @@ changed plaintext (or a padding error) without anything noticing.
 | `"aes-cbc-nopad"` / `"aes-cbc-pkcs7"` | CBC | none / PKCS#7 |
 | `"aes-ctr"` | CTR (a stream: any length) | none |
 | `"aes-cfb"` | CFB-128 (a stream: any length) | none |
+| `"rc4"` (weak) | the RC4 stream cipher (any length; encrypt and decrypt are the same keystream XOR), for legacy formats only | none |
 
 The padding is part of the name, so it is always spelled out. With `-nopad`,
 data that is not a multiple of 16 bytes is an error; a PKCS#7 padding that does

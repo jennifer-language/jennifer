@@ -314,7 +314,7 @@ func TestUnknownNameListsTagWeakNames(t *testing.T) {
 	}{
 		{"sign", signFn, []interpreter.Value{strArg("rsa-md5"), b, b}, nil},
 		{"verify", verifyFn, []interpreter.Value{strArg("rsa-sha1"), b, b, b}, nil},
-		{"blockEncrypt", blockEncryptFn, []interpreter.Value{strArg("des"), b, b, interpreter.Null()}, []string{`"aes-ecb-nopad" (weak)`, `"aes-ecb-pkcs7" (weak)`}},
+		{"blockEncrypt", blockEncryptFn, []interpreter.Value{strArg("des"), b, b, interpreter.Null()}, []string{`"aes-ecb-nopad" (weak)`, `"aes-ecb-pkcs7" (weak)`, `"rc4" (weak)`}},
 		{"wrap", wrapFn, []interpreter.Value{strArg("rsa-pkcs1"), b, b}, []string{`"rsa-oaep-sha1" (weak)`}},
 		{"deriveKey", deriveKeyFn, []interpreter.Value{strArg("hkdf-sha224"), b, b, interpreter.IntVal(16), kdfParams(nil, nil)}, []string{`"sha1" (weak)`}},
 	}

@@ -27,6 +27,7 @@ import (
 	"crypto/ecdh"
 	"crypto/ed25519"
 	crand "crypto/rand"
+	"crypto/rc4"
 	"fmt"
 	"strings"
 
@@ -38,7 +39,7 @@ import (
 // them.
 var (
 	aeadAlgos    = []string{"aes-gcm", "chacha20-poly1305", "xchacha20-poly1305"}
-	blockAlgos   = []string{"aes-ecb-nopad", "aes-ecb-pkcs7", "aes-cbc-nopad", "aes-cbc-pkcs7", "aes-ctr", "aes-cfb"}
+	blockAlgos   = []string{"aes-ecb-nopad", "aes-ecb-pkcs7", "aes-cbc-nopad", "aes-cbc-pkcs7", "aes-ctr", "aes-cfb", "rc4"}
 	signAlgos    = []string{"ed25519", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"}
 	keypairAlgos = []string{"ed25519", "x25519", "mlkem768", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"}
 	agreeAlgos   = []string{"x25519"}
@@ -56,6 +57,7 @@ var weakAlgos = map[string]bool{
 	"aes-ecb-nopad": true,
 	"aes-ecb-pkcs7": true,
 	"rsa-oaep-sha1": true,
+	"rc4":           true, // PDF's standard security handler, revisions 2 to 4
 }
 
 // rsaSignNames maps the deprecated "rsa-sha*" names of sign / verify (removed
@@ -214,8 +216,29 @@ func blockMode(fn, algo string) (mode string, pkcs7 bool, err error) {
 		return "ctr", false, nil
 	case "aes-cfb":
 		return "cfb", false, nil
+	case "rc4":
+		return "rc4", false, nil
 	}
 	return "", false, unknownAlgo(fn, algo, blockAlgos)
+}
+
+// rc4Stream applies RC4 (weak; for reading and writing legacy formats such as
+// PDF's standard security handler): the keystream XOR, the same both ways.
+// The key is 1 to 256 bytes; RC4 takes no IV.
+func rc4Stream(fn string, data, key []byte, ivNull bool) ([]byte, error) {
+	if !ivNull {
+		return nil, fmt.Errorf("crypto.%s: \"rc4\" takes no IV; pass null", fn)
+	}
+	if len(key) < 1 || len(key) > 256 {
+		return nil, fmt.Errorf("crypto.%s: an rc4 key is 1 to 256 bytes, got %d", fn, len(key))
+	}
+	c, err := rc4.NewCipher(key)
+	if err != nil {
+		return nil, fmt.Errorf("crypto.%s: %v", fn, err)
+	}
+	out := make([]byte, len(data))
+	c.XORKeyStream(out, data)
+	return out, nil
 }
 
 func blockFn(fn string, encrypt bool, args []interpreter.Value) (interpreter.Value, error) {
@@ -228,6 +251,13 @@ func blockFn(fn string, encrypt bool, args []interpreter.Value) (interpreter.Val
 		return interpreter.Null(), err
 	}
 	data, key := args[1].Bytes(), args[2].Bytes()
+	if mode == "rc4" {
+		out, err := rc4Stream(fn, data, key, args[3].Kind == interpreter.KindNull)
+		if err != nil {
+			return interpreter.Null(), err
+		}
+		return interpreter.BytesVal(out), nil
+	}
 	if err := aesKey(fn, key); err != nil {
 		return interpreter.Null(), err
 	}
