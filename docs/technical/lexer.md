@@ -59,8 +59,10 @@ literal chunks and the raw expression source of each slot plus that slot's
 **absolute** `Line` / `Col` (so the parser's sub-lex / sub-parse annotates
 references and reports errors at the real location - `TokenizeAt` seeds the
 position). `scanInterpSlot` brace-counts nested `{}` (a map literal in a slot
-balances) and copies a nested string literal verbatim (`copyNestedString`) so a
-brace or quote inside it never disturbs the count; `\{` / `\}` are literal braces
+balances) and copies a nested string literal verbatim (`copyNestedString`, which
+recurses into that string's own slots) and a comment (`/* */` via
+`copyBlockComment`; a `#` comment runs to the end of the line, past any `}`) so
+a brace or quote inside them never disturbs the count; `\{` / `\}` are literal braces
 and a bare unescaped `}` is a positioned lex error. A raw `'...'` string is
 returned verbatim as a plain `STRING`, never interpolated.
 

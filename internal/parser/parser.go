@@ -1103,9 +1103,9 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 	vref, _ := p.match(lexer.TOKEN_VARREF)
 	var target Expr = &VarExpr{pos: pos{File: vref.File, Line: vref.Line, Col: vref.Col}, Name: vref.Lexeme, Depth: -1, Slot: -1}
 	// Consume any mix of `[expr]` and `.field` suffixes, each charged against
-	// exprDepth as in parsePrimary. The charge stays while parseExprFrom continues
-	// the chain as an expression (it is the leftmost leaf of that tree) and is
-	// released before the assigned value, a sibling subtree.
+	// exprDepth as in parsePrimary, which releases the charge when the chain is
+	// done; so is it here, before the rest of an expression statement, an
+	// appended value or an assigned value is parsed.
 	saved := p.exprDepth
 	defer func() { p.exprDepth = saved }()
 	for {
@@ -1118,6 +1118,7 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 		switch p.peek().Type {
 		case lexer.TOKEN_LBRACKET:
 			if p.peekN(1).Type == lexer.TOKEN_RBRACKET {
+				p.exprDepth = saved
 				return p.parseAppend(vref, target)
 			}
 			sfx, err := p.parseBracketSuffix(target)
@@ -1147,6 +1148,7 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 		// an expression statement. Continue the expression from the chain we
 		// already built (seeding the ladder) instead of restoring the position
 		// and re-parsing it from scratch.
+		p.exprDepth = saved
 		expr, err := p.parseExprFrom(target)
 		if err != nil {
 			return nil, false, err

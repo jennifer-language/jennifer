@@ -572,7 +572,7 @@ func (l *Lexer) readCookedString(startLine, startCol int) (Token, error) {
 func (l *Lexer) readCookedEscape(startLine, startCol int) (rune, error) {
 	l.advance() // backslash
 	if l.pos >= len(l.src) {
-		return 0, &LexError{File: l.file, Msg: "unterminated escape in string", Line: startLine, Col: startCol}
+		return 0, &LexError{File: l.file, Msg: "unterminated escape in string", Line: startLine, Col: startCol, AtEOF: true}
 	}
 	esc := l.src[l.pos]
 	switch esc {
@@ -632,9 +632,14 @@ func (l *Lexer) scanInterpSlot(strLine, strCol int) (string, error) {
 // never disturbs the depth count. nest counts the strings this slot sits in.
 func (l *Lexer) copySlot(b *strings.Builder, strLine, strCol, nest int) error {
 	depth := 1 // the opening brace has already been consumed
+	lineComment := false
 	for {
 		if l.pos >= len(l.src) {
-			return &LexError{File: l.file, Msg: "unterminated interpolation slot `{` in string literal", Line: strLine, Col: strCol}
+			msg := "unterminated interpolation slot `{` in string literal"
+			if lineComment {
+				msg += " (a `#` comment in a slot runs to the end of the line, past `}`; use `/* */`)"
+			}
+			return &LexError{File: l.file, Msg: msg, Line: strLine, Col: strCol, AtEOF: true}
 		}
 		ch := l.src[l.pos]
 		switch ch {
@@ -658,6 +663,7 @@ func (l *Lexer) copySlot(b *strings.Builder, strLine, strCol, nest int) error {
 			}
 		case '#':
 			// A line comment runs to the end of the line, braces and all.
+			lineComment = true
 			for l.pos < len(l.src) && l.src[l.pos] != '\n' {
 				b.WriteRune(l.src[l.pos])
 				l.advance()
@@ -716,7 +722,7 @@ func (l *Lexer) copyBlockComment(b *strings.Builder) error {
 		b.WriteRune(l.src[l.pos])
 		l.advance()
 	}
-	return &LexError{File: l.file, Msg: "unterminated block comment in interpolation slot", Line: line, Col: col}
+	return &LexError{File: l.file, Msg: "unterminated block comment in interpolation slot", Line: line, Col: col, AtEOF: true}
 }
 
 // copyNestedString copies a string literal that appears inside an interpolation
@@ -732,14 +738,14 @@ func (l *Lexer) copyNestedString(b *strings.Builder, quote rune, nest int) error
 	l.advance() // opening quote
 	for {
 		if l.pos >= len(l.src) {
-			return &LexError{File: l.file, Msg: "unterminated string literal in interpolation slot", Line: strLine, Col: strCol}
+			return &LexError{File: l.file, Msg: "unterminated string literal in interpolation slot", Line: strLine, Col: strCol, AtEOF: true}
 		}
 		ch := l.src[l.pos]
 		b.WriteRune(ch)
 		if !raw && ch == '\\' {
 			l.advance()
 			if l.pos >= len(l.src) {
-				return &LexError{File: l.file, Msg: "unterminated escape in string", Line: strLine, Col: strCol}
+				return &LexError{File: l.file, Msg: "unterminated escape in string", Line: strLine, Col: strCol, AtEOF: true}
 			}
 			b.WriteRune(l.src[l.pos])
 			l.advance()
