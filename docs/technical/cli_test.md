@@ -59,12 +59,12 @@ PASS testGreeting (0 ms)
 | ----------------- | -------------------------------------------------------------------------------------------- |
 | `--filter=REGEX`  | Run only the `test*` functions whose name matches `REGEX` (e.g. `--filter=Greeting`); other functions never run. |
 | `--format=text`   | Human-readable, one line per test (default).                                                 |
-| `--format=tap`    | TAP version 14 - CI-friendly, with a YAML diagnostic block per failure.                       |
-| `--format=junit`  | JUnit XML - for CI dashboards that consume it.                                                |
+| `--format=tap`    | TAP version 14 - CI-friendly, with a YAML diagnostic block per failure. The tested program's own output goes to stderr, so stdout parses. |
+| `--format=junit`  | JUnit XML - for CI dashboards that consume it. The tested program's own output goes to stderr. |
 | `--isolated`      | Run each test in a fresh interpreter subprocess: clean state per test, coarser reporting (a pass/fail line, no in-process kind / position). `setUp` / `tearDown` run in the subprocess. Needs a file, not `-`. |
-| `--timeout=MS`    | With `--isolated`: a test still running after `MS` milliseconds is stopped and fails with kind `timeout`. Refused without `--isolated`, since a test in the shared interpreter cannot be stopped. |
+| `--timeout=MS`    | With `--isolated`: a test still running after `MS` milliseconds is stopped and fails with kind `timeout`. Refused without `--isolated`, and with `--coverage` / `--profile` (which run in process), since a test in the shared interpreter cannot be stopped. |
 | `--allow-empty`   | Exit `0` when no test function is found (none by the `test*` convention, or none matching `--filter`). Without it an empty suite exits `2`. |
-| `--coverage[=FMT]`| Also report statement coverage: which executable positions in the tested file(s) ran. `text` (default) prints a per-file and total percentage plus the never-executed positions; `json` emits a machine-readable form. Runs in-process (so it overrides `--isolated`). |
+| `--coverage[=FMT]`| Also report statement coverage: which executable positions in the tested file(s) ran. `text` (default) prints a per-file and total percentage plus the never-executed positions; `json` emits a machine-readable form (the tested program's own output then goes to stderr). Runs in-process (so it overrides `--isolated`). |
 | `--profile`       | Also write the statement profile - hits, self, wait and cumulative wall-clock time per source position with its function and source line, the [`jennifer profile`](cli_profile.md) table - to **stderr**, so the test report (and a `--coverage=json` report) keep stdout. The way to profile a module through its `_test.j` overlay, which `jennifer profile` cannot run. Runs in-process (overrides `--isolated`). |
 
 ## Coverage

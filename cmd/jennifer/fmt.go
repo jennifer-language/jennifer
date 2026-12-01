@@ -158,7 +158,11 @@ func tooDeepBracket(tokens []lexer.Token) (lexer.Token, bool) {
 				return t, true
 			}
 		case lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET, lexer.TOKEN_RBRACE:
-			depth--
+			// Never below 0: leading unmatched closers must not buy openers
+			// past the cap (fmt formats code that does not parse).
+			if depth > 0 {
+				depth--
+			}
 		}
 	}
 	return lexer.Token{}, false
@@ -670,9 +674,10 @@ func (f *fmtState) continuesExpression() bool {
 func (f *fmtState) emitTrivia(t, next lexer.Token) {
 	switch t.Type {
 	case lexer.TOKEN_COMMENT_SHEBANG:
-		// Shebang must be at file head, col 1. Re-emit verbatim and
-		// move to a new line.
-		f.writeString(t.Lexeme)
+		// Shebang must be at file head, col 1. Re-emit verbatim (less the CR
+		// of a CRLF file: the kernel would look for `jennifer\r`) and move to
+		// a new line.
+		f.writeString(strings.TrimSuffix(t.Lexeme, "\r"))
 		f.writeByte('\n')
 		f.atLineStart = true
 	case lexer.TOKEN_COMMENT_LINE:

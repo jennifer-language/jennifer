@@ -47,8 +47,10 @@ The write is careful about what it touches:
   its other links would keep the old text; such a file is refused with exit 1.
 - **Line endings.** The output uses LF; a CRLF file is rewritten with LF endings,
   comments included (Jennifer source is LF). An empty file stays empty.
-- **Output errors.** A failed write to stdout (a full disk, a closed pipe) exits
-  2, as it does for `tokens`, `ast`, `lint` and `profile`.
+- **Output errors.** A failed write to stdout (a full disk) exits 2, as it does
+  for `tokens`, `ast`, `lint`, `profile`, `test` and `version`. A closed pipe
+  (`jennifer fmt x.j | head`) ends the process with SIGPIPE, as for any Unix
+  tool.
 
 ## Selecting files: use the shell
 

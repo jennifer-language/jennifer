@@ -115,7 +115,7 @@ func runTest(args []string) int {
 	if opts.coverage && opts.coverageFormat == "json" {
 		fmt.Fprint(os.Stderr, report)
 	} else {
-		fmt.Print(report)
+		fmt.Fprint(stdout, report)
 	}
 
 	if opts.coverage {
@@ -124,7 +124,7 @@ func runTest(args []string) int {
 			fmt.Fprintf(os.Stderr, "jennifer test: %s\n", err.Error())
 			return testExitFailure
 		}
-		fmt.Print(creport)
+		fmt.Fprint(stdout, creport)
 	}
 	// The statement profile (hits and wall-clock time per source position, the
 	// `jennifer profile` table) goes to stderr, so the test report and a json
@@ -513,6 +513,12 @@ func parseTestArgs(args []string) (testOptions, bool) {
 	// subprocess can.
 	if opts.timeout > 0 && !opts.isolated {
 		fmt.Fprintln(os.Stderr, "jennifer test: --timeout needs --isolated (a test in the shared interpreter cannot be stopped)")
+		return opts, false
+	}
+	// --coverage and --profile run in process (they override --isolated), so a
+	// timeout there would be silently dropped.
+	if opts.timeout > 0 && (opts.coverage || opts.profile) {
+		fmt.Fprintln(os.Stderr, "jennifer test: --timeout cannot be combined with --coverage or --profile, which run the tests in process")
 		return opts, false
 	}
 	if len(positionals) != 1 {

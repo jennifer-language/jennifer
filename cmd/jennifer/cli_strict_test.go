@@ -129,3 +129,53 @@ func TestReplContinuesOpenInput(t *testing.T) {
 		t.Errorf("history entries = %q, want one per line", h.entries)
 	}
 }
+
+// Leading unmatched closers do not buy openers past fmt's nesting cap.
+func TestFmtNestingCapIgnoresLeadingClosers(t *testing.T) {
+	n := 3000
+	src := strings.Repeat("}", n) + strings.Repeat("{", n) + "\n" + strings.Repeat("}", n)
+	toks, err := lexer.TokenizeWithFile(src, "x.j")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, deep := tooDeepBracket(toks); !deep {
+		t.Error("3000 openers after 3000 closers passed the nesting cap")
+	}
+}
+
+// A CRLF shebang loses its CR (the kernel would look for `jennifer\r`).
+func TestFmtShebangCRLF(t *testing.T) {
+	got := fmtSource(t, "#!/usr/bin/env jennifer\r\nuse io;\r\n")
+	if strings.Contains(got, "\r") {
+		t.Errorf("CR kept: %q", got)
+	}
+}
+
+// --timeout is refused where the tests run in process.
+func TestTimeoutRefusedInProcess(t *testing.T) {
+	for _, args := range [][]string{
+		{"--isolated", "--timeout=100", "--coverage", "x_test.j"},
+		{"--isolated", "--timeout=100", "--profile", "x_test.j"},
+	} {
+		if _, ok := parseTestArgs(args); ok {
+			t.Errorf("%q accepted", args)
+		}
+	}
+}
+
+// The error-context line cache rereads a file that changed on disk.
+func TestContextLineSeesAnEditedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "h.j")
+	if err := os.WriteFile(path, []byte("one\nold line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := contextLine(path, "", 2); got != "old line" {
+		t.Fatalf("first read: %q", got)
+	}
+	if err := os.WriteFile(path, []byte("one\nthe new, longer line\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := contextLine(path, "", 2); got != "the new, longer line" {
+		t.Errorf("after the edit: %q", got)
+	}
+}

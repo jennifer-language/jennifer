@@ -10,6 +10,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -72,9 +73,17 @@ func runRepl(searchDirs []string) int {
 	// the watcher turns that into a stop of the running statement, and any
 	// terminating signal restores the terminal before the process ends.
 	var evaluating, interrupted atomic.Bool
+	// termMu orders the mode switches against a terminating signal, whose
+	// handler takes it, cooks the terminal and ends the process holding it.
+	var termMu sync.Mutex
+	cookedEval := false // whether a submission runs with the terminal cooked
 	if rawOK {
-		stop := watchReplSignals(in, &evaluating, &interrupted, restoreTerm)
+		stop, watching := watchReplSignals(in, &evaluating, &interrupted, func() {
+			termMu.Lock()
+			restoreTerm()
+		})
 		defer stop()
+		cookedEval = watching
 	}
 
 	history := newReplHistory()
@@ -217,16 +226,24 @@ func runRepl(searchDirs []string) int {
 			printErrorContextTo(stderrW, src, replFileTag, parseErr)
 			continue
 		}
-		if rawOK {
-			restoreTerm()
-		}
+		// A stale interrupt from the last submission is dropped; the session
+		// counts as evaluating from before the terminal is cooked to after it
+		// is raw again, so a Ctrl-C in between interrupts rather than ends it.
+		interrupted.Store(false)
 		in.RequestExit(0)
 		evaluating.Store(true)
-		val, rerr := in.EvalInteractive(prog)
-		evaluating.Store(false)
-		if rawOK {
-			rawTerm()
+		if cookedEval {
+			termMu.Lock()
+			restoreTerm()
+			termMu.Unlock()
 		}
+		val, rerr := in.EvalInteractive(prog)
+		if cookedEval {
+			termMu.Lock()
+			rawTerm()
+			termMu.Unlock()
+		}
+		evaluating.Store(false)
 		if interrupted.Swap(false) {
 			in.RequestExit(0)
 			if _, ok := rerr.(*interpreter.ExitSignal); ok {

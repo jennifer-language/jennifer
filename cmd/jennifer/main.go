@@ -112,7 +112,7 @@ func main() {
 	case "profile":
 		os.Exit(exitChecked("profile", runProfile(os.Args[2:])))
 	case "test":
-		os.Exit(runTest(os.Args[2:]))
+		os.Exit(exitChecked("test", runTest(os.Args[2:])))
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	case "version", "--version", "-v":
@@ -125,9 +125,9 @@ func main() {
 		if len(os.Args) > 2 && isVerboseFlag(os.Args[2]) {
 			printVersionVerbose()
 		} else {
-			fmt.Println(version.Version)
+			fmt.Fprintln(stdout, version.Version)
 		}
-		os.Exit(0)
+		os.Exit(exitChecked("version", 0))
 	case "-h", "--help", "help":
 		usage()
 		os.Exit(0)
@@ -632,6 +632,7 @@ var lineCache struct {
 	sync.Mutex
 	key, src string
 	starts   []int
+	file     os.FileInfo // the file read from disk (src == "" at the call), to see it change
 }
 
 // contextLine returns line n (1-based) of the file key, whose text is src, or
@@ -640,7 +641,18 @@ func contextLine(key, src string, n int) (string, bool) {
 	lineCache.Lock()
 	defer lineCache.Unlock()
 	c := &lineCache
-	if c.starts == nil || c.key != key || (src != "" && c.src != src) {
+	var fi os.FileInfo
+	if src == "" {
+		// A file read from disk is reused only while it is unchanged: the REPL
+		// can include a file again after it was edited.
+		var err error
+		if fi, err = os.Stat(key); err != nil {
+			return "", false
+		}
+	}
+	stale := c.starts == nil || c.key != key || (src != "" && c.src != src) ||
+		(fi != nil && (c.file == nil || !os.SameFile(fi, c.file) || fi.Size() != c.file.Size() || !fi.ModTime().Equal(c.file.ModTime())))
+	if stale {
 		if src == "" {
 			b, err := os.ReadFile(key)
 			if err != nil {
@@ -648,7 +660,7 @@ func contextLine(key, src string, n int) (string, bool) {
 			}
 			src = string(b)
 		}
-		c.key, c.src, c.starts = key, src, []int{0}
+		c.key, c.src, c.starts, c.file = key, src, []int{0}, fi
 		for i := 0; i < len(src); i++ {
 			if src[i] == '\n' {
 				c.starts = append(c.starts, i+1)

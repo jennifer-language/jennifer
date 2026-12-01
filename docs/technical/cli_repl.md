@@ -10,8 +10,8 @@ can print it.
 
 One safety restriction: input that defines functions or structs, or adds
 `use` / `import` statements, is rejected while a spawned task is still
-running. Spawn bodies resolve function calls, struct lookups, and namespace
-prefixes by name from their own goroutines, so mutating those shared
+running. Spawned tasks look up functions, structs and namespace prefixes
+in those shared tables from their own goroutines, so mutating those shared
 tables mid-flight would be a data race (Go's fatal "concurrent map read
 and map write"). Observe the task first - `task.wait($t)` or
 `task.discard($t)` - or let it finish; plain statements evaluate
@@ -107,9 +107,13 @@ row.
 
 A submission runs with the terminal back in its original (cooked) mode, so
 Ctrl+C raises SIGINT: the REPL asks the interpreter to stop at its next loop
-checkpoint, prints `interrupted` and returns to the prompt. SIGTERM, SIGHUP
-or a SIGINT at the prompt restore the terminal before the process ends
-(unless the session caught the signal with `os.catchSignal`).
+checkpoint, prints `interrupted` and returns to the prompt. A statement
+blocked in a builtin (`time.sleep`, `net.accept`) reaches no checkpoint: a
+second Ctrl+C ends the session. SIGTERM, SIGHUP or a SIGINT at the prompt
+restore the terminal before the process ends (unless the session caught the
+signal with `os.catchSignal`). On `jennifer-tiny` and Windows a submission
+runs with the terminal raw, so Ctrl+C does not stop it, and signals keep their
+default dispositions.
 
 Non-TTY stdin falls back to a plain `bufio` line reader, so
 `echo ... | jennifer repl` and integration tests work without the editor.
