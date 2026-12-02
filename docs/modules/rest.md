@@ -144,8 +144,8 @@ relation types compare case-insensitively, and a relative target resolves
 against the page's URL. A next link to another origin (scheme, host or port)
 throws instead of ending the walk early with part of the collection: following
 it would send the client's headers, its credentials among them, to a host the
-server named. Set `allowCrossOriginRedirect` on the client's options to follow
-it anyway. A `Link` header that does not parse throws as well.
+server named. Set `allowInsecureCrossOriginRedirect` on the client's options
+to follow it anyway. A `Link` header that does not parse throws as well.
 `paginateCursor` reads the cursor at a JSON Pointer (string or integer) and stops
 when it is absent, null, or empty. Both throw a `rest.HttpError` on a non-2xx page.
 

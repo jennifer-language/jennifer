@@ -320,6 +320,18 @@ func testOriginComparison() {
         originOf("https://evil.example.net/a"));
 }
 
+# allowInsecureCrossOriginRedirect keeps the credentials across origins; the
+# deprecated allowCrossOriginRedirect still does until 0.30.0.
+func testCrossOriginAllowed() {
+    def o as Options;
+    testing.assertFalse(crossOriginAllowed($o));
+    $o.allowInsecureCrossOriginRedirect = true;
+    testing.assertTrue(crossOriginAllowed($o));
+    def old as Options;
+    $old.allowCrossOriginRedirect = true;
+    testing.assertTrue(crossOriginAllowed($old));
+}
+
 func testResolveLocationAbsolute() {
     testing.assertEqual(resolveLocation("http://a.com/x", "https://b.com/y"), "https://b.com/y");
 }

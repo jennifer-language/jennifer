@@ -52,7 +52,7 @@ string (`""` for none).
 | `http.digestAuthorization(challenge, method, url, user, password, body)` | The `Authorization` value answering a `WWW-Authenticate` Digest challenge, for any other request call. |
 | `http.Options`                              | Request policy, see [Options](#options). Zero value = defaults, verified TLS, no redirects, no retries, only non-credential headers kept on a cross-origin redirect, and an `https://` to `http://` redirect refused. |
 | `http.defaultOptions()`                     | The zero `Options`, for inline use. |
-| `http.send(method, url, headers, body, options)` | One request **with policy**: follow up to `maxRedirects` 3xx, retry a 429 / 5xx up to `maxRetries` with backoff, carry cookies across the redirect chain. A redirect to a **different origin keeps only** `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Language`, `Content-Type`, `If-*`, `Pragma`, `Range` and `User-Agent` and drops the cookie jar, so `Authorization`, `Cookie` and any custom key header (`X-API-Key`, `PRIVATE-TOKEN`, ...) stay behind, unless `allowCrossOriginRedirect` is set; a redirect from `https://` to `http://` throws unless `allowInsecureRedirect` is set. Returns a `Response`. |
+| `http.send(method, url, headers, body, options)` | One request **with policy**: follow up to `maxRedirects` 3xx, retry a 429 / 5xx up to `maxRetries` with backoff, carry cookies across the redirect chain. A redirect to a **different origin keeps only** `Accept`, `Accept-Encoding`, `Accept-Language`, `Cache-Control`, `Content-Language`, `Content-Type`, `If-*`, `Pragma`, `Range` and `User-Agent` and drops the cookie jar, so `Authorization`, `Cookie` and any custom key header (`X-API-Key`, `PRIVATE-TOKEN`, ...) stay behind, unless `allowInsecureCrossOriginRedirect` is set; a redirect from `https://` to `http://` throws unless `allowInsecureRedirect` is set. Returns a `Response`. |
 | `http.Session`                              | A persistent (keep-alive) connection to one origin, with a cookie jar. |
 | `http.Exchange`                             | `response` (`Response`) + `session` (`Session`) to thread onward. |
 | `http.connect(url, options)`                | Open a persistent `Session` to the origin of `url`. |
@@ -137,8 +137,9 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | `maxRetries` | 0 (none) | Retries of a 429 / 5xx. |
 | `backoffMs` | 250 | First retry backoff, doubled per attempt, capped at 30 s. |
 | `tlsOptions` | verify against the system roots | A [`net.TLSOptions`](../libraries/net.md#nettlsoptions), see [TLS](#tls-self-signed--private-ca). |
-| `allowCrossOriginRedirect` | false | Keep every header and the cookies across a cross-origin redirect. |
+| `allowInsecureCrossOriginRedirect` | false | Keep every header and the cookies across a cross-origin redirect. |
 | `allowInsecureRedirect` | false | Follow an `https://` to `http://` redirect. |
+| `allowCrossOriginRedirect` | false | Deprecated, removed in 0.30.0: the old name of `allowInsecureCrossOriginRedirect` (either set enables it; `jennifer lint` reports it, L301). |
 
 A negative number in any field, or both `tls` and `tlsOptions` set, throws
 `Error{kind: "http"}` before anything is sent. `connect` / `exchange` take the

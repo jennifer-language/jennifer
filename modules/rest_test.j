@@ -207,18 +207,31 @@ func servePages(listener as net.Listener, links as map of string to string, n as
 # walk paginates from `start` against a server answering `n` requests, and
 # returns the paths it saw, or the error kind and status.
 func walk(links as map of string to string, start as string, n as int, host as string) {
+    def o as http.Options;
+    return walkWith($links, $start, $n, $host, $o);
+}
+
+# walkWith is walk with the client's http.Options.
+func walkWith(
+    links as map of string to string,
+    start as string,
+    n as int,
+    host as string,
+    opts as http.Options) {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def port as string init strings.split(net.address($listener), ":")[1];
+    def portLinks as map of string to string init {};
+    for (def k in $links) {
+        $portLinks[$k] = strings.replace($links[$k], "PORT", $port);
+    }
     def server as task of list of string init spawn {
-        return servePages($listener, $links, $n);
+        return servePages($listener, $portLinks, $n);
     };
+    def c as Client init client("http://" + $host + ":" + $port);
+    $c.options = $opts;
     def out as string init "";
     try {
-        def pages as list of json.Value init paginate(
-            client("http://" + $host + ":" + $port),
-            $start,
-            {},
-            10);
+        def pages as list of json.Value init paginate($c, $start, {}, 10);
         $out = "{len($pages)} pages";
     } catch (e) {
         if ($e.kind != "rest") {
@@ -252,5 +265,19 @@ func testPaginateCrossOriginNextThrows() {
         walk({"/d": "<https://127.0.0.1/d2>; rel=next"}, "/d", 1, "127.0.0.1"),
         "rest 200 /d");
     testing.assertEqual(walk({"/e": "<e2>; rel=next junk"}, "/e", 1, "127.0.0.1"), "rest 200 /e");
+}
+
+# allowInsecureCrossOriginRedirect, or the deprecated allowCrossOriginRedirect,
+# lets the walk follow a next link to another origin (localhost against
+# 127.0.0.1, the same server).
+func testPaginateCrossOriginNextWhenAllowed() {
+    def links as map of string to string init {"/c": "<http://localhost:PORT/c2>; rel=next"};
+    def o as http.Options;
+    testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $o), "rest 200 /c");
+    $o.allowInsecureCrossOriginRedirect = true;
+    testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $o), "2 pages /c /c2");
+    def old as http.Options;
+    $old.allowCrossOriginRedirect = true;
+    testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $old), "2 pages /c /c2");
 }
 
