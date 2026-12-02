@@ -146,8 +146,16 @@ const LibraryName = "archive"
 const dataKind = "archive"
 
 // formatList is the rendered known-format string for error messages.
-// "tgz" is a deprecated alias of "tar.gz" (lint L301), still read and written.
 const formatList = `"tar", "zip", "tar.gz"`
+
+// unknownFormat is the error for a format name pack and unpack do not know;
+// "tgz" names its replacement "tar.gz".
+func unknownFormat(format string) string {
+	if format == "tgz" {
+		return `unknown format "tgz"; write "tar.gz"`
+	}
+	return fmt.Sprintf("unknown format %q; known: %s", format, formatList)
+}
 
 // defaultMode is applied to an entry whose mode field is 0.
 const defaultMode = 0o644
@@ -268,13 +276,13 @@ func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		out, err = packTar(entries)
 	case "zip":
 		out, err = packZip(entries)
-	case "tar.gz", "tgz":
+	case "tar.gz":
 		var raw []byte
 		if raw, err = packTar(entries); err == nil {
 			out, err = gzipBytes(raw)
 		}
 	default:
-		return interpreter.Null(), fmt.Errorf("archive.pack: unknown format %q; known: %s", args[0].Str(), formatList)
+		return interpreter.Null(), fmt.Errorf("archive.pack: %s", unknownFormat(args[0].Str()))
 	}
 	if err != nil {
 		return interpreter.Null(), fmt.Errorf("archive.pack: %v", err)
@@ -329,7 +337,7 @@ func unpackBytes(b []byte, format string, caps unpackCaps) ([]entry, error) {
 	case "zip":
 		entries, err := unpackZip(b, caps)
 		return entries, asData(err)
-	case "tar.gz", "tgz":
+	case "tar.gz":
 		// Stream the gzip output into the tar reader rather than materialising
 		// the whole tar stream first (that doubled peak memory).
 		zr, err := gzip.NewReader(bytes.NewReader(b))
@@ -340,7 +348,7 @@ func unpackBytes(b []byte, format string, caps unpackCaps) ([]entry, error) {
 		entries, err := unpackTarStream(&cappedReader{r: zr, left: caps.total, total: caps.total}, caps, expansionCeiling(int64(len(b)), maxDeflateRatio))
 		return entries, asData(err)
 	default:
-		return nil, fmt.Errorf("unknown format %q; known: %s", format, formatList)
+		return nil, errors.New(unknownFormat(format))
 	}
 }
 

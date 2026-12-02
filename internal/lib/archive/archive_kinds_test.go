@@ -97,7 +97,7 @@ func TestErrorKinds(t *testing.T) {
 		{"tar zip-slip", unpack("tar", slipTar), "archive"},
 		{"tar dangling hard link", unpack("tar", danglingLink), "archive"},
 		{"tar.gz not gzip", unpack("tar.gz", tarB), "archive"},
-		{"tar.gz truncated", unpack("tgz", tgzB[:len(tgzB)/2]), "archive"},
+		{"tar.gz truncated", unpack("tar.gz", tgzB[:len(tgzB)/2]), "archive"},
 		{"unpackWith corrupt", unpackWith("zip", []byte("junk"), opts), "archive"},
 		{"unpackWith entry cap", unpackWith("tar", tarB, opts), "limit"},
 		{"unknown format", unpack("rar", tarB), ""},

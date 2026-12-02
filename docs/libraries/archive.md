@@ -96,15 +96,6 @@ left-out field takes its zero value (so `0`, the default cap).
 | `"limit"` | a reached cap: the total size, an entry's size, the member count |
 | `"runtime"` | misuse: a wrong argument, an unknown format, a negative `UnpackOptions` cap, an entry `pack` refuses (an unsafe name, a `mode` outside `0` to `0o7777`) |
 
-### Deprecated
-
-| Use | Instead | Removed |
-|---|---|---|
-| the format `"tgz"` (`pack`, `unpack`, `unpackWith`) | `"tar.gz"` | 0.29.0 |
-
-`"tgz"` still works. Lint reports it as L301 where the format is a string
-literal.
-
 ## `archive.Entry`
 
 A struct `{ name as string, data as bytes, mode as int, mtime as int }`:

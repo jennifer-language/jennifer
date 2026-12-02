@@ -58,7 +58,7 @@ func TestRoundTrip(t *testing.T) {
 		{name: "a.txt", data: []byte("alpha"), mode: 0o644, mtime: 1700000000},
 		{name: "dir/b.txt", data: []byte("bravo bravo bravo"), mode: 0o600, mtime: 1700000000},
 	}
-	for _, format := range []string{"tar", "zip", "tar.gz", "tgz"} {
+	for _, format := range []string{"tar", "zip", "tar.gz"} {
 		out := roundtrip(t, format, in)
 		if len(out) != len(in) {
 			t.Fatalf("%s: got %d entries, want %d", format, len(out), len(in))
@@ -264,21 +264,32 @@ func TestUnpackWithCaps(t *testing.T) {
 	}
 }
 
-// TestTgzAlias: the deprecated "tgz" format still packs and unpacks, and is
-// "tar.gz" exactly.
-func TestTgzAlias(t *testing.T) {
+// TestTgzRefused: the format name "tgz" is refused by pack, unpack and
+// unpackWith, naming "tar.gz".
+func TestTgzRefused(t *testing.T) {
 	es := []entry{{name: "a.txt", data: []byte("hi"), mtime: 1700000000}}
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), entriesVal(es)})
+	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar.gz"), entriesVal(es)})
 	if err != nil {
-		t.Fatalf("pack tgz: %v", err)
+		t.Fatalf("pack tar.gz: %v", err)
 	}
-	for _, format := range []string{"tgz", "tar.gz"} {
-		out, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), packed})
-		if err != nil {
-			t.Fatalf("unpack %s: %v", format, err)
-		}
-		if len(out.List()) != 1 {
-			t.Fatalf("unpack %s: %d entries, want 1", format, len(out.List()))
+	opts := interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", nil)
+	for name, call := range map[string]func() error{
+		"pack": func() error {
+			_, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), entriesVal(es)})
+			return err
+		},
+		"unpack": func() error {
+			_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), packed})
+			return err
+		},
+		"unpackWith": func() error {
+			_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), packed, opts})
+			return err
+		},
+	} {
+		err := call()
+		if err == nil || kindOf(err) != "" || !strings.Contains(err.Error(), `unknown format "tgz"; write "tar.gz"`) {
+			t.Errorf("%s tgz: %v, want a runtime error naming \"tar.gz\"", name, err)
 		}
 	}
 }
