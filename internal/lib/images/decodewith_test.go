@@ -17,7 +17,7 @@ func decodeOpts(maxPixels int64) Value {
 	})
 }
 
-// M29.44: decodeWith's maxPixels is 0 for the default, a negative value
+// decodeWith's maxPixels is 0 for the default, a negative value
 // throws "runtime", math.MAX_INT decodes without a cap, a reached cap is
 // "limit".
 func TestDecodeWith(t *testing.T) {
@@ -38,9 +38,11 @@ func TestDecodeWith(t *testing.T) {
 		t.Errorf("maxPixels -1: %v, want a runtime error", err)
 	}
 	fails(t, decodeWithFn, "must be an images.DecodeOptions", png, num(12))
-	// The deprecated positional form keeps refusing a value below 1.
-	fails(t, decodeFn, "maxPixels must be at least 1", png, num(0))
-	if _, err := decodeFn(interpreter.BuiltinCtx{}, []Value{png, num(11)}); errorKind(t, err) != "limit" {
-		t.Errorf("positional maxPixels 11: want kind limit")
-	}
+}
+
+// The positional cap images.decode(data, maxPixels) is refused, naming
+// images.decodeWith.
+func TestDecodePositionalCapRemoved(t *testing.T) {
+	png := call(t, encodeFn, str("png"), checker(4, 3))
+	fails(t, decodeFn, "images.decodeWith(data, images.DecodeOptions{maxPixels: n})", png, num(12))
 }

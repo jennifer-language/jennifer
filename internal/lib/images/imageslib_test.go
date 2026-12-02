@@ -133,9 +133,6 @@ func TestCreatePixelAndColors(t *testing.T) {
 		fails(t, hexFn, "is not a", str(bad))
 	}
 	fails(t, rgbFn, "in 0..255", num(256), num(0), num(0))
-	if got, _ := colorArg("t", call(t, rgbaFn, num(1), num(2), num(3), num(4))); got != (color.NRGBA{1, 2, 3, 4}) {
-		t.Errorf("rgba = %v", got)
-	}
 	bad := interpreter.NamespacedStructVal(LibraryName, "Color", []interpreter.StructField{{Name: "r", Value: num(300)}})
 	fails(t, createFn, "0..255", num(1), num(1), bad)
 }
@@ -203,15 +200,14 @@ func TestGrayPNG(t *testing.T) {
 // limit holds however small the file is.
 func TestDecodeLimit(t *testing.T) {
 	data := call(t, encodeFn, str("png"), call(t, createFn, num(100), num(100)))
-	_, err := decodeFn(interpreter.BuiltinCtx{}, []Value{data, num(9999)})
+	_, err := decodeWithFn(interpreter.BuiltinCtx{}, []Value{data, decodeOpts(9999)})
 	if k := errorKind(t, err); k != "limit" {
 		t.Errorf("kind = %q", k)
 	}
 	if !strings.Contains(err.Error(), "9999-pixel limit") && !strings.Contains(errMessage(err), "9999-pixel limit") {
 		t.Errorf("message should name the limit: %v", errMessage(err))
 	}
-	call(t, decodeFn, data, num(10000))
-	fails(t, decodeFn, "at least 1", data, num(0))
+	call(t, decodeWithFn, data, decodeOpts(10000))
 }
 
 func errMessage(err error) string {

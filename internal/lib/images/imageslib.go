@@ -119,7 +119,6 @@ func Install(in *interpreter.Interpreter) {
 	})
 	reg("pixel", pixelFn)
 	reg("rgb", rgbFn)
-	reg("rgba", rgbaFn)
 	reg("hex", hexFn)
 	reg("crop", cropFn)
 	reg("resize", resizeFn)
@@ -229,29 +228,20 @@ func newCanvas(ctx interpreter.BuiltinCtx, fn string, w, h int) (*image.NRGBA, e
 
 // --- codecs -----------------------------------------------------------------
 
-// decodeFn implements `images.decode(data[, maxPixels]) -> images.Image`. The
-// positional maxPixels is deprecated (images.decodeWith); it keeps refusing a
-// value below 1.
+// decodeFn implements `images.decode(data) -> images.Image` under the default
+// pixel cap; images.decodeWith sets another.
 func decodeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.decode"
-	if len(args) != 1 && len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 or 2 arguments (data[, maxPixels]), got %d", fn, len(args))
+	if len(args) == 2 {
+		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (data), got 2; for another pixel cap, write images.decodeWith(data, images.DecodeOptions{maxPixels: n})", fn)
+	}
+	if len(args) != 1 {
+		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (data), got %d", fn, len(args))
 	}
 	if args[0].Kind != interpreter.KindBytes {
 		return interpreter.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
 	}
-	limit := int64(maxPixels)
-	if len(args) == 2 {
-		n, err := intArg(fn, args[1], "maxPixels")
-		if err != nil {
-			return interpreter.Null(), err
-		}
-		if n < 1 {
-			return interpreter.Null(), fmt.Errorf("%s: maxPixels must be at least 1, got %d", fn, n)
-		}
-		limit = int64(n)
-	}
-	return decodeImage(ctx, fn, args[0].Bytes(), limit)
+	return decodeImage(ctx, fn, args[0].Bytes(), int64(maxPixels))
 }
 
 // decodeWithFn implements `images.decodeWith(data, images.DecodeOptions) ->
@@ -576,15 +566,6 @@ func rgbFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	return colorVal(color.NRGBA{R: c[0], G: c[1], B: c[2], A: 255}), nil
-}
-
-// rgbaFn implements `images.rgba(r, g, b, a) -> images.Color`.
-func rgbaFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	c, err := channels("images.rgba", args, "r", "g", "b", "a")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	return colorVal(color.NRGBA{R: c[0], G: c[1], B: c[2], A: c[3]}), nil
 }
 
 // hexFn implements `images.hex(s) -> images.Color` for "#rgb", "#rrggbb" and

@@ -35,7 +35,8 @@ func TestErrorKinds(t *testing.T) {
 		{"decode gif truncated", run(decodeFn, raw(gifData[:len(gifData)-10])), "images"},
 		{"info not an image", run(infoFn, raw([]byte("GIF8"))), "images"},
 		{"info png truncated", run(infoFn, raw(pngData[:12])), "images"},
-		{"decode maxPixels below 1", run(decodeFn, raw(pngData), num(0)), ""},
+		{"decode positional maxPixels", run(decodeFn, raw(pngData), num(10)), ""},
+		{"decodeWith maxPixels negative", run(decodeWithFn, raw(pngData), decodeOpts(-1)), ""},
 		{"decode not bytes", run(decodeFn, str("x")), ""},
 		{"encode unknown format", run(encodeFn, str("bmp"), m), ""},
 		{"hex bad color", run(hexFn, str("red")), ""},
@@ -54,7 +55,7 @@ func TestErrorKinds(t *testing.T) {
 	}
 
 	// The pixel cap is raised as kind "limit" directly.
-	_, err := decodeFn(interpreter.BuiltinCtx{}, []Value{raw(pngData), num(10)})
+	_, err := decodeWithFn(interpreter.BuiltinCtx{}, []Value{raw(pngData), decodeOpts(10)})
 	if k := errorKind(t, err); k != "limit" {
 		t.Errorf("over maxPixels: kind %q, want limit", k)
 	}

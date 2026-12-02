@@ -154,16 +154,6 @@ source decoded with a raised `maxPixels` can reach, or when the filter weights
 exceed 256 MiB (32 MiB on `jennifer-tiny`), which takes a source or result side
 of several million pixels. A rectangle argument whose `x + width` or `y + height` overflows is an error.
 
-### Deprecated
-
-| Call | Instead | Removed |
-|---|---|---|
-| `images.decode(data, maxPixels)` | `images.decodeWith(data, images.DecodeOptions{maxPixels: ...})` | 0.29.0 |
-| `images.rgba(r, g, b, a)` | `images.Color{r: ..., g: ..., b: ..., a: ...}` | 0.29.0 |
-
-The positional `maxPixels` still works and still refuses a value below 1.
-Lint reports both as L301.
-
 ## Not supported
 
 Animated GIF frames beyond the first, WebP, BMP, TIFF, AVIF and HEIC, text
