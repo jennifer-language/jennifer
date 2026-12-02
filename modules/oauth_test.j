@@ -753,7 +753,7 @@ func testAuthorizeRefusesAnUnsafeAuthorizeUrl() {
         "authorize: the authorizeUrl must be https, got http://evil.example/a");
 }
 
-func testAuthorizeWithAddsParameters() {
+func testAuthorizeParamsAddsParameters() {
     def cfg as Config init Config{
         tokenUrl: "https://idp.example/token",
         deviceUrl: "",
@@ -763,7 +763,7 @@ func testAuthorizeWithAddsParameters() {
         scope: "",
         tls: noTls()
     };
-    def r as AuthRequest init authorizeWith(
+    def r as AuthRequest init authorizeParams(
         $cfg,
         "http://127.0.0.1:1/cb",
         {"access_type": "offline", "prompt": "consent"});
@@ -773,12 +773,39 @@ func testAuthorizeWithAddsParameters() {
     for (def k in ["state", "redirect_uri", "code_challenge", "scope"]) {
         def msg as string init "";
         try {
-            authorizeWith($cfg, "http://127.0.0.1:1/cb", {$k: "x"});
+            authorizeParams($cfg, "http://127.0.0.1:1/cb", {$k: "x"});
         } catch (e) {
             $msg = $e.message;
         }
         testing.assertEqual($msg, "authorize: an extra parameter may not set " + $k);
     }
+    # The deprecated authorizeWith builds the same URL, through authorizeParams.
+    def old as AuthRequest init authorizeWith($cfg, "http://127.0.0.1:1/cb", {"prompt": "consent"});
+    testing.assertTrue(strings.endsWith($old.url, "&code_challenge_method=S256&prompt=consent"));
+}
+
+# exchangeCodeRaw checks its parts before any request, as does the deprecated
+# exchangeCodeWith it replaces.
+func testExchangeCodeRawChecksParts() {
+    testing.assertThrows("exchangeEmptyCode", "oauth");
+    testing.assertThrows("exchangeWithEmptyCode", "oauth");
+}
+func rawConfig() {
+    return Config{
+        tokenUrl: "https://idp.example/token",
+        deviceUrl: "",
+        authorizeUrl: "",
+        clientId: "c",
+        clientSecret: "",
+        scope: "",
+        tls: noTls()
+    };
+}
+func exchangeEmptyCode() {
+    exchangeCodeRaw(rawConfig(), "", strings.replicate("v", 43), "http://127.0.0.1:1/cb");
+}
+func exchangeWithEmptyCode() {
+    exchangeCodeWith(rawConfig(), "", strings.replicate("v", 43), "http://127.0.0.1:1/cb");
 }
 
 func testRedirectsAreCheckedStrictly() {

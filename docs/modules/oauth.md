@@ -59,11 +59,11 @@ Runnable: [`examples/modules/oauth_demo.j`](https://github.com/jennifer-language
 | `oauth.clientAssertion(alg, clientId, audience, key, kid)` | A signed client assertion (RFC 7523 section 2.2, `private_key_jwt`) -> `string`. |
 | `oauth.clientCredentialsJwt(config, assertion)` | The Client Credentials grant, authenticated by the assertion instead of the secret -> `Token`. |
 | `oauth.authorize(config, redirectUri)`        | Start an authorization-code sign-in with PKCE -> `AuthRequest` (open its `url` in a browser). |
-| `oauth.authorizeWith(config, redirectUri, extra)` | `authorize` with more URL parameters (`access_type`, `prompt`, `nonce`, `login_hint`, ...). |
+| `oauth.authorizeParams(config, redirectUri, extra)` | `authorize` with more URL parameters (`access_type`, `prompt`, `nonce`, `login_hint`, ...). |
 | `oauth.awaitCode(req, server)`                | Catch the redirect on a loopback `httpd` server -> the code. |
 | `oauth.codeFromRedirect(req, redirectedUrl)`  | The code from a redirected URL, its `state` checked. |
 | `oauth.exchangeCode(config, req, code)`       | Trade the code (with the PKCE verifier) for a `Token`. |
-| `oauth.exchangeCodeWith(config, code, verifier, redirectUri)` | `exchangeCode` with a verifier and redirect made elsewhere (a relaying server). |
+| `oauth.exchangeCodeRaw(config, code, verifier, redirectUri)` | `exchangeCode` with a verifier and redirect made elsewhere (a relaying server). |
 | `oauth.refresh(config, refreshToken)`         | Trade a refresh token for a new `Token` (keeps the refresh token when the server omits it). |
 | `oauth.deviceStart(config)`                   | Begin the Device Authorization grant -> `DeviceAuth` (show the user the URL + code). |
 | `oauth.deviceWait(config, deviceAuth)`        | Poll until the user approves -> `Token` (backs off on `slow_down`). |
@@ -142,7 +142,7 @@ start to end: each step arrives as a separate request. Three calls fit that:
   device code with an HTML 500 page: `errorCode` `""`, `status` 500). Keeping
   to `intervalSec` and `expiresAt` is the caller's job. A `DeviceAuth` rebuilt
   from its fields works as well as one from `deviceStart`.
-- `oauth.exchangeCodeWith(config, code, verifier, redirectUri)` trades a code
+- `oauth.exchangeCodeRaw(config, code, verifier, redirectUri)` trades a code
   its client caught, with the client's PKCE verifier (43 to 128 characters,
   RFC 7636) and redirect URI.
 - `oauth.discoverMetadata(issuer, clientId, clientSecret, scope)` is
@@ -225,13 +225,13 @@ hold a `%`-escape: `awaitCode` compares it with the decoded path the browser
 asks for, so `/caf%C3%A9` would never match (and `%2F` has no single decoded
 form).
 
-`oauth.authorizeWith(config, redirectUri, extra)` adds parameters to the
+`oauth.authorizeParams(config, redirectUri, extra)` adds parameters to the
 authorization URL: OpenID Connect's `nonce`, `login_hint` and `prompt`, or a
 provider's own. Google issues a refresh token only when asked for offline
 access:
 
 ```jennifer
-def req as oauth.AuthRequest init oauth.authorizeWith($cfg, $redirect,
+def req as oauth.AuthRequest init oauth.authorizeParams($cfg, $redirect,
     {"access_type": "offline", "prompt": "consent"});
 ```
 
@@ -367,6 +367,15 @@ reading the file (`"limit"` for a file past `fs`'s read cap, `"timeout"`,
   `oauthext.googleServiceAccount`), so a new provider is a deck change, not an
   interpreter one. Without the deck, `oauth.discover` with the provider's
   issuer URL covers most providers.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `oauth.authorizeWith(config, redirectUri, extra)` | `oauth.authorizeParams` | 0.30.0 |
+| `oauth.exchangeCodeWith(config, code, verifier, redirectUri)` | `oauth.exchangeCodeRaw` | 0.30.0 |
 
 ## See also
 

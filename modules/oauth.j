@@ -25,7 +25,7 @@
  * `status`. The generic kinds pass: a socket failure (refused or reset, DNS,
  * TLS) is `http`'s `net.NetError` (kind "net"), a reply over 1 MiB or past
  * `json`'s decoding caps kind "limit", a stalled or overlong request
- * "timeout", a reply cut short "closed". `devicePoll`, `exchangeCodeWith` and
+ * "timeout", a reply cut short "closed". `devicePoll`, `exchangeCodeRaw` and
  * `discoverMetadata` serve a server that relays sign-ins for its own clients.
  * @module oauth
  * @example
@@ -1244,7 +1244,7 @@ func challengeOf(verifier as string) {
     return base64url(hash.compute("sha256", encoding.encode("utf-8", $verifier)));
 }
 
-# The parameters `authorize` sets itself, which `authorizeWith`'s extras may not.
+# The parameters `authorize` sets itself, which `authorizeParams`' extras may not.
 def const AUTHORIZE_PARAMS as list of string init [
     "response_type",
     "client_id",
@@ -1296,7 +1296,7 @@ func redirectOk(url as string) {
  * @throws {OAuthError} kind "oauth" if the config has no usable authorize URL or no client id, or the redirect URI is unusable
  */
 export func authorize(config as Config, redirectUri as string) {
-    return authorizeWith($config, $redirectUri, {});
+    return authorizeParams($config, $redirectUri, {});
 }
 
 /**
@@ -1310,8 +1310,11 @@ export func authorize(config as Config, redirectUri as string) {
  * @param extra {map of string to string} the added parameters
  * @return {AuthRequest} the sign-in in progress
  * @throws {OAuthError} kind "oauth" as `authorize`, or if `extra` names a parameter `authorize` sets
+ * @example
+ * def req as oauth.AuthRequest init oauth.authorizeParams($cfg, $redirect,
+ *     {"access_type": "offline", "prompt": "consent"});
  */
-export func authorizeWith(
+export func authorizeParams(
     config as Config,
     redirectUri as string,
     extra as map of string to string) {
@@ -1359,6 +1362,22 @@ export func authorizeWith(
         verifier: $verifier,
         redirectUri: $redirectUri
     };
+}
+
+/**
+ * `authorize` with more parameters for the authorization URL.
+ * @param config {Config} the client settings (`authorizeUrl`, `clientId`, `scope`)
+ * @param redirectUri {string} the redirect URI registered with the provider
+ * @param extra {map of string to string} the added parameters
+ * @return {AuthRequest} the sign-in in progress
+ * @throws {OAuthError} kind "oauth" as `authorizeParams`
+ * @deprecated use `oauth.authorizeParams`; removed in 0.30.0
+ */
+export func authorizeWith(
+    config as Config,
+    redirectUri as string,
+    extra as map of string to string) {
+    return authorizeParams($config, $redirectUri, $extra);
 }
 
 # queryParams decodes a redirect's query, refusing a parameter that repeats
@@ -1536,7 +1555,7 @@ export func awaitCode(req as AuthRequest, srv as httpd.Server) {
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
 export func exchangeCode(config as Config, req as AuthRequest, code as string) {
-    return exchangeCodeWith($config, $code, $req.verifier, $req.redirectUri);
+    return exchangeCodeRaw($config, $code, $req.verifier, $req.redirectUri);
 }
 
 /**
@@ -1549,14 +1568,34 @@ export func exchangeCode(config as Config, req as AuthRequest, code as string) {
  * @param redirectUri {string} the redirect URI the sign-in used
  * @return {Token} the issued token
  * @throws {OAuthError} kind "oauth" on an empty code, a malformed verifier, an unusable redirect URI, or a token-endpoint error
+ * @example
+ * def tok as oauth.Token init oauth.exchangeCodeRaw($cfg, $code, $verifier, $redirect);
  */
-export func exchangeCodeWith(
+export func exchangeCodeRaw(
     config as Config,
     code as string,
     verifier as string,
     redirectUri as string) {
     def params as map of string to string init codeParams($config, $code, $verifier, $redirectUri);
     return tokenRequest($config.tokenUrl, $params, $config.tls);
+}
+
+/**
+ * `exchangeCode` with a verifier and redirect made elsewhere.
+ * @param config {Config} the client settings (`tokenUrl`, `clientId`, optional `clientSecret`)
+ * @param code {string} the authorization code
+ * @param verifier {string} the PKCE code verifier
+ * @param redirectUri {string} the redirect URI the sign-in used
+ * @return {Token} the issued token
+ * @throws {OAuthError} kind "oauth" as `exchangeCodeRaw`
+ * @deprecated use `oauth.exchangeCodeRaw`; removed in 0.30.0
+ */
+export func exchangeCodeWith(
+    config as Config,
+    code as string,
+    verifier as string,
+    redirectUri as string) {
+    return exchangeCodeRaw($config, $code, $verifier, $redirectUri);
 }
 
 # codeParams builds the authorization-code token request, checking its parts.

@@ -354,7 +354,8 @@ func mustAbs(t *testing.T, p string) string {
 // TestOauthRelayHelpers: the calls a server relaying sign-ins for its own
 // clients needs. devicePoll makes one poll and reports the provider's answer
 // (pending, a refusal, GitHub's HTML 500 for a spent code) instead of
-// waiting; exchangeCodeWith trades a code with a verifier made elsewhere;
+// waiting; exchangeCodeRaw trades a code with a verifier made elsewhere
+// (as the deprecated exchangeCodeWith);
 // discoverMetadata names the UserInfo endpoint and keeps the document. A
 // connection that cannot be made is an oauth error.
 func TestOauthRelayHelpers(t *testing.T) {
@@ -423,11 +424,13 @@ testing.assertEqual([$spent.state, $spent.errorCode], ["failed", ""]);
 testing.assertEqual($spent.status, 500);
 def ok as oauth.DevicePoll init poll($cfg, "ok");
 testing.assertEqual($ok.token.accessToken, "device-token");
-def tok as oauth.Token init oauth.exchangeCodeWith($cfg, "c1", %q, "http://127.0.0.1:9/cb");
+def tok as oauth.Token init oauth.exchangeCodeRaw($cfg, "c1", %q, "http://127.0.0.1:9/cb");
 testing.assertEqual($tok.accessToken, "code-token");
+def old as oauth.Token init oauth.exchangeCodeWith($cfg, "c1", %q, "http://127.0.0.1:9/cb");
+testing.assertEqual($old.accessToken, "code-token");
 def msg as string init "";
 try {
-    oauth.exchangeCodeWith($cfg, "wrong", %q, "http://127.0.0.1:9/cb");
+    oauth.exchangeCodeRaw($cfg, "wrong", %q, "http://127.0.0.1:9/cb");
 } catch (e) {
     $msg = $e.kind + ": " + $e.message;
 }
@@ -440,5 +443,5 @@ try {
     $msg = $e.kind + ": " + $e.message;
 }
 testing.assertContains($msg, "net: net.connectWith: "); # a refused connection passes on as a net.NetError
-`, base, verifier, verifier, dead))
+`, base, verifier, verifier, verifier, dead))
 }
