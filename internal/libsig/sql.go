@@ -10,7 +10,6 @@ func init() {
 open(string, string) sql.Connection
 openWith(string, string, sql.Options) sql.Connection
 close(sql.Connection) null
-setQueryTimeout(int) null
 # params: placeholder values, or one list spread into the parameter sequence
 query(sql.Connection|sql.Tx, string, int|float|string|bool|bytes|null|list of any...) sql.Rows
 exec(sql.Connection|sql.Tx, string, int|float|string|bool|bytes|null|list of any...) sql.Result
@@ -31,5 +30,4 @@ queryStmt(sql.Statement, int|float|string|bool|bytes|null|list of any...) sql.Ro
 execStmt(sql.Statement, int|float|string|bool|bytes|null|list of any...) sql.Result
 closeStmt(sql.Statement) null
 `)
-	deprecate("sql", "setQueryTimeout", "`sql.openWith(driver, dsn, sql.Options{queryTimeoutMs: ...})`", "0.29.0")
 }

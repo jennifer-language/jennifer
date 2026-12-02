@@ -341,6 +341,22 @@ func TestOpenRefusesWeakTLS(t *testing.T) {
 	}
 }
 
+// TestDriverAliasesRefused: the former aliases "mariadb" and "postgresql" are
+// refused before any dial, naming the driver to use.
+func TestDriverAliasesRefused(t *testing.T) {
+	for _, c := range []struct{ alias, dsn, want string }{
+		{"mariadb", "u:p@tcp(127.0.0.1:1)/db", `unknown driver "mariadb"; use "mysql"`},
+		{"postgresql", "postgres://u:p@127.0.0.1:1/db", `unknown driver "postgresql"; use "postgres"`},
+	} {
+		if _, err := openFn(ctx(), []Value{sv(c.alias), sv(c.dsn)}); err == nil || errKind(err) != "runtime" || !strings.Contains(err.Error(), "sql.open: "+c.want) {
+			t.Errorf("open(%q): %v", c.alias, err)
+		}
+		if _, err := openWithFn(ctx(), []Value{sv(c.alias), sv(c.dsn), options(false, 0)}); err == nil || !strings.Contains(err.Error(), "sql.openWith: "+c.want) {
+			t.Errorf("openWith(%q): %v", c.alias, err)
+		}
+	}
+}
+
 // TestTransportFailureIsNetError: a refused connection is a net.NetError
 // with reason "refused", for both drivers, with the password redacted.
 func TestTransportFailureIsNetError(t *testing.T) {
@@ -353,8 +369,6 @@ func TestTransportFailureIsNetError(t *testing.T) {
 	for _, c := range []struct{ driver, dsn string }{
 		{"mysql", "u:s3cr3t@tcp(" + addr + ")/db"},
 		{"postgres", "postgres://u:s3cr3t@" + addr + "/db"},
-		{"mariadb", "u:s3cr3t@tcp(" + addr + ")/db"},
-		{"postgresql", "postgres://u:s3cr3t@" + addr + "/db"},
 	} {
 		_, err := openWithFn(ctx(), []Value{sv(c.driver), sv(c.dsn), options(false, 5000)})
 		if errKind(err) != "net" {
@@ -377,51 +391,33 @@ func TestTransportFailureIsNetError(t *testing.T) {
 	}
 }
 
-// TestQueryTimeoutRules: 0 follows the process-wide default (which the
-// deprecated setQueryTimeout changes), a value wins over it, MaxInt is none,
-// a negative value throws.
+// TestQueryTimeoutRules: 0 is the default (30 s), a value is the deadline,
+// MaxInt is none, a negative value throws.
 func TestQueryTimeoutRules(t *testing.T) {
-	t.Cleanup(ResetForTest)
-	ResetForTest()
 	for _, c := range []struct {
-		ms       int64
-		ns       int64
-		explicit bool
-		err      bool
+		ms  int64
+		ns  int64
+		err bool
 	}{
-		{0, 0, false, false},
-		{1500, int64(1500 * time.Millisecond), true, false},
-		{math.MaxInt64, 0, true, false},
-		{maxTimeoutMs + 1, maxTimeoutMs * int64(time.Millisecond), true, false},
-		{-1, 0, false, true},
+		{0, int64(30 * time.Second), false},
+		{1500, int64(1500 * time.Millisecond), false},
+		{math.MaxInt64, 0, false},
+		{maxTimeoutMs + 1, maxTimeoutMs * int64(time.Millisecond), false},
+		{-1, 0, true},
 	} {
-		ns, explicit, err := resolveQueryTimeout("sql.openWith", c.ms)
-		if (err != nil) != c.err || ns != c.ns || explicit != c.explicit {
-			t.Errorf("queryTimeoutMs %d: got %d %v %v", c.ms, ns, explicit, err)
+		ns, err := resolveQueryTimeout("sql.openWith", c.ms)
+		if (err != nil) != c.err || ns != c.ns {
+			t.Errorf("queryTimeoutMs %d: got %d %v", c.ms, ns, err)
 		}
 	}
 	if _, err := openWithFn(ctx(), []Value{sv("mysql"), sv("u:p@/db"), options(false, -5)}); err == nil ||
 		errKind(err) != "runtime" || !strings.Contains(err.Error(), "queryTimeoutMs must be >= 0") {
 		t.Errorf("negative queryTimeoutMs: %v", err)
 	}
-
-	inherit := &connState{}
-	own := &connState{timeoutNs: int64(2 * time.Second), explicit: true}
-	none := &connState{explicit: true}
-	if inherit.limit() != 30*time.Second || own.limit() != 2*time.Second || none.limit() != 0 {
-		t.Errorf("defaults: %v %v %v", inherit.limit(), own.limit(), none.limit())
-	}
-	if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(100)}); err != nil {
-		t.Fatal(err)
-	}
-	if inherit.limit() != 100*time.Millisecond || own.limit() != 2*time.Second || none.limit() != 0 {
-		t.Errorf("after setQueryTimeout(100): %v %v %v", inherit.limit(), own.limit(), none.limit())
-	}
-	if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(0)}); err != nil {
-		t.Fatal(err)
-	}
-	if inherit.limit() != 0 || own.limit() != 2*time.Second {
-		t.Errorf("after setQueryTimeout(0): %v %v", inherit.limit(), own.limit())
+	own := &connState{timeoutNs: int64(2 * time.Second)}
+	none := &connState{}
+	if own.limit() != 2*time.Second || none.limit() != 0 {
+		t.Errorf("limits: %v %v", own.limit(), none.limit())
 	}
 }
 

@@ -26,7 +26,7 @@ func TestOrmCRUD(t *testing.T) {
 		t.Skip("set ORM_TEST_DRIVER and ORM_TEST_DSN to run the orm CRUD integration test")
 	}
 	dialect := "orm.Dialect.Postgres"
-	if driver == "mysql" || driver == "mariadb" {
+	if driver == "mysql" {
 		dialect = "orm.Dialect.Mysql"
 	}
 
@@ -120,7 +120,7 @@ func TestOrmEagerLoad(t *testing.T) {
 		t.Skip("set ORM_TEST_DRIVER and ORM_TEST_DSN to run the orm eager-load integration test")
 	}
 	dialect := "orm.Dialect.Postgres"
-	if driver == "mysql" || driver == "mariadb" {
+	if driver == "mysql" {
 		dialect = "orm.Dialect.Mysql"
 	}
 	ormMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "orm.j"))
@@ -194,7 +194,7 @@ func TestOrmWritePath(t *testing.T) {
 		t.Skip("set ORM_TEST_DRIVER and ORM_TEST_DSN to run the orm write-path integration test")
 	}
 	dialect := "orm.Dialect.Postgres"
-	if driver == "mysql" || driver == "mariadb" {
+	if driver == "mysql" {
 		dialect = "orm.Dialect.Mysql"
 	}
 	ormMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "orm.j"))

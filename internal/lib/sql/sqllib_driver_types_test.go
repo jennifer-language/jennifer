@@ -106,6 +106,13 @@ func TestAccessorsDriverTypes(t *testing.T) {
 	}
 }
 
+// setConnTimeout sets the deadline of the connection behind a handle (0 = none).
+func setConnTimeout(conn Value, d time.Duration) {
+	mu.Lock()
+	conns[conn.Fields()[0].Value.Int()].timeoutNs = int64(d)
+	mu.Unlock()
+}
+
 // TestBeginPrepareBoundedByQueryTimeout: with the only pool connection pinned by
 // an open cursor, begin and prepare fail after the query timeout instead of
 // waiting forever for a connection.
@@ -116,15 +123,11 @@ func TestBeginPrepareBoundedByQueryTimeout(t *testing.T) {
 	mu.Unlock()
 	// The cursor is opened without a deadline (which would close it and free
 	// the connection), then the timeout is lowered for begin / prepare.
-	if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(0)}); err != nil {
-		t.Fatal(err)
-	}
+	setConnTimeout(conn, 0)
 	if _, err := queryFn(ctx(), []Value{conn, sv("SELECT * FROM t")}); err != nil {
 		t.Fatalf("query: %v", err)
 	}
-	if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(50)}); err != nil {
-		t.Fatal(err)
-	}
+	setConnTimeout(conn, 50*time.Millisecond)
 	for name, call := range map[string]func() error{
 		"begin": func() error {
 			_, err := beginFn(ctx(), []Value{conn})
@@ -156,9 +159,7 @@ func TestBeginReleasesConnection(t *testing.T) {
 	mu.Lock()
 	conns[conn.Fields()[0].Value.Int()].db.SetMaxOpenConns(1)
 	mu.Unlock()
-	if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(1000)}); err != nil {
-		t.Fatal(err)
-	}
+	setConnTimeout(conn, time.Second)
 	for i, end := range []func(interpreter.BuiltinCtx, []Value) (Value, error){commitFn, rollbackFn, commitFn} {
 		tx, err := beginFn(ctx(), []Value{conn})
 		if err != nil {
@@ -200,26 +201,14 @@ func TestOpenPingBoundedByQueryTimeout(t *testing.T) {
 		}
 		hmu.Unlock()
 	}()
-	if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(200)}); err != nil {
-		t.Fatal(err)
-	}
 	dsn := sv("u:p@tcp(" + ln.Addr().String() + ")/db")
-	// The deprecated process-wide setting, then a connection's own
-	// queryTimeoutMs (which wins over it).
 	opens := map[string]func() error{
-		"setQueryTimeout": func() error {
-			_, err := openFn(ctx(), []Value{sv("mysql"), dsn})
-			return err
-		},
 		"queryTimeoutMs": func() error {
-			if _, err := setQueryTimeoutFn(ctx(), []Value{interpreter.IntVal(0)}); err != nil {
-				return err
-			}
 			_, err := openWithFn(ctx(), []Value{sv("mysql"), dsn, options(false, 200)})
 			return err
 		},
 	}
-	for _, name := range []string{"setQueryTimeout", "queryTimeoutMs"} {
+	for _, name := range []string{"queryTimeoutMs"} {
 		errc := make(chan error, 1)
 		go func() { errc <- opens[name]() }()
 		select {

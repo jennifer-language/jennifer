@@ -18,7 +18,6 @@ import (
 	"regexp"
 	"strconv"
 	"sync"
-	"sync/atomic"
 	"time"
 	"unicode/utf8"
 
@@ -89,16 +88,10 @@ type rowState struct {
 // program holds a handful of live handles.
 const maxHandles = 4096
 
-// queryTimeoutNanos is the process-wide client-side deadline (nanoseconds, 0 =
-// none) of a connection opened without sql.Options.queryTimeoutMs: it bounds a
-// query / exec, the pool-connection acquisition it can block on, and the
-// returned cursor's Next / Scan, so a leaked *sql.Rows that pins a connection
-// cannot make a later call block forever (the OF-007 hang). Default 30 s;
-// changed only by the deprecated sql.setQueryTimeout. Atomic for spawn safety.
-var queryTimeoutNanos int64 = int64(defaultQueryTimeoutMs * time.Millisecond)
-
-// defaultQueryTimeoutMs is what queryTimeoutMs 0 stands for (unless the
-// deprecated sql.setQueryTimeout changed the process-wide value).
+// defaultQueryTimeoutMs is what queryTimeoutMs 0 stands for. A connection's
+// deadline bounds a query / exec, the pool-connection acquisition it can block
+// on, and the returned cursor's Next / Scan, so a leaked *sql.Rows that pins a
+// connection cannot make a later call block forever (the OF-007 hang).
 const defaultQueryTimeoutMs = 30000
 
 // noTimeoutMs is the queryTimeoutMs that asks for no deadline: the largest int.
@@ -107,10 +100,8 @@ const noTimeoutMs = math.MaxInt64
 // connState is an open connection pool and its query timeout.
 type connState struct {
 	db *sql.DB
-	// timeoutNs is the connection's own deadline (0 = none) when explicit;
-	// otherwise the connection follows queryTimeoutNanos.
+	// timeoutNs is the connection's deadline (0 = none).
 	timeoutNs int64
-	explicit  bool
 	// closed is set (under mu) by sql.close: a Statement prepared on the
 	// connection is then closed too.
 	closed bool
@@ -118,8 +109,8 @@ type connState struct {
 
 // limit returns the deadline in force for the next operation (0 = none).
 func (c *connState) limit() time.Duration {
-	if c == nil || !c.explicit {
-		return time.Duration(atomic.LoadInt64(&queryTimeoutNanos))
+	if c == nil {
+		return defaultQueryTimeoutMs * time.Millisecond
 	}
 	return time.Duration(c.timeoutNs)
 }
@@ -135,49 +126,25 @@ func (c *connState) queryContext() (context.Context, context.CancelFunc) {
 	return context.WithCancel(context.Background())
 }
 
-// setQueryTimeoutFn implements the deprecated `sql.setQueryTimeout(ms)`: set
-// the process-wide deadline in milliseconds that connections opened without
-// sql.Options.queryTimeoutMs follow; 0 (or negative) disables it.
-func setQueryTimeoutFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.setQueryTimeout expects 1 argument (milliseconds), got %d", len(args))
-	}
-	ms, err := devio.IntArg("sql.setQueryTimeout", args, 0, "milliseconds")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	// 0 / negative disables the deadline. Anything past maxTimeoutMs would
-	// overflow the ms->ns multiply (int64 nanoseconds top out at ~292 years);
-	// checking before the multiply avoids a wrap to a small positive value that
-	// would silently install a near-zero deadline. Such a value is effectively
-	// unlimited anyway, so treat it as 0.
-	if ms <= 0 || ms > maxTimeoutMs {
-		atomic.StoreInt64(&queryTimeoutNanos, 0)
-	} else {
-		atomic.StoreInt64(&queryTimeoutNanos, ms*int64(time.Millisecond))
-	}
-	return interpreter.Null(), nil
-}
-
 // maxTimeoutMs is the largest millisecond value whose nanosecond form fits in an
-// int64 (floor of MaxInt64 / 1e6); a larger request is treated as unlimited.
+// int64 (floor of MaxInt64 / 1e6).
 const maxTimeoutMs = int64(9_223_372_036_854)
 
-// resolveQueryTimeout applies the queryTimeoutMs rules: 0 follows the
-// process-wide default (explicit false), the largest int is none, a value past
-// what a duration holds is clamped to it, a negative value throws.
-func resolveQueryTimeout(fn string, ms int64) (ns int64, explicit bool, err error) {
+// resolveQueryTimeout applies the queryTimeoutMs rules: 0 is the default
+// (30 s), the largest int is none (0 ns), a value past what a duration holds
+// is clamped to it, a negative value throws.
+func resolveQueryTimeout(fn string, ms int64) (ns int64, err error) {
 	switch {
 	case ms < 0:
-		return 0, false, fmt.Errorf("%s: queryTimeoutMs must be >= 0 (0 = the default %d, %d = none), got %d", fn, defaultQueryTimeoutMs, int64(noTimeoutMs), ms)
+		return 0, fmt.Errorf("%s: queryTimeoutMs must be >= 0 (0 = the default %d, %d = none), got %d", fn, defaultQueryTimeoutMs, int64(noTimeoutMs), ms)
 	case ms == 0:
-		return 0, false, nil
+		return defaultQueryTimeoutMs * int64(time.Millisecond), nil
 	case ms == noTimeoutMs:
-		return 0, true, nil
+		return 0, nil
 	case ms > maxTimeoutMs:
-		return maxTimeoutMs * int64(time.Millisecond), true, nil
+		return maxTimeoutMs * int64(time.Millisecond), nil
 	}
-	return ms * int64(time.Millisecond), true, nil
+	return ms * int64(time.Millisecond), nil
 }
 
 // txState is an open transaction and the pool connection it was begun on.
@@ -275,9 +242,6 @@ func CloseAll() {
 
 // ResetForTest closes everything and clears the registries between tests.
 func ResetForTest() {
-	// Reset the caller-settable query timeout to its default too, so a test that
-	// calls sql.setQueryTimeout cannot leak that state into later tests.
-	atomic.StoreInt64(&queryTimeoutNanos, int64(defaultQueryTimeoutMs*time.Millisecond))
 	mu.Lock()
 	defer mu.Unlock()
 	for _, r := range rows {
@@ -466,11 +430,15 @@ func openWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 }
 
 // openDB applies the TLS policy and builds the pool (no connection yet).
-// driver is "mysql" or "postgres"; the deprecated aliases "mariadb" and
-// "postgresql" still work.
+// driver is "mysql" or "postgres"; the former aliases "mariadb" and
+// "postgresql" are refused, naming the driver to use.
 func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 	switch driver {
-	case "mysql", "mariadb":
+	case "mariadb":
+		return nil, fmt.Errorf(`%s: unknown driver "mariadb"; use "mysql" (it serves MariaDB too)`, fn)
+	case "postgresql":
+		return nil, fmt.Errorf(`%s: unknown driver "postgresql"; use "postgres"`, fn)
+	case "mysql":
 		cfg, err := secureMySQLConfig(fn, dsn, allowInsecure)
 		if err != nil {
 			return nil, err
@@ -480,7 +448,7 @@ func openDB(fn, driver, dsn string, allowInsecure bool) (*sql.DB, error) {
 			return nil, fmt.Errorf("%s: %s", fn, redactDSN(err.Error()))
 		}
 		return sql.OpenDB(connector), nil
-	case "postgres", "postgresql":
+	case "postgres":
 		final, err := securePostgresDSN(fn, dsn, allowInsecure)
 		if err != nil {
 			return nil, err
@@ -516,7 +484,7 @@ func openConn(ctx interpreter.BuiltinCtx, fn string, args []Value, o openOptions
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	ns, explicit, err := resolveQueryTimeout(fn, o.queryTimeoutMs)
+	ns, err := resolveQueryTimeout(fn, o.queryTimeoutMs)
 	if err != nil {
 		return interpreter.Null(), err
 	}
@@ -524,7 +492,7 @@ func openConn(ctx interpreter.BuiltinCtx, fn string, args []Value, o openOptions
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	c := &connState{db: db, timeoutNs: ns, explicit: explicit}
+	c := &connState{db: db, timeoutNs: ns}
 	pctx, pcancel := c.queryContext()
 	perr := db.PingContext(pctx)
 	pcancel()

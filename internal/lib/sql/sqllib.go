@@ -56,7 +56,7 @@ func Install(in *interpreter.Interpreter) {
 
 	// sql.openWith's options: allowInsecure accepts a DSN that weakens TLS;
 	// queryTimeoutMs is the connection's client query deadline (0 = the
-	// process default, 30 s; the largest int = none).
+	// default, 30 s; the largest int = none).
 	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
 		{Name: "allowInsecure", Type: parser.PrimitiveType(parser.TypeBool)},
 		{Name: "queryTimeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
@@ -75,7 +75,6 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
-	in.RegisterNamespaced(LibraryName, "setQueryTimeout", setQueryTimeoutFn)
 	// Query / exec (first arg: a Connection or a Tx).
 	in.RegisterNamespaced(LibraryName, "query", queryFn)
 	in.RegisterNamespaced(LibraryName, "exec", execFn)

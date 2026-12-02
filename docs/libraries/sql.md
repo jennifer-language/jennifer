@@ -195,20 +195,6 @@ try {
 }
 ```
 
-## Deprecated
-
-Each still works and is removed in 0.29.0; `jennifer lint` reports it (L301).
-
-| Deprecated | Use instead |
-| --- | --- |
-| `sql.setQueryTimeout(ms)` | `sql.openWith(driver, dsn, sql.Options{queryTimeoutMs: ms})` |
-| driver `"mariadb"` | `"mysql"` |
-| driver `"postgresql"` | `"postgres"` |
-
-`sql.setQueryTimeout(ms)` sets the process-wide deadline of every connection
-opened with `queryTimeoutMs` 0, before or after the call; `0` (or negative)
-disables it. A connection's own `queryTimeoutMs` wins over it.
-
 ## See also
 
 [net](net.md), [fs](fs.md), [json](json.md), [toml](toml.md).

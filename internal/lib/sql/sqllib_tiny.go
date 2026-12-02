@@ -31,10 +31,7 @@ func openFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavail
 func openWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("sql.openWith")
 }
-func closeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("sql.close") }
-func setQueryTimeoutFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("sql.setQueryTimeout")
-}
+func closeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.close") }
 func queryFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("sql.query") }
 func execFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.exec") }
 func nextFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("sql.next") }

@@ -108,7 +108,7 @@ func TestSqlmigrateConcurrentRuns(t *testing.T) {
 	}
 	// A slow step widens the race window.
 	pause := "DO SLEEP(1)"
-	if driver == "postgres" || driver == "postgresql" {
+	if driver == "postgres" {
 		pause = "SELECT pg_sleep(1)"
 	}
 
