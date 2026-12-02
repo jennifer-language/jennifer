@@ -114,8 +114,4 @@ func TestClosedDevice(t *testing.T) {
 	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
 		t.Errorf("transfer after close: kind %q (%v)", kind, err)
 	}
-	_, err = configureFn(ctx, []Value{h, interpreter.IntVal(0), interpreter.IntVal(1000)})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
-		t.Errorf("configure after close: kind %q (%v)", kind, err)
-	}
 }

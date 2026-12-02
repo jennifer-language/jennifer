@@ -25,9 +25,6 @@ func openFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavail
 func openWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("spi.openWith")
 }
-func configureFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("spi.configure")
-}
 func transferFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("spi.transfer")
 }

@@ -12,26 +12,22 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
-	"jennifer-lang.dev/jennifer/internal/lib/devio"
 )
 
-// TestConfigureSpeedRange: speedHz is a u32 in the kernel ABI; 2^32 used to
-// truncate to 0 and 2^32+1 to 1 Hz. The device is a regular file (no ioctl is
+// TestOpenWithSpeedRange: speedHz is a u32 in the kernel ABI; 2^32 must not
+// truncate to 0 or 2^32+1 to 1 Hz. The device is a regular file (no ioctl is
 // reached for an out-of-range speed).
-func TestConfigureSpeedRange(t *testing.T) {
+func TestOpenWithSpeedRange(t *testing.T) {
 	ResetForTest()
-	f, err := os.Create(filepath.Join(t.TempDir(), "spidev"))
-	if err != nil {
+	path := filepath.Join(t.TempDir(), "spidev")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	devsMu.Lock()
-	nextID++
-	id := nextID
-	devs[id] = &devState{f: f, speedHz: 500000}
-	devsMu.Unlock()
-	h := devio.Handle(LibraryName, "Device", id)
-	for _, speed := range []int64{0, -1, 1 << 32, 1<<32 + 1} {
-		_, err := configureFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.IntVal(0), interpreter.IntVal(speed)})
+	for _, speed := range []int64{-1, 1 << 32, 1<<32 + 1} {
+		opts := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
+			{Name: "speedHz", Value: interpreter.IntVal(speed)},
+		})
+		_, err := openWithFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(path), opts})
 		if err == nil || !strings.Contains(err.Error(), "speedHz must be in 1..4294967295") {
 			t.Errorf("speed %d: err = %v", speed, err)
 		}

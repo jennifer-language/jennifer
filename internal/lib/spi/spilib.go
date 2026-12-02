@@ -36,7 +36,6 @@ func Install(in *interpreter.Interpreter) {
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)
-	in.RegisterNamespaced(LibraryName, "configure", configureFn)
 	in.RegisterNamespaced(LibraryName, "transfer", transferFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 }

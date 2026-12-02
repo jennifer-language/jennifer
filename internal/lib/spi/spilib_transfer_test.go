@@ -147,21 +147,16 @@ func TestSpidevBufsiz(t *testing.T) {
 	}
 }
 
-// TestCloseWaitsForTransfer: close used to release the fd while a transfer in
-// another task was still in the ioctl, and configure wrote speedHz while a
-// transfer read it (a data race under -race). Both now wait for the device.
+// TestCloseWaitsForTransfer: close waits for a transfer in another task that
+// is still in the ioctl before it releases the fd.
 func TestCloseWaitsForTransfer(t *testing.T) {
 	d := &fakeDriver{bufsiz: 4096, hold: 100 * time.Millisecond}
 	h := withFake(t, d, 4096)
 	var wg sync.WaitGroup
-	wg.Add(2)
+	wg.Add(1)
 	go func() {
 		defer wg.Done()
 		_, _ = transferFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.BytesVal([]byte{1, 2})})
-	}()
-	go func() {
-		defer wg.Done()
-		_, _ = configureFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.IntVal(0), interpreter.IntVal(1000000)})
 	}()
 	time.Sleep(20 * time.Millisecond)
 	start := time.Now()

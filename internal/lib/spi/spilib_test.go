@@ -46,3 +46,12 @@ func TestSpiErrors(t *testing.T) {
 		})
 	}
 }
+
+// TestConfigureRemoved (M30.25): spi.configure is gone; the configuration is
+// set at open with spi.openWith.
+func TestConfigureRemoved(t *testing.T) {
+	err := run(t, `use spi; spi.configure(spi.Device{id: 1}, 0, 1000000);`)
+	if err == nil || !strings.Contains(err.Error(), "configure") {
+		t.Errorf("spi.configure: got %v", err)
+	}
+}

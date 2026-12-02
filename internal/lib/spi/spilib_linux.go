@@ -63,9 +63,8 @@ type spiIocTransfer struct {
 	pad            uint8
 }
 
-// devState is one open device. mu serialises configure / transfer / close on
-// it: speedHz is read by transfer and written by configure, and close must not
-// release the fd number while a transfer still uses it.
+// devState is one open device. mu serialises transfer / close on it: close
+// must not release the fd number while a transfer still uses it.
 type devState struct {
 	mu      sync.Mutex
 	f       *os.File
@@ -283,40 +282,6 @@ func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), fmt.Errorf("%s: bitsPerWord must be 1..32 (0 for the default 8), got %d", fn, bits)
 	}
 	return openDevice(fn, path, uint8(mode), uint32(speed), uint8(bits))
-}
-
-// spi.configure(dev, mode, speedHz) -> null. mode is 0..3 (CPOL/CPHA).
-// Deprecated (M29.49): spi.openWith sets the configuration at open.
-func configureFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if err := devio.WantArgs("spi.configure", args, 3); err != nil {
-		return interpreter.Null(), err
-	}
-	d, err := resolveDev("spi.configure", args)
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	mode, err := devio.IntArg("spi.configure", args, 1, "mode")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	speed, err := devio.IntArg("spi.configure", args, 2, "speedHz")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	if err := checkModeSpeed("spi.configure", mode, speed); err != nil {
-		return interpreter.Null(), err
-	}
-	d.mu.Lock()
-	defer d.mu.Unlock()
-	if d.f == nil {
-		return interpreter.Null(), interpreter.RaiseError("closed", "spi.configure: the device was closed", ctx.File, ctx.Line, ctx.Col)
-	}
-	if cerr := applyConfig(int(d.f.Fd()), uint8(mode), uint32(speed), d.bitsPerWord()); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("spi.configure: %v", cerr)
-	}
-	d.mode = uint8(mode)
-	d.speedHz = uint32(speed)
-	return interpreter.Null(), nil
 }
 
 // limitError is the Error{kind: "limit"} for a transfer over spidev's buffer.

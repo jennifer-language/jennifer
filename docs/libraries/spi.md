@@ -25,7 +25,6 @@ spi.close($dev);
 | `spi.openWith(path, spi.Options)` | `spi.Device` | Opens the device with the options below. |
 | `spi.transfer(dev, data)` | `bytes` | Clocks out `len(data)` bytes and returns the `len(data)` bytes clocked in at the same time, with chip select held for the whole exchange. Empty in -> empty out. More than spidev's buffer (default 4096 bytes) throws `Error{kind: "limit"}`. Above 8 bits per word a word takes 2 bytes (9-16 bits) or 4 (17-32), and `data` must be whole words. |
 | `spi.close(dev)` | `null` | Closes the device. A second `close` does nothing; any other call on a closed device throws `Error{kind: "closed"}`. |
-| `spi.configure(dev, mode, speedHz)` | `null` | **Deprecated**, removed in 0.29.0 (lint L301): open with `spi.openWith` instead. Sets mode and speed on an open device. |
 
 ## `spi.Options`
 
@@ -40,9 +39,6 @@ spi.close($dev);
 A value out of range throws before the device is opened; one the controller
 does not support throws from the open (`... (the controller does not support
 this setting)`).
-
-`spi.open(path)` followed by `spi.configure(dev, mode, speedHz)` is
-`spi.openWith(path, spi.Options{mode: mode, speedHz: speedHz})`.
 
 `transfer` is the `SPI_IOC_MESSAGE` ioctl (one full-duplex message). Blocking;
 compose with `spawn`. Calls on one device run one at a time, and `close` waits
