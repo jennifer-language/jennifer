@@ -74,6 +74,7 @@ variable-length value from the next AI; a predefined-length one needs none.
 | `foreground` | `string` | `"#000000"` | the dark SVG colour (a PNG is always black) |
 | `background` | `string` | `"#ffffff"` | the light SVG colour (a PNG is always white) |
 | `humanReadable` | `bool` | `true` | print the data as a text line under a 1D SVG |
+| `maxPixels` | `int` | 0 | the largest PNG raster (width x height); 0 is `barcode.MAX_PIXELS` (67,108,864), a smaller value lowers it |
 
 `barcode.defaults()` returns these defaults. Scale 8 keeps a code scannable by
 a phone camera off a screen; a smaller render can defeat autofocus or pick up
@@ -88,8 +89,10 @@ screen moire. Lower `opts.scale` for a more compact image.
 
 A `scale`, `quiet` or `height` outside its range is an error (kind
 `"barcode"`) when the symbol is rendered. A colour containing `"`, `<`, `>`,
-`&` or a space is an error too. A PNG over 67,108,864 pixels (8192 x 8192) is
-a `"limit"` error, raised before any row is built.
+`&` or a space is an error too. A PNG over `opts.maxPixels` (by default
+`barcode.MAX_PIXELS`, 67,108,864 pixels, 8192 x 8192) is a `"limit"` error,
+raised before any row is built. A negative `maxPixels`, or one above
+`MAX_PIXELS`, is an error (kind `"barcode"`): the option only lowers the cap.
 
 ## Verification
 

@@ -650,3 +650,42 @@ func testQuietAndPixelCaps() {
     testing.assertEqual(MAX_PIXELS, 67108864);
     testing.assertThrows("overPixelCap", "limit");
 }
+
+# A 21 x 21 QR with a 4-module quiet zone at scale 8 is 232 x 232 = 53,824
+# pixels.
+func smallQrPng(maxPixels as int) {
+    def o as Options init defaults();
+    $o.maxPixels = $maxPixels;
+    return png(encode("qr", "A", defaults()), $o);
+}
+
+func underLoweredPixelCap() {
+    smallQrPng(53823);
+}
+
+func negativePixelCap() {
+    smallQrPng(-1);
+}
+
+func abovePixelCap() {
+    smallQrPng(MAX_PIXELS + 1);
+}
+
+func code128UnderPixelCap() {
+    def o as Options init defaults();
+    $o.maxPixels = 100;
+    png(encode("code128", "123", defaults()), $o);
+}
+
+# opts.maxPixels lowers MAX_PIXELS for both a 2D and a 1D raster; 0 is the
+# default; a negative value or one above the default is the caller's mistake.
+func testMaxPixelsOption() {
+    testing.assertEqual(defaults().maxPixels, 0);
+    testing.assertTrue(len(smallQrPng(0)) > 0);
+    testing.assertTrue(len(smallQrPng(53824)) > 0);
+    testing.assertTrue(len(smallQrPng(MAX_PIXELS)) > 0);
+    testing.assertThrows("underLoweredPixelCap", "limit");
+    testing.assertThrows("code128UnderPixelCap", "limit");
+    testing.assertThrows("negativePixelCap", "barcode");
+    testing.assertThrows("abovePixelCap", "barcode");
+}

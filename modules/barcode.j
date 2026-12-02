@@ -76,6 +76,9 @@ export def struct Symbol {
  * @field foreground {string} the dark colour (SVG only; PNG is always black), e.g. "#000000"
  * @field background {string} the light colour (SVG only; PNG is always white), e.g. "#ffffff"
  * @field humanReadable {bool} render the data as a text line under a 1D barcode (SVG only; on by default)
+ * @field maxPixels {int} the largest PNG raster (width x height) `png` builds:
+ *     0 is the default `MAX_PIXELS` (67,108,864), a smaller value lowers it; a
+ *     negative value or one above the default is an error (kind "barcode")
  */
 export def struct Options {
     scale as int,
@@ -84,7 +87,8 @@ export def struct Options {
     ecLevel as string,
     foreground as string,
     background as string,
-    humanReadable as bool
+    humanReadable as bool,
+    maxPixels as int
 };
 
 func fail(msg as string) {
@@ -99,9 +103,12 @@ def const MAX_SCALE as int init 100;
 # 11, QR 4).
 def const MAX_QUIET as int init 16;
 
-# MAX_PIXELS bounds a PNG raster (width x height, 8192 x 8192): a larger one is
-# a kind "limit" error before any row is built.
-def const MAX_PIXELS as int init 67108864;
+/**
+ * The default and largest bound on a PNG raster, width x height (8192 x 8192):
+ * a larger one is a kind "limit" error before any row is built.
+ * `opts.maxPixels` can only lower it.
+ */
+export def const MAX_PIXELS as int init 67108864;
 
 # MAX_HEIGHT bounds a 1D bar height (module units) the same way; it is floored
 # at 1.
@@ -116,12 +123,21 @@ func checkDim(name as string, v as int, lo as int, hi as int) {
     return $v;
 }
 
-# checkPixels fails when a width x height raster is over MAX_PIXELS.
-func checkPixels(width as int, height as int) {
-    if ($width * $height > MAX_PIXELS) {
+# pixelCap returns the raster bound `opts.maxPixels` asks for: 0 is MAX_PIXELS,
+# a negative value or one above MAX_PIXELS is the caller's mistake.
+func pixelCap(maxPixels as int) {
+    if ($maxPixels == 0) {
+        return MAX_PIXELS;
+    }
+    return checkDim("maxPixels", $maxPixels, 1, MAX_PIXELS);
+}
+
+# checkPixels fails when a width x height raster is over cap pixels.
+func checkPixels(width as int, height as int, cap as int) {
+    if ($width * $height > $cap) {
         throw Error{
             kind: "limit",
-            message: "barcode: a {$width} x {$height} raster is over {MAX_PIXELS} pixels"
+            message: "barcode: a {$width} x {$height} raster is over {$cap} pixels"
         };
     }
 }
@@ -160,7 +176,8 @@ export func defaults() {
         ecLevel: "M",
         foreground: "#000000",
         background: "#ffffff",
-        humanReadable: true
+        humanReadable: true,
+        maxPixels: 0
     };
 }
 
@@ -2751,12 +2768,13 @@ func runEnd(rr as RunRow) {
 func pixelRows(symbol as Symbol, opts as Options) {
     def s as int init checkDim("scale", $opts.scale, 1, MAX_SCALE);
     def q as int init checkDim("quiet", $opts.quiet, 0, MAX_QUIET);
+    def cap as int init pixelCap($opts.maxPixels);
     def rows as list of bytes init [];
     if ($symbol.kind == SymbolKind.Matrix) {
         def m as list of list of bool init $symbol.matrix;
         def n as int init len($m);
         def dim as int init ($n + 2 * $q) * $s;
-        checkPixels($dim, $dim);
+        checkPixels($dim, $dim, $cap);
         def light as bytes init binary.concat(binary.make(1, 0), binary.make($dim, 255));
         for (def my in 0..$n + 2 * $q) {
             def line as bytes init $light;
@@ -2785,7 +2803,7 @@ func pixelRows(symbol as Symbol, opts as Options) {
     }
     def width as int init ($totalUnits + 2 * $q) * $s;
     def barH as int init checkDim("height", $opts.height, 1, MAX_HEIGHT) * $s;
-    checkPixels($width, $barH + 2 * $q * $s);
+    checkPixels($width, $barH + 2 * $q * $s, $cap);
     def rr as RunRow init runStart();
     $rr = runAdd($rr, 255, $q * $s);
     def gray as int init 0;
