@@ -21,9 +21,7 @@ compare(decimal.Decimal|int|string, decimal.Decimal|int|string) int
 sign(decimal.Decimal|int|string) int
 scale(decimal.Decimal|int|string) int
 isInteger(decimal.Decimal|int|string) bool
-toString(decimal.Decimal|int|string) string
 toInt(decimal.Decimal|int|string) int
 toFloat(decimal.Decimal|int|string) float
 `)
-	deprecate("decimal", "toString", "`convert.toString` or `%v`", "0.29.0")
 }

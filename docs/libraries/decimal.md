@@ -126,14 +126,6 @@ count), so `convert.toString` of any Decimal parses back. 5^4^3^2
 (`decimal.pow(5, 262144)`, 183,231 digits) fits on the default build, where
 printing or parsing a value at the cap takes about 0.3 s.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| --- | --- | --- |
-| `decimal.toString(d)` | `convert.toString(d)` or `%v` (identical text); for an `int` or `string` operand, `convert.toString(decimal.from(x))` | 0.29.0 |
-
 ## Not here
 
 Square roots, logarithms and other irrational functions (no finite decimal

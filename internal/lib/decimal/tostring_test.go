@@ -13,16 +13,16 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// TestToStringReplacements (M29.48): decimal.toString (deprecated) and its
-// replacements convert.toString and %v render every Decimal identically.
-func TestToStringReplacements(t *testing.T) {
+// TestToString: convert.toString and %v render every Decimal identically, in
+// its exact digits; decimal.toString is gone in 0.29.0.
+func TestToString(t *testing.T) {
 	prog, err := parser.Parse(`
 use io; use convert; use decimal;
 for (def s in ["0", "-0.00", "1.50", "123456789012345678901234567890.000000001", "-7e-30", "1e25"]) {
     def d as decimal.Decimal init decimal.from($s);
-    def a as string init decimal.toString($d);
-    if ($a != convert.toString($d) or $a != io.sprintf("%v", $d)) {
-        io.printf("differ: %s %s %s\n", $a, convert.toString($d), io.sprintf("%v", $d));
+    def a as string init convert.toString($d);
+    if ($a != io.sprintf("%v", $d)) {
+        io.printf("differ: %s %s\n", $a, io.sprintf("%v", $d));
     }
     io.printf("%s;", $a);
 }
@@ -41,5 +41,8 @@ for (def s in ["0", "-0.00", "1.50", "123456789012345678901234567890.000000001",
 	}
 	if got, want := buf.String(), "0;0.00;1.50;123456789012345678901234567890.000000001;-0.000000000000000000000000000007;10000000000000000000000000;"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
+	}
+	if in.LookupNamespacedBuiltin(LibraryName, "toString") != nil {
+		t.Error("decimal.toString is still registered")
 	}
 }

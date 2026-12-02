@@ -60,7 +60,6 @@ func Install(in *interpreter.Interpreter) {
 	reg("sign", info("sign", func(d dec) Value { return interpreter.IntVal(int64(d.coef.Sign())) }))
 	reg("scale", info("scale", func(d dec) Value { return interpreter.IntVal(int64(d.scale)) }))
 	reg("isInteger", info("isInteger", func(d dec) Value { return interpreter.BoolVal(isInteger(d)) }))
-	reg("toString", info("toString", func(d dec) Value { return interpreter.StringVal(d.String()) }))
 	reg("toInt", toIntFn)
 	reg("toFloat", toFloatFn)
 }
