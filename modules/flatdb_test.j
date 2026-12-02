@@ -255,7 +255,7 @@ func testLockWithUsesCallerBound() {
     def t0 as time.Time init time.now();
     def msg as string init "";
     try {
-        lockWith($path, 60);
+        lockWith($path, Options{maxBytes: 0, waitMs: 60});
     } catch (e) {
         $msg = $e.message;
     }
@@ -264,14 +264,15 @@ func testLockWithUsesCallerBound() {
     testing.assertTrue($took >= 60 and $took < LOCK_WAIT_MS);
     $msg = "";
     try {
-        lockWith($path, 0); # held: fails at once
+        lockWith($path, Options{maxBytes: 0, waitMs: 1}); # held: fails almost at once
     } catch (e) {
         $msg = $e.message;
     }
-    testing.assertTrue(strings.contains($msg, "within 0ms"));
+    testing.assertTrue(strings.contains($msg, "within 1ms"));
     unlock($lk);
-    unlock(lockWith($path, 0)); # free: taken on the first try
-    testing.assertThrowsArgs("lockWith", [$path, -1], "flatdb");
+    unlock(lockWith($path, Options{maxBytes: 0, waitMs: 1})); # free: taken on the first try
+    testing.assertThrowsArgs("lockWith", [$path, Options{maxBytes: 0, waitMs: -1}], "flatdb");
+    testing.assertThrowsArgs("lockWith", [$path, Options{maxBytes: -1, waitMs: 0}], "flatdb");
 }
 
 func testDanglingSymlinkLockPathIsNamed() {
@@ -446,15 +447,25 @@ func testUpdateWithTakesTheCallerBound() {
     def lk as Lock init lock($path);
     def threw as bool init false;
     try {
-        updateWith($path, 0, incrementCount);
+        updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1});
     } catch (e) {
         $threw = true;
-        testing.assertContains($e.message, "within 0ms");
+        testing.assertContains($e.message, "within 1ms");
     }
     testing.assertTrue($threw);
     unlock($lk);
-    updateWith($path, 0, incrementCount);
+    updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1});
     testing.assertEqual(json.asInt(get(open($path), "/count")), 1);
+    # the cap applies to the store opened under the lock
+    def capped as bool init false;
+    try {
+        updateWith($path, incrementCount, Options{maxBytes: 2, waitMs: 0});
+    } catch (e) {
+        $capped = true;
+        testing.assertEqual($e.kind, "limit");
+    }
+    testing.assertTrue($capped);
+    testing.assertFalse(fs.exists($path + ".lock")); # released on the error path
     fs.remove($path);
 }
 
@@ -543,10 +554,12 @@ func testGetOrFallsBackOnlyWhenMissing() {
 func testOpenWithEnforcesTheCap() {
     def path as string init scratchStore("cap");
     fs.writeString($path, '{"n":12345}');
-    testing.assertEqual(json.asInt(get(openWith($path, 11), "/n")), 12345);
+    testing.assertEqual(
+        json.asInt(get(openWith($path, Options{maxBytes: 11, waitMs: 0}), "/n")),
+        12345);
     def threw as bool init false;
     try {
-        openWith($path, 10);
+        openWith($path, Options{maxBytes: 10, waitMs: 0});
     } catch (e) {
         $threw = true;
         # a reached cap is the generic kind "limit" (it was "flatdb")
@@ -555,22 +568,38 @@ func testOpenWithEnforcesTheCap() {
     }
     testing.assertTrue($threw);
     # the version matches open's, so the store saves normally
-    save(set(openWith($path, 100), "/m", json.decode("1")));
+    save(set(openWith($path, Options{maxBytes: 100, waitMs: 0}), "/m", json.decode("1")));
     testing.assertEqual(json.asInt(get(open($path), "/m")), 1);
-    testing.assertEqual(length(openWith(scratchStore("capmissing"), 1), ""), 0);
+    testing.assertEqual(
+        length(openWith(scratchStore("capmissing"), Options{maxBytes: 1, waitMs: 0}), ""),
+        0);
     fs.remove($path);
 }
 
-func testOpenWithRefusesANonPositiveCap() {
+func testOpenWithRefusesANegativeCap() {
     def threw as bool init false;
     try {
-        openWith(scratchStore("capzero"), 0);
+        openWith(scratchStore("capneg"), Options{maxBytes: -1, waitMs: 0});
     } catch (e) {
         $threw = true;
         testing.assertEqual($e.kind, "flatdb");
-        testing.assertContains($e.message, "must be > 0");
+        testing.assertContains($e.message, "must be >= 0");
     }
     testing.assertTrue($threw);
+}
+
+# The zero Options (and math.MAX_INT) is open's: no cap of the store's own.
+func testOpenWithZeroOptionsIsOpen() {
+    def path as string init scratchStore("capzero");
+    fs.writeString($path, '{"n":12345}');
+    def o as Options;
+    def a as DB init openWith($path, $o);
+    def b as DB init open($path);
+    testing.assertEqual(json.asInt(get($a, "/n")), 12345);
+    testing.assertEqual($a.version, $b.version);
+    $o.maxBytes = math.MAX_INT;
+    testing.assertEqual(json.asInt(get(openWith($path, $o), "/n")), 12345);
+    fs.remove($path);
 }
 
 # --- the save lock ---------------------------------------------------------

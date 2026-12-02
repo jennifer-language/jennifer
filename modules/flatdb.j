@@ -40,6 +40,7 @@ use convert;
 use hash;
 use encoding;
 use path;
+use math;
 
 # Advisory-lock tuning for `lock` / `update`: how long to wait for a contended
 # lock, how often to retry while waiting, and when a lock left by a crashed
@@ -100,6 +101,47 @@ export def struct SaveOptions {
 };
 
 /**
+ * How `openWith`, `lockWith` and `updateWith` read and lock a store. The zero
+ * value is what `open`, `lock` and `update` do. `openWith` reads only
+ * `maxBytes`, `lockWith` only `waitMs`, `updateWith` both (its open is under
+ * the lock); a negative field throws "flatdb" in all three.
+ * @field maxBytes {int} the largest file accepted, in bytes (0 = no cap of the store's own, only `fs`'s whole-file limit as for `open`; `math.MAX_INT` the same)
+ * @field waitMs {int} how long to wait for a held lock, in milliseconds (0 = the 5000 default; `math.MAX_INT` = wait as long as it takes)
+ * @example
+ * def db as flatdb.DB init flatdb.openWith("upload.json", flatdb.Options{maxBytes: 1048576, waitMs: 0});
+ */
+export def struct Options {
+    maxBytes as int,
+    waitMs as int
+};
+
+# checkOptions refuses a negative Options field, naming the function.
+func checkOptions(fn as string, o as Options) {
+    if ($o.maxBytes < 0) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.{$fn}: Options.maxBytes must be >= 0 " +
+                "(0 = no cap of its own, math.MAX_INT the same), got {$o.maxBytes}"
+        };
+    }
+    if ($o.waitMs < 0) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.{$fn}: Options.waitMs must be >= 0 " +
+                "(0 = the 5000 default, math.MAX_INT = no bound), got {$o.waitMs}"
+        };
+    }
+}
+
+# waitOf resolves Options.waitMs: 0 is the default.
+func waitOf(o as Options) {
+    if ($o.waitMs == 0) {
+        return LOCK_WAIT_MS;
+    }
+    return $o.waitMs;
+}
+
+/**
  * The options `save` uses: compact JSON, no backup.
  * @return {SaveOptions} the defaults
  */
@@ -109,11 +151,18 @@ export func saveDefaults() {
 
 /**
  * Load the JSON document at path into a DB. A missing file yields an empty
- * document (an empty object), so open never fails on a first run.
+ * document (an empty object), so open never fails on a first run. It is
+ * `openWith` with the zero `Options`.
  * @param path {string} the backing file path
  * @return {DB} the loaded store
  */
 export func open(path as string) {
+    def o as Options;
+    return openWith($path, $o);
+}
+
+# openWhole reads the whole file, as `fs.readString` caps it.
+func openWhole(path as string) {
     def text as string init "";
     def found as bool init fs.exists($path);
     if ($found) {
@@ -123,24 +172,22 @@ export func open(path as string) {
 }
 
 /**
- * `open` with a size cap: refuse a file larger than `maxBytes` before decoding
- * it, for a store whose size another party controls (an upload directory, a
- * shared volume). At most `maxBytes + 1` bytes are ever read, however large the
- * file is or grows while being read. A missing file is an empty store, as for
- * `open`.
+ * `open` with a size cap (`Options.maxBytes`): refuse a file larger than the
+ * cap before decoding it, for a store whose size another party controls (an
+ * upload directory, a shared volume). At most `maxBytes + 1` bytes are ever
+ * read, however large the file is or grows while being read. A missing file is
+ * an empty store, as for `open`. `Options.waitMs` is not used.
  * @param path {string} the backing file path
- * @param maxBytes {int} the largest file accepted, in bytes (> 0)
+ * @param o {Options} the cap (the zero value: what `open` does)
  * @return {DB} the loaded store
  * @throws {Error} kind "limit" if the file is larger than `maxBytes`; kind
- *   "flatdb" if `maxBytes` is not positive; the `fs` / `json` errors `open`
- *   throws
+ *   "flatdb" for a negative field; the `fs` / `json` errors `open` throws
  */
-export func openWith(path as string, maxBytes as int) {
-    if ($maxBytes <= 0) {
-        throw Error{
-            kind: "flatdb",
-            message: "flatdb.openWith: maxBytes must be > 0, got {$maxBytes}"
-        };
+export func openWith(path as string, o as Options) {
+    checkOptions("openWith", $o);
+    def maxBytes as int init $o.maxBytes;
+    if ($maxBytes == 0 or $maxBytes == math.MAX_INT) {
+        return openWhole($path);
     }
     if (not fs.exists($path)) {
         return loaded($path, false, "");
@@ -724,7 +771,8 @@ func createWithoutHolder(lockPath as string, holder as string, who as string) {
  * `spawn`ed tasks. A lock leaked by a crashed writer is broken after
  * `LOCK_STALE_SECONDS`. Pair with `unlock` - or, better, use `update`, which
  * brackets the whole read-modify-write and releases on every path.
- * `LOCK_WAIT_MS` is 5000 (5 s); `lockWith` takes a different bound.
+ * `LOCK_WAIT_MS` is 5000 (5 s); `lockWith` takes a different bound. It is
+ * `lockWith` with the zero `Options`.
  * @param dbPath {string} the store's backing file path
  * @return {Lock} the held lock (pass to unlock)
  * @throws {Error} kind "flatdb" if the lock cannot be taken within LOCK_WAIT_MS, or
@@ -732,24 +780,25 @@ func createWithoutHolder(lockPath as string, holder as string, who as string) {
  *   missing directory, a read-only mount, no write permission)
  */
 export func lock(dbPath as string) {
-    return lockWith($dbPath, LOCK_WAIT_MS);
+    def o as Options;
+    return lockWith($dbPath, $o);
 }
 
 /**
  * `lock` with the caller's own wait bound: block (with a short poll) for at most
- * `waitMs` milliseconds for a contended lock. `0` tries once and fails at once if
- * the lock is held; a long bound lets a writer queue behind a slow one.
+ * `Options.waitMs` milliseconds for a contended lock (0 = the 5000 default,
+ * `math.MAX_INT` = until it is free). `1` tries about once and fails almost at
+ * once if the lock is held; a long bound lets a writer queue behind a slow one.
+ * `Options.maxBytes` is not used.
  * @param dbPath {string} the store's backing file path
- * @param waitMs {int} how long to wait for a held lock, in milliseconds (>= 0)
+ * @param o {Options} the wait bound (the zero value: what `lock` does)
  * @return {Lock} the held lock (pass to unlock)
- * @throws {Error} kind "flatdb" if `waitMs` is negative, if the lock cannot be
+ * @throws {Error} kind "flatdb" for a negative field, if the lock cannot be
  *   taken within `waitMs`, or at once if the lock file cannot be created at all
  */
-export func lockWith(dbPath as string, waitMs as int) {
-    if ($waitMs < 0) {
-        throw Error{kind: "flatdb", message: "flatdb.lockWith: waitMs must be >= 0, got {$waitMs}"};
-    }
-    return acquire($dbPath + ".lock", $waitMs, LOCK_STALE_SECONDS, "flatdb.lock");
+export func lockWith(dbPath as string, o as Options) {
+    checkOptions("lockWith", $o);
+    return acquire($dbPath + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
 }
 
 # acquire takes the lock file at lockPath, polling for at most waitMs, and breaks
@@ -832,21 +881,26 @@ export func unlock(lk as Lock) {
  *   returns a DB bound to another file, or on a write failure
  */
 export func update(path as string, transform as func) {
-    return updateWith($path, LOCK_WAIT_MS, $transform);
+    def o as Options;
+    return updateWith($path, $transform, $o);
 }
 
 /**
- * `update` with the caller's own lock wait bound, as `lockWith` takes it.
+ * `update` with the caller's own lock wait bound (`Options.waitMs`, as
+ * `lockWith` takes it) and size cap on the store it opens under the lock
+ * (`Options.maxBytes`, as `openWith` takes it).
  * @param path {string} the store's backing file path
- * @param waitMs {int} how long to wait for a held lock, in milliseconds (>= 0)
  * @param transform {func} func(db as DB) -> DB, the edit to apply under the lock
+ * @param o {Options} the wait bound and size cap (the zero value: what `update` does)
  * @return {DB} the saved DB (its version is the freshly-written file's)
- * @throws {Error} kind "flatdb" as `update`, and if `waitMs` is negative
+ * @throws {Error} kind "flatdb" as `update`, and for a negative field; kind
+ *   "limit" for a store over `maxBytes`
  */
-export func updateWith(path as string, waitMs as int, transform as func) {
-    def lk as Lock init lockWith($path, $waitMs);
+export func updateWith(path as string, transform as func, o as Options) {
+    checkOptions("updateWith", $o);
+    def lk as Lock init lockWith($path, $o);
     defer unlock($lk);
-    def db as DB init open($path);
+    def db as DB init openWith($path, $o);
     def edited as DB init $transform($db);
     # The lock covers `path` only. A transform that returned a DB from `saveAs`
     # or `openString` would have it write another file unlocked, or none.

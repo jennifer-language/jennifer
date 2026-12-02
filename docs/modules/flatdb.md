@@ -52,7 +52,7 @@ only side effect.
 | Call | Returns | |
 | ---- | ------- | - |
 | `flatdb.open(path)` | `DB` | Load the file (an **empty** store if it's absent, so first run never fails). |
-| `flatdb.openWith(path, maxBytes)` | `DB` | `open`, refusing a file over `maxBytes` (kind `"limit"`; a `maxBytes` below 1 is kind `"flatdb"`) before decoding it; at most `maxBytes + 1` bytes are read. For a file another party controls. |
+| `flatdb.openWith(path, flatdb.Options)` | `DB` | `open`, refusing a file over `Options.maxBytes` (kind `"limit"`) before decoding it; at most `maxBytes + 1` bytes are read. For a file another party controls. |
 | `flatdb.openString(text)` | `DB` | Load from an in-memory JSON string - a **read-only** DB with no backing file (`save` throws). For a store fetched over the network or embedded in the program. |
 | `flatdb.get(db, pointer)` | `json.Value` | The sub-document at a JSON Pointer (`""` = the whole document). |
 | `flatdb.getOr(db, pointer, fallback)` | `json.Value` | The node at the pointer, or `fallback` when nothing is there (a malformed pointer still throws). |
@@ -66,9 +66,17 @@ only side effect.
 | `flatdb.saveWith(db, opts)` | `DB` | `save` with `SaveOptions`: `pretty` (indented JSON) and `backup` (keep the previous content as `<path>.bak`). Start from `flatdb.saveDefaults()`. |
 | `flatdb.saveAs(db, path)` | `DB` | Write the document to `path` and return a **fresh DB bound to `path`** (`db` unchanged). First dump for an `openString` DB, or a copy / new version of an on-disk one. |
 | `flatdb.update(path, transform)` | `DB` | **Locked** read-modify-write: take the lock, open the current doc, apply `transform` (a `func(db as DB) -> DB`), save, release (via `defer`). The safe path when concurrent writers may touch one store - no lost update. |
-| `flatdb.updateWith(path, waitMs, transform)` | `DB` | `update` with your own lock wait bound in milliseconds. |
+| `flatdb.updateWith(path, transform, flatdb.Options)` | `DB` | `update` with your own lock wait bound (`waitMs`) and a size cap on the store it opens (`maxBytes`). |
 | `flatdb.lock(dbPath)` / `flatdb.unlock(lk)` | `Lock` / `null` | The raw advisory lock (cross-process, over `fs.writeNew`) behind `update`, for a multi-step transaction. Waits up to 5 s for a held lock. Prefer `update`. |
-| `flatdb.lockWith(dbPath, waitMs)` | `Lock` | `lock` with your own wait bound in milliseconds (`0` = try once); for a writer that must queue behind a slow one. |
+| `flatdb.lockWith(dbPath, flatdb.Options)` | `Lock` | `lock` with your own wait bound (`Options.waitMs`; `1` tries about once); for a writer that must queue behind a slow one. |
+
+`Options` is shared by the three `With` calls; its zero value is what `open`,
+`lock` and `update` do. A negative field throws `"flatdb"` in each of them.
+
+| `Options` field | Default | Read by | |
+| --------------- | ------- | ------- | - |
+| `maxBytes` | `0`: no cap of its own (`fs`'s whole-file limit, as for `open`) | `openWith`, `updateWith` | the largest file accepted, in bytes; `math.MAX_INT` = the same as `0` |
+| `waitMs` | `0`: 5000 | `lockWith`, `updateWith` | how long to wait for a held lock, in milliseconds; `math.MAX_INT` = until it is free |
 
 `value` is any JSON value - a `json.Value`. Build objects and lists with
 `json.map()` / `json.list()` (then `json.set` / `json.append` into them), and
