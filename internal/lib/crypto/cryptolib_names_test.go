@@ -20,6 +20,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -66,20 +67,19 @@ func TestRSASignNamesRoundTrip(t *testing.T) {
 	}
 }
 
-// The deprecated "rsa-sha*" names are "rsa-pkcs1-sha*": PKCS#1 v1.5 is
-// deterministic, so both names give the same bytes.
-func TestRSAOldNamesArePKCS1(t *testing.T) {
+// The former "rsa-sha*" names are refused by sign and verify, naming the
+// "rsa-pkcs1-sha*" name that replaces each.
+func TestRSAOldNamesRefused(t *testing.T) {
 	pub, priv := genKeypair(t, "rsa2048")
-	msg := []byte("same bytes")
+	msg := []byte("m")
 	for _, bits := range []string{"256", "384", "512"} {
 		old, now := "rsa-sha"+bits, "rsa-pkcs1-sha"+bits
-		a, b := signWith(t, old, msg, priv), signWith(t, now, msg, priv)
-		if !bytes.Equal(a, b) {
-			t.Errorf("%s and %s sign differently", old, now)
-		}
-		if !verifyWith(t, old, msg, b, pub) || !verifyWith(t, now, msg, a, pub) {
-			t.Errorf("%s and %s do not verify each other", old, now)
-		}
+		want := fmt.Sprintf("unknown algorithm %q; use %q", old, now)
+		_, err := signFn(noCtx, []interpreter.Value{strArg(old), bytesArg(msg), bytesArg(priv)})
+		wantErr(t, "sign "+old, err, "crypto.sign: "+want)
+		sig := signWith(t, now, msg, priv)
+		_, err = verifyFn(noCtx, []interpreter.Value{strArg(old), bytesArg(msg), bytesArg(sig), bytesArg(pub)})
+		wantErr(t, "verify "+old, err, "crypto.verify: "+want)
 	}
 }
 
@@ -143,8 +143,9 @@ func TestJwkToPemBytesVerify(t *testing.T) {
 	}
 }
 
-// A bytes password and the deprecated string one are the same password.
-func TestPasswordBytesAndString(t *testing.T) {
+// A password is bytes, text or not; a string is refused, naming the
+// conversion.
+func TestPasswordBytesOnly(t *testing.T) {
 	const pw = "correct horse battery staple"
 	hashWith := func(v interpreter.Value) string {
 		h, err := hashPasswordFn(noCtx, []interpreter.Value{strArg("argon2id"), v})
@@ -160,23 +161,26 @@ func TestPasswordBytesAndString(t *testing.T) {
 		}
 		return ok.Bool()
 	}
-	fromBytes, fromString := hashWith(bytesArg([]byte(pw))), hashWith(strArg(pw))
-	for _, stored := range []string{fromBytes, fromString} {
-		if !check(bytesArg([]byte(pw)), stored) || !check(strArg(pw), stored) {
-			t.Errorf("bytes and string password disagree on %s", stored)
-		}
-		if check(bytesArg([]byte(pw+"!")), stored) {
-			t.Error("a wrong password verified")
-		}
+	stored := hashWith(bytesArg([]byte(pw)))
+	if !check(bytesArg([]byte(pw)), stored) {
+		t.Error("the right password does not verify")
+	}
+	if check(bytesArg([]byte(pw+"!")), stored) {
+		t.Error("a wrong password verified")
 	}
 	// A password need not be text.
 	raw := []byte{0xff, 0x00, 0xfe}
 	if !check(bytesArg(raw), hashWith(bytesArg(raw))) {
 		t.Error("non-UTF-8 bytes password does not verify")
 	}
-	_, err := hashPasswordFn(noCtx, []interpreter.Value{strArg("argon2id"), interpreter.IntVal(1)})
+	const conv = `got string; pass encoding.encode("utf-8", password)`
+	_, err := hashPasswordFn(noCtx, []interpreter.Value{strArg("argon2id"), strArg(pw)})
+	wantErr(t, "string password", err, "crypto.hashPassword: password must be bytes, "+conv)
+	_, err = verifyPasswordFn(noCtx, []interpreter.Value{strArg(pw), strArg(stored)})
+	wantErr(t, "string password", err, "crypto.verifyPassword: password must be bytes, "+conv)
+	_, err = hashPasswordFn(noCtx, []interpreter.Value{strArg("argon2id"), interpreter.IntVal(1)})
 	wantErr(t, "int password", err, "crypto.hashPassword: password must be bytes, got int")
-	_, err = verifyPasswordFn(noCtx, []interpreter.Value{interpreter.IntVal(1), strArg(fromBytes)})
+	_, err = verifyPasswordFn(noCtx, []interpreter.Value{interpreter.IntVal(1), strArg(stored)})
 	wantErr(t, "int password", err, "crypto.verifyPassword: password must be bytes, got int")
 }
 

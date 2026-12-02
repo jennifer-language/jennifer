@@ -272,7 +272,7 @@ func TestKatEd25519(t *testing.T) {
 func TestKatRSASignatures(t *testing.T) {
 	priv, pub, msg := opFile(t, "rsa.pem"), opFile(t, "rsa.pub"), opFile(t, "msg")
 	for _, h := range []string{"sha256", "sha384", "sha512"} {
-		algo := "rsa-" + h
+		algo := "rsa-pkcs1-" + h
 		// PKCS#1 v1.5 is deterministic: Go must produce OpenSSL's exact bytes.
 		want := opFile(t, "rsa-"+h+".sig")
 		got := opCall(t, signFn, opStr(algo), opBytes(msg), opBytes(priv)).Bytes()
@@ -285,8 +285,8 @@ func TestKatRSASignatures(t *testing.T) {
 	}
 	// The hash is part of the name: a sha256 signature does not verify as sha384.
 	sig := opFile(t, "rsa-sha256.sig")
-	if opCall(t, verifyFn, opStr("rsa-sha384"), opBytes(msg), opBytes(sig), opBytes(pub)).Bool() {
-		t.Error("rsa-sha256 signature verified as rsa-sha384")
+	if opCall(t, verifyFn, opStr("rsa-pkcs1-sha384"), opBytes(msg), opBytes(sig), opBytes(pub)).Bool() {
+		t.Error("rsa-pkcs1-sha256 signature verified as rsa-pkcs1-sha384")
 	}
 }
 
@@ -315,10 +315,10 @@ func TestKatECDSASignatures(t *testing.T) {
 
 func TestSignRejectsWrongKeyType(t *testing.T) {
 	msg := []byte("m")
-	opErr(t, "could not parse an RSA private key", signFn, opStr("rsa-sha256"), opBytes(msg), opBytes(opFile(t, "ec256.pem")))
+	opErr(t, "could not parse an RSA private key", signFn, opStr("rsa-pkcs1-sha256"), opBytes(msg), opBytes(opFile(t, "ec256.pem")))
 	opErr(t, "non-ECDSA private key", signFn, opStr("ecdsa-sha256"), opBytes(msg), opBytes(opFile(t, "rsa.pem")))
 	opErr(t, "ed25519 private key is 64 raw bytes", signFn, opStr("ed25519"), opBytes(msg), opBytes(opFile(t, "rsa.pem")))
-	opErr(t, "key is not valid PEM", signFn, opStr("rsa-sha256"), opBytes(msg), opBytes(make([]byte, 64)))
+	opErr(t, "key is not valid PEM", signFn, opStr("rsa-pkcs1-sha256"), opBytes(msg), opBytes(make([]byte, 64)))
 	opErr(t, `unknown algorithm "rs256"`, signFn, opStr("rs256"), opBytes(msg), opBytes(nil))
 	opErr(t, `unknown algorithm "hmac-sha256"`, verifyFn, opStr("hmac-sha256"), opBytes(msg), opBytes(nil), opBytes(nil))
 }

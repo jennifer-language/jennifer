@@ -43,14 +43,8 @@ default, and every unknown-name list tags it `(weak)`:
 md5 is not offered for key derivation at all; [`hash`](hash.md) keeps it (and
 sha1), tagged non-cryptographic, for checksums.
 
-**Deprecated forms** run as before and are left out of the unknown-name
-lists; lint L301 reports a literal deprecated name and a password whose
-static type is `string`. They are removed in 0.29.0:
-
-| Deprecated | Use |
-| --- | --- |
-| `sign` / `verify` `"rsa-sha256"` / `"rsa-sha384"` / `"rsa-sha512"` | `"rsa-pkcs1-sha256"` / `"rsa-pkcs1-sha384"` / `"rsa-pkcs1-sha512"` (the same signature) |
-| a `string` password to `hashPassword` / `verifyPassword` | `bytes`: `encoding.encode("utf-8", password)` |
+`sign` / `verify` refuse `"rsa-sha256"` / `"rsa-sha384"` / `"rsa-sha512"`,
+naming the `"rsa-pkcs1-sha*"` name that replaces each (the same signature).
 
 Most of this is Go's standard library. ChaCha20-Poly1305, the sealed box,
 password hashing and the Argon2id / scrypt KDFs come from
@@ -190,8 +184,8 @@ or a fast digest of it.
 
 The password is `bytes`, as `deriveKey`'s secret is: the program decides how
 text becomes bytes (`encoding.encode("utf-8", input)`, normalised first if
-it has to match another system's hashes). A `string` password is its UTF-8
-bytes; it is deprecated (L301) and refused from 0.29.0.
+it has to match another system's hashes). A `string` password is a
+`"runtime"` error.
 
 | `algo` | Hash | Parameters |
 | --- | --- | --- |

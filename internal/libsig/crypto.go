@@ -22,8 +22,8 @@ encapsulate(string, bytes) crypto.Encapsulation
 decapsulate(string, bytes, bytes) bytes
 wrap(string, bytes, bytes) bytes
 unwrap(string, bytes, bytes) bytes
-hashPassword(string, bytes|string) string
-verifyPassword(bytes|string, string) bool
+hashPassword(string, bytes) string
+verifyPassword(bytes, string) bool
 mtweiKeygen() crypto.Keypair
 mtweiId(string, string, bytes) bytes
 mtweiClientKey(bytes, bytes, bytes, bytes) bytes

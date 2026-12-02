@@ -189,16 +189,15 @@ var passwordAlgos = []string{"argon2id", "bcrypt", "scrypt"}
 var b64 = base64.RawStdEncoding
 
 // passwordBytes is a password argument: bytes, like deriveKey's secret. A
-// string is its UTF-8 bytes; it is deprecated (lint L301) and refused from
-// 0.29.0.
-func passwordBytes(v interpreter.Value) ([]byte, bool) {
+// string is refused with the call that converts it.
+func passwordBytes(fn string, v interpreter.Value) ([]byte, error) {
 	switch v.Kind {
 	case interpreter.KindBytes:
-		return v.Bytes(), true
+		return v.Bytes(), nil
 	case interpreter.KindString:
-		return []byte(v.Str()), true
+		return nil, fmt.Errorf(`crypto.%s: password must be bytes, got string; pass encoding.encode("utf-8", password)`, fn)
 	}
-	return nil, false
+	return nil, fmt.Errorf("crypto.%s: password must be bytes, got %s", fn, v.Kind)
 }
 
 // hashPasswordFn implements crypto.hashPassword(algo, password) -> string: a
@@ -208,9 +207,9 @@ func hashPasswordFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 	if len(args) != 2 || args[0].Kind != interpreter.KindString {
 		return interpreter.Null(), fmt.Errorf("crypto.hashPassword expects (algo as string, password as bytes)")
 	}
-	pw, ok := passwordBytes(args[1])
-	if !ok {
-		return interpreter.Null(), fmt.Errorf("crypto.hashPassword: password must be bytes, got %s", args[1].Kind)
+	pw, err := passwordBytes("hashPassword", args[1])
+	if err != nil {
+		return interpreter.Null(), err
 	}
 	algo := args[0].Str()
 	switch algo {
@@ -251,9 +250,9 @@ func verifyPasswordFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (inter
 	if len(args) != 2 || args[1].Kind != interpreter.KindString {
 		return interpreter.Null(), fmt.Errorf("crypto.verifyPassword expects (password as bytes, hash as string)")
 	}
-	pw, ok := passwordBytes(args[0])
-	if !ok {
-		return interpreter.Null(), fmt.Errorf("crypto.verifyPassword: password must be bytes, got %s", args[0].Kind)
+	pw, err := passwordBytes("verifyPassword", args[0])
+	if err != nil {
+		return interpreter.Null(), err
 	}
 	stored := args[1].Str()
 	switch {

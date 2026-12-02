@@ -163,9 +163,9 @@ func TestHashPasswordRoundTrip(t *testing.T) {
 			t.Errorf("%s: wrong password %v, %v", algo, ok, err)
 		}
 	}
-	_, err := hashPasswordFn(noCtx, []interpreter.Value{strArg("bcrypt"), strArg(strings.Repeat("x", 73))})
+	_, err := hashPasswordFn(noCtx, []interpreter.Value{strArg("bcrypt"), bytesArg([]byte(strings.Repeat("x", 73)))})
 	wantErr(t, "long bcrypt", err, "at most 72 bytes")
-	_, err = hashPasswordFn(noCtx, []interpreter.Value{strArg("md5"), strArg("x")})
+	_, err = hashPasswordFn(noCtx, []interpreter.Value{strArg("md5"), bytesArg([]byte("x"))})
 	wantErr(t, "unknown", err, `known: "argon2id", "bcrypt", "scrypt"`)
 }
 

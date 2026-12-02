@@ -82,7 +82,7 @@ func pemVerify(algo string, msg, sig, pub []byte) (interpreter.Value, error) {
 func TestRSASignVerifyRoundTrip(t *testing.T) {
 	priv, pub := rsaKeyPEMs(t)
 	msg := []byte("the quick brown fox")
-	for _, algo := range []string{"rsa-sha256", "rsa-sha384", "rsa-sha512"} {
+	for _, algo := range []string{"rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512"} {
 		sv, se := pemSign(algo, msg, priv)
 		sig := mustBytes(t, sv, se)
 		if len(sig) != 256 { // 2048-bit key -> 256-byte signature
@@ -98,9 +98,9 @@ func TestRSASignVerifyRoundTrip(t *testing.T) {
 			t.Errorf("%s: tampered message verified", algo)
 		}
 		// Nor under another hash: the algorithm name binds the digest.
-		other := "rsa-sha256"
+		other := "rsa-pkcs1-sha256"
 		if algo == other {
-			other = "rsa-sha512"
+			other = "rsa-pkcs1-sha512"
 		}
 		mism, err := pemVerify(other, msg, sig, pub)
 		if err != nil || mism.Bool() {
@@ -219,8 +219,8 @@ func TestRSAKeypairAndPublicKey(t *testing.T) {
 		t.Errorf("publicKey = %s (err %v), want the keypair's %s", pv.Bytes(), err, pub)
 	}
 	// The pair works together.
-	sv, se := pemSign("rsa-sha256", []byte("m"), priv)
-	if v, err := pemVerify("rsa-sha256", []byte("m"), mustBytes(t, sv, se), pub); err != nil || !v.Bool() {
+	sv, se := pemSign("rsa-pkcs1-sha256", []byte("m"), priv)
+	if v, err := pemVerify("rsa-pkcs1-sha256", []byte("m"), mustBytes(t, sv, se), pub); err != nil || !v.Bool() {
 		t.Errorf("keypair's halves do not sign / verify together (err %v)", err)
 	}
 	// A key of the wrong size or type for the name is an error.
@@ -240,12 +240,12 @@ func TestAsymRejectsBadInput(t *testing.T) {
 	ecPriv, ecPub := ecKeyPEMs(t)
 	msg := []byte("m")
 	// Non-PEM key is an error.
-	_, err := pemSign("rsa-sha256", msg, []byte("not pem"))
-	wantErr(t, "rsa-sha256 non-PEM key", err, "not valid PEM")
+	_, err := pemSign("rsa-pkcs1-sha256", msg, []byte("not pem"))
+	wantErr(t, "rsa-pkcs1-sha256 non-PEM key", err, "not valid PEM")
 	_, err = pemSign("ecdsa-sha256", msg, []byte("not pem"))
 	wantErr(t, "ecdsa-sha256 non-PEM key", err, "not valid PEM")
-	_, err = pemVerify("rsa-sha256", msg, make([]byte, 256), []byte("not pem"))
-	wantErr(t, "rsa-sha256 verify non-PEM key", err, "not valid PEM")
+	_, err = pemVerify("rsa-pkcs1-sha256", msg, make([]byte, 256), []byte("not pem"))
+	wantErr(t, "rsa-pkcs1-sha256 verify non-PEM key", err, "not valid PEM")
 	// Unknown algorithm is an error (the bare hash names of the old rsaSign
 	// are not algorithms of sign).
 	for _, algo := range []string{"rsa-md5", "sha256", "rs256"} {
@@ -253,17 +253,17 @@ func TestAsymRejectsBadInput(t *testing.T) {
 		wantErr(t, "sign "+algo, err, "unknown algorithm")
 	}
 	// A key of the other family is rejected, not misused.
-	_, err = pemSign("rsa-sha256", msg, ecPriv)
-	wantErr(t, "rsa-sha256 with an EC private key", err, "crypto.sign")
+	_, err = pemSign("rsa-pkcs1-sha256", msg, ecPriv)
+	wantErr(t, "rsa-pkcs1-sha256 with an EC private key", err, "crypto.sign")
 	_, err = pemSign("ecdsa-sha256", msg, priv)
 	wantErr(t, "ecdsa-sha256 with an RSA private key", err, "non-ECDSA private key")
-	_, err = pemVerify("rsa-sha256", msg, make([]byte, 256), ecPub)
-	wantErr(t, "rsa-sha256 verify with an EC public key", err, "non-RSA public key")
+	_, err = pemVerify("rsa-pkcs1-sha256", msg, make([]byte, 256), ecPub)
+	wantErr(t, "rsa-pkcs1-sha256 verify with an EC public key", err, "non-RSA public key")
 	_, err = pemVerify("ecdsa-sha256", msg, make([]byte, 64), pub)
 	wantErr(t, "ecdsa-sha256 verify with an RSA public key", err, "non-ECDSA public key")
 	// An Ed25519-style raw key is not a PEM key.
-	_, err = pemSign("rsa-sha256", msg, make([]byte, 64))
-	wantErr(t, "rsa-sha256 with a raw key", err, "not valid PEM")
+	_, err = pemSign("rsa-pkcs1-sha256", msg, make([]byte, 64))
+	wantErr(t, "rsa-pkcs1-sha256 with a raw key", err, "not valid PEM")
 }
 
 // TestRSAVerifyRejectsOversizedModulus pins the maxRSABits cap on PEM keys: a
@@ -280,7 +280,7 @@ func TestRSAVerifyRejectsOversizedModulus(t *testing.T) {
 		"pkix":  {Type: "PUBLIC KEY", Bytes: pkix},
 		"pkcs1": {Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(pub)},
 	} {
-		_, err := pemVerify("rsa-sha256", []byte("msg"), make([]byte, len(n.Bytes())), pem.EncodeToMemory(block))
+		_, err := pemVerify("rsa-pkcs1-sha256", []byte("msg"), make([]byte, len(n.Bytes())), pem.EncodeToMemory(block))
 		if err == nil || !strings.Contains(err.Error(), "RSA modulus too large") {
 			t.Errorf("%s: err = %v, want modulus-too-large error", name, err)
 		}

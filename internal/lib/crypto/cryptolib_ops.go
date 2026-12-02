@@ -60,9 +60,8 @@ var weakAlgos = map[string]bool{
 	"rc4":           true, // PDF's standard security handler, revisions 2 to 4
 }
 
-// rsaSignNames maps the deprecated "rsa-sha*" names of sign / verify (removed
-// in 0.29.0, lint L301) to the names that replace them. They run as before and
-// are left out of every unknown-name list.
+// rsaSignNames maps the former "rsa-sha*" names of sign / verify to the names
+// that replace them: refused, with an error that names the replacement.
 var rsaSignNames = map[string]string{
 	"rsa-sha256": "rsa-pkcs1-sha256",
 	"rsa-sha384": "rsa-pkcs1-sha384",
@@ -86,12 +85,18 @@ func quoteList(names []string) string {
 	return strings.Join(q, ", ")
 }
 
+// signAlgoError is the error for a sign / verify name the operation does not
+// know; a former "rsa-sha*" name gets the name that replaces it.
+func signAlgoError(fn, algo string) error {
+	if now, old := rsaSignNames[algo]; old {
+		return fmt.Errorf("crypto.%s: unknown algorithm %q; use %q (the same PKCS#1 v1.5 signature)", fn, algo, now)
+	}
+	return unknownAlgo(fn, algo, signAlgos)
+}
+
 // rsaSignAlgo splits an RSA signature name into its hash and whether it is
 // RSASSA-PSS; ok is false for a name that is not one.
 func rsaSignAlgo(algo string) (hashName string, pss, ok bool) {
-	if n, old := rsaSignNames[algo]; old {
-		algo = n
-	}
 	switch algo {
 	case "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512":
 		return strings.TrimPrefix(algo, "rsa-pkcs1-"), false, true
@@ -383,7 +388,7 @@ func signFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	default:
 		hashName, pss, ok := rsaSignAlgo(algo)
 		if !ok {
-			return interpreter.Null(), unknownAlgo("sign", algo, signAlgos)
+			return interpreter.Null(), signAlgoError("sign", algo)
 		}
 		sig, err = rsaSign("sign", algo, hashName, pss, msg, key)
 	}
@@ -413,7 +418,7 @@ func verifyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	default:
 		hashName, pss, known := rsaSignAlgo(algo)
 		if !known {
-			return interpreter.Null(), unknownAlgo("verify", algo, signAlgos)
+			return interpreter.Null(), signAlgoError("verify", algo)
 		}
 		ok, err = rsaVerify("verify", algo, hashName, pss, msg, sig, key)
 	}
