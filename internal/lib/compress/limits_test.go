@@ -15,9 +15,9 @@ import (
 func TestUnpackMaxInt64Cap(t *testing.T) {
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		p := pack(t, str(algo), b("compress me, please"))
-		got := unpack(t, str(algo), p, interpreter.IntVal(math.MaxInt64))
-		if string(got.Bytes()) != "compress me, please" {
-			t.Fatalf("%s: got %q", algo, got.Bytes())
+		got, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), p, unpackOpts(math.MaxInt64)})
+		if err != nil || string(got.Bytes()) != "compress me, please" {
+			t.Fatalf("%s: got %q, %v", algo, got.Bytes(), err)
 		}
 	}
 }

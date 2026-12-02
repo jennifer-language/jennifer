@@ -7,7 +7,7 @@ func init() {
 	addDataKind("compress", "compress")
 	add("compress", `
 pack(string, bytes, string?) bytes
-unpack(string, bytes, int?) bytes
+unpack(string, bytes) bytes
 unpackWith(string, bytes, compress.UnpackOptions) bytes
 stream(string, string?) compress.Stream
 update(compress.Stream, bytes) null

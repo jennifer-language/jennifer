@@ -73,15 +73,6 @@ included) are kind `"compress"`.
 | `"closed"` | `update` / `finalize` on a finalized or discarded stream (`compress.update: stream 3 has already been finalized or discarded, or never existed`) |
 | `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` or a stream for `"lzw"`, `lateChange` for another `algo` |
 
-### Deprecated
-
-| Call | Instead | Removed |
-|---|---|---|
-| `compress.unpack(algo, b, maxBytes)` | `compress.unpackWith(algo, b, compress.UnpackOptions{maxBytes: ...})` | 0.29.0 |
-
-The positional `maxBytes` still works and still refuses a value below 1.
-Lint reports it as L301.
-
 ## One-shot
 
 ```jennifer

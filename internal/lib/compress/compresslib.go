@@ -338,28 +338,20 @@ func releaseWriter(algo string, level int, rw resetWriter) {
 	}
 }
 
-// unpackFn implements `compress.unpack(algo, bytes[, maxBytes]) -> bytes`. The
-// positional maxBytes is deprecated (compress.unpackWith); it keeps refusing a
-// value below 1.
+// unpackFn implements `compress.unpack(algo, bytes) -> bytes` under the
+// default output cap; compress.unpackWith sets another.
 func unpackFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	const fn = "compress.unpack"
-	if len(args) != 2 && len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 or 3 arguments (algo, bytes[, maxBytes]), got %d", fn, len(args))
+	if len(args) == 3 {
+		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got 3; for another output cap, write compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})", fn)
+	}
+	if len(args) != 2 {
+		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got %d", fn, len(args))
 	}
 	if err := unpackArgs(fn, args); err != nil {
 		return interpreter.Null(), err
 	}
-	limit := int64(maxDecompressed)
-	if len(args) == 3 {
-		if args[2].Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("%s: maxBytes must be int, got %s", fn, args[2].Kind)
-		}
-		if args[2].Int() < 1 {
-			return interpreter.Null(), fmt.Errorf("%s: maxBytes must be at least 1, got %d", fn, args[2].Int())
-		}
-		limit = args[2].Int()
-	}
-	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit, false)
+	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), int64(maxDecompressed), false)
 }
 
 // unpackWithFn implements `compress.unpackWith(algo, bytes,

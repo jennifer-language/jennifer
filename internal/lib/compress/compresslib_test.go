@@ -205,17 +205,18 @@ func TestErrors(t *testing.T) {
 	}
 }
 
-// unpack's optional maxBytes stops decompression one byte past the cap and
-// raises a catchable Error{kind: "limit"} naming it; output that fits is
-// returned whole, and a bad maxBytes is an argument error.
+// unpackWith's maxBytes stops decompression one byte past the cap and raises
+// a catchable Error{kind: "limit"} naming it; output that fits is returned
+// whole, and a bad maxBytes is an argument error.
 func TestUnpackMaxBytes(t *testing.T) {
 	data := strings.Repeat("a", 1000)
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		comp := pack(t, str(algo), b(data))
-		if got := unpack(t, str(algo), comp, interpreter.IntVal(1000)); string(got.Bytes()) != data {
-			t.Errorf("%s: output at exactly maxBytes should be returned whole", algo)
+		got, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), comp, unpackOpts(1000)})
+		if err != nil || string(got.Bytes()) != data {
+			t.Errorf("%s: output at exactly maxBytes should be returned whole: %v", algo, err)
 		}
-		_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), comp, interpreter.IntVal(999)})
+		_, err = unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), comp, unpackOpts(999)})
 		sig, ok := err.(*interpreter.ErrorSignal)
 		if !ok {
 			t.Fatalf("%s: over the cap want *ErrorSignal, got %T %v", algo, err, err)
@@ -228,10 +229,21 @@ func TestUnpackMaxBytes(t *testing.T) {
 		}
 	}
 	comp := pack(t, str("zlib"), b(data))
-	for _, bad := range []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(-1), str("10")} {
-		if _, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib"), comp, bad}); err == nil {
-			t.Errorf("maxBytes %v should be rejected", bad)
+	bad := interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", []interpreter.StructField{{Name: "maxBytes", Value: str("10")}})
+	for _, o := range []interpreter.Value{unpackOpts(-1), bad} {
+		if _, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib"), comp, o}); err == nil {
+			t.Errorf("maxBytes %v should be rejected", o)
 		}
+	}
+}
+
+// The positional cap compress.unpack(algo, bytes, maxBytes) is refused,
+// naming compress.unpackWith.
+func TestUnpackPositionalCapRemoved(t *testing.T) {
+	comp := pack(t, str("zlib"), b("data"))
+	_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib"), comp, interpreter.IntVal(1000)})
+	if err == nil || !strings.Contains(err.Error(), "compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})") {
+		t.Errorf("unpack(algo, bytes, n): %v, want an error naming compress.unpackWith", err)
 	}
 }
 

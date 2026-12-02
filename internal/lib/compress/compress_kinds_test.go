@@ -32,6 +32,12 @@ func TestErrorKinds(t *testing.T) {
 			return err
 		}
 	}
+	unpackCapped := func(algo string, in []byte, maxBytes int64) func() error {
+		return func() error {
+			_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), interpreter.BytesVal(in), unpackOpts(maxBytes)})
+			return err
+		}
+	}
 	gz, zl, df := packed("gzip"), packed("zlib"), packed("deflate")
 	cases := []struct {
 		name string
@@ -49,7 +55,8 @@ func TestErrorKinds(t *testing.T) {
 		{"deflate corrupt", unpackOf("deflate", []byte{0xff, 0xff, 0xff, 0xff}), "compress"},
 		{"deflate truncated", unpackOf("deflate", df[:len(df)/2]), "compress"},
 		{"unknown algorithm", unpackOf("lzma", gz), ""},
-		{"maxBytes zero", unpackOf("gzip", gz, interpreter.IntVal(0)), ""},
+		{"maxBytes negative", unpackCapped("gzip", gz, -1), ""},
+		{"positional maxBytes", unpackOf("gzip", gz, interpreter.IntVal(10)), ""},
 		{"unpack not bytes", func() error {
 			_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), str("x")})
 			return err
@@ -71,7 +78,7 @@ func TestErrorKinds(t *testing.T) {
 	}
 
 	// The output cap is raised as kind "limit" directly.
-	err := unpackOf("gzip", gz, interpreter.IntVal(10))()
+	err := unpackCapped("gzip", gz, 10)()
 	sig, ok := err.(*interpreter.ErrorSignal)
 	if !ok || errorField(sig.Value, "kind") != "limit" {
 		t.Errorf("over maxBytes: %T %v, want kind limit", err, err)
