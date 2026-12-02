@@ -1176,7 +1176,7 @@ func TestConvertInt(t *testing.T) {
 		want string
 	}{
 		{`convert.toInt("42")`, "42"},
-		{`convert.toInt(3.7)`, "3"}, // truncate
+		{`convert.toInt(3.0)`, "3"}, // an integral float
 		{`convert.toInt(true)`, "1"},
 		{`convert.toInt(false)`, "0"},
 		{`convert.toInt(99)`, "99"}, // identity
@@ -1205,6 +1205,7 @@ func TestConvertIntErrors(t *testing.T) {
 	}{
 		{`convert.toInt("abc")`, "not a valid integer"},
 		{`convert.toInt(null)`, "cannot convert null"},
+		{`convert.toInt(3.7)`, "not an integral float"},
 	}
 	for _, c := range cases {
 		_, err := run(t, `

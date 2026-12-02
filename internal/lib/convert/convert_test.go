@@ -11,7 +11,8 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 )
 
-// convert.toInt truncates a float toward zero but must reject the values int64
+// convert.toInt converts an integral float only: it rejects a fractional one
+// (math.trunc / round / floor / ceil pick the rounding) and the values int64
 // cannot hold (NaN, +/-Inf, out of range) rather than returning garbage from a
 // bare int64(f) cast - convert is canonical-only.
 func TestToIntRejectsUnrepresentableFloats(t *testing.T) {
@@ -20,9 +21,20 @@ func TestToIntRejectsUnrepresentableFloats(t *testing.T) {
 			t.Errorf("toInt(%g) should error, got nil", v)
 		}
 	}
-	// In-range truncation still works.
-	if r, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(3.9)}); err != nil || r.Int() != 3 {
-		t.Errorf("toInt(3.9) = %+v, err %v; want 3", r, err)
+	for _, v := range []float64{3.9, -3.9, 0.5, -0.5, 1e15 + 0.5} {
+		_, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(v)})
+		if err == nil || !strings.Contains(err.Error(), "not an integral float") || !strings.Contains(err.Error(), "math.trunc") {
+			t.Errorf("toInt(%g): got %v, want the integral-float error naming math.trunc", v, err)
+		}
+	}
+	// An integral float converts, at the int64 bounds too.
+	for _, c := range []struct {
+		f    float64
+		want int64
+	}{{3.0, 3}, {-3.0, -3}, {0, 0}, {math.Copysign(0, -1), 0}, {1e18, 1e18}, {-9223372036854775808.0, math.MinInt64}} {
+		if r, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(c.f)}); err != nil || r.Int() != c.want {
+			t.Errorf("toInt(%g) = %+v, err %v; want %d", c.f, r, err, c.want)
+		}
 	}
 }
 
@@ -63,9 +75,10 @@ func TestToIntAcrossKinds(t *testing.T) {
 	if v := mustVal(t, toIntFn, I(7)); v.Int() != 7 {
 		t.Errorf("toInt(int 7) = %d", v.Int())
 	}
-	if v := mustVal(t, toIntFn, F(-3.9)); v.Int() != -3 { // truncate toward zero
-		t.Errorf("toInt(-3.9) = %d, want -3", v.Int())
+	if v := mustVal(t, toIntFn, F(-3.0)); v.Int() != -3 {
+		t.Errorf("toInt(-3.0) = %d, want -3", v.Int())
 	}
+	mustErr(t, "toInt(-3.9)", toIntFn, F(-3.9)) // a fractional float
 	if v := mustVal(t, toIntFn, S("-42")); v.Int() != -42 {
 		t.Errorf("toInt(\"-42\") = %d", v.Int())
 	}

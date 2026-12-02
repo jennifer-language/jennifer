@@ -100,7 +100,7 @@ func arityOne(name string, args []interpreter.Value) error {
 
 // toIntFn implements `convert.toInt(v)`:
 //   - int    -> identity
-//   - float  -> truncate toward zero (Go's int64 cast)
+//   - float  -> the same integer if the float is integral, else an error
 //   - string -> strconv.ParseInt(base 10, 64-bit); error on bad input
 //   - bool   -> true=1, false=0
 //   - null   -> error
@@ -144,15 +144,19 @@ func toIntFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 	case interpreter.KindInt:
 		return v, nil
 	case interpreter.KindFloat:
-		// Truncate toward zero, but reject the values int64 cannot hold - a
-		// bare int64(f) is platform-defined garbage for NaN / Inf / out of
-		// range, which contradicts convert's canonical-only contract.
+		// Only an integral float converts: convert is canonical-only, so a
+		// fractional part is not silently dropped (math.trunc / round /
+		// floor / ceil choose how to round), and NaN / Inf / a value past
+		// int64, where a bare int64(f) is platform-defined garbage, throw.
 		f := v.Float()
 		if math.IsNaN(f) {
 			return interpreter.Null(), fmt.Errorf("convert.toInt: value is not a number")
 		}
 		if math.IsInf(f, 0) || f >= 9223372036854775808.0 || f < -9223372036854775808.0 {
 			return interpreter.Null(), fmt.Errorf("convert.toInt: %g does not fit in an int", f)
+		}
+		if f != math.Trunc(f) {
+			return interpreter.Null(), fmt.Errorf("convert.toInt: %s is not an integral float; round it with math.trunc, math.round, math.floor or math.ceil, which return the int", interpreter.DisplayFloat(f))
 		}
 		return interpreter.IntVal(int64(f)), nil
 	case interpreter.KindString:

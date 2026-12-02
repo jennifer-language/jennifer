@@ -21,7 +21,7 @@ io.printf("%s\n", convert.typeOf(5 // 2));     # "int"
 
 | Call                                       | Source kinds                | Behavior                                                              |
 | ------------------------------------------ | --------------------------- | --------------------------------------------------------------------- |
-| `convert.toInt(v)`                         | int / float / string / bool | identity / truncate (deprecated, see below) / parse (base 10) / `true`=1, `false`=0 |
+| `convert.toInt(v)`                         | int / float / string / bool | identity / the same integer if integral, else an error (see below) / parse (base 10) / `true`=1, `false`=0 |
 | `convert.toInt(s, radix)`                  | string                      | parse `s` in `radix` 2 / 8 / 10 / 16 (bare digits; strip any `0x` / `0o` / `0b` prefix first) |
 | `convert.toFloat(v)`                       | int / float / string / bool | convert / identity / parse decimal (sign, digits, point, exponent; no `_`, hex, `NaN` or `Inf`) / `true`=1.0, `false`=0.0 |
 | `convert.toString(v)`                      | any                         | always succeeds; uses the value's display form                        |
@@ -39,15 +39,13 @@ in 0.28.0; lint L302 points at a leftover call.
 
 ### `toInt` of a float
 
-`convert.toInt(f)` truncates toward zero until 0.29.0; `jennifer lint` reports
-(L301) a call whose argument's static type is `float`, other than an integral
-literal such as `3.0`. From 0.29.0 it accepts only an integral float (`3.0` ->
-`3`) and throws `"runtime"` for any other, so the caller states the rounding
-with a `math` function, which returns the `int`:
+`convert.toInt(f)` accepts only an integral float (`3.0` -> `3`) and throws
+`"runtime"` for a fractional one, so the caller states the rounding with a
+`math` function, which returns the `int`:
 
 | Wanted | Call |
 | --- | --- |
-| toward zero (today's result) | `math.trunc(f)` |
+| toward zero | `math.trunc(f)` |
 | nearest, half away from zero | `math.round(f)` |
 | down / up | `math.floor(f)` / `math.ceil(f)` |
 
@@ -81,7 +79,7 @@ algorithm needs (Punycode digits, a `\x01` control byte, an escape).
 | Kind | Raised for |
 |---|---|
 | `"convert"` | a string that does not parse in `toInt` (either form), `toFloat` or `toBool`: not a number, out of the `int` range, a `0x` / `0o` / `0b` prefix, `NaN`, a float that overflows, a bool other than `"true"` / `"false"` |
-| `"runtime"` | misuse: a wrong argument count or type, an unsupported radix or a radix on a non-string, a program value with no result (`null`, a NaN or out-of-range float to `toInt`, an int other than `0` / `1` or a float other than `0.0` / `1.0` to `toBool`), `toCodepoint` / `fromCodepoint` arguments |
+| `"runtime"` | misuse: a wrong argument count or type, an unsupported radix or a radix on a non-string, a program value with no result (`null`, a fractional, NaN or out-of-range float to `toInt`, an int other than `0` / `1` or a float other than `0.0` / `1.0` to `toBool`), `toCodepoint` / `fromCodepoint` arguments |
 
 ```jennifer
 use io;
@@ -101,7 +99,7 @@ try {
 | `convert.toInt("abc")` | Parse failure: the string is not a valid integer. |
 | `convert.toInt(s, radix)` | An unsupported radix, a digit out of range for the base, a radix on a non-string value, or a `0x` / `0o` / `0b` prefix (strip it first). `convert.toInt("41", 16)` is `65`. |
 | `convert.toInt(null)` | No conversion defined. |
-| `convert.toInt(f)` | A NaN, +/-Infinity, or out-of-int64-range float has no representable integer. |
+| `convert.toInt(f)` | A fractional float (round it with `math.trunc` / `round` / `floor` / `ceil`), or a NaN, +/-Infinity, or out-of-int64-range float. |
 | `convert.toBool("maybe")` | Strings: only `"true"` and `"false"`. |
 | `convert.toBool(123)`, `convert.toBool(-1)` | Ints: only `0` and `1`. |
 | `convert.toBool(1.5)` | Floats: only `0.0` and `1.0`. |

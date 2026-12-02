@@ -32,6 +32,7 @@ func TestErrorKinds(t *testing.T) {
 		{"toFloat overflow", toFloatFn, []interpreter.Value{str("1e999")}, "convert"},
 		{"toBool text", toBoolFn, []interpreter.Value{str("yes")}, "convert"},
 		{"toInt NaN float", toIntFn, []interpreter.Value{interpreter.FloatVal(math.NaN())}, ""},
+		{"toInt fractional float", toIntFn, []interpreter.Value{interpreter.FloatVal(2.5)}, ""},
 		{"toInt null", toIntFn, []interpreter.Value{interpreter.Null()}, ""},
 		{"toInt bad radix", toIntFn, []interpreter.Value{str("12"), i(3)}, ""},
 		{"toInt radix on int", toIntFn, []interpreter.Value{i(1), i(16)}, ""},
