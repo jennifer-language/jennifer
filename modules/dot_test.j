@@ -30,11 +30,20 @@ func testGraphRendersUndirected() {
 
 func testNodeAndEdgeAttrs() {
     def g as Graph init digraph("g");
-    $g = nodeWith($g, "p", {"label": "Parser", "shape": "box"});
-    $g = edgeWith($g, "p", "l", {"label": "calls"});
+    $g = attributedNode($g, "p", {"label": "Parser", "shape": "box"});
+    $g = attributedEdge($g, "p", "l", {"label": "calls"});
     def out as string init render($g);
     testing.assertTrue(strings.contains($out, '"p" [label="Parser", shape="box"];'));
     testing.assertTrue(strings.contains($out, '"p" -> "l" [label="calls"];'));
+}
+
+# The deprecated names still work, as their new forms do.
+func testDeprecatedWithForms() {
+    def old as Graph init nodeWith(digraph("g"), "p", {"shape": "box"});
+    $old = edgeWith($old, "p", "l", {"label": "x"});
+    def g as Graph init attributedNode(digraph("g"), "p", {"shape": "box"});
+    $g = attributedEdge($g, "p", "l", {"label": "x"});
+    testing.assertEqual(render($old), render($g));
 }
 
 func testDefaultBlocks() {
@@ -55,7 +64,7 @@ func testEscaping() {
     testing.assertEqual(esc("a\\b"), "a\\\\b");
     testing.assertEqual(esc("l1\nl2"), "l1\\nl2");
     def g as Graph init digraph("g");
-    $g = nodeWith($g, "n", {"label": 'a "b"'});
+    $g = attributedNode($g, "n", {"label": 'a "b"'});
     testing.assertTrue(strings.contains(render($g), 'label="a \"b\""'));
 }
 
@@ -63,7 +72,7 @@ func testEscaping() {
 # Graphviz string), so render throws rather than emit it.
 func nulInLabel() {
     def g as Graph init digraph("g");
-    $g = nodeWith($g, "c", {"label": "x\u0000y"});
+    $g = attributedNode($g, "c", {"label": "x\u0000y"});
     return render($g);
 }
 func escInNodeId() {
@@ -100,7 +109,7 @@ func testImplicitNodesFromEdgesOnly() {
 # An attribute name is written unquoted, so one that is not a DOT identifier is
 # refused rather than injected into the graph.
 func badNodeKey() {
-    return render(nodeWith(digraph("g"), "a", {"label=\"x\"]; \"evil\" -> \"b": "v"}));
+    return render(attributedNode(digraph("g"), "a", {"label=\"x\"]; \"evil\" -> \"b": "v"}));
 }
 func badGraphKey() {
     return graphAttr(digraph("g"), "rank dir", "LR");
@@ -111,6 +120,6 @@ func testAttributeNamesValidated() {
     testing.assertContains(render(graphAttr(digraph("g"), "rankdir", "LR")), "rankdir=\"LR\";");
     # A CR in a value becomes the \n escape, like a newline.
     testing.assertContains(
-        render(nodeWith(digraph("g"), "a", {"label": "x\r\ny"})),
+        render(attributedNode(digraph("g"), "a", {"label": "x\r\ny"})),
         "label=\"x\\ny\"");
 }

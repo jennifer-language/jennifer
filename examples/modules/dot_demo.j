@@ -14,12 +14,12 @@ import "../../modules/dot.j" as dot;
 def g as dot.Graph init dot.digraph("pipeline");
 $g = dot.graphAttr($g, "rankdir", "LR");
 $g = dot.nodeAttr($g, "shape", "box");
-$g = dot.nodeWith($g, "lexer", {"label": "Lexer"});
-$g = dot.nodeWith($g, "preproc", {"label": "Preprocessor"});
-$g = dot.nodeWith($g, "parser", {"label": "Parser"});
-$g = dot.nodeWith($g, "interp", {"label": "Interpreter"});
+$g = dot.attributedNode($g, "lexer", {"label": "Lexer"});
+$g = dot.attributedNode($g, "preproc", {"label": "Preprocessor"});
+$g = dot.attributedNode($g, "parser", {"label": "Parser"});
+$g = dot.attributedNode($g, "interp", {"label": "Interpreter"});
 $g = dot.edge($g, "lexer", "preproc");
-$g = dot.edgeWith($g, "preproc", "parser", {"label": "tokens"});
-$g = dot.edgeWith($g, "parser", "interp", {"label": "AST"});
+$g = dot.attributedEdge($g, "preproc", "parser", {"label": "tokens"});
+$g = dot.attributedEdge($g, "parser", "interp", {"label": "AST"});
 
 io.printf("%s", dot.render($g));

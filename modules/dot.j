@@ -124,15 +124,30 @@ export func node(g as Graph, id as string) {
 }
 
 /**
- * Add a node with attributes (`{"label": "Parser", "shape": "box"}`).
+ * Add a node with its own attributes (`{"label": "Parser", "shape": "box"}`).
+ * The attribute names are checked by `render`.
  * @param g {Graph} the graph
  * @param id {string} the node id
  * @param attrs {map of string to string} the node's DOT attributes
  * @return {Graph} a copy with the node appended
+ * @example
+ * $g = dot.attributedNode($g, "lexer", {"label": "Lexer", "shape": "box"});
  */
-export func nodeWith(g as Graph, id as string, attrs as map of string to string) {
+export func attributedNode(g as Graph, id as string, attrs as map of string to string) {
     $g.nodes[] = Node{id: $id, attrs: $attrs};
     return $g;
+}
+
+/**
+ * Add a node with attributes.
+ * @param g {Graph} the graph
+ * @param id {string} the node id
+ * @param attrs {map of string to string} the node's DOT attributes
+ * @return {Graph} a copy with the node appended
+ * @deprecated use `dot.attributedNode`; removed in 0.30.0
+ */
+export func nodeWith(g as Graph, id as string, attrs as map of string to string) {
+    return attributedNode($g, $id, $attrs);
 }
 
 /**
@@ -148,16 +163,36 @@ export func edge(g as Graph, src as string, dst as string) {
 }
 
 /**
- * Add an edge with attributes (`{"label": "calls", "style": "dashed"}`).
+ * Add an edge with its own attributes (`{"label": "calls", "style": "dashed"}`).
+ * The attribute names are checked by `render`.
  * @param g {Graph} the graph
  * @param src {string} the source node id
  * @param dst {string} the destination node id
  * @param attrs {map of string to string} the edge's DOT attributes
  * @return {Graph} a copy with the edge appended
+ * @example
+ * $g = dot.attributedEdge($g, "lexer", "parser", {"label": "tokens"});
  */
-export func edgeWith(g as Graph, src as string, dst as string, attrs as map of string to string) {
+export func attributedEdge(
+    g as Graph,
+    src as string,
+    dst as string,
+    attrs as map of string to string) {
     $g.edges[] = Edge{from: $src, to: $dst, attrs: $attrs};
     return $g;
+}
+
+/**
+ * Add an edge with attributes.
+ * @param g {Graph} the graph
+ * @param src {string} the source node id
+ * @param dst {string} the destination node id
+ * @param attrs {map of string to string} the edge's DOT attributes
+ * @return {Graph} a copy with the edge appended
+ * @deprecated use `dot.attributedEdge`; removed in 0.30.0
+ */
+export func edgeWith(g as Graph, src as string, dst as string, attrs as map of string to string) {
+    return attributedEdge($g, $src, $dst, $attrs);
 }
 
 /**

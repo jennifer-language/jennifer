@@ -14,8 +14,8 @@ import "dot.j" as dot;
 def g as dot.Graph init dot.digraph("pipeline");
 $g = dot.graphAttr($g, "rankdir", "LR");
 $g = dot.nodeAttr($g, "shape", "box");
-$g = dot.nodeWith($g, "lexer", {"label": "Lexer"});
-$g = dot.edgeWith($g, "lexer", "parser", {"label": "tokens"});
+$g = dot.attributedNode($g, "lexer", {"label": "Lexer"});
+$g = dot.attributedEdge($g, "lexer", "parser", {"label": "tokens"});
 io.printf("%s", dot.render($g));
 ```
 
@@ -34,9 +34,9 @@ Runnable: [`examples/modules/dot_demo.j`](https://github.com/jennifer-language/j
 | `dot.digraph(name)`                 | `Graph` | A new directed graph: renders `digraph`, edges `a -> b`.                           |
 | `dot.graph(name)`                   | `Graph` | A new undirected graph: renders `graph`, edges `a -- b`.                           |
 | `dot.node(g, id)`                   | `Graph` | Add a bare node (optional: an id first seen on an edge is created implicitly).     |
-| `dot.nodeWith(g, id, attrs)`        | `Graph` | Add a node with a `map of string to string` of DOT attributes (`{"shape": "box"}`).|
+| `dot.attributedNode(g, id, attrs)`       | `Graph` | Add a node with a `map of string to string` of DOT attributes (`{"shape": "box"}`).|
 | `dot.edge(g, src, dst)`             | `Graph` | Add a bare edge between two node ids.                                              |
-| `dot.edgeWith(g, src, dst, attrs)`  | `Graph` | Add an edge with its own attributes (`{"label": "calls"}`).                        |
+| `dot.attributedEdge(g, src, dst, attrs)` | `Graph` | Add an edge with its own attributes (`{"label": "calls"}`).                        |
 | `dot.graphAttr(g, key, value)`      | `Graph` | Set a graph-level attribute (`rankdir` = LR, a graph `label`, ...).               |
 | `dot.nodeAttr(g, key, value)`       | `Graph` | Set a default node attribute, rendered once as `node [ ... ]`.                     |
 | `dot.edgeAttr(g, key, value)`       | `Graph` | Set a default edge attribute, rendered once as `edge [ ... ]`.                     |
@@ -69,7 +69,7 @@ characters (a NUL ends a Graphviz string), so `render` throws
 `Error{kind: "dot"}` for an id, graph name or value holding one; a tab is kept
 as it is. Attribute names are written unquoted, so a name that is not a DOT
 identifier (`[A-Za-z_][A-Za-z0-9_]*`) is an `Error{kind: "dot"}`, from the
-setter, or from `render` for a map passed to `nodeWith` / `edgeWith`.
+setter, or from `render` for a map passed to `attributedNode` / `attributedEdge`.
 
 ## Types
 
@@ -81,6 +81,15 @@ setter, or from `render` for a map passed to `nodeWith` / `edgeWith`.
 
 The fields are public for inspection, but the builders (`digraph` / `graph` /
 `node*` / `edge*` / `*Attr`) are the intended construction path.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `dot.nodeWith(g, id, attrs)` | `dot.attributedNode` | 0.30.0 |
+| `dot.edgeWith(g, src, dst, attrs)` | `dot.attributedEdge` | 0.30.0 |
 
 ## Academy talks
 
