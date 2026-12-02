@@ -32,6 +32,7 @@ use maps;
 use regex;
 use strings;
 use xml;
+use net;
 import "./http.j" as http;
 
 /** The `kind` of every error the module throws. */
@@ -187,7 +188,7 @@ export def struct DigestCredentials {
  * @field version {string} `1.1` or `1.2`
  * @field headers {map of string to string} HTTP headers sent with every call
  * @field soapHeaders {list of xml.Value} header blocks sent with every call
- * @field tls {http.TlsOptions} certificate checking
+ * @field tls {net.TLSOptions} certificate checking
  * @field timeoutMs {int} the idle timeout of each call
  * @field maxBytes {int} the response-body cap
  * @field digest {DigestCredentials} HTTP Digest credentials (`withDigestAuth`);
@@ -201,7 +202,7 @@ export def struct Client {
     version as string,
     headers as map of string to string,
     soapHeaders as list of xml.Value,
-    tls as http.TlsOptions,
+    tls as net.TLSOptions,
     timeoutMs as int,
     maxBytes as int,
     digest as DigestCredentials,
@@ -939,7 +940,7 @@ export func connect(endpoint as string) {
         version: "1.1",
         headers: {},
         soapHeaders: [],
-        tls: http.TlsOptions{caCert: encoding.encode("utf-8", ""), skipVerify: false},
+        tls: net.TLSOptions{caCert: encoding.encode("utf-8", ""), skipVerify: false},
         timeoutMs: DEFAULT_TIMEOUT_MS,
         maxBytes: DEFAULT_MAX_BYTES,
         digest: DigestCredentials{user: "", password: ""},
@@ -1171,7 +1172,7 @@ export func send(c as Client, action as string, body as xml.Value) {
         $headers["SOAPAction"] = "\"" + $action + "\"";
     }
     def o as http.Options;
-    $o.tls = $c.tls;
+    $o.tlsOptions = $c.tls;
     $o.timeoutMs = $c.timeoutMs;
     $o.maxBytes = $c.maxBytes;
     def request as string init envelope($c.version, $c.soapHeaders, [$body]);

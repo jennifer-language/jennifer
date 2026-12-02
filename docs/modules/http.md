@@ -137,7 +137,6 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | `maxRetries` | 0 (none) | Retries of a 429 / 5xx. |
 | `backoffMs` | 250 | First retry backoff, doubled per attempt, capped at 30 s. |
 | `tlsOptions` | verify against the system roots | A [`net.TLSOptions`](../libraries/net.md#nettlsoptions), see [TLS](#tls-self-signed--private-ca). |
-| `tls` | - | Deprecated (`http.TlsOptions`), removed in 0.29.0; set `tlsOptions`. Setting both throws. |
 | `allowCrossOriginRedirect` | false | Keep every header and the cookies across a cross-origin redirect. |
 | `allowInsecureRedirect` | false | Follow an `https://` to `http://` redirect. |
 
@@ -375,9 +374,6 @@ def r as http.Response init http.send("GET", "https://192.168.1.10/", {}, "", $o
   and exposes the connection to a man-in-the-middle - use only for a trusted LAN
   endpoint you cannot give a proper CA.
 
-`Options.tls` (an `http.TlsOptions`, the same two fields) is deprecated and
-removed in 0.29.0; setting it and `tlsOptions` both throws `Error{kind: "http"}`.
-
 ## Errors
 
 A non-2xx **status is not an error** - a 404 or 500 comes back as a normal
@@ -434,23 +430,6 @@ try {
   one-shot verbs keep no cookies. No automatic decompression, no multipart
   builder - set the headers and body you need directly.
 - **Binary bodies** use `sendBytes` / `getBytes`; the text path decodes UTF-8.
-
-## Deprecated
-
-Removed in 0.29.0; `jennifer lint` reports each call (L301). The positional
-`timeoutMs` 0 of these functions is no idle timeout, `math.MAX_INT` in `Options`;
-a negative `timeoutMs` or `maxBytes` throws, as in `Options`.
-
-| Deprecated | Use |
-|---|---|
-| `requestWith(m, u, h, body, timeoutMs, maxBytes)` | `send(m, u, h, body, Options{timeoutMs, maxBytes})` |
-| `requestTls(m, u, h, body, tls)` | `send(m, u, h, body, Options{tlsOptions})` |
-| `requestWithTls(m, u, h, body, timeoutMs, maxBytes, tls)` | `send(m, u, h, body, Options{timeoutMs, maxBytes, tlsOptions})` |
-| `requestRawBody(m, u, h, bytes, timeoutMs, maxBytes)` | `sendBytes(m, u, h, bytes, Options{timeoutMs, maxBytes})` (a `BytesResponse`) |
-| `requestRawBodyTls(m, u, h, bytes, timeoutMs, maxBytes, tls)` | `sendBytes(m, u, h, bytes, Options{timeoutMs, maxBytes, tlsOptions})` |
-| `requestBytes(m, u, h, body)` | `sendBytes(m, u, h, bytes, defaultOptions())` |
-| `requestWithBytes(m, u, h, body, timeoutMs, maxBytes, tls)` | `sendBytes(m, u, h, bytes, Options{timeoutMs, maxBytes, tlsOptions})` |
-| `http.TlsOptions`, `Options.tls` | `net.TLSOptions`, `Options.tlsOptions` |
 
 ## See also
 

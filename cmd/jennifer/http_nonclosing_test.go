@@ -17,7 +17,7 @@ import (
 // request path ignoring response framing (bug-http-report.md). A server that
 // frames its response correctly (Content-Length or chunked) but ignores the
 // client's Connection: close and holds the socket open must not make
-// http.requestWith block until the idle timeout: the client must return as soon
+// http.send block until the idle timeout: the client must return as soon
 // as the framing says the body is complete.
 //
 // Every *closing* test server (Go net/http, Python http.server, a Jennifer
@@ -92,7 +92,9 @@ func TestHttpOneShotNonClosingServer(t *testing.T) {
 			// first, failing the test as a hang rather than a caught timeout.
 			prog := fmt.Sprintf(`use testing;
 import %q as http;
-def r as http.Response init http.requestWith("GET", %q, {}, "", 5000, 0);
+def o as http.Options;
+$o.timeoutMs = 5000;
+def r as http.Response init http.send("GET", %q, {}, "", $o);
 testing.assertEqual($r.status, 200);
 testing.assertEqual($r.body, %q);`, httpMod, url, body)
 			progPath := filepath.Join(dir, "nonclosing.j")

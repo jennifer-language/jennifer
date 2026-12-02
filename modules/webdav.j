@@ -44,6 +44,7 @@ use regex;
 use strings;
 use time;
 use xml;
+use net;
 import "./http.j" as http;
 import "./uri.j" as uri;
 
@@ -147,7 +148,7 @@ export def struct PutOptions {
  * @field basePath {string} its path, percent-decoded; "" for the server root
  * @field headers {map of string to string} sent with every request (the
  *   credential among them)
- * @field tls {http.TlsOptions} certificate checking
+ * @field tls {net.TLSOptions} certificate checking
  * @field timeoutMs {int} the idle timeout of each request
  * @field allowInsecureHttp {bool} send a credential over plain `http://` to a
  *   non-loopback host (default false: such a request throws before it is sent)
@@ -156,7 +157,7 @@ export def struct Client {
     url as string,
     basePath as string,
     headers as map of string to string,
-    tls as http.TlsOptions,
+    tls as net.TLSOptions,
     timeoutMs as int,
     allowInsecureHttp as bool
 };
@@ -210,7 +211,7 @@ func fail(message as string) {
 # optionsOf is the http.Options of a request of `c`.
 func optionsOf(c as Client) {
     def o as http.Options;
-    $o.tls = $c.tls;
+    $o.tlsOptions = $c.tls;
     $o.timeoutMs = $c.timeoutMs;
     return $o;
 }

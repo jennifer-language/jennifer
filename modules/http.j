@@ -81,20 +81,6 @@ export def struct BytesResponse {
     body as bytes
 };
 
-/**
- * Deprecated TLS options for an `https://` request, the fields of
- * `net.TLSOptions`; set `Options.tlsOptions` (a `net.TLSOptions`) instead.
- * Removed in 0.29.0. The zero value full-verifies the server certificate
- * against the URL host and the system roots.
- * @field skipVerify {bool} accept *any* certificate (self-signed, wrong host, expired). Opt-in; disables authentication and exposes the connection to a man-in-the-middle. Use only for a trusted LAN endpoint you cannot give a proper CA.
- * @field caCert {bytes} a PEM certificate (or bundle) to trust **instead of** the system roots, for a private CA or a pinned self-signed cert. The safer alternative to `skipVerify`: the server is still authenticated, just against this cert.
- * @deprecated use `net.TLSOptions` in `Options.tlsOptions`; removed in 0.29.0
- */
-export def struct TlsOptions {
-    skipVerify as bool,
-    caCert as bytes
-};
-
 # --- byte helpers (private) ----------------------------------------
 
 # sliceBytes copies buf[start:end] into a new bytes value.
@@ -719,20 +705,6 @@ func sendCore(
     return readOneRaw($conn, $lim.timeoutMs, $lim.limit, $method);
 }
 
-# legacyOptions is the Options a deprecated positional call stands for. Its
-# timeoutMs 0 meant "no idle timeout", which Options spells math.MAX_INT; a
-# negative timeoutMs or maxBytes throws, as in Options.
-func legacyOptions(timeoutMs as int, maxBytes as int, tls as TlsOptions) {
-    def o as Options;
-    $o.timeoutMs = $timeoutMs;
-    if ($timeoutMs == 0) {
-        $o.timeoutMs = math.MAX_INT;
-    }
-    $o.maxBytes = $maxBytes;
-    $o.tls = $tls;
-    return $o;
-}
-
 # textOf turns a BytesResponse into a text Response, decoding the body as
 # UTF-8 (strict: a non-UTF-8 body throws kind "http").
 func textOf(r as BytesResponse) {
@@ -742,137 +714,6 @@ func textOf(r as BytesResponse) {
         headers: $r.headers,
         body: bodyText($r.body)
     };
-}
-
-/**
- * Send one HTTP request with an explicit idle timeout and body cap, returning
- * the response. `timeoutMs` 0 is no idle timeout here (the connect then waits
- * up to 30 s); a negative `timeoutMs` or `maxBytes` throws.
- * @param method {string} the HTTP method (e.g. "GET", "POST")
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers ({} for none)
- * @param body {string} the request body ("" for no body)
- * @param timeoutMs {int} the idle timeout in milliseconds for each read and each 16 KiB written (0 = none)
- * @param maxBytes {int} the response-body cap (0 = 64 MiB default, `math.MAX_INT` = unlimited)
- * @return {Response} the parsed response
- * @throws {Error} as `send`
- * @deprecated use `http.send` with `http.Options{timeoutMs, maxBytes}`; removed in 0.29.0
- */
-export func requestWith(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as string,
-    timeoutMs as int,
-    maxBytes as int) {
-    def t as TlsOptions;
-    return send($method, $url, $headers, $body, legacyOptions($timeoutMs, $maxBytes, $t));
-}
-
-/**
- * Send one request with a **raw `bytes` body** and return the text `Response`.
- * @param method {string} the HTTP method (e.g. "POST")
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers (set your own Content-Type)
- * @param body {bytes} the raw request body
- * @param timeoutMs {int} the idle timeout in milliseconds for each read and each 16 KiB written (0 = none)
- * @param maxBytes {int} the response-body cap (0 = 64 MiB default, `math.MAX_INT` = unlimited)
- * @return {Response} the parsed response
- * @throws {Error} as `send`
- * @deprecated use `http.sendBytes` with `http.Options{timeoutMs, maxBytes}`; removed in 0.29.0
- */
-export func requestRawBody(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as bytes,
-    timeoutMs as int,
-    maxBytes as int) {
-    def t as TlsOptions;
-    return textOf(sendBytes(
-        $method,
-        $url,
-        $headers,
-        $body,
-        legacyOptions($timeoutMs, $maxBytes, $t)));
-}
-
-/**
- * `requestRawBody` with explicit TLS options for an `https://` server.
- * @param method {string} the HTTP method
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers
- * @param body {bytes} the raw request body
- * @param timeoutMs {int} the idle timeout in milliseconds for each read and each 16 KiB written (0 = none)
- * @param maxBytes {int} the response-body cap (0 = 64 MiB default, `math.MAX_INT` = unlimited)
- * @param tls {TlsOptions} certificate-verification options for the TLS handshake
- * @return {Response} the parsed response
- * @throws {Error} as `send`
- * @deprecated use `http.sendBytes` with `http.Options{timeoutMs, maxBytes, tlsOptions}`;
- *   removed in 0.29.0
- */
-export func requestRawBodyTls(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as bytes,
-    timeoutMs as int,
-    maxBytes as int,
-    tls as TlsOptions) {
-    return textOf(sendBytes(
-        $method,
-        $url,
-        $headers,
-        $body,
-        legacyOptions($timeoutMs, $maxBytes, $tls)));
-}
-
-/**
- * `requestWith` with explicit TLS options for an `https://` URL.
- * @param method {string} the HTTP method (e.g. "GET", "POST")
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers ({} for none)
- * @param body {string} the request body ("" for no body)
- * @param timeoutMs {int} the idle timeout in milliseconds for each read and each 16 KiB written (0 = none)
- * @param maxBytes {int} the response-body cap (0 = 64 MiB default, `math.MAX_INT` = unlimited)
- * @param tls {TlsOptions} certificate-verification options for the TLS handshake
- * @return {Response} the parsed response
- * @throws {Error} as `send`
- * @deprecated use `http.send` with `http.Options{timeoutMs, maxBytes, tlsOptions}`;
- *   removed in 0.29.0
- */
-export func requestWithTls(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as string,
-    timeoutMs as int,
-    maxBytes as int,
-    tls as TlsOptions) {
-    return send($method, $url, $headers, $body, legacyOptions($timeoutMs, $maxBytes, $tls));
-}
-
-/**
- * Send one request with explicit TLS options (default idle timeout and body
- * cap).
- * @param method {string} the HTTP method (e.g. "GET", "POST")
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers ({} for none)
- * @param body {string} the request body ("" for no body)
- * @param tls {TlsOptions} certificate-verification options for the TLS handshake
- * @return {Response} the parsed response
- * @throws {Error} as `send`
- * @deprecated use `http.send` with `http.Options{tlsOptions}`; removed in 0.29.0
- */
-export func requestTls(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as string,
-    tls as TlsOptions) {
-    def o as Options;
-    $o.tls = $tls;
-    return send($method, $url, $headers, $body, $o);
 }
 
 /**
@@ -891,56 +732,6 @@ export func request(
     headers as map of string to string,
     body as string) {
     return send($method, $url, $headers, $body, defaultOptions());
-}
-
-/**
- * Send one request and return a raw-bytes `BytesResponse`, with explicit idle
- * timeout, body cap and TLS options.
- * @param method {string} the HTTP method (e.g. "GET")
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers ({} for none)
- * @param body {string} the request body ("" for no body)
- * @param timeoutMs {int} the idle timeout in milliseconds for each read and each 16 KiB written (0 = none)
- * @param maxBytes {int} the response-body cap (0 = 64 MiB default, `math.MAX_INT` = unlimited)
- * @param tls {TlsOptions} certificate-verification options for the TLS handshake
- * @return {BytesResponse} the response with a raw bytes body
- * @throws {Error} as `send`
- * @deprecated use `http.sendBytes` with `http.Options{timeoutMs, maxBytes, tlsOptions}`;
- *   removed in 0.29.0
- */
-export func requestWithBytes(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as string,
-    timeoutMs as int,
-    maxBytes as int,
-    tls as TlsOptions) {
-    return sendBytes(
-        $method,
-        $url,
-        $headers,
-        encoding.encode("utf-8", $body),
-        legacyOptions($timeoutMs, $maxBytes, $tls));
-}
-
-/**
- * Send one request and return a raw-bytes `BytesResponse` (default idle timeout,
- * default 64 MiB cap, full TLS verification).
- * @param method {string} the HTTP method (e.g. "GET")
- * @param url {string} the absolute request URL
- * @param headers {map of string to string} request headers ({} for none)
- * @param body {string} the request body ("" for no body)
- * @return {BytesResponse} the response with a raw bytes body
- * @throws {Error} as `send`
- * @deprecated use `http.sendBytes` with zero `http.Options`; removed in 0.29.0
- */
-export func requestBytes(
-    method as string,
-    url as string,
-    headers as map of string to string,
-    body as string) {
-    return sendBytes($method, $url, $headers, encoding.encode("utf-8", $body), defaultOptions());
 }
 
 /**
@@ -1109,7 +900,6 @@ def const MAX_BACKOFF_MS as int init 30000;
  * @field maxRedirects {int} how many 3xx redirects to follow (0 = none; the 3xx is returned)
  * @field maxRetries {int} how many times to retry a 429 / 5xx (0 = none), with exponential backoff honouring `Retry-After`; any method is retried, a `POST` too
  * @field backoffMs {int} base backoff for the first retry (0 = 250ms), doubled each attempt and capped at 30s
- * @field tls {TlsOptions} deprecated, removed in 0.29.0: use `tlsOptions`. Setting both throws `Error{kind: "http"}`
  * @field tlsOptions {net.TLSOptions} TLS verification options for `https://` (zero = full verification against the system roots)
  * @field allowCrossOriginRedirect {bool} keep every header and the cookies across a redirect to a different origin (default false = keep only content-negotiation, caching and range headers, and drop the cookies)
  * @field allowInsecureRedirect {bool} follow a redirect from `https://` to plain `http://` (default false = throw `Error{kind: "http"}` instead of sending the next request in the clear)
@@ -1120,7 +910,6 @@ export def struct Options {
     maxRedirects as int,
     maxRetries as int,
     backoffMs as int,
-    tls as TlsOptions,
     tlsOptions as net.TLSOptions,
     allowCrossOriginRedirect as bool,
     allowInsecureRedirect as bool
@@ -1142,9 +931,8 @@ func optionFail(field as string, value as int, meaning as string) {
     };
 }
 
-# limitsOf checks an Options (a negative number throws, so does setting both
-# `tls` and `tlsOptions`) and resolves its timeout, cap and TLS settings:
-# 0 is the default, math.MAX_INT none.
+# limitsOf checks an Options (a negative number throws) and resolves its
+# timeout, cap and TLS settings: 0 is the default, math.MAX_INT none.
 func limitsOf(o as Options) {
     if ($o.timeoutMs < 0) {
         optionFail("timeoutMs", $o.timeoutMs, "0 = the 30000 default, math.MAX_INT = none");
@@ -1174,20 +962,7 @@ func limitsOf(o as Options) {
     } elseif ($o.maxBytes == math.MAX_INT) {
         $lim.limit = -1;
     }
-    def oldSet as bool init $o.tls.skipVerify or len($o.tls.caCert) > 0;
-    def newSet as bool init $o.tlsOptions.skipVerify or len($o.tlsOptions.caCert) > 0;
-    if ($oldSet and $newSet) {
-        throw Error{
-            kind: "http",
-            message: "http: Options.tls and Options.tlsOptions are both set; " +
-                "set tlsOptions alone (tls is deprecated)"
-        };
-    }
     $lim.tls = $o.tlsOptions;
-    if ($oldSet) {
-        $lim.tls.skipVerify = $o.tls.skipVerify;
-        $lim.tls.caCert = $o.tls.caCert;
-    }
     return $lim;
 }
 

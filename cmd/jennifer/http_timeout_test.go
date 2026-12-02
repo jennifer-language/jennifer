@@ -48,7 +48,9 @@ func TestHttpTimeout(t *testing.T) {
 import %q as http;
 def caught as bool init false;
 try {
-    def r as http.Response init http.requestWith("GET", %q, {}, "", 250, 0);
+    def o as http.Options;
+    $o.timeoutMs = 250;
+    def r as http.Response init http.send("GET", %q, {}, "", $o);
 } catch (e) {
     $caught = true;
 }

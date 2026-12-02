@@ -254,14 +254,3 @@ func testPaginateCrossOriginNextThrows() {
     testing.assertEqual(walk({"/e": "<e2>; rel=next junk"}, "/e", 1, "127.0.0.1"), "rest 200 /e");
 }
 
-# A setting in the deprecated Options.tls moves into tlsOptions when withCA /
-# withSkipVerify adds to it, so http never sees both fields set.
-func testWithCAMovesDeprecatedTls() {
-    def cli as Client init client("https://appliance");
-    $cli.options.tls.skipVerify = true;
-    def pem as bytes init encoding.encode("utf-8", "-----BEGIN CERTIFICATE-----");
-    def pinned as Client init withCA($cli, $pem);
-    testing.assertEqual($pinned.options.tlsOptions.skipVerify, true);
-    testing.assertEqual(len($pinned.options.tlsOptions.caCert), len($pem));
-    testing.assertEqual($pinned.options.tls.skipVerify, false);
-}

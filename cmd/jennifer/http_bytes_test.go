@@ -101,9 +101,11 @@ def body as bytes;
 def i as int init 0;
 while ($i < 256) { $body[] = $i; $i = $i + 1; }
 def want as string init encoding.toText("hex", hash.compute("sha256", $body));
-def r as http.Response init http.requestRawBody("POST", %q, {"Content-Type": "application/octet-stream"}, $body, 5000, 0);
+def o as http.Options;
+$o.timeoutMs = 5000;
+def r as http.BytesResponse init http.sendBytes("POST", %q, {"Content-Type": "application/octet-stream"}, $body, $o);
 testing.assertEqual($r.status, 200);
-testing.assertEqual($r.body, $want);
+testing.assertEqual(encoding.decode("utf-8", $r.body), $want);
 `, httpMod, srv.URL)
 	progPath := filepath.Join(dir, "raw.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {

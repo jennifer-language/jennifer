@@ -83,15 +83,15 @@ def threw as bool init false;
 try { def a as http.Response init http.request("GET", $url, {}, ""); } catch (e) { $threw = true; }
 testing.assertEqual($threw, true);
 # skipVerify reaches it
-def sv as http.TlsOptions;
-$sv.skipVerify = true;
-def b as http.Response init http.requestTls("GET", $url, {}, "", $sv);
+def sv as http.Options;
+$sv.tlsOptions.skipVerify = true;
+def b as http.Response init http.send("GET", $url, {}, "", $sv);
 testing.assertEqual($b.status, 200);
 testing.assertEqual($b.body, "ok");
 # withCA trusts the self-signed cert (still authenticated against 127.0.0.1)
-def ca as http.TlsOptions;
-$ca.caCert = $pem;
-def c as http.Response init http.requestTls("GET", $url, {}, "", $ca);
+def ca as http.Options;
+$ca.tlsOptions.caCert = $pem;
+def c as http.Response init http.send("GET", $url, {}, "", $ca);
 testing.assertEqual($c.status, 200);
 # Options.tlsOptions (a net.TLSOptions) does the same through send / sendBytes
 def o as http.Options;
@@ -123,7 +123,7 @@ testing.assertEqual($pinned.body, "ok");`,
 }
 
 // TestHttpdListenTLSRoundTrip proves the full Jennifer TLS stack: a program
-// spins a self-signed httpd.listenTLS loopback in a spawn and the http client
+// spins a self-signed httpd.listenWith TLS loopback in a spawn and the http client
 // (skipVerify) reaches it.
 func TestHttpdListenTLSRoundTrip(t *testing.T) {
 	certPEM, keyPEM := selfSignedPEM(t)
@@ -137,16 +137,16 @@ use task;
 import %q as http;
 def cert as bytes init encoding.encode("utf-8", %q);
 def key as bytes init encoding.encode("utf-8", %q);
-def srv as httpd.Server init httpd.listenTLS("127.0.0.1:0", $cert, $key);
+def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", httpd.Options{certPem: $cert, keyPem: $key});
 def addr as string init httpd.address($srv);
 def t as task of null init spawn {
     def req as httpd.Request init httpd.accept($srv);
     httpd.respond($req, 200, "hi\n");
     return;
 };
-def o as http.TlsOptions;
-$o.skipVerify = true;
-def r as http.Response init http.requestTls("GET", "https://" + $addr + "/", {}, "", $o);
+def o as http.Options;
+$o.tlsOptions.skipVerify = true;
+def r as http.Response init http.send("GET", "https://" + $addr + "/", {}, "", $o);
 testing.assertEqual($r.status, 200);
 testing.assertContains($r.body, "hi");
 task.wait($t);`,
@@ -158,6 +158,6 @@ task.wait($t);`,
 		t.Fatal(err)
 	}
 	if _, code := loadForTest(progPath); code != testExitPass {
-		t.Fatalf("httpd.listenTLS round-trip program failed with code %d", code)
+		t.Fatalf("httpd.listenWith TLS round-trip program failed with code %d", code)
 	}
 }

@@ -994,9 +994,9 @@ func testAwaitCodeRefusesAnEscapedPath() {
         "oauth: awaitCode: the redirect URI's path may not hold a %-escape");
 }
 
-# noTls is the zero TlsOptions: verify against the system's roots.
+# noTls is the zero net.TLSOptions: verify against the system's roots.
 func noTls() {
-    def t as http.TlsOptions;
+    def t as net.TLSOptions;
     return $t;
 }
 
@@ -1080,7 +1080,7 @@ func testTlsOptionsReachTheTokenEndpoint() {
     }
     testing.assertContains($msg, "net: ");
     testing.assertContains($msg, "certificate");
-    $c.tls = http.TlsOptions{skipVerify: false, caCert: encoding.encode("utf-8", TEST_CA)};
+    $c.tls = net.TLSOptions{skipVerify: false, caCert: encoding.encode("utf-8", TEST_CA)};
     testing.assertEqual(clientCredentials($c).accessToken, "tok");
     # discovery fetches with the options and hands them on in the Config
     def found as Config init discoverTls(
@@ -1100,7 +1100,7 @@ func testARefusedConnectionIsANetError() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
     net.close($listener);
-    def tls as http.TlsOptions;
+    def tls as net.TLSOptions;
     try {
         fetch("GET", "http://" + $addr + "/token", {}, "", $tls);
         throw Error{kind: "missed", message: "a refused connection"};

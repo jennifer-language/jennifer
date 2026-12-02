@@ -110,7 +110,7 @@ func TestHttpBodilessResponses(t *testing.T) {
 			defer ln.Close()
 			url := "http://" + ln.Addr().String() + "/x"
 			runHTTPProgram(t, fmt.Sprintf(
-				"def r as http.Response init http.requestWith(%q, %q, {}, \"\", 5000, %d);\n%s",
+				"def o as http.Options;\n$o.timeoutMs = 5000;\n$o.maxBytes = %[3]d;\ndef r as http.Response init http.send(%[1]q, %[2]q, {}, \"\", $o);\n%[4]s",
 				tc.method, url, tc.maxBytes, tc.check))
 		})
 	}

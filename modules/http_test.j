@@ -202,13 +202,6 @@ func testCleanMethodAccepted() {
     def u as Url init parseUrl("http://example.com/");
     testing.assertContains(buildRequest("GET", $u, {}, ""), "GET / HTTP/1.1");
 }
-func testTlsOptionsZeroVerifies() {
-    # The zero TlsOptions (what a plain request uses) full-verifies: skipVerify
-    # off, no extra CA. The live skipVerify / caCert paths are in the Go suite.
-    def o as TlsOptions;
-    testing.assertEqual($o.skipVerify, false);
-    testing.assertEqual(len($o.caCert), 0);
-}
 func testParseRawKeepsBinaryBody() {
     # parseRaw must return the body as raw bytes untouched - the whole point of
     # the byte path. Feed it a response whose body is not valid UTF-8 (a 0xff
@@ -1168,7 +1161,9 @@ func testTimeoutBoundsConnect() {
     def t0 as time.Time init time.now();
     def kind as string init "no error";
     try {
-        requestWith("GET", "http://10.255.255.1/", {}, "", 300, 0);
+        def o as Options;
+        $o.timeoutMs = 300;
+        send("GET", "http://10.255.255.1/", {}, "", $o);
     } catch (e) {
         $kind = $e.kind;
     }
@@ -1494,14 +1489,6 @@ func testOptionsCapRule() {
     $o.timeoutMs = 0;
     $o.maxRetries = -1;
     testing.assertContains(optionsError($o), "Options.maxRetries must be >= 0");
-    # the deprecated positional forms follow the same rule
-    def kind as string init "no error";
-    try {
-        requestWith("GET", "http://127.0.0.1:1/", {}, "", 5000, -1);
-    } catch (e) {
-        $kind = $e.kind + ": " + $e.message;
-    }
-    testing.assertContains($kind, "http: http: Options.maxBytes must be >= 0");
     # the limits as the wire code takes them
     def lim as Limits init limitsOf(defaultOptions());
     testing.assertEqual($lim.timeoutMs, DEFAULT_TIMEOUT_MS);
@@ -1512,22 +1499,6 @@ func testOptionsCapRule() {
     $lim = limitsOf($o);
     testing.assertEqual($lim.timeoutMs, 0);
     testing.assertEqual($lim.limit, -1);
-}
-
-func testTlsAndTlsOptionsBothSetThrows() {
-    def o as Options;
-    $o.tls.skipVerify = true;
-    $o.tlsOptions.caCert = encoding.encode("utf-8", TEST_CA);
-    testing.assertContains(
-        optionsError($o),
-        "http: http: Options.tls and Options.tlsOptions are both set");
-    # either alone is taken
-    def a as Options;
-    $a.tls.caCert = encoding.encode("utf-8", TEST_CA);
-    testing.assertEqual(len(limitsOf($a).tls.caCert), len(TEST_CA));
-    def b as Options;
-    $b.tlsOptions.skipVerify = true;
-    testing.assertTrue(limitsOf($b).tls.skipVerify);
 }
 
 # No idle timeout (math.MAX_INT) still completes a request.
@@ -1543,28 +1514,6 @@ func testTimeoutMaxIntIsNone() {
     task.wait($server);
     net.close($listener);
     testing.assertEqual($r.body, "hi");
-}
-
-# Every deprecated request function still sends and reads as before.
-func testDeprecatedRequestFunctionsWork() {
-    def listener as net.Listener init net.listen("127.0.0.1:0");
-    def addr as string init net.address($listener);
-    def server as task of list of string init spawn {
-        return serveSeq($listener, ["", "", "", "", "", "", ""]);
-    };
-    def url as string init "http://" + $addr + "/";
-    def bin as bytes init encoding.fromText("hex", "616263");
-    def t as TlsOptions;
-    testing.assertEqual(requestWith("POST", $url, {}, "a", 5000, 0).body, "a");
-    testing.assertEqual(requestWithTls("POST", $url, {}, "b", 0, 100, $t).body, "b");
-    testing.assertEqual(requestTls("POST", $url, {}, "c", $t).body, "c");
-    testing.assertEqual(requestRawBody("POST", $url, {}, $bin, 5000, 0).body, "abc");
-    testing.assertEqual(requestRawBodyTls("POST", $url, {}, $bin, 5000, 0, $t).body, "abc");
-    testing.assertEqual(len(requestBytes("POST", $url, {}, "de").body), 2);
-    def wb as BytesResponse init requestWithBytes("POST", $url, {}, "fgh", 5000, math.MAX_INT, $t);
-    testing.assertEqual(len($wb.body), 3);
-    task.wait($server);
-    net.close($listener);
 }
 
 # A private CA and a certificate it signed for 127.0.0.1 (EC P-256, valid
@@ -1607,7 +1556,7 @@ func serveTlsOk(srv as httpd.Server, count as int) {
 }
 
 # The private CA in tlsOptions.caCert authenticates the server; the zero
-# options (the system roots) refuse it; the deprecated tls field still works.
+# options (the system roots) refuse it.
 func testTlsOptionsCaCert() {
     def opts as httpd.Options;
     $opts.certPem = encoding.encode("utf-8", TEST_LEAF);
@@ -1615,7 +1564,7 @@ func testTlsOptionsCaCert() {
     def srv as httpd.Server init httpd.listenWith("127.0.0.1:0", $opts);
     defer httpd.shutdown($srv);
     def server as task of null init spawn {
-        return serveTlsOk($srv, 3);
+        return serveTlsOk($srv, 2);
     };
     def url as string init "https://" + httpd.address($srv) + "/";
     def reason as string init "no error";
@@ -1631,8 +1580,5 @@ func testTlsOptionsCaCert() {
     testing.assertEqual(send("GET", $url, {}, "", $o).body, "ok");
     def none as bytes;
     testing.assertEqual(len(sendBytes("GET", $url, {}, $none, $o).body), 2);
-    def old as Options;
-    $old.tls.caCert = encoding.encode("utf-8", TEST_CA);
-    testing.assertEqual(send("GET", $url, {}, "", $old).body, "ok");
     task.wait($server);
 }

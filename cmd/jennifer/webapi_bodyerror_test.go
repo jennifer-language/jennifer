@@ -105,10 +105,10 @@ def mp as bytes init binary.join([
     encoding.encode("utf-8", "--B\r\nContent-Disposition: form-data; name=\"f\"; filename=\"a.bin\"\r\n\r\n"),
     encoding.fromText("hex", "ff00fe"),
     encoding.encode("utf-8", "\r\n--B--\r\n")]);
-$r = http.requestRawBody("POST", $base + "/v1/items?name=q",
-    {"Content-Type": "multipart/form-data; boundary=B"}, $mp, 5000, 0);
-testing.assertEqual($r.status, 200);
-testing.assertEqual($r.body, "name=q");
+def rb as http.BytesResponse init http.sendBytes("POST", $base + "/v1/items?name=q",
+    {"Content-Type": "multipart/form-data; boundary=B"}, $mp, http.defaultOptions());
+testing.assertEqual($rb.status, 200);
+testing.assertEqual(encoding.decode("utf-8", $rb.body), "name=q");
 
 # A body that cannot be read is web's 400, on a rules route and in a handler.
 $r = http.post($base + "/v1/items", "application/json", '{"name": ', $h);

@@ -55,6 +55,7 @@ use maps;
 use regex;
 use strings;
 use task;
+use net;
 import "./http.j" as http;
 import "./uri.j" as uri;
 import "./jwt.j" as jwt;
@@ -106,7 +107,7 @@ def const MAX_VERIFICATION_URI as int init 2048;
  * @field clientId {string} the OAuth2 client identifier
  * @field clientSecret {string} the OAuth2 client secret
  * @field scope {string} the space-separated requested scopes
- * @field tls {http.TlsOptions} how the endpoints' certificates are checked: the zero value verifies against the system's roots; `caCert` (PEM) trusts a private CA instead, as for a self-hosted provider
+ * @field tls {net.TLSOptions} how the endpoints' certificates are checked: the zero value verifies against the system's roots; `caCert` (PEM) trusts a private CA instead, as for a self-hosted provider
  */
 export def struct Config {
     tokenUrl as string,
@@ -115,7 +116,7 @@ export def struct Config {
     clientId as string,
     clientSecret as string,
     scope as string,
-    tls as http.TlsOptions
+    tls as net.TLSOptions
 };
 
 /**
@@ -412,7 +413,7 @@ func parseTokenBody(body as string, status as int, nowUnix as int) {
 }
 
 # tokenRequest posts a token request and parses the answer.
-func tokenRequest(url as string, params as map of string to string, tls as http.TlsOptions) {
+func tokenRequest(url as string, params as map of string to string, tls as net.TLSOptions) {
     def r as http.Response init postForm($url, $params, $tls);
     return parseTokenBody($r.body, $r.status, nowUnix());
 }
@@ -552,7 +553,7 @@ func jwtBearerParams(config as Config, assertion as string) {
 # Token endpoints answer JSON, but some (GitHub's) only when asked to. The
 # endpoint must be https (http only on this machine): the request carries the
 # client secret, a refresh token or a code.
-func postForm(url as string, params as map of string to string, tls as http.TlsOptions) {
+func postForm(url as string, params as map of string to string, tls as net.TLSOptions) {
     if (not endpointOk($url)) {
         fail("the endpoint must be an https URL, got " + shown($url));
     }
@@ -567,14 +568,14 @@ func postForm(url as string, params as map of string to string, tls as http.TlsO
 # fetch sends one request with the reply bounds: at most MAX_REPLY_BYTES of
 # body, IDLE_TIMEOUT_S per read, REQUEST_TIMEOUT_S in all (a server sending a
 # byte now and then cannot hold the caller; cancelling the request task ends its
-# read and closes the socket). tls is the config's TlsOptions (the zero value
+# read and closes the socket). tls is the config's net.TLSOptions (the zero value
 # verifies as usual).
 func fetch(
     method as string,
     url as string,
     headers as map of string to string,
     body as string,
-    tls as http.TlsOptions) {
+    tls as net.TLSOptions) {
     return fetchWithin(
         $method,
         $url,
@@ -597,14 +598,14 @@ func fetchWithin(
     url as string,
     headers as map of string to string,
     body as string,
-    tls as http.TlsOptions,
+    tls as net.TLSOptions,
     idleMs as int,
     totalMs as int,
     maxBytes as int) {
     def o as http.Options;
     $o.timeoutMs = $idleMs;
     $o.maxBytes = $maxBytes;
-    $o.tls = $tls;
+    $o.tlsOptions = $tls;
     def t as task of http.Response init spawn {
         return http.send($method, $url, $headers, $body, $o);
     };
@@ -1047,7 +1048,7 @@ export func discover(
     clientId as string,
     clientSecret as string,
     scope as string) {
-    def tls as http.TlsOptions;
+    def tls as net.TLSOptions;
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
 }
 
@@ -1059,15 +1060,15 @@ export func discover(
  * @param clientId {string} the OAuth2 client identifier
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
- * @param tls {http.TlsOptions} how the certificates are checked
+ * @param tls {net.TLSOptions} how the certificates are checked
  * @return {Config} the client settings, `tls` included
  * @throws {OAuthError} kind "oauth" as `discover`
  * @example
  *   use fs;
- *   import "http.j" as http;
+ *   use net;
  *   import "oauth.j" as oauth;
  *
- *   def tls as http.TlsOptions init http.TlsOptions{caCert: fs.readBytes("ca.pem")};
+ *   def tls as net.TLSOptions init net.TLSOptions{caCert: fs.readBytes("ca.pem")};
  *   def cfg as oauth.Config init oauth.discoverTls("https://sso.lan/realms/main",
  *       "id", "secret", "openid", $tls);
  */
@@ -1076,7 +1077,7 @@ export func discoverTls(
     clientId as string,
     clientSecret as string,
     scope as string,
-    tls as http.TlsOptions) {
+    tls as net.TLSOptions) {
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
 }
 
@@ -1097,7 +1098,7 @@ export func discoverMetadata(
     clientId as string,
     clientSecret as string,
     scope as string) {
-    def tls as http.TlsOptions;
+    def tls as net.TLSOptions;
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls);
 }
 
@@ -1107,7 +1108,7 @@ export func discoverMetadata(
  * @param clientId {string} the OAuth2 client identifier
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
- * @param tls {http.TlsOptions} how the certificates are checked
+ * @param tls {net.TLSOptions} how the certificates are checked
  * @return {Discovery} the client settings (`tls` included), the UserInfo URL and the document
  * @throws {OAuthError} kind "oauth" as `discover`
  */
@@ -1116,7 +1117,7 @@ export func discoverMetadataTls(
     clientId as string,
     clientSecret as string,
     scope as string,
-    tls as http.TlsOptions) {
+    tls as net.TLSOptions) {
     if (not endpointOk($issuer) or strings.contains($issuer, "?")) {
         fail("discover: the issuer must be an https URL without a query, got " + shown($issuer));
     }

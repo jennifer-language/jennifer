@@ -49,7 +49,7 @@ func TestHttpRefusesHttpsToHttpRedirect(t *testing.T) {
 	runHTTPProg(t, "downgrade.j", fmt.Sprintf(`
 def o as http.Options;
 $o.maxRedirects = 3;
-$o.tls.skipVerify = true;
+$o.tlsOptions.skipVerify = true;
 def msg as string init "";
 try {
     http.send("GET", %[1]q, {}, "", $o);
@@ -95,9 +95,11 @@ func TestHttpUploadTimeoutIsIdle(t *testing.T) {
 
 	runHTTPProg(t, "upload.j", fmt.Sprintf(`
 def body as bytes init encoding.encode("utf-8", strings.replicate("x", 33554432));
-def r as http.Response init http.requestRawBody("POST", %q, {"Content-Type": "application/octet-stream"}, $body, 800, 0);
+def o as http.Options;
+$o.timeoutMs = 800;
+def r as http.BytesResponse init http.sendBytes("POST", %q, {"Content-Type": "application/octet-stream"}, $body, $o);
 testing.assertEqual($r.status, 200);
-testing.assertEqual($r.body, "33554432");
+testing.assertEqual(encoding.decode("utf-8", $r.body), "33554432");
 `, "http://"+ln.Addr().String()+"/upload"))
 }
 
