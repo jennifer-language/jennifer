@@ -117,9 +117,20 @@ func testEncodeOmitsEmptyOptionalFields() {
     testing.assertFalse(strings.contains($text, "LOCATION"));
 }
 
+# A caller outside the module may leave the lists out of the literal (a shipped
+# module's struct); inside it, every field is named.
 func testCustomProdid() {
-    def cal as Calendar init calendarWith("-//Acme//Cal//EN");
+    def cal as Calendar init Calendar{prodid: "-//Acme//Cal//EN", events: [], todos: []};
+    $cal = add($cal, sampleEvent());
     testing.assertTrue(strings.contains(encode($cal), "PRODID:-//Acme//Cal//EN\r\n"));
+    testing.assertEqual(parse(encode($cal)).prodid, "-//Acme//Cal//EN");
+}
+
+# The deprecated calendarWith still builds what the literal builds.
+func testDeprecatedCalendarWith() {
+    testing.assertEqual(
+        calendarWith("-//Acme//Cal//EN"),
+        Calendar{prodid: "-//Acme//Cal//EN", events: [], todos: []});
 }
 
 # --- parse + round-trip (exported) ------------------------------------------

@@ -111,7 +111,9 @@ export def struct Todo {
 };
 
 /**
- * A calendar: a product identifier, its events, and its to-dos.
+ * A calendar: a product identifier, its events, and its to-dos. `calendar()`
+ * sets the Jennifer `PRODID`; for your own, write the literal
+ * `ical.Calendar{prodid: "-//Acme//Cal//EN"}` (the lists start empty).
  * @field prodid {string} the `PRODID` product identifier
  * @field events {list of Event} the calendar's events
  * @field todos {list of Todo} the calendar's to-dos (`VTODO`s)
@@ -174,6 +176,7 @@ export func calendar() {
  * A calendar with a caller-supplied `PRODID`.
  * @param prodid {string} the product identifier
  * @return {Calendar} the empty calendar
+ * @deprecated use the literal `ical.Calendar{prodid: ...}`; removed in 0.30.0
  */
 export func calendarWith(prodid as string) {
     def evs as list of Event init [];

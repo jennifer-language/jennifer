@@ -54,7 +54,7 @@ def struct ical.IcalError { kind as string, message as string, line as int };
 | Call | Returns | |
 | ---- | ------- | - |
 | `ical.calendar()` | `Calendar` | an empty calendar with the default `PRODID` |
-| `ical.calendarWith(prodid)` | `Calendar` | an empty calendar with a custom `PRODID` |
+| `ical.Calendar{prodid: "-//Acme//Cal//EN"}` | `Calendar` | an empty calendar with your own `PRODID` (the lists left out start empty) |
 | `ical.event(uid, start, end, summary)` | `Event` | an event; `DTSTAMP` defaults to `start` |
 | `ical.describe(ev, description)` / `locate(ev, location)` | `Event` | set the description / location |
 | `ical.withAllDay(ev, bool)` / `withZone(ev, tzid)` | `Event` | mark all-day / set a `TZID` zone |
@@ -195,6 +195,14 @@ wrong instants.
   read into an event's `alarms`; other nested components are skipped.
 - **Fold width in octets.** Long lines fold at 75 octets on rune boundaries,
   never splitting a multi-byte character.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `ical.calendarWith(prodid)` | the literal `ical.Calendar{prodid: ...}` | 0.30.0 |
 
 ## See also
 
