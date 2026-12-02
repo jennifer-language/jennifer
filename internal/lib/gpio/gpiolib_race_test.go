@@ -14,19 +14,21 @@ import (
 	"golang.org/x/sys/unix"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/lib/devio"
 )
 
 // TestReleaseWaitsForIoctl: a release from another task must not close a line
 // fd while a read or write ioctl on it is in flight (the number could be
 // reused by a later open). The line fd here is a pipe; the ioctl is stubbed.
 func TestReleaseWaitsForIoctl(t *testing.T) {
+	chip := devio.Handle(LibraryName, "Chip", 1)
 	for _, fn := range []struct {
 		name string
 		b    interpreter.Builtin
 		args []Value
 	}{
-		{"read", readFn, []Value{interpreter.IntVal(5)}},
-		{"write", writeFn, []Value{interpreter.IntVal(5), interpreter.IntVal(1)}},
+		{"read", readFn, []Value{chip, interpreter.IntVal(5)}},
+		{"write", writeFn, []Value{chip, interpreter.IntVal(5), interpreter.IntVal(1)}},
 	} {
 		t.Run(fn.name, func(t *testing.T) {
 			ResetForTest()
@@ -40,9 +42,15 @@ func TestReleaseWaitsForIoctl(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			cf, err := os.Open(os.DevNull)
+			if err != nil {
+				t.Fatal(err)
+			}
 			linesMu.Lock()
-			lines[lineKey{0, 5}] = &lineState{fd: fd, dir: "out"}
+			chips[1] = &chipState{path: os.DevNull, f: cf}
+			lines[lineKey{1, 5}] = &lineState{fd: fd, dir: "out"}
 			linesMu.Unlock()
+			defer ResetForTest()
 
 			entered, finish := make(chan struct{}), make(chan struct{})
 			closedDuringIoctl := false
@@ -66,7 +74,7 @@ func TestReleaseWaitsForIoctl(t *testing.T) {
 			<-entered
 			released := make(chan error, 1)
 			go func() {
-				_, err := releaseFn(interpreter.BuiltinCtx{}, []Value{interpreter.IntVal(5)})
+				_, err := releaseFn(interpreter.BuiltinCtx{}, []Value{chip, interpreter.IntVal(5)})
 				released <- err
 			}()
 			var relErr error

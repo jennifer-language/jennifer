@@ -31,21 +31,8 @@ gpio.write($chip, 17, 1);
 
 Two chip handles are independent: the same pin number on two chips is two
 lines. Any call but `close` on a closed chip throws `Error{kind: "closed"}`.
-
-## Deprecated: the process-wide chip
-
-Removed in 0.29.0; `jennifer lint` reports each use (L301).
-
-| Deprecated | Use |
-|---|---|
-| `gpio.chip(path)`, `JENNIFER_GPIO_CHIP` | `gpio.open(path)` |
-| `gpio.setup(pin, direction)` | `gpio.setup(chip, pin, direction)` |
-| `gpio.read(pin)` / `gpio.write(pin, value)` | `gpio.read(chip, pin)` / `gpio.write(chip, pin, value)` |
-| `gpio.release(pin)` | `gpio.release(chip, pin)` or `gpio.close(chip)` |
-
-The pin-only forms use the chip `gpio.chip` selected, else `JENNIFER_GPIO_CHIP`,
-else `/dev/gpiochip0`, opened per `setup`. Their pins are separate from those of
-a chip handle.
+There is no process-wide chip: a call without the `gpio.Chip`
+(`gpio.setup(17, gpio.OUT)`) throws, naming `gpio.open`.
 
 ## Constants
 
@@ -59,8 +46,8 @@ a chip handle.
 | Kind | Raised for |
 |---|---|
 | `"closed"` | a call on a closed `gpio.Chip` |
-| `"runtime"` | misuse (a bad direction or value, a pin not set up or set up twice) and an operating-system failure (`gpio.open: /dev/gpiochip0: permission denied (add the user to the group that owns the device, often gpio)`) |
+| `"runtime"` | misuse (a missing `gpio.Chip`, a bad direction or value, a pin not set up or set up twice) and an operating-system failure (`gpio.open: /dev/gpiochip0: permission denied (add the user to the group that owns the device, often gpio)`) |
 
 ## See also
 
-[gpio module](../modules/gpio.md) (sysfs, deprecated), [serial](serial.md), [spi](spi.md), [i2c](i2c.md).
+[serial](serial.md), [spi](spi.md), [i2c](i2c.md).

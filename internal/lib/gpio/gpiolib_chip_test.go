@@ -78,8 +78,14 @@ func TestChipHandle(t *testing.T) {
 		t.Errorf("read b/17 = %d, want 0 (a separate line)", v.Int())
 	}
 	call(releaseFn, b, iv(17))
-	if _, err := readFn(ctx, []Value{b, iv(17)}); err == nil || !strings.Contains(err.Error(), "not set up") {
-		t.Errorf("read after release: %v", err)
+	for name, fn := range map[string]func() error{
+		"read":    func() error { _, err := readFn(ctx, []Value{b, iv(17)}); return err },
+		"write":   func() error { _, err := writeFn(ctx, []Value{b, iv(17), iv(1)}); return err },
+		"release": func() error { _, err := releaseFn(ctx, []Value{b, iv(17)}); return err },
+	} {
+		if err := fn(); err == nil || !strings.Contains(err.Error(), "pin 17 is not set up") {
+			t.Errorf("%s after release: %v", name, err)
+		}
 	}
 	call(closeFn, a)
 	call(closeFn, a)

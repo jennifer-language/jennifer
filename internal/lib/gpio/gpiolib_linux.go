@@ -94,8 +94,6 @@ var (
 	gpioGetLine = iowr(0x07, unsafe.Sizeof(gpioV2LineRequest{}))
 	gpioGetVals = iowr(0x0e, unsafe.Sizeof(gpioV2LineValues{}))
 	gpioSetVals = iowr(0x0f, unsafe.Sizeof(gpioV2LineValues{}))
-	defaultChip = "/dev/gpiochip0"
-	chipEnvVar  = "JENNIFER_GPIO_CHIP"
 )
 
 type lineState struct {
@@ -103,8 +101,7 @@ type lineState struct {
 	dir string
 }
 
-// lineKey names a requested line: the chip handle id (0 for the process-wide
-// chip of the deprecated pin-only calls) and the pin.
+// lineKey names a requested line: the chip handle id and the pin.
 type lineKey struct{ chip, pin int64 }
 
 // chipState is one gpio.open handle: the chip device, kept open for line
@@ -115,11 +112,10 @@ type chipState struct {
 }
 
 var (
-	linesMu  sync.Mutex                 // guards lines, chips, nextChip and chipPath
+	linesMu  sync.Mutex                 // guards lines, chips and nextChip
 	lines    = map[lineKey]*lineState{} // requested lines
 	chips    = map[int64]*chipState{}   // open gpio.Chip handles
 	nextChip int64                      // last gpio.Chip id handed out
-	chipPath = ""                       // deprecated gpio.chip; "" means resolve the default at setup time
 )
 
 // ResetForTest wipes the registry between tests.
@@ -137,17 +133,6 @@ func ResetForTest() {
 	}
 	chips = map[int64]*chipState{}
 	nextChip = 0
-	chipPath = ""
-}
-
-func resolveChipPath() string {
-	if chipPath != "" {
-		return chipPath
-	}
-	if env := os.Getenv(chipEnvVar); env != "" {
-		return env
-	}
-	return defaultChip
 }
 
 // ioctlPtr issues one ioctl; a variable so a test can observe what runs
@@ -158,22 +143,6 @@ var ioctlPtr = func(fd int, req uintptr, p unsafe.Pointer) error {
 		return e
 	}
 	return nil
-}
-
-// gpio.chip(path) -> null. Selects the gpiochip device for the pin-only calls.
-// Deprecated (M29.49): gpio.open returns a chip handle.
-func chipFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if err := devio.WantArgs("gpio.chip", args, 1); err != nil {
-		return interpreter.Null(), err
-	}
-	path, err := devio.StringArg("gpio.chip", args, 0, "path")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	linesMu.Lock()
-	chipPath = path
-	linesMu.Unlock()
-	return interpreter.Null(), nil
 }
 
 // gpio.open(path) -> gpio.Chip. Opens a gpiochip device and checks it is one
@@ -238,23 +207,20 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return interpreter.Null(), nil
 }
 
-// target is the chip and pin a call addresses: (chip, pin, ...) when the call
-// has handleArgs arguments, else the deprecated (pin, ...) form on the
-// process-wide chip. rest are the arguments after the pin.
-func target(fn string, args []Value, handleArgs int) (chip int64, pin int64, rest []Value, err error) {
-	i := 0
-	if len(args) == handleArgs {
-		if chip, err = devio.HandleID(fn, args[0], LibraryName, "Chip"); err != nil {
-			return 0, 0, nil, err
-		}
-		i = 1
-	} else if len(args) != handleArgs-1 {
-		return 0, 0, nil, fmt.Errorf("%s expects %d arguments (gpio.Chip, pin, ...), got %d", fn, handleArgs, len(args))
-	}
-	if pin, err = devio.IntArg(fn, args, i, "pin"); err != nil {
+// target is the chip and pin a call addresses, from its (chip, pin, ...)
+// arguments, after checking their count (arity names the parameters for the
+// message); rest are the arguments after the pin.
+func target(fn string, args []Value, arity string) (chip int64, pin int64, rest []Value, err error) {
+	if err = checkArity(fn, args, arity); err != nil {
 		return 0, 0, nil, err
 	}
-	return chip, pin, args[i+1:], nil
+	if chip, err = devio.HandleID(fn, args[0], LibraryName, "Chip"); err != nil {
+		return 0, 0, nil, err
+	}
+	if pin, err = devio.IntArg(fn, args, 1, "pin"); err != nil {
+		return 0, 0, nil, err
+	}
+	return chip, pin, args[2:], nil
 }
 
 // liveChip returns an open chip; the caller holds linesMu.
@@ -269,10 +235,8 @@ func liveChip(fn string, id int64) (*chipState, error) {
 // lookupLine finds a set-up line for a read / write / release; the caller
 // holds linesMu.
 func lookupLine(fn string, chip, pin int64) (*lineState, error) {
-	if chip != 0 {
-		if _, err := liveChip(fn, chip); err != nil {
-			return nil, err
-		}
+	if _, err := liveChip(fn, chip); err != nil {
+		return nil, err
 	}
 	l, ok := lines[lineKey{chip, pin}]
 	if !ok {
@@ -281,11 +245,10 @@ func lookupLine(fn string, chip, pin int64) (*lineState, error) {
 	return l, nil
 }
 
-// gpio.setup(chip, pin, direction) -> null (or the deprecated setup(pin,
-// direction) on the process-wide chip). Requests `pin` with direction gpio.IN
-// or gpio.OUT.
+// gpio.setup(chip, pin, direction) -> null. Requests `pin` with direction
+// gpio.IN or gpio.OUT.
 func setupFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	chip, pin, rest, err := target("gpio.setup", args, 3)
+	chip, pin, rest, err := target("gpio.setup", args, setupArity)
 	if err != nil {
 		return interpreter.Null(), err
 	}
@@ -312,26 +275,13 @@ func setupFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 	linesMu.Lock()
 	defer linesMu.Unlock()
-	var path string
-	var chipFd int
-	if chip != 0 {
-		c, cerr := liveChip("gpio.setup", chip)
-		if cerr != nil {
-			return interpreter.Null(), cerr
-		}
-		path, chipFd = c.path, int(c.f.Fd())
+	c, cerr := liveChip("gpio.setup", chip)
+	if cerr != nil {
+		return interpreter.Null(), cerr
 	}
+	path, chipFd := c.path, int(c.f.Fd())
 	if _, exists := lines[lineKey{chip, pin}]; exists {
 		return interpreter.Null(), fmt.Errorf("gpio.setup: pin %d is already set up; release it first", pin)
-	}
-	if chip == 0 {
-		path = resolveChipPath()
-		f, oerr := os.OpenFile(path, os.O_RDWR, 0)
-		if oerr != nil {
-			return interpreter.Null(), fmt.Errorf("gpio.setup: %s: %s", path, explain(oerr))
-		}
-		defer f.Close() // the requested line has its own fd; the chip fd isn't needed after.
-		chipFd = int(f.Fd())
 	}
 
 	req := gpioV2LineRequest{numLines: 1}
@@ -370,10 +320,9 @@ func explain(err error) string {
 	return en.Error()
 }
 
-// gpio.read(chip, pin) -> int (0 or 1); the deprecated read(pin) uses the
-// process-wide chip.
+// gpio.read(chip, pin) -> int (0 or 1).
 func readFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	chip, pin, _, err := target("gpio.read", args, 2)
+	chip, pin, _, err := target("gpio.read", args, readArity)
 	if err != nil {
 		return interpreter.Null(), err
 	}
@@ -396,10 +345,9 @@ func readFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return interpreter.IntVal(0), nil
 }
 
-// gpio.write(chip, pin, value) -> null, value 0 or 1; the deprecated
-// write(pin, value) uses the process-wide chip.
+// gpio.write(chip, pin, value) -> null, value 0 or 1.
 func writeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	chip, pin, rest, err := target("gpio.write", args, 3)
+	chip, pin, rest, err := target("gpio.write", args, writeArity)
 	if err != nil {
 		return interpreter.Null(), err
 	}
@@ -429,19 +377,16 @@ func writeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return interpreter.Null(), nil
 }
 
-// gpio.release(chip, pin) -> null (the deprecated release(pin) on the
-// process-wide chip). Closes the requested line, freeing it.
+// gpio.release(chip, pin) -> null. Closes the requested line, freeing it.
 func releaseFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	chip, pin, _, err := target("gpio.release", args, 2)
+	chip, pin, _, err := target("gpio.release", args, releaseArity)
 	if err != nil {
 		return interpreter.Null(), err
 	}
 	linesMu.Lock()
-	if chip != 0 {
-		if _, cerr := liveChip("gpio.release", chip); cerr != nil {
-			linesMu.Unlock()
-			return interpreter.Null(), cerr
-		}
+	if _, cerr := liveChip("gpio.release", chip); cerr != nil {
+		linesMu.Unlock()
+		return interpreter.Null(), cerr
 	}
 	l, ok := lines[lineKey{chip, pin}]
 	if !ok {
