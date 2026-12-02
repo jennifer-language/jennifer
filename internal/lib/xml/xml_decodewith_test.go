@@ -4,6 +4,7 @@
 package xmllib
 
 import (
+	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
@@ -67,24 +68,16 @@ func TestDecodeWithCaps(t *testing.T) {
 	}
 }
 
-// M29.47: DecodeOptions.namespaces is the deprecated second argument of
-// xml.decode: the same bindings in scope at the root, the same tree.
+// DecodeOptions.namespaces puts the bindings in scope at the root.
 func TestDecodeWithNamespaces(t *testing.T) {
 	frag := sval(`<gpx:wpt lat="1"><gpx:name>a</gpx:name><x:ext/></gpx:wpt>`)
 	ns := prefixes("gpx", "urn:gpx", "x", "urn:x", "", "urn:d")
-	old, err := decodeFn([]interpreter.Value{frag, ns})
-	if err != nil {
-		t.Fatal(err)
-	}
 	got, err := decodeWithFn([]interpreter.Value{frag, xmlOpts(0, 0, ns)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !got.Equal(old) {
-		t.Error("decodeWith{namespaces} differs from decode(s, ns)")
-	}
-	if a, b := call(t, encodeFnFor(false), got).Str(), call(t, encodeFnFor(false), old).Str(); a != b {
-		t.Errorf("encodings differ:\n%s\n%s", a, b)
+	if got := call(t, namespaceFn, got).Str(); got != "urn:gpx" {
+		t.Errorf("gpx:wpt namespace = %q", got)
 	}
 	if got := call(t, namespaceFn, mustGet(t, got, "x:ext")).Str(); got != "urn:x" {
 		t.Errorf("x:ext namespace = %q", got)
@@ -103,5 +96,14 @@ func TestDecodeWithNamespaces(t *testing.T) {
 func encodeFnFor(pretty bool) interpreter.Builtin {
 	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		return encodeFn(args, pretty)
+	}
+}
+
+// The two-argument xml.decode(s, ns) is refused, naming xml.decodeWith.
+func TestDecodeNamespacesArgumentRemoved(t *testing.T) {
+	frag := sval(`<gpx:wpt/>`)
+	_, err := decodeFn([]interpreter.Value{frag, prefixes("gpx", "urn:gpx")})
+	if err == nil || dataerr.KindOf(err) != "" || !strings.Contains(err.Error(), "xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})") {
+		t.Errorf("decode(s, ns): %v, want a runtime error naming xml.decodeWith", err)
 	}
 }

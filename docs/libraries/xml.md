@@ -223,14 +223,6 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, a bad `namespaces` map, a name or text the program builds that XML does not allow, a malformed path, `attr` / `get` / `lookupPrefix` finding nothing |
 
-### Deprecated
-
-| Call | Instead | Removed |
-|---|---|---|
-| `xml.decode(s, ns)` | `xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})` | 0.29.0 |
-
-Lint reports the deprecated form as L301.
-
 ## See also
 
 - [json.md](json.md) / [toml.md](toml.md) - the sibling opaque-handle

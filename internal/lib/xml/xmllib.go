@@ -74,21 +74,20 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "append", appendFn)
 }
 
-// decodeFn implements `xml.decode(text[, ns])`. The second argument is
-// deprecated (xml.DecodeOptions.namespaces).
+// decodeFn implements `xml.decode(text)`. Namespaces in scope at the root go
+// through xml.decodeWith's DecodeOptions.namespaces.
 func decodeFn(args []interpreter.Value) (interpreter.Value, error) {
 	const fn = "xml.decode"
-	if len(args) != 1 && len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 or 2 arguments (string[, ns]), got %d", fn, len(args))
+	if len(args) == 2 {
+		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (string), got 2; for namespaces in scope at the root, write xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})", fn)
+	}
+	if len(args) != 1 {
+		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (string), got %d", fn, len(args))
 	}
 	if args[0].Kind != interpreter.KindString {
 		return interpreter.Null(), fmt.Errorf("%s: argument must be string, got %s", fn, args[0].Kind)
 	}
-	ns := interpreter.Null()
-	if len(args) == 2 {
-		ns = args[1]
-	}
-	return decodeWithNS(fn, args[0].Str(), ns, defaultCaps())
+	return decodeWithNS(fn, args[0].Str(), interpreter.Null(), defaultCaps())
 }
 
 // decodeWithFn implements `xml.decodeWith(text, xml.DecodeOptions)`: decode
