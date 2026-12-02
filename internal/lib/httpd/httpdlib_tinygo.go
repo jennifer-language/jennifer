@@ -28,12 +28,6 @@ func listenFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unava
 func listenWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.listenWith")
 }
-func listenTLSFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("httpd.listenTLS")
-}
-func listenTLSWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("httpd.listenTLSWith")
-}
 func setMaxBufferBudgetFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setMaxBufferBudget")
 }
@@ -84,10 +78,4 @@ func serveFileFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 }
 func serveDirFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.serveDir")
-}
-func serveFileEtagFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("httpd.serveFileEtag")
-}
-func serveDirEtagFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("httpd.serveDirEtag")
 }

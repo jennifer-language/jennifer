@@ -55,9 +55,9 @@ func parseListenAddr(addr string) (string, string) {
 }
 
 // defaultMaxBodyBytes caps how much request body the engine buffers per request
-// when a server is opened without explicit limits (httpd.listen / listenTLS).
+// when a server is opened without explicit limits (httpd.listen).
 // The default keeps a runaway upload from exhausting memory; a server opened via
-// httpd.listenWith / listenTLSWith can raise it (bounded by the guard in
+// httpd.listenWith can raise it (bounded by the guard in
 // resolveServerLimits). Stored per-server on serverState.maxBody so the handler
 // enforces the value this server was opened with, not a package constant.
 const defaultMaxBodyBytes = 10 << 20 // 10 MiB
@@ -301,7 +301,7 @@ type reqState struct {
 	useServeFile bool
 	serveFile    string
 	serveRoot    string            // serveDir contained in this root: serveFile is then a slash path relative to it
-	serveEtag    bool              // set a content ETag before ServeFile (serveFileEtag / serveDirEtag)
+	serveEtag    bool              // set a content ETag before ServeFile (serveFile / serveDir with Options.etag)
 	scratch      map[string]string // request-scoped key/value notes (httpd.requestValue / setRequestValue); nil until first write
 
 	// query is the parsed query string, filled once on the first httpd.query
@@ -775,7 +775,7 @@ func makeHandler(st *serverState) http.Handler {
 		headers := rs.respHeaders
 		rs.mu.Unlock()
 
-		// serveFileEtag / serveDirEtag: the content digest is computed here, on
+		// Options.etag: the content digest of a served file is computed here, on
 		// the connection's goroutine, so hashing a large file never stalls the
 		// program's handler, and before the write deadline is armed so it does
 		// not eat the write budget.
@@ -819,7 +819,7 @@ func makeHandler(st *serverState) http.Handler {
 			}
 		}
 		if useFile {
-			// Set the content validator (serveFileEtag / serveDirEtag) before
+			// Set the content validator (Options.etag) before
 			// ServeFile, so http.ServeContent honours If-None-Match against it and
 			// answers 304 itself - it parses the RFC 7232 list / * / weak forms.
 			if etag != "" {
@@ -1148,57 +1148,6 @@ func openServerTLS(fnName, addr string, certPEM, keyPEM []byte, lim serverLimits
 	}
 	go func() { _ = st.srv.ServeTLS(ln, "", "") }()
 	return makeServer(registerServer(st)), nil
-}
-
-func listenTLSFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("httpd.listenTLS expects 3 arguments (address, cert, key), got %d", len(args))
-	}
-	addr, err := takeStringArg("httpd.listenTLS", args, 0, "address")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	certPEM, err := takeBytesArg("httpd.listenTLS", args, 1, "cert")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	keyPEM, err := takeBytesArg("httpd.listenTLS", args, 2, "key")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	return openServerTLS("httpd.listenTLS", addr, certPEM, keyPEM, defaultLimits())
-}
-
-// listenTLSWithFn is httpd.listenTLS with a trailing httpd.Options for the
-// per-server body / concurrency limits.
-func listenTLSWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("httpd.listenTLSWith expects 4 arguments (address, cert, key, httpd.Options), got %d", len(args))
-	}
-	addr, err := takeStringArg("httpd.listenTLSWith", args, 0, "address")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	certPEM, err := takeBytesArg("httpd.listenTLSWith", args, 1, "cert")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	keyPEM, err := takeBytesArg("httpd.listenTLSWith", args, 2, "key")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	o, err := takeOptionsArg("httpd.listenTLSWith", args[3])
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	lim, err := resolveLimits(o)
-	if err != nil {
-		return interpreter.Null(), fmt.Errorf("httpd.listenTLSWith: %v", err)
-	}
-	if len(o.certPem) > 0 || len(o.keyPem) > 0 {
-		return interpreter.Null(), fmt.Errorf("httpd.listenTLSWith: the certificate is in the arguments; leave httpd.Options.certPem and keyPem empty (or use httpd.listenWith)")
-	}
-	return openServerTLS("httpd.listenTLSWith", addr, certPEM, keyPEM, lim)
 }
 
 // newServer builds the serverState + http.Server for an already-open listener,
@@ -1763,8 +1712,7 @@ func serveDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return answerWithDirFile(rs, root, full, rs.srv != nil && rs.srv.etag)
 }
 
-// serveDirArgs validates the (httpd.Request, root) arguments shared by serveDir
-// and serveDirEtag.
+// serveDirArgs validates serveDir's (httpd.Request, root) arguments.
 func serveDirArgs(fnName string, args []Value) (*reqState, string, error) {
 	if len(args) != 2 {
 		return nil, "", fmt.Errorf("%s expects 2 arguments (httpd.Request, root), got %d", fnName, len(args))
@@ -1783,7 +1731,7 @@ func serveDirArgs(fnName string, args []Value) (*reqState, string, error) {
 // resolveDirPath applies serveDir's traversal guards to the request path under
 // root and returns the resolved on-disk path. On a rejected path it answers the
 // request (400 for a backslash, 404 for an escape) and returns ok=false with
-// that answer's (value, error). Shared by serveDir and serveDirEtag.
+// that answer's (value, error).
 func resolveDirPath(rs *reqState, root string) (string, bool, Value, error) {
 	// A backslash never appears in a well-formed URL path. path.Clean treats only
 	// '/' as a separator, so "/..\\..\\x" survives it intact - but on Windows
@@ -1884,36 +1832,6 @@ func unlistedDir(rs *reqState, p string) bool {
 	}
 	_, err = os.Stat(filepath.Join(p, "index.html"))
 	return err != nil
-}
-
-func serveFileEtagFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.serveFileEtag expects 2 arguments (httpd.Request, path), got %d", len(args))
-	}
-	rs, err := reqField("httpd.serveFileEtag", args)
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	p, err := takeStringArg("httpd.serveFileEtag", args, 1, "path")
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	if unlistedDir(rs, p) {
-		return answerWithStatus(rs, http.StatusNotFound, "not found")
-	}
-	return answerWithFileEtag(rs, p, true)
-}
-
-func serveDirEtagFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	rs, root, err := serveDirArgs("httpd.serveDirEtag", args)
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	full, ok, v, err := resolveDirPath(rs, root)
-	if !ok {
-		return v, err
-	}
-	return answerWithDirFile(rs, root, full, true)
 }
 
 // etagCacheEntry is a file's cached strong validator, tied to the file image it

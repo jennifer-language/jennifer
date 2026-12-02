@@ -50,18 +50,14 @@ func TestServeDirSymlinks(t *testing.T) {
 	link(filepath.Join(outside, "index.html"), "leaky/index.html") // an index outside
 	link("missing.txt", "dangling.txt")                            // dangling
 
-	serve := func(opts Value, etag bool) string {
+	serve := func(opts Value) string {
 		srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), opts})
 		if err != nil {
 			t.Fatalf("listenWith: %v", err)
 		}
 		t.Cleanup(func() { shutdownFn(noCtx, []Value{srv}) })
 		serveLoop(srv, func(req Value) {
-			if etag {
-				_, _ = serveDirEtagFn(noCtx, []Value{req, interpreter.StringVal(root)})
-			} else {
-				_, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(root)})
-			}
+			_, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(root)})
 		})
 		addrV, _ := addressFn(noCtx, []Value{srv})
 		return addrV.Str()
@@ -106,6 +102,13 @@ func TestServeDirSymlinks(t *testing.T) {
 	follow := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
 		{Name: "followSymlinks", Value: interpreter.BoolVal(true)},
 	})
+	etagOn := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
+		{Name: "etag", Value: interpreter.BoolVal(true)},
+	})
+	followEtag := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
+		{Name: "followSymlinks", Value: interpreter.BoolVal(true)},
+		{Name: "etag", Value: interpreter.BoolVal(true)},
+	})
 	listing := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
 		{Name: "dirListing", Value: interpreter.BoolVal(true)},
 	})
@@ -119,11 +122,11 @@ func TestServeDirSymlinks(t *testing.T) {
 		cases map[string]want
 	}{
 		{"default", optionsVal(0, 0), false, contained},
-		{"default etag", optionsVal(0, 0), true, contained},
+		{"default etag", etagOn, true, contained},
 		{"followSymlinks", follow, false, followed},
-		{"followSymlinks etag", follow, true, followed},
+		{"followSymlinks etag", followEtag, true, followed},
 	} {
-		addr := serve(tc.opts, tc.etag)
+		addr := serve(tc.opts)
 		for p, w := range tc.cases {
 			status, body, etag := get(addr, p)
 			if status != w.status || (w.body != "" && body != w.body) {
@@ -139,7 +142,7 @@ func TestServeDirSymlinks(t *testing.T) {
 	}
 	// With dirListing, a directory whose index.html lies outside is listed, not
 	// answered with the outside index; an outside directory is still not found.
-	addr := serve(listing, false)
+	addr := serve(listing)
 	if status, body, _ := get(addr, "/leaky/"); status != 200 || body == "outside index" {
 		t.Errorf("dirListing: GET /leaky/ = %d %q, want a listing", status, body)
 	}

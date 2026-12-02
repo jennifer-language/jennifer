@@ -60,6 +60,22 @@ func startServer(t *testing.T) (Value, string) {
 	return srv, addrV.Str()
 }
 
+// startEtagServer is startServer with httpd.Options{etag: true}.
+func startEtagServer(t *testing.T) (Value, string) {
+	t.Helper()
+	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
+		{Name: "etag", Value: interpreter.BoolVal(true)},
+	})})
+	if err != nil {
+		t.Fatalf("listenWith: %v", err)
+	}
+	addrV, err := addressFn(noCtx, []Value{srv})
+	if err != nil {
+		t.Fatalf("address: %v", err)
+	}
+	return srv, addrV.Str()
+}
+
 // serveOnce runs one accept + handler(req) pass in a goroutine.
 func serveOnce(srv Value, handler func(req Value)) {
 	go func() {
@@ -1138,8 +1154,9 @@ func TestEtagConditionalGET(t *testing.T) {
 	}
 }
 
-// TestServeFileEtag: serveFileEtag sets a content-hash ETag, and a
-// conditional GET carrying it gets a bodyless 304 (via http.ServeContent).
+// TestServeFileEtag: serveFile on a server with Options.etag sets a
+// content-hash ETag, and a conditional GET carrying it gets a bodyless 304
+// (via http.ServeContent).
 func TestServeFileEtag(t *testing.T) {
 	ResetForTest()
 	dir := t.TempDir()
@@ -1150,11 +1167,11 @@ func TestServeFileEtag(t *testing.T) {
 	}
 	wantTag := sha256Tag(content)
 
-	srv, addr := startServer(t)
+	srv, addr := startEtagServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveFileEtagFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
+		_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
 	})
 	resp, err := http.Get("http://" + addr + "/whatever")
 	if err != nil {
@@ -1170,7 +1187,7 @@ func TestServeFileEtag(t *testing.T) {
 	}
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveFileEtagFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
+		_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
 	})
 	req, _ := http.NewRequest("GET", "http://"+addr+"/whatever", nil)
 	req.Header.Set("If-None-Match", wantTag)
@@ -1217,8 +1234,8 @@ func TestServeFileEtagInvalidatesOnEdit(t *testing.T) {
 	}
 }
 
-// TestServeDirEtag: serveDirEtag maps the request path under root and sets a
-// content ETag, while keeping serveDir's traversal guard (a backslash is 400).
+// TestServeDirEtag: serveDir on a server with Options.etag maps the request
+// path under root and sets a content ETag.
 func TestServeDirEtag(t *testing.T) {
 	ResetForTest()
 	dir := t.TempDir()
@@ -1226,11 +1243,11 @@ func TestServeDirEtag(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "style.css"), content, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	srv, addr := startServer(t)
+	srv, addr := startEtagServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveDirEtagFn(noCtx, []Value{req, interpreter.StringVal(dir)})
+		_, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(dir)})
 	})
 	resp, err := http.Get("http://" + addr + "/style.css")
 	if err != nil {
@@ -1559,14 +1576,17 @@ func selfSignedPEM(t *testing.T) ([]byte, []byte) {
 		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder})
 }
 
-// listenTLS honours the unix: prefix like listen does.
+// listenWith with a certificate honours the unix: prefix like listen does.
 func TestListenTLSUnixSocket(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
 	sock := filepath.Join(t.TempDir(), "tls.sock")
-	srv, err := listenTLSFn(noCtx, []Value{interpreter.StringVal("unix:" + sock), interpreter.BytesVal(certPEM), interpreter.BytesVal(keyPEM)})
+	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("unix:" + sock), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
+		{Name: "certPem", Value: interpreter.BytesVal(certPEM)},
+		{Name: "keyPem", Value: interpreter.BytesVal(keyPEM)},
+	})})
 	if err != nil {
-		t.Fatalf("listenTLS unix: %v", err)
+		t.Fatalf("listenWith TLS unix: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	serveOnce(srv, func(req Value) {
@@ -1665,25 +1685,25 @@ func TestRawQuery(t *testing.T) {
 	}
 }
 
-// serveFileEtag leaves the digest to the connection's goroutine: the program's
-// handler returns without reading the file.
+// serveFile with Options.etag leaves the digest to the connection's
+// goroutine: the program's handler returns without reading the file.
 func TestServeFileEtagHashesOffCaller(t *testing.T) {
 	ResetForTest()
 	fpath := filepath.Join(t.TempDir(), "big.bin")
 	if err := os.WriteFile(fpath, []byte("content"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	rs := &reqState{done: make(chan struct{}), status: 200}
+	rs := &reqState{done: make(chan struct{}), status: 200, srv: &serverState{serverLimits: serverLimits{etag: true}}}
 	id := registerReq(rs)
 	defer unregisterReq(id)
-	if _, err := serveFileEtagFn(noCtx, []Value{makeRequest(id), interpreter.StringVal(fpath)}); err != nil {
-		t.Fatalf("serveFileEtag: %v", err)
+	if _, err := serveFileFn(noCtx, []Value{makeRequest(id), interpreter.StringVal(fpath)}); err != nil {
+		t.Fatalf("serveFile: %v", err)
 	}
 	etagCacheMu.Lock()
 	n := len(etagCache)
 	etagCacheMu.Unlock()
 	if n != 0 {
-		t.Errorf("serveFileEtag hashed the file on the caller (%d cache entries)", n)
+		t.Errorf("serveFile hashed the file on the caller (%d cache entries)", n)
 	}
 	if !rs.useServeFile || !rs.serveEtag {
 		t.Errorf("request not marked for a content ETag: useServeFile=%v serveEtag=%v", rs.useServeFile, rs.serveEtag)
@@ -1873,9 +1893,10 @@ func TestServeFileDirectoryNotListed(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("a"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, fn := range []func(interpreter.BuiltinCtx, []Value) (Value, error){serveFileFn, serveFileEtagFn} {
+	for _, etag := range []bool{false, true} {
 		rs, req := bareReq(t, http.MethodGet, "/", nil)
-		if _, err := fn(noCtx, []Value{req, interpreter.StringVal(dir)}); err != nil {
+		rs.srv = &serverState{serverLimits: serverLimits{etag: etag}}
+		if _, err := serveFileFn(noCtx, []Value{req, interpreter.StringVal(dir)}); err != nil {
 			t.Fatalf("serveFile: %v", err)
 		}
 		if rs.status != http.StatusNotFound || rs.useServeFile {

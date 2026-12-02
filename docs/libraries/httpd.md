@@ -56,8 +56,6 @@ for (def i in 0..4) {
 | ---- | ------- | ----- |
 | `httpd.listen(addr)` | `httpd.Server` | Start listening. `"127.0.0.1:8080"` (TCP), `":0"` (ephemeral TCP port), or `"unix:/run/app.sock"` (a Unix domain socket). |
 | `httpd.listenWith(addr, opts)` | `httpd.Server` | Like `listen`, with an `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)): per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `etag` for the static-file verbs. |
-| `httpd.listenTLS(addr, cert, key)` | `httpd.Server` | **Deprecated**, removed in 0.29.0 (lint L301): `listenWith(addr, httpd.Options{certPem: cert, keyPem: key})`. |
-| `httpd.listenTLSWith(addr, cert, key, opts)` | `httpd.Server` | **Deprecated**, removed in 0.29.0: `listenWith` with `certPem` / `keyPem` in `opts`. Setting them in `opts` too is an error. |
 | `httpd.setMaxBufferBudget(bytes)` | `null` | Move the process-wide memory-guard ceiling (default 4 GiB) that `listenWith` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
 | `httpd.setMaxBufferBudgetFromRAM(fraction)` | `int` | Opt-in, cgroup-aware: set the budget to `fraction` (`0 < f <= 1`) of the detected machine limit (min of host RAM and any cgroup limit); returns the bytes it set. Errors on a host where the limit can't be determined. |
 | `httpd.address(srv)` | `string` | The actual bound address (resolve `":0"` to the chosen port). |
@@ -80,8 +78,6 @@ for (def i in 0..4) {
 | `httpd.respond(req, status, body)` | `null` | Send the response; `body` is a `string` or `bytes`. `status` is a final status, `200` to `999` (a 1xx is an error). A `Content-Length` header that does not match the body is an error, except on a HEAD answer, a `204` or a `304`. |
 | `httpd.serveFile(req, path)` | `null` | Answer with a file (content type, range requests handled by `net/http`). A directory is served through its `index.html`; one without is `404` unless `dirListing` is on. With `etag` on, plus a content-hash `ETag` (see [Static files](#static-files)). |
 | `httpd.serveDir(req, root)` | `null` | Answer with the file under `root` matching the request path (neither `..` nor a symlink can escape `root`). Dotfiles, directories without an `index.html` and symlinks out of `root` are `404` (see [Static files](#static-files)). |
-| `httpd.serveFileEtag(req, path)` | `null` | **Deprecated**, removed in 0.29.0: `serveFile` on a server opened with `httpd.Options{etag: true}`. `serveFile` with a content-hash `ETag` whatever the option. |
-| `httpd.serveDirEtag(req, root)` | `null` | **Deprecated**, removed in 0.29.0: `serveDir` on a server opened with `httpd.Options{etag: true}`. |
 | `httpd.shutdown(srv)` | `null` | Graceful drain: stop accepting, unblock parked `accept` calls, answer requests not yet accepted `503`, give accepted requests 5 s to be answered and written, then close what is left. A second `shutdown` does nothing. |
 
 Each request must be answered **exactly once**: a second `respond` /

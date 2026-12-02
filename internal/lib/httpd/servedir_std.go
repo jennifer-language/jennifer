@@ -17,7 +17,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 )
 
-// answerWithDirFile answers a serveDir / serveDirEtag request with the file at
+// answerWithDirFile answers a serveDir request with the file at
 // full under root. Unless the server set httpd.Options.followSymlinks, the file
 // is opened contained in root (containedFS): a symlink whose target lies outside
 // root is not found.

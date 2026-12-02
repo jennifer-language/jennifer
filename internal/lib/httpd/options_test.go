@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
 func optsVal(fields ...interpreter.StructField) Value {
@@ -27,8 +28,7 @@ func field(name string, v Value) interpreter.StructField {
 }
 
 // TestListenWithTLS (M29.48): httpd.Options.certPem / keyPem make listenWith
-// serve TLS; one without the other, or a certificate in both places for
-// listenTLSWith, is refused.
+// serve TLS; one without the other is refused.
 func TestListenWithTLS(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
@@ -59,11 +59,6 @@ func TestListenWithTLS(t *testing.T) {
 	_, err = listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(field("certPem", interpreter.BytesVal(certPEM)))})
 	if err == nil || !strings.Contains(err.Error(), "set both httpd.Options.certPem and keyPem") {
 		t.Errorf("cert without key: %v", err)
-	}
-	_, err = listenTLSWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), interpreter.BytesVal(certPEM), interpreter.BytesVal(keyPEM),
-		optsVal(field("certPem", interpreter.BytesVal(certPEM)), field("keyPem", interpreter.BytesVal(keyPEM)))})
-	if err == nil || !strings.Contains(err.Error(), "leave httpd.Options.certPem and keyPem empty") {
-		t.Errorf("listenTLSWith with a certificate in the options: %v", err)
 	}
 }
 
@@ -173,6 +168,23 @@ func TestClosedServerAndRequest(t *testing.T) {
 		_, err := fn(noCtx, []Value{srv})
 		if k := kindOf(err); k != "closed" {
 			t.Errorf("%s after shutdown: kind %q (%v)", name, k, err)
+		}
+	}
+}
+
+// TestRemovedNames (M30.25): listenTLS / listenTLSWith (a certificate in
+// httpd.Options instead) and serveFileEtag / serveDirEtag (httpd.Options.etag
+// instead) are gone.
+func TestRemovedNames(t *testing.T) {
+	for _, name := range []string{"listenTLS", "listenTLSWith", "serveFileEtag", "serveDirEtag"} {
+		prog, err := parser.Parse("use httpd; httpd." + name + "();")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := interpreter.New()
+		Install(in)
+		if err := in.Run(prog); err == nil || !strings.Contains(err.Error(), name) {
+			t.Errorf("httpd.%s: got %v, want an error naming it", name, err)
 		}
 	}
 }

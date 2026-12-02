@@ -49,8 +49,8 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedStruct(LibraryName, "Request", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
-	// Options carries the per-server limits for httpd.listenWith /
-	// httpd.listenTLSWith. A 0 field selects that limit's built-in default.
+	// Options carries the per-server limits, TLS certificate and switches for
+	// httpd.listenWith. A 0 field selects that limit's built-in default.
 	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
 		{Name: "maxBodyBytes", Type: parser.PrimitiveType(parser.TypeInt)},
 		{Name: "maxInFlight", Type: parser.PrimitiveType(parser.TypeInt)},
@@ -68,8 +68,6 @@ func Install(in *interpreter.Interpreter) {
 	// Lifecycle.
 	in.RegisterNamespaced(LibraryName, "listen", listenFn)
 	in.RegisterNamespaced(LibraryName, "listenWith", listenWithFn)
-	in.RegisterNamespaced(LibraryName, "listenTLS", listenTLSFn)
-	in.RegisterNamespaced(LibraryName, "listenTLSWith", listenTLSWithFn)
 	in.RegisterNamespaced(LibraryName, "setMaxBufferBudget", setMaxBufferBudgetFn)
 	in.RegisterNamespaced(LibraryName, "setMaxBufferBudgetFromRAM", setMaxBufferBudgetFromRAMFn)
 	in.RegisterNamespaced(LibraryName, "address", addressFn)
@@ -101,8 +99,6 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "respond", respondFn)
 	in.RegisterNamespaced(LibraryName, "serveFile", serveFileFn)
 	in.RegisterNamespaced(LibraryName, "serveDir", serveDirFn)
-	in.RegisterNamespaced(LibraryName, "serveFileEtag", serveFileEtagFn)
-	in.RegisterNamespaced(LibraryName, "serveDirEtag", serveDirEtagFn)
 }
 
 // makeServer / makeRequest build the Jennifer struct values wrapping a registry
