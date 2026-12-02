@@ -218,8 +218,9 @@ func fromFloatsCapped(args []Value, maxBytes int64) (Value, error) {
 }
 
 // setArgs reads (order, b, offset, value, size), checks the span and returns
-// a copy of b to write into.
-func setArgs(fn string, args []Value, allowed []int64) (binary.ByteOrder, []byte, int64, int, error) {
+// a copy of b to write into, or b itself when the call site handed it over
+// (moved, M30.29). The caller writes only after its last check.
+func setArgs(fn string, args []Value, allowed []int64, moved bool) (binary.ByteOrder, []byte, int64, int, error) {
 	if len(args) != 5 {
 		return nil, nil, 0, 0, fmt.Errorf("%s expects 5 arguments (order, b, offset, value, size), got %d", fn, len(args))
 	}
@@ -242,6 +243,9 @@ func setArgs(fn string, args []Value, allowed []int64) (binary.ByteOrder, []byte
 	if err := checkSpan(fn, b, off, size); err != nil {
 		return nil, nil, 0, 0, err
 	}
+	if moved {
+		return order, b, off, size, nil
+	}
 	out := make([]byte, len(b))
 	copy(out, b)
 	return order, out, off, size, nil
@@ -249,8 +253,8 @@ func setArgs(fn string, args []Value, allowed []int64) (binary.ByteOrder, []byte
 
 // setIntegerFn builds binary.setInt / binary.setUint.
 func setIntegerFn(fn string, unsigned bool) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-		order, out, off, size, err := setArgs(fn, args, intSizes)
+	return func(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+		order, out, off, size, err := setArgs(fn, args, intSizes, ctx.Moved(1))
 		if err != nil {
 			return interpreter.Null(), err
 		}
@@ -267,9 +271,9 @@ func setIntegerFn(fn string, unsigned bool) interpreter.Builtin {
 }
 
 // setFloatFn: binary.setFloat(order, b, offset, x, size).
-func setFloatFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setFloatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "binary.setFloat"
-	order, out, off, size, err := setArgs(fn, args, floatSizes)
+	order, out, off, size, err := setArgs(fn, args, floatSizes, ctx.Moved(1))
 	if err != nil {
 		return interpreter.Null(), err
 	}

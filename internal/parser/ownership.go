@@ -79,6 +79,35 @@ func markOwnership(p *Program) {
 		owned[m] = ownedLocals(m)
 		markMoveArgs(m.Body.Stmts, owned[m], false)
 	}
+	// Top-level variables are globals: a user or module function may read one
+	// while it runs, so a call there never takes its argument by move
+	// (MoveArg). A builtin reads nothing but its arguments, so it may still
+	// change an owned top-level variable in place (InPlaceArg).
+	top := ownedLocals(&MethodDef{Body: &Block{Stmts: p.TopLevel}})
+	markTopInPlace(p.TopLevel, top)
+}
+
+// markTopInPlace sets InPlaceArg (with InPlaceGlobal) on each top-level
+// `$v = lib.f(..., $v, ...)` whose `$v` is an owned top-level variable.
+func markTopInPlace(stmts []Stmt, owned map[string]bool) {
+	walkStmtTree(stmts, func(s Stmt) {
+		if fs, ok := s.(*FieldAssignStmt); ok {
+			markFieldInPlace(fs, owned, true)
+			return
+		}
+		st, ok := s.(*AssignStmt)
+		if !ok {
+			return
+		}
+		c, ok := st.Value.(*QualifiedCallExpr)
+		if !ok {
+			return
+		}
+		c.InPlaceArg, c.InPlaceGlobal = 0, false
+		if idx := moveArgIndex(st, c.Args, owned); idx > 0 {
+			c.InPlaceArg, c.InPlaceGlobal = idx, true
+		}
+	})
 }
 
 // ownershipCallees lists the methods whose ReturnsOwned flag m's own verdict
@@ -212,6 +241,8 @@ func markMoveArgs(stmts []Stmt, owned map[string]bool, inTry bool) {
 		switch st := s.(type) {
 		case *AssignStmt:
 			markMoveAssign(st, owned, inTry)
+		case *FieldAssignStmt:
+			markFieldInPlace(st, owned, false)
 		case *IfStmt:
 			markMoveArgs(st.Then.Stmts, owned, inTry)
 			for _, b := range st.ElseIfBodies {
@@ -251,28 +282,98 @@ func markMoveArgs(stmts []Stmt, owned map[string]bool, inTry bool) {
 }
 
 func markMoveAssign(st *AssignStmt, owned map[string]bool, inTry bool) {
-	var args []Expr
-	var slot *int
 	switch c := st.Value.(type) {
 	case *CallExpr:
 		c.MoveArg = 0
-		args, slot = c.Args, &c.MoveArg
+		if !inTry {
+			c.MoveArg = moveArgIndex(st, c.Args, owned)
+		}
 	case *QualifiedCallExpr:
-		c.MoveArg = 0
-		args, slot = c.Args, &c.MoveArg
-	default:
-		return
+		// A builtin changes an argument in place only once it can no longer
+		// fail (RegisterNamespacedInPlace), so a catch never sees a changed
+		// value and InPlaceArg holds inside a `try` too.
+		c.MoveArg, c.InPlaceGlobal = 0, false
+		c.InPlaceArg = moveArgIndex(st, c.Args, owned)
+		if !inTry {
+			c.MoveArg = c.InPlaceArg
+		}
 	}
-	if inTry || !owned[st.VarName] {
-		return
+}
+
+// moveArgIndex returns 1 + the index of the direct argument `$v` of st's call
+// when `$v` is the assigned variable, owned, and named exactly once in the
+// right-hand side; 0 otherwise.
+func moveArgIndex(st *AssignStmt, args []Expr, owned map[string]bool) int {
+	if !owned[st.VarName] {
+		return 0
 	}
 	if n, ok := countVarRefs(st.Value, st.VarName); !ok || n != 1 {
-		return
+		return 0
 	}
 	for idx, a := range args {
 		if v, ok := a.(*VarExpr); ok && v.Name == st.VarName {
-			*slot = idx + 1
+			return idx + 1
+		}
+	}
+	return 0
+}
+
+// markFieldInPlace sets InPlaceArg on `$s.a.b = lib.f(..., $s.a.b, ...)`: the
+// target is a chain of fields (no index, whose expression could change between
+// the read and the write) rooted at an owned variable, the root is named once
+// in the right-hand side, and the argument is the same chain.
+func markFieldInPlace(st *FieldAssignStmt, owned map[string]bool, global bool) {
+	c, ok := st.Value.(*QualifiedCallExpr)
+	if !ok {
+		return
+	}
+	c.InPlaceArg, c.InPlaceGlobal = 0, false
+	root := fieldChainRoot(st.Target)
+	if root == "" || !owned[root] {
+		return
+	}
+	if n, ok := countVarRefs(st.Value, root); !ok || n != 1 {
+		return
+	}
+	for idx, a := range c.Args {
+		if fa, ok := a.(*FieldAccessExpr); ok && sameFieldChain(fa, st.Target) {
+			c.InPlaceArg, c.InPlaceGlobal = idx+1, global
 			return
+		}
+	}
+}
+
+// fieldChainRoot returns the variable a chain of field reads starts at, ""
+// when the chain holds anything else.
+func fieldChainRoot(e Expr) string {
+	for {
+		switch n := e.(type) {
+		case *FieldAccessExpr:
+			e = n.Target
+		case *VarExpr:
+			return n.Name
+		default:
+			return ""
+		}
+	}
+}
+
+// sameFieldChain reports whether a and b read the same fields from the same
+// variable.
+func sameFieldChain(a, b Expr) bool {
+	for {
+		switch x := a.(type) {
+		case *FieldAccessExpr:
+			y, ok := b.(*FieldAccessExpr)
+			if !ok || x.Field != y.Field {
+				return false
+			}
+			a, b = x.Target, y.Target
+		case *VarExpr:
+			y, ok := b.(*VarExpr)
+			return ok && x.Name == y.Name
+		default:
+			return false
 		}
 	}
 }

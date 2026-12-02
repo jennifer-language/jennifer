@@ -36,7 +36,7 @@ type Value = interpreter.Value
 // every name lives behind the `binary.` prefix.
 func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedOwned(LibraryName, "make", makeFn)
-	in.RegisterNamespacedOwned(LibraryName, "concat", concatFn)
+	in.RegisterNamespacedInPlace(LibraryName, "concat", 0, concatFn)
 	in.RegisterNamespacedOwned(LibraryName, "join", joinFn)
 	in.RegisterNamespaced(LibraryName, "indexOf", indexOfFn)
 	in.RegisterNamespaced(LibraryName, "contains", containsFn)
@@ -57,9 +57,9 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedOwned(LibraryName, "fromFloat", fromFloatFn)
 	in.RegisterNamespacedOwned(LibraryName, "fromInts", fromIntsFn)
 	in.RegisterNamespacedOwned(LibraryName, "fromFloats", fromFloatsFn)
-	in.RegisterNamespacedOwned(LibraryName, "setInt", setIntFn)
-	in.RegisterNamespacedOwned(LibraryName, "setUint", setUintFn)
-	in.RegisterNamespacedOwned(LibraryName, "setFloat", setFloatFn)
+	in.RegisterNamespacedInPlace(LibraryName, "setInt", 1, setIntFn)
+	in.RegisterNamespacedInPlace(LibraryName, "setUint", 1, setUintFn)
+	in.RegisterNamespacedInPlace(LibraryName, "setFloat", 1, setFloatFn)
 }
 
 // takeBytes reads a positional bytes argument.
@@ -116,11 +116,12 @@ func makeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 }
 
 // concatFn joins two byte sequences into a fresh bytes: binary.concat(a, b).
-// concat is O(len(a)+len(b)) per call, so a concat-in-a-loop is O(n^2); to
+// concat is O(len(a)+len(b)) per call, except when the call site hands a over
+// (`$a = binary.concat($a, b)`, M30.29), which appends to a's own buffer; to
 // assemble many chunks you already hold use binary.join (append to a list, join
 // once), and to build a buffer from a stream prefer net.readAll / net.readN
 // (which grow one Go slice).
-func concatFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func concatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
 		return interpreter.Null(), fmt.Errorf("binary.concat expects 2 arguments (a, b), got %d", len(args))
 	}
@@ -131,6 +132,11 @@ func concatFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	b, err := takeBytes("binary.concat", args, 1, "second argument")
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if ctx.Moved(0) {
+		// `$a = binary.concat($a, b)`: append to a's own buffer, amortised
+		// O(len(b)) like `$a[] = x` (M30.29).
+		return interpreter.BytesVal(append(a, b...)), nil
 	}
 	out := make([]byte, 0, len(a)+len(b))
 	out = append(out, a...)

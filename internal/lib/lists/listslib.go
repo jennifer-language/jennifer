@@ -31,7 +31,7 @@ const LibraryName = "lists"
 
 // Install registers every lists builtin with the interpreter.
 func Install(in *interpreter.Interpreter) {
-	in.RegisterNamespacedOwned(LibraryName, "push", pushFn)
+	in.RegisterNamespacedInPlace(LibraryName, "push", 0, pushFn)
 	in.RegisterNamespacedOwned(LibraryName, "first", firstFn)
 	in.RegisterNamespacedOwned(LibraryName, "last", lastFn)
 	in.RegisterNamespacedOwned(LibraryName, "reverse", reverseFn)
@@ -364,7 +364,7 @@ func requireInt(name string, v interpreter.Value, argpos string) (int, error) {
 // pushFn returns a new list with `item` appended. The element-type
 // check at use-site assignment will reject mismatches when the result
 // is written back to a typed binding.
-func pushFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func pushFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	if len(args) != 2 {
 		return interpreter.Null(), fmt.Errorf("lists.push expects 2 arguments (list, item), got %d", len(args))
 	}
@@ -374,7 +374,10 @@ func pushFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	if len(args[0].List()) >= maxListElements {
 		return interpreter.Null(), limits.Capf("lists.push: result exceeds the limit of %d elements", maxListElements)
 	}
-	out := args[0].Copy()
+	out := args[0]
+	if !ctx.Moved(0) {
+		out = out.Copy()
+	} // else `$xs = lists.push($xs, x)`: append in place like `$xs[] = x` (M30.29)
 	out.SetList(append(out.List(), args[1].Copy()))
 	return out, nil
 }

@@ -29,7 +29,7 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedOwned(LibraryName, "keys", keysFn)
 	in.RegisterNamespacedOwned(LibraryName, "values", valuesFn)
 	in.RegisterNamespaced(LibraryName, "has", hasFn)
-	in.RegisterNamespacedOwned(LibraryName, "delete", deleteFn)
+	in.RegisterNamespacedInPlace(LibraryName, "delete", 0, deleteFn)
 	in.RegisterNamespacedOwned(LibraryName, "without", withoutFn)
 	in.RegisterNamespacedOwned(LibraryName, "merge", mergeFn)
 }
@@ -94,7 +94,7 @@ func valuesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 // is a positioned runtime error - "strict at boundaries" matches the
 // read-side behaviour where `$m[missing]` also errors. Callers who
 // want best-effort delete should guard with `has($m, key)` first.
-func deleteFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func deleteFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	if len(args) != 2 {
 		return interpreter.Null(), fmt.Errorf("maps.delete expects 2 arguments (map, key), got %d", len(args))
 	}
@@ -107,6 +107,17 @@ func deleteFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	// indexed use, or the linear fallback). Copy() would deep-copy all entries
 	// and build an index only to discard both.
 	if i := args[0].LookupKey(args[1]); i >= 0 {
+		if ctx.Moved(0) {
+			// `$m = maps.delete($m, k)`: close the gap in the map's own
+			// entries instead of copying the others (M30.29).
+			out := args[0]
+			m := out.Map()
+			copy(m[i:], m[i+1:])
+			m[len(m)-1] = interpreter.MapEntry{}
+			out.SetMap(m[:len(m)-1])
+			out.DropMapIndex()
+			return out, nil
+		}
 		src := args[0].Map()
 		out := args[0]
 		out.SetMap(make([]interpreter.MapEntry, 0, len(src)-1))

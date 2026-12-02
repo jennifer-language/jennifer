@@ -58,6 +58,9 @@ type BuiltinCtx struct {
 	// meta.call inside a spawn body reads and writes the main goroutine's globals,
 	// an unsynchronised data race. nil when unknown (then i.global is used).
 	root *Environment
+	// moved is 1 + the index of an argument handed over for an in-place change
+	// (RegisterNamespacedInPlace), 0 for none.
+	moved int
 	// Cancel is the caller goroutine's running task state (env.root.cancel):
 	// non-nil inside a spawn body, nil on the main goroutine. task.cancelled()
 	// reads its Cancelled flag as a non-raising poll, so a spawn body can check for
@@ -65,6 +68,12 @@ type BuiltinCtx struct {
 	// stays the mechanism for stopping a loop).
 	Cancel *TaskState
 }
+
+// Moved reports whether argument idx (0-based) was handed over by the call
+// site: its old value is dead, so a builtin registered with
+// RegisterNamespacedInPlace may change it in place and return it. Never true
+// for any other argument or builtin.
+func (c BuiltinCtx) Moved(idx int) bool { return c.moved == idx+1 }
 
 // Invoke calls a first-class function value with args, threading the caller's
 // call-depth counter so recursion through the callback still trips the catchable
@@ -191,6 +200,7 @@ type Interpreter struct {
 	LibConstants    map[string]libConstantEntry // library-provided constants (math.PI, ...)
 	NSBuiltins      map[nsKey]Builtin           // namespaced builtins: os.getEnv, bio.translate, ...
 	NSOwned         map[nsKey]bool              // builtins whose result is private (RegisterNamespacedOwned)
+	NSInPlace       map[nsKey]int               // 1 + the argument a builtin may change in place (RegisterNamespacedInPlace)
 	NSConstants     map[nsKey]Value             // namespaced constants: os.PLATFORM, ...
 	nsConstErrors   map[nsKey]error             // constants whose read throws (os.ARGS with a non-UTF-8 argument)
 	NSStructs       map[nsKey]*parser.StructDef // namespaced struct definitions (os.Result, time.Time)
@@ -338,6 +348,7 @@ func New() *Interpreter {
 		LibConstants:      map[string]libConstantEntry{},
 		NSBuiltins:        map[nsKey]Builtin{},
 		NSOwned:           map[nsKey]bool{},
+		NSInPlace:         map[nsKey]int{},
 		NSConstants:       map[nsKey]Value{},
 		nsConstErrors:     map[nsKey]error{},
 		NSStructs:         map[nsKey]*parser.StructDef{},
@@ -411,6 +422,7 @@ func (i *Interpreter) RegisterGlobalConst(lib, name string, value Value) {
 func (i *Interpreter) RegisterNamespaced(lib, name string, fn Builtin) {
 	i.NSBuiltins[nsKey{NS: lib, Name: name}] = fn
 	delete(i.NSOwned, nsKey{NS: lib, Name: name})
+	delete(i.NSInPlace, nsKey{NS: lib, Name: name})
 	i.knownLibs[lib] = true
 	i.knownNamespaces[lib] = true
 }
@@ -425,6 +437,19 @@ func (i *Interpreter) RegisterNamespaced(lib, name string, fn Builtin) {
 func (i *Interpreter) RegisterNamespacedOwned(lib, name string, fn Builtin) {
 	i.RegisterNamespaced(lib, name, fn)
 	i.NSOwned[nsKey{NS: lib, Name: name}] = true
+}
+
+// RegisterNamespacedInPlace is RegisterNamespacedOwned for a builtin that may
+// also change argument arg (0-based) in place and return it (M30.29). In
+// `$v = lib.fn(..., $v, ...)`, where nothing else can see the old value of
+// `$v`, the call site hands the variable's value over (BuiltinCtx.Moved
+// reports it) instead of the builtin copying it first; every other call passes
+// a value the builtin must not change, as for any builtin. The builtin changes
+// a moved argument only once it can no longer fail, so a catch never observes
+// a half-changed value, and returns it as its result.
+func (i *Interpreter) RegisterNamespacedInPlace(lib, name string, arg int, fn Builtin) {
+	i.RegisterNamespacedOwned(lib, name, fn)
+	i.NSInPlace[nsKey{NS: lib, Name: name}] = arg + 1
 }
 
 // RegisterNamespacedConst attaches a namespaced constant. Same
@@ -2801,7 +2826,10 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 		// root's backing is changed in place): the stored copy, plus the cells
 		// of a new key when the root is a map (growth deeper in the chain is not
 		// seen; an overwritten key is charged as if new).
-		n := copyBytes(newVal)
+		var n int64
+		if !fieldValuePrivate(st) {
+			n = copyBytes(newVal)
+		}
 		if binding.Value.Kind == KindMap {
 			n += 2 * valueCellBytes
 		}
@@ -2915,6 +2943,14 @@ func (i *Interpreter) lvalueStepInto(parent *Value, step lvalueStep) (*Value, er
 	return indexInto(parent, step.index, posNode{file: step.file, line: step.line, col: step.col})
 }
 
+// fieldValuePrivate reports whether st is a field write whose value nothing
+// else holds - a fresh literal or an owned call result, as at a binding site
+// (rhsFreshLiteral, ownedCallResult) - so the leaf stores it without a copy.
+func fieldValuePrivate(st parser.Node) bool {
+	fs, ok := st.(*parser.FieldAssignStmt)
+	return ok && !fs.SnapValue && (rhsFreshLiteral(fs.Value) || ownedCallResult(fs.Value))
+}
+
 // lvalueWriteLeaf writes newVal at the leaf step. Field writes consult
 // the struct definition for the declared field type so the value can be
 // type-checked. Index writes route through writeIndexedSlot which
@@ -2942,12 +2978,16 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 			if k >= len(parent.Fields()) || parent.Fields()[k].Name != decl.Name {
 				k = fieldIndex(parent.Fields(), decl.Name, nil)
 			}
+			stored := newVal
+			if !fieldValuePrivate(st) {
+				stored = i.eagerCopy(newVal, st)
+			}
 			if k >= 0 {
-				parent.Fields()[k].Value = stampDeclaredType(i.eagerCopy(newVal, st), declType)
+				parent.Fields()[k].Value = stampDeclaredType(stored, declType)
 				return nil
 			}
 			// Defensive: the field is declared but the runtime value is missing.
-			parent.SetFields(append(parent.Fields(), StructField{Name: decl.Name, Value: stampDeclaredType(i.eagerCopy(newVal, st), declType)}))
+			parent.SetFields(append(parent.Fields(), StructField{Name: decl.Name, Value: stampDeclaredType(stored, declType)}))
 			return nil
 		}
 		return &runtimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), step.field), File: step.file, Line: step.line, Col: step.col}
@@ -6466,6 +6506,10 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	}
 	pf, pl, pc := posFor(c)
 	ctx := BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, interp: i, Cancel: env.rootCancel(), root: effectiveGlobal(env)}
+	var gate *hostGate
+	if c.InPlace {
+		ctx.moved, gate = i.inPlaceHandOver(c, env)
+	}
 	var v Value
 	var err error
 	if i.prof != nil && i.profStmts && i.blockingCall(c) {
@@ -6473,11 +6517,12 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	} else {
 		v, err = fn(ctx, args)
 	}
+	env.hostWriteDone(gate)
 	if err != nil {
 		return Value{}, builtinError(err, pf, pl, pc)
 	}
 	v.nest = 0 // a library may derive its result from an argument (nesting.go)
-	if bud := env.allocBudget(); bud != nil {
+	if bud := env.allocBudget(); bud != nil && ctx.moved == 0 {
 		// A builtin's result is estimated here, at the call site, so no
 		// library has to count what it allocates.
 		if err := bud.chargeAt(allocEstimate(v), c); err != nil {
@@ -6485,6 +6530,48 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 		}
 	}
 	return v, nil
+}
+
+// inPlaceHandOver decides whether the builtin of `$v = lib.fn(..., $v, ...)`
+// (c.InPlace, marked by markOwnership: the old `$v` is dead) gets `$v`'s value
+// to change in place, and returns 1 + its argument index (0 for a copy as
+// usual). A method local always qualifies. A top-level variable is a live host
+// global: not while a spawned task can re-enter the host, and once a spawn has
+// turned the host gate on (hostgate.go) only under the gate, like any in-place
+// write, and only if no read-only task has read the value; the returned gate is
+// held until the builtin returns (hostWriteDone).
+func (i *Interpreter) inPlaceHandOver(c *parser.QualifiedCallExpr, env *Environment) (int, *hostGate) {
+	if !c.InPlaceGlobal {
+		return c.InPlaceArg, nil
+	}
+	if i.Host().spawnReentry.Load() {
+		return 0, nil
+	}
+	var v *parser.VarExpr
+	switch a := c.Args[c.InPlaceArg-1].(type) {
+	case *parser.VarExpr:
+		v = a
+	case *parser.FieldAccessExpr:
+		v = findFieldRoot(a) // `$s.buf = lib.fn(..., $s.buf, ...)`
+	}
+	if v == nil {
+		return 0, nil
+	}
+	f := env.bindingFrame(v)
+	if f == nil || f.gate == nil {
+		return c.InPlaceArg, nil
+	}
+	g, err := env.hostWriteGate(f, v.Name)
+	if err != nil {
+		return 0, nil // the assignment raises the read-only error itself
+	}
+	if f.gate.shared[v.Name] {
+		// A task holds this value: copy. The flag stays for the write that
+		// stores the result, which a field write needs to copy the root.
+		env.hostWriteDone(g)
+		return 0, nil
+	}
+	return c.InPlaceArg, g
 }
 
 // builtinError normalizes an error returned by a builtin. Control-flow
@@ -6695,6 +6782,7 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 			if fn, hit := i.NSBuiltins[nsKey{NS: ns, Name: ex.Callee}]; hit {
 				ex.Fn = fn
 				ex.OwnedResult = i.NSOwned[nsKey{NS: ns, Name: ex.Callee}]
+				ex.InPlace = ex.InPlaceArg > 0 && i.NSInPlace[nsKey{NS: ns, Name: ex.Callee}] == ex.InPlaceArg
 			}
 		} else if m, ok := i.moduleAliases[ex.Prefix]; ok {
 			// Module-alias method: stamp the resolved (module, *MethodDef) so

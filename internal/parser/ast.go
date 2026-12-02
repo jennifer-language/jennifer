@@ -1036,6 +1036,16 @@ type QualifiedCallExpr struct {
 	// RegisterNamespacedOwned: its result is private to the caller, so a
 	// binding site stores it without a copy (M30.6).
 	OwnedResult bool
+	// InPlaceArg is 1 + the index of the argument `$v` in `$v = lib.f(...,
+	// $v, ...)` that a builtin may change in place instead of copying (M30.29),
+	// 0 for none: `$v` is named once in the right-hand side, as that direct
+	// argument, and is an owned local of a method or an owned top-level
+	// variable (InPlaceGlobal). Set by Resolve (markOwnership).
+	InPlaceArg    int
+	InPlaceGlobal bool
+	// InPlace is stamped with Fn when the builtin is registered to take
+	// argument InPlaceArg in place (RegisterNamespacedInPlace).
+	InPlace bool
 	// MoveArg is CallExpr.MoveArg for a module method call; ignored for a
 	// builtin, which never copies its arguments.
 	MoveArg int
