@@ -120,6 +120,8 @@ def const EXCEPTIONS as list of string init [
     "channel.len",
     "os.spawn",
     "asn1.null",
+    # a comparator, not options (design-decisions.md)
+    "lists.sortWith",
     # kinds outside a module's own, kept (design-decisions.md)
     "mcp:jsonrpc",
     "pop:pop3",
@@ -342,6 +344,23 @@ func exportRules(exports as list of Export) {
                     rule: "`xWith` has its base form",
                     where: $where,
                     detail: "no `" + $base + "`"
+                };
+            }
+            # The options struct comes last: a struct type, `Options` or
+            # `mod.Options`, never a string, number, list or map.
+            def last as string init "";
+            if (len($e.types) > 0) {
+                $last = $e.types[len($e.types) - 1];
+            }
+            if (not regex.matches('^([a-z][a-z0-9]*\.)?[A-Z][A-Za-z0-9]*$', $last)) {
+                def got as string init $last;
+                if ($got == "") {
+                    $got = "nothing";
+                }
+                $out[] = Finding{
+                    rule: "`xWith` takes one options struct",
+                    where: $where,
+                    detail: "last parameter is " + $got
                 };
             }
         }

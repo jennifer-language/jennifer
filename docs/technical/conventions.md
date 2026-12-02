@@ -20,7 +20,7 @@ recorded in [design-decisions.md](design-decisions.md) and named here.
 | Functions and parameters are `camelCase`, constants `UPPER_SNAKE`, types `CamelCase`; no other underscores. | `readSecretBytes`, `MAX_RETRIES`, `HttpError` | the parser |
 | No name spelled like a keyword, even where `alias.name` would parse. Eleven core names are recorded exceptions (`lists.map`, `json.map`, `fs.list`, ...; see [design-decisions](design-decisions.md#core-names-spelled-like-a-keyword)). | `bitAnd`, `listObjects`, not `and`, `list` | survey |
 | A predicate starts with `is` or `has` and returns `bool`; nothing else does. | `fs.isFile`, `maps.has` | survey |
-| A variant that takes more control is the base name plus `With`, taking one options struct; the base form is exactly `xWith` with zero options. Tuning parameters go in that struct, not in trailing optional arguments. | `connect` / `connectWith(addr, Options)` | survey |
+| A variant that takes more control is the base name plus `With`, taking one options struct, last; the base form is exactly `xWith` with zero options. Tuning parameters go in that struct, not in trailing optional arguments. A variant that takes other data is named for it (`attributedNode`, `buildBoundary`). `lists.sortWith` (a comparator) is a [recorded exception](design-decisions.md#listssortwith-takes-a-comparator-not-options). | `connect` / `connectWith(addr, Options)` | survey |
 | A variant that returns or takes `bytes` instead of `string` is the base name plus `Bytes` (or a `String` / `Bytes` pair). | `fetch` / `fetchBytes`, `readString` / `readBytes` | review |
 | A quantity carries its unit in its name: durations in milliseconds as `...Ms`; seconds as `...Sec` only where the protocol counts seconds; sizes as `...Bytes`. Never a bare `timeout`. A value typed `time.Duration` carries its unit in the type. | `timeoutMs`, `ttlSec`, `maxBytes` | survey |
 | An option that weakens security says so: `allowInsecure...` for a flag, `skipVerify` for TLS certificate checks, and nothing shorter. | `allowInsecureAuth`, `allowInsecureHttp`, `TLSOptions.skipVerify` | survey |
@@ -61,6 +61,7 @@ for raising them.
 | Rule | Example | Checked by |
 |---|---|---|
 | Every reader of outside data has a default cap on size, depth or count, which the caller can lower; reaching it is `"limit"`. | parser nesting caps, `net.readAll` | survey |
+| A parser's safety bounds (source size, nesting depth, node or cell count) may be fixed instead ([design decision](design-decisions.md#parsers-fixed-safety-bounds)): each is a constant listed with its value on the module's or library's page, and reaching it is `"limit"`. A bound on what the caller asks for (rows, pixels, queued messages) is an option. | `markdown`, `myst`, `rst`, `html` source and node budgets | review |
 | A caller-set cap is a field of an options struct taken by an `xWith` variant, never a positional argument: `0` is the default, a negative value throws (`"runtime"` in the built-in libraries, the module's kind in modules), `math.MAX_INT` is unlimited. A decoder's depth / node caps only lower the default, and a value above it throws `"runtime"`; `ml`'s hyper-parameters are cost caps, and a value past the ceiling is `"limit"`. | `compress.unpackWith(f, b, compress.UnpackOptions{maxBytes: math.MAX_INT})`, `toml.decodeWith(s, toml.DecodeOptions{maxDepth: 32})` | review |
 | Every network call has a default deadline, which the caller can change (`timeoutMs`). | | survey |
 | Credentials need TLS unless the caller opts out with `allowInsecureAuth` / `allowInsecureHttp` / `allowInsecure` (`sql.Options`); a loopback host or Unix socket is exempt. | `smtp`, `imap`, `webdav`, `sql` | survey |
@@ -89,6 +90,5 @@ jennifer run scripts/conventions-survey.j > docs/technical/conventions-findings.
 ```
 
 Not yet surveyed mechanically: argument order, the kind of each data error in
-modules (the built-ins' are tested since M29.21), caps without `"limit"`, an
-`xWith` that takes something other than one options struct, and the
-documentation rules.
+modules (the built-ins' are tested since M29.21), caps without `"limit"`, and
+the documentation rules.
