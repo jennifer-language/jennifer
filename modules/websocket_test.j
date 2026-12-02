@@ -182,6 +182,12 @@ func optBadProtocol() {
     checkOptions(optionsWith({}, ["graphql ws"]));
 }
 
+func optNegativeTimeout() {
+    def o as Options init defaultOptions();
+    $o.timeoutMs = -1;
+    connectWith("ws://127.0.0.1:1/", $o);
+}
+
 func testCheckOptions() {
     checkOptions(optionsWith(
         {"x-api-key": "k\tv", "Authorization": "Bearer t"},
@@ -191,7 +197,8 @@ func testCheckOptions() {
         "optHostHeader",
         "optBadName",
         "optCrlfValue",
-        "optBadProtocol"
+        "optBadProtocol",
+        "optNegativeTimeout"
     ]) {
         testing.assertThrows($f, "websocket");
     }
@@ -259,7 +266,7 @@ func scenario(respHeaders as string, frame as bytes, o as Options, receiveIt as 
     };
     defer task.wait($server);
     defer net.close($listener);
-    def c as Conn init connectOptions("ws://" + net.address($listener) + "/live", $o);
+    def c as Conn init connectWith("ws://" + net.address($listener) + "/live", $o);
     defer net.close($c.socket);
     if ($receiveIt) {
         return receive($c).text;
@@ -437,7 +444,7 @@ func testManySmallFragments() {
     def server as task of null init spawn {
         fakeServer($listener, UPGRADE, binary.join($parts));
     };
-    def c as Conn init connectOptions("ws://" + net.address($listener) + "/", defaultOptions());
+    def c as Conn init connectWith("ws://" + net.address($listener) + "/", defaultOptions());
     def m as Message init receive($c);
     net.close($c.socket);
     task.wait($server);

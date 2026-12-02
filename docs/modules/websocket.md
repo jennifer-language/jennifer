@@ -28,13 +28,13 @@ defaults to 80 / 443 and may be overridden in the URL (`ws://host:9001/path`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `websocket.connect(url)` | `Conn` | handshake with the default receive timeout (30 s) |
-| `websocket.connectWith(url, timeoutMs)` | `Conn` | handshake with an explicit per-receive timeout |
-| `websocket.connectOptions(url, options)` | `Conn` | handshake with extra headers, subprotocols, TLS trust and a timeout |
+| `websocket.connect(url)` | `Conn` | handshake with the zero `Options` (a 30 s receive timeout) |
+| `websocket.connectWith(url, websocket.Options)` | `Conn` | handshake with extra headers, subprotocols, TLS trust and a timeout |
 | `websocket.defaultOptions()` | `Options` | the zero `Options`, which is what `connect` uses |
+| `websocket.connectOptions(url, options)` | `Conn` | deprecated: `connectWith`; removed in 0.30.0 |
 
 A `Conn` has `socket` (the plain or TLS `net.Conn`), `timeoutMs` (the
-per-receive timeout) and `protocol` (the subprotocol the server chose).
+per-receive timeout, 0 for none) and `protocol` (the subprotocol the server chose).
 
 The handshake sends a random 16-byte `Sec-WebSocket-Key` and rejects the
 connection (throws) unless the response is `101` with `Upgrade: websocket` and
@@ -51,7 +51,7 @@ refused: send credentials as a header instead.
 
 | Field | Type | |
 | ----- | ---- | - |
-| `timeoutMs` | `int` | per-receive timeout (0 = 30 s) |
+| `timeoutMs` | `int` | per-receive timeout in milliseconds (0 = 30 s, `math.MAX_INT` = none; negative throws `"websocket"`) |
 | `headers` | `map of string to string` | extra handshake headers, such as an API key |
 | `protocols` | `list of string` | subprotocols to offer (`Sec-WebSocket-Protocol`), preferred first |
 | `caCert` | `bytes` | a PEM certificate to trust besides the system roots (`wss://`) |
@@ -70,7 +70,7 @@ def o as websocket.Options init websocket.defaultOptions();
 $o.headers = {"x-api-key": os.getEnv("API_KEY")};
 $o.protocols = ["graphql-transport-ws"];
 $o.caCert = fs.readBytes("server-ca.pem");
-def ws as websocket.Conn init websocket.connectOptions("wss://tower.lan/graphql", $o);
+def ws as websocket.Conn init websocket.connectWith("wss://tower.lan/graphql", $o);
 if ($ws.protocol != "graphql-transport-ws") {
     websocket.close($ws);   # the server speaks none of the offered subprotocols
 }

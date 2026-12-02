@@ -12,7 +12,7 @@
  * sends a close frame and shuts the socket. `ws://` is plain TCP, `wss://` is
  * TLS.
  *
- * `connectOptions` takes an `Options`: extra handshake headers (an API key or
+ * `connectWith` takes an `Options`: extra handshake headers (an API key or
  * a token), the subprotocols to offer (`graphql-transport-ws`), and TLS trust
  * for a self-signed or private-CA server. The subprotocol the server chose is
  * `Conn.protocol`.
@@ -39,6 +39,7 @@ use encoding;
 use crypto;
 use regex;
 use lists;
+use math;
 
 # The RFC 6455 handshake GUID, concatenated with the client key before SHA-1.
 def const WS_MAGIC as string init "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
@@ -65,7 +66,7 @@ def const OP_PONG as int init 10;
 /**
  * An open WebSocket connection.
  * @field socket {net.Conn} the underlying (plain or TLS) connection
- * @field timeoutMs {int} the per-receive read timeout in milliseconds
+ * @field timeoutMs {int} the per-receive read timeout in milliseconds, 0 for none
  * @field protocol {string} the subprotocol the server chose from those offered, "" for none
  */
 export def struct Conn {
@@ -75,11 +76,11 @@ export def struct Conn {
 };
 
 /**
- * How `connectOptions` opens a connection. The zero value (from
+ * How `connectWith` opens a connection. The zero value (from
  * `websocket.defaultOptions()`) is what `connect` does: the 30 s receive
  * timeout, no extra headers, no subprotocol, and TLS verified against the
  * system roots.
- * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = 30 s)
+ * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = the 30 s default; `math.MAX_INT` = none; negative throws "websocket")
  * @field headers {map of string to string} extra headers for the handshake request, such as an API key
  * @field protocols {list of string} the subprotocols to offer, in order of preference (`Sec-WebSocket-Protocol`)
  * @field caCert {bytes} a PEM certificate to trust besides the system roots, for a private CA or a self-signed `wss://` server
@@ -504,27 +505,16 @@ func readFrame(socket as net.Conn) {
 # --- API (exported) ---------------------------------------------------------
 
 /**
- * Open a WebSocket connection to a ws:// or wss:// URL (default receive
- * timeout).
+ * Open a WebSocket connection to a ws:// or wss:// URL: `connectWith` with the
+ * zero `Options` (the 30 s receive timeout, no extra headers or subprotocols,
+ * TLS verified against the system roots).
  * @param url {string} the ws:// or wss:// URL
  * @return {Conn} the open connection
  * @throws {Error} kind "websocket" on a failed handshake
  */
 export func connect(url as string) {
-    return connectWith($url, DEFAULT_TIMEOUT_MS);
-}
-
-/**
- * Open a WebSocket connection with an explicit per-receive read timeout.
- * @param url {string} the ws:// or wss:// URL
- * @param timeoutMs {int} the per-receive read timeout in milliseconds
- * @return {Conn} the open connection
- * @throws {Error} kind "websocket" on a failed handshake
- */
-export func connectWith(url as string, timeoutMs as int) {
-    def o as Options init defaultOptions();
-    $o.timeoutMs = $timeoutMs;
-    return connectOptions($url, $o);
+    def o as Options;
+    return connectWith($url, $o);
 }
 
 /**
@@ -542,16 +532,23 @@ export func defaultOptions() {
  * the server picked is `protocol` on the returned `Conn` ("" when it picked
  * none; whether that is acceptable is the caller's call).
  * @param url {string} the ws:// or wss:// URL
- * @param options {Options} how to connect
+ * @param options {Options} how to connect (the zero value: what `connect` does)
  * @return {Conn} the open connection
  * @throws {Error} kind "websocket" on a bad URL or option, or a failed handshake
  */
-export func connectOptions(url as string, options as Options) {
+export func connectWith(url as string, options as Options) {
+    if ($options.timeoutMs < 0) {
+        fail("Options.timeoutMs must be >= 0 (0 = the 30000 default, math.MAX_INT = none), " +
+            "got " + convert.toString($options.timeoutMs));
+    }
     def t as Target init parseUrl($url);
     checkOptions($options);
+    # Conn.timeoutMs 0 is no deadline (net's 0).
     def timeoutMs as int init $options.timeoutMs;
     if ($timeoutMs == 0) {
         $timeoutMs = DEFAULT_TIMEOUT_MS;
+    } elseif ($timeoutMs == math.MAX_INT) {
+        $timeoutMs = 0;
     }
     def addr as string init "{$t.host}:{$t.port}";
     def socket as net.Conn;
@@ -576,6 +573,18 @@ export func connectOptions(url as string, options as Options) {
     net.setWriteDeadline($socket, 0);
     net.setReadDeadline($socket, 0);
     return Conn{socket: $socket, timeoutMs: $timeoutMs, protocol: $chosen};
+}
+
+/**
+ * Open a WebSocket connection with `Options`.
+ * @param url {string} the ws:// or wss:// URL
+ * @param options {Options} how to connect
+ * @return {Conn} the open connection
+ * @throws {Error} kind "websocket" as connectWith
+ * @deprecated use `websocket.connectWith`; removed in 0.30.0
+ */
+export func connectOptions(url as string, options as Options) {
+    return connectWith($url, $options);
 }
 
 # sendFrame writes one masked frame, bounded by the connection timeout.
