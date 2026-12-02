@@ -247,10 +247,10 @@ func Install(in *interpreter.Interpreter) {
 	})
 
 	in.RegisterNamespaced(LibraryName, "matches", matchesFn)
-	in.RegisterNamespaced(LibraryName, "find", findFn)
-	in.RegisterNamespaced(LibraryName, "findAll", findAllFn)
+	in.RegisterNamespacedOwned(LibraryName, "find", findFn)
+	in.RegisterNamespacedOwned(LibraryName, "findAll", findAllFn)
 	in.RegisterNamespaced(LibraryName, "replace", replaceFn)
-	in.RegisterNamespaced(LibraryName, "split", splitFn)
+	in.RegisterNamespacedOwned(LibraryName, "split", splitFn)
 	in.RegisterNamespaced(LibraryName, "escape", escapeFn)
 }
 

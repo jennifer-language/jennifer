@@ -54,11 +54,11 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "lenRunes", lenRunesFn)
 
 	in.RegisterNamespaced(LibraryName, "toText", toTextFn)
-	in.RegisterNamespaced(LibraryName, "fromText", fromTextFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromText", fromTextFn)
 
-	in.RegisterNamespaced(LibraryName, "encode", encodeFn)
+	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
 	in.RegisterNamespaced(LibraryName, "decode", decodeFn)
-	in.RegisterNamespaced(LibraryName, "codecs", codecsFn)
+	in.RegisterNamespacedOwned(LibraryName, "codecs", codecsFn)
 
 	installForm(in)
 }

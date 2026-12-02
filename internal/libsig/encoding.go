@@ -10,12 +10,12 @@ isAscii(bytes) bool
 lenBytes(string) int
 lenRunes(bytes) int
 toText(string, bytes) string
-fromText(string, string) bytes
-encode(string, string) bytes
+owned fromText(string, string) bytes
+owned encode(string, string) bytes
 decode(string, bytes) string
-codecs() list of string
-parseForm(string) map of string to string
-parseCookies(string) map of string to string
-parseMultipart(string, bytes) list of encoding.FormPart
+owned codecs() list of string
+owned parseForm(string) map of string to string
+owned parseCookies(string) map of string to string
+owned parseMultipart(string, bytes) list of encoding.FormPart
 `)
 }

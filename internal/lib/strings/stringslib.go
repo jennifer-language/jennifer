@@ -62,9 +62,9 @@ func Install(in *interpreter.Interpreter) {
 	})
 	// repeat is the deprecated name of replicate (a keyword spelling; removed
 	// in 0.28.0).
-	in.RegisterNamespaced(LibraryName, "split", splitFn)
-	in.RegisterNamespaced(LibraryName, "chars", charsFn)
-	in.RegisterNamespaced(LibraryName, "graphemes", graphemesFn)
+	in.RegisterNamespacedOwned(LibraryName, "split", splitFn)
+	in.RegisterNamespacedOwned(LibraryName, "chars", charsFn)
+	in.RegisterNamespacedOwned(LibraryName, "graphemes", graphemesFn)
 	in.RegisterNamespaced(LibraryName, "join", joinFn)
 }
 

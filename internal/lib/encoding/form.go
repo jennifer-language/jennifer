@@ -64,9 +64,9 @@ func installForm(in *interpreter.Interpreter) {
 		{Name: "contentType", Type: stringType},
 		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
 	})
-	in.RegisterNamespaced(LibraryName, "parseForm", parseFormFn)
-	in.RegisterNamespaced(LibraryName, "parseCookies", parseCookiesFn)
-	in.RegisterNamespaced(LibraryName, "parseMultipart", parseMultipartFn)
+	in.RegisterNamespacedOwned(LibraryName, "parseForm", parseFormFn)
+	in.RegisterNamespacedOwned(LibraryName, "parseCookies", parseCookiesFn)
+	in.RegisterNamespacedOwned(LibraryName, "parseMultipart", parseMultipartFn)
 }
 
 // ----- application/x-www-form-urlencoded ----------------------------------

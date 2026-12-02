@@ -6,10 +6,10 @@ package libsig
 func init() {
 	add("regex", `
 matches(string, string) bool
-find(string, string) regex.Match
-findAll(string, string) list of regex.Match
+owned find(string, string) regex.Match
+owned findAll(string, string) list of regex.Match
 replace(string, string, string) string
-split(string, string) list of string
+owned split(string, string) list of string
 escape(string) string
 `)
 }
