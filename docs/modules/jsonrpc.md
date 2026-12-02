@@ -70,7 +70,7 @@ struct jsonrpc.Client {
 | Call | Returns | |
 | ---- | ------- | - |
 | `jsonrpc.client(endpoint)` | `Client` | bind to a JSON-RPC endpoint URL |
-| `jsonrpc.clientWith(endpoint, headers)` | `Client` | with extra request headers (e.g. `Authorization`) |
+| `jsonrpc.clientHeaders(endpoint, headers)` | `Client` | with extra request headers (e.g. `Authorization`) |
 | `jsonrpc.call(client, method, params)` | `json.Value` | call `method` and return its `result`; throws `RpcError` (kind `"jsonrpc"`) on an error reply, a transport error, or a reply that is not a JSON-RPC 2.0 response (below) |
 | `jsonrpc.notify(client, method, params)` | | send a notification (no `id`, no reply); returns nothing on a 2xx, but a failed request still throws as `call` does (a `net.NetError` means the request never reached the server), and a non-2xx answer is an `RpcError` with reason `"rpc"` when it carries a JSON-RPC error object, else `"http"` |
 | `jsonrpc.parseReply(body, status, id)` | `json.Value` | read a response body the way `call` does, for another transport (an event stream, a socket); `status` is carried into the error (0 for none) |
@@ -87,7 +87,7 @@ an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
 trusted LAN, set `allowInsecureHttp`:
 
 ```jennifer
-def lan as jsonrpc.Client init jsonrpc.clientWith(
+def lan as jsonrpc.Client init jsonrpc.clientHeaders(
     "http://rpc.home.lan/rpc", {"Authorization": "Bearer " + $token});
 $lan.allowInsecureHttp = true;
 ```
@@ -187,6 +187,14 @@ block.
 - **Client correlation.** `call` sends a fixed request `id` and rejects a reply
   whose `id` does not echo it. It is a synchronous single-call client, so there
   is no in-flight pipelining to correlate across.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `jsonrpc.clientWith(endpoint, headers)` | `jsonrpc.clientHeaders` | 0.30.0 |
 
 ## See also
 

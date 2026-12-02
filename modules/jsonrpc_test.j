@@ -439,7 +439,7 @@ func testHandleRefusesInvalidRequests() {
 # An Authorization header to a non-loopback http:// endpoint is refused before
 # any connection (192.0.2.1 is TEST-NET, nothing answers there).
 func testCredentialsNeedHttps() {
-    def c as Client init clientWith("http://192.0.2.1/rpc", {"authorization": "Bearer t"});
+    def c as Client init clientHeaders("http://192.0.2.1/rpc", {"authorization": "Bearer t"});
     for (def how in ["call", "notify"]) {
         try {
             if ($how == "call") {
@@ -459,19 +459,25 @@ func testCredentialsNeedHttps() {
     testing.assertTrue(hasCredentials({"Proxy-Authorization": "x"}));
 }
 
+# The deprecated clientWith builds the same client as clientHeaders.
+func testClientWithDeprecatedStillWorks() {
+    def h as map of string to string init {"X-Trace": "1"};
+    testing.assertEqual(clientWith("http://h/rpc", $h), clientHeaders("http://h/rpc", $h));
+}
+
 # Loopback http, and allowInsecureHttp, pass the check.
 func testCredentialsOverLoopbackOrOptIn() {
     def l as net.Listener init net.listen("127.0.0.1:0");
     def t as task of int init spawn {
         return answer($l, 200, "application/json", '{"jsonrpc":"2.0","result":5,"id":1}');
     };
-    def c as Client init clientWith(
+    def c as Client init clientHeaders(
         "http://" + net.address($l) + "/rpc",
         {"Authorization": "Bearer t"});
     testing.assertEqual(json.asInt(call($c, "add", posParams()), ""), 5);
     task.wait($t);
     net.close($l);
-    def lan as Client init clientWith("http://host.invalid/rpc", {"Authorization": "Bearer t"});
+    def lan as Client init clientHeaders("http://host.invalid/rpc", {"Authorization": "Bearer t"});
     $lan.allowInsecureHttp = true;
     try {
         call($lan, "add", json.list());

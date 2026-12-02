@@ -114,7 +114,7 @@ def const NULL_VALUE as json.Value init json.decode("null");
 
 /**
  * A client bound to a JSON-RPC HTTP endpoint. Value-semantic; build with
- * `client` / `clientWith`.
+ * `client` / `clientHeaders`.
  * @field endpoint {string} the JSON-RPC endpoint URL (`http://` or `https://`)
  * @field headers {map of string to string} extra request headers (auth, ...)
  * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a non-loopback host (default false)
@@ -136,13 +136,29 @@ export func client(endpoint as string) {
 }
 
 /**
- * Build a client with extra request headers (e.g. `Authorization`).
+ * Build a client with extra request headers (e.g. `Authorization`). An
+ * `Authorization` header over plain `http://` to a non-loopback host is
+ * refused at the first request unless `allowInsecureHttp` is set.
  * @param endpoint {string} the endpoint URL
  * @param headers {map of string to string} headers sent with every request
  * @return {Client} a configured client
+ * @example
+ * def c as jsonrpc.Client init jsonrpc.clientHeaders(
+ *     "https://rpc.example/api", {"Authorization": "Bearer " + $token});
+ */
+export func clientHeaders(endpoint as string, headers as map of string to string) {
+    return Client{endpoint: $endpoint, headers: $headers, allowInsecureHttp: false};
+}
+
+/**
+ * `client` with extra request headers.
+ * @param endpoint {string} the endpoint URL
+ * @param headers {map of string to string} headers sent with every request
+ * @return {Client} a configured client
+ * @deprecated use `jsonrpc.clientHeaders`; removed in 0.30.0
  */
 export func clientWith(endpoint as string, headers as map of string to string) {
-    return Client{endpoint: $endpoint, headers: $headers, allowInsecureHttp: false};
+    return clientHeaders($endpoint, $headers);
 }
 
 # --- request building (private, pure) ------------------------------
