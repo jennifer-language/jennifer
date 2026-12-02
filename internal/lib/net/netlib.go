@@ -37,7 +37,7 @@ type Value = interpreter.Value
 
 // Install registers the net surface with the interpreter.
 // The actual implementations of connect / connectWith / listen / accept / read /
-// write / eof / address / listenUDP / sendTo / recvFrom / lookup /
+// write / address / listenUDP / sendTo / recvFrom / lookup /
 // reverseLookup are provided by the build-tag-selected file
 // (netlib_std.go or netlib_tinygo.go); this file registers them
 // and installs the shared verbs (close, struct definitions).
@@ -114,7 +114,6 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "setReadDeadline", setReadDeadlineFn)
 	in.RegisterNamespaced(LibraryName, "setWriteDeadline", setWriteDeadlineFn)
 	in.RegisterNamespaced(LibraryName, "setIdleTimeout", setIdleTimeoutFn)
-	in.RegisterNamespaced(LibraryName, "eof", eofFn)
 	in.RegisterNamespaced(LibraryName, "address", addressFn)
 	in.RegisterNamespaced(LibraryName, "abort", abortFn)
 

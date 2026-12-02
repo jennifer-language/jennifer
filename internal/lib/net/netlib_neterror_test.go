@@ -20,7 +20,7 @@ func TestConnectRefusedIsNetError(t *testing.T) {
 		use io;
 		use net;
 		try {
-			def c as net.Conn init net.connect(%q, 2000);
+			def c as net.Conn init net.connect(%q);
 			io.printf("connected\n");
 		} catch (e) {
 			def ne as net.NetError init $e;

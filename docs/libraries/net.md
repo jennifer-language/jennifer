@@ -612,28 +612,6 @@ try {
 }
 ```
 
-## Deprecated
-
-Each still works and is removed in 0.29.0; `jennifer lint` reports a call
-(L301).
-
-| Deprecated | Use instead |
-| --- | --- |
-| `net.connect(address, timeoutMs)` | `net.connectWith(address, net.ConnectOptions{timeoutMs: ...})` |
-| `net.connectTLS(address[, net.TLSOptions], timeoutMs)` | `net.connectWith(address, net.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})` |
-| `net.startTLS($conn[, net.TLSOptions], timeoutMs)` | `net.startTLSWith($conn, net.ConnectOptions{timeoutMs: ..., tlsOptions: ...})` |
-| `net.readAll($conn, maxBytes, idleTimeoutMs)` | `net.setIdleTimeout($conn, ms)`, then `net.readAll($conn, maxBytes)` |
-| `net.readN($conn, n, idleTimeoutMs)` | `net.setIdleTimeout($conn, ms)`, then `net.readN($conn, n)` |
-| `net.eof($conn)` | `net.readBytes` returning empty `bytes`: the peer closed |
-
-The deprecated `timeoutMs` follows the `ConnectOptions` rule (0 is the
-default, `math.MAX_INT` none, negative throws). The deprecated
-`idleTimeoutMs` is an idle timeout for that call only, taking the place of
-`setIdleTimeout`'s. `net.eof` probes with a
-20 ms read deadline: `true` once the peer has closed and everything it sent
-has been read, `false` on an idle open connection or while another task is
-blocked reading it.
-
 ## TinyGo compatibility
 
 The **stock** `jennifer-tiny` binary ships **without a network

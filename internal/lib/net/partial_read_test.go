@@ -59,9 +59,12 @@ func TestDeadlineSetDuringReadSurvives(t *testing.T) {
 	peer := pipeConn(t)
 	conn := makeConn(1)
 	result := make(chan error, 1)
+	// An idle timeout makes readN arm (and then restore) its own deadline.
+	if _, err := setIdleTimeoutFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(5000)}); err != nil {
+		t.Fatal(err)
+	}
 	go func() {
-		// An idle timeout makes readN arm (and then restore) its own deadline.
-		if _, err := readNFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(4), interpreter.IntVal(5000)}); err != nil {
+		if _, err := readNFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(4)}); err != nil {
 			result <- err
 			return
 		}

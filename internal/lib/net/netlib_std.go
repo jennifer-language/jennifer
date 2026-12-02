@@ -60,14 +60,12 @@ type connState struct {
 	sticky bool
 	host   string // bare hostname dialled (for a later startTLS); empty for accepted conns
 
-	// readMu serializes the blocking reads on r (readBytes and the eof
-	// probe). The eof probe arms a short deadline on the shared conn; if it
-	// ran while another task sat in a blocking read, that read would fail
-	// with a spurious timeout. eof only TryLocks it, so a conn with a read
-	// in flight reports "not EOF" instead of blocking.
+	// readMu serializes the blocking reads on r (readBytes, readAll, readN)
+	// and the startTLS handshake-and-swap.
 	readMu sync.Mutex
 	// deadline is the read deadline last armed via net.setReadDeadline (zero when
-	// cleared), so the eof probe can restore it instead of wiping it.
+	// cleared), so a read that re-arms it (an idle timeout, a cancel) can
+	// restore it instead of wiping it.
 	deadline time.Time
 	// writeDeadline is the write deadline last armed via net.setWriteDeadline,
 	// which startTLS restores after its handshake deadline.
@@ -193,11 +191,6 @@ var (
 // multi-gigabyte up-front allocation (or a makeslice panic). Read in chunks for
 // more.
 const maxReadBytes = limits.MaxAllocBytes
-
-// eofProbeTimeout bounds net.eof's non-blocking EOF probe: a closed peer's
-// pending FIN surfaces immediately (well inside this window); on an open idle
-// connection the probe times out and eof reports false rather than blocking.
-const eofProbeTimeout = 20 * time.Millisecond
 
 // ResetForTest wipes all three registries between runs. Exported
 // so the _test package can drive it.
@@ -511,33 +504,21 @@ func typeName(v Value) string {
 	return v.Kind.String()
 }
 
-// legacyTimeout reads the deprecated trailing timeoutMs int of connect /
-// connectTLS / startTLS (removed in 0.29.0) with the ConnectOptions rule.
-func legacyTimeout(fnName string, v Value) (time.Duration, error) {
-	if v.Kind != interpreter.KindInt {
-		return 0, fmt.Errorf("%s: timeout must be int milliseconds, got %s", fnName, v.Kind)
-	}
-	return resolveTimeout(fnName, v.Int())
-}
-
 // connectFn implements `net.connect(address) -> net.Conn`, a plaintext
-// connectWith with the zero ConnectOptions. The deprecated
-// `net.connect(address, timeoutMs)` still works until 0.29.0.
+// connectWith with the zero ConnectOptions. A trailing timeoutMs is refused,
+// naming connectWith.
 func connectFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) < 1 || len(args) > 2 {
+	if len(args) == 2 {
+		return interpreter.Null(), errors.New("net.connect expects 1 argument (address), got 2; for a timeout, write net.connectWith(address, net.ConnectOptions{timeoutMs: ...})")
+	}
+	if len(args) != 1 {
 		return interpreter.Null(), fmt.Errorf("net.connect expects 1 argument (address), got %d", len(args))
 	}
 	addr, err := takeStringArg("net.connect", args, 0, "address")
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	o := dialOptions{timeout: defaultTimeout}
-	if len(args) == 2 {
-		if o.timeout, err = legacyTimeout("net.connect", args[1]); err != nil {
-			return interpreter.Null(), err
-		}
-	}
-	return dial(ctx, "net.connect", addr, o)
+	return dial(ctx, "net.connect", addr, dialOptions{timeout: defaultTimeout})
 }
 
 // connectWithFn implements `net.connectWith(address, net.ConnectOptions) ->
@@ -666,32 +647,18 @@ func tlsOptions(fnName string, args []Value, idx int) (skipVerify bool, caCert [
 	return skipVerify, caCert, nil
 }
 
-// tlsArgLayout classifies the optional trailing args of connectTLS / startTLS,
-// which share the shape `fn(head[, net.TLSOptions][, timeoutMs])` (head at
-// index 0; the trailing timeoutMs is deprecated, removed in 0.29.0). It
-// returns the index of the TLSOptions argument and of the timeoutMs argument,
-// each set to len(args) (the "absent" sentinel tlsOptions reads as
-// not-present) when that argument is omitted. A timeout is recognised by being
-// an int, TLSOptions by being a struct; when both are present the order is
-// fixed (options, then timeout).
-func tlsArgLayout(fnName string, args []Value) (optsIdx, timeoutIdx int, err error) {
-	optsIdx, timeoutIdx = len(args), len(args)
-	switch len(args) {
-	case 1:
-		// head only
-	case 2:
-		if args[1].Kind == interpreter.KindInt {
-			timeoutIdx = 1
-		} else {
-			optsIdx = 1
-		}
-	case 3:
-		if args[1].Kind == interpreter.KindInt {
-			return 0, 0, fmt.Errorf("%s: with three arguments the order is (..., net.TLSOptions, timeoutMs)", fnName)
-		}
-		optsIdx, timeoutIdx = 1, 2
+// tlsArity checks the arguments of connectTLS / startTLS, which share the
+// shape `fn(head[, net.TLSOptions])`. A trailing timeoutMs (an int second
+// argument, or a third argument) is refused, naming the With form that
+// takes one (want).
+func tlsArity(fnName, head, want string, args []Value) error {
+	if len(args) == 3 || (len(args) == 2 && args[1].Kind == interpreter.KindInt) {
+		return fmt.Errorf("%s expects 1 or 2 arguments (%s[, net.TLSOptions]), got a timeoutMs; for a timeout, write %s", fnName, head, want)
 	}
-	return optsIdx, timeoutIdx, nil
+	if len(args) < 1 || len(args) > 2 {
+		return fmt.Errorf("%s expects 1 or 2 arguments (%s[, net.TLSOptions]), got %d", fnName, head, len(args))
+	}
+	return nil
 }
 
 // bufferedConn presents a bufio.Reader's already-buffered bytes (then the
@@ -707,28 +674,18 @@ func (b *bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 // connectTLSFn implements `net.connectTLS(address[, net.TLSOptions]) ->
 // net.Conn`, connectWith with `tls: true`: dial `address` (host:port) and
 // complete a TLS handshake within the default deadline, verifying the server
-// certificate against the address's host. The deprecated trailing timeoutMs
-// still works until 0.29.0.
+// certificate against the address's host.
 func connectTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) < 1 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("net.connectTLS expects 1 or 2 arguments (address[, net.TLSOptions]), got %d", len(args))
+	if err := tlsArity("net.connectTLS", "address", "net.connectWith(address, net.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})", args); err != nil {
+		return interpreter.Null(), err
 	}
 	addr, err := takeStringArg("net.connectTLS", args, 0, "address")
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	optsIdx, timeoutIdx, err := tlsArgLayout("net.connectTLS", args)
-	if err != nil {
-		return interpreter.Null(), err
-	}
 	o := dialOptions{timeout: defaultTimeout, tls: true}
-	if o.skipVerify, o.caCert, err = tlsOptions("net.connectTLS", args, optsIdx); err != nil {
+	if o.skipVerify, o.caCert, err = tlsOptions("net.connectTLS", args, 1); err != nil {
 		return interpreter.Null(), err
-	}
-	if timeoutIdx < len(args) {
-		if o.timeout, err = legacyTimeout("net.connectTLS", args[timeoutIdx]); err != nil {
-			return interpreter.Null(), err
-		}
 	}
 	return dial(ctx, "net.connectTLS", addr, o)
 }
@@ -758,7 +715,7 @@ func tlsDialFailure(ctx interpreter.BuiltinCtx, prefix string, err error) error 
 	return newNetError(ctx, op, failureReason(op, err), fmt.Sprintf("%s: %v", prefix, err))
 }
 
-// readAllFn implements `net.readAll(conn [, maxBytes [, idleTimeoutMs]]) ->
+// readAllFn implements `net.readAll(conn [, maxBytes]) ->
 // bytes`: read from the connection until EOF and return the whole remaining
 // stream as one bytes, grown once in a Go loop (32 KiB chunks) instead of the
 // per-byte interpreted accumulation a `.j` read-to-EOF loop pays. This is the
@@ -769,11 +726,14 @@ func tlsDialFailure(ctx interpreter.BuiltinCtx, prefix string, err error) error 
 // stream is a catchable error, not an OOM of the recover-less interpreter); a
 // value > 0 sets an explicit cap; a *negative* value is the explicit "no limit"
 // sentinel for the rare trusted-peer case. The idle timeout of
-// net.setIdleTimeout (or the deprecated trailing idleTimeoutMs, which takes
-// precedence for the call) re-arms the read deadline before each chunk.
+// net.setIdleTimeout re-arms the read deadline before each chunk; a trailing
+// idleTimeoutMs is refused, naming it.
 func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) < 1 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("net.readAll expects 1 to 3 arguments (net.Conn[, maxBytes[, idleTimeoutMs]]), got %d", len(args))
+	if len(args) == 3 {
+		return interpreter.Null(), errors.New("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
+	}
+	if len(args) < 1 || len(args) > 2 {
+		return interpreter.Null(), fmt.Errorf("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got %d", len(args))
 	}
 	id, err := extractID("net.readAll", "Conn", args[0])
 	if err != nil {
@@ -795,15 +755,6 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			capped = false
 		}
 	}
-	idleMs := int64(0)
-	if len(args) == 3 {
-		if idleMs, err = takeIntArg("net.readAll", args, 2, "idleTimeoutMs"); err != nil {
-			return interpreter.Null(), err
-		}
-		if idleMs < 0 {
-			return interpreter.Null(), fmt.Errorf("net.readAll: idleTimeoutMs must be >= 0, got %d", idleMs)
-		}
-	}
 	s, err := resolveConn("net.readAll", id)
 	if err != nil {
 		return interpreter.Null(), err
@@ -821,9 +772,6 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if sticky {
 		return interpreter.BytesVal([]byte{}), nil
 	}
-	if idleMs > 0 {
-		idle = clampMillis(idleMs)
-	}
 	var out []byte
 	tmp := make([]byte, 32*1024)
 	w := watchCancel(ctx, c)
@@ -831,8 +779,7 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		// The idle re-arm below (or a cancel) overwrites the conn's read
 		// deadline; restore the one armed via net.setReadDeadline (zero when
 		// none) on every exit so a later plain read doesn't inherit a stale
-		// deadline and spuriously time out. Same restore contract as the eof
-		// probe. Deferred first, so it runs after the watch has stopped.
+		// deadline and spuriously time out. Deferred first, so it runs after the watch has stopped.
 		defer s.restoreReadDeadline(c)
 	}
 	defer w.stop()
@@ -871,15 +818,18 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 }
 
-// readNFn implements `net.readN(conn, n [, idleTimeoutMs]) -> bytes`: read
+// readNFn implements `net.readN(conn, n) -> bytes`: read
 // exactly n bytes for a length-prefixed frame (an MQTT remaining-length body,
 // an IMAP `{N}` literal, a RESP bulk string) in one Go loop, not a per-byte
 // interpreted accumulation. A peer that closes after fewer than n bytes is a
 // catchable "closed mid-frame" error, never a truncated return. The idle
 // timeout works as in readAll.
 func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) < 2 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("net.readN expects 2 or 3 arguments (net.Conn, n[, idleTimeoutMs]), got %d", len(args))
+	if len(args) == 3 {
+		return interpreter.Null(), errors.New("net.readN expects 2 arguments (net.Conn, n), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
+	}
+	if len(args) != 2 {
+		return interpreter.Null(), fmt.Errorf("net.readN expects 2 arguments (net.Conn, n), got %d", len(args))
 	}
 	id, err := extractID("net.readN", "Conn", args[0])
 	if err != nil {
@@ -897,15 +847,6 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if n > maxReadBytes {
 		return interpreter.Null(), limits.Capf("net.readN: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
 	}
-	idleMs := int64(0)
-	if len(args) == 3 {
-		if idleMs, err = takeIntArg("net.readN", args, 2, "idleTimeoutMs"); err != nil {
-			return interpreter.Null(), err
-		}
-		if idleMs < 0 {
-			return interpreter.Null(), fmt.Errorf("net.readN: idleTimeoutMs must be >= 0, got %d", idleMs)
-		}
-	}
 	s, err := resolveConn("net.readN", id)
 	if err != nil {
 		return interpreter.Null(), err
@@ -917,9 +858,6 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	c := s.c
 	idle, userDeadline := s.idle, s.deadline
 	s.mu.Unlock()
-	if idleMs > 0 {
-		idle = clampMillis(idleMs)
-	}
 	w := watchCancel(ctx, c)
 	if idle > 0 || w != nil {
 		// Restore the net.setReadDeadline deadline (zero when none) on every exit,
@@ -952,28 +890,18 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // startTLSFn implements `net.startTLS(conn[, net.TLSOptions]) -> net.Conn`:
 // upgrade an open plaintext connection to TLS in place (for STARTTLS) within
-// the default handshake deadline. The deprecated trailing timeoutMs still
-// works until 0.29.0.
+// the default handshake deadline.
 func startTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) < 1 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("net.startTLS expects 1 or 2 arguments (net.Conn[, net.TLSOptions]), got %d", len(args))
+	if err := tlsArity("net.startTLS", "net.Conn", "net.startTLSWith(conn, net.ConnectOptions{timeoutMs: ..., tlsOptions: ...})", args); err != nil {
+		return interpreter.Null(), err
 	}
 	id, err := extractID("net.startTLS", "Conn", args[0])
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	optsIdx, timeoutIdx, err := tlsArgLayout("net.startTLS", args)
-	if err != nil {
-		return interpreter.Null(), err
-	}
 	o := dialOptions{timeout: defaultTimeout, tls: true}
-	if o.skipVerify, o.caCert, err = tlsOptions("net.startTLS", args, optsIdx); err != nil {
+	if o.skipVerify, o.caCert, err = tlsOptions("net.startTLS", args, 1); err != nil {
 		return interpreter.Null(), err
-	}
-	if timeoutIdx < len(args) {
-		if o.timeout, err = legacyTimeout("net.startTLS", args[timeoutIdx]); err != nil {
-			return interpreter.Null(), err
-		}
 	}
 	return upgradeTLS(ctx, "net.startTLS", id, o)
 }
@@ -1284,7 +1212,7 @@ func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error
 	}
 	s.mu.Lock()
 	c := s.c
-	// s.deadline is the read-deadline baseline the eof probe / readAll / readN
+	// s.deadline is the read-deadline baseline readBytes / readAll / readN
 	// save and restore (they only ever touch the read side), so a write-only call
 	// must not update it - else a later read would inherit the write deadline.
 	if kind == dlRead {
@@ -1398,61 +1326,6 @@ func writeBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), failure(ctx, "net.writeBytes", "write", werr)
 	}
 	return interpreter.Null(), nil
-}
-
-func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.eof expects 1 argument (net.Conn), got %d", len(args))
-	}
-	id, err := extractID("net.eof", "Conn", args[0])
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	s, err := resolveConn("net.eof", id)
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	s.mu.Lock()
-	if s.sticky {
-		s.mu.Unlock()
-		return interpreter.BoolVal(true), nil
-	}
-	s.mu.Unlock()
-	// If another task is blocked in readBytes right now, answer "not EOF"
-	// without touching the reader at all: bufio.Reader is not
-	// goroutine-safe (even Buffered() races a blocked Read), and arming the
-	// probe deadline would spuriously time that read out. The blocked
-	// reader discovers EOF itself (sticky).
-	if !s.readMu.TryLock() {
-		return interpreter.BoolVal(false), nil
-	}
-	s.mu.Lock()
-	r, c := s.r, s.c
-	s.mu.Unlock()
-	// Buffered data means definitely not EOF, decided without any I/O.
-	if r.Buffered() > 0 {
-		s.readMu.Unlock()
-		return interpreter.BoolVal(false), nil
-	}
-	// Otherwise probe *without blocking indefinitely on the peer*: a bare
-	// Peek(1) blocks until the peer sends or closes, so `while (not
-	// net.eof($c))` would deadlock any protocol where it is the local side's
-	// turn to write. A short read deadline makes Peek return io.EOF when the
-	// peer has closed (the pending FIN surfaces at once, well inside the
-	// window) or a timeout ("no data yet", not EOF) on an open, idle
-	// connection. Afterwards the deadline armed via net.setReadDeadline (if any)
-	// is restored.
-	_ = c.SetReadDeadline(time.Now().Add(eofProbeTimeout))
-	_, peekErr := r.Peek(1)
-	s.restoreReadDeadline(c)
-	s.readMu.Unlock()
-	if errors.Is(peekErr, io.EOF) {
-		s.mu.Lock()
-		s.sticky = true
-		s.mu.Unlock()
-		return interpreter.BoolVal(true), nil
-	}
-	return interpreter.BoolVal(false), nil
 }
 
 // addressFn is polymorphic on the handle kind. For a net.Conn it

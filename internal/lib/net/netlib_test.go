@@ -152,59 +152,9 @@ use encoding;
 	}
 }
 
-// net.eof must NOT block on an open connection where no data is pending (it is
-// the local side's turn to write): a bare Peek(1) would deadlock. The server
-// here accepts and stays silent; eof must return false promptly.
-func TestTCPEOFDoesNotBlockOnOpenIdleConn(t *testing.T) {
-	addr := pickListenerAddr(t)
-	l, err := stdnet.Listen("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-
-	accepted := make(chan stdnet.Conn, 1)
-	go func() {
-		c, aErr := l.Accept()
-		if aErr != nil {
-			return
-		}
-		accepted <- c // keep the connection open (never write, never close)
-	}()
-
-	done := make(chan struct{})
-	var out string
-	var runErr error
-	go func() {
-		out, runErr = runProg(t, fmt.Sprintf(`
-			use io;
-			use net;
-			def c as net.Conn init net.connect(%q);
-			io.printf("eof=%%t\n", net.eof($c));
-			net.close($c);
-		`, addr))
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("net.eof blocked on an open idle connection (deadlock)")
-	}
-	if runErr != nil {
-		t.Fatalf("run: %v", runErr)
-	}
-	if out != "eof=false\n" {
-		t.Errorf("got %q, want %q", out, "eof=false\n")
-	}
-	if c := <-accepted; c != nil {
-		c.Close()
-	}
-}
-
 // TestTCPEOFAfterServerClose exercises the sticky-EOF flow. Server
-// writes 3 bytes then closes; client reads them, then a follow-up
-// read returns a partial (empty) result and net.eof flips true.
+// writes 3 bytes then closes; client reads them, then every follow-up
+// read returns a partial (empty) result.
 func TestTCPEOFAfterServerClose(t *testing.T) {
 	addr := pickListenerAddr(t)
 	l, err := stdnet.Listen("tcp", addr)
@@ -230,15 +180,16 @@ use encoding;
 
 		def c as net.Conn init net.connect(%q);
 		def payload as bytes init net.readBytes($c, 3);
-		io.printf("payload=%%s eof=%%t\n", encoding.decode("utf-8", $payload), net.eof($c));
+		io.printf("payload=%%s\n", encoding.decode("utf-8", $payload));
 		def rest as bytes init net.readBytes($c, 5);
-		io.printf("rest_len=%%d eof=%%t\n", len($rest), net.eof($c));
+		def again as bytes init net.readBytes($c, 5);
+		io.printf("rest_len=%%d again_len=%%d\n", len($rest), len($again));
 		net.close($c);
 	`, addr))
 	if runErr != nil {
 		t.Fatalf("run: %v", runErr)
 	}
-	want := "payload=abc eof=true\nrest_len=0 eof=true\n"
+	want := "payload=abc\nrest_len=0 again_len=0\n"
 	if out != want {
 		t.Errorf("got %q\nwant %q", out, want)
 	}
@@ -626,124 +577,6 @@ use encoding;
 	}
 }
 
-// The eof probe arms its own short read deadline on the shared conn. It must
-// restore the deadline set via net.setReadDeadline afterwards - if it cleared it,
-// a subsequent read on a stalled peer would block forever, the exact hang
-// setReadDeadline exists to prevent.
-func TestEOFRestoresUserDeadline(t *testing.T) {
-	addr := pickListenerAddr(t)
-	l, err := stdnet.Listen("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	accepted := make(chan stdnet.Conn, 1)
-	go func() {
-		c, aErr := l.Accept()
-		if aErr != nil {
-			return
-		}
-		accepted <- c // keep open, never write
-	}()
-
-	done := make(chan struct{})
-	var out string
-	var runErr error
-	go func() {
-		out, runErr = runProg(t, fmt.Sprintf(`
-			use io;
-			use net;
-			def c as net.Conn init net.connect(%q);
-			net.setReadDeadline($c, 200);
-			io.printf("eof=%%t\n", net.eof($c));
-			try {
-				def b as bytes init net.readBytes($c, 1);
-				io.printf("read=%%d\n", len($b));
-			} catch (e) {
-				io.printf("err=%%s\n", $e.message);
-			}
-			net.close($c);
-		`, addr))
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(3 * time.Second):
-		t.Fatal("readBytes blocked: eof cleared the user-set deadline")
-	}
-	if runErr != nil {
-		t.Fatalf("run: %v", runErr)
-	}
-	want := "eof=false\nerr=net.readBytes: read timed out\n"
-	if out != want {
-		t.Errorf("got %q, want %q", out, want)
-	}
-	if c := <-accepted; c != nil {
-		c.Close()
-	}
-}
-
-// While another task is blocked in readBytes, an eof poll must not arm its
-// probe deadline on the shared conn - that would spuriously time the blocked
-// read out. It skips the probe (TryLock) and reports "not EOF"; the reader
-// then receives the peer's data intact.
-func TestEOFDoesNotDisturbConcurrentReader(t *testing.T) {
-	addr := pickListenerAddr(t)
-	l, err := stdnet.Listen("tcp", addr)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer l.Close()
-	go func() {
-		c, aErr := l.Accept()
-		if aErr != nil {
-			return
-		}
-		time.Sleep(300 * time.Millisecond) // long enough for many eof polls
-		_, _ = c.Write([]byte("hello"))
-		_ = c.Close()
-	}()
-
-	done := make(chan struct{})
-	var out string
-	var runErr error
-	go func() {
-		out, runErr = runProg(t, fmt.Sprintf(`
-			use io;
-			use net;
-			use task;
-			use convert;
-use encoding;
-			def c as net.Conn init net.connect(%q);
-			def rd as task of string init spawn {
-				def b as bytes init net.readBytes($c, 5);
-				return encoding.decode("utf-8", $b);
-			};
-			def i as int init 0;
-			while ($i < 20) {
-				if (net.eof($c)) { break; }
-				$i = $i + 1;
-			}
-			io.printf("got=%%s\n", task.wait($rd));
-			net.close($c);
-		`, addr))
-		close(done)
-	}()
-
-	select {
-	case <-done:
-	case <-time.After(5 * time.Second):
-		t.Fatal("concurrent reader / eof poll deadlocked")
-	}
-	if runErr != nil {
-		t.Fatalf("run: %v", runErr)
-	}
-	if out != "got=hello\n" {
-		t.Errorf("got %q, want %q", out, "got=hello\n")
-	}
-}
-
 // TestConnectWithTimeoutSucceeds - a timeout argument does not break a normal,
 // reachable connect: the dial still completes and the round-trip works.
 func TestConnectWithTimeoutSucceeds(t *testing.T) {
@@ -770,7 +603,7 @@ func TestConnectWithTimeoutSucceeds(t *testing.T) {
 		use net;
 		use convert;
 use encoding;
-		def c as net.Conn init net.connect(%q, 5000);
+		def c as net.Conn init net.connectWith(%q, net.ConnectOptions{timeoutMs: 5000});
 		net.writeBytes($c, encoding.encode("utf-8", "hi"));
 		def reply as bytes init net.readBytes($c, 2);
 		net.close($c);
@@ -787,7 +620,7 @@ use encoding;
 // TestConnectRejectsNegativeTimeout - a negative timeout is a catchable error,
 // not a silent block.
 func TestConnectRejectsNegativeTimeout(t *testing.T) {
-	_, err := runProg(t, `use net; def c as net.Conn init net.connect("127.0.0.1:1", -1);`)
+	_, err := runProg(t, `use net; def c as net.Conn init net.connectWith("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`)
 	if err == nil || !strings.Contains(err.Error(), "timeoutMs must be >= 0") {
 		t.Fatalf("expected negative-timeout error, got %v", err)
 	}
@@ -801,30 +634,13 @@ func TestConnectRejectsNegativeTimeout(t *testing.T) {
 // would block far past this bound.
 func TestConnectTimeoutDoesNotBlockForever(t *testing.T) {
 	start := time.Now()
-	_, err := runProg(t, `use net; def c as net.Conn init net.connect("192.0.2.1:80", 400);`)
+	_, err := runProg(t, `use net; def c as net.Conn init net.connectWith("192.0.2.1:80", net.ConnectOptions{timeoutMs: 400});`)
 	elapsed := time.Since(start)
 	if err == nil {
 		t.Fatal("expected a dial error to a blackhole address")
 	}
 	if elapsed > 8*time.Second {
 		t.Fatalf("connect blocked %v despite a 400ms timeout", elapsed)
-	}
-}
-
-// TestConnectTLSTreatsIntAsTimeout - net.connectTLS(addr, timeoutMs) must read a
-// bare int second argument as the timeout, not misparse it as net.TLSOptions.
-// The dial fails (no TLS server), but the error must be a dial/connect failure,
-// proving the int reached the timeout slot rather than the options validator.
-func TestConnectTLSTreatsIntAsTimeout(t *testing.T) {
-	_, err := runProg(t, `use net; def c as net.Conn init net.connectTLS("127.0.0.1:1", 300);`)
-	if err == nil {
-		t.Fatal("expected a dial error (nothing is listening)")
-	}
-	if strings.Contains(err.Error(), "TLSOptions") {
-		t.Fatalf("int timeout arg was misparsed as options: %v", err)
-	}
-	if !strings.Contains(err.Error(), "connectTLS") {
-		t.Fatalf("expected a net.connectTLS error, got %v", err)
 	}
 }
 
@@ -849,7 +665,7 @@ func TestReadAllWholeBody(t *testing.T) {
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAll($c, 0, 5000);
+		def body as bytes init net.readAll($c, 0);
 		net.close($c);
 		io.printf("%%d", len($body));
 	`, addr))
@@ -881,7 +697,7 @@ func TestReadAllCapRejects(t *testing.T) {
 	_, runErr := runProg(t, fmt.Sprintf(`
 		use net;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAll($c, 100, 5000);
+		def body as bytes init net.readAll($c, 100);
 	`, addr))
 	if runErr == nil || !strings.Contains(runErr.Error(), "exceeds the 100-byte limit") {
 		t.Fatalf("expected cap error, got %v", runErr)
@@ -910,7 +726,7 @@ func TestReadAllNegativeUnlimited(t *testing.T) {
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAll($c, -1, 5000);
+		def body as bytes init net.readAll($c, -1);
 		net.close($c);
 		io.printf("%%d", len($body));
 	`, addr))
@@ -943,9 +759,9 @@ func TestReadNExact(t *testing.T) {
 		use io; use net; use convert;
 use encoding;
 		def c as net.Conn init net.connect(%q);
-		def five as bytes init net.readN($c, 5, 5000);
+		def five as bytes init net.readN($c, 5);
 		def rejected as string init "";
-		try { net.readN($c, 100, 5000); } catch (e) { $rejected = $e.kind; }
+		try { net.readN($c, 100); } catch (e) { $rejected = $e.kind; }
 		net.close($c);
 		io.printf("%%s/%%s", encoding.decode("utf-8", $five), $rejected);
 	`, addr))
@@ -1013,7 +829,7 @@ func TestReadNGrowsWithData(t *testing.T) {
 		def n as int init 0;
 		for (def i in 0..4) {
 			def c as net.Conn init net.connect(%q);
-			try { net.readN($c, 268435456, 5000); } catch (e) { $n = $n + 1; }
+			try { net.readN($c, 268435456); } catch (e) { $n = $n + 1; }
 			net.close($c);
 		}
 		io.printf("%%d", $n);
@@ -1031,7 +847,7 @@ func TestReadNGrowsWithData(t *testing.T) {
 }
 
 // TestReadNRestoresDeadlineAfterIdle pins the deadline-restore contract for the
-// idle-timeout path: readN(conn, n, idleTimeoutMs) re-arms the conn's read
+// idle-timeout path: readN under net.setIdleTimeout re-arms the conn's read
 // deadline per chunk, and MUST restore the net.setReadDeadline state (zero when
 // none was set) on return. Before the fix the last idle deadline stayed armed,
 // so the plain readBytes below - whose data arrives 400ms later, past the
@@ -1058,7 +874,9 @@ func TestReadNRestoresDeadlineAfterIdle(t *testing.T) {
 		use io; use net; use convert;
 use encoding;
 		def c as net.Conn init net.connect(%q);
-		def first as bytes init net.readN($c, 2, 150);
+		net.setIdleTimeout($c, 150);
+		def first as bytes init net.readN($c, 2);
+		net.setIdleTimeout($c, 0);
 		def second as bytes init net.readBytes($c, 1);
 		net.close($c);
 		io.printf("%%s%%s", encoding.decode("utf-8", $first), encoding.decode("utf-8", $second));
@@ -1098,7 +916,9 @@ func TestReadAllIdleTimeoutRecoverable(t *testing.T) {
 use encoding;
 		def c as net.Conn init net.connect(%q);
 		def timedOut as bool init false;
-		try { net.readAll($c, 0, 100); } catch (e) { $timedOut = true; }
+		net.setIdleTimeout($c, 100);
+		try { net.readAll($c, 0); } catch (e) { $timedOut = true; }
+		net.setIdleTimeout($c, 0);
 		def late as bytes init net.readBytes($c, 1);
 		net.close($c);
 		io.printf("%%t/%%s", $timedOut, encoding.decode("utf-8", $late));

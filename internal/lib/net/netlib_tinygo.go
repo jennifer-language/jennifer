@@ -82,9 +82,6 @@ func setReadDeadlineFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 func setWriteDeadlineFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.setWriteDeadline")
 }
-func eofFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.eof")
-}
 func abortFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.abort")
 }

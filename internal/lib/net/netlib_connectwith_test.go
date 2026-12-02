@@ -4,8 +4,8 @@
 //go:build !tinygo
 
 // Tests for net.ConnectOptions (M29.37): connectWith, startTLSWith,
-// lookupWith / reverseLookupWith, the default deadline, and the deprecated
-// timeout shapes that keep working until 0.29.0.
+// lookupWith / reverseLookupWith, the default deadline, and the refusal of
+// the trailing timeouts removed in 0.29.0.
 
 package netlib_test
 
@@ -167,7 +167,6 @@ func TestConnectWithNegativeTimeoutThrows(t *testing.T) {
 	for _, body := range []string{
 		`def c as net.Conn init net.connectWith("127.0.0.1:1", net.ConnectOptions{timeoutMs: -1});`,
 		`def a as list of string init net.lookupWith("localhost", net.LookupOptions{timeoutMs: -5});`,
-		`def c as net.Conn init net.connect("127.0.0.1:1", -1);`,
 	} {
 		if got := kindOf(t, body); got != "runtime" {
 			t.Errorf("%s: kind = %q, want runtime", body, got)
@@ -249,25 +248,27 @@ func TestLookupTimesOut(t *testing.T) {
 	}
 }
 
-// TestDeprecatedTimeoutShapesWork: the deprecated trailing timeouts keep
-// working until 0.29.0.
-func TestDeprecatedTimeoutShapesWork(t *testing.T) {
+// TestRemovedTimeoutShapesRefused: the trailing timeouts removed in 0.29.0
+// are refused at once, naming the replacement, before any I/O; net.eof is
+// gone.
+func TestRemovedTimeoutShapesRefused(t *testing.T) {
 	addr := stalledListener(t)
-	for _, body := range []string{
-		fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q, 200);`, addr),
-		fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connectTLS(%q, $o, 200);`, addr),
-		fmt.Sprintf(`def c as net.Conn init net.connect(%q, 200); net.startTLS($c, 200);`, strings.Replace(addr, "127.0.0.1", "localhost", 1)),
-		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readN($c, 4, 200);`, addr),
-		fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100, 200);`, addr),
+	for _, tc := range []struct{ body, want string }{
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q, 200);`, addr), "net.connectWith(address, net.ConnectOptions{timeoutMs: ...})"},
+		{fmt.Sprintf(`def c as net.Conn init net.connectTLS(%q, 200);`, addr), "net.connectWith(address, net.ConnectOptions{timeoutMs: ..., tls: true"},
+		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connectTLS(%q, $o, 200);`, addr), "net.connectWith(address"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.startTLS($c, 200);`, addr), "net.startTLSWith(conn, net.ConnectOptions{timeoutMs: ..."},
+		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connect(%q); net.startTLS($c, $o, 200);`, addr), "net.startTLSWith(conn"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readN($c, 4, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); def b as bool init net.eof($c);`, addr), "eof"},
 	} {
 		start := time.Now()
-		if got := kindOf(t, body); got != "timeout" {
-			t.Errorf("%s: kind = %q, want timeout", body, got)
+		_, err := runProg(t, "use net;\n"+tc.body)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: err = %v, want it to name %s", tc.body, err, tc.want)
 		}
-		within(t, start, 5*time.Second)
-	}
-	if got := kindOf(t, fmt.Sprintf(`def c as net.Conn init net.connect(%q); if (net.eof($c)) { throw Error{kind: "eof", message: "eof"}; }`, addr)); got != "ok" {
-		t.Errorf("net.eof on an open connection: %q, want ok", got)
+		within(t, start, time.Second)
 	}
 }
 
