@@ -153,14 +153,6 @@ def scaler as ml.Model init ml.standardScaler($data);
 def scaled as list of list of float init ml.transform($scaler, $data);
 ```
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed |
-| --- | --- | --- |
-| `ml.free(model)` | nothing: a model is a value the garbage collector frees (`ml.free` checks its argument and does nothing) | when the frozen v2 suite of `examples/benchmark.j` is retired |
-
 ## Model selection
 
 | Call | Returns | |

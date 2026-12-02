@@ -180,7 +180,6 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "predict", predictFn)
 	in.RegisterNamespaced(LibraryName, "transform", transformFn)
 	in.RegisterNamespaced(LibraryName, "predictProba", predictProbaFn)
-	in.RegisterNamespaced(LibraryName, "free", freeFn)
 
 	// Introspection - read the learned parameters.
 	in.RegisterNamespaced(LibraryName, "coefficients", coefficientsFn)
@@ -523,20 +522,6 @@ func predictProbaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 		out[i] = v
 	}
 	return floatVec(out), nil
-}
-
-// freeFn is deprecated (L301) and kept while the frozen v2 suite of
-// examples/benchmark.j calls it: a model is a value the garbage collector
-// frees, so there is nothing to release. It checks its argument and returns
-// null.
-func freeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("ml.free expects 1 argument (model), got %d", len(args))
-	}
-	if _, ok := args[0].AsNativeObject(LibraryName, "Model"); !ok {
-		return interpreter.Null(), fmt.Errorf("ml.free: argument must be an ml.Model, got %s", args[0].Kind)
-	}
-	return interpreter.Null(), nil
 }
 
 // isFinite reports whether r is neither NaN nor infinite.

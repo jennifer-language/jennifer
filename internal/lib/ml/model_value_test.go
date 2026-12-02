@@ -48,15 +48,13 @@ def y as list of int init [0, 0, 0, 1, 1, 1];
 `
 
 // TestModelIsValue (M29.39): a model is a value. A copy equals its original,
-// ml.free (a deprecated no-op) on a copy leaves the original working, and a
-// model works from a struct field, a list and a spawned task.
+// and a model works from a struct field, a list and a spawned task.
 func TestModelIsValue(t *testing.T) {
 	out, err := runML(t, mlData+`
 def struct Box { m as ml.Model };
 def m as ml.Model init ml.logisticRegression($X, $y);
 def c as ml.Model init $m;
 io.printf("%v %v ", $c == $m, $m == ml.logisticRegression($X, $y));
-ml.free($c);
 io.printf("%v ", ml.predict($m, [[9.0, 8.0]]));
 def b as Box init Box{m: $m};
 def l as list of ml.Model init [$m, $c];

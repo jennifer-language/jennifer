@@ -30,7 +30,6 @@ minMaxScaler(list of list of any) ml.Model
 predict(ml.Model, list of list of any) list of int|list of float
 transform(ml.Model, list of list of any) list of list of float
 predictProba(ml.Model, list of list of any) list of float
-free(ml.Model) null
 coefficients(ml.Model) list of float|list of list of float
 intercept(ml.Model) float|list of float
 centroids(ml.Model) list of list of float
@@ -52,5 +51,4 @@ mae(list of any, list of any) float
 r2(list of any, list of any) float
 logLoss(list of any, list of any) float
 `)
-	deprecate("ml", "free", "nothing (drop the call; a model is a value the garbage collector frees)", "a later release (kept for the frozen v2 benchmark suite)")
 }
