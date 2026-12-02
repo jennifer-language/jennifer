@@ -33,8 +33,12 @@ timestamps. A positive `offset` means the local clock is behind the server.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ntp.query(host)` | `Result` | query `host:123` with a 5-second timeout |
-| `ntp.queryWith(address, timeoutMs)` | `Result` | query a full `host:port` with a receive timeout in milliseconds |
+| `ntp.query(host)` | `Result` | query `host:123` with a 5-second timeout: `queryWith` with the zero `Options` |
+| `ntp.queryWith(address, ntp.Options)` | `Result` | query a full `host:port` |
+
+| `Options` field | Default | |
+| --------------- | ------- | - |
+| `timeoutMs` | `0`: 5000 | the receive timeout in milliseconds; `math.MAX_INT` = no deadline, negative throws `"ntp"` |
 
 The receive timeout is a deadline on the UDP socket, so a lost reply fails fast
 instead of hanging.
@@ -42,7 +46,7 @@ instead of hanging.
 | Failure | Thrown |
 | ------- | ------ |
 | no reply within the timeout | `Error`, generic kind `"timeout"` |
-| an unsound reply, a Kiss-o'-Death, or 64 stray datagrams | `ntp.NtpError`, kind `"ntp"` |
+| an unsound reply, a Kiss-o'-Death, or 64 stray datagrams; a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
 | a socket failure (an unresolvable host) | `net.NetError`, kind `"net"` |
 | the task was cancelled | kind `"cancelled"` |
 

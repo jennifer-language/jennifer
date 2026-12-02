@@ -58,7 +58,7 @@ use testing;
 def const ADDR as string init %q;
 
 func testQuery() {
-    def r as ntp.Result init ntp.queryWith(ADDR, 2000);
+    def r as ntp.Result init ntp.queryWith(ADDR, ntp.Options{timeoutMs: 2000});
     testing.assertEqual(time.unix($r.serverTime), 1700000000);
 }
 `, ntpMod, addr)
@@ -99,7 +99,7 @@ def const ADDR as string init %q;
 func testTimeout() {
     def threw as bool init false;
     try {
-        ntp.queryWith(ADDR, 300);
+        ntp.queryWith(ADDR, ntp.Options{timeoutMs: 300});
     } catch (e) {
         $threw = true;
     }

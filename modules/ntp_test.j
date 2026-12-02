@@ -169,7 +169,7 @@ func testStrayDatagramsAreSkipped() {
         fakeServer($srv, 3);
         return;
     };
-    def r as Result init queryWith(net.address($srv), 2000);
+    def r as Result init queryWith(net.address($srv), Options{timeoutMs: 2000});
     testing.assertTrue(time.unix($r.serverTime) > 0);
     task.wait($t);
     def flood as task of null init spawn {
@@ -177,7 +177,7 @@ func testStrayDatagramsAreSkipped() {
         return;
     };
     try {
-        queryWith(net.address($srv), 2000);
+        queryWith(net.address($srv), Options{timeoutMs: 2000});
         throw Error{kind: "missed", message: "a stray flood"};
     } catch (e) {
         testing.assertEqual($e.kind, "ntp");
@@ -191,10 +191,21 @@ func testStrayDatagramsAreSkipped() {
 func testNoReplyIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
     try {
-        queryWith(net.address($silent), 50);
+        queryWith(net.address($silent), Options{timeoutMs: 50});
         throw Error{kind: "missed", message: "a silent server"};
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
     }
     net.close($silent);
+}
+
+# A negative timeout throws "ntp" before any packet is sent.
+func testNegativeTimeoutThrows() {
+    try {
+        queryWith("127.0.0.1:123", Options{timeoutMs: -1});
+        throw Error{kind: "missed", message: "a negative timeout"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "ntp");
+        testing.assertContains($e.message, "timeoutMs");
+    }
 }

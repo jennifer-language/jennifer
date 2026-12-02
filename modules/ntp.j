@@ -29,6 +29,7 @@ use net;
 use time;
 use binary;
 use convert;
+use math;
 
 # NTP counts seconds from 1900-01-01; Unix time from 1970-01-01.
 def const NTP_UNIX_OFFSET as int init 2208988800;
@@ -175,7 +176,19 @@ func checkReply(resp as bytes, req as bytes, address as string) {
 # --- query (exported) -------------------------------------------------------
 
 /**
- * Query an NTP server by host name (port 123, a 5-second timeout).
+ * Settings for `queryWith`. The zero value is `query`'s.
+ * @field timeoutMs {int} how long to wait for the reply, in milliseconds (0 = the 5000 default; `math.MAX_INT` = no deadline; negative throws "ntp")
+ * @example
+ * import "ntp.j" as ntp;
+ * def r as ntp.Result init ntp.queryWith("time.example.net:123", ntp.Options{timeoutMs: 2000});
+ */
+export def struct Options {
+    timeoutMs as int
+};
+
+/**
+ * Query an NTP server by host name (port 123, a 5-second timeout): `queryWith`
+ * on `host:123` with the zero `Options`.
  * @param host {string} the server host (e.g. "pool.ntp.org")
  * @return {Result} the server time, clock offset, and round-trip delay
  * @throws {NtpError} kind "ntp" on a malformed reply or a Kiss-o'-Death; no
@@ -183,24 +196,37 @@ func checkReply(resp as bytes, req as bytes, address as string) {
  *   `net.NetError` (kind "net")
  */
 export func query(host as string) {
-    return queryWith($host + ":123", DEFAULT_TIMEOUT);
+    def o as Options;
+    return queryWith($host + ":123", $o);
 }
 
 /**
- * Query an NTP server at a full `host:port` address with a timeout in
- * milliseconds.
+ * Query an NTP server at a full `host:port` address.
  * @param address {string} the server "host:port"
- * @param timeoutMs {int} the receive timeout in milliseconds
+ * @param o {Options} the settings (the zero value: a 5-second timeout)
  * @return {Result} the server time, clock offset, and round-trip delay
- * @throws {NtpError} kind "ntp" on a malformed reply or a Kiss-o'-Death; no
- *   reply in time is an `Error` of kind "timeout", a socket failure a
- *   `net.NetError` (kind "net")
+ * @throws {NtpError} kind "ntp" on a malformed reply, a Kiss-o'-Death or a
+ *   negative `timeoutMs`; no reply in time is an `Error` of kind "timeout", a
+ *   socket failure a `net.NetError` (kind "net")
  */
-export func queryWith(address as string, timeoutMs as int) {
+export func queryWith(address as string, o as Options) {
+    if ($o.timeoutMs < 0) {
+        fail("ntp.queryWith: Options.timeoutMs must be >= 0 " +
+            "(0 = the 5000 default, math.MAX_INT = none), got " + convert.toString($o.timeoutMs));
+    }
+    def timeoutMs as int init $o.timeoutMs;
+    if ($timeoutMs == 0) {
+        $timeoutMs = DEFAULT_TIMEOUT;
+    }
+    # A read deadline of 0 is none.
+    def deadlineMs as int init $timeoutMs;
+    if ($timeoutMs == math.MAX_INT) {
+        $deadlineMs = 0;
+    }
     def sock as net.UDPSocket init net.listenUDP(":0");
     defer net.close($sock); # closed however the query exits
     # One deadline for the whole query: discarded datagrams do not extend it.
-    net.setReadDeadline($sock, $timeoutMs);
+    net.setReadDeadline($sock, $deadlineMs);
     def orig as time.Time init time.now();
     def req as bytes init buildRequest($orig);
     net.sendTo($sock, $address, $req);
