@@ -73,13 +73,11 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "fromUnix", fromUnixFn)
 	in.RegisterNamespaced(LibraryName, "fromUnixMilliseconds", fromUnixMillisecondsFn("time.fromUnixMilliseconds"))
 	// Deprecated (M29.52): fromUnixMilliseconds; removed in 0.29.0.
-	in.RegisterNamespaced(LibraryName, "fromUnixMillis", fromUnixMillisecondsFn("time.fromUnixMillis"))
 	in.RegisterNamespaced(LibraryName, "fromUnixNanos", fromUnixNanosFn)
 
 	in.RegisterNamespaced(LibraryName, "unix", unixFn)
 	in.RegisterNamespaced(LibraryName, "unixMilliseconds", unixMillisecondsFn("time.unixMilliseconds"))
 	// Deprecated (M29.52): unixMilliseconds; removed in 0.29.0.
-	in.RegisterNamespaced(LibraryName, "unixMillis", unixMillisecondsFn("time.unixMillis"))
 	in.RegisterNamespaced(LibraryName, "unixNanos", unixNanosFn)
 
 	in.RegisterNamespaced(LibraryName, "year", yearFn)
@@ -266,8 +264,8 @@ func fromUnixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	return makeTime(stdtime.Unix(seconds, 0).UTC())
 }
 
-// fromUnixMillisecondsFn builds time.fromUnixMilliseconds under the name a
-// message reports (the deprecated fromUnixMillis shares it).
+// fromUnixMillisecondsFn builds time.fromUnixMilliseconds under the name its
+// messages report.
 func fromUnixMillisecondsFn(name string) interpreter.Builtin {
 	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		ms, err := intArg(name, "milliseconds", args)
@@ -303,8 +301,8 @@ func unixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	return interpreter.IntVal(stdtime.Unix(0, nanos).Unix()), nil
 }
 
-// unixMillisecondsFn builds time.unixMilliseconds under the name a message
-// reports (the deprecated unixMillis shares it).
+// unixMillisecondsFn builds time.unixMilliseconds under the name its messages
+// report.
 func unixMillisecondsFn(name string) interpreter.Builtin {
 	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		if len(args) != 1 {

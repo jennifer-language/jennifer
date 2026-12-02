@@ -92,15 +92,6 @@ Two constants live alongside the constructors:
 | `time.unixMilliseconds($t)` | `int`   | Unix milliseconds. Floored.                                               |
 | `time.unixNanos($t)`        | `int`   | Unix nanoseconds (no loss of precision).                                  |
 
-### Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call                      | Use instead                 | Removed in |
-| ------------------------- | --------------------------- | ---------- |
-| `time.fromUnixMillis(ms)` | `time.fromUnixMilliseconds` | 0.29.0     |
-| `time.unixMillis($t)`     | `time.unixMilliseconds`     | 0.29.0     |
-
 ### Calendar accessors
 
 All take a `time.Time` and return `int`. The wall-clock parts honour

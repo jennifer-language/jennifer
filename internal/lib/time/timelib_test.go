@@ -93,21 +93,21 @@ func TestFromUnixRoundTrip(t *testing.T) {
 }
 
 // TestUnixMillisecondsNames: fromUnixMilliseconds / unixMilliseconds round
-// trip, and the deprecated fromUnixMillis / unixMillis still work and name
-// themselves in their messages.
+// trip and name themselves in their messages; the names removed in 0.29.0
+// are gone.
 func TestUnixMillisecondsNames(t *testing.T) {
 	got := runProg(t, `use io; use time;
 def a as time.Time init time.fromUnixMilliseconds(0 - 1500);
-def b as time.Time init time.fromUnixMillis(1577836800123);
-io.printf("%d %d %d %d", time.unixMilliseconds($a), time.unixMillis($a), time.unixMilliseconds($b), time.unixNanos($b));`)
-	if want := "-1500 -1500 1577836800123 1577836800123000000"; got != want {
+def b as time.Time init time.fromUnixMilliseconds(1577836800123);
+io.printf("%d %d %d", time.unixMilliseconds($a), time.unixMilliseconds($b), time.unixNanos($b));`)
+	if want := "-1500 1577836800123 1577836800123000000"; got != want {
 		t.Errorf("got %q, want %q", got, want)
 	}
 	for _, tc := range []struct{ src, want string }{
 		{`use time; def t as time.Time init time.fromUnixMilliseconds("x");`, "time.fromUnixMilliseconds"},
-		{`use time; def t as time.Time init time.fromUnixMillis("x");`, "time.fromUnixMillis:"},
+		{`use time; def t as time.Time init time.fromUnixMillis(1);`, "fromUnixMillis"},
 		{`use time; def n as int init time.unixMilliseconds(1);`, "time.unixMilliseconds"},
-		{`use time; def n as int init time.unixMillis(1);`, "time.unixMillis"},
+		{`use time; def n as int init time.unixMillis(time.now());`, "unixMillis"},
 	} {
 		if msg := expectErr(t, tc.src); !strings.Contains(msg, tc.want) {
 			t.Errorf("%s: got %q, want it to name %s", tc.src, msg, tc.want)
