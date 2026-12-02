@@ -121,6 +121,20 @@ export def struct S3Error {
     requestId as string
 };
 
+/**
+ * How `putWith` / `putBytesWith` store an object. The zero value is what `put`
+ * / `putBytes` send.
+ * @field contentType {string} the object's media type (e.g. "text/html"); "" for `application/octet-stream`
+ * @field metadata {map of string to string} user metadata, stored as `x-amz-meta-<key>`; {} for none
+ * @example
+ * s3.putWith($c, "site", "index.html", $html,
+ *     s3.PutOptions{contentType: "text/html", metadata: {"build": "42"}});
+ */
+export def struct PutOptions {
+    contentType as string,
+    metadata as map of string to string
+};
+
 # s3Error is the S3Error of a local check.
 func s3Error(message as string) {
     return S3Error{kind: "s3", message: $message, status: 0, code: "", requestId: ""};
@@ -305,9 +319,6 @@ func doRequest(
     $headers["x-amz-date"] = $isoDate;
     $headers["x-amz-content-sha256"] = $payloadHash;
     $headers["Authorization"] = $auth;
-    if ($method == "PUT") {
-        $headers["Content-Type"] = "application/octet-stream";
-    }
     def url as string init $client.endpoint + $canonicalUri;
     if (not ($canonicalQuery == "")) {
         $url = $url + "?" + $canonicalQuery;
@@ -436,17 +447,19 @@ func sendSignedBytes(
     return textResponse($r);
 }
 
-# textResponse decodes a BytesResponse's body as UTF-8, throwing kind "http" for
-# one that is not, as http's text verbs do.
+# textResponse decodes a BytesResponse's body as UTF-8, throwing an S3Error for
+# one that is not (bad data from the server is the module's own kind).
 func textResponse(r as http.BytesResponse) {
     def text as string init "";
     try {
         $text = encoding.decode("utf-8", $r.body);
     } catch (e) {
-        throw Error{
-            kind: "http",
-            message: "http: response body is not valid UTF-8 (use the byte verbs)"
-        };
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+        def bad as S3Error init s3Error("s3: response body is not valid UTF-8");
+        $bad.status = $r.status;
+        throw $bad;
     }
     return http.Response{
         status: $r.status,
@@ -456,15 +469,17 @@ func textResponse(r as http.BytesResponse) {
     };
 }
 
-# metadataHeaders builds the extra-signed-header map from an optional content type
-# and a user metadata map (keys get the `x-amz-meta-` prefix S3 stores them under).
-func metadataHeaders(contentType as string, metadata as map of string to string) {
+# metadataHeaders builds the extra-signed-header map from PutOptions: the
+# content type ("" is application/octet-stream) and the user metadata (keys get
+# the `x-amz-meta-` prefix S3 stores them under).
+func metadataHeaders(o as PutOptions) {
     def extra as map of string to string init {};
-    if (len($contentType) > 0) {
-        $extra["Content-Type"] = $contentType;
+    $extra["Content-Type"] = $o.contentType;
+    if ($o.contentType == "") {
+        $extra["Content-Type"] = "application/octet-stream";
     }
-    for (def k in $metadata) {
-        $extra["x-amz-meta-" + $k] = $metadata[$k];
+    for (def k in $o.metadata) {
+        $extra["x-amz-meta-" + $k] = $o.metadata[$k];
     }
     return $extra;
 }
@@ -486,7 +501,9 @@ export func get(client as Client, bucketName as string, key as string) {
 }
 
 /**
- * PUT (upload / overwrite) an object with the given body.
+ * PUT (upload / overwrite) an object with the given body, as
+ * `application/octet-stream` with no metadata: `putWith` with the zero
+ * `PutOptions`.
  * @param client {Client} the client
  * @param bucketName {string} the bucket
  * @param key {string} the object key
@@ -494,7 +511,8 @@ export func get(client as Client, bucketName as string, key as string) {
  * @return {http.Response} the response (200 on success)
  */
 export func put(client as Client, bucketName as string, key as string, body as string) {
-    return doRequest($client, "PUT", objectPath($bucketName, $key), "", $body, MAX_REPLY_BYTES);
+    def o as PutOptions;
+    return putWith($client, $bucketName, $key, $body, $o);
 }
 
 /**
@@ -536,28 +554,29 @@ export func getBytes(client as Client, bucketName as string, key as string) {
 
 /**
  * PUT (upload / overwrite) an object from a raw `bytes` body, written
- * byte-for-byte so a binary payload round-trips intact.
+ * byte-for-byte so a binary payload round-trips intact: `putBytesWith` with the
+ * zero `PutOptions`.
  * @param client {Client} the client
  * @param bucketName {string} the bucket
  * @param key {string} the object key
  * @param data {bytes} the object contents
  * @return {http.Response} the response (200 on success)
+ * @throws {S3Error} kind "s3" for a reply body that is not UTF-8
  */
 export func putBytes(client as Client, bucketName as string, key as string, data as bytes) {
-    return sendSignedBytes($client, "PUT", objectPath($bucketName, $key), "", $data, {});
+    def o as PutOptions;
+    return putBytesWith($client, $bucketName, $key, $data, $o);
 }
 
 /**
  * PUT an object (string body) with an explicit content type and user metadata.
  * The Content-Type and each `x-amz-meta-<key>` header are part of the signature,
- * so they reach S3 intact. Pass `""` for the default content type and `{}` for
- * no metadata.
+ * so they reach S3 intact. The zero `PutOptions` is what `put` sends.
  * @param client {Client} the client
  * @param bucketName {string} the bucket
  * @param key {string} the object key
  * @param body {string} the object contents
- * @param contentType {string} the object content type (e.g. "text/html"; "" = default)
- * @param metadata {map of string to string} user metadata (stored as x-amz-meta-<key>)
+ * @param o {PutOptions} the content type and user metadata
  * @return {http.Response} the response (200 on success)
  */
 export func putWith(
@@ -565,42 +584,41 @@ export func putWith(
     bucketName as string,
     key as string,
     body as string,
-    contentType as string,
-    metadata as map of string to string) {
+    o as PutOptions) {
     return sendSigned(
         $client,
         "PUT",
         objectPath($bucketName, $key),
         "",
         $body,
-        metadataHeaders($contentType, $metadata));
+        metadataHeaders($o));
 }
 
 /**
  * PUT an object (raw `bytes` body) with an explicit content type and user
- * metadata - the binary counterpart to `putWith`.
+ * metadata - the binary counterpart to `putWith`. The zero `PutOptions` is
+ * what `putBytes` sends.
  * @param client {Client} the client
  * @param bucketName {string} the bucket
  * @param key {string} the object key
  * @param data {bytes} the object contents
- * @param contentType {string} the object content type ("" = default)
- * @param metadata {map of string to string} user metadata (stored as x-amz-meta-<key>)
+ * @param o {PutOptions} the content type and user metadata
  * @return {http.Response} the response (200 on success)
+ * @throws {S3Error} kind "s3" for a reply body that is not UTF-8
  */
 export func putBytesWith(
     client as Client,
     bucketName as string,
     key as string,
     data as bytes,
-    contentType as string,
-    metadata as map of string to string) {
+    o as PutOptions) {
     return sendSignedBytes(
         $client,
         "PUT",
         objectPath($bucketName, $key),
         "",
         $data,
-        metadataHeaders($contentType, $metadata));
+        metadataHeaders($o));
 }
 
 /**

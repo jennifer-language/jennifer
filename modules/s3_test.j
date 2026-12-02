@@ -179,12 +179,35 @@ func testCompleteXml() {
 func testMetadataHeaders() {
     def md as map of string to string init {};
     $md["author"] = "jane";
-    def extra as map of string to string init metadataHeaders("text/html", $md);
+    def extra as map of string to string init metadataHeaders(
+        PutOptions{contentType: "text/html", metadata: $md});
     testing.assertEqual($extra["Content-Type"], "text/html");
     testing.assertEqual($extra["x-amz-meta-author"], "jane");
-    # empty content type is omitted (only metadata remains)
-    def only as map of string to string init metadataHeaders("", $md);
-    testing.assertFalse(maps.has($only, "Content-Type"));
+    # the zero PutOptions: application/octet-stream, as put sends
+    def none as PutOptions;
+    testing.assertEqual(metadataHeaders($none), {"Content-Type": "application/octet-stream"});
+}
+
+# A reply body that is not UTF-8 is bad data from the server: an S3Error of kind
+# "s3" (it was "http"), carrying the status.
+func testTextResponseNotUtf8IsS3Error() {
+    def body as bytes;
+    $body[] = 0xff;
+    def r as http.BytesResponse init http.BytesResponse{
+        status: 200,
+        statusText: "OK",
+        headers: {},
+        body: $body
+    };
+    try {
+        textResponse($r);
+        throw Error{kind: "missed", message: "a non-UTF-8 reply"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "s3");
+        def err as S3Error init $e;
+        testing.assertEqual($err.status, 200);
+        testing.assertContains($err.message, "UTF-8");
+    }
 }
 
 # prepareHeaders with no extras signs the same fixed header set as authorization.

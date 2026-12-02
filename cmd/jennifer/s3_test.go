@@ -123,6 +123,12 @@ func TestS3Requests(t *testing.T) {
 		}
 		switch r.Method {
 		case http.MethodPut:
+			// putBytes is putBytesWith with the zero PutOptions: the default
+			// content type, signed.
+			if r.Header.Get("Content-Type") != "application/octet-stream" {
+				http.Error(w, "content-type", http.StatusBadRequest)
+				return
+			}
 			w.WriteHeader(http.StatusOK)
 		case http.MethodGet:
 			// Return the exact bytes that were PUT so the .j side proves the
@@ -209,7 +215,8 @@ testing.assertEqual(len(s3.objectKeys($l.body)), 2);
 
 # putWith (content type + metadata, both signed; the value has internal double
 # spaces to exercise the SigV4 canonical space-collapse rule)
-def pw as http.Response init s3.putWith($c, "mybucket", "hello.txt", "hi", "text/plain", {"team": "eng  west"});
+def pw as http.Response init s3.putWith($c, "mybucket", "hello.txt", "hi",
+    s3.PutOptions{contentType: "text/plain", metadata: {"team": "eng  west"}});
 testing.assertEqual($pw.status, 200);
 
 # HEAD reads metadata back
