@@ -6,6 +6,7 @@ package fslib
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -119,12 +120,12 @@ func TestWatchBuiltinSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	v, err := watchFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(dir), interpreter.IntVal(20)})
+	v, err := watchWithFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(dir), watchOpts(20)})
 	if err != nil {
-		t.Fatalf("fs.watch: %v", err)
+		t.Fatalf("fs.watchWith: %v", err)
 	}
 	if !isWatcher(v) {
-		t.Fatalf("fs.watch did not return an fs.Watcher: %+v", v)
+		t.Fatalf("fs.watchWith did not return an fs.Watcher: %+v", v)
 	}
 
 	// Make a change and wait for the poller to enqueue an event.
@@ -163,19 +164,18 @@ func TestWatchBuiltinSurface(t *testing.T) {
 	}
 }
 
-// TestWatchOverflowInterval proves an interval so large it would overflow a
-// time.Duration (and panic NewTicker inside the watcher goroutine) is rejected
-// up front as a catchable error, before any goroutine starts.
-func TestWatchOverflowInterval(t *testing.T) {
+// TestWatchRefusesInterval: the positional interval removed in 0.29.0 is
+// refused, naming fs.watchWith, before any watcher starts.
+func TestWatchRefusesInterval(t *testing.T) {
 	dir := t.TempDir()
 	watchMu.Lock()
 	before := len(watchers)
 	watchMu.Unlock()
 	_, err := watchFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal(dir), interpreter.IntVal(18014398509481984),
+		interpreter.StringVal(dir), interpreter.IntVal(50),
 	})
-	if err == nil {
-		t.Fatal("expected an error for an overflowing interval")
+	if err == nil || !strings.Contains(err.Error(), "fs.watchWith(path, fs.WatchOptions{intervalMs: ...})") {
+		t.Fatalf("err = %v, want the fs.watchWith hint", err)
 	}
 	watchMu.Lock()
 	after := len(watchers)

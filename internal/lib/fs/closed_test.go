@@ -27,7 +27,7 @@ func TestClosedHandles(t *testing.T) {
 		fs.close($g);
 		try { fs.readLine($g); } catch (e) { io.printf("readLine %%s\n", $e.kind); }
 		try { fs.readBytes($g, 1); } catch (e) { io.printf("readBytes %%s\n", $e.kind); }
-		def w as fs.Watcher init fs.watch(%[2]q, 50);
+		def w as fs.Watcher init fs.watch(%[2]q);
 		fs.close($w);
 		fs.close($w);
 		try { fs.hasEvent($w); } catch (e) { io.printf("hasEvent %%s\n", $e.kind); }

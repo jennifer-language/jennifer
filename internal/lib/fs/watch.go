@@ -73,7 +73,7 @@ var (
 
 func installWatch(in *interpreter.Interpreter) {
 	// Options of watchWith: intervalMs 0 is the default (300 ms); otherwise
-	// at least 20, as the deprecated positional interval of fs.watch.
+	// at least 20.
 	in.RegisterNamespacedStruct(LibraryName, "WatchOptions", []parser.StructField{
 		{Name: "intervalMs", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -133,28 +133,21 @@ func makeEvent(e watchEvent) Value {
 	})
 }
 
-// watchFn implements `fs.watch(path)`. The positional interval
-// `fs.watch(path, intervalMs)` is deprecated (lint L301, removed in 0.29.0):
-// fs.watchWith takes it in an fs.WatchOptions.
+// watchFn implements `fs.watch(path)`, polling at the default interval. A
+// positional interval is refused, naming fs.watchWith, which takes it in an
+// fs.WatchOptions.
 func watchFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 1 && len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.watch expects 1 or 2 arguments (path[, intervalMs]), got %d", len(args))
+	if len(args) == 2 {
+		return interpreter.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got 2; for a poll interval, write fs.watchWith(path, fs.WatchOptions{intervalMs: ...})")
+	}
+	if len(args) != 1 {
+		return interpreter.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.watch", args, 0, "path")
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	intervalMs := int64(defaultWatchIntervalMs)
-	if len(args) == 2 {
-		if args[1].Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("fs.watch: intervalMs must be int, got %s", args[1].Kind)
-		}
-		intervalMs, err = checkWatchInterval("fs.watch", args[1].Int())
-		if err != nil {
-			return interpreter.Null(), err
-		}
-	}
-	return startWatcher(path, intervalMs)
+	return startWatcher(path, defaultWatchIntervalMs)
 }
 
 // watchWithFn implements `fs.watchWith(path, fs.WatchOptions) -> fs.Watcher`:

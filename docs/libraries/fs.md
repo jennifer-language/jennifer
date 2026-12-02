@@ -532,15 +532,6 @@ try {
 }
 ```
 
-## Deprecated
-
-Each still works and is removed in 0.29.0; `jennifer lint` reports a call
-(L301).
-
-| Deprecated | Use instead |
-| --- | --- |
-| `fs.watch(path, intervalMs)` | `fs.watchWith(path, fs.WatchOptions{intervalMs: ...})` |
-
 ## What's left out
 
 | Not provided | Instead |

@@ -47,9 +47,7 @@ sync(fs.File) null
 eof(fs.File) bool
 seek(fs.File, int) null
 tell(fs.File) int
-# The interval of watch is a deprecated shape (lint L301, removed in
-# 0.29.0); the signature keeps accepting it until then.
-watch(string, int?) fs.Watcher
+watch(string) fs.Watcher
 watchWith(string, fs.WatchOptions) fs.Watcher
 next(fs.Watcher) fs.Event
 hasEvent(fs.Watcher) bool
