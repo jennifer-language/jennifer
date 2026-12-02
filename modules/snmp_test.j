@@ -493,7 +493,10 @@ func testV1WalkEndsAtNoSuchName() {
     def server as task of null init spawn {
         serveOn($ag, $socket, $stop);
     };
-    def c as Client init clientWith(net.address($socket), "public", VERSION1, 2000, 1);
+    def c as Client init clientWith(
+        net.address($socket),
+        "public",
+        Options{version1: true, timeoutMs: 2000, attempts: 2, maxWalkRows: 0});
     def all as list of Varbind init walk($c, "1.3.6.1.2.1.2");
     testing.assertEqual(len($all), 2);
     testing.assertEqual($all[1].number, 7);
@@ -530,7 +533,10 @@ func testClientAgentRoundTrip() {
         serveOn($ag, $socket, $stop);
     };
 
-    def c as Client init clientWith($addr, "public", VERSION2C, 2000, 1);
+    def c as Client init clientWith(
+        $addr,
+        "public",
+        Options{version1: false, timeoutMs: 2000, attempts: 2, maxWalkRows: 0});
 
     def got as list of Varbind init get($c, ["1.3.6.1.2.1.1.1.0"]);
     testing.assertEqual($got[0].value, "sysdescr");
@@ -540,6 +546,21 @@ func testClientAgentRoundTrip() {
 
     def all as list of Varbind init walk($c, "1.3.6.1.2.1.1");
     testing.assertEqual(len($all), 3);
+
+    # A walk of exactly maxWalkRows rows passes; one row more is "limit".
+    def capped as Client init clientWith(
+        $addr,
+        "public",
+        Options{version1: false, timeoutMs: 0, attempts: 0, maxWalkRows: 3});
+    testing.assertEqual(len(walk($capped, "1.3.6.1.2.1.1")), 3);
+    $capped.maxWalkRows = 2;
+    try {
+        walk($capped, "1.3.6.1.2.1.1");
+        throw Error{kind: "missed", message: "a walk over maxWalkRows"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+        testing.assertContains($e.message, "maxWalkRows");
+    }
 
     def sr as list of Varbind init set($c, [stringVar("1.3.6.1.2.1.1.1.0", "updated")]);
     testing.assertEqual($sr[0].value, "updated");
@@ -580,7 +601,10 @@ func testAgentErrorsAreSnmpErrors() {
 # An unresolvable agent address is a net.NetError (kind "net"), passed on as
 # it is, not an SnmpError.
 func testASocketFailureIsANetError() {
-    def c as Client init clientWith("no-such-host.invalid:161", "public", VERSION2C, 200, 0);
+    def c as Client init clientWith(
+        "no-such-host.invalid:161",
+        "public",
+        Options{version1: false, timeoutMs: 200, attempts: 1, maxWalkRows: 0});
     try {
         get($c, ["1.3.6.1.2.1.1.1.0"]);
         throw Error{kind: "missed", message: "an unresolvable address"};
@@ -594,7 +618,10 @@ func testASocketFailureIsANetError() {
 # SnmpError, and the retries do not swallow it.
 func testCancelledWaitIsCancelled() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-    def c as Client init clientWith(net.address($silent), "public", VERSION2C, 300, 3);
+    def c as Client init clientWith(
+        net.address($silent),
+        "public",
+        Options{version1: false, timeoutMs: 300, attempts: 4, maxWalkRows: 0});
     def t as task of list of Varbind init spawn {
         return get($c, ["1.3.6.1.2.1.1.1.0"]);
     };
@@ -613,7 +640,10 @@ func testCancelledWaitIsCancelled() {
 # "snmp").
 func testNoAnswerIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-    def c as Client init clientWith(net.address($silent), "public", VERSION2C, 50, 1);
+    def c as Client init clientWith(
+        net.address($silent),
+        "public",
+        Options{version1: false, timeoutMs: 50, attempts: 2, maxWalkRows: 0});
     try {
         get($c, ["1.3.6.1.2.1.1.1.0"]);
         throw Error{kind: "missed", message: "a silent agent"};
@@ -627,4 +657,56 @@ func testNoAnswerIsTimeout() {
 # ifXTable (near 100,000 varbinds); about 250 MB of Varbinds at the cap.
 func testWalkCap() {
     testing.assertEqual(MAX_WALK, 400000);
+}
+
+# The zero Options are client()'s settings; the others resolve 0 to the default
+# and math.MAX_INT to none.
+func testClientWithZeroOptionsIsClient() {
+    def o as Options;
+    def c as Client init clientWith("127.0.0.1:161", "public", $o);
+    testing.assertEqual($c, client("127.0.0.1", "public"));
+    testing.assertEqual($c.version, VERSION2C);
+    testing.assertEqual($c.timeoutMs, 2000);
+    testing.assertEqual($c.retries, 1);
+    testing.assertEqual($c.maxWalkRows, MAX_WALK);
+    $o.version1 = true;
+    $o.timeoutMs = math.MAX_INT;
+    $o.attempts = 1;
+    $o.maxWalkRows = math.MAX_INT;
+    $c = clientWith("127.0.0.1:161", "public", $o);
+    testing.assertEqual($c.version, VERSION1);
+    testing.assertEqual($c.timeoutMs, 0);
+    testing.assertEqual($c.retries, 0);
+    testing.assertEqual($c.maxWalkRows, math.MAX_INT);
+}
+
+func negativeTimeout() {
+    clientWith(
+        "127.0.0.1:161",
+        "public",
+        Options{version1: false, timeoutMs: -1, attempts: 0, maxWalkRows: 0});
+}
+
+func negativeAttempts() {
+    clientWith(
+        "127.0.0.1:161",
+        "public",
+        Options{version1: false, timeoutMs: 0, attempts: -1, maxWalkRows: 0});
+}
+
+func negativeMaxWalkRows() {
+    clientWith(
+        "127.0.0.1:161",
+        "public",
+        Options{version1: false, timeoutMs: 0, attempts: 0, maxWalkRows: -1});
+}
+
+func agentBadVersion() {
+    agent("public", 2, []);
+}
+
+func testBadOptionsThrowSnmp() {
+    for (def f in ["negativeTimeout", "negativeAttempts", "negativeMaxWalkRows", "agentBadVersion"]) {
+        testing.assertThrows($f, "snmp");
+    }
 }

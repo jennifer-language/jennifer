@@ -39,7 +39,10 @@ def server as task of null init spawn {
     snmp.serveOn($a, $sock, $stop);
 };
 
-def c as snmp.Client init snmp.clientWith($addr, "public", snmp.VERSION2C, 2000, 3);
+def c as snmp.Client init snmp.clientWith(
+    $addr,
+    "public",
+    snmp.Options{version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
 
 io.printf("GET sysDescr + sysUpTime:\n");
 for (def vb in snmp.get($c, ["1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.3.0"])) {

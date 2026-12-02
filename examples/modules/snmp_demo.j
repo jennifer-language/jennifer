@@ -16,7 +16,7 @@ import "../../modules/snmp.j" as snmp;
 
 def host as string init "127.0.0.1";
 def community as string init "public";
-def version as int init snmp.VERSION2C;
+def version1 as bool init false;
 
 if (len(os.ARGS) > 1) {
     $host = os.ARGS[1];
@@ -25,10 +25,13 @@ if (len(os.ARGS) > 2) {
     $community = os.ARGS[2];
 }
 if (len(os.ARGS) > 3 and os.ARGS[3] == "v1") {
-    $version = snmp.VERSION1;
+    $version1 = true;
 }
 
-def c as snmp.Client init snmp.clientWith($host + ":161", $community, $version, 3000, 1);
+def c as snmp.Client init snmp.clientWith(
+    $host + ":161",
+    $community,
+    snmp.Options{version1: $version1, timeoutMs: 3000, attempts: 2, maxWalkRows: 0});
 
 # Standard system-group OIDs (RFC 1213).
 def names as map of string to string init {

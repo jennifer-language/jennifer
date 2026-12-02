@@ -25,16 +25,27 @@ Runnable: [`examples/modules/snmp_demo.j`](https://github.com/jennifer-language/
 ## Client
 
 A `Client` has `address` (`"host:port"`), `community`, `version`, `timeoutMs`
-(per attempt) and `retries` (extra attempts after the first).
+(per attempt, 0 for none), `retries` (extra attempts after the first) and
+`maxWalkRows`.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.client(host, community)` | `Client` | Defaults: UDP port 161, SNMP v2c, 2s timeout, 1 retry. |
-| `snmp.clientWith(address, community, version, timeoutMs, retries)` | `Client` | Full control; `address` is `"host:port"`, `version` is `snmp.VERSION1` or `snmp.VERSION2C`. |
+| `snmp.client(host, community)` | `Client` | `clientWith` on `host:161` with the zero `Options`: SNMP v2c, 2s timeout, 1 retry. |
+| `snmp.clientWith(address, community, snmp.Options)` | `Client` | Full control; `address` is `"host:port"`. |
 
-Constants: `snmp.VERSION1` (`0`) and `snmp.VERSION2C` (`1`). v2c is the default;
-many older or embedded devices (some printers, sensors) answer **v1 only** - if a
-query times out, try `clientWith(..., snmp.VERSION1, ...)`.
+| `Options` field | Default | |
+| --------------- | ------- | - |
+| `version1` | `false`: v2c | `true` speaks SNMP v1 |
+| `timeoutMs` | `0`: 2000 | the receive timeout per attempt, in milliseconds; `math.MAX_INT` = none |
+| `attempts` | `0`: 2 | requests sent before a timeout, the first included (1 = no retry) |
+| `maxWalkRows` | `0`: 400000 | the most rows `walk` returns; `math.MAX_INT` = unlimited |
+
+A negative field throws `"snmp"`.
+
+Constants: `snmp.VERSION1` (`0`) and `snmp.VERSION2C` (`1`), the values
+`Client.version` and `snmp.agent` take. v2c is the default; many older or
+embedded devices (some printers, sensors) answer **v1 only** - if a query times
+out, try `snmp.Options{version1: true, ...}`.
 
 ## Requests
 
@@ -45,7 +56,7 @@ Each call sends one PDU and returns the response bindings.
 | the agent reports an error status | `snmp.SnmpError`, kind `"snmp"`, with `errorStatus` (2 noSuchName, 6 noAccess, ...), its name as `statusName`, and the 1-based `errorIndex` of the varbind at fault (0 / `""` for other failures) |
 | a malformed reply, or a binding whose `number` is out of its type's range | `snmp.SnmpError`, kind `"snmp"` |
 | no answer within `timeoutMs`, after `retries` extra attempts | `Error`, generic kind `"timeout"` |
-| a `walk` past 400000 steps (an agent that does not advance) | `Error`, kind `"limit"` |
+| a `walk` of more than `maxWalkRows` rows (400000 by default) | `Error`, kind `"limit"` |
 | a socket failure (an unresolvable address, a bind failure) | `net.NetError`, kind `"net"` |
 
 | Call | Returns | |
@@ -110,7 +121,9 @@ use channel;
 def sock as net.UDPSocket init net.listenUDP("127.0.0.1:0");
 def stop as channel of bool init channel.make(1);
 def server as task of null init spawn { snmp.serveOn($a, $sock, $stop); };
-def c as snmp.Client init snmp.clientWith(net.address($sock), "public", snmp.VERSION2C, 2000, 3);
+def o as snmp.Options;
+$o.attempts = 4;
+def c as snmp.Client init snmp.clientWith(net.address($sock), "public", $o);
 snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);      # -> "Jennifer SNMP agent"
 channel.send($stop, true);                # graceful shutdown ...
 task.wait($server);                       # ... then join the agent
@@ -118,7 +131,7 @@ task.wait($server);                       # ... then join the agent
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.agent(community, version, bindings)` | `Agent` | Build an agent from a `list of Varbind` MIB (build entries with `varbind` / `intVar` / `stringVar` / `oidVar`). |
+| `snmp.agent(community, version, bindings)` | `Agent` | Build an agent (`version` `snmp.VERSION1` or `snmp.VERSION2C`, anything else throws `"snmp"`) from a `list of Varbind` MIB (build entries with `varbind` / `intVar` / `stringVar` / `oidVar`). |
 | `snmp.serve(a, address)`  | *(blocks)* | Bind `address` (`":161"`) and serve forever. Run as the program's main loop, or in a `spawn`. |
 | `snmp.serveOn(a, socket, stop)` | *(blocks)* | Serve on an already-bound `net.UDPSocket` until shut down (bind first, then `spawn` this, to avoid a start-up race). Stop it with `channel.send(stop, true)` on a `channel of bool` (capacity >= 1); the loop returns within ~250 ms, so `task.wait` the handle for a graceful join. |
 

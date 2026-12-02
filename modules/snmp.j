@@ -45,7 +45,7 @@ export def const VERSION2C as int init 1;
 
 def const DEFAULT_PORT as int init 161;
 def const DEFAULT_TIMEOUT as int init 2000;
-def const DEFAULT_RETRIES as int init 1;
+def const DEFAULT_ATTEMPTS as int init 2;
 
 # PDU tags (context class, IMPLICIT).
 def const PDU_GET as int init 0;
@@ -53,6 +53,7 @@ def const PDU_GETNEXT as int init 1;
 def const PDU_RESPONSE as int init 2;
 def const PDU_SET as int init 3;
 
+# The default cap on the rows one walk returns (Options.maxWalkRows).
 def const MAX_WALK as int init 400000;
 
 # How often the agent wakes from a blocked receive to check its shutdown channel.
@@ -65,15 +66,35 @@ def const SHUTDOWN_POLL_MS as int init 250;
  * @field address {string} the agent as "host:port"
  * @field community {string} the community string (the v1 / v2c credential)
  * @field version {int} the protocol version (snmp.VERSION1 or snmp.VERSION2C)
- * @field timeoutMs {int} the per-attempt receive timeout, in milliseconds
+ * @field timeoutMs {int} the per-attempt receive timeout, in milliseconds (0 = none)
  * @field retries {int} the number of extra attempts after the first
+ * @field maxWalkRows {int} the most rows a walk returns before it throws "limit"
  */
 export def struct Client {
     address as string,
     community as string,
     version as int,
     timeoutMs as int,
-    retries as int
+    retries as int,
+    maxWalkRows as int
+};
+
+/**
+ * Settings for `clientWith`. The zero value is what `client` uses.
+ * @field version1 {bool} speak SNMP v1 (false: v2c, the default)
+ * @field timeoutMs {int} the per-attempt receive timeout in milliseconds (0 = the 2000 default; `math.MAX_INT` = none)
+ * @field attempts {int} how often a request is sent before it times out, the first included (0 = the default 2: one retry; 1 = no retry)
+ * @field maxWalkRows {int} the most rows `walk` returns (0 = the 400000 default; `math.MAX_INT` = unlimited); one more throws "limit"
+ * @example
+ * import "snmp.j" as snmp;
+ * def c as snmp.Client init snmp.clientWith("192.0.2.10:1161", "public",
+ *     snmp.Options{version1: true, timeoutMs: 500, attempts: 3, maxWalkRows: 1000});
+ */
+export def struct Options {
+    version1 as bool,
+    timeoutMs as int,
+    attempts as int,
+    maxWalkRows as int
 };
 
 /**
@@ -208,42 +229,66 @@ func agentError(status as int, index as int) {
 
 /**
  * Construct a client for an agent, using UDP port 161, SNMP v2c, a 2s timeout,
- * and one retry.
+ * and one retry: `clientWith` on `host:161` with the zero `Options`.
  * @param host {string} the agent host or IP
  * @param community {string} the community string
  * @return {Client} the configured client
  */
 export func client(host as string, community as string) {
-    return clientWith(
-        "{$host}:{DEFAULT_PORT}",
-        $community,
-        VERSION2C,
-        DEFAULT_TIMEOUT,
-        DEFAULT_RETRIES);
+    def o as Options;
+    return clientWith("{$host}:{DEFAULT_PORT}", $community, $o);
+}
+
+# optionFail throws the error for an Options field out of range.
+func optionFail(field as string, value as int, meaning as string) {
+    fail("snmp.clientWith: Options.{$field} must be {$meaning}, got {$value}");
 }
 
 /**
- * Construct a client with full control over the endpoint and timing.
+ * Construct a client for an agent at a full address, with `Options`.
  * @param address {string} the agent as "host:port"
  * @param community {string} the community string
- * @param version {int} snmp.VERSION1 or snmp.VERSION2C
- * @param timeoutMs {int} the per-attempt receive timeout, in milliseconds
- * @param retries {int} the number of extra attempts after the first
+ * @param o {Options} the version, timing and walk cap (the zero value: what `client` uses)
  * @return {Client} the configured client
+ * @throws {SnmpError} kind "snmp" for a negative field
  */
-export func clientWith(
-    address as string,
-    community as string,
-    version as int,
-    timeoutMs as int,
-    retries as int) {
-    return Client{
-        address: $address,
-        community: $community,
-        version: $version,
-        timeoutMs: $timeoutMs,
-        retries: $retries
-    };
+export func clientWith(address as string, community as string, o as Options) {
+    if ($o.timeoutMs < 0) {
+        optionFail("timeoutMs", $o.timeoutMs, ">= 0 (0 = the 2000 default, math.MAX_INT = none)");
+    }
+    if ($o.attempts < 0) {
+        optionFail("attempts", $o.attempts, ">= 0 (0 = the default 2)");
+    }
+    if ($o.maxWalkRows < 0) {
+        optionFail(
+            "maxWalkRows",
+            $o.maxWalkRows,
+            ">= 0 (0 = the 400000 default, math.MAX_INT = unlimited)");
+    }
+    def c as Client;
+    $c.address = $address;
+    $c.community = $community;
+    $c.version = VERSION2C;
+    if ($o.version1) {
+        $c.version = VERSION1;
+    }
+    # Client.timeoutMs 0 is no deadline (net's 0).
+    $c.timeoutMs = $o.timeoutMs;
+    if ($o.timeoutMs == 0) {
+        $c.timeoutMs = DEFAULT_TIMEOUT;
+    } elseif ($o.timeoutMs == math.MAX_INT) {
+        $c.timeoutMs = 0;
+    }
+    def attempts as int init $o.attempts;
+    if ($attempts == 0) {
+        $attempts = DEFAULT_ATTEMPTS;
+    }
+    $c.retries = $attempts - 1;
+    $c.maxWalkRows = $o.maxWalkRows;
+    if ($o.maxWalkRows == 0) {
+        $c.maxWalkRows = MAX_WALK;
+    }
+    return $c;
 }
 
 /**
@@ -344,15 +389,7 @@ export func set(c as Client, varbinds as list of Varbind) {
 export func walk(c as Client, rootOid as string) {
     def results as list of Varbind;
     def current as string init $rootOid;
-    def guard as int init 0;
     while (true) {
-        $guard = $guard + 1;
-        if ($guard > MAX_WALK) {
-            throw Error{
-                kind: "limit",
-                message: "walk exceeded {MAX_WALK} steps (agent not advancing?)"
-            };
-        }
         def vbs as list of Varbind;
         def atEnd as bool init false;
         try {
@@ -380,6 +417,13 @@ export func walk(c as Client, rootOid as string) {
         if (compareOid($vb.oid, $current) <= 0) {
             break;
         }
+        if (len($results) >= $c.maxWalkRows) {
+            throw Error{
+                kind: "limit",
+                message: "snmp.walk: more than {$c.maxWalkRows} rows under {$rootOid} " +
+                    "(raise Options.maxWalkRows)"
+            };
+        }
         $results[] = $vb;
         $current = $vb.oid;
     }
@@ -402,9 +446,13 @@ func isEndOfMib(e as SnmpError) {
  * @param version {int} snmp.VERSION1 or snmp.VERSION2C
  * @param bindings {list of Varbind} the MIB
  * @return {Agent} the configured agent
- * @throws {SnmpError} kind "snmp" for a binding of an unsigned type whose number is out of range
+ * @throws {SnmpError} kind "snmp" for an unknown version, or a binding of an unsigned type whose
+ *   number is out of range
  */
 export func agent(community as string, version as int, bindings as list of Varbind) {
+    if ($version != VERSION1 and $version != VERSION2C) {
+        fail("snmp.agent: version must be snmp.VERSION1 or snmp.VERSION2C, got {$version}");
+    }
     for (def vb in $bindings) {
         checkUnsigned($vb.oid, $vb.type, $vb.number);
     }
