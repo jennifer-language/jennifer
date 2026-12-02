@@ -12,15 +12,14 @@ use encoding;
 import "../../modules/mqtt.j" as mqtt;
 import "../../modules/transport.j" as transport;
 
-def opts as mqtt.Options init mqtt.Options{
-    host: "127.0.0.1",
-    port: 1883,
-    clientId: "jennifer-demo",
-    keepalive: 30,
-    security: transport.Security.None,
-    username: "",
-    password: ""
-};
+# The zero Options is a clean session with no Last-Will, no credentials and the
+# default queue caps; set the fields this connection needs.
+def opts as mqtt.Options;
+$opts.host = "127.0.0.1";
+$opts.port = 1883;
+$opts.clientId = "jennifer-demo";
+$opts.keepalive = 30;
+$opts.security = transport.Security.None;
 
 try {
     def c as mqtt.Client init mqtt.connect($opts);

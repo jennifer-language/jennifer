@@ -46,13 +46,13 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `mqtt.Options`                       | `host`, `port`, `clientId`, `keepalive` (seconds), `security`, `username`, `password`. |
+| `mqtt.Options`                       | `host`, `port`, `clientId`, `keepalive` (seconds), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`. |
 | `mqtt.Will`                          | A Last-Will: `topic` (`""` disables it), `payload` (bytes), `qos`, `retain`. |
 | `mqtt.Subscription`                  | A tracked subscription: `topic`, `qos` (the granted QoS).             |
-| `mqtt.Client`                        | A live connection (from `connect` / `connectWith`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
+| `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
 | `mqtt.Message`                       | A received message: `topic` (string), `payload` (bytes).              |
-| `mqtt.connect(opts)`                 | Open a connection (clean session, no will), send CONNECT, check the CONNACK. |
-| `mqtt.connectWith(opts, will, cleanSession)` | Connect with an explicit Last-Will and clean-session flag.    |
+| `mqtt.connect(opts)`                 | Open a connection (with `opts.will` and `opts.resumeSession`), send CONNECT, check the CONNACK. |
+| `mqtt.connectWith(opts, will, cleanSession)` | Deprecated, removed in 0.30.0: `connect` with `opts.will = will` and `opts.resumeSession = not cleanSession`. |
 | `mqtt.reconnect(client)`             | Re-dial, re-CONNECT with the stored settings, re-subscribe the tracked routes; returns a fresh `Client`. |
 | `mqtt.subscribe(client, topic)`      | Subscribe at QoS 0, wait for the SUBACK, track it; returns an updated `Client`. |
 | `mqtt.subscribeQos1(client, topic)`  | Subscribe requesting QoS 1 (parses the granted QoS), track it; returns an updated `Client`. |
@@ -70,7 +70,9 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 port 1883) or `.Tls` (implicit TLS, `mqtts`, port 8883); `.Starttls` is rejected
 (MQTT has no in-band upgrade). Needs `import "transport.j" as transport;`.
 `username` / `password` `""` omit the CONNECT credentials. A non-empty
-`clientId` identifies the session to the broker.
+`clientId` identifies the session to the broker. The zero `will` and
+`resumeSession` (below) give a clean session with no Last-Will;
+`maxPending` / `maxPendingBytes` lower the queue caps (below).
 
 ## QoS 1: the PUBACK handshake
 
@@ -107,9 +109,18 @@ any message on an earlier subscription, can arrive before the PUBACK or SUBACK.
 queued messages first, in arrival order, before reading the socket. The queue is
 shared by every copy of the `Client` (like the socket), so it does not matter
 which copy the next `receive` gets, and `reconnect` moves what is still queued
-to the new `Client`. It holds at most 1000 messages and 64 MiB of payload: one
-more during a single wait throws kind `"limit"` before its PUBACK, so the
-broker keeps a QoS-1 message the client could not take.
+to the new `Client`. It holds at most `opts.maxPending` messages and
+`opts.maxPendingBytes` of payload: one more during a single wait throws kind
+`"limit"` before its PUBACK, so the broker keeps a QoS-1 message the client
+could not take.
+
+| `Options` field | Default (`0`) | |
+| --------------- | ------------- | - |
+| `maxPending` | `mqtt.MAX_PENDING`, 1000 messages | a smaller value lowers it |
+| `maxPendingBytes` | `mqtt.MAX_PENDING_BYTES`, 67,108,864 bytes (64 MiB) | a smaller value lowers it |
+
+The options only lower the caps: a negative value, or one above the default,
+makes `connect` throw an `MqttError` (kind `"mqtt"`) before it dials.
 
 ## Retained messages and the Last-Will
 
@@ -120,30 +131,30 @@ an **empty** payload with `retain: true` clears the retained message.
 
 A **Last-Will** is a message the broker publishes on the client's behalf if the
 connection drops without a clean `disconnect`. Register it in the CONNECT with
-`connectWith(opts, will, cleanSession)`; a `Will` with an empty `topic` sets no
-will (what plain `connect` does).
+`opts.will`; a `Will` with an empty `topic` (the zero value) sets no will.
 
 ```jennifer
-def will as mqtt.Will init mqtt.Will{topic: "clients/demo/status",
+$opts.will = mqtt.Will{topic: "clients/demo/status",
     payload: encoding.encode("utf-8", "offline"), qos: 1, retain: true};
-def c as mqtt.Client init mqtt.connectWith($opts, $will, false); # persistent session
+$opts.resumeSession = true;                                       # persistent session
+def c as mqtt.Client init mqtt.connect($opts);
 mqtt.publishRetain($c, "clients/demo/status", "online", true);   # clear on clean exit
 ```
 
 ## Reconnect and session resumption
 
 `reconnect(client)` re-dials the broker, re-sends CONNECT with the client's
-stored `opts` / `will` / `cleanSession`, and re-subscribes every subscription
-the client tracked (via `subscribe` / `subscribeQos1`); it returns a **fresh
-`Client`** the caller reassigns (`$c = mqtt.reconnect($c);`), best-effort
-closing the stale socket.
+stored settings (`opts`, with the `Client`'s `will` and `cleanSession`), and
+re-subscribes every subscription the client tracked (via `subscribe` /
+`subscribeQos1`); it returns a **fresh `Client`** the caller reassigns
+(`$c = mqtt.reconnect($c);`), best-effort closing the stale socket.
 
 Session resumption is the broker's job, gated by the clean-session flag. Connect
-with `connectWith(opts, will, false)` (clean-session **false**) and the broker
+with `opts.resumeSession` true (clean-session **false**) and the broker
 keeps the session keyed by `clientId` across a drop - the retained subscriptions
 and any queued QoS-1 messages - and reports it in the CONNACK's session-present
 bit. The re-subscribe `reconnect` performs is idempotent in that case, and also
-covers a clean-session (`true`) client, where the broker discarded the session
+covers a clean-session client (`resumeSession` false), where the broker discarded the session
 and the routes must be re-established from scratch. Reconnect timing (when to
 give up and retry, backoff) is the caller's loop, the same division of labor as
 keepalive.
@@ -185,8 +196,8 @@ holds no timing state.
 
 ## Errors
 
-A refused or failed exchange is an `mqtt.MqttError` (kind `"mqtt"`). `connect` /
-`connectWith` throw one when the broker refuses the connection, with the
+A refused or failed exchange is an `mqtt.MqttError` (kind `"mqtt"`). `connect`
+throws one when the broker refuses the connection, with the
 CONNACK return code as `connackCode` (1 unacceptable protocol version, 2
 identifier rejected, 3 server unavailable, 4 bad user name or password, 5 not
 authorized) and named in the message, or does not answer with a CONNACK;
@@ -247,7 +258,7 @@ MQTT 3.1.1 with QoS 0 and QoS 1. Not implemented:
 | `publishQos1` PUBACK wait | 5 s per attempt, 5 attempts, then `MqttError` |
 | `poll(client, ms)` | `ms`; `receive` blocks until a message arrives |
 | One packet | 64 MiB (the remaining-length varint is peer-declared), else kind `"limit"` |
-| Messages queued during one ack wait | 1000 and 64 MiB of payload, else kind `"limit"` |
+| Messages queued during one ack wait | `opts.maxPending` (default and most 1000) and `opts.maxPendingBytes` of payload (default and most 64 MiB), else kind `"limit"` |
 
 ## See also
 

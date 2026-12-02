@@ -44,26 +44,6 @@ import "./transport.j" as transport;
 # --- types ------------------------------------------------------------------
 
 /**
- * Connection settings for mqtt.connect.
- * @field host {string} the broker host
- * @field port {int} the broker port (1883 plaintext, 8883 TLS by convention)
- * @field clientId {string} the client identifier the broker sees
- * @field keepalive {int} the keepalive interval in seconds (0 disables)
- * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts); `.Starttls` is rejected (MQTT has no in-band upgrade)
- * @field username {string} the CONNECT username ("" to omit)
- * @field password {string} the CONNECT password ("" to omit)
- */
-export def struct Options {
-    host as string,
-    port as int,
-    clientId as string,
-    keepalive as int,
-    security as transport.Security,
-    username as string,
-    password as string
-};
-
-/**
  * A Last-Will-and-Testament message the broker publishes on this client's
  * behalf if the connection drops without a clean DISCONNECT. An empty `topic`
  * means "no will" (the CONNECT sets no will flags).
@@ -77,6 +57,34 @@ export def struct Will {
     payload as bytes,
     qos as int,
     retain as bool
+};
+
+/**
+ * Connection settings for mqtt.connect.
+ * @field host {string} the broker host
+ * @field port {int} the broker port (1883 plaintext, 8883 TLS by convention)
+ * @field clientId {string} the client identifier the broker sees
+ * @field keepalive {int} the keepalive interval in seconds (0 disables)
+ * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts); `.Starttls` is rejected (MQTT has no in-band upgrade)
+ * @field username {string} the CONNECT username ("" to omit)
+ * @field password {string} the CONNECT password ("" to omit)
+ * @field will {Will} the Last-Will registered in the CONNECT (the zero value, topic "", registers none)
+ * @field resumeSession {bool} true asks the broker to resume the persistent session keyed by `clientId` (clean-session flag off); false (the default) starts a clean session
+ * @field maxPending {int} the most messages queued while a call waits for an ack: 0 is the default `MAX_PENDING` (1000), a smaller value lowers it; negative or above the default throws kind "mqtt"
+ * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is the default `MAX_PENDING_BYTES` (64 MiB), a smaller value lowers it; negative or above the default throws kind "mqtt"
+ */
+export def struct Options {
+    host as string,
+    port as int,
+    clientId as string,
+    keepalive as int,
+    security as transport.Security,
+    username as string,
+    password as string,
+    will as Will,
+    resumeSession as bool,
+    maxPending as int,
+    maxPendingBytes as int
 };
 
 /**
@@ -322,9 +330,10 @@ func buildConnectFull(opts as Options, will as Will, cleanSession as bool) {
     return frame(0x10, $vh, $pl);
 }
 
-# buildConnect builds a basic CONNECT (clean session, no will) for the options.
+# buildConnect builds the CONNECT for the options: their `will`, and a clean
+# session unless `resumeSession` is set.
 func buildConnect(opts as Options) {
-    return buildConnectFull($opts, noWill(), true);
+    return buildConnectFull($opts, $opts.will, not $opts.resumeSession);
 }
 
 # buildPublish builds a PUBLISH packet (type 3). The flags nibble carries DUP
@@ -496,31 +505,55 @@ func readPacketBody(conn as net.Conn, hb as int) {
     return Packet{typ: $typ, flags: $flags, body: $body};
 }
 
-# MAX_PENDING caps the messages queued on a Client while publishQos1 /
-# subscribe wait for their ack (a broker flooding the wait would otherwise grow
-# the queue without bound), and MAX_PENDING_BYTES their payload bytes (1000
-# packets of up to 64 MiB each would be 64 GiB).
-def const MAX_PENDING as int init 1000;
-def const MAX_PENDING_BYTES as int init 67108864;
+/**
+ * The default and largest number of messages queued on a Client while
+ * `publishQos1` / `subscribe` wait for their ack (a broker flooding the wait
+ * would otherwise grow the queue without bound). `Options.maxPending` can
+ * only lower it.
+ */
+export def const MAX_PENDING as int init 1000;
+/**
+ * The default and largest number of payload bytes queued on a Client while a
+ * call waits for an ack (1000 packets of up to 64 MiB each would be 64 GiB).
+ * `Options.maxPendingBytes` can only lower it.
+ */
+export def const MAX_PENDING_BYTES as int init 67108864;
+
+# pendingCap resolves an Options queue cap: 0 is the default dflt, a negative
+# value or one above dflt is the caller's mistake.
+func pendingCap(name as string, v as int, dflt as int) {
+    if ($v == 0) {
+        return $dflt;
+    }
+    if ($v < 0 or $v > $dflt) {
+        throw mqttError("mqtt: opts.{$name} must be 0 (the default) or 1-{$dflt}, got {$v}");
+    }
+    return $v;
+}
 
 # queuePublish acknowledges an incoming PUBLISH that arrived while a call waited
 # for an ack and queues its Message for the next receive / poll. A full queue
 # throws kind "limit" before the PUBACK, so the broker still owns a QoS-1
 # message the client could not keep.
 func queuePublish(client as Client, pkt as Packet) {
-    if (channel.len($client.pending) >= MAX_PENDING) {
+    def maxMessages as int init pendingCap("maxPending", $client.opts.maxPending, MAX_PENDING);
+    if (channel.len($client.pending) >= $maxMessages) {
         throw Error{
             kind: "limit",
-            message: "mqtt: over {MAX_PENDING} messages arrived while waiting for an ack"
+            message: "mqtt: over {$maxMessages} messages arrived while waiting for an ack"
         };
     }
     def m as Message init parsePublish($pkt);
+    def maxBytes as int init pendingCap(
+        "maxPendingBytes",
+        $client.opts.maxPendingBytes,
+        MAX_PENDING_BYTES);
     def queued as int init channel.recv($client.pendingBytes);
-    if ($queued + len($m.payload) > MAX_PENDING_BYTES) {
+    if ($queued + len($m.payload) > $maxBytes) {
         channel.send($client.pendingBytes, $queued);
         throw Error{
             kind: "limit",
-            message: "mqtt: over {MAX_PENDING_BYTES} payload bytes arrived while waiting for an ack"
+            message: "mqtt: over {$maxBytes} payload bytes arrived while waiting for an ack"
         };
     }
     try {
@@ -578,18 +611,6 @@ def const PUBACK_RETRIES as int init 5;
 
 # --- connection lifecycle (exported) ----------------------------------------
 
-/**
- * Open a connection, send CONNECT, and check the CONNACK return code. Uses a
- * clean session and no Last-Will; for a will or session resumption use
- * `connectWith`.
- * @param opts {Options} the connection settings
- * @return {Client} the open client
- * @throws {MqttError} kind "mqtt" when the broker refuses the connection
- */
-export func connect(opts as Options) {
-    return connectWith($opts, noWill(), true);
-}
-
 # connectOptions bounds the connect (and the TLS handshake) by
 # HANDSHAKE_TIMEOUT_MS.
 func connectOptions(tls as bool) {
@@ -597,17 +618,20 @@ func connectOptions(tls as bool) {
 }
 
 /**
- * Open a connection with an explicit Last-Will and clean-session flag. A `will`
- * whose topic is "" registers no will; `cleanSession` false asks the broker to
- * resume a persistent session keyed by `opts.clientId` (retained subscriptions
- * and queued QoS-1 messages).
+ * Open a connection, send CONNECT, and check the CONNACK return code.
+ * `opts.will` registers a Last-Will (topic "" registers none), and
+ * `opts.resumeSession` asks the broker to resume the persistent session keyed
+ * by `opts.clientId` (retained subscriptions and queued QoS-1 messages); the
+ * zero values give a clean session with no will.
  * @param opts {Options} the connection settings
- * @param will {Will} the Last-Will to register ("" topic disables it)
- * @param cleanSession {bool} false to resume a persistent session
  * @return {Client} the open client
- * @throws {MqttError} kind "mqtt" when the broker refuses the connection
+ * @throws {MqttError} kind "mqtt" when the broker refuses the connection, or on
+ *     a negative `maxPending` / `maxPendingBytes` or one above its default
  */
-export func connectWith(opts as Options, will as Will, cleanSession as bool) {
+export func connect(opts as Options) {
+    def maxMessages as int init pendingCap("maxPending", $opts.maxPending, MAX_PENDING);
+    pendingCap("maxPendingBytes", $opts.maxPendingBytes, MAX_PENDING_BYTES);
+    def cleanSession as bool init not $opts.resumeSession;
     def addr as string init "{$opts.host}:{$opts.port}";
     def conn as net.Conn;
     match ($opts.security) {
@@ -620,7 +644,7 @@ export func connectWith(opts as Options, will as Will, cleanSession as bool) {
     # A refused / malformed CONNACK must not leak the socket; on success the
     # caller owns the open client.
     errdefer net.close($conn);
-    net.writeBytes($conn, buildConnectFull($opts, $will, $cleanSession));
+    net.writeBytes($conn, buildConnect($opts));
     net.setReadDeadline($conn, HANDSHAKE_TIMEOUT_MS);
     def h as bytes init readN($conn, 1);
     def pkt as Packet init readPacketBody($conn, $h[0]);
@@ -634,16 +658,31 @@ export func connectWith(opts as Options, will as Will, cleanSession as bool) {
         throw connackRefusal($code);
     }
     def subs as list of Subscription init [];
-    def pending as channel of Message init channel.make(MAX_PENDING);
+    def pending as channel of Message init channel.make($maxMessages);
     return Client{
         conn: $conn,
         opts: $opts,
-        will: $will,
+        will: $opts.will,
         cleanSession: $cleanSession,
         subs: $subs,
         pending: $pending,
         pendingBytes: pendingCounter()
     };
+}
+
+/**
+ * Open a connection with an explicit Last-Will and clean-session flag.
+ * @deprecated use `mqtt.connect` with `Options.will` / `Options.resumeSession`; removed in 0.30.0
+ * @param opts {Options} the connection settings
+ * @param will {Will} the Last-Will to register ("" topic disables it)
+ * @param cleanSession {bool} false to resume a persistent session
+ * @return {Client} the open client
+ * @throws {MqttError} kind "mqtt" when the broker refuses the connection
+ */
+export func connectWith(opts as Options, will as Will, cleanSession as bool) {
+    $opts.will = $will;
+    $opts.resumeSession = not $cleanSession;
+    return connect($opts);
 }
 
 /**
@@ -653,9 +692,10 @@ export func connectWith(opts as Options, will as Will, cleanSession as bool) {
  * still queued on the old Client move to the new one, ahead of any the
  * re-subscribe queues.
  *
- * Session resumption: when the client connected with `cleanSession` false, the
- * broker keeps the session (subscriptions and queued QoS-1 messages) across the
- * drop and reports it in the CONNACK; the re-subscribe here is idempotent and
+ * Session resumption: when the client connected with `opts.resumeSession` (its
+ * `cleanSession` false), the broker keeps the session (subscriptions and queued
+ * QoS-1 messages) across the drop and reports it in the CONNACK; the
+ * re-subscribe here is idempotent and
  * also covers the clean-session case, where the broker discarded the session.
  * @param client {Client} the (typically disconnected) client to re-establish
  * @return {Client} a freshly connected client with the tracked routes restored
@@ -663,12 +703,12 @@ export func connectWith(opts as Options, will as Will, cleanSession as bool) {
  */
 export func reconnect(client as Client) {
     def opts as Options init $client.opts;
-    def will as Will init $client.will;
-    def clean as bool init $client.cleanSession;
+    $opts.will = $client.will;
+    $opts.resumeSession = not $client.cleanSession;
     def subs as list of Subscription init $client.subs;
     # Best-effort close of the old (likely dead) socket so its fd is not leaked.
     closeQuietly($client.conn);
-    def out as Client init connectWith($opts, $will, $clean);
+    def out as Client init connect($opts);
     errdefer closeQuietly($out.conn);
     # The queued messages are copied, not moved: if a re-subscribe below
     # throws, the caller still holds the old Client, and a retry (or a

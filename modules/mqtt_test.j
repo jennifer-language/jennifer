@@ -73,7 +73,11 @@ func testBuildConnectBytes() {
         keepalive: 60,
         security: transport.Security.None,
         username: "",
-        password: ""
+        password: "",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
     };
     # [type 0x10][remlen 13][vh: "MQTT" level 4 flags 0x02 keepalive 60][pl: "a"]
     def want as bytes init bytesOf([16, 13, 0, 4, 77, 81, 84, 84, 4, 2, 0, 60, 0, 1, 97]);
@@ -88,7 +92,11 @@ func testBuildConnectSetsCredentialFlags() {
         keepalive: 0,
         security: transport.Security.None,
         username: "u",
-        password: "p"
+        password: "p",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
     };
     def packet as bytes init buildConnect($opts);
     # flags byte sits after the 6-byte "MQTT" string and the 1-byte level, at
@@ -194,7 +202,11 @@ func testBuildConnectFullWithWill() {
         keepalive: 60,
         security: transport.Security.None,
         username: "",
-        password: ""
+        password: "",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
     };
     def will as Will init Will{topic: "w", payload: bytesOf([98, 121, 101]), qos: 1, retain: true};
     # clean-session false, will flag 0x04, will-QoS 1 (0x08), will-retain 0x20
@@ -234,7 +246,11 @@ func testBuildConnectFullCleanSessionFlag() {
         keepalive: 0,
         security: transport.Security.None,
         username: "",
-        password: ""
+        password: "",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
     };
     def none as Will init Will{topic: "", payload: bytesOf([]), qos: 0, retain: false};
     # No will, clean-session true => flags byte (offset 9) is 0x02.
@@ -250,7 +266,11 @@ func testBuildConnectFullWillFlagsCombine() {
         keepalive: 0,
         security: transport.Security.None,
         username: "",
-        password: ""
+        password: "",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
     };
     def will as Will init Will{topic: "w", payload: bytesOf([1]), qos: 1, retain: true};
     # clean-session true (0x02) + will (0x04) + will-QoS 1 (0x08) + retain (0x20)
@@ -402,7 +422,11 @@ func fakeOptions(listener as net.Listener) {
         keepalive: 0,
         security: transport.Security.None,
         username: "",
-        password: ""
+        password: "",
+        will: noWill(),
+        resumeSession: false,
+        maxPending: 0,
+        maxPendingBytes: 0
     };
 }
 
@@ -599,4 +623,119 @@ func testQueuedBytesAreCapped() {
     testing.assertEqual($kind, "limit");
     testing.assertEqual(len(takePending($c)[0].payload), 40000000);
     testing.assertEqual(channel.recv($c.pendingBytes), 0);
+}
+
+# ---- Options: will, resumeSession and the queue caps ----
+
+# brokerConnectFlags answers a CONNECT and returns its flags byte (after the
+# 6-byte "MQTT" string and the level byte).
+func brokerConnectFlags(listener as net.Listener) {
+    def conn as net.Conn init net.accept($listener);
+    defer net.close($conn);
+    def pkt as Packet init brokerRead($conn, 1);
+    net.writeBytes($conn, bytesOf([0x20, 2, 0, 0]));
+    brokerRead($conn, 14);
+    return $pkt.body[7];
+}
+
+func willOptions(listener as net.Listener) {
+    def o as Options init fakeOptions($listener);
+    $o.will = Will{topic: "w", payload: bytesOf([1]), qos: 1, retain: true};
+    $o.resumeSession = true;
+    return $o;
+}
+
+# connect registers opts.will and resumes the session for opts.resumeSession:
+# will 0x04, will-QoS 1 0x08, will-retain 0x20, no clean-session bit.
+func testConnectHonoursWillAndResumeSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return brokerConnectFlags($listener);
+    };
+    def c as Client init connect(willOptions($listener));
+    testing.assertFalse($c.cleanSession);
+    testing.assertEqual($c.will.topic, "w");
+    disconnect($c);
+    testing.assertEqual(task.wait($server), 0x2C);
+    net.close($listener);
+}
+
+# The deprecated connectWith copies its will and clean-session flag into the
+# options.
+func testConnectWithFillsTheOptions() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return brokerConnectFlags($listener);
+    };
+    def will as Will init Will{topic: "w", payload: bytesOf([1]), qos: 1, retain: true};
+    def c as Client init connectWith(fakeOptions($listener), $will, true);
+    testing.assertTrue($c.cleanSession);
+    testing.assertFalse($c.opts.resumeSession);
+    testing.assertEqual($c.opts.will.topic, "w");
+    disconnect($c);
+    testing.assertEqual(task.wait($server), 0x2E);
+    net.close($listener);
+}
+
+# The zero Options is a clean session with no will.
+func testBuildConnectZeroOptionsIsClean() {
+    def o as Options;
+    testing.assertEqual(buildConnect($o)[9], 0x02);
+    $o.resumeSession = true;
+    testing.assertEqual(buildConnect($o)[9], 0x00);
+}
+
+# A client whose opts lower the queue caps.
+func cappedClient(maxPending as int, maxPendingBytes as int) {
+    def c as Client;
+    $c.opts.maxPending = $maxPending;
+    $c.opts.maxPendingBytes = $maxPendingBytes;
+    $c.pending = channel.make(MAX_PENDING);
+    $c.pendingBytes = pendingCounter();
+    return $c;
+}
+
+func overLoweredQueue() {
+    def c as Client init cappedClient(2, 0);
+    def pkt as Packet init Packet{typ: 3, flags: 0, body: bytesOf([0, 1, 97])};
+    queuePublish($c, $pkt);
+    queuePublish($c, $pkt);
+    queuePublish($c, $pkt);
+}
+
+func overLoweredByteBudget() {
+    def c as Client init cappedClient(0, 10);
+    def pkt as Packet init Packet{typ: 3, flags: 0, body: bytesOf([0, 1, 97, 1, 2, 3, 4, 5, 6])};
+    queuePublish($c, $pkt);
+    queuePublish($c, $pkt);
+}
+
+func connectNegativeMaxPending() {
+    def o as Options;
+    $o.maxPending = -1;
+    connect($o);
+}
+
+func connectMaxPendingAboveDefault() {
+    def o as Options;
+    $o.maxPending = MAX_PENDING + 1;
+    connect($o);
+}
+
+func connectMaxPendingBytesAboveDefault() {
+    def o as Options;
+    $o.maxPendingBytes = MAX_PENDING_BYTES + 1;
+    connect($o);
+}
+
+# opts.maxPending / maxPendingBytes lower the queue caps ("limit" when
+# reached); a negative value or one above the default is kind "mqtt", thrown
+# before connect dials.
+func testQueueCapsAreOptions() {
+    testing.assertEqual(MAX_PENDING, 1000);
+    testing.assertThrows("overLoweredQueue", "limit");
+    testing.assertThrows("overLoweredByteBudget", "limit");
+    testing.assertThrows("connectNegativeMaxPending", "mqtt");
+    testing.assertThrows("connectMaxPendingAboveDefault", "mqtt");
+    testing.assertThrows("connectMaxPendingBytesAboveDefault", "mqtt");
 }
