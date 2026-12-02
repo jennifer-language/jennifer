@@ -69,3 +69,47 @@ def d as int init m.detached();`
 		t.Fatalf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// TestDeprecatedStructField: L301 reports `http.Options.allowCrossOriginRedirect`
+// of the bundled module, named in a literal or read / set through a typed
+// value; the new field, and the same name in a module of the user's own, are
+// left alone.
+func TestDeprecatedStructField(t *testing.T) {
+	mod, err := parser.Parse(`export def struct Options {
+    maxBytes as int,
+    allowCrossOriginRedirect as bool,
+    allowInsecureCrossOriginRedirect as bool
+};`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const want = "`h.Options.allowCrossOriginRedirect` is deprecated and removed in 0.30.0; use `allowInsecureCrossOriginRedirect`"
+	cases := []struct {
+		name    string
+		src     string
+		bundled bool
+		want    int
+	}{
+		{"literal", `def o as h.Options init h.Options{maxBytes: 0, allowCrossOriginRedirect: true};`, true, 1},
+		{"assignment", "def o as h.Options;\n$o.allowCrossOriginRedirect = true;", true, 1},
+		{"read", "def o as h.Options;\ndef b as bool init $o.allowCrossOriginRedirect;", true, 1},
+		{"new field", "def o as h.Options init h.Options{allowInsecureCrossOriginRedirect: true};\n$o.allowInsecureCrossOriginRedirect = false;", true, 0},
+		{"a module of the user's own", "def o as h.Options;\n$o.allowCrossOriginRedirect = true;", false, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := lint.DefaultConfig()
+			cfg.Modules = map[string]*parser.Program{"h": mod}
+			cfg.Bundled = map[string]bool{"h": c.bundled}
+			diags := lintSrcResolved(t, "import \"http.j\" as h;\n"+c.src, only("L301"), cfg)
+			if len(diags) != c.want {
+				t.Fatalf("got %d L301, want %d: %v", len(diags), c.want, diags)
+			}
+			for _, d := range diags {
+				if d.Message != want {
+					t.Errorf("message %q, want %q", d.Message, want)
+				}
+			}
+		})
+	}
+}

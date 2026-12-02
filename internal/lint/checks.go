@@ -1673,9 +1673,12 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 
 // checkDeprecated (L301) reports a call to a deprecated builtin (the table in
 // internal/libsig) or to a module function whose docblock carries
-// `@deprecated`, with what to use instead.
+// `@deprecated`, or a deprecated field of a bundled module's struct, with what
+// to use instead.
 func checkDeprecated(c *checkCtx) {
+	stems := bundledStems(c)
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
+		reportDeprecatedField(c, t, e, resolve, stems)
 		if reportDeprecatedExport(c, e) {
 			return
 		}
