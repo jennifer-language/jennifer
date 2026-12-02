@@ -115,6 +115,16 @@ func login(ctx as web.Context) {
     webapi.sendJson($ctx, 200, json.set(json.map(), "/ok", true));
 }
 
+# fields answers with failFields, legacy with the deprecated failWith: the same
+# envelope.
+func fields(ctx as web.Context) {
+    webapi.failFields($ctx, 409, "conflict", [validate.Failure{field: "tag", rule: "unique", param: "", message: "taken"}]);
+}
+
+func legacy(ctx as web.Context) {
+    webapi.failWith($ctx, 409, "conflict", [validate.Failure{field: "tag", rule: "unique", param: "", message: "taken"}]);
+}
+
 func failed(err as Error) {
     kv.set($store, "hooked", $err.kind, 0);
 }
@@ -140,6 +150,8 @@ $api = webapi.get($api, "/ping", ping, webapi.Spec{
 });
 $api = webapi.get($api, "/deck/:name", getDeck, webapi.public());
 $api = webapi.get($api, "/boom", boom, webapi.public());
+$api = webapi.get($api, "/fields", fields, webapi.public());
+$api = webapi.get($api, "/legacy", legacy, webapi.public());
 $api = webapi.post($api, "/login", login, webapi.Spec{
     summary: "public, validated, rate limited",
     auth: webapi.Auth.None,
@@ -260,6 +272,14 @@ testing.assertEqual(http.post($base + "/v1/login", "application/json", '{}', $fl
 testing.assertEqual(http.post($base + "/v1/login", "application/json", '{}', $floodH).status, 429);
 testing.assertEqual(
     http.post($base + "/v1/login", "application/json", '{"name":"a"}', $floodH).status, 429);
+
+# failFields and the deprecated failWith send the same envelope
+def fieldsR as http.Response init http.get($base + "/v1/fields", $h);
+testing.assertEqual($fieldsR.status, 409);
+testing.assertEqual(json.asString(json.decode($fieldsR.body), "/failures/0/rule"), "unique");
+def legacyR as http.Response init http.get($base + "/v1/legacy", $h);
+testing.assertEqual($legacyR.status, 409);
+testing.assertEqual($legacyR.body, $fieldsR.body);
 
 # a throwing handler: a 500 in the envelope, without the error's details, and
 # web's onError hook still gets the error

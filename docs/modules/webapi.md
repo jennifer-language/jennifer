@@ -201,7 +201,7 @@ Every failure uses one shape, so a client parses one thing:
 | Call | Does |
 | ---- | ---- |
 | `webapi.fail(ctx, status, message)` | send the envelope at a status |
-| `webapi.failWith(ctx, status, message, failures)` | with `validate.Failure` detail |
+| `webapi.failFields(ctx, status, message, failures)` | with `validate.Failure` detail |
 | `webapi.notFound(ctx, message)` | `404` |
 | `webapi.denied(ctx, message)` | `403` |
 | `webapi.unauthorized(ctx, message)` | `401` with a `WWW-Authenticate` header |
@@ -302,6 +302,14 @@ the version as `deprecated` with its `deprecatedSince` and `sunset`.
   `# pragma-jennifer-capability: net` and is unavailable under `jennifer-tiny`.
 
 See also: [`web`](web.md), [`validate`](validate.md), [`json`](../libraries/json.md).
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `webapi.failWith(ctx, status, message, failures)` | `webapi.failFields` | 0.30.0 |
 
 ## Academy talks
 

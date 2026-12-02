@@ -1078,7 +1078,7 @@ func admit(a as Api, ctx as web.Context, m as Matched) {
         web.query($ctx, "limit"),
         web.query($ctx, "offset"));
     if (len($paging) > 0) {
-        failWith($ctx, 400, "invalid paging parameters", $paging);
+        failFields($ctx, 400, "invalid paging parameters", $paging);
         return false;
     }
     def data as map of string to string init requestData($ctx, maps.keys($m.spec.rules));
@@ -1087,7 +1087,7 @@ func admit(a as Api, ctx as web.Context, m as Matched) {
         if ($d.status == 401) {
             unauthorized($ctx, $d.message);
         } elseif (len($d.failures) > 0) {
-            failWith($ctx, $d.status, $d.message, $d.failures);
+            failFields($ctx, $d.status, $d.message, $d.failures);
         } else {
             fail($ctx, $d.status, $d.message);
         }
@@ -1147,8 +1147,11 @@ export func fail(ctx as web.Context, status as int, message as string) {
  * @param status {int} the HTTP status
  * @param message {string} the error message
  * @param failures {list of validate.Failure} the per-field failures
+ * @example
+ * webapi.failFields($ctx, 422, "invalid request",
+ *     [validate.Failure{field: "tag", rule: "required", param: "", message: "tag is required"}]);
  */
-export func failWith(
+export func failFields(
     ctx as web.Context,
     status as int,
     message as string,
@@ -1162,6 +1165,23 @@ export func failWith(
         $env = json.append($env, "/failures", $item);
     }
     web.sendJson($ctx, $status, $env);
+    return;
+}
+
+/**
+ * `fail` with field-level `failures` detail.
+ * @param ctx {web.Context} the request context
+ * @param status {int} the HTTP status
+ * @param message {string} the error message
+ * @param failures {list of validate.Failure} the per-field failures
+ * @deprecated use `webapi.failFields`; removed in 0.30.0
+ */
+export func failWith(
+    ctx as web.Context,
+    status as int,
+    message as string,
+    failures as list of validate.Failure) {
+    failFields($ctx, $status, $message, $failures);
     return;
 }
 
