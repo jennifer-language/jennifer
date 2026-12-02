@@ -1559,9 +1559,29 @@ export func append(session as Session, folder as string, message as string) {
  * @param flags {string} the space-separated initial flags, e.g. "\\Seen"
  * @param message {string} the full RFC 5322 message
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
+ * @example
+ * imap.appendFlagged($s, "Drafts", "\\Draft", $draft);
+ */
+export func appendFlagged(
+    session as Session,
+    folder as string,
+    flags as string,
+    message as string) {
+    appendLiteral($session, $folder, " (" + $flags + ")", $message);
+    return;
+}
+
+/**
+ * `append` with initial flags.
+ * @param session {Session} the open session
+ * @param folder {string} the destination folder name
+ * @param flags {string} the space-separated initial flags
+ * @param message {string} the full RFC 5322 message
+ * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
+ * @deprecated use `imap.appendFlagged`; removed in 0.30.0
  */
 export func appendWith(session as Session, folder as string, flags as string, message as string) {
-    appendLiteral($session, $folder, " (" + $flags + ")", $message);
+    appendFlagged($session, $folder, $flags, $message);
     return;
 }
 

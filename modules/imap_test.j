@@ -855,3 +855,20 @@ func appendOkEarly() {
 func testAppendOkBeforeLiteralIsError() {
     testing.assertThrows("appendOkEarly", "imap");
 }
+
+# appendFlagged sends the flag list before the literal's byte count.
+func testAppendFlaggedSendsFlags() {
+    def d as Dialogue init dialogue(["<", "+ go ahead\r\n", "<", "JEN OK APPEND completed\r\n"]);
+    appendFlagged($d.session, "Drafts", "\\Draft \\Seen", "hi");
+    def got as list of string init finish($d);
+    testing.assertEqual($got[1], "JEN APPEND \"Drafts\" (\\Draft \\Seen) " + '{2}');
+    testing.assertEqual($got[2], "hi");
+}
+
+# The deprecated appendWith still sends the flags, through appendFlagged.
+func testAppendWithDeprecatedStillWorks() {
+    def d as Dialogue init dialogue(["<", "+ go ahead\r\n", "<", "JEN OK APPEND completed\r\n"]);
+    appendWith($d.session, "Sent", "\\Seen", "hi");
+    def got as list of string init finish($d);
+    testing.assertEqual($got[1], "JEN APPEND \"Sent\" (\\Seen) " + '{2}');
+}

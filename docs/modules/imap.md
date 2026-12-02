@@ -64,7 +64,7 @@ every message verb takes one.
 | `imap.copy(session, uid, folder)`   | `UID COPY uid folder` - copy the message into another (existing) folder. A "move" is `copy` + `addFlags(..., "\Deleted")` + `expunge`, or the atomic `move`. |
 | `imap.move(session, uid, folder)`    | `UID MOVE uid folder` (RFC 6851) - copy + delete + expunge in one atomic step (no manual `\Deleted` + `EXPUNGE`). |
 | `imap.append(session, folder, msg)` | `APPEND` - upload a full RFC 5322 message into `folder` (e.g. save to Sent). |
-| `imap.appendWith(session, folder, flags, msg)` | `APPEND` with initial flags, e.g. `"\Seen"` for Sent or `"\Draft"` for a draft. |
+| `imap.appendFlagged(session, folder, flags, msg)` | `APPEND` with initial flags, e.g. `"\Seen"` for Sent or `"\Draft"` for a draft. |
 | `imap.expunge(session)`              | `EXPUNGE` - permanently remove all `\Deleted` messages in the selected folder. |
 | `imap.logout(session)`               | `LOGOUT` and close.                                              |
 | `imap.fetchAll(opts, folder)`       | Connect, select, retrieve every message, log out; `list of string`. |
@@ -262,11 +262,11 @@ UTF-8.
 **Save a message** into a folder with `append` (e.g. keep a copy in Sent after
 sending, or store a draft). The message is a full RFC 5322 string - headers, a
 blank line, then the body - built however you like (the `mime` module helps).
-`appendWith` sets initial flags:
+`appendFlagged` sets initial flags:
 
 ```jennifer
 imap.append($s, "Sent", $rawMessage);              # arrives unflagged
-imap.appendWith($s, "Drafts", "\\Draft", $draft);  # marked \Draft
+imap.appendFlagged($s, "Drafts", "\\Draft", $draft);  # marked \Draft
 ```
 
 ## Tagged responses and literals
@@ -396,6 +396,14 @@ never reach the tagged completion, so either fails with a catchable error of kin
 `"limit"` rather than an unbounded allocation. A server that closes the
 connection before the tagged completion (mid-line or mid-literal) is the
 generic kind `"closed"`, not an `ImapError`.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `imap.appendWith(session, folder, flags, msg)` | `imap.appendFlagged` | 0.30.0 |
 
 ## See also
 

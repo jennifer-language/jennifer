@@ -146,7 +146,7 @@ testing.assertEqual($st.unseen, 1);
 testing.assertEqual($st.uidvalidity, 42);
 # APPEND: upload a message (the literal-continuation flow); no throw = OK.
 imap.append($s, "Sent", "Subject: hi\r\nFrom: me@x\r\n\r\nbody\r\n");
-imap.appendWith($s, "Drafts", "\\Draft", "Subject: draft\r\n\r\nunfinished\r\n");
+imap.appendFlagged($s, "Drafts", "\\Draft", "Subject: draft\r\n\r\nunfinished\r\n");
 def body as string init imap.fetch($s, 1);
 testing.assertContains($body, "Subject: Café");
 testing.assertContains($body, "the café résumé body");
