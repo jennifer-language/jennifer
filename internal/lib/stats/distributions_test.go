@@ -122,8 +122,7 @@ func TestDistributionDomains(t *testing.T) {
 	}
 }
 
-// TestRegression checks OLS on an exact line and multiple regression on an
-// exactly-consistent system.
+// TestRegression checks OLS on an exact line.
 func TestRegression(t *testing.T) {
 	// y = 2x + 1 exactly.
 	rg := call(t, linearRegressionFn, floatList(1, 2, 3, 4, 5), floatList(3, 5, 7, 9, 11))
@@ -133,23 +132,6 @@ func TestRegression(t *testing.T) {
 	if !near(field(t, rg, "r2").Float(), 1, 1e-12) {
 		t.Errorf("r2 = %v, want 1", field(t, rg, "r2").Float())
 	}
-	// Multiple regression, y = 1 + 2*x1 + 3*x2 exactly.
-	X := interpreter.GenericListVal([]interpreter.Value{
-		floatList(1, 1), floatList(2, 1), floatList(1, 2), floatList(3, 2), floatList(2, 3),
-	})
-	// y: (1,1)->6 (2,1)->8 (1,2)->9 (3,2)->13 (2,3)->14
-	beta := call(t, multipleRegressionFn, X, floatList(6, 8, 9, 13, 14))
-	want := []float64{1, 2, 3}
-	for i, w := range want {
-		if !near(beta.List()[i].Float(), w, 1e-6) {
-			t.Errorf("multipleRegression coeff %d = %v, want %v", i, beta.List()[i].Float(), w)
-		}
-	}
-	// Singular design (collinear predictors) errors.
-	Xs := interpreter.GenericListVal([]interpreter.Value{
-		floatList(1, 2), floatList(2, 4), floatList(3, 6), floatList(4, 8),
-	})
-	callFail(t, multipleRegressionFn, Xs, floatList(1, 2, 3, 4))
 	// Zero-variance regressor errors.
 	callFail(t, linearRegressionFn, floatList(2, 2, 2, 2), floatList(1, 2, 3, 4))
 }

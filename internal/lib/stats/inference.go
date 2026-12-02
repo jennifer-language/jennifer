@@ -3,11 +3,9 @@
 
 // Statistical inference for the `stats` library: regression, confidence
 // intervals, and hypothesis tests built on the distributions in
-// distributions.go. Pure-value and Go-stdlib-only (the multiple-regression
-// solve is a self-contained Gauss-Jordan, no external linear-algebra
-// dependency), so both binaries build it. Strict, like the rest of `stats`: a
-// degenerate input (zero variance, a singular design, a non-positive expected
-// count) is a catchable error, not a NaN.
+// distributions.go. Pure-value and Go-stdlib-only, so both binaries build it.
+// Strict, like the rest of `stats`: a degenerate input (zero variance, a
+// non-positive expected count) is a catchable error, not a NaN.
 package statslib
 
 import (
@@ -53,61 +51,6 @@ func matrixArg(name string, v interpreter.Value) ([][]float64, error) {
 		rows[i] = row
 	}
 	return rows, nil
-}
-
-// solveLinearSystem solves a*x = b (n by n) by Gauss-Jordan elimination with
-// partial pivoting, returning false if the matrix is singular or singular up to
-// rounding. a must be symmetric positive-(semi)definite: it is used for the
-// multiple-regression normal equations, kept local so `stats` needs no
-// linear-algebra dependency.
-func solveLinearSystem(a [][]float64, b []float64) ([]float64, bool) {
-	n := len(b)
-	// Scale to unit diagonal (D*a*D y = D*b, x = D*y with D = diag(1/sqrt(a_ii))).
-	// A pivot of the scaled matrix is 1 - R^2 of that column on the others, so
-	// the singularity test is independent of the columns' units and catches a
-	// design that is collinear up to rounding.
-	d := make([]float64, n)
-	for i := range d {
-		if !(a[i][i] > 0) {
-			return nil, false
-		}
-		d[i] = 1 / math.Sqrt(a[i][i])
-	}
-	m := make([][]float64, n)
-	for i := range m {
-		m[i] = make([]float64, n+1)
-		for j := 0; j < n; j++ {
-			m[i][j] = a[i][j] * d[i] * d[j]
-		}
-		m[i][n] = b[i] * d[i]
-	}
-	tol := float64(n) * 64 * 0x1p-52
-	for col := 0; col < n; col++ {
-		piv := col
-		for r := col + 1; r < n; r++ {
-			if math.Abs(m[r][col]) > math.Abs(m[piv][col]) {
-				piv = r
-			}
-		}
-		if !(math.Abs(m[piv][col]) > tol) {
-			return nil, false
-		}
-		m[col], m[piv] = m[piv], m[col]
-		for r := 0; r < n; r++ {
-			if r == col {
-				continue
-			}
-			f := m[r][col] / m[col][col]
-			for c := col; c <= n; c++ {
-				m[r][c] -= f * m[col][c]
-			}
-		}
-	}
-	x := make([]float64, n)
-	for i := 0; i < n; i++ {
-		x[i] = m[i][n] / m[i][i] * d[i]
-	}
-	return x, true
 }
 
 // twoSidedT is the two-sided p-value 2*(1 - F_t(|t|, df)) for a t statistic. It
@@ -236,66 +179,6 @@ func linearRegressionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (int
 		}
 	}
 	return interpreter.NamespacedStructVal(LibraryName, "Regression", fields), nil
-}
-
-// --- Multiple regression ---
-
-func multipleRegressionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.multipleRegression expects 2 arguments (X, ys), got %d", len(args))
-	}
-	x, err := matrixArg("multipleRegression", args[0])
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	_, ys, err := numbers("multipleRegression", args, 1)
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	nrow := len(x)
-	if nrow != len(ys) {
-		return interpreter.Null(), fmt.Errorf("stats.multipleRegression: X has %d rows but ys has %d", nrow, len(ys))
-	}
-	if nrow == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.multipleRegression: X is empty")
-	}
-	k := len(x[0]) // predictors
-	for i, row := range x {
-		if len(row) != k {
-			return interpreter.Null(), fmt.Errorf("stats.multipleRegression: row %d has %d columns, expected %d", i, len(row), k)
-		}
-	}
-	if nrow <= k+1 {
-		return interpreter.Null(), fmt.Errorf("stats.multipleRegression: need more rows than coefficients (%d rows, %d predictors + intercept)", nrow, k)
-	}
-	// Design matrix with a leading intercept column of 1s -> normal equations
-	// (D^T D) beta = D^T y, solved directly.
-	p := k + 1
-	dtd := make([][]float64, p)
-	dty := make([]float64, p)
-	for i := range dtd {
-		dtd[i] = make([]float64, p)
-	}
-	design := func(i, j int) float64 {
-		if j == 0 {
-			return 1
-		}
-		return x[i][j-1]
-	}
-	for r := 0; r < nrow; r++ {
-		for a := 0; a < p; a++ {
-			da := design(r, a)
-			dty[a] += da * ys[r]
-			for b := 0; b < p; b++ {
-				dtd[a][b] += da * design(r, b)
-			}
-		}
-	}
-	beta, ok := solveLinearSystem(dtd, dty)
-	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.multipleRegression: the design is singular (collinear predictors?)")
-	}
-	return floatListVal("multipleRegression", beta)
 }
 
 // --- Confidence interval for the mean ---

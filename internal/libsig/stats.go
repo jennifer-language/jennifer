@@ -48,7 +48,6 @@ binomialCdf(int, int, int|float) float
 poissonPmf(int, int|float) float
 poissonCdf(int, int|float) float
 linearRegression(list of any, list of any) stats.Regression
-multipleRegression(list of any, list of any) list of float
 confidenceInterval(list of any, int|float) stats.Interval
 proportionCi(string, int, int, int|float) stats.Interval
 tTest(list of any, int|float) stats.Test
@@ -58,5 +57,4 @@ fTest(list of any, list of any) stats.Test
 anova(list of any) stats.Test
 histogram(list of any, list of any) list of int
 `)
-	deprecate("stats", "multipleRegression", "`ml.linearRegression` with `ml.intercept` / `ml.coefficients`", "0.29.0")
 }

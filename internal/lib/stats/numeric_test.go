@@ -5,20 +5,10 @@ package statslib
 
 import (
 	"math"
-	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 )
-
-// floatMatrix builds a list of float rows.
-func floatMatrix(rows ...[]float64) interpreter.Value {
-	xs := make([]interpreter.Value, len(rows))
-	for i, r := range rows {
-		xs[i] = floatList(r...)
-	}
-	return interpreter.GenericListVal(xs)
-}
 
 // TestCorrelationExtremeMagnitudes: sx*sy overflowed to +Inf (r = 0) for data
 // near 1e150, and underflowed to "zero variance" near 1e-170.
@@ -40,18 +30,13 @@ func TestCorrelationExtremeMagnitudes(t *testing.T) {
 	}
 }
 
-// TestMultipleRegressionFloatCollinear: x2 = 3*x1 up to rounding is singular;
-// the absolute 1e-300 pivot test returned an arbitrary split of the slope.
-func TestMultipleRegressionFloatCollinear(t *testing.T) {
-	X := floatMatrix([]float64{0.1, 0.3}, []float64{0.2, 0.6}, []float64{0.3, 0.9}, []float64{0.7, 2.1}, []float64{0.5, 1.5})
-	_, err := multipleRegressionFn(interpreter.BuiltinCtx{}, []interpreter.Value{X, floatList(1, 2, 3, 7, 5.5)})
-	if err == nil || !strings.Contains(err.Error(), "singular") {
-		t.Errorf("got %v, want a singular-design error", err)
-	}
-	// Columns in very different units still solve: y = 1 + 2e-8*x1 + 3e8*x2.
-	X = floatMatrix([]float64{1e8, 1e-8}, []float64{2e8, 1e-8}, []float64{1e8, 2e-8}, []float64{3e8, 2e-8}, []float64{2e8, 3e-8}, []float64{4e8, 1e-8})
-	if _, err := multipleRegressionFn(interpreter.BuiltinCtx{}, []interpreter.Value{X, floatList(6, 8, 9, 13, 14, 12)}); err != nil {
-		t.Errorf("scaled design: %v", err)
+// TestMultipleRegressionRemoved: stats.multipleRegression is gone in 0.29.0
+// (ml.linearRegression replaces it).
+func TestMultipleRegressionRemoved(t *testing.T) {
+	in := interpreter.New()
+	Install(in)
+	if in.LookupNamespacedBuiltin(LibraryName, "multipleRegression") != nil {
+		t.Error("stats.multipleRegression is still registered")
 	}
 }
 

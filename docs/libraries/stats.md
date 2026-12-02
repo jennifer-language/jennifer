@@ -227,14 +227,6 @@ def t as stats.Test init stats.tTest([5.1, 4.9, 5.2, 4.8, 5.0], 4.5);
 io.printf("t = %.3f, p = %.4f\n", $t.statistic, $t.pValue);
 ```
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| --- | --- | --- |
-| `stats.multipleRegression(X, ys)` -> `[intercept, b1, ...]` | `ml.linearRegression(X, ys)`, then `ml.intercept` and `ml.coefficients` (same numbers) | 0.29.0 |
-
 ## Strictness
 
 Following `math`'s stance, a non-finite or mathematically undefined result is a

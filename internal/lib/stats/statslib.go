@@ -160,7 +160,6 @@ func Install(in *interpreter.Interpreter) {
 
 	// Inference: regression, confidence intervals, hypothesis tests, histogram.
 	in.RegisterNamespaced(LibraryName, "linearRegression", linearRegressionFn)
-	in.RegisterNamespaced(LibraryName, "multipleRegression", multipleRegressionFn)
 	in.RegisterNamespaced(LibraryName, "confidenceInterval", confidenceIntervalFn)
 	in.RegisterNamespaced(LibraryName, "proportionCi", proportionCiFn)
 	in.RegisterNamespaced(LibraryName, "tTest", tTestFn)
