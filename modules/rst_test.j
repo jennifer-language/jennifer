@@ -1182,6 +1182,32 @@ func testHugeTableIsALimitError() {
     testing.assertThrows("hugeCsvTable", "limit");
 }
 
+# limitMessage parses src and returns the "limit" error's message ("" when the
+# parse does not throw one).
+func limitMessage(src as string) {
+    try {
+        parse($src);
+    } catch (e) {
+        if ($e.kind == "limit") {
+            return $e.message;
+        }
+        throw $e;
+    }
+    return "";
+}
+
+# A simple table and a grid table over MAX_TABLE_CELLS are kind "limit" too:
+# 10,001 rows of two cells, and 201 rows of 100.
+func testHugeSimpleAndGridTablesAreLimitErrors() {
+    testing.assertEqual(MAX_TABLE_CELLS, 20000);
+    def simple as string init "=  =\n" + strings.replicate("a  b\n", 10001) + "=  =\n";
+    testing.assertContains(limitMessage($simple), "table too large");
+    def border as string init strings.replicate("+-", 100) + "+\n";
+    def row as string init strings.replicate("|a", 100) + "|\n";
+    def grid as string init $border + strings.replicate($row + $border, 201);
+    testing.assertContains(limitMessage($grid), "table too large");
+}
+
 # Each definition uses the next one 50 times: a few hundred bytes that would
 # expand to 50^4 nodes. The budget is checked before anything is expanded.
 func substitutionBomb() {

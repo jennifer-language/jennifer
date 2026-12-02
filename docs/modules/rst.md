@@ -162,9 +162,13 @@ is filtered: the link renders with `href="#"`.
 | source size | 4,194,304 characters |
 | nesting depth | 100 levels |
 | nodes (counted while blocks are parsed, and what substitutions expand to, checked before they are expanded) | 100,000 |
-| cells in one table | 20,000 |
+| cells in one table (grid, simple or `csv-table`) | 20,000 |
 
-Past any of them is a catchable kind `"limit"` error. The first problem under
+Past any of them is a catchable kind `"limit"` error. The limits are fixed
+safety bounds of the parser, not options. Two bounds tell a loop from a long
+chain and report a diagnostic, not a `"limit"` error: substitutions nested
+more than 8 deep are a circular substitution, and a chain of more than 20
+indirect targets an unknown target. The first problem under
 `Options{strict: true}` is an `"rst"` error.
 
 ## See also

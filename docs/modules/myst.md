@@ -133,10 +133,16 @@ An unknown role is kept as its source text and reported.
 
 ## Limits
 
-A source over 4,194,304 characters, directives nested more than 50 deep, or a
-`csv-table` of more than 20,000 cells (short rows count as padded to the
-widest), are a catchable kind `"limit"` error, as are the Markdown (100,000
-nodes) and `eval-rst` readers' own limits.
+| Limit | Value |
+| ----- | ----- |
+| source size | 4,194,304 characters |
+| directive nesting depth | 50 levels |
+| cells in one `csv-table` (short rows count as padded to the widest) | 20,000 |
+| Markdown nodes, block and inline nesting ([markdown](markdown.md#limits)) | 200,000 nodes, 100 and 32 levels |
+| `eval-rst` content ([rst](rst.md#limits)) | the rst limits |
+
+Past any of them is a catchable kind `"limit"` error. The limits are fixed
+safety bounds of the parser, not options.
 
 ## See also
 

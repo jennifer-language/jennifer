@@ -447,3 +447,13 @@ func testDepthCapIsExact() {
     testing.assertEqual(len($doc.children), 1);
     testing.assertThrows("overDepthCap", "limit");
 }
+
+func overNodeBudget() {
+    parse(strings.replicate("<br>", MAX_PARSE_NODES + 1));
+}
+
+# A document of more than MAX_PARSE_NODES nodes is kind "limit".
+func testNodeBudgetIsALimitError() {
+    testing.assertEqual(MAX_PARSE_NODES, 200000);
+    testing.assertThrows("overNodeBudget", "limit");
+}

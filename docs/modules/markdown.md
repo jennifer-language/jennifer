@@ -215,12 +215,9 @@ Markdown builds the block kinds `"document"`, `"heading"`, `"paragraph"`,
 `"thematic_break"`, `"html_block"`, `"page_break"`, and the inline kinds `"text"`,
 `"codespan"`, `"strong"`, `"emphasis"`, `"strikethrough"`, `"highlight"`,
 `"subscript"`, `"superscript"`, `"link"`, `"image"`, `"footnote_ref"`,
-`"line_break"`, `"html_inline"`. The parse has a source cap (4,194,304
-characters, checked first), a nesting-depth cap (100 block levels, 32 inline
-levels such as `***` runs nested inside each other) and a budget of 100,000
-nodes, counted while the tree is built, so a pathological document is a
-catchable kind `"limit"` error rather than an unbounded parse or silently
-dropped formatting.
+`"line_break"`, `"html_inline"`. The parse has the fixed [limits](#limits)
+below, so a pathological document is a catchable kind `"limit"` error rather
+than an unbounded parse or silently dropped formatting.
 
 ## Authoring Markdown
 
@@ -321,6 +318,18 @@ $o.title = "My Report";
 $o.bookmarkLevel = 2;
 def out as bytes init markdown.toPdfWith($md, $o);
 ```
+
+## Limits
+
+| Limit | Value |
+| ----- | ----- |
+| source size (checked first) | 4,194,304 characters |
+| block nesting depth (quotes, lists) | 100 levels |
+| inline nesting depth (such as `***` runs nested inside each other) | 32 levels |
+| nodes (counted while the tree is built) | 200,000 |
+
+Past any of them is a catchable kind `"limit"` error. The limits are fixed
+safety bounds of the parser, not options.
 
 ## See also
 
