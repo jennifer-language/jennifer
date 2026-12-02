@@ -82,7 +82,7 @@ func installHandles(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 	in.RegisterNamespaced(LibraryName, "readLine", readLineFn)
 	in.RegisterNamespaced(LibraryName, "readChars", readCharsFn)
-	in.RegisterNamespaced(LibraryName, "readBytes", readBytesDispatchFn)
+	in.RegisterNamespacedOwned(LibraryName, "readBytes", readBytesDispatchFn)
 	in.RegisterNamespaced(LibraryName, "writeString", writeHandleStringFn)
 	in.RegisterNamespaced(LibraryName, "writeBytes", writeHandleBytesFn)
 	in.RegisterNamespaced(LibraryName, "sync", syncFn)

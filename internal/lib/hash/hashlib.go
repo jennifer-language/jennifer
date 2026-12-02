@@ -109,12 +109,12 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
 
-	in.RegisterNamespaced(LibraryName, "compute", computeFn)
-	in.RegisterNamespaced(LibraryName, "hmac", hmacFn)
+	in.RegisterNamespacedOwned(LibraryName, "compute", computeFn)
+	in.RegisterNamespacedOwned(LibraryName, "hmac", hmacFn)
 	in.RegisterNamespaced(LibraryName, "equal", equalFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)
 	in.RegisterNamespaced(LibraryName, "update", updateFn)
-	in.RegisterNamespaced(LibraryName, "finalize", finalizeFn)
+	in.RegisterNamespacedOwned(LibraryName, "finalize", finalizeFn)
 	in.RegisterNamespaced(LibraryName, "discard", discardFn)
 }
 

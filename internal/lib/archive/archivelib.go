@@ -186,9 +186,9 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "maxEntries", Type: parser.PrimitiveType(parser.TypeInt)},
 		{Name: "skipSpecial", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
-	in.RegisterNamespaced(LibraryName, "pack", packFn)
-	in.RegisterNamespaced(LibraryName, "unpack", unpackFn)
-	in.RegisterNamespaced(LibraryName, "unpackWith", unpackWithFn)
+	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
+	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
+	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
 }
 
 // makeEntry builds the Jennifer-side `archive.Entry` value.

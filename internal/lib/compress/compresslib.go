@@ -142,18 +142,18 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
-	in.RegisterNamespaced(LibraryName, "pack", packFn)
-	in.RegisterNamespaced(LibraryName, "unpack", unpackFn)
+	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
+	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
 	// The output cap of unpackWith: 0 is the default, math.MAX_INT none.
 	// lateChange reads LZW without early change (PDF's /EarlyChange 0).
 	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []parser.StructField{
 		{Name: "maxBytes", Type: parser.PrimitiveType(parser.TypeInt)},
 		{Name: "lateChange", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
-	in.RegisterNamespaced(LibraryName, "unpackWith", unpackWithFn)
+	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)
 	in.RegisterNamespaced(LibraryName, "update", updateFn)
-	in.RegisterNamespaced(LibraryName, "finalize", finalizeFn)
+	in.RegisterNamespacedOwned(LibraryName, "finalize", finalizeFn)
 	in.RegisterNamespaced(LibraryName, "discard", discardFn)
 }
 

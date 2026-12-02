@@ -87,12 +87,12 @@ const md5KDF = "md5 is not offered for key derivation (it is broken); use sha256
 
 // Install registers the crypto surface.
 func Install(in *interpreter.Interpreter) {
-	in.RegisterNamespaced(LibraryName, "randBytes", randBytesFn)
+	in.RegisterNamespacedOwned(LibraryName, "randBytes", randBytesFn)
 	in.RegisterNamespaced(LibraryName, "randInt", randIntFn)
 	// Every key derivation, the algorithm first (cryptolib_kdf.go). hkdf,
 	// pbkdf2, argon2id and scrypt are deprecated, removed in 0.28.0.
 	in.RegisterNamespacedStruct(LibraryName, "KdfParams", kdfParamFields)
-	in.RegisterNamespaced(LibraryName, "deriveKey", deriveKeyFn)
+	in.RegisterNamespacedOwned(LibraryName, "deriveKey", deriveKeyFn)
 	// PBKDF2-HMAC. The name keeps its "2" (interior digits are legal in
 	// identifiers), so it reads exactly as the standard names it.
 	// One function per operation, the algorithm its first argument (see
@@ -105,34 +105,34 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "ciphertext", Type: parser.PrimitiveType(parser.TypeBytes)},
 		{Name: "sharedSecret", Type: parser.PrimitiveType(parser.TypeBytes)},
 	})
-	in.RegisterNamespaced(LibraryName, "encrypt", encryptFn)
-	in.RegisterNamespaced(LibraryName, "decrypt", decryptFn)
-	in.RegisterNamespaced(LibraryName, "blockEncrypt", blockEncryptFn)
-	in.RegisterNamespaced(LibraryName, "blockDecrypt", blockDecryptFn)
-	in.RegisterNamespaced(LibraryName, "sign", signFn)
+	in.RegisterNamespacedOwned(LibraryName, "encrypt", encryptFn)
+	in.RegisterNamespacedOwned(LibraryName, "decrypt", decryptFn)
+	in.RegisterNamespacedOwned(LibraryName, "blockEncrypt", blockEncryptFn)
+	in.RegisterNamespacedOwned(LibraryName, "blockDecrypt", blockDecryptFn)
+	in.RegisterNamespacedOwned(LibraryName, "sign", signFn)
 	in.RegisterNamespaced(LibraryName, "verify", verifyFn)
-	in.RegisterNamespaced(LibraryName, "keypair", keypairFn)
-	in.RegisterNamespaced(LibraryName, "publicKey", publicKeyFn)
-	in.RegisterNamespaced(LibraryName, "agree", agreeFn)
-	in.RegisterNamespaced(LibraryName, "encapsulate", encapsulateFn)
-	in.RegisterNamespaced(LibraryName, "decapsulate", decapsulateFn)
-	in.RegisterNamespaced(LibraryName, "wrap", wrapFn)
-	in.RegisterNamespaced(LibraryName, "unwrap", unwrapFn)
+	in.RegisterNamespacedOwned(LibraryName, "keypair", keypairFn)
+	in.RegisterNamespacedOwned(LibraryName, "publicKey", publicKeyFn)
+	in.RegisterNamespacedOwned(LibraryName, "agree", agreeFn)
+	in.RegisterNamespacedOwned(LibraryName, "encapsulate", encapsulateFn)
+	in.RegisterNamespacedOwned(LibraryName, "decapsulate", decapsulateFn)
+	in.RegisterNamespacedOwned(LibraryName, "wrap", wrapFn)
+	in.RegisterNamespacedOwned(LibraryName, "unwrap", unwrapFn)
 	in.RegisterNamespaced(LibraryName, "hashPassword", hashPasswordFn)
 	in.RegisterNamespaced(LibraryName, "verifyPassword", verifyPasswordFn)
 
 	// EC-SRP (Curve25519) key agreement for MikroTik MAC-Telnet / Winbox login
 	// on RouterOS 6.43+ and v7. Dependency-free (math/big); TinyGo-clean.
-	in.RegisterNamespaced(LibraryName, "mtweiKeygen", mtweiKeygenFn)
-	in.RegisterNamespaced(LibraryName, "mtweiId", mtweiIdFn)
-	in.RegisterNamespaced(LibraryName, "mtweiClientKey", mtweiClientKeyFn)
+	in.RegisterNamespacedOwned(LibraryName, "mtweiKeygen", mtweiKeygenFn)
+	in.RegisterNamespacedOwned(LibraryName, "mtweiId", mtweiIdFn)
+	in.RegisterNamespacedOwned(LibraryName, "mtweiClientKey", mtweiClientKeyFn)
 
 	// CSR (PKCS#10) and canonical JWK - what an ACME (RFC 8555) client needs
 	// beyond keypair / sign. Default binary only (crypto/x509); stubbed on
 	// jennifer-tiny.
 	in.RegisterNamespaced(LibraryName, "jwkPublic", jwkPublicFn)
-	in.RegisterNamespaced(LibraryName, "jwkToPem", jwkToPemFn)
-	in.RegisterNamespaced(LibraryName, "csr", csrFn)
+	in.RegisterNamespacedOwned(LibraryName, "jwkToPem", jwkToPemFn)
+	in.RegisterNamespacedOwned(LibraryName, "csr", csrFn)
 }
 
 // ----- random source -------------------------------------------------------

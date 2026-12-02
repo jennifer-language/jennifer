@@ -6,8 +6,8 @@ package libsig
 func init() {
 	addDataKind("archive", "archive")
 	add("archive", `
-pack(string, list of archive.Entry) bytes
-unpack(string, bytes) list of archive.Entry
-unpackWith(string, bytes, archive.UnpackOptions) list of archive.Entry
+owned pack(string, list of archive.Entry) bytes
+owned unpack(string, bytes) list of archive.Entry
+owned unpackWith(string, bytes, archive.UnpackOptions) list of archive.Entry
 `)
 }

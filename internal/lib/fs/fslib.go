@@ -94,14 +94,14 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "appendBytes", appendBytesFn)
 	in.RegisterNamespaced(LibraryName, "writeNew", writeNewFn)
 	// A key, token or password: refused unless owner-only (readsecret.go).
-	in.RegisterNamespaced(LibraryName, "readSecretBytes", readSecretFn)
+	in.RegisterNamespacedOwned(LibraryName, "readSecretBytes", readSecretFn)
 	in.RegisterNamespaced(LibraryName, "readSecretString", readSecretStringFn)
 
 	// Metadata.
 	in.RegisterNamespaced(LibraryName, "exists", existsFn)
 	in.RegisterNamespaced(LibraryName, "isFile", isFileFn)
 	in.RegisterNamespaced(LibraryName, "isDir", isDirFn)
-	in.RegisterNamespaced(LibraryName, "stat", statFn)
+	in.RegisterNamespacedOwned(LibraryName, "stat", statFn)
 	in.RegisterNamespaced(LibraryName, "realpath", realpathFn)
 	in.RegisterNamespaced(LibraryName, "symlink", symlinkFn)
 	in.RegisterNamespaced(LibraryName, "mkfifo", mkfifoFn)
@@ -118,10 +118,10 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "removeAll", removeAllFn)
 	in.RegisterNamespaced(LibraryName, "rename", renameFn)
 	in.RegisterNamespaced(LibraryName, "syncDir", syncDirFn)
-	in.RegisterNamespaced(LibraryName, "list", listFn)
-	in.RegisterNamespaced(LibraryName, "walk", walkFn)
-	in.RegisterNamespaced(LibraryName, "listBytes", listBytesFn)
-	in.RegisterNamespaced(LibraryName, "walkBytes", walkBytesFn)
+	in.RegisterNamespacedOwned(LibraryName, "list", listFn)
+	in.RegisterNamespacedOwned(LibraryName, "walk", walkFn)
+	in.RegisterNamespacedOwned(LibraryName, "listBytes", listBytesFn)
+	in.RegisterNamespacedOwned(LibraryName, "walkBytes", walkBytesFn)
 
 	// Temporary-entry creation (temp.go): unique name, atomic create, path
 	// returned. Strict - any OS failure is a catchable error.

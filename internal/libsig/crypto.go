@@ -6,29 +6,29 @@ package libsig
 func init() {
 	addDataKind("crypto", "crypto")
 	add("crypto", `
-randBytes(int) bytes
+owned randBytes(int) bytes
 randInt(int, int) int
-deriveKey(string, bytes, bytes, int, crypto.KdfParams) bytes
-encrypt(string, bytes, bytes, bytes, bytes) bytes
-decrypt(string, bytes, bytes, bytes, bytes) bytes
-blockEncrypt(string, bytes, bytes, bytes|null) bytes
-blockDecrypt(string, bytes, bytes, bytes|null) bytes
-sign(string, bytes, bytes) bytes
+owned deriveKey(string, bytes, bytes, int, crypto.KdfParams) bytes
+owned encrypt(string, bytes, bytes, bytes, bytes) bytes
+owned decrypt(string, bytes, bytes, bytes, bytes) bytes
+owned blockEncrypt(string, bytes, bytes, bytes|null) bytes
+owned blockDecrypt(string, bytes, bytes, bytes|null) bytes
+owned sign(string, bytes, bytes) bytes
 verify(string, bytes, bytes, bytes) bool
-keypair(string) crypto.Keypair
-publicKey(string, bytes) bytes
-agree(string, bytes, bytes) bytes
-encapsulate(string, bytes) crypto.Encapsulation
-decapsulate(string, bytes, bytes) bytes
-wrap(string, bytes, bytes) bytes
-unwrap(string, bytes, bytes) bytes
+owned keypair(string) crypto.Keypair
+owned publicKey(string, bytes) bytes
+owned agree(string, bytes, bytes) bytes
+owned encapsulate(string, bytes) crypto.Encapsulation
+owned decapsulate(string, bytes, bytes) bytes
+owned wrap(string, bytes, bytes) bytes
+owned unwrap(string, bytes, bytes) bytes
 hashPassword(string, bytes) string
 verifyPassword(bytes, string) bool
-mtweiKeygen() crypto.Keypair
-mtweiId(string, string, bytes) bytes
-mtweiClientKey(bytes, bytes, bytes, bytes) bytes
+owned mtweiKeygen() crypto.Keypair
+owned mtweiId(string, string, bytes) bytes
+owned mtweiClientKey(bytes, bytes, bytes, bytes) bytes
 jwkPublic(bytes) string
-jwkToPem(string) bytes
-csr(bytes, list of string) bytes
+owned jwkToPem(string) bytes
+owned csr(bytes, list of string) bytes
 `)
 }

@@ -5,12 +5,12 @@ package libsig
 
 func init() {
 	add("hash", `
-compute(string, bytes) bytes
-hmac(string, bytes, bytes) bytes
+owned compute(string, bytes) bytes
+owned hmac(string, bytes, bytes) bytes
 equal(bytes, bytes) bool
 stream(string) hash.Stream
 update(hash.Stream, bytes) null
-finalize(hash.Stream) bytes
+owned finalize(hash.Stream) bytes
 discard(hash.Stream) null
 `)
 }
