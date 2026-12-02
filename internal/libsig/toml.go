@@ -10,19 +10,19 @@ func init() {
 typeOf(toml.Value, string?) string
 get(toml.Value, string?) toml.Value
 has(toml.Value, string) bool
-keys(toml.Value, string?) list of string
+owned keys(toml.Value, string?) list of string
 length(toml.Value, string?) int
 asInt(toml.Value, string?) int
 asFloat(toml.Value, string?) float
 asString(toml.Value, string?) string
-asFloats(toml.Value, string?) list of float
-asInts(toml.Value, string?) list of int
-asStrings(toml.Value, string?) list of string
+owned asFloats(toml.Value, string?) list of float
+owned asInts(toml.Value, string?) list of int
+owned asStrings(toml.Value, string?) list of string
 asBool(toml.Value, string?) bool
 asDecimal(toml.Value, string?) decimal.Decimal
 isDatetime(toml.Value, string?) bool
-asDatetime(toml.Value, string?) time.Time
-asLocal(toml.Value, string?) toml.Local
+owned asDatetime(toml.Value, string?) time.Time
+owned asLocal(toml.Value, string?) toml.Local
 list(list of any?) toml.Value
 map(map of string to any?) toml.Value
 set(toml.Value, string, any) toml.Value

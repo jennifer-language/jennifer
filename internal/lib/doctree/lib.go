@@ -303,8 +303,19 @@ func (l *Lib) Install(in *interpreter.Interpreter) {
 	})
 	in.SetNativeObjectZero(l.Name, "Value", &payload{root: Null(), lib: l})
 	for _, b := range l.surface() {
-		in.RegisterNamespaced(l.Name, b.name, l.builtin(b.name, b.fn))
+		if ownedResults[b.name] {
+			in.RegisterNamespacedOwned(l.Name, b.name, l.builtin(b.name, b.fn))
+		} else {
+			in.RegisterNamespaced(l.Name, b.name, l.builtin(b.name, b.fn))
+		}
 	}
+}
+
+// ownedResults names the shared builtins whose result is built per call from
+// scalars and strings, sharing nothing with the document (M30.6): a binding
+// site stores it without a copy. TestOwnedResults covers each.
+var ownedResults = map[string]bool{
+	"keys": true, "asInts": true, "asFloats": true, "asStrings": true, "asDatetime": true,
 }
 
 // accessor is one shared builtin before it is bound to its qualified name.

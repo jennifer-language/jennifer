@@ -129,7 +129,7 @@ func Install(in *interpreter.Interpreter) {
 		intField("year"), intField("month"), intField("day"),
 		intField("hour"), intField("minute"), intField("second"), intField("nanosecond"),
 	})
-	in.RegisterNamespaced(LibraryName, "asLocal", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespacedOwned(LibraryName, "asLocal", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		return asLocalFn(args)
 	})
 

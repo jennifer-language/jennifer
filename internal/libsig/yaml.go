@@ -10,20 +10,20 @@ func init() {
 typeOf(yaml.Value, string?) string
 get(yaml.Value, string?) yaml.Value
 has(yaml.Value, string) bool
-keys(yaml.Value, string?) list of string
+owned keys(yaml.Value, string?) list of string
 length(yaml.Value, string?) int
 asInt(yaml.Value, string?) int
 asFloat(yaml.Value, string?) float
 asString(yaml.Value, string?) string
-asFloats(yaml.Value, string?) list of float
-asInts(yaml.Value, string?) list of int
-asStrings(yaml.Value, string?) list of string
+owned asFloats(yaml.Value, string?) list of float
+owned asInts(yaml.Value, string?) list of int
+owned asStrings(yaml.Value, string?) list of string
 asBool(yaml.Value, string?) bool
 asDecimal(yaml.Value, string?) decimal.Decimal
 isNull(yaml.Value, string?) bool
 isDatetime(yaml.Value, string?) bool
-asDatetime(yaml.Value, string?) time.Time
-asBytes(yaml.Value, string?) bytes
+owned asDatetime(yaml.Value, string?) time.Time
+owned asBytes(yaml.Value, string?) bytes
 list(list of any?) yaml.Value
 map(map of string to any?) yaml.Value
 set(yaml.Value, string, any) yaml.Value
@@ -33,7 +33,7 @@ remove(yaml.Value, string) yaml.Value
 move(yaml.Value, string, string) yaml.Value
 decode(string) yaml.Value
 decodeWith(string, yaml.DecodeOptions) yaml.Value
-decodeAll(string) list of yaml.Value
+owned decodeAll(string) list of yaml.Value
 encode(any) string
 encodePretty(any) string
 `)

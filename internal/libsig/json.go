@@ -10,7 +10,7 @@ func init() {
 typeOf(json.Value, string?) string
 get(json.Value, string?) json.Value
 has(json.Value, string) bool
-keys(json.Value, string?) list of string
+owned keys(json.Value, string?) list of string
 length(json.Value, string?) int
 asInt(json.Value, string?) int
 asFloat(json.Value, string?) float
@@ -26,9 +26,9 @@ append(json.Value, string, any) json.Value
 remove(json.Value, string) json.Value
 move(json.Value, string, string) json.Value
 # json's own
-asFloats(json.Value, string?) list of float
-asInts(json.Value, string?) list of int
-asStrings(json.Value, string?) list of string
+owned asFloats(json.Value, string?) list of float
+owned asInts(json.Value, string?) list of int
+owned asStrings(json.Value, string?) list of string
 encode(any) string
 encodePretty(any) string
 encodeWith(any, json.EncodeOptions) string

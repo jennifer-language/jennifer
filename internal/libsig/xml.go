@@ -15,10 +15,10 @@ tag(xml.Value) string
 text(xml.Value) string
 attr(xml.Value, string) string
 hasAttr(xml.Value, string) bool
-attrs(xml.Value) list of string
-children(xml.Value) list of xml.Value
+owned attrs(xml.Value) list of string
+owned children(xml.Value) list of xml.Value
 get(xml.Value, string, map of string to string?) xml.Value
-findAll(xml.Value, string, map of string to string?) list of xml.Value
+owned findAll(xml.Value, string, map of string to string?) list of xml.Value
 has(xml.Value, string, map of string to string?) bool
 localName(xml.Value) string
 namespace(xml.Value) string

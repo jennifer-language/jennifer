@@ -101,11 +101,11 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		return decodeWithFn(args)
 	})
-	in.RegisterNamespaced(LibraryName, "asBytes", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespacedOwned(LibraryName, "asBytes", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		return asBytesFn(args)
 	})
 
-	in.RegisterNamespaced(LibraryName, "decodeAll", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespacedOwned(LibraryName, "decodeAll", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 		if len(args) != 1 {
 			return interpreter.Null(), fmt.Errorf("yaml.decodeAll expects 1 argument (text), got %d", len(args))
 		}
