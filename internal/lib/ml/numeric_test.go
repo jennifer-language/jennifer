@@ -69,7 +69,7 @@ func TestTreeRegressorTargetOffset(t *testing.T) {
 			}
 			ys[i] += off
 		}
-		m := ok(t, decisionTreeRegressorFn, mat(rows...), vec(ys...), iv(1))
+		m := ok(t, decisionTreeRegressorWithFn, mat(rows...), vec(ys...), treeOpt(1))
 		got := fvals(ok(t, predictFn, m, mat([]float64{0}, []float64{39})))
 		if got[0] != off || got[1] != off+1 {
 			t.Errorf("offset %g: predict = %v, want [%v %v]", off, got, off, off+1)
@@ -88,7 +88,7 @@ func TestRandomForestPerSplitFeatures(t *testing.T) {
 		rows[i] = []float64{rng.Float64(), rng.Float64(), rng.Float64(), rng.Float64()}
 		ys[i] = float64(rng.Intn(2))
 	}
-	m := ok(t, randomForestFn, mat(rows...), vec(ys...), iv(1), iv(12))
+	m := ok(t, randomForestWithFn, mat(rows...), vec(ys...), forestOpt(1, 12))
 	used := 0
 	for _, f := range fvals(ok(t, featureImportancesFn, m)) {
 		if f > 0 {

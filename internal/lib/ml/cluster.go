@@ -70,23 +70,21 @@ func kMeansWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 	return trainKMeans(name, x, k, maxIter, ctx.Cancel)
 }
 
-// kMeansFn takes the deprecated chained optional argument (X, k [, maxIter]).
+// kMeansFn fits with the default iteration cap; kMeansWithFn takes it as an
+// option. A trailing (X, k, maxIter) argument is refused, naming the options
+// form.
 func kMeansFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) < 2 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("ml.kMeans expects 2 or 3 arguments (X, k [, maxIter]), got %d", len(args))
+	if len(args) == 3 {
+		return interpreter.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got 3; for an iteration cap, write ml.kMeansWith(X, k, ml.KMeansOptions{maxIter: ...})")
+	}
+	if len(args) != 2 {
+		return interpreter.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got %d", len(args))
 	}
 	x, k, err := kMeansArgs("kMeans", args)
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	maxIter := defaultMaxIter
-	if len(args) == 3 {
-		if args[2].Kind != interpreter.KindInt || args[2].Int() < 1 || args[2].Int() > maxKMeansIter {
-			return interpreter.Null(), fmt.Errorf("ml.kMeans: maxIter must be in [1, %d]", maxKMeansIter)
-		}
-		maxIter = int(args[2].Int())
-	}
-	return trainKMeans("kMeans", x, k, maxIter, ctx.Cancel)
+	return trainKMeans("kMeans", x, k, defaultMaxIter, ctx.Cancel)
 }
 
 func trainKMeans(name string, x [][]float64, k, maxIter int, ts *interpreter.TaskState) (interpreter.Value, error) {

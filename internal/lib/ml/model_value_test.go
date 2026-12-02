@@ -48,7 +48,7 @@ def y as list of int init [0, 0, 0, 1, 1, 1];
 `
 
 // TestModelIsValue (M29.39): a model is a value. A copy equals its original,
-// ml.free (deprecated, a no-op) on a copy leaves the original working, and a
+// ml.free (a deprecated no-op) on a copy leaves the original working, and a
 // model works from a struct field, a list and a spawned task.
 func TestModelIsValue(t *testing.T) {
 	out, err := runML(t, mlData+`
@@ -85,8 +85,8 @@ ml.predict($m, $X);
 	}
 }
 
-// TestOptionsDefaults: zero options give the defaults of the old optional
-// arguments (the same model under the same random seed).
+// TestOptionsDefaults: zero options give the defaults of the plain fit
+// functions (the same model under the same random seed).
 func TestOptionsDefaults(t *testing.T) {
 	X := mat([]float64{1, 1}, []float64{1, 2}, []float64{2, 2}, []float64{8, 8}, []float64{8, 9}, []float64{9, 9})
 	y := vec(0, 0, 0, 1, 1, 1)
@@ -97,22 +97,22 @@ func TestOptionsDefaults(t *testing.T) {
 		return interpreter.StructField{Name: n, Value: v}
 	}
 
-	lOld := modelOf(ok(t, logisticRegressionFn, X, y, interpreter.FloatVal(0.1), iv(1000))).(*logisticModel)
+	lOld := modelOf(ok(t, logisticRegressionFn, X, y)).(*logisticModel)
 	lNew := modelOf(ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", interpreter.FloatVal(0)), f("epochs", iv(0))))).(*logisticModel)
 	if lOld.b != lNew.b || lOld.w[0] != lNew.w[0] || lOld.w[1] != lNew.w[1] {
 		t.Errorf("logistic defaults differ: %v %v / %v %v", lOld.w, lOld.b, lNew.w, lNew.b)
 	}
-	tOld := modelOf(ok(t, decisionTreeFn, X, y, iv(8))).(*treeModel)
+	tOld := modelOf(ok(t, decisionTreeFn, X, y)).(*treeModel)
 	tNew := modelOf(ok(t, decisionTreeWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(0))))).(*treeModel)
 	if depth(tOld.root) != depth(tNew.root) {
 		t.Errorf("tree defaults differ")
 	}
-	fOld := modelOf(ok(t, randomForestFn, X, y, iv(10), iv(8))).(*forestModel)
+	fOld := modelOf(ok(t, randomForestFn, X, y)).(*forestModel)
 	fNew := modelOf(ok(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(0)), f("maxDepth", iv(0))))).(*forestModel)
 	if len(fOld.trees) != 10 || len(fNew.trees) != 10 {
 		t.Errorf("forest defaults: %d / %d trees", len(fOld.trees), len(fNew.trees))
 	}
-	kOld := modelOf(ok(t, kMeansFn, X, iv(2), iv(100))).(*kMeansModel)
+	kOld := modelOf(ok(t, kMeansFn, X, iv(2))).(*kMeansModel)
 	kNew := modelOf(ok(t, kMeansWithFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(0))))).(*kMeansModel)
 	if len(kOld.centroids) != len(kNew.centroids) {
 		t.Errorf("kMeans defaults differ")

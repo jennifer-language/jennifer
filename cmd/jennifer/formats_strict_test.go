@@ -251,7 +251,7 @@ use testing;
 def x as list of list of float init [];
 def y as list of float init [];
 for (def i in 0..2000) { $x[] = [convert.toFloat($i % 7), convert.toFloat($i % 5)]; $y[] = convert.toFloat($i % 2); }
-def t as task of ml.Model init spawn { return ml.logisticRegression($x, $y, 0.01, 1000000); };
+def t as task of ml.Model init spawn { return ml.logisticRegressionWith($x, $y, ml.LogisticOptions{learningRate: 0.01, epochs: 1000000}); };
 time.sleep(time.fromMilliseconds(100));
 task.cancel($t);
 def kind as string init "";

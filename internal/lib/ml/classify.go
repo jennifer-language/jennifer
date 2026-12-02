@@ -322,11 +322,15 @@ const (
 	defaultEpochs       = 1000
 )
 
-// logisticRegressionFn takes the deprecated chained optional arguments
-// (X, y [, lr [, epochs]]); logisticRegressionWithFn is the options form.
+// logisticRegressionFn fits with the default learning rate and epochs;
+// logisticRegressionWithFn takes them as options. The trailing (X, y, lr
+// [, epochs]) arguments are refused, naming the options form.
 func logisticRegressionFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) < 2 || len(args) > 4 {
-		return interpreter.Null(), fmt.Errorf("ml.logisticRegression expects 2 to 4 arguments (X, y [, lr [, epochs]]), got %d", len(args))
+	if len(args) == 3 || len(args) == 4 {
+		return interpreter.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d; for a learning rate or epoch count, write ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate: ..., epochs: ...})", len(args))
+	}
+	if len(args) != 2 {
+		return interpreter.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d", len(args))
 	}
 	x, y, err := fitData("logisticRegression", args)
 	if err != nil {
@@ -335,22 +339,7 @@ func logisticRegressionFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) 
 	if err := classLabels("logisticRegression", y); err != nil {
 		return interpreter.Null(), err
 	}
-	lr := defaultLearningRate
-	epochs := defaultEpochs
-	if len(args) >= 3 {
-		if f, ok := args[2].AsFloat(); ok && f > 0 {
-			lr = f
-		} else {
-			return interpreter.Null(), fmt.Errorf("ml.logisticRegression: lr must be a positive number")
-		}
-	}
-	if len(args) == 4 {
-		if args[3].Kind != interpreter.KindInt || args[3].Int() < 1 || args[3].Int() > maxLogisticEpochs {
-			return interpreter.Null(), fmt.Errorf("ml.logisticRegression: epochs must be in [1, %d]", maxLogisticEpochs)
-		}
-		epochs = int(args[3].Int())
-	}
-	return fitLogistic("logisticRegression", x, y, lr, epochs, ctx.Cancel)
+	return fitLogistic("logisticRegression", x, y, defaultLearningRate, defaultEpochs, ctx.Cancel)
 }
 
 // logisticRegressionWithFn implements

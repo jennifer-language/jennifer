@@ -59,9 +59,10 @@ no model, and every call refuses it.
 
 ### Options
 
-The base form is the `With` form with zero options. A zero field is the
-default, a negative one throws (`"runtime"`), and a count past its ceiling
-throws `"limit"`.
+The base form is the `With` form with zero options and takes no further
+argument: a hyper-parameter after `X, y` (or `X, k`) throws, naming the `With`
+form. A zero field is the default, a negative one throws (`"runtime"`), and a
+count past its ceiling throws `"limit"`.
 
 | Struct | Field | Type | Default | Ceiling |
 | --- | --- | --- | --- | --- |
@@ -118,7 +119,7 @@ non-finite value.
 
 | Parameter | Ceiling | Kind |
 | --- | --- | --- |
-| tree `maxDepth`, forest `nTrees`, `kMeans` `maxIter`, logistic `epochs` | see [Options](#options) | `"limit"` (`"runtime"` in the deprecated argument forms) |
+| tree `maxDepth`, forest `nTrees`, `kMeans` `maxIter`, logistic `epochs` | see [Options](#options) | `"limit"` |
 | multiclass logistic classes | 100 | `"limit"` |
 | `kFold` `nSamples * k` | 8388608 (524288 on `jennifer-tiny`) | `"limit"` |
 | `pca` features | 256: each eigen solver sweep costs about 3 x d^3 steps | `"limit"` |
@@ -154,18 +155,11 @@ def scaled as list of list of float init ml.transform($scaler, $data);
 
 ## Deprecated
 
-Each still works and is removed in 0.29.0; `jennifer lint` reports a call
-(L301).
+Still working; `jennifer lint` reports a call (L301).
 
-| Deprecated | Use instead |
-| --- | --- |
-| `ml.free(model)` | nothing: a model is a value the garbage collector frees (`ml.free` is a no-op) |
-| `ml.logisticRegression(X, y, lr[, epochs])` | `ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate: ..., epochs: ...})` |
-| `ml.decisionTree(X, y, maxDepth)`, `ml.decisionTreeRegressor(...)` | `ml.decisionTreeWith(X, y, ml.TreeOptions{maxDepth: ...})`, `ml.decisionTreeRegressorWith(...)` |
-| `ml.randomForest(X, y, nTrees[, maxDepth])`, `ml.randomForestRegressor(...)` | `ml.randomForestWith(X, y, ml.ForestOptions{nTrees: ..., maxDepth: ...})`, `ml.randomForestRegressorWith(...)` |
-| `ml.kMeans(X, k, maxIter)` | `ml.kMeansWith(X, k, ml.KMeansOptions{maxIter: ...})` |
-
-In the deprecated forms an argument must be positive (`lr > 0`, counts `>= 1`).
+| Call | Use instead | Removed |
+| --- | --- | --- |
+| `ml.free(model)` | nothing: a model is a value the garbage collector frees (`ml.free` checks its argument and does nothing) | when the frozen v2 suite of `examples/benchmark.j` is retired |
 
 ## Model selection
 

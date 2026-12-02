@@ -5,6 +5,7 @@ package mllib
 
 import (
 	"math"
+	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -28,6 +29,20 @@ func vec(fs ...float64) interpreter.Value {
 	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
 }
 func iv(n int64) interpreter.Value { return interpreter.IntVal(n) }
+
+// The options structs of the *With fit functions.
+func treeOpt(maxDepth int64) interpreter.Value {
+	return interpreter.NamespacedStructVal(LibraryName, "TreeOptions", []interpreter.StructField{{Name: "maxDepth", Value: iv(maxDepth)}})
+}
+func forestOpt(nTrees, maxDepth int64) interpreter.Value {
+	return interpreter.NamespacedStructVal(LibraryName, "ForestOptions", []interpreter.StructField{{Name: "nTrees", Value: iv(nTrees)}, {Name: "maxDepth", Value: iv(maxDepth)}})
+}
+func kMeansOpt(maxIter int64) interpreter.Value {
+	return interpreter.NamespacedStructVal(LibraryName, "KMeansOptions", []interpreter.StructField{{Name: "maxIter", Value: iv(maxIter)}})
+}
+func logisticOpt(lr float64, epochs int64) interpreter.Value {
+	return interpreter.NamespacedStructVal(LibraryName, "LogisticOptions", []interpreter.StructField{{Name: "learningRate", Value: interpreter.FloatVal(lr)}, {Name: "epochs", Value: iv(epochs)}})
+}
 
 func ok(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
 	t.Helper()
@@ -96,7 +111,7 @@ func TestClassifiers(t *testing.T) {
 		{"kNN", ok(t, kNNFn, X, y, iv(3))},
 		{"naiveBayes", ok(t, naiveBayesFn, X, y)},
 		{"decisionTree", ok(t, decisionTreeFn, X, y)},
-		{"randomForest", ok(t, randomForestFn, X, y, iv(15))},
+		{"randomForest", ok(t, randomForestWithFn, X, y, forestOpt(15, 0))},
 		{"logistic", ok(t, logisticRegressionFn, X, y)},
 	} {
 		got := fvals(ok(t, predictFn, tc.model, test))
@@ -304,15 +319,15 @@ func TestIntrospectionAndExtras(t *testing.T) {
 func TestResourceCaps(t *testing.T) {
 	X := mat([]float64{1}, []float64{2}, []float64{3}, []float64{4})
 	y := vec(0, 1, 0, 1)
-	fails(t, decisionTreeFn, X, y, iv(1000000))                                    // maxDepth > 64 (recursion depth)
-	fails(t, randomForestFn, X, y, iv(1000000))                                    // nTrees > 1000 (OOM)
-	fails(t, kMeansFn, X, iv(2), iv(100000000))                                    // maxIter > 10000 (hang)
-	fails(t, logisticRegressionFn, X, y, interpreter.FloatVal(0.1), iv(999999999)) // epochs (hang)
-	fails(t, kFoldFn, iv(1000000), iv(1000000))                                    // nSamples*k amplification (OOM)
+	fails(t, decisionTreeWithFn, X, y, treeOpt(1000000))                  // maxDepth > 64 (recursion depth)
+	fails(t, randomForestWithFn, X, y, forestOpt(1000000, 0))             // nTrees > 1000 (OOM)
+	fails(t, kMeansWithFn, X, iv(2), kMeansOpt(100000000))                // maxIter > 10000 (hang)
+	fails(t, logisticRegressionWithFn, X, y, logisticOpt(0.1, 999999999)) // epochs (hang)
+	fails(t, kFoldFn, iv(1000000), iv(1000000))                           // nSamples*k amplification (OOM)
 	// The generous ceilings still admit any realistic setting.
-	ok(t, decisionTreeFn, X, y, iv(64))
-	ok(t, randomForestFn, X, y, iv(1000))
-	ok(t, kMeansFn, X, iv(2), iv(10000))
+	ok(t, decisionTreeWithFn, X, y, treeOpt(64))
+	ok(t, randomForestWithFn, X, y, forestOpt(1000, 0))
+	ok(t, kMeansWithFn, X, iv(2), kMeansOpt(10000))
 	ok(t, kFoldFn, iv(10000), iv(10))
 
 	// polynomialFeatures must not leak a non-finite product (overflow guard).
@@ -445,5 +460,38 @@ func TestStandardScalerConstantColumn(t *testing.T) {
 	}
 	if got := st.List()[1].List()[0].Float(); !near(got, 0.1, 1e-12) {
 		t.Errorf("0.2 transformed to %v, want 0.1 (scale 1)", got)
+	}
+}
+
+// TestChainedArgumentsRefused: the fit functions' trailing hyper-parameter
+// arguments are refused, naming the options form that replaces them.
+func TestChainedArgumentsRefused(t *testing.T) {
+	X := mat([]float64{1, 1}, []float64{1, 2}, []float64{2, 2}, []float64{8, 8}, []float64{8, 9}, []float64{9, 9})
+	y := vec(0, 0, 0, 1, 1, 1)
+	for _, tc := range []struct {
+		fn   interpreter.Builtin
+		args []interpreter.Value
+		want string
+	}{
+		{logisticRegressionFn, []interpreter.Value{X, y, interpreter.FloatVal(0.1)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
+		{logisticRegressionFn, []interpreter.Value{X, y, interpreter.FloatVal(0.1), iv(100)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
+		{kMeansFn, []interpreter.Value{X, iv(2), iv(100)}, "ml.kMeansWith(X, k, ml.KMeansOptions{"},
+		{decisionTreeFn, []interpreter.Value{X, y, iv(4)}, "ml.decisionTreeWith(X, y, ml.TreeOptions{"},
+		{decisionTreeRegressorFn, []interpreter.Value{X, y, iv(4)}, "ml.decisionTreeRegressorWith(X, y, ml.TreeOptions{"},
+		{randomForestFn, []interpreter.Value{X, y, iv(5)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
+		{randomForestFn, []interpreter.Value{X, y, iv(5), iv(4)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
+		{randomForestRegressorFn, []interpreter.Value{X, y, iv(5), iv(4)}, "ml.randomForestRegressorWith(X, y, ml.ForestOptions{"},
+	} {
+		_, err := tc.fn(interpreter.BuiltinCtx{}, tc.args)
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%d arguments: got %v, want an error naming %s", len(tc.args), err, tc.want)
+		}
+	}
+	// Too few or too many arguments keep the plain count error.
+	if _, err := kMeansFn(interpreter.BuiltinCtx{}, []interpreter.Value{X}); err == nil || strings.Contains(err.Error(), "With") {
+		t.Errorf("kMeans(X): %v", err)
+	}
+	if _, err := randomForestFn(interpreter.BuiltinCtx{}, []interpreter.Value{X, y, iv(5), iv(4), iv(1)}); err == nil || strings.Contains(err.Error(), "With") {
+		t.Errorf("randomForest with 5 arguments: %v", err)
 	}
 }

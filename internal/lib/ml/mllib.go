@@ -525,9 +525,10 @@ func predictProbaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 	return floatVec(out), nil
 }
 
-// freeFn is deprecated (M29.39, removed in 0.29.0): a model is a value the
-// garbage collector frees, so there is nothing to release. It checks its
-// argument and returns null.
+// freeFn is deprecated (L301) and kept while the frozen v2 suite of
+// examples/benchmark.j calls it: a model is a value the garbage collector
+// frees, so there is nothing to release. It checks its argument and returns
+// null.
 func freeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	if len(args) != 1 {
 		return interpreter.Null(), fmt.Errorf("ml.free expects 1 argument (model), got %d", len(args))

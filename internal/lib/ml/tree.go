@@ -300,10 +300,14 @@ const (
 	defaultNTrees   = 10
 )
 
-// fitTree takes the deprecated chained optional argument (X, y [, maxDepth]).
+// fitTree fits with the default depth; fitTreeWith takes it as an option. A
+// trailing (X, y, maxDepth) argument is refused, naming the options form.
 func fitTree(name string, args []interpreter.Value, regress bool) (interpreter.Value, error) {
-	if len(args) < 2 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 or 3 arguments (X, y [, maxDepth]), got %d", name, len(args))
+	if len(args) == 3 {
+		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 arguments (X, y), got 3; for a depth, write ml.%sWith(X, y, ml.TreeOptions{maxDepth: ...})", name, name)
+	}
+	if len(args) != 2 {
+		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 arguments (X, y), got %d", name, len(args))
 	}
 	x, y, err := fitData(name, args)
 	if err != nil {
@@ -314,14 +318,7 @@ func fitTree(name string, args []interpreter.Value, regress bool) (interpreter.V
 			return interpreter.Null(), err
 		}
 	}
-	maxDepth := defaultMaxDepth
-	if len(args) == 3 {
-		if args[2].Kind != interpreter.KindInt || args[2].Int() < 1 || args[2].Int() > maxTreeDepth {
-			return interpreter.Null(), fmt.Errorf("ml.%s: maxDepth must be in [1, %d]", name, maxTreeDepth)
-		}
-		maxDepth = int(args[2].Int())
-	}
-	return trainTree(x, y, maxDepth, regress), nil
+	return trainTree(x, y, defaultMaxDepth, regress), nil
 }
 
 // fitTreeWith implements `ml.decisionTree[Regressor]With(X, y, ml.TreeOptions)`.
@@ -382,11 +379,15 @@ func randomForestRegressorFn(ctx interpreter.BuiltinCtx, args []interpreter.Valu
 	return fitForest("randomForestRegressor", args, true, ctx.Cancel)
 }
 
-// fitForest takes the deprecated chained optional arguments
-// (X, y [, nTrees [, maxDepth]]).
+// fitForest fits with the default tree count and depth; fitForestWith takes
+// them as options. The trailing (X, y, nTrees [, maxDepth]) arguments are
+// refused, naming the options form.
 func fitForest(name string, args []interpreter.Value, regress bool, ts *interpreter.TaskState) (interpreter.Value, error) {
-	if len(args) < 2 || len(args) > 4 {
-		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 to 4 arguments (X, y [, nTrees [, maxDepth]]), got %d", name, len(args))
+	if len(args) == 3 || len(args) == 4 {
+		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 arguments (X, y), got %d; for a tree count or depth, write ml.%sWith(X, y, ml.ForestOptions{nTrees: ..., maxDepth: ...})", name, len(args), name)
+	}
+	if len(args) != 2 {
+		return interpreter.Null(), fmt.Errorf("ml.%s expects 2 arguments (X, y), got %d", name, len(args))
 	}
 	x, y, err := fitData(name, args)
 	if err != nil {
@@ -397,20 +398,7 @@ func fitForest(name string, args []interpreter.Value, regress bool, ts *interpre
 			return interpreter.Null(), err
 		}
 	}
-	nTrees, maxDepth := defaultNTrees, defaultMaxDepth
-	if len(args) >= 3 {
-		if args[2].Kind != interpreter.KindInt || args[2].Int() < 1 || args[2].Int() > maxForestTrees {
-			return interpreter.Null(), fmt.Errorf("ml.%s: nTrees must be in [1, %d]", name, maxForestTrees)
-		}
-		nTrees = int(args[2].Int())
-	}
-	if len(args) == 4 {
-		if args[3].Kind != interpreter.KindInt || args[3].Int() < 1 || args[3].Int() > maxTreeDepth {
-			return interpreter.Null(), fmt.Errorf("ml.%s: maxDepth must be in [1, %d]", name, maxTreeDepth)
-		}
-		maxDepth = int(args[3].Int())
-	}
-	return trainForest(x, y, nTrees, maxDepth, regress, ts)
+	return trainForest(x, y, defaultNTrees, defaultMaxDepth, regress, ts)
 }
 
 func randomForestWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
