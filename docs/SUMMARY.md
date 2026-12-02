@@ -126,7 +126,6 @@
 - [`feed`](modules/feed.md)
 - [`flatdb`](modules/flatdb.md)
 - [`font`](modules/font.md)
-- [`gpio`](modules/gpio.md)
 - [`graphql`](modules/graphql.md)
 - [`html`](modules/html.md)
 - [`http`](modules/http.md)
