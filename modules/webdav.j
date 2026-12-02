@@ -125,6 +125,17 @@ export def struct Resource {
 };
 
 /**
+ * How `getWith` reads a file. The zero value is what `get` does.
+ *
+ * @field maxBytes {int} the largest file accepted, in bytes (0 = the 64 MiB
+ *   default; `math.MAX_INT` = unlimited; negative throws "webdav"); a larger
+ *   one throws "limit"
+ */
+export def struct GetOptions {
+    maxBytes as int
+};
+
+/**
  * How `putWith` writes a file.
  *
  * @field contentType {string} the media type; "" for `application/octet-stream`
@@ -1185,21 +1196,36 @@ export func walk(c as Client, path as string) {
 }
 
 /**
- * Read a file.
+ * Read a file of at most 64 MiB: `getWith` with the zero `GetOptions`.
  *
  * @param c {Client} the client
  * @param path {string} e.g. `/Documents/a.txt`
- * @param maxBytes {int} the largest file accepted; 0 for 64 MiB, `math.MAX_INT`
- *   for no limit
+ * @return {bytes} its content
+ * @throws {WebdavError} kind `"webdav"` when it does not exist or the server
+ *   refuses
+ * @throws {Error} kind `"limit"` when it is larger than 64 MiB
+ */
+export func get(c as Client, path as string) {
+    def o as GetOptions;
+    return getWith($c, $path, $o);
+}
+
+/**
+ * Read a file, with `GetOptions`.
+ *
+ * @param c {Client} the client
+ * @param path {string} e.g. `/Documents/a.txt`
+ * @param opts {GetOptions} the size cap (the zero value: what `get` does)
  * @return {bytes} its content
  * @throws {WebdavError} kind `"webdav"` when it does not exist or the server
  *   refuses, or for a negative `maxBytes`
  * @throws {Error} kind `"limit"` when it is larger than `maxBytes`
  */
-export func get(c as Client, path as string, maxBytes as int) {
+export func getWith(c as Client, path as string, opts as GetOptions) {
+    def maxBytes as int init $opts.maxBytes;
     if ($maxBytes < 0) {
-        fail("get: maxBytes must be >= 0 (math.MAX_INT for no limit), got " +
-            convert.toString($maxBytes));
+        fail("getWith: GetOptions.maxBytes must be >= 0 (0 = the 64 MiB default, " +
+            "math.MAX_INT = unlimited), got " + convert.toString($maxBytes));
     }
     def p as string init cleanPath($path);
     checkTransport($c, "GET", $p);

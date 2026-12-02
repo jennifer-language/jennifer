@@ -57,7 +57,7 @@ func tryServer(c as webdav.Client) {
         $name,
         encoding.encode("utf-8", "hello from Jennifer\n"));
     io.printf("wrote %s (etag %s)\n", $name, $etag);
-    io.printf("read back: %s", encoding.decode("utf-8", webdav.get($c, $name, 0)));
+    io.printf("read back: %s", encoding.decode("utf-8", webdav.get($c, $name)));
     webdav.delete($c, $name);
     io.printf("removed %s\n", $name);
 }

@@ -19,7 +19,7 @@ for (def r in webdav.readDir($c, "/Documents")) {
 }
 webdav.mkdirAll($c, "/Backups/2026/11");
 webdav.put($c, "/Backups/2026/11/db.sql.gz", fs.readBytes("db.sql.gz"));
-def back as bytes init webdav.get($c, "/Backups/2026/11/db.sql.gz", 0);
+def back as bytes init webdav.get($c, "/Backups/2026/11/db.sql.gz");
 ```
 
 Runnable: [`examples/modules/webdav_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/webdav_demo.j).
@@ -56,7 +56,8 @@ a trusted LAN, set `$c.allowInsecureHttp = true;`.
 | `webdav.walk(c, path)` | `list of Resource` | everything below a collection, `Depth: 1` per level |
 | `webdav.stat(c, path)` | `Resource` | one file or collection |
 | `webdav.exists(c, path)` | `bool` | whether it exists (404 is `false`) |
-| `webdav.get(c, path, maxBytes)` | `bytes` | read a file; `maxBytes` 0 for 64 MiB, `math.MAX_INT` for no limit, a negative value throws `WebdavError` |
+| `webdav.get(c, path)` | `bytes` | read a file of at most 64 MiB (`"limit"` past it): `getWith` with the zero `GetOptions` |
+| `webdav.getWith(c, path, webdav.GetOptions{maxBytes})` | `bytes` | read a file; `maxBytes` 0 for 64 MiB, `math.MAX_INT` for no limit, a negative value throws `WebdavError` |
 | `webdav.put(c, path, data)` | `string` | write a file; its new ETag, or "" |
 | `webdav.putWith(c, path, data, options)` | `string` | write with a media type, `ifMatch` or `onlyIfNew` |
 | `webdav.mkdir(c, path)` | | create a collection (`MKCOL`) |
@@ -177,7 +178,7 @@ other generic kinds: `"timeout"` for a server that stops answering,
 `"closed"` for a reply cut short. A reply past `xml`'s decoding caps is kind
 `"limit"`, the `207 Multi-Status` reply of a `delete`, `move` or `copy` too.
 
-Files are held in memory: `get` refuses one over its `maxBytes` (an `Error` of
+Files are held in memory: `get` refuses one over 64 MiB and `getWith` one over its `maxBytes` (an `Error` of
 kind `"limit"`, `webdav: GET <path>: ...`; a reply over `http`'s cap on any
 other request is too), and `put` sends one buffer. Locks (`LOCK` / `UNLOCK`)
 are not covered.

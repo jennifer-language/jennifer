@@ -396,7 +396,7 @@ func testATimeoutStaysATimeout() {
             if ($op == "stat") {
                 stat($c, "/a.txt");
             } elseif ($op == "get") {
-                get($c, "/a.txt", 0);
+                get($c, "/a.txt");
             } else {
                 put($c, "/a.txt", $data);
             }
@@ -443,7 +443,7 @@ func testExists() {
 func testGetOverMaxBytesIsLimit() {
     def f as Fake init fake([reply(200, strings.replicate("x", 4096))]);
     try {
-        get(connect($f.url), "/big.bin", 1024);
+        getWith(connect($f.url), "/big.bin", GetOptions{maxBytes: 1024});
         missed();
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -456,7 +456,7 @@ func testGetOverMaxBytesIsLimit() {
 func testGetNegativeMaxBytesThrows() {
     def f as Fake init fake([]);
     try {
-        get(connect($f.url), "/a.txt", -1);
+        getWith(connect($f.url), "/a.txt", GetOptions{maxBytes: -1});
         missed();
     } catch (e) {
         def we as WebdavError init $e;
@@ -478,7 +478,7 @@ func testARefusedConnectionIsANetError() {
             if ($op == "stat") {
                 stat($c, "/a.txt");
             } elseif ($op == "get") {
-                get($c, "/a.txt", 0);
+                get($c, "/a.txt");
             } else {
                 put($c, "/a.txt", $data);
             }
@@ -532,7 +532,7 @@ func testGetAndPut() {
         reply(404, "")
     ]);
     def c as Client init connect($f.url);
-    testing.assertEqual(encoding.decode("utf-8", get($c, "/a b.txt", 0)), "hello");
+    testing.assertEqual(encoding.decode("utf-8", get($c, "/a b.txt")), "hello");
     def data as bytes init encoding.encode("utf-8", "hi");
     testing.assertEqual(put($c, "/a.txt", $data), "\"v1\"");
     try {
@@ -560,7 +560,7 @@ func testGetAndPut() {
         testing.assertContains(messageOf($e), "ifMatch needs a strong ETag");
     }
     try {
-        get($c, "/missing", 0);
+        get($c, "/missing");
         missed();
     } catch (e) {
         testing.assertContains(messageOf($e), "GET /missing: HTTP 404");
@@ -863,7 +863,7 @@ func refusal(c as Client, op as string) {
         if ($op == "readDir") {
             readDir($c, "/");
         } elseif ($op == "get") {
-            get($c, "/a.txt", 0);
+            get($c, "/a.txt");
         } else {
             put($c, "/a.txt", encoding.encode("utf-8", "x"));
         }
