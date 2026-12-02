@@ -10,33 +10,32 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// checkDeprecatedRestValues reports (L301) a deprecated call shape of M29.39
-// and M29.48; deprecatedRestValues names the fix.
-func checkDeprecatedRestValues(c *checkCtx, t *typer, lib string, qc *parser.QualifiedCallExpr, resolve func(string) *binding) {
-	if msg := deprecatedRestValues(t, lib, qc, resolve); msg != "" {
-		c.report("L301", qc, msg)
+// checkRemovedRestValues reports (L302) a call shape removed in 0.29.0
+// (M30.25); removedRestValues names the fix.
+func checkRemovedRestValues(c *checkCtx, t *typer, lib string, qc *parser.QualifiedCallExpr, resolve func(string) *binding) {
+	if msg := removedRestValues(t, lib, qc, resolve); msg != "" {
+		c.report("L302", qc, msg)
 	}
 }
 
-// deprecatedRestValues names the fix for a deprecated call shape of M29.39
-// (the `ml` fit functions' chained hyper-parameter arguments) and M29.48
-// (`convert.toInt` on a float), removed in 0.29.0, or "" for any other call.
-// A name deprecated outright (`ml.free`, `stats.multipleRegression`, ...) is
-// in libsig and reported before this runs.
-func deprecatedRestValues(t *typer, lib string, qc *parser.QualifiedCallExpr, resolve func(string) *binding) string {
+// removedRestValues names the fix for a call shape removed in 0.29.0 (the
+// `ml` fit functions' chained hyper-parameter arguments, `convert.toInt` on a
+// fractional float), or "" for any other call. A whole removed name
+// (`stats.multipleRegression`, ...) is in libsig.
+func removedRestValues(t *typer, lib string, qc *parser.QualifiedCallExpr, resolve func(string) *binding) string {
 	p, n := qc.Prefix, len(qc.Args)
-	const removed = "is deprecated and removed in 0.29.0"
+	const removed = "was removed in 0.29.0"
 	switch lib {
 	case "convert":
 		if qc.Callee != "toInt" || n != 1 {
 			return ""
 		}
-		// An integral float literal is the form 0.29.0 keeps.
+		// An integral float literal converts.
 		if lit, ok := qc.Args[0].(*parser.FloatLit); ok && lit.Value == math.Trunc(lit.Value) {
 			return ""
 		}
 		if ty, ok := t.typeOf(qc.Args[0], resolve); ok && ty.Kind == parser.TypeFloat {
-			return fmt.Sprintf("`%s.toInt(float)` truncates and from 0.29.0 accepts only an integral float; use `math.trunc` / `round` / `floor` / `ceil`, which return the int", p)
+			return fmt.Sprintf("`%s.toInt(float)` throws for a fractional float since 0.29.0 (it truncated); use `math.trunc` / `round` / `floor` / `ceil`, which return the int", p)
 		}
 	case "ml":
 		switch {

@@ -100,7 +100,7 @@ func checkArgTypes(c *checkCtx) {
 				}
 				return
 			}
-			if lib, ok := t.libCall(call.Prefix); ok && !removedShape(lib, call) {
+			if lib, ok := t.libCall(call.Prefix); ok && !removedShape(t, lib, call, resolve) {
 				t.checkLibArgs(call, name, matchingSigs(libsig.Lookup(lib, call.Callee), len(call.Args)), resolve)
 			}
 		}

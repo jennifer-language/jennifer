@@ -1340,7 +1340,7 @@ func checkCallArity(c *checkCtx) {
 			}
 			if lib, ok := t.libCall(qc.Prefix); ok {
 				sigs := libsig.Lookup(lib, qc.Callee)
-				if len(sigs) > 0 && len(matchingSigs(sigs, len(qc.Args))) == 0 && !removedShape(lib, qc) {
+				if len(sigs) > 0 && len(matchingSigs(sigs, len(qc.Args))) == 0 && !removedShape(t, lib, qc, nil) {
 					counts := make([]string, 0, len(sigs))
 					seen := map[string]bool{}
 					for _, s := range sigs {
@@ -1672,8 +1672,8 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 }
 
 // checkDeprecated (L301) reports a call to a deprecated builtin (the table in
-// internal/libsig) with what to use instead, and the deprecated `net` call
-// shapes only their arguments tell apart (deprecatedNetShape).
+// internal/libsig) or to a module function whose docblock carries
+// `@deprecated`, with what to use instead.
 func checkDeprecated(c *checkCtx) {
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		if reportDeprecatedExport(c, e) {
@@ -1689,57 +1689,30 @@ func checkDeprecated(c *checkCtx) {
 		}
 		if d, ok := libsig.Deprecated(lib, qc.Callee); ok {
 			c.report("L301", qc, fmt.Sprintf("`%s.%s` is deprecated and removed in %s; use %s", qc.Prefix, qc.Callee, d.Removed, d.Instead))
-			return
 		}
-		if lib == "net" {
-			if msg := deprecatedNetShape(t, qc, resolve); msg != "" {
-				c.report("L301", qc, msg)
-			}
-		}
-		checkDeprecatedCrypto(c, t, lib, qc, resolve)
-		checkDeprecatedDecoders(c, lib, qc)
-		checkDeprecatedSQLDriver(c, lib, qc)
-		checkDeprecatedRestValues(c, t, lib, qc, resolve)
-		checkDeprecatedRestHandles(c, lib, qc)
-		checkDeprecatedWaits(c, lib, qc)
 	})
-}
-
-// deprecatedNetShape names the fix for a deprecated `net` call shape (M29.37,
-// removed in 0.29.0): the trailing timeoutMs of connect / connectTLS /
-// startTLS, and the trailing idle timeout of readAll / readN. A two-argument
-// connectTLS / startTLS is the old shape only when its second argument is
-// certainly an int (a net.TLSOptions is the current form).
-func deprecatedNetShape(t *typer, qc *parser.QualifiedCallExpr, resolve func(string) *binding) string {
-	p, n := qc.Prefix, len(qc.Args)
-	const removed = "is deprecated and removed in 0.29.0"
-	intArg := func(i int) bool {
-		ty, ok := t.typeOf(qc.Args[i], resolve)
-		return ok && ty.Kind == parser.TypeInt
-	}
-	switch {
-	case qc.Callee == "connect" && n == 2:
-		return fmt.Sprintf("`%s.connect(addr, timeoutMs)` %s; use `%s.connectWith(addr, %s.ConnectOptions{timeoutMs: ...})`", p, removed, p, p)
-	case qc.Callee == "connectTLS" && (n == 3 || (n == 2 && intArg(1))):
-		return fmt.Sprintf("`%s.connectTLS(..., timeoutMs)` %s; use `%s.connectWith(addr, %s.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})`", p, removed, p, p)
-	case qc.Callee == "startTLS" && (n == 3 || (n == 2 && intArg(1))):
-		return fmt.Sprintf("`%s.startTLS(..., timeoutMs)` %s; use `%s.startTLSWith(conn, %s.ConnectOptions{timeoutMs: ..., tlsOptions: ...})`", p, removed, p, p)
-	case qc.Callee == "readAll" && n == 3:
-		return fmt.Sprintf("`%s.readAll(conn, maxBytes, idleTimeoutMs)` %s; use `%s.setIdleTimeout(conn, ms)` before `%s.readAll(conn, maxBytes)`", p, removed, p, p)
-	case qc.Callee == "readN" && n == 3:
-		return fmt.Sprintf("`%s.readN(conn, n, idleTimeoutMs)` %s; use `%s.setIdleTimeout(conn, ms)` before `%s.readN(conn, n)`", p, removed, p, p)
-	}
-	return ""
 }
 
 // removedShape reports whether a call is one of the removed call shapes
 // checkRemoved reports by its arguments, so L109 (arity) and L110 (argument
-// types) leave it to L302.
-func removedShape(lib string, qc *parser.QualifiedCallExpr) bool {
-	return (lib == "lists" && qc.Callee == "range" && len(qc.Args) == 2) ||
+// types) leave it to L302. With a nil resolve (L109) only the shapes the
+// argument count tells apart are known.
+func removedShape(t *typer, lib string, qc *parser.QualifiedCallExpr, resolve func(string) *binding) bool {
+	if (lib == "lists" && qc.Callee == "range" && len(qc.Args) == 2) ||
 		(lib == "convert" && qc.Callee == "toString" && len(qc.Args) == 2) ||
 		(lib == "io" && len(qc.Args) == 1 && !isStringLit(qc.Args[0]) &&
-			(qc.Callee == "printf" || qc.Callee == "sprintf" || qc.Callee == "eprintf"))
+			(qc.Callee == "printf" || qc.Callee == "sprintf" || qc.Callee == "eprintf")) {
+		return true
+	}
+	if removedDecoderShape(lib, qc) != "" || removedWaitShape(lib, qc) != "" || removedPinOnly(lib, qc) {
+		return true
+	}
+	if resolve == nil {
+		return removedArityShape(lib, qc)
+	}
+	return (lib == "net" && removedNetShape(t, qc, resolve) != "") ||
+		removedRestValues(t, lib, qc, resolve) != "" ||
+		removedCryptoPassword(t, lib, qc, resolve)
 }
 
 // checkPrintfFormat (L117) parses a string-literal format of `io.printf` /
@@ -1882,5 +1855,17 @@ func checkRemoved(c *checkCtx) {
 		if lib == "convert" && qc.Callee == "toString" && len(qc.Args) == 2 {
 			c.report("L302", qc, fmt.Sprintf("`%s.toString(n, radix)` was removed in 0.28.0; use `io.sprintf(\"%%d|base=16\", n)`", qc.Prefix))
 		}
+		// The call shapes removed in 0.29.0 (M30.25).
+		if lib == "net" {
+			if msg := removedNetShape(t, qc, resolve); msg != "" {
+				c.report("L302", qc, msg)
+			}
+		}
+		checkRemovedCrypto(c, t, lib, qc, resolve)
+		checkRemovedDecoders(c, lib, qc)
+		checkRemovedSQLDriver(c, lib, qc)
+		checkRemovedRestValues(c, t, lib, qc, resolve)
+		checkRemovedRestHandles(c, lib, qc)
+		checkRemovedWaits(c, lib, qc)
 	})
 }

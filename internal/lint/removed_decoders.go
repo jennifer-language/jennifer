@@ -9,21 +9,20 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// checkDeprecatedDecoders reports (L301) the decoder and cap call shapes 0.28.0
-// deprecates (M29.44, M29.47; removed in 0.29.0, M30.25) on a call to the
-// built-in library lib: the two-argument `xml.decode`, the positional caps of
-// `compress.unpack` and `images.decode`, and `archive`'s "tgz" format written
-// as a literal.
-func checkDeprecatedDecoders(c *checkCtx, lib string, qc *parser.QualifiedCallExpr) {
-	if msg := deprecatedDecoderShape(lib, qc); msg != "" {
-		c.report("L301", qc, msg)
+// checkRemovedDecoders reports (L302) the decoder and cap call shapes 0.29.0
+// removed (M30.25) on a call to the built-in library lib: the two-argument
+// `xml.decode`, the positional caps of `compress.unpack` and `images.decode`,
+// and `archive`'s "tgz" format written as a literal.
+func checkRemovedDecoders(c *checkCtx, lib string, qc *parser.QualifiedCallExpr) {
+	if msg := removedDecoderShape(lib, qc); msg != "" {
+		c.report("L302", qc, msg)
 	}
 }
 
-// deprecatedDecoderShape names the fix for a deprecated call shape, or "".
-func deprecatedDecoderShape(lib string, qc *parser.QualifiedCallExpr) string {
+// removedDecoderShape names the fix for a removed call shape, or "".
+func removedDecoderShape(lib string, qc *parser.QualifiedCallExpr) string {
 	p, n := qc.Prefix, len(qc.Args)
-	const removed = "is deprecated and removed in 0.29.0"
+	const removed = "was removed in 0.29.0"
 	switch {
 	case lib == "xml" && qc.Callee == "decode" && n == 2:
 		return fmt.Sprintf("`%s.decode(s, ns)` %s; use `%s.decodeWith(s, %s.DecodeOptions{namespaces: ...})`", p, removed, p, p)

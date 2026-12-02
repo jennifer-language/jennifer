@@ -9,11 +9,10 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// checkDeprecatedSQLDriver reports (L301) a `sql.open` / `sql.openWith` whose
-// driver argument is the literal "mariadb" or "postgresql": aliases 0.28.0
-// deprecates (M29.36, removed in 0.29.0). A driver name from a variable is
-// not checked.
-func checkDeprecatedSQLDriver(c *checkCtx, lib string, qc *parser.QualifiedCallExpr) {
+// checkRemovedSQLDriver reports (L302) a `sql.open` / `sql.openWith` whose
+// driver argument is the literal "mariadb" or "postgresql": aliases 0.29.0
+// removed (M30.25). A driver name from a variable is not checked.
+func checkRemovedSQLDriver(c *checkCtx, lib string, qc *parser.QualifiedCallExpr) {
 	if lib != "sql" || (qc.Callee != "open" && qc.Callee != "openWith") || len(qc.Args) == 0 {
 		return
 	}
@@ -25,5 +24,5 @@ func checkDeprecatedSQLDriver(c *checkCtx, lib string, qc *parser.QualifiedCallE
 	if instead == "" {
 		return
 	}
-	c.report("L301", qc, fmt.Sprintf("the `%s.%s` driver %q is deprecated and removed in 0.29.0; use %q", qc.Prefix, qc.Callee, lit.Value, instead))
+	c.report("L302", qc, fmt.Sprintf("the `%s.%s` driver %q was removed in 0.29.0; use %q", qc.Prefix, qc.Callee, lit.Value, instead))
 }
