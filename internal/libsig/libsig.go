@@ -28,7 +28,10 @@
 // trailing `?` marks an optional parameter (only trailing parameters may be
 // optional); a trailing `...` marks a variadic last parameter taking zero or
 // more arguments. R is the return type, `any` when it depends on the
-// arguments, `null` when the call returns nothing. A builtin whose accepted
+// arguments, `null` when the call returns nothing. A leading `owned` marks a
+// builtin registered with RegisterNamespacedOwned (M30.6): its result shares no
+// backing with an argument or interpreter state, so a binding site stores it
+// without a copy. The coverage test keeps the two in step. A builtin whose accepted
 // shapes cannot be one line (it dispatches on its first argument) gets one
 // line per shape; a call is accepted when any line accepts it.
 //
@@ -59,6 +62,8 @@ type Param struct {
 type Sig struct {
 	Params []Param
 	Ret    []parser.Type
+	// Owned is the line's `owned` marker.
+	Owned bool
 }
 
 // Accepts reports whether a call with n arguments fits this shape's arity.
@@ -248,8 +253,24 @@ func Errors() []error {
 	return errs
 }
 
-// parseLine parses `name(params) ret`.
+// Owned reports whether `lib.name` is marked `owned` (on any of its lines;
+// the coverage test requires every line of a name to agree).
+func Owned(lib, name string) bool {
+	for _, s := range Lookup(lib, name) {
+		if s.Owned {
+			return true
+		}
+	}
+	return false
+}
+
+// parseLine parses `[owned] name(params) ret`.
 func parseLine(lib, line string) (string, Sig, error) {
+	owned := false
+	if rest, ok := strings.CutPrefix(line, "owned "); ok {
+		owned = true
+		line = strings.TrimSpace(rest)
+	}
 	open := strings.IndexByte(line, '(')
 	close := strings.LastIndexByte(line, ')')
 	if open <= 0 || close < open {
@@ -294,6 +315,7 @@ func parseLine(lib, line string) (string, Sig, error) {
 		return "", Sig{}, err
 	}
 	sig.Ret = alts
+	sig.Owned = owned
 	return name, sig, nil
 }
 

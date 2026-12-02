@@ -178,9 +178,9 @@ use encoding; use binary;
 }
 
 // TestValueSemanticsPreserved - mutating a concat result, a slice result or a
-// split part from `.j` leaves the source unchanged. End-to-end only: the
-// `def` bind site copies builtin results, so this passes even for an aliased
-// result; TestResultsDoNotAlias calls the builtins directly.
+// split part from `.j` leaves the source unchanged. The `def` bind site stores
+// these owned results without a copy (M30.6), so an aliased result fails here
+// too; TestResultsDoNotAlias covers every owned builtin directly.
 func TestValueSemanticsPreserved(t *testing.T) {
 	out, err := runProg(t, `
 		use io; use convert;

@@ -190,6 +190,7 @@ type Interpreter struct {
 	Builtins        map[string]builtinEntry
 	LibConstants    map[string]libConstantEntry // library-provided constants (math.PI, ...)
 	NSBuiltins      map[nsKey]Builtin           // namespaced builtins: os.getEnv, bio.translate, ...
+	NSOwned         map[nsKey]bool              // builtins whose result is private (RegisterNamespacedOwned)
 	NSConstants     map[nsKey]Value             // namespaced constants: os.PLATFORM, ...
 	nsConstErrors   map[nsKey]error             // constants whose read throws (os.ARGS with a non-UTF-8 argument)
 	NSStructs       map[nsKey]*parser.StructDef // namespaced struct definitions (os.Result, time.Time)
@@ -336,6 +337,7 @@ func New() *Interpreter {
 		Builtins:          map[string]builtinEntry{},
 		LibConstants:      map[string]libConstantEntry{},
 		NSBuiltins:        map[nsKey]Builtin{},
+		NSOwned:           map[nsKey]bool{},
 		NSConstants:       map[nsKey]Value{},
 		nsConstErrors:     map[nsKey]error{},
 		NSStructs:         map[nsKey]*parser.StructDef{},
@@ -408,8 +410,21 @@ func (i *Interpreter) RegisterGlobalConst(lib, name string, value Value) {
 // on top.
 func (i *Interpreter) RegisterNamespaced(lib, name string, fn Builtin) {
 	i.NSBuiltins[nsKey{NS: lib, Name: name}] = fn
+	delete(i.NSOwned, nsKey{NS: lib, Name: name})
 	i.knownLibs[lib] = true
 	i.knownNamespaces[lib] = true
+}
+
+// RegisterNamespacedOwned is RegisterNamespaced for a builtin whose every
+// result is private to the caller: built by the call, sharing no backing (no
+// bytes array, list, map or struct) with an argument or with interpreter
+// state. A binding site (`def x init lib.fn(...)`, `$x = lib.fn(...)`) then
+// stores the result without the defensive copy (M30.6). Mark a builtin only
+// once audited, with a test that mutates the result and checks the arguments;
+// its internal/libsig line carries `owned` to match.
+func (i *Interpreter) RegisterNamespacedOwned(lib, name string, fn Builtin) {
+	i.RegisterNamespaced(lib, name, fn)
+	i.NSOwned[nsKey{NS: lib, Name: name}] = true
 }
 
 // RegisterNamespacedConst attaches a namespaced constant. Same
@@ -1965,15 +1980,19 @@ func rhsFreshLiteral(e parser.Expr) bool {
 	return false
 }
 
-// ownedCallResult reports whether e is a call to a method whose results are
-// solely owned (parser.MethodDef.ReturnsOwned): the value it returns is
-// referenced by nothing else once the callee frame exits, so a bind site stores
-// it without the defensive copy, exactly like a fresh literal.
+// ownedCallResult reports whether e is a call whose result is solely owned: a
+// method marked parser.MethodDef.ReturnsOwned, or a builtin registered with
+// RegisterNamespacedOwned (QualifiedCallExpr.OwnedResult). The value it
+// returns is referenced by nothing else once the call returns, so a bind site
+// stores it without the defensive copy, exactly like a fresh literal.
 func ownedCallResult(e parser.Expr) bool {
 	switch c := e.(type) {
 	case *parser.CallExpr:
 		return c.Method != nil && c.Method.ReturnsOwned
 	case *parser.QualifiedCallExpr:
+		if c.OwnedResult {
+			return true
+		}
 		mt, ok := c.Fn.(moduleMethodTarget)
 		return ok && mt.method.ReturnsOwned
 	}
@@ -6675,6 +6694,7 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 		if ns, ok := i.nsPrefixes[ex.Prefix]; ok {
 			if fn, hit := i.NSBuiltins[nsKey{NS: ns, Name: ex.Callee}]; hit {
 				ex.Fn = fn
+				ex.OwnedResult = i.NSOwned[nsKey{NS: ns, Name: ex.Callee}]
 			}
 		} else if m, ok := i.moduleAliases[ex.Prefix]; ok {
 			// Module-alias method: stamp the resolved (module, *MethodDef) so

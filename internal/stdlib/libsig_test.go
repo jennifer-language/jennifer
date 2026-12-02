@@ -14,8 +14,9 @@ import (
 // TestLibsigCoversInstalledBuiltins keeps the static signature table that
 // `jennifer lint` reads (internal/libsig) in lock-step with what InstallAll
 // registers: every line parses, every installed builtin has a signature, every
-// signature names an installed builtin, and every library struct type a
-// signature mentions is registered.
+// signature names an installed builtin, every library struct type a signature
+// mentions is registered, and a line is `owned` exactly when its builtin is
+// registered with RegisterNamespacedOwned.
 func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 	for _, err := range libsig.Errors() {
 		t.Error(err)
@@ -30,6 +31,9 @@ func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 		installed[k.NS][k.Name] = true
 		if libsig.Lookup(k.NS, k.Name) == nil {
 			t.Errorf("no libsig signature for %s.%s", k.NS, k.Name)
+		}
+		if in.NSOwned[k] != libsig.Owned(k.NS, k.Name) {
+			t.Errorf("%s.%s: RegisterNamespacedOwned %v, libsig `owned` %v", k.NS, k.Name, in.NSOwned[k], libsig.Owned(k.NS, k.Name))
 		}
 	}
 	structs := map[string]bool{}
@@ -61,6 +65,9 @@ func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 				t.Errorf("libsig lists %s, which InstallAll does not register", where)
 			}
 			for _, sig := range libsig.Lookup(lib, name) {
+				if sig.Owned != libsig.Owned(lib, name) {
+					t.Errorf("%s: `owned` on some of its lines only", where)
+				}
 				for _, p := range sig.Params {
 					for _, ty := range p.Alts {
 						checkType(where, ty)

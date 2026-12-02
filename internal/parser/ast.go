@@ -1032,6 +1032,10 @@ type QualifiedCallExpr struct {
 	// lookup when this is nil (REPL turns, hand-built ASTs,
 	// resolver-less paths).
 	Fn any
+	// OwnedResult is stamped with Fn for a builtin registered with
+	// RegisterNamespacedOwned: its result is private to the caller, so a
+	// binding site stores it without a copy (M30.6).
+	OwnedResult bool
 	// MoveArg is CallExpr.MoveArg for a module method call; ignored for a
 	// builtin, which never copies its arguments.
 	MoveArg int

@@ -15,8 +15,10 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// These tests call the builtins directly: a `.j` program copies a builtin's
-// result at the `def` bind site, which would hide an aliased result.
+// These tests call the builtins directly, so an aliased result shows even
+// where a `.j` program would copy it. Every builtin Install registers with
+// RegisterNamespacedOwned is stored by a binding site without a copy (M30.6),
+// so each must be covered here.
 
 func bv(b []byte) Value { return interpreter.BytesVal(b) }
 func iv(n int64) Value  { return interpreter.IntVal(n) }
@@ -79,6 +81,35 @@ func TestResultsDoNotAlias(t *testing.T) {
 	check("bitNot")
 	for _, fn := range []interpreter.Builtin{readIntsFn, readFloatsFn} {
 		call(t, fn, sv("le"), bv(make([]byte, 8)), iv(0), iv(1), iv(8))
+	}
+	for _, fn := range []interpreter.Builtin{setIntFn, setUintFn} {
+		scribble(call(t, fn, sv("le"), bv(src), iv(0), iv(1), iv(1)).Bytes())
+		check("setInt / setUint")
+	}
+	scribble(call(t, setFloatFn, sv("le"), bv(src), iv(0), interpreter.FloatVal(1), iv(4)).Bytes())
+	check("setFloat")
+	ints := interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{iv(1), iv(2)})
+	scribble(call(t, fromIntsFn, sv("le"), ints, iv(1)).Bytes())
+	if ints.List()[0].Int() != 1 || ints.List()[1].Int() != 2 {
+		t.Fatalf("fromInts: result aliased its input list")
+	}
+	// Two calls never share a result (no cached buffer).
+	for name, fn := range map[string]func() Value{
+		"make":     func() Value { return call(t, makeFn, iv(4)) },
+		"fromInt":  func() Value { return call(t, fromIntFn, sv("le"), iv(7), iv(4)) },
+		"fromUint": func() Value { return call(t, fromUintFn, sv("le"), iv(7), iv(4)) },
+		"fromFloat": func() Value {
+			return call(t, fromFloatFn, sv("le"), interpreter.FloatVal(1), iv(8))
+		},
+		"fromFloats": func() Value {
+			return call(t, fromFloatsFn, sv("le"), interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), []Value{interpreter.FloatVal(1)}), iv(8))
+		},
+	} {
+		a, b := fn(), fn()
+		scribble(a.Bytes())
+		if bytes.Equal(a.Bytes(), b.Bytes()) {
+			t.Fatalf("%s: two calls share a result", name)
+		}
 	}
 }
 
