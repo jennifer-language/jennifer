@@ -46,11 +46,11 @@ def struct Part { # multipart.Part
 | Call | Returns | |
 | ---- | ------- | - |
 | `multipart.build(parts)` | `Built` | encode with a fresh random boundary |
-| `multipart.buildWith(parts, boundary)` | `Built` | encode with an explicit boundary (deterministic) |
+| `multipart.buildBoundary(parts, boundary)` | `Built` | encode with an explicit boundary (deterministic) |
 
 `Built{ contentType, body }` pairs the ready-to-send `Content-Type` header
 (carrying the boundary) with the encoded `body`. Use `build` normally;
-`buildWith` when you need a fixed boundary (tests, reproducibility). Its boundary
+`buildBoundary` when you need a fixed boundary (tests, reproducibility). Its boundary
 must follow RFC 2046 (1-70 of `0-9 A-Z a-z '()+_,-./:=?` and space, not ending in
 a space) and must not occur inside any part's data; either fault is an
 `Error{kind: "multipart"}`. A boundary that is not an RFC 2045 token (a space
@@ -109,6 +109,14 @@ func show(contentType as string, body as bytes) {
 - **Names / filenames are escaped, not percent-encoded.** `build` strips CR / LF
   and backslash-escapes `\` and `"` inside the quoted parameter (and `parse`
   undoes `\"` / `\\`); RFC 7578 percent-encoding is not supported.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `multipart.buildWith(parts, boundary)` | `multipart.buildBoundary` | 0.30.0 |
 
 ## See also
 

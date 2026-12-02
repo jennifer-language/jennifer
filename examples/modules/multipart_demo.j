@@ -23,7 +23,7 @@ def parts as list of multipart.Part init [
         encoding.encode("utf-8", "see attached"))
 ];
 
-def form as multipart.Built init multipart.buildWith($parts, "----DemoBoundary");
+def form as multipart.Built init multipart.buildBoundary($parts, "----DemoBoundary");
 io.printf("Content-Type: %s\n\n", $form.contentType);
 io.printf("%s\n", encoding.decode("utf-8", $form.body));
 

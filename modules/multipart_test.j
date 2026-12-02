@@ -36,7 +36,7 @@ func testTornBodyRejected() {
 
 func testBuildExactBody() {
     def parts as list of Part init [field("title", "hi"), field("n", "42")];
-    def form as Built init buildWith($parts, "B");
+    def form as Built init buildBoundary($parts, "B");
     testing.assertEqual($form.contentType, "multipart/form-data; boundary=B");
     testing.assertEqual(
         asString($form.body),
@@ -45,11 +45,20 @@ func testBuildExactBody() {
             "--B--\r\n");
 }
 
+# The deprecated buildWith still works, as buildBoundary does.
+func testDeprecatedBuildWith() {
+    def parts as list of Part init [field("a", "b")];
+    def old as Built init buildWith($parts, "B");
+    def form as Built init buildBoundary($parts, "B");
+    testing.assertEqual($old.contentType, $form.contentType);
+    testing.assertEqual($old.body, $form.body);
+}
+
 func testBuildFilePart() {
     def parts as list of Part init [
         file("doc", "a.txt", "text/plain", encoding.encode("utf-8", "body"))
     ];
-    def form as Built init buildWith($parts, "X");
+    def form as Built init buildBoundary($parts, "X");
     testing.assertEqual(
         asString($form.body),
         "--X\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"a.txt\"\r\n" +
@@ -58,7 +67,7 @@ func testBuildFilePart() {
 
 func testRoundTripFields() {
     def parts as list of Part init [field("a", "one"), field("b", "two & more")];
-    def form as Built init buildWith($parts, "Z");
+    def form as Built init buildBoundary($parts, "Z");
     def back as list of Part init parse($form.contentType, $form.body);
     testing.assertEqual(len($back), 2);
     testing.assertEqual($back[0].name, "a");
@@ -75,7 +84,7 @@ func testRoundTripBinaryFile() {
     $data[] = 13;
     $data[] = 10;
     def parts as list of Part init [file("f", "x.bin", "application/octet-stream", $data)];
-    def form as Built init buildWith($parts, "BND");
+    def form as Built init buildBoundary($parts, "BND");
     def back as list of Part init parse($form.contentType, $form.body);
     testing.assertEqual(len($back), 1);
     testing.assertTrue(isFile($back[0]));
@@ -113,14 +122,14 @@ func testExtractParamKeyBoundary() {
     testing.assertEqual(extractParam($q, "name"), "a\"b;c");
 }
 
-# buildWith must escape (and neutralize CRLF in) name / filename so a crafted
+# buildBoundary must escape (and neutralize CRLF in) name / filename so a crafted
 # value cannot inject headers or a premature body separator; the escaped value
 # round-trips through extractParam.
 func testBuildEscapesParams() {
     def parts as list of Part init [
         Part{name: "f", filename: "a\".txt", contentType: "", data: encoding.encode("utf-8", "x")}
     ];
-    def form as Built init buildWith($parts, "B");
+    def form as Built init buildBoundary($parts, "B");
     def text as string init encoding.decode("utf-8", $form.body);
     testing.assertContains($text, "filename=\"a\\\".txt\"");
     testing.assertFalse(strings.contains($text, "a\".txt\"")); # not the raw unescaped form
@@ -151,28 +160,28 @@ func testContentTypeInjectionStripped() {
     def parts as list of Part init [
         file("f", "a.txt", "text/plain\r\nX-Inj2: 1", encoding.encode("utf-8", "x"))
     ];
-    def body as string init asString(buildWith($parts, "B").body);
+    def body as string init asString(buildBoundary($parts, "B").body);
     testing.assertTrue(not strings.contains($body, "\r\nX-Inj2:"));
     testing.assertContains($body, "Content-Type: text/plainX-Inj2: 1\r\n");
 }
 
 func badBoundary() {
-    return buildWith([field("a", "b")], "x\r\nInjected: 1");
+    return buildBoundary([field("a", "b")], "x\r\nInjected: 1");
 }
 func collidingBoundary() {
-    return buildWith([field("a", "pre --XYZ post")], "XYZ");
+    return buildBoundary([field("a", "pre --XYZ post")], "XYZ");
 }
 # An explicit boundary must be RFC 2046-shaped and must not occur in the data.
 func testBuildWithChecksBoundary() {
     testing.assertThrows("badBoundary", "multipart");
     testing.assertThrows("collidingBoundary", "multipart");
-    def ok as Built init buildWith([field("a", "b")], "simple-boundary");
+    def ok as Built init buildBoundary([field("a", "b")], "simple-boundary");
     testing.assertEqual($ok.contentType, "multipart/form-data; boundary=simple-boundary");
 }
 
 # A boundary that is no RFC 2045 token goes out quoted, and parses back.
 func testBuildWithQuotesNonTokenBoundary() {
-    def b as Built init buildWith([field("a", "b")], "x y:z=1");
+    def b as Built init buildBoundary([field("a", "b")], "x y:z=1");
     testing.assertEqual($b.contentType, 'multipart/form-data; boundary="x y:z=1"');
     def back as list of Part init parse($b.contentType, $b.body);
     testing.assertEqual(text($back[0]), "b");

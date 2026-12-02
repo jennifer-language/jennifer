@@ -141,12 +141,20 @@ func stripLines(s as string) {
 }
 
 /**
- * Build a form body with an explicit boundary (deterministic).
+ * Build a form body with an explicit boundary (deterministic: tests,
+ * reproducible output). A boundary that is not an RFC 2045 token is quoted in
+ * the Content-Type.
  * @param parts {list of Part} the parts
- * @param boundary {string} the boundary token (must not occur in any part body)
+ * @param boundary {string} the boundary token: RFC 2046, 1-70 of
+ *   0-9 A-Z a-z '()+_,-./:=? and space, not ending in a space, and not inside
+ *   any part's data
  * @return {Built} the Content-Type and encoded body
+ * @throws {Error} kind `"multipart"` on an invalid boundary or one that occurs
+ *   in a part's data
+ * @example
+ * def form as multipart.Built init multipart.buildBoundary($parts, "----Fixed");
  */
-export func buildWith(parts as list of Part, boundary as string) {
+export func buildBoundary(parts as list of Part, boundary as string) {
     # RFC 2046 5.1.1: 1-70 characters from a safe set, not ending in a space. A
     # CR / LF or quote would corrupt the Content-Type header.
     if (not regex.matches(BOUNDARY_RE, $boundary)) {
@@ -192,12 +200,24 @@ export func buildWith(parts as list of Part, boundary as string) {
 }
 
 /**
+ * Build a form body with an explicit boundary.
+ * @param parts {list of Part} the parts
+ * @param boundary {string} the boundary token (must not occur in any part body)
+ * @return {Built} the Content-Type and encoded body
+ * @throws {Error} kind `"multipart"` as buildBoundary
+ * @deprecated use `multipart.buildBoundary`; removed in 0.30.0
+ */
+export func buildWith(parts as list of Part, boundary as string) {
+    return buildBoundary($parts, $boundary);
+}
+
+/**
  * Build a form body with a fresh random boundary.
  * @param parts {list of Part} the parts
  * @return {Built} the Content-Type and encoded body
  */
 export func build(parts as list of Part) {
-    return buildWith($parts, generateBoundary());
+    return buildBoundary($parts, generateBoundary());
 }
 
 # --- parse (exported) -------------------------------------------------------

@@ -664,7 +664,7 @@ def parts as list of multipart.Part init [
     multipart.field("name", "Jane Doe"),
     multipart.file("doc", "a.txt", "text/plain", encoding.encode("utf-8", "hello"))
 ];
-def form as multipart.Built init multipart.buildWith($parts, "TESTBND");
+def form as multipart.Built init multipart.buildBoundary($parts, "TESTBND");
 def h as map of string to string init {};
 def resp as http.Response init http.post($base + "/upload", $form.contentType, encoding.decode("utf-8", $form.body), $h);
 testing.assertEqual($resp.body, "field:name=Jane Doe;file:doc=a.txt(5);");
