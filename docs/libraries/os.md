@@ -146,17 +146,10 @@ character-device mode bit - correct for a pty, but a `/dev/null` redirect reads
 
 ### Flag inspection
 
-`os.hasFlag` and `os.flag` are deprecated (see [Deprecated](#deprecated)): parse
-`os.ARGS` with the [`args`](../modules/args.md) module.
-
-| Deprecated | With `args` |
-| --- | --- |
-| `os.hasFlag("--verbose")` | `$p = args.boolFlag($p, "verbose", "v", "...");`, then `args.asBool($r, "verbose")` |
-| `os.flag("--port")` (`""` when absent) | `$p = args.flag($p, "port", "p", "8080", "...");`, then `args.asString($r, "port")` |
-
-`args` also reads `--port=8080` (which `os.flag` returned as `""`), combined
-short flags, repeated flags and subcommands, and throws `"args"` for an
-unknown flag, where `os.hasFlag` ignored it.
+`os` has no flag parser: parse `os.ARGS` with the
+[`args`](../modules/args.md) module. It reads `--port=8080`, combined short
+flags, repeated flags and subcommands, and throws `"args"` for an unknown
+flag.
 
 ```jennifer
 use io;
@@ -450,12 +443,12 @@ follows the same pattern.
 
 | Kind | Raised for |
 |---|---|
-| `"os"` | text that is not valid UTF-8: a child's captured stdout or stderr in `os.run` / `os.wait`, an environment variable in `os.getEnv`, an argument when `os.ARGS` is read (and the value `os.flag` returns) |
+| `"os"` | text that is not valid UTF-8: a child's captured stdout or stderr in `os.run` / `os.wait`, an environment variable in `os.getEnv`, an argument when `os.ARGS` is read |
 | `"limit"` | too many live child processes from `os.spawn` / `spawnWith` |
 | `"timeout"` | `os.waitTimeout` / `waitBytesTimeout`: the process did not exit within `ms` (it keeps running) |
 | `"cancelled"` | `task.cancel` of a task blocked in `os.waitTimeout` / `waitBytesTimeout` |
 | `"closed"` | a released process handle (or one never spawned) passed to `os.wait`, `waitTimeout`, `poll`, `kill` or `signal`; `os.release` of it returns `false` |
-| `"runtime"` | a program that cannot be started, any other operating-system failure, and misuse: a wrong argument, an unknown option, signal or stream name, a `dir` that is missing or not a directory, a bad `env` name or value, `group` or a signal not available on the platform, `ms` negative or above 9,223,372,036,854 |
+| `"runtime"` | a program that cannot be started, any other operating-system failure, and misuse: a wrong argument, an unknown signal or stream name, a `dir` that is missing or not a directory, a bad `env` name or value, `group` or a signal not available on the platform, `ms` negative or above 9,223,372,036,854 |
 
 ## Constants
 
@@ -484,16 +477,5 @@ arguments.
 
 Interpreter identity constants (`VERSION`, `BUILD`) live in
 [`meta`](meta.md).
-
-## Deprecated
-
-Each still works and is removed in 0.29.0; `jennifer lint` reports a call
-(L301).
-
-| Deprecated | Use instead |
-| --- | --- |
-| `os.hasFlag(name)` | the [`args`](../modules/args.md) module: `args.boolFlag`, then `args.asBool` (see [Flag inspection](#flag-inspection)) |
-| `os.flag(name)` | the `args` module: `args.flag`, then `args.asString` |
-| `os.spawn(argv, options)` (the options map) | `os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})`; the map's `"stdout"` / `"stderr"` values are the fields' |
 
 See also: [meta.md](meta.md), [../user-guide/index.md](../user-guide/index.md), [../user-guide/imports.md](../user-guide/imports.md), [../user-guide/style-guide.md](../user-guide/style-guide.md), [index.md](index.md).

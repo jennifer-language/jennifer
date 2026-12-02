@@ -10,7 +10,7 @@
 // `waitBytes` / `poll` / `kill` / `release`) live in exec.go; signal polling in signal_unix.go.
 //
 // Everything here is namespaced - the user writes `os.PLATFORM`,
-// `os.getEnv("HOME")`, `os.hasFlag("--verbose")`, etc. None of these
+// `os.getEnv("HOME")`, `os.ARGS`, etc. None of these
 // names are reachable bare.
 //
 // The Go package is named oslib to avoid colliding with Go's standard
@@ -63,8 +63,6 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "setEnv", setEnvFn)
 	in.RegisterNamespaced(LibraryName, "unsetEnv", unsetEnvFn)
 	in.RegisterNamespaced(LibraryName, "hasEnv", hasEnvFn)
-	in.RegisterNamespaced(LibraryName, "hasFlag", hasFlagFn)
-	in.RegisterNamespaced(LibraryName, "flag", flagFn)
 	in.RegisterNamespaced(LibraryName, "run", runFn)
 	in.RegisterNamespaced(LibraryName, "runBytes", runBytesFn)
 	in.RegisterNamespaced(LibraryName, "spawn", spawnFn)
@@ -257,27 +255,6 @@ func hasEnvFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	return interpreter.BoolVal(ok), nil
 }
 
-// hasFlagFn (deprecated, M29.48: the args module) returns true if `name` appears anywhere in `os.ARGS` as an
-// exact-match element. Useful for the "did the user pass `--verbose`?"
-// pattern. Exact-match only: `--port=8080` does NOT satisfy
-// `os.hasFlag("--port")` - that form is deliberately not supported
-// here because real flag parsing belongs to a future `cli` library.
-func hasFlagFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.hasFlag expects 1 argument, got %d", len(args))
-	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.hasFlag: flag name must be string, got %s", args[0].Kind)
-	}
-	name := args[0].Str()
-	for _, a := range argvSource() {
-		if a == name {
-			return interpreter.BoolVal(true), nil
-		}
-	}
-	return interpreter.BoolVal(false), nil
-}
-
 // isTerminalFn implements `os.isTerminal(stream) -> bool`: is the named
 // standard stream ("stdout" / "stderr" / "stdin") an interactive terminal? The
 // default binary answers the real question via golang.org/x/term (already a
@@ -349,36 +326,8 @@ func tempDirFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	return interpreter.StringVal(stdos.TempDir()), nil
 }
 
-// flagFn (deprecated, M29.48: the args module) returns the argument that immediately follows `name` in
-// `os.ARGS`, or `""` if `name` is absent or appears only at the end of
-// the argv. Like `os.getEnv`, missing values are an empty string
-// rather than an error so callers can compare against `""`. The
-// `--foo=bar` syntax is not parsed here; callers who need it write
-// `os.flag("--foo=bar")` (string-search the whole element) or reach
-// for a future `cli` library.
-func flagFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.flag expects 1 argument, got %d", len(args))
-	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.flag: flag name must be string, got %s", args[0].Kind)
-	}
-	name := args[0].Str()
-	argv := argvSource()
-	for i, a := range argv {
-		if a == name && i+1 < len(argv) {
-			if off := limits.InvalidUTF8At(argv[i+1]); off >= 0 {
-				return interpreter.Null(), dataerr.New(dataKind, "os.flag: argument %d: invalid UTF-8 at byte %d", i+1, off)
-			}
-			return interpreter.StringVal(argv[i+1]), nil
-		}
-	}
-	return interpreter.StringVal(""), nil
-}
-
-// argvSource returns the slice both hasFlag and flag should scan: the
-// user-args set by SetUserArgs when present, the interpreter binary's
-// own argv otherwise.
+// argvSource returns the arguments os.ARGS reads: the user-args set by
+// SetUserArgs when present, the interpreter binary's own argv otherwise.
 func argvSource() []string {
 	if userArgs != nil {
 		return userArgs

@@ -320,34 +320,6 @@ func runCommand(fnName string, args []interpreter.Value, asBytes bool) (interpre
 	return result(exitCode(cmd.ProcessState))
 }
 
-// spawnOptions reads os.spawn's options map: only the keys "stdout" and
-// "stderr", each with a string value. A missing key is "" (capture).
-func spawnOptions(fn string, opts interpreter.Value) (stdout, stderr string, err error) {
-	if opts.Kind != interpreter.KindMap {
-		return "", "", nil
-	}
-	for _, e := range opts.Map() {
-		if e.Key.Kind != interpreter.KindString {
-			return "", "", fmt.Errorf("%s: option keys must be strings, got %s", fn, e.Key.Kind)
-		}
-		if e.Key.Str() != "stdout" && e.Key.Str() != "stderr" {
-			return "", "", fmt.Errorf("%s: unknown option %q; known: stdout, stderr", fn, e.Key.Str())
-		}
-		if e.Value.Kind != interpreter.KindString {
-			return "", "", fmt.Errorf("%s: option %q must be a string, got %s", fn, e.Key.Str(), e.Value.Kind)
-		}
-		if err := checkSpawnMode(fn, e.Key.Str(), e.Value.Str()); err != nil {
-			return "", "", err
-		}
-		if e.Key.Str() == "stdout" {
-			stdout = e.Value.Str()
-		} else {
-			stderr = e.Value.Str()
-		}
-	}
-	return stdout, stderr, nil
-}
-
 // checkSpawnMode accepts the stream keywords and a file path (isSpawnPath).
 func checkSpawnMode(fn, which, mode string) error {
 	switch mode {
@@ -406,39 +378,26 @@ func sameSpawnFile(f *stdos.File, path string) bool {
 	return err == nil && stdos.SameFile(a, b)
 }
 
-// spawnFn implements `os.spawn(argv[, options]) -> os.Process`. Non-blocking:
-// starts the child and returns immediately with a handle. A background goroutine
-// calls cmd.Wait() and records the result; `os.wait` / `os.poll` consult it.
-// `options` is a `map of string to string` with optional "stdout" / "stderr"
-// keys, each "capture" (default; returned by os.wait), "inherit" (the parent's
-// stream, so a child's diagnostics appear live), "discard", or a file path
-// containing a separator. Any other key or mode is an error.
-//
-// The options map is deprecated (lint L301, removed in 0.29.0): os.spawnWith
-// takes the same modes in an os.SpawnOptions struct.
+// spawnFn implements `os.spawn(argv) -> os.Process`. Non-blocking: starts the
+// child and returns immediately with a handle, capturing both streams. A
+// background goroutine calls cmd.Wait() and records the result; `os.wait` /
+// `os.poll` consult it. An options argument is refused, naming os.spawnWith,
+// which takes the stream modes in an os.SpawnOptions.
 func spawnFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	if len(args) == 2 {
+		return interpreter.Null(), errors.New("os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})")
+	}
 	if !execSupported() {
 		return interpreter.Null(), execUnsupportedErr("os.spawn")
 	}
-	if len(args) < 1 || len(args) > 2 {
-		return interpreter.Null(), fmt.Errorf("os.spawn expects 1 or 2 arguments (argv list[, options map]), got %d", len(args))
+	if len(args) != 1 {
+		return interpreter.Null(), fmt.Errorf("os.spawn expects 1 argument (argv list), got %d", len(args))
 	}
 	argv, err := argvFromList("os.spawn", args[0])
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	var opts interpreter.Value
-	if len(args) == 2 {
-		if args[1].Kind != interpreter.KindMap {
-			return interpreter.Null(), fmt.Errorf("os.spawn: options must be a map of string to string, got %s", args[1].Kind)
-		}
-		opts = args[1]
-	}
-	outMode, errMode, err := spawnOptions("os.spawn", opts)
-	if err != nil {
-		return interpreter.Null(), err
-	}
-	return spawnProcess("os.spawn", argv, spawnConfig{outMode: outMode, errMode: errMode})
+	return spawnProcess("os.spawn", argv, spawnConfig{})
 }
 
 // spawnConfig is what os.spawn / os.spawnWith hand spawnProcess: each stream's

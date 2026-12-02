@@ -7,9 +7,8 @@
  * `argparse` plus the features an argparse user misses immediately: typed flags
  * (long + short), defaults, required args, `choices`, `count` / `append` actions,
  * positionals with `nargs`, subcommands, and `--version`. It is the structured
- * layer over `os.ARGS`, replacing the deprecated `os.hasFlag` / `os.flag`. Pure
- * Jennifer over `strings` + `convert` + `lists` + `maps`, so it runs on **both
- * binaries**.
+ * layer over `os.ARGS`. Pure Jennifer over `strings` + `convert` + `lists` +
+ * `maps`, so it runs on **both binaries**.
  *
  * Build a value-semantic `Parser` with the copy-returning builder pattern
  * (`args.parser` then `args.flag` / `args.intFlag` / `args.positional` / ...),

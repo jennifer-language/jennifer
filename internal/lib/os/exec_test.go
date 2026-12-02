@@ -491,7 +491,8 @@ func TestRunReturnsPromptlyWhenChildBackgrounds(t *testing.T) {
 	}
 }
 
-// optsMap builds a `map of string to string` Value for os.spawn options.
+// optsMap builds a `map of string to string` Value, the options shape
+// os.spawn and os.spawnWith refuse.
 func optsMap(kv ...string) interpreter.Value {
 	var entries []interpreter.MapEntry
 	for i := 0; i+1 < len(kv); i += 2 {
@@ -547,7 +548,7 @@ func TestSpawnExposesRealPidAndHandle(t *testing.T) {
 	_, _ = waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
 }
 
-// The stdout / stderr options route each stream: capture (default, returned by
+// The stdout / stderr fields of os.SpawnOptions route each stream: capture (default, returned by
 // os.wait), discard (dropped), and a file path (written to the file).
 func TestSpawnStreamModes(t *testing.T) {
 	skipIfNotLinux(t)
@@ -565,7 +566,7 @@ func TestSpawnStreamModes(t *testing.T) {
 	}
 
 	// discard: os.wait returns empty for the discarded streams.
-	p, _ = spawnFn(bctx, []interpreter.Value{prog(), optsMap("stdout", "discard", "stderr", "discard")})
+	p, _ = spawnWithFn(bctx, []interpreter.Value{prog(), spawnOpts("discard", "discard")})
 	r, _ = waitFn(bctx, []interpreter.Value{p})
 	if resultField(r, "stdout") != "" || resultField(r, "stderr") != "" {
 		t.Errorf("discard should drop both: out=%q err=%q", resultField(r, "stdout"), resultField(r, "stderr"))
@@ -573,7 +574,7 @@ func TestSpawnStreamModes(t *testing.T) {
 
 	// file: the stream is written to the file; os.wait's field is empty.
 	logPath := t.TempDir() + "/err.log"
-	p, _ = spawnFn(bctx, []interpreter.Value{prog(), optsMap("stderr", logPath)})
+	p, _ = spawnWithFn(bctx, []interpreter.Value{prog(), spawnOpts("", logPath)})
 	r, _ = waitFn(bctx, []interpreter.Value{p})
 	if resultField(r, "stderr") != "" {
 		t.Errorf("file-redirected stderr should be empty in the Result, got %q", resultField(r, "stderr"))
@@ -588,12 +589,12 @@ func TestSpawnStreamModes(t *testing.T) {
 func TestSpawnBadOptions(t *testing.T) {
 	skipIfNotLinux(t)
 	bctx := interpreter.BuiltinCtx{}
-	// options that are not a map
-	if _, err := spawnFn(bctx, []interpreter.Value{stringList("true"), interpreter.IntVal(1)}); err == nil {
-		t.Error("non-map options should error")
+	// options that are not an os.SpawnOptions
+	if _, err := spawnWithFn(bctx, []interpreter.Value{stringList("true"), interpreter.IntVal(1)}); err == nil {
+		t.Error("non-struct options should error")
 	}
 	// a redirect path that cannot be created
-	if _, err := spawnFn(bctx, []interpreter.Value{stringList("true"), optsMap("stdout", "/no/such/dir/xyz.log")}); err == nil {
+	if _, err := spawnWithFn(bctx, []interpreter.Value{stringList("true"), spawnOpts("/no/such/dir/xyz.log", "")}); err == nil {
 		t.Error("an unwritable redirect path should error")
 	}
 }

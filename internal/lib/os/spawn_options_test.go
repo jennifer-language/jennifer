@@ -22,23 +22,23 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdos.Chdir(wd)
-	_, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), optsMap("stdout", "inhert")})
-	if err == nil || !strings.HasPrefix(err.Error(), `os.spawn: unknown stdout mode "inhert"`) {
+	_, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), spawnOpts("inhert", "")})
+	if err == nil || !strings.HasPrefix(err.Error(), `os.spawnWith: unknown stdout mode "inhert"`) {
 		t.Fatalf("err %v", err)
 	}
 	if _, serr := stdos.Stat(filepath.Join(dir, "inhert")); serr == nil {
 		t.Fatal("the typo created a file")
 	}
 	// A bad stderr mode is reported before stdout's file is created.
-	_, err = spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), optsMap("stdout", "./out.log", "stderr", "discrad")})
-	if err == nil || !strings.HasPrefix(err.Error(), `os.spawn: unknown stderr mode "discrad"`) {
+	_, err = spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), spawnOpts("./out.log", "discrad")})
+	if err == nil || !strings.HasPrefix(err.Error(), `os.spawnWith: unknown stderr mode "discrad"`) {
 		t.Fatalf("err %v", err)
 	}
 	if _, serr := stdos.Stat(filepath.Join(dir, "out.log")); serr == nil {
 		t.Fatal("stdout file created despite the stderr error")
 	}
 	// "./name" is the explicit form for a file in the working directory.
-	p, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("echo", "hi"), optsMap("stdout", "./capture")})
+	p, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("echo", "hi"), spawnOpts("./capture", "")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,25 +48,26 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 	}
 }
 
-// TestSpawnUnknownOption: unknown keys and non-string values are errors, not
-// silently ignored (which fell back to capture).
-func TestSpawnUnknownOption(t *testing.T) {
+// TestSpawnRefusesOptions: the options map removed in 0.29.0 (or any second
+// argument) is refused, naming os.spawnWith, and starts no process.
+func TestSpawnRefusesOptions(t *testing.T) {
 	skipIfNotLinux(t)
-	bad := []struct {
-		opts interpreter.Value
-		want string
-	}{
-		{optsMap("stdOut", "discard"), `os.spawn: unknown option "stdOut"; known: stdout, stderr`},
-		{optsMap("stdin", "discard"), `os.spawn: unknown option "stdin"`},
-		{interpreter.GenericMapVal([]interpreter.MapEntry{
-			{Key: interpreter.StringVal("stdout"), Value: interpreter.IntVal(1)},
-		}), `os.spawn: option "stdout" must be a string, got int`},
-	}
-	for _, c := range bad {
-		_, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), c.opts})
-		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
-			t.Errorf("err %v, want prefix %q", err, c.want)
+	dir := t.TempDir()
+	log := filepath.Join(dir, "out.log")
+	const want = "os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})"
+	for _, opts := range []interpreter.Value{
+		optsMap("stdout", log),
+		optsMap(),
+		interpreter.IntVal(1),
+		spawnOpts("discard", ""),
+	} {
+		_, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), opts})
+		if err == nil || err.Error() != want {
+			t.Errorf("err %v, want %q", err, want)
 		}
+	}
+	if _, serr := stdos.Stat(log); serr == nil {
+		t.Fatal("a refused spawn created its redirect file")
 	}
 }
 
@@ -76,9 +77,9 @@ func TestSpawnSameFileForBothStreams(t *testing.T) {
 	skipIfNotLinux(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "x.log")
-	p, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	p, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{
 		stringList("sh", "-c", "echo OUT-LINE-ONE; echo ERR >&2; echo OUT-LINE-TWO"),
-		optsMap("stdout", log, "stderr", dir+"/./x.log"),
+		spawnOpts(log, dir+"/./x.log"),
 	})
 	if err != nil {
 		t.Fatal(err)

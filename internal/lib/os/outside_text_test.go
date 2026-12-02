@@ -90,9 +90,4 @@ f();
 	if err != nil || out != "é 2" {
 		t.Fatalf("valid args: %q %v", out, err)
 	}
-	// os.flag validates the value it returns.
-	_, err = runOS(t, []string{"prog.j", "--name", "\xc3"}, `use os; os.flag("--name");`)
-	if err == nil || !strings.Contains(err.Error(), "os.flag: argument 2: invalid UTF-8 at byte 0") {
-		t.Fatalf("os.flag: %v", err)
-	}
 }
