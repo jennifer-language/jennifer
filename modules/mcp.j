@@ -761,7 +761,7 @@ func encodeError(id as json.Value, code as int, message as string) {
 # --- client (exported) ---------------------------------------------
 
 /**
- * An MCP client. Over HTTP (`connect` / `connectWith`) it wraps a
+ * An MCP client. Over HTTP (`connect` / `connectHeaders`) it wraps a
  * `jsonrpc.Client`; over stdio (`connectStdio`) it holds the server's `argv` and
  * drives it as a subprocess. The same call surface (`initialize` / `listTools` /
  * `callTool` / ...) works for both transports.
@@ -796,20 +796,36 @@ export func connect(endpoint as string) {
 }
 
 /**
- * Connect to a remote MCP server with extra request headers (auth, ...).
+ * Connect to a remote MCP server with extra request headers (auth, ...). An
+ * `Authorization` header over plain `http://` to a non-loopback host is
+ * refused at the first request unless `allowInsecureHttp` is set.
  * @param endpoint {string} the MCP endpoint URL
  * @param headers {map of string to string} headers sent with every request
  * @return {Client} a configured client
+ * @example
+ * def c as mcp.Client init mcp.connectHeaders(
+ *     "https://mcp.example/mcp", {"Authorization": "Bearer " + $token});
  */
-export func connectWith(endpoint as string, headers as map of string to string) {
+export func connectHeaders(endpoint as string, headers as map of string to string) {
     def noArgv as list of string init [];
     return Client{
-        rpc: jsonrpc.clientWith($endpoint, $headers),
+        rpc: jsonrpc.clientHeaders($endpoint, $headers),
         argv: $noArgv,
         isStdio: false,
         allowInsecureHttp: false,
         stdioTimeoutMs: 0
     };
+}
+
+/**
+ * `connect` with extra request headers.
+ * @param endpoint {string} the MCP endpoint URL
+ * @param headers {map of string to string} headers sent with every request
+ * @return {Client} a configured client
+ * @deprecated use `mcp.connectHeaders`; removed in 0.30.0
+ */
+export func connectWith(endpoint as string, headers as map of string to string) {
+    return connectHeaders($endpoint, $headers);
 }
 
 /**

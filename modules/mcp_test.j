@@ -661,10 +661,16 @@ func testHttpEventStreamWithoutResponse() {
     net.close($l);
 }
 
+# The deprecated connectWith builds the same client as connectHeaders.
+func testConnectWithDeprecatedStillWorks() {
+    def h as map of string to string init {"X-Trace": "1"};
+    testing.assertEqual(connectWith("http://h/mcp", $h), connectHeaders("http://h/mcp", $h));
+}
+
 # A bearer token to a non-loopback http:// endpoint is refused before any
 # connection (192.0.2.1 is TEST-NET); allowInsecureHttp lets it through.
 func testCredentialsNeedHttps() {
-    def c as Client init connectWith("http://192.0.2.1/mcp", {"Authorization": "Bearer t"});
+    def c as Client init connectHeaders("http://192.0.2.1/mcp", {"Authorization": "Bearer t"});
     for (def op in ["initialize", "list"]) {
         try {
             if ($op == "initialize") {
@@ -679,7 +685,7 @@ func testCredentialsNeedHttps() {
             testing.assertEqual($re.reason, "insecure");
         }
     }
-    def lan as Client init connectWith("http://host.invalid/mcp", {"Authorization": "Bearer t"});
+    def lan as Client init connectHeaders("http://host.invalid/mcp", {"Authorization": "Bearer t"});
     $lan.allowInsecureHttp = true;
     try {
         listTools($lan);

@@ -183,7 +183,7 @@ an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
 before connecting. For plain HTTP on a trusted LAN, set `allowInsecureHttp`:
 
 ```jennifer
-def lan as mcp.Client init mcp.connectWith(
+def lan as mcp.Client init mcp.connectHeaders(
     "http://mcp.home.lan/mcp", {"Authorization": "Bearer " + $token});
 $lan.allowInsecureHttp = true;
 ```
@@ -212,7 +212,7 @@ struct mcp.Client {
 | Call | Returns | |
 | ---- | ------- | - |
 | `mcp.connect(endpoint)` | `Client` | bind to an MCP endpoint URL (HTTP) |
-| `mcp.connectWith(endpoint, headers)` | `Client` | HTTP, with extra request headers (auth, ...) |
+| `mcp.connectHeaders(endpoint, headers)` | `Client` | HTTP, with extra request headers (auth, ...) |
 | `mcp.connectStdio(argv)` | `Client` | launch an MCP server subprocess and talk to it over stdio (needs a POSIX `/bin/sh`) |
 | `mcp.initialize(client)` | `json.Value` | run the `initialize` handshake (and send the required `notifications/initialized` on success); returns the server's result |
 | `mcp.listTools(client)` | `json.Value` | the `tools` array |
@@ -263,6 +263,14 @@ io.printf("isError=%t text=%s\n",
   raw Jennifer `list` / `map` / struct is not coerced - build a `json.Value`
   result explicitly. There is no structured (non-text) tool content and no
   resource subscription.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `mcp.connectWith(endpoint, headers)` | `mcp.connectHeaders` | 0.30.0 |
 
 ## See also
 
