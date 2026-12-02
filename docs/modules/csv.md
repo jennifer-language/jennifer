@@ -27,26 +27,24 @@ Runnable: [`examples/modules/csv_demo.j`](https://github.com/jennifer-language/j
 | Call                              | Returns                          | Notes                                                                        |
 | --------------------------------- | -------------------------------- | ---------------------------------------------------------------------------- |
 | `csv.parse(s)`                    | `list of list of string`         | Parse standard comma-delimited CSV into rows of fields.                      |
-| `csv.parseWith(s, delim)`         | `list of list of string`         | Same, with a single-character delimiter (`"\t"` for TSV).                    |
 | `csv.format(rows)`                | `string`                         | Encode rows as comma-delimited CSV; quotes fields that need it. **Unsafe for spreadsheets** (see below). |
-| `csv.formatWith(rows, delim)`     | `string`                         | Same, with a single-character delimiter.                                     |
 | `csv.formatSafe(rows)`            | `string`                         | Like `format`, but neutralises spreadsheet formula injection. The export-to-spreadsheet path. |
-| `csv.formatSafeWith(rows, delim)` | `string`                         | Like `formatWith`, injection-neutralised.                                    |
-| `csv.dialect(delim)`              | `csv.Dialect`                    | A dialect with the given delimiter and defaults (quote `"`, no comment, no trim, width 0). |
-| `csv.parseDialect(text, d)`       | `list of list of string`         | Parse under a `csv.Dialect` (custom quote, comment-line skip, trim, record width). |
-| `csv.formatDialect(rows, d)`      | `string`                         | Format under a `csv.Dialect` (custom delimiter, quote and width).            |
+| `csv.dialect(delim)`              | `csv.Dialect`                    | A dialect with the given delimiter and defaults (quote `"`, no comment, no trim, width 0); `csv.dialect("\t")` for TSV. |
+| `csv.parseDialect(text, d)`       | `list of list of string`         | Parse under a `csv.Dialect` (delimiter, quote, comment-line skip, trim, record width). |
+| `csv.formatDialect(rows, d)`      | `string`                         | Format under a `csv.Dialect` (delimiter, quote and width).                   |
+| `csv.formatSafeDialect(rows, d)`  | `string`                         | Like `formatDialect`, injection-neutralised.                                 |
 | `csv.toRecords(rows)`             | `list of map of string to string`| Treat row 0 as a header; map each later row to a header-keyed record.        |
 | `csv.fromRecords(header, records)`| `list of list of string`         | Inverse: a header row followed by one row per record, in `header` order.     |
-| `csv.reader(file)` / `readerWith(file, delim)` | `csv.Reader`        | Wrap an open read-mode `fs.File` as a streaming reader.                      |
+| `csv.reader(file)` / `readerDialect(file, d)` | `csv.Reader`         | Wrap an open read-mode `fs.File` as a streaming reader.                      |
 | `csv.readRow(reader)`             | `list of string`                 | Read the next record, as `parse` would; `[]` once none is left.              |
 | `csv.readerEof(reader)`           | `bool`                           | True once no further record remains; loop `while (not readerEof($r))`.       |
-| `csv.writer(file)` / `writerWith(file, delim)` | `csv.Writer`        | Wrap an open write/append-mode `fs.File` as a streaming writer.              |
+| `csv.writer(file)` / `writerDialect(file, d)` | `csv.Writer`         | Wrap an open write/append-mode `fs.File` as a streaming writer.              |
 | `csv.writeRow(writer, fields)`    | `null`                           | Append one quoted-as-needed record terminated by CRLF.                       |
 | `csv.closeReader(reader)` / `closeWriter(writer)` | `null`         | Close the underlying file handle.                                            |
 
 ## Parsing (RFC 4180)
 
-`parse` and `parseWith` implement the [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)
+`parse` and `parseDialect` implement the [RFC 4180](https://www.rfc-editor.org/rfc/rfc4180)
 rules:
 
 - Fields are separated by the delimiter (a comma by default); records by
@@ -89,7 +87,7 @@ def rows as list of list of string init csv.parse("\"Smith, J\",\"said \"\"hi\"\
 
 ## Formatting
 
-`format` / `formatWith` are the inverse. A field is quoted only when it
+`format` / `formatDialect` are the inverse. A field is quoted only when it
 carries the delimiter, a quote, or a line break; embedded quotes double.
 Records are joined with `CRLF` (RFC 4180) and **no trailing line break**, so
 `parse(format(rows))` returns the rows:
@@ -114,7 +112,7 @@ io.printf("%s\n", csv.format($rows));
 
 ## Spreadsheet formula injection (use `formatSafe`)
 
-**`format` / `formatWith` are UNSAFE for a CSV that a spreadsheet will
+**`format` / `formatDialect` are UNSAFE for a CSV that a spreadsheet will
 open.** RFC 4180 quoting does not stop CSV formula injection
 ([CWE-1236](https://cwe.mitre.org/data/definitions/1236.html)): a field
 whose first character is `=`, `+`, `-`, `@`, a tab (`0x09`), or a CR
@@ -122,7 +120,7 @@ whose first character is `=`, `+`, `-`, `@`, a tab (`0x09`), or a CR
 import, so a value like `=SUM(...)`, or a payload like
 `=cmd|'/c calc'!A1`, executes in the victim's spreadsheet.
 
-`formatSafe` / `formatSafeWith` behave like `format` / `formatWith` but,
+`formatSafe` / `formatSafeDialect` behave like `format` / `formatDialect` but,
 before quoting, prefix any such field with a single apostrophe (`'`), which
 every major spreadsheet treats as "this cell is literal text":
 
@@ -181,7 +179,9 @@ def rows as list of list of string init csv.parseDialect("# note\n a ; b ;c", $d
 - On write, `formatDialect` quotes a field with surrounding whitespace when
   `trim` is set, and a record's first field starting with the `comment`
   prefix, so neither changes on the way back.
-- `parse` / `parseWith` / `format` / `formatWith` use `dialect(delim)`.
+- `parse` / `format` / `formatSafe` / `reader` / `writer` use `dialect(",")`.
+- `readerDialect` and `writerDialect` honour every field the same way, so a
+  streamed file reads and writes as `parseDialect` / `formatDialect` do.
 
 ## Streaming a large file
 
@@ -220,9 +220,12 @@ csv.closeWriter($w);
 - `writeRow` ends each record with `CRLF`, writes a lone empty field as `""`,
   and rejects a row with no fields or not as many as the first; nothing is
   written then.
-- `readerWith` / `writerWith` take a custom delimiter for streaming TSV.
+- `readerDialect` / `writerDialect` take a `csv.Dialect`, for streaming TSV
+  (`csv.dialect("\t")`) or any other dialect; every field is honoured: comment
+  lines are skipped where a record starts (and counted in error positions),
+  and `width` sets the rule `readRow` and `writeRow` check.
 - The `state` field of `Reader` and `Writer` is internal: build them with
-  `reader` / `readerWith` / `writer` / `writerWith`.
+  `reader` / `readerDialect` / `writer` / `writerDialect`.
 
 ## Header-keyed records
 
@@ -256,6 +259,18 @@ No type inference (numbers, booleans, dates): every field is a `string`,
 and the caller converts with `convert.toInt` / `convert.toFloat`. For
 whole-file work, read with `fs.readString` (or slurp stdin) and hand the
 text to `parse`.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `csv.parseWith(s, delim)` | `csv.parseDialect(s, csv.dialect(delim))` | 0.30.0 |
+| `csv.formatWith(rows, delim)` | `csv.formatDialect(rows, csv.dialect(delim))` | 0.30.0 |
+| `csv.formatSafeWith(rows, delim)` | `csv.formatSafeDialect(rows, csv.dialect(delim))` | 0.30.0 |
+| `csv.readerWith(file, delim)` | `csv.readerDialect(file, csv.dialect(delim))` | 0.30.0 |
+| `csv.writerWith(file, delim)` | `csv.writerDialect(file, csv.dialect(delim))` | 0.30.0 |
 
 ## See also
 

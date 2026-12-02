@@ -27,5 +27,5 @@ for (def rec in $recs) {
 io.printf("re-encoded first data row: %s\n", csv.format([$rows[1]]));
 
 # The delimiter is configurable: the same code reads TSV.
-def tsv as list of list of string init csv.parseWith("a\tb\tc", "\t");
+def tsv as list of list of string init csv.parseDialect("a\tb\tc", csv.dialect("\t"));
 io.printf("tsv fields: %d\n", len($tsv[0]));

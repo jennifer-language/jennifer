@@ -81,62 +81,65 @@ func checkChars(delim as string, quote as string) {
 # --- parse (exported) ----------------------------------------------
 
 /**
- * Parse CSV text with a single-character delimiter and return its rows, each a
- * list of string fields. A quoted field may hold the delimiter, line breaks and
- * doubled quotes; a blank line is a record with one empty field; an empty input
- * yields no rows. Every record must have as many fields as the first.
+ * Parse CSV text with a single-character delimiter.
  * @param s {string} the CSV text to parse
  * @param delim {string} the single-character field delimiter
  * @return {list of list of string} the parsed rows of fields
- * @throws {Error} kind `"csv"` on a bad delimiter, malformed quoting (with its
- *   line and column) or a record of a different width
+ * @throws {Error} kind `"csv"` as parseDialect
+ * @deprecated use `csv.parseDialect` with `csv.dialect(delim)`; removed in 0.30.0
  */
 export func parseWith(s as string, delim as string) {
-    return parseCore($s, dialect($delim), 1);
+    return parseDialect($s, dialect($delim));
 }
 
 /**
- * Parse standard comma-delimited CSV (see parseWith).
+ * Parse standard comma-delimited CSV and return its rows, each a list of string
+ * fields. A quoted field may hold the delimiter, line breaks and doubled
+ * quotes; a blank line is a record with one empty field; an empty input yields
+ * no rows. Every record must have as many fields as the first. For another
+ * delimiter (TSV), use `parseDialect` with `dialect(delim)`.
  * @param s {string} the CSV text to parse
  * @return {list of list of string} the parsed rows of fields
- * @throws {Error} kind `"csv"` as parseWith
+ * @throws {Error} kind `"csv"` on malformed quoting (with its line and column)
+ *   or a record of a different width
+ * @example
+ * def rows as list of list of string init csv.parse("a,b\n1,2");
  */
 export func parse(s as string) {
-    return parseWith($s, ",");
+    return parseDialect($s, dialect(","));
 }
 
 # --- format (exported) ---------------------------------------------
 
 /**
- * Join rows into text with a single-character delimiter, quoting each field as
- * needed. Records are separated by CRLF (RFC 4180) with no trailing line break.
- * A record that is one empty field is written `""`, so it reads back as a
+ * Join rows into text with a single-character delimiter.
+ * @param rows {list of list of string} the rows of fields to format
+ * @param delim {string} the single-character field delimiter
+ * @return {string} the formatted delimiter-separated text
+ * @throws {Error} kind `"csv"` as formatDialect
+ * @deprecated use `csv.formatDialect` with `csv.dialect(delim)`; removed in 0.30.0
+ */
+export func formatWith(rows as list of list of string, delim as string) {
+    return formatDialect($rows, dialect($delim));
+}
+
+/**
+ * Join rows into standard comma-delimited CSV, quoting each field as needed.
+ * Records are separated by CRLF (RFC 4180) with no trailing line break. A
+ * record that is one empty field is written `""`, so it reads back as a
  * record. Every row must have as many fields as the first, and at least one.
  *
  * **Not safe for a spreadsheet target.** A field beginning `= + - @` (or a tab /
  * CR) is a formula that Excel / Google Sheets will execute on open (CWE-1236). If
- * the output is opened as a spreadsheet, use `formatSafe` / `formatSafeWith`,
+ * the output is opened as a spreadsheet, use `formatSafe` / `formatSafeDialect`,
  * which neutralise such fields.
  * @param rows {list of list of string} the rows of fields to format
- * @param delim {string} the single-character field delimiter
- * @return {string} the formatted delimiter-separated text
- * @throws {Error} kind `"csv"` on a bad delimiter, a row with no fields, or rows
- *   of different widths
- */
-export func formatWith(rows as list of list of string, delim as string) {
-    return formatCore($rows, dialect($delim));
-}
-
-/**
- * Join rows into standard comma-delimited CSV. **Not safe for a spreadsheet
- * target** - use `formatSafe` when the output may be opened in Excel / Sheets
- * (see `formatWith` on the CWE-1236 formula-injection risk).
- * @param rows {list of list of string} the rows of fields to format
  * @return {string} the formatted comma-separated text
- * @throws {Error} kind `"csv"` as formatWith
+ * @throws {Error} kind `"csv"` on a row with no fields or rows of different
+ *   widths
  */
 export func format(rows as list of list of string) {
-    return formatWith($rows, ",");
+    return formatDialect($rows, dialect(","));
 }
 
 # --- header records (exported) -------------------------------------
@@ -242,16 +245,20 @@ func sanitizeField(s as string) {
 }
 
 /**
- * Like formatWith, but neutralises spreadsheet formula injection (CWE-1236)
+ * Like formatDialect, but neutralises spreadsheet formula injection (CWE-1236)
  * before quoting: any field whose first character is `=`, `+`, `-`, `@`, a tab,
  * or a CR is prefixed with a single apostrophe so Excel / Google Sheets import
- * it as literal text instead of executing it. Use this - not formatWith - for
- * any CSV a spreadsheet will open.
+ * it as literal text instead of executing it. Use this - not formatDialect -
+ * for any CSV a spreadsheet will open.
  * @param rows {list of list of string} the rows of fields to format
- * @param delim {string} the single-character field delimiter
+ * @param d {Dialect} the dialect
  * @return {string} the formatted, injection-neutralised text
+ * @throws {Error} kind `"csv"` on a bad dialect, a row with no fields, or a row
+ *   of the wrong width
+ * @example
+ * def tsv as string init csv.formatSafeDialect($rows, csv.dialect("\t"));
  */
-export func formatSafeWith(rows as list of list of string, delim as string) {
+export func formatSafeDialect(rows as list of list of string, d as Dialect) {
     def safe as list of list of string init [];
     for (def row in $rows) {
         def srow as list of string init [];
@@ -260,17 +267,31 @@ export func formatSafeWith(rows as list of list of string, delim as string) {
         }
         $safe[] = $srow;
     }
-    return formatWith($safe, $delim);
+    return formatCore($safe, $d);
 }
 
 /**
- * Injection-safe standard comma-delimited CSV (see formatSafeWith). The
+ * Injection-safe format with a single-character delimiter.
+ * @param rows {list of list of string} the rows of fields to format
+ * @param delim {string} the single-character field delimiter
+ * @return {string} the formatted, injection-neutralised text
+ * @throws {Error} kind `"csv"` as formatSafeDialect
+ * @deprecated use `csv.formatSafeDialect`; removed in 0.30.0
+ */
+export func formatSafeWith(rows as list of list of string, delim as string) {
+    return formatSafeDialect($rows, dialect($delim));
+}
+
+/**
+ * Injection-safe standard comma-delimited CSV (see formatSafeDialect). The
  * export-to-spreadsheet path; prefer it over format for spreadsheet targets.
  * @param rows {list of list of string} the rows of fields to format
  * @return {string} the formatted, injection-neutralised comma-separated text
+ * @throws {Error} kind `"csv"` on a row with no fields or rows of different
+ *   widths
  */
 export func formatSafe(rows as list of list of string) {
-    return formatSafeWith($rows, ",");
+    return formatSafeDialect($rows, dialect(","));
 }
 
 # --- dialects (exported) -------------------------------------------
@@ -676,7 +697,7 @@ func formatCore(rows as list of list of string, d as Dialect) {
 }
 
 /**
- * Format rows under a Dialect (delimiter, quote, width), like formatWith: CRLF
+ * Format rows under a Dialect (delimiter, quote, width), like format: CRLF
  * between records, no trailing line break. A field that trimming would change
  * and a first field starting with the comment prefix are quoted, so
  * parseDialect with the same dialect returns the rows.
@@ -711,15 +732,17 @@ def const READ_CHUNK as int init 4096;
  * A streaming CSV reader over an open `fs.File`, for tables too large to hold in
  * memory. The file and the read state are handles shared by every copy of the
  * reader, so successive `readRow` calls advance the same stream. Build it with
- * `reader` or `readerWith`.
+ * `reader` or `readerDialect`.
  * @field file {fs.File} the underlying open file handle
- * @field delim {string} the single-character field delimiter
+ * @field delim {string} the single-character field delimiter (the dialect's)
  * @field state {channel of ReadState} the read buffer and position (internal)
+ * @field dialect {Dialect} the dialect the records are read under
  */
 export def struct Reader {
     file as fs.File,
     delim as string,
-    state as channel of ReadState
+    state as channel of ReadState,
+    dialect as Dialect
 };
 
 /**
@@ -728,7 +751,30 @@ export def struct Reader {
  * @return {Reader} the reader
  */
 export func reader(file as fs.File) {
-    return readerWith($file, ",");
+    return readerDialect($file, dialect(","));
+}
+
+/**
+ * Wrap an open, read-mode `fs.File` as a streaming reader under a Dialect. The
+ * reader honours every field as `parseDialect` does: the delimiter and quote,
+ * comment lines (skipped where a record starts), trimming, and the width.
+ * @param file {fs.File} an open read-mode file handle
+ * @param d {Dialect} the dialect
+ * @return {Reader} the reader
+ * @throws {Error} kind `"csv"` on a bad dialect
+ * @example
+ * def r as csv.Reader init csv.readerDialect($f, csv.dialect("\t"));
+ */
+export func readerDialect(file as fs.File, d as Dialect) {
+    checkChars($d.delimiter, $d.quote);
+    checkWidth($d.width);
+    def width as int init 0;
+    if ($d.width > 0) {
+        $width = $d.width;
+    }
+    def state as channel of ReadState init channel.make(1);
+    channel.send($state, ReadState{buf: "", eof: false, width: $width, record: 0, line: 1});
+    return Reader{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
 }
 
 /**
@@ -738,12 +784,10 @@ export func reader(file as fs.File) {
  * @param delim {string} the single-character field delimiter
  * @return {Reader} the reader
  * @throws {Error} kind `"csv"` on a bad delimiter
+ * @deprecated use `csv.readerDialect`; removed in 0.30.0
  */
 export func readerWith(file as fs.File, delim as string) {
-    checkChars($delim, '"');
-    def state as channel of ReadState init channel.make(1);
-    channel.send($state, ReadState{buf: "", eof: false, width: 0, record: 0, line: 1});
-    return Reader{file: $file, delim: $delim, state: $state};
+    return readerDialect($file, dialect($delim));
 }
 
 # fill appends the file's next chunk to the buffer and notes its end.
@@ -791,13 +835,16 @@ def const Q_BROKEN as int init 4;
 
 # quoteState advances the quoting state over `seg`, a stretch of a record
 # without line breaks, by the rules scanRecords enforces: a quote opens a field
-# only at its start, and a closing quote is followed by the delimiter or the
-# line break. A line break ends the record unless the state is Q_OPEN; at
+# only at its start (after spaces and tabs when trimming), and a closing quote
+# is followed by the delimiter or the line break (or, when trimming, spaces and
+# tabs first). A line break ends the record unless the state is Q_OPEN; at
 # Q_BROKEN the reader stops there instead of reading on for a closing quote a
 # stray one never gets, and recordFields names the fault. Each stretch is
 # scanned once, so a quoted field over many lines stays linear.
-func quoteState(seg as string, delim as string, state as int) {
-    if (not strings.contains($seg, '"')) {
+func quoteState(seg as string, d as Dialect, state as int) {
+    def delim as string init $d.delimiter;
+    def quote as string init $d.quote;
+    if (not strings.contains($seg, $quote)) {
         if ($state == Q_OPEN) {
             return Q_OPEN;
         }
@@ -809,12 +856,14 @@ func quoteState(seg as string, delim as string, state as int) {
     def st as int init $state;
     for (def c in strings.chars($seg)) {
         if ($st == Q_OPEN) {
-            if ($c == '"') {
+            if ($c == $quote) {
                 $st = Q_CLOSED;
             }
         } elseif ($c == $delim) {
             $st = Q_START;
-        } elseif ($c == '"') {
+        } elseif ($d.trim and ($st == Q_START or $st == Q_CLOSED) and ($c == " " or $c == "\t")) {
+            continue; # spaces and tabs around a quoted field, when trimming
+        } elseif ($c == $quote) {
             if ($st == Q_START or $st == Q_CLOSED) {
                 $st = Q_OPEN; # an opening quote, or the second of an escaped pair
             } else {
@@ -837,10 +886,57 @@ def struct Take {
     found as bool
 };
 
+# breakEnd returns the index just past the line break at `pos` in the buffer
+# (CRLF counts as one), or -1 when there is none yet: no line break, or a CR
+# at the end of a buffer whose next chunk may hold its LF.
+func breakEnd(st as ReadState, pos as int) {
+    def size as int init len($st.buf);
+    if ($pos < 0 or ($pos == $size - 1 and not $st.eof and $st.buf[$pos..] == "\r")) {
+        return -1;
+    }
+    def next as int init $pos + 1;
+    if ($next < $size and $st.buf[$pos..$next + 1] == "\r\n") {
+        $next = $next + 1;
+    }
+    return $next;
+}
+
+# skipComments drops the comment lines at the start of the buffer, each with
+# its line break, reading more of the file as needed, and counts their lines.
+func skipComments(reader as Reader, st as ReadState) {
+    def comment as string init $reader.dialect.comment;
+    if ($comment == "") {
+        return $st;
+    }
+    while (true) {
+        if (len($st.buf) < len($comment) and not $st.eof and
+            strings.startsWith($comment, $st.buf)) {
+            $st = fill($reader.file, $st);
+            continue;
+        }
+        if (not strings.startsWith($st.buf, $comment)) {
+            return $st;
+        }
+        def next as int init breakEnd($st, lineBreak($st.buf, 0));
+        if ($next < 0) {
+            if (not $st.eof) {
+                $st = fill($reader.file, $st);
+                continue;
+            }
+            $st.buf = ""; # a comment line ends the file
+            return $st;
+        }
+        $st.buf = $st.buf[$next..];
+        $st.line = $st.line + 1;
+    }
+}
+
 # takeRecord cuts the next record off the buffer, reading more of the file
 # until a line break outside quotes, or the end of the file, ends it. A CR at
 # the end of the buffer waits for the next chunk, which may hold its LF.
+# Comment lines before the record are skipped first.
 func takeRecord(reader as Reader, st as ReadState) {
+    $st = skipComments($reader, $st);
     def from as int init 0; # where the next line break is searched from
     def quoting as int init Q_START; # the quoting state at `from`
     while (true) {
@@ -860,7 +956,7 @@ func takeRecord(reader as Reader, st as ReadState) {
             $st.buf = "";
             return Take{st: $st, text: $rest, found: true};
         }
-        $quoting = quoteState($st.buf[$from..$pos], $reader.delim, $quoting);
+        $quoting = quoteState($st.buf[$from..$pos], $reader.dialect, $quoting);
         if ($quoting == Q_OPEN) {
             $from = $pos + 1; # the line break is inside a quoted field
             continue;
@@ -878,17 +974,17 @@ func takeRecord(reader as Reader, st as ReadState) {
 # recordFields parses one record's text (no line break outside quotes); `line0`
 # is the line it starts on. An empty text is a record with one empty field. A
 # record without a CR goes to the native split first, as in parseCore.
-func recordFields(text as string, delim as string, line0 as int) {
+func recordFields(text as string, d as Dialect, line0 as int) {
     if ($text == "") {
         return [""];
     }
     if (not strings.contains($text, "\r")) {
-        def sp as FastSplit init splitRecord($text, $delim, '"', false);
+        def sp as FastSplit init splitRecord($text, $d.delimiter, $d.quote, $d.trim);
         if ($sp.ok) {
             return $sp.fields;
         }
     }
-    def rows as list of list of string init scanRecords($text, dialect($delim), $line0, false);
+    def rows as list of list of string init scanRecords($text, $d, $line0, false);
     if (len($rows) == 0) {
         return [""];
     }
@@ -899,7 +995,8 @@ func recordFields(text as string, delim as string, line0 as int) {
  * Read the next record from the reader and return its fields. A quoted field
  * may span lines; CRLF, LF and a bare CR end a record, as in `parse`, and a
  * blank line is a record with one empty field `[""]`. Every record must have as
- * many fields as the first. Returns `[]` once no record is left (guard the
+ * many fields as the dialect's width asks (by default the first's). Returns
+ * `[]` once no record is left (guard the
  * loop with `readerEof`). A malformed record is consumed before its error is
  * thrown, so a caller that catches it can read on.
  * @param reader {Reader} the reader
@@ -928,12 +1025,14 @@ export func readRow(reader as Reader) {
     def kind as string init "";
     def message as string init "";
     try {
-        $fields = recordFields($t.text, $reader.delim, $line);
-        if ($st.width == 0) {
-            $st.width = len($fields);
-        } elseif (len($fields) != $st.width) {
-            def got as int init len($fields);
-            fail("record {$st.record} has {$got} fields, expected {$st.width}");
+        $fields = recordFields($t.text, $reader.dialect, $line);
+        if ($reader.dialect.width >= 0) { # -1: any number of fields
+            if ($st.width == 0) {
+                $st.width = len($fields);
+            } elseif (len($fields) != $st.width) {
+                def got as int init len($fields);
+                fail("record {$st.record} has {$got} fields, expected {$st.width}");
+            }
         }
     } catch (e) {
         $kind = $e.kind;
@@ -953,9 +1052,12 @@ export func readRow(reader as Reader) {
  */
 export func readerEof(reader as Reader) {
     def st as ReadState init channel.recv($reader.state);
-    if ($st.buf == "" and not $st.eof) {
+    if ($st.buf == "" or $reader.dialect.comment != "") {
         try {
-            $st = fill($reader.file, $st);
+            if ($st.buf == "") {
+                $st = fill($reader.file, $st);
+            }
+            $st = skipComments($reader, $st);
         } catch (e) {
             channel.send($reader.state, $st);
             throw $e;
@@ -985,15 +1087,17 @@ def struct WriteState {
  * A streaming CSV writer over an open `fs.File`. Each `writeRow` call appends one
  * quoted-as-needed record terminated by CRLF, so a large table is written
  * without building the whole text in memory. Build it with `writer` or
- * `writerWith`.
+ * `writerDialect`.
  * @field file {fs.File} the underlying open write/append-mode file handle
- * @field delim {string} the single-character field delimiter
+ * @field delim {string} the single-character field delimiter (the dialect's)
  * @field state {channel of WriteState} the record width and count (internal)
+ * @field dialect {Dialect} the dialect the records are written under
  */
 export def struct Writer {
     file as fs.File,
     delim as string,
-    state as channel of WriteState
+    state as channel of WriteState,
+    dialect as Dialect
 };
 
 /**
@@ -1002,7 +1106,32 @@ export def struct Writer {
  * @return {Writer} the writer
  */
 export func writer(file as fs.File) {
-    return writerWith($file, ",");
+    return writerDialect($file, dialect(","));
+}
+
+/**
+ * Wrap an open write/append-mode `fs.File` as a streaming writer under a
+ * Dialect. Records are written as `formatDialect` writes them, so a
+ * `readerDialect` with the same dialect reads them back: the delimiter and
+ * quote, a field that trimming would change and a first field starting with
+ * the comment prefix quoted, and the width checked.
+ * @param file {fs.File} an open write- or append-mode file handle
+ * @param d {Dialect} the dialect
+ * @return {Writer} the writer
+ * @throws {Error} kind `"csv"` on a bad dialect
+ * @example
+ * def w as csv.Writer init csv.writerDialect($f, csv.dialect("\t"));
+ */
+export func writerDialect(file as fs.File, d as Dialect) {
+    checkChars($d.delimiter, $d.quote);
+    checkWidth($d.width);
+    def width as int init 0;
+    if ($d.width > 0) {
+        $width = $d.width;
+    }
+    def state as channel of WriteState init channel.make(1);
+    channel.send($state, WriteState{width: $width, rows: 0});
+    return Writer{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
 }
 
 /**
@@ -1012,12 +1141,10 @@ export func writer(file as fs.File) {
  * @param delim {string} the single-character field delimiter
  * @return {Writer} the writer
  * @throws {Error} kind `"csv"` on a bad delimiter
+ * @deprecated use `csv.writerDialect`; removed in 0.30.0
  */
 export func writerWith(file as fs.File, delim as string) {
-    checkChars($delim, '"');
-    def state as channel of WriteState init channel.make(1);
-    channel.send($state, WriteState{width: 0, rows: 0});
-    return Writer{file: $file, delim: $delim, state: $state};
+    return writerDialect($file, dialect($delim));
 }
 
 /**
@@ -1026,20 +1153,20 @@ export func writerWith(file as fs.File, delim as string) {
  * @param writer {Writer} the writer
  * @param fields {list of string} the record's fields
  * @throws {Error} kind `"csv"` when the record has no fields or not as many as
- *   the first; nothing is written then
+ *   the dialect's width asks (by default the first's); nothing is written then
  */
 export func writeRow(writer as Writer, fields as list of string) {
     def ws as WriteState init channel.recv($writer.state);
     def text as string init "";
     try {
-        $text = formatRecord($fields, dialect($writer.delim), $ws.width, $ws.rows + 1) + "\r\n";
+        $text = formatRecord($fields, $writer.dialect, $ws.width, $ws.rows + 1) + "\r\n";
         fs.writeString($writer.file, $text);
     } catch (e) {
         channel.send($writer.state, $ws);
         throw $e;
     }
     $ws.rows = $ws.rows + 1;
-    if ($ws.width == 0) {
+    if ($ws.width == 0 and $writer.dialect.width == 0) {
         $ws.width = len($fields);
     }
     channel.send($writer.state, $ws);
