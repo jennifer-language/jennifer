@@ -1376,8 +1376,8 @@ func mustUnderstand(block as xml.Value, ns as string) {
 }
 
 /**
- * Answer a request body with `handler`, as `handleWith` with no header blocks
- * understood.
+ * Answer a request body with `handler`, as `handleUnderstood` with no header
+ * blocks understood.
  *
  * @param body {string} the HTTP request body
  * @param action {string} the SOAPAction (see `requestAction`)
@@ -1385,7 +1385,26 @@ func mustUnderstand(block as xml.Value, ns as string) {
  * @return {Response} the response to send
  */
 export func handle(body as string, action as string, handler as func) {
-    return handleWith($body, $action, $handler, []);
+    return handleUnderstood($body, $action, $handler, []);
+}
+
+/**
+ * `handle` with the header blocks the handler processes.
+ *
+ * @param body {string} the HTTP request body
+ * @param action {string} the SOAPAction (see `requestAction`)
+ * @param handler {func} `func(req as Request)` returning the result element
+ * @param understood {list of string} the header blocks the handler processes,
+ *   by Clark name (`{ns}local`)
+ * @return {Response} the response to send
+ * @deprecated use `soap.handleUnderstood`; removed in 0.30.0
+ */
+export func handleWith(
+    body as string,
+    action as string,
+    handler as func,
+    understood as list of string) {
+    return handleUnderstood($body, $action, $handler, $understood);
 }
 
 /**
@@ -1405,8 +1424,11 @@ export func handle(body as string, action as string, handler as func) {
  *   by Clark name (`{ns}local`)
  * @return {Response} the response to send; status 200, or 400 / 500 for a
  *   fault
+ * @example
+ * def resp as soap.Response init soap.handleUnderstood(
+ *     $body, $action, quote, ["\{urn:auth\}Token"]);
  */
-export func handleWith(
+export func handleUnderstood(
     body as string,
     action as string,
     handler as func,

@@ -756,8 +756,10 @@ func testHandleMustUnderstand() {
     def resp as Response init handle($text, "", addHandler);
     testing.assertEqual($resp.status, 500);
     testing.assertEqual(parseFault(parse($resp.body)).code, "MustUnderstand");
-    $resp = handleWith($text, "", addHandler, ["\{urn:auth\}Token"]);
+    $resp = handleUnderstood($text, "", addHandler, ["\{urn:auth\}Token"]);
     testing.assertEqual($resp.status, 200);
+    # The deprecated handleWith answers the same, through handleUnderstood.
+    testing.assertEqual(handleWith($text, "", addHandler, ["\{urn:auth\}Token"]).status, 200);
     # A block for role "none" is never processed, so it need not be understood.
     $block = xml.setAttrNS($block, SOAP12_NS, "soap:role", ROLE_NONE);
     testing.assertEqual(handle(envelope("1.2", [$block], [addOp()]), "", addHandler).status, 200);

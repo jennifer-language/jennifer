@@ -169,7 +169,7 @@ while (true) {
 | Function | Returns | Does |
 |---|---|---|
 | `soap.handle(body, action, handler)` | `Response` | dispatch one request; no header block is understood |
-| `soap.handleWith(body, action, handler, understood)` | `Response` | the same; `understood` lists the header blocks the handler processes, by Clark name (`{ns}local`) |
+| `soap.handleUnderstood(body, action, handler, understood)` | `Response` | the same; `understood` lists the header blocks the handler processes, by Clark name (`{ns}local`) |
 | `soap.requestAction(contentType, soapAction)` | `string` | a request's SOAPAction: the `SOAPAction` header, else the 1.2 `action` parameter, unquoted (parameters are read in turn, so `action=` inside another one's quoted value is not taken) |
 | `soap.senderFault(reason)` | | throw from a handler: answer with a Client / Sender fault |
 
@@ -298,6 +298,14 @@ messages, so a fault reason cannot inject terminal escapes.
 Not covered: WSDL 2.0, reading XML Schema types, SOAP encoding (`soap-enc` arrays and multi-ref values),
 attachments (SwA, MTOM), and WS-* processing. WS-Security headers can be
 built with `xml` and sent with `withSoapHeader`.
+
+## Deprecated
+
+Still working; `jennifer lint` reports a call (L301).
+
+| Call | Use instead | Removed in |
+| ---- | ----------- | ---------- |
+| `soap.handleWith(body, action, handler, understood)` | `soap.handleUnderstood` | 0.30.0 |
 
 ## Academy talks
 
