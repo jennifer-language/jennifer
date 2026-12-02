@@ -26,12 +26,12 @@ const LibraryName = "maps"
 
 // Install registers every maps builtin with the interpreter.
 func Install(in *interpreter.Interpreter) {
-	in.RegisterNamespaced(LibraryName, "keys", keysFn)
-	in.RegisterNamespaced(LibraryName, "values", valuesFn)
+	in.RegisterNamespacedOwned(LibraryName, "keys", keysFn)
+	in.RegisterNamespacedOwned(LibraryName, "values", valuesFn)
 	in.RegisterNamespaced(LibraryName, "has", hasFn)
-	in.RegisterNamespaced(LibraryName, "delete", deleteFn)
-	in.RegisterNamespaced(LibraryName, "without", withoutFn)
-	in.RegisterNamespaced(LibraryName, "merge", mergeFn)
+	in.RegisterNamespacedOwned(LibraryName, "delete", deleteFn)
+	in.RegisterNamespacedOwned(LibraryName, "without", withoutFn)
+	in.RegisterNamespacedOwned(LibraryName, "merge", mergeFn)
 }
 
 // hasFn reports whether the map contains the given key. The companion

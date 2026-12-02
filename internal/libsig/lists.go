@@ -5,25 +5,25 @@ package libsig
 
 func init() {
 	add("lists", `
-push(list of any, any) list of any
-first(list of any) any
-last(list of any) any
-reverse(list of any) list of any
-sort(list of any) list of any
+owned push(list of any, any) list of any
+owned first(list of any) any
+owned last(list of any) any
+owned reverse(list of any) list of any
+owned sort(list of any) list of any
 contains(list of any, any) bool
 indexOf(list of any, any) int
 mismatch(list of any, list of any, int?) int
-concat(list of any, list of any) list of any
-replicate(list of any, int) list of any
-shuffle(list of any) list of any
-range(int, int, int) list of int
-map(list of any, func) list of any
-filter(list of any, func) list of any
-reduce(list of any, func, any) any
-find(list of any, func) any
+owned concat(list of any, list of any) list of any
+owned replicate(list of any, int) list of any
+owned shuffle(list of any) list of any
+owned range(int, int, int) list of int
+owned map(list of any, func) list of any
+owned filter(list of any, func) list of any
+owned reduce(list of any, func, any) any
+owned find(list of any, func) any
 any(list of any, func) bool
 all(list of any, func) bool
-sortBy(list of any, func) list of any
-sortWith(list of any, func) list of any
+owned sortBy(list of any, func) list of any
+owned sortWith(list of any, func) list of any
 `)
 }

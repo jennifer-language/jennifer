@@ -31,28 +31,28 @@ const LibraryName = "lists"
 
 // Install registers every lists builtin with the interpreter.
 func Install(in *interpreter.Interpreter) {
-	in.RegisterNamespaced(LibraryName, "push", pushFn)
-	in.RegisterNamespaced(LibraryName, "first", firstFn)
-	in.RegisterNamespaced(LibraryName, "last", lastFn)
-	in.RegisterNamespaced(LibraryName, "reverse", reverseFn)
-	in.RegisterNamespaced(LibraryName, "sort", sortFn)
+	in.RegisterNamespacedOwned(LibraryName, "push", pushFn)
+	in.RegisterNamespacedOwned(LibraryName, "first", firstFn)
+	in.RegisterNamespacedOwned(LibraryName, "last", lastFn)
+	in.RegisterNamespacedOwned(LibraryName, "reverse", reverseFn)
+	in.RegisterNamespacedOwned(LibraryName, "sort", sortFn)
 	in.RegisterNamespaced(LibraryName, "contains", containsFn)
 	in.RegisterNamespaced(LibraryName, "indexOf", indexOfFn)
 	in.RegisterNamespaced(LibraryName, "mismatch", mismatchFn)
-	in.RegisterNamespaced(LibraryName, "concat", concatFn)
-	in.RegisterNamespaced(LibraryName, "replicate", replicateFn)
-	in.RegisterNamespaced(LibraryName, "shuffle", shuffleFn)
-	in.RegisterNamespaced(LibraryName, "range", rangeFn)
+	in.RegisterNamespacedOwned(LibraryName, "concat", concatFn)
+	in.RegisterNamespacedOwned(LibraryName, "replicate", replicateFn)
+	in.RegisterNamespacedOwned(LibraryName, "shuffle", shuffleFn)
+	in.RegisterNamespacedOwned(LibraryName, "range", rangeFn)
 	// Higher-order functions - each takes a first-class `func` value and calls
 	// it back through ctx.Invoke.
-	in.RegisterNamespaced(LibraryName, "map", mapFn)
-	in.RegisterNamespaced(LibraryName, "filter", filterFn)
-	in.RegisterNamespaced(LibraryName, "reduce", reduceFn)
-	in.RegisterNamespaced(LibraryName, "find", findFn)
+	in.RegisterNamespacedOwned(LibraryName, "map", mapFn)
+	in.RegisterNamespacedOwned(LibraryName, "filter", filterFn)
+	in.RegisterNamespacedOwned(LibraryName, "reduce", reduceFn)
+	in.RegisterNamespacedOwned(LibraryName, "find", findFn)
 	in.RegisterNamespaced(LibraryName, "any", anyFn)
 	in.RegisterNamespaced(LibraryName, "all", allFn)
-	in.RegisterNamespaced(LibraryName, "sortBy", sortByFn)
-	in.RegisterNamespaced(LibraryName, "sortWith", sortWithFn)
+	in.RegisterNamespacedOwned(LibraryName, "sortBy", sortByFn)
+	in.RegisterNamespacedOwned(LibraryName, "sortWith", sortWithFn)
 }
 
 // requireFunc checks that v is a callable `func` value.
@@ -256,8 +256,9 @@ func sortByFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	src := args[0].List()
 	// An empty or single-element list is already sorted - return it without
 	// invoking the key function or validateSortable (which dereferences keys[0]).
+	// A copy, not args[0] itself: the result is owned (RegisterNamespacedOwned).
 	if len(src) < 2 {
-		return args[0], nil
+		return args[0].Copy(), nil
 	}
 	// Decorate: extract the sort key for each element once.
 	keys := make([]interpreter.Value, len(src))
@@ -308,7 +309,7 @@ func sortWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpret
 	}
 	src := args[0].List()
 	if len(src) < 2 {
-		return args[0], nil
+		return args[0].Copy(), nil // owned result: never args[0] itself
 	}
 	idxs := make([]int, len(src))
 	for i := range idxs {
