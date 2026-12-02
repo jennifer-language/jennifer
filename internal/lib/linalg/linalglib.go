@@ -32,24 +32,24 @@ const LibraryName = "linalg"
 func Install(in *interpreter.Interpreter) {
 	// Vectors (list of float).
 	in.RegisterNamespaced(LibraryName, "dot", dotFn)
-	in.RegisterNamespaced(LibraryName, "cross", crossFn)
+	in.RegisterNamespacedOwned(LibraryName, "cross", crossFn)
 	in.RegisterNamespaced(LibraryName, "distance", distanceFn)
-	in.RegisterNamespaced(LibraryName, "normalize", normalizeFn)
+	in.RegisterNamespacedOwned(LibraryName, "normalize", normalizeFn)
 	// Elementwise / scalar ops, polymorphic over a vector or a matrix.
 	in.RegisterNamespaced(LibraryName, "norm", normFn)
-	in.RegisterNamespaced(LibraryName, "scale", scaleFn)
-	in.RegisterNamespaced(LibraryName, "add", addFn)
-	in.RegisterNamespaced(LibraryName, "sub", subFn)
+	in.RegisterNamespacedOwned(LibraryName, "scale", scaleFn)
+	in.RegisterNamespacedOwned(LibraryName, "add", addFn)
+	in.RegisterNamespacedOwned(LibraryName, "sub", subFn)
 	// Matrices (list of list of float).
-	in.RegisterNamespaced(LibraryName, "matmul", matmulFn)
-	in.RegisterNamespaced(LibraryName, "transpose", transposeFn)
+	in.RegisterNamespacedOwned(LibraryName, "matmul", matmulFn)
+	in.RegisterNamespacedOwned(LibraryName, "transpose", transposeFn)
 	in.RegisterNamespaced(LibraryName, "trace", traceFn)
 	in.RegisterNamespaced(LibraryName, "determinant", determinantFn)
-	in.RegisterNamespaced(LibraryName, "inverse", inverseFn)
-	in.RegisterNamespaced(LibraryName, "solve", solveFn)
-	in.RegisterNamespaced(LibraryName, "identity", identityFn)
-	in.RegisterNamespaced(LibraryName, "zeros", zerosFn)
-	in.RegisterNamespaced(LibraryName, "shape", shapeFn)
+	in.RegisterNamespacedOwned(LibraryName, "inverse", inverseFn)
+	in.RegisterNamespacedOwned(LibraryName, "solve", solveFn)
+	in.RegisterNamespacedOwned(LibraryName, "identity", identityFn)
+	in.RegisterNamespacedOwned(LibraryName, "zeros", zerosFn)
+	in.RegisterNamespacedOwned(LibraryName, "shape", shapeFn)
 }
 
 // isMatrixArg reports whether v looks like a matrix (a list whose first element

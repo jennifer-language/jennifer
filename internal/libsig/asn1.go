@@ -8,7 +8,7 @@ func init() {
 	add("asn1", `
 decode(bytes) asn1.Value
 decodeWith(bytes, asn1.DecodeOptions) asn1.Value
-encode(asn1.Value) bytes
+owned encode(asn1.Value) bytes
 typeOf(asn1.Value, string?) string
 tagClass(asn1.Value, string?) string
 tagNumber(asn1.Value, string?) int
@@ -19,7 +19,7 @@ length(asn1.Value, string?) int
 asInt(asn1.Value, string?) int
 asBool(asn1.Value, string?) bool
 asString(asn1.Value, string?) string
-asBytes(asn1.Value, string?) bytes
+owned asBytes(asn1.Value, string?) bytes
 asOid(asn1.Value, string?) string
 isNull(asn1.Value, string?) bool
 integer(int) asn1.Value

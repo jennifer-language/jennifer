@@ -38,7 +38,7 @@ var nowFunc = stdtime.Now
 func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "v4", v4Fn)
 	in.RegisterNamespaced(LibraryName, "v7", v7Fn)
-	in.RegisterNamespaced(LibraryName, "parse", parseFn)
+	in.RegisterNamespacedOwned(LibraryName, "parse", parseFn)
 	in.RegisterNamespaced(LibraryName, "isValid", isValidFn)
 	in.RegisterNamespaced(LibraryName, "version", versionFn)
 	in.RegisterNamespacedConst(LibraryName, "NIL", interpreter.StringVal(NIL))

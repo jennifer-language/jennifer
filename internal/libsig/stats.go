@@ -21,8 +21,8 @@ sampleStddev(list of any) float
 range(list of any) int|float
 covariance(list of any, list of any) float
 iqr(list of any) float
-quartiles(list of any) list of float
-zscore(list of any) list of float
+owned quartiles(list of any) list of float
+owned zscore(list of any) list of float
 geometricMean(list of any) float
 harmonicMean(list of any) float
 skewness(list of any) float
@@ -30,8 +30,8 @@ kurtosis(list of any) float
 sampleCovariance(list of any, list of any) float
 mad(list of any) float
 weightedMean(list of any, list of any) float
-modes(list of any) list of any
-describe(list of any) stats.Summary
+owned modes(list of any) list of any
+owned describe(list of any) stats.Summary
 normalPdf(int|float, int|float, int|float) float
 normalCdf(int|float, int|float, int|float) float
 normalQuantile(int|float, int|float, int|float) float
@@ -47,14 +47,14 @@ binomialPmf(int, int, int|float) float
 binomialCdf(int, int, int|float) float
 poissonPmf(int, int|float) float
 poissonCdf(int, int|float) float
-linearRegression(list of any, list of any) stats.Regression
-confidenceInterval(list of any, int|float) stats.Interval
-proportionCi(string, int, int, int|float) stats.Interval
-tTest(list of any, int|float) stats.Test
-tTest2(list of any, list of any) stats.Test
-chiSquareTest(list of any, list of any) stats.Test
-fTest(list of any, list of any) stats.Test
-anova(list of any) stats.Test
-histogram(list of any, list of any) list of int
+owned linearRegression(list of any, list of any) stats.Regression
+owned confidenceInterval(list of any, int|float) stats.Interval
+owned proportionCi(string, int, int, int|float) stats.Interval
+owned tTest(list of any, int|float) stats.Test
+owned tTest2(list of any, list of any) stats.Test
+owned chiSquareTest(list of any, list of any) stats.Test
+owned fTest(list of any, list of any) stats.Test
+owned anova(list of any) stats.Test
+owned histogram(list of any, list of any) list of int
 `)
 }

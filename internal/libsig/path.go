@@ -12,6 +12,6 @@ stem(string) string
 join(string, string...) string
 clean(string) string
 isAbs(string) bool
-split(string) list of string
+owned split(string) list of string
 `)
 }

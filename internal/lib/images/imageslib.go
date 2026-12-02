@@ -92,17 +92,19 @@ func Install(in *interpreter.Interpreter) {
 	})
 
 	reg := func(name string, fn interpreter.Builtin) { in.RegisterNamespaced(LibraryName, name, fn) }
+	// regOwned registers a builtin whose result is private to the caller (M30.6).
+	regOwned := func(name string, fn interpreter.Builtin) { in.RegisterNamespacedOwned(LibraryName, name, fn) }
 	reg("decode", decodeFn)
 	// The pixel cap of decodeWith: 0 is the default, math.MAX_INT none.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []parser.StructField{intField("maxPixels")})
 	reg("decodeWith", decodeWithFn)
-	reg("info", infoFn)
-	reg("encode", encodeFn)
+	regOwned("info", infoFn)
+	regOwned("encode", encodeFn)
 	reg("create", createFn)
 	reg("fromPixels", fromPixelsFn)
-	reg("pixels", pixelsFn)
-	reg("colorPixels", colorPixelsFn)
-	reg("alphaPixels", alphaPixelsFn)
+	regOwned("pixels", pixelsFn)
+	regOwned("colorPixels", colorPixelsFn)
+	regOwned("alphaPixels", alphaPixelsFn)
 	reg("width", func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		m, err := oneImage("images.width", args)
 		if err != nil {
@@ -117,9 +119,9 @@ func Install(in *interpreter.Interpreter) {
 		}
 		return interpreter.IntVal(int64(m.img.Rect.Dy())), nil
 	})
-	reg("pixel", pixelFn)
-	reg("rgb", rgbFn)
-	reg("hex", hexFn)
+	regOwned("pixel", pixelFn)
+	regOwned("rgb", rgbFn)
+	regOwned("hex", hexFn)
 	reg("crop", cropFn)
 	reg("resize", resizeFn)
 	reg("fit", fitFn)

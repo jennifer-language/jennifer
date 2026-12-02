@@ -8,7 +8,7 @@ func init() {
 	add("uuid", `
 v4() string
 v7() string
-parse(string) bytes
+owned parse(string) bytes
 isValid(string) bool
 version(string) int
 `)

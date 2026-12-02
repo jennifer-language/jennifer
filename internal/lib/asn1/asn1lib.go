@@ -38,7 +38,7 @@ func Install(in *interpreter.Interpreter) {
 	// Caps for decodeWith, each at most asn1.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decodeWith", decodeWithFn)
-	in.RegisterNamespaced(LibraryName, "encode", encodeFn)
+	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
 
 	// Read accessors (node[, pointer]).
 	in.RegisterNamespaced(LibraryName, "typeOf", typeOfFn)
@@ -51,7 +51,7 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "asInt", asIntFn)
 	in.RegisterNamespaced(LibraryName, "asBool", asBoolFn)
 	in.RegisterNamespaced(LibraryName, "asString", asStringFn)
-	in.RegisterNamespaced(LibraryName, "asBytes", asBytesFn)
+	in.RegisterNamespacedOwned(LibraryName, "asBytes", asBytesFn)
 	in.RegisterNamespaced(LibraryName, "asOid", asOidFn)
 	in.RegisterNamespaced(LibraryName, "isNull", isNullFn)
 

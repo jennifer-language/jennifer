@@ -39,7 +39,7 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "join", joinFn)
 	in.RegisterNamespaced(LibraryName, "clean", cleanFn)
 	in.RegisterNamespaced(LibraryName, "isAbs", isAbsFn)
-	in.RegisterNamespaced(LibraryName, "split", splitFn)
+	in.RegisterNamespacedOwned(LibraryName, "split", splitFn)
 }
 
 // one reads the single string argument of a one-arg path function.

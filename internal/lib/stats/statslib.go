@@ -127,8 +127,8 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "range", rangeFn)
 	in.RegisterNamespaced(LibraryName, "covariance", covarianceFn)
 	in.RegisterNamespaced(LibraryName, "iqr", iqrFn)
-	in.RegisterNamespaced(LibraryName, "quartiles", quartilesFn)
-	in.RegisterNamespaced(LibraryName, "zscore", zscoreFn)
+	in.RegisterNamespacedOwned(LibraryName, "quartiles", quartilesFn)
+	in.RegisterNamespacedOwned(LibraryName, "zscore", zscoreFn)
 	in.RegisterNamespaced(LibraryName, "geometricMean", geometricMeanFn)
 	in.RegisterNamespaced(LibraryName, "harmonicMean", harmonicMeanFn)
 	// Shape, robust spread, weighting, multimodality, and a one-call summary.
@@ -137,8 +137,8 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "sampleCovariance", sampleCovarianceFn)
 	in.RegisterNamespaced(LibraryName, "mad", madFn)
 	in.RegisterNamespaced(LibraryName, "weightedMean", weightedMeanFn)
-	in.RegisterNamespaced(LibraryName, "modes", modesFn)
-	in.RegisterNamespaced(LibraryName, "describe", describeFn)
+	in.RegisterNamespacedOwned(LibraryName, "modes", modesFn)
+	in.RegisterNamespacedOwned(LibraryName, "describe", describeFn)
 
 	// Distributions (pdf / pmf, cdf, quantile, sample) - the probability layer,
 	// built on `math`'s regularized incomplete gamma / beta. Flat R-style names.
@@ -159,15 +159,15 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "poissonCdf", poissonCdfFn)
 
 	// Inference: regression, confidence intervals, hypothesis tests, histogram.
-	in.RegisterNamespaced(LibraryName, "linearRegression", linearRegressionFn)
-	in.RegisterNamespaced(LibraryName, "confidenceInterval", confidenceIntervalFn)
-	in.RegisterNamespaced(LibraryName, "proportionCi", proportionCiFn)
-	in.RegisterNamespaced(LibraryName, "tTest", tTestFn)
-	in.RegisterNamespaced(LibraryName, "tTest2", tTest2Fn)
-	in.RegisterNamespaced(LibraryName, "chiSquareTest", chiSquareTestFn)
-	in.RegisterNamespaced(LibraryName, "fTest", fTestFn)
-	in.RegisterNamespaced(LibraryName, "anova", anovaFn)
-	in.RegisterNamespaced(LibraryName, "histogram", histogramFn)
+	in.RegisterNamespacedOwned(LibraryName, "linearRegression", linearRegressionFn)
+	in.RegisterNamespacedOwned(LibraryName, "confidenceInterval", confidenceIntervalFn)
+	in.RegisterNamespacedOwned(LibraryName, "proportionCi", proportionCiFn)
+	in.RegisterNamespacedOwned(LibraryName, "tTest", tTestFn)
+	in.RegisterNamespacedOwned(LibraryName, "tTest2", tTest2Fn)
+	in.RegisterNamespacedOwned(LibraryName, "chiSquareTest", chiSquareTestFn)
+	in.RegisterNamespacedOwned(LibraryName, "fTest", fTestFn)
+	in.RegisterNamespacedOwned(LibraryName, "anova", anovaFn)
+	in.RegisterNamespacedOwned(LibraryName, "histogram", histogramFn)
 	registerInferenceStructs(in)
 
 	// stats.Summary is the struct describe() returns: the count plus the
