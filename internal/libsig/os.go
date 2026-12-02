@@ -7,19 +7,19 @@ func init() {
 	addDataKind("os", "os")
 	add("os", `
 getEnv(string) string
-getEnvBytes(string) bytes
-argsBytes() list of bytes
+owned getEnvBytes(string) bytes
+owned argsBytes() list of bytes
 setEnv(string, string) null
 unsetEnv(string) null
 hasEnv(string) bool
-run(list of string, string|bytes?) os.Result
-runBytes(list of string, string|bytes?) os.BytesResult
+owned run(list of string, string|bytes?) os.Result
+owned runBytes(list of string, string|bytes?) os.BytesResult
 spawn(list of string) os.Process
 spawnWith(list of string, os.SpawnOptions) os.Process
-wait(os.Process) os.Result
-waitBytes(os.Process) os.BytesResult
-waitTimeout(os.Process, int) os.Result
-waitBytesTimeout(os.Process, int) os.BytesResult
+owned wait(os.Process) os.Result
+owned waitBytes(os.Process) os.BytesResult
+owned waitTimeout(os.Process, int) os.Result
+owned waitBytesTimeout(os.Process, int) os.BytesResult
 poll(os.Process) bool
 kill(os.Process) null
 signal(os.Process, string) null

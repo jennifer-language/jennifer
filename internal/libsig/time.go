@@ -6,11 +6,11 @@ package libsig
 func init() {
 	addDataKind("time", "time")
 	add("time", `
-now() time.Time
-utc() time.Time
-fromUnix(int) time.Time
-fromUnixMilliseconds(int) time.Time
-fromUnixNanos(int) time.Time
+owned now() time.Time
+owned utc() time.Time
+owned fromUnix(int) time.Time
+owned fromUnixMilliseconds(int) time.Time
+owned fromUnixNanos(int) time.Time
 unix(time.Time) int
 unixMilliseconds(time.Time) int
 unixNanos(time.Time) int
@@ -22,26 +22,26 @@ minute(time.Time) int
 second(time.Time) int
 nanosecond(time.Time) int
 weekday(time.Time) int
-fromSeconds(int) time.Duration
-fromMilliseconds(int) time.Duration
-fromMinutes(int) time.Duration
-fromHours(int) time.Duration
+owned fromSeconds(int) time.Duration
+owned fromMilliseconds(int) time.Duration
+owned fromMinutes(int) time.Duration
+owned fromHours(int) time.Duration
 seconds(time.Duration) int
 milliseconds(time.Duration) int
 minutes(time.Duration) int
 hours(time.Duration) int
-add(time.Time, time.Duration) time.Time
-sub(time.Time, time.Time) time.Duration
+owned add(time.Time, time.Duration) time.Time
+owned sub(time.Time, time.Time) time.Duration
 before(time.Time, time.Time) bool
 after(time.Time, time.Time) bool
 equal(time.Time, time.Time) bool
 sleep(time.Duration) null
-zone(int, string) time.Zone
-inZone(time.Time, time.Zone) time.Time
-local() time.Zone
+owned zone(int, string) time.Zone
+owned inZone(time.Time, time.Zone) time.Time
+owned local() time.Zone
 format(time.Time, string) string
-parse(string, string) time.Time
+owned parse(string, string) time.Time
 iso(time.Time) string
-fromIso(string) time.Time
+owned fromIso(string) time.Time
 `)
 }

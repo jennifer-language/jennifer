@@ -13,9 +13,9 @@ startTLS(net.Conn, net.TLSOptions?) net.Conn
 startTLSWith(net.Conn, net.ConnectOptions) net.Conn
 listen(string) net.Listener
 accept(net.Listener) net.Conn
-readBytes(net.Conn, int) bytes
-readAll(net.Conn, int?) bytes
-readN(net.Conn, int) bytes
+owned readBytes(net.Conn, int) bytes
+owned readAll(net.Conn, int?) bytes
+owned readN(net.Conn, int) bytes
 writeBytes(net.Conn, bytes) null
 setReadDeadline(net.Conn|net.UDPSocket, int) null
 setWriteDeadline(net.Conn|net.UDPSocket, int) null
@@ -24,13 +24,13 @@ abort(net.Conn) null
 address(net.Conn|net.Listener|net.UDPSocket) string
 listenUDP(string) net.UDPSocket
 sendTo(net.UDPSocket, string, bytes) null
-recvFrom(net.UDPSocket, int) net.Datagram
+owned recvFrom(net.UDPSocket, int) net.Datagram
 setBroadcast(net.UDPSocket, bool) null
 bindToDevice(net.UDPSocket, string) null
-lookup(string) list of string
-lookupWith(string, net.LookupOptions) list of string
-reverseLookup(string) list of string
-reverseLookupWith(string, net.LookupOptions) list of string
+owned lookup(string) list of string
+owned lookupWith(string, net.LookupOptions) list of string
+owned reverseLookup(string) list of string
+owned reverseLookupWith(string, net.LookupOptions) list of string
 close(net.Conn|net.Listener|net.UDPSocket) null
 `)
 }

@@ -107,9 +107,9 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "startTLSWith", startTLSWithFn)
 	in.RegisterNamespaced(LibraryName, "listen", listenFn)
 	in.RegisterNamespaced(LibraryName, "accept", acceptFn)
-	in.RegisterNamespaced(LibraryName, "readBytes", readBytesFn)
-	in.RegisterNamespaced(LibraryName, "readAll", readAllFn)
-	in.RegisterNamespaced(LibraryName, "readN", readNFn)
+	in.RegisterNamespacedOwned(LibraryName, "readBytes", readBytesFn)
+	in.RegisterNamespacedOwned(LibraryName, "readAll", readAllFn)
+	in.RegisterNamespacedOwned(LibraryName, "readN", readNFn)
 	in.RegisterNamespaced(LibraryName, "writeBytes", writeBytesFn)
 	in.RegisterNamespaced(LibraryName, "setReadDeadline", setReadDeadlineFn)
 	in.RegisterNamespaced(LibraryName, "setWriteDeadline", setWriteDeadlineFn)
@@ -120,15 +120,15 @@ func Install(in *interpreter.Interpreter) {
 	// UDP.
 	in.RegisterNamespaced(LibraryName, "listenUDP", listenUDPFn)
 	in.RegisterNamespaced(LibraryName, "sendTo", sendToFn)
-	in.RegisterNamespaced(LibraryName, "recvFrom", recvFromFn)
+	in.RegisterNamespacedOwned(LibraryName, "recvFrom", recvFromFn)
 	in.RegisterNamespaced(LibraryName, "setBroadcast", setBroadcastFn)
 	in.RegisterNamespaced(LibraryName, "bindToDevice", bindToDeviceFn)
 
 	// DNS.
-	in.RegisterNamespaced(LibraryName, "lookup", lookupFn)
-	in.RegisterNamespaced(LibraryName, "lookupWith", lookupWithFn)
-	in.RegisterNamespaced(LibraryName, "reverseLookup", reverseLookupFn)
-	in.RegisterNamespaced(LibraryName, "reverseLookupWith", reverseLookupWithFn)
+	in.RegisterNamespacedOwned(LibraryName, "lookup", lookupFn)
+	in.RegisterNamespacedOwned(LibraryName, "lookupWith", lookupWithFn)
+	in.RegisterNamespacedOwned(LibraryName, "reverseLookup", reverseLookupFn)
+	in.RegisterNamespacedOwned(LibraryName, "reverseLookupWith", reverseLookupWithFn)
 
 	// Polymorphic close - dispatches on the argument's struct tag.
 	// Lives here (not in the build-tag files) because dispatch is

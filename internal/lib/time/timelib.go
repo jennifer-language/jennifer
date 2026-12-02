@@ -68,12 +68,12 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "name", Type: strT},
 	})
 
-	in.RegisterNamespaced(LibraryName, "now", nowFn)
-	in.RegisterNamespaced(LibraryName, "utc", utcFn)
-	in.RegisterNamespaced(LibraryName, "fromUnix", fromUnixFn)
-	in.RegisterNamespaced(LibraryName, "fromUnixMilliseconds", fromUnixMillisecondsFn("time.fromUnixMilliseconds"))
+	in.RegisterNamespacedOwned(LibraryName, "now", nowFn)
+	in.RegisterNamespacedOwned(LibraryName, "utc", utcFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromUnix", fromUnixFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromUnixMilliseconds", fromUnixMillisecondsFn("time.fromUnixMilliseconds"))
 	// Deprecated (M29.52): fromUnixMilliseconds; removed in 0.29.0.
-	in.RegisterNamespaced(LibraryName, "fromUnixNanos", fromUnixNanosFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromUnixNanos", fromUnixNanosFn)
 
 	in.RegisterNamespaced(LibraryName, "unix", unixFn)
 	in.RegisterNamespaced(LibraryName, "unixMilliseconds", unixMillisecondsFn("time.unixMilliseconds"))
@@ -89,27 +89,27 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "nanosecond", nanosecondFn)
 	in.RegisterNamespaced(LibraryName, "weekday", weekdayFn)
 
-	in.RegisterNamespaced(LibraryName, "fromSeconds", fromSecondsFn)
-	in.RegisterNamespaced(LibraryName, "fromMilliseconds", fromMillisecondsFn)
-	in.RegisterNamespaced(LibraryName, "fromMinutes", fromMinutesFn)
-	in.RegisterNamespaced(LibraryName, "fromHours", fromHoursFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromSeconds", fromSecondsFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromMilliseconds", fromMillisecondsFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromMinutes", fromMinutesFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromHours", fromHoursFn)
 
 	in.RegisterNamespaced(LibraryName, "seconds", secondsFn)
 	in.RegisterNamespaced(LibraryName, "milliseconds", millisecondsFn)
 	in.RegisterNamespaced(LibraryName, "minutes", minutesFn)
 	in.RegisterNamespaced(LibraryName, "hours", hoursFn)
 
-	in.RegisterNamespaced(LibraryName, "add", addFn)
-	in.RegisterNamespaced(LibraryName, "sub", subFn)
+	in.RegisterNamespacedOwned(LibraryName, "add", addFn)
+	in.RegisterNamespacedOwned(LibraryName, "sub", subFn)
 	in.RegisterNamespaced(LibraryName, "before", beforeFn)
 	in.RegisterNamespaced(LibraryName, "after", afterFn)
 	in.RegisterNamespaced(LibraryName, "equal", equalFn)
 	in.RegisterNamespaced(LibraryName, "sleep", sleepFn)
 
 	// Zones, format/parse, ISO round-trip.
-	in.RegisterNamespaced(LibraryName, "zone", zoneFn)
-	in.RegisterNamespaced(LibraryName, "inZone", inZoneFn)
-	in.RegisterNamespaced(LibraryName, "local", localFn)
+	in.RegisterNamespacedOwned(LibraryName, "zone", zoneFn)
+	in.RegisterNamespacedOwned(LibraryName, "inZone", inZoneFn)
+	in.RegisterNamespacedOwned(LibraryName, "local", localFn)
 	in.RegisterNamespacedConst(LibraryName, "UTC", utcConst)
 
 	// `time.PROGRAM_START` captures the moment the time library was
@@ -121,9 +121,9 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedConst(LibraryName, "PROGRAM_START", makeTimeUnchecked(nowFunc()))
 
 	in.RegisterNamespaced(LibraryName, "format", formatFn)
-	in.RegisterNamespaced(LibraryName, "parse", parseFn)
+	in.RegisterNamespacedOwned(LibraryName, "parse", parseFn)
 	in.RegisterNamespaced(LibraryName, "iso", isoFn)
-	in.RegisterNamespaced(LibraryName, "fromIso", fromIsoFn)
+	in.RegisterNamespacedOwned(LibraryName, "fromIso", fromIsoFn)
 }
 
 // The instant range a Time can represent: UnixNano is stored in an int64, so
