@@ -302,7 +302,8 @@ export func alias(a as Api, version as int) as Api {
  * @param version {int} the version to deprecate
  * @param sunset {string} the sunset date: `YYYY-MM-DD` (00:00 UTC) or an RFC 3339 timestamp
  * @return {Api} a new Api with the version marked deprecated
- * @throws {Error} kind "webapi" for a malformed date, or one before the `deprecatedSince` date
+ * @throws {Error} kind "webapi" for a malformed date, one before the `deprecatedSince` date,
+ *   or a version with no mount yet (call `mount` / `alias` first)
  */
 export func deprecate(a as Api, version as int, sunset as string) as Api {
     return markMounts($a, $version, $sunset, true);
@@ -317,7 +318,8 @@ export func deprecate(a as Api, version as int, sunset as string) as Api {
  * @param version {int} the version to deprecate
  * @param since {string} the deprecation date: `YYYY-MM-DD` (00:00 UTC) or an RFC 3339 timestamp
  * @return {Api} a new Api with the version marked deprecated
- * @throws {Error} kind "webapi" for a malformed date, or one after the sunset date
+ * @throws {Error} kind "webapi" for a malformed date, one after the sunset date, or a
+ *   version with no mount yet (call `mount` / `alias` first)
  */
 export func deprecatedSince(a as Api, version as int, since as string) as Api {
     return markMounts($a, $version, $since, false);
@@ -330,8 +332,10 @@ func markMounts(a as Api, version as int, date as string, isSunset as bool) {
     dateSeconds($date);
     def out as Api init $a;
     def marked as list of Mount init [];
+    def found as int init 0;
     for (def m in $out.mounts) {
         if ($m.version == $version) {
+            $found = $found + 1;
             def next as Mount init $m;
             if ($isSunset) {
                 $next.sunset = $date;
@@ -346,6 +350,9 @@ func markMounts(a as Api, version as int, date as string, isSunset as bool) {
         } else {
             $marked[] = $m;
         }
+    }
+    if ($found == 0) {
+        apiFail("webapi: version {$version} has no mount; call mount before deprecating it");
     }
     $out.mounts = $marked;
     return $out;

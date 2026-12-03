@@ -319,6 +319,20 @@ func testDeprecateRejectsBadDates() {
     testing.assertThrows("sunsetBeforeDeprecation", "webapi");
 }
 
+# Deprecating a version before its mount exists would silently mark nothing.
+func deprecateBeforeMount() {
+    deprecate(new(), 1, "2027-01-01");
+}
+
+func deprecatedSinceBeforeMount() {
+    deprecatedSince(mount(new(), 2, "/v2"), 1, "2026-01-01");
+}
+
+func testDeprecateNeedsMount() {
+    testing.assertThrows("deprecateBeforeMount", "webapi");
+    testing.assertThrows("deprecatedSinceBeforeMount", "webapi");
+}
+
 func testDeprecatedSinceMarksMountsOfThatVersion() {
     def a as Api init new();
     $a = mount($a, 1, "/v1");
