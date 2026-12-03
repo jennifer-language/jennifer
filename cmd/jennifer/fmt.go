@@ -399,6 +399,10 @@ type fmtState struct {
 	// next TOKEN_LBRACE. Reset defensively on `;` so a stray `struct`
 	// keyword doesn't corrupt later formatting.
 	pendingStructBrace bool
+	// pendingFuncBody is set by a `func NAME` definition: its body is the next
+	// `{` outside the parameter list, a block even after a declared return
+	// type that ends in a struct name (`) as Tree {`).
+	pendingFuncBody bool
 	// tokens is the full token slice and tokenIdx the index of the token
 	// currently being emitted, so emit() can look ahead over a whole
 	// container (to the matching close bracket) to decide whether it wraps.
@@ -496,6 +500,9 @@ func (f *fmtState) emit(t, next lexer.Token) {
 		case f.pendingStructBrace:
 			kind = braceStruct
 			f.pendingStructBrace = false
+		case f.pendingFuncBody && f.parenDepth == 0:
+			kind = braceBlock
+			f.pendingFuncBody = false
 		case f.hasPrev && f.prev.Type == lexer.TOKEN_ELSE && f.currentBraceKind() == braceMatch:
 			// A `match` `else` is a peer arm (like `when`), not an if-else block,
 			// so it may stay inline when it holds a single short statement.
@@ -599,6 +606,12 @@ func (f *fmtState) emit(t, next lexer.Token) {
 	switch t.Type {
 	case lexer.TOKEN_STRUCT, lexer.TOKEN_ENUM:
 		f.pendingStructBrace = true
+	case lexer.TOKEN_FUNC:
+		// `func NAME(` defines a function; `func` before anything else is the
+		// type (`as func`, `func(int) as bool`).
+		if next.Type == lexer.TOKEN_IDENT {
+			f.pendingFuncBody = true
+		}
 	case lexer.TOKEN_MATCH:
 		f.pendingMatchBrace = true
 	case lexer.TOKEN_WHEN:
@@ -1361,6 +1374,7 @@ func noSpaceBeforeLParen(tt lexer.TokenType) bool {
 		lexer.TOKEN_INT_TYPE, lexer.TOKEN_FLOAT_TYPE,
 		lexer.TOKEN_STRING_TYPE, lexer.TOKEN_BOOL_TYPE,
 		lexer.TOKEN_LEN,
+		lexer.TOKEN_FUNC, // a signature type: `func(int) as bool`
 		lexer.TOKEN_VARREF, lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET:
 		return true
 	}

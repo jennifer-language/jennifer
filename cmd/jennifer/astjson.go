@@ -100,6 +100,9 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitStringField(b, "name", v.Name, indent+1)
 		emitBoolField(b, "exported", v.Exported, indent+1)
 		emitParamsField(b, "params", v.Params, indent+1)
+		if v.ReturnType != nil {
+			emitStringField(b, "returnType", v.ReturnType.String(), indent+1)
+		}
 		emitNodeField(b, "body", v.Body, indent+1)
 		endObj(b, indent)
 
