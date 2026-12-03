@@ -754,7 +754,7 @@ func testFromJsonTakesKeysInOrderFirstSeen() {
     testing.assertEqual(
         fromJson($v, ["score", "name", "age", "admin"])[1],
         ["", "ada", "36", "true"]);
-    testing.assertEqual(fromJson(json.decode("[]"), []), [[]]);
+    testing.assertEqual(fromJson(json.decode("[]"), []), []);
     # Keys with `/` and `~` reach their values (JSON Pointer escaping).
     testing.assertEqual(
         fromJson(json.decode('[{"a/b": "x", "c~d": "y"}]'), []),
@@ -812,4 +812,203 @@ func testToJsonRefuses() {
     testing.assertThrows("toJsonEmptyName", "csv");
     testing.assertThrows("toJsonDuplicate", "csv");
     testing.assertThrows("toJsonShortRow", "csv");
+}
+
+# --- whole-text parsing without a per-character list ------------------
+
+# A text with bare-CR record separators longer than strings.chars takes is
+# parsed like any other: CR files once went through a scanner that listed
+# every character (4194304 at most).
+func testParseLongBareCRText() {
+    def long as string init strings.replicate("x", 4194304);
+    def rows as list of list of string init parse($long + "\ry\r");
+    testing.assertEqual(len($rows), 2);
+    testing.assertEqual(len($rows[0][0]), 4194304);
+    testing.assertEqual($rows[1], ["y"]);
+}
+
+# A stray quote in such a text is a csv error with its position.
+func testParseLongBareCRTextStrayQuote() {
+    def long as string init strings.replicate("x", 4194304);
+    def kind as string init "";
+    def message as string init "";
+    try {
+        parse($long + "\ra\"b\r");
+    } catch (e) {
+        $kind = $e.kind;
+        $message = $e.message;
+    }
+    testing.assertEqual($kind, "csv");
+    testing.assertEqual($message, "csv: a quote inside an unquoted field at line 2, column 2");
+}
+
+# Records, CRLFs and multi-line quoted fields that straddle the blocks a long
+# text is cut into parse as they do in a short one.
+func testParseAcrossBlocks() {
+    def pad as string init strings.replicate("p", 65530);
+    def field as string init "q\r\nr\ns\rt";
+    def text as string init $pad + ",a\r\nb,\"" + $field + "\"\r\n" + $pad + "x,\"\"\"\"\rc,d";
+    def want as list of list of string init [
+        [$pad, "a"],
+        ["b", $field],
+        [$pad + "x", "\""],
+        ["c", "d"]
+    ];
+    testing.assertEqual(parse($text), $want);
+    testing.assertEqual(streamed($text), $want);
+    def long as string init strings.replicate("ab\n", 30000) + "x\"y\n" +
+        strings.replicate("c\n", 9);
+    def quoted as string init "k,\"" + strings.replace($long, "\"", "\"\"") + "\"\nm,n";
+    testing.assertEqual(parse($quoted), [["k", $long], ["m", "n"]]);
+    testing.assertEqual(
+        messageOf($quoted + "\"\n"),
+        "csv: a quote inside an unquoted field at line 30012, column 4");
+}
+
+# --- streaming reader: record cap ---------------------------------------
+
+# A record over 16 MiB is kind "limit" and stops the reader; one at the cap
+# is read.
+func testReadRowRecordCap() {
+    def cap as int init 16777216;
+    def path as string init fs.makeTempFile("", "csv-", ".csv");
+    defer fs.remove($path);
+    fs.writeString($path, strings.replicate("x", $cap) + "\na\n");
+    def r1 as Reader init reader(fs.open($path, "read"));
+    defer closeReader($r1);
+    testing.assertEqual(len(readRow($r1)[0]), $cap);
+    testing.assertEqual(readRow($r1), ["a"]);
+    fs.writeString($path, "a\n\"" + strings.replicate("y\n", $cap // 2) + "\"\nb\n");
+    def r as Reader init reader(fs.open($path, "read"));
+    defer closeReader($r);
+    testing.assertEqual(readRow($r), ["a"]);
+    def kind as string init "";
+    try {
+        readRow($r);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "limit");
+    testing.assertTrue(readerEof($r));
+    testing.assertEqual(readRow($r), []);
+}
+
+# With trimming, a quote after the spaces that follow a closing quote is a
+# fault that ends its record at the line break, as any other fault does.
+func testReadRowTrimFaultEndsRecord() {
+    def d as Dialect init dialect(",");
+    $d.trim = true;
+    def path as string init fs.makeTempFile("", "csv-", ".csv");
+    defer fs.remove($path);
+    fs.writeString($path, "\"a\" \"b\nc,d\n");
+    def r as Reader init readerDialect(fs.open($path, "read"), $d);
+    defer closeReader($r);
+    def kind as string init "";
+    try {
+        readRow($r);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "csv");
+    testing.assertEqual(readRow($r), ["c", "d"]);
+}
+
+# --- dialect checks ---------------------------------------------------
+
+# A comment prefix holding the delimiter, the quote or a line break is refused
+# wherever a dialect is used: a record could read back as a comment.
+func commentHoldsDelim() {
+    def d as Dialect init dialect(",");
+    $d.comment = ",";
+    return parseDialect("a,b", $d);
+}
+func commentHoldsQuote() {
+    def d as Dialect init dialect(",");
+    $d.comment = "#\"";
+    return formatDialect([["a"]], $d);
+}
+func commentHoldsLF() {
+    def d as Dialect init dialect(",");
+    $d.comment = "#\n";
+    return writerDialect(fs.open(fs.makeTempFile("", "csv-", ".csv"), "write"), $d);
+}
+func commentHoldsCR() {
+    def d as Dialect init dialect(";");
+    $d.comment = "\r";
+    return readerDialect(fs.open(fs.makeTempFile("", "csv-", ".csv"), "read"), $d);
+}
+func testCommentPrefixChecked() {
+    testing.assertThrows("commentHoldsDelim", "csv");
+    testing.assertThrows("commentHoldsQuote", "csv");
+    testing.assertThrows("commentHoldsLF", "csv");
+    testing.assertThrows("commentHoldsCR", "csv");
+}
+
+# formatSafe refuses a quote a spreadsheet reads as the start of a formula:
+# every quoted field would begin with it.
+func safeQuoteEquals() {
+    def d as Dialect init dialect(",");
+    $d.quote = "=";
+    return formatSafeDialect([["a,b", "c"]], $d);
+}
+func safeQuoteTab() {
+    def d as Dialect init dialect(",");
+    $d.quote = "\t";
+    return formatSafeDialect([["a"]], $d);
+}
+func testFormatSafeRefusesFormulaQuote() {
+    testing.assertThrows("safeQuoteEquals", "csv");
+    testing.assertThrows("safeQuoteTab", "csv");
+    def d as Dialect init dialect(",");
+    $d.quote = "'";
+    testing.assertEqual(formatSafeDialect([["=a,b", "c"]], $d), "'''=a,b',c");
+}
+
+# --- JSON edge cases ----------------------------------------------------
+
+# No objects give the header row alone, or no rows without a header, which
+# format writes as "".
+func testFromJsonEmpty() {
+    testing.assertEqual(fromJson(json.decode("[]"), ["a", "b"]), [["a", "b"]]);
+    testing.assertEqual(fromJson(json.decode("[]"), []), []);
+    testing.assertEqual(format(fromJson(json.decode("[]"), [])), "");
+    testing.assertEqual(format(fromJson(json.decode("[]"), ["a"])), "a");
+}
+
+func fromJsonEmptyKey() {
+    fromJson(json.decode('[{"": 1, "a": 2}]'), []);
+}
+func fromJsonEmptyHeaderName() {
+    fromJson(json.decode('[{"a": 1}]'), ["", "a"]);
+}
+func fromJsonNoKeys() {
+    fromJson(json.decode('[{}, {}]'), []);
+}
+func testFromJsonRefusesUnwritableColumns() {
+    testing.assertThrows("fromJsonEmptyKey", "csv");
+    testing.assertThrows("fromJsonEmptyHeaderName", "csv");
+    testing.assertThrows("fromJsonNoKeys", "csv");
+}
+
+# --- injection-safe streaming writer ----------------------------------------
+
+func writeSafeFormulaQuote() {
+    def d as Dialect init dialect(",");
+    $d.quote = "@";
+    def path as string init fs.makeTempFile("", "csv-", ".csv");
+    defer fs.remove($path);
+    def w as Writer init writerDialect(fs.open($path, "write"), $d);
+    defer closeWriter($w);
+    writeRowSafe($w, ["a"]);
+}
+func testWriteRowSafe() {
+    def path as string init fs.makeTempFile("", "csv-", ".csv");
+    defer fs.remove($path);
+    def w as Writer init writer(fs.open($path, "write"));
+    writeRowSafe($w, ["=SUM(A1)", "-5", "a,b"]);
+    writeRowSafe($w, ["@x", "\tt", "ok"]);
+    closeWriter($w);
+    def rows as list of list of string init [["=SUM(A1)", "-5", "a,b"], ["@x", "\tt", "ok"]];
+    testing.assertEqual(fs.readString($path), formatSafe($rows) + "\r\n");
+    testing.assertThrows("writeSafeFormulaQuote", "csv");
 }

@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 # pragma-jennifer-version: >=0.29.0
 
-# A hand-rolled quoting-aware scanner: its parse core legitimately runs past the
-# L201 statement-count limit. Every other lint check stays active.
+# A hand-rolled quoting-aware scanner: its record engine legitimately runs past
+# the L201 statement-count limit. Every other lint check stays active.
 # lint-disable-file: L201
 
 /**
@@ -23,19 +23,23 @@
  * def recs as list of map of string to string init csv.toRecords($rows);
  */
 use channel;
+use encoding;
 use fs;
 use json;
+use lists;
 use maps;
 use strings;
+
+/**
+ * The largest record the streaming reader frames, in UTF-8 bytes (16 MiB),
+ * its line breaks inside quoted fields included; a comment line counts too. A
+ * larger one is a kind `"limit"` error and stops the reader.
+ */
+export def const MAX_RECORD_BYTES as int init 16777216;
 
 # fail throws a catchable csv error.
 func fail(msg as string) {
     throw Error{kind: "csv", message: "csv: " + $msg};
-}
-
-# failAt throws a csv error naming a position in the input.
-func failAt(msg as string, line as int, col as int) {
-    fail("{$msg} at line {$line}, column {$col}");
 }
 
 # checkWidth rejects a Dialect width other than -1 (any), 0 (the first
@@ -76,6 +80,20 @@ func checkChars(delim as string, quote as string) {
     }
     if (len($quote) != 1 or $quote == "\n" or $quote == "\r" or $quote == $delim) {
         fail("the quote must be one character other than a line break and the delimiter");
+    }
+}
+
+# checkDialect rejects a dialect no record can be read or written under: a bad
+# delimiter or quote, a bad width, or a comment prefix holding the delimiter,
+# the quote or a line break. Without those three a formatted record starts with
+# the prefix only when its first field does, which formatting quotes.
+func checkDialect(d as Dialect) {
+    checkChars($d.delimiter, $d.quote);
+    checkWidth($d.width);
+    def c as string init $d.comment;
+    if (strings.contains($c, $d.delimiter) or strings.contains($c, $d.quote) or
+        strings.contains($c, "\n") or strings.contains($c, "\r")) {
+        fail("the comment prefix must not hold the delimiter, the quote or a line break");
     }
 }
 
@@ -128,7 +146,8 @@ export func formatWith(rows as list of list of string, delim as string) as strin
  * Join rows into standard comma-delimited CSV, quoting each field as needed.
  * Records are separated by CRLF (RFC 4180) with no trailing line break. A
  * record that is one empty field is written `""`, so it reads back as a
- * record. Every row must have as many fields as the first, and at least one.
+ * record. Every row must have as many fields as the first, and at least one;
+ * no rows give "".
  *
  * **Not safe for a spreadsheet target.** A field beginning `= + - @` (or a tab /
  * CR) is a formula that Excel / Google Sheets will execute on open (CWE-1236). If
@@ -202,7 +221,7 @@ export func toRecords(rows as list of list of string) as list of map of string t
  * @throws {Error} kind `"csv"` when the header names a column twice, or a
  *   record lacks a header key or has a key the header does not name
  */
-export func fromRecords(header as list of string, records as list of map of string to string) as list of list of string {
+export func fromRecords(header as list of string, records as list of map of string to string) as list of list of string { # lint-disable: L203
     def known as map of string to bool init checkHeader($header);
     def rows as list of list of string init [];
     $rows[] = $header;
@@ -233,30 +252,50 @@ func jsonPtr(name as string) as string {
     return "/" + strings.replace(strings.replace($name, "~", "~0"), "/", "~1");
 }
 
-# jsonField writes one JSON value as a field: a string as it is, a number or
-# boolean as its JSON text, null as "". `where` names it in a message.
-func jsonField(v as json.Value, where as string) as string {
-    match (json.typeOf($v)) {
-        when "string" { return json.asString($v); }
-        when "int", "float", "bool" { return json.encode($v); }
-        when "null" { return ""; }
-        else { fail($where + " is " + json.typeOf($v) + ", which a field cannot hold"); }
+# jsonField writes the member at `ptr` of an object as a field: a string as it
+# is, a number or boolean as json.encode writes it, null as "". `where` names
+# it in a message.
+func jsonField(obj as json.Value, ptr as string, where as string) as string {
+    def t as string init json.typeOf($obj, $ptr);
+    if ($t == "string") {
+        return json.asString($obj, $ptr);
     }
-    return "";
+    if ($t == "null") {
+        return "";
+    }
+    if ($t != "int" and $t != "float" and $t != "bool") {
+        fail($where + " is " + $t + ", which a field cannot hold");
+    }
+    return json.encode(json.get($obj, $ptr));
+}
+
+# checkNewKey refuses a key fromJson has not seen as a column: one the header
+# does not name, or an empty one.
+func checkNewKey(key as string, i as int, fixed as bool) {
+    if ($fixed) {
+        fail("element {$i} has the key '{$key}', which the header does not name");
+    }
+    if ($key == "") {
+        fail("element {$i} has an empty key, which cannot name a column");
+    }
 }
 
 /**
  * A JSON list of objects as rows, the header first: one row per object, one
- * column per key. A string goes in as it is, a number or boolean as its JSON
- * text (`3`, `1.5`, `true`), and null or a missing key as an empty field. Pair
- * with `formatSafe` for a file a spreadsheet opens.
+ * column per key. A string goes in as it is, a number or boolean as
+ * `json.encode` writes it (`3`, `1.5`, `true`; `1e300` becomes `1e+300`), and
+ * null or a missing key as an empty field. With an explicit header and no
+ * objects the result is `[header]`; with `[]` and no objects it is `[]`, which
+ * `format` writes as "". Pair with `formatSafe` for a file a spreadsheet
+ * opens.
  * @param v {json.Value} a list of objects
  * @param header {list of string} the columns, in order; `[]` takes every key,
  *   in the order first seen
  * @return {list of list of string} the header row, then one row per object
  * @throws {Error} kind `"csv"` when `v` is not a list of objects, a value is an
- *   object or a list, an object has a key the header does not name, or the
- *   header names a column twice
+ *   object or a list, an object has a key the header does not name, a column
+ *   name is empty, the header names a column twice, or the objects have no
+ *   keys at all (no column to write)
  * @example
  * def rows as list of list of string init csv.fromJson(json.decode('[{"a": 1, "b": "x"}]'), []);
  */
@@ -264,38 +303,56 @@ export func fromJson(v as json.Value, header as list of string) as list of list 
     if (json.typeOf($v) != "list") {
         fail("fromJson takes a list of objects, got " + json.typeOf($v));
     }
-    def n as int init json.length($v);
-    def cols as list of string init $header;
-    def known as map of string to bool init checkHeader($header);
-    def fixed as bool init len($header) > 0;
-    for (def i as int init 0; $i < $n; $i = $i + 1) {
-        if (json.typeOf($v, "/{$i}") != "map") {
-            fail("element {$i} is " + json.typeOf($v, "/{$i}") + ", not an object");
+    def index as map of string to int init {}; # column name -> position
+    def cols as list of string init [];
+    def ptrs as list of string init [];
+    for (def name in $header) {
+        if ($name == "") {
+            fail("the header has an empty column name");
         }
-        for (def key in json.keys($v, "/{$i}")) {
-            if (maps.has($known, $key)) {
-                continue;
-            }
-            if ($fixed) {
-                fail("element {$i} has the key '{$key}', which the header does not name");
-            }
-            $known[$key] = true;
-            $cols[] = $key;
+        if (maps.has($index, $name)) {
+            fail("the header names the column '{$name}' twice");
         }
+        $index[$name] = len($cols);
+        $cols[] = $name;
+        $ptrs[] = jsonPtr($name);
     }
-    def rows as list of list of string init [$cols];
+    def fixed as bool init len($header) > 0;
+    def n as int init json.length($v);
+    def rows as list of list of string init [[]]; # the header goes in at the end
     for (def i as int init 0; $i < $n; $i = $i + 1) {
-        def row as list of string init [];
-        for (def col in $cols) {
-            def p as string init "/{$i}" + jsonPtr($col);
-            if (json.has($v, $p)) {
-                $row[] = jsonField(json.get($v, $p), "element {$i}, key '{$col}',");
-            } else {
+        def obj as json.Value init json.get($v, "/{$i}");
+        def t as string init json.typeOf($obj);
+        if ($t != "map") {
+            fail("element {$i} is {$t}, not an object");
+        }
+        def row as list of string init lists.replicate([""], len($cols));
+        for (def key in json.keys($obj)) {
+            if (not maps.has($index, $key)) {
+                checkNewKey($key, $i, $fixed);
+                $index[$key] = len($cols);
+                $cols[] = $key;
+                $ptrs[] = jsonPtr($key);
                 $row[] = "";
             }
+            def c as int init $index[$key];
+            $row[$c] = jsonField($obj, $ptrs[$c], "element {$i}, key '{$key}',");
         }
         $rows[] = $row;
     }
+    def width as int init len($cols);
+    if ($width == 0) {
+        if ($n > 0) {
+            fail("the objects have no keys, so there is no column to write");
+        }
+        return [];
+    }
+    for (def r as int init 1; $r < len($rows); $r = $r + 1) {
+        while (len($rows[$r]) < $width) {
+            $rows[$r][] = ""; # a key first seen in a later object
+        }
+    }
+    $rows[0] = $cols;
     return $rows;
 }
 
@@ -305,22 +362,34 @@ export func fromJson(v as json.Value, header as list of string) as list of list 
  * (`007` stays `"007"`), so a caller converts the columns it knows. The
  * inverse of `fromJson` for string values.
  * @param rows {list of list of string} the rows, the first the header
- * @return {json.Value} a list of objects (empty for no rows)
+ * @return {json.Value} a list of objects (empty for no rows or a header alone)
  * @throws {Error} kind `"csv"` when the header names a column twice or has an
  *   empty name, or a row does not have one field per header name
  * @example
  * def users as json.Value init csv.toJson(csv.parse("name,age\nada,36"));
  */
 export func toJson(rows as list of list of string) as json.Value {
-    if (len($rows) > 0) {
-        for (def name in $rows[0]) {
-            if ($name == "") {
-                fail("the header has an empty column name");
-            }
+    def out as list of json.Value init [];
+    if (len($rows) == 0) {
+        return json.list($out);
+    }
+    def header as list of string init $rows[0];
+    for (def name in $header) {
+        if ($name == "") {
+            fail("the header has an empty column name");
         }
     }
-    def out as list of json.Value init [];
-    for (def rec in toRecords($rows)) {
+    checkHeader($header);
+    def want as int init len($header);
+    for (def r as int init 1; $r < len($rows); $r = $r + 1) {
+        def got as int init len($rows[$r]);
+        if ($got != $want) {
+            fail("row {$r + 1} has {$got} fields, the header has {$want}");
+        }
+        def rec as map of string to string init {};
+        for (def c as int init 0; $c < $want; $c = $c + 1) {
+            $rec[$header[$c]] = $rows[$r][$c];
+        }
         $out[] = json.map($rec);
     }
     return json.list($out);
@@ -345,28 +414,43 @@ func sanitizeField(s as string) {
     return $s;
 }
 
+# sanitizeRow applies sanitizeField to every field of a row.
+func sanitizeRow(row as list of string) as list of string {
+    def out as list of string init [];
+    for (def field in $row) {
+        $out[] = sanitizeField($field);
+    }
+    return $out;
+}
+
+# checkSafeQuote rejects a quote character that a spreadsheet reads as the
+# start of a formula: a quoted field would begin with it.
+func checkSafeQuote(d as Dialect) {
+    def q as string init $d.quote;
+    if ($q == "=" or $q == "+" or $q == "-" or $q == "@" or $q == "\t" or $q == "\r") {
+        fail("an injection-safe format needs a quote other than = + - @, a tab or a CR");
+    }
+}
+
 /**
  * Like formatDialect, but neutralises spreadsheet formula injection (CWE-1236)
- * before quoting: any field whose first character is `=`, `+`, `-`, `@`, a tab,
- * or a CR is prefixed with a single apostrophe so Excel / Google Sheets import
- * it as literal text instead of executing it. Use this - not formatDialect -
- * for any CSV a spreadsheet will open.
+ * before quoting: any field whose first character is `=`, `+`, `-` (a negative
+ * number too), `@`, a tab, or a CR is prefixed with a single apostrophe so
+ * Excel / Google Sheets import it as literal text instead of executing it. Use
+ * this - not formatDialect - for any CSV a spreadsheet will open.
  * @param rows {list of list of string} the rows of fields to format
- * @param d {Dialect} the dialect
+ * @param d {Dialect} the dialect; its quote must not be `= + - @` or a tab
  * @return {string} the formatted, injection-neutralised text
- * @throws {Error} kind `"csv"` on a bad dialect, a row with no fields, or a row
- *   of the wrong width
+ * @throws {Error} kind `"csv"` on a bad dialect, a quote a spreadsheet reads as
+ *   a formula, a row with no fields, or a row of the wrong width
  * @example
  * def tsv as string init csv.formatSafeDialect($rows, csv.dialect("\t"));
  */
 export func formatSafeDialect(rows as list of list of string, d as Dialect) as string {
+    checkSafeQuote($d);
     def safe as list of list of string init [];
     for (def row in $rows) {
-        def srow as list of string init [];
-        for (def field in $row) {
-            $srow[] = sanitizeField($field);
-        }
-        $safe[] = $srow;
+        $safe[] = sanitizeRow($row);
     }
     return formatCore($safe, $d);
 }
@@ -405,7 +489,8 @@ export func formatSafe(rows as list of list of string) as string {
  * defaults.
  * @field delimiter {string} the single-character field delimiter
  * @field quote {string} the quote character (default `"`)
- * @field comment {string} the comment-line prefix, or "" for none
+ * @field comment {string} the comment-line prefix, or "" for none; it must not
+ *   hold the delimiter, the quote, a CR or an LF
  * @field trim {bool} trim whitespace from unquoted fields, and allow spaces and
  *   tabs around a quoted field (its content stays verbatim)
  * @field width {int} the fields every record must have: 0 (default) as many as
@@ -422,7 +507,7 @@ export def struct Dialect {
 /**
  * A Dialect with the given delimiter and the defaults: quote `"`, no comment
  * prefix, no trimming, every record as wide as the first. Set the other fields
- * to customise.
+ * to customise. The dialect is checked where it is used, not here.
  * @param delimiter {string} the single-character field delimiter
  * @return {Dialect} the dialect
  */
@@ -430,97 +515,376 @@ export func dialect(delimiter as string) as Dialect {
     return Dialect{delimiter: $delimiter, quote: '"', comment: "", trim: false, width: 0};
 }
 
-# startsAt reports whether `chars` matches `prefix` starting at index i.
-func startsAt(chars as list of string, i as int, prefix as string, n as int) {
-    def p as list of string init strings.chars($prefix);
-    def m as int init len($p);
-    if ($m == 0 or $i + $m > $n) {
-        return false;
-    }
-    return $chars[$i..$i + $m] == $p;
+# --- the record engine ----------------------------------------------
+#
+# parseDialect and the streaming reader share one engine. Input arrives in
+# blocks (feed). takeLine cuts the next physical line off the block with index
+# searches for LF and CR; nextRecord groups lines into records: a line break
+# ends a record unless it is inside a quoted field. A line with an even number
+# of quotes cannot leave one open; any other goes through quoteState, which
+# also ends a record at a quoting fault, so a stray quote does not pull in the
+# rest of the input. Inside an open quoted field, skipQuoted moves every line
+# before the next quote into the record at once. A record is then split
+# natively (splitRecord), or field by field by scanRecord, which names the
+# first fault. No step walks the text one character at a time, and the state
+# holds no per-line list (a reader's state is copied out of its channel on
+# every call).
+
+# ReadState is the engine's state; a streaming reader keeps it in a one-slot
+# channel so every copy of the Reader shares it. `buf` is the current block,
+# `pos` the first character not consumed, `size` its length, `nlAt` / `crAt`
+# the next LF / CR at or after `pos` (-1 none, -2 not searched yet). `partial`
+# holds the text after a block's last line break until its line ends,
+# `partBytes` its size; `lastCR` a block that ended on CR, whose LF may open
+# the next. takeLine leaves a line in `piece` / `term` (its line break, "" at
+# the end of the input) with `hasLine`, and `lineBytes` for a line joined from
+# `partial`; `held` keeps a line readerEof looked at. `rec` holds a record
+# still open across lines (`recBytes` its size, `recLine` its first line).
+# After nextRecord, `status` and, for a record, `text`; `failKind` /
+# `failMessage` a failed read. `width` is the record width (0 until the first
+# record), `record` the records read, `line` the line the next line starts on.
+def struct ReadState {
+    buf as string,
+    pos as int,
+    size as int,
+    nlAt as int,
+    crAt as int,
+    partial as list of string,
+    partBytes as int,
+    lastCR as bool,
+    eof as bool,
+    piece as string,
+    term as string,
+    hasLine as bool,
+    lineBytes as int,
+    held as bool,
+    rec as list of string,
+    recBytes as int,
+    recLine as int,
+    started as bool,
+    status as int,
+    text as string,
+    failKind as string,
+    failMessage as string,
+    width as int,
+    record as int,
+    line as int
+};
+
+# The engine's status after feed or nextRecord.
+def const S_NEED as int init 0; # the next record needs more input
+def const S_RECORD as int init 1; # `text` holds the next record
+def const S_END as int init 2; # no record is left
+def const S_LIMIT as int init 3; # a record is over MAX_RECORD_BYTES
+def const S_FAIL as int init 4; # reading the file failed
+
+# The number of characters a reader takes from its file at a time, and the
+# size of the blocks parseDialect cuts a text into.
+def const READ_CHUNK as int init 4096;
+def const PARSE_BLOCK as int init 65536;
+
+# The quoting states quoteState moves through: at a field's start, inside an
+# unquoted field, inside a quoted field, just after a quote in a quoted field
+# (its end, or the first of an escaped pair), past a quoting fault, and after
+# the spaces and tabs that may follow a closing quote when trimming.
+def const Q_START as int init 0;
+def const Q_PLAIN as int init 1;
+def const Q_OPEN as int init 2;
+def const Q_CLOSED as int init 3;
+def const Q_BROKEN as int init 4;
+def const Q_TAIL as int init 5;
+
+# newState is the engine's state before any input, records numbered from line 1.
+func newState() as ReadState {
+    return ReadState{
+        buf: "",
+        pos: 0,
+        size: 0,
+        nlAt: -1,
+        crAt: -1,
+        partial: [],
+        partBytes: 0,
+        lastCR: false,
+        eof: false,
+        piece: "",
+        term: "",
+        hasLine: false,
+        lineBytes: 0,
+        held: false,
+        rec: [],
+        recBytes: 0,
+        recLine: 1,
+        started: false,
+        status: S_NEED,
+        text: "",
+        failKind: "",
+        failMessage: "",
+        width: 0,
+        record: 0,
+        line: 1
+    };
 }
 
-# flushField joins an accumulated field, trimming it when trimming is on and the
-# field was not quoted (quoted fields keep their whitespace verbatim).
-func flushField(field as list of string, trim as bool, quoted as bool) {
-    def v as string init strings.join($field, "");
-    if ($trim and not $quoted) {
-        return strings.trim($v);
+# feed hands the engine the next block of input, once takeLine found no line
+# break left in the last. `last` marks the end of the input. A CRLF split
+# between two blocks is joined back: the LF is dropped (the CR counted the
+# line), or added to an open quoted field that holds the CR.
+func feed(st as ReadState, block as string, last as bool) as ReadState {
+    def text as string init $block;
+    if ($st.lastCR and strings.startsWith($text, "\n")) {
+        $text = $text[1..];
+        if ($st.started) {
+            $st.rec[] = "\n";
+        }
     }
-    return $v;
+    $st.lastCR = strings.endsWith($text, "\r");
+    $st.buf = $text;
+    $st.pos = 0;
+    $st.size = len($text);
+    $st.nlAt = -2;
+    $st.crAt = -2;
+    if ($last) {
+        $st.eof = true;
+    }
+    $st.status = S_NEED;
+    return $st;
 }
 
-# parseCore parses under a dialect; `line0` is the line number of the text's
-# first line, for error positions. Physical lines are grouped into records by
-# quote parity (an odd running count means a quoted field is still open - the
-# same state the scanner reaches); a record whose fields are all plain or
-# well-formed quoted ones is split natively, any other goes through
-# scanRecords, which accepts it or names the fault. A comment line is honoured
-# only where a record starts.
-func parseCore(s as string, d as Dialect, line0 as int) {
-    checkChars($d.delimiter, $d.quote);
-    checkWidth($d.width);
-    def delim as string init $d.delimiter;
+# holdRest moves the block's text after its last line break to `partial`, a
+# list joined once the line ends, so a long line costs linear time. At the end
+# of the input the waiting text is the last line.
+func holdRest(st as ReadState, limit as int) as ReadState {
+    if ($st.pos < $st.size) {
+        def rest as string init $st.buf[$st.pos..];
+        $st.partial[] = $rest;
+        if ($limit > 0) {
+            $st.partBytes = $st.partBytes + encoding.lenBytes($rest);
+        }
+        $st.pos = $st.size;
+    }
+    if ($st.eof and len($st.partial) > 0) {
+        $st.piece = strings.join($st.partial, "");
+        $st.term = "";
+        $st.lineBytes = $st.partBytes;
+        $st.partial = [];
+        $st.partBytes = 0;
+        $st.hasLine = true;
+    }
+    return $st;
+}
+
+# takeLine cuts the next line off the block into `piece` and its line break
+# (LF, CRLF or a bare CR) into `term`, setting `hasLine`; without a line break
+# left, the rest waits in `partial` (holdRest). A line readerEof held comes
+# first.
+func takeLine(st as ReadState, limit as int) as ReadState {
+    $st.lineBytes = 0;
+    if ($st.held) {
+        $st.held = false;
+        $st.hasLine = true;
+        return $st;
+    }
+    $st.hasLine = false;
+    if ($st.nlAt != -1 and $st.nlAt < $st.pos) {
+        $st.nlAt = strings.indexOf($st.buf, "\n", $st.pos);
+    }
+    if ($st.crAt != -1 and $st.crAt < $st.pos) {
+        $st.crAt = strings.indexOf($st.buf, "\r", $st.pos);
+    }
+    def b as int init $st.nlAt;
+    if ($st.crAt >= 0 and ($b < 0 or $st.crAt < $b)) {
+        $b = $st.crAt;
+    }
+    if ($b < 0) {
+        $st = holdRest($st, $limit);
+        return $st;
+    }
+    def line as string init $st.buf[$st.pos..$b];
+    $st.term = "\n";
+    $st.pos = $b + 1;
+    if ($b == $st.crAt) {
+        $st.term = "\r";
+        if ($st.nlAt == $b + 1) {
+            $st.term = "\r\n";
+            $st.pos = $b + 2;
+        }
+    }
+    if (len($st.partial) > 0) {
+        $st.partial[] = $line;
+        $line = strings.join($st.partial, "");
+        $st.partial = [];
+        $st.partBytes = 0;
+        if ($limit > 0) {
+            $st.lineBytes = encoding.lenBytes($line);
+        }
+    }
+    $st.piece = $line;
+    $st.hasLine = true;
+    return $st;
+}
+
+# skipQuoted moves the text of an open quoted field up to the line that holds
+# the next quote (all of the block when none does) straight into `rec`: none of
+# it can end the record.
+func skipQuoted(st as ReadState, quote as string, limit as int) as ReadState {
+    if ($st.pos >= $st.size) {
+        return $st;
+    }
+    def q as int init strings.indexOf($st.buf, $quote, $st.pos);
+    def chunk as string init "";
+    if ($q < 0) {
+        $chunk = $st.buf[$st.pos..];
+    } else {
+        def seg as string init $st.buf[$st.pos..$q];
+        def brk as int init strings.lastIndexOf($seg, "\n");
+        def cr as int init strings.lastIndexOf($seg, "\r");
+        if ($cr > $brk) {
+            $brk = $cr;
+        }
+        if ($brk < 0) {
+            return $st;
+        }
+        $chunk = $seg[..$brk + 1];
+    }
+    $st.rec[] = $chunk;
+    $st.line = $st.line + lineBreaks($chunk);
+    $st.pos = $st.pos + len($chunk);
+    if ($limit > 0) {
+        $st.recBytes = $st.recBytes + encoding.lenBytes($chunk);
+    }
+    return $st;
+}
+
+# quoteState advances the quoting state over `seg`, one physical line, from
+# `state` (Q_START at a record's start, Q_OPEN inside a quoted field), by the
+# rules scanRecord enforces: a quote opens a field only at its start (after
+# spaces and tabs when trimming), and a closing quote is followed by the
+# delimiter, a second quote (an escaped pair) or the line break (or, when
+# trimming, spaces and tabs first). It jumps from quote to quote with index
+# searches. The record goes on past the line break only at Q_OPEN.
+func quoteState(seg as string, d as Dialect, state as int) as int {
     def quote as string init $d.quote;
-    def comment as string init $d.comment;
-    def trim as bool init $d.trim;
-    def rows as list of list of string init [];
-    if ($s == "") {
-        return $rows;
-    }
-    # A bare CR (not part of CRLF) also ends a record, and a comment line, so a
-    # text holding one is left to the scanner.
-    if (strings.contains(strings.replace($s, "\r\n", ""), "\r")) {
-        $rows = scanRecords($s, $d, $line0, false);
-        checkWidths($rows, $d.width);
-        return $rows;
-    }
-    def lines as list of string init strings.split($s, "\n");
-    def last as int init len($lines);
-    if ($lines[$last - 1] == "") {
-        $last = $last - 1; # the text ended on a line break: no record after it
-    }
-    def i as int init 0;
-    while ($i < $last) {
-        def line as string init $lines[$i];
-        if ($comment != "" and strings.startsWith($line, $comment)) {
-            $i = $i + 1;
+    def delim as string init $d.delimiter;
+    def n as int init len($seg);
+    def st as int init $state;
+    def k as int init 0;
+    while (true) {
+        if ($st == Q_OPEN) {
+            def close as int init strings.indexOf($seg, $quote, $k);
+            if ($close < 0) {
+                return Q_OPEN;
+            }
+            $st = Q_CLOSED;
+            $k = $close + 1;
             continue;
         }
-        def start as int init $i;
-        def group as list of string init [$line];
-        def quotes as int init strings.count($line, $quote);
-        $i = $i + 1;
-        while ($quotes % 2 == 1 and $i < $last) {
-            $group[] = $lines[$i];
-            $quotes = $quotes + strings.count($lines[$i], $quote);
-            $i = $i + 1;
-        }
-        def text as string init strings.join($group, "\n");
-        if (strings.endsWith($text, "\r") and $quotes % 2 == 0) {
-            $text = $text[..len($text) - 1]; # CRLF
-        }
-        if (not strings.contains($text, "\r")) {
-            def sp as FastSplit init splitRecord($text, $delim, $quote, $trim);
-            if ($sp.ok) {
-                $rows[] = $sp.fields;
-                continue;
+        if ($st == Q_CLOSED or $st == Q_TAIL) {
+            if ($k >= $n) {
+                return $st;
             }
+            def c as string init $seg[$k..$k + 1];
+            $k = $k + 1;
+            if ($c == $delim) {
+                $st = Q_START;
+            } elseif ($c == $quote and $st == Q_CLOSED) {
+                $st = Q_OPEN; # the second quote of an escaped pair
+            } elseif ($d.trim and ($c == " " or $c == "\t")) {
+                $st = Q_TAIL;
+            } else {
+                return Q_BROKEN;
+            }
+            continue;
         }
-        $text = strings.join($group, "\n");
-        if ($i < len($lines)) {
-            $text = $text + "\n"; # the record ended on a line break
+        # At a field's start: the next quote must open the field it is in.
+        def open as int init strings.indexOf($seg, $quote, $k);
+        if ($open < 0) {
+            return Q_PLAIN;
         }
-        for (def r in scanRecords($text, $d, $line0 + $start, false)) {
-            $rows[] = $r;
+        def lead as string init $seg[$k..$open];
+        def cut as int init strings.lastIndexOf($lead, $delim);
+        if ($cut >= 0) {
+            $lead = $lead[$cut + 1..];
         }
+        if ($lead != "" and not ($d.trim and strings.trimSet($lead, " \t") == "")) {
+            return Q_BROKEN;
+        }
+        $st = Q_OPEN;
+        $k = $open + 1;
     }
-    checkWidths($rows, $d.width);
-    return $rows;
+    return $st;
 }
 
-# FastSplit is splitRecord's result: ok is false when the record needs the
-# character scanner.
+# endRecord sets `text` to the record held in `rec` and empties it.
+func endRecord(st as ReadState) as ReadState {
+    $st.text = strings.join($st.rec, "");
+    $st.rec = [];
+    $st.recBytes = 0;
+    $st.started = false;
+    $st.status = S_RECORD;
+    return $st;
+}
+
+# nextRecord takes the next record from the input fed so far: S_RECORD with
+# its text (no line break outside quotes) in `text` and its first line in
+# `recLine`, S_NEED when the block ran out first, S_END when no record is
+# left, or S_LIMIT when `limit` (0: none) is passed. Comment lines are
+# skipped where a record starts.
+func nextRecord(st as ReadState, d as Dialect, limit as int) as ReadState {
+    while (true) {
+        if ($st.started and len($st.partial) == 0) {
+            $st = skipQuoted($st, $d.quote, $limit);
+        }
+        $st = takeLine($st, $limit);
+        if ($limit > 0 and $st.recBytes + $st.partBytes + $st.lineBytes > $limit) {
+            $st.status = S_LIMIT;
+            return $st;
+        }
+        if (not $st.hasLine) {
+            break;
+        }
+        def piece as string init $st.piece;
+        def term as string init $st.term;
+        $st.line = $st.line + 1;
+        if (not $st.started) {
+            if ($d.comment != "" and strings.startsWith($piece, $d.comment)) {
+                continue;
+            }
+            $st.recLine = $st.line - 1;
+            if ($term == "" or strings.count($piece, $d.quote) % 2 == 0 or
+                quoteState($piece, $d, Q_START) != Q_OPEN) {
+                $st.text = $piece;
+                $st.status = S_RECORD;
+                return $st;
+            }
+            $st.started = true;
+        } elseif ($term == "" or
+            (strings.contains($piece, $d.quote) and quoteState($piece, $d, Q_OPEN) != Q_OPEN)) {
+            $st.rec[] = $piece;
+            $st = endRecord($st);
+            return $st;
+        }
+        $st.rec[] = $piece;
+        $st.rec[] = $term;
+        if ($limit > 0) {
+            $st.recBytes = $st.recBytes + encoding.lenBytes($piece) + encoding.lenBytes($term);
+            if ($st.recBytes > $limit) {
+                $st.status = S_LIMIT;
+                return $st;
+            }
+        }
+    }
+    if (not $st.eof) {
+        $st.status = S_NEED;
+    } elseif ($st.started) {
+        $st = endRecord($st); # a quoted field the input leaves open
+    } else {
+        $st.status = S_END;
+    }
+    return $st;
+}
+
+# FastSplit is splitRecord's result: ok is false when the record needs
+# scanRecord.
 def struct FastSplit {
     ok as bool,
     fields as list of string
@@ -530,7 +894,7 @@ def struct FastSplit {
 # segments while a quoted field is open (odd quote count), then unquote each
 # field of the form "..." whose inner quotes are all doubled. Any other use of
 # the quote character (one mid-field, text after a closing quote, spaces around
-# a quoted field) is left to the scanner, which accepts or rejects it.
+# a quoted field) is left to scanRecord, which accepts or rejects it.
 func splitRecord(text as string, delim as string, quote as string, trim as bool) {
     def out as list of string init [];
     def none as FastSplit init FastSplit{ok: false, fields: []};
@@ -555,7 +919,7 @@ func splitRecord(text as string, delim as string, quote as string, trim as bool)
             $k = $k + 1;
         }
         if ($q % 2 == 1) {
-            return $none; # an unclosed quote: the scanner reports it
+            return $none; # an unclosed quote: scanRecord reports it
         }
         def whole as string init strings.join($parts, $delim);
         if (len($whole) < 2 or not strings.startsWith($whole, $quote) or
@@ -572,146 +936,342 @@ func splitRecord(text as string, delim as string, quote as string, trim as bool)
     return FastSplit{ok: true, fields: $out};
 }
 
-# scanRecords is the character scanner for records the fast path cannot split:
-# quoted fields (which may hold the delimiter, line breaks and doubled quotes)
-# and bare-CR record separators. It enforces RFC 4180 quoting: a quote opens a
-# field only at its start (after spaces and tabs when trimming), a closing
-# quote is followed by the delimiter or a line break (or, when trimming, spaces
-# and tabs first), and every quote is closed. `line0` numbers the first line
-# for error positions. With `partial`, a quote still open at the end is not an
-# error: the streaming reader checks a record before its end arrives.
-func scanRecords(s as string, d as Dialect, line0 as int, partial as bool) {
-    def delim as string init $d.delimiter;
-    def quote as string init $d.quote;
-    def comment as string init $d.comment;
-    def trim as bool init $d.trim;
-    def rows as list of list of string init [];
-    def row as list of string init [];
-    def field as list of string init [];
-    def inQuotes as bool init false;
-    def fieldStarted as bool init false;
-    def rowStarted as bool init false;
-    def fieldQuoted as bool init false;
-    def closed as bool init false; # the field's closing quote has been read
-    def blank as bool init true; # the field so far is only spaces and tabs
-    def line as int init $line0;
-    def lineStart as int init 0;
-    def openLine as int init 0;
-    def openCol as int init 0;
-    def chars as list of string init strings.chars($s);
-    def n as int init len($chars);
-    def i as int init 0;
+# position names index k of a record's text as "line L, column C", the record
+# starting on line `line0`. Lines inside quoted fields count; columns count
+# characters from 1.
+func position(text as string, k as int, line0 as int) as string {
+    def before as string init $text[..$k];
+    def brk as int init strings.lastIndexOf($before, "\n");
+    def cr as int init strings.lastIndexOf($before, "\r");
+    if ($cr > $brk) {
+        $brk = $cr;
+    }
+    def line as int init $line0 + lineBreaks($before);
+    def col as int init $k - $brk;
+    return "line {$line}, column {$col}";
+}
+
+# skipBlank returns the index of the first character at or after k that is
+# not a space or tab (or is the delimiter), n when there is none.
+func skipBlank(text as string, k as int, n as int, delim as string) as int {
+    def i as int init $k;
     while ($i < $n) {
-        def c as string init $chars[$i];
-        # A comment prefix is honoured only at the very start of a record and
-        # outside quotes: skip the whole physical line, terminator included.
-        if (not $inQuotes and not $fieldStarted and not $rowStarted and $comment != "" and
-            startsAt($chars, $i, $comment, $n)) {
-            while ($i < $n and $chars[$i] != "\n" and $chars[$i] != "\r") {
-                $i = $i + 1;
-            }
-            def stop as int init $i;
-            if ($i + 1 < $n and $chars[$i] == "\r" and $chars[$i + 1] == "\n") {
-                $i = $i + 2;
-            } elseif ($i < $n) {
-                $i = $i + 1;
-            }
-            if ($i > $stop) {
-                $line = $line + 1;
-                $lineStart = $i;
-            }
-            continue;
+        def c as string init $text[$i..$i + 1];
+        if ($c == $delim or ($c != " " and $c != "\t")) {
+            return $i;
         }
-        if ($inQuotes and $c == $quote and $i + 1 < $n and $chars[$i + 1] == $quote) {
-            $field[] = $quote;
-            $i = $i + 2;
-            continue;
-        }
-        if ($inQuotes and $c == $quote) {
-            $inQuotes = false;
-            $closed = true;
-            $i = $i + 1;
-            continue;
-        }
-        if ($inQuotes) {
-            $field[] = $c;
-            $i = $i + 1;
-            if ($c == "\n" or ($c == "\r" and not ($i < $n and $chars[$i] == "\n"))) {
-                $line = $line + 1;
-                $lineStart = $i;
-            }
-            continue;
-        }
-        if ($c == $delim) {
-            $row[] = flushField($field, $trim, $fieldQuoted);
-            $field = [];
-            $fieldStarted = false;
-            $rowStarted = true;
-            $fieldQuoted = false;
-            $closed = false;
-            $blank = true;
-            $i = $i + 1;
-            continue;
-        }
-        if ($c == "\n" or $c == "\r") {
-            $row[] = flushField($field, $trim, $fieldQuoted);
-            $rows[] = $row;
-            $field = [];
-            $row = [];
-            $fieldStarted = false;
-            $rowStarted = false;
-            $fieldQuoted = false;
-            $closed = false;
-            $blank = true;
-            if ($c == "\r" and $i + 1 < $n and $chars[$i + 1] == "\n") {
-                $i = $i + 2;
-            } else {
-                $i = $i + 1;
-            }
-            $line = $line + 1;
-            $lineStart = $i;
-            continue;
-        }
-        if ($closed) {
-            if ($trim and ($c == " " or $c == "\t")) {
-                $i = $i + 1;
-                continue;
-            }
-            failAt("text after a closing quote", $line, $i - $lineStart + 1);
-        }
-        if ($c == $quote) {
-            if ($fieldStarted and not ($trim and $blank)) {
-                failAt("a quote inside an unquoted field", $line, $i - $lineStart + 1);
-            }
-            $field = []; # spaces before the opening quote, when trimming
-            $inQuotes = true;
-            $fieldStarted = true;
-            $rowStarted = true;
-            $fieldQuoted = true;
-            $openLine = $line;
-            $openCol = $i - $lineStart + 1;
-            $i = $i + 1;
-            continue;
-        }
-        $field[] = $c;
-        if ($c != " " and $c != "\t") {
-            $blank = false;
-        }
-        $fieldStarted = true;
-        $rowStarted = true;
         $i = $i + 1;
     }
-    if ($inQuotes) {
-        if ($partial) {
-            return $rows;
+    return $i;
+}
+
+# Quoted is quotedField's result: the field's content and the index after its
+# closing quote.
+def struct Quoted {
+    value as string,
+    end as int
+};
+
+# quotedField reads the quoted field whose opening quote is at index q.
+func quotedField(text as string, q as int, n as int, quote as string, line0 as int) as Quoted {
+    def parts as list of string init [];
+    def k as int init $q + 1;
+    while (true) {
+        def e as int init strings.indexOf($text, $quote, $k);
+        if ($e < 0) {
+            fail("the quoted field opened at " + position($text, $q, $line0) + " is not closed");
         }
-        fail("the quoted field opened at line {$openLine}, column {$openCol} is not closed");
+        $parts[] = $text[$k..$e];
+        if ($e + 1 < $n and $text[$e + 1..$e + 2] == $quote) {
+            $parts[] = $quote;
+            $k = $e + 2;
+            continue;
+        }
+        return Quoted{value: strings.join($parts, ""), end: $e + 1};
     }
-    if ($rowStarted or $fieldStarted) {
-        $row[] = flushField($field, $trim, $fieldQuoted);
-        $rows[] = $row;
+    return Quoted{value: "", end: $n};
+}
+
+# scanRecord parses one record splitRecord cannot (a quoting fault, or spaces
+# around a quoted field when trimming) field by field with index searches. It
+# accepts what RFC 4180 and the dialect accept and names the first fault with
+# its line and column; `line0` is the line the record starts on.
+func scanRecord(text as string, d as Dialect, line0 as int) as list of string {
+    def delim as string init $d.delimiter;
+    def quote as string init $d.quote;
+    def fields as list of string init [];
+    def n as int init len($text);
+    def p as int init 0;
+    while (true) {
+        def q as int init $p;
+        if ($d.trim) {
+            $q = skipBlank($text, $p, $n, $delim);
+        }
+        if ($q < $n and $text[$q..$q + 1] == $quote) {
+            def f as Quoted init quotedField($text, $q, $n, $quote, $line0);
+            $fields[] = $f.value;
+            def k as int init $f.end;
+            if ($d.trim) {
+                $k = skipBlank($text, $k, $n, $delim);
+            }
+            if ($k >= $n) {
+                return $fields;
+            }
+            if ($text[$k..$k + 1] != $delim) {
+                fail("text after a closing quote at " + position($text, $k, $line0));
+            }
+            $p = $k + 1;
+            continue;
+        }
+        def e as int init strings.indexOf($text, $delim, $p);
+        if ($e < 0) {
+            $e = $n;
+        }
+        def raw as string init $text[$p..$e];
+        def at as int init strings.indexOf($raw, $quote);
+        if ($at >= 0) {
+            fail("a quote inside an unquoted field at " + position($text, $p + $at, $line0));
+        }
+        if ($d.trim) {
+            $raw = strings.trim($raw);
+        }
+        $fields[] = $raw;
+        if ($e >= $n) {
+            return $fields;
+        }
+        $p = $e + 1;
     }
-    return $rows;
+    return $fields;
+}
+
+# recordFields parses one record's text (no line break outside quotes); `line0`
+# is the line it starts on. An empty text is a record with one empty field.
+func recordFields(text as string, d as Dialect, line0 as int) as list of string {
+    if ($text == "") {
+        return [""];
+    }
+    if (not $d.trim and not strings.contains($text, $d.quote)) {
+        return strings.split($text, $d.delimiter); # no quoted field: one native split
+    }
+    def sp as FastSplit init splitRecord($text, $d.delimiter, $d.quote, $d.trim);
+    if ($sp.ok) {
+        return $sp.fields;
+    }
+    return scanRecord($text, $d, $line0);
+}
+
+# lineBreaks counts the line breaks in s: LF, CRLF and bare CR each count once.
+func lineBreaks(s as string) {
+    return strings.count($s, "\n") + strings.count($s, "\r") - strings.count($s, "\r\n");
+}
+
+# --- whole-text parsing ----------------------------------------------
+#
+# parseDialect groups lines into records by the rule nextRecord applies, over
+# local lists: the text is cut into blocks of about PARSE_BLOCK characters
+# that end after a line break, and each block into lines with two native
+# splits. Nothing caps the record size, and no step walks the text one
+# character at a time.
+
+# Lines is splitLines' result: the pieces and the line break after each.
+def struct Lines {
+    pieces as list of string,
+    terms as list of string
+};
+
+# splitLines cuts text into physical lines: each piece is followed by its line
+# break (LF, CRLF or a bare CR) in `terms`, and the last piece is the text after
+# the last line break, with "" as its break. `terms` is empty when the text
+# holds no CR: then every break is an LF.
+func splitLines(text as string) as Lines {
+    def pieces as list of string init [];
+    def terms as list of string init [];
+    def lines as list of string init strings.split($text, "\n");
+    if (not strings.contains($text, "\r")) {
+        return Lines{pieces: $lines, terms: []}; # every break an LF
+    }
+    def last as int init len($lines) - 1;
+    for (def i as int init 0; $i <= $last; $i = $i + 1) {
+        def line as string init $lines[$i];
+        def term as string init "\n";
+        if ($i == $last) {
+            $term = "";
+        }
+        if (strings.contains($line, "\r")) {
+            if ($term == "\n" and strings.endsWith($line, "\r")) {
+                $line = strings.trimSuffix($line, "\r");
+                $term = "\r\n";
+            }
+            def subs as list of string init strings.split($line, "\r");
+            def ns as int init len($subs) - 1;
+            for (def k as int init 0; $k < $ns; $k = $k + 1) {
+                $pieces[] = $subs[$k];
+                $terms[] = "\r";
+            }
+            $line = $subs[$ns];
+        }
+        $pieces[] = $line;
+        $terms[] = $term;
+    }
+    return Lines{pieces: $pieces, terms: $terms};
+}
+
+# Grouping is what parseCore carries from block to block: the rows so far, a
+# record still open across lines (`group`, from line `recLine`), the line the
+# next piece starts on, the next LF / CR at or after the last block end (-1
+# none, -2 not searched yet), and the end of the next block.
+def struct Grouping {
+    rows as list of list of string,
+    group as list of string,
+    open as bool,
+    recLine as int,
+    line as int,
+    nlAt as int,
+    crAt as int,
+    end as int
+};
+
+# blockEnd sets `end` to the index just past the first line break at or after
+# pos + PARSE_BLOCK (a CRLF kept whole), or n when there is none.
+func blockEnd(g as Grouping, s as string, pos as int, n as int) as Grouping {
+    $g.end = $n;
+    def from as int init $pos + PARSE_BLOCK;
+    if ($from >= $n) {
+        return $g;
+    }
+    if ($g.nlAt != -1 and $g.nlAt < $from) {
+        $g.nlAt = strings.indexOf($s, "\n", $from);
+    }
+    if ($g.crAt != -1 and $g.crAt < $from) {
+        $g.crAt = strings.indexOf($s, "\r", $from);
+    }
+    def b as int init $g.nlAt;
+    if ($g.crAt >= 0 and ($b < 0 or $g.crAt < $b)) {
+        $b = $g.crAt;
+    }
+    if ($b < 0) {
+        return $g;
+    }
+    $g.end = $b + 1;
+    if ($b == $g.crAt and $g.nlAt == $b + 1) {
+        $g.end = $b + 2;
+    }
+    return $g;
+}
+
+# quoteLine returns the index of the first line from i (below stop) that holds
+# the quote, or stop.
+func quoteLine(pieces as list of string, i as int, stop as int, quote as string) as int {
+    def j as int init $i;
+    while ($j < $stop and not strings.contains($pieces[$j], $quote)) {
+        $j = $j + 1;
+    }
+    return $j;
+}
+
+# groupLines adds the first `count` lines of a block to the records.
+func groupLines(g as Grouping, lines as Lines, count as int, d as Dialect) as Grouping {
+    def last as int init len($lines.pieces) - 1;
+    def crs as bool init len($lines.terms) > 0;
+    def stop as int init $count; # lines that end on LF, when the block has no CR
+    if ($count > $last) {
+        $stop = $last;
+    }
+    def i as int init 0;
+    while ($i < $count) {
+        if ($g.open and not $crs) {
+            # Lines without a quote stay inside the open field: take them at once.
+            def j as int init quoteLine($lines.pieces, $i, $stop, $d.quote);
+            if ($j > $i) {
+                $g.group[] = strings.join($lines.pieces[$i..$j], "\n") + "\n";
+                $g.line = $g.line + $j - $i;
+                $i = $j;
+                continue;
+            }
+        }
+        def k as int init $i;
+        $i = $i + 1;
+        def piece as string init $lines.pieces[$k];
+        def term as string init "\n";
+        if ($crs) {
+            $term = $lines.terms[$k];
+        } elseif ($k == $last) {
+            $term = "";
+        }
+        $g.line = $g.line + 1;
+        if ($g.open) {
+            $g = groupOpen($g, $piece, $term, $d);
+            continue;
+        }
+        if ($term == "" and $piece == "") {
+            continue; # nothing after the last line break
+        }
+        if ($d.comment != "" and strings.startsWith($piece, $d.comment)) {
+            continue;
+        }
+        def q as int init strings.count($piece, $d.quote);
+        if ($q == 0 and not $d.trim) {
+            def plain as list of string init strings.split($piece, $d.delimiter);
+            $g.rows[] = $plain;
+        } elseif ($term == "" or $q % 2 == 0 or quoteState($piece, $d, Q_START) != Q_OPEN) {
+            def sp as FastSplit init splitRecord($piece, $d.delimiter, $d.quote, $d.trim);
+            if (not $sp.ok) {
+                $sp.fields = scanRecord($piece, $d, $g.line - 1);
+            }
+            $g.rows[] = $sp.fields;
+        } else {
+            $g.open = true;
+            $g.recLine = $g.line - 1;
+            $g.group = [$piece, $term];
+        }
+    }
+    return $g;
+}
+
+# groupOpen adds a line to the record open across lines, and ends the record
+# when the line closes its quoted field or ends the input.
+func groupOpen(g as Grouping, piece as string, term as string, d as Dialect) as Grouping {
+    $g.group[] = $piece;
+    if ($term != "" and
+        (not strings.contains($piece, $d.quote) or quoteState($piece, $d, Q_OPEN) == Q_OPEN)) {
+        $g.group[] = $term;
+        return $g;
+    }
+    def text as string init strings.join($g.group, "");
+    def fields as list of string init recordFields($text, $d, $g.recLine);
+    $g.rows[] = $fields;
+    $g.group = [];
+    $g.open = false;
+    return $g;
+}
+
+# parseCore parses a whole text under a dialect, block by block.
+func parseCore(s as string, d as Dialect) as list of list of string {
+    checkDialect($d);
+    def g as Grouping init Grouping{
+        rows: [],
+        group: [],
+        open: false,
+        recLine: 1,
+        line: 1,
+        nlAt: -2,
+        crAt: -2,
+        end: 0
+    };
+    def n as int init len($s);
+    def pos as int init 0;
+    while ($pos < $n) {
+        $g = blockEnd($g, $s, $pos, $n);
+        def lines as Lines init splitLines($s[$pos..$g.end]);
+        def count as int init len($lines.pieces);
+        if ($g.end < $n) {
+            $count = $count - 1; # the empty text after the block's last line break
+        }
+        $pos = $g.end;
+        $g = groupLines($g, $lines, $count, $d);
+    }
+    checkWidths($g.rows, $d.width);
+    return $g.rows;
 }
 
 /**
@@ -725,7 +1285,7 @@ func scanRecords(s as string, d as Dialect, line0 as int, partial as bool) {
  *   line and column) or a record of the wrong width
  */
 export func parseDialect(text as string, d as Dialect) as list of list of string {
-    return parseCore($text, $d, 1);
+    return parseCore($text, $d);
 }
 
 # needsQuoteQ reports whether a field must be quoted to read back unchanged
@@ -782,8 +1342,7 @@ func formatRecord(row as list of string, d as Dialect, want as int, n as int) {
 # them. Records are collected and joined once: an accumulating `+` over a large
 # table would be O(N^2) in the output size.
 func formatCore(rows as list of list of string, d as Dialect) {
-    checkChars($d.delimiter, $d.quote);
-    checkWidth($d.width);
+    checkDialect($d);
     def want as int init $d.width;
     if ($want == 0 and len($rows) > 0) {
         $want = len($rows[0]);
@@ -813,21 +1372,6 @@ export func formatDialect(rows as list of list of string, d as Dialect) as strin
 }
 
 # --- streaming handles (exported) ----------------------------------
-
-# ReadState is a streaming reader's state, held in a one-slot channel so every
-# copy of the Reader shares it: text read from the file and not yet returned,
-# whether the file is exhausted, the record width (0 until the first record),
-# and the number of records read and the line the next one starts on.
-def struct ReadState {
-    buf as string,
-    eof as bool,
-    width as int,
-    record as int,
-    line as int
-};
-
-# The number of characters a reader takes from its file at a time.
-def const READ_CHUNK as int init 4096;
 
 /**
  * A streaming CSV reader over an open `fs.File`, for tables too large to hold in
@@ -867,14 +1411,13 @@ export func reader(file as fs.File) as Reader {
  * def r as csv.Reader init csv.readerDialect($f, csv.dialect("\t"));
  */
 export func readerDialect(file as fs.File, d as Dialect) as Reader {
-    checkChars($d.delimiter, $d.quote);
-    checkWidth($d.width);
-    def width as int init 0;
+    checkDialect($d);
+    def st as ReadState init newState();
     if ($d.width > 0) {
-        $width = $d.width;
+        $st.width = $d.width;
     }
     def state as channel of ReadState init channel.make(1);
-    channel.send($state, ReadState{buf: "", eof: false, width: $width, record: 0, line: 1});
+    channel.send($state, $st);
     return Reader{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
 }
 
@@ -891,205 +1434,90 @@ export func readerWith(file as fs.File, delim as string) as Reader {
     return readerDialect($file, dialect($delim));
 }
 
-# fill appends the file's next chunk to the buffer and notes its end.
-func fill(file as fs.File, st as ReadState) {
-    if ($st.eof) {
-        return $st;
-    }
-    if (fs.eof($file)) {
-        $st.eof = true;
-        return $st;
-    }
-    def more as string init fs.readChars($file, READ_CHUNK);
-    $st.buf = $st.buf + $more;
-    if ($more == "" or fs.eof($file)) {
-        $st.eof = true;
-    }
-    return $st;
-}
-
-# lineBreak returns the index of the first CR or LF in s at or after `from`, or
-# -1.
-func lineBreak(s as string, from as int) {
-    def nl as int init strings.indexOf($s, "\n", $from);
-    def cr as int init strings.indexOf($s, "\r", $from);
-    if ($cr >= 0 and ($nl < 0 or $cr < $nl)) {
-        return $cr;
-    }
-    return $nl;
-}
-
-# lineBreaks counts the line breaks in s: LF, CRLF and bare CR each count once.
-func lineBreaks(s as string) {
-    return strings.count($s, "\n") + strings.count($s, "\r") - strings.count($s, "\r\n");
-}
-
-# The streaming reader's quoting states over a record read so far: at a
-# field's start, inside an unquoted field, inside a quoted field, just after a
-# quote in a quoted field (its end, or the first of an escaped pair), and past
-# a quoting fault.
-def const Q_START as int init 0;
-def const Q_PLAIN as int init 1;
-def const Q_OPEN as int init 2;
-def const Q_CLOSED as int init 3;
-def const Q_BROKEN as int init 4;
-
-# quoteState advances the quoting state over `seg`, a stretch of a record
-# without line breaks, by the rules scanRecords enforces: a quote opens a field
-# only at its start (after spaces and tabs when trimming), and a closing quote
-# is followed by the delimiter or the line break (or, when trimming, spaces and
-# tabs first). A line break ends the record unless the state is Q_OPEN; at
-# Q_BROKEN the reader stops there instead of reading on for a closing quote a
-# stray one never gets, and recordFields names the fault. Each stretch is
-# scanned once, so a quoted field over many lines stays linear.
-func quoteState(seg as string, d as Dialect, state as int) {
-    def delim as string init $d.delimiter;
-    def quote as string init $d.quote;
-    if (not strings.contains($seg, $quote)) {
-        if ($state == Q_OPEN) {
-            return Q_OPEN;
-        }
-        if ($state == Q_CLOSED and $seg != "" and not strings.startsWith($seg, $delim)) {
-            return Q_BROKEN;
-        }
-        return Q_PLAIN;
-    }
-    def st as int init $state;
-    for (def c in strings.chars($seg)) {
-        if ($st == Q_OPEN) {
-            if ($c == $quote) {
-                $st = Q_CLOSED;
-            }
-        } elseif ($c == $delim) {
-            $st = Q_START;
-        } elseif ($d.trim and ($st == Q_START or $st == Q_CLOSED) and ($c == " " or $c == "\t")) {
-            continue; # spaces and tabs around a quoted field, when trimming
-        } elseif ($c == $quote) {
-            if ($st == Q_START or $st == Q_CLOSED) {
-                $st = Q_OPEN; # an opening quote, or the second of an escaped pair
-            } else {
-                return Q_BROKEN;
-            }
-        } elseif ($st == Q_CLOSED) {
-            return Q_BROKEN;
-        } else {
-            $st = Q_PLAIN;
-        }
-    }
-    return $st;
-}
-
-# Take is takeRecord's result: the state after the record, the record's text
-# without its line break, and whether a record was left at all.
-def struct Take {
-    st as ReadState,
+# Chunk is readChunk's result: the text read, whether the file ended, and the
+# kind and message of a failed read ("" when it did not fail).
+def struct Chunk {
     text as string,
-    found as bool
+    last as bool,
+    kind as string,
+    message as string
 };
 
-# breakEnd returns the index just past the line break at `pos` in the buffer
-# (CRLF counts as one), or -1 when there is none yet: no line break, or a CR
-# at the end of a buffer whose next chunk may hold its LF.
-func breakEnd(st as ReadState, pos as int) {
-    def size as int init len($st.buf);
-    if ($pos < 0 or ($pos == $size - 1 and not $st.eof and $st.buf[$pos..] == "\r")) {
-        return -1;
+# readChunk reads the file's next READ_CHUNK characters. A failed read comes
+# back as its kind and message, so the caller can hand the reader state back
+# before it throws.
+func readChunk(file as fs.File) as Chunk {
+    try {
+        if (fs.eof($file)) {
+            return Chunk{text: "", last: true, kind: "", message: ""};
+        }
+        def more as string init fs.readChars($file, READ_CHUNK);
+        return Chunk{text: $more, last: $more == "" or fs.eof($file), kind: "", message: ""};
+    } catch (e) {
+        return Chunk{text: "", last: false, kind: $e.kind, message: $e.message};
     }
-    def next as int init $pos + 1;
-    if ($next < $size and $st.buf[$pos..$next + 1] == "\r\n") {
-        $next = $next + 1;
-    }
-    return $next;
+    return Chunk{text: "", last: true, kind: "", message: ""};
 }
 
-# skipComments drops the comment lines at the start of the buffer, each with
-# its line break, reading more of the file as needed, and counts their lines.
-func skipComments(reader as Reader, st as ReadState) {
-    def comment as string init $reader.dialect.comment;
-    if ($comment == "") {
+# feedFile feeds the engine the file's next chunk: S_NEED when it did, S_FAIL
+# when the read failed.
+func feedFile(file as fs.File, st as ReadState) as ReadState {
+    def c as Chunk init readChunk($file);
+    if ($c.kind != "") {
+        $st.status = S_FAIL;
+        $st.failKind = $c.kind;
+        $st.failMessage = $c.message;
         return $st;
     }
-    while (true) {
-        if (len($st.buf) < len($comment) and not $st.eof and
-            strings.startsWith($comment, $st.buf)) {
-            $st = fill($reader.file, $st);
-            continue;
-        }
-        if (not strings.startsWith($st.buf, $comment)) {
-            return $st;
-        }
-        def next as int init breakEnd($st, lineBreak($st.buf, 0));
-        if ($next < 0) {
-            if (not $st.eof) {
-                $st = fill($reader.file, $st);
-                continue;
-            }
-            $st.buf = ""; # a comment line ends the file
-            return $st;
-        }
-        $st.buf = $st.buf[$next..];
-        $st.line = $st.line + 1;
-    }
+    $st = feed($st, $c.text, $c.last);
+    return $st;
 }
 
-# takeRecord cuts the next record off the buffer, reading more of the file
-# until a line break outside quotes, or the end of the file, ends it. A CR at
-# the end of the buffer waits for the next chunk, which may hold its LF.
-# Comment lines before the record are skipped first.
-func takeRecord(reader as Reader, st as ReadState) {
-    $st = skipComments($reader, $st);
-    def from as int init 0; # where the next line break is searched from
-    def quoting as int init Q_START; # the quoting state at `from`
+# pullRecord runs the engine over the file until a record, the end, or a
+# failure.
+func pullRecord(file as fs.File, d as Dialect, st as ReadState) as ReadState {
     while (true) {
-        def pos as int init lineBreak($st.buf, $from);
-        def size as int init len($st.buf);
-        if ($pos < 0 or
-            ($pos == $size - 1 and not $st.eof and
-            $st.buf[$pos..] == "\r")) {
-            if (not $st.eof) {
-                $st = fill($reader.file, $st);
-                continue;
-            }
-            if ($st.buf == "") {
-                return Take{st: $st, text: "", found: false};
-            }
-            def rest as string init $st.buf;
-            $st.buf = "";
-            return Take{st: $st, text: $rest, found: true};
+        $st = nextRecord($st, $d, MAX_RECORD_BYTES);
+        if ($st.status != S_NEED) {
+            return $st;
         }
-        $quoting = quoteState($st.buf[$from..$pos], $reader.dialect, $quoting);
-        if ($quoting == Q_OPEN) {
-            $from = $pos + 1; # the line break is inside a quoted field
-            continue;
+        $st = feedFile($file, $st);
+        if ($st.status != S_NEED) {
+            return $st;
         }
-        def next as int init $pos + 1;
-        if ($next < $size and $st.buf[$pos..$next + 1] == "\r\n") {
-            $next = $next + 1;
-        }
-        def text as string init $st.buf[0..$pos];
-        $st.buf = $st.buf[$next..];
-        return Take{st: $st, text: $text, found: true};
     }
+    return $st;
 }
 
-# recordFields parses one record's text (no line break outside quotes); `line0`
-# is the line it starts on. An empty text is a record with one empty field. A
-# record without a CR goes to the native split first, as in parseCore.
-func recordFields(text as string, d as Dialect, line0 as int) {
-    if ($text == "") {
-        return [""];
-    }
-    if (not strings.contains($text, "\r")) {
-        def sp as FastSplit init splitRecord($text, $d.delimiter, $d.quote, $d.trim);
-        if ($sp.ok) {
-            return $sp.fields;
+# throwFailure hands the state back and throws the failure it records. A read
+# error passes on as it came. A record over MAX_RECORD_BYTES stops the reader:
+# what follows it cannot be framed, so readerEof is true afterwards.
+func throwFailure(reader as Reader, st as ReadState) {
+    def kind as string init $st.failKind;
+    def message as string init $st.failMessage;
+    if ($st.status == S_LIMIT) {
+        def at as int init $st.line;
+        if ($st.started) {
+            $at = $st.recLine;
         }
+        $kind = "limit";
+        $message = "csv: the record at line {$at} is over {MAX_RECORD_BYTES} bytes";
+        $st.buf = "";
+        $st.pos = 0;
+        $st.size = 0;
+        $st.nlAt = -1;
+        $st.crAt = -1;
+        $st.held = false;
+        $st.partial = [];
+        $st.partBytes = 0;
+        $st.rec = [];
+        $st.recBytes = 0;
+        $st.started = false;
+        $st.eof = true;
     }
-    def rows as list of list of string init scanRecords($text, $d, $line0, false);
-    if (len($rows) == 0) {
-        return [""];
-    }
-    return $rows[0];
+    $st.status = S_NEED;
+    channel.send($reader.state, $st);
+    throw Error{kind: $kind, message: $message};
 }
 
 /**
@@ -1097,36 +1525,35 @@ func recordFields(text as string, d as Dialect, line0 as int) {
  * may span lines; CRLF, LF and a bare CR end a record, as in `parse`, and a
  * blank line is a record with one empty field `[""]`. Every record must have as
  * many fields as the dialect's width asks (by default the first's). Returns
- * `[]` once no record is left (guard the
- * loop with `readerEof`). A malformed record is consumed before its error is
- * thrown, so a caller that catches it can read on.
+ * `[]` once no record is left (guard the loop with `readerEof`). A malformed
+ * record is consumed before its error is thrown, so a caller that catches it
+ * can read on; a stray quote ends its record at the line break. A record over
+ * `MAX_RECORD_BYTES` stops the reader.
  * @param reader {Reader} the reader
  * @return {list of string} the record's fields, or `[]` at the end
  * @throws {Error} kind `"csv"` on malformed quoting (with its line and column)
- *   or a record of a different width
+ *   or a record of a different width; kind `"limit"` on a record (or comment
+ *   line) over `MAX_RECORD_BYTES`; a failed read's own kind (`"fs"`,
+ *   `"closed"`, ...)
  */
 export func readRow(reader as Reader) as list of string {
     def st as ReadState init channel.recv($reader.state);
-    def t as Take init Take{st: $st, text: "", found: false};
-    try {
-        $t = takeRecord($reader, $st);
-    } catch (e) {
-        channel.send($reader.state, $st);
-        throw $e;
+    $st = pullRecord($reader.file, $reader.dialect, $st);
+    if ($st.status == S_LIMIT or $st.status == S_FAIL) {
+        throwFailure($reader, $st);
     }
-    $st = $t.st;
-    if (not $t.found) {
+    if ($st.status == S_END) {
         channel.send($reader.state, $st);
         return [];
     }
-    def line as int init $st.line;
+    def text as string init $st.text;
+    $st.text = "";
     $st.record = $st.record + 1;
-    $st.line = $st.line + lineBreaks($t.text) + 1;
     def fields as list of string init [""];
     def kind as string init "";
     def message as string init "";
     try {
-        $fields = recordFields($t.text, $reader.dialect, $line);
+        $fields = recordFields($text, $reader.dialect, $st.recLine);
         if ($reader.dialect.width >= 0) { # -1: any number of fields
             if ($st.width == 0) {
                 $st.width = len($fields);
@@ -1147,34 +1574,62 @@ export func readRow(reader as Reader) as list of string {
 }
 
 /**
- * Whether the reader has no record left. Loop `while (not readerEof($r))`.
+ * Whether the reader has no record left. Loop `while (not readerEof($r))`. It
+ * reads ahead past comment lines to tell.
  * @param reader {Reader} the reader
  * @return {bool} true once the file is exhausted and every record returned
+ * @throws {Error} kind `"limit"` on a comment line or record start over
+ *   `MAX_RECORD_BYTES`; a failed read's own kind (`"fs"`, `"closed"`, ...)
  */
 export func readerEof(reader as Reader) as bool {
     def st as ReadState init channel.recv($reader.state);
-    if ($st.buf == "" or $reader.dialect.comment != "") {
-        try {
-            if ($st.buf == "") {
-                $st = fill($reader.file, $st);
+    def comment as string init $reader.dialect.comment;
+    while (true) {
+        if ($comment == "" and ($st.held or $st.pos < $st.size or len($st.partial) > 0)) {
+            $st.hasLine = true; # some text is left, so a record is (no comment skips it)
+            break;
+        }
+        if ($comment == "" and not $st.eof) {
+            $st = feedFile($reader.file, $st);
+            if ($st.status != S_NEED) {
+                throwFailure($reader, $st);
             }
-            $st = skipComments($reader, $st);
-        } catch (e) {
-            channel.send($reader.state, $st);
-            throw $e;
+            continue;
+        }
+        $st = takeLine($st, MAX_RECORD_BYTES);
+        if ($st.partBytes + $st.lineBytes > MAX_RECORD_BYTES) {
+            $st.status = S_LIMIT;
+            throwFailure($reader, $st);
+        }
+        if ($st.hasLine and $comment != "" and strings.startsWith($st.piece, $comment)) {
+            $st.line = $st.line + 1;
+            continue;
+        }
+        if ($st.hasLine or $st.eof) {
+            break;
+        }
+        $st = feedFile($reader.file, $st);
+        if ($st.status != S_NEED) {
+            throwFailure($reader, $st);
         }
     }
+    def done as bool init not $st.hasLine;
+    if ($comment != "") {
+        $st.held = $st.hasLine; # readRow takes the line takeLine cut next
+    }
     channel.send($reader.state, $st);
-    return $st.buf == "" and $st.eof;
+    return $done;
 }
 
 /**
  * Close a streaming reader (closes the underlying file handle).
  * @param reader {Reader} the reader
+ * @return {null} nothing
+ * @throws {Error} what `fs.close` throws
  */
-export func closeReader(reader as Reader) {
+export func closeReader(reader as Reader) as null {
     fs.close($reader.file);
-    return null;
+    return;
 }
 
 # WriteState is a streaming writer's state, shared like ReadState: the record
@@ -1224,8 +1679,7 @@ export func writer(file as fs.File) as Writer {
  * def w as csv.Writer init csv.writerDialect($f, csv.dialect("\t"));
  */
 export func writerDialect(file as fs.File, d as Dialect) as Writer {
-    checkChars($d.delimiter, $d.quote);
-    checkWidth($d.width);
+    checkDialect($d);
     def width as int init 0;
     if ($d.width > 0) {
         $width = $d.width;
@@ -1250,13 +1704,16 @@ export func writerWith(file as fs.File, delim as string) as Writer {
 
 /**
  * Append one record to the writer: the fields, quoted as needed, followed by
- * CRLF. A record that is one empty field is written `""`.
+ * CRLF. A record that is one empty field is written `""`. **Not safe for a
+ * spreadsheet target**: use `writeRowSafe` for a file a spreadsheet opens.
  * @param writer {Writer} the writer
  * @param fields {list of string} the record's fields
+ * @return {null} nothing
  * @throws {Error} kind `"csv"` when the record has no fields or not as many as
- *   the dialect's width asks (by default the first's); nothing is written then
+ *   the dialect's width asks (by default the first's), nothing written then; a
+ *   failed write's own kind (`"fs"`, `"closed"`, ...)
  */
-export func writeRow(writer as Writer, fields as list of string) {
+export func writeRow(writer as Writer, fields as list of string) as null {
     def ws as WriteState init channel.recv($writer.state);
     def text as string init "";
     try {
@@ -1271,14 +1728,36 @@ export func writeRow(writer as Writer, fields as list of string) {
         $ws.width = len($fields);
     }
     channel.send($writer.state, $ws);
-    return null;
+    return;
+}
+
+/**
+ * Like writeRow, but neutralises spreadsheet formula injection as
+ * `formatSafeDialect` does: a field whose first character is `=`, `+`, `-`,
+ * `@`, a tab or a CR is written with an apostrophe in front. Use it for a file
+ * a spreadsheet will open.
+ * @param writer {Writer} the writer; its dialect's quote must not be
+ *   `= + - @` or a tab
+ * @param fields {list of string} the record's fields
+ * @return {null} nothing
+ * @throws {Error} kind `"csv"` on a quote a spreadsheet reads as a formula, or
+ *   as writeRow; a failed write's own kind
+ * @example
+ * csv.writeRowSafe($w, ["=SUM(A1:A9)", "-5"]);   # '=SUM(A1:A9),'-5
+ */
+export func writeRowSafe(writer as Writer, fields as list of string) as null {
+    checkSafeQuote($writer.dialect);
+    writeRow($writer, sanitizeRow($fields));
+    return;
 }
 
 /**
  * Close a streaming writer (closes the underlying file handle).
  * @param writer {Writer} the writer
+ * @return {null} nothing
+ * @throws {Error} what `fs.close` throws
  */
-export func closeWriter(writer as Writer) {
+export func closeWriter(writer as Writer) as null {
     fs.close($writer.file);
-    return null;
+    return;
 }

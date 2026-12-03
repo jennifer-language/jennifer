@@ -1,13 +1,20 @@
 # `csv` - RFC 4180 comma-separated values
 
 Import with `import "csv.j" as csv;`. Parses CSV text into rows of string
-fields and formats rows back into text. Pure Jennifer over `strings` and
-`maps`, so it runs on either binary. The delimiter is configurable, so the same
-code reads and writes TSV and other single-character-separated formats.
-Parsing is strict: malformed quoting and records of different widths are
-errors, never silently repaired. Records are split natively
-(`strings.split`); only irregular ones (a quote mid-field, a bare `CR`) go
-through a character scanner, which accepts the same input or names the fault.
+fields and formats rows back into text. Pure Jennifer over the `strings`,
+`lists`, `maps`, `json`, `encoding`, `fs` and `channel` libraries, so it runs on
+either binary. The delimiter is configurable, so the same code reads and writes
+TSV and other single-character-separated formats. Parsing is strict: malformed
+quoting and records of different widths are errors, never silently repaired.
+
+| Step | How |
+| ---- | --- |
+| Lines | index searches and `strings.split` on LF and CR, in blocks (65536 characters for `parse`, 4096 for the reader) |
+| Records | a line with an even number of quotes ends its record; any other is checked quote by quote, so a stray quote ends its record at the line break |
+| Fields | `strings.split` on the delimiter; a record the split cannot take (a quoting fault, spaces around a quoted field with `trim`) is scanned field by field with index searches, which accepts it or names the fault |
+
+No step walks the text one character at a time, so time and memory grow
+linearly with the input, whatever its line breaks.
 
 ```jennifer
 use io;
@@ -41,7 +48,9 @@ Runnable: [`examples/modules/csv_demo.j`](https://github.com/jennifer-language/j
 | `csv.readRow(reader)`             | `list of string`                 | Read the next record, as `parse` would; `[]` once none is left.              |
 | `csv.readerEof(reader)`           | `bool`                           | True once no further record remains; loop `while (not readerEof($r))`.       |
 | `csv.writer(file)` / `writerDialect(file, d)` | `csv.Writer`         | Wrap an open write/append-mode `fs.File` as a streaming writer.              |
-| `csv.writeRow(writer, fields)`    | `null`                           | Append one quoted-as-needed record terminated by CRLF.                       |
+| `csv.writeRow(writer, fields)`    | `null`                           | Append one quoted-as-needed record terminated by CRLF. **Unsafe for spreadsheets.** |
+| `csv.writeRowSafe(writer, fields)` | `null`                          | Like `writeRow`, injection-neutralised as `formatSafe` is.                   |
+| `csv.MAX_RECORD_BYTES`            | `int`                            | 16777216: the largest record `readRow` frames, in UTF-8 bytes.              |
 | `csv.closeReader(reader)` / `closeWriter(writer)` | `null`         | Close the underlying file handle.                                            |
 
 ## Parsing (RFC 4180)
@@ -76,8 +85,19 @@ csv: the quoted field opened at line 2, column 3 is not closed
 csv: record 2 has 1 fields, expected 2
 ```
 
-Lines count from 1 and include those inside quoted fields; columns count
-characters.
+Lines count from 1 and include those inside quoted fields and comment lines;
+columns count characters from 1. Other numbers in messages:
+
+| Message names | Counts |
+| ------------- | ------ |
+| `record N` (parse, `readRow`) | records from 1, comment lines not counted |
+| `row N` (`format`, `writeRow`, `toRecords`, `toJson`) | rows of the list from 1; for `toRecords` / `toJson` the header is row 1 |
+| `record N` (`fromRecords`) | records of the list from 1 |
+| `element N` (`fromJson`) | the 0-based index in the JSON list, as a JSON Pointer names it |
+
+A UTF-8 byte order mark is not stripped: it stays at the start of the first
+field (with a header, the first column name). Remove it first if the input
+may carry one (`strings.trimPrefix(text, "\uFEFF")`).
 
 ```jennifer
 import "csv.j" as csv;
@@ -122,9 +142,10 @@ whose first character is `=`, `+`, `-`, `@`, a tab (`0x09`), or a CR
 import, so a value like `=SUM(...)`, or a payload like
 `=cmd|'/c calc'!A1`, executes in the victim's spreadsheet.
 
-`formatSafe` / `formatSafeDialect` behave like `format` / `formatDialect` but,
-before quoting, prefix any such field with a single apostrophe (`'`), which
-every major spreadsheet treats as "this cell is literal text":
+`formatSafe` / `formatSafeDialect` (and `writeRowSafe` for the streaming
+writer) behave like `format` / `formatDialect` (`writeRow`) but, before
+quoting, prefix any such field with a single apostrophe (`'`), which every
+major spreadsheet treats as "this cell is literal text":
 
 ```jennifer
 use io;
@@ -137,9 +158,13 @@ io.printf("%s\n", csv.formatSafe($rows));
 ```
 
 Only a field's **first** character is inspected (so `a=b` is untouched),
-and a normal field is left exactly as `format` would write it. Use plain
-`format` only when the target is another program that parses CSV as data,
-never a spreadsheet.
+and a normal field is left exactly as `format` would write it. A negative
+number starts with `-` too, so `-5` is written `'-5` and opens as the text
+`-5`, not a number: convert such a column in the spreadsheet if it must stay
+numeric. The dialect's quote must not be `=`, `+`, `-`, `@` or a tab (a CR is
+never a quote): every quoted field would start with it, so these are refused
+(kind `"csv"`). Use plain `format` only when the target is another program
+that parses CSV as data, never a spreadsheet.
 
 ## Dialects
 
@@ -150,7 +175,7 @@ never a spreadsheet.
 | ----- | ---- | ------- | ------- |
 | `delimiter` | `string` | (argument) | the single-character field delimiter |
 | `quote` | `string` | `"` | the quote character |
-| `comment` | `string` | `""` | a comment-line prefix; `""` for none |
+| `comment` | `string` | `""` | a comment-line prefix; `""` for none; must not hold the delimiter, the quote, a CR or an LF |
 | `trim` | `bool` | `false` | trim whitespace around fields on parse |
 | `width` | `int` | `0` | fields per record: `0` as many as the first, a count, or `-1` any |
 
@@ -170,7 +195,11 @@ def rows as list of list of string init csv.parseDialect("# note\n a ; b ;c", $d
 ```
 
 - **`comment`** skips a physical line only when the line's **record** starts
-  with the prefix (outside any quoted field), so a `#` inside data is safe.
+  with the prefix (outside any quoted field), so a `#` inside data is safe. A
+  prefix holding the delimiter, the quote, a CR or an LF is refused (kind
+  `"csv"`) wherever the dialect is used: with it a record could read back as a
+  comment. Without them, a formatted record starts with the prefix only when
+  its first field does, and that field is quoted.
 - **`trim`** trims **unquoted** fields, and allows spaces and tabs before an
   opening and after a closing quote (`a, "b"`); a quoted field keeps its
   content verbatim (`"  keep  "` stays `  keep  `). Without `trim`, a space
@@ -193,7 +222,8 @@ reader's buffer are handles shared by every copy of the `Reader`, so
 successive `readRow` calls advance the same stream. `readRow` returns what
 `parse` would: a quoted field may span lines, `CRLF`, `LF` and a bare `CR`
 end a record, line breaks inside quotes are kept verbatim, and the same
-quoting and width rules apply. It reads the file in 4096-character chunks:
+quoting and width rules apply. It reads the file in 4096-character chunks,
+and a long line or a quoted field over many lines costs linear time:
 
 ```jennifer
 use fs;
@@ -219,9 +249,16 @@ csv.closeWriter($w);
 - A malformed record is consumed before its error is thrown, so a caller that
   catches the error can read on. A stray quote ends the record at its line
   break; it does not pull in the rest of the file.
+- A record over `csv.MAX_RECORD_BYTES` (16 MiB of UTF-8, its line breaks
+  inside quoted fields included; a comment line counts too) is kind `"limit"`
+  from `readRow` or `readerEof`. It stops the reader: nothing after it can be
+  framed, so `readerEof` is true and `readRow` returns `[]` afterwards.
+  `parse` has no such cap: its input is already in memory.
+- A failed read (invalid UTF-8, a closed handle) passes on with its own kind.
 - `writeRow` ends each record with `CRLF`, writes a lone empty field as `""`,
   and rejects a row with no fields or not as many as the first; nothing is
-  written then.
+  written then. `writeRowSafe` writes the same record injection-neutralised;
+  use it for a file a spreadsheet opens.
 - `readerDialect` / `writerDialect` take a `csv.Dialect`, for streaming TSV
   (`csv.dialect("\t")`) or any other dialect; every field is honoured: comment
   lines are skipped where a record starts (and counted in error positions),
@@ -279,8 +316,13 @@ io.printf("%s\n", json.encode($back));   # [{"name":"ada","zip":"007"}]
 | | `fromJson(v, header)` | `toJson(rows)` |
 | - | --- | --- |
 | Columns | `header`, or with `[]` every key in the order first seen | the first row |
-| Values | a string as it is, a number or boolean as its JSON text, `null` or a missing key as an empty field | every value a string; nothing is guessed (`007` stays `"007"`, `true` stays `"true"`) |
-| Refused (kind `"csv"`) | `v` not a list of objects; an object or list as a value; a key the header does not name; a header naming a column twice | a header naming a column twice or with an empty name; a row of another width |
+| Values | a string as it is, a number or boolean as `json.encode` writes it, `null` or a missing key as an empty field | every value a string; nothing is guessed (`007` stays `"007"`, `true` stays `"true"`) |
+| No objects | `[header]` with a header, `[]` with `[]` (`format` writes `""`) | `[]` for no rows or a header alone |
+| Refused (kind `"csv"`) | `v` not a list of objects; an object or list as a value; a key the header does not name; an empty key or column name; a header naming a column twice; objects without any key (no column) | a header naming a column twice or with an empty name; a row of another width |
+
+`json.encode` writes a number in its own form, not as the source text had it:
+`1e300` becomes `1e+300`; `1.0`, `-0.0` and an integer outside int64 keep their
+digits.
 
 CSV has no types, so a round trip gives strings back: a caller converts the
 columns it knows. Use `formatSafe` for a file a spreadsheet opens.
@@ -306,8 +348,8 @@ Still working; `jennifer lint` reports a call (L301).
 
 ## See also
 
-- [strings.md](../libraries/strings.md) - `split` / `join` / `replace`,
-  which `csv` builds the scanner and encoder on.
+- [strings.md](../libraries/strings.md) - `split` / `indexOf` / `join` /
+  `replace`, which `csv` builds its parser and encoder on.
 - [maps.md](../libraries/maps.md) - `has` / `keys`, used by the record
   helpers.
 - [fs.md](../libraries/fs.md) - `readString` to load a CSV file to hand to
