@@ -193,8 +193,10 @@ func libsigExports() {
         for (def block in regex.findAll('add\("([a-z0-9]+)", `([^`]*)`', $src)) {
             def lib as string init $block.groups[0];
             for (def line in strings.split($block.groups[1], "\n")) {
+                # A leading `owned` marks a builtin whose result a binding
+                # stores without a copy; it is not part of the name.
                 def m as regex.Match init regex.find(
-                    '^([A-Za-z][A-Za-z0-9]*)\((.*)\) (.+)$',
+                    '^(?:owned )?([A-Za-z][A-Za-z0-9]*)\((.*)\) (.+)$',
                     strings.trim($line));
                 if ($m.start < 0) {
                     continue;
