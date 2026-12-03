@@ -70,6 +70,7 @@ only side effect.
 | `flatdb.updateWith(path, transform, flatdb.Options)` | `DB` | `update` with your own lock wait bound (`waitMs`), a size cap on the store it opens (`maxBytes`) and `skipDirSync` for its save. |
 | `flatdb.lock(dbPath)` / `flatdb.unlock(lk)` | `Lock` / `null` | The raw advisory lock (cross-process, over `fs.writeNew`) behind `update`, for a multi-step transaction. Waits up to 5 s for a held lock. Prefer `update`. |
 | `flatdb.lockWith(dbPath, flatdb.Options)` | `Lock` | `lock` with your own wait bound (`Options.waitMs`; `1` tries about once); for a writer that must queue behind a slow one. |
+| `flatdb.toSql(db, tables, dialect)` | `string` | An SQL dump of the parts of the store named by `SqlTable`s, for moving to a database. See [Moving to a database](#moving-to-a-database). |
 
 `Options` is shared by the three `With` calls; its zero value is what `open`,
 `lock` and `update` do. A negative field throws `"flatdb"` in each of them.
@@ -318,6 +319,99 @@ A reader `DB` built this way is for reading: its empty `version` makes a `save`
 of it fail the conflict check, so writes go through a `DB` from `flatdb.open`
 (or `flatdb.update`). See [`kv` values](../libraries/kv.md#values-shared-parsed-data).
 
+## Moving to a database
+
+When a store outgrows a file, `toSql` writes its data as an SQL dump: a
+`CREATE TABLE` and `INSERT`s for each table, which the database's own client
+loads. Each `SqlTable` names the part of the store that becomes a table:
+
+```jennifer
+use fs;
+import "flatdb.j" as flatdb;
+
+def db as flatdb.DB init flatdb.open("app.json");
+def tables as list of flatdb.SqlTable init [
+    flatdb.SqlTable{pointer: "/users", name: "users", key: "name"},
+    flatdb.SqlTable{pointer: "/events", name: "events", key: "id"}
+];
+fs.writeString("dump.sql", flatdb.toSql($db, $tables, "mysql"));
+# mariadb app < dump.sql
+```
+
+| `SqlTable` field | Meaning |
+| ---------------- | ------- |
+| `pointer` | a JSON Pointer to a list of objects (each a row) or an object of objects (each member a row) |
+| `name` | the table name |
+| `key` | the primary-key column. For an object of objects it is required and holds each member's name (`/users/ada` gives `name = 'ada'`); for a list it names a field every row has, unique, all integers or all strings; `""` for no key |
+
+The dialect is `sql.open`'s driver name. The statements are ANSI SQL
+(`"quoted"` names, `'...'` strings with only `'` doubled, `TRUE` / `FALSE`);
+the header sets the session so the server reads them that way:
+
+| Dialect | Header | Objects and lists |
+| ------- | ------ | ----------------- |
+| `"mysql"` (MySQL, MariaDB, Galera) | `SET NAMES utf8mb4`; `sql_mode` plus `ANSI_QUOTES,NO_BACKSLASH_ESCAPES` | `JSON` |
+| `"postgres"` | `client_encoding` UTF8; `standard_conforming_strings = on` | `JSONB` |
+| `"ansi"` | none, for another server (SQLite, DuckDB, ...) that follows the standard | `TEXT` holding the JSON |
+
+Without the MySQL header, a backslash in a string would be an escape there:
+`C:\new` would load with a newline, and a value ending in a backslash would
+run into the next one. With it, every string loads byte for byte (tested
+against MariaDB 11, Postgres 17 and SQLite with quotes, backslashes, NUL-free
+control characters and emoji).
+
+Column types come from the values; a column is `NOT NULL` when every row has a
+value, and nullable when one lacks it or holds `null`:
+
+| Values | Type |
+| ------ | ---- |
+| integers | `BIGINT` |
+| numbers, or integers and numbers | `DOUBLE PRECISION` |
+| booleans | `BOOLEAN` |
+| strings | `TEXT` (a string key `VARCHAR(255)`) |
+| objects and lists | as in the dialect table |
+| only `null` | `TEXT` |
+
+The dump runs in one transaction (`BEGIN` ... `COMMIT`); on Postgres and
+SQLite a failed load leaves nothing behind, while MySQL commits each
+`CREATE TABLE` as it runs, so drop the tables before loading again. `INSERT`s
+take 100 rows each, well inside a server's packet limit. Indexes other than
+the key, foreign keys and child tables for nested lists are yours to add
+afterwards: a nested value is kept whole in its JSON column.
+
+`toSql` refuses, kind `"flatdb"`, what a database would refuse or misread:
+
+| Refused | Why |
+| ------- | --- |
+| a column mixing types other than integers and numbers (`"a": 1` and `"a": "x"`) | no column type holds both; the message names the column and the types |
+| a name that is empty, over 63 bytes or ends in a space; two columns differing only in case; a table twice | Postgres cuts a longer name, MySQL ignores the case of column names and refuses a trailing space |
+| a key missing, `null`, repeated, of mixed types, or a string over 255 characters | the primary key |
+| a NUL character in any string, in a nested value or a key too | Postgres stores none |
+| an integer outside 64 bits | `BIGINT` |
+
+Names are quoted, so any member name is a safe column name: a `"` in it is
+doubled.
+
+To copy into a live database instead of writing a file, use the
+[`sql`](../libraries/sql.md) library, which binds values through placeholders:
+
+```jennifer
+use json;
+use sql;
+import "flatdb.j" as flatdb;
+
+def db as flatdb.DB init flatdb.open("app.json");
+def conn as sql.Connection init sql.open("mysql", "app:pw@tcp(db.example.com:3306)/app?tls=true");
+defer sql.close($conn);
+for (def name in flatdb.keys($db, "/users")) {
+    def u as json.Value init flatdb.get($db, "/users/" + $name);   # a name with / or ~ needs ~1 / ~0
+    sql.exec($conn, "insert into users (name, age) values (?, ?)", $name, json.asInt($u, "/age"));
+}
+```
+
+For a spreadsheet, [`csv.fromJson`](csv.md#json-records) turns a list of
+objects into rows.
+
 ## Atomic save, in detail
 
 `save` creates a uniquely named sibling `path + ".tmp." + uuid` (empty, already
@@ -337,6 +431,9 @@ untouched and only a stray `.tmp.*` file remains (each save uses a new name).
   `rename`) behind `open` / `save`.
 - [`redis`](redis.md) - a real store, over the network, when you outgrow a
   single file.
+- [`sql`](../libraries/sql.md) - MySQL / MariaDB and Postgres, the targets of
+  `toSql`.
+- [`csv`](csv.md) - `fromJson` / `toJson` for spreadsheets.
 
 ## Academy talks
 

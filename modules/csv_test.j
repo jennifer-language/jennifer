@@ -741,3 +741,75 @@ func testWriteRowRejectsUnwritableRows() {
     testing.assertThrows("writeRaggedRow", "csv");
     testing.assertThrows("writeEmptyRow", "csv");
 }
+
+# --- JSON records ------------------------------------------------------
+
+func testFromJsonTakesKeysInOrderFirstSeen() {
+    def v as json.Value init json.decode(
+        '[{"name": "ada", "age": 36, "admin": true}, {"name": "bob", "score": 1.5, "age": null}]');
+    testing.assertEqual(
+        fromJson($v, []),
+        [["name", "age", "admin", "score"], ["ada", "36", "true", ""], ["bob", "", "", "1.5"]]);
+    # A header picks and orders the columns; a key it leaves out is missing.
+    testing.assertEqual(
+        fromJson($v, ["score", "name", "age", "admin"])[1],
+        ["", "ada", "36", "true"]);
+    testing.assertEqual(fromJson(json.decode("[]"), []), [[]]);
+    # Keys with `/` and `~` reach their values (JSON Pointer escaping).
+    testing.assertEqual(
+        fromJson(json.decode('[{"a/b": "x", "c~d": "y"}]'), []),
+        [["a/b", "c~d"], ["x", "y"]]);
+}
+
+func fromJsonNotAList() {
+    fromJson(json.decode('{"a": 1}'), []);
+}
+func fromJsonNotObjects() {
+    fromJson(json.decode('[{"a": 1}, 2]'), []);
+}
+func fromJsonNested() {
+    fromJson(json.decode('[{"a": {"b": 1}}]'), []);
+}
+func fromJsonNestedList() {
+    fromJson(json.decode('[{"a": [1]}]'), []);
+}
+func fromJsonUnknownKey() {
+    fromJson(json.decode('[{"a": 1, "b": 2}]'), ["a"]);
+}
+func fromJsonDuplicateHeader() {
+    fromJson(json.decode('[{"a": 1}]'), ["a", "a"]);
+}
+func testFromJsonRefuses() {
+    testing.assertThrows("fromJsonNotAList", "csv");
+    testing.assertThrows("fromJsonNotObjects", "csv");
+    testing.assertThrows("fromJsonNested", "csv");
+    testing.assertThrows("fromJsonNestedList", "csv");
+    testing.assertThrows("fromJsonUnknownKey", "csv");
+    testing.assertThrows("fromJsonDuplicateHeader", "csv");
+}
+
+func testToJsonKeepsStrings() {
+    def v as json.Value init toJson(parse("name,age,zip\nada,36,007\nbob,,x"));
+    testing.assertEqual(
+        json.encode($v),
+        '[{"name":"ada","age":"36","zip":"007"},{"name":"bob","age":"","zip":"x"}]');
+    testing.assertEqual(json.encode(toJson([])), "[]");
+    # String values round-trip through fromJson.
+    def rows as list of list of string init [["a", "b"], ["1", "x,y"], ["", "\"q\""]];
+    testing.assertEqual(fromJson(toJson($rows), []), $rows);
+}
+
+func toJsonEmptyName() {
+    toJson([["a", ""], ["1", "2"]]);
+}
+func toJsonDuplicate() {
+    toJson([["a", "a"], ["1", "2"]]);
+}
+func toJsonShortRow() {
+    toJson([["a", "b"], ["1"]]);
+}
+func testToJsonRefuses() {
+    testing.assertThrows("toJsonEmptyName", "csv");
+    testing.assertThrows("toJsonDuplicate", "csv");
+    testing.assertThrows("toJsonShortRow", "csv");
+}

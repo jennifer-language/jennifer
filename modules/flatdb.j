@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A file-backed JSON document store. Load a JSON file once into a
@@ -43,6 +43,8 @@ use hash;
 use encoding;
 use path;
 use math;
+use lists;
+use maps;
 
 # Advisory-lock tuning for `lock` / `update`: how long to wait for a contended
 # lock, how often to retry while waiting, and when a lock left by a crashed
@@ -155,7 +157,7 @@ func waitOf(o as Options) {
  * The options `save` uses: compact JSON, no backup.
  * @return {SaveOptions} the defaults
  */
-export func saveDefaults() {
+export func saveDefaults() as SaveOptions {
     return SaveOptions{pretty: false, backup: false, skipDirSync: false};
 }
 
@@ -166,7 +168,7 @@ export func saveDefaults() {
  * @param path {string} the backing file path
  * @return {DB} the loaded store
  */
-export func open(path as string) {
+export func open(path as string) as DB {
     def o as Options;
     return openWith($path, $o);
 }
@@ -193,7 +195,7 @@ func openWhole(path as string) {
  * @throws {Error} kind "limit" if the file is larger than `maxBytes`; kind
  *   "flatdb" for a negative field; the `fs` / `json` errors `open` throws
  */
-export func openWith(path as string, o as Options) {
+export func openWith(path as string, o as Options) as DB {
     checkOptions("openWith", $o);
     def maxBytes as int init $o.maxBytes;
     if ($maxBytes == 0 or $maxBytes == math.MAX_INT) {
@@ -250,7 +252,7 @@ func loaded(path as string, found as bool, text as string) {
  * @param text {string} the JSON document
  * @return {DB} a read-only store
  */
-export func openString(text as string) {
+export func openString(text as string) as DB {
     def doc as json.Value init json.map();
     if (len(strings.trim($text)) > 0) {
         $doc = json.decode($text);
@@ -267,7 +269,7 @@ export func openString(text as string) {
  * @return {json.Value} the node at pointer
  * @throws {Error} when pointer does not resolve
  */
-export func get(db as DB, pointer as string) {
+export func get(db as DB, pointer as string) as json.Value {
     return json.get($db.data, $pointer);
 }
 
@@ -281,7 +283,7 @@ export func get(db as DB, pointer as string) {
  * @return {json.Value} the node at pointer, or fallback
  * @throws {Error} when pointer is malformed
  */
-export func getOr(db as DB, pointer as string, fallback as json.Value) {
+export func getOr(db as DB, pointer as string, fallback as json.Value) as json.Value {
     if (not json.has($db.data, $pointer)) {
         return $fallback;
     }
@@ -294,7 +296,7 @@ export func getOr(db as DB, pointer as string, fallback as json.Value) {
  * @param pointer {string} the JSON Pointer
  * @return {bool} true when the node exists
  */
-export func has(db as DB, pointer as string) {
+export func has(db as DB, pointer as string) as bool {
     return json.has($db.data, $pointer);
 }
 
@@ -305,7 +307,7 @@ export func has(db as DB, pointer as string) {
  * @return {list of string} the object's keys
  * @throws {Error} when pointer does not resolve to an object
  */
-export func keys(db as DB, pointer as string) {
+export func keys(db as DB, pointer as string) as list of string {
     return json.keys($db.data, $pointer);
 }
 
@@ -316,7 +318,7 @@ export func keys(db as DB, pointer as string) {
  * @return {int} the element or entry count
  * @throws {Error} when pointer does not resolve to a list or object
  */
-export func length(db as DB, pointer as string) {
+export func length(db as DB, pointer as string) as int {
     return json.length($db.data, $pointer);
 }
 
@@ -332,7 +334,7 @@ export func length(db as DB, pointer as string) {
  * @return {DB} a new store with the write applied
  * @throws {Error} when an intermediate container does not exist
  */
-export func set(db as DB, pointer as string, value as json.Value) {
+export func set(db as DB, pointer as string, value as json.Value) as DB {
     return DB{path: $db.path, data: json.set($db.data, $pointer, $value), version: $db.version};
 }
 
@@ -345,7 +347,7 @@ export func set(db as DB, pointer as string, value as json.Value) {
  * @return {DB} a new store with the element appended
  * @throws {Error} when pointer does not resolve to an existing list
  */
-export func append(db as DB, pointer as string, value as json.Value) {
+export func append(db as DB, pointer as string, value as json.Value) as DB {
     return DB{path: $db.path, data: json.append($db.data, $pointer, $value), version: $db.version};
 }
 
@@ -356,7 +358,7 @@ export func append(db as DB, pointer as string, value as json.Value) {
  * @return {DB} a new store with the node removed
  * @throws {Error} when pointer does not resolve
  */
-export func remove(db as DB, pointer as string) {
+export func remove(db as DB, pointer as string) as DB {
     return DB{path: $db.path, data: json.remove($db.data, $pointer), version: $db.version};
 }
 
@@ -466,7 +468,7 @@ func removeQuietly(path as string) {
  *   since it was opened, if the save lock stays held past SAVE_LOCK_WAIT_MS, or
  *   on a filesystem write / rename failure
  */
-export func save(db as DB) {
+export func save(db as DB) as DB {
     return saveWith($db, saveDefaults());
 }
 
@@ -481,7 +483,7 @@ export func save(db as DB) {
  * @return {DB} a fresh DB bound to the written file
  * @throws {Error} kind "flatdb" as `save`
  */
-export func saveWith(db as DB, opts as SaveOptions) {
+export func saveWith(db as DB, opts as SaveOptions) as DB {
     if (len($db.path) == 0) {
         throw Error{
             kind: "flatdb",
@@ -577,7 +579,7 @@ func removeStaged(path as string) {
  * @return {DB} a new DB bound to `path` (its data equals `db`'s)
  * @throws {Error} kind "flatdb" if `path` is empty, or on a filesystem failure
  */
-export func saveAs(db as DB, path as string) {
+export func saveAs(db as DB, path as string) as DB {
     return saveAsWith($db, $path, saveDefaults());
 }
 
@@ -591,7 +593,7 @@ export func saveAs(db as DB, path as string) {
  * @return {DB} a new DB bound to `path` (its data equals `db`'s)
  * @throws {Error} kind "flatdb" as `saveAs`
  */
-export func saveAsWith(db as DB, path as string, opts as SaveOptions) {
+export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
     if (len($path) == 0) {
         throw Error{kind: "flatdb", message: "flatdb.saveAs: path must not be empty"};
     }
@@ -813,7 +815,7 @@ func createWithoutHolder(lockPath as string, holder as string, who as string) {
  *   at once if the lock file cannot be created at all (no holder exists: a
  *   missing directory, a read-only mount, no write permission)
  */
-export func lock(dbPath as string) {
+export func lock(dbPath as string) as Lock {
     def o as Options;
     return lockWith($dbPath, $o);
 }
@@ -830,7 +832,7 @@ export func lock(dbPath as string) {
  * @throws {Error} kind "flatdb" for a negative field, if the lock cannot be
  *   taken within `waitMs`, or at once if the lock file cannot be created at all
  */
-export func lockWith(dbPath as string, o as Options) {
+export func lockWith(dbPath as string, o as Options) as Lock {
     checkOptions("lockWith", $o);
     return acquire($dbPath + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
 }
@@ -888,12 +890,11 @@ func acquire(lockPath as string, waitMs as int, staleSeconds as int, who as stri
  * @param lk {Lock} the lock returned by lock
  * @return {null}
  */
-export func unlock(lk as Lock) {
+export func unlock(lk as Lock) as null {
     # Check-and-remove in one step (rename aside, then compare): a read followed
     # by a remove would delete a lock that a stale-break handed to another writer
     # in between.
     removeIfHolder($lk.path, $lk.holder);
-    return null;
 }
 
 /**
@@ -914,7 +915,7 @@ export func unlock(lk as Lock) {
  * @throws {Error} kind "flatdb" if the lock cannot be taken, if `transform`
  *   returns a DB bound to another file, or on a write failure
  */
-export func update(path as string, transform as func) {
+export func update(path as string, transform as func) as DB {
     def o as Options;
     return updateWith($path, $transform, $o);
 }
@@ -931,7 +932,7 @@ export func update(path as string, transform as func) {
  * @throws {Error} kind "flatdb" as `update`, and for a negative field; kind
  *   "limit" for a store over `maxBytes`
  */
-export func updateWith(path as string, transform as func, o as Options) {
+export func updateWith(path as string, transform as func, o as Options) as DB {
     checkOptions("updateWith", $o);
     def lk as Lock init lockWith($path, $o);
     defer unlock($lk);
@@ -949,4 +950,407 @@ export func updateWith(path as string, transform as func, o as Options) {
     def so as SaveOptions init saveDefaults();
     $so.skipDirSync = $o.skipDirSync;
     return saveWith($edited, $so);
+}
+
+# --- SQL dump (toSql) -------------------------------------------------
+
+/**
+ * One table of a `toSql` dump: the part of the store that becomes it.
+ * @field pointer {string} a JSON Pointer to either a list of objects (each a
+ *   row) or an object of objects (each member a row, its name in `key`)
+ * @field name {string} the table name
+ * @field key {string} the primary-key column. For an object of objects it is
+ *   required, and holds each member's name; for a list of objects it names a
+ *   field every row has, unique and an integer or string ("" for no key)
+ */
+export def struct SqlTable {
+    pointer as string,
+    name as string,
+    key as string
+};
+
+# Rows per INSERT statement, so no statement outgrows a server's packet limit.
+def const SQL_ROWS_PER_INSERT as int init 100;
+# The longest table or column name, in UTF-8 bytes (Postgres keeps 63).
+def const SQL_MAX_NAME_BYTES as int init 63;
+# The longest string key, in characters: a key column is VARCHAR(255).
+def const SQL_MAX_KEY_CHARS as int init 255;
+
+func sqlFail(msg as string) {
+    throw Error{kind: "flatdb", message: "flatdb.toSql: " + $msg};
+}
+
+# sqlPtr escapes a member name for a JSON Pointer (RFC 6901).
+func sqlPtr(name as string) as string {
+    return "/" + strings.replace(strings.replace($name, "~", "~0"), "/", "~1");
+}
+
+# sqlName checks a table or column name and returns it quoted as an SQL
+# identifier ("..." with `"` doubled).
+func sqlName(name as string, what as string) as string {
+    if ($name == "") {
+        sqlFail($what + " has an empty name");
+    }
+    if (strings.contains($name, "\0")) {
+        sqlFail($what + " \"" + $name + "\" has a NUL character in its name");
+    }
+    if (len(encoding.encode("utf-8", $name)) > SQL_MAX_NAME_BYTES) {
+        sqlFail($what + " \"" + $name + "\" has a name over {SQL_MAX_NAME_BYTES} bytes");
+    }
+    if (strings.endsWith($name, " ")) {
+        sqlFail($what + " \"" + $name + "\" has a name ending in a space");
+    }
+    return "\"" + strings.replace($name, "\"", "\"\"") + "\"";
+}
+
+func sqlString(s as string, where as string) as string {
+    if (strings.contains($s, "\0")) {
+        sqlFail($where + ": a string with a NUL character");
+    }
+    return "'" + strings.replace($s, "'", "''") + "'";
+}
+
+# sqlNoNul refuses a NUL character anywhere in a nested value, keys included.
+func sqlNoNul(v as json.Value, where as string) {
+    match (json.typeOf($v)) {
+        when "string" {
+            if (strings.contains(json.asString($v), "\0")) {
+                sqlFail($where + ": a string with a NUL character");
+            }
+        }
+        when "map" {
+            for (def k in json.keys($v)) {
+                if (strings.contains($k, "\0")) {
+                    sqlFail($where + ": a key with a NUL character");
+                }
+                sqlNoNul(json.get($v, sqlPtr($k)), $where + sqlPtr($k));
+            }
+        }
+        when "list" {
+            def n as int init json.length($v);
+            for (def i as int init 0; $i < $n; $i = $i + 1) {
+                sqlNoNul(json.get($v, "/{$i}"), $where + "/{$i}");
+            }
+        }
+        else {
+        }
+    }
+}
+
+# The rows of one table: each row object with the label messages use (its
+# JSON Pointer) and, for an object of objects, its member name.
+def struct SqlRows {
+    rows as list of json.Value,
+    where as list of string,
+    names as list of string,
+    keyed as bool
+};
+
+func sqlRowsOf(data as json.Value, t as SqlTable) as SqlRows {
+    if (not json.has($data, $t.pointer)) {
+        sqlFail("table \"" + $t.name + "\": nothing at " + $t.pointer);
+    }
+    def v as json.Value init json.get($data, $t.pointer);
+    def out as SqlRows;
+    match (json.typeOf($v)) {
+        when "list" {
+            def n as int init json.length($v);
+            for (def i as int init 0; $i < $n; $i = $i + 1) {
+                $out.rows[] = json.get($v, "/{$i}");
+                $out.where[] = $t.pointer + "/{$i}";
+            }
+        }
+        when "map" {
+            if ($t.key == "") {
+                sqlFail("table \"" + $t.name + "\": " + $t.pointer +
+                    " is an object of rows, which needs a key column for the member names");
+            }
+            $out.keyed = true;
+            for (def name in json.keys($v)) {
+                $out.rows[] = json.get($v, sqlPtr($name));
+                $out.where[] = $t.pointer + sqlPtr($name);
+                $out.names[] = $name;
+            }
+        }
+        else {
+            sqlFail("table \"" + $t.name + "\": " + $t.pointer +
+                " must be a list or an object of rows, got " + json.typeOf($v));
+        }
+    }
+    for (def i in 0..len($out.rows)) {
+        if (json.typeOf($out.rows[$i]) != "map") {
+            def got as string init json.typeOf($out.rows[$i]);
+            sqlFail($out.where[$i] + ": a row must be an object, got " + $got);
+        }
+    }
+    return $out;
+}
+
+# The columns of one table, in first-seen order: each one's JSON types (null
+# left out) and how many rows give it a value.
+def struct SqlCols {
+    names as list of string,
+    index as map of string to int,
+    types as list of map of string to bool,
+    filled as list of int
+};
+
+func sqlAddColumn(c as SqlCols, name as string, table as string) as SqlCols {
+    def folded as string init strings.lower($name);
+    for (def other in $c.names) {
+        if (strings.lower($other) == $folded) {
+            sqlFail("table \"" + $table + "\": columns \"" + $other + "\" and \"" + $name +
+                "\" differ only in case (MySQL takes them for one)");
+        }
+    }
+    sqlName($name, "a column of \"" + $table + "\"");
+    $c.index[$name] = len($c.names);
+    $c.names[] = $name;
+    $c.types[] = {};
+    $c.filled[] = 0;
+    return $c;
+}
+
+func sqlColumns(r as SqlRows, t as SqlTable) as SqlCols {
+    def c as SqlCols;
+    if ($r.keyed) {
+        $c = sqlAddColumn($c, $t.key, $t.name);
+        $c.types[0]["string"] = true;
+        $c.filled[0] = len($r.rows);
+    }
+    for (def i in 0..len($r.rows)) {
+        for (def name in json.keys($r.rows[$i])) {
+            if ($r.keyed and $name == $t.key) {
+                sqlFail($r.where[$i] + ": the field \"" + $name + "\" has the key column's name");
+            }
+            if (not maps.has($c.index, $name)) {
+                $c = sqlAddColumn($c, $name, $t.name);
+            }
+            def k as int init $c.index[$name];
+            def ty as string init json.typeOf($r.rows[$i], sqlPtr($name));
+            if ($ty != "null") {
+                $c.types[$k][$ty] = true;
+                $c.filled[$k] = $c.filled[$k] + 1;
+            }
+        }
+    }
+    return $c;
+}
+
+# sqlType picks a column's SQL type from the JSON types its values have.
+# `label` names the column in a message.
+func sqlType(types as map of string to bool, dialect as string, label as string) as string {
+    def has as list of string init lists.sort(maps.keys($types));
+    def joined as string init strings.join($has, " ");
+    match ($joined) {
+        when "" { return "TEXT"; }
+        when "int" { return "BIGINT"; }
+        when "float", "float int" { return "DOUBLE PRECISION"; }
+        when "bool" { return "BOOLEAN"; }
+        when "string" { return "TEXT"; }
+        when "list", "map", "list map" {
+            match ($dialect) {
+                when "mysql" { return "JSON"; }
+                when "postgres" { return "JSONB"; }
+                else { return "TEXT"; }
+            }
+        }
+        else { sqlFail($label + " mixes " + strings.join($has, ", ") + " values"); }
+    }
+    return "";
+}
+
+# sqlValue writes one cell as an SQL literal for a column of `sqlType`.
+func sqlValue(row as json.Value, col as string, colType as string, where as string) as string {
+    def p as string init sqlPtr($col);
+    def ty as string init json.typeOf($row, $p);
+    if ($ty == "missing" or $ty == "null") {
+        return "NULL";
+    }
+    def at as string init $where + $p;
+    match ($colType) {
+        when "BIGINT" {
+            def n as int init 0;
+            try {
+                $n = json.asInt($row, $p);
+            } catch (e) {
+                sqlFail($at + ": an integer outside 64 bits");
+            }
+            return "{$n}";
+        }
+        when "DOUBLE PRECISION" { return json.encode(json.get($row, $p)); }
+        when "BOOLEAN" { if (json.asBool($row, $p)) {
+            return "TRUE";
+        }
+        return "FALSE"; }
+        when "TEXT" {
+            # "ansi" keeps objects and lists in TEXT too; a column holds only
+            # strings or only those (sqlType).
+            if ($ty == "string") {
+                return sqlString(json.asString($row, $p), $at);
+            }
+        }
+        else {
+        }
+    }
+    # A JSON column (or "ansi" TEXT holding an object or list).
+    def v as json.Value init json.get($row, $p);
+    sqlNoNul($v, $at);
+    return sqlString(json.encode($v), $at);
+}
+
+# sqlKeyCheck checks a primary key: every row has one, of one type (integer or
+# string), unique, a string at most SQL_MAX_KEY_CHARS long. It returns the
+# column's type.
+func sqlKeyCheck(r as SqlRows, c as SqlCols, t as SqlTable) as string {
+    if (not maps.has($c.index, $t.key)) {
+        sqlFail("table \"" + $t.name + "\": no row has the key field \"" + $t.key + "\"");
+    }
+    def k as int init $c.index[$t.key];
+    if ($c.filled[$k] != len($r.rows)) {
+        sqlFail("table \"" + $t.name + "\": the key \"" + $t.key +
+            "\" is missing or null in a row");
+    }
+    def ty as string init strings.join(maps.keys($c.types[$k]), " ");
+    if ($ty != "int" and $ty != "string") {
+        sqlFail("table \"" + $t.name + "\": the key \"" + $t.key +
+            "\" must hold only integers or only strings");
+    }
+    def seen as map of string to string init {};
+    for (def i in 0..len($r.rows)) {
+        def v as string init "";
+        if ($r.keyed) {
+            $v = $r.names[$i];
+        } elseif ($ty == "int") {
+            $v = sqlValue($r.rows[$i], $t.key, "BIGINT", $r.where[$i]);
+        } else {
+            $v = json.asString($r.rows[$i], sqlPtr($t.key));
+        }
+        if ($ty == "string" and len($v) > SQL_MAX_KEY_CHARS) {
+            sqlFail($r.where[$i] + ": a key over {SQL_MAX_KEY_CHARS} characters");
+        }
+        if (maps.has($seen, $v)) {
+            sqlFail($r.where[$i] + ": the key \"" + $v + "\" again (first at " + $seen[$v] + ")");
+        }
+        $seen[$v] = $r.where[$i];
+    }
+    if ($ty == "int") {
+        return "BIGINT";
+    }
+    return "VARCHAR({SQL_MAX_KEY_CHARS})";
+}
+
+# sqlTable writes one table's CREATE TABLE and INSERT statements.
+func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of string {
+    def tname as string init sqlName($t.name, "a table");
+    def r as SqlRows init sqlRowsOf($data, $t);
+    def c as SqlCols init sqlColumns($r, $t);
+    if (len($c.names) == 0) {
+        sqlFail("table \"" + $t.name + "\": no row has a field to make a column of");
+    }
+    def types as list of string init [];
+    for (def k in 0..len($c.names)) {
+        def label as string init "table \"" + $t.name + "\": column \"" + $c.names[$k] + "\"";
+        $types[] = sqlType($c.types[$k], $dialect, $label);
+    }
+    if ($t.key != "") {
+        $types[$c.index[$t.key]] = sqlKeyCheck($r, $c, $t);
+    }
+    def defs as list of string init [];
+    def quoted as list of string init [];
+    for (def k in 0..len($c.names)) {
+        def q as string init sqlName($c.names[$k], "a column");
+        $quoted[] = $q;
+        def d as string init "  " + $q + " " + $types[$k];
+        if ($c.filled[$k] == len($r.rows) and len($r.rows) > 0) {
+            $d = $d + " NOT NULL";
+        }
+        $defs[] = $d;
+    }
+    if ($t.key != "") {
+        $defs[] = "  PRIMARY KEY (" + sqlName($t.key, "a column") + ")";
+    }
+    def out as list of string init [
+        "CREATE TABLE " + $tname + " (\n" + strings.join($defs, ",\n") + "\n);"
+    ];
+    def head as string init "INSERT INTO " + $tname + " (" + strings.join($quoted, ", ") +
+        ") VALUES\n";
+    def batch as list of string init [];
+    for (def i in 0..len($r.rows)) {
+        def cells as list of string init [];
+        for (def k in 0..len($c.names)) {
+            if ($r.keyed and $k == 0) {
+                $cells[] = sqlString($r.names[$i], $r.where[$i]);
+            } else {
+                $cells[] = sqlValue($r.rows[$i], $c.names[$k], $types[$k], $r.where[$i]);
+            }
+        }
+        $batch[] = "  (" + strings.join($cells, ", ") + ")";
+        if (len($batch) == SQL_ROWS_PER_INSERT) {
+            $out[] = $head + strings.join($batch, ",\n") + ";";
+            $batch = [];
+        }
+    }
+    if (len($batch) > 0) {
+        $out[] = $head + strings.join($batch, ",\n") + ";";
+    }
+    return $out;
+}
+
+/**
+ * The store's data as an SQL dump: for each table, a `CREATE TABLE` and
+ * `INSERT`s, in one transaction, for loading into a database (`mariadb app <
+ * dump.sql`, `psql -f dump.sql`). The statements are ANSI SQL; a header
+ * for the dialect sets the session so the server reads them that way, so a
+ * string's backslash is a backslash on MySQL too. Column types come from the
+ * values: integers `BIGINT`, numbers `DOUBLE PRECISION`, booleans `BOOLEAN`,
+ * strings `TEXT`, objects and lists JSON (`JSON` on MySQL, `JSONB` on
+ * Postgres, `TEXT` holding the JSON for "ansi"). A column is `NOT NULL` when
+ * every row has a value. Nothing is written to a file.
+ * @param db {DB} the store
+ * @param tables {list of SqlTable} the tables to write, in order
+ * @param dialect {string} "mysql" (MySQL, MariaDB, Galera, as `sql.open`
+ *   names it), "postgres", or "ansi" (no header, for another server)
+ * @return {string} the dump
+ * @throws {flatdb} an unknown dialect, a pointer to anything but a list or an
+ *   object of rows, a row that is not an object, a column mixing types (other
+ *   than integers with numbers), a bad or duplicate table or column name (empty,
+ *   over 63 bytes, ending in a space, or two columns differing only in case), a
+ *   bad key (missing, null, repeated, mixed, or a string over 255 characters), a
+ *   NUL character, or an integer outside 64 bits
+ * @example
+ * def users as flatdb.SqlTable init flatdb.SqlTable{pointer: "/users", name: "users", key: "id"};
+ * fs.writeString("dump.sql", flatdb.toSql(flatdb.open("app.json"), [$users], "mysql"));
+ */
+export func toSql(db as DB, tables as list of SqlTable, dialect as string) as string {
+    def out as list of string init ["-- flatdb.toSql, dialect " + $dialect];
+    match ($dialect) {
+        when "mysql" {
+            $out[] = "SET NAMES utf8mb4;";
+            $out[] = "SET sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES');";
+        }
+        when "postgres" {
+            $out[] = "SET client_encoding = 'UTF8';";
+            $out[] = "SET standard_conforming_strings = on;";
+        }
+        when "ansi" {
+        }
+        else {
+            sqlFail("unknown dialect \"" + $dialect +
+                "\" (want \"mysql\", \"postgres\" or \"ansi\")");
+        }
+    }
+    $out[] = "BEGIN;";
+    def seen as map of string to bool init {};
+    for (def t in $tables) {
+        if (maps.has($seen, strings.lower($t.name))) {
+            sqlFail("table \"" + $t.name + "\" twice");
+        }
+        $seen[strings.lower($t.name)] = true;
+        for (def s in sqlTable($db.data, $t, $dialect)) {
+            $out[] = $s;
+        }
+    }
+    $out[] = "COMMIT;";
+    return strings.join($out, "\n") + "\n";
 }

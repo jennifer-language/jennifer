@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.26.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled quoting-aware scanner: its parse core legitimately runs past the
 # L201 statement-count limit. Every other lint check stays active.
@@ -24,6 +24,7 @@
  */
 use channel;
 use fs;
+use json;
 use maps;
 use strings;
 
@@ -88,7 +89,7 @@ func checkChars(delim as string, quote as string) {
  * @throws {Error} kind `"csv"` as parseDialect
  * @deprecated use `csv.parseDialect` with `csv.dialect(delim)`; removed in 0.30.0
  */
-export func parseWith(s as string, delim as string) {
+export func parseWith(s as string, delim as string) as list of list of string {
     return parseDialect($s, dialect($delim));
 }
 
@@ -105,7 +106,7 @@ export func parseWith(s as string, delim as string) {
  * @example
  * def rows as list of list of string init csv.parse("a,b\n1,2");
  */
-export func parse(s as string) {
+export func parse(s as string) as list of list of string {
     return parseDialect($s, dialect(","));
 }
 
@@ -119,7 +120,7 @@ export func parse(s as string) {
  * @throws {Error} kind `"csv"` as formatDialect
  * @deprecated use `csv.formatDialect` with `csv.dialect(delim)`; removed in 0.30.0
  */
-export func formatWith(rows as list of list of string, delim as string) {
+export func formatWith(rows as list of list of string, delim as string) as string {
     return formatDialect($rows, dialect($delim));
 }
 
@@ -138,7 +139,7 @@ export func formatWith(rows as list of list of string, delim as string) {
  * @throws {Error} kind `"csv"` on a row with no fields or rows of different
  *   widths
  */
-export func format(rows as list of list of string) {
+export func format(rows as list of list of string) as string {
     return formatDialect($rows, dialect(","));
 }
 
@@ -166,7 +167,7 @@ func checkHeader(header as list of string) {
  * @throws {Error} kind `"csv"` when the header names a column twice or a row
  *   does not have one field per header name
  */
-export func toRecords(rows as list of list of string) {
+export func toRecords(rows as list of list of string) as list of map of string to string {
     def records as list of map of string to string init [];
     if (len($rows) == 0) {
         return $records;
@@ -201,7 +202,7 @@ export func toRecords(rows as list of list of string) {
  * @throws {Error} kind `"csv"` when the header names a column twice, or a
  *   record lacks a header key or has a key the header does not name
  */
-export func fromRecords(header as list of string, records as list of map of string to string) {
+export func fromRecords(header as list of string, records as list of map of string to string) as list of list of string {
     def known as map of string to bool init checkHeader($header);
     def rows as list of list of string init [];
     $rows[] = $header;
@@ -223,6 +224,106 @@ export func fromRecords(header as list of string, records as list of map of stri
         $rows[] = $row;
     }
     return $rows;
+}
+
+# --- JSON records (exported) -----------------------------------------
+
+# jsonPtr escapes a member name for a JSON Pointer (RFC 6901).
+func jsonPtr(name as string) as string {
+    return "/" + strings.replace(strings.replace($name, "~", "~0"), "/", "~1");
+}
+
+# jsonField writes one JSON value as a field: a string as it is, a number or
+# boolean as its JSON text, null as "". `where` names it in a message.
+func jsonField(v as json.Value, where as string) as string {
+    match (json.typeOf($v)) {
+        when "string" { return json.asString($v); }
+        when "int", "float", "bool" { return json.encode($v); }
+        when "null" { return ""; }
+        else { fail($where + " is " + json.typeOf($v) + ", which a field cannot hold"); }
+    }
+    return "";
+}
+
+/**
+ * A JSON list of objects as rows, the header first: one row per object, one
+ * column per key. A string goes in as it is, a number or boolean as its JSON
+ * text (`3`, `1.5`, `true`), and null or a missing key as an empty field. Pair
+ * with `formatSafe` for a file a spreadsheet opens.
+ * @param v {json.Value} a list of objects
+ * @param header {list of string} the columns, in order; `[]` takes every key,
+ *   in the order first seen
+ * @return {list of list of string} the header row, then one row per object
+ * @throws {Error} kind `"csv"` when `v` is not a list of objects, a value is an
+ *   object or a list, an object has a key the header does not name, or the
+ *   header names a column twice
+ * @example
+ * def rows as list of list of string init csv.fromJson(json.decode('[{"a": 1, "b": "x"}]'), []);
+ */
+export func fromJson(v as json.Value, header as list of string) as list of list of string {
+    if (json.typeOf($v) != "list") {
+        fail("fromJson takes a list of objects, got " + json.typeOf($v));
+    }
+    def n as int init json.length($v);
+    def cols as list of string init $header;
+    def known as map of string to bool init checkHeader($header);
+    def fixed as bool init len($header) > 0;
+    for (def i as int init 0; $i < $n; $i = $i + 1) {
+        if (json.typeOf($v, "/{$i}") != "map") {
+            fail("element {$i} is " + json.typeOf($v, "/{$i}") + ", not an object");
+        }
+        for (def key in json.keys($v, "/{$i}")) {
+            if (maps.has($known, $key)) {
+                continue;
+            }
+            if ($fixed) {
+                fail("element {$i} has the key '{$key}', which the header does not name");
+            }
+            $known[$key] = true;
+            $cols[] = $key;
+        }
+    }
+    def rows as list of list of string init [$cols];
+    for (def i as int init 0; $i < $n; $i = $i + 1) {
+        def row as list of string init [];
+        for (def col in $cols) {
+            def p as string init "/{$i}" + jsonPtr($col);
+            if (json.has($v, $p)) {
+                $row[] = jsonField(json.get($v, $p), "element {$i}, key '{$col}',");
+            } else {
+                $row[] = "";
+            }
+        }
+        $rows[] = $row;
+    }
+    return $rows;
+}
+
+/**
+ * Rows, the first a header, as a JSON list of objects: one object per later
+ * row, its keys the header names. Every value is a string; nothing is guessed
+ * (`007` stays `"007"`), so a caller converts the columns it knows. The
+ * inverse of `fromJson` for string values.
+ * @param rows {list of list of string} the rows, the first the header
+ * @return {json.Value} a list of objects (empty for no rows)
+ * @throws {Error} kind `"csv"` when the header names a column twice or has an
+ *   empty name, or a row does not have one field per header name
+ * @example
+ * def users as json.Value init csv.toJson(csv.parse("name,age\nada,36"));
+ */
+export func toJson(rows as list of list of string) as json.Value {
+    if (len($rows) > 0) {
+        for (def name in $rows[0]) {
+            if ($name == "") {
+                fail("the header has an empty column name");
+            }
+        }
+    }
+    def out as list of json.Value init [];
+    for (def rec in toRecords($rows)) {
+        $out[] = json.map($rec);
+    }
+    return json.list($out);
 }
 
 # --- formula-injection-safe format (exported) ----------------------
@@ -258,7 +359,7 @@ func sanitizeField(s as string) {
  * @example
  * def tsv as string init csv.formatSafeDialect($rows, csv.dialect("\t"));
  */
-export func formatSafeDialect(rows as list of list of string, d as Dialect) {
+export func formatSafeDialect(rows as list of list of string, d as Dialect) as string {
     def safe as list of list of string init [];
     for (def row in $rows) {
         def srow as list of string init [];
@@ -278,7 +379,7 @@ export func formatSafeDialect(rows as list of list of string, d as Dialect) {
  * @throws {Error} kind `"csv"` as formatSafeDialect
  * @deprecated use `csv.formatSafeDialect`; removed in 0.30.0
  */
-export func formatSafeWith(rows as list of list of string, delim as string) {
+export func formatSafeWith(rows as list of list of string, delim as string) as string {
     return formatSafeDialect($rows, dialect($delim));
 }
 
@@ -290,7 +391,7 @@ export func formatSafeWith(rows as list of list of string, delim as string) {
  * @throws {Error} kind `"csv"` on a row with no fields or rows of different
  *   widths
  */
-export func formatSafe(rows as list of list of string) {
+export func formatSafe(rows as list of list of string) as string {
     return formatSafeDialect($rows, dialect(","));
 }
 
@@ -325,7 +426,7 @@ export def struct Dialect {
  * @param delimiter {string} the single-character field delimiter
  * @return {Dialect} the dialect
  */
-export func dialect(delimiter as string) {
+export func dialect(delimiter as string) as Dialect {
     return Dialect{delimiter: $delimiter, quote: '"', comment: "", trim: false, width: 0};
 }
 
@@ -623,7 +724,7 @@ func scanRecords(s as string, d as Dialect, line0 as int, partial as bool) {
  * @throws {Error} kind `"csv"` on a bad dialect, malformed quoting (with its
  *   line and column) or a record of the wrong width
  */
-export func parseDialect(text as string, d as Dialect) {
+export func parseDialect(text as string, d as Dialect) as list of list of string {
     return parseCore($text, $d, 1);
 }
 
@@ -707,7 +808,7 @@ func formatCore(rows as list of list of string, d as Dialect) {
  * @throws {Error} kind `"csv"` on a bad dialect, a row with no fields, or a row
  *   of the wrong width
  */
-export func formatDialect(rows as list of list of string, d as Dialect) {
+export func formatDialect(rows as list of list of string, d as Dialect) as string {
     return formatCore($rows, $d);
 }
 
@@ -750,7 +851,7 @@ export def struct Reader {
  * @param file {fs.File} an open read-mode file handle
  * @return {Reader} the reader
  */
-export func reader(file as fs.File) {
+export func reader(file as fs.File) as Reader {
     return readerDialect($file, dialect(","));
 }
 
@@ -765,7 +866,7 @@ export func reader(file as fs.File) {
  * @example
  * def r as csv.Reader init csv.readerDialect($f, csv.dialect("\t"));
  */
-export func readerDialect(file as fs.File, d as Dialect) {
+export func readerDialect(file as fs.File, d as Dialect) as Reader {
     checkChars($d.delimiter, $d.quote);
     checkWidth($d.width);
     def width as int init 0;
@@ -786,7 +887,7 @@ export func readerDialect(file as fs.File, d as Dialect) {
  * @throws {Error} kind `"csv"` on a bad delimiter
  * @deprecated use `csv.readerDialect`; removed in 0.30.0
  */
-export func readerWith(file as fs.File, delim as string) {
+export func readerWith(file as fs.File, delim as string) as Reader {
     return readerDialect($file, dialect($delim));
 }
 
@@ -1004,7 +1105,7 @@ func recordFields(text as string, d as Dialect, line0 as int) {
  * @throws {Error} kind `"csv"` on malformed quoting (with its line and column)
  *   or a record of a different width
  */
-export func readRow(reader as Reader) {
+export func readRow(reader as Reader) as list of string {
     def st as ReadState init channel.recv($reader.state);
     def t as Take init Take{st: $st, text: "", found: false};
     try {
@@ -1050,7 +1151,7 @@ export func readRow(reader as Reader) {
  * @param reader {Reader} the reader
  * @return {bool} true once the file is exhausted and every record returned
  */
-export func readerEof(reader as Reader) {
+export func readerEof(reader as Reader) as bool {
     def st as ReadState init channel.recv($reader.state);
     if ($st.buf == "" or $reader.dialect.comment != "") {
         try {
@@ -1105,7 +1206,7 @@ export def struct Writer {
  * @param file {fs.File} an open write- or append-mode file handle
  * @return {Writer} the writer
  */
-export func writer(file as fs.File) {
+export func writer(file as fs.File) as Writer {
     return writerDialect($file, dialect(","));
 }
 
@@ -1122,7 +1223,7 @@ export func writer(file as fs.File) {
  * @example
  * def w as csv.Writer init csv.writerDialect($f, csv.dialect("\t"));
  */
-export func writerDialect(file as fs.File, d as Dialect) {
+export func writerDialect(file as fs.File, d as Dialect) as Writer {
     checkChars($d.delimiter, $d.quote);
     checkWidth($d.width);
     def width as int init 0;
@@ -1143,7 +1244,7 @@ export func writerDialect(file as fs.File, d as Dialect) {
  * @throws {Error} kind `"csv"` on a bad delimiter
  * @deprecated use `csv.writerDialect`; removed in 0.30.0
  */
-export func writerWith(file as fs.File, delim as string) {
+export func writerWith(file as fs.File, delim as string) as Writer {
     return writerDialect($file, dialect($delim));
 }
 

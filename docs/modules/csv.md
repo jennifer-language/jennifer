@@ -35,6 +35,8 @@ Runnable: [`examples/modules/csv_demo.j`](https://github.com/jennifer-language/j
 | `csv.formatSafeDialect(rows, d)`  | `string`                         | Like `formatDialect`, injection-neutralised.                                 |
 | `csv.toRecords(rows)`             | `list of map of string to string`| Treat row 0 as a header; map each later row to a header-keyed record.        |
 | `csv.fromRecords(header, records)`| `list of list of string`         | Inverse: a header row followed by one row per record, in `header` order.     |
+| `csv.fromJson(v, header)`        | `list of list of string`         | A JSON list of objects as rows, header first; `[]` takes the keys in the order first seen. See [JSON records](#json-records). |
+| `csv.toJson(rows)`                | `json.Value`                     | Rows (header first) as a JSON list of objects, every value a string. |
 | `csv.reader(file)` / `readerDialect(file, d)` | `csv.Reader`         | Wrap an open read-mode `fs.File` as a streaming reader.                      |
 | `csv.readRow(reader)`             | `list of string`                 | Read the next record, as `parse` would; `[]` once none is left.              |
 | `csv.readerEof(reader)`           | `bool`                           | True once no further record remains; loop `while (not readerEof($r))`.       |
@@ -252,6 +254,36 @@ def back as list of list of string init csv.fromRecords(["name", "age"], $recs);
   have exactly the header's keys: a missing key and a key the header does not
   name are `csv` errors.
 - `toRecords([])` is `[]`; a header-only input yields an empty record list.
+
+## JSON records
+
+`fromJson` turns a JSON list of objects (a `json.decode` result, a REST
+answer, a part of a [`flatdb`](flatdb.md) store) into rows, and `toJson` turns
+rows back into one:
+
+```jennifer
+use io;
+use json;
+import "csv.j" as csv;
+
+def users as json.Value init json.decode('[{"name": "ada", "age": 36}, {"name": "bob", "admin": true}]');
+io.printf("%s\n", csv.formatSafe(csv.fromJson($users, [])));
+# name,age,admin
+# ada,36,
+# bob,,true
+
+def back as json.Value init csv.toJson(csv.parse("name,zip\nada,007"));
+io.printf("%s\n", json.encode($back));   # [{"name":"ada","zip":"007"}]
+```
+
+| | `fromJson(v, header)` | `toJson(rows)` |
+| - | --- | --- |
+| Columns | `header`, or with `[]` every key in the order first seen | the first row |
+| Values | a string as it is, a number or boolean as its JSON text, `null` or a missing key as an empty field | every value a string; nothing is guessed (`007` stays `"007"`, `true` stays `"true"`) |
+| Refused (kind `"csv"`) | `v` not a list of objects; an object or list as a value; a key the header does not name; a header naming a column twice | a header naming a column twice or with an empty name; a row of another width |
+
+CSV has no types, so a round trip gives strings back: a caller converts the
+columns it knows. Use `formatSafe` for a file a spreadsheet opens.
 
 ## Out of scope
 

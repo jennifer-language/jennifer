@@ -771,3 +771,235 @@ func testSaveAsWithSkipDirSync() {
     testing.assertEqual(json.asInt(get(open($dir + "/b.json"), "/n")), 7);
     dropDir($dir);
 }
+
+# --- toSql ---------------------------------------------------------------
+
+func sqlStore(text as string) as DB {
+    return openString($text);
+}
+
+func testToSqlDump() {
+    def db as DB init sqlStore(
+        '{"users": {"ada": {"age": 36, "admin": true, "tags": ["x"], "note": "it' + "'" +
+            's C:\\new \\"}, "bob": {"age": 7, "admin": false, "score": 2}}}');
+    def t as SqlTable init SqlTable{pointer: "/users", name: "users", key: "name"};
+    testing.assertEqual(
+        toSql($db, [$t], "mysql"),
+        "-- flatdb.toSql, dialect mysql\n" +
+            "SET NAMES utf8mb4;\n" +
+            "SET sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES');\n" +
+            "BEGIN;\n" +
+            "CREATE TABLE \"users\" (\n" +
+            "  \"name\" VARCHAR(255) NOT NULL,\n" +
+            "  \"age\" BIGINT NOT NULL,\n" +
+            "  \"admin\" BOOLEAN NOT NULL,\n" +
+            "  \"tags\" JSON,\n" +
+            "  \"note\" TEXT,\n" +
+            "  \"score\" BIGINT,\n" +
+            "  PRIMARY KEY (\"name\")\n" +
+            ");\n" +
+            "INSERT INTO \"users\" (\"name\", \"age\", \"admin\", \"tags\", \"note\", \"score\") VALUES\n" +
+            "  ('ada', 36, TRUE, '[\"x\"]', 'it''s C:\\new \\', NULL),\n" +
+            "  ('bob', 7, FALSE, NULL, NULL, 2);\n" +
+            "COMMIT;\n");
+    def pg as string init toSql($db, [$t], "postgres");
+    testing.assertContains($pg, "SET standard_conforming_strings = on;\n");
+    testing.assertContains($pg, "\"tags\" JSONB,");
+    def ansi as string init toSql($db, [$t], "ansi");
+    testing.assertEqual(strings.split($ansi, "\n")[1], "BEGIN;");
+    testing.assertContains($ansi, "\"tags\" TEXT,");
+    testing.assertContains($ansi, "('ada', 36, TRUE, '[\"x\"]', ");
+}
+
+# A list of rows, with or without a key; a column some rows lack is nullable;
+# integers with numbers make DOUBLE PRECISION; long tables split into INSERTs
+# of SQL_ROWS_PER_INSERT rows.
+func testToSqlListRows() {
+    def db as DB init sqlStore('{"ev": [{"id": 2, "v": 1}, {"id": 1, "v": 1.5, "s": "x\"y"}]}');
+    def sql as string init toSql($db, [SqlTable{pointer: "/ev", name: "ev", key: "id"}], "ansi");
+    testing.assertContains(
+        $sql,
+        "  \"id\" BIGINT NOT NULL,\n  \"v\" DOUBLE PRECISION NOT NULL,\n  \"s\" TEXT,\n");
+    testing.assertContains($sql, "  (2, 1, NULL),\n  (1, 1.5, 'x\"y');");
+    testing.assertFalse(strings.contains(
+        toSql($db, [SqlTable{pointer: "/ev", name: "ev", key: ""}], "ansi"),
+        "PRIMARY KEY"));
+    def many as list of json.Value init [];
+    for (def i in 0..SQL_ROWS_PER_INSERT + 1) {
+        $many[] = json.map({"n": $i});
+    }
+    $db = set($db, "/many", json.list($many));
+    def big as string init toSql($db, [SqlTable{pointer: "/many", name: "m", key: "n"}], "ansi");
+    testing.assertEqual(len(strings.split($big, "INSERT INTO")), 3);
+    testing.assertContains($big, "  (99);\nINSERT INTO \"m\" (\"n\") VALUES\n  (100);\n");
+}
+
+func sqlError(text as string, t as SqlTable, dialect as string) as string {
+    try {
+        toSql(sqlStore($text), [$t], $dialect);
+    } catch (e) {
+        return $e.kind + ": " + $e.message;
+    }
+    return "";
+}
+
+func testToSqlRefuses() {
+    def long as string init strings.replicate("x", 64);
+    def cases as list of list of string init [
+        ['{"t": []}', "/t", "t", "", "mssql", "unknown dialect \"mssql\""],
+        ['{"t": []}', "/u", "t", "", "ansi", "table \"t\": nothing at /u"],
+        ['{"t": 1}', "/t", "t", "", "ansi", "must be a list or an object of rows, got int"],
+        ['{"t": {"a": {}}}', "/t", "t", "", "ansi", "needs a key column"],
+        ['{"t": [1]}', "/t", "t", "", "ansi", "/t/0: a row must be an object, got int"],
+        ['{"t": []}', "/t", "t", "", "ansi", "no row has a field"],
+        ['{"t": [{}]}', "/t", "t", "", "ansi", "no row has a field"],
+        [
+            '{"t": [{"a": 1}, {"a": "x"}]}',
+            "/t",
+            "t",
+            "",
+            "ansi",
+            "column \"a\" mixes int, string values"
+        ],
+        [
+            '{"t": [{"a": 1}, {"a": [1]}]}',
+            "/t",
+            "t",
+            "",
+            "ansi",
+            "column \"a\" mixes int, list values"
+        ],
+        [
+            '{"t": [{"a": 1, "A": 2}]}',
+            "/t",
+            "t",
+            "",
+            "ansi",
+            "columns \"a\" and \"A\" differ only in case"
+        ],
+        ['{"t": [{"": 1}]}', "/t", "t", "", "ansi", "has an empty name"],
+        ['{"t": [{"a ": 1}]}', "/t", "t", "", "ansi", "has a name ending in a space"],
+        ['{"t": [{"' + $long + '": 1}]}', "/t", "t", "", "ansi", "has a name over 63 bytes"],
+        ['{"t": [{"a": 1}]}', "/t", "", "", "ansi", "a table has an empty name"],
+        [
+            '{"t": [{"a": "x\u0000"}]}',
+            "/t",
+            "t",
+            "",
+            "ansi",
+            "/t/0/a: a string with a NUL character"
+        ],
+        [
+            '{"t": [{"a": {"b": ["\u0000"]}}]}',
+            "/t",
+            "t",
+            "",
+            "mysql",
+            "/t/0/a/b/0: a string with a NUL character"
+        ],
+        [
+            '{"t": [{"a": {"\u0000": 1}}]}',
+            "/t",
+            "t",
+            "",
+            "postgres",
+            "/t/0/a: a key with a NUL character"
+        ],
+        ['{"t": {"a\u0000": {"v": 1}}}', "/t", "t", "k", "ansi", "a string with a NUL character"],
+        [
+            '{"t": [{"a": 9223372036854775808}]}',
+            "/t",
+            "t",
+            "",
+            "ansi",
+            "/t/0/a: an integer outside 64 bits"
+        ],
+        [
+            '{"t": [{"id": 1}, {"v": 2}]}',
+            "/t",
+            "t",
+            "id",
+            "ansi",
+            "the key \"id\" is missing or null"
+        ],
+        [
+            '{"t": [{"id": 1}, {"id": null}]}',
+            "/t",
+            "t",
+            "id",
+            "ansi",
+            "the key \"id\" is missing or null"
+        ],
+        ['{"t": [{"v": 1}]}', "/t", "t", "id", "ansi", "no row has the key field \"id\""],
+        [
+            '{"t": [{"id": 1}, {"id": 1}]}',
+            "/t",
+            "t",
+            "id",
+            "ansi",
+            "/t/1: the key \"1\" again (first at /t/0)"
+        ],
+        [
+            '{"t": [{"id": 1.5}]}',
+            "/t",
+            "t",
+            "id",
+            "ansi",
+            "must hold only integers or only strings"
+        ],
+        [
+            '{"t": [{"id": true}]}',
+            "/t",
+            "t",
+            "id",
+            "ansi",
+            "must hold only integers or only strings"
+        ],
+        [
+            '{"t": [{"id": "' + strings.replicate("k", 256) + '"}]}',
+            "/t",
+            "t",
+            "id",
+            "ansi",
+            "a key over 255 characters"
+        ],
+        [
+            '{"t": {"a": {"k": 1}}}',
+            "/t",
+            "t",
+            "k",
+            "ansi",
+            "/t/a: the field \"k\" has the key column's name"
+        ],
+        ['{"t": {"a": 1}}', "/t", "t", "k", "ansi", "/t/a: a row must be an object, got int"]
+    ];
+    for (def c in $cases) {
+        def got as string init sqlError(
+            $c[0],
+            SqlTable{pointer: $c[1], name: $c[2], key: $c[3]},
+            $c[4]);
+        testing.assertContains($got, $c[5]);
+        testing.assertEqual($got[0..8], "flatdb: ");
+    }
+}
+
+func toSqlTableTwice() {
+    def t as SqlTable init SqlTable{pointer: "/t", name: "t", key: ""};
+    def u as SqlTable init SqlTable{pointer: "/t", name: "T", key: ""};
+    toSql(sqlStore('{"t": [{"a": 1}]}'), [$t, $u], "ansi");
+}
+func testToSqlTableTwice() {
+    testing.assertThrows("toSqlTableTwice", "flatdb");
+}
+
+# Names are quoted identifiers: an embedded quote is doubled, so a key cannot
+# end the name early.
+func testToSqlQuotesNames() {
+    def sql as string init toSql(
+        sqlStore('{"t": [{"a\"b": 1}]}'),
+        [SqlTable{pointer: "/t", name: "x\"; DROP TABLE y; --", key: ""}],
+        "ansi");
+    testing.assertContains(
+        $sql,
+        "CREATE TABLE \"x\"\"; DROP TABLE y; --\" (\n  \"a\"\"b\" BIGINT NOT NULL\n);");
+}
