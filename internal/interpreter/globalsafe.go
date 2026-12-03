@@ -48,6 +48,46 @@ var jCallbackBuiltins = map[[2]string]bool{
 	{"lists", "sortWith"}:           true,
 }
 
+// namedCallbackBuiltins are the callback builtins whose only code to run is
+// their func-value argument, always args[1] (`lists.sortBy(xs, key)`). When
+// that argument is a bare user function name, the call runs that function and
+// nothing else, so the scans treat it as a named call of it (M30.8). meta.call /
+// callMain (dispatch by string) and the testing runners are not here.
+var namedCallbackBuiltins = map[[2]string]bool{
+	{"lists", "map"}:      true,
+	{"lists", "filter"}:   true,
+	{"lists", "reduce"}:   true,
+	{"lists", "find"}:     true,
+	{"lists", "any"}:      true,
+	{"lists", "all"}:      true,
+	{"lists", "sortBy"}:   true,
+	{"lists", "sortWith"}: true,
+}
+
+// namedCallback returns the user method a callback builtin call runs when its
+// func-value argument is a bare top-level function name, or nil when the call
+// is not a callback builtin or its function is anything else (a variable, a
+// field, a parameter, a call result, a library or module function value).
+// ns is the call's canonical namespace. locals are the names bound in the
+// scanned body: a local of the same name is not the function.
+func (i *Interpreter) namedCallback(ns string, n *parser.QualifiedCallExpr, locals map[string]bool) *parser.MethodDef {
+	if !namedCallbackBuiltins[[2]string{ns, n.Callee}] || len(n.Args) < 2 {
+		return nil
+	}
+	ref, ok := n.Args[1].(*parser.ConstRefExpr)
+	if !ok || locals[ref.Name] {
+		return nil
+	}
+	// evalExpr resolves a constant name through the scopes, then the library
+	// constants, and only then the methods. A top-level def sharing a
+	// function's name is a parse error, and locals were refused above, so only
+	// a library constant could take the name first.
+	if _, isLibConst := i.LibConstants[ref.Name]; isLibConst {
+		return nil
+	}
+	return i.methods[ref.Name]
+}
+
 // computeEntryGlobalSafe stamps GlobalSafe on every method that (transitively
 // over its named calls) mutates no global. Runs for the entry program and for
 // module sub-interpreters: a module method that reaches meta.callMain can mutate
@@ -529,7 +569,12 @@ func (s *globalHazardScan) qualifiedCall(n *parser.QualifiedCallExpr) {
 	if canon, err := s.in.resolveNamespacePrefix(n.Prefix); err == nil {
 		ns = canon
 	}
-	if jCallbackBuiltins[[2]string{ns, n.Callee}] {
+	// The builtin runs exactly this function (M30.8): a named call of it. Not
+	// inside a spawn body, whose own locals (a constant shadowing the
+	// function's name) collectMethodLocals does not gather.
+	if m := s.in.namedCallback(ns, n, s.locals); m != nil && s.inSpawn == 0 {
+		s.call(m)
+	} else if jCallbackBuiltins[[2]string{ns, n.Callee}] {
 		s.reentry()
 	}
 	for _, a := range n.Args {

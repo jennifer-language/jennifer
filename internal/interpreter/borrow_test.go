@@ -5,6 +5,7 @@ package interpreter_test
 
 import (
 	"bytes"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -85,6 +86,32 @@ func TestBorrowM252UnsafeFunctionsKeepCopy(t *testing.T) {
 			func bump(x as int) { $g[0] = 99; return $x; }
 			func f(p as list of int) { def z as list of int init lists.map([1], bump); return $p[0]; }
 			io.printf("%d", f($g));`},
+		// M30.8: a named callback is a named call of that function, so one
+		// that writes a global still makes the caller copy.
+		{"named sortBy key writing a global", `
+			use io; use lists; def g as list of int init [1,2,3];
+			func key(x as int) { $g[0] = 99; return $x; }
+			func f(p as list of int) { def z as list of int init lists.sortBy([2, 1], key); return $p[0]; }
+			io.printf("%d", f($g));`},
+		{"named key reaching a writer", `
+			use io; use lists; def g as list of int init [1,2,3];
+			func mut() { $g[0] = 99; }
+			func pred(x as int) { mut(); return true; }
+			func f(p as list of int) { def z as list of int init lists.filter([1], pred); return $p[0]; }
+			io.printf("%d", f($g));`},
+		// A local constant of the function's name is what the call runs.
+		{"local constant shadowing a pure function", `
+			use io; use lists; def g as list of int init [1,2,3];
+			func KEY(x as int) { return $x; }
+			func EVIL(x as int) { $g[0] = 99; return $x; }
+			func f(p as list of int) { def const KEY as func init EVIL; def z as list of int init lists.sortBy([2, 1], KEY); return $p[0]; }
+			io.printf("%d", f($g));`},
+		// A function held in a parameter stays unknown.
+		{"func value in a parameter", `
+			use io; use lists; def g as list of int init [1,2,3];
+			func bump(x as int) { $g[0] = 99; return $x; }
+			func f(p as list of int, k as func) { def z as list of int init lists.map([1], $k); return $p[0]; }
+			io.printf("%d", f($g, bump));`},
 		// The by-name testing dispatchers; their pre-0.27 names stood in the
 		// callback table long after the rename.
 		{"by-name dispatch (testing.runArgs)", `
@@ -323,5 +350,40 @@ func TestBorrowAcrossModuleCallKeepsCopySemantics(t *testing.T) {
 	})
 	if out != "1 101 101 201 201" {
 		t.Fatalf("got %q, want %q", out, "1 101 101 201 201")
+	}
+}
+
+// M30.8: a function that only reads its argument and ranks with a named,
+// non-writing key borrows that argument even when the file holds a mutable
+// global. Before, any callback builtin made it copy: 200 calls over a
+// 2000-element list allocated about 700 MiB.
+func TestBorrowThroughNamedCallback(t *testing.T) {
+	const src = `
+use lists;
+def unused as int init 0;
+def struct P { name as string, score as int, tags as list of string };
+func negKey(x as int) { return 0 - $x; }
+func best(ps as list of P) {
+    def order as list of int init lists.sortBy([3, 1, 2], negKey);
+    return $ps[$order[0] - 1].score;
+}
+func run() {
+    def ps as list of P init [];
+    for (def k in 0..2000) {
+        $ps[] = P{name: "p{$k}", score: $k, tags: ["a", "b", "c"]};
+    }
+    def sum as int init 0;
+    for (def k in 0..200) { $sum = $sum + best($ps); }
+    return $sum;
+}
+run();`
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := runAllLibs(t, src); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 32<<20 {
+		t.Errorf("allocated %d MiB, want under 32 (the argument is copied per call)", got>>20)
 	}
 }
