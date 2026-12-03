@@ -288,6 +288,7 @@ func (r *resolver) resolveMethod(m *MethodDef, numGlobals int, globals *scopeFra
 	if err != nil {
 		return err
 	}
+	markLastUseDefs(m)
 	markBorrowableParams(m)
 	markBorrowableDefs(m)
 	return nil
@@ -657,7 +658,15 @@ func (w *writeScan) stmt(s Stmt) {
 		w.stmts(st.CatchBody.Stmts)
 	case *Block:
 		w.stmts(st.Stmts)
-	case *DefineStmt, *ReturnStmt, *ExitStmt, *ThrowStmt, *DeferStmt,
+	case *DefineStmt:
+		// A `def` creates a fresh binding; one that takes a parameter's value
+		// by move (markLastUseDefs) changes that value through the new name, so
+		// the parameter counts as written: never borrowed, nor aliased by a
+		// borrowed `def` or loop.
+		if v, ok := st.InitExpr.(*VarExpr); ok && st.Move {
+			w.written[v.Name] = true
+		}
+	case *ReturnStmt, *ExitStmt, *ThrowStmt, *DeferStmt,
 		*ExprStmt, *BreakStmt, *ContinueStmt, *ImportStmt, *ModuleImportStmt,
 		*StructDef, *EnumDef, *MethodDef:
 		// Introduce no write to an existing binding (a `def` creates a fresh one;

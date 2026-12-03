@@ -2174,7 +2174,9 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		// private (its evaluator copied every element), so skip the
 		// redundant whole-value copy - only the stamp is needed, as for a call
 		// result its method solely owns (ownedCallResult).
-		if rhsFreshLiteral(st.InitExpr) || ownedCallResult(st.InitExpr) {
+		// So is a parameter's value on its last use (st.Move, M30.5): nothing
+		// reads the parameter again, and the frame owns it (never borrowed).
+		if st.Move || rhsFreshLiteral(st.InitExpr) || ownedCallResult(st.InitExpr) {
 			val = stampDeclaredType(v, st.VarType)
 			i.accountCopy(env, val)
 		} else if st.Borrow && env.borrowDefs {

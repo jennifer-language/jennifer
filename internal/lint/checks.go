@@ -718,6 +718,16 @@ func checkAccumulatorParam(c *checkCtx) {
 			// Growth is required for the same builder reason as above.
 			for _, ls := range cand {
 				if ls.fromParam == p.Name && ls.appended && ls.returned {
+					if defMoved(m, ls.local) {
+						// The `def` takes the parameter's value by move (M30.5),
+						// so the shape costs what mutating the parameter does.
+						if !inPlaceAccumCalls(c, m, pi) {
+							c.report("L205", m, fmt.Sprintf(
+								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+								m.Name, p.Type, p.Name, ls.local, m.Name))
+						}
+						break
+					}
 					c.report("L205", m, fmt.Sprintf(
 						"function `%s` copies %s parameter `%s` into local `%s`, mutates the copy, and returns it - the whole value is copied on every call, so accumulating with `$v = %s($v, ...)` in a loop is O(n^2); mutate `$%s` directly and return it (that updates in place when called as `$v = %s($v, ...)` on a local inside a method), or keep the accumulator in the caller",
 						m.Name, p.Type, p.Name, ls.local, m.Name, p.Name, m.Name))
@@ -726,6 +736,18 @@ func checkAccumulatorParam(c *checkCtx) {
 			}
 		}
 	}
+}
+
+// defMoved reports whether m's `def` of local takes its initializer by move
+// (parser.DefineStmt.Move: a parameter's last use).
+func defMoved(m *parser.MethodDef, local string) bool {
+	moved := false
+	walker{stmt: func(s parser.Stmt) {
+		if d, ok := s.(*parser.DefineStmt); ok && d.VarName == local && d.Move {
+			moved = true
+		}
+	}}.stmts(m.Body.Stmts)
+	return moved
 }
 
 // accumUses indexes, once per lint run, every bare call by callee name and the

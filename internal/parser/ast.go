@@ -390,6 +390,11 @@ type DefineStmt struct {
 	// analogue of Param.Borrow). The interpreter still gates it on the method's
 	// borrow context (env.borrowDefs) at execDefine.
 	Borrow bool
+	// Move is set by markLastUseDefs on `def x init $p` where `$p` is a
+	// parameter this is the last use of (M30.5): the binding takes the
+	// parameter's value without a copy. The parameter then counts as written
+	// (writeScan), so it is never borrowed and the frame owns its value.
+	Move bool
 }
 
 func (*DefineStmt) stmtNode() {}

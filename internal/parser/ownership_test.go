@@ -212,3 +212,77 @@ func run(p as bytes, q as bytes) {
 		t.Errorf("method: MoveArg %s, want %s", got, want)
 	}
 }
+
+// defMoves lists DefineStmt.Move of every `def` in m that has an initializer,
+// in source order, as "name:true|false".
+func defMoves(m *MethodDef) []string {
+	var out []string
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		if d, ok := s.(*DefineStmt); ok && d.InitExpr != nil {
+			out = append(out, fmt.Sprintf("%s:%v", d.VarName, d.Move))
+		}
+	})
+	return out
+}
+
+// A `def x init $p` takes the parameter's value by move only on its last use
+// (M30.5), and the parameter is then never borrowed.
+func TestLastUseDefAnalysis(t *testing.T) {
+	src := `
+def struct D { xs as list of int };
+func last(d as D) { def o as D init $d; $o.xs[] = 1; return $o; }
+func readLater(d as D) { def o as D init $d; $o.xs[] = 1; return len($d.xs); }
+func unwritten(d as D) { def o as D init $d; return len($o.xs); }
+func inLoop(d as D) { for (def k in 0..2) { def o as D init $d; $o.xs[] = 1; } return 0; }
+func inTry(d as D) { try { def o as D init $d; $o.xs[] = 1; } catch (e) { } return 0; }
+func branch(d as D, c as bool) {
+    if ($c) { def o as D init $d; $o.xs[] = 1; return $o; } else { return $d; }
+}
+func afterBranch(d as D, c as bool) {
+    if ($c) { def o as D init $d; $o.xs[] = 1; }
+    return $d;
+}
+func aliasBefore(d as D) { def y as D init $d; def o as D init $d; $o.xs[] = 1; return len($y.xs); }
+func spawnLater(d as D) {
+    def o as D init $d;
+    $o.xs[] = 1;
+    def t as task of int init spawn { return len($d.xs); };
+    return 0;
+}`
+	prog, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Resolve(prog); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{
+		"last":        "[o:true]",
+		"readLater":   "[o:false]",
+		"unwritten":   "[o:false]",
+		"inLoop":      "[o:false]",
+		"inTry":       "[o:false]",
+		"branch":      "[o:true]",
+		"afterBranch": "[o:false]",
+		"aliasBefore": "[y:false o:true]",
+		"spawnLater":  "[o:false t:false]",
+	} {
+		m := methodNamed(prog, name)
+		if got := fmt.Sprint(defMoves(m)); got != want {
+			t.Errorf("%s: %s, want %s", name, got, want)
+		}
+		moved := false
+		for _, d := range defMoves(m) {
+			moved = moved || d == "o:true"
+		}
+		if moved && m.Params[0].Borrow {
+			t.Errorf("%s: a moved-from parameter is borrowed", name)
+		}
+	}
+	// y aliases d, which the move changes: y must not be a borrowed def.
+	walkStmtTree(methodNamed(prog, "aliasBefore").Body.Stmts, func(s Stmt) {
+		if d, ok := s.(*DefineStmt); ok && d.VarName == "y" && d.Borrow {
+			t.Error("aliasBefore: y borrows the moved-from parameter")
+		}
+	})
+}

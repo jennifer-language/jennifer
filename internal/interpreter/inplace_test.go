@@ -199,3 +199,31 @@ for (def k in 0..200) { $s.buf = binary.setUint("le", $s.buf, 8, $k, 4); }`} {
 		}
 	}
 }
+
+// The accumulator `$d = merge($d, x)` with `def out init $d` inside merge is
+// O(1) per call in a function (M30.5): 2,000 calls on a growing list allocate
+// far less than the ~100 MiB the per-call copies would.
+func TestLastUseDefMoveDoesNotCopy(t *testing.T) {
+	const src = `
+def struct D { xs as list of int };
+func merge(d as D, x as int) {
+    def out as D init $d;
+    $out.xs[] = $x;
+    return $out;
+}
+func run() {
+    def d as D init D{xs: []};
+    for (def k in 0..2000) { $d = merge($d, $k); }
+    return len($d.xs);
+}
+run();`
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := runInPlace(t, src); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 16<<20 {
+		t.Errorf("allocated %d MiB, want under 16", got>>20)
+	}
+}

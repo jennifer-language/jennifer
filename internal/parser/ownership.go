@@ -491,3 +491,139 @@ func walkStmtTree(stmts []Stmt, visit func(Stmt)) {
 		}
 	}
 }
+
+// markLastUseDefs sets DefineStmt.Move on each `def x as T init $p;` in m where
+// `$p` is a parameter and the `def` is its last use (M30.5): the accumulator
+// `func merge(doc as D, f as F) { def out as D init $doc; $out.items[] = $f;
+// return $out; }` would otherwise deep-copy the whole value per call.
+//
+// Last use: nothing that can run after the `def` names `$p` (the rest of its
+// block and of every enclosing block), and the `def` is not inside a loop (a
+// later iteration reaches it again), a `try` (a catch could read `$p`) or a
+// spawn body (not walked). It is only worth it when `x` is written; an unwritten
+// `x` is a borrowed `def` already. Any statement or expression the scan does not
+// know counts as a use, so the pass fails closed.
+func markLastUseDefs(m *MethodDef) {
+	params := map[string]bool{}
+	for _, p := range m.Params {
+		params[p.Name] = true
+	}
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		if d, ok := s.(*DefineStmt); ok {
+			d.Move = false
+		}
+	})
+	if len(params) == 0 {
+		return
+	}
+	w := writeScan{written: map[string]bool{}}
+	w.stmts(m.Body.Stmts)
+	if w.conservative {
+		return
+	}
+	var visit func(stmts []Stmt, after [][]Stmt)
+	visit = func(stmts []Stmt, after [][]Stmt) {
+		for k, s := range stmts {
+			rest := append(append([][]Stmt(nil), after...), stmts[k+1:])
+			switch st := s.(type) {
+			case *DefineStmt:
+				v, ok := st.InitExpr.(*VarExpr)
+				if !ok || st.IsConst || !params[v.Name] || !w.written[st.VarName] {
+					continue
+				}
+				used := false
+				for _, r := range rest {
+					if stmtsMention(r, v.Name) {
+						used = true
+						break
+					}
+				}
+				st.Move = !used
+			case *IfStmt:
+				visit(st.Then.Stmts, rest)
+				for _, b := range st.ElseIfBodies {
+					visit(b.Stmts, rest)
+				}
+				if st.Else != nil {
+					visit(st.Else.Stmts, rest)
+				}
+			case *MatchStmt:
+				for _, arm := range st.Arms {
+					visit(arm.Body.Stmts, rest)
+				}
+				if st.Else != nil {
+					visit(st.Else.Stmts, rest)
+				}
+			case *Block:
+				visit(st.Stmts, rest)
+			}
+		}
+	}
+	visit(m.Body.Stmts, nil)
+}
+
+// stmtsMention reports whether stmts (and the blocks nested in them) name
+// `$name` anywhere, read or written; true also for anything the scan does not
+// know (a spawn body, a new node kind), so a caller fails closed.
+func stmtsMention(stmts []Stmt, name string) bool {
+	found := false
+	expr := func(e Expr) {
+		if n, ok := countVarRefs(e, name); !ok || n > 0 {
+			found = true
+		}
+	}
+	walkStmtTree(stmts, func(s Stmt) {
+		switch st := s.(type) {
+		case *AssignStmt:
+			if st.VarName == name {
+				found = true
+			}
+			expr(st.Value)
+		case *IndexAssignStmt:
+			expr(st.Target)
+			expr(st.Value)
+		case *AppendStmt:
+			expr(st.Target)
+			expr(st.Value)
+		case *FieldAssignStmt:
+			expr(st.Target)
+			expr(st.Value)
+		case *DefineStmt:
+			expr(st.InitExpr)
+		case *ReturnStmt:
+			expr(st.Value)
+		case *ExitStmt:
+			expr(st.Code)
+		case *ThrowStmt:
+			expr(st.Value)
+		case *DeferStmt:
+			expr(st.Call)
+		case *ExprStmt:
+			expr(st.Expr)
+		case *IfStmt:
+			expr(st.Cond)
+			for _, c := range st.ElseIfs {
+				expr(c)
+			}
+		case *WhileStmt:
+			expr(st.Cond)
+		case *ForStmt:
+			expr(st.Cond)
+		case *ForEachStmt:
+			expr(st.Coll)
+		case *RepeatStmt:
+			expr(st.Cond)
+		case *MatchStmt:
+			expr(st.Subject)
+			for _, arm := range st.Arms {
+				for _, v := range arm.Values {
+					expr(v)
+				}
+			}
+		case *TryStmt, *Block, *BreakStmt, *ContinueStmt:
+		default:
+			found = true
+		}
+	})
+	return found
+}

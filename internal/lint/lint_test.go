@@ -856,6 +856,27 @@ func run(n as int) { for (def i in 0..$n) { $acc = add($acc, $i); } }`, 1},
 		{"exported", "export " + add + `func run() { return add([], 1); }`, 1},
 		{"recursive call inside a spawn", flatten + `def input as Item init Item.Num{ v: 1 };
 def t as task of list of int init spawn { return flatten($input, []); };`, 0},
+		// copy-to-local whose `def` moves the parameter (its last use, M30.5)
+		{"moved local copy, every call moves", `def struct Doc { items as list of int };
+func merge(d as Doc, x as int) { def out as Doc init $d; $out.items[] = $x; return $out; }
+func run(n as int) {
+    def d as Doc init Doc{items: []};
+    for (def i in 0..$n) { $d = merge($d, $i); }
+    return len($d.items);
+}
+def r as int init run(3);`, 0},
+		{"moved local copy, called from top level", `def struct Doc { items as list of int };
+func merge(d as Doc, x as int) { def out as Doc init $d; $out.items[] = $x; return $out; }
+def d as Doc init Doc{items: []};
+for (def i in 0..3) { $d = merge($d, $i); }`, 1},
+		{"local copy not the last use, every call moves", `def struct Doc { items as list of int };
+func merge(d as Doc, x as int) { def out as Doc init $d; $out.items[] = len($d.items); return $out; }
+func run(n as int) {
+    def d as Doc init Doc{items: []};
+    for (def i in 0..$n) { $d = merge($d, $i); }
+    return len($d.items);
+}
+def r as int init run(3);`, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

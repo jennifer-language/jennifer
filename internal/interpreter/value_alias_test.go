@@ -410,3 +410,54 @@ func TestLvalueWriteCommitsCurrentRoot(t *testing.T) {
 		t.Errorf("index side effect: got %q, want %q", out, "[10, 20, 99]")
 	}
 }
+
+// A parameter moved into a local on its last use (M30.5): the caller's value
+// never changes, from top level (the argument is copied in), from a method
+// local passed by move, or with an alias of the parameter taken before.
+func TestAliasLastUseDefMove(t *testing.T) {
+	out, err := runAlias(t, `
+		use io;
+		def struct D { xs as list of int };
+		func merge(d as D, x as int) {
+		    def o as D init $d;
+		    $o.xs[] = $x;
+		    return $o;
+		}
+		func withAlias(d as D) {
+		    def y as D init $d;
+		    def o as D init $d;
+		    $o.xs[0] = 9;
+		    return $y.xs[0] * 10 + $o.xs[0];
+		}
+		func branch(d as D, c as bool) {
+		    if ($c) {
+		        def o as D init $d;
+		        $o.xs[0] = 7;
+		        return $o;
+		    }
+		    return $d;
+		}
+		func run() {
+		    def a as D init D{xs: [1]};
+		    def keep as D init $a;
+		    for (def k in 0..3) { $a = merge($a, $k); }
+		    $keep.xs[] = 5;
+		    io.printf("run a=%a keep=%a\n", $a.xs, $keep.xs);
+		    return 0;
+		}
+		def g as D init D{xs: [1, 2]};
+		def m as D init merge($g, 3);
+		io.printf("g=%a m=%a\n", $g.xs, $m.xs);
+		io.printf("alias=%d g=%a\n", withAlias($g), $g.xs);
+		def b as D init branch($g, true);
+		io.printf("b=%a g=%a\n", $b.xs, $g.xs);
+		run();
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	want := "g=[1, 2] m=[1, 2, 3]\nalias=19 g=[1, 2]\nb=[7, 2] g=[1, 2]\nrun a=[1, 0, 1, 2] keep=[1, 5]\n"
+	if out != want {
+		t.Fatalf("got %q\nwant %q", out, want)
+	}
+}
