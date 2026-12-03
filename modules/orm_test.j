@@ -153,8 +153,18 @@ func testCreateTableDialects() {
     testing.assertEqual(
         createTable(usersSchema(Dialect.Postgres)),
         "CREATE TABLE users (id INTEGER, name TEXT, age INTEGER, PRIMARY KEY (id))");
-    def s as Schema init column(schema("blobs", "id", Dialect.Mysql), "data", ColumnKind.Bytes);
+    def s as Schema init column(schema("blobs", "id", Dialect.Mysql), "id", ColumnKind.Int);
+    $s = column($s, "data", ColumnKind.Bytes);
     testing.assertContains(createTable($s), "data BLOB");
+}
+
+# A primary key that names no column would emit DDL the database refuses.
+func createTableKeyNotAColumn() {
+    createTable(column(schema("blobs", "id", Dialect.Mysql), "data", ColumnKind.Bytes));
+}
+
+func testCreateTableNeedsKeyColumn() {
+    testing.assertThrows("createTableKeyNotAColumn", "orm");
 }
 
 # OM-002: identifiers and operators reach the SQL text unparameterized, so they
@@ -455,7 +465,10 @@ func testCreateTableWithAttributesMysql() {
 
 func testStringDefaultEscaping() {
     def s as Schema init withDefault(
-        column(schema("t", "id", Dialect.Postgres), "note", ColumnKind.String),
+        column(
+            column(schema("t", "id", Dialect.Postgres), "id", ColumnKind.Int),
+            "note",
+            ColumnKind.String),
         "it's ok");
     testing.assertContains(createTable($s), "note TEXT DEFAULT 'it''s ok'");
 }

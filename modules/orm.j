@@ -1489,12 +1489,21 @@ func renderColumnDef(c as Column, dialect as Dialect) {
  * key. Pair it with the migration runner (`orm.migrate`) or run it directly.
  * @param s {Schema} the schema
  * @return {string} the CREATE TABLE statement
+ * @throws {Error} kind "orm" for a bad identifier, or a `primaryKey` that names
+ *   none of the columns
  */
 export func createTable(s as Schema) as string {
     validateSchema($s);
     def colDefs as list of string init [];
+    def hasKey as bool init false;
     for (def i in 0..len($s.columns)) {
         $colDefs[] = renderColumnDef($s.columns[$i], $s.dialect);
+        if ($s.columns[$i].name == $s.primaryKey) {
+            $hasKey = true;
+        }
+    }
+    if (not $hasKey) {
+        fail("createTable: primary key " + $s.primaryKey + " is not a column of " + $s.table);
     }
     def cols as string init strings.join($colDefs, ", ");
     return "CREATE TABLE " + $s.table + " (" + $cols + ", PRIMARY KEY (" + $s.primaryKey + "))";
