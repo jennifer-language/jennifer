@@ -40,6 +40,7 @@ use maps;
 use math;
 use encoding;
 use json;
+use meta;
 
 /**
  * One element of a document tree. Its `kind` is a block - `"document"`,
@@ -67,10 +68,11 @@ use json;
  * @field attrs {map of string to string} extra named attributes: a heading /
  *   link / image / code's `{#id .class key="value"}` attribute list (`id` /
  *   `class` / any key, on any node in a hand-built tree), a fenced block's `info`
- *   string, a task `item`'s `task` / `checked`, an ordered `list`'s `start` and
- *   `enumtype` (`1` / `a` / `A` / `i` / `I`), a `table`'s `headerRows`, a `cell`'s
- *   `colspan` / `rowspan`, a footnote's `label` and `backref`. Read with
- *   `attr(node, name)`.
+ *   string, a task `item`'s `task` / `checked` (`true` / `false`), an ordered
+ *   `list`'s `start` (digits) and `enumtype` (`1` / `a` / `A` / `i` / `I`), a
+ *   `table`'s `headerRows` (digits), a `cell`'s `colspan` / `rowspan` (1-1000),
+ *   an `align` (`left` / `right` / `center` / `justify`), a footnote's `label`
+ *   and `backref`. Read with `attr(node, name)`.
  * @field children {list of Node} the child nodes
  */
 export def struct Node {
@@ -264,6 +266,7 @@ func mdParseSteps(selector as string) {
  * @param node {Node} the node to search under
  * @param selector {string} the selector path (e.g. "list/item")
  * @return {list of Node} the matching nodes (empty if none)
+ * @throws {Error} kind "doctree": a malformed selector step
  */
 export func findAll(node as Node, selector as string) as list of Node {
     def frontier as list of Node init [$node];
@@ -291,6 +294,7 @@ export func findAll(node as Node, selector as string) as list of Node {
  * @param node {Node} the node to search under
  * @param selector {string} the selector path
  * @return {Node} the first match, or an empty node
+ * @throws {Error} kind "doctree": a malformed selector step
  */
 export func get(node as Node, selector as string) as Node {
     def all as list of Node init findAll($node, $selector);
@@ -305,6 +309,7 @@ export func get(node as Node, selector as string) as Node {
  * @param node {Node} the node to search under
  * @param selector {string} the selector path
  * @return {bool} true if at least one node matches
+ * @throws {Error} kind "doctree": a malformed selector step
  */
 export func has(node as Node, selector as string) as bool {
     return len(findAll($node, $selector)) > 0;
@@ -320,13 +325,14 @@ def const JSON_VERSION as int init 1;
 def const MAX_JSON_DEPTH as int init 200;
 def const MAX_JSON_NODES as int init 500000;
 
-# What each kind may hold: "none", "inline" (inline nodes), "flow" (blocks and
+# What each kind may hold: "none", "inline" (inline nodes), "block" (blocks
+# only: the containers ANSI and PDF lay out block by block), "flow" (blocks and
 # inline nodes), "figure" (flow plus `caption` / `legend`), or the
 # space-separated kinds a structural node holds. A kind not in this map is
 # refused, so a tree read from a file holds nothing a reader or a renderer
 # does not know.
 def const KIND_MODEL as map of string to string init {
-    "document": "flow",
+    "document": "block",
     "heading": "inline",
     "paragraph": "inline",
     "code": "none",
@@ -338,8 +344,8 @@ def const KIND_MODEL as map of string to string init {
     "table": "row",
     "row": "cell",
     "cell": "flow",
-    "quote": "flow",
-    "admonition": "flow",
+    "quote": "block",
+    "admonition": "block",
     "thematic_break": "none",
     "html_block": "none",
     "page_break": "none",
@@ -350,7 +356,7 @@ def const KIND_MODEL as map of string to string init {
     "figure": "figure",
     "caption": "inline",
     "legend": "flow",
-    "topic": "flow",
+    "topic": "block",
     "rubric": "inline",
     "container": "flow",
     "text": "none",
@@ -431,6 +437,60 @@ def const ALIGNS as map of string to bool init {
     "center": true
 };
 
+# The values an `align` attribute may take. HTML writes it as the attribute
+# and XHTML as `style="text-align: ..."`, so any other value is refused by
+# fromJson / toJson and dropped by the HTML renderers: it cannot carry CSS.
+def const ATTR_ALIGNS as map of string to bool init {
+    "left": true,
+    "right": true,
+    "center": true,
+    "justify": true
+};
+
+# The attributes a renderer reads as more than text, keyed "kind name", and
+# the pattern a value must match: a list's `start` and `enumtype`, a table's
+# `headerRows`, a cell's spans, a task item's flags.
+def const KNOWN_ATTRS as map of string to string init {
+    "list start": '^[0-9]{1,9}$',
+    "list enumtype": '^[1aAiI]$',
+    "table headerRows": '^[0-9]{1,9}$',
+    "cell colspan": '^([1-9][0-9]{0,2}|1000)$',
+    "cell rowspan": '^([1-9][0-9]{0,2}|1000)$',
+    "item task": '^(true|false)$',
+    "item checked": '^(true|false)$'
+};
+
+# What each KNOWN_ATTRS pattern means, for the message.
+def const KNOWN_ATTR_RULE as map of string to string init {
+    "list start": "a number of 1-9 digits",
+    "list enumtype": "1, a, A, i or I",
+    "table headerRows": "a number of 1-9 digits",
+    "cell colspan": "a number 1-1000",
+    "cell rowspan": "a number 1-1000",
+    "item task": "true or false",
+    "item checked": "true or false"
+};
+
+# checkAttrs refuses an attribute a renderer reads whose value it does not take.
+# The node's JSON Pointer is `parent` + `at`.
+func checkAttrs(n as Node, parent as string, at as string) {
+    for (def name in $n.attrs) {
+        def v as string init $n.attrs[$name];
+        def p as string init "/attrs/" + jsonPointerToken($name);
+        if (strings.lower($name) == "align" and not maps.has(ATTR_ALIGNS, $v)) {
+            jsonFail(
+                $parent + $at + $p,
+                "align must be left, right, center or justify, got \"" + $v + "\"");
+        }
+        def key as string init $n.kind + " " + $name;
+        if (maps.has(KNOWN_ATTRS, $key) and not regex.matches(KNOWN_ATTRS[$key], $v)) {
+            jsonFail(
+                $parent + $at + $p,
+                "must be " + KNOWN_ATTR_RULE[$key] + ", got \"" + $v + "\"");
+        }
+    }
+}
+
 # The JSON type of each member of a node object.
 def const MEMBER_TYPE as map of string to string init {
     "kind": "string",
@@ -455,6 +515,7 @@ func childFits(model as string, cls as string, kind as string) as bool {
     match ($model) {
         when "none" { return false; }
         when "inline" { return $cls == "inline"; }
+        when "block" { return $cls == "block"; }
         when "flow" { return $cls != "placed"; }
         when "figure" { return $cls != "placed" or $kind == "caption" or $kind == "legend"; }
         else { return strings.contains(" " + $model + " ", " " + $kind + " "); }
@@ -462,23 +523,27 @@ func childFits(model as string, cls as string, kind as string) as bool {
 }
 
 # checkShape checks one node's own fields and its children's kinds (not their
-# subtrees). `where` is the node's JSON Pointer, for the message.
-func checkShape(n as Node, where as string) {
+# subtrees). The node's JSON Pointer, for the message, is `parent` + `at`: the
+# two are joined only for a message, as a deep tree's pointers are long.
+func checkShape(n as Node, parent as string, at as string) {
     if (not maps.has(KIND_MODEL, $n.kind)) {
-        jsonFail($where, "unknown kind \"" + $n.kind + "\"");
+        jsonFail($parent + $at, "unknown kind \"" + $n.kind + "\"");
     }
     if ($n.kind == "heading") {
         if ($n.level < 1 or $n.level > 6) {
-            jsonFail($where, "a heading's level must be 1-6, got {$n.level}");
+            jsonFail($parent + $at, "a heading's level must be 1-6, got {$n.level}");
         }
     } elseif ($n.level < 0) {
         # rst keeps a source line in another kind's level.
-        jsonFail($where, "level must not be negative, got {$n.level}");
+        jsonFail($parent + $at, "level must not be negative, got {$n.level}");
     }
     if (not maps.has(ALIGNS, $n.align)) {
         jsonFail(
-            $where,
+            $parent + $at,
             "align must be left, right, center, none or empty, got \"" + $n.align + "\"");
+    }
+    if (len($n.attrs) > 0) {
+        checkAttrs($n, $parent, $at);
     }
     def model as string init KIND_MODEL[$n.kind];
     def i as int init 0;
@@ -486,39 +551,46 @@ func checkShape(n as Node, where as string) {
         # A child of an unknown kind is reported by its own check.
         if (maps.has(KIND_CLASS, $c.kind) and not childFits($model, KIND_CLASS[$c.kind], $c.kind)) {
             jsonFail(
-                $where + "/children/{$i}",
+                $parent + $at + "/children/{$i}",
                 "a \"" + $n.kind + "\" node cannot hold a \"" + $c.kind + "\"");
         }
         $i = $i + 1;
     }
 }
 
-# checkCaps throws kind "limit" for a node past MAX_JSON_DEPTH or past the node
-# budget left.
-func checkCaps(depth as int, budget as int) {
+# checkDepth throws kind "limit" for a node past MAX_JSON_DEPTH.
+func checkDepth(depth as int) {
     if ($depth > MAX_JSON_DEPTH) {
         throw Error{
             kind: "limit",
-            message: "doctree JSON: tree nests deeper than {MAX_JSON_DEPTH} nodes"
-        };
-    }
-    if ($budget < 1) {
-        throw Error{
-            kind: "limit",
-            message: "doctree JSON: tree has more than {MAX_JSON_NODES} nodes"
+            message: "doctree: tree nests deeper than {MAX_JSON_DEPTH} nodes"
         };
     }
 }
 
-# checkTree checks every node under `n` (at `depth`) and returns how many there
-# are; past `budget` nodes or MAX_JSON_DEPTH it throws kind "limit".
-func checkTree(n as Node, where as string, depth as int, budget as int) as int {
+# checkCaps throws kind "limit" for a node past MAX_JSON_DEPTH or past the node
+# budget left.
+func checkCaps(depth as int, budget as int) {
+    checkDepth($depth);
+    if ($budget < 1) {
+        throw Error{kind: "limit", message: "doctree: tree has more than {MAX_JSON_NODES} nodes"};
+    }
+}
+
+# checkTree checks every node under `n` (at `depth`, its JSON Pointer `parent`
+# + `at`) and returns how many there are; past `budget` nodes or
+# MAX_JSON_DEPTH it throws kind "limit".
+func checkTree(n as Node, parent as string, at as string, depth as int, budget as int) as int {
     checkCaps($depth, $budget);
-    checkShape($n, $where);
+    checkShape($n, $parent, $at);
     def used as int init 1;
+    if (len($n.children) == 0) {
+        return $used;
+    }
+    def here as string init $parent + $at;
     def i as int init 0;
     for (def c in $n.children) {
-        $used = $used + checkTree($c, $where + "/children/{$i}", $depth + 1, $budget - $used);
+        $used = $used + checkTree($c, $here, "/children/{$i}", $depth + 1, $budget - $used);
         $i = $i + 1;
     }
     return $used;
@@ -528,6 +600,72 @@ func checkTree(n as Node, where as string, depth as int, budget as int) as int {
 func checkRootKind(kind as string) {
     if ($kind != "document" and maps.has(KIND_CLASS, $kind) and KIND_CLASS[$kind] == "placed") {
         jsonFail("/root", "a \"" + $kind + "\" node cannot be the root");
+    }
+}
+
+# The caps of `json.decode`, which `fromJson` reads through: the value nodes one
+# decode materialises and the container nesting, per binary (the TinyGo build's
+# are lower). `toJson` holds its output to them, so what it writes reads back.
+def const JSON_VALUES_GO as int init 2097152;
+def const JSON_VALUES_TINY as int init 262144;
+def const JSON_LEVELS_GO as int init 1000;
+def const JSON_LEVELS_TINY as int init 64;
+
+# jsonCost is how many JSON values the node at `depth` (the root is 1) and its
+# subtree write; a node whose containers nest past `levels` throws kind "limit".
+# The node's object is at nesting level 2 * depth (the outer object is level 1),
+# its `attrs` object and `children` array one deeper.
+func jsonCost(n as Node, depth as int, levels as int) as int {
+    def cost as int init 2;
+    def level as int init 2 * $depth;
+    for (def written in [$n.level != 0, $n.text != "", $n.lang != "", $n.ordered]) {
+        if ($written) {
+            $cost = $cost + 1;
+        }
+    }
+    for (def written in [$n.url != "", $n.title != "", $n.align != ""]) {
+        if ($written) {
+            $cost = $cost + 1;
+        }
+    }
+    if (len($n.attrs) > 0) {
+        $cost = $cost + 1 + len($n.attrs);
+        $level = 2 * $depth + 1;
+    }
+    if (len($n.children) > 0) {
+        $cost = $cost + 1;
+        $level = 2 * $depth + 1;
+        for (def c in $n.children) {
+            $cost = $cost + jsonCost($c, $depth + 1, $levels);
+        }
+    }
+    if ($level > $levels) {
+        throw Error{
+            kind: "limit",
+            message: "doctree JSON: tree nests deeper than json.decode reads back " +
+                "({$levels} levels)"
+        };
+    }
+    return $cost;
+}
+
+# checkJsonCaps throws kind "limit" when the JSON form of `doc` would pass a
+# `json.decode` cap of this binary, so `fromJson` could not read it back.
+func checkJsonCaps(doc as Node) {
+    def values as int init JSON_VALUES_GO;
+    def levels as int init JSON_LEVELS_GO;
+    if (meta.BUILD == "tinygo") {
+        $values = JSON_VALUES_TINY;
+        $levels = JSON_LEVELS_TINY;
+    }
+    # The outer object and its "doctree" member, then the root's subtree.
+    def cost as int init 2 + jsonCost($doc, 1, $levels);
+    if ($cost > $values) {
+        throw Error{
+            kind: "limit",
+            message: "doctree JSON: tree writes {$cost} JSON values, more than " +
+                "json.decode reads back ({$values})"
+        };
     }
 }
 
@@ -576,23 +714,25 @@ func nodeJson(n as Node) as string {
  * an object with its `kind` and the fields it sets (a field at its zero value
  * is left out; `attrs` keys sorted), its children under `"children"`.
  * `fromJson` reads it back to an equal tree. The tree is checked first by the
- * rules `fromJson` applies, so what this writes always reads back.
+ * rules `fromJson` applies, and the output is held to the `json.decode` caps
+ * `fromJson` reads through, so what this writes always reads back on the same
+ * binary.
  * @param doc {Node} the tree (usually a `document`)
  * @return {string} the JSON form
- * @throws {doctree} an unknown kind, a child its parent cannot hold, a bad
- *   `level` or `align`
- * @throws {limit} a tree deeper than 200 nodes or of more than 500,000
+ * @throws {Error} kind "doctree": an unknown kind, a child its parent cannot
+ *   hold, a kind that cannot be the root, a bad `level` or `align`, a malformed
+ *   attribute a renderer reads (`start`, `enumtype`, `headerRows`, `colspan`,
+ *   `rowspan`, `task`, `checked`, `align`)
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000, or one whose JSON form passes a `json.decode` cap (2,097,152 values
+ *   and 1000 levels; 262,144 and 64 on `jennifer-tiny`)
  */
 export func toJson(doc as Node) as string {
     checkRootKind($doc.kind);
-    checkTree($doc, "/root", 1, MAX_JSON_NODES);
+    checkTree($doc, "", "/root", 1, MAX_JSON_NODES);
+    checkJsonCaps($doc);
     return '{"doctree":' + "{JSON_VERSION}" + ',"root":' + nodeJson($doc) + '}';
 }
-
-def struct JsonRead {
-    node as Node,
-    used as int
-};
 
 # readAttrs reads a node's `attrs` object, whose every value must be a string.
 func readAttrs(v as json.Value, where as string) as map of string to string {
@@ -607,59 +747,91 @@ func readAttrs(v as json.Value, where as string) as map of string to string {
     return $out;
 }
 
-# readNode builds the node at `where` (a JSON Pointer into `doc`), checking each
-# member's type and, once its children are read, its shape.
-func readNode(doc as json.Value, where as string, depth as int, budget as int) as JsonRead {
+# countJson counts the nodes of the JSON tree `v` (at `depth`) by its `children`
+# arrays alone, before any of it is read, so a tree past the caps is refused
+# (kind "limit") before it is built. What is not a well-formed node counts as
+# one and is reported when read.
+func countJson(v as json.Value, depth as int, budget as int) as int {
     checkCaps($depth, $budget);
-    def v as json.Value init json.get($doc, $where);
-    if (json.typeOf($v) != "map") {
-        jsonFail($where, "a node must be an object, got " + json.typeOf($v));
+    def used as int init 1;
+    if (json.typeOf($v) == "map" and json.typeOf($v, "/children") == "list") {
+        def count as int init json.length($v, "/children");
+        for (def i as int init 0; $i < $count; $i = $i + 1) {
+            $used = $used + countJson(json.get($v, "/children/{$i}"), $depth + 1, $budget - $used);
+        }
     }
-    def out as JsonRead;
-    $out.used = 1;
+    return $used;
+}
+
+# readInt reads the int member `p` of `v`; one past 64 bits is a kind "doctree"
+# error, not the kind "json" json.asInt throws. `base` + `p` is its JSON
+# Pointer, for the message.
+func readInt(v as json.Value, p as string, base as string) as int {
+    try {
+        return json.asInt($v, $p);
+    } catch (e) {
+        if ($e.kind == "json") {
+            jsonFail($base + $p, "integer out of range");
+        }
+        throw $e;
+    }
+}
+
+# readNode builds the node `v` at `depth`, checking each member's type and, once
+# its children are read, its shape; past MAX_JSON_DEPTH it throws kind "limit".
+# Its JSON Pointer, for a message, is `parent` + `at`, joined only when needed.
+# Each child is appended as it is read, so no subtree is copied again on the
+# way up.
+func readNode(v as json.Value, parent as string, at as string, depth as int) as Node {
+    checkDepth($depth);
+    if (json.typeOf($v) != "map") {
+        jsonFail($parent + $at, "a node must be an object, got " + json.typeOf($v));
+    }
+    def out as Node;
     def hasKind as bool init false;
     for (def key in json.keys($v)) {
         def p as string init "/" + $key;
         if (not maps.has(MEMBER_TYPE, $key)) {
-            jsonFail($where, "unknown member \"" + $key + "\"");
+            jsonFail($parent + $at, "unknown member \"" + $key + "\"");
         }
         def t as string init json.typeOf($v, $p);
         if ($t != MEMBER_TYPE[$key]) {
-            jsonFail($where + $p, "must be " + MEMBER_TYPE[$key] + ", got " + $t);
+            jsonFail($parent + $at + $p, "must be " + MEMBER_TYPE[$key] + ", got " + $t);
         }
         match ($key) {
             when "kind" {
-                $out.node.kind = json.asString($v, $p);
+                $out.kind = json.asString($v, $p);
                 $hasKind = true;
             }
-            when "level" { $out.node.level = json.asInt($v, $p); }
-            when "text" { $out.node.text = json.asString($v, $p); }
-            when "lang" { $out.node.lang = json.asString($v, $p); }
-            when "ordered" { $out.node.ordered = json.asBool($v, $p); }
-            when "url" { $out.node.url = json.asString($v, $p); }
-            when "title" { $out.node.title = json.asString($v, $p); }
-            when "align" { $out.node.align = json.asString($v, $p); }
-            when "attrs" { $out.node.attrs = readAttrs(json.get($v, $p), $where + $p); }
+            when "level" { $out.level = readInt($v, $p, $parent + $at); }
+            when "text" { $out.text = json.asString($v, $p); }
+            when "lang" { $out.lang = json.asString($v, $p); }
+            when "ordered" { $out.ordered = json.asBool($v, $p); }
+            when "url" { $out.url = json.asString($v, $p); }
+            when "title" { $out.title = json.asString($v, $p); }
+            when "align" { $out.align = json.asString($v, $p); }
+            when "attrs" { $out.attrs = readAttrs(json.get($v, $p), $parent + $at + $p); }
             when "children" {
                 def count as int init json.length($v, $p);
+                def here as string init $parent + $at;
                 for (def i as int init 0; $i < $count; $i = $i + 1) {
-                    def kid as JsonRead init readNode(
-                        $doc,
-                        $where + "/children/{$i}",
-                        $depth + 1,
-                        $budget - $out.used);
-                    $out.used = $out.used + $kid.used;
-                    $out.node.children[] = $kid.node;
+                    def kid as string init "/children/{$i}";
+                    $out.children[] = readNode(json.get($v, $kid), $here, $kid, $depth + 1);
                 }
             }
         }
     }
     if (not $hasKind) {
-        jsonFail($where, "a node needs a kind");
+        jsonFail($parent + $at, "a node needs a kind");
     }
-    checkShape($out.node, $where);
+    checkShape($out, $parent, $at);
     return $out;
 }
+
+# The fewest bytes a node's JSON takes (`{"kind":""}`). A text shorter than
+# MAX_JSON_NODES of them cannot hold more nodes than the cap, so fromJson
+# counts the nodes up front (countJson) only for a longer one.
+def const MIN_NODE_JSON as int init 11;
 
 # jsonPointerToken escapes a key for a JSON Pointer (RFC 6901): `~` and `/`.
 func jsonPointerToken(key as string) as string {
@@ -669,15 +841,18 @@ func jsonPointerToken(key as string) as string {
 /**
  * Read a tree back from the JSON form `toJson` writes. The reading is strict:
  * an unknown member or kind, a member of the wrong type, a child its parent
- * cannot hold (a `list` holds `item`s, a `paragraph` inline nodes, ...), a
- * `level` other than a heading's 1-6, or a format version other than 1 is an
- * error. Members at their zero value may be written or left out.
+ * cannot hold (a `list` holds `item`s, a `paragraph` inline nodes, a `document`
+ * blocks, ...), a `level` other than a heading's 1-6, an `align` or an
+ * attribute a renderer reads with a value it does not take, or a format
+ * version other than 1 is an error. Members at their zero value may be
+ * written or left out.
  * @param s {string} the JSON text
  * @return {Node} the tree
- * @throws {doctree} malformed JSON or a tree that breaks the rules above (the
- *   message names the node by its JSON Pointer)
- * @throws {limit} a tree deeper than 200 nodes or of more than 500,000, or a
- *   `json.decode` cap
+ * @throws {Error} kind "doctree": malformed JSON, an integer past 64 bits, or a
+ *   tree that breaks the rules above (the message names the node by its JSON
+ *   Pointer)
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000, or a `json.decode` cap
  */
 export func fromJson(s as string) as Node {
     def doc as json.Value;
@@ -697,15 +872,20 @@ export func fromJson(s as string) as Node {
             jsonFail("", "unknown member \"" + $key + "\"");
         }
     }
-    if (json.typeOf($doc, "/doctree") != "int" or json.asInt($doc, "/doctree") != JSON_VERSION) {
+    if (json.typeOf($doc, "/doctree") != "int" or
+        readInt($doc, "/doctree", "") != JSON_VERSION) {
         jsonFail("/doctree", "format version must be {JSON_VERSION}");
     }
     if (not json.has($doc, "/root")) {
         jsonFail("", "no root");
     }
-    def got as JsonRead init readNode($doc, "/root", 1, MAX_JSON_NODES);
-    checkRootKind($got.node.kind);
-    return $got.node;
+    def root as json.Value init json.get($doc, "/root");
+    if (len($s) > MIN_NODE_JSON * MAX_JSON_NODES) {
+        countJson($root, 1, MAX_JSON_NODES);
+    }
+    def got as Node init readNode($root, "", "/root", 1);
+    checkRootKind($got.kind);
+    return $got;
 }
 
 # --- HTML helpers shared by the node renderer ----------------------
@@ -764,21 +944,45 @@ func mdAttrSafe(name as string) {
 }
 
 # mdAttrsToHtml renders a node's attribute-list attrs (id / class / custom key=val
-# from a `{...}`) as html attributes, id then class then the rest by key. Used by
-# the heading / link / image renderers; other renderers ignore these attrs. Custom
-# keys are filtered through mdAttrSafe so a `{...}` list cannot introduce an unsafe
-# attribute into the safe-by-default output.
+# from a `{...}`) as html attributes, id then class then the rest in the map's
+# order. Custom keys are filtered through mdAttrSafe so a `{...}` list cannot
+# introduce an unsafe attribute into the safe-by-default output, and an `align`
+# outside ATTR_ALIGNS is dropped. Names are written in lower case, as HTML
+# matches them; of two keys that differ only in case the first is kept, so no
+# attribute is written twice.
 func mdAttrsToHtml(node as Node) {
     def out as list of html.Attr init [];
-    if (maps.has($node.attrs, "id")) {
-        $out[] = html.attr("id", $node.attrs["id"]);
-    }
-    if (maps.has($node.attrs, "class")) {
-        $out[] = html.attr("class", $node.attrs["class"]);
+    def seen as map of string to bool init {};
+    for (def first in ["id", "class"]) {
+        if (maps.has($node.attrs, $first)) {
+            $out[] = html.attr($first, $node.attrs[$first]);
+            $seen[$first] = true;
+        }
     }
     for (def k in maps.keys($node.attrs)) {
-        if (not ($k == "id") and not ($k == "class") and mdAttrSafe($k)) {
-            $out[] = html.attr($k, $node.attrs[$k]);
+        def name as string init strings.lower($k);
+        def v as string init $node.attrs[$k];
+        if (not maps.has($seen, $name) and mdAttrSafe($k) and
+            ($name != "align" or maps.has(ATTR_ALIGNS, $v))) {
+            $out[] = html.attr($name, $v);
+            $seen[$name] = true;
+        }
+    }
+    return $out;
+}
+
+# newAttrs is the attrs of `extra` whose name `base` does not hold: an attribute
+# the renderer set from a node field (a link's `href` / `title`, an image's
+# `src` / `alt` / `title`) wins over the same name in `attrs`.
+func newAttrs(base as list of html.Attr, extra as list of html.Attr) {
+    def names as map of string to bool init {};
+    for (def a in $base) {
+        $names[$a.name] = true;
+    }
+    def out as list of html.Attr init [];
+    for (def a in $extra) {
+        if (not maps.has($names, $a.name)) {
+            $out[] = $a;
         }
     }
     return $out;
@@ -793,7 +997,7 @@ func imageNode(alt as string, url as string, title as string, extra as list of h
     if (not ($title == "")) {
         $attrs[] = html.attr("title", $title);
     }
-    for (def a in $extra) {
+    for (def a in newAttrs($attrs, $extra)) {
         $attrs[] = $a;
     }
     def noKids as list of html.Node init [];
@@ -891,7 +1095,9 @@ func plainText(n as Node) {
 # withNodeAttrs adds a node's own attributes (`id`, `class`, the allowlisted
 # rest - see mdAttrSafe) to the attributes a renderer built for its element. A
 # `class` on both is merged into one ("admonition admonition-note extra"), and
-# `id` / `class` come first. A node with no attributes returns `base` as is.
+# `id` / `class` come first. Any other name the renderer set (`role`, `title`,
+# `align`, `start`, ...) wins over the same name in `attrs`, so no attribute is
+# written twice. A node with no attributes returns `base` as is.
 func withNodeAttrs(base as list of html.Attr, node as Node) {
     def extra as list of html.Attr init mdAttrsToHtml($node);
     if (len($extra) == 0) {
@@ -900,14 +1106,19 @@ func withNodeAttrs(base as list of html.Attr, node as Node) {
     def cls as string init "";
     def id as string init "";
     def rest as list of html.Attr init [];
+    def names as map of string to bool init {};
     for (def a in $base) {
         if ($a.name == "class") {
             $cls = $a.value;
         } else {
             $rest[] = $a;
+            $names[$a.name] = true;
         }
     }
     for (def a in $extra) {
+        if (maps.has($names, $a.name)) {
+            continue;
+        }
         if ($a.name == "class") {
             if ($cls == "") {
                 $cls = $a.value;
@@ -1033,14 +1244,96 @@ func headerRowCount(n as Node) {
     return smallIntAttr($n, "headerRows", 1);
 }
 
+# The most empty cells the ANSI and PDF renderers add to lay a table out as a
+# rectangular grid: the slots a span covers and the padding of a row shorter
+# than the widest. A real table needs a handful; a tree of absurd spans or one
+# very wide row over many short ones is a kind "limit" error instead of a grid
+# allocated without bound.
+def const MAX_GRID_BLANKS as int init 50000;
+
+# spanOf is a cell's `colspan` / `rowspan` as the grid uses it: 1 when absent
+# or malformed, at most 1000 (HTML's own colspan cap).
+func spanOf(cell as Node, name as string) as int {
+    def v as int init smallIntAttr($cell, $name, 1);
+    if ($v < 1) {
+        return 1;
+    }
+    if ($v > 1000) {
+        return 1000;
+    }
+    return $v;
+}
+
+# gridFail throws the MAX_GRID_BLANKS error.
+func gridFail() {
+    throw Error{
+        kind: "limit",
+        message: "doctree: laying the table out as a grid needs more than " +
+            "{MAX_GRID_BLANKS} empty cells (spans and short rows)"
+    };
+}
+
+# gridWidth is how many columns gridRows lays a table out in, found without
+# building the grid; it throws kind "limit" (gridFail) as soon as the empty
+# cells the grid needs pass MAX_GRID_BLANKS, so its own work stays bounded.
+func gridWidth(table as Node) as int {
+    def pending as list of int init [];
+    def width as int init 0;
+    def blanks as int init 0;
+    def cells as int init 0;
+    for (def row in $table.children) {
+        def col as int init 0;
+        for (def cell in $row.children) {
+            while ($col < len($pending) and $pending[$col] > 0) {
+                $pending[$col] = $pending[$col] - 1;
+                $col = $col + 1;
+                $blanks = $blanks + 1;
+            }
+            def cs as int init spanOf($cell, "colspan");
+            def rs as int init spanOf($cell, "rowspan");
+            $blanks = $blanks + $cs - 1;
+            if ($blanks > MAX_GRID_BLANKS) {
+                gridFail();
+            }
+            while (len($pending) < $col + $cs) {
+                $pending[] = 0;
+            }
+            for (def k in 0..$cs) {
+                $pending[$col + $k] = $rs - 1;
+            }
+            $col = $col + $cs;
+            $cells = $cells + 1;
+        }
+        while ($col < len($pending)) {
+            if ($pending[$col] > 0) {
+                $pending[$col] = $pending[$col] - 1;
+            }
+            $col = $col + 1;
+            $blanks = $blanks + 1;
+            if ($blanks > MAX_GRID_BLANKS) {
+                gridFail();
+            }
+        }
+        if ($col > $width) {
+            $width = $col;
+        }
+    }
+    # Every slot of the finished grid that no cell fills is empty.
+    if ($width * len($table.children) - $cells > MAX_GRID_BLANKS) {
+        gridFail();
+    }
+    return $width;
+}
+
 # gridRows lays a table's rows out as a rectangular grid for the renderers that
 # draw fixed columns (ANSI, PDF): a cell with `colspan` / `rowspan` keeps its
 # content in its first slot and the slots it covers become empty cells, so the
 # columns line up. HTML keeps the spans themselves. Each grid row is padded to
-# the widest row with empty cells. A span is capped at 1000, far past any table
-# that renders legibly, so a hand-built tree cannot make this allocate without
-# bound.
+# the widest row with empty cells. A span is capped at 1000 and the empty cells
+# at MAX_GRID_BLANKS (kind "limit", checked by gridWidth before anything is
+# built), so a hand-built tree cannot make this allocate without bound.
 func gridRows(table as Node) {
+    gridWidth($table);
     def grid as list of list of Node init [];
     # pending[c] is how many more rows column c is covered by a rowspan above.
     def pending as list of int init [];
@@ -1056,20 +1349,8 @@ func gridRows(table as Node) {
                 $pending[$col] = $pending[$col] - 1;
                 $col = $col + 1;
             }
-            def cs as int init smallIntAttr($cell, "colspan", 1);
-            def rs as int init smallIntAttr($cell, "rowspan", 1);
-            if ($cs < 1) {
-                $cs = 1;
-            }
-            if ($cs > 1000) {
-                $cs = 1000;
-            }
-            if ($rs < 1) {
-                $rs = 1;
-            }
-            if ($rs > 1000) {
-                $rs = 1000;
-            }
+            def cs as int init spanOf($cell, "colspan");
+            def rs as int init spanOf($cell, "rowspan");
             # The cell fills its first slot; the rest of its span is empty.
             $out[] = $cell;
             for (def k in 1..$cs) {
@@ -1297,8 +1578,9 @@ func inlineNodeToHtml(n as Node, allowRaw as bool) {
             if (not ($n.title == "")) {
                 $attrs[] = html.attr("title", $n.title);
             }
-            # `{.class key="v"}` attributes from an attribute list.
-            for (def a in mdAttrsToHtml($n)) {
+            # `{.class key="v"}` attributes from an attribute list; `href` and
+            # the `title` field win over the same names there.
+            for (def a in newAttrs($attrs, mdAttrsToHtml($n))) {
                 $attrs[] = $a;
             }
             return html.element("a", $attrs, inlineNodesToHtml($n.children, $allowRaw));
@@ -1379,7 +1661,7 @@ func mixedToHtml(ns as list of Node, allowRaw as bool) {
 # allowlisted attributes come from the cell's attrs.
 func tableCellToHtml(tag as string, cell as Node, allowRaw as bool) {
     def attrs as list of html.Attr init [];
-    if (not ($cell.align == "none") and not ($cell.align == "")) {
+    if (maps.has(ATTR_ALIGNS, $cell.align)) {
         $attrs[] = html.attr("align", $cell.align);
     }
     return html.element($tag, withNodeAttrs($attrs, $cell), mixedToHtml($cell.children, $allowRaw));
@@ -1694,28 +1976,23 @@ func cellVisWidthNode(cell as Node) {
     return displayWidth(ansi.strip(cellAnsi($cell)));
 }
 
-# colWidthsNode is the max visible width of each column over every row.
+# colWidthsNode is the max visible width of each column over every row; the
+# table has as many columns as its widest row, a shorter row is padded.
 func colWidthsNode(table as Node) {
     def widths as list of int init [];
-    if (len($table.children) == 0) {
-        return $widths;
-    }
-    for (def cell in $table.children[0].children) {
-        $widths[] = cellVisWidthNode($cell);
-    }
-    def r as int init 1;
-    while ($r < len($table.children)) {
+    for (def row in $table.children) {
         def c as int init 0;
-        for (def cell in $table.children[$r].children) {
-            # Widen column c in place (columns past the header count are ignored),
-            # keeping the accumulator in this frame rather than copying it per cell.
+        for (def cell in $row.children) {
+            # Widen column c in place, keeping the accumulator in this frame
+            # rather than copying it per cell.
             def w as int init cellVisWidthNode($cell);
-            if ($c < len($widths) and $w > $widths[$c]) {
+            if ($c == len($widths)) {
+                $widths[] = $w;
+            } elseif ($w > $widths[$c]) {
                 $widths[$c] = $w;
             }
             $c = $c + 1;
         }
-        $r = $r + 1;
     }
     return $widths;
 }
@@ -1750,6 +2027,8 @@ func tableNodeToAnsi(n as Node) {
     if (len($n.children) == 0) {
         return "";
     }
+    # The padding a ragged table needs counts against MAX_GRID_BLANKS too.
+    gridWidth($n);
     # Spanning cells are laid out on a plain grid first: the terminal draws
     # fixed columns, so a span keeps its text in its first slot. The table is
     # passed on (borrowed), not copied into a local.
@@ -2039,9 +2318,24 @@ func htmlBlocksToString(blocks as list of Node, allowRaw as bool, xhtml as bool)
         $nodes[] = nodeToHtml($c, $allowRaw);
     }
     if ($xhtml) {
-        return html.renderAllXhtml(xhtmlAligned($nodes));
+        return xmlSafe(html.renderAllXhtml(xhtmlAligned($nodes)));
     }
     return html.renderAll($nodes);
+}
+
+# XML_UNSAFE matches the characters XML 1.0 does not allow in a document, not
+# even as a character reference: C0 controls other than tab, newline and
+# carriage return, and U+FFFE / U+FFFF.
+def const XML_UNSAFE as string init '[\x00-\x08\x0b\x0c\x0e-\x1f\x{fffe}\x{ffff}]';
+
+# xmlSafe replaces each XML_UNSAFE character of rendered XHTML with U+FFFD. The
+# markup itself never holds one, so this reaches exactly the text, attribute
+# values and raw HTML the tree carried, and the output stays well-formed.
+func xmlSafe(s as string) {
+    if (not regex.matches(XML_UNSAFE, $s)) {
+        return $s;
+    }
+    return regex.replace(XML_UNSAFE, $s, "\uFFFD");
 }
 
 # xhtmlAligned turns a table cell's `align` attribute into
@@ -2068,15 +2362,28 @@ func xhtmlAligned(nodes as list of html.Node) {
 }
 
 # cellStyle moves `align` into `style`, ahead of any style the cell already has.
+# Only an ATTR_ALIGNS value becomes a rule; any other `align` is dropped, so no
+# value reaches the CSS that is not a keyword.
 func cellStyle(attrs as list of html.Attr) {
     def align as string init "";
+    def found as bool init false;
     for (def a in $attrs) {
         if ($a.name == "align") {
             $align = $a.value;
+            $found = true;
         }
     }
-    if ($align == "") {
+    if (not $found) {
         return $attrs;
+    }
+    if (not maps.has(ATTR_ALIGNS, $align)) {
+        def kept as list of html.Attr init [];
+        for (def a in $attrs) {
+            if ($a.name != "align") {
+                $kept[] = $a;
+            }
+        }
+        return $kept;
     }
     def rule as string init "text-align: " + $align + ";";
     def out as list of html.Attr init [];
@@ -2098,20 +2405,45 @@ func cellStyle(attrs as list of html.Attr) {
     return $out;
 }
 
+# checkRender walks a tree before a renderer does: a tree deeper than
+# MAX_JSON_DEPTH nodes or of more than MAX_JSON_NODES is kind "limit" (the caps
+# of the JSON form), and a heading whose level is not 1-6 is kind "doctree"
+# (HTML has <h1> to <h6>, PDF six heading sizes). It returns the node count.
+func checkRender(n as Node, depth as int, budget as int) as int {
+    checkCaps($depth, $budget);
+    if ($n.kind == "heading" and ($n.level < 1 or $n.level > 6)) {
+        treeFail("doctree: a heading's level must be 1-6, got {$n.level}");
+    }
+    def used as int init 1;
+    for (def c in $n.children) {
+        $used = $used + checkRender($c, $depth + 1, $budget - $used);
+    }
+    return $used;
+}
+
 /**
  * Render a document tree (a `parse` result, or a hand-built one) to a string.
  * `format` is `"html"` (block elements concatenated, no indentation), `"xhtml"`
  * (the same, but well-formed XML for an EPUB / XHTML content document: void
- * elements self-close and boolean attributes expand), or `"ansi"` (styled
- * terminal text, blocks separated by a blank line; control characters in the
- * source text other than tab and newline become U+FFFD). A `"document"` node renders
- * its children; any other node renders as a single block. An unknown format is a
- * catchable `"doctree"` error.
+ * elements self-close, boolean attributes expand, and a character XML 1.0
+ * does not allow becomes U+FFFD), or `"ansi"` (styled terminal text, blocks
+ * separated by a blank line; control characters in the source text other than
+ * tab and newline become U+FFFD). A `"document"` node renders its children;
+ * any other node renders as a single block.
  * @param format {string} "html", "xhtml", or "ansi"
  * @param doc {Node} the document (or block) node to render
  * @return {string} the rendered document
+ * @throws {Error} kind "doctree": an unknown format, a heading whose level is
+ *   not 1-6
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000; an ANSI table whose grid needs more than 50,000 empty cells
  */
 export func render(format as string, doc as Node) as string {
+    if ($format != "html" and $format != "xhtml" and $format != "ansi") {
+        treeFail("unknown render format \"" + $format +
+            "\" (want \"html\", \"xhtml\", or \"ansi\")");
+    }
+    checkRender($doc, 1, MAX_JSON_NODES);
     if ($doc.kind == "document") {
         return renderBlocks($doc.children, $format);
     }
@@ -2164,8 +2496,12 @@ export def struct HtmlOptions {
  * @param doc {Node} the document (or block) node to render
  * @param opts {HtmlOptions} the render options
  * @return {string} the rendered HTML
+ * @throws {Error} kind "doctree": a heading whose level is not 1-6
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000
  */
 export func renderHtml(doc as Node, opts as HtmlOptions) as string {
+    checkRender($doc, 1, MAX_JSON_NODES);
     def blocks as list of Node init [$doc];
     if ($doc.kind == "document") {
         $blocks = $doc.children;
@@ -3553,18 +3889,55 @@ func cjkPieces(key as string, word as string) {
     return $out;
 }
 
+# measureWords measures each word at `size` (caching the width on it) and folds
+# a word wider than `maxWidth` (a long URL, a hash) into pieces that fit, as a
+# code line is folded: after a space or an identifier / URL seam where one
+# fits, else between characters. The pieces after the first are `tight`, so a
+# line may break between them and no space is set where it does not.
+func measureWords(words as list of IWord, size as int, maxWidth as int, kit as FontKit) {
+    def out as list of IWord init [];
+    for (def w in $words) {
+        if ($w.text == "\n") {
+            $out[] = $w;
+            continue;
+        }
+        $w.width = measureK($kit, $w.font, $size, $w.text);
+        if ($w.width <= convert.toFloat($maxWidth)) {
+            $out[] = $w;
+            continue;
+        }
+        def first as bool init true;
+        for (def piece in foldK($kit, $w.font, $size, $w.text, $maxWidth)) {
+            def p as IWord init $w;
+            $p.text = $piece;
+            $p.width = measureK($kit, $w.font, $size, $piece);
+            if (not $first) {
+                $p.glue = false;
+                $p.tight = true;
+                $p.lost = "";
+                $p.carried = [];
+            }
+            $first = false;
+            $out[] = $p;
+        }
+    }
+    return $out;
+}
+
 # packLines greedily packs styled words into lines that fit `maxWidth` at `size`.
 # A word and the glued words after it are one unit for the fit, so a line never
-# breaks between a code span and the comma that follows it.
+# breaks between a code span and the comma that follows it. A word wider than
+# the line is folded first (measureWords).
 func packLines(words as list of IWord, size as int, maxWidth as int, kit as FontKit) {
+    def ws as list of IWord init measureWords($words, $size, $maxWidth, $kit);
     def lines as list of list of IWord init [];
     def cur as list of IWord init [];
     def curW as float init 0.0;
     def sp as float init measureK($kit, fontKey($kit, "body"), $size, " ");
-    def n as int init len($words);
+    def n as int init len($ws);
     def i as int init 0;
     while ($i < $n) {
-        if ($words[$i].text == "\n") {
+        if ($ws[$i].text == "\n") {
             $lines[] = $cur;
             def empty as list of IWord init [];
             $cur = $empty;
@@ -3572,15 +3945,14 @@ func packLines(words as list of IWord, size as int, maxWidth as int, kit as Font
             $i = $i + 1;
             continue;
         }
-        # Gather the unit, caching each measured width on the word so
-        # placeInlineLines does not measure it again.
+        # Gather the unit; measureWords cached each word's width on it, which
+        # placeInlineLines reads too.
         def unit as list of IWord init [];
         def uw as float init 0.0;
-        def tight as bool init $words[$i].tight;
+        def tight as bool init $ws[$i].tight;
         def j as int init $i;
-        while ($j < $n and ($j == $i or $words[$j].glue)) {
-            def w as IWord init $words[$j];
-            $w.width = measureK($kit, $w.font, $size, $w.text);
+        while ($j < $n and ($j == $i or $ws[$j].glue)) {
+            def w as IWord init $ws[$j];
             $uw = $uw + $w.width;
             $unit[] = $w;
             $j = $j + 1;
@@ -3965,6 +4337,20 @@ func maxWordWidth(txt as string, kit as FontKit, font as string, size as int) {
     return $m;
 }
 
+# checkTableFits throws kind "limit" when `ncols` columns cannot each get
+# MIN_PDF_CELL points of text (plus padding) in `avail` points: checked before
+# any cell is measured, so a very wide table fails at once.
+func checkTableFits(ncols as int, avail as int, pad as int) {
+    def usable as int init 2 * $pad + MIN_PDF_CELL;
+    if ($ncols * $usable > $avail) {
+        throw Error{
+            kind: "limit",
+            message: "renderPdf: a table of {$ncols} columns is too wide for the page " +
+                "(each column needs {$usable}pt, {$avail}pt available)"
+        };
+    }
+}
+
 # columnEdges sizes the columns to their content. Each column first claims a minimum
 # (its widest word plus padding, so nothing overflows into the next column), then the
 # remaining width is shared in proportion to the columns' natural (full-cell) widths -
@@ -3978,6 +4364,7 @@ func columnEdges(
     font as string,
     size as int,
     pad as int) {
+    checkTableFits($ncols, $avail, $pad);
     def nat as list of int init [];
     def mins as list of int init [];
     def c as int init 0;
@@ -4013,13 +4400,6 @@ func columnEdges(
         $c = $c + 1;
     }
     def usable as int init 2 * $pad + MIN_PDF_CELL;
-    if ($ncols * $usable > $avail) {
-        throw Error{
-            kind: "limit",
-            message: "renderPdf: a table of {$ncols} columns is too wide for the page " +
-                "(each column needs {$usable}pt, {$avail}pt available)"
-        };
-    }
     def extra as int init $avail - $minTotal;
     # When even the minimums exceed the page, every column keeps `usable` and the
     # rest is shared by how far each minimum exceeds it (best effort - a word
@@ -4109,27 +4489,30 @@ func cellX(
 # per-line x placement (`cellX`) are extracted as pure helpers that take no `Layout`,
 # so the row loop mutates one `Layout` frame in place - no full-state copy per row.
 func renderTable(state as Layout, node as Node) {
+    # The table has as many columns as its widest grid row (spans counted, a
+    # shorter row padded); whether they fit the page is checked before the grid
+    # is built or a cell measured.
+    def ncols as int init gridWidth($node);
+    if ($ncols == 0) {
+        return $state;
+    }
+    checkTableFits($ncols, $state.width, $state.opts.tablePad);
     # Spanning cells are laid out on a plain grid (a span keeps its text in its
     # first slot), since the columns below are fixed. The table is passed on
     # (borrowed), not copied into a local.
     if (hasSpans($node)) {
-        $state = renderGrid($state, gridTable($node));
+        $state = renderGrid($state, gridTable($node), $ncols);
         return $state;
     }
-    $state = renderGrid($state, $node);
+    $state = renderGrid($state, $node, $ncols);
     return $state;
 }
 
-# renderGrid lays out a span-free table.
-func renderGrid(state as Layout, t as Node) {
+# renderGrid lays out a span-free table of `ncols` columns (a shorter row is
+# padded with empty cells). A row taller than a page is kind "limit": a row is
+# never split across pages, so it would run off the bottom.
+func renderGrid(state as Layout, t as Node, ncols as int) {
     def headRows as int init headerRowCount($t);
-    if (len($t.children) == 0) {
-        return $state;
-    }
-    def ncols as int init len($t.children[0].children);
-    if ($ncols == 0) {
-        return $state;
-    }
     def size as int init $state.opts.bodySize;
     def pad as int init $state.opts.tablePad;
     def lh as int init cellLineH($size);
@@ -4157,6 +4540,14 @@ func renderGrid(state as Layout, t as Node) {
             $font,
             $size);
         def rowH as int init $rc.maxLines * $lh + 2 * $pad;
+        def pageH as int init usableHeight($state.opts);
+        if ($rowH > $pageH) {
+            throw Error{
+                kind: "limit",
+                message: "renderPdf: table row {$r + 1} is {$rowH}pt tall, more than " +
+                    "a page holds ({$pageH}pt)"
+            };
+        }
         if (needsBreak($state, $rowH)) {
             $state = flushPage($state);
         }
@@ -4555,6 +4946,43 @@ func renderBlock(state as Layout, node as Node, depth as int) {
 
 # --- entry points ---------------------------------------------------
 
+# What layoutBlocks hands back: every page (the last one included), bookmark
+# and report entry of the layout.
+def struct LaidOut {
+    pages as list of pdf.Page,
+    bks as list of pdf.OutlineEntry,
+    missing as list of MissingGlyph
+};
+
+# layoutBlocks lays out the top-level blocks. Every finalised page, bookmark and
+# report entry is collected into local lists, handed to `pdf` once at the end:
+# each call into `pdf` that takes the document rebuilds all of it (pages,
+# outline, images) on the way in and out, so a call per page or per bookmark
+# was O(n^2) over a long book. The page NUMBER a bookmark references is
+# independent of when the page is attached.
+func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
+    def allPages as list of pdf.Page init [];
+    def bks as list of pdf.OutlineEntry init [];
+    def missing as list of MissingGlyph init [];
+    for (def block in $blocks) {
+        $state = renderBlock($state, $block, 0);
+        for (def p in $state.done) {
+            $allPages[] = $p;
+        }
+        $state.done = [];
+        for (def b in $state.bks) {
+            $bks[] = $b;
+        }
+        $state.bks = [];
+        for (def m in $state.missing) {
+            $missing[] = $m;
+        }
+        $state.missing = [];
+    }
+    $allPages[] = $state.page;
+    return LaidOut{pages: $allPages, bks: $bks, missing: $missing};
+}
+
 /**
  * Lay a parsed (or hand-built / transformed) `markdown` document tree out to a
  * `pdf.Document` and report what could not be drawn. `doc` is the document,
@@ -4565,17 +4993,25 @@ func renderBlock(state as Layout, node as Node, depth as int) {
  * refuse the document. `renderPdfDoc` and `renderPdf` lay out the same way and
  * drop the list.
  *
+ * A `document` lays out its children; any other root is laid out as the one
+ * block it is, as `render` does.
+ *
  * Every crossing into `pdf` that carries the document happens once per render:
  * the bookmarks, the embedded faces a page drew from, the images and the pages
  * are each handed over as one list at the end.
- * @param doc {Node} the document root node from `parse`
+ * @param doc {Node} the document root node from `parse` (or any block)
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {PdfResult} the laid-out document and the characters it could not draw
- * @throws {Error} kind "doctree" for two images or two different faces under one
- *   resource name, a face without a name or named like a standard-14 font
- * @throws {Error} kind "limit" for nesting or a table too wide for the page
+ * @throws {Error} kind "doctree": two images or two different faces under one
+ *   resource name, a face without a name or named like a standard-14 font, a
+ *   heading whose level is not 1-6
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000, nesting that leaves the text column under 72pt, a table too wide
+ *   for the page, a table row taller than a page, a table whose grid needs
+ *   more than 50,000 empty cells
  */
 export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
+    checkRender($doc, 1, MAX_JSON_NODES);
     # A light placement lookup (each image with its byte fields stripped) is
     # threaded through the layout: `drawImage` needs only the resource name, and
     # copying image bytes on every per-block Layout copy would be O(blocks *
@@ -4623,30 +5059,17 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     if (len($setup.faces) > 0) {
         $state.kit = buildKit($slim, $setup, $doc);
     }
-    # Collect every finalised page, bookmark and report entry into local lists,
-    # handed to `pdf` once at the end: each call into `pdf` that takes the
-    # document rebuilds all of it (pages, outline, images) on the way in and out,
-    # so a call per page or per bookmark was O(n^2) over a long book. The page
-    # NUMBER a bookmark references is independent of when the page is attached.
-    def allPages as list of pdf.Page init [];
-    def bks as list of pdf.OutlineEntry init [];
-    def missing as list of MissingGlyph init [];
-    for (def block in children($doc)) {
-        $state = renderBlock($state, $block, 0);
-        for (def p in $state.done) {
-            $allPages[] = $p;
-        }
-        $state.done = [];
-        for (def b in $state.bks) {
-            $bks[] = $b;
-        }
-        $state.bks = [];
-        for (def m in $state.missing) {
-            $missing[] = $m;
-        }
-        $state.missing = [];
+    # A document lays out its children; any other root is laid out as the one
+    # block it is, as `render` does.
+    def out as LaidOut;
+    if ($doc.kind == "document") {
+        $out = layoutBlocks($state, $doc.children);
+    } else {
+        $out = layoutBlocks($state, [$doc]);
     }
-    $allPages[] = $state.page;
+    def allPages as list of pdf.Page init $out.pages;
+    def bks as list of pdf.OutlineEntry init $out.bks;
+    def missing as list of MissingGlyph init $out.missing;
     def outdoc as pdf.Document init buildDoc($opts);
     if (len($bks) > 0) {
         $outdoc = pdf.bookmarks($outdoc, $bks);
@@ -4673,9 +5096,10 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
  * itself (a page number in a book's footer needs the total page count, which only
  * exists once the whole document is laid out). `layoutPdf` is the same with the
  * list of characters that could not be drawn.
- * @param doc {Node} the document root node from `parse`
+ * @param doc {Node} the document root node from `parse` (or any block)
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {pdf.Document} the laid-out document, not yet serialised
+ * @throws {Error} kind "doctree" or "limit": as `layoutPdf`
  */
 export func renderPdfDoc(doc as Node, opts as PdfOptions) as pdf.Document {
     def res as PdfResult init layoutPdf($doc, $opts);
@@ -4686,9 +5110,10 @@ export func renderPdfDoc(doc as Node, opts as PdfOptions) as pdf.Document {
  * Render a parsed (or hand-built / transformed) `markdown` document tree to PDF bytes
  * with the given options. A one-liner over `renderPdfDoc` + `pdf.render`; call those
  * two directly when you need to touch the `pdf.Document` in between.
- * @param doc {Node} the document root node from `parse`
+ * @param doc {Node} the document root node from `parse` (or any block)
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {bytes} the PDF document
+ * @throws {Error} kind "doctree" or "limit": as `layoutPdf`
  */
 export func renderPdf(doc as Node, opts as PdfOptions) as bytes {
     return pdf.render(renderPdfDoc($doc, $opts));

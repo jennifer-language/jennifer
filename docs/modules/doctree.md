@@ -28,9 +28,9 @@ Rendering:
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `doctree.render(format, doc)` | `string` | `format` is `"html"` / `"xhtml"` / `"ansi"`. A `"document"` node renders its children; any other node renders as one block. An unknown format is a catchable `"doctree"` error. |
+| `doctree.render(format, doc)` | `string` | `format` is `"html"` / `"xhtml"` / `"ansi"`. A `"document"` node renders its children; any other node renders as one block. An unknown format is a catchable `"doctree"` error; see [Limits](#limits) for the rest. |
 | `doctree.renderHtml(doc, opts)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML. |
-| `doctree.renderPdf(doc, opts)` | `bytes` | Lay the tree out to a paginated PDF. |
+| `doctree.renderPdf(doc, opts)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
 | `doctree.renderPdfDoc(doc, opts)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
 | `doctree.layoutPdf(doc, opts)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`); see [Fonts](#fonts-standard-14-and-embedded-truetype). |
 | `doctree.pdfDefaults()` | `PdfOptions` | US Letter, 54-pt margins, Helvetica / Courier; copy it and tweak the fields. |
@@ -124,8 +124,13 @@ ANSI / PDF number the items that way (`iii.`, `iv.`). A `table`'s
 `attr "headerRows"` sets how many leading rows are the header (default 1, `0`
 for none, which drops the `<thead>`). A table's `title` is its caption: a
 `<caption>` in HTML, a bold line above the table in ANSI and PDF. A `cell`'s
-`colspan` / `rowspan` reach the HTML as written; ANSI and PDF draw fixed columns, so they keep a spanning
-cell's text in its first slot and leave the slots it covers empty.
+`colspan` / `rowspan` reach the HTML as written; ANSI and PDF draw fixed
+columns, so they keep a spanning cell's text in its first slot and leave the
+slots it covers empty. ANSI and PDF give a table as many columns as its widest
+row (spans counted) and pad a shorter row with empty cells. The values these
+attributes take are listed under [The JSON form](#the-json-form); a renderer
+reads a malformed one as absent (a span as 1, `start` as 1) and a span past
+1000 as 1000.
 
 ## Reading and transforming a tree
 
@@ -161,10 +166,22 @@ io.printf("{doctree.render('html', $doc)}\n");
 `attr` reads a node's string attributes: `"href"` / `"title"` (a link or image),
 `"lang"` (a fenced code block's language), `"align"` (a table cell), `"ordered"`
 (`"true"` / `"false"`, a list), and `"level"` (a heading). `render(format, doc)`
-renders a `"document"` node's children (or any single node as one block); it and
-the parse are hardened with a nesting-depth cap and a total-node budget, so a
-pathological document is a catchable kind `"limit"` error rather than an
-unbounded parse.
+renders a `"document"` node's children (or any single node as one block).
+
+### Limits
+
+The readers cap the trees they build (see each reader's page). The renderers
+check a tree before they walk it, so a hand-built tree cannot run them out of
+stack or memory:
+
+| Check | Applies to | Kind |
+| ----- | ---------- | ---- |
+| more than 200 nodes deep (the root is depth 1) or more than 500,000 nodes, the caps of the JSON form | `render`, `renderHtml`, `layoutPdf` / `renderPdfDoc` / `renderPdf` | `"limit"` |
+| a `heading` whose `level` is not 1-6 | the same | `"doctree"` |
+| a table whose fixed-column grid needs more than 50,000 empty cells (the slots spans cover plus the padding of rows shorter than the widest) | `render("ansi")`, the PDF entry points | `"limit"` |
+| a table with more columns than the text column fits at 12 pt each (plus `tablePad`), checked before any cell is measured | the PDF entry points | `"limit"` |
+| a table row taller than a page (a row is never split across pages) | the PDF entry points | `"limit"` |
+| nesting that leaves the text column under 72 pt | the PDF entry points | `"limit"` |
 
 ## HTML output and safety
 
@@ -185,6 +202,19 @@ vector); it renders as visible text. Link and image URLs go through an
 allow-list (`javascript:` and other unsafe schemes become `#`), and attribute
 names outside a small allow-list (`id`, `class`, `title`, `width`, `data-*`,
 `aria-*`, ...) are dropped, so event handlers and `style` never reach the page.
+An `align` (a cell's field or an `attrs` entry) is written only when it is
+`left`, `right`, `center` or `justify`, so XHTML's `text-align` rule never
+carries other CSS.
+
+Each attribute is written once. Names from `attrs` are matched without case and
+written in lower case:
+
+| Attribute | Comes from |
+| --------- | ---------- |
+| `id` | `attrs` |
+| `class` | the renderer's own (`admonition admonition-note`, `footnote-reference`, ...) then `attrs`, merged into one value |
+| a name the renderer sets from a field or the kind (`href`, `src`, `alt`, `title`, `role`, `align`, `start`, `type`) | the field; the same name in `attrs` is dropped |
+| any other allow-listed name | `attrs`; of two keys that differ only in case, the first |
 
 For trusted input where raw HTML is intended, opt back in to verbatim passthrough
 (of both kinds):
@@ -195,7 +225,10 @@ doctree.renderHtml($doc, doctree.HtmlOptions{allowRawHtml: true});
 
 `HtmlOptions{xhtml: true}` writes XHTML, as `render("xhtml", doc)` does. XHTML
 writes a table cell's alignment as `style="text-align: ..."` (EPUB 3 has no
-`align` on `th` / `td`); HTML keeps `align`.
+`align` on `th` / `td`); HTML keeps `align`. A character XML 1.0 does not
+allow (C0 controls other than tab, newline and carriage return; U+FFFE,
+U+FFFF) becomes U+FFFD in XHTML text, attribute values and passed-through raw
+HTML, so the output always parses as XML.
 
 Output is compact (no newlines between block elements), which diffs and
 round-trips predictably; wrap it in your own formatter if you need indented
@@ -231,8 +264,11 @@ and `tablePad` tunes cell density. Each quote, list or description
 level indents the text column; nesting deep enough to leave it under 72 pt is a
 kind `"limit"` error rather than text drawn past the page edge. Table columns
 are sized to their widest words; when those do not fit, every column keeps at
-least 12 pt of text width (plus its padding) and a longer word overflows its
-cell, and a table with too many columns for even that is a `"limit"` error.
+least 12 pt of text width (plus its padding) and a longer word is folded inside
+its cell, and a table with too many columns for even that is a `"limit"` error,
+as is a row taller than a page ([Limits](#limits)). A word wider than a
+paragraph's line (a long URL, a hash) is folded onto the next lines, after a
+`/`, `.`, `-` or `_` where one fits, else between characters.
 
 **Backgrounds.** `tableHeaderFill` (a `Fill`) shades a table's header row, and
 `headingStyles` (a `list of HeadingStyle`, index 0 = h1, 1 = h2, ...) shades each
@@ -446,13 +482,20 @@ whose message names the node by its JSON Pointer
 | Format | an object of `doctree` (the version, `1`) and `root`, nothing else; malformed JSON is kind `"doctree"` too |
 | Members | only the `Node` field names, each of its JSON type (`level` an integer, `ordered` a boolean, `attrs` an object of strings, `children` an array); `kind` required; a member at its zero value may be written or left out |
 | Kinds | the kinds [above](#the-node) and in [More kinds](#more-kinds); any other is refused |
-| Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the references hold none. `document`, `item`, `def_desc`, `cell`, `quote`, `admonition`, footnotes, `topic`, `container` and `legend` hold blocks and inline nodes |
+| Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the references hold none. `document`, `quote`, `admonition` and `topic` hold blocks only (ANSI and PDF lay them out block by block). `item`, `def_desc`, `cell`, footnotes, `container` and `legend` hold blocks and inline nodes |
 | Placement | `item`, `row`, `cell`, `def_term`, `def_desc`, `line`, `caption` and `legend` appear only in their parent kind; `document` only as the root. Any other node may be the root |
-| Fields | a `heading`'s `level` is 1-6, another kind's not negative (rst keeps a source line there); `align` is `left`, `right`, `center`, `none` or empty |
+| Fields | a `heading`'s `level` is 1-6, another kind's not negative (rst keeps a source line there); an integer past 64 bits is refused; `align` is `left`, `right`, `center`, `none` or empty |
+| Attributes | an `align` in `attrs` (any case) is `left`, `right`, `center` or `justify`; on the kind that reads it, `start` (`list`) and `headerRows` (`table`) are 1-9 digits, `enumtype` (`list`) is `1`, `a`, `A`, `i` or `I`, `colspan` / `rowspan` (`cell`) are 1-1000, `task` / `checked` (`item`) are `true` or `false` |
 | Size | at most 200 nodes deep and 500,000 nodes (kind `"limit"`), within `json.decode`'s own caps |
 
-`toJson` checks the tree by the same rules before writing, so what it writes
-always reads back, and a hand-built tree that breaks them is refused when it is
+`toJson` checks the tree by the same rules before writing, and refuses (kind
+`"limit"`) a tree whose JSON form passes a cap `json.decode` holds `fromJson`
+to: 2,097,152 values or 1000 levels of nesting on `jennifer`, 262,144 and 64
+on `jennifer-tiny`. A node takes two values (its object and `kind`) plus one
+per field it writes, one for `attrs` plus one per attribute, one for
+`children`; it sits two levels below its parent. So what `toJson` writes
+always reads back on the same binary (on `jennifer-tiny` a tree nests at most
+32 nodes), and a hand-built tree that breaks the rules is refused when it is
 written rather than when it is read.
 
 ## See also
@@ -467,7 +510,9 @@ written rather than when it is read.
 
 | Talk | What it shows |
 | ---- | ------------- |
+| [A basic introduction to doctree](https://academy.jennifer-lang.dev/talks/mplx/doctree-basics/) | parse, walk, search, change, render and save a tree (beginner) |
 | [Inside a document pipeline: doctree, MyST, reST and fonts](https://academy.jennifer-lang.dev/talks/mplx/doctree/) | the document tree, selectors and transforms |
+| [One tree between formats: doctree as a conversion hub](https://academy.jennifer-lang.dev/talks/mplx/doctree-hub/) | one tree between every reader and writer: the content model, validation, loss, writing readers and writers |
 
 ## API reference
 

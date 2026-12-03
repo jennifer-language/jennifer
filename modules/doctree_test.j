@@ -167,8 +167,8 @@ func testPackLinesRespectsWidth() {
     ];
     # A wide column fits all three on one line.
     testing.assertEqual(len(packLines($words, 11, 500, plainKit($o))), 1);
-    # A tiny column forces one word per line.
-    testing.assertEqual(len(packLines($words, 11, 5, plainKit($o))), 3);
+    # A column narrower than two words forces one word per line.
+    testing.assertEqual(len(packLines($words, 11, 30, plainKit($o))), 3);
 }
 
 # The source's spaces decide the spacing between inline nodes: punctuation
@@ -1472,13 +1472,12 @@ func fromJsonTooDeep() {
 # The node budget is the same code at any size: checked here with a budget of
 # 10 rather than by building MAX_JSON_NODES nodes.
 func toJsonTooMany() {
-    checkTree(tNode("paragraph", lists.replicate([tText("x")], 10)), "/root", 1, 10);
+    checkTree(tNode("paragraph", lists.replicate([tText("x")], 10)), "", "/root", 1, 10);
 }
 func fromJsonTooMany() {
-    readNode(
-        json.decode(wrap('{"kind":"paragraph","children":[' +
-            strings.join(lists.replicate(['{"kind":"text"}'], 10), ",") + ']}')),
-        "/root",
+    countJson(
+        json.decode('{"kind":"paragraph","children":[' +
+            strings.join(lists.replicate(['{"kind":"text"}'], 10), ",") + ']}'),
         1,
         10);
 }
@@ -1489,6 +1488,276 @@ func testJsonCaps() {
     testing.assertThrows("toJsonTooMany", "limit");
     testing.assertThrows("fromJsonTooMany", "limit");
     def nine as Node init tNode("paragraph", lists.replicate([tText("x")], 9));
-    testing.assertEqual(checkTree($nine, "/root", 1, 10), 10);
-    testing.assertEqual(readNode(json.decode(toJson($nine)), "/root", 1, 10).used, 10);
+    testing.assertEqual(checkTree($nine, "", "/root", 1, 10), 10);
+    testing.assertEqual(countJson(json.get(json.decode(toJson($nine)), "/root"), 1, 10), 10);
+}
+
+# --- validation-run fixes ---------------------------------------------
+
+# tSpanTable is a first row of one cell spanning `span` columns over `rows`
+# one-cell rows.
+func tSpanTable(span as int, rows as int) {
+    def wide as Node init tNode("cell", [tText("w")]);
+    $wide.attrs["colspan"] = "{$span}";
+    def rs as list of Node init [tNode("row", [$wide])];
+    for (def i in 0..$rows) {
+        $rs[] = tRow(["x"]);
+    }
+    return tNode("table", $rs);
+}
+# tRaggedTable is a header row of `n` cells over `rows` one-cell rows.
+func tRaggedTable(n as int, rows as int) {
+    def head as list of string init [];
+    for (def i in 0..$n) {
+        $head[] = "h";
+    }
+    def rs as list of Node init [tRow($head)];
+    for (def i in 0..$rows) {
+        $rs[] = tRow(["x"]);
+    }
+    return tNode("table", $rs);
+}
+func ansiSpanBomb() {
+    render("ansi", tDoc([tSpanTable(1000, 51)]));
+}
+func ansiRaggedBomb() {
+    render("ansi", tDoc([tRaggedTable(1000, 51)]));
+}
+func gridSpanBomb() {
+    gridRows(tSpanTable(1000, 51));
+}
+# The empty cells a grid needs (span cover, short-row padding) are capped: a
+# table of absurd spans is kind "limit" before any grid is built.
+func testGridBlanksAreCapped() {
+    testing.assertThrows("ansiSpanBomb", "limit");
+    testing.assertThrows("ansiRaggedBomb", "limit");
+    testing.assertThrows("gridSpanBomb", "limit");
+    # Under the cap the grid is built as before.
+    testing.assertEqual(gridWidth(tSpanTable(1000, 40)), 1000);
+    testing.assertEqual(len(gridRows(tSpanTable(1000, 40))), 41);
+}
+
+# ANSI and PDF size a table from its widest row, not its first.
+func testRaggedTableKeepsEveryCell() {
+    def t as Node init tNode("table", [tRow(["a"]), tRow(["b", "c"])]);
+    testing.assertEqual(plainAnsi(tDoc([$t])), "a |  \n--+--\nb | c");
+    def res as PdfResult init layoutPdf(tDoc([$t]), pdfDefaults());
+    testing.assertContains($res.doc.pages[0].content, "(c) Tj");
+}
+
+func jsonBlockError(kind as string) as string {
+    return jsonError(wrap('{"kind":"document","children":[{"kind":"' + $kind +
+        '","children":[{"kind":"text","text":"t"}]}]}'));
+}
+# A document, quote, admonition or topic holds blocks only: ANSI and PDF lay
+# those out block by block, and an inline child would be dropped.
+func testBlockContainersRefuseInline() {
+    testing.assertContains(
+        jsonError(wrap('{"kind":"document","children":[{"kind":"text","text":"t"}]}')),
+        "/root/children/0: a \"document\" node cannot hold a \"text\"");
+    for (def k in ["quote", "admonition", "topic"]) {
+        testing.assertContains(jsonBlockError($k), "a \"" + $k + "\" node cannot hold a \"text\"");
+    }
+    # Blocks are still fine.
+    testing.assertEqual(jsonError(wrap('{"kind":"quote","children":[{"kind":"paragraph"}]}')), "");
+}
+
+# A root that is not a document is laid out as one block, as render does.
+func testPdfLaysOutANonDocumentRoot() {
+    def res as PdfResult init layoutPdf(tPara("Lonely"), pdfDefaults());
+    testing.assertContains($res.doc.pages[0].content, "(Lonely) Tj");
+}
+
+# An `align` is a keyword or nothing: it cannot carry CSS into XHTML's style.
+func testAlignCannotCarryCss() {
+    def evil as string init "left; background:url(https://evil/)";
+    testing.assertContains(
+        jsonError(wrap('{"kind":"paragraph","attrs":{"align":"' + $evil + '"}}')),
+        "/root/attrs/align: align must be left, right, center or justify");
+    def byAttr as Node init tNode("cell", [tText("a")]);
+    $byAttr.attrs["align"] = $evil;
+    def byField as Node init tNode("cell", [tText("b")]);
+    $byField.align = $evil;
+    def ok as Node init tNode("cell", [tText("c")]);
+    $ok.attrs["align"] = "justify";
+    def doc as Node init tDoc([tNode("table", [tNode("row", [$byAttr, $byField, $ok])])]);
+    for (def f in ["html", "xhtml"]) {
+        def out as string init render($f, $doc);
+        testing.assertFalse(strings.contains($out, "evil"));
+    }
+    testing.assertContains(render("xhtml", $doc), '<th style="text-align: justify;">c</th>');
+    testing.assertContains(render("html", $doc), '<th align="justify">c</th>');
+}
+
+# An attribute the renderer sets from a field wins over the same name in
+# attrs (matched without case), so none is written twice.
+func testAttributesWrittenOnce() {
+    def link as Node init tNode("link", [tText("x")]);
+    $link.url = "https://u";
+    $link.title = "t1";
+    $link.attrs = {"title": "t2", "TITLE": "t3", "target": "_blank"};
+    def img as Node init tImage("a", "i.png");
+    $img.title = "t1";
+    $img.attrs = {"title": "t2", "Width": "3"};
+    def abbr as Node init tNode("abbr", [tText("A")]);
+    $abbr.title = "t1";
+    $abbr.attrs = {"title": "t2"};
+    def ref as Node init nodeOf("footnote_ref");
+    $ref.text = "1";
+    $ref.url = "#n1";
+    $ref.attrs = {"role": "x", "class": "mine"};
+    def cell as Node init tNode("cell", [tText("c")]);
+    $cell.align = "left";
+    $cell.attrs = {"align": "right"};
+    def doc as Node init tDoc([
+        tNode("paragraph", [$link, $img, $abbr, $ref]),
+        tNode("table", [tNode("row", [$cell])])
+    ]);
+    def out as string init render("html", $doc);
+    testing.assertContains($out, '<a href="https://u" title="t1" target="_blank">x</a>');
+    testing.assertContains($out, '<img src="i.png" alt="a" title="t1" width="3">');
+    testing.assertContains($out, '<abbr title="t1">A</abbr>');
+    testing.assertContains(
+        $out,
+        '<a class="footnote-reference mine" href="#n1" role="doc-noteref">[1]</a>');
+    testing.assertContains($out, '<th align="left">c</th>');
+    testing.assertEqual(strings.count(render("xhtml", $doc), "title="), 3);
+}
+
+# An integer past 64 bits is a doctree error like any other bad value.
+func testJsonIntPastInt64IsDoctree() {
+    testing.assertContains(
+        jsonError(wrap('{"kind":"heading","level":99999999999999999999}')),
+        "doctree: doctree JSON: /root/level: integer out of range");
+    testing.assertContains(
+        jsonError('{"doctree":99999999999999999999,"root":{"kind":"text"}}'),
+        "doctree: doctree JSON: /doctree: integer out of range");
+}
+
+func pdfTallRow() {
+    def words as list of string init lists.replicate(["word"], 3000);
+    def t as Node init tNode("table", [tRow(["A", "B"]), tRow([strings.join($words, " "), "x"])]);
+    renderPdf(tDoc([$t]), pdfDefaults());
+}
+# A table row taller than a page is refused rather than drawn off its bottom.
+func testTallTableRowThrowsLimit() {
+    testing.assertThrows("pdfTallRow", "limit");
+}
+
+# A word wider than the line is folded into pieces that fit it.
+func testLongWordFoldsToTheLine() {
+    def kit as FontKit init plainKit(pdfDefaults());
+    def long as string init "https://example.com/" + strings.replicate("abcdefghij", 58);
+    def words as list of IWord init inlineWords([tText("See " + $long + " now.")], $kit);
+    def lines as list of list of IWord init packLines($words, 11, 504, $kit);
+    testing.assertTrue(len($lines) > 3);
+    def joined as list of string init [];
+    for (def line in $lines) {
+        def w as float init 0.0;
+        for (def word in $line) {
+            $w = $w + $word.width;
+            $joined[] = $word.text;
+        }
+        testing.assertTrue($w <= 504.0);
+    }
+    # Nothing is lost: the pieces put back together are the text.
+    testing.assertContains(strings.join($joined, ""), $long);
+}
+
+func htmlHeadingZero() {
+    render("html", tDoc([tHeading(0, "x")]));
+}
+func htmlHeadingSeven() {
+    renderHtml(tDoc([tHeading(7, "x")]), HtmlOptions{allowRawHtml: false, xhtml: false});
+}
+func pdfHeadingZero() {
+    def o as PdfOptions init pdfDefaults();
+    $o.headingStyles = [headingStyle(gray(200))];
+    renderPdf(tDoc([tHeading(0, "x")]), $o);
+}
+# The renderers check a heading's level: there is no <h0> or <h7>.
+func testRenderersCheckHeadingLevel() {
+    testing.assertThrows("htmlHeadingZero", "doctree");
+    testing.assertThrows("htmlHeadingSeven", "doctree");
+    testing.assertThrows("pdfHeadingZero", "doctree");
+}
+
+# jsonCost counts the values json.decode materialises: the JSON form decodes
+# under a node cap of exactly that, and not under one less.
+func decodeUnderCost() {
+    def doc as Node init tEveryKind();
+    def o as json.DecodeOptions;
+    $o.maxNodes = 2 + jsonCost($doc, 1, 1000) - 1;
+    json.decodeWith(toJson($doc), $o);
+}
+func testJsonCostMatchesDecode() {
+    def doc as Node init tEveryKind();
+    def o as json.DecodeOptions;
+    $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
+    testing.assertEqual(json.typeOf(json.decodeWith(toJson($doc), $o)), "map");
+    testing.assertThrows("decodeUnderCost", "limit");
+}
+func costTooDeep() {
+    # tEveryKind nests six nodes deep (document, list, item, list, item,
+    # text): the innermost text's object is at level 12.
+    jsonCost(tEveryKind(), 1, 11);
+}
+func testJsonCostChecksNesting() {
+    testing.assertEqual(jsonCost(tEveryKind(), 1, 12) > 0, true);
+    testing.assertThrows("costTooDeep", "limit");
+}
+
+# XHTML output holds no character XML 1.0 forbids: each becomes U+FFFD.
+func testXhtmlDropsXmlInvalidCharacters() {
+    def p as Node init tPara("a\u0001b\u000bc\uFFFEd\te");
+    $p.attrs = {"title": "t\u0002"};
+    def out as string init render("xhtml", tDoc([$p]));
+    testing.assertEqual($out, "<p title=\"t\uFFFD\">a\uFFFDb\uFFFDc\uFFFDd\te</p>");
+}
+
+func renderTooDeep() {
+    render("html", tDoc([tQuotes(MAX_JSON_DEPTH)]));
+}
+func pdfTooDeep() {
+    renderPdf(tDoc([tQuotes(MAX_JSON_DEPTH)]), pdfDefaults());
+}
+# The renderers hold a tree to the caps of the JSON form.
+func testRenderHasDepthCap() {
+    testing.assertThrows("renderTooDeep", "limit");
+    testing.assertThrows("pdfTooDeep", "limit");
+    testing.assertEqual(checkRender(tDoc([tQuotes(10)]), 1, 100), 13);
+}
+
+# The attributes a renderer reads are checked like the fields.
+func testJsonRefusesMalformedKnownAttrs() {
+    def cases as list of list of string init [
+        ['{"kind":"list","attrs":{"start":"x"}}', "/root/attrs/start: must be a number"],
+        ['{"kind":"list","attrs":{"enumtype":"zz"}}', "must be 1, a, A, i or I"],
+        ['{"kind":"table","attrs":{"headerRows":"1.5"}}', "/root/attrs/headerRows"],
+        [
+            '{"kind":"table","children":[{"kind":"row","children":' +
+                '[{"kind":"cell","attrs":{"colspan":"abc"}}]}]}',
+            "/root/children/0/children/0/attrs/colspan: must be a number 1-1000"
+        ],
+        [
+            '{"kind":"table","children":[{"kind":"row","children":' +
+                '[{"kind":"cell","attrs":{"rowspan":"1001"}}]}]}',
+            "rowspan: must be a number 1-1000"
+        ],
+        [
+            '{"kind":"list","children":[{"kind":"item","attrs":{"task":"yes"}}]}',
+            "task: must be true or false"
+        ],
+        [
+            '{"kind":"list","children":[{"kind":"item","attrs":{"checked":"1"}}]}',
+            "checked: must be true or false"
+        ]
+    ];
+    for (def c in $cases) {
+        def got as string init jsonError(wrap($c[0]));
+        testing.assertContains($got, $c[1]);
+        testing.assertEqual($got[0..9], "doctree: ");
+    }
+    # The same names on a kind that does not read them are plain attributes.
+    testing.assertEqual(jsonError(wrap('{"kind":"paragraph","attrs":{"start":"x"}}')), "");
 }
