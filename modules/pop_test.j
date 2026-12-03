@@ -392,3 +392,47 @@ func testPlaintextCredentialsRefused() {
     $opts.security = transport.Security.Tls;
     refusePlaintext($opts, "USER / PASS");
 }
+
+# fetchAll closes the socket when a RETR fails partway: the server sees the
+# client hang up instead of waiting on a leaked connection.
+func testFetchAllClosesOnError() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of string init spawn {
+        def conn as net.Conn init net.accept($listener);
+        net.setIdleTimeout($conn, 3000);
+        net.writeBytes($conn, encoding.encode("utf-8", "+OK ready\r\n"));
+        for (def reply in ["+OK\r\n", "+OK\r\n", "+OK 2 10\r\n", "-ERR gone\r\n"]) {
+            net.readBytes($conn, 512);
+            net.writeBytes($conn, encoding.encode("utf-8", $reply));
+        }
+        def outcome as string init "open";
+        try {
+            if (len(net.readBytes($conn, 512)) == 0) {
+                $outcome = "closed";
+            }
+        } catch (e) {
+            $outcome = $e.kind;
+        }
+        net.close($conn);
+        return $outcome;
+    };
+    def addr as string init net.address($listener);
+    def port as int init convert.toInt($addr[strings.lastIndexOf($addr, ":") + 1..]);
+    def opts as Options init Options{
+        host: "127.0.0.1",
+        port: $port,
+        security: transport.Security.None,
+        user: "u",
+        pass: "p",
+        auth: "user",
+        allowInsecureAuth: true
+    };
+    try {
+        fetchAll($opts);
+        throw Error{kind: "missed", message: "a RETR -ERR"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "pop3");
+    }
+    testing.assertEqual(task.wait($server), "closed");
+    net.close($listener);
+}

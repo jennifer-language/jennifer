@@ -858,10 +858,12 @@ export func quit(session as Session) {
  * Connect, retrieve every message (without deleting), and quit.
  * @param opts {Options} the connection settings
  * @return {list of string} every message as a raw string, in message order
- * @throws {PopError} kind "pop3" on a server "-ERR" reply
+ * @throws {PopError} kind "pop3" on a server "-ERR" reply (the connection is closed)
  */
 export func fetchAll(opts as Options) as list of string {
     def session as Session init connect($opts);
+    # A STAT / RETR failure must not leak the socket.
+    errdefer net.close($session.conn);
     def n as int init stat($session).count;
     def msgs as list of string init [];
     def i as int init 1;
