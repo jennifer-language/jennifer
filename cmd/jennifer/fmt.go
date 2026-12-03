@@ -1036,10 +1036,11 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 		f.prev.Type == lexer.TOKEN_DOTDOT || f.prev.Type == lexer.TOKEN_LBRACKET {
 		return
 	}
-	// Unary minus hugs its operand: `-5`, `-$x`, `-foo()`. The state
-	// machine recorded on the previous emit() whether the `-` it just
-	// wrote was unary; if so, no separator on its right side.
-	if f.prevIsUnaryMinus {
+	// Symbol unary operators hug their operand: `-5`, `-$x`, `-foo()`, `~$x`,
+	// `~(1 << $n)`. The state machine recorded on the previous emit() whether
+	// the `-` it just wrote was unary; `~` is always unary. The word operator
+	// `not` keeps its space.
+	if f.prevIsUnaryMinus || f.prev.Type == lexer.TOKEN_BIT_NOT {
 		return
 	}
 	// Default: single space.
@@ -1530,7 +1531,7 @@ func inlineContainerWidth(tokens []lexer.Token, open, close int) int {
 
 // inlineSepWidth returns the separator width (0 or 1) the inline formatter would
 // put between prev and cur, mirroring writeSeparator's non-newline branches.
-// prevUnary is true when prev is a unary minus.
+// prevUnary is true when prev is a unary minus; a `~` always hugs.
 func inlineSepWidth(prev, cur lexer.Token, prevUnary bool) int {
 	// Tight before a struct / enum literal brace: `Name{`.
 	if cur.Type == lexer.TOKEN_LBRACE && prev.Type == lexer.TOKEN_IDENT {
@@ -1555,7 +1556,7 @@ func inlineSepWidth(prev, cur lexer.Token, prevUnary bool) int {
 	if cur.Type == lexer.TOKEN_LBRACKET && noSpaceBeforeLBracket(prev.Type) {
 		return 0
 	}
-	if prevUnary {
+	if prevUnary || prev.Type == lexer.TOKEN_BIT_NOT {
 		return 0
 	}
 	return 1

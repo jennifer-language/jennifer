@@ -399,7 +399,7 @@ io.printf("=== bit ops ===\n");
 io.printf("0xff & 0x0f    = %d|base=16\n", 0xff & 0x0f);
 io.printf("0x0f | 0xf0    = %d|base=16\n", 0x0f | 0xf0);
 io.printf("0xff ^ 0xaa    = %d|base=16\n", 0xff ^ 0xaa);
-io.printf("~0             = %d\n", ~ 0);
+io.printf("~0             = %d\n", ~0);
 io.printf("1 << 8         = %d\n", 1 << 8);
 io.printf("256 >> 1       = %d\n", 256 >> 1);
 

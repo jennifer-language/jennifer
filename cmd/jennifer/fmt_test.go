@@ -188,6 +188,21 @@ func TestFmtSpacingRules(t *testing.T) {
 			"$x = $xs[-1] - $xs[0];\n",
 		},
 		{
+			"unary tilde hugs its operand",
+			`$x=~ $y;`,
+			"$x = ~$y;\n",
+		},
+		{
+			"unary tilde hugs a group and a literal",
+			`$x=$a & ~ (1 << $n) | ~ 0;`,
+			"$x = $a & ~(1 << $n) | ~0;\n",
+		},
+		{
+			"unary tilde after a paren and before unary minus",
+			`$x=(~ $b) & 0xFF + ~ -$y;`,
+			"$x = (~$b) & 0xFF + ~-$y;\n",
+		},
+		{
 			"not keyword takes a space",
 			`if(not $ok){return;}`,
 			"if (not $ok) {\n    return;\n}\n",
