@@ -1312,7 +1312,7 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
  * @param dialect {string} "mysql" (MySQL, MariaDB, Galera, as `sql.open`
  *   names it), "postgres", or "ansi" (no header, for another server)
  * @return {string} the dump
- * @throws {flatdb} an unknown dialect, a pointer to anything but a list or an
+ * @throws {Error} kind "flatdb": an unknown dialect, a pointer to anything but a list or an
  *   object of rows, a row that is not an object, a column mixing types (other
  *   than integers with numbers), a bad or duplicate table or column name (empty,
  *   over 63 bytes, ending in a space, or two columns differing only in case), a
