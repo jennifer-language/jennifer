@@ -710,3 +710,40 @@ func testBadOptionsThrowSnmp() {
         testing.assertThrows($f, "snmp");
     }
 }
+
+# An agent whose GETNEXT does not advance makes walk throw "snmp" instead of
+# returning the rows read so far as if the subtree ended there.
+func testWalkRefusesNonAdvancingAgent() {
+    def socket as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+    def server as task of null init spawn {
+        for (def i in 0..2) {
+            def dg as net.Datagram init net.recvFrom($socket, 65535);
+            def req as Message init decodeMessage($dg.data);
+            net.sendTo(
+                $socket,
+                $dg.peer,
+                encodeMessage(
+                    $req.version,
+                    $req.community,
+                    PDU_RESPONSE,
+                    $req.requestId,
+                    0,
+                    0,
+                    [stringVar("1.3.6.1.2.1.1.1.0", "stuck")],
+                    false));
+        }
+    };
+    def c as Client init clientWith(
+        net.address($socket),
+        "public",
+        Options{version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
+    try {
+        walk($c, "1.3.6.1.2.1.1");
+        throw Error{kind: "missed", message: "a non-advancing walk"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "snmp");
+        testing.assertContains($e.message, "did not advance");
+    }
+    task.wait($server);
+    net.close($socket);
+}

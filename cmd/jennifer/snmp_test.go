@@ -190,8 +190,8 @@ func testAgentRoundTrip() {
 
 // TestSnmpWalkTerminates confirms a client walk stops when the agent does not
 // advance the OID (a buggy or hostile agent), rather than looping to MAX_WALK.
-// The fake agent always answers with the same OID, so walk must return exactly
-// the one binding and then stop.
+// The fake agent always answers with the same OID, so walk must throw "snmp"
+// at once instead of returning a truncated walk.
 func TestSnmpWalkTerminates(t *testing.T) {
 	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
 	if err != nil {
@@ -227,8 +227,12 @@ def const ADDR as string init %q;
 
 func testWalkTerminates() {
     def c as snmp.Client init snmp.clientWith(ADDR, "public", snmp.Options{version1: false, timeoutMs: 2000, attempts: 3, maxWalkRows: 0});
-    def rows as list of snmp.Varbind init snmp.walk($c, "1.3.6.1.2.1.1");
-    testing.assertEqual(len($rows), 1);
+    try {
+        snmp.walk($c, "1.3.6.1.2.1.1");
+        testing.assertTrue(false);
+    } catch (e) {
+        testing.assertEqual($e.kind, "snmp");
+    }
 }
 `, snmpMod, addr)
 	progPath := filepath.Join(dir, "prog.j")

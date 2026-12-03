@@ -412,10 +412,11 @@ export func walk(c as Client, rootOid as string) as list of Varbind {
         if (not inSubtree($vb.oid, $rootOid)) {
             break;
         }
-        # A well-behaved agent returns a strictly greater OID each step. If it
-        # does not advance (a buggy or hostile agent), stop rather than loop.
+        # A well-behaved agent returns a strictly greater OID each step. One
+        # that does not advance (a buggy or hostile agent) would loop forever,
+        # and stopping quietly would hand back a truncated walk as complete.
         if (compareOid($vb.oid, $current) <= 0) {
-            break;
+            fail("snmp.walk: agent did not advance past " + $current + " (returned " + $vb.oid + ")");
         }
         if (len($results) >= $c.maxWalkRows) {
             throw Error{
