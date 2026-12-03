@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+//
+// Schema of the goldens in wire_test.go, made with
+//   printf %s "<text>" | protoc --encode=t.All t.proto | xxd -p
+
+syntax = "proto3";
+package t;
+message Inner { string name = 1; int32 id = 2; }
+message All {
+  int32 i32 = 1; int64 i64 = 2; uint32 u32 = 3; uint64 u64 = 4;
+  sint32 s32 = 5; sint64 s64 = 6; bool b = 7; float f = 8; double d = 9;
+  fixed32 fx32 = 10; fixed64 fx64 = 11; sfixed32 sfx32 = 12; sfixed64 sfx64 = 13;
+  string s = 14; bytes by = 15; Inner inner = 16;
+  repeated int32 packed = 17;
+  repeated int32 unpacked = 18 [packed = false];
+  repeated sint64 psint = 19;
+  repeated double pdouble = 20;
+  repeated fixed32 pfx = 21;
+  repeated bool pbool = 22;
+  int32 big = 536870911;
+}
+message Test1 { int32 a = 1; }

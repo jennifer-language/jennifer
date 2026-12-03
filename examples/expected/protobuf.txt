@@ -1,0 +1,11 @@
+wire:   0a08747269616e676c651204080010001204080810051a0b07ffffffffffffffffff012001
+fields: 5
+name:   triangle
+point:  0, 0
+point:  4, -3
+tags:   [7, -1]
+closed: true
+same:   true
+frame at 0: 37 bytes
+frame at 38: 3 bytes
+error:  protobuf (offset 0)

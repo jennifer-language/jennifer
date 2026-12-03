@@ -16,6 +16,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lib/archive"
 	asn1lib "jennifer-lang.dev/jennifer/internal/lib/asn1"
 	binarylib "jennifer-lang.dev/jennifer/internal/lib/binary"
+	cborlib "jennifer-lang.dev/jennifer/internal/lib/cbor"
 	channellib "jennifer-lang.dev/jennifer/internal/lib/channel"
 	"jennifer-lang.dev/jennifer/internal/lib/compress"
 	"jennifer-lang.dev/jennifer/internal/lib/convert"
@@ -39,9 +40,12 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lib/math"
 	"jennifer-lang.dev/jennifer/internal/lib/meta"
 	mllib "jennifer-lang.dev/jennifer/internal/lib/ml"
+	msgpacklib "jennifer-lang.dev/jennifer/internal/lib/msgpack"
 	"jennifer-lang.dev/jennifer/internal/lib/net"
 	"jennifer-lang.dev/jennifer/internal/lib/os"
 	pathlib "jennifer-lang.dev/jennifer/internal/lib/path"
+	pluginlib "jennifer-lang.dev/jennifer/internal/lib/plugin"
+	protobuflib "jennifer-lang.dev/jennifer/internal/lib/protobuf"
 	"jennifer-lang.dev/jennifer/internal/lib/regex"
 	seriallib "jennifer-lang.dev/jennifer/internal/lib/serial"
 	spilib "jennifer-lang.dev/jennifer/internal/lib/spi"
@@ -105,4 +109,8 @@ func InstallAll(in *interpreter.Interpreter) {
 	kvlib.Install(in)
 	linalglib.Install(in)
 	asn1lib.Install(in)
+	protobuflib.Install(in)
+	pluginlib.Install(in)
+	cborlib.Install(in)
+	msgpacklib.Install(in)
 }
