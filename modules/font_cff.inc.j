@@ -353,12 +353,40 @@ func appendCubicAsQuads(
 def const CFF_MAX_OPS as int init 200000;
 def const CFF_MAX_STACK as int init 48;
 
+# csFail throws kind "font" for a malformed charstring.
+func csFail(message as string) {
+    throw Error{kind: "font", message: "font.glyph: charstring " + $message};
+}
+
+# csArgs throws unless operator `name` got an argument count `ok` accepts.
+func csArgs(name as string, n as int, ok as bool) {
+    if (not $ok) {
+        csFail($name + " has the wrong number of arguments (" + convert.toString($n) + ")");
+    }
+}
+
+# isDrawOp reports whether the operator at `pos` draws (a line, curve or flex
+# operator), which needs a current point from an earlier moveto.
+func isDrawOp(b as bytes, pos as int) {
+    def op as int init $b[$pos];
+    if ($op == 12) {
+        def op2 as int init $b[$pos + 1];
+        return $op2 >= 34 and $op2 <= 37;
+    }
+    return ($op >= 5 and $op <= 8) or $op == 24 or $op == 25 or $op == 26 or $op == 27 or
+        $op == 30 or $op == 31;
+}
+
 # runCharstring interprets a glyph's Type2 charstring, returning its contours as
-# a list of command lists ([0,x,y]=moveto, [1,x,y]=lineto, [2,..]=curveto).
+# a list of command lists ([0,x,y]=moveto, [1,x,y]=lineto, [2,..]=curveto). It is
+# strict: an operator with the wrong argument count, a drawing operator before
+# the first moveto, a reserved or arithmetic operator, a call to a subroutine
+# that does not exist, `seac` (accented-glyph composition) and a charstring
+# without endchar are kind "font", never an empty or partial outline.
 func runCharstring(f as Font, ctx as Cff, gid as int) {
     def b as bytes init $f.data;
     if ($gid >= cffIndexCount($b, $ctx.charStrings)) {
-        return [];
+        csFail("for glyph " + convert.toString($gid) + " is past the CharStrings INDEX");
     }
     def csRange as list of int init cffIndexEntry($b, $ctx.charStrings, $gid);
     # Read subr entries on demand (O(1) each) rather than materialising the whole
@@ -403,6 +431,11 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
         def fend as int init $frames[$ti][0];
         def pos as int init $frames[$ti][1];
         if ($pos >= $fend) {
+            # A subroutine may end without `return`; the glyph's own charstring
+            # must end with endchar.
+            if ($ti == 0) {
+                csFail("ends without endchar");
+            }
             $frames = $frames[..$ti];
             continue;
         }
@@ -435,11 +468,15 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
 
         # --- operators ---
         def ns as int init len($stack);
+        if (not $open and isDrawOp($b, $pos)) {
+            csFail("draws before its first moveto");
+        }
         if ($b0 == 1 or $b0 == 3 or $b0 == 18 or $b0 == 23) {
             # hstem / vstem / hstemhm / vstemhm
             if (not $haveWidth and ($ns % 2) == 1) {
                 $stack = $stack[1..$ns];
             }
+            csArgs("hstem / vstem", len($stack), len($stack) >= 2 and (len($stack) % 2) == 0);
             $haveWidth = true;
             $nStems = $nStems + len($stack) // 2;
             $stack = [];
@@ -449,6 +486,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             if (not $haveWidth and ($ns % 2) == 1) {
                 $stack = $stack[1..$ns];
             }
+            csArgs("hintmask", len($stack), (len($stack) % 2) == 0);
             $haveWidth = true;
             $nStems = $nStems + len($stack) // 2;
             $stack = [];
@@ -459,6 +497,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             if (not $haveWidth and len($a) > 2) {
                 $a = $a[1..];
             }
+            csArgs("rmoveto", len($a), len($a) == 2);
             $haveWidth = true;
             if ($open) {
                 $contours[] = $cur;
@@ -476,6 +515,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             if (not $haveWidth and len($a) > 1) {
                 $a = $a[1..];
             }
+            csArgs("hmoveto / vmoveto", len($a), len($a) == 1);
             $haveWidth = true;
             if ($open) {
                 $contours[] = $cur;
@@ -492,6 +532,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 5) {
             # rlineto
+            csArgs("rlineto", $ns, $ns >= 2 and ($ns % 2) == 0);
             def i as int init 0;
             while ($i + 2 <= len($stack)) {
                 $x = $x + $stack[$i];
@@ -503,6 +544,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 6 or $b0 == 7) {
             # hlineto / vlineto: alternating lines
+            csArgs("hlineto / vlineto", $ns, $ns >= 1);
             def horiz as bool init $b0 == 6;
             def i as int init 0;
             while ($i < len($stack)) {
@@ -519,6 +561,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 8) {
             # rrcurveto
+            csArgs("rrcurveto", $ns, $ns >= 6 and ($ns % 6) == 0);
             def i as int init 0;
             while ($i + 6 <= len($stack)) {
                 def c1x as int init $x + $stack[$i];
@@ -534,6 +577,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 24) {
             # rcurveline: curves then a final line
+            csArgs("rcurveline", $ns, $ns >= 8 and (($ns - 2) % 6) == 0);
             def i as int init 0;
             while ($i + 6 <= len($stack) - 2) {
                 def c1x as int init $x + $stack[$i];
@@ -552,6 +596,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 25) {
             # rlinecurve: lines then a final curve
+            csArgs("rlinecurve", $ns, $ns >= 8 and (($ns - 6) % 2) == 0);
             def i as int init 0;
             while ($i + 2 <= len($stack) - 6) {
                 $x = $x + $stack[$i];
@@ -570,6 +615,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 26 or $b0 == 27) {
             # vvcurveto (26) / hhcurveto (27)
+            csArgs("vvcurveto / hhcurveto", $ns, $ns >= 4 and ($ns % 4) <= 1);
             def i as int init 0;
             def d1 as int init 0;
             if ((len($stack) % 4) == 1) {
@@ -603,6 +649,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 30 or $b0 == 31) {
             # vhcurveto (30) / hvcurveto (31): alternating curves
+            csArgs("vhcurveto / hvcurveto", $ns, $ns >= 4 and ($ns % 4) <= 1);
             def horiz as bool init $b0 == 31;
             def i as int init 0;
             def n as int init len($stack);
@@ -643,6 +690,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             $frames[$ti][1] = $pos + 1;
         } elseif ($b0 == 10 or $b0 == 29) {
             # callsubr (local) / callgsubr (global)
+            csArgs("callsubr", $ns, $ns >= 1);
             def idx as int init $stack[len($stack) - 1];
             $stack = $stack[..len($stack) - 1];
             $frames[$ti][1] = $pos + 1;
@@ -655,29 +703,45 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
                 $bias = $gBias;
             }
             def si as int init $idx + $bias;
-            if ($si >= 0 and $si < $subCount) {
-                # Bound subroutine nesting: the Type2 limit is 10, so a chain far
-                # past that is a malformed (or hostile) font trying to make the
-                # frame stack grow without end. Reject rather than hang.
-                if (len($frames) >= 64) {
-                    throw Error{
-                        kind: "limit",
-                        message: "font.glyph: charstring subroutine nesting too deep"
-                    };
-                }
-                def r as list of int init cffIndexEntry($b, $subOff, $si);
-                $frames[] = [$r[1], $r[0]];
+            if ($si < 0 or $si >= $subCount) {
+                csFail("calls subroutine " + convert.toString($idx) + ", which does not exist");
             }
+            # Bound subroutine nesting: the Type2 limit is 10, so a chain far
+            # past that is a malformed (or hostile) font trying to make the
+            # frame stack grow without end. Reject rather than hang.
+            if (len($frames) >= 64) {
+                throw Error{
+                    kind: "limit",
+                    message: "font.glyph: charstring subroutine nesting too deep"
+                };
+            }
+            def r as list of int init cffIndexEntry($b, $subOff, $si);
+            $frames[] = [$r[1], $r[0]];
         } elseif ($b0 == 11) {
             # return
             $frames = $frames[..$ti];
         } elseif ($b0 == 14) {
-            # endchar (widths / seac ignored - outlines only)
+            # endchar: an optional width; four more arguments are seac, the
+            # Type 1 accented-glyph composition, which is not supported.
+            def n as int init $ns;
+            if (not $haveWidth and ($n == 1 or $n == 5)) {
+                $n = $n - 1;
+            }
+            if ($n == 4) {
+                csFail("uses seac (accented-glyph composition), which is not supported");
+            }
+            csArgs("endchar", $n, $n == 0);
             $done = true;
         } elseif ($b0 == 12) {
             # escape operators: flex family produce two curves
             def op2 as int init $b[$pos + 1];
             $frames[$ti][1] = $pos + 2;
+            if ($op2 < 34 or $op2 > 37) {
+                csFail("uses escape operator 12 " + convert.toString($op2) +
+                    ", an arithmetic or reserved operator, which is not supported");
+            }
+            def want as list of int init [7, 13, 9, 11];
+            csArgs("flex", $ns, $ns == $want[$op2 - 34]);
             if ($op2 == 34) {
                 # hflex
                 def c1x as int init $x + $stack[0];
@@ -745,7 +809,7 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
                 def dx as int init 0;
                 def dy as int init 0;
                 def k as int init 0;
-                while ($k < 11) {
+                while ($k < 10) {
                     if (($k % 2) == 0) {
                         $dx = $dx + $stack[$k];
                     } else {
@@ -764,9 +828,8 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
             }
             $stack = [];
         } else {
-            # any other operator: clear the stack and move on
-            $stack = [];
-            $frames[$ti][1] = $pos + 1;
+            # 0, 2, 9, 13, 15, 16, 17 are reserved
+            csFail("uses reserved operator " + convert.toString($b0));
         }
     } until (false);
 

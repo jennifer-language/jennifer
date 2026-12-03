@@ -31,9 +31,9 @@ Runnable: [`examples/modules/font_demo.j`](https://github.com/jennifer-language/
 | `font.parse(b)` | `Font` | Parse a font from `bytes` (`.ttf` or `.otf`). |
 | `font.open(path)` | `Font` | Read a font file and parse it. |
 | `font.unitsPerEm(f)` | `int` | The em-square size - the coordinate scale of every metric and outline. |
-| `font.name(f)` | `string` | The font family name. |
+| `font.name(f)` | `string` | The font family name (name ID 1: Windows Unicode, else the Unicode platform, else Windows symbol, else Mac Roman; `""` when none). |
 | `font.advance(f, codepoint)` | `int` | The horizontal advance width of a codepoint's glyph, in font units. |
-| `font.kern(f, left, right)` | `int` | The `kern`-table pair adjustment between two codepoints (0 when absent). |
+| `font.kern(f, left, right)` | `int` | The `kern`-table pair adjustment between two codepoints (0 when absent): format-0 subtables that kern horizontally; cross-stream and minimum-value subtables are skipped, an override subtable replaces the sum. |
 | `font.ascender(f)` | `int` | Typographic ascender (OS/2 `sTypoAscender`, else hhea). |
 | `font.descender(f)` | `int` | Typographic descender (negative). |
 | `font.lineGap(f)` | `int` | Typographic line gap (line height = ascender - descender + lineGap). |
@@ -43,14 +43,17 @@ Runnable: [`examples/modules/font_demo.j`](https://github.com/jennifer-language/
 | `font.glyph(f, codepoint)` | `Glyph` | The raw outline: contours of on / off-curve points, advance, and bounding box. |
 | `font.glyphId(f, codepoint)` | `int` | The glyph id the character map gives a codepoint (`0`, `.notdef`, when the font lacks it) - what a PDF embeds under Identity encoding. |
 | `font.glyphIds(f, codepoints)` | `list of int` | `glyphId` for a whole `list of int` in one call; faster than a loop for a long text. |
-| `font.advanceGid(f, gid)` | `int` | The advance width of a glyph id, in font units (for a PDF `W` widths array). |
+| `font.advanceGid(f, gid)` | `int` | The advance width of a glyph id, in font units (for a PDF `W` widths array). A glyph id outside `0..numGlyphs-1` throws kind `"font"`. |
 | `font.advances(f, gids)` | `list of int` | `advanceGid` for a whole `list of int` of glyph ids in one call; faster than a loop for a long text. |
 | `font.numGlyphs(f)` | `int` | The number of glyphs in the font. |
 | `font.isCff(f)` | `bool` | Whether the outlines are CFF / PostScript (an OpenType `OTTO` font) rather than TrueType `glyf`. |
 | `font.bbox(f)` | `list of int` | The font bounding box `[xMin, yMin, xMax, yMax]` in font units (for a PDF `FontBBox`). |
 | `font.data(f)` | `bytes` | The raw font file bytes as parsed (for embedding the font program, e.g. a PDF `FontFile2`). |
 
-A codepoint the font lacks maps to glyph 0 (`.notdef`). A character map that
+The character map is a Unicode subtable in format 4 or 12 (Windows or Unicode
+platform); format 12 is preferred, since format 4 covers only the BMP. A font
+with neither is refused at `parse`. A codepoint the font lacks maps to glyph 0
+(`.notdef`). A character map that
 gives a codepoint a glyph id past `numGlyphs` is a malformed font: the lookup
 (`glyphId`, `glyphIds`, `advance`, `glyph`, `glyphPath`, `kern`) throws kind
 `"font"`.
@@ -116,19 +119,31 @@ io.printf("pen after A: %d units\n", $x);
 ## Scope
 
 **In:** TrueType `glyf` and OpenType `CFF ` outlines (including CID-keyed CJK
-fonts, subroutines, and the flex operators), `cmap` formats 4 and 12, `hmtx`
-advances, OS/2 vertical metrics, and legacy `kern`-table pair kerning. **Out:**
-kerning / shaping from `GPOS` / `GSUB` (modern fonts put kerning there; the
-legacy `kern` table is read), hinting, colour / emoji tables, `CFF2` and
-variable-font axes.
+fonts, subroutines, and the flex operators), composite glyphs placed by offset
+or by matched points, `cmap` formats 4 and 12, `hmtx` advances, OS/2 vertical
+metrics, and legacy `kern`-table pair kerning. **Out:** kerning / shaping from
+`GPOS` / `GSUB` (modern fonts put kerning there; the legacy `kern` table is
+read), hinting, colour / emoji tables, `CFF2` and variable-font axes, font
+collections (`.ttc`), and in CFF charstrings the arithmetic operators and
+`seac` (Type 1 accented-glyph composition): a glyph that uses one throws kind
+`"font"` rather than drawing a wrong or empty outline.
 
-A hostile font cannot hang the outliner: charstring subroutine recursion is
-bounded (a runaway self-call raises a catchable kind `"limit"` error, not an
-infinite loop), the composite-glyph depth and total component count are capped
-(kind `"limit"` too), and every table loop is finite. A malformed font - a bad offset, a truncated table -
-fails with `Error{kind: "font"}` from `parse` or from the accessor that reads the
-bad part (`glyph`, `glyphPath`, `advance`, `glyphIds`, `kern`, ...), never with a
-generic runtime fault.
+A hostile font cannot hang the outliner. Charstring subroutine nesting and total
+operations are bounded, as are a composite glyph's depth, its total component
+count and the points it assembles (100,000); each raises a catchable kind
+`"limit"` error. Every table loop is finite.
+
+Malformed input is an error, never a best guess. `parse` checks the table
+directory (every table inside the file, none twice), the lengths of the tables
+it reads, `indexToLocFormat`, the chosen `cmap` subtable, the `kern` subtables
+and the family name record. The accessors check what they reach: a glyph id
+outside the font, a `loca` range outside `glyf`, a component past the last
+glyph or a matched point that does not exist, and in a charstring an operator
+with the wrong number of arguments, drawing before the first moveto, a call to
+a missing subroutine, a reserved operator or a missing `endchar`. Each fails
+with `Error{kind: "font"}` from `parse` or from the accessor that reads the bad
+part (`glyph`, `glyphPath`, `advance`, `advances`, `glyphIds`, `kern`, ...),
+never with a generic runtime fault or a silently empty glyph.
 
 The tests parse tiny committed fixtures
 (`modules/testdata/font_fixture.ttf` and `font_fixture_cff.otf`, regenerable with

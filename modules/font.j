@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled SFNT font parser: its glyph decoder legitimately runs past the
 # L201 statement-count limit. Every other lint check stays active.
@@ -116,6 +116,7 @@ export def struct Glyph {
  * @field numHMetrics {int} the number of long horizontal metrics
  * @field loca {int} the loca table offset
  * @field glyf {int} the glyf table offset
+ * @field glyfLen {int} the glyf table length in bytes
  * @field hmtx {int} the hmtx table offset
  * @field cmapSub {int} the chosen cmap subtable offset
  * @field cmapFmt {int} the chosen cmap subtable format (4 or 12)
@@ -140,6 +141,7 @@ export def struct Font {
     numHMetrics as int,
     loca as int,
     glyf as int,
+    glyfLen as int,
     hmtx as int,
     cmapSub as int,
     cmapFmt as int,
@@ -165,10 +167,12 @@ export def struct Font {
  * @param b {bytes} the font file contents
  * @return {Font} the parsed font
  * @throws {Error} kind "font" on a malformed font: an unrecognised container,
- *   a missing table, unitsPerEm outside 16..16384, or numHMetrics outside
- *   1..numGlyphs
+ *   a missing, repeated, truncated or out-of-file table, unitsPerEm outside
+ *   16..16384, numHMetrics outside 1..numGlyphs, an indexToLocFormat other than
+ *   0 / 1, no Unicode cmap subtable in format 4 or 12, a malformed kern table
+ *   or family name
  */
-export func parse(b as bytes) {
+export func parse(b as bytes) as Font {
     # parse walks attacker-shaped bytes: a bogus table count or offset can index
     # past the buffer deep in a reader (cmap, name, metrics, loca / glyf) and
     # surface as kind "runtime" (a bytes-index fault or an invalid-UTF-8 decode).
@@ -207,17 +211,36 @@ func parseFont(b as bytes) {
         throw Error{kind: "font", message: "font.parse: too short to be a font"};
     }
     def version as int init ulong($b, 0);
-    # 0x00010000 / "true" / "ttcf" are TrueType-outline SFNTs; "OTTO" carries CFF
-    # (PostScript) outlines.
+    # 0x00010000 / "true" are TrueType-outline SFNTs; "OTTO" carries CFF
+    # (PostScript) outlines. A collection ("ttcf") is not read.
     def isCff as bool init $version == 1330926671; # "OTTO"
     if (not ($isCff or $version == 65536 or $version == 1953658213)) {
         throw Error{kind: "font", message: "font.parse: unrecognised sfnt version"};
     }
     def numTables as int init ushort($b, 4);
+    if (12 + $numTables * 16 > len($b)) {
+        throw Error{kind: "font", message: "font.parse: the table directory runs past the end"};
+    }
+    # Offsets and lengths of every table; a table must lie inside the file and
+    # appear once.
     def tables as map of string to int init {};
+    def lengths as map of string to int init {};
     for (def i in 0..$numTables) {
         def rec as int init 12 + $i * 16;
-        $tables[tag($b, $rec)] = ulong($b, $rec + 8);
+        def name as string init tag($b, $rec);
+        if (maps.has($tables, $name)) {
+            throw Error{kind: "font", message: "font.parse: table '" + $name + "' appears twice"};
+        }
+        def off as int init ulong($b, $rec + 8);
+        def length as int init ulong($b, $rec + 12);
+        if ($off + $length > len($b)) {
+            throw Error{
+                kind: "font",
+                message: "font.parse: table '" + $name + "' runs past the end of the file"
+            };
+        }
+        $tables[$name] = $off;
+        $lengths[$name] = $length;
     }
     requireTable($tables, "head");
     requireTable($tables, "maxp");
@@ -237,9 +260,20 @@ func parseFont(b as bytes) {
         $glyfOff = $tables["glyf"];
     }
 
+    requireLength($lengths, "head", 54);
+    requireLength($lengths, "maxp", 6);
+    requireLength($lengths, "hhea", 36);
     def head as int init $tables["head"];
     def upem as int init ushort($b, $head + 18);
-    def longLoca as bool init sshort($b, $head + 50) == 1;
+    def locFormat as int init sshort($b, $head + 50);
+    if ($locFormat != 0 and $locFormat != 1) {
+        throw Error{
+            kind: "font",
+            message: "font.parse: indexToLocFormat " + convert.toString($locFormat) +
+                " is neither 0 nor 1"
+        };
+    }
+    def longLoca as bool init $locFormat == 1;
     def numGlyphs as int init ushort($b, $tables["maxp"] + 4);
     def numHMetrics as int init ushort($b, $tables["hhea"] + 34);
     # The OpenType spec allows unitsPerEm 16..16384; 0 would divide every
@@ -260,11 +294,23 @@ func parseFont(b as bytes) {
         };
     }
 
-    def chosen as list of int init pickCmap($b, $tables["cmap"]);
-    def vm as list of int init verticalMetrics($b, $tables);
+    requireLength($lengths, "hmtx", $numHMetrics * 4 + ($numGlyphs - $numHMetrics) * 2);
+    def glyfLen as int init 0;
+    if (not $isCff) {
+        def locaEntry as int init 2;
+        if ($longLoca) {
+            $locaEntry = 4;
+        }
+        requireLength($lengths, "loca", ($numGlyphs + 1) * $locaEntry);
+        $glyfLen = $lengths["glyf"];
+    }
+
+    def chosen as list of int init pickCmap($b, $tables["cmap"], $lengths["cmap"]);
+    def vm as list of int init verticalMetrics($b, $tables, $lengths);
     def kernOff as int init 0;
     if (maps.has($tables, "kern")) {
         $kernOff = $tables["kern"];
+        checkKern($b, $kernOff, $lengths["kern"]);
     }
 
     return Font{
@@ -275,10 +321,11 @@ func parseFont(b as bytes) {
         numHMetrics: $numHMetrics,
         loca: $locaOff,
         glyf: $glyfOff,
+        glyfLen: $glyfLen,
         hmtx: $tables["hmtx"],
         cmapSub: $chosen[0],
         cmapFmt: $chosen[1],
-        family: readFamily($b, $tables),
+        family: readFamily($b, $tables, $lengths),
         ascender: $vm[0],
         descender: $vm[1],
         lineGap: $vm[2],
@@ -296,7 +343,7 @@ func parseFont(b as bytes) {
 # verticalMetrics returns [ascender, descender, lineGap, capHeight, xHeight]. The
 # ascender / descender / lineGap come from OS/2 sTypo* when the OS/2 table is
 # present (else the hhea values); capHeight / xHeight need OS/2 version 2+.
-func verticalMetrics(b as bytes, tables as map of string to int) {
+func verticalMetrics(b as bytes, tables as map of string to int, lengths as map of string to int) {
     def hhea as int init $tables["hhea"];
     def asc as int init sshort($b, $hhea + 4);
     def desc as int init sshort($b, $hhea + 6);
@@ -305,7 +352,11 @@ func verticalMetrics(b as bytes, tables as map of string to int) {
     def xh as int init 0;
     if (maps.has($tables, "OS/2")) {
         def os2 as int init $tables["OS/2"];
+        requireLength($lengths, "OS/2", 78);
         def ver as int init ushort($b, $os2);
+        if ($ver >= 2) {
+            requireLength($lengths, "OS/2", 96);
+        }
         $asc = sshort($b, $os2 + 68);
         $desc = sshort($b, $os2 + 70);
         $gap = sshort($b, $os2 + 72);
@@ -323,46 +374,92 @@ func requireTable(tables as map of string to int, name as string) {
     }
 }
 
+# requireLength throws kind "font" when table `name` is shorter than `need`
+# bytes: its fields would be read from the next table.
+func requireLength(lengths as map of string to int, name as string, need as int) {
+    if ($lengths[$name] < $need) {
+        throw Error{
+            kind: "font",
+            message: "font.parse: table '" + $name + "' is " + convert.toString($lengths[$name]) +
+                " bytes, shorter than the " + convert.toString($need) + " it needs"
+        };
+    }
+}
+
 /**
  * Load and parse a font from a file path.
- * @param path {string} the .ttf file path
+ * @param path {string} the .ttf / .otf file path
  * @return {Font} the parsed font
  * @throws {Error} on a read or parse error
  */
-export func open(path as string) {
+export func open(path as string) as Font {
     return parse(fs.readBytes($path));
 }
 
 # ---- cmap ----
 
 # pickCmap chooses the best Unicode subtable and returns [absOffset, format].
-# Preference: Windows format 12 (3,10) > Windows format 4 (3,1) > Unicode (0,*).
-func pickCmap(b as bytes, cmap as int) {
+# Only formats 4 and 12 are read, on the Unicode platform (0) or Windows Unicode
+# (3,1 / 3,10). Format 12 covers more than the BMP, so it wins over format 4;
+# between equals, Windows wins over the Unicode platform. Other subtables (a
+# format-14 variation table, Mac encodings) are skipped; a font with no readable
+# one is refused rather than mapping every codepoint to .notdef.
+func pickCmap(b as bytes, cmap as int, cmapLen as int) {
+    if ($cmapLen < 4) {
+        throw Error{kind: "font", message: "font.parse: cmap table too short"};
+    }
     def n as int init ushort($b, $cmap + 2);
+    if (4 + $n * 8 > $cmapLen) {
+        throw Error{kind: "font", message: "font.parse: cmap encoding records run past the table"};
+    }
     def best as int init -1;
     def bestScore as int init -1;
     for (def i in 0..$n) {
         def rec as int init $cmap + 4 + $i * 8;
         def plat as int init ushort($b, $rec);
         def enc as int init ushort($b, $rec + 2);
-        def sub as int init $cmap + ulong($b, $rec + 4);
-        def score as int init -1;
-        if ($plat == 3 and $enc == 10) {
-            $score = 4;
-        } elseif ($plat == 3 and $enc == 1) {
-            $score = 3;
-        } elseif ($plat == 0) {
-            $score = 2;
+        def rel as int init ulong($b, $rec + 4);
+        if ($rel + 2 > $cmapLen) {
+            throw Error{
+                kind: "font",
+                message: "font.parse: a cmap subtable lies outside the table"
+            };
         }
-        if ($score > $bestScore) {
-            $bestScore = $score;
-            $best = $sub;
+        def fmt as int init ushort($b, $cmap + $rel);
+        def unicode as bool init $plat == 0 or ($plat == 3 and ($enc == 1 or $enc == 10));
+        if ($unicode and ($fmt == 4 or $fmt == 12)) {
+            def score as int init 0;
+            if ($fmt == 12) {
+                $score = 2;
+            }
+            if ($plat == 3) {
+                $score = $score + 1;
+            }
+            if ($score > $bestScore) {
+                $bestScore = $score;
+                $best = $cmap + $rel;
+            }
         }
     }
     if ($best < 0) {
-        throw Error{kind: "font", message: "font.parse: no supported (Unicode) cmap subtable"};
+        throw Error{
+            kind: "font",
+            message: "font.parse: no Unicode cmap subtable in format 4 or 12"
+        };
     }
-    return [$best, ushort($b, $best)];
+    def fmt as int init ushort($b, $best);
+    def end as int init $cmap + $cmapLen;
+    if ($fmt == 4) {
+        def segBytes as int init ushort($b, $best + 6);
+        if ($segBytes == 0 or ($segBytes % 2) != 0 or $best + 16 + 4 * $segBytes > $end) {
+            throw Error{kind: "font", message: "font.parse: malformed format-4 cmap subtable"};
+        }
+    } else {
+        if ($best + 16 > $end or $best + 16 + 12 * ulong($b, $best + 12) > $end) {
+            throw Error{kind: "font", message: "font.parse: malformed format-12 cmap subtable"};
+        }
+    }
+    return [$best, $fmt];
 }
 
 # glyphIndex maps a codepoint to a glyph id via the chosen cmap subtable.
@@ -470,7 +567,7 @@ func coverageLookup(b as bytes, sub as int, cp as int) {
  * @param f {Font} the font
  * @return {int} units per em
  */
-export func unitsPerEm(f as Font) {
+export func unitsPerEm(f as Font) as int {
     return $f.unitsPerEm;
 }
 
@@ -479,7 +576,7 @@ export func unitsPerEm(f as Font) {
  * @param f {Font} the font
  * @return {string} the family name
  */
-export func name(f as Font) {
+export func name(f as Font) as string {
     return $f.family;
 }
 
@@ -489,7 +586,7 @@ export func name(f as Font) {
  * @param f {Font} the font
  * @return {int} the ascender
  */
-export func ascender(f as Font) {
+export func ascender(f as Font) as int {
     return $f.ascender;
 }
 
@@ -499,7 +596,7 @@ export func ascender(f as Font) {
  * @param f {Font} the font
  * @return {int} the descender
  */
-export func descender(f as Font) {
+export func descender(f as Font) as int {
     return $f.descender;
 }
 
@@ -510,7 +607,7 @@ export func descender(f as Font) {
  * @param f {Font} the font
  * @return {int} the line gap
  */
-export func lineGap(f as Font) {
+export func lineGap(f as Font) as int {
     return $f.lineGap;
 }
 
@@ -520,7 +617,7 @@ export func lineGap(f as Font) {
  * @param f {Font} the font
  * @return {int} the cap height, or 0 when unavailable
  */
-export func capHeight(f as Font) {
+export func capHeight(f as Font) as int {
     return $f.capHeight;
 }
 
@@ -530,12 +627,25 @@ export func capHeight(f as Font) {
  * @param f {Font} the font
  * @return {int} the x-height, or 0 when unavailable
  */
-export func xHeight(f as Font) {
+export func xHeight(f as Font) as int {
     return $f.xHeight;
+}
+
+# checkGlyphId throws kind "font" for a glyph id outside 0..numGlyphs-1, whose
+# advance or outline would be read from unrelated bytes.
+func checkGlyphId(gid as int, numGlyphs as int, where as string) {
+    if ($gid < 0 or $gid >= $numGlyphs) {
+        throw Error{
+            kind: "font",
+            message: $where + ": glyph id " + convert.toString($gid) + " outside 0.." +
+                convert.toString($numGlyphs - 1)
+        };
+    }
 }
 
 # advanceOf reads the horizontal advance of a glyph id from hmtx.
 func advanceOf(f as Font, gid as int) {
+    checkGlyphId($gid, $f.numGlyphs, "font");
     if ($gid < $f.numHMetrics) {
         return ushort($f.data, $f.hmtx + $gid * 4);
     }
@@ -548,7 +658,7 @@ func advanceOf(f as Font, gid as int) {
  * @param cp {int} the Unicode codepoint
  * @return {int} the advance width
  */
-export func advance(f as Font, cp as int) {
+export func advance(f as Font, cp as int) as int {
     try {
         return advanceOf($f, glyphIndex($f, $cp));
     } catch (e) {
@@ -564,7 +674,7 @@ export func advance(f as Font, cp as int) {
  * @param cp {int} the Unicode codepoint
  * @return {int} the glyph id
  */
-export func glyphId(f as Font, cp as int) {
+export func glyphId(f as Font, cp as int) as int {
     try {
         return glyphIndex($f, $cp);
     } catch (e) {
@@ -578,8 +688,9 @@ export func glyphId(f as Font, cp as int) {
  * @param f {Font} the font
  * @param gid {int} the glyph id
  * @return {int} the advance width
+ * @throws {Error} kind "font" for a glyph id outside 0..numGlyphs-1
  */
-export func advanceGid(f as Font, gid as int) {
+export func advanceGid(f as Font, gid as int) as int {
     try {
         return advanceOf($f, $gid);
     } catch (e) {
@@ -597,7 +708,7 @@ export func advanceGid(f as Font, gid as int) {
  * @param cps {list of int} the codepoints
  * @return {list of int} the glyph ids, in order
  */
-export func glyphIds(f as Font, cps as list of int) {
+export func glyphIds(f as Font, cps as list of int) as list of int {
     try {
         # cmapBatch reads the font bytes with direct indexing and inlines the
         # format-4 / format-12 lookups, so the batch makes one call, not one per
@@ -611,8 +722,11 @@ export func glyphIds(f as Font, cps as list of int) {
 # cmapBatch maps a list of codepoints to glyph ids in one pass, indexing the
 # font bytes `d` directly (the format-4 / format-12 lookups inlined, so there is
 # no call per codepoint). Semantics match glyphIndex, the numGlyphs check too.
+# A text repeats few distinct codepoints, so each is looked up once and then
+# read from `seen`: a binary search costs about ten byte reads per step.
 func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list of int) {
     def out as list of int init [];
+    def seen as map of int to int init {};
     if ($fmt == 4) {
         def segBytes as int init ($d[$sub + 6] << 8) | $d[$sub + 7];
         def segCount as int init $segBytes // 2;
@@ -621,6 +735,10 @@ func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list
         def idDeltas as int init $startCodes + $segBytes;
         def idRangeOffsets as int init $idDeltas + $segBytes;
         for (def cp in $cps) {
+            if (maps.has($seen, $cp)) {
+                $out[] = $seen[$cp];
+                continue;
+            }
             def gid as int init 0;
             def i as int init $segCount;
             if ($cp <= 65535) {
@@ -648,11 +766,16 @@ func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list
             if ($gid >= $numGlyphs) {
                 checkGid($gid, $numGlyphs, $cp);
             }
+            $seen[$cp] = $gid;
             $out[] = $gid;
         }
     } elseif ($fmt == 12) {
         def nGroups as int init binary.readUint("be", $d, $sub + 12, 4);
         for (def cp in $cps) {
+            if (maps.has($seen, $cp)) {
+                $out[] = $seen[$cp];
+                continue;
+            }
             def gid as int init 0;
             def lo as int init 0;
             def hi as int init $nGroups - 1;
@@ -673,6 +796,7 @@ func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list
             if ($gid >= $numGlyphs) {
                 checkGid($gid, $numGlyphs, $cp);
             }
+            $seen[$cp] = $gid;
             $out[] = $gid;
         }
     } else {
@@ -690,10 +814,11 @@ func cmapBatch(d as bytes, fmt as int, sub as int, numGlyphs as int, cps as list
  * @param f {Font} the font
  * @param gids {list of int} the glyph ids
  * @return {list of int} the advance widths, in order
+ * @throws {Error} kind "font" for a glyph id outside 0..numGlyphs-1
  */
-export func advances(f as Font, gids as list of int) {
+export func advances(f as Font, gids as list of int) as list of int {
     try {
-        return hmtxBatch($f.data, $f.hmtx, $f.numHMetrics, $gids);
+        return hmtxBatch($f.data, $f.hmtx, $f.numHMetrics, $f.numGlyphs, $gids);
     } catch (e) {
         malformed($e, "font.advances");
     }
@@ -702,9 +827,12 @@ export func advances(f as Font, gids as list of int) {
 # hmtxBatch reads advances for a list of glyph ids in one pass, indexing the font
 # bytes `d` directly so the batch pays a single font copy. Semantics match
 # advanceOf (a gid past numHMetrics shares the last long metric's advance).
-func hmtxBatch(d as bytes, hmtx as int, nh as int, gids as list of int) {
+func hmtxBatch(d as bytes, hmtx as int, nh as int, numGlyphs as int, gids as list of int) {
     def out as list of int init [];
     for (def gid in $gids) {
+        if ($gid < 0 or $gid >= $numGlyphs) {
+            checkGlyphId($gid, $numGlyphs, "font.advances");
+        }
         def g as int init $gid;
         if ($g >= $nh) {
             $g = $nh - 1;
@@ -720,7 +848,7 @@ func hmtxBatch(d as bytes, hmtx as int, nh as int, gids as list of int) {
  * @param f {Font} the font
  * @return {int} the glyph count
  */
-export func numGlyphs(f as Font) {
+export func numGlyphs(f as Font) as int {
     return $f.numGlyphs;
 }
 
@@ -730,7 +858,7 @@ export func numGlyphs(f as Font) {
  * @param f {Font} the font
  * @return {bool} true for a CFF font
  */
-export func isCff(f as Font) {
+export func isCff(f as Font) as bool {
     return $f.cff != 0;
 }
 
@@ -740,7 +868,7 @@ export func isCff(f as Font) {
  * @param f {Font} the font
  * @return {list of int} [xMin, yMin, xMax, yMax]
  */
-export func bbox(f as Font) {
+export func bbox(f as Font) as list of int {
     return [$f.xMin, $f.yMin, $f.xMax, $f.yMax];
 }
 
@@ -750,21 +878,23 @@ export func bbox(f as Font) {
  * @param f {Font} the font
  * @return {bytes} the font file contents
  */
-export func data(f as Font) {
+export func data(f as Font) as bytes {
     return $f.data;
 }
 
 /**
  * The kerning adjustment between two codepoints in font units (negative pulls
- * them closer). Reads the legacy `kern` table (version 0, horizontal format-0
- * subtables); 0 when the font has no `kern` table or no pair entry. Modern fonts
- * carry kerning in GPOS instead, which this does not read.
+ * them closer). Reads the legacy `kern` table (version 0, format-0 subtables
+ * that kern horizontally: not cross-stream, not minimum values; one with the
+ * override bit replaces the sum so far); 0 when the font has no `kern` table
+ * or no pair entry. Modern fonts carry kerning in GPOS instead, which this does
+ * not read.
  * @param f {Font} the font
  * @param left {int} the left codepoint
  * @param right {int} the right codepoint
  * @return {int} the kerning adjustment, or 0
  */
-export func kern(f as Font, left as int, right as int) {
+export func kern(f as Font, left as int, right as int) as int {
     try {
         if ($f.kern == 0) {
             return 0;
@@ -780,8 +910,58 @@ export func kern(f as Font, left as int, right as int) {
     }
 }
 
-# kernPair sums the horizontal format-0 kerning for a glyph pair across the kern
-# table's subtables.
+# kernSubtableSize returns the size of the version-0 kern subtable at `pos`. A
+# format-0 subtable's size follows from its pair count: its 16-bit length field
+# wraps in fonts with more than 10,920 pairs, so that field is only checked to
+# agree modulo 65536. Any other format uses its length field, which must cover
+# at least the 6-byte header.
+func kernSubtableSize(b as bytes, pos as int) {
+    def stLen as int init ushort($b, $pos + 2);
+    def coverage as int init ushort($b, $pos + 4);
+    if (($coverage >> 8) == 0) {
+        def size as int init 14 + 6 * ushort($b, $pos + 6);
+        if (($size % 65536) != $stLen) {
+            throw Error{
+                kind: "font",
+                message: "font.parse: kern subtable length disagrees with its pair count"
+            };
+        }
+        return $size;
+    }
+    if ($stLen < 6) {
+        throw Error{kind: "font", message: "font.parse: kern subtable shorter than its header"};
+    }
+    return $stLen;
+}
+
+# checkKern validates a kern table's structure at parse, so kernPair can walk
+# it: every subtable lies inside the table. An Apple table (version 1.0, a
+# 32-bit version field) is not read and kerns nothing.
+func checkKern(b as bytes, kern as int, kernLen as int) {
+    if ($kernLen < 4) {
+        throw Error{kind: "font", message: "font.parse: kern table too short"};
+    }
+    if (ushort($b, $kern) != 0) {
+        return;
+    }
+    def nTables as int init ushort($b, $kern + 2);
+    def pos as int init $kern + 4;
+    def end as int init $kern + $kernLen;
+    for (def t in 0..$nTables) {
+        if ($pos + 6 > $end) {
+            throw Error{kind: "font", message: "font.parse: kern subtables run past the table"};
+        }
+        $pos = $pos + kernSubtableSize($b, $pos);
+        if ($pos > $end) {
+            throw Error{kind: "font", message: "font.parse: kern subtables run past the table"};
+        }
+    }
+}
+
+# kernPair sums the kerning for a glyph pair across the kern table's format-0
+# subtables that kern horizontally (coverage bit 0 set, minimum bit 1 and
+# cross-stream bit 2 clear). A subtable with the override bit (3) replaces the
+# sum so far when it has the pair. The table was checked by checkKern.
 func kernPair(b as bytes, kern as int, leftGid as int, rightGid as int) {
     if (ushort($b, $kern) != 0) {
         return 0; # Apple 'kern' (version 1.0) layout not supported
@@ -790,14 +970,42 @@ func kernPair(b as bytes, kern as int, leftGid as int, rightGid as int) {
     def pos as int init $kern + 4;
     def total as int init 0;
     for (def t in 0..$nTables) {
-        def stLen as int init ushort($b, $pos + 2);
         def coverage as int init ushort($b, $pos + 4);
-        if (($coverage & 1) != 0 and ($coverage >> 8) == 0) {
-            $total = $total + kernFormatZero($b, $pos + 6, $leftGid, $rightGid);
+        if (($coverage >> 8) == 0 and ($coverage & 7) == 1) {
+            def v as int init kernFormatZero($b, $pos + 6, $leftGid, $rightGid);
+            if (($coverage & 8) != 0) {
+                if (kernHas($b, $pos + 6, $leftGid, $rightGid)) {
+                    $total = $v;
+                }
+            } else {
+                $total = $total + $v;
+            }
         }
-        $pos = $pos + $stLen;
+        $pos = $pos + kernSubtableSize($b, $pos);
     }
     return $total;
+}
+
+# kernHas reports whether a format-0 subtable lists the pair (an override
+# subtable replaces the sum only for pairs it has).
+func kernHas(b as bytes, p as int, leftGid as int, rightGid as int) {
+    def nPairs as int init ushort($b, $p);
+    def key as int init ($leftGid << 16) | $rightGid;
+    def lo as int init 0;
+    def hi as int init $nPairs - 1;
+    while ($lo <= $hi) {
+        def mid as int init ($lo + $hi) // 2;
+        def k as int init binary.readUint("be", $b, $p + 8 + $mid * 6, 4);
+        if ($k == $key) {
+            return true;
+        }
+        if ($k < $key) {
+            $lo = $mid + 1;
+        } else {
+            $hi = $mid - 1;
+        }
+    }
+    return false;
 }
 
 # kernFormatZero binary-searches a format-0 subtable's sorted pair array.
@@ -825,12 +1033,26 @@ func kernFormatZero(b as bytes, p as int, leftGid as int, rightGid as int) {
 
 # ---- loca / glyf ----
 
-# glyfRange returns [start, end] byte offsets of a glyph id within the glyf table.
+# glyfRange returns [start, end] byte offsets of a glyph id within the glyf
+# table. The loca entries must not decrease and must stay inside glyf.
 func glyfRange(f as Font, gid as int) {
+    def r as list of int init [];
     if ($f.longLoca) {
-        return [ulong($f.data, $f.loca + $gid * 4), ulong($f.data, $f.loca + ($gid + 1) * 4)];
+        $r = [ulong($f.data, $f.loca + $gid * 4), ulong($f.data, $f.loca + ($gid + 1) * 4)];
+    } else {
+        $r = [
+            ushort($f.data, $f.loca + $gid * 2) * 2,
+            ushort($f.data, $f.loca + ($gid + 1) * 2) * 2
+        ];
     }
-    return [ushort($f.data, $f.loca + $gid * 2) * 2, ushort($f.data, $f.loca + ($gid + 1) * 2) * 2];
+    if ($r[1] < $r[0] or $r[1] > $f.glyfLen) {
+        throw Error{
+            kind: "font",
+            message: "font.glyph: loca range of glyph " + convert.toString($gid) +
+                " lies outside glyf"
+        };
+    }
+    return $r;
 }
 
 /**
@@ -841,7 +1063,7 @@ func glyfRange(f as Font, gid as int) {
  * @param cp {int} the Unicode codepoint
  * @return {Glyph} the glyph outline
  */
-export func glyph(f as Font, cp as int) {
+export func glyph(f as Font, cp as int) as Glyph {
     try {
         def gid as int init glyphIndex($f, $cp);
         return glyphById($f, $gid, 0);
@@ -858,16 +1080,25 @@ export func glyph(f as Font, cp as int) {
 # use a handful of components a few levels deep, far under this.
 def const COMPOSITE_BUDGET as int init 1024;
 
+# The most points one composite glyph may assemble. The component budget alone
+# does not bound the output: 16 references to one 65,535-point simple glyph
+# (a 1 KB file) are 1M points, 800 MB and 10 s. A simple glyph holds at most
+# 65,536 points by its format; a real composite is a few components of a few
+# hundred.
+def const MAX_GLYPH_POINTS as int init 100000;
+
 # DecodeResult / CompResult thread the remaining component budget back out of the
 # recursion alongside the decoded value (Jennifer is value-semantic, so a shared
-# mutable counter is not available).
+# mutable counter is not available). `advance` is the component's advance when it
+# carries USE_MY_METRICS, else -1.
 def struct DecodeResult {
     glyph as Glyph,
     budget as int
 };
 def struct CompResult {
     contours as list of Contour,
-    budget as int
+    budget as int,
+    advance as int
 };
 
 # glyphById decodes glyph `gid`. `depth` guards composite nesting; a fresh
@@ -903,6 +1134,9 @@ func decodeGlyphB(f as Font, gid as int, depth as int, budget as int) {
     def yMax as int init sshort($f.data, $g + 8);
     if ($numContours < 0) {
         def cr as CompResult init compositeB($f, $g + 10, $depth, $budget);
+        if ($cr.advance >= 0) {
+            $adv = $cr.advance;
+        }
         return DecodeResult{
             glyph: Glyph{
                 advance: $adv,
@@ -1014,14 +1248,29 @@ func simpleGlyph(b as bytes, p as int, numContours as int) {
     return $out;
 }
 
-# compositeB decodes a composite glyph's components, translating (and scaling)
-# each referenced glyph's contours into place. It threads the component budget:
-# each component decrements it and a sub-decode continues from the remainder, so
-# the cumulative component count across the whole recursion is bounded.
+# Composite component flags.
+def const ARGS_ARE_WORDS as int init 0x0001;
+def const ARGS_ARE_XY_VALUES as int init 0x0002;
+def const WE_HAVE_A_SCALE as int init 0x0008;
+def const MORE_COMPONENTS as int init 0x0020;
+def const WE_HAVE_AN_X_AND_Y_SCALE as int init 0x0040;
+def const WE_HAVE_A_TWO_BY_TWO as int init 0x0080;
+def const USE_MY_METRICS as int init 0x0200;
+def const SCALED_COMPONENT_OFFSET as int init 0x0800;
+
+# compositeB decodes a composite glyph's components, transforming each referenced
+# glyph's contours into place. It threads the component budget: each component
+# decrements it and a sub-decode continues from the remainder, so the cumulative
+# component count across the whole recursion is bounded; MAX_GLYPH_POINTS bounds
+# the points assembled. A component is placed by an x/y offset (scaled by its
+# transform with SCALED_COMPONENT_OFFSET) or, without ARGS_ARE_XY_VALUES, by
+# matching one of the points placed so far to one of its own.
 func compositeB(f as Font, p as int, depth as int, budget as int) {
     def out as list of Contour init [];
+    def placed as list of Point init [];
     def pos as int init $p;
     def bud as int init $budget;
+    def metrics as int init -1;
     repeat {
         def flags as int init ushort($f.data, $pos);
         def compGid as int init ushort($f.data, $pos + 2);
@@ -1033,16 +1282,33 @@ func compositeB(f as Font, p as int, depth as int, budget as int) {
                 message: "font.glyph: composite exceeds component budget (malformed / hostile font)"
             };
         }
-        def dx as int init 0;
-        def dy as int init 0;
-        if (($flags & 1) != 0) {
-            # ARG_1_AND_2_ARE_WORDS
-            $dx = sshort($f.data, $pos);
-            $dy = sshort($f.data, $pos + 2);
+        if ($compGid >= $f.numGlyphs) {
+            throw Error{
+                kind: "font",
+                message: "font.glyph: composite component glyph " + convert.toString($compGid) +
+                    " is past the font's " + convert.toString($f.numGlyphs) + " glyphs"
+            };
+        }
+        def arg1 as int init 0;
+        def arg2 as int init 0;
+        def xy as bool init ($flags & ARGS_ARE_XY_VALUES) != 0;
+        if (($flags & ARGS_ARE_WORDS) != 0) {
+            if ($xy) {
+                $arg1 = sshort($f.data, $pos);
+                $arg2 = sshort($f.data, $pos + 2);
+            } else {
+                $arg1 = ushort($f.data, $pos);
+                $arg2 = ushort($f.data, $pos + 2);
+            }
             $pos = $pos + 4;
         } else {
-            $dx = sbyte($f.data, $pos);
-            $dy = sbyte($f.data, $pos + 1);
+            if ($xy) {
+                $arg1 = sbyte($f.data, $pos);
+                $arg2 = sbyte($f.data, $pos + 1);
+            } else {
+                $arg1 = ubyte($f.data, $pos);
+                $arg2 = ubyte($f.data, $pos + 1);
+            }
             $pos = $pos + 2;
         }
         # transform matrix (F2Dot14), default identity
@@ -1050,18 +1316,15 @@ func compositeB(f as Font, p as int, depth as int, budget as int) {
         def bb as float init 0.0;
         def cc as float init 0.0;
         def d as float init 1.0;
-        if (($flags & 8) != 0) {
-            # WE_HAVE_A_SCALE
+        if (($flags & WE_HAVE_A_SCALE) != 0) {
             $a = scaleAt($f.data, $pos);
             $d = $a;
             $pos = $pos + 2;
-        } elseif (($flags & 64) != 0) {
-            # WE_HAVE_AN_X_AND_Y_SCALE
+        } elseif (($flags & WE_HAVE_AN_X_AND_Y_SCALE) != 0) {
             $a = scaleAt($f.data, $pos);
             $d = scaleAt($f.data, $pos + 2);
             $pos = $pos + 4;
-        } elseif (($flags & 128) != 0) {
-            # WE_HAVE_A_TWO_BY_TWO
+        } elseif (($flags & WE_HAVE_A_TWO_BY_TWO) != 0) {
             $a = scaleAt($f.data, $pos);
             $bb = scaleAt($f.data, $pos + 2);
             $cc = scaleAt($f.data, $pos + 4);
@@ -1071,23 +1334,64 @@ func compositeB(f as Font, p as int, depth as int, budget as int) {
         def subr as DecodeResult init decodeGlyphB($f, $compGid, $depth + 1, $bud);
         $bud = $subr.budget;
         def sub as Glyph init $subr.glyph;
+        if (($flags & USE_MY_METRICS) != 0) {
+            $metrics = $sub.advance;
+        }
+        # The component's points, transformed but not yet moved.
+        def comp as list of Contour init [];
+        def compPts as list of Point init [];
         for (def subc in $sub.contours) {
-            def src as list of Point init $subc.points;
             def moved as list of Point init [];
-            for (def sp in $src) {
-                def px as int init $sp.x;
-                def py as int init $sp.y;
-                def nx as int init round($a * $px + $cc * $py) + $dx;
-                def ny as int init round($bb * $px + $d * $py) + $dy;
-                $moved[] = Point{x: $nx, y: $ny, onCurve: $sp.onCurve};
+            for (def sp in $subc.points) {
+                def q as Point init Point{
+                    x: round($a * $sp.x + $cc * $sp.y),
+                    y: round($bb * $sp.x + $d * $sp.y),
+                    onCurve: $sp.onCurve
+                };
+                $moved[] = $q;
+                $compPts[] = $q;
+            }
+            $comp[] = Contour{points: $moved};
+        }
+        def dx as int init $arg1;
+        def dy as int init $arg2;
+        if (not $xy) {
+            if ($arg1 >= len($placed) or $arg2 >= len($compPts)) {
+                throw Error{
+                    kind: "font",
+                    message: "font.glyph: composite matches point " + convert.toString($arg1) +
+                        " to " +
+                        convert.toString($arg2) + ", past the points there are"
+                };
+            }
+            $dx = $placed[$arg1].x - $compPts[$arg2].x;
+            $dy = $placed[$arg1].y - $compPts[$arg2].y;
+        } elseif (($flags & SCALED_COMPONENT_OFFSET) != 0) {
+            $dx = round($a * $arg1 + $cc * $arg2);
+            $dy = round($bb * $arg1 + $d * $arg2);
+        }
+        if (len($placed) + len($compPts) > MAX_GLYPH_POINTS) {
+            throw Error{
+                kind: "limit",
+                message: "font.glyph: composite assembles more than " +
+                    convert.toString(MAX_GLYPH_POINTS) +
+                    " points (malformed / hostile font)"
+            };
+        }
+        for (def ct in $comp) {
+            def moved as list of Point init [];
+            for (def q in $ct.points) {
+                def m as Point init Point{x: $q.x + $dx, y: $q.y + $dy, onCurve: $q.onCurve};
+                $moved[] = $m;
+                $placed[] = $m;
             }
             $out[] = Contour{points: $moved};
         }
-        if (($flags & 32) == 0) {
+        if (($flags & MORE_COMPONENTS) == 0) {
             break;
         }
     } until (false);
-    return CompResult{contours: $out, budget: $bud};
+    return CompResult{contours: $out, budget: $bud, advance: $metrics};
 }
 
 func scaleAt(b as bytes, o as int) {
@@ -1110,7 +1414,7 @@ func round(v as float) {
  * @param cp {int} the Unicode codepoint
  * @return {string} the SVG path data
  */
-export func glyphPath(f as Font, cp as int) {
+export func glyphPath(f as Font, cp as int) as string {
     try {
         if ($f.cff != 0) {
             return cffGlyphPath($f, glyphIndex($f, $cp));
@@ -1198,72 +1502,107 @@ func contourPath(pts as list of Point) {
 
 # ---- name ----
 
-# readFamily reads name ID 1 (family), preferring a Windows UTF-16BE record.
-func readFamily(b as bytes, tables as map of string to int) {
+# readFamily reads name ID 1 (family). The record is chosen first and only it
+# is decoded: Windows Unicode (3,1 / 3,10), else the Unicode platform (0), else
+# Windows symbol (3,0), all UTF-16BE; else Mac Roman (1,0). Other encodings are
+# skipped; a font with none of these has no family name ("").
+func readFamily(b as bytes, tables as map of string to int, lengths as map of string to int) {
     if (not maps.has($tables, "name")) {
         return "";
     }
     def nm as int init $tables["name"];
+    def nameLen as int init $lengths["name"];
+    if ($nameLen < 6) {
+        throw Error{kind: "font", message: "font.parse: name table too short"};
+    }
     def count as int init ushort($b, $nm + 2);
     def storage as int init $nm + ushort($b, $nm + 4);
-    def best as string init "";
-    def bestScore as int init -1;
+    if (6 + $count * 12 > $nameLen) {
+        throw Error{kind: "font", message: "font.parse: name records run past the table"};
+    }
+    def best as int init -1;
+    def bestScore as int init 0;
     for (def i in 0..$count) {
         def rec as int init $nm + 6 + $i * 12;
-        def plat as int init ushort($b, $rec);
-        def nameId as int init ushort($b, $rec + 6);
-        if ($nameId == 1) {
-            def sLen as int init ushort($b, $rec + 8);
-            def sOff as int init $storage + ushort($b, $rec + 10);
-            def score as int init 0;
-            def value as string init "";
-            if ($plat == 3 or $plat == 0) {
-                $score = 2;
-                $value = decodeWide($b, $sOff, $sLen);
-            } else {
-                $score = 1;
-                $value = decodeAscii($b, $sOff, $sLen);
-            }
+        if (ushort($b, $rec + 6) == 1) {
+            def score as int init nameScore(ushort($b, $rec), ushort($b, $rec + 2));
             if ($score > $bestScore) {
                 $bestScore = $score;
-                $best = $value;
+                $best = $rec;
             }
         }
     }
-    return $best;
-}
-
-func decodeWide(b as bytes, off as int, length as int) {
-    def out as bytes;
-    def i as int init 0;
-    repeat {
-        if ($i + 1 >= $length) {
-            break;
-        }
-        def hi as int init $b[$off + $i];
-        def lo as int init $b[$off + $i + 1];
-        def cp as int init ($hi << 8) | $lo;
-        # BMP only (family names are); emit UTF-8.
-        $out = appendChar($out, $cp);
-        $i = $i + 2;
-    } until (false);
-    return encoding.decode("utf-8", $out);
-}
-func decodeAscii(b as bytes, off as int, length as int) {
-    if ($length <= 0) {
+    if ($best < 0) {
         return "";
     }
-    return encoding.decode("utf-8", $b[$off..$off + $length]);
+    def sLen as int init ushort($b, $best + 8);
+    def sOff as int init $storage + ushort($b, $best + 10);
+    if ($sOff + $sLen > $nm + $nameLen) {
+        throw Error{kind: "font", message: "font.parse: family name lies outside the name table"};
+    }
+    if ($bestScore == 1) {
+        return encoding.decode("macintosh", $b[$sOff..$sOff + $sLen]);
+    }
+    return decodeUtf16($b, $sOff, $sLen);
 }
-# appendChar returns out with a BMP codepoint's UTF-8 bytes appended.
+
+# nameScore ranks a name record's platform / encoding: 4 Windows Unicode, 3 the
+# Unicode platform, 2 Windows symbol (UTF-16BE too), 1 Mac Roman, 0 unreadable.
+func nameScore(plat as int, enc as int) {
+    if ($plat == 3 and ($enc == 1 or $enc == 10)) {
+        return 4;
+    }
+    if ($plat == 0) {
+        return 3;
+    }
+    if ($plat == 3 and $enc == 0) {
+        return 2;
+    }
+    if ($plat == 1 and $enc == 0) {
+        return 1;
+    }
+    return 0;
+}
+
+# decodeUtf16 decodes `length` bytes of UTF-16BE, surrogate pairs included. An
+# odd length or an unpaired surrogate is a malformed name.
+func decodeUtf16(b as bytes, off as int, length as int) {
+    if (($length % 2) != 0) {
+        throw Error{kind: "font", message: "font.parse: UTF-16 name of odd length"};
+    }
+    def out as bytes;
+    def i as int init 0;
+    while ($i < $length) {
+        def cp as int init ($b[$off + $i] << 8) | $b[$off + $i + 1];
+        $i = $i + 2;
+        if ($cp >= 0xD800 and $cp <= 0xDBFF and $i < $length) {
+            def lo as int init ($b[$off + $i] << 8) | $b[$off + $i + 1];
+            if ($lo >= 0xDC00 and $lo <= 0xDFFF) {
+                $cp = 0x10000 + (($cp - 0xD800) << 10) + ($lo - 0xDC00);
+                $i = $i + 2;
+            }
+        }
+        if ($cp >= 0xD800 and $cp <= 0xDFFF) {
+            throw Error{kind: "font", message: "font.parse: unpaired UTF-16 surrogate in a name"};
+        }
+        $out = appendChar($out, $cp);
+    }
+    return encoding.decode("utf-8", $out);
+}
+# appendChar returns out with a codepoint's UTF-8 bytes appended.
 func appendChar(out as bytes, cp as int) {
     if ($cp < 128) {
         $out[] = $cp;
     } elseif ($cp < 2048) {
         $out[] = 192 | ($cp >> 6);
         $out[] = 128 | ($cp & 63);
-    } else {
+    } elseif ($cp < 65536) {
         $out[] = 224 | ($cp >> 12);
+        $out[] = 128 | (($cp >> 6) & 63);
+        $out[] = 128 | ($cp & 63);
+    } else {
+        $out[] = 240 | ($cp >> 18);
+        $out[] = 128 | (($cp >> 12) & 63);
         $out[] = 128 | (($cp >> 6) & 63);
         $out[] = 128 | ($cp & 63);
     }
