@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // writeFiles writes name -> source into a temp dir and returns the dir.
@@ -110,6 +111,45 @@ func testClean() {
 		t.Fatalf("exit code %d, want %d; output:\n%s", code, testExitFail, out)
 	}
 	for _, want := range []string{"FAIL testLeavesFailingTask", "unwaited spawn error", "PASS testClean"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("output lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+// A test that fails while a task it started is blocked for good (a server
+// nobody calls) is reported at once: the runner gives the task up instead of
+// waiting, and the next test does not wait for it either.
+func TestTestRunnerGivesUpTasksOfAFailedTest(t *testing.T) {
+	dir := writeFiles(t, map[string]string{
+		"stuck_test.j": `use channel; use testing;
+func testFailsWithABlockedTask() {
+    def ch as channel of int init channel.make(0);
+    def t as task of int init spawn {
+        return channel.recv($ch);
+    };
+    testing.assertEqual(1, 2);
+}
+func testClean() {
+}
+`,
+	})
+	done := make(chan struct{})
+	var code int
+	var out string
+	go func() {
+		out = captureStdout(t, func() { code = runTest([]string{filepath.Join(dir, "stuck_test.j")}) })
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(20 * time.Second):
+		t.Fatal("the runner waited for a task of a failed test")
+	}
+	if code != testExitFail {
+		t.Fatalf("exit code %d, want %d; output:\n%s", code, testExitFail, out)
+	}
+	for _, want := range []string{"FAIL testFailsWithABlockedTask", "PASS testClean"} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("output lacks %q:\n%s", want, out)
 		}

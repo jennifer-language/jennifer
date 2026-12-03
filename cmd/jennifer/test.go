@@ -346,11 +346,17 @@ func runInProcessTest(in *interpreter.Interpreter, name string, hasSetUp, hasTea
 	return rec
 }
 
-// failOnTaskErrors waits for the tasks a test left unobserved, as a program
-// running to its end does, and fails a passing test with the first error one
-// of them ended with. The scan marks them observed, so the next test does not
-// report them again.
+// failOnTaskErrors waits for the tasks a passing test left unobserved, as a
+// program running to its end does, and fails the test with the first error one
+// of them ended with. After a failed test it waits for nothing: a test that
+// failed early may leave a task blocked for good (a server never asked), so
+// its tasks are given up (AbandonTaskErrors). Either scan marks them observed,
+// so the next test does not report or wait for them again.
 func failOnTaskErrors(in *interpreter.Interpreter, rec *testinglib.Record) {
+	if !rec.Passed {
+		in.AbandonTaskErrors()
+		return
+	}
 	errs := in.TakeTaskErrors(true)
 	if len(errs) == 0 || !rec.Passed {
 		return

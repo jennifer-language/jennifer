@@ -1019,6 +1019,26 @@ func (i *Interpreter) TakeTaskErrors(wait bool) []error {
 	return i.takeTaskErrors(wait, true)
 }
 
+// AbandonTaskErrors is the test runner's scan after a test that failed: it
+// returns the errors of the unobserved tasks that have finished and marks every
+// unobserved task observed, those still running too, without waiting. A test
+// that failed before it stopped a server leaves the task serving it blocked:
+// waiting would hold the run forever, and a task left unobserved would hold
+// the next test's scan instead. An error a given-up task ends with later is
+// not reported; its test has failed already.
+func (i *Interpreter) AbandonTaskErrors() []error {
+	errs := i.takeTaskErrors(false, true)
+	h := i.Host()
+	h.tasksMu.Lock()
+	for _, t := range h.tasks {
+		if t != nil {
+			t.Observed.Store(true)
+		}
+	}
+	h.tasksMu.Unlock()
+	return errs
+}
+
 // takeTaskErrors scans the run's registry, which lives on the entry program
 // (a task spawned inside a module registers there too). Waiting, it repeats
 // until a pass finds no task it has not seen: a task it waited for may have
