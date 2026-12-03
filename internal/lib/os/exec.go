@@ -141,9 +141,10 @@ var (
 	nextID  int64
 )
 
-// maxProcHandles bounds the live child-process registry so a script that leaks
-// os.Process handles (spawns without os.wait / os.release) surfaces a catchable
-// error instead of forking children without limit.
+// maxProcHandles bounds the process registry so a script that leaks
+// os.Process handles (spawns without os.release) surfaces a catchable error
+// instead of forking children without limit. A finished handle counts until
+// os.release drops it: os.wait keeps it so a repeated wait returns the result.
 const maxProcHandles = 4096
 
 // argvFromList unwraps a Jennifer `list of string` into a Go []string.
@@ -575,8 +576,8 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 	state.stdout, state.stderr = outBuf, errBuf
 	state.outFile, state.errFile = outFile, errFile
 
-	// Bound the live-process registry before starting the child, so a script that
-	// leaks os.Process handles (spawns without os.wait / os.release) fails with a
+	// Bound the process registry before starting the child, so a script that
+	// leaks os.Process handles (spawns without os.release) fails with a
 	// catchable error instead of forking without limit. Checked before Start so no
 	// orphan child is left behind on overflow.
 	handlesMu.Lock()
@@ -584,7 +585,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 	handlesMu.Unlock()
 	if tooMany {
 		closeSpawnFiles(outFile, errFile)
-		return interpreter.Null(), limits.Capf("%s: too many live child processes (limit %d); each os.spawn needs a matching os.wait or os.release", fn, maxProcHandles)
+		return interpreter.Null(), limits.Capf("%s: too many unreleased process handles (limit %d); os.release each handle once its result is read (os.wait keeps it)", fn, maxProcHandles)
 	}
 	if err := cmd.Start(); err != nil {
 		closeSpawnFiles(outFile, errFile)
