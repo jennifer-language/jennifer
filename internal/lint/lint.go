@@ -112,6 +112,8 @@ func init() {
 		{id: "L115", desc: "unknown-library: a `use NAME;` naming a library that does not exist", severity: SeverityWarning, selectable: true, run: checkUnknownLibrary},
 		{id: "L116", desc: "literal-interpolation-slot: a `{expr}` string slot holding only a literal (`[\"{\", \"}\"]` is one string with the slot `\", \"`, not two)", severity: SeverityWarning, selectable: true, run: checkLiteralInterpSlot},
 		{id: "L117", desc: "printf-format: a string-literal `io.printf` / `sprintf` / `eprintf` format that printf would refuse (a malformed verb or modifier, a verb count other than the value count, a value of a static type its verb does not take)", severity: SeverityWarning, selectable: true, run: checkPrintfFormat},
+		{id: "L118", desc: "missing-return-type: an exported function that declares no return type (`func f(...) as T`); info, so a gate keeps passing while a module or deck is typed", severity: SeverityInfo, selectable: true, run: checkMissingReturnType},
+		{id: "L119", desc: "return-tag: a function whose docblock `@return {type}` names another type than its declared return type", severity: SeverityWarning, selectable: true, run: checkReturnTag},
 		// L2nn - complexity & style.
 		{id: "L201", desc: "function-too-long: function body exceeds the statement-count threshold", severity: SeverityInfo, selectable: true, run: checkMethodTooLong},
 		{id: "L202", desc: "nesting-too-deep: block nesting exceeds the depth threshold", severity: SeverityInfo, selectable: true, run: checkNestingTooDeep},

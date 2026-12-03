@@ -548,11 +548,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 29 {
-		t.Fatalf("expected 29 known IDs (4 source + 25 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 31 {
+		t.Fatalf("expected 31 known IDs (4 source + 27 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 29 {
-		t.Fatalf("catalog should list all 29 IDs")
+	if len(lint.Catalog()) != 31 {
+		t.Fatalf("catalog should list all 31 IDs")
 	}
 }
 
@@ -1461,6 +1461,37 @@ func TestPrintfFormat(t *testing.T) {
 				if d.Severity != lint.SeverityWarning {
 					t.Errorf("severity = %v, want warning", d.Severity)
 				}
+			}
+		})
+	}
+}
+
+// TestReturnTypes (M30.21): L111 compares a typed function's result with the
+// binding it is stored in, L118 reports an exported function without a return
+// type (info), L119 a `@return` tag that disagrees with the declaration.
+func TestReturnTypes(t *testing.T) {
+	cfg := lint.DefaultConfig()
+	cases := []struct {
+		name, id, src string
+		want          int
+	}{
+		{"typed result into wrong def", "L111", "func f() as int { return 1; }\ndef s as string init f();", 1},
+		{"typed result into right def", "L111", "func f() as int { return 1; }\ndef n as int init f();", 0},
+		{"untyped result", "L111", "func f() { return 1; }\ndef s as string init f();", 0},
+		{"exported untyped", "L118", "export func f() { return 1; }", 1},
+		{"exported typed", "L118", "export func f() as int { return 1; }", 0},
+		{"exported as null", "L118", "export func f() as null { }", 0},
+		{"private untyped", "L118", "func f() { return 1; }", 0},
+		{"tag disagrees", "L119", "/**\n * F.\n * @return {string} text\n */\nfunc f() as int { return 1; }", 1},
+		{"tag agrees", "L119", "/**\n * F.\n * @return {list of int} xs\n */\nfunc f() as list of int { return [1]; }", 0},
+		{"no tag", "L119", "func f() as int { return 1; }", 0},
+		{"untyped with tag", "L119", "/**\n * F.\n * @return {string} text\n */\nfunc f() { return 1; }", 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			diags := lintSrcResolved(t, c.src, only(c.id), cfg)
+			if got := countID(diags, c.id); got != c.want {
+				t.Fatalf("%s count = %d, want %d: %v", c.id, got, c.want, diags)
 			}
 		})
 	}

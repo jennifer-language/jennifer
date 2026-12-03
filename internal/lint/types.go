@@ -390,7 +390,20 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Typ
 				return ct, true
 			}
 		}
+	case *parser.CallExpr:
+		// A same-file function with a declared return type (M30.21).
+		if m := t.methods[n.Callee]; m != nil && m.ReturnType != nil {
+			return t.norm(*m.ReturnType)
+		}
 	case *parser.QualifiedCallExpr:
+		if mod := t.c.cfg.Modules[n.Prefix]; mod != nil {
+			for _, m := range mod.Methods {
+				if m != nil && m.Exported && m.Name == n.Callee && m.ReturnType != nil {
+					return t.fromModule(mod, n.Prefix, *m.ReturnType)
+				}
+			}
+			return parser.Type{}, false
+		}
 		lib, ok := t.libCall(n.Prefix)
 		if !ok {
 			return parser.Type{}, false
