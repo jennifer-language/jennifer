@@ -627,3 +627,344 @@ func stmtsMention(stmts []Stmt, name string) bool {
 	})
 	return found
 }
+
+// markLastUseMoves sets VarExpr.Move (and DefineStmt.Move) on the last use of a
+// parameter or local when the store it feeds can take the binding's backing
+// instead of copying it (M30.2): an element of a list, map or struct literal
+// (`$segs[] = Segment{points: $xs}`), the whole value of an assignment or of
+// an index, append or field write (`$out[] = $x`), or the initializer of a
+// written `def`. The names it moves are recorded in m.moved, which the borrow
+// passes count as written: the value is then never borrowed, so the frame owns
+// it (a parameter is copied in or moved in by its caller).
+//
+// A use is the last one when:
+//   - the name is bound once in the method, by one mutable `def` that does not
+//     borrow its value anyway: one written in the method, or one starting from
+//     nothing, a literal or a call. A borrowed `def` would be copied once it
+//     counts as written, even on a path that never reaches the move. A
+//     parameter is not moved for the same reason; a loop variable, a catch or
+//     match binding never is;
+//   - the statement holding it names the variable once, and nothing after it
+//     in its block or in an enclosing block names it;
+//   - no loop and no `try` lies between the binding and the use: in a loop a
+//     later iteration would read the moved value again, and a catch could
+//     read it after the store that took it.
+//
+// A `spawn` body is not walked, and any node the scan does not know counts as
+// a mention, so the pass fails closed.
+func markLastUseMoves(m *MethodDef) {
+	m.moved = nil
+	w := writeScan{written: map[string]bool{}}
+	w.stmts(m.Body.Stmts)
+	if w.conservative {
+		return
+	}
+	binds := map[string]int{}
+	movable := map[string]bool{}
+	for _, p := range m.Params {
+		binds[p.Name]++
+	}
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		switch st := s.(type) {
+		case *DefineStmt:
+			binds[st.VarName]++
+			if !st.IsConst && (w.written[st.VarName] || privateInit(st.InitExpr)) {
+				movable[st.VarName] = true
+			}
+		case *ForEachStmt:
+			binds[st.VarName] += 2
+		case *TryStmt:
+			binds[st.CatchName] += 2
+		case *MatchStmt:
+			for _, arm := range st.Arms {
+				if arm.Bind != "" {
+					binds[arm.Bind] += 2
+				}
+			}
+		}
+	})
+	// Where each name was bound: its loop and try depth. A parameter is bound
+	// at depth 0, outside every loop and try.
+	type at struct{ loops, tries int }
+	bound := map[string]at{}
+	for _, p := range m.Params {
+		bound[p.Name] = at{}
+	}
+	move := func(v *VarExpr, s Stmt, rest [][]Stmt, here at) bool {
+		name := v.Name
+		if !movable[name] || binds[name] != 1 {
+			return false
+		}
+		if b, ok := bound[name]; !ok || b != here {
+			return false
+		}
+		if n, ok := stmtVarRefs(s, name); !ok || n != 1 {
+			return false
+		}
+		for _, r := range rest {
+			if stmtsMention(r, name) {
+				return false
+			}
+		}
+		if m.moved == nil {
+			m.moved = map[string]bool{}
+		}
+		m.moved[name] = true
+		return true
+	}
+	// candidates returns the variable references in e that a literal stores
+	// as its elements: a list element, a map value or a struct / enum field,
+	// at any depth of nested literals and anywhere in the expression.
+	var candidates func(e Expr, out []*VarExpr) []*VarExpr
+	elem := func(el Expr, out []*VarExpr) []*VarExpr {
+		if v, ok := el.(*VarExpr); ok {
+			return append(out, v)
+		}
+		return candidates(el, out)
+	}
+	candidates = func(e Expr, out []*VarExpr) []*VarExpr {
+		switch x := e.(type) {
+		case *ListLit:
+			for _, el := range x.Elements {
+				out = elem(el, out)
+			}
+		case *MapLit:
+			for _, k := range x.Keys {
+				out = candidates(k, out)
+			}
+			for _, val := range x.Values {
+				out = elem(val, out)
+			}
+		case *StructLit:
+			for _, f := range x.Fields {
+				out = elem(f.Expr, out)
+			}
+		case *BinaryExpr:
+			out = candidates(x.Right, candidates(x.Left, out))
+		case *UnaryExpr:
+			out = candidates(x.Operand, out)
+		case *IndexExpr:
+			out = candidates(x.Index, candidates(x.Target, out))
+		case *FieldAccessExpr:
+			out = candidates(x.Target, out)
+		case *CallExpr:
+			for _, a := range x.Args {
+				out = candidates(a, out)
+			}
+		case *QualifiedCallExpr:
+			for _, a := range x.Args {
+				out = candidates(a, out)
+			}
+		case *InterpStringExpr:
+			for _, p := range x.Parts {
+				out = candidates(p.Expr, out)
+			}
+		}
+		return out
+	}
+	// whole returns the value a write stores whole, or nil.
+	whole := func(s Stmt) Expr {
+		switch st := s.(type) {
+		case *AssignStmt:
+			return st.Value
+		case *IndexAssignStmt:
+			return st.Value
+		case *AppendStmt:
+			return st.Value
+		case *FieldAssignStmt:
+			return st.Value
+		}
+		return nil
+	}
+	var visit func(stmts []Stmt, after [][]Stmt, here at)
+	visit = func(stmts []Stmt, after [][]Stmt, here at) {
+		for k, s := range stmts {
+			rest := append(append([][]Stmt(nil), after...), stmts[k+1:])
+			var exprs []Expr
+			switch st := s.(type) {
+			case *DefineStmt:
+				exprs = []Expr{st.InitExpr}
+				if v, ok := st.InitExpr.(*VarExpr); ok && !st.IsConst && !st.Move &&
+					w.written[st.VarName] && move(v, s, rest, here) {
+					st.Move = true
+				}
+			case *AssignStmt, *IndexAssignStmt, *AppendStmt, *FieldAssignStmt:
+				val := whole(s)
+				exprs = []Expr{val}
+				if v, ok := val.(*VarExpr); ok && !v.Move && move(v, s, rest, here) {
+					v.Move = true
+				}
+			case *ReturnStmt:
+				exprs = []Expr{st.Value}
+			case *ExprStmt:
+				exprs = []Expr{st.Expr}
+			case *IfStmt:
+				visit(st.Then.Stmts, rest, here)
+				for _, b := range st.ElseIfBodies {
+					visit(b.Stmts, rest, here)
+				}
+				if st.Else != nil {
+					visit(st.Else.Stmts, rest, here)
+				}
+			case *MatchStmt:
+				for _, arm := range st.Arms {
+					visit(arm.Body.Stmts, rest, here)
+				}
+				if st.Else != nil {
+					visit(st.Else.Stmts, rest, here)
+				}
+			case *Block:
+				visit(st.Stmts, rest, here)
+			case *WhileStmt:
+				visit(st.Body.Stmts, rest, at{here.loops + 1, here.tries})
+			case *ForStmt:
+				if d, ok := st.Init.(*DefineStmt); ok {
+					bound[d.VarName] = here // lives across the iterations
+				}
+				visit(st.Body.Stmts, rest, at{here.loops + 1, here.tries})
+			case *ForEachStmt:
+				visit(st.Body.Stmts, rest, at{here.loops + 1, here.tries})
+			case *RepeatStmt:
+				visit(st.Body.Stmts, rest, at{here.loops + 1, here.tries})
+			case *TryStmt:
+				visit(st.Body.Stmts, rest, at{here.loops, here.tries + 1})
+				visit(st.CatchBody.Stmts, rest, at{here.loops, here.tries + 1})
+			}
+			for _, e := range exprs {
+				for _, v := range candidates(e, nil) {
+					if !v.Move && move(v, s, rest, here) {
+						v.Move = true
+					}
+				}
+			}
+			if d, ok := s.(*DefineStmt); ok {
+				bound[d.VarName] = here
+			}
+		}
+	}
+	visit(m.Body.Stmts, nil, at{})
+}
+
+// stmtVarRefs counts the `$name` references in one simple statement: its
+// expressions, and its target when it writes one. ok is false for a statement
+// the count does not know.
+func stmtVarRefs(s Stmt, name string) (int, bool) {
+	sum := func(es ...Expr) (int, bool) {
+		total := 0
+		for _, e := range es {
+			n, ok := countVarRefs(e, name)
+			if !ok {
+				return 0, false
+			}
+			total += n
+		}
+		return total, true
+	}
+	switch st := s.(type) {
+	case *DefineStmt:
+		return sum(st.InitExpr)
+	case *AssignStmt:
+		n, ok := sum(st.Value)
+		if st.VarName == name {
+			n++
+		}
+		return n, ok
+	case *IndexAssignStmt:
+		return sum(st.Target, st.Value)
+	case *AppendStmt:
+		return sum(st.Target, st.Value)
+	case *FieldAssignStmt:
+		return sum(st.Target, st.Value)
+	case *ReturnStmt:
+		return sum(st.Value)
+	case *ExprStmt:
+		return sum(st.Expr)
+	}
+	return 0, false
+}
+
+// privateInit reports whether a `def` with initializer e stores a value it
+// owns whether or not its name is written: none (the zero value), a fresh
+// literal, or a call result (copied, or stored as it is when owned). The other
+// shapes, a variable, field or index read, are what a read-only `def` borrows.
+func privateInit(e Expr) bool {
+	switch e.(type) {
+	case nil, *ListLit, *MapLit, *StructLit, *RangeExpr, *SliceExpr, *CallExpr,
+		*QualifiedCallExpr:
+		return true
+	}
+	return false
+}
+
+// markReturnFieldMoves sets FieldAccessExpr.Move on a chain of field reads off a
+// parameter (`$c.names`, `$c.a.b`, no index), and VarExpr.MoveIfOwned on a
+// bare parameter (`$inlines`), that is an element of a literal in a `return`
+// value: `return Cur{names: $c.names, at: $c.at + 1};` (M30.2). After the
+// return the frame is gone, so the result is the only holder of the value,
+// provided the frame owned it: the interpreter checks that at run time
+// (Binding.Owned) and copies a borrowed parameter's value as before. One
+// reference per parameter per `return` is marked, so the result never holds
+// one backing twice; the other reads of it copy. A `return` inside a spawn
+// body is not walked.
+func markReturnFieldMoves(m *MethodDef) {
+	params := map[string]bool{}
+	for _, p := range m.Params {
+		params[p.Name] = true
+	}
+	type ref struct {
+		root  string
+		field *FieldAccessExpr
+		v     *VarExpr
+	}
+	var refs func(e Expr, out []ref) []ref
+	elem := func(el Expr, out []ref) []ref {
+		switch x := el.(type) {
+		case *FieldAccessExpr:
+			x.Move = false
+			if root := fieldChainRoot(x); params[root] {
+				return append(out, ref{root: root, field: x})
+			}
+		case *VarExpr:
+			x.MoveIfOwned = false
+			if params[x.Name] {
+				return append(out, ref{root: x.Name, v: x})
+			}
+		}
+		return refs(el, out)
+	}
+	refs = func(e Expr, out []ref) []ref {
+		switch x := e.(type) {
+		case *ListLit:
+			for _, el := range x.Elements {
+				out = elem(el, out)
+			}
+		case *MapLit:
+			for _, val := range x.Values {
+				out = elem(val, out)
+			}
+		case *StructLit:
+			for _, f := range x.Fields {
+				out = elem(f.Expr, out)
+			}
+		}
+		return out
+	}
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		r, ok := s.(*ReturnStmt)
+		if !ok {
+			return
+		}
+		taken := map[string]bool{}
+		for _, rf := range refs(r.Value, nil) {
+			if taken[rf.root] {
+				continue
+			}
+			taken[rf.root] = true
+			if rf.field != nil {
+				rf.field.Move = true
+			} else {
+				rf.v.MoveIfOwned = true
+			}
+		}
+	})
+}

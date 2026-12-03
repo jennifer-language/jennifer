@@ -513,3 +513,209 @@ func TestAliasNestedBorrow(t *testing.T) {
 		t.Fatalf("got %q\nwant %q", out, want)
 	}
 }
+
+// M30.2: a local on its last use moves into a literal or a write without a
+// copy. Each function below has a use the pass must not move (a later
+// mention, a loop between the binding and the use, a catch, a borrowed alias,
+// a for-init variable, two references in one statement, a loop variable, a
+// spawn reading it after); a wrong move shares one backing between two
+// places, and the write through one shows in the other. moveInLoop is a move
+// the pass makes: each iteration binds a new row.
+func TestAliasLastUseMove(t *testing.T) {
+	out, err := runAllLibs(t, `
+		use io; use task;
+		def struct Seg { points as list of int };
+		func laterWrite() {
+		    def xs as list of int init [1, 2];
+		    def out as list of list of int init [];
+		    $out[] = $xs;
+		    $xs[0] = 9;
+		    return $out[0][0];
+		}
+		func outerLoop() {
+		    def xs as list of int init [1, 2];
+		    def out as list of Seg init [];
+		    for (def k in 0..2) { $out[] = Seg{points: $xs}; }
+		    $out[0].points[0] = 9;
+		    return $out[1].points[0];
+		}
+		func caught() {
+		    def xs as list of int init [1, 2];
+		    def out as list of list of int init [];
+		    try {
+		        $out[] = $xs;
+		        $out[0][0] = 9;
+		        throw Error{kind: "x", message: "m", file: "", line: 0, col: 0};
+		    } catch (e) {
+		        return $xs[0];
+		    }
+		    return 0;
+		}
+		func borrowedAlias() {
+		    def xs as list of int init [1, 2];
+		    def ys as list of int init $xs;
+		    def out as list of list of int init [];
+		    $out[] = $xs;
+		    $out[0][0] = 9;
+		    return $ys[0];
+		}
+		func bump(a as list of int) {
+		    $a[0] = $a[0] + 1;
+		    return $a;
+		}
+		func forInit() {
+		    def out as list of list of int init [];
+		    for (def acc as list of int init [1]; $acc[0] < 3; $acc = bump($acc)) {
+		        $out[] = $acc;
+		    }
+		    return $out[0][0];
+		}
+		func twice() {
+		    def xs as list of int init [1, 2];
+		    def out as list of list of list of int init [];
+		    $out[] = [$xs, $xs];
+		    $out[0][0][0] = 9;
+		    return $out[0][1][0];
+		}
+		func loopVar() {
+		    def src as list of list of int init [[1], [2]];
+		    def out as list of list of int init [];
+		    for (def p in $src) { $out[] = $p; }
+		    $out[0][0] = 9;
+		    return $src[0][0];
+		}
+		func spawnAfter() {
+		    def xs as list of int init [1, 2];
+		    def out as list of list of int init [];
+		    $out[] = $xs;
+		    $out[0][0] = 9;
+		    def t as task of int init spawn { return $xs[0]; };
+		    return task.wait($t);
+		}
+		func moveInLoop() {
+		    def out as list of list of int init [];
+		    for (def k in 0..2) {
+		        def row as list of int init [];
+		        $row[] = $k;
+		        $out[] = $row;
+		    }
+		    $out[0][0] = 9;
+		    return $out[1][0];
+		}
+		io.printf("%d %d %d %d %d %d %d %d %d", laterWrite(), outerLoop(), caught(),
+		    borrowedAlias(), forInit(), twice(), loopVar(), spawnAfter(), moveInLoop());
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if want := "1 1 1 1 1 1 1 1 1"; out != want {
+		t.Fatalf("got %q, want %q (a moved value is shared with a place still in use)", out, want)
+	}
+}
+
+// M30.2: `return Cur{names: $c.names, ...}` takes the field without a copy when
+// the call bound the parameter by copy or move, and copies it when the
+// parameter is borrowed. The caller's value stays intact either way, and two
+// reads of one field in the result do not share it.
+func TestAliasReturnFieldMove(t *testing.T) {
+	out, err := runAlias(t, `
+		use io;
+		def struct Inner { names as list of string };
+		def struct Cur { names as list of string, at as int };
+		def struct Pair { a as list of string, b as list of string };
+		def struct Box { inner as Inner };
+		func step(c as Cur) {
+		    return Cur{names: $c.names, at: $c.at + 1};
+		}
+		def calls as int init 0;
+		func both(c as Cur) {
+		    $calls = $calls + 1;
+		    return Pair{a: $c.names, b: $c.names};
+		}
+		func deep(b as Box) {
+		    return Cur{names: $b.inner.names, at: 0};
+		}
+		func local() {
+		    def c as Cur init Cur{names: ["a", "b"], at: 0};
+		    def d as Cur init step($c);
+		    $d.names[0] = "z";
+		    def p as Pair init both($c);
+		    $p.a[0] = "y";
+		    for (def k in 0..3) { $c = step($c); }
+		    return $c.names[0] + $p.b[0] + $d.names[0];
+		}
+		def g as Cur init Cur{names: ["a", "b"], at: 0};
+		def h as Cur init step($g);
+		$h.names[0] = "z";
+		def bx as Box init Box{inner: Inner{names: ["a"]}};
+		def e as Cur init deep($bx);
+		$e.names[0] = "z";
+		def pp as Pair init both($g);
+		$pp.a[0] = "y";
+		io.printf("%s %s %s %s %s", local(), $g.names[0], $h.names[0], $bx.inner.names[0], $pp.b[0]);
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if want := "aaz a z a a"; out != want {
+		t.Fatalf("got %q, want %q (a returned field shares the caller's value)", out, want)
+	}
+}
+
+// The same with a mutable global, where a function that writes no global
+// borrows its parameters: a borrowed parameter's field must still be copied.
+func TestAliasReturnFieldMoveBorrowed(t *testing.T) {
+	out, err := runAlias(t, `
+		use io;
+		def struct Cur { names as list of string, at as int };
+		def counter as int init 0;
+		func step(c as Cur) {
+		    return Cur{names: $c.names, at: $c.at + 1};
+		}
+		func run() {
+		    def c as Cur init Cur{names: ["a"], at: 0};
+		    def d as Cur init step($c);
+		    $d.names[0] = "z";
+		    return $c.names[0] + $d.names[0];
+		}
+		io.printf("%s", run());
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "az" {
+		t.Fatalf("got %q, want %q (a borrowed parameter's field was moved)", out, "az")
+	}
+}
+
+// M30.2: `return P{xs: $xs}` takes the parameter without a copy when the
+// argument was a temporary (a literal) or was copied in; a caller's variable
+// that the call borrowed is copied, so the caller's value stays intact.
+func TestAliasReturnParamMove(t *testing.T) {
+	out, err := runAlias(t, `
+		use io;
+		def struct P { xs as list of int };
+		func wrap(xs as list of int) { return P{xs: $xs}; }
+		func pair(xs as list of int) { return [P{xs: $xs}, P{xs: $xs}]; }
+		func run() {
+		    def mine as list of int init [1, 2];
+		    def p as P init wrap($mine);
+		    $p.xs[0] = 9;
+		    def q as P init wrap([1, 2]);
+		    $q.xs[0] = 7;
+		    def two as list of P init pair([1]);
+		    $two[0].xs[0] = 5;
+		    return "{$mine[0]} {$q.xs[0]} {$two[1].xs[0]}";
+		}
+		def g as list of int init [1];
+		def h as P init wrap($g);
+		$h.xs[0] = 3;
+		io.printf("%s %d\n", run(), $g[0]);
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "1 7 1 1\n" {
+		t.Fatalf("got %q, want %q", out, "1 7 1 1\n")
+	}
+}

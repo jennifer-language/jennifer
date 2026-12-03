@@ -602,9 +602,10 @@ func unhandledLoopFlowError(r blockResult) error {
 	if r.hasContinue {
 		kw = "continue"
 	}
+	file, line, col := posFor(r.flow)
 	return &runtimeError{
 		Msg:  fmt.Sprintf("`%s` is only valid inside a loop", kw),
-		File: r.flowFile, Line: r.flowLine, Col: r.flowCol,
+		File: file, Line: line, Col: col,
 	}
 }
 
@@ -1228,11 +1229,13 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 			}
 		}
 		var bound Value
+		owned := true
 		if moveArg == idx+1 {
 			bound = stampDeclaredType(args[idx], p.Type) // taken by move: no copy
 		} else {
 			var borrowed bool
 			bound, borrowed = i.bindArg(args[idx], p, borrowCtx)
+			owned = !borrowed
 			if !borrowed {
 				i.accountCopy(callFrame, bound)
 				i.recordParamCopy(args[idx], p)
@@ -1244,6 +1247,9 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
 			releaseBlockEnv(callFrame)
 			return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+		}
+		if owned {
+			callFrame.markOwned(idx)
 		}
 	}
 	// Count this cross-boundary dispatch as one call-depth unit: it adds Go
@@ -1280,9 +1286,9 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		return Value{}, unhandledLoopFlowError(res)
 	}
 	if res.hasReturn {
-		return res.value, nil
+		return takeReturn(dc), nil
 	}
-	return Null(), nil
+	return i.fallOff(m)
 }
 
 // MethodNames returns the names of every top-level user method
@@ -1832,9 +1838,10 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 	return last, nil
 }
 
-// blockResult carries control flow info out of a block.
-//   - hasReturn: a `return` was executed; `value` holds the return value
-//     (callers in non-method contexts bubble this up further).
+// blockResult carries control flow info out of a block, a few words wide so
+// every statement can return one cheaply (M30.4).
+//   - hasReturn: a `return` was executed; its value waits in the call chain's
+//     CallChain.ret until the call site takes it (takeReturn).
 //   - hasBreak: a `break;` was executed. Loop statements catch
 //     this and exit; non-loop statements pass it through. A `break`
 //     reaching the top level is a positioned runtime error.
@@ -1842,18 +1849,62 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 //     catch this and start the next iteration; non-loop statements
 //     pass it through. Same misuse rule as break.
 //
-// At most one of the three flags is true at a time. flowFile / flowLine
-// / flowCol carry the source position of the break/continue/return
-// statement so an unhandled signal can be reported with the right
-// location.
+// At most one of the three flags is true at a time. flow is the break /
+// continue statement, so an unhandled signal can be reported at its
+// position.
 type blockResult struct {
 	hasReturn   bool
 	hasBreak    bool
 	hasContinue bool
-	value       Value
-	flowFile    string
-	flowLine    int
-	flowCol     int
+	flow        parser.Stmt
+}
+
+// setReturn hands a `return`'s value to the call site through the chain
+// (CallChain.ret): only the function's caller reads it, right after the body
+// ends, so it need not travel up through every statement's result.
+func setReturn(env *Environment, v Value) {
+	if env.depth == nil {
+		env.depth = newDepthCounter()
+	}
+	env.depth.ret = v
+}
+
+// checkReturn reports a value a `return` hands back that its function's
+// declared return type does not accept, with the check a `def` makes (M30.21).
+func (i *Interpreter) checkReturn(m *parser.MethodDef, v Value, at parser.Node) error {
+	rt := m.ReturnType
+	if err := i.resolveDeclaredStructNS(rt, at); err != nil {
+		return err
+	}
+	if v.MatchesDeclared(*rt) {
+		return nil
+	}
+	file, line, col := posFor(at)
+	return &runtimeError{
+		Msg:  fmt.Sprintf("function %q must return %s, got %s", m.Name, rt, valueTypeLabel(v)),
+		File: file, Line: line, Col: col,
+	}
+}
+
+// fallOff is the result of a body that ended without `return`: null, which a
+// declared return type other than `null` refuses.
+func (i *Interpreter) fallOff(m *parser.MethodDef) (Value, error) {
+	if m.ReturnType == nil || Null().MatchesDeclared(*m.ReturnType) {
+		return Null(), nil
+	}
+	file, line, col := posFor(m)
+	return Value{}, &runtimeError{
+		Msg:  fmt.Sprintf("function %q ends without a `return`, but must return %s", m.Name, m.ReturnType),
+		File: file, Line: line, Col: col,
+	}
+}
+
+// takeReturn returns the value the last `return` on chain dc set, and clears
+// it so the chain does not keep it alive.
+func takeReturn(dc *CallChain) Value {
+	v := dc.ret
+	dc.ret = Value{}
+	return v
 }
 
 // flowsOut returns true if any control-flow flag is set - the result
@@ -1973,19 +2024,29 @@ func (i *Interpreter) execStmtRaw(s parser.Stmt, env *Environment) (blockResult,
 		return i.execForEach(st, env)
 	case *parser.ReturnStmt:
 		if st.Value == nil {
-			return blockResult{hasReturn: true, value: Null()}, nil
+			if st.Func != nil {
+				if err := i.checkReturn(st.Func, Null(), st); err != nil {
+					return blockResult{}, err
+				}
+			}
+			setReturn(env, Null())
+			return blockResult{hasReturn: true}, nil
 		}
 		v, err := i.evalExpr(st.Value, env)
 		if err != nil {
 			return blockResult{}, err
 		}
-		return blockResult{hasReturn: true, value: v}, nil
+		if st.Func != nil {
+			if err := i.checkReturn(st.Func, v, st); err != nil {
+				return blockResult{}, err
+			}
+		}
+		setReturn(env, v)
+		return blockResult{hasReturn: true}, nil
 	case *parser.BreakStmt:
-		file, line, col := posFor(st)
-		return blockResult{hasBreak: true, flowFile: file, flowLine: line, flowCol: col}, nil
+		return blockResult{hasBreak: true, flow: st}, nil
 	case *parser.ContinueStmt:
-		file, line, col := posFor(st)
-		return blockResult{hasContinue: true, flowFile: file, flowLine: line, flowCol: col}, nil
+		return blockResult{hasContinue: true, flow: st}, nil
 	case *parser.RepeatStmt:
 		return i.execRepeat(st, env)
 	case *parser.ExitStmt:
@@ -2145,17 +2206,47 @@ func matchLitFields(lits []parser.StructLitField, decls []parser.StructField, bu
 // construction (`$acc = Node{ parts: [$acc, ...] }`) linear instead of
 // quadratic. Everything else is copied, and under `profile --allocs` the copy
 // is reported at src's position like a def / assignment copy.
-func (i *Interpreter) literalElementValue(src parser.Expr, v Value) Value {
+func (i *Interpreter) literalElementValue(env *Environment, src parser.Expr, v Value) Value {
 	switch e := src.(type) {
 	case *parser.ListLit, *parser.MapLit, *parser.StructLit,
 		*parser.RangeExpr, *parser.SliceExpr:
 		return v
 	case *parser.VarExpr:
-		if e.Move {
+		if e.Move || (e.MoveIfOwned && ownedParam(env, e)) {
+			return v
+		}
+	case *parser.FieldAccessExpr:
+		if e.Move && ownedParamField(env, e) {
 			return v
 		}
 	}
 	return i.eagerCopy(v, src)
+}
+
+// ownedParamField reports whether the field chain e (FieldAccessExpr.Move) is
+// rooted at a parameter this call bound by copy or by move (Binding.Owned), so
+// the returned literal may take the field's value without a copy.
+func ownedParamField(env *Environment, e *parser.FieldAccessExpr) bool {
+	var root parser.Expr = e
+	for {
+		fa, ok := root.(*parser.FieldAccessExpr)
+		if !ok {
+			break
+		}
+		root = fa.Target
+	}
+	v, ok := root.(*parser.VarExpr)
+	return ok && ownedParam(env, v)
+}
+
+// ownedParam reports whether v names a parameter this call bound by copy, by
+// move or from a temporary (Binding.Owned).
+func ownedParam(env *Environment, v *parser.VarExpr) bool {
+	if v.Slot < 0 {
+		return false
+	}
+	b, err := env.GetBindingAt(v.Depth, v.Slot, v.Name)
+	return err == nil && b.Owned
 }
 
 func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error {
@@ -2290,6 +2381,10 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 // expected to have already Copy()'d if independence matters).
 func stampDeclaredType(v Value, declType parser.Type) Value {
 	switch declType.Kind {
+	case parser.TypeFunc:
+		if declType.Sig != nil {
+			return v.withSig(declType.Sig)
+		}
 	case parser.TypeList:
 		if v.Kind != KindList {
 			return v
@@ -2297,7 +2392,7 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 		v.SetElemTyp(declType.Element)
 		if declType.Element != nil {
 			et := declType.Element
-			if et.Kind == parser.TypeList || et.Kind == parser.TypeMap {
+			if et.Kind == parser.TypeList || et.Kind == parser.TypeMap || et.Sig != nil {
 				for i := range v.List() {
 					v.List()[i] = stampDeclaredType(v.List()[i], *et)
 				}
@@ -2310,7 +2405,7 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 		v.SetMapTypes(declType.KeyType, declType.ValType)
 		if declType.ValType != nil {
 			vt := declType.ValType
-			if vt.Kind == parser.TypeList || vt.Kind == parser.TypeMap {
+			if vt.Kind == parser.TypeList || vt.Kind == parser.TypeMap || vt.Sig != nil {
 				for k := range v.Map() {
 					v.Map()[k].Value = stampDeclaredType(v.Map()[k].Value, *vt)
 				}
@@ -2357,7 +2452,12 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 // it takes the same no-copy path.
 func bindParamValue(v Value, declType parser.Type) Value {
 	switch v.Kind {
-	case KindInt, KindFloat, KindBool, KindNull, KindString, KindFunc:
+	case KindInt, KindFloat, KindBool, KindNull, KindString:
+		return v
+	case KindFunc:
+		if declType.Sig != nil {
+			return v.withSig(declType.Sig)
+		}
 		return v
 	}
 	return stampDeclaredType(v.Copy(), declType)
@@ -2614,9 +2714,10 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	}
 	// A fresh literal RHS is already private (its evaluator copied every
 	// element), so skip the redundant whole-value copy - only the stamp
-	// is needed; so is a call result its method solely owns. Any other RHS
-	// may alias a live binding and is eager-copied.
-	if rhsFreshLiteral(st.Value) || ownedCallResult(st.Value) {
+	// is needed; so is a call result its method solely owns, and a local on
+	// its last use (privateValue). Any other RHS may alias a live binding and
+	// is eager-copied.
+	if privateValue(st.Value) {
 		val = stampDeclaredType(val, b.DeclType)
 	} else {
 		val = stampDeclaredType(i.eagerCopy(val, st), b.DeclType)
@@ -2716,8 +2817,12 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 		// Charged before the write, so a write over budget changes nothing (the
 		// root's backing is changed in place): the stored copy, plus the cells
 		// of a new key when the root is a map (growth deeper in the chain is not
-		// seen; an overwritten key is charged as if new).
-		n := copyBytes(newVal)
+		// seen; an overwritten key is charged as if new). A private value was
+		// charged where it was built.
+		var n int64
+		if !storeValuePrivate(st) {
+			n = copyBytes(newVal)
+		}
 		if binding.Value.Kind == KindMap {
 			n += 2 * valueCellBytes
 		}
@@ -2823,16 +2928,20 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 		// so an append over budget changes nothing.
 		n := int64(1) // one byte
 		if container.Kind == KindList {
-			n = valueCellBytes + copyBytes(newVal)
+			n = valueCellBytes
+			if !storeValuePrivate(st) {
+				n += copyBytes(newVal)
+			}
 		}
 		if err := b.chargeAt(n, st); err != nil {
 			return err
 		}
 	}
-	if err := appendInto(container, newVal, st); err != nil {
+	private := storeValuePrivate(st)
+	if err := appendInto(container, newVal, st, private); err != nil {
 		return err
 	}
-	if container.Kind == KindList {
+	if !private && container.Kind == KindList {
 		i.recordCopy(newVal, st) // appendInto stored a copy of newVal
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
@@ -2847,7 +2956,7 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 // matches the list's declared element type and is stored as a stamped copy (so
 // a nested container keeps its ElemTyp / ValTyp and later writes into it stay
 // type-checked).
-func appendInto(container *Value, newVal Value, st parser.Node) error {
+func appendInto(container *Value, newVal Value, st parser.Node, private bool) error {
 	switch container.Kind {
 	case KindBytes:
 		if newVal.Kind != KindInt {
@@ -2865,7 +2974,10 @@ func appendInto(container *Value, newVal Value, st parser.Node) error {
 			file, line, col := posFor(st)
 			return &runtimeError{Msg: fmt.Sprintf("cannot append %s to list of declared element type %s", newVal.Kind, container.ElemTyp()), File: file, Line: line, Col: col}
 		}
-		stored := newVal.Copy()
+		stored := newVal
+		if !private {
+			stored = newVal.Copy()
+		}
 		if container.ElemTyp() != nil {
 			stored = stampDeclaredType(stored, *container.ElemTyp())
 		}
@@ -2949,7 +3061,7 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 		// of a new key when the root is a map (growth deeper in the chain is not
 		// seen; an overwritten key is charged as if new).
 		var n int64
-		if !fieldValuePrivate(st) {
+		if !storeValuePrivate(st) {
 			n = copyBytes(newVal)
 		}
 		if binding.Value.Kind == KindMap {
@@ -3065,12 +3177,31 @@ func (i *Interpreter) lvalueStepInto(parent *Value, step lvalueStep) (*Value, er
 	return indexInto(parent, step.index, posNode{file: step.file, line: step.line, col: step.col})
 }
 
-// fieldValuePrivate reports whether st is a field write whose value nothing
-// else holds - a fresh literal or an owned call result, as at a binding site
-// (rhsFreshLiteral, ownedCallResult) - so the leaf stores it without a copy.
-func fieldValuePrivate(st parser.Node) bool {
-	fs, ok := st.(*parser.FieldAssignStmt)
-	return ok && !fs.SnapValue && (rhsFreshLiteral(fs.Value) || ownedCallResult(fs.Value))
+// privateValue reports whether the value of e is held by nothing else once a
+// store takes it: a fresh literal, an owned call result (rhsFreshLiteral,
+// ownedCallResult), or a variable on its last use (VarExpr.Move: the binding is
+// never read again, M30.2).
+func privateValue(e parser.Expr) bool {
+	if v, ok := e.(*parser.VarExpr); ok {
+		return v.Move
+	}
+	return rhsFreshLiteral(e) || ownedCallResult(e)
+}
+
+// storeValuePrivate reports whether st is a field, index or append write whose
+// value nothing else holds (privateValue), so it is stored without a copy. A
+// value the argument-snapshot pass copied (SnapValue) is private too, but was
+// copied already.
+func storeValuePrivate(st parser.Node) bool {
+	switch w := st.(type) {
+	case *parser.FieldAssignStmt:
+		return !w.SnapValue && privateValue(w.Value)
+	case *parser.IndexAssignStmt:
+		return !w.SnapValue && privateValue(w.Value)
+	case *parser.AppendStmt:
+		return !w.SnapValue && privateValue(w.Value)
+	}
+	return false
 }
 
 // lvalueWriteLeaf writes newVal at the leaf step. Field writes consult
@@ -3101,7 +3232,7 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 				k = fieldIndex(parent.Fields(), decl.Name, nil)
 			}
 			stored := newVal
-			if !fieldValuePrivate(st) {
+			if !storeValuePrivate(st) {
 				stored = i.eagerCopy(newVal, st)
 			}
 			if k >= 0 {
@@ -3117,12 +3248,13 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 	// Index write at the leaf - reuse the existing writer with a
 	// synthetic position node so error messages point at the index
 	// operation rather than the outer statement.
-	if err := writeIndexedSlot(parent, step.index, newVal, posNode{file: step.file, line: step.line, col: step.col}); err != nil {
+	private := storeValuePrivate(st)
+	if err := writeIndexedSlot(parent, step.index, newVal, posNode{file: step.file, line: step.line, col: step.col}, private); err != nil {
 		return err
 	}
 	// A list element or map value is stored as a copy (writeIndexedSlot);
 	// report it like the field write above.
-	if parent.Kind == KindList || parent.Kind == KindMap {
+	if !private && (parent.Kind == KindList || parent.Kind == KindMap) {
 		i.recordCopy(newVal, st)
 	}
 	return nil
@@ -3367,7 +3499,7 @@ func indexInto(parent *Value, idx Value, st positioned) (*Value, error) {
 // writeIndexedSlot sets parent[idx] = newVal. Lists: in-bounds only.
 // Maps: existing key updates in place, missing key extends the map
 // (insertion order is preserved). Element/value-type mismatches error.
-func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned) error {
+func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned, private bool) error {
 	switch parent.Kind {
 	case KindList:
 		if idx.Kind != KindInt {
@@ -3387,8 +3519,12 @@ func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned) err
 		// Stamp the stored copy with the declared element type: an
 		// unstamped nested container (a fresh literal RHS) carries no
 		// ElemTyp/ValTyp of its own, and later writes into it would skip
-		// the declared-type check entirely.
-		stored := newVal.Copy()
+		// the declared-type check entirely. A private value is stored as it
+		// is (storeValuePrivate).
+		stored := newVal
+		if !private {
+			stored = newVal.Copy()
+		}
 		if parent.ElemTyp() != nil {
 			stored = stampDeclaredType(stored, *parent.ElemTyp())
 		}
@@ -3405,7 +3541,10 @@ func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned) err
 		}
 		// Stamp the stored copy with the declared value type (same
 		// reasoning as the list arm above).
-		stored := newVal.Copy()
+		stored := newVal
+		if !private {
+			stored = newVal.Copy()
+		}
 		if parent.ValTyp() != nil {
 			stored = stampDeclaredType(stored, *parent.ValTyp())
 		}
@@ -4018,10 +4157,19 @@ func (i *Interpreter) finishFrame(env *Environment, res blockResult, err error) 
 	// `return $g;` yields the binding's value without a copy (the caller copies
 	// it), and a deferred call that changes $g in place would change the value
 	// already returned: take it out of reach first.
-	if res.hasReturn && isCompoundCopyKind(res.value.Kind) {
-		res.value = res.value.DeepCopy()
+	// The deferred calls return values of their own through the same chain,
+	// so the frame's is kept aside while they run.
+	var ret Value
+	if res.hasReturn {
+		ret = env.depth.ret
+		if isCompoundCopyKind(ret.Kind) {
+			ret = ret.DeepCopy()
+		}
 	}
 	derr := i.runDeferredCalls(env, errdeferFires(err))
+	if res.hasReturn {
+		env.depth.ret = ret
+	}
 	if derr == nil {
 		return res, err
 	}
@@ -4359,7 +4507,7 @@ func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (Value, 
 		if err := literalChild(&v, e, &h); err != nil {
 			return Value{}, err
 		}
-		out = append(out, i.literalElementValue(e, v))
+		out = append(out, i.literalElementValue(env, e, v))
 	}
 	// Element type is left unset on the raw literal; the receiving
 	// binding's MatchesDeclared check stamps it on via type inference at
@@ -4426,7 +4574,7 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (Value, er
 		if err := literalChild(&val, ex.Values[k], &h); err != nil {
 			return Value{}, err
 		}
-		entries = append(entries, MapEntry{Key: key.Copy(), Value: i.literalElementValue(ex.Values[k], val)})
+		entries = append(entries, MapEntry{Key: key.Copy(), Value: i.literalElementValue(env, ex.Values[k], val)})
 	}
 	if b := env.allocBudget(); b != nil {
 		n := 2 * valueCellBytes * int64(len(entries))
@@ -4582,7 +4730,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 		if err := literalChild(&v, lit.Expr, &h); err != nil {
 			return Value{}, err
 		}
-		out = append(out, StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(lit.Expr, v), declType)})
+		out = append(out, StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
 	}
 	if resolvedNS == "" {
 		resolvedModPath = "" // a user struct: the bare name is its identity
@@ -4869,7 +5017,7 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value
 		if err := literalChild(&v, lit.Expr, &h); err != nil {
 			return Value{}, err
 		}
-		out = append(out, StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(lit.Expr, v), declType)})
+		out = append(out, StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
 	}
 	ev := EnumValOf(literalIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
 	ev.nest = uint16(h + 1)
@@ -5923,7 +6071,7 @@ func (i *Interpreter) runSpawn(state *TaskState, ex *parser.SpawnExpr, spawnEnv 
 		return
 	}
 	if res.hasReturn {
-		state.Result = res.value
+		state.Result = takeReturn(spawnEnv.depth)
 	} else {
 		state.Result = Null()
 	}
@@ -6265,6 +6413,11 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 			releaseBlockEnv(callFrame)
 			return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
 		}
+		// A borrowed temporary (a fresh literal, an owned result) is held by
+		// nothing else: the frame owns it too.
+		if !borrowed || privateValue(a) {
+			callFrame.markOwned(idx)
+		}
 	}
 	// Call-depth guard. The counter is threaded from the caller frame onto the
 	// callee frame (rather than read off effectiveGlobal's shared root), so a
@@ -6323,9 +6476,9 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 		return Value{}, unhandledLoopFlowError(res)
 	}
 	if res.hasReturn {
-		return res.value, nil
+		return takeReturn(dc), nil
 	}
-	return Null(), nil
+	return i.fallOff(m)
 }
 
 // evalCallValue runs a call through a function-valued expression (`$f(args)`,
@@ -6354,6 +6507,62 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 			File: file, Line: line, Col: col,
 		}
 	}
+	if sig := fv.funcSig(); sig != nil {
+		return i.callWithSig(fv, sig, c, env)
+	}
+	return i.callFuncValue(fv, c, env)
+}
+
+// callWithSig calls a func value bound as a `func(...)` type (M30.21): the
+// arguments are checked against the signature's parameter types before the
+// call, and the result against its result type after it. A wrong result throws
+// kind "result", apart from a fault inside the function.
+func (i *Interpreter) callWithSig(fv Value, sig *parser.FuncSig, c *parser.CallValueExpr, env *Environment) (Value, error) {
+	file, line, col := posFor(c)
+	if len(c.Args) != len(sig.Params) {
+		return Value{}, &runtimeError{
+			Msg:  fmt.Sprintf("a %s value takes %d argument(s), got %d", parser.Type{Kind: parser.TypeFunc, Sig: sig}, len(sig.Params), len(c.Args)),
+			File: file, Line: line, Col: col,
+		}
+	}
+	args := make([]parser.Expr, len(c.Args))
+	for idx, a := range c.Args {
+		env.depth.n++
+		v, err := i.evalExpr(a, env)
+		env.depth.n--
+		if err != nil {
+			return Value{}, err
+		}
+		if !v.MatchesDeclared(sig.Params[idx]) {
+			af, al, ac := posFor(a)
+			return Value{}, &runtimeError{
+				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, parser.Type{Kind: parser.TypeFunc, Sig: sig}, sig.Params[idx], valueTypeLabel(v)),
+				File: af, Line: al, Col: ac,
+			}
+		}
+		af, al, ac := posFor(a)
+		args[idx] = parser.NewPreEval(snapArg(v, c.ArgSnap, idx), af, al, ac)
+	}
+	call := *c
+	call.Args = args
+	call.ArgSnap = nil
+	res, err := i.callFuncValue(fv, &call, env)
+	if err != nil {
+		return Value{}, err
+	}
+	if sig.Result != nil && !res.MatchesDeclared(*sig.Result) {
+		return Value{}, &runtimeError{
+			Kind: "result",
+			Msg:  fmt.Sprintf("a %s value returned %s", parser.Type{Kind: parser.TypeFunc, Sig: sig}, valueTypeLabel(res)),
+			File: file, Line: line, Col: col,
+		}
+	}
+	return res, nil
+}
+
+// callFuncValue runs the function a non-null func value holds with c's
+// arguments.
+func (i *Interpreter) callFuncValue(fv Value, c *parser.CallValueExpr, env *Environment) (Value, error) {
 	if bi, _ := fv.BuiltinFn(); bi != nil {
 		return i.callBuiltinValue(bi, c, env)
 	}
@@ -6428,6 +6637,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 				}
 			}
 			var bound Value
+			owned := true
 			if c.MoveArg == idx+1 {
 				// The caller's binding is dead after this call (parser.CallExpr.MoveArg),
 				// so the parameter takes the value by move: no copy.
@@ -6437,6 +6647,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 				argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx])
 				var borrowed bool
 				bound, borrowed = i.bindArg(v, p, argBorrow)
+				owned = !borrowed || privateValue(a)
 				if !borrowed {
 					i.accountCopy(callFrame, bound)
 					if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
@@ -6450,6 +6661,9 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 			if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
 				releaseBlockEnv(callFrame)
 				return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+			}
+			if owned {
+				callFrame.markOwned(idx)
 			}
 		}
 		dc := env.depth
@@ -6495,9 +6709,9 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 			return Value{}, unhandledLoopFlowError(res)
 		}
 		if res.hasReturn {
-			return res.value, nil
+			return takeReturn(dc), nil
 		}
-		return Null(), nil
+		return i.fallOff(m)
 	}
 	// Builtin? Only callable if the owning library was `use`d.
 	if b, ok := i.Builtins[c.Callee]; ok {

@@ -118,6 +118,18 @@ type Type struct {
 	// stamped node from a user-written canonical-when-aliased name. Equal()
 	// ignores it.
 	Resolved bool
+	// Sig is a TypeFunc's optional signature, `func(string, int) as bool`
+	// (M30.21): a call through a binding of this type checks the arguments
+	// and the result. nil for a plain `func`. Equal() ignores it: any
+	// function value matches any func type, the check is at the call.
+	Sig *FuncSig
+}
+
+// FuncSig is the signature a `func` type may carry: the parameter types and,
+// when it has `as T`, the result type (nil: not checked).
+type FuncSig struct {
+	Params []Type
+	Result *Type
 }
 
 func (t Type) String() string {
@@ -150,6 +162,22 @@ func (t Type) String() string {
 			return "channel of <?>"
 		}
 		return "channel of " + t.Element.String()
+	case TypeFunc:
+		if t.Sig == nil {
+			return "func"
+		}
+		s := "func("
+		for k, p := range t.Sig.Params {
+			if k > 0 {
+				s += ", "
+			}
+			s += p.String()
+		}
+		s += ")"
+		if t.Sig.Result != nil {
+			s += " as " + t.Sig.Result.String()
+		}
+		return s
 	}
 	return t.Kind.String()
 }
@@ -330,6 +358,10 @@ type MethodDef struct {
 	Params   []Param
 	Body     *Block
 	Exported bool // `export func ...` - published from the enclosing module
+	// ReturnType is the declared result, `func f() as T` (M30.21); nil when the
+	// function declares none. Every `return` and falling off the end is
+	// checked against it; `as null` makes a `return EXPR;` a parse error.
+	ReturnType *Type
 	// GlobalSafe is an interpreter annotation (not parser output): set by
 	// Interpreter.computeEntryGlobalSafe after module load, true when this
 	// method (transitively over its named calls) provably mutates no global. It
@@ -356,6 +388,9 @@ type MethodDef struct {
 	// call result without the defensive copy a value that might alias a live
 	// binding needs.
 	ReturnsOwned bool
+	// moved names the parameters and locals a last-use move takes the value
+	// of (markLastUseMoves, M30.2). The borrow passes count them as written.
+	moved map[string]bool
 }
 
 func (*MethodDef) stmtNode() {}
@@ -582,6 +617,10 @@ func (*ForEachStmt) stmtNode() {}
 type ReturnStmt struct {
 	pos
 	Value Expr // nil for bare `return;`
+	// Func is the function this `return` ends, stamped by the resolver when
+	// that function declares a return type (M30.21); nil otherwise, and in a
+	// spawn body, whose `return` ends the task.
+	Func *MethodDef
 }
 
 func (*ReturnStmt) stmtNode() {}
@@ -877,6 +916,12 @@ type FieldAccessExpr struct {
 	// sync/atomic: spawned tasks share the node). A hint only: every use
 	// checks the name at that index.
 	Slot int32
+	// Move is set by markReturnFieldMoves (M30.2) on a chain of field reads
+	// off a parameter, `$c.names`, that is an element of the literal a
+	// `return` builds: once the frame exits, the result is the only holder. The
+	// interpreter takes the value without a copy when the call bound that
+	// parameter by copy or move (Binding.Owned), and copies it when borrowed.
+	Move bool
 }
 
 func (*FieldAccessExpr) exprNode() {}
@@ -898,7 +943,17 @@ type VarExpr struct {
 	// value by move (no copy): the binding is replaced right after, so the old
 	// backing is solely owned by the new structure. Makes incremental tree
 	// construction linear instead of quadratic.
+	//
+	// markLastUseMoves (M30.2) sets it too, on the last use of a parameter or
+	// local the frame owns, as a literal's element or the whole value of a
+	// write (`$segs[] = Seg{points: $xs}`, `$out[] = $x`): nothing reads the
+	// binding again, so the store takes its backing without a copy.
 	Move bool
+	// MoveIfOwned is set by markReturnFieldMoves on a parameter that is an
+	// element of the literal a `return` builds (`return Block{inlines:
+	// $inlines}`): taken without a copy when the call bound the parameter by
+	// copy, by move or from a temporary (Binding.Owned).
+	MoveIfOwned bool
 }
 
 func (*VarExpr) exprNode() {}

@@ -183,3 +183,32 @@ func TestDeferRequiresCall(t *testing.T) {
 		}
 	}
 }
+
+// A `return` hands its value to the call site through the call chain (M30.4),
+// and the deferred calls of the blocks it leaves run in between: a deferred
+// user function that returns a value of its own, directly or from nested
+// calls, must not replace it. Also from an inner block, a loop and a spawn.
+func TestDeferredCallKeepsReturnValue(t *testing.T) {
+	out, err := runAllLibs(t, `use io; use task;
+func seven() { return 7; }
+func nested() { return seven() + 1; }
+func f() { defer seven(); return 42; }
+func g(n as int) {
+    if ($n > 0) {
+        defer nested();
+        for (def k in 0..3) {
+            defer seven();
+            if ($k == 1) { return [$n, $k]; }
+        }
+    }
+    return [0];
+}
+def t as task of int init spawn { defer nested(); return f() + 1; };
+io.printf("%d %a %d %d\n", f(), g(5), task.wait($t), f());`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "42 [5, 1] 43 42\n" {
+		t.Errorf("got %q, want 42 [5, 1] 43 42", out)
+	}
+}

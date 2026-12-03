@@ -37,6 +37,10 @@ func Resolve(p *Program) error {
 }
 
 type resolver struct {
+	// fn is the function whose body is being resolved, nil at top level and
+	// inside a spawn body (whose `return` ends the task): a `return` is
+	// stamped with it when it declares a return type (M30.21).
+	fn *MethodDef
 	// scopes is the active scope stack; scopes[0] is the outermost
 	// (either globals when analysing top-level, or the callFrame
 	// when analysing a method body - never both at once because
@@ -283,12 +287,16 @@ func (r *resolver) resolveMethod(m *MethodDef, numGlobals int, globals *scopeFra
 	// isn't disturbed.
 	saved := r.scopes
 	r.scopes = []*scopeFrame{globals, callFrame}
+	r.fn = m
 	err := r.resolveBlock(m.Body)
+	r.fn = nil
 	r.scopes = saved
 	if err != nil {
 		return err
 	}
 	markLastUseDefs(m)
+	markLastUseMoves(m)
+	markReturnFieldMoves(m)
 	markBorrowableParams(m)
 	markBorrowableDefs(m)
 	return nil
@@ -309,6 +317,7 @@ func markBorrowableParams(m *MethodDef) {
 	}
 	w := writeScan{written: map[string]bool{}}
 	w.stmts(m.Body.Stmts)
+	w.seedMoved(m)
 	for i := range m.Params {
 		p := &m.Params[i]
 		// w.conservative is set when the scan meets a statement kind or lvalue
@@ -348,6 +357,7 @@ func markBorrowableDefs(m *MethodDef) {
 	markForEachBorrows(m)
 	w := writeScan{written: map[string]bool{}}
 	w.stmts(m.Body.Stmts)
+	w.seedMoved(m)
 	if w.conservative {
 		return // an unrecognised write shape: borrow nothing, as params do
 	}
@@ -589,6 +599,15 @@ func borrowSafeType(t *Type) bool {
 type writeScan struct {
 	written      map[string]bool
 	conservative bool
+}
+
+// seedMoved counts the names a last-use move takes (MethodDef.moved) as
+// written: the store that took the value may change it, so no borrowed
+// binding may alias it and no parameter of that name is borrowed.
+func (w *writeScan) seedMoved(m *MethodDef) {
+	for n := range m.moved {
+		w.written[n] = true
+	}
 }
 
 func (w *writeScan) stmts(stmts []Stmt) {
@@ -1407,6 +1426,17 @@ func (r *resolver) resolveStmt(s Stmt) error {
 		}
 		return r.resolveExpr(st.Cond)
 	case *ReturnStmt:
+		st.Func = nil
+		if r.fn != nil && r.fn.ReturnType != nil {
+			st.Func = r.fn
+			if r.fn.ReturnType.Kind == TypeNull && st.Value != nil {
+				file, line, col := posFor(st)
+				return &ParseError{
+					Msg:  fmt.Sprintf("function %q is declared `as null`: `return` takes no value", r.fn.Name),
+					File: file, Line: line, Col: col,
+				}
+			}
+		}
 		if st.Value != nil {
 			return r.resolveExpr(st.Value)
 		}
@@ -1704,12 +1734,17 @@ func (r *resolver) resolveExpr(e Expr) error {
 		ex.Captured = ex.Captured[:0]
 		frame := &scopeFrame{slots: map[string]slotInfo{}, spawn: true, spawnExpr: ex}
 		r.push(frame)
+		// A `return` in the body ends the task, not the enclosing function.
+		fn := r.fn
+		r.fn = nil
 		for _, st := range ex.Body {
 			if err := r.resolveStmt(st); err != nil {
+				r.fn = fn
 				r.pop()
 				return err
 			}
 		}
+		r.fn = fn
 		ex.NumSlots = frame.count
 		r.pop()
 		return nil

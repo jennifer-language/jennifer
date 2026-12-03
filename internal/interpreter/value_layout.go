@@ -447,6 +447,34 @@ type funcRef struct {
 	// its namespace-qualified name; fn and home are nil then.
 	bi     Builtin
 	biName string
+	// sig is the signature of the `func(...)` type the value was last bound
+	// as (M30.21), checked on each call through it; nil when bound only as a
+	// plain `func`. It travels with the value; equality ignores it.
+	sig *parser.FuncSig
+}
+
+// withSig returns v carrying signature sig (a fresh handle: the one v holds
+// may be shared by other values).
+func (v Value) withSig(sig *parser.FuncSig) Value {
+	if v.Kind != KindFunc || v.refTag() != refFunc || v.ref == nil {
+		return v
+	}
+	r := (*funcRef)(v.ref)
+	if r.sig == sig {
+		return v
+	}
+	c := *r
+	c.sig = sig
+	v.ref = unsafe.Pointer(&c)
+	return v
+}
+
+// funcSig returns the signature a func value carries, nil when none.
+func (v Value) funcSig() *parser.FuncSig {
+	if v.Kind != KindFunc || v.refTag() != refFunc || v.ref == nil {
+		return nil
+	}
+	return (*funcRef)(v.ref).sig
 }
 
 // BuiltinFuncVal is a library builtin as a `func` value, named by its

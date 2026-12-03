@@ -111,7 +111,12 @@ type Binding struct {
 	Value    Value
 	DeclType parser.Type
 	IsConst  bool
-	Slot     int
+	// Owned is set on a parameter the call bound by copy or by move, never on
+	// one it borrowed: the frame then solely owns the value, and a `return`
+	// may hand a field of it to the result without a copy
+	// (FieldAccessExpr.Move, M30.2). False wherever that is not known.
+	Owned bool
+	Slot  int
 	// Name is the binding's identifier. For a slot-backed binding (Slot >= 0)
 	// it lives only in the slot - the name map is not written on the hot
 	// DefineAt path - so the name-based lookups (Get / Assign / spawn snapshot)
@@ -252,8 +257,9 @@ type CallChain struct {
 	callChainState
 	// The padding is computed from the fields' size, which differs between
 	// 64- and 32-bit targets (int, uintptr and pointers are 4 bytes on 386 /
-	// arm), so the struct fills counterLine on both.
-	_ [counterLine - unsafe.Sizeof(callChainState{})]byte
+	// arm) and between builds (jennifer-tiny's stack guard), so the struct
+	// fills a whole number of counterLines on each.
+	_ [(counterLine - unsafe.Sizeof(callChainState{})%counterLine) % counterLine]byte
 }
 
 // callChainState is CallChain's fields; see CallChain.
@@ -293,6 +299,9 @@ type callChainState struct {
 	// read those globals, under the host gate, but not write them.
 	roGlobal *Environment
 	roReads  int
+	// ret is the value of the `return` that ended the innermost function body
+	// on this chain, until its call site takes it (setReturn / takeReturn).
+	ret Value
 	// gateHeld marks a write statement holding the host gate, so the binding
 	// write it ends with does not take the gate again.
 	gateHeld bool
@@ -364,6 +373,14 @@ func NewEnvironmentSized(parent *Environment, numSlots int) *Environment {
 // error as Define when the name collides with an enclosing binding,
 // though for resolver-generated slot writes that check has already
 // happened at parse time.
+// markOwned records that the parameter in slot holds a value the call copied or
+// moved in (Binding.Owned).
+func (e *Environment) markOwned(slot int) {
+	if slot >= 0 && slot < len(e.slots) {
+		e.slots[slot].Owned = true
+	}
+}
+
 func (e *Environment) DefineAt(slot int, name string, val Value, declType parser.Type, isConst bool) error {
 	b := Binding{Value: val, DeclType: declType, IsConst: isConst, Slot: slot, Name: name}
 	if slot < 0 {

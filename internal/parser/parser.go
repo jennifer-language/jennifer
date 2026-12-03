@@ -466,11 +466,19 @@ func (p *parser) parseMethodDef() (*MethodDef, error) {
 	if _, err := p.expect(lexer.TOKEN_RPAREN, "to close parameter list"); err != nil {
 		return nil, err
 	}
+	var ret *Type
+	if _, ok := p.match(lexer.TOKEN_AS); ok {
+		rt, err := p.parseType()
+		if err != nil {
+			return nil, err
+		}
+		ret = &rt
+	}
 	body, err := p.parseBlock()
 	if err != nil {
 		return nil, err
 	}
-	return &MethodDef{pos: pos{File: def.File, Line: def.Line, Col: def.Col}, Name: name.Lexeme, Params: params, Body: body}, nil
+	return &MethodDef{pos: pos{File: def.File, Line: def.Line, Col: def.Col}, Name: name.Lexeme, Params: params, ReturnType: ret, Body: body}, nil
 }
 
 // parseExported consumes a leading `export` and the top-level declaration it
@@ -1533,12 +1541,40 @@ func (p *parser) parseType() (Type, error) {
 		}
 		return TaskType(elem), nil
 	case lexer.TOKEN_FUNC:
-		// `func` as a type: a first-class function value. It carries no
-		// parameter / return signature in the type (a function value is dispatched
-		// with arity + kind checked at the call site, exactly as a named method
-		// call is), so the bare keyword is the whole type.
+		// `func` as a type: a first-class function value, dispatched with arity
+		// and kinds checked at the callee as a named call is. An optional
+		// signature, `func(string, int) as bool` (M30.21), makes a call through
+		// the binding check the arguments and the result too.
 		p.advance()
-		return PrimitiveType(TypeFunc), nil
+		ft := PrimitiveType(TypeFunc)
+		if _, ok := p.match(lexer.TOKEN_LPAREN); !ok {
+			return ft, nil
+		}
+		sig := &FuncSig{}
+		if !p.check(lexer.TOKEN_RPAREN) {
+			for {
+				pt, err := p.parseType()
+				if err != nil {
+					return Type{}, err
+				}
+				sig.Params = append(sig.Params, pt)
+				if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
+					break
+				}
+			}
+		}
+		if _, err := p.expect(lexer.TOKEN_RPAREN, "to close a `func(...)` signature"); err != nil {
+			return Type{}, err
+		}
+		if _, ok := p.match(lexer.TOKEN_AS); ok {
+			rt, err := p.parseType()
+			if err != nil {
+				return Type{}, err
+			}
+			sig.Result = &rt
+		}
+		ft.Sig = sig
+		return ft, nil
 	case lexer.TOKEN_IDENT:
 		p.advance()
 		// `channel` is a **contextual** keyword: in type position, `channel of T`

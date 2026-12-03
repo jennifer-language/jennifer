@@ -227,3 +227,65 @@ run();`
 		t.Errorf("allocated %d MiB, want under 16", got>>20)
 	}
 }
+
+// M30.2: a built list stored into a literal and appended on its last use, and
+// a fresh struct literal appended, are stored without a copy. Before, each
+// round copied the 2,000-point list twice (literal element, then append) and
+// every appended point once: 293 MiB in all.
+func TestLastUseMoveDoesNotCopy(t *testing.T) {
+	const src = `
+def struct Pt { x as float, y as float };
+def struct Seg { points as list of Pt };
+func build(n as int) {
+    def pts as list of Pt init [];
+    for (def k in 0..$n) { $pts[] = Pt{x: 1.0 * $k, y: 2.0}; }
+    return $pts;
+}
+func run() {
+    def segs as list of Seg init [];
+    for (def k in 0..200) {
+        def xs as list of Pt init build(2000);
+        $segs[] = Seg{points: $xs};
+    }
+    return len($segs);
+}
+run();`
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := runInPlace(t, src); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 160<<20 {
+		t.Errorf("allocated %d MiB, want under 160 (building alone takes about 110)", got>>20)
+	}
+}
+
+// M30.2: a cursor stepped as `$c = step($c)`, where step returns a new struct
+// carrying the old one's table, hands the table on without a copy (the call
+// takes $c by move, so the frame owns it). Before, each step copied the
+// 5,000-string table, 2,000 times.
+func TestReturnFieldMoveDoesNotCopy(t *testing.T) {
+	const src = `
+def struct Cur { names as list of string, at as int };
+func step(c as Cur) {
+    return Cur{names: $c.names, at: $c.at + 1};
+}
+func run() {
+    def names as list of string init [];
+    for (def k in 0..5000) { $names[] = "n{$k}"; }
+    def c as Cur init Cur{names: $names, at: 0};
+    for (def k in 0..2000) { $c = step($c); }
+    return $c.at;
+}
+run();`
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	if _, err := runInPlace(t, src); err != nil {
+		t.Fatal(err)
+	}
+	runtime.ReadMemStats(&after)
+	if got := after.TotalAlloc - before.TotalAlloc; got > 32<<20 {
+		t.Errorf("allocated %d MiB, want under 32", got>>20)
+	}
+}

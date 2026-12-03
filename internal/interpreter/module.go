@@ -399,9 +399,9 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		return Value{}, unhandledLoopFlowError(res)
 	}
 	if res.hasReturn {
-		return res.value, nil
+		return takeReturn(dc), nil
 	}
-	return Null(), nil
+	return callee.fallOff(md)
 }
 
 // moduleArgError is the error for argument idx of a module call that does not
@@ -570,6 +570,16 @@ func (i *Interpreter) resolveDeclaredStructNS(t *parser.Type, at parser.Node) er
 	if err := i.resolveDeclaredStructNS(t.ValType, at); err != nil {
 		return err
 	}
+	if t.Sig != nil {
+		for k := range t.Sig.Params {
+			if err := i.resolveDeclaredStructNS(&t.Sig.Params[k], at); err != nil {
+				return err
+			}
+		}
+		if err := i.resolveDeclaredStructNS(t.Sig.Result, at); err != nil {
+			return err
+		}
+	}
 	// Mark resolved only after the whole type (and its element / key / value
 	// sub-types) resolved cleanly, so a type a best-effort pass left unstamped
 	// (an unknown or aliased-canonical name) is retried - and errors - at
@@ -638,6 +648,8 @@ func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) {
 		for pi := range m.Params {
 			_ = i.resolveDeclaredStructNS(&m.Params[pi].Type, m)
 		}
+		// The declared return type, checked at every `return` (M30.21).
+		_ = i.resolveDeclaredStructNS(m.ReturnType, m)
 		if m.Body == nil {
 			continue
 		}

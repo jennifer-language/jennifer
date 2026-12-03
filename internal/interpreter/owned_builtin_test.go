@@ -128,3 +128,20 @@ io.printf("%d %d %d %d", $a[0], $a[1], $b[0], $c[1]);
 		t.Fatalf("got %q, want \"99 1 0 98\"", got)
 	}
 }
+
+// M30.2: `return P{xs: $xs}` takes a parameter bound from a temporary without
+// a copy, though the parameter is borrowed; a caller's variable is copied.
+func TestReturnParamMoveFromTemporary(t *testing.T) {
+	out := ownedTable(t, `use t;
+def struct P { xs as list of int };
+func wrap(xs as list of int) { return P{xs: $xs}; }
+def a as P init wrap([1, 2, 3]);
+def b as P init wrap(t.fresh());
+def mine as list of int init [4, 5];
+def c as P init wrap($mine);
+`)
+	row := eagerRowAt(out, 3)
+	if !strings.Contains(row, " 1 ") {
+		t.Fatalf("want exactly one copy at the return (for the borrowed variable), got %q\n%s", row, out)
+	}
+}
