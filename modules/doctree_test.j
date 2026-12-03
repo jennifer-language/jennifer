@@ -1242,3 +1242,253 @@ func testDroppedWordKeepsItsFont() {
         testing.assertEqual($res.missing[0].role, "bold");
     }
 }
+
+# --- the JSON form ------------------------------------------------------
+
+# tEveryKind is a document holding every kind, every field set somewhere.
+func tEveryKind() {
+    def h as Node init tHeading(2, "Title");
+    $h.attrs = {"id": "top", "class": "a/b~c"};
+    def lst as Node init tNode(
+        "list",
+        [tNode("item", [tPara("one"), tNode("list", [tNode("item", [tText("deep")])])])]);
+    $lst.ordered = true;
+    $lst.attrs = {"start": "3", "enumtype": "i"};
+    def cell as Node init tNode("cell", [tText("c")]);
+    $cell.align = "right";
+    def tbl as Node init tNode("table", [tNode("row", [$cell])]);
+    $tbl.title = "Caption";
+    def link as Node init tNode("link", [tSpan("strong", "l")]);
+    $link.url = "http://x/?a=1&b=2";
+    $link.title = "t";
+    def abbr as Node init tNode("abbr", [tText("HTML")]);
+    $abbr.title = "HyperText";
+    def ref as Node init nodeOf("footnote_ref");
+    $ref.text = "1";
+    $ref.url = "#fn1";
+    def note as Node init tNode("footnote", [tPara("note")]);
+    $note.attrs = {"label": "1"};
+    $note.level = 12;
+    def top as Node init tNode("topic", [tPara("t")]);
+    $top.title = "Topic";
+    def inl as list of Node init [
+        tText("say \"hi\"\n\ttab \\ é 漢 "),
+        tCodespan("x<y"),
+        tSpan("emphasis", "e"),
+        tSpan("strikethrough", "s"),
+        tSpan("highlight", "h"),
+        tSpan("subscript", "2"),
+        tSpan("superscript", "3"),
+        $link,
+        tImage("alt", "a.png"),
+        nodeOf("line_break"),
+        tSpan("span", "sp"),
+        tSpan("cite", "ci"),
+        $abbr,
+        $ref,
+        tCitationRef()
+    ];
+    $inl[] = tNode("html_inline", []);
+    $inl[len($inl) - 1].text = "<b>";
+    def html as Node init nodeOf("html_block");
+    $html.text = "<div></div>";
+    return tDoc([
+        $h,
+        tNode("paragraph", $inl),
+        tCode("code\n"),
+        $lst,
+        tNode(
+            "definition_list",
+            [tNode("def_term", [tText("t")]), tNode("def_desc", [tPara("d")])]),
+        $tbl,
+        tNode("quote", [tPara("q")]),
+        tAdmonition("note", "Note"),
+        nodeOf("thematic_break"),
+        $html,
+        pageBreak(),
+        tNode(
+            "line_block",
+            [tNode("line", [tText("l")]), tNode("line_block", [tNode("line", [])])]),
+        $note,
+        tNode("citation", [tPara("c")]),
+        tNode(
+            "figure",
+            [
+                tImage("f", "f.png"),
+                tNode("caption", [tText("cap")]),
+                tNode("legend", [tPara("leg")])
+            ]),
+        $top,
+        tNode("rubric", [tText("r")]),
+        tNode("container", [tPara("in")])
+    ]);
+}
+func tCitationRef() {
+    def n as Node init nodeOf("citation_ref");
+    $n.text = "Knuth";
+    $n.url = "#knuth";
+    return $n;
+}
+
+func testJsonRoundTripEveryKind() {
+    def doc as Node init tEveryKind();
+    def s as string init toJson($doc);
+    def back as Node init fromJson($s);
+    testing.assertTrue($back == $doc);
+    testing.assertEqual(toJson($back), $s);
+    testing.assertEqual(render("html", $back), render("html", $doc));
+}
+
+# Zero-valued fields are left out, attrs keys come sorted, and the whole is one line.
+func testJsonFormIsCompact() {
+    def h as Node init tHeading(1, "Hi");
+    $h.attrs = {"id": "x", "class": "c"};
+    testing.assertEqual(
+        toJson(tDoc([$h])),
+        '{"doctree":1,"root":{"kind":"document","children":[{"kind":"heading","level":1,' +
+            '"attrs":{"class":"c","id":"x"},"children":[{"kind":"text","text":"Hi"}]}]}}');
+    # A member at its zero value may be written out; a fragment may be the root.
+    def p as Node init fromJson(
+        '{"doctree":1,"root":{"kind":"paragraph","level":0,"text":"","ordered":false,' +
+            '"attrs":{},"children":[]}}');
+    testing.assertTrue($p == nodeOf("paragraph"));
+}
+
+# jsonError returns the kind and message fromJson throws for `s`, "" if none.
+func jsonError(s as string) as string {
+    try {
+        fromJson($s);
+    } catch (e) {
+        return $e.kind + ": " + $e.message;
+    }
+    return "";
+}
+
+func wrap(root as string) as string {
+    return '{"doctree":1,"root":' + $root + '}';
+}
+
+func testJsonRefusesMalformed() {
+    def cases as list of list of string init [
+        ['{"doctree":1,"root":', "doctree: doctree JSON: "],
+        ['[]', "must be an object, got list"],
+        ['{"doctree":1,"root":{"kind":"text"},"x":1}', "unknown member \"x\""],
+        ['{"doctree":2,"root":{"kind":"text"}}', "/doctree: format version must be 1"],
+        ['{"doctree":"1","root":{"kind":"text"}}', "/doctree: format version must be 1"],
+        ['{"doctree":1}', "no root"],
+        [wrap('"text"'), "/root: a node must be an object, got string"],
+        [wrap('{"text":"x"}'), "/root: a node needs a kind"],
+        [wrap('{"kind":"text","color":"red"}'), "/root: unknown member \"color\""],
+        [wrap('{"kind":"heading","level":"1"}'), "/root/level: must be int, got string"],
+        [wrap('{"kind":"heading","level":1.0}'), "/root/level: must be int, got float"],
+        [wrap('{"kind":"list","ordered":1}'), "/root/ordered: must be bool, got int"],
+        [wrap('{"kind":"text","attrs":[]}'), "/root/attrs: must be map, got list"],
+        [
+            wrap('{"kind":"text","attrs":{"a/b":1}}'),
+            "/root/attrs/a~1b: an attribute must be a string, got int"
+        ],
+        [wrap('{"kind":"text","children":{}}'), "/root/children: must be list, got map"],
+        [wrap('{"kind":"blink"}'), "/root: unknown kind \"blink\""],
+        [wrap('{"kind":"heading","level":7}'), "a heading's level must be 1-6, got 7"],
+        [wrap('{"kind":"heading"}'), "a heading's level must be 1-6, got 0"],
+        [wrap('{"kind":"footnote","level":-1}'), "level must not be negative"],
+        [wrap('{"kind":"cell","align":"right"}'), "/root: a \"cell\" node cannot be the root"],
+        [
+            wrap('{"kind":"text","align":"justify"}'),
+            "align must be left, right, center, none or empty"
+        ],
+        [wrap('{"kind":"item"}'), "/root: a \"item\" node cannot be the root"],
+        [
+            wrap('{"kind":"document","children":[{"kind":"document"}]}'),
+            "/root/children/0: a \"document\" node cannot hold a \"document\""
+        ],
+        [
+            wrap('{"kind":"list","children":[{"kind":"paragraph"}]}'),
+            "/root/children/0: a \"list\" node cannot hold a \"paragraph\""
+        ],
+        [
+            wrap('{"kind":"paragraph","children":[{"kind":"paragraph"}]}'),
+            "/root/children/0: a \"paragraph\" node cannot hold a \"paragraph\""
+        ],
+        [
+            wrap('{"kind":"strong","children":[{"kind":"code"}]}'),
+            "/root/children/0: a \"strong\" node cannot hold a \"code\""
+        ],
+        [
+            wrap('{"kind":"text","children":[{"kind":"text"}]}'),
+            "/root/children/0: a \"text\" node cannot hold a \"text\""
+        ],
+        [
+            wrap('{"kind":"table","children":[{"kind":"row","children":[{"kind":"item"}]}]}'),
+            "/root/children/0/children/0: a \"row\" node cannot hold a \"item\""
+        ],
+        [
+            wrap('{"kind":"quote","children":[{"kind":"caption"}]}'),
+            "/root/children/0: a \"quote\" node cannot hold a \"caption\""
+        ],
+        [
+            wrap('{"kind":"document","children":[{"kind":"paragraph","children":[{"kind":"x"}]}]}'),
+            "/root/children/0/children/0: unknown kind \"x\""
+        ]
+    ];
+    for (def c in $cases) {
+        def got as string init jsonError($c[0]);
+        testing.assertContains($got, $c[1]);
+        testing.assertEqual($got[0..9], "doctree: ");
+    }
+}
+
+# toJson refuses what fromJson would, so what it writes always reads back.
+func toJsonUnknownKind() {
+    toJson(tDoc([tNode("blink", [])]));
+}
+func toJsonListOfParagraphs() {
+    toJson(tNode("list", [tPara("x")]));
+}
+func toJsonItemRoot() {
+    toJson(tNode("item", []));
+}
+func testToJsonChecksTheTree() {
+    testing.assertThrows("toJsonUnknownKind", "doctree");
+    testing.assertThrows("toJsonListOfParagraphs", "doctree");
+    testing.assertThrows("toJsonItemRoot", "doctree");
+}
+
+# tNested is `depth` quotes, one inside the other, the innermost empty.
+func tNested(depth as int) {
+    def n as Node init nodeOf("quote");
+    for (def i in 1..$depth) {
+        $n = tNode("quote", [$n]);
+    }
+    return $n;
+}
+func toJsonTooDeep() {
+    toJson(tNested(MAX_JSON_DEPTH + 1));
+}
+func fromJsonTooDeep() {
+    fromJson(wrap(strings.replicate('{"kind":"quote","children":[', MAX_JSON_DEPTH) +
+        '{"kind":"quote"}' + strings.replicate(']}', MAX_JSON_DEPTH)));
+}
+# The node budget is the same code at any size: checked here with a budget of
+# 10 rather than by building MAX_JSON_NODES nodes.
+func toJsonTooMany() {
+    checkTree(tNode("paragraph", lists.replicate([tText("x")], 10)), "/root", 1, 10);
+}
+func fromJsonTooMany() {
+    readNode(
+        json.decode(wrap('{"kind":"paragraph","children":[' +
+            strings.join(lists.replicate(['{"kind":"text"}'], 10), ",") + ']}')),
+        "/root",
+        1,
+        10);
+}
+func testJsonCaps() {
+    testing.assertEqual(fromJson(toJson(tNested(MAX_JSON_DEPTH))) == tNested(MAX_JSON_DEPTH), true);
+    testing.assertThrows("toJsonTooDeep", "limit");
+    testing.assertThrows("fromJsonTooDeep", "limit");
+    testing.assertThrows("toJsonTooMany", "limit");
+    testing.assertThrows("fromJsonTooMany", "limit");
+    def nine as Node init tNode("paragraph", lists.replicate([tText("x")], 9));
+    testing.assertEqual(checkTree($nine, "/root", 1, 10), 10);
+    testing.assertEqual(readNode(json.decode(toJson($nine)), "/root", 1, 10).used, 10);
+}

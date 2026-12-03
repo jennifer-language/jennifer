@@ -51,6 +51,13 @@ Reading (walked like [`xml`](../libraries/xml.md) / [`html`](html.md)):
 | `doctree.findAll(node, sel)` | `list of Node` | Every node matching the selector. |
 | `doctree.has(node, sel)` | `bool` | Whether any node matches. |
 
+Saving and loading (see [The JSON form](#the-json-form)):
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `doctree.toJson(doc)` | `string` | The tree as one line of JSON. Refuses a tree `fromJson` would refuse. |
+| `doctree.fromJson(s)` | `Node` | The tree back, checked strictly. |
+
 ## The `Node`
 
 | Field | Type | Meaning |
@@ -402,6 +409,51 @@ arguments for a program with a mutable top-level variable. `renderPdf` and
 `renderPdfDoc` lay out the same way and drop the list. Bookmarks and the
 metadata fields are PDF text strings, written as UTF-16 when not ASCII, so they
 keep every script whatever font the page uses.
+
+## The JSON form
+
+`toJson` writes a tree as JSON, keeping every field. Markdown is no substitute:
+a transformed or hand-built tree's attributes, `page_break` nodes, cell spans
+and list numbering do not survive a trip through it. `fromJson` reads the JSON
+back to an equal tree (`==`). Neither touches the filesystem:
+
+```jennifer
+use fs;
+import "markdown.j" as markdown;
+import "doctree.j" as doctree;
+
+def doc as doctree.Node init markdown.parse("# Title\n\nText.\n");
+fs.writeString("doc.json", doctree.toJson($doc));
+def back as doctree.Node init doctree.fromJson(fs.readString("doc.json"));
+```
+
+The form is an object with the format version and the root node:
+
+```json
+{"doctree":1,"root":{"kind":"document","children":[{"kind":"heading","level":1,"children":[{"kind":"text","text":"Title"}]},{"kind":"paragraph","children":[{"kind":"text","text":"Text."}]}]}}
+```
+
+A node is an object with its `kind` and the `Node` fields it sets, under the
+field names. `toJson` leaves out a field at its zero value, sorts `attrs` keys
+and writes no whitespace, so the same tree is always the same text.
+
+`fromJson` is strict. A file that breaks a rule is a kind `"doctree"` error
+whose message names the node by its JSON Pointer
+(`doctree JSON: /root/children/3: a "list" node cannot hold a "paragraph"`):
+
+| Rule | Detail |
+| ---- | ------ |
+| Format | an object of `doctree` (the version, `1`) and `root`, nothing else; malformed JSON is kind `"doctree"` too |
+| Members | only the `Node` field names, each of its JSON type (`level` an integer, `ordered` a boolean, `attrs` an object of strings, `children` an array); `kind` required; a member at its zero value may be written or left out |
+| Kinds | the kinds [above](#the-node) and in [More kinds](#more-kinds); any other is refused |
+| Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the references hold none. `document`, `item`, `def_desc`, `cell`, `quote`, `admonition`, footnotes, `topic`, `container` and `legend` hold blocks and inline nodes |
+| Placement | `item`, `row`, `cell`, `def_term`, `def_desc`, `line`, `caption` and `legend` appear only in their parent kind; `document` only as the root. Any other node may be the root |
+| Fields | a `heading`'s `level` is 1-6, another kind's not negative (rst keeps a source line there); `align` is `left`, `right`, `center`, `none` or empty |
+| Size | at most 200 nodes deep and 500,000 nodes (kind `"limit"`), within `json.decode`'s own caps |
+
+`toJson` checks the tree by the same rules before writing, so what it writes
+always reads back, and a hand-built tree that breaks them is refused when it is
+written rather than when it is read.
 
 ## See also
 

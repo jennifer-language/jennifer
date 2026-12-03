@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # The PDF layout engine and the HTML / ANSI renderers legitimately run past the
 # L201 statement-count limit in a few places. Every other lint check stays active.
@@ -39,6 +39,7 @@ use lists;
 use maps;
 use math;
 use encoding;
+use json;
 
 /**
  * One element of a document tree. Its `kind` is a block - `"document"`,
@@ -133,7 +134,7 @@ func textNode(s as string) {
  * `<!-- pagebreak -->` comment parses to the same node.
  * @return {Node} a page_break node
  */
-export func pageBreak() {
+export func pageBreak() as Node {
     return nodeOf("page_break");
 }
 
@@ -142,7 +143,7 @@ export func pageBreak() {
  * @param node {Node} the node
  * @return {string} the node kind
  */
-export func typeOf(node as Node) {
+export func typeOf(node as Node) as string {
     return $node.kind;
 }
 
@@ -151,7 +152,7 @@ export func typeOf(node as Node) {
  * @param node {Node} the node
  * @return {list of Node} the child nodes
  */
-export func children(node as Node) {
+export func children(node as Node) as list of Node {
     return $node.children;
 }
 
@@ -160,7 +161,7 @@ export func children(node as Node) {
  * @param node {Node} the node
  * @return {int} the heading level
  */
-export func level(node as Node) {
+export func level(node as Node) as int {
     return $node.level;
 }
 
@@ -171,7 +172,7 @@ export func level(node as Node) {
  * @param node {Node} the node
  * @return {string} the flattened text
  */
-export func text(node as Node) {
+export func text(node as Node) as string {
     if (len($node.children) == 0) {
         return $node.text;
     }
@@ -192,7 +193,7 @@ export func text(node as Node) {
  * @param name {string} the attribute name
  * @return {string} the attribute value, or ""
  */
-export func attr(node as Node, name as string) {
+export func attr(node as Node, name as string) as string {
     match ($name) {
         when "href", "url" { return $node.url; }
         when "title" { return $node.title; }
@@ -264,7 +265,7 @@ func mdParseSteps(selector as string) {
  * @param selector {string} the selector path (e.g. "list/item")
  * @return {list of Node} the matching nodes (empty if none)
  */
-export func findAll(node as Node, selector as string) {
+export func findAll(node as Node, selector as string) as list of Node {
     def frontier as list of Node init [$node];
     for (def step in mdParseSteps($selector)) {
         def next as list of Node init [];
@@ -291,7 +292,7 @@ export func findAll(node as Node, selector as string) {
  * @param selector {string} the selector path
  * @return {Node} the first match, or an empty node
  */
-export func get(node as Node, selector as string) {
+export func get(node as Node, selector as string) as Node {
     def all as list of Node init findAll($node, $selector);
     if (len($all) > 0) {
         return $all[0];
@@ -305,8 +306,406 @@ export func get(node as Node, selector as string) {
  * @param selector {string} the selector path
  * @return {bool} true if at least one node matches
  */
-export func has(node as Node, selector as string) {
+export func has(node as Node, selector as string) as bool {
     return len(findAll($node, $selector)) > 0;
+}
+
+# --- the JSON form (toJson / fromJson) ------------------------------
+
+# The format version: the `"doctree"` member of every JSON form. A reader
+# refuses any other, so a later change to `Node` cannot be misread.
+def const JSON_VERSION as int init 1;
+# Caps on a tree written or read as JSON: its nesting depth in nodes (the root is
+# depth 1) and its node count. Kind "limit" past either.
+def const MAX_JSON_DEPTH as int init 200;
+def const MAX_JSON_NODES as int init 500000;
+
+# What each kind may hold: "none", "inline" (inline nodes), "flow" (blocks and
+# inline nodes), "figure" (flow plus `caption` / `legend`), or the
+# space-separated kinds a structural node holds. A kind not in this map is
+# refused, so a tree read from a file holds nothing a reader or a renderer
+# does not know.
+def const KIND_MODEL as map of string to string init {
+    "document": "flow",
+    "heading": "inline",
+    "paragraph": "inline",
+    "code": "none",
+    "list": "item",
+    "item": "flow",
+    "definition_list": "def_term def_desc",
+    "def_term": "inline",
+    "def_desc": "flow",
+    "table": "row",
+    "row": "cell",
+    "cell": "flow",
+    "quote": "flow",
+    "admonition": "flow",
+    "thematic_break": "none",
+    "html_block": "none",
+    "page_break": "none",
+    "line_block": "line line_block",
+    "line": "inline",
+    "footnote": "flow",
+    "citation": "flow",
+    "figure": "figure",
+    "caption": "inline",
+    "legend": "flow",
+    "topic": "flow",
+    "rubric": "inline",
+    "container": "flow",
+    "text": "none",
+    "codespan": "none",
+    "strong": "inline",
+    "emphasis": "inline",
+    "strikethrough": "inline",
+    "highlight": "inline",
+    "subscript": "inline",
+    "superscript": "inline",
+    "link": "inline",
+    "image": "none",
+    "line_break": "none",
+    "html_inline": "none",
+    "footnote_ref": "none",
+    "citation_ref": "none",
+    "span": "inline",
+    "cite": "inline",
+    "abbr": "inline"
+};
+
+# Each kind's class: "block", "inline", or "placed" for the kinds that only
+# appear inside one parent kind (`item` in a `list`, ...) and `document`, which
+# only appears as the root.
+def const KIND_CLASS as map of string to string init {
+    "document": "placed",
+    "item": "placed",
+    "def_term": "placed",
+    "def_desc": "placed",
+    "row": "placed",
+    "cell": "placed",
+    "line": "placed",
+    "caption": "placed",
+    "legend": "placed",
+    "heading": "block",
+    "paragraph": "block",
+    "code": "block",
+    "list": "block",
+    "definition_list": "block",
+    "table": "block",
+    "quote": "block",
+    "admonition": "block",
+    "thematic_break": "block",
+    "html_block": "block",
+    "page_break": "block",
+    "line_block": "block",
+    "footnote": "block",
+    "citation": "block",
+    "figure": "block",
+    "topic": "block",
+    "rubric": "block",
+    "container": "block",
+    "text": "inline",
+    "codespan": "inline",
+    "strong": "inline",
+    "emphasis": "inline",
+    "strikethrough": "inline",
+    "highlight": "inline",
+    "subscript": "inline",
+    "superscript": "inline",
+    "link": "inline",
+    "image": "inline",
+    "line_break": "inline",
+    "html_inline": "inline",
+    "footnote_ref": "inline",
+    "citation_ref": "inline",
+    "span": "inline",
+    "cite": "inline",
+    "abbr": "inline"
+};
+
+# The values a node's `align` may take ("none" is a Markdown column without one).
+def const ALIGNS as map of string to bool init {
+    "": true,
+    "none": true,
+    "left": true,
+    "right": true,
+    "center": true
+};
+
+# The JSON type of each member of a node object.
+def const MEMBER_TYPE as map of string to string init {
+    "kind": "string",
+    "level": "int",
+    "text": "string",
+    "lang": "string",
+    "ordered": "bool",
+    "url": "string",
+    "title": "string",
+    "align": "string",
+    "attrs": "map",
+    "children": "list"
+};
+
+func jsonFail(where as string, msg as string) {
+    treeFail("doctree JSON: " + $where + ": " + $msg);
+}
+
+# childFits reports whether a node of `model` may hold a child of `kind`, whose
+# class is `cls`.
+func childFits(model as string, cls as string, kind as string) as bool {
+    match ($model) {
+        when "none" { return false; }
+        when "inline" { return $cls == "inline"; }
+        when "flow" { return $cls != "placed"; }
+        when "figure" { return $cls != "placed" or $kind == "caption" or $kind == "legend"; }
+        else { return strings.contains(" " + $model + " ", " " + $kind + " "); }
+    }
+}
+
+# checkShape checks one node's own fields and its children's kinds (not their
+# subtrees). `where` is the node's JSON Pointer, for the message.
+func checkShape(n as Node, where as string) {
+    if (not maps.has(KIND_MODEL, $n.kind)) {
+        jsonFail($where, "unknown kind \"" + $n.kind + "\"");
+    }
+    if ($n.kind == "heading") {
+        if ($n.level < 1 or $n.level > 6) {
+            jsonFail($where, "a heading's level must be 1-6, got {$n.level}");
+        }
+    } elseif ($n.level < 0) {
+        # rst keeps a source line in another kind's level.
+        jsonFail($where, "level must not be negative, got {$n.level}");
+    }
+    if (not maps.has(ALIGNS, $n.align)) {
+        jsonFail(
+            $where,
+            "align must be left, right, center, none or empty, got \"" + $n.align + "\"");
+    }
+    def model as string init KIND_MODEL[$n.kind];
+    def i as int init 0;
+    for (def c in $n.children) {
+        # A child of an unknown kind is reported by its own check.
+        if (maps.has(KIND_CLASS, $c.kind) and not childFits($model, KIND_CLASS[$c.kind], $c.kind)) {
+            jsonFail(
+                $where + "/children/{$i}",
+                "a \"" + $n.kind + "\" node cannot hold a \"" + $c.kind + "\"");
+        }
+        $i = $i + 1;
+    }
+}
+
+# checkCaps throws kind "limit" for a node past MAX_JSON_DEPTH or past the node
+# budget left.
+func checkCaps(depth as int, budget as int) {
+    if ($depth > MAX_JSON_DEPTH) {
+        throw Error{
+            kind: "limit",
+            message: "doctree JSON: tree nests deeper than {MAX_JSON_DEPTH} nodes"
+        };
+    }
+    if ($budget < 1) {
+        throw Error{
+            kind: "limit",
+            message: "doctree JSON: tree has more than {MAX_JSON_NODES} nodes"
+        };
+    }
+}
+
+# checkTree checks every node under `n` (at `depth`) and returns how many there
+# are; past `budget` nodes or MAX_JSON_DEPTH it throws kind "limit".
+func checkTree(n as Node, where as string, depth as int, budget as int) as int {
+    checkCaps($depth, $budget);
+    checkShape($n, $where);
+    def used as int init 1;
+    def i as int init 0;
+    for (def c in $n.children) {
+        $used = $used + checkTree($c, $where + "/children/{$i}", $depth + 1, $budget - $used);
+        $i = $i + 1;
+    }
+    return $used;
+}
+
+# checkRootKind refuses a kind that only appears inside its parent as the root.
+func checkRootKind(kind as string) {
+    if ($kind != "document" and maps.has(KIND_CLASS, $kind) and KIND_CLASS[$kind] == "placed") {
+        jsonFail("/root", "a \"" + $kind + "\" node cannot be the root");
+    }
+}
+
+func nodeJson(n as Node) as string {
+    def parts as list of string init ['"kind":' + json.encode($n.kind)];
+    if ($n.level != 0) {
+        $parts[] = '"level":' + "{$n.level}";
+    }
+    if ($n.text != "") {
+        $parts[] = '"text":' + json.encode($n.text);
+    }
+    if ($n.lang != "") {
+        $parts[] = '"lang":' + json.encode($n.lang);
+    }
+    if ($n.ordered) {
+        $parts[] = '"ordered":true';
+    }
+    if ($n.url != "") {
+        $parts[] = '"url":' + json.encode($n.url);
+    }
+    if ($n.title != "") {
+        $parts[] = '"title":' + json.encode($n.title);
+    }
+    if ($n.align != "") {
+        $parts[] = '"align":' + json.encode($n.align);
+    }
+    if (len($n.attrs) > 0) {
+        def kv as list of string init [];
+        for (def k in lists.sort(maps.keys($n.attrs))) {
+            $kv[] = json.encode($k) + ":" + json.encode($n.attrs[$k]);
+        }
+        $parts[] = '"attrs":{' + strings.join($kv, ",") + '}';
+    }
+    if (len($n.children) > 0) {
+        def kids as list of string init [];
+        for (def c in $n.children) {
+            $kids[] = nodeJson($c);
+        }
+        $parts[] = '"children":[' + strings.join($kids, ",") + "]";
+    }
+    return '{' + strings.join($parts, ",") + '}';
+}
+
+/**
+ * The tree as JSON text, one line: `{"doctree": 1, "root": NODE}`, each node
+ * an object with its `kind` and the fields it sets (a field at its zero value
+ * is left out; `attrs` keys sorted), its children under `"children"`.
+ * `fromJson` reads it back to an equal tree. The tree is checked first by the
+ * rules `fromJson` applies, so what this writes always reads back.
+ * @param doc {Node} the tree (usually a `document`)
+ * @return {string} the JSON form
+ * @throws {doctree} an unknown kind, a child its parent cannot hold, a bad
+ *   `level` or `align`
+ * @throws {limit} a tree deeper than 200 nodes or of more than 500,000
+ */
+export func toJson(doc as Node) as string {
+    checkRootKind($doc.kind);
+    checkTree($doc, "/root", 1, MAX_JSON_NODES);
+    return '{"doctree":' + "{JSON_VERSION}" + ',"root":' + nodeJson($doc) + '}';
+}
+
+def struct JsonRead {
+    node as Node,
+    used as int
+};
+
+# readAttrs reads a node's `attrs` object, whose every value must be a string.
+func readAttrs(v as json.Value, where as string) as map of string to string {
+    def out as map of string to string init {};
+    for (def name in json.keys($v)) {
+        def p as string init "/" + jsonPointerToken($name);
+        if (json.typeOf($v, $p) != "string") {
+            jsonFail($where + $p, "an attribute must be a string, got " + json.typeOf($v, $p));
+        }
+        $out[$name] = json.asString($v, $p);
+    }
+    return $out;
+}
+
+# readNode builds the node at `where` (a JSON Pointer into `doc`), checking each
+# member's type and, once its children are read, its shape.
+func readNode(doc as json.Value, where as string, depth as int, budget as int) as JsonRead {
+    checkCaps($depth, $budget);
+    def v as json.Value init json.get($doc, $where);
+    if (json.typeOf($v) != "map") {
+        jsonFail($where, "a node must be an object, got " + json.typeOf($v));
+    }
+    def out as JsonRead;
+    $out.used = 1;
+    def hasKind as bool init false;
+    for (def key in json.keys($v)) {
+        def p as string init "/" + $key;
+        if (not maps.has(MEMBER_TYPE, $key)) {
+            jsonFail($where, "unknown member \"" + $key + "\"");
+        }
+        def t as string init json.typeOf($v, $p);
+        if ($t != MEMBER_TYPE[$key]) {
+            jsonFail($where + $p, "must be " + MEMBER_TYPE[$key] + ", got " + $t);
+        }
+        match ($key) {
+            when "kind" {
+                $out.node.kind = json.asString($v, $p);
+                $hasKind = true;
+            }
+            when "level" { $out.node.level = json.asInt($v, $p); }
+            when "text" { $out.node.text = json.asString($v, $p); }
+            when "lang" { $out.node.lang = json.asString($v, $p); }
+            when "ordered" { $out.node.ordered = json.asBool($v, $p); }
+            when "url" { $out.node.url = json.asString($v, $p); }
+            when "title" { $out.node.title = json.asString($v, $p); }
+            when "align" { $out.node.align = json.asString($v, $p); }
+            when "attrs" { $out.node.attrs = readAttrs(json.get($v, $p), $where + $p); }
+            when "children" {
+                def count as int init json.length($v, $p);
+                for (def i as int init 0; $i < $count; $i = $i + 1) {
+                    def kid as JsonRead init readNode(
+                        $doc,
+                        $where + "/children/{$i}",
+                        $depth + 1,
+                        $budget - $out.used);
+                    $out.used = $out.used + $kid.used;
+                    $out.node.children[] = $kid.node;
+                }
+            }
+        }
+    }
+    if (not $hasKind) {
+        jsonFail($where, "a node needs a kind");
+    }
+    checkShape($out.node, $where);
+    return $out;
+}
+
+# jsonPointerToken escapes a key for a JSON Pointer (RFC 6901): `~` and `/`.
+func jsonPointerToken(key as string) as string {
+    return strings.replace(strings.replace($key, "~", "~0"), "/", "~1");
+}
+
+/**
+ * Read a tree back from the JSON form `toJson` writes. The reading is strict:
+ * an unknown member or kind, a member of the wrong type, a child its parent
+ * cannot hold (a `list` holds `item`s, a `paragraph` inline nodes, ...), a
+ * `level` other than a heading's 1-6, or a format version other than 1 is an
+ * error. Members at their zero value may be written or left out.
+ * @param s {string} the JSON text
+ * @return {Node} the tree
+ * @throws {doctree} malformed JSON or a tree that breaks the rules above (the
+ *   message names the node by its JSON Pointer)
+ * @throws {limit} a tree deeper than 200 nodes or of more than 500,000, or a
+ *   `json.decode` cap
+ */
+export func fromJson(s as string) as Node {
+    def doc as json.Value;
+    try {
+        $doc = json.decode($s);
+    } catch (e) {
+        if ($e.kind == "json") {
+            treeFail("doctree JSON: " + $e.message);
+        }
+        throw $e;
+    }
+    if (json.typeOf($doc) != "map") {
+        jsonFail("", "must be an object, got " + json.typeOf($doc));
+    }
+    for (def key in json.keys($doc)) {
+        if ($key != "doctree" and $key != "root") {
+            jsonFail("", "unknown member \"" + $key + "\"");
+        }
+    }
+    if (json.typeOf($doc, "/doctree") != "int" or json.asInt($doc, "/doctree") != JSON_VERSION) {
+        jsonFail("/doctree", "format version must be {JSON_VERSION}");
+    }
+    if (not json.has($doc, "/root")) {
+        jsonFail("", "no root");
+    }
+    def got as JsonRead init readNode($doc, "/root", 1, MAX_JSON_NODES);
+    checkRootKind($got.node.kind);
+    return $got.node;
 }
 
 # --- HTML helpers shared by the node renderer ----------------------
@@ -1712,7 +2111,7 @@ func cellStyle(attrs as list of html.Attr) {
  * @param doc {Node} the document (or block) node to render
  * @return {string} the rendered document
  */
-export func render(format as string, doc as Node) {
+export func render(format as string, doc as Node) as string {
     if ($doc.kind == "document") {
         return renderBlocks($doc.children, $format);
     }
@@ -1766,7 +2165,7 @@ export def struct HtmlOptions {
  * @param opts {HtmlOptions} the render options
  * @return {string} the rendered HTML
  */
-export func renderHtml(doc as Node, opts as HtmlOptions) {
+export func renderHtml(doc as Node, opts as HtmlOptions) as string {
     def blocks as list of Node init [$doc];
     if ($doc.kind == "document") {
         $blocks = $doc.children;
@@ -1807,7 +2206,7 @@ export def struct HeadingStyle {
  * No fill (a transparent background).
  * @return {Fill} an off fill
  */
-export func noFill() {
+export func noFill() as Fill {
     return Fill{on: false, r: 0, g: 0, b: 0};
 }
 
@@ -1816,7 +2215,7 @@ export func noFill() {
  * @param level {int} the grey level, 0-255
  * @return {Fill} the fill
  */
-export func gray(level as int) {
+export func gray(level as int) as Fill {
     return Fill{on: true, r: $level, g: $level, b: $level};
 }
 
@@ -1827,7 +2226,7 @@ export func gray(level as int) {
  * @param b {int} blue 0-255
  * @return {Fill} the fill
  */
-export func rgb(r as int, g as int, b as int) {
+export func rgb(r as int, g as int, b as int) as Fill {
     return Fill{on: true, r: $r, g: $g, b: $b};
 }
 
@@ -1836,7 +2235,7 @@ export func rgb(r as int, g as int, b as int) {
  * @param background {Fill} the background fill (off for none)
  * @return {HeadingStyle} the style
  */
-export func headingStyle(background as Fill) {
+export func headingStyle(background as Fill) as HeadingStyle {
     return HeadingStyle{background: $background};
 }
 
@@ -1959,7 +2358,7 @@ export def struct PdfOptions {
  * fallback lists) to draw text the standard-14 fonts cannot.
  * @return {PdfOptions} the default options
  */
-export func pdfDefaults() {
+export func pdfDefaults() as PdfOptions {
     def noFace as pdf.LoadedFont;
     def noFaces as list of pdf.LoadedFont init [];
     return PdfOptions{
@@ -4176,7 +4575,7 @@ func renderBlock(state as Layout, node as Node, depth as int) {
  *   resource name, a face without a name or named like a standard-14 font
  * @throws {Error} kind "limit" for nesting or a table too wide for the page
  */
-export func layoutPdf(doc as Node, opts as PdfOptions) {
+export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     # A light placement lookup (each image with its byte fields stripped) is
     # threaded through the layout: `drawImage` needs only the resource name, and
     # copying image bytes on every per-block Layout copy would be O(blocks *
@@ -4278,7 +4677,7 @@ export func layoutPdf(doc as Node, opts as PdfOptions) {
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {pdf.Document} the laid-out document, not yet serialised
  */
-export func renderPdfDoc(doc as Node, opts as PdfOptions) {
+export func renderPdfDoc(doc as Node, opts as PdfOptions) as pdf.Document {
     def res as PdfResult init layoutPdf($doc, $opts);
     return $res.doc;
 }
@@ -4291,7 +4690,7 @@ export func renderPdfDoc(doc as Node, opts as PdfOptions) {
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {bytes} the PDF document
  */
-export func renderPdf(doc as Node, opts as PdfOptions) {
+export func renderPdf(doc as Node, opts as PdfOptions) as bytes {
     return pdf.render(renderPdfDoc($doc, $opts));
 }
 
