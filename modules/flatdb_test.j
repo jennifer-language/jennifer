@@ -255,7 +255,7 @@ func testLockWithUsesCallerBound() {
     def t0 as time.Time init time.now();
     def msg as string init "";
     try {
-        lockWith($path, Options{maxBytes: 0, waitMs: 60});
+        lockWith($path, Options{maxBytes: 0, waitMs: 60, skipDirSync: false});
     } catch (e) {
         $msg = $e.message;
     }
@@ -264,15 +264,23 @@ func testLockWithUsesCallerBound() {
     testing.assertTrue($took >= 60 and $took < LOCK_WAIT_MS);
     $msg = "";
     try {
-        lockWith($path, Options{maxBytes: 0, waitMs: 1}); # held: fails almost at once
+        # held: fails almost at once
+        lockWith($path, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
     } catch (e) {
         $msg = $e.message;
     }
     testing.assertTrue(strings.contains($msg, "within 1ms"));
     unlock($lk);
-    unlock(lockWith($path, Options{maxBytes: 0, waitMs: 1})); # free: taken on the first try
-    testing.assertThrowsArgs("lockWith", [$path, Options{maxBytes: 0, waitMs: -1}], "flatdb");
-    testing.assertThrowsArgs("lockWith", [$path, Options{maxBytes: -1, waitMs: 0}], "flatdb");
+    # free: taken on the first try
+    unlock(lockWith($path, Options{maxBytes: 0, waitMs: 1, skipDirSync: false}));
+    testing.assertThrowsArgs(
+        "lockWith",
+        [$path, Options{maxBytes: 0, waitMs: -1, skipDirSync: false}],
+        "flatdb");
+    testing.assertThrowsArgs(
+        "lockWith",
+        [$path, Options{maxBytes: -1, waitMs: 0, skipDirSync: false}],
+        "flatdb");
 }
 
 func testDanglingSymlinkLockPathIsNamed() {
@@ -447,19 +455,19 @@ func testUpdateWithTakesTheCallerBound() {
     def lk as Lock init lock($path);
     def threw as bool init false;
     try {
-        updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1});
+        updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
     } catch (e) {
         $threw = true;
         testing.assertContains($e.message, "within 1ms");
     }
     testing.assertTrue($threw);
     unlock($lk);
-    updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1});
+    updateWith($path, incrementCount, Options{maxBytes: 0, waitMs: 1, skipDirSync: false});
     testing.assertEqual(json.asInt(get(open($path), "/count")), 1);
     # the cap applies to the store opened under the lock
     def capped as bool init false;
     try {
-        updateWith($path, incrementCount, Options{maxBytes: 2, waitMs: 0});
+        updateWith($path, incrementCount, Options{maxBytes: 2, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $capped = true;
         testing.assertEqual($e.kind, "limit");
@@ -554,12 +562,11 @@ func testGetOrFallsBackOnlyWhenMissing() {
 func testOpenWithEnforcesTheCap() {
     def path as string init scratchStore("cap");
     fs.writeString($path, '{"n":12345}');
-    testing.assertEqual(
-        json.asInt(get(openWith($path, Options{maxBytes: 11, waitMs: 0}), "/n")),
-        12345);
+    def capped as Options init Options{maxBytes: 11, waitMs: 0, skipDirSync: false};
+    testing.assertEqual(json.asInt(get(openWith($path, $capped), "/n")), 12345);
     def threw as bool init false;
     try {
-        openWith($path, Options{maxBytes: 10, waitMs: 0});
+        openWith($path, Options{maxBytes: 10, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $threw = true;
         # a reached cap is the generic kind "limit" (it was "flatdb")
@@ -568,10 +575,17 @@ func testOpenWithEnforcesTheCap() {
     }
     testing.assertTrue($threw);
     # the version matches open's, so the store saves normally
-    save(set(openWith($path, Options{maxBytes: 100, waitMs: 0}), "/m", json.decode("1")));
+    save(set(
+        openWith($path, Options{maxBytes: 100, waitMs: 0, skipDirSync: false}),
+        "/m",
+        json.decode("1")));
     testing.assertEqual(json.asInt(get(open($path), "/m")), 1);
     testing.assertEqual(
-        length(openWith(scratchStore("capmissing"), Options{maxBytes: 1, waitMs: 0}), ""),
+        length(
+            openWith(
+                scratchStore("capmissing"),
+                Options{maxBytes: 1, waitMs: 0, skipDirSync: false}),
+            ""),
         0);
     fs.remove($path);
 }
@@ -579,7 +593,7 @@ func testOpenWithEnforcesTheCap() {
 func testOpenWithRefusesANegativeCap() {
     def threw as bool init false;
     try {
-        openWith(scratchStore("capneg"), Options{maxBytes: -1, waitMs: 0});
+        openWith(scratchStore("capneg"), Options{maxBytes: -1, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $threw = true;
         testing.assertEqual($e.kind, "flatdb");
@@ -609,7 +623,9 @@ func testOpenWithZeroOptionsIsOpen() {
 func testSaveReleasesTheSaveLock() {
     def path as string init scratchStore("savelock");
     def db as DB init save(set(open($path), "/n", json.decode("1")));
-    $db = saveWith(set($db, "/n", json.decode("2")), SaveOptions{pretty: false, backup: true});
+    $db = saveWith(
+        set($db, "/n", json.decode("2")),
+        SaveOptions{pretty: false, backup: true, skipDirSync: false});
     testing.assertFalse(fs.exists($path + ".savelock"));
     def dir as string init os.tempDir();
     def base as string init $path[len($dir) + 1..];
@@ -664,4 +680,94 @@ func testRacingSavesLoseNothingSilently() {
     }
     testing.assertEqual(json.asInt(get(open($path), "/n")) + $conflicts, 60);
     fs.remove($path);
+}
+
+# --- skipDirSync -----------------------------------------------------------
+
+# noDirSyncDir makes a scratch directory whose fsync fails as on a VirtualBox
+# shared folder: mode 0300 lets files be created and renamed in it, but not the
+# directory be opened to sync it. Remove it with dropDir.
+func noDirSyncDir() {
+    def dir as string init os.tempDir() + "/flatdb_vboxsf_" + uuid.v4();
+    fs.mkdir($dir);
+    fs.chmod($dir, 0o300);
+    return $dir;
+}
+
+func dropDir(dir as string) {
+    fs.chmod($dir, 0o700);
+    fs.removeAll($dir);
+    return null;
+}
+
+# syncFails reports whether a save with the default options throws on the
+# directory fsync, naming fs.syncDir.
+func syncFails(path as string) {
+    def msg as string init "";
+    try {
+        save(set(open($path), "/n", json.decode("1")));
+    } catch (e) {
+        $msg = $e.message;
+    }
+    return strings.contains($msg, "fs.syncDir");
+}
+
+# By default a save syncs the directory and throws where that is refused;
+# SaveOptions.skipDirSync saves there, still atomically and conflict-checked.
+func testSaveWithSkipDirSync() {
+    def dir as string init noDirSyncDir();
+    def path as string init $dir + "/db.json";
+    testing.assertTrue(syncFails($path));
+    def so as SaveOptions init saveDefaults();
+    testing.assertFalse($so.skipDirSync);
+    $so.skipDirSync = true;
+    $so.backup = true;
+    def db as DB init saveWith(set(open($path), "/n", json.decode("2")), $so);
+    $db = saveWith(set($db, "/n", json.decode("3")), $so);
+    testing.assertEqual(json.asInt(get(open($path), "/n")), 3);
+    testing.assertEqual(json.asInt(get(open($path + ".bak"), "/n")), 2);
+    dropDir($dir);
+}
+
+# Options.skipDirSync carries to updateWith's save.
+func testUpdateWithSkipDirSync() {
+    def dir as string init noDirSyncDir();
+    def path as string init $dir + "/db.json";
+    def o as Options;
+    $o.skipDirSync = true;
+    for (def k in 0..3) {
+        updateWith($path, bump, $o);
+    }
+    testing.assertEqual(json.asInt(get(open($path), "/n")), 3);
+    dropDir($dir);
+}
+
+func bump(db as DB) {
+    def n as int init 0;
+    if (has($db, "/n")) {
+        $n = json.asInt(get($db, "/n"));
+    }
+    return set($db, "/n", json.decode("{$n + 1}"));
+}
+
+# saveAsWith honours skipDirSync and pretty; saveAs is saveAsWith with the
+# defaults, so it syncs.
+func testSaveAsWithSkipDirSync() {
+    def dir as string init noDirSyncDir();
+    def db as DB init set(openString('{}'), "/n", json.decode("7"));
+    def msg as string init "";
+    try {
+        saveAs($db, $dir + "/a.json");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertTrue(strings.contains($msg, "fs.syncDir"));
+    def so as SaveOptions init saveDefaults();
+    $so.skipDirSync = true;
+    $so.pretty = true;
+    def b as DB init saveAsWith($db, $dir + "/b.json", $so);
+    testing.assertEqual($b.path, $dir + "/b.json");
+    testing.assertTrue(strings.contains(fs.readString($dir + "/b.json"), "\n"));
+    testing.assertEqual(json.asInt(get(open($dir + "/b.json"), "/n")), 7);
+    dropDir($dir);
 }

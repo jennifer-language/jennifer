@@ -8,7 +8,9 @@
  * write it back with a crash-atomic whole-file replace (temp file + rename). It
  * is deliberately NOT a database engine: crash-atomic snapshotting of small
  * data. Atomicity is whole-file (temp + rename); the data is fsynced before the
- * rename and the directory after it, so a completed save survives a crash. For a
+ * rename and the directory after it, so a completed save survives a crash (a
+ * filesystem that refuses a directory fsync, such as a VirtualBox shared folder,
+ * needs `skipDirSync`, which gives that up for the rename). For a
  * real database, use a client over `net` (e.g. `redis`), not this. It is a thin
  * file-lifecycle + ergonomics layer over the `json` write surface, not a
  * re-implementation of it. Runs on both binaries (`json`, `fs` and `path`, no
@@ -94,25 +96,33 @@ export def struct DB {
  *   read or edit by hand; false writes it compact
  * @field backup {bool} before replacing the file, keep its previous content as
  *   `<path>.bak`, itself written crash-atomically with the store's permissions
+ * @field skipDirSync {bool} do not fsync the directory after the rename, for a
+ *   filesystem that refuses it (a VirtualBox shared folder, `vboxsf`). The data
+ *   is still fsynced and the replace still atomic, but a crash right after a save
+ *   may undo the rename, leaving the previous version
  */
 export def struct SaveOptions {
     pretty as bool,
-    backup as bool
+    backup as bool,
+    skipDirSync as bool
 };
 
 /**
- * How `openWith`, `lockWith` and `updateWith` read and lock a store. The zero
- * value is what `open`, `lock` and `update` do. `openWith` reads only
- * `maxBytes`, `lockWith` only `waitMs`, `updateWith` both (its open is under
- * the lock); a negative field throws "flatdb" in all three.
+ * How `openWith`, `lockWith` and `updateWith` read, lock and save a store. The
+ * zero value is what `open`, `lock` and `update` do. `openWith` reads only
+ * `maxBytes`, `lockWith` only `waitMs`, `updateWith` all three (its open is
+ * under the lock, then it saves); a negative field throws "flatdb" in all three.
  * @field maxBytes {int} the largest file accepted, in bytes (0 = no cap of the store's own, only `fs`'s whole-file limit as for `open`; `math.MAX_INT` the same)
  * @field waitMs {int} how long to wait for a held lock, in milliseconds (0 = the 5000 default; `math.MAX_INT` = wait as long as it takes)
+ * @field skipDirSync {bool} `updateWith`'s save skips the directory fsync, as
+ *   `SaveOptions.skipDirSync`
  * @example
  * def db as flatdb.DB init flatdb.openWith("upload.json", flatdb.Options{maxBytes: 1048576, waitMs: 0});
  */
 export def struct Options {
     maxBytes as int,
-    waitMs as int
+    waitMs as int,
+    skipDirSync as bool
 };
 
 # checkOptions refuses a negative Options field, naming the function.
@@ -146,7 +156,7 @@ func waitOf(o as Options) {
  * @return {SaveOptions} the defaults
  */
 export func saveDefaults() {
-    return SaveOptions{pretty: false, backup: false};
+    return SaveOptions{pretty: false, backup: false, skipDirSync: false};
 }
 
 /**
@@ -383,12 +393,21 @@ func encodeFor(data as json.Value, opts as SaveOptions) {
 # sibling temp file (stageAtomic) and renames it over the target, so a reader ever
 # sees the whole old file or the whole new one, never a torn write; an interrupted
 # write leaves any existing target intact. Syncing the directory afterwards
-# makes the rename itself durable.
-func writeAtomic(path as string, text as string, mode as int) {
+# makes the rename itself durable (unless `skipDirSync`).
+func writeAtomic(path as string, text as string, mode as int, skipDirSync as bool) {
     def tmp as string init stageAtomic($path, $text, $mode);
     errdefer removeQuietly($tmp);
     fs.rename($tmp, $path);
-    fs.syncDir(path.dir($path));
+    syncDirOf($path, $skipDirSync);
+    return null;
+}
+
+# syncDirOf fsyncs the directory holding `file`, which makes a rename into it
+# durable, unless the caller opted out (SaveOptions.skipDirSync).
+func syncDirOf(file as string, skip as bool) {
+    if (not $skip) {
+        fs.syncDir(path.dir($file));
+    }
     return null;
 }
 
@@ -452,8 +471,9 @@ export func save(db as DB) {
 }
 
 /**
- * `save` with options: indented JSON (`pretty`) and a backup of the previous
- * content (`backup`, kept as `<path>.bak`). The conflict check is the same as
+ * `save` with options: indented JSON (`pretty`), a backup of the previous
+ * content (`backup`, kept as `<path>.bak`) and no directory fsync
+ * (`skipDirSync`, for a VirtualBox shared folder). The conflict check is the same as
  * `save`'s, and the backup is exactly the content it checked, written before the
  * store is replaced; a first save, with no previous file, writes none.
  * @param db {DB} the store to persist
@@ -510,7 +530,7 @@ export func saveWith(db as DB, opts as SaveOptions) {
     }
     fs.rename($tmp, $db.path);
     # The renames are durable once the directory holding the names is synced.
-    fs.syncDir(path.dir($db.path));
+    syncDirOf($db.path, $opts.skipDirSync);
     return DB{path: $db.path, data: $db.data, version: tokenOf($text)};
 }
 
@@ -558,11 +578,25 @@ func removeStaged(path as string) {
  * @throws {Error} kind "flatdb" if `path` is empty, or on a filesystem failure
  */
 export func saveAs(db as DB, path as string) {
+    return saveAsWith($db, $path, saveDefaults());
+}
+
+/**
+ * `saveAs` with options: indented JSON (`pretty`) and no directory fsync
+ * (`skipDirSync`). `backup` is not used: `saveAs` writes a new copy, not the
+ * store's next version.
+ * @param db {DB} the store whose data to write
+ * @param path {string} the destination file path
+ * @param opts {SaveOptions} how to write (from `saveDefaults()`)
+ * @return {DB} a new DB bound to `path` (its data equals `db`'s)
+ * @throws {Error} kind "flatdb" as `saveAs`
+ */
+export func saveAsWith(db as DB, path as string, opts as SaveOptions) {
     if (len($path) == 0) {
         throw Error{kind: "flatdb", message: "flatdb.saveAs: path must not be empty"};
     }
-    def text as string init json.encode($db.data);
-    writeAtomic($path, $text, modeFor($path));
+    def text as string init encodeFor($db.data, $opts);
+    writeAtomic($path, $text, modeFor($path), $opts.skipDirSync);
     return DB{path: $path, data: $db.data, version: tokenOf($text)};
 }
 
@@ -887,8 +921,9 @@ export func update(path as string, transform as func) {
 
 /**
  * `update` with the caller's own lock wait bound (`Options.waitMs`, as
- * `lockWith` takes it) and size cap on the store it opens under the lock
- * (`Options.maxBytes`, as `openWith` takes it).
+ * `lockWith` takes it), size cap on the store it opens under the lock
+ * (`Options.maxBytes`, as `openWith` takes it) and directory fsync opt-out for
+ * its save (`Options.skipDirSync`, as `SaveOptions.skipDirSync`).
  * @param path {string} the store's backing file path
  * @param transform {func} func(db as DB) -> DB, the edit to apply under the lock
  * @param o {Options} the wait bound and size cap (the zero value: what `update` does)
@@ -911,5 +946,7 @@ export func updateWith(path as string, transform as func, o as Options) {
                 "\", not \"" + $path + "\"; return the DB it was given, edited"
         };
     }
-    return save($edited);
+    def so as SaveOptions init saveDefaults();
+    $so.skipDirSync = $o.skipDirSync;
+    return saveWith($edited, $so);
 }
