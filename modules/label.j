@@ -138,9 +138,9 @@ export def struct TextOptions {
  * @field sensor {string} the `S` photocell/sensor type, e.g. "l1" (die-cut labels with gap); "" emits no prefix
  * @field xOffset {float} the `S` horizontal origin offset in millimetres
  * @field yOffset {float} the `S` vertical origin offset in millimetres
- * @field height {float} the `S` label height in millimetres (transport direction); 0 derives the whole `S` line from the label size
+ * @field height {float} the `S` label height in millimetres (transport direction)
  * @field pitch {float} the `S` label pitch in millimetres (label height + gap between labels)
- * @field width {float} the `S` label width in millimetres
+ * @field width {float} the `S` label width in millimetres; 0 derives the whole `S` line (offsets, height, pitch, columns ignored) from the label size
  * @field columnPitch {float} the `S` horizontal distance to the next column in millimetres (multi-up dies)
  * @field columns {int} the `S` number of labels across; <= 1 emits a single-up geometry
  */
@@ -477,7 +477,7 @@ export func barcode(
  * Place an image referenced by name, returning a new Label. The image must be
  * pre-stored on the printer (cab: the `images/` folder; ZPL: a stored graphic);
  * `name` is the stored name in that dialect's convention. Printed at native
- * size. (Embedding a bitmap in the job is a planned follow-on.)
+ * size; a bitmap cannot be embedded in the job.
  * @param label {Label} the label to extend
  * @param x {float} the x origin in millimetres
  * @param y {float} the y origin in millimetres

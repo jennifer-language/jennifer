@@ -590,7 +590,7 @@ export func defaultOptions() as Options {
  * Connect a socket of type `kind` to a peer listening at `address` and run the
  * handshake, with the default options.
  * @param kind {string} the socket type: "PAIR", "PUB", "SUB", "REQ", "REP", "DEALER", "ROUTER", "PULL" or "PUSH"
- * @param address {string} the peer, "host:port" (no "tcp://" prefix)
+ * @param address {string} the peer, "host:port" or "tcp://host:port" (another scheme throws "zmq")
  * @return {Socket} the connected socket
  * @throws {ZmqError} kind "zmq" for an unknown type, a handshake failure or an incompatible peer; a net error (kind "timeout", "closed",
  *   or a `net.NetError`, kind "net") if the connection fails
@@ -602,7 +602,7 @@ export func connect(kind as string, address as string) as Socket {
 /**
  * Connect like `connect`, with options (a PLAIN client, an identity, a timeout).
  * @param kind {string} the socket type
- * @param address {string} the peer, "host:port"
+ * @param address {string} the peer, "host:port" or "tcp://host:port"
  * @param opts {Options} the options
  * @return {Socket} the connected socket
  * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake; a net error if the connection fails
@@ -632,7 +632,7 @@ func stripScheme(address as string) {
  * Listen for peers at `address` with the default options. Each `accept` takes
  * one peer and returns a socket of type `kind` for it.
  * @param kind {string} the socket type of every accepted socket
- * @param address {string} where to listen, "host:port" (":0" picks a free port)
+ * @param address {string} where to listen, "host:port" or "tcp://host:port" (":0" picks a free port)
  * @return {Listener} the listener
  */
 export func listen(kind as string, address as string) as Listener {
@@ -643,7 +643,7 @@ export func listen(kind as string, address as string) as Listener {
  * Listen like `listen`, with options. For PLAIN, the listener is the server:
  * it accepts a peer only if it sends `opts.username` and `opts.password`.
  * @param kind {string} the socket type of every accepted socket
- * @param address {string} where to listen, "host:port"
+ * @param address {string} where to listen, "host:port" or "tcp://host:port"
  * @param opts {Options} the options every accepted socket gets
  * @return {Listener} the listener
  */

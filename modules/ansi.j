@@ -69,8 +69,8 @@ def const FG_OFF as string init "39";
 def const BG_OFF as string init "49";
 
 # enabled reports whether to emit escapes at all: NO_COLOR forces off,
-# FORCE_COLOR forces on, otherwise gate on stdout being a terminal (and
-# default on when the host cannot tell). Stateless - re-read every call, so
+# FORCE_COLOR forces on ("0" or "false" force off), otherwise on only when
+# `os.isTerminal("stdout")` says stdout is a terminal. Stateless - re-read every call, so
 # there is no toggle to store (a module holds no mutable state).
 func enabled() {
     if (len(os.getEnv("NO_COLOR")) > 0) {

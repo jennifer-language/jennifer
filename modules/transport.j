@@ -68,12 +68,14 @@ export def const MAX_RECEIVED_BYTES as int init 67108864;
 
 /**
  * Reject a received / declared size that is negative or exceeds
- * `MAX_RECEIVED_BYTES`, raising a catchable `Error{kind: "transport"}` that names
- * `what`. Call it on a peer-declared body / literal size before reading it, and on
- * an accumulating buffer's length inside a read loop, so an endless or oversized
+ * `MAX_RECEIVED_BYTES`, raising a catchable `Error` that names `what`: kind
+ * `"transport"` for a negative size, `"limit"` for one above the cap. Call it
+ * on a peer-declared body / literal size before reading it, and on an
+ * accumulating buffer's length inside a read loop, so an endless or oversized
  * stream fails typed instead of exhausting memory.
  * @param n {int} the size to check (a declared size, or a running buffer length)
  * @param what {string} a short label for the message (e.g. "amqp message body")
+ * @throws {Error} kind "transport" for a negative size, "limit" above `MAX_RECEIVED_BYTES`
  */
 export func checkReceiveSize(n as int, what as string) {
     if ($n < 0) {

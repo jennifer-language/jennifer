@@ -227,7 +227,9 @@ export func reserveBlocking(session as redis.Session, queues as list of string, 
 }
 
 /**
- * Record a failed job on the failed list (a simplified failure entry).
+ * Record a failed job on the failed list as a standard Resque failure record
+ * (`failed_at`, `payload`, `exception`, `error`, `backtrace`, `worker`, `queue`),
+ * which Ruby / PHP Resque failure UIs read.
  * @param session {redis.Session} the open Redis session
  * @param job {Job} the job that failed
  * @param message {string} the failure message
