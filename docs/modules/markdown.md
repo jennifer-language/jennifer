@@ -120,7 +120,9 @@ dropped, and a reference to a note that does not exist stays as text.
 immediately after a link or image, sets that node's attributes - a stable
 heading anchor (`## Title {#my-anchor}` -> `<h2 id="my-anchor">`), extra
 classes, a `target="_blank"` link, an image `width`. HTML/XHTML emit them;
-ANSI/PDF ignore them. In a `.j` string literal a cooked `"...{...}"` treats
+ANSI/PDF ignore them. An `align` key (any case) takes `left`, `right`, `center`
+or `justify`; any other value is a parse error, kind `"markdown"`, whose
+message names the source line (`markdown: line 3: align must be ...`). In a `.j` string literal a cooked `"...{...}"` treats
 `{...}` as interpolation, so write Markdown that contains attribute lists (or
 any literal brace) as a raw `'...'` string, or read it from a file.
 

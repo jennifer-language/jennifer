@@ -25,7 +25,7 @@ import "./pdf.j" as pdf;
 
 func inlineOf(s as string) {
     def no as map of string to list of string init {};
-    return parseInline($s, $no);
+    return parseInline($s, $no, 1);
 }
 
 def const MDIMGPNG as string init "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYGBQYBDBRCwMGiIMDFgQPSQAwgMFakXvt1IAAAAASUVORK5CYII=";
@@ -1705,4 +1705,60 @@ func overSourceCap() {
 func testSourceCapThrows() {
     testing.assertEqual(MAX_SOURCE, 4194304);
     testing.assertThrows("overSourceCap", "limit");
+}
+
+# An attribute list's `align` (any key case) must be one the renderers take;
+# anything else is a parse error naming the source line.
+func badHeadingAlign() {
+    parse("# A\n\n" + '## H {align=middle}' + "\n");
+}
+
+func badLinkAlign() {
+    parse("text\n" + 'more [a](x){ALIGN="top"}' + "\n");
+}
+
+func badImageAlignInTable() {
+    parse("| a |\n| --- |\n| b |\n" + '| ![i](p.png){Align=Left} |' + "\n");
+}
+
+func badSetextAlign() {
+    parse('H {align=x}' + "\n===\n");
+}
+
+func testAttributeAlignChecked() {
+    testing.assertThrows("badHeadingAlign", "markdown");
+    testing.assertThrows("badLinkAlign", "markdown");
+    testing.assertThrows("badImageAlignInTable", "markdown");
+    testing.assertThrows("badSetextAlign", "markdown");
+    def lines as list of string init [];
+    try {
+        badHeadingAlign();
+    } catch (e) {
+        $lines[] = $e.message;
+    }
+    try {
+        badLinkAlign();
+    } catch (e) {
+        $lines[] = $e.message;
+    }
+    try {
+        badImageAlignInTable();
+    } catch (e) {
+        $lines[] = $e.message;
+    }
+    try {
+        badSetextAlign();
+    } catch (e) {
+        $lines[] = $e.message;
+    }
+    testing.assertEqual(
+        $lines[0],
+        "markdown: line 3: align must be left, right, center or justify, got \"middle\"");
+    testing.assertContains($lines[1], "line 2: ");
+    testing.assertContains($lines[2], "line 4: ");
+    testing.assertContains($lines[3], "line 1: ");
+    for (def a in ["left", "right", "center", "justify"]) {
+        def h as doctree.Node init doctree.children(parse("## T \{align=" + $a + "\}\n"))[0];
+        testing.assertEqual($h.attrs["align"], $a);
+    }
 }

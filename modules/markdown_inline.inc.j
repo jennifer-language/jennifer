@@ -62,7 +62,8 @@ def struct IS {
     ds as list of int,
     alive as list of bool,
     brackets as list of Bracket,
-    nbr as int
+    nbr as int,
+    line as int
 };
 
 def struct LabelScan {
@@ -521,7 +522,7 @@ func codeSpanText(s as string) {
 
 # parseInline turns a block's raw text into inline nodes. `refs` holds the
 # document's link reference definitions.
-func parseInline(s as string, refs as map of string to list of string) {
+func parseInline(s as string, refs as map of string to list of string, line as int) {
     if (not regex.matches('[\\`*_~=^!\[\]<&\n]', $s)) {
         if ($s == "") {
             return [];
@@ -547,6 +548,7 @@ func parseInline(s as string, refs as map of string to list of string) {
     def cg as int init 0;
     def sc as IS;
     $sc.cs = $cs;
+    $sc.line = $line;
     def i as int init 0;
     def buf as int init 0;
     def ai as int init 0;
@@ -751,6 +753,9 @@ func parseInline(s as string, refs as map of string to list of string) {
             def ae as int init attrBraceEnd($cs, $end, $n);
             if ($ae >= 0) {
                 $tmpl.attrs = parseAttrList(strings.join($cs[$end + 1..$ae], ""));
+                checkAlign(
+                    $tmpl.attrs,
+                    $sc.line + strings.count(strings.join($cs[..$end], ""), "\n"));
                 $end = $ae + 1;
             }
             $sc.toks[$br.tok].kind = "open";

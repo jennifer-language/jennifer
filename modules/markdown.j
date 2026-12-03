@@ -119,6 +119,22 @@ func parseAttrList(body as string) {
     return $attrs;
 }
 
+# ATTR_ALIGNS are the `align` values an attribute list may set (doctree's
+# renderers and `toJson` take these and no other).
+def const ATTR_ALIGNS as list of string init ["left", "right", "center", "justify"];
+
+# checkAlign refuses an attribute list whose `align` (any key case) is not one
+# of ATTR_ALIGNS, naming the source line it was on.
+func checkAlign(attrs as map of string to string, line as int) {
+    for (def k in maps.keys($attrs)) {
+        if (strings.lower($k) == "align" and not lists.contains(ATTR_ALIGNS, $attrs[$k])) {
+            mdFail("markdown: line {$line}: align must be left, right, center or justify, got \"" +
+                $attrs[$k] + "\"");
+        }
+    }
+    return;
+}
+
 # attrBraceEnd: when cs[j] opens an inline attribute list ("{"), the index of its
 # closing "}" (no nesting - a stray inner "{" voids it), else -1.
 func attrBraceEnd(cs as list of string, j as int, n as int) {
@@ -742,7 +758,7 @@ func resolveInline(
     for (def c in $n.children) {
         if ($c.kind == "md_inline") {
             def added as int init -1;
-            for (def x in parseInline($c.text, $refs)) {
+            for (def x in parseInline($c.text, $refs, $c.level)) {
                 $added = $added + countNodes($x);
                 $kids[] = $x;
             }
@@ -921,6 +937,8 @@ func countNodes(n as doctree.Node) {
  * is parsed) is a catchable `"limit"` error.
  * @param md {string} the Markdown source
  * @return {doctree.Node} the document root node
+ * @throws {Error} kind "markdown" for an attribute list whose `align` is not
+ *   left, right, center or justify (the message names the line)
  */
 export func parse(md as string) as doctree.Node {
     if (len($md) > MAX_SOURCE) {

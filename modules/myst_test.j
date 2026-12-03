@@ -516,3 +516,13 @@ func overNodeBudget() {
 func testNodeBudgetIsALimitError() {
     testing.assertThrows("overNodeBudget", "limit");
 }
+
+# MyST reads Markdown attribute lists through markdown.parse, so a bad `align`
+# is refused there too.
+func mystBadAlign() {
+    parse('## H {align=middle}' + "\n");
+}
+
+func testAttributeAlignChecked() {
+    testing.assertThrows("mystBadAlign", "markdown");
+}

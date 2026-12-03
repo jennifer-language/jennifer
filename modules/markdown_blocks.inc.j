@@ -41,7 +41,8 @@ def struct OB {
     fenceIndent as int,
     info as string,
     htmlType as int,
-    aligns as list of string
+    aligns as list of string,
+    line as int
 };
 
 # The block parser's state: the open-block stack, the link reference
@@ -54,7 +55,8 @@ def struct BP {
     depth as int,
     refs as map of string to list of string,
     notes as map of string to doctree.Node,
-    nodes as int
+    nodes as int,
+    line as int
 };
 
 # A list marker read off a line: the content offset (columns from the start of
@@ -391,6 +393,9 @@ func pushBlock(st as BP, ob as OB) { # lint-disable: L205
         mdLimit("document nesting too deep (over {MAX_DOC_DEPTH} levels)");
     }
     $st = noteChild($st);
+    if ($ob.line == 0) {
+        $ob.line = $st.line;
+    }
     if ($st.depth < len($st.open)) {
         $st.open[$st.depth] = $ob;
     } else {
@@ -438,7 +443,7 @@ func closeTop(st as BP) { # lint-disable: L205
     if ($kind == "paragraph") {
         def raw as string init strings.join($st.open[$t].lines, "\n");
         $st = takeRefs($st, $raw);
-        $nodes = paragraphNodes($raw);
+        $nodes = paragraphNodes($raw, $st.open[$t].line);
     } elseif ($kind == "fndef") {
         def label as string init $st.open[$t].marker;
         def key as string init normLabel($label);
@@ -548,23 +553,27 @@ func prepare(st as BP, container as int, kind as string) { # lint-disable: L205
 
 # --- finishing blocks ----------------------------------------------
 
-func inlineHolder(text as string) {
+# inlineHolder is the placeholder of inline text not yet parsed; `level` keeps
+# the source line the text starts on, for parse errors.
+func inlineHolder(text as string, line as int) {
     def n as doctree.Node init nodeOf("md_inline");
     $n.text = $text;
+    $n.level = $line;
     return $n;
 }
 
-func withInline(kind as string, text as string) {
+func withInline(kind as string, text as string, line as int) {
     def n as doctree.Node init nodeOf($kind);
-    $n.children = [inlineHolder($text)];
+    $n.children = [inlineHolder($text, $line)];
     return $n;
 }
 
 # headingNode builds a heading, peeling a trailing `{#id .class}` attribute
 # list off its text.
-func headingNode(level as int, text as string) {
+func headingNode(level as int, text as string, line as int) {
     def hs as AttrSplit init splitTrailingAttrs($text);
-    def n as doctree.Node init withInline("heading", $hs.text);
+    checkAlign($hs.attrs, $line);
+    def n as doctree.Node init withInline("heading", $hs.text, $line);
     $n.level = $level;
     $n.attrs = $hs.attrs;
     return $n;
@@ -574,12 +583,14 @@ func headingNode(level as int, text as string) {
 # link reference definitions are taken off the front, is a paragraph - unless
 # it is the first block of an item (a task marker) or of a quote (an alert
 # marker), which the container reads when it closes.
-func paragraphNodes(raw as string) {
-    def text as string init strings.trim(restAfterRefs($raw));
+func paragraphNodes(raw as string, line as int) {
+    def rest as string init restAfterRefs($raw);
+    def text as string init strings.trim($rest);
     if ($text == "") {
         return [];
     }
-    return [withInline("paragraph", $text)];
+    def skipped as int init strings.count($raw, "\n") - strings.count($rest, "\n");
+    return [withInline("paragraph", $text, $line + $skipped)];
 }
 
 # finishBlock turns a closed block other than a paragraph into its nodes.
@@ -639,14 +650,16 @@ func tableNode(ob as OB) {
     def n as doctree.Node init nodeOf("table");
     def cols as int init len($ob.aligns);
     def rows as list of doctree.Node init [];
-    for (def line in $ob.lines) {
-        def cells as list of string init splitCells($line);
+    for (def r in 0..len($ob.lines)) {
+        def cells as list of string init splitCells($ob.lines[$r]);
+        # Row 0 is the header; the delimiter row between it and row 1 is not kept.
+        def at as int init $ob.line + $r + math.min($r, 1);
         def row as doctree.Node init nodeOf("row");
         for (def c in 0..$cols) {
             def cell as doctree.Node init nodeOf("cell");
             $cell.align = alignOf($ob.aligns, $c);
             if ($c < len($cells) and $cells[$c] != "") {
-                $cell.children = [inlineHolder($cells[$c])];
+                $cell.children = [inlineHolder($cells[$c], $at)];
             }
             $row.children[] = $cell;
         }
@@ -682,7 +695,7 @@ func quoteNode(ob as OB) {
     $adm.title = $al.title;
     def kids as list of doctree.Node init [];
     if ($body != "") {
-        $kids[] = withInline("paragraph", $body);
+        $kids[] = withInline("paragraph", $body, $ob.kids[0].children[0].level + 1);
     }
     for (def k in 1..len($ob.kids)) {
         $kids[] = $ob.kids[$k];
@@ -908,6 +921,7 @@ func blockParse(src as string) {
         $lines = $lines[..len($lines) - 1];
     }
     for (def line in $lines) {
+        $st.line = $st.line + 1;
         $st = blockLine($st, expandLead($line, 0));
     }
     $st = closeTo($st, 0);
@@ -1057,7 +1071,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
             def atx as AtxScan init scanAtx($t);
             if ($atx.ok) {
                 $st = prepare($st, $container, "heading");
-                $st = addNode($st, headingNode($atx.level, $atx.text));
+                $st = addNode($st, headingNode($atx.level, $atx.text, $st.line));
                 return $st;
             }
         }
@@ -1098,7 +1112,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 if ($c0 == "=") {
                     $lvl = 1;
                 }
-                $st = addNode($st, headingNode($lvl, $text));
+                $st = addNode($st, headingNode($lvl, $text, $st.open[$leaf].line));
                 return $st;
             }
         }
@@ -1117,6 +1131,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                     }
                     def tob as OB init newOB("table");
                     $tob.aligns = $aligns;
+                    $tob.line = $st.line - 1;
                     $tob.lines = [$header];
                     $st = pushBlock($st, $tob);
                     return $st;
@@ -1199,7 +1214,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 if ($st.open[$st.depth - 1].kind != "deflist") {
                     $st = pushBlock($st, newOB("deflist"));
                 }
-                $st = addNode($st, withInline("def_term", $term));
+                $st = addNode($st, withInline("def_term", $term, $st.line - 1));
                 $inList = true;
             } elseif ($inList) {
                 $st = closeTo($st, $container);
