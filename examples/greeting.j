@@ -2,13 +2,11 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 /**
- * Strings, escape sequences, multiple printf calls.
+ * Strings, escape sequences, and a printf format with a `%s` argument.
  * @module greeting
  */
 
 use io;
 
 def name as string init "Jennifer";
-io.printf("hello, ");
-io.printf($name);
-io.printf("!\n");
+io.printf("hello, %s!\n", $name);

@@ -12,7 +12,7 @@ holds these and many more (`showcase.j`, `wordcount.j`, `encoding.j`,
 use io;
 
 def name as string init "Jennifer";
-io.printf("hello, " + $name + "!\n");
+io.printf("hello, %s!\n", $name);
 ```
 
 Output:
