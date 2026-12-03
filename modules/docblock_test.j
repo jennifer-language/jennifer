@@ -188,6 +188,17 @@ func testUndocumentedParamDiagnostic() {
     testing.assertContains($doc.diagnostics[0].message, "has no @param");
 }
 
+# M30.21: a declared return type is the documented one, and a `func(...)`
+# signature parameter keeps its commas to itself.
+func testDeclaredReturnType() {
+    def doc as FileDoc init parse(
+        "/**\n * F\n * @param g \{func(int, string) as bool\} guard\n * @param n \{int\} n\n * @return \{string\} the text\n */\nexport func f(g as func(int, string) as bool, n as int) as list of string \{ return []; \}");
+    testing.assertEqual(len($doc.funcs), 1);
+    testing.assertEqual($doc.funcs[0].returns.type, "list of string");
+    testing.assertEqual($doc.funcs[0].returns.description, "the text");
+    testing.assertEqual(len($doc.diagnostics), 0);
+}
+
 func testOrphanReported() {
     def doc as FileDoc init parse("/** orphan */\n");
     testing.assertEqual(len($doc.diagnostics), 1);

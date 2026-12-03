@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled doc-comment parser: its body parser legitimately runs past the
 # L201 statement-count limit. Every other lint check stays active.
@@ -277,7 +277,7 @@ def struct Parsed {
  * @param source {string} the Jennifer source text to parse
  * @return {FileDoc} the extracted documentation tree
  */
-export func parse(source as string) {
+export func parse(source as string) as FileDoc {
     # scanDocs reports byte offsets; the tail window below slices the source as
     # bytes so a multi-byte UTF-8 rune ahead of a doc comment cannot misalign the
     # rune-indexed string ops.
@@ -330,8 +330,11 @@ export func parse(source as string) {
             # span (not the rune count) bounds the newline scan.
             def trimmedBytes as int init len($window) - len(encoding.encode("utf-8", $tail));
             def line as int init $raw.line + countNewlineBytes($window, 0, $trimmedBytes);
+            # The parameter list may hold `func(...)` signature types (one level
+            # of parentheses), and a declared return type may follow it.
             def fm as regex.Match init regex.find(
-                "^(export\\s+)?func\\s+([A-Za-z][A-Za-z0-9]*)\\s*\\(([^)]*)\\)",
+                '^(export\s+)?func\s+([A-Za-z][A-Za-z0-9]*)\s*' +
+                    '\(((?:[^()]|\([^()]*\))*)\)\s*(?:as\s+([^{]*?))?\s*\{',
                 $tail);
             def sm as regex.Match init regex.find(
                 '^(export\s+)?def\s+struct\s+([A-Za-z][A-Za-z0-9]*)\s*\{([^}]*)\}',
@@ -345,7 +348,11 @@ export func parse(source as string) {
                 "^(export\\s+)?def\\s+enum\\s+([A-Za-z][A-Za-z0-9]*)",
                 $tail);
             if (not ($fm.start == -1)) {
-                $funcs[] = buildFunc($p, $fm.groups[1], not ($fm.groups[0] == ""));
+                $funcs[] = buildFunc(
+                    $p,
+                    $fm.groups[1],
+                    not ($fm.groups[0] == ""),
+                    strings.trim($fm.groups[3]));
                 for (def d in crossCheck(
                     "param",
                     $fm.groups[1],
@@ -405,14 +412,20 @@ export func parse(source as string) {
 
 # ===== struct builders (Parsed -> the public shapes) =====
 
-func buildFunc(p as Parsed, name as string, exported as bool) {
+# buildFunc takes the returned type from the declaration when the function
+# declares one (`func f() as T`), keeping the tag's description.
+func buildFunc(p as Parsed, name as string, exported as bool, declared as string) {
+    def returns as ReturnDoc init $p.returns;
+    if ($declared != "") {
+        $returns.type = $declared;
+    }
     return FuncDoc{
         name: $name,
         exported: $exported,
         summary: $p.summary,
         description: $p.description,
         params: $p.params,
-        returns: $p.returns,
+        returns: $returns,
         throws: $p.throws,
         examples: $p.examples,
         since: $p.since,
@@ -793,6 +806,27 @@ func parseTyped(rest as string) {
     return ReturnDoc{type: strings.trim($m.groups[0]), description: strings.trim($m.groups[1])};
 }
 
+# topLevelParts splits s on the commas outside parentheses.
+func topLevelParts(s as string) {
+    def out as list of string init [];
+    def depth as int init 0;
+    def start as int init 0;
+    def chars as list of string init strings.chars($s);
+    for (def k in 0..len($chars)) {
+        def c as string init $chars[$k];
+        if ($c == "(") {
+            $depth = $depth + 1;
+        } elseif ($c == ")") {
+            $depth = $depth - 1;
+        } elseif ($c == "," and $depth == 0) {
+            $out[] = strings.join($chars[$start..$k], "");
+            $start = $k + 1;
+        }
+    }
+    $out[] = strings.join($chars[$start..len($chars)], "");
+    return $out;
+}
+
 func firstWord(s as string) {
     def t as string init strings.trim($s);
     if ($t == "") {
@@ -802,15 +836,15 @@ func firstWord(s as string) {
 }
 
 # declNames splits a parameter / field signature ("a as int, b as string") into
-# the declared names (["a", "b"]). Jennifer types carry no commas or parens, so
-# the list splits cleanly.
+# the declared names (["a", "b"]). Only commas outside parentheses separate:
+# a `func(int, string)` signature type carries its own.
 func declNames(sig as string) {
     def out as list of string init [];
     def trimmed as string init strings.trim($sig);
     if ($trimmed == "") {
         return $out;
     }
-    for (def part in strings.split($trimmed, ",")) {
+    for (def part in topLevelParts($trimmed)) {
         def pt as string init strings.trim($part);
         if (not ($pt == "")) {
             $out[] = firstWord($pt);
