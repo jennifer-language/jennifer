@@ -557,23 +557,20 @@ func collectAliasRoots(e Expr, roots map[string]bool) bool {
 	}
 }
 
-// borrowSafeType reports whether a parameter of type t can be bound by alias
-// without stampDeclaredType mutating the shared backing. True only when the
-// stamp does not recurse into element backing: a list/map whose element/value
-// type is itself a list/map would have its nested elements re-stamped in place,
-// so those fall back to copying. Scalars never reach the copy path; a struct /
-// enum (parsed as TypeStruct) and bytes take stampDeclaredType's no-op default,
-// and a flat list/map only sets header type tags.
+// borrowSafeType reports whether a parameter or `def` of type t can be bound by
+// alias: a list, map, struct or bytes. Binding stamps the declared type, which
+// must not write into the shared backing. For a struct / enum (parsed as
+// TypeStruct) and bytes the stamp is a no-op, and for a flat list / map it sets
+// only the binding's own header. A nested list / map (`list of list of float`)
+// is stamped element by element, so the runtime borrows one only when its
+// elements already carry the declared types (interpreter.borrowable, M30.3) and
+// copies it otherwise.
 func borrowSafeType(t *Type) bool {
 	if t == nil {
 		return false
 	}
 	switch t.Kind {
-	case TypeList:
-		return t.Element == nil || (t.Element.Kind != TypeList && t.Element.Kind != TypeMap)
-	case TypeMap:
-		return t.ValType == nil || (t.ValType.Kind != TypeList && t.ValType.Kind != TypeMap)
-	case TypeStruct, TypeBytes:
+	case TypeList, TypeMap, TypeStruct, TypeBytes:
 		return true
 	default:
 		return false

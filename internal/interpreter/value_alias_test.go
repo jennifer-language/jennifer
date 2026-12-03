@@ -461,3 +461,55 @@ func TestAliasLastUseDefMove(t *testing.T) {
 		t.Fatalf("got %q\nwant %q", out, want)
 	}
 }
+
+// A nested collection parameter is borrowed when its elements already carry the
+// declared types and copied otherwise (M30.3). Each case pins what copying
+// prints: reads see the caller's value, a callee that writes gets its own copy,
+// and an unstamped empty inner list is typed as the copy would type it.
+func TestAliasNestedBorrow(t *testing.T) {
+	out, err := runAlias(t, `
+		use io;
+		func total(m as list of list of float) {
+		    def s as float init 0.0;
+		    for (def row in $m) { for (def x in $row) { $s = $s + $x; } }
+		    return $s;
+		}
+		func scaleFirst(m as list of list of float) {
+		    $m[0][0] = $m[0][0] * 10.0;
+		    return $m;
+		}
+		func passOn(m as list of list of float) { return scaleFirst($m); }
+		func lens(m as map of string to list of int) {
+		    def n as int init 0;
+		    for (def k in ["a", "b"]) { $n = $n + len($m[$k]); }
+		    return $n;
+		}
+		func takesInts(xs as list of int) { return len($xs); }
+		func firstToInts(m as list of list of float) { return takesInts($m[0]); }
+		def m as list of list of float init [[1.0, 2.0], [3.0]];
+		io.printf("%s\n", "{total($m)}");
+		def scaled as list of list of float init passOn($m);
+		io.printf("%a %a\n", $m, $scaled);
+		def g as map of string to list of int init {"a": [1, 2], "b": [3]};
+		io.printf("%d %a\n", lens($g), $g);
+		try {
+		    firstToInts([[]]);
+		    io.printf("accepted\n");
+		} catch (e) {
+		    io.printf("refused\n");
+		}
+		try {
+		    firstToInts($m);
+		    io.printf("accepted\n");
+		} catch (e) {
+		    io.printf("refused\n");
+		}
+	`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	want := "6.0\n[[1.0, 2.0], [3.0]] [[10.0, 2.0], [3.0]]\n3 {a: [1, 2], b: [3]}\nrefused\nrefused\n"
+	if out != want {
+		t.Fatalf("got %q\nwant %q", out, want)
+	}
+}

@@ -1231,8 +1231,9 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		if moveArg == idx+1 {
 			bound = stampDeclaredType(args[idx], p.Type) // taken by move: no copy
 		} else {
-			bound = i.bindArg(args[idx], p, borrowCtx)
-			if !(p.Borrow && borrowCtx) {
+			var borrowed bool
+			bound, borrowed = i.bindArg(args[idx], p, borrowCtx)
+			if !borrowed {
 				i.accountCopy(callFrame, bound)
 				i.recordParamCopy(args[idx], p)
 				if b := dc.budget; b != nil {
@@ -2199,15 +2200,15 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		if st.Move || rhsFreshLiteral(st.InitExpr) || ownedCallResult(st.InitExpr) {
 			val = stampDeclaredType(v, st.VarType)
 			i.accountCopy(env, val)
-		} else if st.Borrow && env.borrowDefs {
+		} else if st.Borrow && env.borrowDefs && borrowable(v, st.VarType) {
 			// Local-binding borrow: alias the initializer instead of copying it.
 			// The resolver proved the binding read-only and every root its
 			// initializer aliases unwritten in the method, and the method's borrow
 			// context (env.borrowDefs) rules out a mutable global being aliased and
 			// mutated during the binding's life - so the alias is observationally
-			// identical to a copy. The type is borrow-safe, so the stamp only sets
-			// header tags and never recurses into the shared backing.
-			val = stampDeclaredType(v, st.VarType)
+			// identical to a copy. borrowStamp writes only the binding's own header
+			// (a nested value whose elements need stamping is copied instead).
+			val = stampTopLevel(v, st.VarType)
 		} else {
 			val = stampDeclaredType(i.eagerCopy(v, st), st.VarType)
 			i.accountCopy(env, val)
@@ -2453,15 +2454,114 @@ func hasMutableTopLevelGlobal(prog *parser.Program) bool {
 
 // bindArg binds one argument into a call frame, aliasing the argument's backing
 // when the parameter is borrowable and borrowCtx (methodBorrowCtx for the callee)
-// holds, and copying it otherwise. On the borrow path stampDeclaredType only sets
-// header type tags (the type is borrow-safe, so it never recurses into the shared
-// backing); the callee never writes the parameter, so the alias is
-// observationally identical to a copy.
-func (i *Interpreter) bindArg(v Value, p parser.Param, borrowCtx bool) Value {
-	if p.Borrow && borrowCtx {
-		return stampDeclaredType(v, p.Type)
+// holds, and copying it otherwise; borrowed reports which. The callee never
+// writes a borrowed parameter, so the alias is observationally identical to a
+// copy. A nested collection is borrowed only when it already carries the
+// declared types throughout (borrowable).
+func (i *Interpreter) bindArg(v Value, p parser.Param, borrowCtx bool) (bound Value, borrowed bool) {
+	if p.Borrow && borrowCtx && borrowable(v, p.Type) {
+		return stampTopLevel(v, p.Type), true
 	}
-	return bindParamValue(v, p.Type)
+	return bindParamValue(v, p.Type), false
+}
+
+// borrowable reports whether a binding of type t can alias v's backing instead
+// of copying it without the type stamp writing into that backing. For a flat
+// list / map, a struct or bytes it can: the stamp (stampTopLevel) sets only the
+// binding's own header (a map's types take a new descriptor). A
+// nested collection (`list of list of float`, `map of string to list of int`)
+// is stamped by stamping each element, which would write into the shared
+// backing, so it is borrowed only when every nested container already carries
+// its declared type (stampedAs, a read-only walk over the containers, not their
+// scalars): then the stamp changes nothing below the header. Otherwise the
+// caller copies, and stamps the copy (M30.3).
+func borrowable(v Value, t parser.Type) bool {
+	return !nestedCollectionType(t) || stampedAs(v, t)
+}
+
+// nestedCollectionType reports whether stampDeclaredType recurses into a value
+// of type t: a list whose elements, or a map whose values, are lists or maps.
+func nestedCollectionType(t parser.Type) bool {
+	switch t.Kind {
+	case parser.TypeList:
+		return t.Element != nil && (t.Element.Kind == parser.TypeList || t.Element.Kind == parser.TypeMap)
+	case parser.TypeMap:
+		return t.ValType != nil && (t.ValType.Kind == parser.TypeList || t.ValType.Kind == parser.TypeMap)
+	}
+	return false
+}
+
+// stampTopLevel is stampDeclaredType without the recursion into nested
+// elements: it writes only v's own header.
+func stampTopLevel(v Value, t parser.Type) Value {
+	switch t.Kind {
+	case parser.TypeList:
+		if v.Kind == KindList {
+			v.SetElemTyp(t.Element)
+		}
+		return v
+	case parser.TypeMap:
+		if v.Kind == KindMap {
+			v.SetMapTypes(t.KeyType, t.ValType)
+		}
+		return v
+	}
+	return stampDeclaredType(v, t)
+}
+
+// stampedAs reports whether every nested container of v (the elements of a
+// list, the values of a map, at each level t nests) already carries the type
+// stampDeclaredType would give it, so stamping v changes nothing below v's own
+// header. Only containers are visited, never their scalar elements.
+func stampedAs(v Value, t parser.Type) bool {
+	switch t.Kind {
+	case parser.TypeList:
+		et := t.Element
+		if v.Kind != KindList || et == nil || (et.Kind != parser.TypeList && et.Kind != parser.TypeMap) {
+			return true
+		}
+		for _, e := range v.List() {
+			if !stampedNode(e, *et) {
+				return false
+			}
+		}
+	case parser.TypeMap:
+		vt := t.ValType
+		if v.Kind != KindMap || vt == nil || (vt.Kind != parser.TypeList && vt.Kind != parser.TypeMap) {
+			return true
+		}
+		for _, e := range v.Map() {
+			if !stampedNode(e.Value, *vt) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// stampedNode reports whether the container e carries t's header stamp and,
+// below it, stampedAs. A non-container where a container is declared does
+// not match, so the caller copies (and the copy's check reports it).
+func stampedNode(e Value, t parser.Type) bool {
+	switch t.Kind {
+	case parser.TypeList:
+		if e.Kind != KindList || !sameRecordedType(e.ElemTyp(), t.Element) {
+			return false
+		}
+	case parser.TypeMap:
+		if e.Kind != KindMap || !sameRecordedType(e.KeyTyp(), t.KeyType) || !sameRecordedType(e.ValTyp(), t.ValType) {
+			return false
+		}
+	}
+	return stampedAs(e, t)
+}
+
+// sameRecordedType compares two recorded types structurally (nil is generic).
+func sameRecordedType(a, b *parser.Type) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a == b || a.Equal(*b)
 }
 
 func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error {
@@ -6151,8 +6251,8 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 		// eager-copy is recorded). An argument a later one may mutate
 		// (argSnap) is never borrowed.
 		argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx])
-		bound := i.bindArg(v, p, argBorrow)
-		if !(p.Borrow && argBorrow) {
+		bound, borrowed := i.bindArg(v, p, argBorrow)
+		if !borrowed {
 			i.accountCopy(callFrame, bound)
 			if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
 				i.recordEagerCopy(v, a)
@@ -6335,8 +6435,9 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 			} else {
 				// An argument a later one may mutate (ArgSnap) is never borrowed.
 				argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx])
-				bound = i.bindArg(v, p, argBorrow)
-				if !(p.Borrow && argBorrow) {
+				var borrowed bool
+				bound, borrowed = i.bindArg(v, p, argBorrow)
+				if !borrowed {
 					i.accountCopy(callFrame, bound)
 					if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
 						i.recordEagerCopy(v, a)

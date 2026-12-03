@@ -336,8 +336,9 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		} else {
 			// An argument a later one may mutate (ArgSnap) is never borrowed.
 			argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx])
-			bound = callee.bindArg(v, p, argBorrow)
-			if !(p.Borrow && argBorrow) {
+			var borrowed bool
+			bound, borrowed = callee.bindArg(v, p, argBorrow)
+			if !borrowed {
 				callee.accountCopy(callFrame, bound)
 				callee.recordParamCopy(v, p)
 				if b := env.allocBudget(); b != nil {
