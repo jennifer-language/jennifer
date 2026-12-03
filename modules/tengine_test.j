@@ -493,3 +493,40 @@ func testAddReplacesExisting() {
     $set = add($set, "page", '{{ define "main" }}defined{{ end }}');
     testing.assertEqual(render($set, "main", json.decode('{}')), "defined");
 }
+
+# --- string literals: Go escapes in "...", none in raw '...' / backquotes ----
+
+func testStringEscapes() {
+    def d as json.Value init json.decode('{"t":"x"}');
+    testing.assertEqual(render(oneSet('{{ printf "%s\n" .t }}'), "main", $d), "x\n");
+    testing.assertEqual(render(oneSet('{{ "a\tb\\c\"d" }}'), "main", $d), "a\tb\\c\"d");
+    testing.assertEqual(
+        render(oneSet('{{ "\u00e9\x41\101\U0001F600" }}'), "main", $d),
+        "\u00e9AA\U0001F600");
+    testing.assertEqual(render(oneSet('{{ "}}" }}|{{ "a\"|b" | upper }}'), "main", $d), '}}|A"|B');
+    testing.assertEqual(render(oneSet('{{ `a\n` }}'), "main", $d), "a\\n");
+    testing.assertEqual(render(oneSet("\{\{ 'b\\n' \}\}"), "main", $d), "b\\n");
+}
+
+func throwsUnknownEscape() {
+    render(oneSet('{{ "a\q" }}'), "main", json.decode("null"));
+}
+
+func throwsSurrogateEscape() {
+    render(oneSet('{{ "\ud800" }}'), "main", json.decode("null"));
+}
+
+func throwsShortEscape() {
+    render(oneSet('{{ "\x4" }}'), "main", json.decode("null"));
+}
+
+func throwsUnterminatedString() {
+    render(oneSet('{{ "abc }}'), "main", json.decode("null"));
+}
+
+func testBadEscapesThrow() {
+    testing.assertThrows("throwsUnknownEscape", "tengine");
+    testing.assertThrows("throwsSurrogateEscape", "tengine");
+    testing.assertThrows("throwsShortEscape", "tengine");
+    testing.assertThrows("throwsUnterminatedString", "tengine");
+}

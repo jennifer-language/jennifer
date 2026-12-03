@@ -623,8 +623,8 @@ func resolveTerm(
     if (strings.startsWith($term, ".")) {
         return lookup($node, $term);
     }
-    if (strings.startsWith($term, "\"") or strings.startsWith($term, "'")) {
-        return strVal($term[1..len($term) - 1]);
+    if (isQuote($term[..1])) {
+        return strVal(unquote($term));
     }
     if ($term == "true") {
         return boolVal(true);
@@ -694,6 +694,111 @@ func tSlice(cs as list of string, a as int, b as int) {
     return strings.join($cs[$a..$b], "");
 }
 
+# isQuote reports whether a character opens a string literal: `"` (escapes
+# interpreted, as in Go) or a raw `'` / backquote (no escapes).
+func isQuote(c as string) {
+    return $c == "\"" or $c == "'" or $c == "`";
+}
+
+# quoteEnd returns the index just past the string literal opening at cs[i]: its
+# closing quote, skipping a backslash-escaped character in a `"` string (len(cs)
+# if it is unterminated).
+func quoteEnd(cs as list of string, i as int) as int {
+    def q as string init $cs[$i];
+    def n as int init len($cs);
+    def j as int init $i + 1;
+    while ($j < $n and not ($cs[$j] == $q)) {
+        if ($cs[$j] == "\\" and $q == "\"") {
+            $j = $j + 1;
+        }
+        $j = $j + 1;
+    }
+    return math.min($j + 1, $n);
+}
+
+# unquote decodes a quoted term (quotes included). A `'` or backquoted string is
+# raw; a double-quoted one takes Go's escapes: `\a \b \f \n \r \t \v \\ \"`,
+# `\xHH` and `\ooo` (ASCII only), `\uXXXX`, `\UXXXXXXXX`. Anything else, a
+# surrogate or out-of-range code point, or a missing closing quote throws.
+func unquote(term as string) as string {
+    def q as string init $term[..1];
+    def cs as list of string init strings.chars($term);
+    def n as int init len($cs) - 1;
+    if ($n < 1 or not ($cs[$n] == $q) or not (quoteEnd($cs, 0) == $n + 1)) {
+        throw Error{kind: "tengine", message: "tengine: unterminated string " + $term};
+    }
+    if (not ($q == "\"")) {
+        return tSlice($cs, 1, $n);
+    }
+    def parts as list of string init [];
+    def i as int init 1;
+    while ($i < $n) {
+        if ($cs[$i] == "\\") {
+            def width as int init escapeWidth($cs[$i + 1]);
+            if ($width == 0 or $i + $width > $n) {
+                throw Error{kind: "tengine", message: "tengine: bad escape in " + $term};
+            }
+            $parts[] = escapedChar(tSlice($cs, $i + 1, $i + $width), $term);
+            $i = $i + $width;
+        } else {
+            $parts[] = $cs[$i];
+            $i = $i + 1;
+        }
+    }
+    return strings.join($parts, "");
+}
+
+# escapeWidth is the length of an escape (backslash included) from the
+# character after the backslash; 0 for an unknown escape.
+func escapeWidth(e as string) as int {
+    if (strings.indexOf("abfnrtv\\\"", $e) >= 0) {
+        return 2;
+    }
+    if ($e == "x") {
+        return 4;
+    }
+    if ($e == "u") {
+        return 6;
+    }
+    if ($e == "U") {
+        return 10;
+    }
+    if (strings.indexOf("01234567", $e) >= 0) {
+        return 4;
+    }
+    return 0;
+}
+
+# escapedChar decodes one escape without its backslash (`n`, `x41`, `101`,
+# `u00e9`, ...).
+func escapedChar(esc as string, term as string) as string {
+    def e as string init $esc[..1];
+    def simple as int init strings.indexOf("abfnrtv\\\"", $e);
+    if ($simple >= 0) {
+        def codes as list of int init [7, 8, 12, 10, 13, 9, 11, 92, 34];
+        return convert.fromCodepoint($codes[$simple]);
+    }
+    def digits as string init $esc[1..];
+    def allowed as string init "0123456789abcdefABCDEF";
+    def radix as int init 16;
+    if (strings.indexOf("01234567", $e) >= 0) {
+        $digits = $esc;
+        $allowed = "01234567";
+        $radix = 8;
+    }
+    for (def d in strings.chars($digits)) {
+        if (strings.indexOf($allowed, $d) < 0) {
+            throw Error{kind: "tengine", message: "tengine: bad escape in " + $term};
+        }
+    }
+    def cp as int init convert.toInt($digits, $radix);
+    def ascii as bool init not ($e == "u" or $e == "U");
+    if (($ascii and $cp > 127) or $cp > 1114111 or ($cp >= 55296 and $cp <= 57343)) {
+        throw Error{kind: "tengine", message: "tengine: bad escape in " + $term};
+    }
+    return convert.fromCodepoint($cp);
+}
+
 # closeActionAt finds the `}}` that ends an action, scanning a shared rune list
 # from `from` (the index just after an opening `{{`) and returning the absolute
 # index of the matching top-level `}}` (its first `}`), or -1 if unterminated. A
@@ -724,18 +829,11 @@ func closeActionAt(cs as list of string, from as int) {
         }
         return -1;
     }
-    def quote as string init "";
     def i as int init $from;
     while ($i < $n) {
         def c as string init $cs[$i];
-        if (len($quote) > 0) {
-            if ($c == $quote) {
-                $quote = "";
-            }
-            $i = $i + 1;
-        } elseif ($c == "\"" or $c == "'") {
-            $quote = $c;
-            $i = $i + 1;
+        if (isQuote($c)) {
+            $i = quoteEnd($cs, $i);
         } elseif ($c == '}' and $i + 1 < $n and $cs[$i + 1] == '}') {
             return $i;
         } else {
@@ -754,18 +852,13 @@ func splitPipes(s as string) {
     def cs as list of string init strings.chars($s);
     def n as int init len($cs);
     def i as int init 0;
-    def quote as string init "";
     def depth as int init 0;
     while ($i < $n) {
         def c as string init $cs[$i];
-        if (len($quote) > 0) {
-            $cur = $cur + $c;
-            if ($c == $quote) {
-                $quote = "";
-            }
-        } elseif ($c == "\"" or $c == "'") {
-            $quote = $c;
-            $cur = $cur + $c;
+        if (isQuote($c)) {
+            def e as int init quoteEnd($cs, $i);
+            $cur = $cur + tSlice($cs, $i, $e);
+            $i = $e - 1;
         } elseif ($c == "(") {
             $depth = $depth + 1;
             $cur = $cur + $c;
@@ -807,23 +900,14 @@ func tokenize(expr as string) {
             }
             $toks[] = $c;
             $i = $i + 1;
-        } elseif ($c == "\"" or $c == "'") {
+        } elseif (isQuote($c)) {
             if (len($cur) > 0) {
                 $toks[] = $cur;
                 $cur = "";
             }
-            def q as string init $c;
-            def s as string init $c;
-            $i = $i + 1;
-            while ($i < $n and not ($cs[$i] == $q)) {
-                $s = $s + $cs[$i];
-                $i = $i + 1;
-            }
-            if ($i < $n) {
-                $s = $s + $q;
-                $i = $i + 1;
-            }
-            $toks[] = $s;
+            def e as int init quoteEnd($cs, $i);
+            $toks[] = tSlice($cs, $i, $e);
+            $i = $e;
         } else {
             $cur = $cur + $c;
             $i = $i + 1;
