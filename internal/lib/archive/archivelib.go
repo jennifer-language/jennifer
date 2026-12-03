@@ -14,8 +14,10 @@ import (
 	"archive/zip"
 	"bytes"
 	"compress/gzip"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"hash/crc32"
 	"io"
 	"io/fs"
 	"math"
@@ -166,6 +168,10 @@ type entry struct {
 	data  []byte
 	mode  int64
 	mtime int64 // unix seconds
+	// stored: a zip member written (or found) without compression. pack
+	// writes it with no extra field and no data descriptor, so its data
+	// starts right after its name, where ODF and EPUB want `mimetype`.
+	stored bool
 }
 
 // Install registers the archive surface.
@@ -175,6 +181,7 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
 		{Name: "mode", Type: parser.PrimitiveType(parser.TypeInt)},
 		{Name: "mtime", Type: parser.PrimitiveType(parser.TypeInt)},
+		{Name: "stored", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
 	// Caps for unpackWith: a 0 field takes the default, a positive field sets
 	// it, math.MAX_INT disables it, a negative field throws. The zero value is
@@ -198,10 +205,11 @@ func makeEntry(e entry) interpreter.Value {
 		{Name: "data", Value: interpreter.BytesVal(e.data)},
 		{Name: "mode", Value: interpreter.IntVal(e.mode)},
 		{Name: "mtime", Value: interpreter.IntVal(e.mtime)},
+		{Name: "stored", Value: interpreter.BoolVal(e.stored)},
 	})
 }
 
-// extractEntry pulls the four fields out of an `archive.Entry`.
+// extractEntry pulls the fields out of an `archive.Entry`.
 func extractEntry(idx int, v interpreter.Value) (entry, error) {
 	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Entry" {
 		return entry{}, fmt.Errorf("archive.pack: entry %d must be an archive.Entry, got %s", idx, v.Kind)
@@ -229,6 +237,11 @@ func extractEntry(idx int, v interpreter.Value) (entry, error) {
 				return entry{}, fmt.Errorf("archive.pack: entry %d mtime must be int, got %s", idx, f.Value.Kind)
 			}
 			e.mtime = f.Value.Int()
+		case "stored":
+			if f.Value.Kind != interpreter.KindBool {
+				return entry{}, fmt.Errorf("archive.pack: entry %d stored must be bool, got %s", idx, f.Value.Kind)
+			}
+			e.stored = f.Value.Bool()
 		}
 	}
 	return e, nil
@@ -701,15 +714,24 @@ func packZip(entries []entry) ([]byte, error) {
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
 	for _, e := range entries {
+		if e.stored {
+			if err := packStored(zw, e); err != nil {
+				return nil, err
+			}
+			continue
+		}
 		// zip stores the time as 32-bit unsigned seconds (the extended
 		// timestamp field); a value outside would come back as another time.
 		if e.mtime < 0 || e.mtime > math.MaxUint32 {
 			return nil, fmt.Errorf("archive.pack: zip entry %q: mtime %d does not fit zip's time field (0 to %d)", e.name, e.mtime, uint32(math.MaxUint32))
 		}
-		hdr := &zip.FileHeader{
-			Name:     e.name,
-			Method:   zip.Deflate,
-			Modified: stdtime.Unix(e.mtime, 0).UTC(),
+		// Modified stays zero, so CreateHeader adds no timestamp of its own:
+		// it would fill the MS-DOS fields from any time, wrapping a pre-1980
+		// one (mtime 0 read as 2098 by readers that use those fields).
+		hdr := &zip.FileHeader{Name: e.name, Method: zip.Deflate}
+		if e.mtime != 0 {
+			hdr.ModifiedDate, hdr.ModifiedTime = dosTime(e.mtime)
+			hdr.Extra = extTime(e.mtime)
 		}
 		hdr.SetMode(fs.FileMode(modeOf(e)))
 		w, err := zw.CreateHeader(hdr)
@@ -724,6 +746,102 @@ func packZip(entries []entry) ([]byte, error) {
 		return nil, err
 	}
 	return buf.Bytes(), nil
+}
+
+// DOS time bounds: a stored member keeps its mtime in the MS-DOS date and
+// time fields, which hold 1980-01-01 to 2107-12-31 in two-second steps.
+var (
+	dosFirst = stdtime.Date(1980, 1, 1, 0, 0, 0, 0, stdtime.UTC).Unix()
+	dosLast  = stdtime.Date(2107, 12, 31, 23, 59, 58, 0, stdtime.UTC).Unix()
+)
+
+// packStored writes one uncompressed member through CreateRaw. CreateHeader
+// would add an extended-timestamp extra field and a data descriptor; ODF
+// and EPUB forbid both on their `mimetype` member, whose content must sit at
+// offset 30 + len(name) for a magic-byte sniffer. The mtime goes into the
+// MS-DOS fields instead: 0 as the all-zero date (read back as 0), anything
+// else within 1980 to 2107, rounded down to an even second.
+func packStored(zw *zip.Writer, e entry) error {
+	hdr := &zip.FileHeader{
+		Name:               e.name,
+		Method:             zip.Store,
+		CRC32:              crc32.ChecksumIEEE(e.data),
+		CompressedSize64:   uint64(len(e.data)),
+		UncompressedSize64: uint64(len(e.data)),
+	}
+	if e.mtime != 0 {
+		if e.mtime < dosFirst || e.mtime > dosLast+1 {
+			return fmt.Errorf("stored zip entry %q: mtime %d is outside the MS-DOS time field (0, or %d to %d)", e.name, e.mtime, dosFirst, dosLast+1)
+		}
+		hdr.ModifiedDate, hdr.ModifiedTime = dosTime(e.mtime)
+	}
+	hdr.SetMode(fs.FileMode(modeOf(e)))
+	if !isASCII(e.name) {
+		hdr.Flags |= 0x800 // the name is UTF-8 (checkEntryName ensured it)
+	}
+	w, err := zw.CreateRaw(hdr)
+	if err != nil {
+		return err
+	}
+	_, err = w.Write(e.data)
+	return err
+}
+
+// dosTime is mtime in the MS-DOS date and time fields (UTC, rounded down to
+// an even second), or both zero when it falls outside 1980 to 2107.
+func dosTime(mtime int64) (date, tm uint16) {
+	if mtime < dosFirst || mtime > dosLast+1 {
+		return 0, 0
+	}
+	t := stdtime.Unix(mtime, 0).UTC()
+	return uint16(t.Day() + int(t.Month())<<5 + (t.Year()-1980)<<9),
+		uint16(t.Second()/2 + t.Minute()<<5 + t.Hour()<<11)
+}
+
+// extTime is an extended-timestamp extra field (Info-ZIP "UT") holding the
+// modification time, the exact mtime Go's reader prefers.
+func extTime(mtime int64) []byte {
+	b := []byte{0x55, 0x54, 5, 0, 1, 0, 0, 0, 0}
+	binary.LittleEndian.PutUint32(b[5:], uint32(mtime))
+	return b
+}
+
+func isASCII(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if s[i] >= 0x80 {
+			return false
+		}
+	}
+	return true
+}
+
+// zipMtime is a member's mtime in unix seconds. A member with no timestamp
+// extra field and an all-zero MS-DOS date and time (how pack writes mtime 0)
+// reads as 0, not as the 1979-11-30 the zero fields would decode to.
+func zipMtime(f *zip.File) int64 {
+	if f.ModifiedDate == 0 && f.ModifiedTime == 0 && !hasExtTime(f.Extra) {
+		return 0
+	}
+	return f.Modified.Unix()
+}
+
+// hasExtTime reports whether an extra field block holds a timestamp record
+// (extended timestamp, NTFS or Info-ZIP Unix), which Go's reader prefers
+// over the MS-DOS fields.
+func hasExtTime(extra []byte) bool {
+	for len(extra) >= 4 {
+		id := uint16(extra[0]) | uint16(extra[1])<<8
+		n := int(uint16(extra[2]) | uint16(extra[3])<<8)
+		switch id {
+		case 0x5455, 0x000a, 0x5855:
+			return true
+		}
+		if 4+n > len(extra) {
+			return false
+		}
+		extra = extra[4+n:]
+	}
+	return false
 }
 
 func unpackZip(b []byte, caps unpackCaps) ([]entry, error) {
@@ -806,10 +924,11 @@ func unpackZip(b []byte, caps unpackCaps) ([]entry, error) {
 			return nil, err
 		}
 		entries = append(entries, entry{
-			name:  f.Name,
-			data:  data,
-			mode:  int64(f.Mode().Perm()),
-			mtime: f.Modified.Unix(),
+			name:   f.Name,
+			data:   data,
+			mode:   int64(f.Mode().Perm()),
+			mtime:  zipMtime(f),
+			stored: f.Method == zip.Store,
 		})
 	}
 	return entries, nil

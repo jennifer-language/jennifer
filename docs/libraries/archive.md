@@ -98,17 +98,34 @@ left-out field takes its zero value (so `0`, the default cap).
 
 ## `archive.Entry`
 
-A struct `{ name as string, data as bytes, mode as int, mtime as int }`:
+A struct `{ name as string, data as bytes, mode as int, mtime as int, stored as bool }`:
 
 | Field   | Meaning |
 | ------- | ------- |
 | `name`  | The path within the archive (subdirectories with `/`). |
 | `data`  | The file contents. |
 | `mode`  | Unix permission bits (e.g. `0o644`); `0` means the default `0o644`. On `unpack`, the special bits (setuid / setgid / sticky) and tar file-type bits are masked off, so an untrusted archive never yields a setuid `mode` an extraction loop would apply. `pack` refuses a `mode` outside `0` to `0o7777`: a higher bit is a file type (a zip member with the symlink bit is written as a symbolic link). |
-| `mtime` | Modification time, unix seconds. `zip` stores 0 to 4,294,967,295; `pack` refuses another value. |
+| `mtime` | Modification time, unix seconds. `zip` stores 0 to 4,294,967,295; `pack` refuses another value. `0` is written as no time at all (an all-zero MS-DOS date, no timestamp field) and reads back as `0`, so a reproducible archive shows no bogus date. A stored zip member keeps it in the MS-DOS field only: 0, or 1980-01-01 to 2107-12-31 rounded down to an even second. |
+| `stored` | `zip` only: write the member uncompressed. Left out or `false`, it is deflated. `unpack` sets it for a member stored in the archive; `tar` ignores it and reads back `false`. |
 
 Only regular files (and tar hard links, resolved to their content) map to an
 `Entry`; see [Links and special members](#links-and-special-members).
+
+### Stored members: ODF and EPUB
+
+`pack` writes members in list order. An OpenDocument file (`.odt`, `.ods`)
+and an EPUB must start with a `mimetype` member that is stored, with no extra
+field, so that the media type sits in the clear at byte 38. A `stored: true`
+member is written that way (no extra field, no data descriptor):
+
+```jennifer
+def files as list of archive.Entry init [
+    archive.Entry{name: "mimetype", data: encoding.encode("utf-8", "application/epub+zip"), stored: true},
+    archive.Entry{name: "META-INF/container.xml", data: $container},
+    archive.Entry{name: "OEBPS/content.opf", data: $opf}
+];
+def book as bytes init archive.pack("zip", $files);
+```
 
 ## Example
 
