@@ -356,6 +356,10 @@ func renderNode(node as Node, xhtml as bool) {
         when Text { return escapeText($node.text); }
         when Raw { return $node.text; }
         when Element {
+            if ($node.tag == "#root") {
+                # The synthetic root `parse` returns: its children, no wrapper.
+                return renderAllMode($node.children, $xhtml);
+            }
             def open as string init "<" + renderName($node.tag, "tag") +
                 renderAttrs($node.attrs, $xhtml);
             if (isVoid($node.tag)) {
@@ -387,7 +391,8 @@ func renderAllMode(nodes as list of Node, xhtml as bool) {
 }
 
 /**
- * Serialize a node and its subtree to an HTML5 string.
+ * Serialize a node and its subtree to an HTML5 string. The `#root` node `parse`
+ * returns renders as its children, without a wrapper.
  * @param node {Node} the node to render
  * @return {string} the rendered HTML
  * @throws {Error} kind "html" for a tag or attribute name that would break out of the tag; the
@@ -401,7 +406,8 @@ export func render(node as Node) as string {
  * Serialize a node and its subtree to a well-formed XHTML string: void elements
  * self-close (`<hr />`) and boolean attributes expand (`disabled="disabled"`), so
  * the output parses as XML - an XHTML / EPUB content document. Identical to
- * `render` otherwise (text and attribute escaping is XML-clean already).
+ * `render` otherwise (text and attribute escaping is XML-clean already), the
+ * `#root` of `parse` included.
  * @param node {Node} the node to render
  * @return {string} the rendered XHTML
  * @throws {Error} kind "html" for a tag or attribute name that would break out of the tag; the

@@ -457,3 +457,10 @@ func testNodeBudgetIsALimitError() {
     testing.assertEqual(MAX_PARSE_NODES, 200000);
     testing.assertThrows("overNodeBudget", "limit");
 }
+
+# render / renderXhtml of the parse root emit its children, not a <#root> tag.
+func testRenderParseRoot() {
+    def doc as Node init parse("<p>a<br>b</p><hr>");
+    testing.assertEqual(render($doc), "<p>a<br>b</p><hr>");
+    testing.assertEqual(renderXhtml($doc), "<p>a<br />b</p><hr />");
+}
