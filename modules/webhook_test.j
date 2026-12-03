@@ -184,3 +184,17 @@ func emptySecretHeaders() {
 func testSignedHeadersRefusesEmptySecret() {
     testing.assertThrows("emptySecretHeaders", "webhook");
 }
+
+# Hex signatures are case-insensitive on every scheme; base64 is exact.
+func testUppercaseHexAccepted() {
+    def h as string init stripeSign(SECRET, BODY, TS);
+    def sig as string init $h[strings.indexOf($h, "v1=") + 3..];
+    testing.assertTrue(stripeVerify(SECRET, BODY, "t={TS},v1=" + strings.upper($sig), TOL, NOW));
+    def hex as string init timestampedSign("sha256", "hex", SECRET, BODY, TS);
+    testing.assertTrue(
+        timestampedVerify("sha256", "hex", SECRET, BODY, TS, strings.upper($hex), TOL, NOW));
+    def b64 as string init timestampedSign("sha256", "base64", SECRET, BODY, TS);
+    testing.assertTrue(timestampedVerify("sha256", "base64", SECRET, BODY, TS, $b64, TOL, NOW));
+    testing.assertFalse(
+        timestampedVerify("sha256", "base64", SECRET, BODY, TS, strings.lower($b64), TOL, NOW));
+}

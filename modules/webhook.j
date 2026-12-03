@@ -188,7 +188,7 @@ export func stripeVerify(
     for (def s in $sigs) {
         # No early return: compare every candidate so timing does not reveal
         # which (or how many) signatures were present.
-        if (equalConstantTime($expected, $s)) {
+        if (equalConstantTime($expected, strings.lower($s))) {
             $matched = true;
         }
     }
@@ -283,7 +283,12 @@ export func timestampedVerify(
     toleranceSeconds as int,
     now as int) as bool {
     def expected as string init timestampedSign($algo, $encoding, $secret, $body, $timestamp);
-    def matched as bool init equalConstantTime($expected, $signature);
+    # Hex is case-insensitive (sign emits lowercase); base64 is compared exactly.
+    def got as string init $signature;
+    if ($encoding == "hex") {
+        $got = strings.lower($signature);
+    }
+    def matched as bool init equalConstantTime($expected, $got);
     return $matched and fresh($now, $timestamp, $toleranceSeconds);
 }
 
