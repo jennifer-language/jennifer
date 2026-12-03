@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.24.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * JSON Lines (JSONL / NDJSON): newline-delimited JSON, one independent value per
@@ -55,7 +55,7 @@ func decodeLine(line as string, n as int) {
  * @param records {list of json.Value} the records to encode
  * @return {string} the JSONL text
  */
-export func encode(records as list of json.Value) {
+export func encode(records as list of json.Value) as string {
     # Collect encoded records and join once (with a trailing newline): an
     # accumulating `+` over a growing log would be O(N^2) in the output size.
     if (len($records) == 0) {
@@ -79,7 +79,7 @@ export func encode(records as list of json.Value) {
  * @param text {string} the JSONL text
  * @return {list of json.Value} the parsed records
  */
-export func decode(text as string) {
+export func decode(text as string) as list of json.Value {
     def records as list of json.Value init [];
     def n as int init 0;
     for (def raw in strings.split($text, "\n")) {
@@ -99,7 +99,7 @@ export func decode(text as string) {
  * @param path {string} the file path
  * @return {list of json.Value} the records
  */
-export func readFile(path as string) {
+export func readFile(path as string) as list of json.Value {
     return decode(fs.readString($path));
 }
 
@@ -152,7 +152,7 @@ func newReader(file as fs.File) {
  * @param path {string} the file path
  * @return {Reader} the reader
  */
-export func openReader(path as string) {
+export func openReader(path as string) as Reader {
     return newReader(fs.open($path, "read"));
 }
 
@@ -175,7 +175,7 @@ export def struct Record {
  * @param reader {Reader} the reader
  * @return {bool} true if the file still has unread bytes
  */
-export func hasMore(reader as Reader) {
+export func hasMore(reader as Reader) as bool {
     return not fs.eof($reader.file);
 }
 
@@ -189,7 +189,7 @@ export func hasMore(reader as Reader) {
  * @param reader {Reader} the reader
  * @return {Record} the next record, or a `done` marker at end
  */
-export func readRecord(reader as Reader) {
+export func readRecord(reader as Reader) as Record {
     while (not fs.eof($reader.file)) {
         def n as int init channel.recv($reader.lines) + 1;
         channel.send($reader.lines, $n);
@@ -220,7 +220,7 @@ export func closeReader(reader as Reader) {
  * @param file {fs.File} an open read-mode file handle
  * @return {Reader} the reader
  */
-export func reader(file as fs.File) {
+export func reader(file as fs.File) as Reader {
     return newReader($file);
 }
 
@@ -233,7 +233,7 @@ export func reader(file as fs.File) {
  * @param reader {Reader} the reader
  * @return {json.Value} the next record, or a JSON `null` at end
  */
-export func readValue(reader as Reader) {
+export func readValue(reader as Reader) as json.Value {
     def rec as Record init readRecord($reader);
     return $rec.value;
 }
@@ -253,7 +253,7 @@ export def struct Writer {
  * @param file {fs.File} an open write- or append-mode file handle
  * @return {Writer} the writer
  */
-export func writer(file as fs.File) {
+export func writer(file as fs.File) as Writer {
     return Writer{file: $file};
 }
 

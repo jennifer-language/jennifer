@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Strict Semantic Versioning 2.0.0 (https://semver.org): parse, compare,
@@ -108,7 +108,7 @@ func coreTooLarge(m as regex.Match) {
  * @return {Version} the parsed version
  * @throws {Error} when s is not a valid SemVer 2.0.0 string
  */
-export func parse(s as string) {
+export func parse(s as string) as Version {
     def m as regex.Match init regex.find(SEMVER, $s);
     if ($m.start < 0) {
         invalid($s);
@@ -136,7 +136,7 @@ export func parse(s as string) {
  * @param s {string} the candidate version text
  * @return {bool} true exactly when `parse(s)` succeeds
  */
-export func isValid(s as string) {
+export func isValid(s as string) as bool {
     if (not regex.matches(SEMVER, $s)) {
         return false;
     }
@@ -153,7 +153,7 @@ export func isValid(s as string) {
  * @param v {Version} the version to format
  * @return {string} the "major.minor.patch[-prerelease][+build]" text
  */
-export func toString(v as Version) {
+export func toString(v as Version) as string {
     def out as string init "{$v.major}.{$v.minor}.{$v.patch}";
     if (len($v.prerelease) > 0) {
         $out = $out + "-" + $v.prerelease;
@@ -238,7 +238,7 @@ func comparePre(a as string, b as string) {
  * @param b {Version} the right version
  * @return {int} -1 if a < b, 0 if equal, 1 if a > b
  */
-export func compare(a as Version, b as Version) {
+export func compare(a as Version, b as Version) as int {
     if (not ($a.major == $b.major)) {
         if ($a.major < $b.major) {
             return -1;
@@ -277,7 +277,7 @@ export func compare(a as Version, b as Version) {
  * @param b {Version} the right version
  * @return {bool} true when a < b by SemVer precedence
  */
-export func lt(a as Version, b as Version) {
+export func lt(a as Version, b as Version) as bool {
     return compare($a, $b) < 0;
 }
 /**
@@ -286,7 +286,7 @@ export func lt(a as Version, b as Version) {
  * @param b {Version} the right version
  * @return {bool} true when a and b compare equal
  */
-export func eq(a as Version, b as Version) {
+export func eq(a as Version, b as Version) as bool {
     return compare($a, $b) == 0;
 }
 /**
@@ -295,7 +295,7 @@ export func eq(a as Version, b as Version) {
  * @param b {Version} the right version
  * @return {bool} true when a > b by SemVer precedence
  */
-export func gt(a as Version, b as Version) {
+export func gt(a as Version, b as Version) as bool {
     return compare($a, $b) > 0;
 }
 /**
@@ -304,7 +304,7 @@ export func gt(a as Version, b as Version) {
  * @param b {Version} the right version
  * @return {bool} true when a <= b
  */
-export func lte(a as Version, b as Version) {
+export func lte(a as Version, b as Version) as bool {
     return compare($a, $b) <= 0;
 }
 /**
@@ -313,7 +313,7 @@ export func lte(a as Version, b as Version) {
  * @param b {Version} the right version
  * @return {bool} true when a >= b
  */
-export func gte(a as Version, b as Version) {
+export func gte(a as Version, b as Version) as bool {
     return compare($a, $b) >= 0;
 }
 /**
@@ -322,7 +322,7 @@ export func gte(a as Version, b as Version) {
  * @param b {Version} the right version
  * @return {bool} true when a and b are not equal
  */
-export func neq(a as Version, b as Version) {
+export func neq(a as Version, b as Version) as bool {
     return not (compare($a, $b) == 0);
 }
 
@@ -333,7 +333,7 @@ export func neq(a as Version, b as Version) {
  * @param v {Version} the version to classify
  * @return {bool} true when a prerelease tag is present
  */
-export func isPrerelease(v as Version) {
+export func isPrerelease(v as Version) as bool {
     return len($v.prerelease) > 0;
 }
 
@@ -343,7 +343,7 @@ export func isPrerelease(v as Version) {
  * @param v {Version} the version to classify
  * @return {bool} true when major >= 1 and there is no prerelease tag
  */
-export func isStable(v as Version) {
+export func isStable(v as Version) as bool {
     return $v.major >= 1 and len($v.prerelease) == 0;
 }
 
@@ -355,7 +355,7 @@ export func isStable(v as Version) {
  * @param b {Version} the right version
  * @return {string} the release-type difference
  */
-export func diff(a as Version, b as Version) {
+export func diff(a as Version, b as Version) as string {
     if (not ($a.major == $b.major)) {
         return "major";
     }
@@ -388,7 +388,7 @@ func bumped(part as int, which as string) {
  * @param v {Version} the starting version
  * @return {Version} a new version with major + 1 and minor = patch = 0
  */
-export func incMajor(v as Version) {
+export func incMajor(v as Version) as Version {
     return Version{major: bumped($v.major, "major"), minor: 0, patch: 0, prerelease: "", build: ""};
 }
 /**
@@ -396,7 +396,7 @@ export func incMajor(v as Version) {
  * @param v {Version} the starting version
  * @return {Version} a new version with minor + 1 and patch = 0
  */
-export func incMinor(v as Version) {
+export func incMinor(v as Version) as Version {
     return Version{
         major: $v.major,
         minor: bumped($v.minor, "minor"),
@@ -410,7 +410,7 @@ export func incMinor(v as Version) {
  * @param v {Version} the starting version
  * @return {Version} a new version with patch + 1
  */
-export func incPatch(v as Version) {
+export func incPatch(v as Version) as Version {
     def next as int init bumped($v.patch, "patch");
     return Version{major: $v.major, minor: $v.minor, patch: $next, prerelease: "", build: ""};
 }
@@ -424,7 +424,7 @@ export func incPatch(v as Version) {
  * @param vs {list of Version} the versions to order
  * @return {list of Version} a new list sorted ascending
  */
-export func sort(vs as list of Version) {
+export func sort(vs as list of Version) as list of Version {
     return mergeSort($vs);
 }
 
@@ -473,7 +473,7 @@ func mergeVersions(a as list of Version, b as list of Version) {
  * @param vs {list of Version} the versions to order
  * @return {list of Version} a new list sorted descending
  */
-export func rsort(vs as list of Version) {
+export func rsort(vs as list of Version) as list of Version {
     return lists.reverse(sort($vs));
 }
 
@@ -819,7 +819,7 @@ func matchesClause(v as Version, clause as string) {
  * @return {bool} true when version satisfies range
  * @throws {Error} kind "value" when the range is not valid
  */
-export func satisfies(version as string, range as string) {
+export func satisfies(version as string, range as string) as bool {
     checkRange($range);
     if (not isValid($version)) {
         return false;
@@ -900,7 +900,7 @@ func checkRange(range as string) {
  * @param range {string} the range expression
  * @return {bool} true when the range is valid
  */
-export func validRange(range as string) {
+export func validRange(range as string) as bool {
     def r as string init strings.trim($range);
     if ($r == "" or $r == "*" or $r == "any") {
         return true;
@@ -939,7 +939,7 @@ export func validRange(range as string) {
  * @return {string} the highest satisfying version, or "" if none match
  * @throws {Error} kind "value" when the range is not valid
  */
-export func maxSatisfying(versions as list of string, range as string) {
+export func maxSatisfying(versions as list of string, range as string) as string {
     checkRange($range);
     def chosen as string init "";
     def have as bool init false;
@@ -965,7 +965,7 @@ export func maxSatisfying(versions as list of string, range as string) {
  * @return {string} the lowest satisfying version, or "" if none match
  * @throws {Error} kind "value" when the range is not valid
  */
-export func minSatisfying(versions as list of string, range as string) {
+export func minSatisfying(versions as list of string, range as string) as string {
     checkRange($range);
     def chosen as string init "";
     def have as bool init false;
@@ -993,7 +993,7 @@ export func minSatisfying(versions as list of string, range as string) {
  * @param s {string} the loose text
  * @return {string} a canonical version, or "" if none was found
  */
-export func coerce(s as string) {
+export func coerce(s as string) as string {
     def m as regex.Match init regex.find(
         "(?P<maj>[0-9]+)(?:\\.(?P<min>[0-9]+))?(?:\\.(?P<pat>[0-9]+))?",
         $s);
@@ -1019,7 +1019,7 @@ export func coerce(s as string) {
  * @param s {string} the version text
  * @return {string} the canonical version, or "" if not valid
  */
-export func clean(s as string) {
+export func clean(s as string) as string {
     def t as string init strings.trim($s);
     if (strings.startsWith($t, "=")) {
         $t = strings.trim($t[1..]);
@@ -1469,7 +1469,7 @@ func coveredByCover(target as Interval, cover as list of Interval) {
  * @param range {string} the range expression
  * @return {string} the lowest satisfying version, or ""
  */
-export func minVersion(range as string) {
+export func minVersion(range as string) as string {
     if (not validRange($range)) {
         return "";
     }
@@ -1517,7 +1517,7 @@ export func minVersion(range as string) {
  * @param rangeB {string} the second range
  * @return {bool} true when the ranges overlap
  */
-export func intersects(rangeA as string, rangeB as string) {
+export func intersects(rangeA as string, rangeB as string) as bool {
     if (not validRange($rangeA) or not validRange($rangeB)) {
         return false;
     }
@@ -1555,7 +1555,7 @@ export func intersects(rangeA as string, rangeB as string) {
  * @param outer {string} the superset range
  * @return {bool} true when inner is a subset of outer
  */
-export func subset(inner as string, outer as string) {
+export func subset(inner as string, outer as string) as bool {
     if (not validRange($inner) or not validRange($outer)) {
         return false;
     }
@@ -1603,7 +1603,7 @@ export func subset(inner as string, outer as string) {
  * @param range {string} the range expression
  * @return {bool} true when version is above the whole range
  */
-export func gtr(version as string, range as string) {
+export func gtr(version as string, range as string) as bool {
     if (not isValid($version) or not validRange($range)) {
         return false;
     }
@@ -1636,7 +1636,7 @@ export func gtr(version as string, range as string) {
  * @param range {string} the range expression
  * @return {bool} true when version is below the whole range
  */
-export func ltr(version as string, range as string) {
+export func ltr(version as string, range as string) as bool {
     if (not isValid($version) or not validRange($range)) {
         return false;
     }
@@ -1666,7 +1666,7 @@ export func ltr(version as string, range as string) {
  * @param range {string} the range expression
  * @return {bool} true when version is above or below the whole range
  */
-export func outside(version as string, range as string) {
+export func outside(version as string, range as string) as bool {
     return gtr($version, $range) or ltr($version, $range);
 }
 
@@ -1681,7 +1681,7 @@ export func outside(version as string, range as string) {
  * @return {string} the simplified range
  * @throws {Error} kind "value" when the range is not valid
  */
-export func simplifyRange(versions as list of string, range as string) {
+export func simplifyRange(versions as list of string, range as string) as string {
     checkRange($range);
     def all as list of Version init [];
     for (def v in $versions) {

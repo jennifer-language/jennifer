@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Internationalized domain names: convert a Unicode domain to its
@@ -432,7 +432,7 @@ func labelToUnicode(label as string) {
  * carries a control, space or invisible character, a Unicode label breaks the
  * U-label rules, or an `xn--` label is not a valid A-label
  */
-export func toAscii(domain as string) {
+export func toAscii(domain as string) as string {
     def out as list of string init [];
     for (def label in strings.split(normalizeDots($domain), ".")) {
         $out[] = labelToAscii($label);
@@ -458,7 +458,7 @@ export func toAscii(domain as string) {
  * octets) `xn--` label, one decoding to pure ASCII or nothing, or a label with
  * a control, space or invisible character
  */
-export func toUnicode(domain as string) {
+export func toUnicode(domain as string) as string {
     def out as list of string init [];
     for (def label in strings.split($domain, ".")) {
         $out[] = labelToUnicode($label);
@@ -471,6 +471,6 @@ export func toUnicode(domain as string) {
  * @param domain {string} the domain name to test
  * @return {bool} true when every character is ASCII
  */
-export func isAscii(domain as string) {
+export func isAscii(domain as string) as bool {
     return isAsciiStr($domain);
 }

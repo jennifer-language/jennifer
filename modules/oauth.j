@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A generic OAuth2 client: the get-a-token half of OAuth2 (the use-a-token half
@@ -653,7 +653,7 @@ func nowUnix() {
  * @return {Token} the issued access token
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
-export func clientCredentials(config as Config) {
+export func clientCredentials(config as Config) as Token {
     return tokenRequest($config.tokenUrl, clientParams($config), $config.tls);
 }
 
@@ -695,7 +695,7 @@ func refreshParams(config as Config, refreshToken as string) {
  * @return {Token} the new access token
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
-export func refresh(config as Config, refreshToken as string) {
+export func refresh(config as Config, refreshToken as string) as Token {
     def params as map of string to string init refreshParams($config, $refreshToken);
     def t as Token init tokenRequest($config.tokenUrl, $params, $config.tls);
     if (len($t.refreshToken) == 0) {
@@ -730,7 +730,7 @@ export func jwtAssertion(
     lifetime as int,
     extra as json.Value,
     key as bytes,
-    kid as string) {
+    kid as string) as string {
     def claims as json.Value init assertionClaims(
         $issuer,
         $subject,
@@ -752,7 +752,7 @@ export func jwtAssertion(
  * @return {Token} the issued access token
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
-export func jwtBearer(config as Config, assertion as string) {
+export func jwtBearer(config as Config, assertion as string) as Token {
     def params as map of string to string init jwtBearerParams($config, $assertion);
     return tokenRequest($config.tokenUrl, $params, $config.tls);
 }
@@ -763,7 +763,7 @@ export func jwtBearer(config as Config, assertion as string) {
  * @return {DeviceAuth} the device-authorization handle
  * @throws {OAuthError} kind "oauth" on a device-endpoint error
  */
-export func deviceStart(config as Config) {
+export func deviceStart(config as Config) as DeviceAuth {
     def params as map of string to string init {"client_id": $config.clientId};
     if ($config.scope != "") {
         $params["scope"] = $config.scope;
@@ -830,7 +830,7 @@ func deviceFromNode(node as json.Value, nowUnix as int) {
  * @return {Token} the issued access token
  * @throws {OAuthError} kind "oauth" if device authorization fails or expires, or the handle's interval is not 1 to 600 s or it has no expiry
  */
-export func deviceWait(config as Config, deviceAuth as DeviceAuth) {
+export func deviceWait(config as Config, deviceAuth as DeviceAuth) as Token {
     def interval as int init $deviceAuth.intervalSec;
     if ($interval <= 0 or $interval > MAX_POLL_INTERVAL) {
         fail("deviceWait: the interval must be from 1 to " + convert.toString(MAX_POLL_INTERVAL) +
@@ -926,7 +926,7 @@ func devicePollParams(config as Config, deviceAuth as DeviceAuth) {
  * @throws {OAuthError} kind "oauth" if the endpoint is not https, gives no usable reply, or sends a malformed error or token;
  *   a socket failure is a `net.NetError` (kind "net")
  */
-export func devicePoll(config as Config, deviceAuth as DeviceAuth) {
+export func devicePoll(config as Config, deviceAuth as DeviceAuth) as DevicePoll {
     if ($deviceAuth.deviceCode == "") {
         fail("devicePoll: the handle has no device code");
     }
@@ -942,7 +942,7 @@ export func devicePoll(config as Config, deviceAuth as DeviceAuth) {
  * @param token {Token} the token to check
  * @return {bool} true if the token is at or past its expiry
  */
-export func isExpired(token as Token) {
+export func isExpired(token as Token) as bool {
     return tokenExpired($token.expiresAt, nowUnix());
 }
 
@@ -1043,11 +1043,7 @@ func metadataEndpoint(node as json.Value, name as string, required as bool) {
  * @return {Config} the client settings
  * @throws {OAuthError} kind "oauth" if the issuer is not https, no metadata is found, or it is malformed or names another issuer
  */
-export func discover(
-    issuer as string,
-    clientId as string,
-    clientSecret as string,
-    scope as string) {
+export func discover(issuer as string, clientId as string, clientSecret as string, scope as string) as Config {
     def tls as net.TLSOptions;
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
 }
@@ -1077,7 +1073,7 @@ export func discoverTls(
     clientId as string,
     clientSecret as string,
     scope as string,
-    tls as net.TLSOptions) {
+    tls as net.TLSOptions) as Config {
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
 }
 
@@ -1097,7 +1093,7 @@ export func discoverMetadata(
     issuer as string,
     clientId as string,
     clientSecret as string,
-    scope as string) {
+    scope as string) as Discovery {
     def tls as net.TLSOptions;
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls);
 }
@@ -1117,7 +1113,7 @@ export func discoverMetadataTls(
     clientId as string,
     clientSecret as string,
     scope as string,
-    tls as net.TLSOptions) {
+    tls as net.TLSOptions) as Discovery {
     if (not endpointOk($issuer) or strings.contains($issuer, "?")) {
         fail("discover: the issuer must be an https URL without a query, got " + shown($issuer));
     }
@@ -1187,7 +1183,7 @@ export func clientAssertion(
     clientId as string,
     audience as string,
     key as bytes,
-    kid as string) {
+    kid as string) as string {
     if ($clientId == "") {
         fail("clientAssertion: the client id must not be empty");
     }
@@ -1227,7 +1223,7 @@ func clientAssertionParams(config as Config, assertion as string) {
  * @return {Token} the issued access token
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
-export func clientCredentialsJwt(config as Config, assertion as string) {
+export func clientCredentialsJwt(config as Config, assertion as string) as Token {
     def params as map of string to string init clientAssertionParams($config, $assertion);
     return tokenRequest($config.tokenUrl, $params, $config.tls);
 }
@@ -1295,7 +1291,7 @@ func redirectOk(url as string) {
  * @return {AuthRequest} the sign-in in progress
  * @throws {OAuthError} kind "oauth" if the config has no usable authorize URL or no client id, or the redirect URI is unusable
  */
-export func authorize(config as Config, redirectUri as string) {
+export func authorize(config as Config, redirectUri as string) as AuthRequest {
     return authorizeParams($config, $redirectUri, {});
 }
 
@@ -1317,7 +1313,7 @@ export func authorize(config as Config, redirectUri as string) {
 export func authorizeParams(
     config as Config,
     redirectUri as string,
-    extra as map of string to string) {
+    extra as map of string to string) as AuthRequest {
     if ($config.authorizeUrl == "") {
         fail("authorize: the config has no authorizeUrl");
     }
@@ -1373,10 +1369,7 @@ export func authorizeParams(
  * @throws {OAuthError} kind "oauth" as `authorizeParams`
  * @deprecated use `oauth.authorizeParams`; removed in 0.30.0
  */
-export func authorizeWith(
-    config as Config,
-    redirectUri as string,
-    extra as map of string to string) {
+export func authorizeWith(config as Config, redirectUri as string, extra as map of string to string) as AuthRequest {
     return authorizeParams($config, $redirectUri, $extra);
 }
 
@@ -1473,7 +1466,7 @@ func sameEndpoint(redirected as string, redirectUri as string) {
  * @return {string} the authorization code
  * @throws {OAuthError} kind "oauth" on another redirect target, a state mismatch, a repeated parameter, a provider error (e.g. access_denied), or no code
  */
-export func codeFromRedirect(req as AuthRequest, redirected as string) {
+export func codeFromRedirect(req as AuthRequest, redirected as string) as string {
     def q as string init $redirected;
     def hashAt as int init strings.indexOf($q, "#");
     if ($hashAt >= 0) {
@@ -1503,7 +1496,7 @@ export func codeFromRedirect(req as AuthRequest, redirected as string) {
  * @return {string} the authorization code
  * @throws {OAuthError} kind "oauth" on a provider error (e.g. access_denied) or a redirect without a code
  */
-export func awaitCode(req as AuthRequest, srv as httpd.Server) {
+export func awaitCode(req as AuthRequest, srv as httpd.Server) as string {
     def want as string init uri.parse($req.redirectUri).path;
     if (strings.contains($want, "%")) {
         fail("awaitCode: the redirect URI's path may not hold a %-escape, got " +
@@ -1554,7 +1547,7 @@ export func awaitCode(req as AuthRequest, srv as httpd.Server) {
  * @return {Token} the issued token
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
-export func exchangeCode(config as Config, req as AuthRequest, code as string) {
+export func exchangeCode(config as Config, req as AuthRequest, code as string) as Token {
     return exchangeCodeRaw($config, $code, $req.verifier, $req.redirectUri);
 }
 
@@ -1575,7 +1568,7 @@ export func exchangeCodeRaw(
     config as Config,
     code as string,
     verifier as string,
-    redirectUri as string) {
+    redirectUri as string) as Token {
     def params as map of string to string init codeParams($config, $code, $verifier, $redirectUri);
     return tokenRequest($config.tokenUrl, $params, $config.tls);
 }
@@ -1594,7 +1587,7 @@ export func exchangeCodeWith(
     config as Config,
     code as string,
     verifier as string,
-    redirectUri as string) {
+    redirectUri as string) as Token {
     return exchangeCodeRaw($config, $code, $verifier, $redirectUri);
 }
 
@@ -1672,7 +1665,7 @@ func writeSynced(path as string, text as string) {
  * @throws {OAuthError} kind "oauth" if the file is unreadable or not a saved token
  * @throws {Error} kind "limit" for a file past `fs`'s read cap (other generic kinds pass through too)
  */
-export func load(path as string) {
+export func load(path as string) as Token {
     def text as string init "";
     try {
         $text = fs.readString($path);

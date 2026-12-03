@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A small text template engine for lightweight CMS-style rendering - a subset of
@@ -147,7 +147,7 @@ func countOut(budget as kv.Store, frag as string) {
  * Create an empty template set.
  * @return {Set} a fresh, empty set
  */
-export func newSet() {
+export func newSet() as Set {
     def names as list of string init [];
     def sources as list of string init [];
     return Set{names: $names, sources: $sources};
@@ -194,7 +194,7 @@ func setGet(set as Set, name as string) {
  * @return {Set} a new Set with the template (and any `define`s) added
  * @throws {Error} kind "tengine" on an unterminated action
  */
-export func add(set as Set, name as string, src as string) {
+export func add(set as Set, name as string, src as string) as Set {
     def s as Set init $set;
     # Actions are stripped out as the source is stored; the residual text
     # accumulates in a list and joins once, so a template with many actions is
@@ -248,7 +248,7 @@ export func add(set as Set, name as string, src as string) {
  * @return {string} the rendered output
  * @throws {Error} kind "tengine" if `entry` (or a referenced template) is absent
  */
-export func render(set as Set, entry as string, data as json.Value) {
+export func render(set as Set, entry as string, data as json.Value) as string {
     if (not setHas($set, $entry)) {
         throw Error{kind: "tengine", message: "tengine: no such template: " + $entry};
     }

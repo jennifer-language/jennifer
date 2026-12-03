@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * URL parsing, building, and query-string handling (RFC 3986). The shared URL
@@ -59,7 +59,7 @@ export def struct Uri {
  * @param s {string} the text to encode
  * @return {string} the percent-encoded text
  */
-export func encode(s as string) {
+export func encode(s as string) as string {
     return encoding.toText("uri-percent", encoding.encode("utf-8", $s));
 }
 
@@ -72,7 +72,7 @@ export func encode(s as string) {
  * @throws {Error} kind "uri" on a malformed "%" escape, or when the decoded bytes
  *   are not valid UTF-8
  */
-export func decode(s as string) {
+export func decode(s as string) as string {
     return unescape($s, "uri-percent", "decode");
 }
 
@@ -83,7 +83,7 @@ export func decode(s as string) {
  * @param s {string} the text to encode
  * @return {string} the form-encoded text
  */
-export func encodeForm(s as string) {
+export func encodeForm(s as string) as string {
     return encoding.toText("uri-form", encoding.encode("utf-8", $s));
 }
 
@@ -96,7 +96,7 @@ export func encodeForm(s as string) {
  * @throws {Error} kind "uri" on a malformed "%" escape, or when the decoded bytes
  *   are not valid UTF-8
  */
-export func decodeForm(s as string) {
+export func decodeForm(s as string) as string {
     return unescape($s, "uri-form", "decodeForm");
 }
 
@@ -162,7 +162,7 @@ func checkPort(port as string) {
  * @throws {Error} kind "uri" on a port that is not digits or above 65535, an
  * unclosed "[", or text between an IP literal's "]" and the ":" or the path
  */
-export func parse(raw as string) {
+export func parse(raw as string) as Uri {
     def s as string init $raw;
     def fragment as string init "";
     def query as string init "";
@@ -263,7 +263,7 @@ export func parse(raw as string) {
  * @param u {Uri} the parts to assemble
  * @return {string} the URL string
  */
-export func build(u as Uri) {
+export func build(u as Uri) as string {
     def s as string init "";
     if ($u.scheme != "") {
         $s = $u.scheme + ":";
@@ -299,7 +299,7 @@ export func build(u as Uri) {
  * @param params {map of string to string} the query parameters
  * @return {string} the encoded query string (without a leading "?")
  */
-export func buildQuery(params as map of string to string) {
+export func buildQuery(params as map of string to string) as string {
     def parts as list of string init [];
     for (def key in $params) {
         $parts[] = encodeForm($key) + "=" + encodeForm($params[$key]);
@@ -316,7 +316,7 @@ export func buildQuery(params as map of string to string) {
  * @throws {Error} kind "uri" on a malformed "%" escape, or when a decoded
  *   component is not valid UTF-8; kind "limit" past 10000 pairs
  */
-export func parseQuery(q as string) {
+export func parseQuery(q as string) as map of string to string {
     # The split and decode run in Go: splitting here made 3 MB of `&` cost 1.7 GB.
     try {
         return encoding.parseForm($q);
@@ -338,7 +338,7 @@ export func parseQuery(q as string) {
  * @return {string} the resolved absolute URL
  * @throws {Error} kind "uri" when either one has a malformed authority (see `parse`)
  */
-export func resolve(base as string, ref as string) {
+export func resolve(base as string, ref as string) as string {
     def b as Uri init parse($base);
     def r as Uri init parse($ref);
     def out as Uri init Uri{

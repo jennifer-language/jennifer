@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled CommonMark parser: its line loop and inline scanner
 # legitimately run past the L201 statement-count limit. Every other lint check
@@ -922,7 +922,7 @@ func countNodes(n as doctree.Node) {
  * @param md {string} the Markdown source
  * @return {doctree.Node} the document root node
  */
-export func parse(md as string) {
+export func parse(md as string) as doctree.Node {
     if (len($md) > MAX_SOURCE) {
         mdLimit("document too large (over {MAX_SOURCE} characters)");
     }
@@ -975,7 +975,7 @@ export def struct HtmlOptions {
  * @param md {string} the Markdown source
  * @return {string} the rendered HTML
  */
-export func toHtml(md as string) {
+export func toHtml(md as string) as string {
     return doctree.render("html", parse($md));
 }
 
@@ -987,7 +987,7 @@ export func toHtml(md as string) {
  * @param md {string} the Markdown source
  * @return {string} the rendered XHTML
  */
-export func toXhtml(md as string) {
+export func toXhtml(md as string) as string {
     return doctree.render("xhtml", parse($md));
 }
 
@@ -999,7 +999,7 @@ export func toXhtml(md as string) {
  * @param opts {HtmlOptions} the render options
  * @return {string} the rendered HTML
  */
-export func toHtmlWith(md as string, opts as HtmlOptions) {
+export func toHtmlWith(md as string, opts as HtmlOptions) as string {
     # A zero value, not a literal: a literal of another module's struct must name
     # every field unless that module is installed in the system module dir.
     def html as doctree.HtmlOptions;
@@ -1012,7 +1012,7 @@ export func toHtmlWith(md as string, opts as HtmlOptions) {
  * @param md {string} the Markdown source
  * @return {string} the rendered terminal text
  */
-export func toAnsi(md as string) {
+export func toAnsi(md as string) as string {
     return doctree.render("ansi", parse($md));
 }
 
@@ -1024,7 +1024,7 @@ export func toAnsi(md as string) {
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {bytes} the PDF document
  */
-export func toPdfWith(md as string, opts as doctree.PdfOptions) {
+export func toPdfWith(md as string, opts as doctree.PdfOptions) as bytes {
     return doctree.renderPdf(parse($md), $opts);
 }
 
@@ -1033,7 +1033,7 @@ export func toPdfWith(md as string, opts as doctree.PdfOptions) {
  * @param md {string} the Markdown source
  * @return {bytes} the PDF document
  */
-export func toPdf(md as string) {
+export func toPdf(md as string) as bytes {
     return toPdfWith($md, doctree.pdfDefaults());
 }
 
@@ -1079,7 +1079,7 @@ func fail(msg as string) {
  * @return {string} the Markdown heading line
  * @throws {Error} when level is not "h1".."h6"
  */
-export func header(level as string, text as string) {
+export func header(level as string, text as string) as string {
     return strings.replicate("#", headerLevel($level)) + " " + $text;
 }
 
@@ -1090,7 +1090,7 @@ export func header(level as string, text as string) {
  * @return {string} the emphasised Markdown span
  * @throws {Error} when kind is not "bold" / "italic" / "code"
  */
-export func style(kind as string, text as string) {
+export func style(kind as string, text as string) as string {
     match ($kind) {
         when "bold" { return "**" + $text + "**"; }
         when "italic" { return "*" + $text + "*"; }
@@ -1105,7 +1105,7 @@ export func style(kind as string, text as string) {
  * @param url {string} the link target
  * @return {string} the Markdown link
  */
-export func link(text as string, url as string) {
+export func link(text as string, url as string) as string {
     return "[" + $text + "](" + $url + ")";
 }
 
@@ -1114,7 +1114,7 @@ export func link(text as string, url as string) {
  * @param items {list of string} the list items
  * @return {string} the Markdown bullet list
  */
-export func bullets(items as list of string) {
+export func bullets(items as list of string) as string {
     def out as list of string init [];
     for (def item in $items) {
         $out[] = "- " + $item;
@@ -1127,7 +1127,7 @@ export func bullets(items as list of string) {
  * @param items {list of string} the list items
  * @return {string} the Markdown numbered list
  */
-export func numbered(items as list of string) {
+export func numbered(items as list of string) as string {
     def out as list of string init [];
     def i as int init 1;
     for (def item in $items) {
@@ -1142,7 +1142,7 @@ export func numbered(items as list of string) {
  * @param text {string} the verbatim code
  * @return {string} the fenced Markdown code block
  */
-export func codeBlock(text as string) {
+export func codeBlock(text as string) as string {
     return "```\n" + $text + "\n```";
 }
 
@@ -1213,7 +1213,7 @@ func alignRow(aligns as list of string, cols as int) {
 export func table(
     headings as list of string,
     aligns as list of string,
-    rows as list of list of string) {
+    rows as list of list of string) as string {
     def cols as int init len($headings);
     def lines as list of string init [tableRow($headings, $cols), alignRow($aligns, $cols)];
     for (def row in $rows) {
@@ -1347,7 +1347,7 @@ func prettyTableAt(lines as list of string, i as int) {
  * @param md {string} the Markdown source
  * @return {string} the source with its tables aligned
  */
-export func tablePretty(md as string) {
+export func tablePretty(md as string) as string {
     def lines as list of string init strings.split($md, "\n");
     def out as list of string init [];
     def n as int init len($lines);

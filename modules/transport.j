@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * The shared connection-transport security mode, used by every network-client
@@ -47,7 +47,7 @@ export def enum Security {
  * @param s {Security} the security mode
  * @return {bool} true if the connection is (or becomes) encrypted
  */
-export func encrypted(s as Security) {
+export func encrypted(s as Security) as bool {
     match ($s) {
         when None { return false; }
         when Tls { return true; }

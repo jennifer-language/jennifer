@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: sql
 
 /**
@@ -274,7 +274,7 @@ func rollbackOne(conn as sql.Connection, m as Migration) {
  * @param migrations {list of Migration} the full migration set (any order)
  * @return {int} the number of migrations applied this run
  */
-export func migrate(conn as sql.Connection, migrations as list of Migration) {
+export func migrate(conn as sql.Connection, migrations as list of Migration) as int {
     def sorted as list of Migration init sortMigrations($migrations);
     def postgres as bool init isPostgres($conn);
     def lock as sql.Tx init acquireLock($conn, $postgres);
@@ -304,7 +304,7 @@ export func migrate(conn as sql.Connection, migrations as list of Migration) {
 export func rollbackMigrations(
     conn as sql.Connection,
     migrations as list of Migration,
-    steps as int) {
+    steps as int) as int {
     def sorted as list of Migration init sortMigrations($migrations);
     def postgres as bool init isPostgres($conn);
     def lock as sql.Tx init acquireLock($conn, $postgres);
@@ -331,7 +331,7 @@ export func rollbackMigrations(
  * @param migrations {list of Migration} the full migration set
  * @return {list of MigrationStatus} one entry per migration, in version order
  */
-export func migrationStatus(conn as sql.Connection, migrations as list of Migration) {
+export func migrationStatus(conn as sql.Connection, migrations as list of Migration) as list of MigrationStatus {
     ensureTable($conn);
     def applied as map of string to string init appliedVersions($conn);
     def sorted as list of Migration init sortMigrations($migrations);

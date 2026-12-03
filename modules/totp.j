@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Time-based one-time passwords (RFC 6238 TOTP over RFC 4226 HOTP) - the
@@ -179,7 +179,7 @@ func hotpKey(key as bytes, counter as int, digits as int, algorithm as string) {
  * @return {string} the six-digit zero-padded numeric code
  * @throws {Error} kind "totp" on a negative counter or a bad secret
  */
-export func hotp(secret as string, counter as int) {
+export func hotp(secret as string, counter as int) as string {
     if ($counter < 0) {
         throw Error{kind: "totp", message: "totp: counter must not be negative"};
     }
@@ -195,7 +195,7 @@ export func hotp(secret as string, counter as int) {
  * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
  * @return {string} the zero-padded numeric code
  */
-export func generateAt(secret as string, unixSeconds as int, opts as Options) {
+export func generateAt(secret as string, unixSeconds as int, opts as Options) as string {
     def counter as int init $unixSeconds // periodOf($opts);
     return hotpKey(decodeSecret($secret), $counter, digitsOf($opts), algorithmOf($opts));
 }
@@ -210,7 +210,7 @@ export func generateAt(secret as string, unixSeconds as int, opts as Options) {
  * @param nbytes {int} the number of random bytes, at least 10 (RFC 6238 recommends >= 20 for SHA-1)
  * @return {string} the base32-encoded secret
  */
-export func generateSecretN(nbytes as int) {
+export func generateSecretN(nbytes as int) as string {
     # a shorter secret would be refused by every other function here
     if ($nbytes < MIN_SECRET_BYTES) {
         throw Error{
@@ -227,7 +227,7 @@ export func generateSecretN(nbytes as int) {
  * for SHA-1 TOTP (20 bytes / 160 bits), as an unpadded base32 string.
  * @return {string} the base32-encoded secret
  */
-export func generateSecret() {
+export func generateSecret() as string {
     return generateSecretN(20);
 }
 
@@ -237,7 +237,7 @@ export func generateSecret() {
  * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
  * @return {string} the zero-padded numeric code
  */
-export func generate(secret as string, opts as Options) {
+export func generate(secret as string, opts as Options) as string {
     return generateAt($secret, time.unix(time.now()), $opts);
 }
 
@@ -258,7 +258,7 @@ export func verifyWindowAt(
     code as string,
     unixSeconds as int,
     window as int,
-    opts as Options) {
+    opts as Options) as bool {
     if ($window < 0 or $window > MAX_VERIFY_WINDOW) {
         throw Error{kind: "totp", message: "totp: verify window must be 0..{MAX_VERIFY_WINDOW}"};
     }
@@ -295,7 +295,7 @@ export func verifyWindowAt(
  * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
  * @return {bool} true if the code matches any step within the window
  */
-export func verifyWindow(secret as string, code as string, window as int, opts as Options) {
+export func verifyWindow(secret as string, code as string, window as int, opts as Options) as bool {
     return verifyWindowAt($secret, $code, time.unix(time.now()), $window, $opts);
 }
 
@@ -308,7 +308,7 @@ export func verifyWindow(secret as string, code as string, window as int, opts a
  * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
  * @return {bool} true if the code matches this step or an adjacent one
  */
-export func verifyAt(secret as string, code as string, unixSeconds as int, opts as Options) {
+export func verifyAt(secret as string, code as string, unixSeconds as int, opts as Options) as bool {
     return verifyWindowAt($secret, $code, $unixSeconds, 1, $opts);
 }
 
@@ -319,7 +319,7 @@ export func verifyAt(secret as string, code as string, unixSeconds as int, opts 
  * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
  * @return {bool} true if the code matches
  */
-export func verify(secret as string, code as string, opts as Options) {
+export func verify(secret as string, code as string, opts as Options) as bool {
     return verifyAt($secret, $code, time.unix(time.now()), $opts);
 }
 
@@ -346,7 +346,7 @@ func normalizedSecret(secret as string) {
  * @throws {Error} kind "totp" on a secret that is not valid base32 or too short,
  *   or on invalid digits / period
  */
-export func uri(issuer as string, account as string, secret as string, opts as Options) {
+export func uri(issuer as string, account as string, secret as string, opts as Options) as string {
     def label as string init urilib.encode($issuer) + ":" + urilib.encode($account);
     def query as string init "secret=" + normalizedSecret($secret) +
         "&issuer=" + urilib.encode($issuer) +

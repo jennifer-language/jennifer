@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -216,7 +216,7 @@ export def struct Decision {
  * A fresh, empty API builder.
  * @return {Api} an API with no routes, mounts, or auth
  */
-export func new() {
+export func new() as Api {
     def routes as list of RouteDef init [];
     def mounts as list of Mount init [];
     def table as list of RouteEntry init [];
@@ -259,7 +259,7 @@ func compiled(a as Api) {
  * an unauthenticated route a one-liner: `webapi.get($a, "/x", h, webapi.public())`.
  * @return {Spec} the zero specification
  */
-export func public() {
+export func public() as Spec {
     def spec as Spec;
     return $spec;
 }
@@ -274,7 +274,7 @@ export func public() {
  * @param path {string} the base path to mount under
  * @return {Api} a new Api with the mount added
  */
-export func mount(a as Api, version as int, path as string) {
+export func mount(a as Api, version as int, path as string) as Api {
     def out as Api init $a;
     $out.mounts[] = Mount{version: $version, path: $path, sunset: "", since: ""};
     return compiled($out);
@@ -287,7 +287,7 @@ export func mount(a as Api, version as int, path as string) {
  * @param version {int} the version to also mount at the root
  * @return {Api} a new Api with the root alias added
  */
-export func alias(a as Api, version as int) {
+export func alias(a as Api, version as int) as Api {
     def out as Api init $a;
     $out.mounts[] = Mount{version: $version, path: "", sunset: "", since: ""};
     return compiled($out);
@@ -304,7 +304,7 @@ export func alias(a as Api, version as int) {
  * @return {Api} a new Api with the version marked deprecated
  * @throws {Error} kind "webapi" for a malformed date, or one before the `deprecatedSince` date
  */
-export func deprecate(a as Api, version as int, sunset as string) {
+export func deprecate(a as Api, version as int, sunset as string) as Api {
     return markMounts($a, $version, $sunset, true);
 }
 
@@ -319,7 +319,7 @@ export func deprecate(a as Api, version as int, sunset as string) {
  * @return {Api} a new Api with the version marked deprecated
  * @throws {Error} kind "webapi" for a malformed date, or one after the sunset date
  */
-export func deprecatedSince(a as Api, version as int, since as string) {
+export func deprecatedSince(a as Api, version as int, since as string) as Api {
     return markMounts($a, $version, $since, false);
 }
 
@@ -387,7 +387,7 @@ func deprecationHeaders(ctx as web.Context, m as Mount) {
  * @param handler {func} the verifier func value
  * @return {Api} a new Api with the authenticator set
  */
-export func authenticator(a as Api, handler as func) {
+export func authenticator(a as Api, handler as func) as Api {
     def out as Api init $a;
     $out.authenticator = $handler;
     $out.hasAuthenticator = true;
@@ -405,7 +405,7 @@ export func authenticator(a as Api, handler as func) {
  * @param handler {func} the limiter func value
  * @return {Api} a new Api with the limiter set
  */
-export func limiter(a as Api, handler as func) {
+export func limiter(a as Api, handler as func) as Api {
     def out as Api init $a;
     $out.limiter = $handler;
     $out.hasLimiter = true;
@@ -424,7 +424,7 @@ export func limiter(a as Api, handler as func) {
  * @param handler {func} the key func value
  * @return {Api} a new Api with the key function set
  */
-export func limitKey(a as Api, handler as func) {
+export func limitKey(a as Api, handler as func) as Api {
     def out as Api init $a;
     $out.limitKey = $handler;
     $out.hasLimitKey = true;
@@ -455,7 +455,7 @@ func addRoute(a as Api, method as string, pattern as string, handler as func, sp
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
  */
-export func get(a as Api, pattern as string, handler as func, spec as Spec) {
+export func get(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "GET", $pattern, $handler, $spec);
 }
 
@@ -467,7 +467,7 @@ export func get(a as Api, pattern as string, handler as func, spec as Spec) {
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
  */
-export func post(a as Api, pattern as string, handler as func, spec as Spec) {
+export func post(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "POST", $pattern, $handler, $spec);
 }
 
@@ -479,7 +479,7 @@ export func post(a as Api, pattern as string, handler as func, spec as Spec) {
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
  */
-export func put(a as Api, pattern as string, handler as func, spec as Spec) {
+export func put(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "PUT", $pattern, $handler, $spec);
 }
 
@@ -491,7 +491,7 @@ export func put(a as Api, pattern as string, handler as func, spec as Spec) {
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
  */
-export func patch(a as Api, pattern as string, handler as func, spec as Spec) {
+export func patch(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "PATCH", $pattern, $handler, $spec);
 }
 
@@ -503,7 +503,7 @@ export func patch(a as Api, pattern as string, handler as func, spec as Spec) {
  * @param spec {Spec} the route's specification
  * @return {Api} a new Api with the route added
  */
-export func delete(a as Api, pattern as string, handler as func, spec as Spec) {
+export func delete(a as Api, pattern as string, handler as func, spec as Spec) as Api {
     return addRoute($a, "DELETE", $pattern, $handler, $spec);
 }
 
@@ -515,7 +515,7 @@ export func delete(a as Api, pattern as string, handler as func, spec as Spec) {
  * @return {Api} a new Api with the last route's feature set
  * @throws {Error} kind "webapi" when there is no route to label
  */
-export func feature(a as Api, feature as string) {
+export func feature(a as Api, feature as string) as Api {
     if (len($a.routes) == 0) {
         apiFail("webapi.feature: no route to label yet");
     }
@@ -545,7 +545,7 @@ export func feature(a as Api, feature as string) {
  * @param guard {func} the entry-program guard shim func value
  * @return {web.App} a new App with the routes and guard installed
  */
-export func install(a as Api, app as web.App, guard as func) {
+export func install(a as Api, app as web.App, guard as func) as web.App {
     def out as web.App init $app;
     # Build a sub-router holding every route once, then mount it under each path.
     def sub as web.App init web.new();
@@ -800,7 +800,7 @@ func requestData(ctx as web.Context, fields as list of string) {
  * @param fields {list of string} the parameter names to read
  * @return {map of string to string} the present query values
  */
-export func queryData(ctx as web.Context, fields as list of string) {
+export func queryData(ctx as web.Context, fields as list of string) as map of string to string {
     def out as map of string to string init {};
     for (def f in $fields) {
         def v as string init web.query($ctx, $f);
@@ -816,7 +816,7 @@ export func queryData(ctx as web.Context, fields as list of string) {
  * @param ctx {web.Context} the request context
  * @return {map of string to string} the form fields
  */
-export func formData(ctx as web.Context) {
+export func formData(ctx as web.Context) as map of string to string {
     return web.form($ctx);
 }
 
@@ -830,7 +830,7 @@ export func formData(ctx as web.Context) {
  * @param fields {list of string} the JSON keys to read
  * @return {map of string to string} the present scalar fields
  */
-export func jsonData(ctx as web.Context, fields as list of string) {
+export func jsonData(ctx as web.Context, fields as list of string) as map of string to string {
     def all as map of string to string init jsonScalars($ctx);
     def out as map of string to string init {};
     for (def f in $fields) {
@@ -851,7 +851,7 @@ export func jsonData(ctx as web.Context, fields as list of string) {
  * @param ctx {web.Context} the request context
  * @return {map of string to string} the request data
  */
-export func validated(a as Api, ctx as web.Context) {
+export func validated(a as Api, ctx as web.Context) as map of string to string {
     def m as Matched init findRoute($a, web.method($ctx), web.path($ctx));
     return requestData($ctx, maps.keys($m.spec.rules));
 }
@@ -866,7 +866,7 @@ export func validated(a as Api, ctx as web.Context) {
  * @param ctx {web.Context} the request context
  * @return {Identity} the caller's identity
  */
-export func identity(a as Api, ctx as web.Context) {
+export func identity(a as Api, ctx as web.Context) as Identity {
     def kept as string init httpd.requestValue($ctx.req, IDENTITY_NOTE);
     if ($kept != "") {
         return identityFromJson(json.decode($kept));
@@ -924,7 +924,7 @@ func identityFromJson(doc as json.Value) {
  * @param data {map of string to string} the request data to validate
  * @return {Decision} proceed, or a status + message to answer
  */
-export func evaluate(spec as Spec, identity as Identity, data as map of string to string) {
+export func evaluate(spec as Spec, identity as Identity, data as map of string to string) as Decision {
     def none as list of validate.Failure init [];
     match ($spec.auth) {
         when Bearer {
@@ -992,7 +992,7 @@ export func evaluate(spec as Spec, identity as Identity, data as map of string t
  * @param ctx {web.Context} the request context
  * @return {bool} true to proceed to the handler, false when it has answered
  */
-export func guard(a as Api, ctx as web.Context) {
+export func guard(a as Api, ctx as web.Context) as bool {
     try {
         def m as Matched init findRoute($a, web.method($ctx), web.path($ctx));
         if (not $m.found) {
@@ -1228,7 +1228,7 @@ export func unauthorized(ctx as web.Context, message as string) {
  * @param handler {func} an entry-program `func(e as Error)` value
  * @return {web.App} a new App with the error handler set
  */
-export func onError(app as web.App, handler as func) {
+export func onError(app as web.App, handler as func) as web.App {
     return web.onError($app, $handler);
 }
 
@@ -1240,7 +1240,7 @@ export func onError(app as web.App, handler as func) {
  * @param ctx {web.Context} the request context
  * @return {string} "json" or "html"
  */
-export func wants(ctx as web.Context) {
+export func wants(ctx as web.Context) as string {
     if (negotiate($ctx, ["application/json", "text/html"]) == "text/html") {
         return "html";
     }
@@ -1260,7 +1260,7 @@ export func wants(ctx as web.Context) {
  * @param offered {list of string} the media types the handler can produce, in order of preference
  * @return {string} the chosen type from `offered`, or "" when the caller accepts none of them
  */
-export func negotiate(ctx as web.Context, offered as list of string) {
+export func negotiate(ctx as web.Context, offered as list of string) as string {
     return bestMediaType(web.header($ctx, "Accept"), $offered);
 }
 
@@ -1433,7 +1433,7 @@ export func sendJson(ctx as web.Context, status as int, value as json.Value) {
  * @return {Page} the window
  * @throws {Error} kind "webapi" for a malformed `limit` or `offset`
  */
-export func page(ctx as web.Context, defaultLimit as int, maxLimit as int) {
+export func page(ctx as web.Context, defaultLimit as int, maxLimit as int) as Page {
     def lq as string init web.query($ctx, "limit");
     def oq as string init web.query($ctx, "offset");
     def bad as list of validate.Failure init pageFailures($lq, $oq);
@@ -1526,7 +1526,7 @@ export func sendPage(ctx as web.Context, items as json.Value, p as Page, total a
  * @param specVersion {string} the spec version string to advertise
  * @return {json.Value} the discovery document
  */
-export func discovery(a as Api, registry as string, specVersion as string) {
+export func discovery(a as Api, registry as string, specVersion as string) as json.Value {
     def doc as json.Value init json.set(json.map(), "/registry", $registry);
     $doc = json.set($doc, "/spec", $specVersion);
     $doc = json.set($doc, "/apis", json.list());

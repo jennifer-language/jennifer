@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -378,7 +378,7 @@ func emptyBytes() {
  * @param password {string} the password
  * @return {Options} the options
  */
-export func options(host as string, user as string, password as string) {
+export func options(host as string, user as string, password as string) as Options {
     return Options{
         host: $host,
         port: 5672,
@@ -395,7 +395,7 @@ export func options(host as string, user as string, password as string) {
  * @param port {int} the port
  * @return {Options} a fresh options
  */
-export func withPort(o as Options, port as int) {
+export func withPort(o as Options, port as int) as Options {
     def out as Options init $o;
     $out.port = $port;
     return $out;
@@ -407,7 +407,7 @@ export func withPort(o as Options, port as int) {
  * @param vhost {string} the virtual host
  * @return {Options} a fresh options
  */
-export func withVhost(o as Options, vhost as string) {
+export func withVhost(o as Options, vhost as string) as Options {
     def out as Options init $o;
     $out.vhost = $vhost;
     return $out;
@@ -1036,7 +1036,7 @@ func dial(opts as Options) {
  * @return {Conn} the open connection
  * @throws {AmqpError} kind "amqp" on a handshake failure
  */
-export func connect(opts as Options) {
+export func connect(opts as Options) as Conn {
     def socket as net.Conn init dial($opts);
     # A failed AMQP handshake must not leak the socket; on success the caller
     # owns the open connection.
@@ -1053,7 +1053,7 @@ export func connect(opts as Options) {
  * @return {QueueInfo} the queue name and message / consumer counts
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func declareQueue(c as Conn, name as string, durable as bool) {
+export func declareQueue(c as Conn, name as string, durable as bool) as QueueInfo {
     def flags as int init 0;
     if ($durable) {
         $flags = $flags | Q_DURABLE;
@@ -1073,7 +1073,7 @@ export func declareQueue(c as Conn, name as string, durable as bool) {
  * @return {QueueInfo} the queue name and message / consumer counts
  * @throws {AmqpError} kind "amqp" on an empty name or a declare failure
  */
-export func declareQuorumQueue(c as Conn, name as string) {
+export func declareQuorumQueue(c as Conn, name as string) as QueueInfo {
     if ($name == "") {
         fail("declareQuorumQueue: a quorum queue must have a non-empty name (server-named quorum queues are not allowed)");
     }
@@ -1272,7 +1272,7 @@ export func confirmSelect(c as Conn) {
  * @return {bool} true when confirmed, false when nacked
  * @throws {AmqpError} kind "amqp": scope "return" (312 NO_ROUTE) for a returned message
  */
-export func waitConfirm(c as Conn) {
+export func waitConfirm(c as Conn) as bool {
     def st as ConfirmState init channel.recv($c.confirms);
     def target as int init $st.waited + 1;
     try {
@@ -1424,7 +1424,7 @@ func dropMandatory(st as ConfirmState, tag as int) {
  * @return {Message} the message (its `empty` field is true when none was ready)
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func get(c as Conn, queue as string, autoAck as bool) {
+export func get(c as Conn, queue as string, autoAck as bool) as Message {
     def args as bytes;
     $args = putShort($args, 0); # reserved
     $args = putShortStr($args, $queue);
@@ -1520,7 +1520,7 @@ export func qos(c as Conn, prefetchCount as int) {
  * @return {string} the consumer tag (pass to cancelConsume)
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func consume(c as Conn, queue as string, autoAck as bool) {
+export func consume(c as Conn, queue as string, autoAck as bool) as string {
     def args as bytes init encodeBasicConsume($queue, "", $autoAck);
     writeMethod($c.socket, $c.channel, CLS_BASIC, B_CONSUME, $args);
     def ok as Method init expectMethod(
@@ -1541,7 +1541,7 @@ export func consume(c as Conn, queue as string, autoAck as bool) {
  * @return {Delivery} the next delivered message
  * @throws {AmqpError} kind "amqp" on a non-delivery frame or a dropped connection
  */
-export func receiveDelivery(c as Conn) {
+export func receiveDelivery(c as Conn) as Delivery {
     def m as Method init readMethod($c.socket, 0, $c.frameMax);
     if (not ($m.classId == CLS_BASIC and $m.methodId == B_DELIVER)) {
         fail("expected Basic.Deliver, got class {$m.classId} method {$m.methodId}");

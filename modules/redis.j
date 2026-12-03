@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -710,7 +710,7 @@ func dial(opts as Options) {
  * @return {Reply} the parsed reply
  * @throws {RedisError} kind "redis" on a `-ERR` reply
  */
-export func command(session as Session, args as list of string) {
+export func command(session as Session, args as list of string) as Reply {
     net.writeBytes($session.conn, encoding.encode("utf-8", encodeCommand($args)));
     def reply as Reply init readReply($session.conn, $session.timeoutMs);
     if ($reply.kind == "error") {
@@ -724,7 +724,7 @@ export func command(session as Session, args as list of string) {
  * @param opts {Options} the connection settings
  * @return {Session} the open session
  */
-export func connect(opts as Options) {
+export func connect(opts as Options) as Session {
     def session as Session init newSession(dial($opts), DEFAULT_TIMEOUT_MS);
     # A refused AUTH / SELECT must not leak the socket; on success the caller
     # owns the open session.
@@ -749,7 +749,7 @@ export func connect(opts as Options) {
  * @param key {string} the key to read
  * @return {string} the value, or "" when missing
  */
-export func get(session as Session, key as string) {
+export func get(session as Session, key as string) as string {
     return command($session, ["GET", $key]).str;
 }
 
@@ -798,7 +798,7 @@ export func setBytes(session as Session, key as string, value as bytes) {
  * @return {bytes} the value, or empty bytes when missing
  * @throws {RedisError} kind "redis" on a `-ERR` reply
  */
-export func getBytes(session as Session, key as string) {
+export func getBytes(session as Session, key as string) as bytes {
     net.writeBytes($session.conn, encoding.encode("utf-8", encodeCommand(["GET", $key])));
     return readBulkReply($session.conn, $session.timeoutMs);
 }
@@ -809,7 +809,7 @@ export func getBytes(session as Session, key as string) {
  * @param key {string} the key to delete
  * @return {int} the number of keys removed (0 or 1)
  */
-export func del(session as Session, key as string) {
+export func del(session as Session, key as string) as int {
     return command($session, ["DEL", $key]).num;
 }
 
@@ -819,7 +819,7 @@ export func del(session as Session, key as string) {
  * @param key {string} the key to test
  * @return {bool} whether the key exists
  */
-export func exists(session as Session, key as string) {
+export func exists(session as Session, key as string) as bool {
     return command($session, ["EXISTS", $key]).num > 0;
 }
 
@@ -829,7 +829,7 @@ export func exists(session as Session, key as string) {
  * @param key {string} the counter key
  * @return {int} the new value
  */
-export func incr(session as Session, key as string) {
+export func incr(session as Session, key as string) as int {
     return command($session, ["INCR", $key]).num;
 }
 
@@ -839,7 +839,7 @@ export func incr(session as Session, key as string) {
  * @param key {string} the counter key
  * @return {int} the new value
  */
-export func decr(session as Session, key as string) {
+export func decr(session as Session, key as string) as int {
     return command($session, ["DECR", $key]).num;
 }
 
@@ -849,7 +849,7 @@ export func decr(session as Session, key as string) {
  * @param pattern {string} the glob pattern
  * @return {list of string} the matching keys
  */
-export func keys(session as Session, pattern as string) {
+export func keys(session as Session, pattern as string) as list of string {
     def out as list of string init [];
     for (def item in command($session, ["KEYS", $pattern]).items) {
         $out[] = $item.str;
@@ -881,7 +881,7 @@ func arrayToStrings(reply as Reply) {
  * @param value {string} the field value
  * @return {int} the number of new fields (0 or 1)
  */
-export func hset(session as Session, key as string, field as string, value as string) {
+export func hset(session as Session, key as string, field as string, value as string) as int {
     return command($session, ["HSET", $key, $field, $value]).num;
 }
 
@@ -892,7 +892,7 @@ export func hset(session as Session, key as string, field as string, value as st
  * @param field {string} the field name
  * @return {string} the value, or "" when missing
  */
-export func hget(session as Session, key as string, field as string) {
+export func hget(session as Session, key as string, field as string) as string {
     return command($session, ["HGET", $key, $field]).str;
 }
 
@@ -903,7 +903,7 @@ export func hget(session as Session, key as string, field as string) {
  * @param key {string} the hash key
  * @return {map of string to string} the field -> value pairs
  */
-export func hgetAll(session as Session, key as string) {
+export func hgetAll(session as Session, key as string) as map of string to string {
     def out as map of string to string init {};
     def items as list of Reply init command($session, ["HGETALL", $key]).items;
     def i as int init 0;
@@ -922,7 +922,7 @@ export func hgetAll(session as Session, key as string) {
  * @param field {string} the field to delete
  * @return {int} the number of fields removed
  */
-export func hdel(session as Session, key as string, field as string) {
+export func hdel(session as Session, key as string, field as string) as int {
     return command($session, ["HDEL", $key, $field]).num;
 }
 
@@ -933,7 +933,7 @@ export func hdel(session as Session, key as string, field as string) {
  * @param value {string} the value to prepend
  * @return {int} the new list length
  */
-export func lpush(session as Session, key as string, value as string) {
+export func lpush(session as Session, key as string, value as string) as int {
     return command($session, ["LPUSH", $key, $value]).num;
 }
 
@@ -944,7 +944,7 @@ export func lpush(session as Session, key as string, value as string) {
  * @param value {string} the value to append
  * @return {int} the new list length
  */
-export func rpush(session as Session, key as string, value as string) {
+export func rpush(session as Session, key as string, value as string) as int {
     return command($session, ["RPUSH", $key, $value]).num;
 }
 
@@ -957,7 +957,7 @@ export func rpush(session as Session, key as string, value as string) {
  * @param stop {int} the stop index (inclusive)
  * @return {list of string} the elements in range
  */
-export func lrange(session as Session, key as string, start as int, stop as int) {
+export func lrange(session as Session, key as string, start as int, stop as int) as list of string {
     return arrayToStrings(command(
         $session,
         ["LRANGE", $key, convert.toString($start), convert.toString($stop)]));
@@ -969,7 +969,7 @@ export func lrange(session as Session, key as string, start as int, stop as int)
  * @param key {string} the list key
  * @return {int} the list length
  */
-export func llen(session as Session, key as string) {
+export func llen(session as Session, key as string) as int {
     return command($session, ["LLEN", $key]).num;
 }
 
@@ -979,7 +979,7 @@ export func llen(session as Session, key as string) {
  * @param key {string} the list key
  * @return {string} the popped element, or "" when the list is empty
  */
-export func lpop(session as Session, key as string) {
+export func lpop(session as Session, key as string) as string {
     return command($session, ["LPOP", $key]).str;
 }
 
@@ -990,7 +990,7 @@ export func lpop(session as Session, key as string) {
  * @param member {string} the member to add
  * @return {int} the number of members added
  */
-export func sadd(session as Session, key as string, member as string) {
+export func sadd(session as Session, key as string, member as string) as int {
     return command($session, ["SADD", $key, $member]).num;
 }
 
@@ -1001,7 +1001,7 @@ export func sadd(session as Session, key as string, member as string) {
  * @param member {string} the member to remove
  * @return {int} the number of members removed
  */
-export func srem(session as Session, key as string, member as string) {
+export func srem(session as Session, key as string, member as string) as int {
     return command($session, ["SREM", $key, $member]).num;
 }
 
@@ -1012,7 +1012,7 @@ export func srem(session as Session, key as string, member as string) {
  * @param key {string} the set key
  * @return {list of string} the members
  */
-export func smembers(session as Session, key as string) {
+export func smembers(session as Session, key as string) as list of string {
     return arrayToStrings(command($session, ["SMEMBERS", $key]));
 }
 
@@ -1023,7 +1023,7 @@ export func smembers(session as Session, key as string) {
  * @param member {string} the member to test
  * @return {bool} whether the member is present
  */
-export func sismember(session as Session, key as string, member as string) {
+export func sismember(session as Session, key as string, member as string) as bool {
     return command($session, ["SISMEMBER", $key, $member]).num > 0;
 }
 
@@ -1033,7 +1033,7 @@ export func sismember(session as Session, key as string, member as string) {
  * @param key {string} the set key
  * @return {int} the member count
  */
-export func scard(session as Session, key as string) {
+export func scard(session as Session, key as string) as int {
     return command($session, ["SCARD", $key]).num;
 }
 
@@ -1042,7 +1042,7 @@ export func scard(session as Session, key as string) {
  * @param session {Session} the open session
  * @return {string} the server's reply ("PONG")
  */
-export func ping(session as Session) {
+export func ping(session as Session) as string {
     return command($session, ["PING"]).str;
 }
 
@@ -1208,7 +1208,7 @@ export func punsubscribe(session as Session, patterns as list of string) {
  * @param message {string} the message body
  * @return {int} the number of subscribers that received the message
  */
-export func publish(session as Session, channel as string, message as string) {
+export func publish(session as Session, channel as string, message as string) as int {
     return command($session, publishArgs($channel, $message)).num;
 }
 
@@ -1226,7 +1226,7 @@ export func publish(session as Session, channel as string, message as string) {
  * @return {Message} the next channel / pattern push
  * @throws {RedisError} kind "redis" on a server error reply; kind "closed" when the server closes the connection
  */
-export func receiveMessage(session as Session) {
+export func receiveMessage(session as Session) as Message {
     while (true) {
         def st as PubSub init channel.recv($session.pubsub);
         if (len($st.queue) > 0) {
@@ -1266,7 +1266,7 @@ export func receiveMessage(session as Session) {
  * @param commands {list of list of string} each command as an argument list
  * @return {list of Reply} one reply per command, in order
  */
-export func pipeline(session as Session, commands as list of list of string) {
+export func pipeline(session as Session, commands as list of list of string) as list of Reply {
     net.writeBytes($session.conn, encoding.encode("utf-8", encodePipeline($commands)));
     # Read all N replies buffered - the server may return them coalesced in one
     # TCP segment, which a per-reply read would drop past the first.
@@ -1291,7 +1291,7 @@ export func multi(session as Session) {
  * @param session {Session} the open session
  * @return {list of Reply} the queued commands' replies
  */
-export func exec(session as Session) {
+export func exec(session as Session) as list of Reply {
     def reply as Reply init command($session, ["EXEC"]);
     def out as list of Reply init [];
     if ($reply.kind == "array") {
@@ -1323,7 +1323,7 @@ export func discard(session as Session) {
  * @param count {int} a per-page size hint (0 for the server default)
  * @return {ScanResult} the next cursor and this page's keys
  */
-export func scan(session as Session, cursor as int, pattern as string, count as int) {
+export func scan(session as Session, cursor as int, pattern as string, count as int) as ScanResult {
     def args as list of string init ["SCAN", convert.toString($cursor)];
     if (len($pattern) > 0) {
         $args[] = "MATCH";
@@ -1345,7 +1345,7 @@ export func scan(session as Session, cursor as int, pattern as string, count as 
  * @param session {Session} the open session
  * @return {kvstore.Store} a redis-backed store
  */
-export func kvStore(session as Session) {
+export func kvStore(session as Session) as kvstore.Store {
     return kvstore.remoteStore(kvstore.Backend{
         name: "redis",
         conn: $session.conn,

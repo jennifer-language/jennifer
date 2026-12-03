@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * JSON Web Tokens (RFC 7519): sign, verify, and decode compact JWTs. Claims are
@@ -465,7 +465,7 @@ func checkSig(alg as string, input as bytes, sig as bytes, key as bytes) {
  * @return {string} the signed `header.payload.signature` token
  * @throws {Error} on an unsupported algorithm or a key the algorithm rejects
  */
-export func sign(alg as string, claims as json.Value, key as bytes) {
+export func sign(alg as string, claims as json.Value, key as bytes) as string {
     requireAlg($alg);
     # The alg comes from the validated whitelist, so this hand-built header JSON
     # cannot carry an injected value.
@@ -483,7 +483,7 @@ export func sign(alg as string, claims as json.Value, key as bytes) {
  * @return {string} the signed `header.payload.signature` token
  * @throws {Error} on an unsupported algorithm or a key the algorithm rejects
  */
-export func signWithKid(alg as string, claims as json.Value, key as bytes, kid as string) {
+export func signWithKid(alg as string, claims as json.Value, key as bytes, kid as string) as string {
     requireAlg($alg);
     if ($kid == "") {
         return sign($alg, $claims, $key);
@@ -520,7 +520,7 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  * @return {json.Value} the verified claims
  * @throws {Error} on a malformed token, an algorithm mismatch, a bad signature, or an expired / not-yet-valid token
  */
-export func verify(alg as string, token as string, key as bytes) {
+export func verify(alg as string, token as string, key as bytes) as json.Value {
     return verifyLeeway($alg, $token, $key, 0);
 }
 
@@ -541,7 +541,7 @@ export func verify(alg as string, token as string, key as bytes) {
  * @throws {Error} kind "value" on a malformed token, an algorithm mismatch, a bad signature, an
  *   out-of-window token, or a leeway outside 0..86400
  */
-export func verifyLeeway(alg as string, token as string, key as bytes, leeway as int) {
+export func verifyLeeway(alg as string, token as string, key as bytes, leeway as int) as json.Value {
     if ($leeway < 0 or $leeway > MAX_LEEWAY) {
         throw Error{
             kind: "value",
@@ -631,7 +631,7 @@ func audienceMatches(claims as json.Value, want as string) {
  * @throws {Error} on any `verify` failure, a mismatched issuer / audience, or a
  *   missing `exp` the policy requires
  */
-export func verifyWith(alg as string, token as string, key as bytes, policy as Policy) {
+export func verifyWith(alg as string, token as string, key as bytes, policy as Policy) as json.Value {
     def claims as json.Value init verifyLeeway($alg, $token, $key, $policy.leeway);
     return applyPolicy("jwt.verifyWith", $claims, $policy);
 }
@@ -698,7 +698,7 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * @return {json.Value} the verified claims
  * @throws {Error} on a missing / unknown `kid`, an unusable JWK, or any `verify` failure
  */
-export func verifyWithKeys(alg as string, token as string, keysByKid as map of string to string) {
+export func verifyWithKeys(alg as string, token as string, keysByKid as map of string to string) as json.Value {
     return keysVerify("jwt.verifyWithKeys", $token, $keysByKid, $alg, 0);
 }
 
@@ -768,7 +768,7 @@ export func verifyWithKeysWith(
     alg as string,
     token as string,
     keysByKid as map of string to string,
-    policy as Policy) {
+    policy as Policy) as json.Value {
     def fnName as string init "jwt.verifyWithKeysWith";
     def claims as json.Value init keysVerify($fnName, $token, $keysByKid, $alg, $policy.leeway);
     return applyPolicy($fnName, $claims, $policy);
@@ -798,7 +798,7 @@ export func verifyWithKeysWith(
  * @return {json.Value} the verified claims
  * @throws {Error} on a missing / unknown `kid`, an HMAC or EdDSA `alg`, an unusable or malformed JWK, or any verify failure
  */
-export func verifyJwks(alg as string, token as string, jwksJson as string) {
+export func verifyJwks(alg as string, token as string, jwksJson as string) as json.Value {
     return jwksVerify("jwt.verifyJwks", $token, $jwksJson, $alg, 0);
 }
 
@@ -858,7 +858,7 @@ func jwkKid(jwk as json.Value) {
  * @return {map of string to string} `kid` -> PEM public key, for the usable keys
  * @throws {Error} on an HMAC or EdDSA `alg`, a set with no `keys` array, or a malformed usable key
  */
-export func jwksKeys(alg as string, jwksJson as string) {
+export func jwksKeys(alg as string, jwksJson as string) as map of string to string {
     def fnName as string init "jwt.jwksKeys";
     requireJwksAlg($fnName, $alg);
     def set as json.Value init jwksSet($fnName, $jwksJson);
@@ -898,7 +898,7 @@ func jwkUsable(fnName as string, jwk as json.Value, alg as string) {
  * @throws {Error} on anything `verifyJwks` rejects, a mismatched issuer /
  *   audience, or a missing `exp` the policy requires
  */
-export func verifyJwksWith(alg as string, token as string, jwksJson as string, policy as Policy) {
+export func verifyJwksWith(alg as string, token as string, jwksJson as string, policy as Policy) as json.Value {
     def fnName as string init "jwt.verifyJwksWith";
     def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, $policy.leeway);
     return applyPolicy($fnName, $claims, $policy);
@@ -913,7 +913,7 @@ export func verifyJwksWith(alg as string, token as string, jwksJson as string, p
  * @return {json.Value} the payload claims, unverified
  * @throws {Error} on a malformed token (including claims that are not a JSON object)
  */
-export func decode(token as string) {
+export func decode(token as string) as json.Value {
     return decodeObject("jwt.decode", segment($token, 1), "claims set");
 }
 
@@ -924,7 +924,7 @@ export func decode(token as string) {
  * @return {json.Value} the token header
  * @throws {Error} on a malformed token (including a header that is not a JSON object)
  */
-export func header(token as string) {
+export func header(token as string) as json.Value {
     return decodeObject("jwt.header", segment($token, 0), "header");
 }
 

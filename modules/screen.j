@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Terminal user interfaces: an explicit `screen`, not a GUI framework. Two
@@ -127,14 +127,14 @@ export def struct Span {
  * The sequence that clears the whole screen and homes the cursor.
  * @return {string} the clear-screen escape sequence
  */
-export func clear() {
+export func clear() as string {
     return CSI + "2J" + CSI + "H";
 }
 /**
  * The sequence that clears the current line.
  * @return {string} the clear-line escape sequence
  */
-export func clearLine() {
+export func clearLine() as string {
     return CSI + "2K";
 }
 /**
@@ -143,7 +143,7 @@ export func clearLine() {
  * @param y {int} the target row (0-based)
  * @return {string} the cursor-position escape sequence
  */
-export func moveTo(x as int, y as int) {
+export func moveTo(x as int, y as int) as string {
     return CSI + "{$y + 1};{$x + 1}H";
 }
 /**
@@ -151,7 +151,7 @@ export func moveTo(x as int, y as int) {
  * @param n {int} the number of rows
  * @return {string} the cursor-up escape sequence
  */
-export func up(n as int) {
+export func up(n as int) as string {
     return CSI + "{$n}A";
 }
 /**
@@ -159,7 +159,7 @@ export func up(n as int) {
  * @param n {int} the number of rows
  * @return {string} the cursor-down escape sequence
  */
-export func down(n as int) {
+export func down(n as int) as string {
     return CSI + "{$n}B";
 }
 /**
@@ -167,7 +167,7 @@ export func down(n as int) {
  * @param n {int} the number of columns
  * @return {string} the cursor-forward escape sequence
  */
-export func right(n as int) {
+export func right(n as int) as string {
     return CSI + "{$n}C";
 }
 /**
@@ -175,28 +175,28 @@ export func right(n as int) {
  * @param n {int} the number of columns
  * @return {string} the cursor-back escape sequence
  */
-export func left(n as int) {
+export func left(n as int) as string {
     return CSI + "{$n}D";
 }
 /**
  * The sequence that homes the cursor to the top-left.
  * @return {string} the cursor-home escape sequence
  */
-export func home() {
+export func home() as string {
     return CSI + "H";
 }
 /**
  * The sequence that hides the text cursor.
  * @return {string} the hide-cursor escape sequence
  */
-export func hideCursor() {
+export func hideCursor() as string {
     return CSI + "?25l";
 }
 /**
  * The sequence that shows the text cursor.
  * @return {string} the show-cursor escape sequence
  */
-export func showCursor() {
+export func showCursor() as string {
     return CSI + "?25h";
 }
 /**
@@ -204,7 +204,7 @@ export func showCursor() {
  * output does not scroll the user's shell history).
  * @return {string} the enter-alternate-screen escape sequence
  */
-export func enterAlt() {
+export func enterAlt() as string {
     return CSI + "?1049h";
 }
 /**
@@ -212,7 +212,7 @@ export func enterAlt() {
  * terminal contents.
  * @return {string} the leave-alternate-screen escape sequence
  */
-export func exitAlt() {
+export func exitAlt() as string {
     return CSI + "?1049l";
 }
 
@@ -225,7 +225,7 @@ export func exitAlt() {
  * @return {Buffer} the blank buffer
  * @throws {Error} when `rows` or `cols` is not positive
  */
-export func newScreen(rows as int, cols as int) {
+export func newScreen(rows as int, cols as int) as Buffer {
     if ($rows <= 0 or $cols <= 0) {
         throw Error{kind: "value", message: "screen.newScreen: rows and cols must be positive"};
     }
@@ -248,7 +248,7 @@ export func newScreen(rows as int, cols as int) {
  * @param cell {string} the cell contents (one visible column)
  * @return {Buffer} the updated buffer
  */
-export func set(buf as Buffer, x as int, y as int, cell as string) {
+export func set(buf as Buffer, x as int, y as int, cell as string) as Buffer {
     if ($x >= 0 and $x < $buf.cols and $y >= 0 and $y < $buf.rows) {
         $buf.cells[$y * $buf.cols + $x] = controlsToSpaces($cell);
     }
@@ -263,7 +263,7 @@ export func set(buf as Buffer, x as int, y as int, cell as string) {
  * @param plots {list of Plot} the cells to write
  * @return {Buffer} the updated buffer
  */
-export func setMany(buf as Buffer, plots as list of Plot) {
+export func setMany(buf as Buffer, plots as list of Plot) as Buffer {
     # Plots mostly repeat one glyph: filter each distinct run once.
     def rawCell as string init "";
     def clean as string init "";
@@ -286,7 +286,7 @@ export func setMany(buf as Buffer, plots as list of Plot) {
  * @param y {int} the row (0-based)
  * @return {string} the cell contents
  */
-export func get(buf as Buffer, x as int, y as int) {
+export func get(buf as Buffer, x as int, y as int) as string {
     if ($x >= 0 and $x < $buf.cols and $y >= 0 and $y < $buf.rows) {
         return $buf.cells[$y * $buf.cols + $x];
     }
@@ -302,7 +302,7 @@ export func get(buf as Buffer, x as int, y as int) {
  * @param s {string} the text to write
  * @return {Buffer} the updated buffer
  */
-export func text(buf as Buffer, x as int, y as int, s as string) {
+export func text(buf as Buffer, x as int, y as int, s as string) as Buffer {
     $buf = textMany($buf, [Span{x: $x, y: $y, text: $s, color: ""}]);
     return $buf;
 }
@@ -318,7 +318,7 @@ export func text(buf as Buffer, x as int, y as int, s as string) {
  * @return {Buffer} the updated buffer
  * @throws {Error} when `color` is not a known colour
  */
-export func textColor(buf as Buffer, x as int, y as int, s as string, color as string) {
+export func textColor(buf as Buffer, x as int, y as int, s as string, color as string) as Buffer {
     if (not maps.has(FG, $color)) {
         throw Error{kind: "value", message: "screen.textColor: unknown colour: " + $color};
     }
@@ -353,7 +353,7 @@ func controlsToSpaces(s as string) {
  * @return {Buffer} the updated buffer
  * @throws {Error} when a span names an unknown colour
  */
-export func textMany(buf as Buffer, spans as list of Span) {
+export func textMany(buf as Buffer, spans as list of Span) as Buffer {
     for (def sp in $spans) {
         def code as string init spanCode($sp.color);
         if ($sp.y < 0 or $sp.y >= $buf.rows) {
@@ -404,7 +404,7 @@ func styledCell(cell as string, code as string) {
  * @param ch {string} the fill glyph (one column)
  * @return {Buffer} the updated buffer
  */
-export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as string) {
+export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as string) as Buffer {
     # Clip the rectangle first, so the loops cover only visible cells whatever
     # w and h are.
     def x0 as int init math.max($x, 0);
@@ -434,7 +434,7 @@ export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as st
  * @param ch {string} the line glyph (one column)
  * @return {Buffer} the updated buffer
  */
-export func hline(buf as Buffer, x as int, y as int, n as int, ch as string) {
+export func hline(buf as Buffer, x as int, y as int, n as int, ch as string) as Buffer {
     $buf = fill($buf, $x, $y, $n, 1, $ch);
     return $buf;
 }
@@ -448,7 +448,7 @@ export func hline(buf as Buffer, x as int, y as int, n as int, ch as string) {
  * @param ch {string} the line glyph (one column)
  * @return {Buffer} the updated buffer
  */
-export func vline(buf as Buffer, x as int, y as int, n as int, ch as string) {
+export func vline(buf as Buffer, x as int, y as int, n as int, ch as string) as Buffer {
     $buf = fill($buf, $x, $y, 1, $n, $ch);
     return $buf;
 }
@@ -463,7 +463,7 @@ export func vline(buf as Buffer, x as int, y as int, n as int, ch as string) {
  * @param h {int} the outer height in rows (>= 2)
  * @return {Buffer} the updated buffer
  */
-export func box(buf as Buffer, x as int, y as int, w as int, h as int) {
+export func box(buf as Buffer, x as int, y as int, w as int, h as int) as Buffer {
     if ($w < 2 or $h < 2) {
         return $buf;
     }
@@ -485,7 +485,7 @@ export func box(buf as Buffer, x as int, y as int, w as int, h as int) {
  * @param buf {Buffer} the source buffer
  * @return {Buffer} the cleared buffer
  */
-export func clearBuffer(buf as Buffer) {
+export func clearBuffer(buf as Buffer) as Buffer {
     return newScreen($buf.rows, $buf.cols);
 }
 
@@ -496,7 +496,7 @@ export func clearBuffer(buf as Buffer) {
  * @param buf {Buffer} the buffer to paint
  * @return {string} the full-repaint escape string
  */
-export func render(buf as Buffer) {
+export func render(buf as Buffer) as string {
     def parts as list of string init [];
     for (def y in 0..$buf.rows) {
         $parts[] = moveTo(0, $y);
@@ -519,7 +519,7 @@ export func render(buf as Buffer) {
  * @param new {Buffer} the buffer to display
  * @return {string} the minimal-update escape string
  */
-export func diff(old as Buffer, new as Buffer) {
+export func diff(old as Buffer, new as Buffer) as string {
     if ($old.rows != $new.rows or $old.cols != $new.cols) {
         return clear() + render($new);
     }
@@ -622,7 +622,7 @@ func finalKey(b as int) {
  * @param seq {list of int} the raw byte values of one key event
  * @return {Key} the decoded key
  */
-export func decodeKey(seq as list of int) {
+export func decodeKey(seq as list of int) as Key {
     if (len($seq) == 0) {
         return Key{name: "eof", char: ""};
     }
@@ -708,7 +708,7 @@ export func decodeKey(seq as list of int) {
  * then `q` decodes as `alt-q`, the way terminals encode Alt).
  * @return {Key} the next key event
  */
-export func nextKey() {
+export func nextKey() as Key {
     def b as int init readRaw(-1);
     if ($b == END_OF_INPUT) {
         return Key{name: "eof", char: ""};
@@ -802,7 +802,7 @@ func readSequenceTail() {
  * library (default binary).
  * @return {term.State} the raw-mode handle to pass to `end`
  */
-export func begin() {
+export func begin() as term.State {
     def state as term.State init term.makeRaw("stdin");
     io.printf("%s%s%s", enterAlt(), hideCursor(), clear());
     return $state;
@@ -814,7 +814,7 @@ export func begin() {
  * @param state {term.State} the handle returned by `begin`
  * @return {null} nothing
  */
-export func end(state as term.State) {
+export func end(state as term.State) as null {
     io.printf("%s%s", showCursor(), exitAlt());
     term.restore($state);
     return;
@@ -858,7 +858,7 @@ def const ESCAPE_WAIT_MS as int init 50;
  * `nextKey` while it runs.
  * @return {Input} the live input handle
  */
-export func startInput() {
+export func startInput() as Input {
     def keys as channel of Key init channel.make(INPUT_BUFFER);
     def reader as task of null init spawn {
         def k as Key init Key{name: "", char: ""};
@@ -888,7 +888,7 @@ func feedKey(keys as channel of Key, k as Key) {
  * @param input {Input} the live input handle (from `startInput`)
  * @return {bool} true if a key is buffered
  */
-export func hasKey(input as Input) {
+export func hasKey(input as Input) as bool {
     return channel.len($input.keys) > 0;
 }
 
@@ -898,7 +898,7 @@ export func hasKey(input as Input) {
  * @param input {Input} the live input handle (from `startInput`)
  * @return {Key} the next key, or `Key{name: "none", char: ""}` when none is ready
  */
-export func pollKey(input as Input) {
+export func pollKey(input as Input) as Key {
     if (channel.len($input.keys) > 0) {
         return channel.recv($input.keys);
     }
@@ -912,7 +912,7 @@ export func pollKey(input as Input) {
  * @param input {Input} the live input handle (from `startInput`)
  * @return {Key} the next key event
  */
-export func waitKey(input as Input) {
+export func waitKey(input as Input) as Key {
     try {
         return channel.recv($input.keys);
     } catch (e) {
@@ -929,6 +929,6 @@ export func waitKey(input as Input) {
  * to `term.size` so an app stays in one namespace. Requires the `term` library.
  * @return {term.Size} the terminal dimensions
  */
-export func size() {
+export func size() as term.Size {
     return term.size("stdout");
 }

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -161,7 +161,7 @@ def struct Match {
  * Return an empty App with no routes or middleware.
  * @return {App} a fresh, empty router
  */
-export func new() {
+export func new() as App {
     def routes as list of Route init [];
     def mw as list of func init [];
     def noCors as CorsOptions;
@@ -187,7 +187,7 @@ export func new() {
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
  */
-export func route(app as App, method as string, pattern as string, handler as func) {
+export func route(app as App, method as string, pattern as string, handler as func) as App {
     def r as Route init Route{
         method: $method,
         pattern: $pattern,
@@ -206,7 +206,7 @@ export func route(app as App, method as string, pattern as string, handler as fu
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
  */
-export func get(app as App, pattern as string, handler as func) {
+export func get(app as App, pattern as string, handler as func) as App {
     return route($app, "GET", $pattern, $handler);
 }
 
@@ -217,7 +217,7 @@ export func get(app as App, pattern as string, handler as func) {
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
  */
-export func post(app as App, pattern as string, handler as func) {
+export func post(app as App, pattern as string, handler as func) as App {
     return route($app, "POST", $pattern, $handler);
 }
 
@@ -228,7 +228,7 @@ export func post(app as App, pattern as string, handler as func) {
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
  */
-export func put(app as App, pattern as string, handler as func) {
+export func put(app as App, pattern as string, handler as func) as App {
     return route($app, "PUT", $pattern, $handler);
 }
 
@@ -239,7 +239,7 @@ export func put(app as App, pattern as string, handler as func) {
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
  */
-export func patch(app as App, pattern as string, handler as func) {
+export func patch(app as App, pattern as string, handler as func) as App {
     return route($app, "PATCH", $pattern, $handler);
 }
 
@@ -250,7 +250,7 @@ export func patch(app as App, pattern as string, handler as func) {
  * @param handler {func} the handler func value
  * @return {App} a new App with the route added
  */
-export func delete(app as App, pattern as string, handler as func) {
+export func delete(app as App, pattern as string, handler as func) as App {
     return route($app, "DELETE", $pattern, $handler);
 }
 
@@ -265,7 +265,7 @@ export func delete(app as App, pattern as string, handler as func) {
  * @param pattern {string} the route pattern
  * @return {string} the joined pattern
  */
-export func joinRoute(prefix as string, pattern as string) {
+export func joinRoute(prefix as string, pattern as string) as string {
     def segs as list of string init [];
     for (def s in strings.split($prefix, "/")) {
         if (not ($s == "")) {
@@ -295,7 +295,7 @@ export func joinRoute(prefix as string, pattern as string) {
  * @param sub {App} the sub-router whose routes are mounted
  * @return {App} a new App with the sub-router's routes added under the prefix
  */
-export func mount(app as App, prefix as string, sub as App) {
+export func mount(app as App, prefix as string, sub as App) as App {
     def out as App init $app;
     for (def r in $sub.routes) {
         def full as string init joinRoute($prefix, $r.pattern);
@@ -318,7 +318,7 @@ export func mount(app as App, prefix as string, sub as App) {
  * @param handler {func} the middleware func value
  * @return {App} a new App with the middleware appended to the chain
  */
-export func before(app as App, handler as func) {
+export func before(app as App, handler as func) as App {
     def out as App init $app;
     $out.middleware[] = $handler;
     return $out;
@@ -330,7 +330,7 @@ export func before(app as App, handler as func) {
  * @param handler {func} the not-found handler func value
  * @return {App} a new App with the not-found handler set
  */
-export func notFound(app as App, handler as func) {
+export func notFound(app as App, handler as func) as App {
     def out as App init $app;
     $out.notFound = $handler;
     $out.hasNotFound = true;
@@ -360,7 +360,7 @@ export func notFound(app as App, handler as func) {
  * @param handler {func} the error-handler func value
  * @return {App} a new App with the error handler set
  */
-export func onError(app as App, handler as func) {
+export func onError(app as App, handler as func) as App {
     def out as App init $app;
     $out.onError = $handler;
     $out.hasOnError = true;
@@ -378,7 +378,7 @@ export func onError(app as App, handler as func) {
  * @param handler {func} the error-handler func value
  * @return {App} a new App with the error handler set
  */
-export func onServerError(app as App, handler as func) {
+export func onServerError(app as App, handler as func) as App {
     def out as App init $app;
     $out.onError = $handler;
     $out.hasOnError = true;
@@ -401,7 +401,7 @@ export func onServerError(app as App, handler as func) {
  * @return {App} a new App with the budget set
  * @throws {WebError} kind "web", status 500, for 0 or a negative `maxBytes`
  */
-export func allocBudget(app as App, maxBytes as int) {
+export func allocBudget(app as App, maxBytes as int) as App {
     if ($maxBytes <= 0) {
         throw WebError{
             kind: "web",
@@ -432,7 +432,7 @@ func overBudget(app as App) {
  * @param ctx {Context} the request context
  * @return {string} the HTTP method (e.g. "GET")
  */
-export func method(ctx as Context) {
+export func method(ctx as Context) as string {
     return httpd.method($ctx.req);
 }
 
@@ -441,7 +441,7 @@ export func method(ctx as Context) {
  * @param ctx {Context} the request context
  * @return {string} the request path
  */
-export func path(ctx as Context) {
+export func path(ctx as Context) as string {
     return httpd.path($ctx.req);
 }
 
@@ -451,7 +451,7 @@ export func path(ctx as Context) {
  * @param name {string} the query parameter name
  * @return {string} the parameter value, or "" if absent
  */
-export func query(ctx as Context, name as string) {
+export func query(ctx as Context, name as string) as string {
     return httpd.query($ctx.req, $name);
 }
 
@@ -462,7 +462,7 @@ export func query(ctx as Context, name as string) {
  * @param ctx {Context} the request context
  * @return {string} the raw query string, or "" if the request has none
  */
-export func rawQuery(ctx as Context) {
+export func rawQuery(ctx as Context) as string {
     return httpd.rawQuery($ctx.req);
 }
 
@@ -472,7 +472,7 @@ export func rawQuery(ctx as Context) {
  * @param name {string} the header name
  * @return {string} the header value, or "" if absent
  */
-export func header(ctx as Context, name as string) {
+export func header(ctx as Context, name as string) as string {
     return httpd.header($ctx.req, $name);
 }
 
@@ -483,7 +483,7 @@ export func header(ctx as Context, name as string) {
  * @param ctx {Context} the request context
  * @return {bytes} the request body
  */
-export func body(ctx as Context) {
+export func body(ctx as Context) as bytes {
     return httpd.body($ctx.req);
 }
 
@@ -492,7 +492,7 @@ export func body(ctx as Context) {
  * @param ctx {Context} the request context
  * @return {string} the remote address
  */
-export func remoteAddr(ctx as Context) {
+export func remoteAddr(ctx as Context) as string {
     return httpd.remoteAddr($ctx.req);
 }
 
@@ -505,7 +505,7 @@ export func remoteAddr(ctx as Context) {
  * @param ctx {Context} the request context
  * @return {string} the remote host
  */
-export func remoteHost(ctx as Context) {
+export func remoteHost(ctx as Context) as string {
     return hostOnly(httpd.remoteAddr($ctx.req));
 }
 
@@ -536,7 +536,7 @@ func hostOnly(addr as string) {
  * @throws {WebError} kind "web", status 400, for a malformed body; kind
  *   "limit", status 413, past the decoder's caps
  */
-export func bodyJson(ctx as Context) {
+export func bodyJson(ctx as Context) as json.Value {
     try {
         return json.decode(encoding.decode("utf-8", httpd.body($ctx.req)));
     } catch (e) {
@@ -591,7 +591,7 @@ func parseForm(bodytext as string) {
  * @throws {WebError} kind "web", status 400, for a malformed body; kind
  *   "limit", status 413, past 10000 fields
  */
-export func form(ctx as Context) {
+export func form(ctx as Context) as map of string to string {
     try {
         return parseForm(encoding.decode("utf-8", httpd.body($ctx.req)));
     } catch (e) {
@@ -611,7 +611,7 @@ export func form(ctx as Context) {
  * @param name {string} the field name
  * @return {string} the field value, or "" when absent
  */
-export func formValue(ctx as Context, name as string) {
+export func formValue(ctx as Context, name as string) as string {
     def fields as map of string to string init form($ctx);
     if (maps.has($fields, $name)) {
         return $fields[$name];
@@ -633,7 +633,7 @@ export func formValue(ctx as Context, name as string) {
  * @throws {WebError} kind "web", status 400, for a malformed body; kind
  *   "limit", status 413, past the part caps
  */
-export func multipartForm(ctx as Context) {
+export func multipartForm(ctx as Context) as list of multipart.Part {
     try {
         return formdata.parse(httpd.header($ctx.req, "Content-Type"), httpd.body($ctx.req));
     } catch (e) {
@@ -653,7 +653,7 @@ export func multipartForm(ctx as Context) {
  * @param name {string} the path parameter name
  * @return {string} the captured value, or "" if absent
  */
-export func param(ctx as Context, name as string) {
+export func param(ctx as Context, name as string) as string {
     if (maps.has($ctx.params, $name)) {
         return $ctx.params[$name];
     }
@@ -679,7 +679,7 @@ export func setHeader(ctx as Context, name as string, value as string) {
  * @param ctx {Context} the request context
  * @return {bool} true while a reply can still be sent
  */
-export func isOpen(ctx as Context) {
+export func isOpen(ctx as Context) as bool {
     return httpd.isOpen($ctx.req);
 }
 
@@ -900,7 +900,7 @@ func formatSetCookie(name as string, value as string, opts as CookieOptions) {
  * @param name {string} the cookie name
  * @return {string} the cookie value, or "" when absent
  */
-export func cookie(ctx as Context, name as string) {
+export func cookie(ctx as Context, name as string) as string {
     return parseCookie(httpd.header($ctx.req, "Cookie"), $name);
 }
 
@@ -932,7 +932,7 @@ export func setCookie(ctx as Context, name as string, value as string, opts as C
  * @param cookieName {string} the session-id cookie name (e.g. "sid")
  * @return {string} the session id (existing or newly minted)
  */
-export func sessionId(ctx as Context, cookieName as string) {
+export func sessionId(ctx as Context, cookieName as string) as string {
     def id as string init cookie($ctx, $cookieName);
     # Only accept a cookie that matches the shape this module mints (a UUID). A
     # malformed or non-UUID value is discarded and a fresh id minted - this blocks
@@ -970,7 +970,7 @@ func mintSession(ctx as Context, cookieName as string) {
  * @param cookieName {string} the session-id cookie name (e.g. "sid")
  * @return {string} the freshly minted session id
  */
-export func renewSession(ctx as Context, cookieName as string) {
+export func renewSession(ctx as Context, cookieName as string) as string {
     return mintSession($ctx, $cookieName);
 }
 
@@ -1280,7 +1280,7 @@ func parseBearer(header as string) {
  * @param ctx {Context} the request context
  * @return {BasicCredentials} the decoded credentials (`present` false if absent / invalid)
  */
-export func basicAuth(ctx as Context) {
+export func basicAuth(ctx as Context) as BasicCredentials {
     return parseBasicAuth(httpd.header($ctx.req, "Authorization"));
 }
 
@@ -1291,7 +1291,7 @@ export func basicAuth(ctx as Context) {
  * @param ctx {Context} the request context
  * @return {string} the bearer token, or "" when absent
  */
-export func bearerToken(ctx as Context) {
+export func bearerToken(ctx as Context) as string {
     return parseBearer(httpd.header($ctx.req, "Authorization"));
 }
 
@@ -1372,7 +1372,7 @@ func csrfValid(secret as string, token as string) {
  * @throws {Error} kind "web" when `secret` is empty (an unset environment
  *   variable, typically), since anyone could then mint a valid token
  */
-export func csrfToken(ctx as Context, secret as string) {
+export func csrfToken(ctx as Context, secret as string) as string {
     # Return the token already minted for this request, if any - so calling
     # csrfToken once per form on a multi-form page does not reset the cookie
     # (each reset would invalidate every form rendered before it).
@@ -1404,7 +1404,7 @@ export func csrfToken(ctx as Context, secret as string) {
  *   token matching its CSRF cookie (the signature check needs the secret); a
  *   request without one is refused (false) before that
  */
-export func csrfCheck(ctx as Context, secret as string) {
+export func csrfCheck(ctx as Context, secret as string) as bool {
     def submitted as string init header($ctx, "X-CSRF-Token");
     if ($submitted == "") {
         # Only fall back to the form field for an actual urlencoded body: a
@@ -1440,7 +1440,7 @@ export func csrfCheck(ctx as Context, secret as string) {
  * @param tag {string} the entity tag identifying this version of the response
  * @return {bool} true if a 304 was sent (stop), false to send the full response
  */
-export func etag(ctx as Context, tag as string) {
+export func etag(ctx as Context, tag as string) as bool {
     return httpd.etag($ctx.req, $tag);
 }
 
@@ -1455,7 +1455,7 @@ export func etag(ctx as Context, tag as string) {
  * @param opts {CorsOptions} the CORS policy
  * @return {App} a new App with the policy set
  */
-export func cors(app as App, opts as CorsOptions) {
+export func cors(app as App, opts as CorsOptions) as App {
     # A wildcard origin with credentials is forbidden by the Fetch spec and
     # every browser hard-rejects it; catch the misconfiguration at setup.
     if ($opts.allowCredentials and $opts.allowOrigin == "*") {

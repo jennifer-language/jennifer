@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A declarative command-line argument parser, at the common surface of Python's
@@ -137,7 +137,7 @@ func fail(msg as string) {
  * @param help {string} the one-line description
  * @return {Parser} an empty parser
  */
-export func parser(prog as string, help as string) {
+export func parser(prog as string, help as string) as Parser {
     return Parser{prog: $prog, help: $help, version: "", args: [], commands: []};
 }
 
@@ -202,7 +202,7 @@ func separateValue(toks as list of string, i as int, label as string, inlineForm
  * @param help {string} the flag's help text
  * @return {Parser} the updated parser
  */
-export func flag(p as Parser, long as string, short as string, deflt as string, help as string) {
+export func flag(p as Parser, long as string, short as string, deflt as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -229,7 +229,7 @@ export func flag(p as Parser, long as string, short as string, deflt as string, 
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func intFlag(p as Parser, long as string, short as string, deflt as int, help as string) {
+export func intFlag(p as Parser, long as string, short as string, deflt as int, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -256,12 +256,7 @@ export func intFlag(p as Parser, long as string, short as string, deflt as int, 
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func floatFlag(
-    p as Parser,
-    long as string,
-    short as string,
-    deflt as float,
-    help as string) {
+export func floatFlag(p as Parser, long as string, short as string, deflt as float, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -287,7 +282,7 @@ export func floatFlag(
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func boolFlag(p as Parser, long as string, short as string, help as string) {
+export func boolFlag(p as Parser, long as string, short as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -314,7 +309,7 @@ export func boolFlag(p as Parser, long as string, short as string, help as strin
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func countFlag(p as Parser, long as string, short as string, help as string) {
+export func countFlag(p as Parser, long as string, short as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -341,7 +336,7 @@ export func countFlag(p as Parser, long as string, short as string, help as stri
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func listFlag(p as Parser, long as string, short as string, help as string) {
+export func listFlag(p as Parser, long as string, short as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -366,7 +361,7 @@ export func listFlag(p as Parser, long as string, short as string, help as strin
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func positional(p as Parser, name as string, help as string) {
+export func positional(p as Parser, name as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -392,7 +387,7 @@ export func positional(p as Parser, name as string, help as string) {
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func positionalOpt(p as Parser, name as string, deflt as string, help as string) {
+export func positionalOpt(p as Parser, name as string, deflt as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -418,7 +413,7 @@ export func positionalOpt(p as Parser, name as string, deflt as string, help as 
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func positionalList(p as Parser, name as string, help as string) {
+export func positionalList(p as Parser, name as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -444,7 +439,7 @@ export func positionalList(p as Parser, name as string, help as string) {
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func positionalList1(p as Parser, name as string, help as string) {
+export func positionalList1(p as Parser, name as string, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -470,7 +465,7 @@ export func positionalList1(p as Parser, name as string, help as string) {
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func positionalN(p as Parser, name as string, n as int, help as string) {
+export func positionalN(p as Parser, name as string, n as int, help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -494,7 +489,7 @@ export func positionalN(p as Parser, name as string, n as int, help as string) {
  * @return {Parser} the updated parser
  * @throws {Error} kind "args" if no argument has been added yet
  */
-export func required(p as Parser) {
+export func required(p as Parser) as Parser {
     if (len($p.args) == 0) {
         fail("required() called before any argument was added");
     }
@@ -510,7 +505,7 @@ export func required(p as Parser) {
  * @return {Parser} the updated parser
  * @throws {Error} kind "args" if no argument has been added yet
  */
-export func choices(p as Parser, allowed as list of string) {
+export func choices(p as Parser, allowed as list of string) as Parser {
     if (len($p.args) == 0) {
         fail("choices() called before any argument was added");
     }
@@ -527,7 +522,7 @@ export func choices(p as Parser, allowed as list of string) {
  * @param sub {Parser} the subcommand's own parser
  * @return {Parser} the updated parser
  */
-export func command(p as Parser, name as string, help as string, sub as Parser) {
+export func command(p as Parser, name as string, help as string, sub as Parser) as Parser {
     $p.commands[] = Command{name: $name, help: $help, parser: $sub};
     return $p;
 }
@@ -538,7 +533,7 @@ export func command(p as Parser, name as string, help as string, sub as Parser) 
  * @param ver {string} the version string
  * @return {Parser} the updated parser
  */
-export func version(p as Parser, ver as string) {
+export func version(p as Parser, ver as string) as Parser {
     $p.version = $ver;
     return $p;
 }
@@ -660,7 +655,7 @@ func appendList(r as Result, name as string, v as string) {
  * @return {Result} the parsed values; check `.done` for --help / --version
  * @throws {Error} kind "args" on an unknown flag, missing required arg, bad type, or bad choice
  */
-export func parse(p as Parser, argv as list of string) {
+export func parse(p as Parser, argv as list of string) as Result {
     def toks as list of string init [];
     if (len($argv) > 1) {
         $toks = $argv[1..];
@@ -961,7 +956,7 @@ func finalizeFlags(p as Parser, r as Result) {
  * @param name {string} the argument name
  * @return {string} the value
  */
-export func asString(r as Result, name as string) {
+export func asString(r as Result, name as string) as string {
     if (maps.has($r.values, $name)) {
         return $r.values[$name];
     }
@@ -974,7 +969,7 @@ export func asString(r as Result, name as string) {
  * @param name {string} the argument name
  * @return {int} the value (0 if unset)
  */
-export func asInt(r as Result, name as string) {
+export func asInt(r as Result, name as string) as int {
     def s as string init asString($r, $name);
     if ($s == "") {
         return 0;
@@ -988,7 +983,7 @@ export func asInt(r as Result, name as string) {
  * @param name {string} the argument name
  * @return {float} the value (0.0 if unset)
  */
-export func asFloat(r as Result, name as string) {
+export func asFloat(r as Result, name as string) as float {
     def s as string init asString($r, $name);
     if ($s == "") {
         return 0.0;
@@ -1002,7 +997,7 @@ export func asFloat(r as Result, name as string) {
  * @param name {string} the flag name
  * @return {bool} the value
  */
-export func asBool(r as Result, name as string) {
+export func asBool(r as Result, name as string) as bool {
     return asString($r, $name) == "true";
 }
 
@@ -1012,7 +1007,7 @@ export func asBool(r as Result, name as string) {
  * @param name {string} the argument name
  * @return {list of string} the collected values ([] if none)
  */
-export func asList(r as Result, name as string) {
+export func asList(r as Result, name as string) as list of string {
     if (maps.has($r.lists, $name)) {
         return $r.lists[$name];
     }
@@ -1025,7 +1020,7 @@ export func asList(r as Result, name as string) {
  * @param name {string} the flag name
  * @return {int} the number of occurrences (0 if none)
  */
-export func count(r as Result, name as string) {
+export func count(r as Result, name as string) as int {
     if (maps.has($r.counts, $name)) {
         return $r.counts[$name];
     }
@@ -1039,7 +1034,7 @@ export func count(r as Result, name as string) {
  * @param name {string} the argument name
  * @return {bool} true if supplied
  */
-export func has(r as Result, name as string) {
+export func has(r as Result, name as string) as bool {
     return maps.has($r.present, $name) and $r.present[$name];
 }
 
@@ -1084,7 +1079,7 @@ export func dispatch(r as Result, handlers as map of string to func) {
  * @param p {Parser} the parser
  * @return {string} the multi-line help text
  */
-export func usage(p as Parser) {
+export func usage(p as Parser) as string {
     def out as string init "Usage: " + $p.prog;
     if (len($p.args) > 0) {
         $out = $out + " [options]";

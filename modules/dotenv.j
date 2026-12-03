@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.26.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Read `.env` configuration files - the `KEY=VALUE` lines that keep secrets and
@@ -273,7 +273,7 @@ func validProfile(name as string) {
  *   `=`, an empty key, an unterminated quote, text after a closing quote, or an
  *   unknown escape in a double-quoted value
  */
-export func parse(text as string) {
+export func parse(text as string) as map of string to string {
     def empty as map of string to string init {};
     return parseWithBase($text, $empty);
 }
@@ -347,7 +347,7 @@ func parseWithBase(text as string, base as map of string to string) {
  * @return {map of string to string} the parsed variables
  * @throws {Error} on a filesystem error (a positioned `fs` error)
  */
-export func read(path as string) {
+export func read(path as string) as map of string to string {
     return parse(fs.readString($path));
 }
 
@@ -360,7 +360,7 @@ export func read(path as string) {
  * @return {map of string to string} the variables that were set
  * @throws {Error} on a filesystem error, or an invalid variable name
  */
-export func load(path as string) {
+export func load(path as string) as map of string to string {
     def vars as map of string to string init read($path);
     for (def key in $vars) {
         if (not validEnvName($key)) {
@@ -400,7 +400,7 @@ func cascadeFiles(profile as string) {
  * @throws {Error} kind "dotenv" on an invalid profile label; an absent layer is
  *   skipped (not an error) but an unreadable one raises the `fs` error
  */
-export func readCascade(dir as string, profile as string) {
+export func readCascade(dir as string, profile as string) as map of string to string {
     if (len($profile) > 0 and not validProfile($profile)) {
         throw Error{
             kind: "dotenv",
@@ -430,7 +430,7 @@ export func readCascade(dir as string, profile as string) {
  * @param profile {string} the profile label, or "" for base files only
  * @return {map of string to string} the effective values (real env wins)
  */
-export func resolve(dir as string, profile as string) {
+export func resolve(dir as string, profile as string) as map of string to string {
     def m as map of string to string init readCascade($dir, $profile);
     def out as map of string to string init {};
     for (def key in $m) {
@@ -455,7 +455,7 @@ export func resolve(dir as string, profile as string) {
  * @return {map of string to string} the merged file variables
  * @throws {Error} kind "dotenv" on an invalid profile label or variable name
  */
-export func loadCascade(dir as string, profile as string) {
+export func loadCascade(dir as string, profile as string) as map of string to string {
     def m as map of string to string init readCascade($dir, $profile);
     for (def key in $m) {
         if (not validEnvName($key)) {
@@ -480,6 +480,6 @@ export func loadCascade(dir as string, profile as string) {
  * @return {map of string to string} the merged file variables
  * @throws {Error} kind "dotenv" on an invalid profile label or variable name
  */
-export func autoload(dir as string) {
+export func autoload(dir as string) as map of string to string {
     return loadCascade($dir, os.getEnv("JENNIFER_ENV"));
 }

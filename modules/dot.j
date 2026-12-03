@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Graphviz DOT graph description: build a graph of nodes and edges with
@@ -76,7 +76,7 @@ export def struct Graph {
  * @param name {string} the graph name
  * @return {Graph} an empty directed graph
  */
-export func digraph(name as string) {
+export func digraph(name as string) as Graph {
     return Graph{
         directed: true,
         name: $name,
@@ -93,7 +93,7 @@ export func digraph(name as string) {
  * @param name {string} the graph name
  * @return {Graph} an empty undirected graph
  */
-export func graph(name as string) {
+export func graph(name as string) as Graph {
     return Graph{
         directed: false,
         name: $name,
@@ -115,7 +115,7 @@ export func graph(name as string) {
  * @param id {string} the node id
  * @return {Graph} a copy with the node appended
  */
-export func node(g as Graph, id as string) {
+export func node(g as Graph, id as string) as Graph {
     # Appending to the parameter in place: called as `$g = dot.node($g, ...)`
     # from a function, the graph is moved in and the result moved out, so the
     # call copies nothing (see docs/user-guide/performance.md).
@@ -133,7 +133,7 @@ export func node(g as Graph, id as string) {
  * @example
  * $g = dot.attributedNode($g, "lexer", {"label": "Lexer", "shape": "box"});
  */
-export func attributedNode(g as Graph, id as string, attrs as map of string to string) {
+export func attributedNode(g as Graph, id as string, attrs as map of string to string) as Graph {
     $g.nodes[] = Node{id: $id, attrs: $attrs};
     return $g;
 }
@@ -146,7 +146,7 @@ export func attributedNode(g as Graph, id as string, attrs as map of string to s
  * @return {Graph} a copy with the node appended
  * @deprecated use `dot.attributedNode`; removed in 0.30.0
  */
-export func nodeWith(g as Graph, id as string, attrs as map of string to string) {
+export func nodeWith(g as Graph, id as string, attrs as map of string to string) as Graph {
     return attributedNode($g, $id, $attrs);
 }
 
@@ -157,7 +157,7 @@ export func nodeWith(g as Graph, id as string, attrs as map of string to string)
  * @param dst {string} the destination node id
  * @return {Graph} a copy with the edge appended
  */
-export func edge(g as Graph, src as string, dst as string) {
+export func edge(g as Graph, src as string, dst as string) as Graph {
     $g.edges[] = Edge{from: $src, to: $dst, attrs: {}};
     return $g;
 }
@@ -177,7 +177,7 @@ export func attributedEdge(
     g as Graph,
     src as string,
     dst as string,
-    attrs as map of string to string) {
+    attrs as map of string to string) as Graph {
     $g.edges[] = Edge{from: $src, to: $dst, attrs: $attrs};
     return $g;
 }
@@ -191,7 +191,7 @@ export func attributedEdge(
  * @return {Graph} a copy with the edge appended
  * @deprecated use `dot.attributedEdge`; removed in 0.30.0
  */
-export func edgeWith(g as Graph, src as string, dst as string, attrs as map of string to string) {
+export func edgeWith(g as Graph, src as string, dst as string, attrs as map of string to string) as Graph {
     return attributedEdge($g, $src, $dst, $attrs);
 }
 
@@ -204,7 +204,7 @@ export func edgeWith(g as Graph, src as string, dst as string, attrs as map of s
  * @return {Graph} a copy with the attribute set
  * @throws {Error} kind "dot" if key is not a DOT identifier
  */
-export func graphAttr(g as Graph, key as string, value as string) {
+export func graphAttr(g as Graph, key as string, value as string) as Graph {
     $g.graphAttrs[checkKey($key)] = $value;
     return $g;
 }
@@ -218,7 +218,7 @@ export func graphAttr(g as Graph, key as string, value as string) {
  * @return {Graph} a copy with the default set
  * @throws {Error} kind "dot" if key is not a DOT identifier
  */
-export func nodeAttr(g as Graph, key as string, value as string) {
+export func nodeAttr(g as Graph, key as string, value as string) as Graph {
     $g.nodeAttrs[checkKey($key)] = $value;
     return $g;
 }
@@ -232,7 +232,7 @@ export func nodeAttr(g as Graph, key as string, value as string) {
  * @return {Graph} a copy with the default set
  * @throws {Error} kind "dot" if key is not a DOT identifier
  */
-export func edgeAttr(g as Graph, key as string, value as string) {
+export func edgeAttr(g as Graph, key as string, value as string) as Graph {
     $g.edgeAttrs[checkKey($key)] = $value;
     return $g;
 }
@@ -283,7 +283,7 @@ func attrList(attrs as map of string to string) {
  *   an id, the graph name or a value holds a control character other than tab,
  *   LF and CR
  */
-export func render(g as Graph) {
+export func render(g as Graph) as string {
     def kw as string init "graph";
     def op as string init " -- ";
     if ($g.directed) {

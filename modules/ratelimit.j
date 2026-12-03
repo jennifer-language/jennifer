@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A rate limiter over a selectable key/value backend (`kvstore.Store` - the
@@ -65,7 +65,7 @@ export def struct Result {
  * @param window {int} the window length in seconds
  * @return {Limiter} the configured limiter
  */
-export func fixedWindow(store as kvstore.Store, limit as int, window as int) {
+export func fixedWindow(store as kvstore.Store, limit as int, window as int) as Limiter {
     requirePositive($limit, $window);
     return Limiter{store: $store, limit: $limit, window: $window, algorithm: "fixed"};
 }
@@ -97,7 +97,7 @@ func requirePositive(limit as int, window as int) {
  * @param window {int} the window length in seconds
  * @return {Limiter} the configured limiter
  */
-export func slidingWindow(store as kvstore.Store, limit as int, window as int) {
+export func slidingWindow(store as kvstore.Store, limit as int, window as int) as Limiter {
     requirePositive($limit, $window);
     return Limiter{store: $store, limit: $limit, window: $window, algorithm: "sliding"};
 }
@@ -246,7 +246,7 @@ func evalAt(lim as Limiter, key as string, now as int, record as bool) {
  * @param key {string} the counter key (an IP, user, or API token)
  * @return {Result} the decision and rate-limit metadata
  */
-export func check(limiter as Limiter, key as string) {
+export func check(limiter as Limiter, key as string) as Result {
     return evalAt($limiter, $key, nowSeconds(), true);
 }
 
@@ -258,6 +258,6 @@ export func check(limiter as Limiter, key as string) {
  * @param key {string} the counter key
  * @return {Result} the current rate-limit state
  */
-export func peek(limiter as Limiter, key as string) {
+export func peek(limiter as Limiter, key as string) as Result {
     return evalAt($limiter, $key, nowSeconds(), false);
 }

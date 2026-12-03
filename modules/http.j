@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -730,7 +730,7 @@ export func request(
     method as string,
     url as string,
     headers as map of string to string,
-    body as string) {
+    body as string) as Response {
     return send($method, $url, $headers, $body, defaultOptions());
 }
 
@@ -742,7 +742,7 @@ export func request(
  * @return {BytesResponse} the response with a raw bytes body
  * @throws {Error} as `send`
  */
-export func getBytes(url as string, headers as map of string to string) {
+export func getBytes(url as string, headers as map of string to string) as BytesResponse {
     def none as bytes;
     return sendBytes("GET", $url, $headers, $none, defaultOptions());
 }
@@ -753,7 +753,7 @@ export func getBytes(url as string, headers as map of string to string) {
  * @param headers {map of string to string} request headers ({} for none)
  * @return {Response} the parsed response
  */
-export func get(url as string, headers as map of string to string) {
+export func get(url as string, headers as map of string to string) as Response {
     return request("GET", $url, $headers, "");
 }
 
@@ -769,7 +769,7 @@ export func post(
     url as string,
     contentType as string,
     body as string,
-    headers as map of string to string) {
+    headers as map of string to string) as Response {
     def h as map of string to string init $headers;
     $h["Content-Type"] = $contentType;
     return request("POST", $url, $h, $body);
@@ -787,7 +787,7 @@ export func put(
     url as string,
     contentType as string,
     body as string,
-    headers as map of string to string) {
+    headers as map of string to string) as Response {
     def h as map of string to string init $headers;
     $h["Content-Type"] = $contentType;
     return request("PUT", $url, $h, $body);
@@ -805,7 +805,7 @@ export func patch(
     url as string,
     contentType as string,
     body as string,
-    headers as map of string to string) {
+    headers as map of string to string) as Response {
     def h as map of string to string init $headers;
     $h["Content-Type"] = $contentType;
     return request("PATCH", $url, $h, $body);
@@ -817,7 +817,7 @@ export func patch(
  * @param headers {map of string to string} request headers ({} for none)
  * @return {Response} the parsed response
  */
-export func delete(url as string, headers as map of string to string) {
+export func delete(url as string, headers as map of string to string) as Response {
     return request("DELETE", $url, $headers, "");
 }
 
@@ -827,7 +827,7 @@ export func delete(url as string, headers as map of string to string) {
  * @param headers {map of string to string} request headers ({} for none)
  * @return {Response} the parsed response (empty body)
  */
-export func head(url as string, headers as map of string to string) {
+export func head(url as string, headers as map of string to string) as Response {
     return request("HEAD", $url, $headers, "");
 }
 
@@ -837,7 +837,7 @@ export func head(url as string, headers as map of string to string) {
  * @param headers {map of string to string} request headers ({} for none)
  * @return {Response} the parsed response
  */
-export func options(url as string, headers as map of string to string) {
+export func options(url as string, headers as map of string to string) as Response {
     return request("OPTIONS", $url, $headers, "");
 }
 
@@ -847,7 +847,7 @@ export func options(url as string, headers as map of string to string) {
  * @param name {string} the header name (case-insensitive)
  * @return {string} the header value, or "" if absent
  */
-export func header(resp as Response, name as string) {
+export func header(resp as Response, name as string) as string {
     def key as string init strings.lower($name);
     if (maps.has($resp.headers, $key)) {
         return $resp.headers[$key];
@@ -869,7 +869,7 @@ export func header(resp as Response, name as string) {
  * http.isCleartextRemote("http://192.0.2.7/api");   # true
  * http.isCleartextRemote("http://127.0.0.1:8080/"); # false
  */
-export func isCleartextRemote(url as string) {
+export func isCleartextRemote(url as string) as bool {
     def u as Url init parseUrl($url);
     if ($u.scheme == "https") {
         return false;
@@ -981,7 +981,7 @@ func limitsOf(o as Options) {
  * Set fields on the result to opt into behaviour.
  * @return {Options} the default options
  */
-export func defaultOptions() {
+export func defaultOptions() as Options {
     def o as Options;
     return $o;
 }
@@ -993,7 +993,7 @@ export func defaultOptions() {
  * @param pass {string} the password
  * @return {string} the "Basic <base64>" header value
  */
-export func basic(user as string, pass as string) {
+export func basic(user as string, pass as string) as string {
     def creds as bytes init encoding.encode("utf-8", $user + ":" + $pass);
     return "Basic " + encoding.toText("base64", $creds);
 }
@@ -1274,7 +1274,7 @@ export func digestAuthorization(
     url as string,
     user as string,
     password as string,
-    body as string) {
+    body as string) as string {
     def c as AuthChallenge init pickDigest($challenge);
     def cnonce as string init encoding.toText("hex", crypto.randBytes(16));
     return digestAnswer($c, $method, parseUrl($url).path, $user, $password, $body, $cnonce);
@@ -1309,7 +1309,7 @@ export func sendDigest(
     body as string,
     options as Options,
     user as string,
-    password as string) {
+    password as string) as Response {
     def plain as map of string to string init {};
     for (def k in $headers) {
         if (strings.lower($k) != "authorization") {
@@ -1729,7 +1729,7 @@ export func send(
     url as string,
     headers as map of string to string,
     body as string,
-    options as Options) {
+    options as Options) as Response {
     return textOf(sendPolicy($method, $url, $headers, encoding.encode("utf-8", $body), $options));
 }
 
@@ -1756,7 +1756,7 @@ export func sendBytes(
     url as string,
     headers as map of string to string,
     body as bytes,
-    options as Options) {
+    options as Options) as BytesResponse {
     return sendPolicy($method, $url, $headers, $body, $options);
 }
 
@@ -2230,7 +2230,7 @@ export def struct Exchange {
  * @return {Session} an open session
  * @throws {Error} kind "http" for a malformed URL, or a `net.NetError` (kind "net") or "timeout" if the connection cannot be opened
  */
-export func connect(url as string, options as Options) {
+export func connect(url as string, options as Options) as Session {
     def u as Url init parseUrl($url);
     def lim as Limits init limitsOf($options);
     def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
@@ -2272,7 +2272,7 @@ export func exchange(
     method as string,
     path as string,
     headers as map of string to string,
-    body as string) {
+    body as string) as Exchange {
     def s as Session init $session;
     def u as Url init Url{scheme: $s.scheme, host: $s.host, port: $s.port, path: $path};
     # reused: the socket was not dialed by this call, so the server may have

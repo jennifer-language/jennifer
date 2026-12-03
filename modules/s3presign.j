@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Presigned URLs for S3-compatible object storage (AWS S3 / MinIO / R2 / B2),
@@ -94,11 +94,7 @@ func s3Error(message as string) {
  * @return {Client} the client value
  * @throws {S3Error} kind "s3" for a malformed endpoint
  */
-export func connect(
-    endpoint as string,
-    region as string,
-    accessKey as string,
-    secretKey as string) {
+export func connect(endpoint as string, region as string, accessKey as string, secretKey as string) as Client {
     def base as string init $endpoint;
     if (strings.endsWith($base, "/")) {
         $base = $base[..len($base) - 1];
@@ -132,7 +128,7 @@ export func presign(
     method as string,
     bucketName as string,
     key as string,
-    expiresSeconds as int) {
+    expiresSeconds as int) as string {
     def isoDate as string init time.format(time.utc(), "%Y%m%dT%H%M%SZ");
     return presignAt($client, $method, $bucketName, $key, $expiresSeconds, $isoDate);
 }

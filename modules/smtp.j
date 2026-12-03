@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -569,7 +569,7 @@ export def struct Session {
  *   SCRAM 235 that skips the server-final, whose signature was then never verified)
  * @throws {Error} kind "closed" when the server closes the connection before a complete reply
  */
-export func open(opts as Options) {
+export func open(opts as Options) as Session {
     def conn as net.Conn init dial($opts);
     # If any handshake step throws, close the socket rather than leak it - `open`
     # never returns a half-built session. The handle id survives net.startTLS, so

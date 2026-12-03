@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Declarative validation of a `map of string to string` (a form body, a query, a
@@ -121,7 +121,7 @@ func baseRule(kind as string) {
  * an absent or blank field, so pair `required` with them to also validate a value.
  * @return {Rule} the rule
  */
-export func required() {
+export func required() as Rule {
     return baseRule("required");
 }
 
@@ -129,7 +129,7 @@ export func required() {
  * Require the value to parse as an integer.
  * @return {Rule} the rule
  */
-export func integer() {
+export func integer() as Rule {
     return baseRule("integer");
 }
 
@@ -137,7 +137,7 @@ export func integer() {
  * Require the value to parse as a number (int or float).
  * @return {Rule} the rule
  */
-export func number() {
+export func number() as Rule {
     return baseRule("number");
 }
 
@@ -145,7 +145,7 @@ export func number() {
  * Require the value to be exactly "true" or "false".
  * @return {Rule} the rule
  */
-export func boolean() {
+export func boolean() as Rule {
     return baseRule("boolean");
 }
 
@@ -154,7 +154,7 @@ export func boolean() {
  * @param n {float} the minimum
  * @return {Rule} the rule
  */
-export func min(n as float) {
+export func min(n as float) as Rule {
     def r as Rule init baseRule("min");
     $r.num = $n;
     return $r;
@@ -165,7 +165,7 @@ export func min(n as float) {
  * @param n {float} the maximum
  * @return {Rule} the rule
  */
-export func max(n as float) {
+export func max(n as float) as Rule {
     def r as Rule init baseRule("max");
     $r.num = $n;
     return $r;
@@ -176,7 +176,7 @@ export func max(n as float) {
  * @param n {int} the minimum length
  * @return {Rule} the rule
  */
-export func minLen(n as int) {
+export func minLen(n as int) as Rule {
     def r as Rule init baseRule("minLen");
     $r.intVal = $n;
     return $r;
@@ -187,7 +187,7 @@ export func minLen(n as int) {
  * @param n {int} the maximum length
  * @return {Rule} the rule
  */
-export func maxLen(n as int) {
+export func maxLen(n as int) as Rule {
     def r as Rule init baseRule("maxLen");
     $r.intVal = $n;
     return $r;
@@ -201,7 +201,7 @@ export func maxLen(n as int) {
  * @return {Rule} the rule
  * @throws {Error} when `re` is not a valid RE2 expression
  */
-export func pattern(re as string) {
+export func pattern(re as string) as Rule {
     regex.matches($re, "");
     def r as Rule init baseRule("pattern");
     $r.str = $re;
@@ -215,7 +215,7 @@ export func pattern(re as string) {
  * characters, U+FEFF). A shape check, not RFC 5322.
  * @return {Rule} the rule
  */
-export func email() {
+export func email() as Rule {
     return baseRule("email");
 }
 
@@ -227,7 +227,7 @@ export func email() {
  * for a link you render.
  * @return {Rule} the rule
  */
-export func url() {
+export func url() as Rule {
     return baseRule("url");
 }
 
@@ -241,7 +241,7 @@ export func url() {
  * @param format {string} the strftime format the value must match
  * @return {Rule} the rule
  */
-export func datetime(format as string) {
+export func datetime(format as string) as Rule {
     def r as Rule init baseRule("datetime");
     $r.str = $format;
     return $r;
@@ -252,7 +252,7 @@ export func datetime(format as string) {
  * @param allowed {list of string} the permitted values
  * @return {Rule} the rule
  */
-export func oneOf(allowed as list of string) {
+export func oneOf(allowed as list of string) as Rule {
     def r as Rule init baseRule("oneOf");
     $r.choices = $allowed;
     return $r;
@@ -266,7 +266,7 @@ export func oneOf(allowed as list of string) {
  * @param blocked {list of string} the forbidden values
  * @return {Rule} the rule
  */
-export func noneOf(blocked as list of string) {
+export func noneOf(blocked as list of string) as Rule {
     def r as Rule init baseRule("noneOf");
     $r.choices = $blocked;
     return $r;
@@ -282,7 +282,7 @@ export func noneOf(blocked as list of string) {
  * @param policy {pw.Schema} the policy to enforce (a `Schema` from the `password` module)
  * @return {Rule} the rule
  */
-export func password(policy as pw.Schema) {
+export func password(policy as pw.Schema) as Rule {
     def r as Rule init baseRule("password");
     $r.schema = $policy;
     return $r;
@@ -300,7 +300,7 @@ export func password(policy as pw.Schema) {
  * @param message {string} the message when the predicate fails
  * @return {Rule} the rule
  */
-export func custom(fn as func, message as string) {
+export func custom(fn as func, message as string) as Rule {
     def r as Rule init baseRule("custom");
     $r.fn = $fn;
     $r.message = $message;
@@ -313,7 +313,7 @@ export func custom(fn as func, message as string) {
  * @param message {string} the message to use on failure
  * @return {Rule} the updated rule
  */
-export func withMessage(r as Rule, message as string) {
+export func withMessage(r as Rule, message as string) as Rule {
     def nr as Rule init $r;
     $nr.message = $message;
     return $nr;
@@ -571,7 +571,7 @@ func raise(errs as list of Failure) {
  * @param rules {map of string to list of Rule} rules per field
  * @return {list of Failure} the failures (empty when valid)
  */
-export func check(data as map of string to string, rules as map of string to list of Rule) {
+export func check(data as map of string to string, rules as map of string to list of Rule) as list of Failure {
     def errs as list of Failure init [];
     for (def field in $rules) {
         def present as bool init maps.has($data, $field);
@@ -597,7 +597,7 @@ export func check(data as map of string to string, rules as map of string to lis
  * @param rules {list of Rule} its rules, in order
  * @return {list of Failure} the failures (empty when valid)
  */
-export func checkValue(field as string, value as string, rules as list of Rule) {
+export func checkValue(field as string, value as string, rules as list of Rule) as list of Failure {
     def errs as list of Failure init [];
     for (def r in $rules) {
         def msg as string init applyRule($r, $value, true);
@@ -643,7 +643,7 @@ export func ensureValue(field as string, value as string, rules as list of Rule)
  * @param rules {map of string to list of Rule} rules per field
  * @return {bool} true when valid
  */
-export func ok(data as map of string to string, rules as map of string to list of Rule) {
+export func ok(data as map of string to string, rules as map of string to list of Rule) as bool {
     return len(check($data, $rules)) == 0;
 }
 
@@ -652,7 +652,7 @@ export func ok(data as map of string to string, rules as map of string to list o
  * @param errs {list of Failure} the failures
  * @return {list of string} one line per error
  */
-export func messages(errs as list of Failure) {
+export func messages(errs as list of Failure) as list of string {
     def out as list of string init [];
     for (def e in $errs) {
         $out[] = $e.field + ": " + $e.message;
@@ -665,7 +665,7 @@ export func messages(errs as list of Failure) {
  * @param errs {list of Failure} the failures
  * @return {map of string to list of string} field -> its messages
  */
-export func byField(errs as list of Failure) {
+export func byField(errs as list of Failure) as map of string to list of string {
     def out as map of string to list of string init {};
     for (def e in $errs) {
         def cur as list of string init [];
@@ -725,7 +725,7 @@ func applyTemplate(tmpl as string, param as string, field as string) {
  * @param templates {map of string to string} rule id -> message template
  * @return {list of Failure} the failures with localized messages
  */
-export func localize(failures as list of Failure, templates as map of string to string) {
+export func localize(failures as list of Failure, templates as map of string to string) as list of Failure {
     def out as list of Failure init [];
     for (def f in $failures) {
         def nf as Failure init $f;

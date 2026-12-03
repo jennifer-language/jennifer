@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.26.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A thin GraphQL client over `http` / `rest`. Point a `graphql.Client` at one
@@ -99,7 +99,7 @@ export def struct Client {
  * @param endpoint {string} the GraphQL endpoint URL
  * @return {Client} a client with no auth and default (verifying) TLS
  */
-export func client(endpoint as string) {
+export func client(endpoint as string) as Client {
     return Client{rest: rest.client($endpoint), allowInsecureHttp: false};
 }
 
@@ -109,7 +109,7 @@ export func client(endpoint as string) {
  * @param token {string} the bearer token
  * @return {Client} a new client with the header set
  */
-export func bearer(c as Client, token as string) {
+export func bearer(c as Client, token as string) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withHeader($nc.rest, "Authorization", rest.bearer($token));
     return $nc;
@@ -122,7 +122,7 @@ export func bearer(c as Client, token as string) {
  * @param pass {string} the password
  * @return {Client} a new client with the header set
  */
-export func basic(c as Client, user as string, pass as string) {
+export func basic(c as Client, user as string, pass as string) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withHeader($nc.rest, "Authorization", rest.basic($user, $pass));
     return $nc;
@@ -135,7 +135,7 @@ export func basic(c as Client, user as string, pass as string) {
  * @param value {string} the header value
  * @return {Client} a new client with the header set
  */
-export func header(c as Client, name as string, value as string) {
+export func header(c as Client, name as string, value as string) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withHeader($nc.rest, $name, $value);
     return $nc;
@@ -148,7 +148,7 @@ export func header(c as Client, name as string, value as string) {
  * @param pem {bytes} the CA certificate in PEM form
  * @return {Client} a new client with the CA trusted
  */
-export func withCA(c as Client, pem as bytes) {
+export func withCA(c as Client, pem as bytes) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withCA($nc.rest, $pem);
     return $nc;
@@ -160,7 +160,7 @@ export func withCA(c as Client, pem as bytes) {
  * @param c {Client} the client
  * @return {Client} a new client that accepts any server certificate
  */
-export func withSkipVerify(c as Client) {
+export func withSkipVerify(c as Client) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withSkipVerify($nc.rest);
     return $nc;
@@ -174,7 +174,7 @@ export func withSkipVerify(c as Client) {
  * @param timeoutMs {int} the per-read idle timeout in milliseconds
  * @return {Client} a new client with the timeout set
  */
-export func withTimeout(c as Client, timeoutMs as int) {
+export func withTimeout(c as Client, timeoutMs as int) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withTimeout($nc.rest, $timeoutMs);
     return $nc;
@@ -192,7 +192,7 @@ export func withTimeout(c as Client, timeoutMs as int) {
  * @param maxRetries {int} the retry limit for queries
  * @return {Client} a new client that retries queries
  */
-export func withRetries(c as Client, maxRetries as int) {
+export func withRetries(c as Client, maxRetries as int) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withRetries($nc.rest, $maxRetries);
     return $nc;
@@ -205,7 +205,7 @@ export func withRetries(c as Client, maxRetries as int) {
  * @param backoffMs {int} the base backoff in milliseconds
  * @return {Client} a new client with the backoff set
  */
-export func withBackoff(c as Client, backoffMs as int) {
+export func withBackoff(c as Client, backoffMs as int) as Client {
     def nc as Client init $c;
     $nc.rest = rest.withBackoff($nc.rest, $backoffMs);
     return $nc;
@@ -263,7 +263,7 @@ func buildRequest(query as string, variables as json.Value, operationName as str
  * @param resp {json.Value} a decoded GraphQL response
  * @return {bool} true if the response reports one or more GraphQL errors
  */
-export func hasErrors(resp as json.Value) {
+export func hasErrors(resp as json.Value) as bool {
     return json.typeOf($resp, "/errors") == "list" and json.length($resp, "/errors") > 0;
 }
 
@@ -277,7 +277,7 @@ export func hasErrors(resp as json.Value) {
  * @param resp {json.Value} a decoded GraphQL response with an `errors` array
  * @return {string} the joined error messages
  */
-export func errorMessages(resp as json.Value) {
+export func errorMessages(resp as json.Value) as string {
     def n as int init json.length($resp, "/errors");
     def msgs as list of string init [];
     def i as int init 0;
@@ -300,7 +300,7 @@ export func errorMessages(resp as json.Value) {
  * @param resp {json.Value} a decoded GraphQL response
  * @return {list of string} the codes, one per error
  */
-export func errorCodes(resp as json.Value) {
+export func errorCodes(resp as json.Value) as list of string {
     def codes as list of string init [];
     if (json.typeOf($resp, "/errors") != "list") {
         return $codes;
@@ -564,7 +564,7 @@ func hasHeader(headers as map of string to string, name as string) {
  * @throws {GraphqlError} kind "graphql" on GraphQL errors, a non-2xx HTTP status, a body that is not a GraphQL response, or credentials over plain http
  *   (kind "limit" for one past `json`'s decoding caps)
  */
-export func query(c as Client, query as string, variables as json.Value) {
+export func query(c as Client, query as string, variables as json.Value) as json.Value {
     return run($c, $query, $variables, "", true);
 }
 
@@ -584,7 +584,7 @@ export func queryNamed(
     c as Client,
     query as string,
     variables as json.Value,
-    operationName as string) {
+    operationName as string) as json.Value {
     return run($c, $query, $variables, $operationName, true);
 }
 
@@ -603,7 +603,7 @@ export func queryNamed(
  * @throws {GraphqlError} kind "graphql" only on a non-2xx HTTP status without an errors array, a body that is not a GraphQL response, or credentials over plain http
  *   (kind "limit" for one past `json`'s decoding caps)
  */
-export func tryQuery(c as Client, query as string, variables as json.Value) {
+export func tryQuery(c as Client, query as string, variables as json.Value) as json.Value {
     return run($c, $query, $variables, "", false);
 }
 
@@ -622,7 +622,7 @@ export func tryQueryNamed(
     c as Client,
     query as string,
     variables as json.Value,
-    operationName as string) {
+    operationName as string) as json.Value {
     return run($c, $query, $variables, $operationName, false);
 }
 

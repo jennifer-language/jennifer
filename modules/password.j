@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Password generation, validation, and complexity scoring against a policy
@@ -138,7 +138,7 @@ func effMin(enabled as bool, m as int) {
  * one of each, the default symbol set, ambiguous glyphs allowed.
  * @return {Schema} the default policy
  */
-export func schema() {
+export func schema() as Schema {
     return Schema{
         minLength: 16,
         maxLength: 16,
@@ -163,7 +163,7 @@ export func schema() {
  * @return {Schema} a fresh schema
  * @throws {Error} kind "password" if `lo` < 1 or `lo` > `hi`
  */
-export func withLength(s as Schema, lo as int, hi as int) {
+export func withLength(s as Schema, lo as int, hi as int) as Schema {
     def out as Schema init $s;
     $out.minLength = $lo;
     $out.maxLength = $hi;
@@ -180,7 +180,7 @@ export func withLength(s as Schema, lo as int, hi as int) {
  * @param sym {bool} symbols
  * @return {Schema} a fresh schema
  */
-export func withClasses(s as Schema, lo as bool, up as bool, dig as bool, sym as bool) {
+export func withClasses(s as Schema, lo as bool, up as bool, dig as bool, sym as bool) as Schema {
     def out as Schema init $s;
     $out.lower = $lo;
     $out.upper = $up;
@@ -199,7 +199,7 @@ export func withClasses(s as Schema, lo as bool, up as bool, dig as bool, sym as
  * @return {Schema} a fresh schema
  * @throws {Error} kind "password" on a negative minimum
  */
-export func withMinimums(s as Schema, lo as int, up as int, dig as int, sym as int) {
+export func withMinimums(s as Schema, lo as int, up as int, dig as int, sym as int) as Schema {
     def out as Schema init $s;
     $out.minLower = $lo;
     $out.minUpper = $up;
@@ -215,7 +215,7 @@ export func withMinimums(s as Schema, lo as int, up as int, dig as int, sym as i
  * @param setChars {string} the symbol characters to draw from
  * @return {Schema} a fresh schema
  */
-export func withSymbolSet(s as Schema, setChars as string) {
+export func withSymbolSet(s as Schema, setChars as string) as Schema {
     def out as Schema init $s;
     $out.symbolSet = $setChars;
     return $out;
@@ -226,7 +226,7 @@ export func withSymbolSet(s as Schema, setChars as string) {
  * @param s {Schema} the base schema
  * @return {Schema} a fresh schema
  */
-export func withoutAmbiguous(s as Schema) {
+export func withoutAmbiguous(s as Schema) as Schema {
     def out as Schema init $s;
     $out.excludeAmbiguous = true;
     return $out;
@@ -337,7 +337,7 @@ func countIn(pool as string, pw as string) {
  * @throws {Error} kind "password" if the schema is infeasible (no classes, an
  *   empty required pool, minimums that exceed the length) or maxLength is over 4096
  */
-export func generate(s as Schema) {
+export func generate(s as Schema) as string {
     checkSchema($s);
     if ($s.maxLength > MAX_LENGTH) {
         fail("maxLength over {MAX_LENGTH}");
@@ -401,7 +401,7 @@ export func generate(s as Schema) {
  * @throws {Error} kind "password" on an invalid schema (see `withLength` /
  *   `withMinimums`)
  */
-export func validate(s as Schema, pw as string) {
+export func validate(s as Schema, pw as string) as Report {
     checkSchema($s);
     def reasons as list of string;
     def n as int init len($pw);
@@ -461,7 +461,7 @@ func labelFor(bits as float) {
  * @param pw {string} the password
  * @return {Strength} length, class count, pool size, entropy bits, and a label
  */
-export func complexity(pw as string) {
+export func complexity(pw as string) as Strength {
     def n as int init len($pw);
     def lo as int init countIn(LOWER, $pw);
     def up as int init countIn(UPPER, $pw);

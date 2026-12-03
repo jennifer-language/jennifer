@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Leveled, structured logging. A `log.Logger` carries a minimum level
@@ -62,7 +62,7 @@ export def struct Logger {
  * @return {Logger} the logger
  * @throws {Error} kind "log" on an unknown format or level
  */
-export func new(format as string, level as string) {
+export func new(format as string, level as string) as Logger {
     checkFormat("new", $format);
     checkLevel("new", $level);
     return Logger{level: $level, format: $format, sink: "stdout", target: "", app: "", fields: {}};
@@ -75,7 +75,7 @@ export func new(format as string, level as string) {
  * @return {Logger} the logger
  * @throws {Error} kind "log" on an unknown format or level
  */
-export func toStderr(format as string, level as string) {
+export func toStderr(format as string, level as string) as Logger {
     checkFormat("toStderr", $format);
     checkLevel("toStderr", $level);
     return Logger{level: $level, format: $format, sink: "stderr", target: "", app: "", fields: {}};
@@ -89,7 +89,7 @@ export func toStderr(format as string, level as string) {
  * @return {Logger} the logger
  * @throws {Error} kind "log" on an unknown format or level
  */
-export func toFile(format as string, level as string, path as string) {
+export func toFile(format as string, level as string, path as string) as Logger {
     checkFormat("toFile", $format);
     checkLevel("toFile", $level);
     return Logger{level: $level, format: $format, sink: "file", target: $path, app: "", fields: {}};
@@ -104,7 +104,7 @@ export func toFile(format as string, level as string, path as string) {
  * @return {Logger} the logger
  * @throws {Error} kind "log" on an unknown level
  */
-export func toSyslog(level as string, address as string, app as string) {
+export func toSyslog(level as string, address as string, app as string) as Logger {
     checkLevel("toSyslog", $level);
     return Logger{
         level: $level,
@@ -126,7 +126,7 @@ export func toSyslog(level as string, address as string, app as string) {
  * @param fields {map of string to string} the persistent fields to attach
  * @return {Logger} a new logger with the merged persistent fields
  */
-export func with(logger as Logger, fields as map of string to string) {
+export func with(logger as Logger, fields as map of string to string) as Logger {
     def merged as map of string to string init maps.merge($logger.fields, $fields);
     return Logger{
         level: $logger.level,

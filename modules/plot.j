@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Data plotting to SVG: turn numbers into a self-contained `<svg>` chart string
@@ -57,7 +57,7 @@ export def struct RefLine {
  * @param label {string} an optional caption ("" = none)
  * @return {RefLine} the reference line
  */
-export func hline(value as float, label as string) {
+export func hline(value as float, label as string) as RefLine {
     return RefLine{axis: "y", value: $value, label: $label, color: "", dash: true};
 }
 
@@ -67,7 +67,7 @@ export func hline(value as float, label as string) {
  * @param label {string} an optional caption ("" = none)
  * @return {RefLine} the reference line
  */
-export func vline(value as float, label as string) {
+export func vline(value as float, label as string) as RefLine {
     return RefLine{axis: "x", value: $value, label: $label, color: "", dash: true};
 }
 
@@ -140,7 +140,7 @@ def const MB as int init 46;
  * grouped bars, tooltips on, no data labels, no reference lines.
  * @return {Options} the default options
  */
-export func defaults() {
+export func defaults() as Options {
     return Options{
         width: 640,
         height: 400,
@@ -202,7 +202,7 @@ export def struct Series {
  * @param ys {list of float} the y coordinates
  * @return {Series} the series
  */
-export func series(name as string, xs as list of float, ys as list of float) {
+export func series(name as string, xs as list of float, ys as list of float) as Series {
     return Series{
         name: $name,
         xs: $xs,
@@ -222,7 +222,7 @@ export func series(name as string, xs as list of float, ys as list of float) {
  * @param ys {list of float} the y coordinates
  * @return {Series} the series
  */
-export func points(name as string, xs as list of float, ys as list of float) {
+export func points(name as string, xs as list of float, ys as list of float) as Series {
     return Series{
         name: $name,
         xs: $xs,
@@ -241,7 +241,7 @@ export func points(name as string, xs as list of float, ys as list of float) {
  * @param xs {list of int} the integers
  * @return {list of float} the same values as floats
  */
-export func floats(xs as list of int) {
+export func floats(xs as list of int) as list of float {
     def out as list of float init [];
     for (def x in $xs) {
         $out[] = convert.toFloat($x);
@@ -1019,7 +1019,7 @@ func requireXY(kind as string, xs as list of float, ys as list of float) {
  *   unknown mark / shape), the options are invalid, or a log axis sees a
  *   non-positive value
  */
-export func chart(data as list of Series, opts as Options) {
+export func chart(data as list of Series, opts as Options) as string {
     if (len($data) == 0) {
         throw Error{kind: "plot", message: "plot.chart: no series to plot"};
     }
@@ -1105,7 +1105,7 @@ export func chart(data as list of Series, opts as Options) {
  * @throws {Error} kind "plot" when xs / ys are empty or unequal length, or the
  *   options are invalid
  */
-export func line(xs as list of float, ys as list of float, opts as Options) {
+export func line(xs as list of float, ys as list of float, opts as Options) as string {
     requireXY("line", $xs, $ys);
     def s as Series init Series{
         name: "",
@@ -1129,7 +1129,7 @@ export func line(xs as list of float, ys as list of float, opts as Options) {
  * @throws {Error} kind "plot" when xs / ys are empty or unequal length, or the
  *   options are invalid
  */
-export func scatter(xs as list of float, ys as list of float, opts as Options) {
+export func scatter(xs as list of float, ys as list of float, opts as Options) as string {
     requireXY("scatter", $xs, $ys);
     def s as Series init Series{
         name: "",
@@ -1281,7 +1281,7 @@ func barStacked(
  * @throws {Error} kind "plot" when labels / data are empty, a series length differs,
  *   or the options are invalid
  */
-export func bars(labels as list of string, data as list of Series, opts as Options) {
+export func bars(labels as list of string, data as list of Series, opts as Options) as string {
     if (len($labels) == 0 or len($data) == 0) {
         throw Error{kind: "plot", message: "plot.bars: labels and data must be non-empty"};
     }
@@ -1367,7 +1367,7 @@ export func bars(labels as list of string, data as list of Series, opts as Optio
  * @throws {Error} kind "plot" when labels / values are empty or unequal length, or
  *   the options are invalid
  */
-export func bar(labels as list of string, values as list of float, opts as Options) {
+export func bar(labels as list of string, values as list of float, opts as Options) as string {
     if (len($labels) == 0 or len($labels) != len($values)) {
         throw Error{
             kind: "plot",
@@ -1397,7 +1397,7 @@ export func bar(labels as list of string, values as list of float, opts as Optio
  * @throws {Error} kind "plot" when data is empty, bins is outside 1..10000, or the
  *   options are invalid
  */
-export func histogram(data as list of float, bins as int, opts as Options) {
+export func histogram(data as list of float, bins as int, opts as Options) as string {
     if (len($data) == 0 or $bins < 1 or $bins > MAX_BINS) {
         throw Error{
             kind: "plot",
@@ -1467,7 +1467,7 @@ export func histogram(data as list of float, bins as int, opts as Options) {
  * @param path {string} the destination file path
  * @return {string} the path written
  */
-export func save(svg as string, path as string) {
+export func save(svg as string, path as string) as string {
     fs.writeString($path, $svg);
     return $path;
 }

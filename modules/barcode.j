@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled barcode encoder (QR / Reed-Solomon) plus renderers: its
 # table-building functions legitimately run past the L201 statement-count limit.
@@ -168,7 +168,7 @@ def struct Canvas {
  * and moire trouble; drop `opts.scale` for a more compact image.
  * @return {Options} the defaults
  */
-export func defaults() {
+export func defaults() as Options {
     return Options{
         scale: 8,
         height: 40,
@@ -1542,7 +1542,7 @@ func dmMatrix(data as bytes) {
  * @throws {Error} kind "barcode" on an unknown symbology, an unknown QR EC level,
  * empty 1D data, or invalid data
  */
-export func encode(symbology as string, data as string, opts as Options) {
+export func encode(symbology as string, data as string, opts as Options) as Symbol {
     # A 1D symbol without data is just start / stop patterns that no scanner
     # reads, so an empty payload is refused for every linear symbology.
     if ($data == "" and not ($symbology == "qr" or $symbology == "datamatrix")) {
@@ -2536,7 +2536,7 @@ func code128Patterns() {
  * @param symbol {Symbol} a matrix symbol
  * @return {list of list of bool} the module grid (true = dark)
  */
-export func matrix(symbol as Symbol) {
+export func matrix(symbol as Symbol) as list of list of bool {
     if (not ($symbol.kind == SymbolKind.Matrix)) {
         fail("matrix: not a 2D symbol");
     }
@@ -2548,7 +2548,7 @@ export func matrix(symbol as Symbol) {
  * @param symbol {Symbol} a matrix symbol
  * @return {string} the terminal rendering
  */
-export func terminal(symbol as Symbol) {
+export func terminal(symbol as Symbol) as string {
     if (not ($symbol.kind == SymbolKind.Matrix)) {
         fail("terminal: 1D symbols are better viewed as an image");
     }
@@ -2610,7 +2610,7 @@ func halfBlock(top as bool, bot as bool) {
  * @param opts {Options} scale / quiet / height / colours
  * @return {string} the SVG document
  */
-export func svg(symbol as Symbol, opts as Options) {
+export func svg(symbol as Symbol, opts as Options) as string {
     # Sanitize the caller's colours once, up front, so every downstream fill=""
     # attribute is safe.
     def o as Options init $opts;
@@ -2714,7 +2714,7 @@ func svgRect(x as int, y as int, w as int, h as int, fill as string) {
  * @param opts {Options} scale / quiet / height
  * @return {bytes} the PNG image
  */
-export func png(symbol as Symbol, opts as Options) {
+export func png(symbol as Symbol, opts as Options) as bytes {
     def rows as list of bytes init pixelRows($symbol, $opts);
     def height as int init len($rows);
     def width as int init 0;

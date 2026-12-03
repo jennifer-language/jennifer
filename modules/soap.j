@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * SOAP 1.1 and 1.2 over HTTP: a client that calls an operation and returns its
@@ -366,7 +366,7 @@ func versionOf(ns as string) {
  * @throws {SoapError} kind `"soap"` on an unknown version, or an action with a
  *   quote, backslash or control character
  */
-export func contentType(version as string, action as string) {
+export func contentType(version as string, action as string) as string {
     checkAction($action);
     if (namespaceOf($version) == SOAP11_NS) {
         return "text/xml; charset=utf-8";
@@ -385,7 +385,7 @@ export func contentType(version as string, action as string) {
  * @param soapAction {string} the `SOAPAction` header; "" when absent
  * @return {string} the action; "" for none
  */
-export func requestAction(contentType as string, soapAction as string) {
+export func requestAction(contentType as string, soapAction as string) as string {
     def a as string init strings.trim($soapAction);
     if ($a == "") {
         return actionParam($contentType);
@@ -431,7 +431,7 @@ func actionParam(contentType as string) {
  * @return {string} the document, with an XML declaration
  * @throws {SoapError} kind `"soap"` on an unknown version
  */
-export func envelope(version as string, headers as list of xml.Value, body as list of xml.Value) {
+export func envelope(version as string, headers as list of xml.Value, body as list of xml.Value) as string {
     def ns as string init namespaceOf($version);
     def env as xml.Value init xml.elementNS($ns, "soap:Envelope");
     if (len($headers) > 0) {
@@ -550,7 +550,7 @@ func headerBlocks(header as xml.Value) {
  *   the Envelope or Body, or a `Fault` with other elements beside it
  * @throws {Error} kind `"limit"` for a document past `xml`'s decoding caps
  */
-export func parse(text as string) {
+export func parse(text as string) as Envelope {
     def root as xml.Value init decodeRoot($text);
     def version as string init versionOf(xml.namespace($root));
     if (xml.localName($root) != "Envelope" or $version == "") {
@@ -566,7 +566,7 @@ export func parse(text as string) {
  * @param env {Envelope} the envelope
  * @return {bool} whether its Body holds one `Fault`
  */
-export func isFault(env as Envelope) {
+export func isFault(env as Envelope) as bool {
     if (len($env.body) != 1) {
         return false;
     }
@@ -635,7 +635,7 @@ func detailOf(node as xml.Value) {
  * @throws {SoapError} kind `"soap"` when the envelope is no fault, or a 1.2 fault
  *   lacks its `Code`
  */
-export func parseFault(env as Envelope) {
+export func parseFault(env as Envelope) as Fault {
     if (not isFault($env)) {
         fail("the envelope is not a fault");
     }
@@ -803,7 +803,7 @@ func detailElement(ns as string, detail as string) {
  *   included), a 1.2 code that is not a standard one, or a detail starting
  *   with `<` that is not XML (kind `"limit"` for one past `xml`'s decoding caps)
  */
-export func faultElement(version as string, f as Fault) {
+export func faultElement(version as string, f as Fault) as xml.Value {
     def ns as string init namespaceOf($version);
     def out as xml.Value init xml.elementNS($ns, "soap:Fault");
     if ($version == "1.1") {
@@ -849,7 +849,7 @@ export func faultElement(version as string, f as Fault) {
  * @return {string} the document
  * @throws {SoapError} kind `"soap"` as `faultElement`
  */
-export func faultEnvelope(version as string, f as Fault) {
+export func faultEnvelope(version as string, f as Fault) as string {
     return envelope($version, [], [faultElement($version, $f)]);
 }
 
@@ -872,7 +872,7 @@ export func operation(
     ns as string,
     name as string,
     params as map of string to string,
-    qualified as bool) {
+    qualified as bool) as xml.Value {
     checkNamespace($ns, "an operation's namespace");
     if (not regex.matches(NCNAME_RE, $name)) {
         fail("an operation name is an XML name, got " + shown($name));
@@ -902,7 +902,7 @@ export func operation(
  * @param node {xml.Value} e.g. the result element `call` returns
  * @return {map of string to string} local name to content
  */
-export func values(node as xml.Value) {
+export func values(node as xml.Value) as map of string to string {
     def out as map of string to string init {};
     for (def k in xml.children($node)) {
         def local as string init xml.localName($k);
@@ -928,7 +928,7 @@ export func values(node as xml.Value) {
  * @throws {SoapError} kind `"soap"` on a URL that is not http(s), or carries
  *   credentials (use `withBasicAuth`), a fragment or a control character
  */
-export func connect(endpoint as string) {
+export func connect(endpoint as string) as Client {
     def u as string init strings.trim($endpoint);
     def shape as bool init regex.matches('^https?://[^/\s?#@]+(/[^\s#]*)?$', $u);
     if (not $shape or regex.matches(CONTROL_RE, $u)) {
@@ -956,7 +956,7 @@ export func connect(endpoint as string) {
  * @return {Client} the changed copy
  * @throws {SoapError} kind `"soap"` on another version
  */
-export func withVersion(c as Client, version as string) {
+export func withVersion(c as Client, version as string) as Client {
     namespaceOf($version);
     $c.version = $version;
     return $c;
@@ -974,7 +974,7 @@ export func withVersion(c as Client, version as string) {
  *   character, or a header the client sets itself (`Content-Type`,
  *   `SOAPAction`, `Host`, `Content-Length`, ...)
  */
-export func withHeader(c as Client, name as string, value as string) {
+export func withHeader(c as Client, name as string, value as string) as Client {
     if (not regex.matches("^[A-Za-z0-9-]+$", $name) or regex.matches(CONTROL_RE, $value)) {
         fail("a header is a token name and a one-line value, got " + shown($name));
     }
@@ -1010,7 +1010,7 @@ func withoutHeader(headers as map of string to string, name as string) {
  * @return {Client} the changed copy
  * @throws {SoapError} kind `"soap"` on a `:` in the name or a control character
  */
-export func withBasicAuth(c as Client, user as string, password as string) {
+export func withBasicAuth(c as Client, user as string, password as string) as Client {
     if (strings.contains($user, ":") or regex.matches(CONTROL_RE, $user + $password)) {
         fail("a Basic user name holds no :, and neither holds control characters");
     }
@@ -1029,7 +1029,7 @@ export func withBasicAuth(c as Client, user as string, password as string) {
  * @throws {SoapError} kind `"soap"` on an empty token or one with a space or
  *   control character
  */
-export func withToken(c as Client, token as string) {
+export func withToken(c as Client, token as string) as Client {
     if ($token == "" or regex.matches('[\s\x00-\x1f\x7f]', $token)) {
         fail("a token is not empty and holds no spaces or control characters");
     }
@@ -1054,7 +1054,7 @@ export func withToken(c as Client, token as string) {
  * @throws {SoapError} kind `"soap"` on an empty user name or a control character
  *   in it
  */
-export func withDigestAuth(c as Client, user as string, password as string) {
+export func withDigestAuth(c as Client, user as string, password as string) as Client {
     if ($user == "" or regex.matches(CONTROL_RE, $user)) {
         fail("a Digest user name is not empty and holds no control characters");
     }
@@ -1074,7 +1074,7 @@ export func withDigestAuth(c as Client, user as string, password as string) {
  * @throws {SoapError} kind `"soap"` on a text node or an element without
  *   namespace, which SOAP does not allow as a header block
  */
-export func withSoapHeader(c as Client, block as xml.Value) {
+export func withSoapHeader(c as Client, block as xml.Value) as Client {
     if (xml.typeOf($block) != "element" or xml.namespace($block) == "") {
         fail("a header block is an element in a namespace");
     }
@@ -1089,7 +1089,7 @@ export func withSoapHeader(c as Client, block as xml.Value) {
  * @param pem {bytes} the certificate
  * @return {Client} the changed copy
  */
-export func withCA(c as Client, pem as bytes) {
+export func withCA(c as Client, pem as bytes) as Client {
     $c.tls.caCert = $pem;
     $c.tls.skipVerify = false;
     return $c;
@@ -1102,7 +1102,7 @@ export func withCA(c as Client, pem as bytes) {
  * @param c {Client} the client
  * @return {Client} the changed copy
  */
-export func withSkipVerify(c as Client) {
+export func withSkipVerify(c as Client) as Client {
     $c.tls.skipVerify = true;
     return $c;
 }
@@ -1114,7 +1114,7 @@ export func withSkipVerify(c as Client) {
  * @param ms {int} milliseconds; 0 or less for the default, 30 s
  * @return {Client} the changed copy
  */
-export func withTimeout(c as Client, ms as int) {
+export func withTimeout(c as Client, ms as int) as Client {
     $c.timeoutMs = $ms;
     if ($ms <= 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -1130,7 +1130,7 @@ export func withTimeout(c as Client, ms as int) {
  * @param n {int} bytes; 0 or less for the default, 16 MiB
  * @return {Client} the changed copy
  */
-export func withMaxBytes(c as Client, n as int) {
+export func withMaxBytes(c as Client, n as int) as Client {
     $c.maxBytes = $n;
     if ($n <= 0) {
         $c.maxBytes = DEFAULT_MAX_BYTES;
@@ -1158,7 +1158,7 @@ export func withMaxBytes(c as Client, n as int) {
  *   for an `http://` endpoint on a non-loopback host without
  *   `allowInsecureHttp`
  */
-export func send(c as Client, action as string, body as xml.Value) {
+export func send(c as Client, action as string, body as xml.Value) as Reply {
     # Refuse to send credentials in the clear, before any connection. Digest
     # sends no reusable secret, but a listener can still crack its hash
     # offline, so it counts too.
@@ -1285,7 +1285,7 @@ func hasCredentials(headers as map of string to string) {
  * @throws {SoapError} kind `"soap"` on a fault (`soap: fault CODE: REASON`,
  *   with `isFault` and the parsed `fault`), an empty reply Body, or as `send`
  */
-export func call(c as Client, action as string, body as xml.Value) {
+export func call(c as Client, action as string, body as xml.Value) as xml.Value {
     def r as Reply init send($c, $action, $body);
     if ($r.isFault) {
         throw SoapError{
@@ -1384,7 +1384,7 @@ func mustUnderstand(block as xml.Value, ns as string) {
  * @param handler {func} `func(req as Request)` returning the result element
  * @return {Response} the response to send
  */
-export func handle(body as string, action as string, handler as func) {
+export func handle(body as string, action as string, handler as func) as Response {
     return handleUnderstood($body, $action, $handler, []);
 }
 
@@ -1403,7 +1403,7 @@ export func handleWith(
     body as string,
     action as string,
     handler as func,
-    understood as list of string) {
+    understood as list of string) as Response {
     return handleUnderstood($body, $action, $handler, $understood);
 }
 
@@ -1432,7 +1432,7 @@ export func handleUnderstood(
     body as string,
     action as string,
     handler as func,
-    understood as list of string) {
+    understood as list of string) as Response {
     def root as xml.Value;
     try {
         $root = decodeRoot($body);
@@ -2287,7 +2287,7 @@ func assemble(docs as list of WsdlDoc) {
  * @throws {SoapError} kind `"soap"` as `parseWsdlWith`, and for any `wsdl:import`
  * @throws {Error} kind `"limit"` for a document past `xml`'s decoding caps
  */
-export func parseWsdl(text as string) {
+export func parseWsdl(text as string) as Wsdl {
     def o as WsdlOptions;
     return parseWsdlWith($text, $o);
 }
@@ -2312,7 +2312,7 @@ export func parseWsdl(text as string) {
  * @throws {Error} kind `"limit"` past `maxDocuments` documents or `xml`'s
  *   decoding caps
  */
-export func parseWsdlWith(text as string, o as WsdlOptions) {
+export func parseWsdlWith(text as string, o as WsdlOptions) as Wsdl {
     def maxDocs as int init $o.maxDocuments;
     if ($maxDocs < 0 or $maxDocs > MAX_WSDL_DOCUMENTS) {
         fail("parseWsdlWith: maxDocuments must be 0 to " + convert.toString(MAX_WSDL_DOCUMENTS) +
@@ -2365,7 +2365,7 @@ export func parseWsdlWith(text as string, o as WsdlOptions) {
  * @return {WsdlCall} its address, version and operation
  * @throws {SoapError} kind `"soap"` when no SOAP port offers it
  */
-export func wsdlCall(w as Wsdl, name as string) {
+export func wsdlCall(w as Wsdl, name as string) as WsdlCall {
     return wsdlCallAt($w, "", $name);
 }
 
@@ -2380,7 +2380,7 @@ export func wsdlCall(w as Wsdl, name as string) {
  * @throws {SoapError} kind `"soap"` on an unknown port, or when no matching port
  *   offers the operation
  */
-export func wsdlCallAt(w as Wsdl, port as string, name as string) {
+export func wsdlCallAt(w as Wsdl, port as string, name as string) as WsdlCall {
     # Each binding is looked up once by key and searched once, however many
     # ports share it: a lookup is linear in the description's size.
     def index as map of string to int init {};
@@ -2430,7 +2430,7 @@ export func wsdlCallAt(w as Wsdl, port as string, name as string) {
  * @return {WsdlCall} the address, the binding's version and the operation
  * @throws {SoapError} kind `"soap"` when no SOAP binding has the operation
  */
-export func wsdlCallTo(w as Wsdl, address as string, name as string) {
+export func wsdlCallTo(w as Wsdl, address as string, name as string) as WsdlCall {
     for (def b in 0..len($w.bindings)) {
         def o as int init operationIndex($w, $b, $name);
         if ($o >= 0) {
@@ -2477,7 +2477,7 @@ func emptyOperation() {
  * @return {Client} `connect` to the address, with `withVersion`
  * @throws {SoapError} kind `"soap"` as `connect`
  */
-export func wsdlConnect(target as WsdlCall) {
+export func wsdlConnect(target as WsdlCall) as Client {
     return withVersion(connect($target.address), $target.version);
 }
 
@@ -2494,7 +2494,7 @@ export func wsdlConnect(target as WsdlCall) {
  *   without a namespace, a document operation whose input is not one element
  *   part, or a parameter `operation` refuses
  */
-export func wsdlRequest(target as WsdlCall, params as map of string to string) {
+export func wsdlRequest(target as WsdlCall, params as map of string to string) as xml.Value {
     def o as WsdlOperation init $target.operation;
     if ($o.bodyUse == "encoded") {
         fail("operation " + $o.name + " uses SOAP encoding, which the module does not write");

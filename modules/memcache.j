@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -356,7 +356,7 @@ func fetchValues(session as Session, verb as string, keys as list of string, wit
  * @param opts {Options} the connection settings
  * @return {Session} the open session
  */
-export func connect(opts as Options) {
+export func connect(opts as Options) as Session {
     def addr as string init "{$opts.host}:{$opts.port}";
     return Session{
         conn: net.connectWith($addr, net.ConnectOptions{timeoutMs: DEFAULT_TIMEOUT_MS}),
@@ -408,7 +408,7 @@ export func setBytes(session as Session, key as string, value as bytes, exptime 
  * @return {bool} whether it was stored (false when the key already exists)
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func add(session as Session, key as string, value as string, exptime as int) {
+export func add(session as Session, key as string, value as string, exptime as int) as bool {
     def r as string init store($session, "add", $key, $value, $exptime);
     match ($r) {
         when "STORED" { return true; }
@@ -423,7 +423,7 @@ export func add(session as Session, key as string, value as string, exptime as i
  * @param key {string} the key to read
  * @return {string} the value, or "" when absent / expired
  */
-export func get(session as Session, key as string) {
+export func get(session as Session, key as string) as string {
     def items as list of RawItem init fetchValues($session, "get", [$key], false);
     if (len($items) == 0) {
         return "";
@@ -439,7 +439,7 @@ export func get(session as Session, key as string) {
  * @param key {string} the key to read
  * @return {bytes} the value, or empty bytes when absent / expired
  */
-export func getBytes(session as Session, key as string) {
+export func getBytes(session as Session, key as string) as bytes {
     def items as list of RawItem init fetchValues($session, "get", [$key], false);
     if (len($items) == 0) {
         return emptyBytes();
@@ -455,7 +455,7 @@ export func getBytes(session as Session, key as string) {
  * @param keys {list of string} the keys to read
  * @return {map of string to string} the found key -> value pairs
  */
-export func getMulti(session as Session, keys as list of string) {
+export func getMulti(session as Session, keys as list of string) as map of string to string {
     def out as map of string to string init {};
     for (def item in fetchValues($session, "get", $keys, false)) {
         $out[$item.key] = encoding.decode("utf-8", $item.value);
@@ -472,7 +472,7 @@ export func getMulti(session as Session, keys as list of string) {
  * @param key {string} the key to read
  * @return {Item} the value, CAS token, and found flag
  */
-export func gets(session as Session, key as string) {
+export func gets(session as Session, key as string) as Item {
     def items as list of RawItem init fetchValues($session, "gets", [$key], true);
     if (len($items) == 0) {
         return Item{value: "", cas: 0, found: false};
@@ -494,7 +494,7 @@ export func gets(session as Session, key as string) {
  * @return {string} "stored", "exists", or "not_found"
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func cas(session as Session, key as string, value as string, exptime as int, casId as int) {
+export func cas(session as Session, key as string, value as string, exptime as int, casId as int) as string {
     def r as string init storeBytes(
         $session,
         "cas",
@@ -517,7 +517,7 @@ export func cas(session as Session, key as string, value as string, exptime as i
  * @return {bool} whether the key existed
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func delete(session as Session, key as string) {
+export func delete(session as Session, key as string) as bool {
     checkKey($key);
     writeCmd($session, "delete " + $key + "\r\n");
     def r as Line init recvLine($session, emptyBytes());
@@ -537,7 +537,7 @@ export func delete(session as Session, key as string) {
  * @return {bool} whether the key existed
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func touch(session as Session, key as string, exptime as int) {
+export func touch(session as Session, key as string, exptime as int) as bool {
     checkKey($key);
     writeCmd($session, "touch {$key} {$exptime}\r\n");
     def r as Line init recvLine($session, emptyBytes());
@@ -569,7 +569,7 @@ func counter(session as Session, verb as string, key as string, delta as int) {
  * @param delta {int} the amount to add
  * @return {int} the new value, or -1 when the key is absent
  */
-export func incr(session as Session, key as string, delta as int) {
+export func incr(session as Session, key as string, delta as int) as int {
     return counter($session, "incr", $key, $delta);
 }
 
@@ -580,7 +580,7 @@ export func incr(session as Session, key as string, delta as int) {
  * @param delta {int} the amount to subtract
  * @return {int} the new value, or -1 when the key is absent
  */
-export func decr(session as Session, key as string, delta as int) {
+export func decr(session as Session, key as string, delta as int) as int {
     return counter($session, "decr", $key, $delta);
 }
 
@@ -604,7 +604,7 @@ export func quit(session as Session) {
  * @param session {Session} the open session
  * @return {kvstore.Store} a memcache-backed store
  */
-export func kvStore(session as Session) {
+export func kvStore(session as Session) as kvstore.Store {
     return kvstore.remoteStore(kvstore.Backend{
         name: "memcache",
         conn: $session.conn,

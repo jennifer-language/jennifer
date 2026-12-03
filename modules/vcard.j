@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Build and parse vCard (RFC 6350, vCard 4.0): a `Card` of contact fields
@@ -126,7 +126,7 @@ export def struct Address {
  * @param formattedName {string} the display name
  * @return {Card} the card
  */
-export func card(formattedName as string) {
+export func card(formattedName as string) as Card {
     def emails as list of Typed init [];
     def phones as list of Typed init [];
     def addrs as list of Address init [];
@@ -161,7 +161,7 @@ export func card(formattedName as string) {
  * @param given {string} the given (first) name
  * @return {Card} a fresh card with the name set
  */
-export func withName(c as Card, family as string, given as string) {
+export func withName(c as Card, family as string, given as string) as Card {
     $c.family = $family;
     $c.given = $given;
     return $c;
@@ -184,7 +184,7 @@ export func withFullName(
     given as string,
     additional as string,
     prefixes as string,
-    suffixes as string) {
+    suffixes as string) as Card {
     $c.family = $family;
     $c.given = $given;
     $c.additional = $additional;
@@ -200,7 +200,7 @@ export func withFullName(
  * @param title {string} the job title
  * @return {Card} a fresh card with the org / title set
  */
-export func withOrg(c as Card, organization as string, title as string) {
+export func withOrg(c as Card, organization as string, title as string) as Card {
     $c.organization = $organization;
     $c.title = $title;
     return $c;
@@ -212,7 +212,7 @@ export func withOrg(c as Card, organization as string, title as string) {
  * @param email {string} the email address
  * @return {Card} a fresh card with the email added
  */
-export func addEmail(c as Card, email as string) {
+export func addEmail(c as Card, email as string) as Card {
     return addEmailTyped($c, $email, "");
 }
 
@@ -223,7 +223,7 @@ export func addEmail(c as Card, email as string) {
  * @param type {string} the `TYPE` (e.g. "work" / "home"; "" for none)
  * @return {Card} a fresh card with the email added
  */
-export func addEmailTyped(c as Card, email as string, type as string) {
+export func addEmailTyped(c as Card, email as string, type as string) as Card {
     $c.emails[] = Typed{value: $email, type: $type};
     return $c;
 }
@@ -234,7 +234,7 @@ export func addEmailTyped(c as Card, email as string, type as string) {
  * @param phone {string} the phone number
  * @return {Card} a fresh card with the phone added
  */
-export func addPhone(c as Card, phone as string) {
+export func addPhone(c as Card, phone as string) as Card {
     return addPhoneTyped($c, $phone, "");
 }
 
@@ -245,7 +245,7 @@ export func addPhone(c as Card, phone as string) {
  * @param type {string} the `TYPE` (e.g. "work" / "home" / "cell"; "" for none)
  * @return {Card} a fresh card with the phone added
  */
-export func addPhoneTyped(c as Card, phone as string, type as string) {
+export func addPhoneTyped(c as Card, phone as string, type as string) as Card {
     $c.phones[] = Typed{value: $phone, type: $type};
     return $c;
 }
@@ -264,7 +264,7 @@ export func address(
     locality as string,
     region as string,
     postalCode as string,
-    country as string) {
+    country as string) as Address {
     return addressTyped($street, $locality, $region, $postalCode, $country, "");
 }
 
@@ -284,7 +284,7 @@ export func addressTyped(
     region as string,
     postalCode as string,
     country as string,
-    type as string) {
+    type as string) as Address {
     return Address{
         street: $street,
         locality: $locality,
@@ -301,7 +301,7 @@ export func addressTyped(
  * @param a {Address} the address
  * @return {Card} a fresh card with the address added
  */
-export func addAddress(c as Card, a as Address) {
+export func addAddress(c as Card, a as Address) as Card {
     $c.addresses[] = $a;
     return $c;
 }
@@ -312,7 +312,7 @@ export func addAddress(c as Card, a as Address) {
  * @param url {string} the URL
  * @return {Card} a fresh card with the URL set
  */
-export func withUrl(c as Card, url as string) {
+export func withUrl(c as Card, url as string) as Card {
     $c.url = $url;
     return $c;
 }
@@ -323,7 +323,7 @@ export func withUrl(c as Card, url as string) {
  * @param note {string} the note text
  * @return {Card} a fresh card with the note set
  */
-export func withNote(c as Card, note as string) {
+export func withNote(c as Card, note as string) as Card {
     $c.note = $note;
     return $c;
 }
@@ -334,7 +334,7 @@ export func withNote(c as Card, note as string) {
  * @param nickname {string} the nickname
  * @return {Card} a fresh card with the nickname set
  */
-export func withNickname(c as Card, nickname as string) {
+export func withNickname(c as Card, nickname as string) as Card {
     $c.nickname = $nickname;
     return $c;
 }
@@ -346,7 +346,7 @@ export func withNickname(c as Card, nickname as string) {
  * @param bday {string} the birthday value
  * @return {Card} a fresh card with the birthday set
  */
-export func withBday(c as Card, bday as string) {
+export func withBday(c as Card, bday as string) as Card {
     $c.bday = $bday;
     return $c;
 }
@@ -357,7 +357,7 @@ export func withBday(c as Card, bday as string) {
  * @param photo {string} the photo URI
  * @return {Card} a fresh card with the photo set
  */
-export func withPhoto(c as Card, photo as string) {
+export func withPhoto(c as Card, photo as string) as Card {
     $c.photo = $photo;
     return $c;
 }
@@ -368,7 +368,7 @@ export func withPhoto(c as Card, photo as string) {
  * @param category {string} the category tag
  * @return {Card} a fresh card with the category added
  */
-export func addCategory(c as Card, category as string) {
+export func addCategory(c as Card, category as string) as Card {
     $c.categories[] = $category;
     return $c;
 }
@@ -561,7 +561,7 @@ func encodeLines(c as Card) {
  * @param c {Card} the card to encode
  * @return {string} the vCard text
  */
-export func encode(c as Card) {
+export func encode(c as Card) as string {
     return strings.join(encodeLines($c), "\r\n") + "\r\n";
 }
 
@@ -570,7 +570,7 @@ export func encode(c as Card) {
  * @param cards {list of Card} the cards to encode
  * @return {string} the vCard text
  */
-export func encodeAll(cards as list of Card) {
+export func encodeAll(cards as list of Card) as string {
     def lines as list of string init [];
     for (def c in $cards) {
         for (def ln in encodeLines($c)) {
@@ -781,7 +781,7 @@ func applyProperty(c as Card, name as string, nameSection as string, value as st
  *     `BEGIN`, a line without a `:`, an unknown `VERSION`, a 3.0 / 4.0 card
  *     without `FN`, or a bad quoted-printable value
  */
-export func parse(text as string) {
+export func parse(text as string) as list of Card {
     def cards as list of Card init [];
     def inCard as bool init false;
     def beginLine as int init 0;

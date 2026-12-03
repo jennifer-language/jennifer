@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * The SASL authentication mechanisms shared by the mail clients (`smtp` / `pop`
@@ -47,7 +47,7 @@ func baseEncode(s as string) {
  * @param pass {string} the login password
  * @return {string} the base64-encoded PLAIN token
  */
-export func plain(user as string, pass as string) {
+export func plain(user as string, pass as string) as string {
     return baseEncode("\0" + $user + "\0" + $pass);
 }
 
@@ -56,7 +56,7 @@ export func plain(user as string, pass as string) {
  * @param user {string} the login username
  * @return {string} the base64-encoded username
  */
-export func loginUser(user as string) {
+export func loginUser(user as string) as string {
     return baseEncode($user);
 }
 
@@ -65,7 +65,7 @@ export func loginUser(user as string) {
  * @param pass {string} the login password
  * @return {string} the base64-encoded password
  */
-export func loginPass(pass as string) {
+export func loginPass(pass as string) as string {
     return baseEncode($pass);
 }
 
@@ -77,7 +77,7 @@ export func loginPass(pass as string) {
  * @param token {string} the OAuth2 bearer access token
  * @return {string} the base64-encoded XOAUTH2 response
  */
-export func bearer(user as string, token as string) {
+export func bearer(user as string, token as string) as string {
     def sep as string init "\u0001"; # the SASL control-A separator
     def raw as string init "user=" + $user + $sep + "auth=Bearer " + $token + $sep + $sep;
     return baseEncode($raw);
@@ -105,7 +105,7 @@ func hasMech(mechs as list of string, name as string) {
  * @param advertised {list of string} the mechanism names the server advertises (any case)
  * @return {string} the chosen auth token, or "" for the protocol default
  */
-export func negotiate(advertised as list of string) {
+export func negotiate(advertised as list of string) as string {
     if (hasMech($advertised, "SCRAM-SHA-256")) {
         return "scram-sha-256";
     }
@@ -130,7 +130,7 @@ export func negotiate(advertised as list of string) {
  * @param challenge {string} the server's base64-encoded challenge
  * @return {string} the base64-encoded CRAM-MD5 response
  */
-export func cram(user as string, pass as string, challenge as string) {
+export func cram(user as string, pass as string, challenge as string) as string {
     def raw as bytes init encoding.fromText("base64", $challenge);
     def mac as bytes init hash.hmac("md5", $raw, encoding.encode("utf-8", $pass));
     return baseEncode($user + " " + encoding.toText("hex", $mac));
@@ -234,7 +234,7 @@ func scramStartNonce(algo as string, user as string, nonce as string) {
  * @return {Scram} the exchange state; pass it to scramClientFirst
  * @throws {Error} kind "sasl" on an unknown algorithm
  */
-export func scramStart(algo as string, user as string) {
+export func scramStart(algo as string, user as string) as Scram {
     return scramStartNonce($algo, $user, encoding.toText("base64", crypto.randBytes(18)));
 }
 
@@ -243,7 +243,7 @@ export func scramStart(algo as string, user as string) {
  * @param s {Scram} the exchange state from scramStart
  * @return {string} the base64-encoded client-first message
  */
-export func scramClientFirst(s as Scram) {
+export func scramClientFirst(s as Scram) as string {
     return baseEncode("n,," + $s.clientFirstBare);
 }
 
@@ -261,7 +261,7 @@ export func scramClientFirst(s as Scram) {
  *   count is not 4096..1000000 (RFC 7677's floor; the cap stops a hostile server
  *   stalling the client)
  */
-export func scramClientFinal(s as Scram, serverFirst as string, password as string) {
+export func scramClientFinal(s as Scram, serverFirst as string, password as string) as Scram {
     def sf as string init baseDecode($serverFirst);
     # RFC 5802 5.1: "m" is reserved for a mandatory extension the client does
     # not understand, so it must fail the exchange.
@@ -321,7 +321,7 @@ export func scramClientFinal(s as Scram, serverFirst as string, password as stri
  * @param s {Scram} the state returned by scramClientFinal
  * @return {string} the base64-encoded client-final message
  */
-export func scramFinalToken(s as Scram) {
+export func scramFinalToken(s as Scram) as string {
     return baseEncode($s.clientFinal);
 }
 
@@ -333,7 +333,7 @@ export func scramFinalToken(s as Scram) {
  * @param serverFinal {string} the base64 server-final message
  * @return {bool} true if the server signature verifies
  */
-export func scramVerify(s as Scram, serverFinal as string) {
+export func scramVerify(s as Scram, serverFinal as string) as bool {
     if ($s.serverSig == "") {
         return false;
     }

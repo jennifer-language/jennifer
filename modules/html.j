@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Build an HTML element tree and render it to a correctly escaped HTML5 string.
@@ -99,7 +99,7 @@ def const VOID as list of string init [
  * @throws {Error} kind "html" when the tag name does not match `[A-Za-z][A-Za-z0-9-]*`; the message
  *   quotes it with control characters escaped
  */
-export func element(tag as string, attrs as list of Attr, children as list of Node) {
+export func element(tag as string, attrs as list of Attr, children as list of Node) as Node {
     checkName($tag, "tag");
     return Node{kind: NodeKind.Element, tag: $tag, attrs: $attrs, children: $children, text: ""};
 }
@@ -109,7 +109,7 @@ export func element(tag as string, attrs as list of Attr, children as list of No
  * @param s {string} the text content
  * @return {Node} the text node
  */
-export func text(s as string) {
+export func text(s as string) as Node {
     return Node{kind: NodeKind.Text, tag: "", attrs: [], children: [], text: $s};
 }
 
@@ -119,7 +119,7 @@ export func text(s as string) {
  * @param s {string} the verbatim markup
  * @return {Node} the raw node
  */
-export func raw(s as string) {
+export func raw(s as string) as Node {
     return Node{kind: NodeKind.Raw, tag: "", attrs: [], children: [], text: $s};
 }
 
@@ -131,7 +131,7 @@ export func raw(s as string) {
  * @throws {Error} kind "html" when the attribute name does not match `[A-Za-z][A-Za-z0-9-]*`; the
  *   message quotes it with control characters escaped
  */
-export func attr(name as string, value as string) {
+export func attr(name as string, value as string) as Attr {
     checkName($name, "attribute");
     return Attr{name: $name, value: $value, boolean: false};
 }
@@ -146,7 +146,7 @@ export func attr(name as string, value as string) {
  * @throws {Error} kind "html" when the attribute name does not match `[A-Za-z][A-Za-z0-9-]*`; the
  *   message quotes it with control characters escaped
  */
-export func boolAttr(name as string) {
+export func boolAttr(name as string) as Attr {
     checkName($name, "attribute");
     return Attr{name: $name, value: "", boolean: true};
 }
@@ -162,7 +162,7 @@ export func boolAttr(name as string) {
  * @param s {string} the string to escape
  * @return {string} the escaped string
  */
-export func escape(s as string) {
+export func escape(s as string) as string {
     def out as string init escapeText($s);
     $out = strings.replace($out, '"', "&quot;");
     return strings.replace($out, "'", "&#39;");
@@ -275,7 +275,7 @@ func checkName(name as string, what as string) {
  * @param url {string} the URL to check
  * @return {string} the URL if its scheme is allowed, else `"#"`
  */
-export func safeUrl(url as string) {
+export func safeUrl(url as string) as string {
     # Drop whitespace / control characters (codepoint <= 32) before reading the
     # scheme so "java\tscript:" is still caught, then split by rune (not byte): a
     # non-ASCII URL must not error, and the scheme we test for is ASCII anyway.
@@ -393,7 +393,7 @@ func renderAllMode(nodes as list of Node, xhtml as bool) {
  * @throws {Error} kind "html" for a tag or attribute name that would break out of the tag; the
  *   message quotes it with control characters escaped
  */
-export func render(node as Node) {
+export func render(node as Node) as string {
     return renderNode($node, false);
 }
 
@@ -407,7 +407,7 @@ export func render(node as Node) {
  * @throws {Error} kind "html" for a tag or attribute name that would break out of the tag; the
  *   message quotes it with control characters escaped
  */
-export func renderXhtml(node as Node) {
+export func renderXhtml(node as Node) as string {
     return renderNode($node, true);
 }
 
@@ -418,7 +418,7 @@ export func renderXhtml(node as Node) {
  * @throws {Error} kind "html" for a tag or attribute name that would break out of the tag; the
  *   message quotes it with control characters escaped
  */
-export func renderAll(nodes as list of Node) {
+export func renderAll(nodes as list of Node) as string {
     return renderAllMode($nodes, false);
 }
 
@@ -429,7 +429,7 @@ export func renderAll(nodes as list of Node) {
  * @throws {Error} kind "html" for a tag or attribute name that would break out of the tag; the
  *   message quotes it with control characters escaped
  */
-export func renderAllXhtml(nodes as list of Node) {
+export func renderAllXhtml(nodes as list of Node) as string {
     return renderAllMode($nodes, true);
 }
 
@@ -543,7 +543,7 @@ func isVoidTag(tag as string) {
  * @param s {string} the text to decode
  * @return {string} the decoded text
  */
-export func unescape(s as string) {
+export func unescape(s as string) as string {
     if (not strings.contains($s, "&")) {
         return $s;
     }
@@ -687,7 +687,7 @@ func quickStartTag(seg as string, next as int) {
  * @return {Node} the `#root` element containing the parsed top-level nodes
  * @throws {Error} kind "limit" if the document exceeds the depth or node budget
  */
-export func parse(src as string) {
+export func parse(src as string) as Node {
     # The tokenizer works on rune positions in src: a text run, a tag's extent
     # and a comment's end are found with strings.indexOf from the current
     # position, and every piece is a slice of src. The scan only moves forward,
@@ -927,7 +927,7 @@ export func parse(src as string) {
  * @param name {string} the attribute name
  * @return {string} the attribute value, or ""
  */
-export func attrOf(node as Node, name as string) {
+export func attrOf(node as Node, name as string) as string {
     for (def a in $node.attrs) {
         if ($a.name == $name) {
             return $a.value;
@@ -942,7 +942,7 @@ export func attrOf(node as Node, name as string) {
  * @param name {string} the attribute name
  * @return {bool} true if present
  */
-export func hasAttr(node as Node, name as string) {
+export func hasAttr(node as Node, name as string) as bool {
     for (def a in $node.attrs) {
         if ($a.name == $name) {
             return true;
@@ -983,7 +983,7 @@ func parseSteps(selector as string) {
  * @param selector {string} the selector path (e.g. "body/ul/li")
  * @return {list of Node} the matching element nodes (empty if none)
  */
-export func findAll(node as Node, selector as string) {
+export func findAll(node as Node, selector as string) as list of Node {
     def frontier as list of Node init [$node];
     for (def step in parseSteps($selector)) {
         def next as list of Node init [];
@@ -1011,7 +1011,7 @@ export func findAll(node as Node, selector as string) {
  * @param selector {string} the selector path
  * @return {Node} the first match, or an empty element node
  */
-export func get(node as Node, selector as string) {
+export func get(node as Node, selector as string) as Node {
     def all as list of Node init findAll($node, $selector);
     if (len($all) > 0) {
         return $all[0];
@@ -1025,6 +1025,6 @@ export func get(node as Node, selector as string) {
  * @param selector {string} the selector path
  * @return {bool} true if at least one element matches
  */
-export func has(node as Node, selector as string) {
+export func has(node as Node, selector as string) as bool {
     return len(findAll($node, $selector)) > 0;
 }

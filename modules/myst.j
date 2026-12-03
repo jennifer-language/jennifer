@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A MyST reader: its line pre-pass and directive dispatcher legitimately run
 # past the L201 statement-count limit. Every other lint check stays active.
@@ -973,7 +973,7 @@ func defaultOptions() {
  * @param src {string} the MyST source
  * @return {doctree.Node} the document root node
  */
-export func parse(src as string) {
+export func parse(src as string) as doctree.Node {
     return run($src, defaultOptions()).doc;
 }
 
@@ -984,7 +984,7 @@ export func parse(src as string) {
  * @return {doctree.Node} the document root node
  * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
  */
-export func parseWith(src as string, opts as Options) {
+export func parseWith(src as string, opts as Options) as doctree.Node {
     return run($src, $opts).doc;
 }
 
@@ -995,7 +995,7 @@ export func parseWith(src as string, opts as Options) {
  * @param src {string} the MyST source
  * @return {list of Diagnostic} the problems found
  */
-export func check(src as string) {
+export func check(src as string) as list of Diagnostic {
     return run($src, defaultOptions()).diags;
 }
 
@@ -1005,7 +1005,7 @@ export func check(src as string) {
  * @param src {string} the MyST source
  * @return {string} the rendered HTML
  */
-export func toHtml(src as string) {
+export func toHtml(src as string) as string {
     return doctree.render("html", parse($src));
 }
 
@@ -1014,7 +1014,7 @@ export func toHtml(src as string) {
  * @param src {string} the MyST source
  * @return {string} the rendered XHTML
  */
-export func toXhtml(src as string) {
+export func toXhtml(src as string) as string {
     return doctree.render("xhtml", parse($src));
 }
 
@@ -1025,7 +1025,7 @@ export func toXhtml(src as string) {
  * @return {string} the rendered HTML
  * @throws {Error} kind `"myst"` on the first problem when `opts.strict` is set
  */
-export func toHtmlWith(src as string, opts as Options) {
+export func toHtmlWith(src as string, opts as Options) as string {
     def html as doctree.HtmlOptions;
     $html.allowRawHtml = $opts.allowRawHtml;
     return doctree.renderHtml(parseWith($src, $opts), $html);
@@ -1036,7 +1036,7 @@ export func toHtmlWith(src as string, opts as Options) {
  * @param src {string} the MyST source
  * @return {string} the rendered text, with ANSI styling
  */
-export func toAnsi(src as string) {
+export func toAnsi(src as string) as string {
     return doctree.render("ansi", parse($src));
 }
 
@@ -1046,7 +1046,7 @@ export func toAnsi(src as string) {
  * @param src {string} the MyST source
  * @return {string} the front matter's YAML text
  */
-export func frontMatter(src as string) {
+export func frontMatter(src as string) as string {
     def lines as list of string init strings.split(strings.replace($src, "\r\n", "\n"), "\n");
     def end as int init frontMatterEnd($lines);
     if ($end < 0) {

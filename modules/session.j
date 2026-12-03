@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Server-side sessions over a selectable key/value backend. A session is a
@@ -102,7 +102,7 @@ func decodeData(blob as string) {
  * @return {string} the new session ID
  * @throws {Error} kind "session" if ttlSec is < 1
  */
-export func create(store as kvstore.Store, ttlSec as int) {
+export func create(store as kvstore.Store, ttlSec as int) as string {
     checkTtl($ttlSec);
     def id as string init uuid.v4();
     kvstore.set($store, storeKey($id), encodeData(json.map()), $ttlSec);
@@ -116,7 +116,7 @@ export func create(store as kvstore.Store, ttlSec as int) {
  * @param id {string} the session ID
  * @return {json.Value} the session data (an empty object if absent or expired)
  */
-export func load(store as kvstore.Store, id as string) {
+export func load(store as kvstore.Store, id as string) as json.Value {
     return decodeData(kvstore.get($store, storeKey($id)));
 }
 
@@ -127,7 +127,7 @@ export func load(store as kvstore.Store, id as string) {
  * @param id {string} the session ID
  * @return {bool} true when the session exists
  */
-export func exists(store as kvstore.Store, id as string) {
+export func exists(store as kvstore.Store, id as string) as bool {
     return len(kvstore.get($store, storeKey($id))) > 0;
 }
 
@@ -141,7 +141,7 @@ export func exists(store as kvstore.Store, id as string) {
  * @return {string} the new session ID
  * @throws {Error} kind "session" if ttlSec is < 1
  */
-export func rotate(store as kvstore.Store, id as string, ttlSec as int) {
+export func rotate(store as kvstore.Store, id as string, ttlSec as int) as string {
     checkTtl($ttlSec);
     def blob as string init kvstore.get($store, storeKey($id));
     if (len($blob) == 0) {
@@ -170,7 +170,7 @@ export func rotate(store as kvstore.Store, id as string, ttlSec as int) {
  * @return {bool} true when written, false when the session no longer exists
  * @throws {Error} kind "session" if ttlSec is < 1
  */
-export func save(store as kvstore.Store, id as string, data as json.Value, ttlSec as int) {
+export func save(store as kvstore.Store, id as string, data as json.Value, ttlSec as int) as bool {
     checkTtl($ttlSec);
     def key as string init storeKey($id);
     def blob as string init encodeData($data);
@@ -189,7 +189,7 @@ export func save(store as kvstore.Store, id as string, data as json.Value, ttlSe
  * @return {bool} true when the session still existed
  * @throws {Error} kind "session" if ttlSec is < 1
  */
-export func touch(store as kvstore.Store, id as string, ttlSec as int) {
+export func touch(store as kvstore.Store, id as string, ttlSec as int) as bool {
     checkTtl($ttlSec);
     return kvstore.touch($store, storeKey($id), $ttlSec);
 }
@@ -200,6 +200,6 @@ export func touch(store as kvstore.Store, id as string, ttlSec as int) {
  * @param id {string} the session ID
  * @return {bool} true when the session existed
  */
-export func destroy(store as kvstore.Store, id as string) {
+export func destroy(store as kvstore.Store, id as string) as bool {
     return kvstore.delete($store, storeKey($id));
 }

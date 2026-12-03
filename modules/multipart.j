@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Build and parse `multipart/form-data` bodies (RFC 7578) - the file-upload
@@ -75,7 +75,7 @@ def const MAX_PARTS as int init 1000;
  * @param value {string} the field value
  * @return {Part} the part
  */
-export func field(name as string, value as string) {
+export func field(name as string, value as string) as Part {
     return Part{name: $name, filename: "", contentType: "", data: encoding.encode("utf-8", $value)};
 }
 
@@ -87,7 +87,7 @@ export func field(name as string, value as string) {
  * @param data {bytes} the file content
  * @return {Part} the part
  */
-export func file(name as string, filename as string, contentType as string, data as bytes) {
+export func file(name as string, filename as string, contentType as string, data as bytes) as Part {
     return Part{name: $name, filename: $filename, contentType: $contentType, data: $data};
 }
 
@@ -96,7 +96,7 @@ export func file(name as string, filename as string, contentType as string, data
  * @param p {Part} the part
  * @return {string} the decoded body
  */
-export func text(p as Part) {
+export func text(p as Part) as string {
     return encoding.decode("utf-8", $p.data);
 }
 
@@ -105,7 +105,7 @@ export func text(p as Part) {
  * @param p {Part} the part
  * @return {bool} true if the part carries a filename
  */
-export func isFile(p as Part) {
+export func isFile(p as Part) as bool {
     return len($p.filename) > 0;
 }
 
@@ -154,7 +154,7 @@ func stripLines(s as string) {
  * @example
  * def form as multipart.Built init multipart.buildBoundary($parts, "----Fixed");
  */
-export func buildBoundary(parts as list of Part, boundary as string) {
+export func buildBoundary(parts as list of Part, boundary as string) as Built {
     # RFC 2046 5.1.1: 1-70 characters from a safe set, not ending in a space. A
     # CR / LF or quote would corrupt the Content-Type header.
     if (not regex.matches(BOUNDARY_RE, $boundary)) {
@@ -207,7 +207,7 @@ export func buildBoundary(parts as list of Part, boundary as string) {
  * @throws {Error} kind `"multipart"` as buildBoundary
  * @deprecated use `multipart.buildBoundary`; removed in 0.30.0
  */
-export func buildWith(parts as list of Part, boundary as string) {
+export func buildWith(parts as list of Part, boundary as string) as Built {
     return buildBoundary($parts, $boundary);
 }
 
@@ -216,7 +216,7 @@ export func buildWith(parts as list of Part, boundary as string) {
  * @param parts {list of Part} the parts
  * @return {Built} the Content-Type and encoded body
  */
-export func build(parts as list of Part) {
+export func build(parts as list of Part) as Built {
     return buildBoundary($parts, generateBoundary());
 }
 
@@ -325,7 +325,7 @@ func extractHeader(headers as string, name as string) {
  *   "limit" past 1000 parts, a part header over 16 KiB, or a name / filename
  *   over 1 KiB
  */
-export func parse(contentType as string, body as bytes) {
+export func parse(contentType as string, body as bytes) as list of Part {
     def raw as list of encoding.FormPart init [];
     try {
         $raw = encoding.parseMultipart($contentType, $body);

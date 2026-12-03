@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -512,7 +512,7 @@ func readFrame(socket as net.Conn) {
  * @return {Conn} the open connection
  * @throws {Error} kind "websocket" on a failed handshake
  */
-export func connect(url as string) {
+export func connect(url as string) as Conn {
     def o as Options;
     return connectWith($url, $o);
 }
@@ -521,7 +521,7 @@ export func connect(url as string) {
  * The zero `Options`: what `connect` does. Set fields on the result.
  * @return {Options} the default options
  */
-export func defaultOptions() {
+export func defaultOptions() as Options {
     def o as Options;
     return $o;
 }
@@ -536,7 +536,7 @@ export func defaultOptions() {
  * @return {Conn} the open connection
  * @throws {Error} kind "websocket" on a bad URL or option, or a failed handshake
  */
-export func connectWith(url as string, options as Options) {
+export func connectWith(url as string, options as Options) as Conn {
     if ($options.timeoutMs < 0) {
         fail("Options.timeoutMs must be >= 0 (0 = the 30000 default, math.MAX_INT = none), " +
             "got " + convert.toString($options.timeoutMs));
@@ -583,7 +583,7 @@ export func connectWith(url as string, options as Options) {
  * @throws {Error} kind "websocket" as connectWith
  * @deprecated use `websocket.connectWith`; removed in 0.30.0
  */
-export func connectOptions(url as string, options as Options) {
+export func connectOptions(url as string, options as Options) as Conn {
     return connectWith($url, $options);
 }
 
@@ -629,7 +629,7 @@ export func ping(c as Conn) {
  * @return {Message} the next message
  * @throws {Error} kind "websocket" on a protocol error, "closed" for a connection dropped mid-frame
  */
-export func receive(c as Conn) {
+export func receive(c as Conn) as Message {
     net.setReadDeadline($c.socket, $c.timeoutMs);
     # Data fragments collect in a list and join once (binary.join, a native Go
     # copy) when the message completes; accLen tracks the reassembled size.

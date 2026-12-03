@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * IP addresses and CIDR networks, IPv4 and IPv6. Parse an address or a
@@ -215,7 +215,7 @@ func parseRaw(s as string) {
  * @return {Address} the parsed address
  * @throws {Error} kind "ipnet" on malformed input
  */
-export func parseAddress(s as string) {
+export func parseAddress(s as string) as Address {
     return unmap(parseRaw($s));
 }
 
@@ -232,7 +232,7 @@ export func parseAddress(s as string) {
  * @param addr {Address} the address to normalize
  * @return {Address} a v4 Address if `addr` was v4-mapped, else `addr` unchanged
  */
-export func unmap(addr as Address) {
+export func unmap(addr as Address) as Address {
     if (not ($addr.version == 6)) {
         return $addr;
     }
@@ -326,7 +326,7 @@ func format6(octets as bytes) {
  * @param addr {Address} the address
  * @return {string} the canonical text
  */
-export func toString(addr as Address) {
+export func toString(addr as Address) as string {
     if ($addr.version == 4) {
         return format4($addr.octets);
     }
@@ -367,7 +367,7 @@ func applyMask(octets as bytes, prefix as int) {
  * @return {Network} the network
  * @throws {Error} kind "ipnet" on malformed input or an out-of-range prefix
  */
-export func parse(cidr as string) {
+export func parse(cidr as string) as Network {
     def slash as int init strings.indexOf($cidr, "/");
     if ($slash < 0) {
         fail("CIDR needs a '/prefix': " + $cidr);
@@ -403,7 +403,7 @@ export func parse(cidr as string) {
  * @param net {Network} the network
  * @return {string} the CIDR text
  */
-export func networkString(net as Network) {
+export func networkString(net as Network) as string {
     return toString($net.addr) + "/{$net.prefix}";
 }
 
@@ -429,7 +429,7 @@ func bytesEqual(a as bytes, b as bytes) {
  * @param addr {Address} the address to test
  * @return {bool} true if the address is in the network
  */
-export func contains(net as Network, addr as Address) {
+export func contains(net as Network, addr as Address) as bool {
     if (not ($addr.version == $net.addr.version)) {
         return false;
     }
@@ -442,7 +442,7 @@ export func contains(net as Network, addr as Address) {
  * @param b {Address} the second address
  * @return {bool} true if equal
  */
-export func equal(a as Address, b as Address) {
+export func equal(a as Address, b as Address) as bool {
     if (not ($a.version == $b.version)) {
         return false;
     }
@@ -454,7 +454,7 @@ export func equal(a as Address, b as Address) {
  * @param addr {Address} the address
  * @return {int} 4 or 6
  */
-export func version(addr as Address) {
+export func version(addr as Address) as int {
     return $addr.version;
 }
 
@@ -463,7 +463,7 @@ export func version(addr as Address) {
  * @param net {Network} the network
  * @return {Address} the netmask address
  */
-export func netmask(net as Network) {
+export func netmask(net as Network) as Address {
     def out as bytes;
     def n as int init len($net.addr.octets);
     def i as int init 0;
@@ -487,7 +487,7 @@ export func netmask(net as Network) {
  * @param net {Network} the network
  * @return {Address} the last address in the network
  */
-export func broadcast(net as Network) {
+export func broadcast(net as Network) as Address {
     def out as bytes;
     def n as int init len($net.addr.octets);
     def i as int init 0;
@@ -593,7 +593,7 @@ func bitsFor(addr as Address) {
  * @return {Address} the following address
  * @throws {Error} kind "ipnet" at the last address
  */
-export func next(addr as Address) {
+export func next(addr as Address) as Address {
     return Address{version: $addr.version, octets: incBytes($addr.octets)};
 }
 
@@ -604,7 +604,7 @@ export func next(addr as Address) {
  * @return {Address} the preceding address
  * @throws {Error} kind "ipnet" at the first address
  */
-export func prev(addr as Address) {
+export func prev(addr as Address) as Address {
     return Address{version: $addr.version, octets: decBytes($addr.octets)};
 }
 
@@ -615,7 +615,7 @@ export func prev(addr as Address) {
  * @param b {Address} the second address
  * @return {int} -1, 0, or 1
  */
-export func compare(a as Address, b as Address) {
+export func compare(a as Address, b as Address) as int {
     if (not ($a.version == $b.version)) {
         if ($a.version < $b.version) {
             return -1;
@@ -646,7 +646,7 @@ export func compare(a as Address, b as Address) {
  * @return {int} the count of addresses in the block
  * @throws {Error} kind "limit" when the block exceeds the int range
  */
-export func hostCount(net as Network) {
+export func hostCount(net as Network) as int {
     def bits as int init bitsFor($net.addr);
     def hostbits as int init $bits - $net.prefix;
     if ($hostbits > 62) {
@@ -664,7 +664,7 @@ export func hostCount(net as Network) {
  * @param net {Network} the network
  * @return {Address} the first usable address
  */
-export func firstUsable(net as Network) {
+export func firstUsable(net as Network) as Address {
     def bits as int init bitsFor($net.addr);
     if ($net.prefix >= $bits - 1) {
         return $net.addr;
@@ -679,7 +679,7 @@ export func firstUsable(net as Network) {
  * @param net {Network} the network
  * @return {Address} the last usable address
  */
-export func lastUsable(net as Network) {
+export func lastUsable(net as Network) as Address {
     def bits as int init bitsFor($net.addr);
     def last as Address init broadcast($net);
     if ($net.prefix >= $bits - 1) {
@@ -701,7 +701,7 @@ export func lastUsable(net as Network) {
  * @throws {Error} kind "limit" when the block has more than 65536 addresses
  *   (or exceeds the int range)
  */
-export func hosts(net as Network) {
+export func hosts(net as Network) as list of Address {
     def cnt as int init hostCount($net);
     if ($cnt > 65536) {
         failLimit("network has too many addresses to list ({$cnt}); iterate with next()");
@@ -740,7 +740,7 @@ func strideAdd(octets as bytes, prefix as int) {
  * @throws {Error} kind "ipnet" on a bad prefix, kind "limit" for more than
  *   65536 subnets
  */
-export func split(net as Network, newPrefix as int) {
+export func split(net as Network, newPrefix as int) as list of Network {
     def bits as int init bitsFor($net.addr);
     if ($newPrefix < $net.prefix or $newPrefix > $bits) {
         fail("split prefix must be between {$net.prefix} and {$bits}");
@@ -772,7 +772,7 @@ export func split(net as Network, newPrefix as int) {
  * @param b {Network} the second network
  * @return {bool} true if the blocks intersect
  */
-export func overlaps(a as Network, b as Network) {
+export func overlaps(a as Network, b as Network) as bool {
     if (not ($a.addr.version == $b.addr.version)) {
         return false;
     }
@@ -786,7 +786,7 @@ export func overlaps(a as Network, b as Network) {
  * @param parent {Network} the enclosing network
  * @return {bool} true if child lies inside parent
  */
-export func subnetOf(child as Network, parent as Network) {
+export func subnetOf(child as Network, parent as Network) as bool {
     if (not ($child.addr.version == $parent.addr.version)) {
         return false;
     }
@@ -930,7 +930,7 @@ func mergeSiblings(nets as list of Network) {
  * @param nets {list of Network} the networks to aggregate
  * @return {list of Network} the minimal covering set
  */
-export func aggregate(nets as list of Network) {
+export func aggregate(nets as list of Network) as list of Network {
     def v4 as list of Network init [];
     def v6 as list of Network init [];
     for (def nw in $nets) {
@@ -994,7 +994,7 @@ func allZero(addr as Address) {
  * @param addr {Address} the address
  * @return {Scope} the address's scope
  */
-export func scope(addr as Address) {
+export func scope(addr as Address) as Scope {
     def a as Address init unmap($addr);
     if (allZero($a)) {
         return Scope.Unspecified;
@@ -1045,7 +1045,7 @@ export func scope(addr as Address) {
  * @param addr {Address} the address
  * @return {bool} true if loopback
  */
-export func isLoopback(addr as Address) {
+export func isLoopback(addr as Address) as bool {
     return scope($addr) == Scope.Loopback;
 }
 
@@ -1055,7 +1055,7 @@ export func isLoopback(addr as Address) {
  * @param addr {Address} the address
  * @return {bool} true if private / ULA
  */
-export func isPrivate(addr as Address) {
+export func isPrivate(addr as Address) as bool {
     return scope($addr) == Scope.Private;
 }
 
@@ -1064,7 +1064,7 @@ export func isPrivate(addr as Address) {
  * @param addr {Address} the address
  * @return {bool} true if multicast
  */
-export func isMulticast(addr as Address) {
+export func isMulticast(addr as Address) as bool {
     return scope($addr) == Scope.Multicast;
 }
 
@@ -1073,7 +1073,7 @@ export func isMulticast(addr as Address) {
  * @param addr {Address} the address
  * @return {bool} true if link-local
  */
-export func isLinkLocal(addr as Address) {
+export func isLinkLocal(addr as Address) as bool {
     return scope($addr) == Scope.LinkLocal;
 }
 
@@ -1082,7 +1082,7 @@ export func isLinkLocal(addr as Address) {
  * @param addr {Address} the address
  * @return {bool} true if unspecified
  */
-export func isUnspecified(addr as Address) {
+export func isUnspecified(addr as Address) as bool {
     return scope($addr) == Scope.Unspecified;
 }
 
@@ -1094,6 +1094,6 @@ export func isUnspecified(addr as Address) {
  * @param addr {Address} the address
  * @return {bool} true if globally routable
  */
-export func isGlobal(addr as Address) {
+export func isGlobal(addr as Address) as bool {
     return scope($addr) == Scope.Global;
 }

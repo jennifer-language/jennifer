@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -574,7 +574,7 @@ func plainServer(conn as net.Conn, kind as string, opts as Options, ours as byte
  * message cap. Set fields on the result for PLAIN or an identity.
  * @return {Options} the defaults
  */
-export func defaultOptions() {
+export func defaultOptions() as Options {
     def none as bytes;
     return Options{
         mechanism: "NULL",
@@ -595,7 +595,7 @@ export func defaultOptions() {
  * @throws {ZmqError} kind "zmq" for an unknown type, a handshake failure or an incompatible peer; a net error (kind "timeout", "closed",
  *   or a `net.NetError`, kind "net") if the connection fails
  */
-export func connect(kind as string, address as string) {
+export func connect(kind as string, address as string) as Socket {
     return connectWith($kind, $address, defaultOptions());
 }
 
@@ -607,7 +607,7 @@ export func connect(kind as string, address as string) {
  * @return {Socket} the connected socket
  * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake; a net error if the connection fails
  */
-export func connectWith(kind as string, address as string, opts as Options) {
+export func connectWith(kind as string, address as string, opts as Options) as Socket {
     checkKind($kind);
     def o as Options init normalized($opts);
     def conn as net.Conn init net.connectWith(
@@ -635,7 +635,7 @@ func stripScheme(address as string) {
  * @param address {string} where to listen, "host:port" (":0" picks a free port)
  * @return {Listener} the listener
  */
-export func listen(kind as string, address as string) {
+export func listen(kind as string, address as string) as Listener {
     return listenWith($kind, $address, defaultOptions());
 }
 
@@ -647,7 +647,7 @@ export func listen(kind as string, address as string) {
  * @param opts {Options} the options every accepted socket gets
  * @return {Listener} the listener
  */
-export func listenWith(kind as string, address as string, opts as Options) {
+export func listenWith(kind as string, address as string, opts as Options) as Listener {
     checkKind($kind);
     def o as Options init normalized($opts);
     return Listener{listener: net.listen(stripScheme($address)), kind: $kind, opts: $o};
@@ -662,7 +662,7 @@ export func listenWith(kind as string, address as string, opts as Options) {
  * @return {Socket} the socket for the new peer
  * @throws {ZmqError} kind "zmq" if the peer's handshake fails
  */
-export func accept(l as Listener) {
+export func accept(l as Listener) as Socket {
     def conn as net.Conn init net.accept($l.listener);
     errdefer net.close($conn);
     return handshake($conn, $l.kind, $l.opts, true);
@@ -674,7 +674,7 @@ export func accept(l as Listener) {
  * @param l {Listener} the listener
  * @return {string} the bound address
  */
-export func address(l as Listener) {
+export func address(l as Listener) as string {
     return net.address($l.listener);
 }
 
@@ -786,7 +786,7 @@ export func reply(s as Socket, request as Message, frames as list of bytes) {
  * @param prefix {string} the topic prefix
  * @return {Socket} the socket with the subscription added
  */
-export func subscribe(s as Socket, prefix as string) {
+export func subscribe(s as Socket, prefix as string) as Socket {
     sendSubscription($s, utf8($prefix), true);
     $s.subscriptions[] = utf8($prefix);
     return $s;
@@ -799,7 +799,7 @@ export func subscribe(s as Socket, prefix as string) {
  * @param prefix {string} the topic prefix
  * @return {Socket} the socket with the subscription removed
  */
-export func unsubscribe(s as Socket, prefix as string) {
+export func unsubscribe(s as Socket, prefix as string) as Socket {
     if ($s.kind != "SUB") {
         fail("only a SUB socket subscribes, not " + $s.kind);
     }
@@ -942,7 +942,7 @@ func deliver(s as Socket, frames as list of bytes) {
  * @return {Message} the next message
  * @throws {ZmqError} kind "zmq" if the peer reports an error or the socket type cannot receive; kind "limit" for a message over maxMessageBytes; kind "closed" when the peer disconnects
  */
-export func receive(s as Socket) {
+export func receive(s as Socket) as Message {
     if ($s.kind == "PUB" or $s.kind == "PUSH") {
         fail("a " + $s.kind + " socket cannot receive");
     }
@@ -970,7 +970,7 @@ export func receive(s as Socket) {
  * @return {list of Message} zero or one message
  * @throws {ZmqError} kind "zmq" for a negative timeoutMs or a socket type that cannot receive
  */
-export func poll(s as Socket, timeoutMs as int) {
+export func poll(s as Socket, timeoutMs as int) as list of Message {
     if ($s.kind == "PUB" or $s.kind == "PUSH") {
         fail("a " + $s.kind + " socket cannot receive");
     }
@@ -1009,7 +1009,7 @@ export func poll(s as Socket, timeoutMs as int) {
  * @param m {Message} the message
  * @return {string} the text ("" for a message with no frames)
  */
-export func text(m as Message) {
+export func text(m as Message) as string {
     if (len($m.frames) == 0) {
         return "";
     }

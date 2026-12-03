@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Build and parse MIME messages (RFC 5322 headers + RFC 2045/2046 bodies): a
@@ -354,7 +354,7 @@ func encodeWordChunk(s as string) {
  * @param text {string} the text to encode
  * @return {string} the encoded-word sequence
  */
-export func encodeWord(text as string) {
+export func encodeWord(text as string) as string {
     def words as list of string init [];
     def chunk as string init "";
     def chunkBytes as int init 0;
@@ -466,7 +466,7 @@ func decodeOneWord(charset as string, enc as string, text as string) {
  * @param value {string} the header value possibly carrying encoded-words
  * @return {string} the decoded text
  */
-export func decodeWord(value as string) {
+export func decodeWord(value as string) as string {
     def pat as string init "=\\?([^?]+)\\?([BbQq])\\?([^?]*)\\?=";
     def ms as list of regex.Match init regex.findAll($pat, $value);
     if (len($ms) == 0) {
@@ -634,7 +634,7 @@ func encodeHeaderValue(name as string, value as string) {
  * @param body {string} the decoded text body
  * @return {Part} the leaf text part
  */
-export func text(contentType as string, body as string) {
+export func text(contentType as string, body as string) as Part {
     def enc as string init "7bit";
     if (not encoding.isAscii(encoding.encode("utf-8", $body))) {
         $enc = "quoted-printable";
@@ -660,7 +660,7 @@ export func text(contentType as string, body as string) {
  * @param body {string} the text content to attach
  * @return {Part} the attachment part
  */
-export func attachment(filename as string, contentType as string, body as string) {
+export func attachment(filename as string, contentType as string, body as string) as Part {
     def hs as list of Header init [];
     $hs[] = mkHeader("Content-Type", $contentType);
     $hs[] = mkHeader("Content-Transfer-Encoding", "base64");
@@ -686,7 +686,7 @@ export func attachment(filename as string, contentType as string, body as string
  * @param data {bytes} the raw file content
  * @return {Part} the attachment part
  */
-export func attachmentBytes(filename as string, contentType as string, data as bytes) {
+export func attachmentBytes(filename as string, contentType as string, data as bytes) as Part {
     def hs as list of Header init [];
     $hs[] = mkHeader("Content-Type", $contentType);
     $hs[] = mkHeader("Content-Transfer-Encoding", "base64");
@@ -703,7 +703,7 @@ export func attachmentBytes(filename as string, contentType as string, data as b
  * @param parts {list of Part} the child parts
  * @return {Part} the multipart container part
  */
-export func multipart(subtype as string, boundary as string, parts as list of Part) {
+export func multipart(subtype as string, boundary as string, parts as list of Part) as Part {
     def b as string init stripBoundary($boundary);
     def hs as list of Header init [];
     $hs[] = mkHeader("Content-Type", "multipart/" + $subtype + "; boundary=\"" + $b + "\"");
@@ -724,7 +724,7 @@ export func multipart(subtype as string, boundary as string, parts as list of Pa
  * @param value {string} the header value
  * @return {Part} the updated copy
  */
-export func withHeader(part as Part, name as string, value as string) {
+export func withHeader(part as Part, name as string, value as string) as Part {
     def np as Part init $part;
     $np.headers = setHeaderIn($part.headers, $name, $value);
     return $np;
@@ -749,7 +749,7 @@ func encodeMultipart(p as Part) {
  * @param part {Part} the part to serialize
  * @return {string} the encoded MIME message
  */
-export func encode(part as Part) {
+export func encode(part as Part) as string {
     # Header lines are rendered into a list and joined once, so a part with many
     # headers stays linear instead of re-copying the growing header block per line.
     def parts as list of string init [];
@@ -794,7 +794,7 @@ def const MAX_MIME_DEPTH as int init 100;
  *   quoted-printable body, or a text body that is not valid in its declared
  *   charset; kind "limit" for multipart nesting deeper than 100
  */
-export func parse(text as string) {
+export func parse(text as string) as Part {
     return parseAt($text, 0);
 }
 
@@ -863,7 +863,7 @@ func parseAt(text as string, depth as int) {
  * @param name {string} the header name
  * @return {string} the header value, or "" when absent
  */
-export func headerValue(part as Part, name as string) {
+export func headerValue(part as Part, name as string) as string {
     return findHeader($part.headers, $name);
 }
 
@@ -872,7 +872,7 @@ export func headerValue(part as Part, name as string) {
  * @param part {Part} the leaf part
  * @return {string} the decoded body text
  */
-export func body(part as Part) {
+export func body(part as Part) as string {
     return $part.body;
 }
 
@@ -881,7 +881,7 @@ export func body(part as Part) {
  * @param part {Part} the multipart container
  * @return {list of Part} the child parts
  */
-export func parts(part as Part) {
+export func parts(part as Part) as list of Part {
     return $part.parts;
 }
 
@@ -890,7 +890,7 @@ export func parts(part as Part) {
  * @param part {Part} the part to read
  * @return {string} the media type
  */
-export func contentType(part as Part) {
+export func contentType(part as Part) as string {
     return typeOnly(findHeader($part.headers, "Content-Type"));
 }
 
@@ -1141,7 +1141,7 @@ func dispositionFilename(key as string, name as string) {
  * @param part {Part} the leaf part
  * @return {bytes} the raw decoded content
  */
-export func data(part as Part) {
+export func data(part as Part) as bytes {
     return $part.data;
 }
 
@@ -1151,7 +1151,7 @@ export func data(part as Part) {
  * @param part {Part} the part to read
  * @return {string} the disposition
  */
-export func disposition(part as Part) {
+export func disposition(part as Part) as string {
     return strings.lower(typeOnly(findHeader($part.headers, "Content-Disposition")));
 }
 
@@ -1163,7 +1163,7 @@ export func disposition(part as Part) {
  * @param part {Part} the part to read
  * @return {string} the filename
  */
-export func filename(part as Part) {
+export func filename(part as Part) as string {
     def name as string init resolveFilename(
         findHeader($part.headers, "Content-Disposition"),
         "filename");
@@ -1179,7 +1179,7 @@ export func filename(part as Part) {
  * @param part {Part} the part to read
  * @return {bool} true when the part is an attachment
  */
-export func isAttachment(part as Part) {
+export func isAttachment(part as Part) as bool {
     return disposition($part) == "attachment" or len(filename($part)) > 0;
 }
 
@@ -1189,7 +1189,7 @@ export func isAttachment(part as Part) {
  * @param part {Part} the part (leaf or container) to walk
  * @return {list of Part} every leaf part, in document order
  */
-export func walk(part as Part) {
+export func walk(part as Part) as list of Part {
     def out as list of Part init [];
     if (len($part.parts) == 0) {
         $out[] = $part;
@@ -1209,7 +1209,7 @@ export func walk(part as Part) {
  * @param part {Part} the parsed message (or any subtree)
  * @return {list of Part} the attachment parts
  */
-export func attachments(part as Part) {
+export func attachments(part as Part) as list of Part {
     def out as list of Part init [];
     for (def leaf in walk($part)) {
         if (isAttachment($leaf)) {
@@ -1225,7 +1225,7 @@ export func attachments(part as Part) {
  * @param part {Part} the parsed message (or any subtree)
  * @return {list of Part} the text body parts
  */
-export func textBodies(part as Part) {
+export func textBodies(part as Part) as list of Part {
     def out as list of Part init [];
     for (def leaf in walk($part)) {
         if (strings.startsWith(strings.lower(contentType($leaf)), "text/") and
@@ -1242,7 +1242,7 @@ export func textBodies(part as Part) {
  * @param mediaType {string} the exact media type to match (case-insensitive)
  * @return {list of Part} the matching leaf parts
  */
-export func findParts(part as Part, mediaType as string) {
+export func findParts(part as Part, mediaType as string) as list of Part {
     def want as string init strings.lower($mediaType);
     def out as list of Part init [];
     for (def leaf in walk($part)) {
@@ -1268,7 +1268,7 @@ func needsQuoting(s as string) {
  * @param email {string} the email address
  * @return {string} the formatted mailbox
  */
-export func address(name as string, email as string) {
+export func address(name as string, email as string) as string {
     # CR/LF stripped from both fields so a crafted display name or address cannot
     # inject a header line when the mailbox is used as a To / From / Cc value.
     def nm as string init stripNL($name);

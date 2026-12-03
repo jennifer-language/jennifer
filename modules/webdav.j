@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A WebDAV client (RFC 4918): list, stat, read, write, create, move, copy and
@@ -277,7 +277,7 @@ func shown(text as string) {
  * @param local {string} the local name, e.g. `getetag`
  * @return {string} e.g. `{DAV:}getetag`
  */
-export func clark(ns as string, local as string) {
+export func clark(ns as string, local as string) as string {
     return "\{" + $ns + "\}" + $local;
 }
 
@@ -302,7 +302,7 @@ func clarkParts(name as string) {
  * @param path {string} e.g. `/Documents/a.txt`; "" or `/` for the root
  * @return {string} the path; `/` for the root
  */
-export func cleanPath(path as string) {
+export func cleanPath(path as string) as string {
     def p as string init $path;
     if ($p == "") {
         return "/";
@@ -334,7 +334,7 @@ export func cleanPath(path as string) {
  * @param isDir {bool} add the trailing `/` of a collection
  * @return {string} the href, e.g. `/My%20Files/`
  */
-export func encodeHref(path as string, isDir as bool) {
+export func encodeHref(path as string, isDir as bool) as string {
     if ($path == "/" or $path == "") {
         return "/";
     }
@@ -356,7 +356,7 @@ export func encodeHref(path as string, isDir as bool) {
  * @param href {string} e.g. `/a%20b/` or `https://host/a%20b/`
  * @return {string} the decoded path, e.g. `/a b/`
  */
-export func decodeHref(href as string) {
+export func decodeHref(href as string) as string {
     def h as string init strings.trim($href);
     def scheme as int init strings.indexOf($h, "://");
     if ($scheme >= 0) {
@@ -528,7 +528,7 @@ func withProp(r as Resource, p as xml.Value) {
  *   a status line is malformed, or a size, quota or date is not one
  * @throws {Error} kind `"limit"` for a body past `xml`'s decoding caps
  */
-export func parseMultistatus(body as string) {
+export func parseMultistatus(body as string) as list of Resource {
     def doc as xml.Value;
     try {
         $doc = xml.decode($body);
@@ -636,7 +636,7 @@ func davText(local as string, text as string) {
  *   path, decoded; each entry of `props` is written as text
  * @return {string} the XML, with its declaration
  */
-export func multistatus(resources as list of Resource) {
+export func multistatus(resources as list of Resource) as string {
     def extra as list of string init [];
     for (def r in $resources) {
         for (def key in maps.keys($r.props)) {
@@ -751,7 +751,7 @@ func proppatchBody(set as map of string to string, remove as list of string) {
  * @throws {WebdavError} kind `"webdav"` on a URL that is not http(s) or carries
  *   credentials (use `withBasicAuth`), a query or a fragment
  */
-export func connect(url as string) {
+export func connect(url as string) as Client {
     def u as string init strings.trim($url);
     if (not regex.matches("^https?://[^/\\s?#@]+(/[^\\s?#]*)?$", $u)) {
         fail("a WebDAV URL is http(s)://host[/path] without credentials, query or fragment, got " +
@@ -783,7 +783,7 @@ export func connect(url as string) {
  * @throws {WebdavError} kind `"webdav"` on a bad name, a value with a line break,
  *   or a header that frames the request (`Host`, `Content-Length`, ...)
  */
-export func withHeader(c as Client, name as string, value as string) {
+export func withHeader(c as Client, name as string, value as string) as Client {
     def broken as bool init regex.matches("[\\x00-\\x1f\\x7f]", $value);
     if (not regex.matches("^[A-Za-z0-9-]+$", $name) or $broken) {
         fail("a header is a token name and a one-line value, got " + shown($name));
@@ -807,7 +807,7 @@ export func withHeader(c as Client, name as string, value as string) {
  * @return {Client} the changed copy
  * @throws {WebdavError} kind `"webdav"` on a `:` in the name or a control character
  */
-export func withBasicAuth(c as Client, user as string, password as string) {
+export func withBasicAuth(c as Client, user as string, password as string) as Client {
     if (strings.contains($user, ":") or regex.matches("[\\x00-\\x1f\\x7f]", $user + $password)) {
         fail("a Basic user name holds no :, and neither holds control characters");
     }
@@ -823,7 +823,7 @@ export func withBasicAuth(c as Client, user as string, password as string) {
  * @return {Client} the changed copy
  * @throws {WebdavError} kind `"webdav"` on a space or control character in it
  */
-export func withToken(c as Client, token as string) {
+export func withToken(c as Client, token as string) as Client {
     if ($token == "" or regex.matches("[\\s\\x00-\\x1f\\x7f]", $token)) {
         fail("a token is not empty and holds no spaces or control characters");
     }
@@ -838,7 +838,7 @@ export func withToken(c as Client, token as string) {
  * @param pem {bytes} the certificate
  * @return {Client} the changed copy
  */
-export func withCA(c as Client, pem as bytes) {
+export func withCA(c as Client, pem as bytes) as Client {
     $c.tls.caCert = $pem;
     $c.tls.skipVerify = false;
     return $c;
@@ -851,7 +851,7 @@ export func withCA(c as Client, pem as bytes) {
  * @param c {Client} the client
  * @return {Client} the changed copy
  */
-export func withSkipVerify(c as Client) {
+export func withSkipVerify(c as Client) as Client {
     $c.tls.skipVerify = true;
     return $c;
 }
@@ -863,7 +863,7 @@ export func withSkipVerify(c as Client) {
  * @param ms {int} milliseconds; 0 for the default, 30 s
  * @return {Client} the changed copy
  */
-export func withTimeout(c as Client, ms as int) {
+export func withTimeout(c as Client, ms as int) as Client {
     $c.timeoutMs = $ms;
     if ($ms <= 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT_MS;
@@ -1072,7 +1072,7 @@ func find(c as Client, path as string, depth as int, props as list of string, is
  * @throws {WebdavError} kind `"webdav"` on a bad path, depth or name, or when the
  *   server refuses
  */
-export func propfind(c as Client, path as string, depth as int, props as list of string) {
+export func propfind(c as Client, path as string, depth as int, props as list of string) as list of Resource {
     if ($depth != 0 and $depth != 1) {
         fail("a depth is 0 or 1; walk goes deeper");
     }
@@ -1091,7 +1091,7 @@ export func propfind(c as Client, path as string, depth as int, props as list of
  * @throws {WebdavError} kind `"webdav"` when it does not exist (HTTP 404), or when
  *   the server refuses
  */
-export func stat(c as Client, path as string) {
+export func stat(c as Client, path as string) as Resource {
     def p as string init cleanPath($path);
     def found as list of Resource init find($c, $p, 0, BASIC_PROPS, false);
     if (len($found) == 0) {
@@ -1108,7 +1108,7 @@ export func stat(c as Client, path as string) {
  * @return {bool} whether it does
  * @throws {WebdavError} kind `"webdav"` on a bad path or any answer but 207 and 404
  */
-export func exists(c as Client, path as string) {
+export func exists(c as Client, path as string) as bool {
     def p as string init cleanPath($path);
     def body as string init propfindBody(["\{DAV:\}resourcetype"]);
     def r as http.Response init exchange($c, "PROPFIND", $p, false, {"Depth": "0"}, $body);
@@ -1128,7 +1128,7 @@ export func exists(c as Client, path as string) {
  * @throws {WebdavError} kind `"webdav"` when it is a file, does not exist, the
  *   server lists a path that is not a direct member, or the server refuses
  */
-export func readDir(c as Client, path as string) {
+export func readDir(c as Client, path as string) as list of Resource {
     def p as string init cleanPath($path);
     def found as list of Resource init find($c, $p, 1, BASIC_PROPS, true);
     def prefix as string init $p + "/";
@@ -1171,7 +1171,7 @@ export func readDir(c as Client, path as string) {
  * @throws {Error} kind `"limit"` past `MAX_WALK` entries
  * @throws {WebdavError} kind `"webdav"` as `readDir`
  */
-export func walk(c as Client, path as string) {
+export func walk(c as Client, path as string) as list of Resource {
     def out as list of Resource init [];
     def pending as list of string init [cleanPath($path)];
     def next as int init 0;
@@ -1205,7 +1205,7 @@ export func walk(c as Client, path as string) {
  *   refuses
  * @throws {Error} kind `"limit"` when it is larger than 64 MiB
  */
-export func get(c as Client, path as string) {
+export func get(c as Client, path as string) as bytes {
     def o as GetOptions;
     return getWith($c, $path, $o);
 }
@@ -1221,7 +1221,7 @@ export func get(c as Client, path as string) {
  *   refuses, or for a negative `maxBytes`
  * @throws {Error} kind `"limit"` when it is larger than `maxBytes`
  */
-export func getWith(c as Client, path as string, opts as GetOptions) {
+export func getWith(c as Client, path as string, opts as GetOptions) as bytes {
     def maxBytes as int init $opts.maxBytes;
     if ($maxBytes < 0) {
         fail("getWith: GetOptions.maxBytes must be >= 0 (0 = the 64 MiB default, " +
@@ -1260,7 +1260,7 @@ export func getWith(c as Client, path as string, opts as GetOptions) {
  * @throws {WebdavError} kind `"webdav"` when the collection does not exist (HTTP
  *   409), or the server refuses
  */
-export func put(c as Client, path as string, data as bytes) {
+export func put(c as Client, path as string, data as bytes) as string {
     return putWith($c, $path, $data, PutOptions{contentType: "", ifMatch: "", onlyIfNew: false});
 }
 
@@ -1276,7 +1276,7 @@ export func put(c as Client, path as string, data as bytes) {
  * @throws {WebdavError} kind `"webdav"` when a condition fails (HTTP 412), on a
  *   weak `ifMatch` tag, or as `put`
  */
-export func putWith(c as Client, path as string, data as bytes, options as PutOptions) {
+export func putWith(c as Client, path as string, data as bytes, options as PutOptions) as string {
     def p as string init cleanPath($path);
     if ($p == "/") {
         fail("PUT /: the root is a collection");

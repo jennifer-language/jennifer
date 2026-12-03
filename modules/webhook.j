@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Sign and verify HMAC-signed webhooks - the GitHub-style `X-Hub-Signature-256`
@@ -53,7 +53,7 @@ func hexMac(payload as string, secret as string) {
  * @param secret {string} the shared secret
  * @return {string} the signature, e.g. "sha256=757107ea..."
  */
-export func sign(payload as string, secret as string) {
+export func sign(payload as string, secret as string) as string {
     return "sha256=" + hexMac($payload, $secret);
 }
 
@@ -71,7 +71,7 @@ func equalConstantTime(a as string, b as string) {
  * @param secret {string} the shared secret
  * @return {bool} true if the signature is valid
  */
-export func verify(payload as string, signature as string, secret as string) {
+export func verify(payload as string, signature as string, secret as string) as bool {
     # An empty secret throws before any early false, so a misconfigured
     # receiver fails loudly instead of quietly rejecting every delivery.
     checkSecret($secret);
@@ -137,7 +137,7 @@ func parseIntOr(s as string, fallback as int) {
  * @param timestamp {int} the unix timestamp (seconds) to stamp and sign
  * @return {string} the header value, e.g. "t=1492774800,v1=5257a8..."
  */
-export func stripeSign(secret as string, body as string, timestamp as int) {
+export func stripeSign(secret as string, body as string, timestamp as int) as string {
     def ts as string init convert.toString($timestamp);
     def sig as string init macText($secret, $ts + "." + $body, "sha256", "hex");
     return "t=" + $ts + ",v1=" + $sig;
@@ -161,7 +161,7 @@ export func stripeVerify(
     body as string,
     header as string,
     toleranceSeconds as int,
-    now as int) {
+    now as int) as bool {
     checkSecret($secret);
     def haveT as bool init false;
     def tstr as string init "";
@@ -206,7 +206,7 @@ export func stripeVerify(
  * @param timestamp {int} the unix timestamp (seconds), the request timestamp
  * @return {string} the signature, e.g. "v0=a2114d57..."
  */
-export func slackSign(secret as string, body as string, timestamp as int) {
+export func slackSign(secret as string, body as string, timestamp as int) as string {
     def base as string init "v0:{$timestamp}:{$body}";
     return "v0=" + macText($secret, $base, "sha256", "hex");
 }
@@ -231,7 +231,7 @@ export func slackVerify(
     timestamp as int,
     signature as string,
     toleranceSeconds as int,
-    now as int) {
+    now as int) as bool {
     def expected as string init slackSign($secret, $body, $timestamp);
     def matched as bool init equalConstantTime($expected, strings.lower($signature));
     return $matched and fresh($now, $timestamp, $toleranceSeconds);
@@ -253,7 +253,7 @@ export func timestampedSign(
     encoding as string,
     secret as string,
     body as string,
-    timestamp as int) {
+    timestamp as int) as string {
     def base as string init "{$timestamp}.{$body}";
     return macText($secret, $base, $algo, $encoding);
 }
@@ -281,7 +281,7 @@ export func timestampedVerify(
     timestamp as int,
     signature as string,
     toleranceSeconds as int,
-    now as int) {
+    now as int) as bool {
     def expected as string init timestampedSign($algo, $encoding, $secret, $body, $timestamp);
     def matched as bool init equalConstantTime($expected, $signature);
     return $matched and fresh($now, $timestamp, $toleranceSeconds);
@@ -301,7 +301,7 @@ export func timestampedVerify(
  * def r as http.Response init http.post($url, "application/json", $body,
  *     webhook.signedHeaders($body, $secret));
  */
-export func signedHeaders(payload as string, secret as string) {
+export func signedHeaders(payload as string, secret as string) as map of string to string {
     def headers as map of string to string init {};
     $headers[HEADER] = sign($payload, $secret);
     return $headers;

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled reStructuredText parser: its block dispatcher and inline scanner
 # legitimately run past the L201 statement-count limit. Every other lint check
@@ -2036,7 +2036,7 @@ func run(src as string, opts as Options) {
  * @param src {string} the rST source
  * @return {doctree.Node} the document root node
  */
-export func parse(src as string) {
+export func parse(src as string) as doctree.Node {
     return run($src, defaultOptions()).doc;
 }
 
@@ -2047,7 +2047,7 @@ export func parse(src as string) {
  * @return {doctree.Node} the document root node
  * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
  */
-export func parseWith(src as string, opts as Options) {
+export func parseWith(src as string, opts as Options) as doctree.Node {
     return run($src, $opts).doc;
 }
 
@@ -2058,7 +2058,7 @@ export func parseWith(src as string, opts as Options) {
  * @param src {string} the rST source
  * @return {list of Diagnostic} the problems found
  */
-export func check(src as string) {
+export func check(src as string) as list of Diagnostic {
     return run($src, defaultOptions()).diags;
 }
 
@@ -2068,7 +2068,7 @@ export func check(src as string) {
  * @param src {string} the rST source
  * @return {string} the rendered HTML
  */
-export func toHtml(src as string) {
+export func toHtml(src as string) as string {
     return doctree.render("html", parse($src));
 }
 
@@ -2077,7 +2077,7 @@ export func toHtml(src as string) {
  * @param src {string} the rST source
  * @return {string} the rendered XHTML
  */
-export func toXhtml(src as string) {
+export func toXhtml(src as string) as string {
     return doctree.render("xhtml", parse($src));
 }
 
@@ -2088,7 +2088,7 @@ export func toXhtml(src as string) {
  * @return {string} the rendered HTML
  * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
  */
-export func toHtmlWith(src as string, opts as Options) {
+export func toHtmlWith(src as string, opts as Options) as string {
     def html as doctree.HtmlOptions;
     $html.allowRawHtml = $opts.allowRawHtml;
     return doctree.renderHtml(parseWith($src, $opts), $html);
@@ -2099,7 +2099,7 @@ export func toHtmlWith(src as string, opts as Options) {
  * @param src {string} the rST source
  * @return {string} the rendered text, with ANSI styling
  */
-export func toAnsi(src as string) {
+export func toAnsi(src as string) as string {
     return doctree.render("ansi", parse($src));
 }
 
@@ -2109,7 +2109,7 @@ export func toAnsi(src as string) {
  * @param doc {doctree.Node} a document from `parse`
  * @return {string} the title text
  */
-export func title(doc as doctree.Node) {
+export func title(doc as doctree.Node) as string {
     for (def c in $doc.children) {
         if ($c.kind == "heading" and maps.has($c.attrs, "class") and $c.attrs["class"] == "title") {
             return doctree.text($c);
@@ -2125,7 +2125,7 @@ export func title(doc as doctree.Node) {
  * @param doc {doctree.Node} a document from `parse`
  * @return {map of string to string} field name to text
  */
-export func docinfo(doc as doctree.Node) {
+export func docinfo(doc as doctree.Node) as map of string to string {
     def out as map of string to string init {};
     for (def c in $doc.children) {
         if ($c.kind == "definition_list" and maps.has($c.attrs, "class") and

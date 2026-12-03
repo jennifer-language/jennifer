@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.26.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -195,7 +195,7 @@ export def struct Options {
  *   reply in time is an `Error` of kind "timeout", a socket failure a
  *   `net.NetError` (kind "net")
  */
-export func query(host as string) {
+export func query(host as string) as Result {
     def o as Options;
     return queryWith($host + ":123", $o);
 }
@@ -209,7 +209,7 @@ export func query(host as string) {
  *   negative `timeoutMs`; no reply in time is an `Error` of kind "timeout", a
  *   socket failure a `net.NetError` (kind "net")
  */
-export func queryWith(address as string, o as Options) {
+export func queryWith(address as string, o as Options) as Result {
     if ($o.timeoutMs < 0) {
         fail("ntp.queryWith: Options.timeoutMs must be >= 0 " +
             "(0 = the 5000 default, math.MAX_INT = none), got " + convert.toString($o.timeoutMs));

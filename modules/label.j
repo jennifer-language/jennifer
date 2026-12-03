@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Describe and print labels for industrial label printers. One module, one way
@@ -198,7 +198,7 @@ func noCab() {
  * @param dpi {int} the printer dots-per-inch
  * @return {Device} a ZPL device
  */
-export func zpl(dpi as int) {
+export func zpl(dpi as int) as Device {
     return Device{dialect: "zpl", dpi: $dpi, cab: noCab()};
 }
 
@@ -206,7 +206,7 @@ export func zpl(dpi as int) {
  * Build a cab JScript render target with default print-setup.
  * @return {Device} a cab device
  */
-export func cab() {
+export func cab() as Device {
     return Device{dialect: "cab", dpi: 0, cab: noCab()};
 }
 
@@ -215,7 +215,7 @@ export func cab() {
  * @param setup {CabSetup} the cab-only print-setup (job name, heat, orientation, sensor, geometry)
  * @return {Device} a cab device
  */
-export func cabWith(setup as CabSetup) {
+export func cabWith(setup as CabSetup) as Device {
     return Device{dialect: "cab", dpi: 0, cab: $setup};
 }
 
@@ -268,7 +268,7 @@ func checkQuantity(n as int) {
  * @return {Label} a fresh, empty label
  * @throws {Error} kind "label" when width or height is not positive
  */
-export func new(width as float, height as float) {
+export func new(width as float, height as float) as Label {
     if ($width <= 0.0 or $height <= 0.0) {
         fail("label size must be positive: {$width} x {$height}");
     }
@@ -287,7 +287,7 @@ export func new(width as float, height as float) {
  * @throws {Error} kind "label" for a negative origin, a rotation other than 0 / 90 /
  * 180 / 270, a negative size, or neither `points` nor `height` set
  */
-export func text(label as Label, x as float, y as float, opts as TextOptions, content as string) {
+export func text(label as Label, x as float, y as float, opts as TextOptions, content as string) as Label {
     checkOrigin($x, $y);
     if (not ($opts.rotation == 0 or $opts.rotation == 90 or $opts.rotation == 180 or
         $opts.rotation == 270)) {
@@ -426,7 +426,7 @@ export func barcode(
     x as float,
     y as float,
     opts as BarcodeOptions,
-    data as string) {
+    data as string) as Label {
     if (not ($type == "code128" or $type == "ean13" or $type == "ean8" or $type == "itf" or
         $type == "code39" or
         $type == "gs1-128" or $type == "datamatrix" or $type == "qr")) {
@@ -485,7 +485,7 @@ export func barcode(
  * @return {Label} a new Label with the image field added
  * @throws {Error} kind "label" for a negative origin or an empty name
  */
-export func image(label as Label, x as float, y as float, name as string) {
+export func image(label as Label, x as float, y as float, name as string) as Label {
     checkOrigin($x, $y);
     if ($name == "") {
         fail("image name is empty");
@@ -524,13 +524,7 @@ export func image(label as Label, x as float, y as float, name as string) {
  * @return {Label} a new Label with the box added
  * @throws {Error} kind "label" for a negative origin or a size that is not positive
  */
-export func box(
-    label as Label,
-    x as float,
-    y as float,
-    w as float,
-    h as float,
-    thickness as float) {
+export func box(label as Label, x as float, y as float, w as float, h as float, thickness as float) as Label {
     checkOrigin($x, $y);
     if ($w <= 0.0 or $h <= 0.0 or $thickness <= 0.0) {
         fail("box width, height and thickness must be positive");
@@ -565,7 +559,7 @@ export func box(
  * @return {Label} a new Label with the quantity set
  * @throws {Error} kind "label" for a count outside 1..99,999,999
  */
-export func quantity(label as Label, n as int) {
+export func quantity(label as Label, n as int) as Label {
     checkQuantity($n);
     def out as Label init $label;
     $out.quantity = $n;
@@ -582,7 +576,7 @@ export func quantity(label as Label, n as int) {
  * @throws {Error} kind "label" for an unknown dialect, or a quantity outside
  * 1..99,999,999 (set directly on the struct)
  */
-export func render(label as Label, device as Device) {
+export func render(label as Label, device as Device) as string {
     checkQuantity($label.quantity);
     if ($device.dialect == "zpl") {
         return renderZpl($label, $device.dpi);

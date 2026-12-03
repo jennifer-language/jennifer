@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: exec
 
 /**
@@ -212,7 +212,7 @@ export def struct Server {
  * @param version {string} the server version
  * @return {Server} a server with no registered items
  */
-export func server(name as string, version as string) {
+export func server(name as string, version as string) as Server {
     def t as list of Tool init [];
     def r as list of Resource init [];
     def p as list of Prompt init [];
@@ -233,7 +233,7 @@ export func addTool(
     name as string,
     description as string,
     inputSchema as json.Value,
-    handler as func) {
+    handler as func) as Server {
     def s as Server init $server;
     def t as Tool init Tool{
         name: $name,
@@ -263,7 +263,7 @@ export func addResource(
     name as string,
     description as string,
     mimeType as string,
-    handler as func) {
+    handler as func) as Server {
     def s as Server init $server;
     def r as Resource init Resource{
         uri: $uri,
@@ -294,7 +294,7 @@ export func addPrompt(
     name as string,
     description as string,
     arguments as list of PromptArg,
-    handler as func) {
+    handler as func) as Server {
     def s as Server init $server;
     def p as Prompt init Prompt{
         name: $name,
@@ -315,7 +315,7 @@ export func addPrompt(
  * @param required {bool} whether the host must supply it
  * @return {PromptArg} the argument declaration
  */
-export func promptArg(name as string, description as string, required as bool) {
+export func promptArg(name as string, description as string, required as bool) as PromptArg {
     return PromptArg{name: $name, description: $description, required: $required};
 }
 
@@ -326,7 +326,7 @@ export func promptArg(name as string, description as string, required as bool) {
  * `inputSchema`. Add fields with `property`.
  * @return {json.Value} a `{"type":"object","properties":{},"required":[]}` skeleton
  */
-export func schema() {
+export func schema() as json.Value {
     return json.decode('{"type":"object","properties":{},"required":[]}');
 }
 
@@ -346,7 +346,7 @@ export func property(
     name as string,
     jsonType as string,
     description as string,
-    required as bool) {
+    required as bool) as json.Value {
     def s as json.Value init $schema;
     def prop as json.Value init json.map();
     $prop = json.set($prop, "/type", $jsonType);
@@ -376,7 +376,7 @@ export func property(
  * @param requestBody {string} the raw request JSON
  * @return {string} the reply JSON, or `""` when no reply is owed
  */
-export func handle(server as Server, requestBody as string) {
+export func handle(server as Server, requestBody as string) as string {
     def req as json.Value;
     try {
         $req = json.decode($requestBody);
@@ -784,7 +784,7 @@ export def struct Client {
  * @param endpoint {string} the MCP endpoint URL (`http://` or `https://`)
  * @return {Client} a configured client
  */
-export func connect(endpoint as string) {
+export func connect(endpoint as string) as Client {
     def noArgv as list of string init [];
     return Client{
         rpc: jsonrpc.client($endpoint),
@@ -806,7 +806,7 @@ export func connect(endpoint as string) {
  * def c as mcp.Client init mcp.connectHeaders(
  *     "https://mcp.example/mcp", {"Authorization": "Bearer " + $token});
  */
-export func connectHeaders(endpoint as string, headers as map of string to string) {
+export func connectHeaders(endpoint as string, headers as map of string to string) as Client {
     def noArgv as list of string init [];
     return Client{
         rpc: jsonrpc.clientHeaders($endpoint, $headers),
@@ -824,7 +824,7 @@ export func connectHeaders(endpoint as string, headers as map of string to strin
  * @return {Client} a configured client
  * @deprecated use `mcp.connectHeaders`; removed in 0.30.0
  */
-export func connectWith(endpoint as string, headers as map of string to string) {
+export func connectWith(endpoint as string, headers as map of string to string) as Client {
     return connectHeaders($endpoint, $headers);
 }
 
@@ -843,7 +843,7 @@ export func connectWith(endpoint as string, headers as map of string to string) 
  * @param argv {list of string} the server command line (`["python", "srv.py"]`, ...)
  * @return {Client} a configured stdio client
  */
-export func connectStdio(argv as list of string) {
+export func connectStdio(argv as list of string) as Client {
     return Client{
         rpc: jsonrpc.client(""),
         argv: $argv,
@@ -863,7 +863,7 @@ export func connectStdio(argv as list of string) {
  * @param client {Client} the MCP client
  * @return {json.Value} the server's `initialize` result
  */
-export func initialize(client as Client) {
+export func initialize(client as Client) as json.Value {
     def params as json.Value init initParams();
     if ($client.isStdio) {
         # the stdio exchange already carries the handshake (initialize + the
@@ -886,7 +886,7 @@ export func initialize(client as Client) {
  * @param client {Client} the MCP client
  * @return {json.Value} the array of tool descriptors
  */
-export func listTools(client as Client) {
+export func listTools(client as Client) as json.Value {
     def res as json.Value init mcpCall($client, "tools/list", json.map());
     return json.get($res, "/tools");
 }
@@ -899,7 +899,7 @@ export func listTools(client as Client) {
  * @param arguments {json.Value} the tool arguments object
  * @return {json.Value} the `tools/call` result
  */
-export func callTool(client as Client, name as string, arguments as json.Value) {
+export func callTool(client as Client, name as string, arguments as json.Value) as json.Value {
     def params as json.Value init json.map();
     $params = json.set($params, "/name", $name);
     $params = json.set($params, "/arguments", $arguments);
@@ -912,7 +912,7 @@ export func callTool(client as Client, name as string, arguments as json.Value) 
  * @param client {Client} the MCP client
  * @return {json.Value} the array of resource descriptors
  */
-export func listResources(client as Client) {
+export func listResources(client as Client) as json.Value {
     def res as json.Value init mcpCall($client, "resources/list", json.map());
     return json.get($res, "/resources");
 }
@@ -924,7 +924,7 @@ export func listResources(client as Client) {
  * @param uri {string} the resource URI
  * @return {json.Value} the `resources/read` result
  */
-export func readResource(client as Client, uri as string) {
+export func readResource(client as Client, uri as string) as json.Value {
     def params as json.Value init json.set(json.map(), "/uri", $uri);
     return mcpCall($client, "resources/read", $params);
 }
@@ -935,7 +935,7 @@ export func readResource(client as Client, uri as string) {
  * @param client {Client} the MCP client
  * @return {json.Value} the array of prompt descriptors
  */
-export func listPrompts(client as Client) {
+export func listPrompts(client as Client) as json.Value {
     def res as json.Value init mcpCall($client, "prompts/list", json.map());
     return json.get($res, "/prompts");
 }
@@ -948,7 +948,7 @@ export func listPrompts(client as Client) {
  * @param arguments {json.Value} the prompt arguments object
  * @return {json.Value} the `prompts/get` result
  */
-export func getPrompt(client as Client, name as string, arguments as json.Value) {
+export func getPrompt(client as Client, name as string, arguments as json.Value) as json.Value {
     def params as json.Value init json.map();
     $params = json.set($params, "/name", $name);
     $params = json.set($params, "/arguments", $arguments);

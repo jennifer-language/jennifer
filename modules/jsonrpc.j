@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.26.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * JSON-RPC 2.0 (https://www.jsonrpc.org/specification) over HTTP: a **client**
@@ -130,7 +130,7 @@ export def struct Client {
  * @param endpoint {string} the endpoint URL
  * @return {Client} a configured client
  */
-export func client(endpoint as string) {
+export func client(endpoint as string) as Client {
     def h as map of string to string init {};
     return Client{endpoint: $endpoint, headers: $h, allowInsecureHttp: false};
 }
@@ -146,7 +146,7 @@ export func client(endpoint as string) {
  * def c as jsonrpc.Client init jsonrpc.clientHeaders(
  *     "https://rpc.example/api", {"Authorization": "Bearer " + $token});
  */
-export func clientHeaders(endpoint as string, headers as map of string to string) {
+export func clientHeaders(endpoint as string, headers as map of string to string) as Client {
     return Client{endpoint: $endpoint, headers: $headers, allowInsecureHttp: false};
 }
 
@@ -157,7 +157,7 @@ export func clientHeaders(endpoint as string, headers as map of string to string
  * @return {Client} a configured client
  * @deprecated use `jsonrpc.clientHeaders`; removed in 0.30.0
  */
-export func clientWith(endpoint as string, headers as map of string to string) {
+export func clientWith(endpoint as string, headers as map of string to string) as Client {
     return clientHeaders($endpoint, $headers);
 }
 
@@ -208,7 +208,7 @@ def const REQUEST_ID as int init 1;
  *   object; pass `json.list()` for a method that takes no arguments)
  * @return {json.Value} the `result` member of the reply
  */
-export func call(client as Client, method as string, params as json.Value) {
+export func call(client as Client, method as string, params as json.Value) as json.Value {
     def resp as http.Response init httpPost($client, buildRequest($method, $params, REQUEST_ID));
     return parseResult($resp.body, $resp.status, REQUEST_ID);
 }
@@ -383,7 +383,7 @@ func parseResult(body as string, status as int, expectId as int) {
  * @throws {RpcError} kind "jsonrpc": reason "rpc" for an error object, "protocol" for a body that is not a JSON-RPC 2.0 response to `id`
  *   (kind "limit" for one past `json`'s decoding caps)
  */
-export func parseReply(body as string, status as int, id as int) {
+export func parseReply(body as string, status as int, id as int) as json.Value {
     return parseResult($body, $status, $id);
 }
 
@@ -414,7 +414,7 @@ export func parseReply(body as string, status as int, id as int) {
  * @param requestBody {string} the raw request JSON
  * @return {string} the reply JSON, or `""` when no reply is owed
  */
-export func handle(requestBody as string) {
+export func handle(requestBody as string) as string {
     def req as json.Value;
     try {
         $req = json.decode($requestBody);

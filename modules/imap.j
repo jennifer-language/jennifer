@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -701,7 +701,7 @@ func dial(opts as Options) {
  *   reply, or a SCRAM tagged OK that skips the server-final (its signature was then never
  *   verified; kind "imap")
  */
-export func connect(opts as Options) {
+export func connect(opts as Options) as Session {
     def conn as net.Conn init dial($opts);
     # A greeting / STARTTLS / auth failure must not leak the socket; on success
     # the caller owns the open connection. (The handle id survives net.startTLS.)
@@ -844,7 +844,7 @@ func scramAuth(session as Session, opts as Options, mech as string) {
  * @return {int} the number of messages in the folder
  * @throws {ImapError} on a "NO" / "BAD" completion or a reply without its EXISTS count (kind "imap")
  */
-export func selectFolder(session as Session, name as string) {
+export func selectFolder(session as Session, name as string) as int {
     return parseExists(command($session, "SELECT " + quoteArg($name)));
 }
 
@@ -919,7 +919,7 @@ func parseList(raw as bytes) {
  * @return {list of Folder} the matching folders (name, delimiter, flags)
  * @throws {ImapError} on a "NO" / "BAD" completion or a malformed LIST line (kind "imap")
  */
-export func folders(session as Session, pattern as string) {
+export func folders(session as Session, pattern as string) as list of Folder {
     return parseList(commandRaw($session, "LIST \"\" " + quoteArg($pattern)));
 }
 
@@ -989,7 +989,7 @@ func parseStatus(resp as string) {
  * @return {Status} the folder counts
  * @throws {ImapError} on a "NO" / "BAD" completion or a missing / malformed STATUS line (kind "imap")
  */
-export func status(session as Session, folder as string) {
+export func status(session as Session, folder as string) as Status {
     return parseStatus(command(
         $session,
         "STATUS " + quoteArg($folder) + " (MESSAGES RECENT UNSEEN UIDNEXT UIDVALIDITY)"));
@@ -1058,7 +1058,7 @@ export def struct Criteria {
  * on, then pass it to `search`.
  * @return {Criteria} a zero-value criteria
  */
-export func criteria() {
+export func criteria() as Criteria {
     def c as Criteria;
     return $c;
 }
@@ -1274,7 +1274,7 @@ func matchesClientFilters(
  * @throws {ImapError} kind "imap" on a "NO" / "BAD" completion, an inverted date
  *   range (`since` after `before`), or a control character in a substring field
  */
-export func search(session as Session, criteria as Criteria) {
+export func search(session as Session, criteria as Criteria) as list of int {
     def uids as list of int init parseSearch(command(
         $session,
         "UID " + buildSearchCommand($criteria)));
@@ -1314,7 +1314,7 @@ func bodyText(body as bytes, uid as int, bytesVariant as string) {
  * @throws {ImapError} on a "NO" / "BAD" completion, no message with that UID, or a body that is not
  *   valid UTF-8 (kind "imap")
  */
-export func fetch(session as Session, uid as int) {
+export func fetch(session as Session, uid as int) as string {
     return bodyText(fetchBytes($session, $uid), $uid, "fetchBytes");
 }
 
@@ -1326,7 +1326,7 @@ export func fetch(session as Session, uid as int) {
  * @return {bytes} the raw message
  * @throws {ImapError} on a "NO" / "BAD" completion or no message with that UID (kind "imap")
  */
-export func fetchBytes(session as Session, uid as int) {
+export func fetchBytes(session as Session, uid as int) as bytes {
     return fetchBody(commandRaw($session, "UID FETCH {$uid} BODY.PEEK[]"), $uid);
 }
 
@@ -1345,7 +1345,7 @@ export func fetchBytes(session as Session, uid as int) {
  * @throws {ImapError} kind "imap" on a bad range, a "NO" / "BAD" completion, no message with that
  *   UID, or a range that is not valid UTF-8
  */
-export func fetchPartial(session as Session, uid as int, offset as int, length as int) {
+export func fetchPartial(session as Session, uid as int, offset as int, length as int) as string {
     return bodyText(fetchPartialBytes($session, $uid, $offset, $length), $uid, "fetchPartialBytes");
 }
 
@@ -1360,7 +1360,7 @@ export func fetchPartial(session as Session, uid as int, offset as int, length a
  * @throws {ImapError} kind "imap" on a bad range, a "NO" / "BAD" completion, or no message with that
  *   UID
  */
-export func fetchPartialBytes(session as Session, uid as int, offset as int, length as int) {
+export func fetchPartialBytes(session as Session, uid as int, offset as int, length as int) as bytes {
     if ($offset < 0 or $length < 0) {
         throw imapError("imap.fetchPartial: offset and length must be >= 0");
     }
@@ -1378,7 +1378,7 @@ export func fetchPartialBytes(session as Session, uid as int, offset as int, len
  * @return {mime.Part} the parsed message tree
  * @throws {ImapError} as `fetch` (kind "imap")
  */
-export func fetchMessage(session as Session, uid as int) {
+export func fetchMessage(session as Session, uid as int) as mime.Part {
     return mime.parse(fetch($session, $uid));
 }
 
@@ -1393,7 +1393,7 @@ export func fetchMessage(session as Session, uid as int) {
  * @throws {ImapError} on a "NO" / "BAD" completion, no message with that UID, or headers that are
  *   not valid UTF-8 (kind "imap")
  */
-export func fetchHeaders(session as Session, uid as int, fields as string) {
+export func fetchHeaders(session as Session, uid as int, fields as string) as string {
     # `fields` is interpolated raw (not a quoted string), so it must not carry a
     # CR/LF or the `)]` that would close the fetch item and inject a command.
     rejectControl($fields, "IMAP header field list");
@@ -1415,7 +1415,7 @@ export func fetchHeaders(session as Session, uid as int, fields as string) {
  * @return {string} the flags, space-separated (no surrounding parentheses)
  * @throws {ImapError} on a "NO" / "BAD" completion or no message with that UID (kind "imap")
  */
-export func flags(session as Session, uid as int) {
+export func flags(session as Session, uid as int) as string {
     def raw as bytes init commandRaw($session, "UID FETCH {$uid} (FLAGS)");
     for (def u in fetchResponses($raw, $uid)) {
         def m as regex.Match init regex.find('(?i)[( ]FLAGS \(([^)]*)\)', $u.text);
@@ -1616,7 +1616,7 @@ export func logout(session as Session) {
  * @return {list of string} the raw body of every message
  * @throws {ImapError} on a bad greeting or a "NO" / "BAD" completion (kind "imap")
  */
-export func fetchAll(opts as Options, folder as string) {
+export func fetchAll(opts as Options, folder as string) as list of string {
     def session as Session init connect($opts);
     selectFolder($session, $folder);
     def msgs as list of string init [];
@@ -1693,7 +1693,7 @@ func hasCapability(resp as string, token as string) {
  * @return {bool} true when IDLE is advertised
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
  */
-export func supportsIdle(session as Session) {
+export func supportsIdle(session as Session) as bool {
     return hasCapability(command($session, "CAPABILITY"), "IDLE");
 }
 
@@ -1786,7 +1786,7 @@ export func idle(session as Session) {
  * @return {Notification} the next push, or the empty sentinel when IDLE ends
  * @throws {Error} kind "closed" when the peer closes the connection; a read failure is passed on
  */
-export func receiveNotification(session as Session) {
+export func receiveNotification(session as Session) as Notification {
     return readNotification($session, 0);
 }
 
@@ -1801,7 +1801,7 @@ export func receiveNotification(session as Session) {
  * @throws {Error} kind "closed" when the peer closes the connection; a read failure other than the
  *   timeout is passed on
  */
-export func pollNotification(session as Session, timeoutMs as int) {
+export func pollNotification(session as Session, timeoutMs as int) as Notification {
     return readNotification($session, $timeoutMs);
 }
 

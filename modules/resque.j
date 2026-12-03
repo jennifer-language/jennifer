@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Background jobs on Redis, wire-compatible with Resque. Schedule a job onto a
@@ -177,7 +177,7 @@ export func enqueue(
  * @param queues {list of string} the queue names to check, in priority order
  * @return {Job} the reserved job, or an empty `Job` (`class` "") when all drained
  */
-export func reserve(session as redis.Session, queues as list of string) {
+export func reserve(session as redis.Session, queues as list of string) as Job {
     for (def queue in $queues) {
         def r as redis.Reply init redis.command($session, ["LPOP", queueKey($queue)]);
         if ($r.kind == "string") {
@@ -198,7 +198,7 @@ export func reserve(session as redis.Session, queues as list of string) {
  * @param timeoutSec {int} seconds to block; 0 blocks until a job arrives
  * @return {Job} the reserved job, or an empty `Job` (`class` "") on timeout
  */
-export func reserveBlocking(session as redis.Session, queues as list of string, timeoutSec as int) {
+export func reserveBlocking(session as redis.Session, queues as list of string, timeoutSec as int) as Job {
     # No queues -> nothing to reserve (parity with reserve, and BLPOP with no key
     # is a server error).
     if (len($queues) == 0) {
@@ -261,7 +261,7 @@ export func fail(session as redis.Session, job as Job, message as string) {
  * @param queue {string} the queue name
  * @return {int} the number of pending jobs
  */
-export func queueLength(session as redis.Session, queue as string) {
+export func queueLength(session as redis.Session, queue as string) as int {
     return redis.command($session, ["LLEN", queueKey($queue)]).num;
 }
 
@@ -270,7 +270,7 @@ export func queueLength(session as redis.Session, queue as string) {
  * @param session {redis.Session} the open Redis session
  * @return {list of string} the registered queue names
  */
-export func queues(session as redis.Session) {
+export func queues(session as redis.Session) as list of string {
     def out as list of string init [];
     for (def item in redis.command($session, ["SMEMBERS", queuesKey()]).items) {
         $out[] = $item.str;
@@ -283,7 +283,7 @@ export func queues(session as redis.Session) {
  * @param session {redis.Session} the open Redis session
  * @return {int} the total number of pending jobs
  */
-export func size(session as redis.Session) {
+export func size(session as redis.Session) as int {
     def qs as list of string init queues($session);
     if (len($qs) == 0) {
         return 0;

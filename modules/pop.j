@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -483,7 +483,7 @@ func dial(opts as Options) {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply, or a SCRAM "+OK" that skips the
  *   server-final (the server signature was never verified)
  */
-export func connect(opts as Options) {
+export func connect(opts as Options) as Session {
     def conn as net.Conn init dial($opts);
     # A greeting / STLS / auth failure must not leak the socket; on success the
     # caller owns the open connection. (The handle id survives net.startTLS.)
@@ -662,7 +662,7 @@ func scramAuth(conn as net.Conn, opts as Options, mech as string) {
  * @return {Stat} the mailbox totals
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a malformed STAT reply
  */
-export func stat(session as Session) {
+export func stat(session as Session) as Stat {
     def line as string init command($session.conn, "STAT");
     expectOK($line, "STAT");
     return parseStat($line);
@@ -674,7 +674,7 @@ export func stat(session as Session) {
  * @return {int} the message count
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
-export func count(session as Session) {
+export func count(session as Session) as int {
     return stat($session).count;
 }
 
@@ -686,7 +686,7 @@ export func count(session as Session) {
  * @return {list of MessageSize} the number and size of each message
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a malformed LIST line
  */
-export func listSizes(session as Session) {
+export func listSizes(session as Session) as list of MessageSize {
     net.writeBytes($session.conn, encoding.encode("utf-8", "LIST\r\n"));
     return parseList(readMultiline($session.conn, "LIST"));
 }
@@ -700,7 +700,7 @@ export func listSizes(session as Session) {
  * @return {list of int} the size in octets of each listed message
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a malformed LIST line
  */
-export func sizes(session as Session) {
+export func sizes(session as Session) as list of int {
     def out as list of int init [];
     for (def e in listSizes($session)) {
         $out[] = $e.size;
@@ -718,7 +718,7 @@ export func sizes(session as Session) {
  * @return {string} the raw message text
  * @throws {PopError} kind "pop3" on a server "-ERR" reply or a message that is not valid UTF-8
  */
-export func retrieve(session as Session, n as int) {
+export func retrieve(session as Session, n as int) as string {
     return decodeText(retrieveBytes($session, $n), "RETR");
 }
 
@@ -730,7 +730,7 @@ export func retrieve(session as Session, n as int) {
  * @return {bytes} the raw message
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
-export func retrieveBytes(session as Session, n as int) {
+export func retrieveBytes(session as Session, n as int) as bytes {
     def cmd as string init "RETR {$n}";
     net.writeBytes($session.conn, encoding.encode("utf-8", $cmd + "\r\n"));
     return readMultilineBytes($session.conn, "RETR");
@@ -747,7 +747,7 @@ export func retrieveBytes(session as Session, n as int) {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply (or no UIDL support) or a
  *   malformed UIDL line
  */
-export func uidl(session as Session) {
+export func uidl(session as Session) as list of MessageId {
     net.writeBytes($session.conn, encoding.encode("utf-8", "UIDL\r\n"));
     return parseUidl(readMultiline($session.conn, "UIDL"));
 }
@@ -760,7 +760,7 @@ export func uidl(session as Session) {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply, or a reply that is not
  *   "+OK <n> <uid>" for this `n`
  */
-export func uidlOne(session as Session, n as int) {
+export func uidlOne(session as Session, n as int) as string {
     def line as string init command($session.conn, "UIDL {$n}");
     expectOK($line, "UIDL");
     return parseUidlOne($line, $n);
@@ -792,7 +792,7 @@ func parseUidlOne(line as string, n as int) {
  * @throws {PopError} kind "pop3" on a server "-ERR" reply (or no TOP support), or a
  *   response that is not valid UTF-8
  */
-export func top(session as Session, n as int, lines as int) {
+export func top(session as Session, n as int, lines as int) as string {
     return decodeText(topBytes($session, $n, $lines), "TOP");
 }
 
@@ -804,7 +804,7 @@ export func top(session as Session, n as int, lines as int) {
  * @return {bytes} the header block plus the requested body lines
  * @throws {PopError} kind "pop3" on a server "-ERR" reply (or no TOP support)
  */
-export func topBytes(session as Session, n as int, lines as int) {
+export func topBytes(session as Session, n as int, lines as int) as bytes {
     def cmd as string init "TOP {$n} {$lines}";
     net.writeBytes($session.conn, encoding.encode("utf-8", $cmd + "\r\n"));
     return readMultilineBytes($session.conn, "TOP");
@@ -860,7 +860,7 @@ export func quit(session as Session) {
  * @return {list of string} every message as a raw string, in message order
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
-export func fetchAll(opts as Options) {
+export func fetchAll(opts as Options) as list of string {
     def session as Session init connect($opts);
     def n as int init stat($session).count;
     def msgs as list of string init [];

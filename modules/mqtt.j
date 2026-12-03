@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -628,7 +628,7 @@ func connectOptions(tls as bool) {
  * @throws {MqttError} kind "mqtt" when the broker refuses the connection, or on
  *     a negative `maxPending` / `maxPendingBytes` or one above its default
  */
-export func connect(opts as Options) {
+export func connect(opts as Options) as Client {
     def maxMessages as int init pendingCap("maxPending", $opts.maxPending, MAX_PENDING);
     pendingCap("maxPendingBytes", $opts.maxPendingBytes, MAX_PENDING_BYTES);
     def cleanSession as bool init not $opts.resumeSession;
@@ -679,7 +679,7 @@ export func connect(opts as Options) {
  * @return {Client} the open client
  * @throws {MqttError} kind "mqtt" when the broker refuses the connection
  */
-export func connectWith(opts as Options, will as Will, cleanSession as bool) {
+export func connectWith(opts as Options, will as Will, cleanSession as bool) as Client {
     $opts.will = $will;
     $opts.resumeSession = not $cleanSession;
     return connect($opts);
@@ -701,7 +701,7 @@ export func connectWith(opts as Options, will as Will, cleanSession as bool) {
  * @return {Client} a freshly connected client with the tracked routes restored
  * @throws {MqttError} kind "mqtt" when the re-connect or a re-subscribe fails
  */
-export func reconnect(client as Client) {
+export func reconnect(client as Client) as Client {
     def opts as Options init $client.opts;
     $opts.will = $client.will;
     $opts.resumeSession = not $client.cleanSession;
@@ -870,7 +870,7 @@ func awaitPuback(client as Client, pid as int, timeoutMs as int) {
  * @return {Client} the client with the subscription tracked
  * @throws {MqttError} kind "mqtt" when the broker rejects the subscription
  */
-export func subscribe(client as Client, topic as string) {
+export func subscribe(client as Client, topic as string) as Client {
     return subscribeAt($client, $topic, 0);
 }
 
@@ -885,7 +885,7 @@ export func subscribe(client as Client, topic as string) {
  * @return {Client} the client with the subscription tracked
  * @throws {MqttError} kind "mqtt" when the broker rejects the subscription
  */
-export func subscribeQos1(client as Client, topic as string) {
+export func subscribeQos1(client as Client, topic as string) as Client {
     return subscribeAt($client, $topic, 1);
 }
 
@@ -940,7 +940,7 @@ func subscribeAt(client as Client, topic as string, qos as int) {
  * @param client {Client} the open client
  * @return {Message} the next received message
  */
-export func receive(client as Client) {
+export func receive(client as Client) as Message {
     def queued as list of Message init takePending($client);
     if (len($queued) > 0) {
         return $queued[0];
@@ -972,7 +972,7 @@ export func receive(client as Client) {
  * @param timeoutMs {int} how long to wait for the next packet, in milliseconds
  * @return {list of Message} zero or one received message
  */
-export func poll(client as Client, timeoutMs as int) {
+export func poll(client as Client, timeoutMs as int) as list of Message {
     def out as list of Message init takePending($client);
     if (len($out) > 0) {
         return $out;

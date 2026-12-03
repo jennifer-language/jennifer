@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled iCalendar parser: its parse dispatch legitimately runs past the
 # L201 statement-count limit. Every other lint check stays active.
@@ -166,7 +166,7 @@ export def struct Event {
  * A calendar with the default Jennifer `PRODID` and no events.
  * @return {Calendar} the empty calendar
  */
-export func calendar() {
+export func calendar() as Calendar {
     def evs as list of Event init [];
     def tds as list of Todo init [];
     return Calendar{prodid: "-//Jennifer//ical//EN", events: $evs, todos: $tds};
@@ -178,7 +178,7 @@ export func calendar() {
  * @return {Calendar} the empty calendar
  * @deprecated use the literal `ical.Calendar{prodid: ...}`; removed in 0.30.0
  */
-export func calendarWith(prodid as string) {
+export func calendarWith(prodid as string) as Calendar {
     def evs as list of Event init [];
     def tds as list of Todo init [];
     return Calendar{prodid: $prodid, events: $evs, todos: $tds};
@@ -194,7 +194,7 @@ export func calendarWith(prodid as string) {
  * @param summary {string} the title
  * @return {Event} the event
  */
-export func event(uid as string, start as time.Time, end as time.Time, summary as string) {
+export func event(uid as string, start as time.Time, end as time.Time, summary as string) as Event {
     def rdates as list of time.Time init [];
     def exdates as list of time.Time init [];
     def attendees as list of Attendee init [];
@@ -224,7 +224,7 @@ export func event(uid as string, start as time.Time, end as time.Time, summary a
  * @param description {string} the description text
  * @return {Event} a fresh event with the description set
  */
-export func describe(ev as Event, description as string) {
+export func describe(ev as Event, description as string) as Event {
     $ev.description = $description;
     return $ev;
 }
@@ -235,7 +235,7 @@ export func describe(ev as Event, description as string) {
  * @param location {string} the location text
  * @return {Event} a fresh event with the location set
  */
-export func locate(ev as Event, location as string) {
+export func locate(ev as Event, location as string) as Event {
     $ev.location = $location;
     return $ev;
 }
@@ -246,7 +246,7 @@ export func locate(ev as Event, location as string) {
  * @param ev {Event} the event to add
  * @return {Calendar} a fresh calendar with the event appended
  */
-export func add(cal as Calendar, ev as Event) {
+export func add(cal as Calendar, ev as Event) as Calendar {
     $cal.events[] = $ev;
     return $cal;
 }
@@ -258,7 +258,7 @@ export func add(cal as Calendar, ev as Event) {
  * @param isAllDay {bool} whether the event is all-day
  * @return {Event} a fresh event with the all-day flag set
  */
-export func withAllDay(ev as Event, isAllDay as bool) {
+export func withAllDay(ev as Event, isAllDay as bool) as Event {
     $ev.allDay = $isAllDay;
     return $ev;
 }
@@ -272,7 +272,7 @@ export func withAllDay(ev as Event, isAllDay as bool) {
  * @param tzid {string} the IANA time-zone name (e.g. "Europe/London"); "" restores UTC
  * @return {Event} a fresh event with the time zone set
  */
-export func withZone(ev as Event, tzid as string) {
+export func withZone(ev as Event, tzid as string) as Event {
     $ev.tzid = $tzid;
     return $ev;
 }
@@ -284,7 +284,7 @@ export func withZone(ev as Event, tzid as string) {
  * @param rrule {string} the RRULE value
  * @return {Event} a fresh recurring event
  */
-export func recur(ev as Event, rrule as string) {
+export func recur(ev as Event, rrule as string) as Event {
     $ev.rrule = $rrule;
     return $ev;
 }
@@ -297,7 +297,7 @@ export func recur(ev as Event, rrule as string) {
  * @param count {int} the number of occurrences (0 = unbounded)
  * @return {string} the RRULE value
  */
-export func rule(freq as string, interval as int, count as int) {
+export func rule(freq as string, interval as int, count as int) as string {
     def s as string init "FREQ=" + strings.upper($freq);
     if ($interval > 1) {
         $s = $s + ";INTERVAL={$interval}";
@@ -314,7 +314,7 @@ export func rule(freq as string, interval as int, count as int) {
  * @param t {time.Time} the extra instant
  * @return {Event} a fresh event with the RDATE added
  */
-export func addRdate(ev as Event, t as time.Time) {
+export func addRdate(ev as Event, t as time.Time) as Event {
     $ev.rdates[] = $t;
     return $ev;
 }
@@ -325,7 +325,7 @@ export func addRdate(ev as Event, t as time.Time) {
  * @param t {time.Time} the excluded instant
  * @return {Event} a fresh event with the EXDATE added
  */
-export func addExdate(ev as Event, t as time.Time) {
+export func addExdate(ev as Event, t as time.Time) as Event {
     $ev.exdates[] = $t;
     return $ev;
 }
@@ -336,7 +336,7 @@ export func addExdate(ev as Event, t as time.Time) {
  * @param address {string} the calendar address (e.g. `mailto:a@example.com`)
  * @return {Event} a fresh event with the organizer set
  */
-export func withOrganizer(ev as Event, address as string) {
+export func withOrganizer(ev as Event, address as string) as Event {
     $ev.organizer = $address;
     return $ev;
 }
@@ -348,7 +348,7 @@ export func withOrganizer(ev as Event, address as string) {
  * @param role {string} the role ("" for none; e.g. "REQ-PARTICIPANT")
  * @return {Attendee} the attendee
  */
-export func attendee(address as string, cn as string, role as string) {
+export func attendee(address as string, cn as string, role as string) as Attendee {
     return Attendee{address: $address, cn: $cn, role: $role};
 }
 
@@ -358,7 +358,7 @@ export func attendee(address as string, cn as string, role as string) {
  * @param a {Attendee} the attendee
  * @return {Event} a fresh event with the attendee added
  */
-export func addAttendee(ev as Event, a as Attendee) {
+export func addAttendee(ev as Event, a as Attendee) as Event {
     $ev.attendees[] = $a;
     return $ev;
 }
@@ -370,7 +370,7 @@ export func addAttendee(ev as Event, a as Attendee) {
  * @param description {string} the reminder text ("" for none)
  * @return {Alarm} the alarm
  */
-export func alarm(action as string, trigger as string, description as string) {
+export func alarm(action as string, trigger as string, description as string) as Alarm {
     return Alarm{action: $action, trigger: $trigger, description: $description};
 }
 
@@ -380,7 +380,7 @@ export func alarm(action as string, trigger as string, description as string) {
  * @param a {Alarm} the alarm
  * @return {Event} a fresh event with the alarm added
  */
-export func addAlarm(ev as Event, a as Alarm) {
+export func addAlarm(ev as Event, a as Alarm) as Event {
     $ev.alarms[] = $a;
     return $ev;
 }
@@ -395,7 +395,7 @@ export func addAlarm(ev as Event, a as Alarm) {
  * @param summary {string} the title
  * @return {Todo} the to-do
  */
-export func todo(uid as string, stamp as time.Time, summary as string) {
+export func todo(uid as string, stamp as time.Time, summary as string) as Todo {
     return Todo{
         uid: $uid,
         stamp: $stamp,
@@ -413,7 +413,7 @@ export func todo(uid as string, stamp as time.Time, summary as string) {
  * @param due {time.Time} the due instant
  * @return {Todo} a fresh to-do with the due date set
  */
-export func withDue(td as Todo, due as time.Time) {
+export func withDue(td as Todo, due as time.Time) as Todo {
     $td.due = $due;
     $td.hasDue = true;
     return $td;
@@ -425,7 +425,7 @@ export func withDue(td as Todo, due as time.Time) {
  * @param status {string} the status
  * @return {Todo} a fresh to-do with the status set
  */
-export func withStatus(td as Todo, status as string) {
+export func withStatus(td as Todo, status as string) as Todo {
     $td.status = $status;
     return $td;
 }
@@ -436,7 +436,7 @@ export func withStatus(td as Todo, status as string) {
  * @param description {string} the description
  * @return {Todo} a fresh to-do with the description set
  */
-export func describeTodo(td as Todo, description as string) {
+export func describeTodo(td as Todo, description as string) as Todo {
     $td.description = $description;
     return $td;
 }
@@ -447,7 +447,7 @@ export func describeTodo(td as Todo, description as string) {
  * @param td {Todo} the to-do to add
  * @return {Calendar} a fresh calendar with the to-do appended
  */
-export func addTodo(cal as Calendar, td as Todo) {
+export func addTodo(cal as Calendar, td as Todo) as Calendar {
     $cal.todos[] = $td;
     return $cal;
 }
@@ -612,7 +612,7 @@ func encodeTodo(td as Todo) {
  * @param cal {Calendar} the calendar to encode
  * @return {string} the iCalendar text (CRLF-terminated)
  */
-export func encode(cal as Calendar) {
+export func encode(cal as Calendar) as string {
     def lines as list of string init [];
     $lines[] = "BEGIN:VCALENDAR";
     $lines[] = "VERSION:2.0";
@@ -1015,7 +1015,7 @@ func checkBegin(stack as list of string, comp as string, line as int) {
  *     `END`, an invalid TEXT escape, a malformed or impossible date, a malformed
  *     `DURATION`, `DTEND` together with `DURATION`, or an end before the start
  */
-export func parse(text as string) {
+export func parse(text as string) as Calendar {
     def cal as Calendar init calendar();
     def events as list of Event init [];
     def todos as list of Todo init [];
@@ -1418,7 +1418,7 @@ func sortTimes(ts as list of time.Time) {
  * @throws {Error} kind "limit" when reaching `max` takes more than 100000
  *     recurrence steps
  */
-export func occurrences(ev as Event, max as int) {
+export func occurrences(ev as Event, max as int) as list of time.Time {
     def out as list of time.Time init [];
     if ($max <= 0) {
         return $out;

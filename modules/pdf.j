@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 # A hand-rolled PDF writer: its render and PNG-decode functions legitimately run
 # past the L201 statement-count limit. Every other lint check stays active.
@@ -375,7 +375,7 @@ func isStandardFont(font as string) {
  * deterministic - set one explicitly with `info` + `pdfDate` if you want it).
  * @return {Document} the document
  */
-export func document() {
+export func document() as Document {
     def meta as map of string to string init {"Producer": "Jennifer pdf"};
     def noFonts as list of LoadedFont init [];
     def noImages as list of Image init [];
@@ -400,7 +400,7 @@ export func document() {
  * `setFooter`.
  * @return {PageLabel} the default label
  */
-export func pageLabel() {
+export func pageLabel() as PageLabel {
     return PageLabel{
         left: "",
         center: "",
@@ -424,7 +424,7 @@ export func pageLabel() {
  * @param label {PageLabel} the header spec
  * @return {Document} the document with the header set
  */
-export func setHeader(doc as Document, label as PageLabel) {
+export func setHeader(doc as Document, label as PageLabel) as Document {
     def d as Document init $doc;
     $d.header = $label;
     $d.headerOn = true;
@@ -437,7 +437,7 @@ export func setHeader(doc as Document, label as PageLabel) {
  * @param label {PageLabel} the footer spec
  * @return {Document} the document with the footer set
  */
-export func setFooter(doc as Document, label as PageLabel) {
+export func setFooter(doc as Document, label as PageLabel) as Document {
     def d as Document init $doc;
     $d.footer = $label;
     $d.footerOn = true;
@@ -449,7 +449,7 @@ export func setFooter(doc as Document, label as PageLabel) {
  * @param doc {Document} the document
  * @return {int} the page count
  */
-export func getTotalPages(doc as Document) {
+export func getTotalPages(doc as Document) as int {
     return len($doc.pages);
 }
 
@@ -460,7 +460,7 @@ export func getTotalPages(doc as Document) {
  * @param doc {Document} the document
  * @return {int} the current page number
  */
-export func getCurrentPageNr(doc as Document) {
+export func getCurrentPageNr(doc as Document) as int {
     return len($doc.pages) + 1;
 }
 
@@ -480,7 +480,7 @@ export func getCurrentPageNr(doc as Document) {
  * @throws {Error} kind "pdf" for a level below 1 or a negative page; `render`
  *   throws "pdf" for a page index past the document's last page
  */
-export func bookmark(doc as Document, page as int, y as int, title as string, level as int) {
+export func bookmark(doc as Document, page as int, y as int, title as string, level as int) as Document {
     if ($level < 1) {
         fail("bookmark: level must be >= 1");
     }
@@ -504,7 +504,7 @@ export func bookmark(doc as Document, page as int, y as int, title as string, le
  *   page (nothing is appended); `render` throws "pdf" for a page index past the
  *   document's last page
  */
-export func bookmarks(doc as Document, entries as list of OutlineEntry) {
+export func bookmarks(doc as Document, entries as list of OutlineEntry) as Document {
     for (def e in $entries) {
         if ($e.level < 1) {
             fail("bookmarks: level must be >= 1, got {$e.level} for '" + $e.title + "'");
@@ -528,7 +528,7 @@ export func bookmarks(doc as Document, entries as list of OutlineEntry) {
  * @param value {string} the value
  * @return {Document} a fresh document with the metadata set
  */
-export func info(doc as Document, key as string, value as string) {
+export func info(doc as Document, key as string, value as string) as Document {
     $doc.info[$key] = $value;
     return $doc;
 }
@@ -540,7 +540,7 @@ export func info(doc as Document, key as string, value as string) {
  * @param t {time.Time} the instant
  * @return {string} the PDF date string
  */
-export func pdfDate(t as time.Time) {
+export func pdfDate(t as time.Time) as string {
     def base as string init time.format($t, "%Y%m%d%H%M%S");
     def z as string init time.format($t, "%z");
     return "D:{$base}{$z[..3]}'{$z[3..5]}'";
@@ -554,7 +554,7 @@ export func pdfDate(t as time.Time) {
  * @return {Page} the page
  * @throws {Error} kind "pdf" for a width or height that is not positive
  */
-export func page(width as int, height as int) {
+export func page(width as int, height as int) as Page {
     if ($width <= 0 or $height <= 0) {
         fail("page: width and height must be > 0, got {$width} x {$height}");
     }
@@ -584,7 +584,7 @@ export func page(width as int, height as int) {
  * @param uri {string} the URI the link opens
  * @return {Page} the page with the link recorded
  */
-export func link(pg as Page, x as int, y as int, width as int, height as int, uri as string) {
+export func link(pg as Page, x as int, y as int, width as int, height as int, uri as string) as Page {
     $pg.annots[] = LinkAnnot{x: $x, y: $y, width: $width, height: $height, uri: $uri};
     return $pg;
 }
@@ -608,7 +608,7 @@ export func link(pg as Page, x as int, y as int, width as int, height as int, ur
  * @throws {Error} kind "pdf" for a `Text` op whose font is not a standard-14 name
  * @throws {Error} kind "pdf" for a character outside WinAnsi
  */
-export func draw(pg as Page, ops as list of DrawOp) {
+export func draw(pg as Page, ops as list of DrawOp) as Page {
     # Accumulate every op's content fragment in a list joined once, and append
     # font / glyph / annotation records to the page in place, so the whole batch
     # costs at most one page copy instead of one per op.
@@ -798,7 +798,7 @@ func escapeString(s as string) {
  * @throws {Error} kind "pdf" if the font is not a standard-14 name
  * @throws {Error} kind "pdf" for a character outside WinAnsi
  */
-export func text(pg as Page, x as int, y as int, font as string, size as int, str as string) {
+export func text(pg as Page, x as int, y as int, font as string, size as int, str as string) as Page {
     if (not isStandardFont($font)) {
         fail("unknown font '" + $font + "' (use a standard-14 base font)");
     }
@@ -826,7 +826,7 @@ func textChunk(x as int, y as int, font as string, size as int, str as string) {
  * @param data {bytes} the TrueType (.ttf) font file
  * @return {LoadedFont} the loaded font
  */
-export func loadFont(name as string, data as bytes) {
+export func loadFont(name as string, data as bytes) as LoadedFont {
     checkName($name, "font");
     def parsed as font.Font init font.parse($data);
     if (font.isCff($parsed)) {
@@ -843,7 +843,7 @@ export func loadFont(name as string, data as bytes) {
  * @param lf {LoadedFont} the loaded font (from `loadFont`)
  * @return {Document} a fresh document with the font registered
  */
-export func addFont(doc as Document, lf as LoadedFont) {
+export func addFont(doc as Document, lf as LoadedFont) as Document {
     $doc.embedded[] = $lf;
     return $doc;
 }
@@ -855,7 +855,7 @@ export func addFont(doc as Document, lf as LoadedFont) {
  * @param lfs {list of LoadedFont} the loaded fonts (from `loadFont`)
  * @return {Document} a fresh document with the fonts registered
  */
-export func addFonts(doc as Document, lfs as list of LoadedFont) {
+export func addFonts(doc as Document, lfs as list of LoadedFont) as Document {
     for (def lf in $lfs) {
         $doc.embedded[] = $lf;
     }
@@ -895,7 +895,7 @@ export func textUnicode(
     y as int,
     lf as LoadedFont,
     size as int,
-    str as string) {
+    str as string) as Page {
     def gr as GlyphRun init glyphRun($lf, $str);
     for (def gu in $gr.uses) {
         $pg.glyphUses[] = $gu;
@@ -952,7 +952,7 @@ export func textGlyphs(
     font as string,
     size as int,
     gids as list of int,
-    cps as list of int) {
+    cps as list of int) as Page {
     def gr as GlyphRun init glyphRunOf($font, $gids, $cps);
     for (def gu in $gr.uses) {
         def k as string init glyphKey($gu);
@@ -1000,7 +1000,7 @@ func textUnicodeChunk(x as int, y as int, name as string, size as int, hex as st
  * @param toY {int} the end y
  * @return {Page} a fresh page with the line added
  */
-export func line(pg as Page, fromX as int, fromY as int, toX as int, toY as int) {
+export func line(pg as Page, fromX as int, fromY as int, toX as int, toY as int) as Page {
     $pg.content = $pg.content + lineChunk($fromX, $fromY, $toX, $toY);
     return $pg;
 }
@@ -1021,7 +1021,7 @@ func lineChunk(fromX as int, fromY as int, toX as int, toY as int) {
  * @param filled {bool} true to fill, false to stroke
  * @return {Page} a fresh page with the rectangle added
  */
-export func rect(pg as Page, x as int, y as int, width as int, height as int, filled as bool) {
+export func rect(pg as Page, x as int, y as int, width as int, height as int, filled as bool) as Page {
     $pg.content = $pg.content + rectChunk($x, $y, $width, $height, $filled);
     return $pg;
 }
@@ -1053,7 +1053,7 @@ func colorComp(v as int) {
  * @return {Page} a fresh page with the colour set
  * @throws {Error} kind "pdf" for a component outside 0-255
  */
-export func color(pg as Page, red as int, green as int, blue as int) {
+export func color(pg as Page, red as int, green as int, blue as int) as Page {
     $pg.content = $pg.content + colorChunk($red, $green, $blue);
     return $pg;
 }
@@ -1368,7 +1368,7 @@ func rasterImage(name as string, img as images.Image) {
  * @throws {Error} kind "pdf" if the data is not a supported image
  * @throws {Error} kind "limit" if it is larger than `images.decode`'s pixel cap
  */
-export func loadImage(name as string, data as bytes) {
+export func loadImage(name as string, data as bytes) as Image {
     checkName($name, "image");
     if (len($data) < 12) {
         fail("loadImage: '" + $name + "' is too short to be an image");
@@ -1408,7 +1408,7 @@ export func loadImage(name as string, data as bytes) {
  * @param img {images.Image} the image
  * @return {Image} the embeddable image
  */
-export func imageFrom(name as string, img as images.Image) {
+export func imageFrom(name as string, img as images.Image) as Image {
     checkName($name, "image");
     return rasterImage($name, $img);
 }
@@ -1420,7 +1420,7 @@ export func imageFrom(name as string, img as images.Image) {
  * @param img {Image} the loaded image (from `loadImage`)
  * @return {Document} a fresh document with the image registered
  */
-export func addImage(doc as Document, img as Image) {
+export func addImage(doc as Document, img as Image) as Document {
     $doc.images[] = $img;
     return $doc;
 }
@@ -1434,7 +1434,7 @@ export func addImage(doc as Document, img as Image) {
  * @param imgs {list of Image} the loaded images (from `loadImage` / `imageFrom`)
  * @return {Document} a fresh document with the images registered
  */
-export func addImages(doc as Document, imgs as list of Image) {
+export func addImages(doc as Document, imgs as list of Image) as Document {
     for (def img in $imgs) {
         $doc.images[] = $img;
     }
@@ -1454,7 +1454,7 @@ export func addImages(doc as Document, imgs as list of Image) {
  * @param height {int} the drawn height in points
  * @return {Page} a fresh page with the image drawn
  */
-export func drawImage(pg as Page, img as Image, x as int, y as int, width as int, height as int) {
+export func drawImage(pg as Page, img as Image, x as int, y as int, width as int, height as int) as Page {
     $pg.content = $pg.content + imageChunk($img, $x, $y, $width, $height);
     return $pg;
 }
@@ -1469,7 +1469,7 @@ func imageChunk(img as Image, x as int, y as int, width as int, height as int) {
  * @param pg {Page} the page to add
  * @return {Document} a fresh document with the page appended
  */
-export func addPage(doc as Document, pg as Page) {
+export func addPage(doc as Document, pg as Page) as Document {
     $doc.pages[] = $pg;
     return $doc;
 }
@@ -1484,7 +1484,7 @@ export func addPage(doc as Document, pg as Page) {
  * @param pgs {list of Page} the pages to append, in order
  * @return {Document} a new document with the pages appended
  */
-export func addPages(doc as Document, pgs as list of Page) {
+export func addPages(doc as Document, pgs as list of Page) as Document {
     def d as Document init $doc;
     def all as list of Page init $d.pages;
     for (def pg in $pgs) {
@@ -1528,7 +1528,7 @@ func measureEm(font as string, str as string) {
  * @throws {Error} kind "pdf" for an unknown / metric-less font
  * @throws {Error} kind "pdf" for a character outside WinAnsi
  */
-export func measureText(font as string, size as int, str as string) {
+export func measureText(font as string, size as int, str as string) as float {
     return (measureEm($font, $str) * $size) / 1000;
 }
 
@@ -1559,7 +1559,7 @@ func emCum(font as string, raw as bytes) {
  * @param str {string} the text to measure
  * @return {float} the width in points
  */
-export func measureTextUnicode(lf as LoadedFont, size as int, str as string) {
+export func measureTextUnicode(lf as LoadedFont, size as int, str as string) as float {
     def upem as int init font.unitsPerEm($lf.f);
     def cps as list of int init [];
     for (def ch in strings.chars($str)) {
@@ -1670,7 +1670,7 @@ func isBreakChar(c as string) {
  * @return {list of string} the fitted pieces (at least one)
  * @throws {Error} kind "pdf" for a width that is not positive
  */
-export func foldLine(font as string, size as int, text as string, maxWidth as int) {
+export func foldLine(font as string, size as int, text as string, maxWidth as int) as list of string {
     checkWidth("foldLine", $maxWidth);
     def chars as list of string init strings.chars($text);
     def n as int init len($chars);
@@ -1729,7 +1729,7 @@ export func foldLine(font as string, size as int, text as string, maxWidth as in
  * @param replacement {string} the substitute for an un-encodable character
  * @return {string} the WinAnsi-safe text
  */
-export func toWinAnsi(s as string, replacement as string) {
+export func toWinAnsi(s as string, replacement as string) as string {
     def clean as bool init true;
     try {
         encoding.encode("windows-1252", $s);
@@ -1770,7 +1770,7 @@ export func toWinAnsi(s as string, replacement as string) {
  * @throws {Error} kind "pdf" for a character outside WinAnsi
  * @throws {Error} kind "pdf" for a width that is not positive
  */
-export func wrapText(font as string, size as int, str as string, maxWidth as int) {
+export func wrapText(font as string, size as int, str as string, maxWidth as int) as list of string {
     checkWidth("wrapText", $maxWidth);
     def out as list of string init [];
     for (def seg in strings.split($str, "\n")) {
@@ -1799,7 +1799,7 @@ export func wrapText(font as string, size as int, str as string, maxWidth as int
  * @return {list of string} the wrapped lines
  * @throws {Error} kind "pdf" for a width that is not positive
  */
-export func wrapTextUnicode(lf as LoadedFont, size as int, str as string, maxWidth as int) {
+export func wrapTextUnicode(lf as LoadedFont, size as int, str as string, maxWidth as int) as list of string {
     checkWidth("wrapTextUnicode", $maxWidth);
     def out as list of string init [];
     for (def seg in strings.split($str, "\n")) {
@@ -1903,7 +1903,7 @@ export func textBlock(
     size as int,
     leading as int,
     str as string,
-    align as string) {
+    align as string) as Page {
     if (not validAlign($align)) {
         fail("textBlock: unknown alignment '" + $align + "' (left / right / center / justify)");
     }
@@ -1958,7 +1958,7 @@ export func textBlockUnicode(
     size as int,
     leading as int,
     str as string,
-    align as string) {
+    align as string) as Page {
     if (not validAlign($align)) {
         fail("textBlockUnicode: unknown alignment '" + $align +
             "' (left / right / center / justify)");
@@ -2363,7 +2363,7 @@ func applyHeadersFooters(doc as Document) {
  * @throws {Error} kind "pdf" for a document with no pages, or a bookmark whose page
  *   index is past the last page
  */
-export func render(doc as Document) {
+export func render(doc as Document) as bytes {
     if (len($doc.pages) == 0) {
         fail("render: the document has no pages (a PDF needs at least one)");
     }

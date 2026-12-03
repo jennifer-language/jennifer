@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * An S3-compatible object-storage client: get / put / delete objects and list a
@@ -83,11 +83,7 @@ export def struct Client {
  * @return {Client} a configured client (30 s timeout; set `.timeoutMs` to change it)
  * @throws {S3Error} kind "s3" for a malformed endpoint
  */
-export func connect(
-    endpoint as string,
-    region as string,
-    accessKey as string,
-    secretKey as string) {
+export func connect(endpoint as string, region as string, accessKey as string, secretKey as string) as Client {
     def base as string init $endpoint;
     if (strings.endsWith($base, "/")) {
         $base = $base[..len($base) - 1];
@@ -166,7 +162,7 @@ func xmlField(body as string, name as string) {
  *     }
  * }
  */
-export func errorOf(resp as http.Response) {
+export func errorOf(resp as http.Response) as S3Error {
     def code as string init xmlField($resp.body, "Code");
     def text as string init xmlField($resp.body, "Message");
     def message as string init "s3: HTTP {$resp.status}";
@@ -494,7 +490,7 @@ func metadataHeaders(o as PutOptions) {
  * @param key {string} the object key
  * @return {http.Response} the response (body = object contents on 200)
  */
-export func get(client as Client, bucketName as string, key as string) {
+export func get(client as Client, bucketName as string, key as string) as http.Response {
     # -1 lifts http's body cap: an object may be larger than any fixed cap, and
     # the bucket is the caller's own.
     return doRequest($client, "GET", objectPath($bucketName, $key), "", "", math.MAX_INT);
@@ -510,7 +506,7 @@ export func get(client as Client, bucketName as string, key as string) {
  * @param body {string} the object contents
  * @return {http.Response} the response (200 on success)
  */
-export func put(client as Client, bucketName as string, key as string, body as string) {
+export func put(client as Client, bucketName as string, key as string, body as string) as http.Response {
     def o as PutOptions;
     return putWith($client, $bucketName, $key, $body, $o);
 }
@@ -522,7 +518,7 @@ export func put(client as Client, bucketName as string, key as string, body as s
  * @param key {string} the object key
  * @return {http.Response} the response (204 on success)
  */
-export func delete(client as Client, bucketName as string, key as string) {
+export func delete(client as Client, bucketName as string, key as string) as http.Response {
     return doRequest($client, "DELETE", objectPath($bucketName, $key), "", "", MAX_REPLY_BYTES);
 }
 
@@ -535,7 +531,7 @@ export func delete(client as Client, bucketName as string, key as string) {
  * @param key {string} the object key
  * @return {http.BytesResponse} the response (body = raw object bytes on 200)
  */
-export func getBytes(client as Client, bucketName as string, key as string) {
+export func getBytes(client as Client, bucketName as string, key as string) as http.BytesResponse {
     def headers as map of string to string init prepareHeaders(
         $client,
         "GET",
@@ -563,7 +559,7 @@ export func getBytes(client as Client, bucketName as string, key as string) {
  * @return {http.Response} the response (200 on success)
  * @throws {S3Error} kind "s3" for a reply body that is not UTF-8
  */
-export func putBytes(client as Client, bucketName as string, key as string, data as bytes) {
+export func putBytes(client as Client, bucketName as string, key as string, data as bytes) as http.Response {
     def o as PutOptions;
     return putBytesWith($client, $bucketName, $key, $data, $o);
 }
@@ -584,7 +580,7 @@ export func putWith(
     bucketName as string,
     key as string,
     body as string,
-    o as PutOptions) {
+    o as PutOptions) as http.Response {
     return sendSigned(
         $client,
         "PUT",
@@ -611,7 +607,7 @@ export func putBytesWith(
     bucketName as string,
     key as string,
     data as bytes,
-    o as PutOptions) {
+    o as PutOptions) as http.Response {
     return sendSignedBytes(
         $client,
         "PUT",
@@ -630,7 +626,7 @@ export func putBytesWith(
  * @param key {string} the object key
  * @return {http.Response} the response (headers only, empty body)
  */
-export func head(client as Client, bucketName as string, key as string) {
+export func head(client as Client, bucketName as string, key as string) as http.Response {
     return doRequest($client, "HEAD", objectPath($bucketName, $key), "", "", MAX_REPLY_BYTES);
 }
 
@@ -651,7 +647,7 @@ export func copy(
     srcBucket as string,
     srcKey as string,
     dstBucket as string,
-    dstKey as string) {
+    dstKey as string) as http.Response {
     def extra as map of string to string init {};
     $extra["x-amz-copy-source"] = objectPath($srcBucket, $srcKey);
     return checkDeferredError(sendSigned(
@@ -673,7 +669,7 @@ export func copy(
  * @param bucketName {string} the bucket
  * @return {http.Response} the response (body = ListBucketResult XML on 200)
  */
-export func listObjects(client as Client, bucketName as string) {
+export func listObjects(client as Client, bucketName as string) as http.Response {
     return doRequest($client, "GET", bucketPath($bucketName), "list-type=2", "", MAX_REPLY_BYTES);
 }
 
@@ -691,7 +687,7 @@ func tokenEncode(s as string) {
  * @param token {string} the continuation token from the previous page
  * @return {http.Response} the response (body = ListBucketResult XML on 200)
  */
-export func listObjectsFrom(client as Client, bucketName as string, token as string) {
+export func listObjectsFrom(client as Client, bucketName as string, token as string) as http.Response {
     # SigV4 requires the canonical query sorted by key: "continuation-token"
     # sorts before "list-type", so build it through canonicalizeQuery rather than
     # hand-ordering (a hand-written "list-type=2&continuation-token=..." signs an
@@ -713,7 +709,7 @@ export func listObjectsFrom(client as Client, bucketName as string, token as str
  * @param xml {string} the body from a list call
  * @return {bool} true when another page is available
  */
-export func isTruncated(xml as string) {
+export func isTruncated(xml as string) as bool {
     return regex.find("<IsTruncated>\\s*true\\s*</IsTruncated>", $xml).start >= 0;
 }
 
@@ -722,7 +718,7 @@ export func isTruncated(xml as string) {
  * @param xml {string} the body from a list call
  * @return {string} the next continuation token, or "" if the listing is complete
  */
-export func nextContinuationToken(xml as string) {
+export func nextContinuationToken(xml as string) as string {
     def m as regex.Match init regex.find(
         "<NextContinuationToken>([^<]*)</NextContinuationToken>",
         $xml);
@@ -737,7 +733,7 @@ export func nextContinuationToken(xml as string) {
  * @param xml {string} the body from `s3.listObjects`
  * @return {list of string} the object keys, in listing order
  */
-export func objectKeys(xml as string) {
+export func objectKeys(xml as string) as list of string {
     def keys as list of string init [];
     def matches as list of regex.Match init regex.findAll("<Key>([^<]*)</Key>", $xml);
     for (def m in $matches) {
@@ -826,7 +822,7 @@ export func presign(
     method as string,
     bucketName as string,
     key as string,
-    expiresSeconds as int) {
+    expiresSeconds as int) as string {
     def isoDate as string init time.format(time.utc(), "%Y%m%dT%H%M%SZ");
     return presignAt($client, $method, $bucketName, $key, $expiresSeconds, $isoDate);
 }
@@ -848,7 +844,7 @@ export func createMultipartUpload(
     client as Client,
     bucketName as string,
     key as string,
-    contentType as string) {
+    contentType as string) as string {
     def extra as map of string to string init {};
     if (len($contentType) > 0) {
         $extra["Content-Type"] = $contentType;
@@ -891,7 +887,7 @@ export func uploadPart(
     key as string,
     uploadId as string,
     partNumber as int,
-    data as bytes) {
+    data as bytes) as string {
     def params as map of string to string init {};
     $params["partNumber"] = convert.toString($partNumber);
     $params["uploadId"] = $uploadId;
@@ -931,7 +927,7 @@ export func completeMultipartUpload(
     bucketName as string,
     key as string,
     uploadId as string,
-    etags as list of string) {
+    etags as list of string) as http.Response {
     def params as map of string to string init {};
     $params["uploadId"] = $uploadId;
     return checkDeferredError(sendSigned(
@@ -968,7 +964,7 @@ export func abortMultipartUpload(
     client as Client,
     bucketName as string,
     key as string,
-    uploadId as string) {
+    uploadId as string) as http.Response {
     def params as map of string to string init {};
     $params["uploadId"] = $uploadId;
     return sendSigned(

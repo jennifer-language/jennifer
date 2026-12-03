@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: sql
 
 /**
@@ -199,7 +199,7 @@ export def struct Session {
  * @param conn {sql.Connection} the open connection
  * @return {Session} an auto-committing session
  */
-export func session(conn as sql.Connection) {
+export func session(conn as sql.Connection) as Session {
     def s as Session;
     $s.conn = $conn;
     $s.inTx = false;
@@ -214,7 +214,7 @@ export func session(conn as sql.Connection) {
  * @param tx {sql.Tx} the open transaction
  * @return {Session} a transaction-bound session
  */
-export func transaction(tx as sql.Tx) {
+export func transaction(tx as sql.Tx) as Session {
     def s as Session;
     $s.tx = $tx;
     $s.inTx = true;
@@ -515,7 +515,7 @@ func validateSchema(s as Schema) {
  * @param dialect {Dialect} `orm.Dialect.Mysql` or `orm.Dialect.Postgres`
  * @return {Schema} the schema (no columns yet)
  */
-export func schema(table as string, primaryKey as string, dialect as Dialect) {
+export func schema(table as string, primaryKey as string, dialect as Dialect) as Schema {
     checkIdent($table, "table name");
     checkIdent($primaryKey, "primary-key column");
     return Schema{
@@ -534,7 +534,7 @@ export func schema(table as string, primaryKey as string, dialect as Dialect) {
  * @param kind {ColumnKind} the value kind (`orm.ColumnKind.Int` / `String` / `Float` / `Bool` / `Bytes`)
  * @return {Schema} the extended schema
  */
-export func column(s as Schema, name as string, kind as ColumnKind) {
+export func column(s as Schema, name as string, kind as ColumnKind) as Schema {
     checkIdent($name, "column name");
     def out as Schema init $s;
     def cols as list of Column init $out.columns;
@@ -565,7 +565,7 @@ func lastColumnIndex(s as Schema) {
  * @param s {Schema} the source schema
  * @return {Schema} the schema with the last column made non-nullable
  */
-export func notNull(s as Schema) {
+export func notNull(s as Schema) as Schema {
     def out as Schema init $s;
     def idx as int init lastColumnIndex($out);
     def c as Column init $out.columns[$idx];
@@ -579,7 +579,7 @@ export func notNull(s as Schema) {
  * @param s {Schema} the source schema
  * @return {Schema} the schema with the last column made unique
  */
-export func unique(s as Schema) {
+export func unique(s as Schema) as Schema {
     def out as Schema init $s;
     def idx as int init lastColumnIndex($out);
     def c as Column init $out.columns[$idx];
@@ -594,7 +594,7 @@ export func unique(s as Schema) {
  * @param s {Schema} the source schema
  * @return {Schema} the schema with the last column auto-incrementing
  */
-export func autoIncrement(s as Schema) {
+export func autoIncrement(s as Schema) as Schema {
     def out as Schema init $s;
     def idx as int init lastColumnIndex($out);
     def c as Column init $out.columns[$idx];
@@ -614,7 +614,7 @@ export func autoIncrement(s as Schema) {
  * @param value {string} the default value (interpreted per the column kind)
  * @return {Schema} the schema with the last column defaulted
  */
-export func withDefault(s as Schema, value as string) {
+export func withDefault(s as Schema, value as string) as Schema {
     def out as Schema init $s;
     def idx as int init lastColumnIndex($out);
     def c as Column init $out.columns[$idx];
@@ -664,7 +664,7 @@ func sqlType(kind as ColumnKind, dialect as Dialect) {
  * @param s {Schema} the schema
  * @return {Query} the base query
  */
-export func from(s as Schema) {
+export func from(s as Schema) as Query {
     return Query{
         table: $s.table,
         dialect: $s.dialect,
@@ -694,7 +694,7 @@ export func from(s as Schema) {
  * @param cols {list of string} the columns to project
  * @return {Query} the extended query
  */
-export func select(q as Query, cols as list of string) {
+export func select(q as Query, cols as list of string) as Query {
     def out as Query init $q;
     def ss as list of SelectItem init $out.selects;
     for (def c in $cols) {
@@ -711,7 +711,7 @@ export func select(q as Query, cols as list of string) {
  * @param alias {string} the result-column alias
  * @return {Query} the extended query
  */
-export func count(q as Query, alias as string) {
+export func count(q as Query, alias as string) as Query {
     return aggregate($q, "COUNT", "*", $alias);
 }
 
@@ -724,7 +724,7 @@ export func count(q as Query, alias as string) {
  * @param alias {string} the result-column alias
  * @return {Query} the extended query
  */
-export func aggregate(q as Query, fn as string, col as string, alias as string) {
+export func aggregate(q as Query, fn as string, col as string, alias as string) as Query {
     def f as string init checkAggFunc($fn);
     checkColRef($col, "aggregate column");
     checkIdent($alias, "aggregate alias");
@@ -777,7 +777,7 @@ func addIn(q as Query, col as string, op as string, values as list of string, co
  * @param value {string} the value to bind
  * @return {Query} the extended query
  */
-export func where(q as Query, col as string, op as string, value as string) {
+export func where(q as Query, col as string, op as string, value as string) as Query {
     return addWhere($q, $col, $op, $value, "AND");
 }
 
@@ -790,7 +790,7 @@ export func where(q as Query, col as string, op as string, value as string) {
  * @param value {string} the value to bind
  * @return {Query} the extended query
  */
-export func orWhere(q as Query, col as string, op as string, value as string) {
+export func orWhere(q as Query, col as string, op as string, value as string) as Query {
     return addWhere($q, $col, $op, $value, "OR");
 }
 
@@ -802,7 +802,7 @@ export func orWhere(q as Query, col as string, op as string, value as string) {
  * @param values {list of string} the values (must be non-empty)
  * @return {Query} the extended query
  */
-export func whereIn(q as Query, col as string, values as list of string) {
+export func whereIn(q as Query, col as string, values as list of string) as Query {
     return addIn($q, $col, "IN", $values, "AND");
 }
 
@@ -813,7 +813,7 @@ export func whereIn(q as Query, col as string, values as list of string) {
  * @param values {list of string} the values (must be non-empty)
  * @return {Query} the extended query
  */
-export func orWhereIn(q as Query, col as string, values as list of string) {
+export func orWhereIn(q as Query, col as string, values as list of string) as Query {
     return addIn($q, $col, "IN", $values, "OR");
 }
 
@@ -824,7 +824,7 @@ export func orWhereIn(q as Query, col as string, values as list of string) {
  * @param values {list of string} the values (must be non-empty)
  * @return {Query} the extended query
  */
-export func whereNotIn(q as Query, col as string, values as list of string) {
+export func whereNotIn(q as Query, col as string, values as list of string) as Query {
     return addIn($q, $col, "NOT IN", $values, "AND");
 }
 
@@ -844,7 +844,7 @@ func addNullCond(q as Query, col as string, op as string, connector as string) {
  * @param col {string} the column
  * @return {Query} the extended query
  */
-export func whereNull(q as Query, col as string) {
+export func whereNull(q as Query, col as string) as Query {
     return addNullCond($q, $col, "IS NULL", "AND");
 }
 
@@ -854,7 +854,7 @@ export func whereNull(q as Query, col as string) {
  * @param col {string} the column
  * @return {Query} the extended query
  */
-export func whereNotNull(q as Query, col as string) {
+export func whereNotNull(q as Query, col as string) as Query {
     return addNullCond($q, $col, "IS NOT NULL", "AND");
 }
 
@@ -867,7 +867,7 @@ export func whereNotNull(q as Query, col as string) {
  * @param hi {string} the upper bound (inclusive)
  * @return {Query} the extended query
  */
-export func whereBetween(q as Query, col as string, lo as string, hi as string) {
+export func whereBetween(q as Query, col as string, lo as string, hi as string) as Query {
     checkIdent($col, "column");
     def out as Query init $q;
     def ws as list of Condition init $out.wheres;
@@ -888,7 +888,7 @@ export func whereBetween(q as Query, col as string, lo as string, hi as string) 
  * @param cols {list of string} the GROUP BY columns
  * @return {Query} the extended query
  */
-export func groupBy(q as Query, cols as list of string) {
+export func groupBy(q as Query, cols as list of string) as Query {
     def out as Query init $q;
     def gs as list of string init $out.groups;
     for (def c in $cols) {
@@ -929,7 +929,7 @@ func addHaving(
  * @param value {string} the value to bind
  * @return {Query} the extended query
  */
-export func having(q as Query, fn as string, col as string, op as string, value as string) {
+export func having(q as Query, fn as string, col as string, op as string, value as string) as Query {
     return addHaving($q, $fn, $col, $op, $value, "AND");
 }
 
@@ -942,7 +942,7 @@ export func having(q as Query, fn as string, col as string, op as string, value 
  * @param value {string} the value to bind
  * @return {Query} the extended query
  */
-export func orHaving(q as Query, fn as string, col as string, op as string, value as string) {
+export func orHaving(q as Query, fn as string, col as string, op as string, value as string) as Query {
     return addHaving($q, $fn, $col, $op, $value, "OR");
 }
 
@@ -955,7 +955,7 @@ export func orHaving(q as Query, fn as string, col as string, op as string, valu
  * @param dir {string} `"asc"` or `"desc"`
  * @return {Query} the extended query
  */
-export func orderBy(q as Query, col as string, dir as string) {
+export func orderBy(q as Query, col as string, dir as string) as Query {
     checkIdent($col, "order-by column");
     def out as Query init $q;
     def os as list of Order init $out.orders;
@@ -970,7 +970,7 @@ export func orderBy(q as Query, col as string, dir as string) {
  * @param n {int} the row limit (>= 0; negative throws kind `orm`)
  * @return {Query} the extended query
  */
-export func limit(q as Query, n as int) {
+export func limit(q as Query, n as int) as Query {
     checkCount($n, "limit");
     def out as Query init $q;
     $out.hasLimit = true;
@@ -984,7 +984,7 @@ export func limit(q as Query, n as int) {
  * @param n {int} the row offset (>= 0; negative throws kind `orm`)
  * @return {Query} the extended query
  */
-export func offset(q as Query, n as int) {
+export func offset(q as Query, n as int) as Query {
     checkCount($n, "offset");
     def out as Query init $q;
     $out.hasOffset = true;
@@ -997,7 +997,7 @@ export func offset(q as Query, n as int) {
  * @param q {Query} the source query
  * @return {Query} the query with DISTINCT set
  */
-export func distinct(q as Query) {
+export func distinct(q as Query) as Query {
     def out as Query init $q;
     $out.distinctSelect = true;
     return $out;
@@ -1011,7 +1011,7 @@ export func distinct(q as Query) {
  * @param pageSize {int} the rows per page
  * @return {Query} the paginated query
  */
-export func page(q as Query, pageNum as int, pageSize as int) {
+export func page(q as Query, pageNum as int, pageSize as int) as Query {
     if ($pageNum < 1) {
         fail("page number must be >= 1");
     }
@@ -1046,7 +1046,7 @@ func addJoin(q as Query, kind as string, table as string, leftCol as string, rig
  * @param rightCol {string} the right join column
  * @return {Query} the extended query
  */
-export func join(q as Query, table as string, leftCol as string, rightCol as string) {
+export func join(q as Query, table as string, leftCol as string, rightCol as string) as Query {
     return addJoin($q, "INNER", $table, $leftCol, $rightCol);
 }
 
@@ -1058,7 +1058,7 @@ export func join(q as Query, table as string, leftCol as string, rightCol as str
  * @param rightCol {string} the right join column
  * @return {Query} the extended query
  */
-export func leftJoin(q as Query, table as string, leftCol as string, rightCol as string) {
+export func leftJoin(q as Query, table as string, leftCol as string, rightCol as string) as Query {
     return addJoin($q, "LEFT", $table, $leftCol, $rightCol);
 }
 
@@ -1070,7 +1070,7 @@ export func leftJoin(q as Query, table as string, leftCol as string, rightCol as
  * @param rightCol {string} the right join column
  * @return {Query} the extended query
  */
-export func rightJoin(q as Query, table as string, leftCol as string, rightCol as string) {
+export func rightJoin(q as Query, table as string, leftCol as string, rightCol as string) as Query {
     return addJoin($q, "RIGHT", $table, $leftCol, $rightCol);
 }
 
@@ -1105,7 +1105,7 @@ func addRelation(s as Schema, rel as Relation) {
  * @param foreignKey {string} the foreign-key column on this table
  * @return {Schema} the schema with the relation added
  */
-export func belongsTo(s as Schema, name as string, target as string, foreignKey as string) {
+export func belongsTo(s as Schema, name as string, target as string, foreignKey as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1130,7 +1130,7 @@ export func belongsTo(s as Schema, name as string, target as string, foreignKey 
  * @param foreignKey {string} the foreign-key column on the target table
  * @return {Schema} the schema with the relation added
  */
-export func oneToOne(s as Schema, name as string, target as string, foreignKey as string) {
+export func oneToOne(s as Schema, name as string, target as string, foreignKey as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1155,7 +1155,7 @@ export func oneToOne(s as Schema, name as string, target as string, foreignKey a
  * @param foreignKey {string} the foreign-key column on the target table
  * @return {Schema} the schema with the relation added
  */
-export func oneToMany(s as Schema, name as string, target as string, foreignKey as string) {
+export func oneToMany(s as Schema, name as string, target as string, foreignKey as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1189,7 +1189,7 @@ export func manyToMany(
     target as string,
     joinTable as string,
     localFk as string,
-    targetFk as string) {
+    targetFk as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1224,7 +1224,7 @@ func findRelation(s as Schema, name as string) {
  * @param relationName {string} the relation to join
  * @return {Query} the extended query
  */
-export func joinRelation(q as Query, s as Schema, relationName as string) {
+export func joinRelation(q as Query, s as Schema, relationName as string) as Query {
     def rel as Relation init findRelation($s, $relationName);
     match ($rel.kind) {
         when BelongsTo {
@@ -1269,7 +1269,7 @@ func joinChild(q as Query, s as Schema, rel as Relation) {
  * @param relationName {string} the relation to eager-load
  * @return {Query} the extended query
  */
-export func with(q as Query, relationName as string) {
+export func with(q as Query, relationName as string) as Query {
     def out as Query init $q;
     def ws as list of string init $out.withRelations;
     $ws[] = $relationName;
@@ -1304,7 +1304,7 @@ func renderSelects(q as Query) {
  * @param q {Query} the query
  * @return {Rendered} the SQL text and ordered bind values
  */
-export func toSql(q as Query) {
+export func toSql(q as Query) as Rendered {
     validateQuery($q);
     def prefix as string init "SELECT ";
     if ($q.distinctSelect) {
@@ -1490,7 +1490,7 @@ func renderColumnDef(c as Column, dialect as Dialect) {
  * @param s {Schema} the schema
  * @return {string} the CREATE TABLE statement
  */
-export func createTable(s as Schema) {
+export func createTable(s as Schema) as string {
     validateSchema($s);
     def colDefs as list of string init [];
     for (def i in 0..len($s.columns)) {
@@ -1507,7 +1507,7 @@ export func createTable(s as Schema) {
  * @param table {string} the table name
  * @return {string} the DROP TABLE statement
  */
-export func dropTable(table as string) {
+export func dropTable(table as string) as string {
     checkIdent($table, "table name");
     return "DROP TABLE " + $table;
 }
@@ -1521,7 +1521,7 @@ export func dropTable(table as string) {
  * @param dialect {Dialect} the SQL dialect (for the type spelling)
  * @return {string} the ALTER TABLE ADD COLUMN statement
  */
-export func addColumn(table as string, name as string, kind as ColumnKind, dialect as Dialect) {
+export func addColumn(table as string, name as string, kind as ColumnKind, dialect as Dialect) as string {
     checkIdent($table, "table name");
     checkIdent($name, "column name");
     return "ALTER TABLE " + $table + " ADD COLUMN " + $name + " " + sqlType($kind, $dialect);
@@ -1533,7 +1533,7 @@ export func addColumn(table as string, name as string, kind as ColumnKind, diale
  * @param name {string} the column to drop
  * @return {string} the ALTER TABLE DROP COLUMN statement
  */
-export func dropColumn(table as string, name as string) {
+export func dropColumn(table as string, name as string) as string {
     checkIdent($table, "table name");
     checkIdent($name, "column name");
     return "ALTER TABLE " + $table + " DROP COLUMN " + $name;
@@ -1547,7 +1547,7 @@ export func dropColumn(table as string, name as string) {
  * @param toName {string} the new column name
  * @return {string} the ALTER TABLE RENAME COLUMN statement
  */
-export func renameColumn(table as string, fromName as string, toName as string) {
+export func renameColumn(table as string, fromName as string, toName as string) as string {
     checkIdent($table, "table name");
     checkIdent($fromName, "column name");
     checkIdent($toName, "column name");
@@ -1566,7 +1566,7 @@ export func createIndex(
     name as string,
     table as string,
     columns as list of string,
-    isUnique as bool) {
+    isUnique as bool) as string {
     checkIdent($name, "index name");
     checkIdent($table, "table name");
     if (len($columns) == 0) {
@@ -1591,7 +1591,7 @@ export func createIndex(
  * @param dialect {Dialect} the SQL dialect
  * @return {string} the DROP INDEX statement
  */
-export func dropIndex(name as string, table as string, dialect as Dialect) {
+export func dropIndex(name as string, table as string, dialect as Dialect) as string {
     checkIdent($name, "index name");
     checkIdent($table, "table name");
     match ($dialect) {
@@ -1614,7 +1614,7 @@ export func addForeignKey(
     name as string,
     column as string,
     refTable as string,
-    refColumn as string) {
+    refColumn as string) as string {
     checkIdent($table, "table name");
     checkIdent($name, "constraint name");
     checkIdent($column, "foreign-key column");
@@ -1632,7 +1632,7 @@ export func addForeignKey(
  * @param dialect {Dialect} the SQL dialect
  * @return {string} the ALTER TABLE DROP statement
  */
-export func dropForeignKey(table as string, name as string, dialect as Dialect) {
+export func dropForeignKey(table as string, name as string, dialect as Dialect) as string {
     checkIdent($table, "table name");
     checkIdent($name, "constraint name");
     match ($dialect) {
@@ -1951,7 +1951,7 @@ func mapRowCols(rows as sql.Rows, cols as list of string) {
  * @param record {map of string to string} column name -> value
  * @return {sql.Result} the affected-rows / last-insert-id result
  */
-export func insert(session as Session, s as Schema, record as map of string to string) {
+export func insert(session as Session, s as Schema, record as map of string to string) as sql.Result {
     def r as Rendered init buildInsert($s, $record);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -1964,7 +1964,7 @@ export func insert(session as Session, s as Schema, record as map of string to s
  * @return {map of string to string} the row (column name -> value)
  * @throws {Error} when no row has that key
  */
-export func find(session as Session, s as Schema, id as string) {
+export func find(session as Session, s as Schema, id as string) as map of string to string {
     def r as Rendered init buildByKey("SELECT *", $s, $id);
     def rows as sql.Rows init sessQuery($session, $r.sql, $r.params);
     defer sql.closeRows($rows);
@@ -1986,7 +1986,7 @@ export func find(session as Session, s as Schema, id as string) {
  * @return {sql.Result} the affected-rows result
  * @throws {Error} when the record has no primary-key value
  */
-export func update(session as Session, s as Schema, record as map of string to string) {
+export func update(session as Session, s as Schema, record as map of string to string) as sql.Result {
     def r as Rendered init buildUpdate($s, $record);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -1998,7 +1998,7 @@ export func update(session as Session, s as Schema, record as map of string to s
  * @param id {string} the primary-key value
  * @return {sql.Result} the affected-rows result
  */
-export func delete(session as Session, s as Schema, id as string) {
+export func delete(session as Session, s as Schema, id as string) as sql.Result {
     def r as Rendered init buildByKey("DELETE", $s, $id);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -2009,7 +2009,7 @@ export func delete(session as Session, s as Schema, id as string) {
  * @param q {Query} the query (from the builder)
  * @return {list of map of string to string} the rows
  */
-export func all(session as Session, q as Query) {
+export func all(session as Session, q as Query) as list of map of string to string {
     def r as Rendered init toSql($q);
     def rows as sql.Rows init sessQuery($session, $r.sql, $r.params);
     defer sql.closeRows($rows);
@@ -2231,7 +2231,7 @@ func plannedQueryCount(schema as Schema, q as Query, baseRows as list of map of 
  * @param q {Query} the query, with relations marked by `orm.with`
  * @return {Result} the base rows plus the eager-loaded relations
  */
-export func load(session as Session, schema as Schema, q as Query) {
+export func load(session as Session, schema as Schema, q as Query) as Result {
     def baseRows as list of map of string to string init all($session, $q);
     def rds as list of RelationData init [];
     for (def relName in $q.withRelations) {
@@ -2258,7 +2258,7 @@ func findRelationData(result as Result, name as string) {
  * @param result {Result} the load result
  * @return {list of map of string to string} the base rows
  */
-export func rows(result as Result) {
+export func rows(result as Result) as list of map of string to string {
     return $result.rows;
 }
 
@@ -2270,7 +2270,7 @@ export func rows(result as Result) {
  * @param name {string} the relation name
  * @return {list of map of string to string} the related child rows
  */
-export func related(result as Result, row as map of string to string, name as string) {
+export func related(result as Result, row as map of string to string, name as string) as list of map of string to string {
     def rd as RelationData init findRelationData($result, $name);
     if (not maps.has($row, $rd.parentKeyColumn)) {
         fail("row has no \"" + $rd.parentKeyColumn +
@@ -2292,7 +2292,7 @@ export func related(result as Result, row as map of string to string, name as st
  * @param name {string} the relation name
  * @return {map of string to string} the related row, or `{}` if none
  */
-export func relatedOne(result as Result, row as map of string to string, name as string) {
+export func relatedOne(result as Result, row as map of string to string, name as string) as map of string to string {
     def kids as list of map of string to string init related($result, $row, $name);
     if (len($kids) > 0) {
         return $kids[0];
@@ -2317,7 +2317,7 @@ export func upsert(
     session as Session,
     s as Schema,
     record as map of string to string,
-    conflictCols as list of string) {
+    conflictCols as list of string) as sql.Result {
     def r as Rendered init buildUpsert($s, $record, $conflictCols);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -2332,10 +2332,7 @@ export func upsert(
  * @param records {list of map of string to string} the rows to insert
  * @return {int} the number of records inserted
  */
-export func insertMany(
-    session as Session,
-    s as Schema,
-    records as list of map of string to string) {
+export func insertMany(session as Session, s as Schema, records as list of map of string to string) as int {
     if (len($records) == 0) {
         return 0;
     }
@@ -2370,7 +2367,7 @@ export func insertMany(
  * @param record {map of string to string} the row to insert
  * @return {string} the generated primary-key value
  */
-export func insertReturning(session as Session, s as Schema, record as map of string to string) {
+export func insertReturning(session as Session, s as Schema, record as map of string to string) as string {
     def r as Rendered init buildInsert($s, $record);
     match ($s.dialect) {
         when Postgres {
@@ -2402,7 +2399,7 @@ export func updateWhere(
     session as Session,
     s as Schema,
     assignments as map of string to string,
-    q as Query) {
+    q as Query) as sql.Result {
     def r as Rendered init buildUpdateWhere($s, $assignments, $q);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -2415,7 +2412,7 @@ export func updateWhere(
  * @param q {Query} the query whose `WHERE` selects the rows
  * @return {sql.Result} the affected-rows result
  */
-export func deleteWhere(session as Session, s as Schema, q as Query) {
+export func deleteWhere(session as Session, s as Schema, q as Query) as sql.Result {
     def r as Rendered init buildDeleteWhere($s, $q);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -2429,7 +2426,7 @@ export func deleteWhere(session as Session, s as Schema, q as Query) {
  * @param record {map of string to string} the row
  * @return {sql.Result} the affected-rows result
  */
-export func save(session as Session, s as Schema, record as map of string to string) {
+export func save(session as Session, s as Schema, record as map of string to string) as sql.Result {
     if (maps.has($record, $s.primaryKey)) {
         return update($session, $s, $record);
     }
@@ -2445,7 +2442,7 @@ export func save(session as Session, s as Schema, record as map of string to str
  * @param q {Query} the query
  * @return {map of string to string} the first row, or `{}` if none
  */
-export func first(session as Session, q as Query) {
+export func first(session as Session, q as Query) as map of string to string {
     def matched as list of map of string to string init all($session, limit($q, 1));
     if (len($matched) > 0) {
         return $matched[0];
@@ -2460,7 +2457,7 @@ export func first(session as Session, q as Query) {
  * @param q {Query} the query
  * @return {bool} true if at least one row matches
  */
-export func exists(session as Session, q as Query) {
+export func exists(session as Session, q as Query) as bool {
     return len(all($session, limit($q, 1))) > 0;
 }
 
@@ -2472,7 +2469,7 @@ export func exists(session as Session, q as Query) {
  * @param value {string} the value to match
  * @return {map of string to string} the matching row, or `{}` if none
  */
-export func findBy(session as Session, s as Schema, col as string, value as string) {
+export func findBy(session as Session, s as Schema, col as string, value as string) as map of string to string {
     return first($session, where(from($s), $col, "=", $value));
 }
 
@@ -2484,7 +2481,7 @@ export func findBy(session as Session, s as Schema, col as string, value as stri
  * @param col {string} the column to pluck
  * @return {list of string} the column's value for each matching row
  */
-export func pluck(session as Session, q as Query, col as string) {
+export func pluck(session as Session, q as Query, col as string) as list of string {
     def matched as list of map of string to string init all($session, $q);
     def out as list of string init [];
     for (def r in $matched) {

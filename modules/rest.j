@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * An ergonomic REST layer over the `http` client and `json`. Hold a
@@ -127,7 +127,7 @@ func queryString(params as map of string to string) {
  * @param token {string} the bearer token
  * @return {string} the "Bearer <token>" header value
  */
-export func bearer(token as string) {
+export func bearer(token as string) as string {
     return "Bearer " + $token;
 }
 
@@ -137,7 +137,7 @@ export func bearer(token as string) {
  * @param pass {string} the password
  * @return {string} the "Basic <base64>" header value
  */
-export func basic(user as string, pass as string) {
+export func basic(user as string, pass as string) as string {
     def creds as bytes init encoding.encode("utf-8", $user + ":" + $pass);
     return "Basic " + encoding.toText("base64", $creds);
 }
@@ -149,7 +149,7 @@ export func basic(user as string, pass as string) {
  * @param value {string} the header value
  * @return {Client} a new client with the header set
  */
-export func withHeader(c as Client, name as string, value as string) {
+export func withHeader(c as Client, name as string, value as string) as Client {
     def nc as Client init $c;
     $nc.headers[$name] = $value;
     return $nc;
@@ -162,7 +162,7 @@ export func withHeader(c as Client, name as string, value as string) {
  * @param baseUrl {string} the base URL every path joins onto
  * @return {Client} a new client
  */
-export func client(baseUrl as string) {
+export func client(baseUrl as string) as Client {
     def o as http.Options; # zero value: default timeout / cap, verify TLS, no redirects / retries
     return Client{baseUrl: $baseUrl, headers: {}, options: $o};
 }
@@ -175,7 +175,7 @@ export func client(baseUrl as string) {
  * @param pem {bytes} a PEM certificate to trust
  * @return {Client} a new client pinned to the CA
  */
-export func withCA(c as Client, pem as bytes) {
+export func withCA(c as Client, pem as bytes) as Client {
     def nc as Client init $c;
     $nc.options.tlsOptions.caCert = $pem;
     return $nc;
@@ -189,7 +189,7 @@ export func withCA(c as Client, pem as bytes) {
  * @param c {Client} the client to copy
  * @return {Client} a new client that accepts any certificate
  */
-export func withSkipVerify(c as Client) {
+export func withSkipVerify(c as Client) as Client {
     def nc as Client init $c;
     $nc.options.tlsOptions.skipVerify = true;
     return $nc;
@@ -202,7 +202,7 @@ export func withSkipVerify(c as Client) {
  * @param timeoutMs {int} the per-read idle timeout in milliseconds
  * @return {Client} a new client with the timeout set
  */
-export func withTimeout(c as Client, timeoutMs as int) {
+export func withTimeout(c as Client, timeoutMs as int) as Client {
     def nc as Client init $c;
     $nc.options.timeoutMs = $timeoutMs;
     return $nc;
@@ -215,7 +215,7 @@ export func withTimeout(c as Client, timeoutMs as int) {
  * @param maxRedirects {int} the redirect hop limit
  * @return {Client} a new client that follows redirects
  */
-export func withRedirects(c as Client, maxRedirects as int) {
+export func withRedirects(c as Client, maxRedirects as int) as Client {
     def nc as Client init $c;
     $nc.options.maxRedirects = $maxRedirects;
     return $nc;
@@ -229,7 +229,7 @@ export func withRedirects(c as Client, maxRedirects as int) {
  * @param maxRetries {int} the retry limit
  * @return {Client} a new client that retries
  */
-export func withRetries(c as Client, maxRetries as int) {
+export func withRetries(c as Client, maxRetries as int) as Client {
     def nc as Client init $c;
     $nc.options.maxRetries = $maxRetries;
     return $nc;
@@ -242,7 +242,7 @@ export func withRetries(c as Client, maxRetries as int) {
  * @param backoffMs {int} the base backoff in milliseconds
  * @return {Client} a new client with the backoff set
  */
-export func withBackoff(c as Client, backoffMs as int) {
+export func withBackoff(c as Client, backoffMs as int) as Client {
     def nc as Client init $c;
     $nc.options.backoffMs = $backoffMs;
     return $nc;
@@ -280,7 +280,7 @@ func send(
  * @param query {map of string to string} query parameters ({} for none)
  * @return {Response} the response
  */
-export func get(c as Client, path as string, query as map of string to string) {
+export func get(c as Client, path as string, query as map of string to string) as Response {
     return send($c, "GET", $path, $query, "", "");
 }
 
@@ -291,7 +291,7 @@ export func get(c as Client, path as string, query as map of string to string) {
  * @param query {map of string to string} query parameters ({} for none)
  * @return {Response} the response
  */
-export func delete(c as Client, path as string, query as map of string to string) {
+export func delete(c as Client, path as string, query as map of string to string) as Response {
     return send($c, "DELETE", $path, $query, "", "");
 }
 
@@ -303,7 +303,7 @@ export func delete(c as Client, path as string, query as map of string to string
  * @param body {string} the request body
  * @return {Response} the response
  */
-export func post(c as Client, path as string, contentType as string, body as string) {
+export func post(c as Client, path as string, contentType as string, body as string) as Response {
     return send($c, "POST", $path, {}, $contentType, $body);
 }
 
@@ -315,7 +315,7 @@ export func post(c as Client, path as string, contentType as string, body as str
  * @param body {string} the request body
  * @return {Response} the response
  */
-export func put(c as Client, path as string, contentType as string, body as string) {
+export func put(c as Client, path as string, contentType as string, body as string) as Response {
     return send($c, "PUT", $path, {}, $contentType, $body);
 }
 
@@ -327,7 +327,7 @@ export func put(c as Client, path as string, contentType as string, body as stri
  * @param body {string} the request body
  * @return {Response} the response
  */
-export func patch(c as Client, path as string, contentType as string, body as string) {
+export func patch(c as Client, path as string, contentType as string, body as string) as Response {
     return send($c, "PATCH", $path, {}, $contentType, $body);
 }
 
@@ -341,7 +341,7 @@ export func patch(c as Client, path as string, contentType as string, body as st
  * @return {json.Value} the decoded response body
  * @throws {HttpError} kind "rest" on a non-2xx status
  */
-export func getJson(c as Client, path as string, query as map of string to string) {
+export func getJson(c as Client, path as string, query as map of string to string) as json.Value {
     def r as Response init get($c, $path, $query);
     return decodeOk("rest.getJson", $r);
 }
@@ -353,7 +353,7 @@ export func getJson(c as Client, path as string, query as map of string to strin
  * @param body {json.Value} the JSON request body
  * @return {Response} the response
  */
-export func postJson(c as Client, path as string, body as json.Value) {
+export func postJson(c as Client, path as string, body as json.Value) as Response {
     return send($c, "POST", $path, {}, "application/json", json.encode($body));
 }
 
@@ -364,7 +364,7 @@ export func postJson(c as Client, path as string, body as json.Value) {
  * @param body {json.Value} the JSON request body
  * @return {Response} the response
  */
-export func putJson(c as Client, path as string, body as json.Value) {
+export func putJson(c as Client, path as string, body as json.Value) as Response {
     return send($c, "PUT", $path, {}, "application/json", json.encode($body));
 }
 
@@ -375,7 +375,7 @@ export func putJson(c as Client, path as string, body as json.Value) {
  * @param body {json.Value} the JSON request body
  * @return {Response} the response
  */
-export func patchJson(c as Client, path as string, body as json.Value) {
+export func patchJson(c as Client, path as string, body as json.Value) as Response {
     return send($c, "PATCH", $path, {}, "application/json", json.encode($body));
 }
 
@@ -495,11 +495,7 @@ func decodeOk(fn as string, r as Response) {
  * @return {list of json.Value} the decoded body of each page, in order
  * @throws {HttpError} kind "rest" on a non-2xx page, a malformed Link header, or a next link to another origin (or not http(s))
  */
-export func paginate(
-    c as Client,
-    path as string,
-    query as map of string to string,
-    maxPages as int) {
+export func paginate(c as Client, path as string, query as map of string to string, maxPages as int) as list of json.Value {
     def pages as list of json.Value init [];
     def nextPath as string init $path;
     def nextQuery as map of string to string init $query;
@@ -591,7 +587,7 @@ export func paginateCursor(
     query as map of string to string,
     cursorPointer as string,
     cursorParam as string,
-    maxPages as int) {
+    maxPages as int) as list of json.Value {
     def pages as list of json.Value init [];
     def q as map of string to string init $query;
     def count as int init 0;

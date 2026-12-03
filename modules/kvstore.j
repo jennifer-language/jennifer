@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A key/value store with per-key TTL behind one `Store` value and one verb set
@@ -69,7 +69,7 @@ export def enum Store {
  * Opens a fresh `kv.Store`; keep the returned `Store` for the program's lifetime.
  * @return {Store} an in-process store
  */
-export func inProcessStore() {
+export func inProcessStore() as Store {
     return Store.Local{local: kv.open()};
 }
 
@@ -83,7 +83,7 @@ export func inProcessStore() {
  * @param path {string} the file to persist the store to
  * @return {Store} a file-backed local store
  */
-export func fileStore(path as string) {
+export func fileStore(path as string) as Store {
     return Store.Local{local: kv.openFile($path)};
 }
 
@@ -93,7 +93,7 @@ export func fileStore(path as string) {
  * @param backend {Backend} the backend, with every verb set
  * @return {Store} a store dispatching to the backend
  */
-export func remoteStore(backend as Backend) {
+export func remoteStore(backend as Backend) as Store {
     return Store.Remote{backend: $backend};
 }
 
@@ -135,7 +135,7 @@ export func set(store as Store, key as string, value as string, ttlSec as int) {
  * @param key {string} the key to read
  * @return {string} the value, or "" when absent / expired
  */
-export func get(store as Store, key as string) {
+export func get(store as Store, key as string) as string {
     match ($store) {
         when Local(p) { return kv.get($p.local, $key); }
         when Remote(r) { return $r.backend.get($r.backend, $key); }
@@ -149,7 +149,7 @@ export func get(store as Store, key as string) {
  * @param key {string} the key to remove
  * @return {bool} whether the key existed
  */
-export func delete(store as Store, key as string) {
+export func delete(store as Store, key as string) as bool {
     match ($store) {
         when Local(p) { return kv.delete($p.local, $key); }
         when Remote(r) { return $r.backend.delete($r.backend, $key); }
@@ -165,7 +165,7 @@ export func delete(store as Store, key as string) {
  * @return {bool} whether the key existed
  * @throws {Error} kind "kvstore" for a negative ttlSec
  */
-export func touch(store as Store, key as string, ttlSec as int) {
+export func touch(store as Store, key as string, ttlSec as int) as bool {
     checkTtl("touch", $ttlSec);
     match ($store) {
         when Local(p) { return kv.touch($p.local, $key, $ttlSec); }
@@ -185,7 +185,7 @@ export func touch(store as Store, key as string, ttlSec as int) {
  * @return {int} the counter's new value
  * @throws {Error} kind "kvstore" for a negative ttlSec
  */
-export func incrWindow(store as Store, key as string, ttlSec as int) {
+export func incrWindow(store as Store, key as string, ttlSec as int) as int {
     checkTtl("incrWindow", $ttlSec);
     match ($store) {
         when Local(p) {

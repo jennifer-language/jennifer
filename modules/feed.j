@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.26.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Web syndication feeds: build and parse both RSS 2.0 and Atom 1.0 through one
@@ -128,7 +128,7 @@ func noEnclosure() {
  * @param e {Entry} the entry to test
  * @return {bool} true when the entry has an attached media file
  */
-export func hasEnclosure(e as Entry) {
+export func hasEnclosure(e as Entry) as bool {
     return len($e.enclosure.url) > 0;
 }
 
@@ -140,7 +140,7 @@ export func hasEnclosure(e as Entry) {
  * @param link {string} the feed's site URL
  * @return {Feed} the new feed
  */
-export func feed(title as string, link as string) {
+export func feed(title as string, link as string) as Feed {
     return Feed{
         title: $title,
         link: $link,
@@ -156,7 +156,7 @@ export func feed(title as string, link as string) {
  * @param t {time.Time} the last-updated instant
  * @return {Feed} the updated feed
  */
-export func feedUpdated(f as Feed, t as time.Time) {
+export func feedUpdated(f as Feed, t as time.Time) as Feed {
     $f.updated = $t;
     return $f;
 }
@@ -166,7 +166,7 @@ export func feedUpdated(f as Feed, t as time.Time) {
  * @param author {string} the feed author (a name or email)
  * @return {Feed} the updated feed
  */
-export func feedAuthor(f as Feed, author as string) {
+export func feedAuthor(f as Feed, author as string) as Feed {
     $f.author = $author;
     return $f;
 }
@@ -176,7 +176,7 @@ export func feedAuthor(f as Feed, author as string) {
  * @param category {string} the category / tag to add
  * @return {Feed} the feed with the category added
  */
-export func feedCategory(f as Feed, category as string) {
+export func feedCategory(f as Feed, category as string) as Feed {
     $f.categories[] = $category;
     return $f;
 }
@@ -186,7 +186,7 @@ export func feedCategory(f as Feed, category as string) {
  * @param e {Entry} the entry to append
  * @return {Feed} the feed with the entry added
  */
-export func add(f as Feed, e as Entry) {
+export func add(f as Feed, e as Entry) as Feed {
     $f.entries[] = $e;
     return $f;
 }
@@ -198,7 +198,7 @@ export func add(f as Feed, e as Entry) {
  * @param entries {list of Entry} the entries to append
  * @return {Feed} the feed with the entries added
  */
-export func addAll(f as Feed, entries as list of Entry) {
+export func addAll(f as Feed, entries as list of Entry) as Feed {
     for (def e in $entries) {
         $f.entries[] = $e;
     }
@@ -212,7 +212,7 @@ export func addAll(f as Feed, entries as list of Entry) {
  * @param link {string} the entry URL
  * @return {Entry} the new entry
  */
-export func entry(title as string, link as string) {
+export func entry(title as string, link as string) as Entry {
     return Entry{
         title: $title,
         link: $link,
@@ -232,7 +232,7 @@ export func entry(title as string, link as string) {
  * @param id {string} the identifier (RSS guid / Atom id)
  * @return {Entry} the updated entry
  */
-export func entryId(e as Entry, id as string) {
+export func entryId(e as Entry, id as string) as Entry {
     $e.id = $id;
     return $e;
 }
@@ -242,7 +242,7 @@ export func entryId(e as Entry, id as string) {
  * @param t {time.Time} the first-published instant
  * @return {Entry} the updated entry
  */
-export func entryPublished(e as Entry, t as time.Time) {
+export func entryPublished(e as Entry, t as time.Time) as Entry {
     $e.published = $t;
     return $e;
 }
@@ -252,7 +252,7 @@ export func entryPublished(e as Entry, t as time.Time) {
  * @param t {time.Time} the last-updated instant
  * @return {Entry} the updated entry
  */
-export func entryUpdated(e as Entry, t as time.Time) {
+export func entryUpdated(e as Entry, t as time.Time) as Entry {
     $e.updated = $t;
     return $e;
 }
@@ -262,7 +262,7 @@ export func entryUpdated(e as Entry, t as time.Time) {
  * @param s {string} the summary / description text
  * @return {Entry} the updated entry
  */
-export func entrySummary(e as Entry, s as string) {
+export func entrySummary(e as Entry, s as string) as Entry {
     $e.summary = $s;
     return $e;
 }
@@ -272,7 +272,7 @@ export func entrySummary(e as Entry, s as string) {
  * @param c {string} the content text
  * @return {Entry} the updated entry
  */
-export func entryContent(e as Entry, c as string) {
+export func entryContent(e as Entry, c as string) as Entry {
     $e.content = $c;
     return $e;
 }
@@ -282,7 +282,7 @@ export func entryContent(e as Entry, c as string) {
  * @param author {string} the item author (a name or email)
  * @return {Entry} the updated entry
  */
-export func entryAuthor(e as Entry, author as string) {
+export func entryAuthor(e as Entry, author as string) as Entry {
     $e.author = $author;
     return $e;
 }
@@ -292,7 +292,7 @@ export func entryAuthor(e as Entry, author as string) {
  * @param category {string} the category / tag to add
  * @return {Entry} the entry with the category added
  */
-export func entryCategory(e as Entry, category as string) {
+export func entryCategory(e as Entry, category as string) as Entry {
     $e.categories[] = $category;
     return $e;
 }
@@ -304,7 +304,7 @@ export func entryCategory(e as Entry, category as string) {
  * @param type {string} the MIME type (e.g. "audio/mpeg")
  * @return {Entry} the entry with the enclosure set
  */
-export func entryEnclosure(e as Entry, url as string, length as int, type as string) {
+export func entryEnclosure(e as Entry, url as string, length as int, type as string) as Entry {
     $e.enclosure = Enclosure{url: $url, length: $length, type: $type};
     return $e;
 }
@@ -599,7 +599,7 @@ func readEnclosureAtom(item as xml.Value, ns as map of string to string) {
  * @return {string} the feed document as XML text
  * @throws {Error} when `format` is not `"rss"` or `"atom"`
  */
-export func build(format as string, f as Feed) {
+export func build(format as string, f as Feed) as string {
     if ($format == "rss") {
         return buildRss($f);
     }
@@ -737,7 +737,7 @@ func buildAtom(f as Feed) {
  * @return {string} `"rss"` or `"atom"`
  * @throws {Error} when the XML is malformed or the root is neither (kind "value")
  */
-export func kind(text as string) {
+export func kind(text as string) as string {
     def root as xml.Value init xml.decode($text);
     return kindOf($root);
 }
@@ -769,7 +769,7 @@ func kindOf(root as xml.Value) {
  * @throws {Error} kind "value" for a document that is not a well-formed feed (see the module doc);
  * the `xml` library's error for malformed XML
  */
-export func parse(text as string) {
+export func parse(text as string) as Feed {
     def root as xml.Value init xml.decode($text);
     if (kindOf($root) == "rss") {
         return parseRss($root);

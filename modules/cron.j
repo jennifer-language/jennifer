@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Parse and evaluate cron expressions - the five-field schedule spec `minute
@@ -256,7 +256,7 @@ func parseNickname(spec as string) {
  * @return {Schedule} the parsed schedule
  * @throws {Error} kind "cron" on the wrong field count or an out-of-range value
  */
-export func parse(expr as string) {
+export func parse(expr as string) as Schedule {
     def trimmed as string init strings.trim($expr);
     if (strings.startsWith($trimmed, "@")) {
         return parseNickname($trimmed);
@@ -315,7 +315,7 @@ func dayMatches(schedule as Schedule, t as time.Time) {
  * @param t {time.Time} the instant to test
  * @return {bool} true if the schedule fires at `t`
  */
-export func matches(schedule as Schedule, t as time.Time) {
+export func matches(schedule as Schedule, t as time.Time) as bool {
     # a @reboot schedule has no time-based fire: it never matches a clock time.
     if ($schedule.reboot) {
         return false;
@@ -352,7 +352,7 @@ func nextMidnight(t as time.Time) {
  * @return {time.Time} the next fire time (seconds zeroed)
  * @throws {Error} kind "cron" if nothing matches within the horizon
  */
-export func next(schedule as Schedule, after as time.Time) {
+export func next(schedule as Schedule, after as time.Time) as time.Time {
     # a @reboot schedule fires only at startup, never at a clock time.
     if ($schedule.reboot) {
         fail("@reboot has no scheduled time (it fires only at startup)");

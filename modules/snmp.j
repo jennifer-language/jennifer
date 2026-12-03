@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -234,7 +234,7 @@ func agentError(status as int, index as int) {
  * @param community {string} the community string
  * @return {Client} the configured client
  */
-export func client(host as string, community as string) {
+export func client(host as string, community as string) as Client {
     def o as Options;
     return clientWith("{$host}:{DEFAULT_PORT}", $community, $o);
 }
@@ -252,7 +252,7 @@ func optionFail(field as string, value as int, meaning as string) {
  * @return {Client} the configured client
  * @throws {SnmpError} kind "snmp" for a negative field
  */
-export func clientWith(address as string, community as string, o as Options) {
+export func clientWith(address as string, community as string, o as Options) as Client {
     if ($o.timeoutMs < 0) {
         optionFail("timeoutMs", $o.timeoutMs, ">= 0 (0 = the 2000 default, math.MAX_INT = none)");
     }
@@ -297,7 +297,7 @@ export func clientWith(address as string, community as string, o as Options) {
  * @param n {int} the integer value
  * @return {Varbind} the binding
  */
-export func intVar(oid as string, n as int) {
+export func intVar(oid as string, n as int) as Varbind {
     return Varbind{oid: $oid, type: "integer", value: convert.toString($n), number: $n};
 }
 
@@ -307,7 +307,7 @@ export func intVar(oid as string, n as int) {
  * @param s {string} the string value
  * @return {Varbind} the binding
  */
-export func stringVar(oid as string, s as string) {
+export func stringVar(oid as string, s as string) as Varbind {
     return Varbind{oid: $oid, type: "octetString", value: $s, number: 0};
 }
 
@@ -317,7 +317,7 @@ export func stringVar(oid as string, s as string) {
  * @param target {string} the OID value, dotted
  * @return {Varbind} the binding
  */
-export func oidVar(oid as string, target as string) {
+export func oidVar(oid as string, target as string) as Varbind {
     return Varbind{oid: $oid, type: "oid", value: $target, number: 0};
 }
 
@@ -333,7 +333,7 @@ export func oidVar(oid as string, target as string) {
  * @throws {SnmpError} kind "snmp" for an unsigned type's number out of range
  *   (counter32 / gauge32 / timeTicks 0..2^32-1, counter64 >= 0)
  */
-export func varbind(oid as string, type as string, value as string, number as int) {
+export func varbind(oid as string, type as string, value as string, number as int) as Varbind {
     checkUnsigned($oid, $type, $number);
     return Varbind{oid: $oid, type: $type, value: $value, number: $number};
 }
@@ -348,7 +348,7 @@ export func varbind(oid as string, type as string, value as string, number as in
  * @throws {SnmpError} kind "snmp" if the agent reports an error; an `Error` of kind "timeout" if it
  *   does not answer
  */
-export func get(c as Client, oids as list of string) {
+export func get(c as Client, oids as list of string) as list of Varbind {
     return request($c, PDU_GET, oidsToVarbinds($oids));
 }
 
@@ -360,7 +360,7 @@ export func get(c as Client, oids as list of string) {
  * @throws {SnmpError} kind "snmp" if the agent reports an error; an `Error` of kind "timeout" if it
  *   does not answer
  */
-export func getNext(c as Client, oids as list of string) {
+export func getNext(c as Client, oids as list of string) as list of Varbind {
     return request($c, PDU_GETNEXT, oidsToVarbinds($oids));
 }
 
@@ -372,7 +372,7 @@ export func getNext(c as Client, oids as list of string) {
  * @throws {SnmpError} kind "snmp" if the agent reports an error; an `Error` of kind "timeout" if it
  *   does not answer
  */
-export func set(c as Client, varbinds as list of Varbind) {
+export func set(c as Client, varbinds as list of Varbind) as list of Varbind {
     return request($c, PDU_SET, $varbinds);
 }
 
@@ -386,7 +386,7 @@ export func set(c as Client, varbinds as list of Varbind) {
  * @throws {SnmpError} kind "snmp" if the agent reports an error or does not advance; an `Error` of
  *   kind "timeout" if it does not answer
  */
-export func walk(c as Client, rootOid as string) {
+export func walk(c as Client, rootOid as string) as list of Varbind {
     def results as list of Varbind;
     def current as string init $rootOid;
     while (true) {
@@ -449,7 +449,7 @@ func isEndOfMib(e as SnmpError) {
  * @throws {SnmpError} kind "snmp" for an unknown version, or a binding of an unsigned type whose
  *   number is out of range
  */
-export func agent(community as string, version as int, bindings as list of Varbind) {
+export func agent(community as string, version as int, bindings as list of Varbind) as Agent {
     if ($version != VERSION1 and $version != VERSION2C) {
         fail("snmp.agent: version must be snmp.VERSION1 or snmp.VERSION2C, got {$version}");
     }

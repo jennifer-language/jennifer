@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * Terminal styling as string wrappers (SGR escapes). Each wrapper ends with the
@@ -112,7 +112,7 @@ func lookup(table as map of string to string, name as string, kind as string) {
  * @return {string} the wrapped text, or s unchanged when colour is off
  * @throws {Error} when name is not a known colour
  */
-export func color(s as string, name as string) {
+export func color(s as string, name as string) as string {
     return wrap($s, lookup(FG, $name, "colour"), FG_OFF);
 }
 /**
@@ -122,7 +122,7 @@ export func color(s as string, name as string) {
  * @return {string} the wrapped text, or s unchanged when colour is off
  * @throws {Error} when name is not a known background colour
  */
-export func bgColor(s as string, name as string) {
+export func bgColor(s as string, name as string) as string {
     return wrap($s, lookup(BG, $name, "background"), BG_OFF);
 }
 /**
@@ -132,7 +132,7 @@ export func bgColor(s as string, name as string) {
  * @return {string} the wrapped text, or s unchanged when colour is off
  * @throws {Error} when name is not a known style
  */
-export func style(s as string, name as string) {
+export func style(s as string, name as string) as string {
     return wrap($s, lookup(STYLE, $name, "style"), STYLE_OFF[$name]);
 }
 /**
@@ -144,7 +144,7 @@ export func style(s as string, name as string) {
  * @return {string} the wrapped text, or s unchanged when colour is off
  * @throws {Error} kind "value" when a channel is outside 0-255
  */
-export func rgb(s as string, r as int, g as int, b as int) {
+export func rgb(s as string, r as int, g as int, b as int) as string {
     checkByte("ansi.rgb", "red channel", $r);
     checkByte("ansi.rgb", "green channel", $g);
     checkByte("ansi.rgb", "blue channel", $b);
@@ -171,7 +171,7 @@ func checkByte(fn as string, what as string, v as int) {
  * @return {string} the wrapped text, or s unchanged when colour is off
  * @throws {Error} kind "value" when n is outside 0-255
  */
-export func color256(s as string, n as int) {
+export func color256(s as string, n as int) as string {
     checkByte("ansi.color256", "palette index", $n);
     return wrap($s, "38;5;{$n}", FG_OFF);
 }
@@ -182,7 +182,7 @@ export func color256(s as string, n as int) {
  * @return {string} the wrapped text, or s unchanged when colour is off
  * @throws {Error} kind "value" when n is outside 0-255
  */
-export func bgColor256(s as string, n as int) {
+export func bgColor256(s as string, n as int) as string {
     checkByte("ansi.bgColor256", "palette index", $n);
     return wrap($s, "48;5;{$n}", BG_OFF);
 }
@@ -196,7 +196,7 @@ export func bgColor256(s as string, n as int) {
  * @return {int} a palette index in [16, 255]
  * @throws {Error} kind "value" when a channel is outside 0-255
  */
-export func rgbToColor256(r as int, g as int, b as int) {
+export func rgbToColor256(r as int, g as int, b as int) as int {
     checkByte("ansi.rgbToColor256", "red channel", $r);
     checkByte("ansi.rgbToColor256", "green channel", $g);
     checkByte("ansi.rgbToColor256", "blue channel", $b);
@@ -286,7 +286,7 @@ def const ESCAPE_SEQ as string init '(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]' +
  * @param s {string} the text to strip
  * @return {string} the text with all escape sequences removed
  */
-export func strip(s as string) {
+export func strip(s as string) as string {
     return regex.replace(ESCAPE_SEQ, $s, "");
 }
 
@@ -295,7 +295,7 @@ export func strip(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func black(s as string) {
+export func black(s as string) as string {
     return color($s, "black");
 }
 /**
@@ -303,7 +303,7 @@ export func black(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func red(s as string) {
+export func red(s as string) as string {
     return color($s, "red");
 }
 /**
@@ -311,7 +311,7 @@ export func red(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func green(s as string) {
+export func green(s as string) as string {
     return color($s, "green");
 }
 /**
@@ -319,7 +319,7 @@ export func green(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func yellow(s as string) {
+export func yellow(s as string) as string {
     return color($s, "yellow");
 }
 /**
@@ -327,7 +327,7 @@ export func yellow(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func blue(s as string) {
+export func blue(s as string) as string {
     return color($s, "blue");
 }
 /**
@@ -335,7 +335,7 @@ export func blue(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func magenta(s as string) {
+export func magenta(s as string) as string {
     return color($s, "magenta");
 }
 /**
@@ -343,7 +343,7 @@ export func magenta(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func cyan(s as string) {
+export func cyan(s as string) as string {
     return color($s, "cyan");
 }
 /**
@@ -351,7 +351,7 @@ export func cyan(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func white(s as string) {
+export func white(s as string) as string {
     return color($s, "white");
 }
 /**
@@ -359,7 +359,7 @@ export func white(s as string) {
  * @param s {string} the text to colourize
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func gray(s as string) {
+export func gray(s as string) as string {
     return color($s, "gray");
 }
 /**
@@ -367,7 +367,7 @@ export func gray(s as string) {
  * @param s {string} the text to style
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func bold(s as string) {
+export func bold(s as string) as string {
     return style($s, "bold");
 }
 /**
@@ -375,7 +375,7 @@ export func bold(s as string) {
  * @param s {string} the text to style
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func dim(s as string) {
+export func dim(s as string) as string {
     return style($s, "dim");
 }
 /**
@@ -383,7 +383,7 @@ export func dim(s as string) {
  * @param s {string} the text to style
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func italic(s as string) {
+export func italic(s as string) as string {
     return style($s, "italic");
 }
 /**
@@ -391,7 +391,7 @@ export func italic(s as string) {
  * @param s {string} the text to style
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func underline(s as string) {
+export func underline(s as string) as string {
     return style($s, "underline");
 }
 /**
@@ -399,7 +399,7 @@ export func underline(s as string) {
  * @param s {string} the text to style
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func reverse(s as string) {
+export func reverse(s as string) as string {
     return style($s, "reverse");
 }
 /**
@@ -407,6 +407,6 @@ export func reverse(s as string) {
  * @param s {string} the text to style
  * @return {string} the wrapped text, or s unchanged when colour is off
  */
-export func strike(s as string) {
+export func strike(s as string) as string {
     return style($s, "strike");
 }

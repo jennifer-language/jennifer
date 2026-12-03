@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.28.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * An ACME (RFC 8555) client: obtain and renew TLS certificates from Let's
@@ -448,7 +448,7 @@ func algForKey(accountKey as bytes) {
  * @throws {AcmeError} on a refused or malformed directory, or `http://` to a non-loopback host
  * (a socket failure is http's error, kind "net")
  */
-export func connect(directoryUrl as string, accountKey as bytes) {
+export func connect(directoryUrl as string, accountKey as bytes) as Client {
     def opts as Options;
     return connectWith($directoryUrl, $accountKey, $opts);
 }
@@ -471,7 +471,7 @@ export func connect(directoryUrl as string, accountKey as bytes) {
  *       "http://ca.lab.internal:4001/directory", $key,
  *       acme.Options{allowInsecureHttp: true});
  */
-export func connectWith(directoryUrl as string, accountKey as bytes, options as Options) {
+export func connectWith(directoryUrl as string, accountKey as bytes, options as Options) as Client {
     requireHttps($directoryUrl, $options.allowInsecureHttp);
     def alg as string init algForKey($accountKey);
     def resp as http.Response init http.get($directoryUrl, {});
@@ -504,7 +504,7 @@ export func connectWith(directoryUrl as string, accountKey as bytes, options as 
  * @return {Client} a client with `kid` set
  * @throws {AcmeError} on a registration error
  */
-export func register(client as Client, email as string) {
+export func register(client as Client, email as string) as Client {
     def payload as string init '{"termsOfServiceAgreed":true';
     if (len($email) > 0) {
         $payload = $payload + ",\"contact\":[\"mailto:" + jsonEsc($email) + "\"]";
@@ -562,7 +562,7 @@ func parseOrder(url as string, resp as http.Response) {
  * @return {Order} the new order
  * @throws {AcmeError} on an order error, or a response without the order URL
  */
-export func order(client as Client, domains as list of string) {
+export func order(client as Client, domains as list of string) as Order {
     def ids as list of string init [];
     for (def d in $domains) {
         $ids[] = '{"type":"dns","value":"' + jsonEsc($d) + '"}';
@@ -583,7 +583,7 @@ export func order(client as Client, domains as list of string) {
  * @param orderUrl {string} the order URL
  * @return {Order} the order's current state
  */
-export func fetchOrder(client as Client, orderUrl as string) {
+export func fetchOrder(client as Client, orderUrl as string) as Order {
     def resp as http.Response init jwsOk($client, $orderUrl, "", false);
     return parseOrder($orderUrl, $resp);
 }
@@ -594,7 +594,7 @@ export func fetchOrder(client as Client, orderUrl as string) {
  * @param authzUrl {string} an authorization URL (from `order`)
  * @return {Authorization} the authorization
  */
-export func authorization(client as Client, authzUrl as string) {
+export func authorization(client as Client, authzUrl as string) as Authorization {
     def resp as http.Response init jwsOk($client, $authzUrl, "", false);
     return parseAuthorization($resp.body, $resp.status);
 }
@@ -680,7 +680,7 @@ func failedAuthorization(body as string, a as Authorization) {
  * @return {Challenge} the matching challenge
  * @throws {AcmeError} when no challenge of that type is offered
  */
-export func challenge(kind as string, authz as Authorization) {
+export func challenge(kind as string, authz as Authorization) as Challenge {
     for (def c in $authz.challenges) {
         if ($c.kind == $kind) {
             return $c;
@@ -700,7 +700,7 @@ export func challenge(kind as string, authz as Authorization) {
  * @param token {string} the challenge token
  * @return {string} the key authorization
  */
-export func keyAuthorization(client as Client, token as string) {
+export func keyAuthorization(client as Client, token as string) as string {
     def jwk as string init crypto.jwkPublic($client.accountKey);
     def thumb as string init encodeSeg(hash.compute("sha256", encoding.encode("utf-8", $jwk)));
     return $token + "." + $thumb;
@@ -713,7 +713,7 @@ export func keyAuthorization(client as Client, token as string) {
  * @param token {string} the challenge token
  * @return {string} the `_acme-challenge` TXT value
  */
-export func dnsRecord(client as Client, token as string) {
+export func dnsRecord(client as Client, token as string) as string {
     def ka as string init keyAuthorization($client, $token);
     return encodeSeg(hash.compute("sha256", encoding.encode("utf-8", $ka)));
 }
@@ -728,7 +728,7 @@ export func dnsRecord(client as Client, token as string) {
  * @return {null} nothing
  * @throws {AcmeError} on an accept error
  */
-export func accept(client as Client, challengeUrl as string) {
+export func accept(client as Client, challengeUrl as string) as null {
     jwsOk($client, $challengeUrl, '{}', false);
     return;
 }
@@ -751,7 +751,7 @@ export func pollAuthorization(
     client as Client,
     authzUrl as string,
     intervalMs as int,
-    maxTries as int) {
+    maxTries as int) as Authorization {
     for (def i as int init 0; $i < $maxTries; $i = $i + 1) {
         def resp as http.Response init jwsOk($client, $authzUrl, "", false);
         def a as Authorization init parseAuthorization($resp.body, $resp.status);
@@ -783,7 +783,7 @@ export func finalize(
     order as Order,
     csrDer as bytes,
     intervalMs as int,
-    maxTries as int) {
+    maxTries as int) as Order {
     def payload as string init '{"csr":"' + encodeSeg($csrDer) + '"}';
     jwsOk($client, $order.finalize, $payload, false);
     for (def i as int init 0; $i < $maxTries; $i = $i + 1) {
@@ -806,7 +806,7 @@ export func finalize(
  * @return {string} the PEM certificate chain (leaf first)
  * @throws {AcmeError} when the order has no certificate yet
  */
-export func downloadCertificate(client as Client, order as Order) {
+export func downloadCertificate(client as Client, order as Order) as string {
     if (len($order.certificate) == 0) {
         throw acmeError("acme.downloadCertificate: order has no certificate URL yet", 0);
     }

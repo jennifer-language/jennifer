@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 # pragma-jennifer-capability: net
 
 /**
@@ -329,7 +329,7 @@ func compareStr(a as string, b as string) {
  * @param name {string} the attribute name, matched case-insensitively
  * @return {list of string} the attribute's values, or an empty list if absent
  */
-export func values(entry as Entry, name as string) {
+export func values(entry as Entry, name as string) as list of string {
     def lname as string init strings.lower($name);
     for (def a in $entry.attributes) {
         if (strings.lower($a.name) == $lname) {
@@ -346,7 +346,7 @@ export func values(entry as Entry, name as string) {
  * @param name {string} the attribute name, matched case-insensitively
  * @return {string} the first value, or "" if the attribute has none
  */
-export func firstValue(entry as Entry, name as string) {
+export func firstValue(entry as Entry, name as string) as string {
     def vs as list of string init values($entry, $name);
     if (len($vs) == 0) {
         return "";
@@ -362,7 +362,7 @@ export func firstValue(entry as Entry, name as string) {
  * @param value {string} the value to match exactly
  * @return {asn1.Value} the encoded filter, for search
  */
-export func equals(attr as string, value as string) {
+export func equals(attr as string, value as string) as asn1.Value {
     return asn1.retag("context", 3, asn1.sequence([oct($attr), oct($value)]));
 }
 
@@ -372,7 +372,7 @@ export func equals(attr as string, value as string) {
  * @param value {string} the lower bound to compare against
  * @return {asn1.Value} the encoded filter, for search
  */
-export func greaterOrEqual(attr as string, value as string) {
+export func greaterOrEqual(attr as string, value as string) as asn1.Value {
     return asn1.retag("context", 5, asn1.sequence([oct($attr), oct($value)]));
 }
 
@@ -382,7 +382,7 @@ export func greaterOrEqual(attr as string, value as string) {
  * @param value {string} the upper bound to compare against
  * @return {asn1.Value} the encoded filter, for search
  */
-export func lessOrEqual(attr as string, value as string) {
+export func lessOrEqual(attr as string, value as string) as asn1.Value {
     return asn1.retag("context", 6, asn1.sequence([oct($attr), oct($value)]));
 }
 
@@ -392,7 +392,7 @@ export func lessOrEqual(attr as string, value as string) {
  * @param value {string} the value to match approximately
  * @return {asn1.Value} the encoded filter, for search
  */
-export func approx(attr as string, value as string) {
+export func approx(attr as string, value as string) as asn1.Value {
     return asn1.retag("context", 8, asn1.sequence([oct($attr), oct($value)]));
 }
 
@@ -401,7 +401,7 @@ export func approx(attr as string, value as string) {
  * @param attr {string} the attribute that must be present
  * @return {asn1.Value} the encoded filter, for search
  */
-export func present(attr as string) {
+export func present(attr as string) as asn1.Value {
     return asn1.retag("context", 7, oct($attr));
 }
 
@@ -419,7 +419,7 @@ export func substrings(
     attr as string,
     initial as string,
     anyParts as list of string,
-    final as string) {
+    final as string) as asn1.Value {
     def subs as list of asn1.Value;
     if ($initial != "") {
         $subs[] = asn1.retag("context", 0, oct($initial));
@@ -438,7 +438,7 @@ export func substrings(
  * @param filters {list of asn1.Value} the sub-filters that must all match
  * @return {asn1.Value} the combined filter, for search
  */
-export func allOf(filters as list of asn1.Value) {
+export func allOf(filters as list of asn1.Value) as asn1.Value {
     return asn1.retag("context", 0, asn1.sequence($filters));
 }
 
@@ -447,7 +447,7 @@ export func allOf(filters as list of asn1.Value) {
  * @param filters {list of asn1.Value} the sub-filters, any of which may match
  * @return {asn1.Value} the combined filter, for search
  */
-export func anyOf(filters as list of asn1.Value) {
+export func anyOf(filters as list of asn1.Value) as asn1.Value {
     return asn1.retag("context", 1, asn1.sequence($filters));
 }
 
@@ -456,7 +456,7 @@ export func anyOf(filters as list of asn1.Value) {
  * @param f {asn1.Value} the sub-filter to invert
  * @return {asn1.Value} the negated filter, for search
  */
-export func negate(f as asn1.Value) {
+export func negate(f as asn1.Value) as asn1.Value {
     return asn1.tagged("context", 2, $f);
 }
 
@@ -474,7 +474,7 @@ def const MAX_FILTER_DEPTH as int init 64;
  * @param value {string} the raw value
  * @return {string} the escaped value
  */
-export func escapeFilterValue(value as string) {
+export func escapeFilterValue(value as string) as string {
     def out as string init strings.replace($value, "\\", "\\5c");
     $out = strings.replace($out, "*", "\\2a");
     $out = strings.replace($out, "(", "\\28");
@@ -522,7 +522,7 @@ func unescapeFilterValue(value as string) {
  * @return {asn1.Value} the compiled filter, for search
  * @throws {LdapError} on a malformed filter string or one nested too deep
  */
-export func parseFilter(s as string) {
+export func parseFilter(s as string) as asn1.Value {
     def r as FilterAt init parseFilterAt($s, 0, 0);
     if ($r.pos != len($s)) {
         fail("unexpected text after the filter at position {$r.pos}: " + $s);
@@ -732,7 +732,7 @@ func resultText(r as Result) {
  * `allowInsecureAuth` is set (see bind).
  * @throws {LdapError} on a connection or StartTLS failure
  */
-export func connect(address as string, security as transport.Security) {
+export func connect(address as string, security as transport.Security) as Conn {
     def defaults as net.TLSOptions;
     return connectWith($address, $security, $defaults);
 }
@@ -752,7 +752,7 @@ export func connect(address as string, security as transport.Security) {
  * @throws {LdapError} on a refused StartTLS; a connection or TLS handshake
  * failure (an untrusted certificate, an invalid `caCert`) throws net's error
  */
-export func connectWith(address as string, security as transport.Security, tls as net.TLSOptions) {
+export func connectWith(address as string, security as transport.Security, tls as net.TLSOptions) as Conn {
     if ($security == transport.Security.Tls) {
         return Conn{
             handle: net.connectTLS(ensurePort($address, DEFAULT_TLS_PORT), $tls),
@@ -780,7 +780,7 @@ export func connectWith(address as string, security as transport.Security, tls a
  * @return {Conn} the same connection, now encrypted (use it: its `security` is Starttls)
  * @throws {LdapError} if the server refuses StartTLS
  */
-export func startTls(conn as Conn) {
+export func startTls(conn as Conn) as Conn {
     def defaults as net.TLSOptions;
     return startTlsWith($conn, $defaults);
 }
@@ -793,7 +793,7 @@ export func startTls(conn as Conn) {
  * @return {Conn} the same connection, now encrypted (use it: its `security` is Starttls)
  * @throws {LdapError} if the server refuses StartTLS
  */
-export func startTlsWith(conn as Conn, tls as net.TLSOptions) {
+export func startTlsWith(conn as Conn, tls as net.TLSOptions) as Conn {
     def id as int init nextId();
     def op as asn1.Value init asn1.retag(
         "application",
@@ -865,7 +865,7 @@ export func unbind(conn as Conn) {
  *   non-empty dn with an empty password, or a password over an unencrypted
  *   connection (code 0); a net error, "timeout", "closed" or "limit" as it is
  */
-export func bind(conn as Conn, dn as string, password as string) {
+export func bind(conn as Conn, dn as string, password as string) as Result {
     # RFC 4513 5.1.2: a DN with no password is an unauthenticated bind; a
     # server may report SUCCESS, so a caller with an empty password from a form
     # would look logged in. Refuse it, as go-ldap does.
@@ -943,7 +943,7 @@ func encodeBindRequest(dn as string, password as string) {
  * @return {Result} the bind result on success
  * @throws {LdapError} on a protocol or server-signature-verification failure
  */
-export func bindSasl(conn as Conn, algo as string, user as string, password as string) {
+export func bindSasl(conn as Conn, algo as string, user as string, password as string) as Result {
     def mech as string init "SCRAM-SHA-256";
     if (strings.lower($algo) == "sha1") {
         $mech = "SCRAM-SHA-1";
@@ -1041,7 +1041,7 @@ export func search(
     baseDn as string,
     scope as int,
     filter as asn1.Value,
-    attributes as list of string) {
+    attributes as list of string) as list of Entry {
     def id as int init nextId();
     sendOp($conn, $id, encodeSearchRequest($baseDn, $scope, $filter, $attributes), []);
     def state as PagedState init readEntries($conn, $id, 0, transport.MAX_RECEIVED_BYTES);
@@ -1067,7 +1067,7 @@ export func searchPaged(
     scope as int,
     filter as asn1.Value,
     attributes as list of string,
-    pageSize as int) {
+    pageSize as int) as list of Entry {
     def all as list of Entry;
     def cookie as bytes init emptyBytes();
     def received as int init 0;
@@ -1254,7 +1254,7 @@ func doWrite(conn as Conn, op as asn1.Value) {
  * @throws {LdapError} on a protocol error or a malformed reply; a net error,
  *   "timeout" or "closed" as it is
  */
-export func add(conn as Conn, dn as string, attrs as map of string to list of string) {
+export func add(conn as Conn, dn as string, attrs as map of string to list of string) as Result {
     return doWrite($conn, encodeAddRequest($dn, $attrs));
 }
 
@@ -1277,7 +1277,7 @@ func encodeAddRequest(dn as string, attrs as map of string to list of string) {
  * @param values {list of string} the values for the change (empty deletes the attribute)
  * @return {Change} the change, for modify
  */
-export func change(operation as int, name as string, values as list of string) {
+export func change(operation as int, name as string, values as list of string) as Change {
     return Change{operation: $operation, name: $name, values: $values};
 }
 
@@ -1290,7 +1290,7 @@ export func change(operation as int, name as string, values as list of string) {
  * @throws {LdapError} on a protocol error or a malformed reply; a net error,
  *   "timeout" or "closed" as it is
  */
-export func modify(conn as Conn, dn as string, changes as list of Change) {
+export func modify(conn as Conn, dn as string, changes as list of Change) as Result {
     return doWrite($conn, encodeModifyRequest($dn, $changes));
 }
 
@@ -1315,7 +1315,7 @@ func encodeModifyRequest(dn as string, changes as list of Change) {
  * @throws {LdapError} on a protocol error or a malformed reply; a net error,
  *   "timeout" or "closed" as it is
  */
-export func delete(conn as Conn, dn as string) {
+export func delete(conn as Conn, dn as string) as Result {
     return doWrite($conn, encodeDeleteRequest($dn));
 }
 
@@ -1341,7 +1341,7 @@ export func modifyDn(
     dn as string,
     newRdn as string,
     deleteOldRdn as bool,
-    newSuperior as string) {
+    newSuperior as string) as Result {
     return doWrite($conn, encodeModifyDnRequest($dn, $newRdn, $deleteOldRdn, $newSuperior));
 }
 
@@ -1374,7 +1374,7 @@ export func passwordModify(
     conn as Conn,
     userDn as string,
     oldPassword as string,
-    newPassword as string) {
+    newPassword as string) as Result {
     if ($oldPassword != "" or $newPassword != "") {
         refuseInsecure($conn, "passwordModify");
     }
@@ -1410,7 +1410,7 @@ func encodePasswordModifyRequest(userDn as string, oldPassword as string, newPas
  * @param attrs {map of string to list of string} the entry's attributes (name -> values)
  * @return {Entry} the constructed entry
  */
-export func entry(dn as string, attrs as map of string to list of string) {
+export func entry(dn as string, attrs as map of string to list of string) as Entry {
     def out as list of Attribute;
     for (def k in $attrs) {
         $out[] = Attribute{name: $k, values: $attrs[$k]};
@@ -1424,7 +1424,7 @@ export func entry(dn as string, attrs as map of string to list of string) {
  * @param members {list of string} the member DNs
  * @return {Entry} the constructed groupOfNames entry
  */
-export func group(dn as string, members as list of string) {
+export func group(dn as string, members as list of string) as Entry {
     def attrs as map of string to list of string;
     def oc as list of string init ["groupOfNames"];
     $attrs["objectClass"] = $oc;
@@ -1456,7 +1456,7 @@ func rdnValue(dn as string) {
  * @param entries {list of Entry} the initial entries to seed the directory with
  * @return {Directory} the in-memory directory
  */
-export func directory(entries as list of Entry) {
+export func directory(entries as list of Entry) as Directory {
     def s as kv.Store init kv.open();
     kv.set($s, DIR_KEY, json.encode($entries), 0);
     return Directory{store: $s, lock: newLock()};
@@ -1473,7 +1473,7 @@ export func directory(entries as list of Entry) {
  * @param path {string} the backing file path for the kv store
  * @return {Directory} the file-backed directory
  */
-export func openDirectory(path as string) {
+export func openDirectory(path as string) as Directory {
     def s as kv.Store init kv.openFile($path);
     if (not kv.has($s, DIR_KEY)) {
         def empty as list of Entry;
@@ -1533,7 +1533,7 @@ func decodeEntries(s as string) {
  * @param dir {Directory} the directory to read
  * @return {list of Entry} a snapshot of all current entries
  */
-export func listEntries(dir as Directory) {
+export func listEntries(dir as Directory) as list of Entry {
     return loadEntries($dir);
 }
 
@@ -1543,7 +1543,7 @@ export func listEntries(dir as Directory) {
  * @param dn {string} the DN to look up (matched case-insensitively)
  * @return {Entry} the matching entry, or an empty Entry (dn == "") if absent
  */
-export func getEntry(dir as Directory, dn as string) {
+export func getEntry(dir as Directory, dn as string) as Entry {
     return findEntry($dir, $dn);
 }
 
@@ -1553,7 +1553,7 @@ export func getEntry(dir as Directory, dn as string) {
  * @param dn {string} the DN to test (matched case-insensitively)
  * @return {bool} true if an entry with that DN exists
  */
-export func hasEntry(dir as Directory, dn as string) {
+export func hasEntry(dir as Directory, dn as string) as bool {
     return findEntry($dir, $dn).dn != "";
 }
 
@@ -1658,7 +1658,7 @@ export func setAttribute(dir as Directory, dn as string, name as string, vals as
  * @return {string} the encoded userPassword value (with its scheme prefix)
  * @throws {LdapError} on an unknown scheme
  */
-export func password(scheme as string, plain as string) {
+export func password(scheme as string, plain as string) as string {
     def s as string init strings.lower($scheme);
     if ($s == "plain") {
         return $plain;
@@ -1827,7 +1827,7 @@ func checkSimple(stored as string, prefixLen as int, algo as string, supplied as
  * @return {net.Listener} the open listener, for serveOn
  * @throws {LdapError} if the socket cannot be opened
  */
-export func listen(address as string) {
+export func listen(address as string) as net.Listener {
     return net.listen(ensurePort($address, DEFAULT_PORT));
 }
 

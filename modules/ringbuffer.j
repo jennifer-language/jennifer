@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.25.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A fixed-capacity ring buffer of strings: a bounded FIFO that overwrites the
@@ -52,7 +52,7 @@ func fail(msg as string) {
  * @return {RingBuffer} the empty buffer
  * @throws {Error} kind "ringbuffer" if capacity is < 1
  */
-export func new(capacity as int) {
+export func new(capacity as int) as RingBuffer {
     if ($capacity < 1) {
         fail("capacity must be >= 1");
     }
@@ -66,7 +66,7 @@ export func new(capacity as int) {
  * @param item {string} the item to append
  * @return {RingBuffer} the updated buffer
  */
-export func push(rb as RingBuffer, item as string) {
+export func push(rb as RingBuffer, item as string) as RingBuffer {
     if ($rb.count >= $rb.capacity) {
         # Full: the oldest slot takes the new item, and the next slot becomes
         # the oldest.
@@ -90,7 +90,7 @@ export func push(rb as RingBuffer, item as string) {
  * @return {RingBuffer} the updated buffer
  * @throws {Error} kind "ringbuffer" if the buffer is empty
  */
-export func pop(rb as RingBuffer) {
+export func pop(rb as RingBuffer) as RingBuffer {
     if ($rb.count == 0) {
         fail("pop from an empty ring buffer");
     }
@@ -106,7 +106,7 @@ export func pop(rb as RingBuffer) {
  * @return {string} the oldest item
  * @throws {Error} kind "ringbuffer" if the buffer is empty
  */
-export func first(rb as RingBuffer) {
+export func first(rb as RingBuffer) as string {
     if ($rb.count == 0) {
         fail("first of an empty ring buffer");
     }
@@ -119,7 +119,7 @@ export func first(rb as RingBuffer) {
  * @return {string} the newest item
  * @throws {Error} kind "ringbuffer" if the buffer is empty
  */
-export func last(rb as RingBuffer) {
+export func last(rb as RingBuffer) as string {
     if ($rb.count == 0) {
         fail("last of an empty ring buffer");
     }
@@ -131,7 +131,7 @@ export func last(rb as RingBuffer) {
  * @param rb {RingBuffer} the buffer
  * @return {int} the entry count
  */
-export func size(rb as RingBuffer) {
+export func size(rb as RingBuffer) as int {
     return $rb.count;
 }
 
@@ -140,7 +140,7 @@ export func size(rb as RingBuffer) {
  * @param rb {RingBuffer} the buffer
  * @return {int} the capacity
  */
-export func capacity(rb as RingBuffer) {
+export func capacity(rb as RingBuffer) as int {
     return $rb.capacity;
 }
 
@@ -149,7 +149,7 @@ export func capacity(rb as RingBuffer) {
  * @param rb {RingBuffer} the buffer
  * @return {bool} true when empty
  */
-export func isEmpty(rb as RingBuffer) {
+export func isEmpty(rb as RingBuffer) as bool {
     return $rb.count == 0;
 }
 
@@ -158,7 +158,7 @@ export func isEmpty(rb as RingBuffer) {
  * @param rb {RingBuffer} the buffer
  * @return {bool} true when full
  */
-export func isFull(rb as RingBuffer) {
+export func isFull(rb as RingBuffer) as bool {
     return $rb.count >= $rb.capacity;
 }
 
@@ -167,7 +167,7 @@ export func isFull(rb as RingBuffer) {
  * @param rb {RingBuffer} the buffer
  * @return {list of string} the entries in order
  */
-export func toList(rb as RingBuffer) {
+export func toList(rb as RingBuffer) as list of string {
     def out as list of string init [];
     for (def k in 0..$rb.count) {
         $out[] = $rb.items[($rb.head + $k) % $rb.capacity];

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.27.0
+# pragma-jennifer-version: >=0.29.0
 
 /**
  * A Bloom filter: a compact, probabilistic set. `add` records a string;
@@ -72,7 +72,7 @@ func readLong(buf as bytes, off as int) {
  * @return {Filter} the empty filter
  * @throws {Error} kind "bloom" if size or hashes is out of range
  */
-export func new(size as int, hashes as int) {
+export func new(size as int, hashes as int) as Filter {
     if ($size < 1) {
         fail("size must be >= 1");
     }
@@ -109,7 +109,7 @@ func setItem(f as Filter, item as string) {
  * @param item {string} the item to add
  * @return {Filter} the filter with the item recorded
  */
-export func add(f as Filter, item as string) {
+export func add(f as Filter, item as string) as Filter {
     $f = setItem($f, $item);
     return $f;
 }
@@ -120,7 +120,7 @@ export func add(f as Filter, item as string) {
  * @param items {list of string} the items to add
  * @return {Filter} the filter with all items recorded
  */
-export func addAll(f as Filter, items as list of string) {
+export func addAll(f as Filter, items as list of string) as Filter {
     for (def item in $items) {
         $f = setItem($f, $item);
     }
@@ -134,7 +134,7 @@ export func addAll(f as Filter, items as list of string) {
  * @param item {string} the item to test
  * @return {bool} true if the item might be present, false if it is definitely absent
  */
-export func mightContain(f as Filter, item as string) {
+export func mightContain(f as Filter, item as string) as bool {
     def digest as bytes init hash.compute("sha256", encoding.encode("utf-8", $item));
     def h as int init readLong($digest, 0);
     def step as int init readLong($digest, 4) % $f.size;
@@ -161,7 +161,7 @@ export func mightContain(f as Filter, item as string) {
  * @return {Filter} an empty filter sized for the requested load
  * @throws {Error} kind "bloom" if n < 1 or fpr is not in (0, 1)
  */
-export func optimal(n as int, fpr as float) {
+export func optimal(n as int, fpr as float) as Filter {
     if ($n < 1) {
         fail("n must be >= 1");
     }
@@ -191,7 +191,7 @@ export func optimal(n as int, fpr as float) {
  * @param f {Filter} the filter to encode
  * @return {bytes} the encoded filter
  */
-export func serialize(f as Filter) {
+export func serialize(f as Filter) as bytes {
     # The header stores size / hashes as 4 bytes each; a value past 2^32-1 would
     # silently truncate. Such a filter is > 512 MB (impractical), but reject it
     # rather than emit a corrupt header.
@@ -219,7 +219,7 @@ export func serialize(f as Filter) {
  * @return {Filter} the reconstructed filter
  * @throws {Error} kind "bloom" if the byte layout is malformed
  */
-export func deserialize(b as bytes) {
+export func deserialize(b as bytes) as Filter {
     if (len($b) < 8) {
         fail("serialized filter is too short");
     }
@@ -256,7 +256,7 @@ export func deserialize(b as bytes) {
  * @return {Filter} a filter holding the members of both
  * @throws {Error} kind "bloom" if the two filters differ in size or k
  */
-export func union(a as Filter, b as Filter) {
+export func union(a as Filter, b as Filter) as Filter {
     if ($a.size != $b.size) {
         fail("union: filters differ in size");
     }
@@ -276,6 +276,6 @@ export func union(a as Filter, b as Filter) {
  * @return {Filter} a filter holding the members of both
  * @throws {Error} kind "bloom" if the two filters differ in size or k
  */
-export func merge(a as Filter, b as Filter) {
+export func merge(a as Filter, b as Filter) as Filter {
     return union($a, $b);
 }
