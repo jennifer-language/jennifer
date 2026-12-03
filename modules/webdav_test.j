@@ -896,3 +896,13 @@ func testACredentialNeedsHttps() {
     testing.assertEqual(refusal($c, "put"), "");
     testing.assertEqual(finish($f)[0].headers["Authorization"], http.basic("alice", "pw"));
 }
+
+# A negative timeout is refused, not taken for the 30 s default.
+func negativeTimeout() {
+    withTimeout(connect("https://cloud.example.com/dav"), -1);
+}
+
+func testNegativeTimeoutThrows() {
+    testing.assertThrows("negativeTimeout", "webdav");
+    testing.assertEqual(withTimeout(connect("https://cloud.example.com/dav"), 5).timeoutMs, 5);
+}

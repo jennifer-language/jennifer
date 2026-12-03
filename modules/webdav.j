@@ -862,10 +862,14 @@ export func withSkipVerify(c as Client) as Client {
  * @param c {Client} the client
  * @param ms {int} milliseconds; 0 for the default, 30 s
  * @return {Client} the changed copy
+ * @throws {WebdavError} kind "webdav" for a negative `ms`
  */
 export func withTimeout(c as Client, ms as int) as Client {
+    if ($ms < 0) {
+        fail("withTimeout: timeout {$ms} ms is negative (0 = the 30 s default)");
+    }
     $c.timeoutMs = $ms;
-    if ($ms <= 0) {
+    if ($ms == 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT_MS;
     }
     return $c;

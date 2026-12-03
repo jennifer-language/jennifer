@@ -1111,12 +1111,16 @@ export func withSkipVerify(c as Client) as Client {
  * Set the idle timeout of each call.
  *
  * @param c {Client} the client
- * @param ms {int} milliseconds; 0 or less for the default, 30 s
+ * @param ms {int} milliseconds; 0 for the default, 30 s
  * @return {Client} the changed copy
+ * @throws {Error} kind "soap" for a negative `ms`
  */
 export func withTimeout(c as Client, ms as int) as Client {
+    if ($ms < 0) {
+        fail("timeout must not be negative, got {$ms}");
+    }
     $c.timeoutMs = $ms;
-    if ($ms <= 0) {
+    if ($ms == 0) {
         $c.timeoutMs = DEFAULT_TIMEOUT_MS;
     }
     return $c;
@@ -1127,12 +1131,16 @@ export func withTimeout(c as Client, ms as int) as Client {
  * size in memory.
  *
  * @param c {Client} the client
- * @param n {int} bytes; 0 or less for the default, 16 MiB
+ * @param n {int} bytes; 0 for the default, 16 MiB
  * @return {Client} the changed copy
+ * @throws {Error} kind "soap" for a negative `n`
  */
 export func withMaxBytes(c as Client, n as int) as Client {
+    if ($n < 0) {
+        fail("response cap must not be negative, got {$n}");
+    }
     $c.maxBytes = $n;
-    if ($n <= 0) {
+    if ($n == 0) {
         $c.maxBytes = DEFAULT_MAX_BYTES;
     }
     return $c;

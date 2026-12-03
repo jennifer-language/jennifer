@@ -381,7 +381,7 @@ func testClientOptions() {
     def c as Client init connect("https://h/svc");
     testing.assertEqual($c.version, "1.1");
     $c = withVersion($c, "1.2");
-    $c = withTimeout(withMaxBytes($c, 0), -5);
+    $c = withTimeout(withMaxBytes($c, 0), 0);
     testing.assertEqual($c.timeoutMs, DEFAULT_TIMEOUT_MS);
     testing.assertEqual($c.maxBytes, DEFAULT_MAX_BYTES);
     $c = withToken(withSkipVerify($c), "abc");
@@ -1799,4 +1799,17 @@ func testWsdlManyPortsOneBinding() {
     } catch (e) {
         testing.assertContains(messageOf($e), "offers the operation \"Missing\"");
     }
+}
+
+func negativeTimeout() {
+    withTimeout(connect("https://h/svc"), -5);
+}
+
+func negativeMaxBytes() {
+    withMaxBytes(connect("https://h/svc"), -1);
+}
+
+func testNegativeOptionsThrow() {
+    testing.assertThrows("negativeTimeout", "soap");
+    testing.assertThrows("negativeMaxBytes", "soap");
 }
