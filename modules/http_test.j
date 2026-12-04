@@ -14,6 +14,8 @@ use testing;
 use task;
 use httpd;
 use io;
+use os;
+use fs;
 
 func testParseUrlHttp() {
     def u as Url init parseUrl("http://example.com/path?q=1");
@@ -1593,4 +1595,504 @@ func testTlsOptionsCaCert() {
     def none as bytes;
     testing.assertEqual(len(sendBytes("GET", $url, {}, $none, $o).body), 2);
     task.wait($server);
+}
+
+# ---- streaming responses (M30.9) ----
+
+# serveFrames accepts one connection, reads the request, writes each frame
+# with `pauseMs` between them, and closes. Returns the request, raw.
+func serveFrames(listener as net.Listener, frames as list of string, pauseMs as int) {
+    def c as net.Conn init net.accept($listener);
+    def req as bytes init readRequest($c);
+    for (def f in $frames) {
+        time.sleep(time.fromMilliseconds($pauseMs));
+        try {
+            net.writeBytes($c, encoding.encode("utf-8", $f));
+        } catch (e) {
+            # The client closed early: nothing left to write to.
+            break;
+        }
+    }
+    net.close($c);
+    return $req;
+}
+
+# StreamRun is what a streamed read saw: the status, each piece, and the error
+# kind it ended with ("" when it ended with done).
+def struct StreamRun {
+    status as int,
+    pieces as list of string,
+    kind as string
+};
+
+# streamRun opens a stream to a server writing `frames` and reads it to the end.
+func streamRun(method as string, frames as list of string, o as Options) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of bytes init spawn {
+        return serveFrames($listener, $frames, 20);
+    };
+    def run as StreamRun init StreamRun{status: 0, pieces: [], kind: ""};
+    try {
+        def s as Stream init openStream($method, "http://" + $addr + "/", {}, "", $o);
+        $run.status = $s.status;
+        while (true) {
+            def r as StreamRead init readStream($s);
+            $s = $r.stream;
+            if ($r.done) {
+                testing.assertEqual(len($r.data), 0);
+                testing.assertTrue($s.done);
+                break;
+            }
+            testing.assertTrue(len($r.data) > 0);
+            $run.pieces[] = encoding.decode("utf-8", $r.data);
+        }
+    } catch (e) {
+        $run.kind = $e.kind;
+    }
+    task.wait($server);
+    net.close($listener);
+    return $run;
+}
+
+func joined(run as StreamRun) {
+    return strings.join($run.pieces, "");
+}
+
+def const CHUNKED_HEAD as string init "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+
+# Chunked framing: one chunk a read, as each arrives; a size line, its CRLF and
+# a chunk's data split across reads (a CR and its LF in two writes) still frame.
+func testStreamChunked() {
+    def a as StreamRun init streamRun(
+        "GET",
+        [CHUNKED_HEAD, "5\r\nhello\r\n", "6\r\n world\r\n", "0\r\n\r\n"],
+        defaultOptions());
+    testing.assertEqual($a.kind, "");
+    testing.assertEqual($a.status, 200);
+    testing.assertEqual($a.pieces, ["hello", " world"]);
+    def b as StreamRun init streamRun(
+        "GET",
+        [
+            CHUNKED_HEAD + "5\r",
+            "\nhel",
+            "lo\r",
+            "\n3;ext=1\r\nabc\r\n0\r\n",
+            "X-Trailer: t\r\n",
+            "\r\n"
+        ],
+        defaultOptions());
+    testing.assertEqual($b.kind, "");
+    testing.assertEqual(joined($b), "helloabc");
+}
+
+# A chunk over 64 KiB comes back in pieces of at most 64 KiB.
+func testStreamBigChunkInPieces() {
+    def big as string init strings.replicate("x", 200000);
+    def run as StreamRun init streamRun(
+        "GET",
+        [CHUNKED_HEAD + "30d40\r\n" + $big + "\r\n0\r\n\r\n"],
+        defaultOptions());
+    testing.assertEqual($run.kind, "");
+    testing.assertEqual(joined($run), $big);
+    for (def p in $run.pieces) {
+        testing.assertTrue(len($p) <= 65536);
+    }
+}
+
+# Content-Length framing stops at the length; a close ends a body without one.
+func testStreamLengthAndClose() {
+    def a as StreamRun init streamRun(
+        "GET",
+        ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nabc", "defg", "hijEXTRA"],
+        defaultOptions());
+    testing.assertEqual($a.kind, "");
+    testing.assertEqual(joined($a), "abcdefghij");
+    def b as StreamRun init streamRun(
+        "GET",
+        ["HTTP/1.1 200 OK\r\n\r\nab", "cd", "ef"],
+        defaultOptions());
+    testing.assertEqual($b.kind, "");
+    testing.assertEqual(joined($b), "abcdef");
+}
+
+# The status and headers are there before the body is read: a 404 is a normal
+# stream. A HEAD answer, a 204 and a zero length have no body: done at once.
+func testStreamStatusAndBodiless() {
+    def a as StreamRun init streamRun(
+        "GET",
+        ["HTTP/1.1 404 Not Found\r\nContent-Length: 4\r\n\r\nnope"],
+        defaultOptions());
+    testing.assertEqual($a.status, 404);
+    testing.assertEqual(joined($a), "nope");
+    def b as StreamRun init streamRun(
+        "HEAD",
+        ["HTTP/1.1 200 OK\r\nContent-Length: 99\r\n\r\n"],
+        defaultOptions());
+    testing.assertEqual($b.kind, "");
+    testing.assertEqual($b.pieces, []);
+    def c as StreamRun init streamRun("GET", ["HTTP/1.1 204 No Content\r\n\r\n"], defaultOptions());
+    testing.assertEqual($c.status, 204);
+    testing.assertEqual($c.pieces, []);
+    def d as StreamRun init streamRun(
+        "GET",
+        ["HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"],
+        defaultOptions());
+    testing.assertEqual($d.pieces, []);
+}
+
+# A body cut short is kind "closed"; bad chunk framing is kind "http".
+func testStreamCutAndMalformed() {
+    testing.assertEqual(
+        streamRun("GET", ["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc"], defaultOptions()).kind,
+        "closed");
+    testing.assertEqual(
+        streamRun("GET", [CHUNKED_HEAD + "5\r\nab"], defaultOptions()).kind,
+        "closed");
+    testing.assertEqual(
+        streamRun("GET", [CHUNKED_HEAD + "5\r\nhello"], defaultOptions()).kind,
+        "closed");
+    testing.assertEqual(
+        streamRun("GET", [CHUNKED_HEAD + "5\r\nhelloXX\r\n0\r\n\r\n"], defaultOptions()).kind,
+        "http");
+    testing.assertEqual(streamRun("GET", [CHUNKED_HEAD + "zz\r\n"], defaultOptions()).kind, "http");
+    testing.assertEqual(
+        streamRun("GET", [CHUNKED_HEAD + "5\nhello\r\n"], defaultOptions()).kind,
+        "http");
+}
+
+# The body cap bounds the whole stream: a Content-Length over it fails at
+# open, a chunk size as it arrives, a close-delimited body as it passes it.
+# A chunk size line past 8 KiB is a cap too.
+func testStreamCaps() {
+    def o as Options;
+    $o.maxBytes = 10;
+    testing.assertEqual(
+        streamRun("GET", ["HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n"], $o).kind,
+        "limit");
+    def a as StreamRun init streamRun(
+        "GET",
+        [CHUNKED_HEAD + "8\r\n12345678\r\n", "8\r\n12345678\r\n0\r\n\r\n"],
+        $o);
+    testing.assertEqual($a.kind, "limit");
+    testing.assertEqual($a.pieces, ["12345678"]);
+    testing.assertEqual(
+        streamRun("GET", ["HTTP/1.1 200 OK\r\n\r\n123456", "7890X"], $o).kind,
+        "limit");
+    testing.assertEqual(
+        streamRun("GET", [CHUNKED_HEAD + strings.replicate("0", 9000) + "1\r\n"], $o).kind,
+        "limit");
+    $o.maxBytes = 10;
+    testing.assertEqual(
+        streamRun("GET", ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n0123456789"], $o).kind,
+        "");
+}
+
+# The idle timeout bounds each read: a stream stalled past it is "timeout".
+func testStreamIdleTimeout() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of bytes init spawn {
+        return serveFrames($listener, [CHUNKED_HEAD + "1\r\na\r\n", "1\r\nb\r\n"], 400);
+    };
+    def o as Options;
+    $o.timeoutMs = 150;
+    def got as list of string init [];
+    def kind as string init "";
+    try {
+        def s as Stream init openStream("GET", "http://" + $addr + "/", {}, "", $o);
+        while (true) {
+            def r as StreamRead init readStream($s);
+            $s = $r.stream;
+            if ($r.done) {
+                break;
+            }
+            $got[] = encoding.decode("utf-8", $r.data);
+        }
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    task.wait($server);
+    net.close($listener);
+    testing.assertEqual($kind, "timeout");
+}
+
+# Closing a stream from another task ends a read blocked on it with "closed";
+# closeStream after that, or twice, is safe.
+func testStreamClosedFromAnotherTask() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of bytes init spawn {
+        return serveFrames($listener, [CHUNKED_HEAD + "2\r\nhi\r\n", "2\r\nzz\r\n0\r\n\r\n"], 600);
+    };
+    def s as Stream init openStream("GET", "http://" + $addr + "/", {}, "", defaultOptions());
+    def r as StreamRead init readStream($s);
+    $s = $r.stream;
+    testing.assertEqual(encoding.decode("utf-8", $r.data), "hi");
+    def shared as Stream init $s;
+    def closer as task of null init spawn {
+        time.sleep(time.fromMilliseconds(100));
+        closeStream($shared);
+    };
+    def kind as string init "";
+    try {
+        readStream($s);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    task.wait($closer);
+    closeStream($s);
+    closeStream($s);
+    task.wait($server);
+    net.close($listener);
+    testing.assertEqual($kind, "closed");
+}
+
+# The request goes out as `send` writes it, with its body.
+func testStreamSendsRequest() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of bytes init spawn {
+        return serveFrames($listener, ["HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"], 0);
+    };
+    def s as Stream init openStream(
+        "POST",
+        "http://" + $addr + "/v1/chat",
+        {"Content-Type": "application/json"},
+        '{"stream":true}',
+        defaultOptions());
+    closeStream($s);
+    def req as string init encoding.decode("utf-8", task.wait($server));
+    testing.assertTrue(strings.startsWith($req, "POST /v1/chat HTTP/1.1\r\n"));
+    testing.assertContains($req, "Content-Length: 15\r\n");
+    testing.assertTrue(strings.endsWith($req, "\r\n\r\n\{\"stream\":true\}"));
+}
+
+func streamWithRetries() {
+    def o as Options;
+    $o.maxRetries = 1;
+    openStream("GET", "http://127.0.0.1:1/", {}, "", $o);
+}
+
+func streamWithRedirects() {
+    def o as Options;
+    $o.maxRedirects = 1;
+    openStream("GET", "http://127.0.0.1:1/", {}, "", $o);
+}
+
+# openStream follows no redirects and makes no retries: asking for them is an
+# error, not a silent no.
+func testStreamRefusesPolicyOptions() {
+    testing.assertThrows("streamWithRetries", "http");
+    testing.assertThrows("streamWithRedirects", "http");
+}
+
+# ---- streaming request bodies (M30.10) ----
+
+# scratchFile writes `data` to a new file in the temp directory.
+func scratchFile(data as bytes) {
+    def p as string init os.tempDir() + "/http_test_" + encoding.toText("hex", crypto.randBytes(8));
+    fs.writeBytes($p, $data);
+    return $p;
+}
+
+# echoed sends parts to a server that echoes the body and returns the request
+# head and the echoed body.
+func echoed(parts as list of multipart.BodyPart, headers as map of string to string) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of list of string init spawn {
+        def c as net.Conn init net.accept($listener);
+        def raw as bytes init readRequest($c);
+        def hend as int init headerEnd($raw);
+        def start as int init $hend + 4;
+        def body as bytes init $raw[$start..len($raw)];
+        def head as string init "HTTP/1.1 200 OK\r\nContent-Length: {len($body)}\r\n\r\n";
+        net.writeBytes($c, binary.concat(encoding.encode("utf-8", $head), $body));
+        net.close($c);
+        return [bytesToStr($raw, 0, $hend)];
+    };
+    def r as Response init requestFromParts(
+        "PUT",
+        "http://" + $addr + "/u",
+        $headers,
+        $parts,
+        defaultOptions());
+    def head as list of string init task.wait($server);
+    net.close($listener);
+    return [$head[0], $r.body];
+}
+
+# A file goes out whole with its size as Content-Length, no chunked encoding.
+func testRequestFromFile() {
+    def text as string init strings.replicate("0123456789abcdef", 200000) + "end";
+    def p as string init scratchFile(encoding.encode("utf-8", $text));
+    defer fs.remove($p);
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of list of string init spawn {
+        return serveSeq($listener, [""]);
+    };
+    def r as Response init requestFromFile(
+        "PUT",
+        "http://" + $addr + "/f",
+        {},
+        $p,
+        defaultOptions());
+    task.wait($server);
+    net.close($listener);
+    testing.assertEqual($r.status, 200);
+    testing.assertEqual($r.body, $text);
+}
+
+# Data and file pieces go out in order; Content-Length is their sum.
+func testRequestFromParts() {
+    def p as string init scratchFile(encoding.encode("utf-8", "FILE"));
+    defer fs.remove($p);
+    def none as bytes;
+    def parts as list of multipart.BodyPart init [
+        multipart.BodyPart{data: encoding.encode("utf-8", "head-"), path: ""},
+        multipart.BodyPart{data: $none, path: $p},
+        multipart.BodyPart{data: encoding.encode("utf-8", "-tail"), path: ""}
+    ];
+    def got as list of string init echoed($parts, {"Content-Type": "text/plain"});
+    testing.assertTrue(strings.endsWith($got[0], "\r\nContent-Length: 14"));
+    testing.assertFalse(strings.contains(strings.lower($got[0]), "transfer-encoding"));
+    testing.assertEqual($got[1], "head-FILE-tail");
+}
+
+# multipart.buildParts' pieces make a form body multipart.parse reads back.
+func testRequestFromPartsMultipart() {
+    def p as string init scratchFile(encoding.encode("utf-8", "file body\r\nline 2"));
+    defer fs.remove($p);
+    def form as multipart.Streamed init multipart.buildParts([
+        multipart.field("purpose", "upload"),
+        multipart.fileFrom("file", "a.txt", "text/plain", $p),
+        multipart.file("mem", "b.txt", "text/plain", encoding.encode("utf-8", "in memory"))
+    ]);
+    def got as list of string init echoed($form.parts, {"Content-Type": $form.contentType});
+    def back as list of multipart.Part init multipart.parse(
+        $form.contentType,
+        encoding.encode("utf-8", $got[1]));
+    testing.assertEqual(len($back), 3);
+    testing.assertEqual(multipart.text($back[0]), "upload");
+    testing.assertEqual($back[1].filename, "a.txt");
+    testing.assertEqual(multipart.text($back[1]), "file body\r\nline 2");
+    testing.assertEqual(multipart.text($back[2]), "in memory");
+}
+
+func fromDirectory() {
+    requestFromFile("PUT", "http://127.0.0.1:1/", {}, os.tempDir(), defaultOptions());
+}
+
+func fromMissing() {
+    requestFromFile(
+        "PUT",
+        "http://127.0.0.1:1/",
+        {},
+        os.tempDir() + "/no-such-file-http-test",
+        defaultOptions());
+}
+
+func fromBoth() {
+    def parts as list of multipart.BodyPart init [
+        multipart.BodyPart{data: encoding.encode("utf-8", "x"), path: os.tempDir()}
+    ];
+    requestFromParts("PUT", "http://127.0.0.1:1/", {}, $parts, defaultOptions());
+}
+
+func fromFileWithRetries() {
+    def o as Options;
+    $o.maxRetries = 2;
+    requestFromFile("PUT", "http://127.0.0.1:1/", {}, "/dev/null", $o);
+}
+
+# Only a regular file is sent (checked before connecting: port 1 is never
+# dialled); a part sets data or path, not both; no retries.
+func testRequestFromFileRefusals() {
+    testing.assertThrows("fromDirectory", "http");
+    testing.assertThrows("fromMissing", "http");
+    testing.assertThrows("fromBoth", "http");
+    testing.assertThrows("fromFileWithRetries", "http");
+    def fifo as string init os.tempDir() + "/http_test_fifo_" +
+        encoding.toText("hex", crypto.randBytes(8));
+    fs.mkfifo($fifo);
+    defer fs.remove($fifo);
+    def kind as string init "";
+    try {
+        requestFromFile("PUT", "http://127.0.0.1:1/", {}, $fifo, defaultOptions());
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "http");
+}
+
+# changedRun sends a 32 MiB file to a server that, once the head is in (the
+# client then blocked writing into full socket buffers), grows or truncates
+# the file, then drains the connection. Returns the error kind and message.
+func changedRun(grow as bool) {
+    def p as string init scratchFile(encoding.encode("utf-8", strings.replicate("x", 33554432)));
+    defer fs.remove($p);
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of null init spawn {
+        def c as net.Conn init net.accept($listener);
+        def buf as bytes init net.readBytes($c, 4096);
+        while (headerEnd($buf) < 0) {
+            $buf = binary.concat($buf, net.readBytes($c, 4096));
+        }
+        if ($grow) {
+            fs.appendString($p, "more");
+        } else {
+            fs.writeString($p, "");
+        }
+        try {
+            while (len(net.readBytes($c, 65536)) > 0) {
+                continue;
+            }
+        } catch (e) {
+            # a reset when the client gives up: drained either way
+            net.close($c);
+            return;
+        }
+        net.close($c);
+    };
+    def got as string init "no error";
+    try {
+        requestFromFile("PUT", "http://" + $addr + "/", {}, $p, defaultOptions());
+    } catch (e) {
+        $got = $e.kind + ": " + $e.message;
+    }
+    task.wait($server);
+    net.close($listener);
+    return $got;
+}
+
+# A file that grows or shrinks while it is sent is an error.
+func testRequestFromFileChangedSize() {
+    testing.assertTrue(strings.startsWith(changedRun(true), "http: http: file changed size"));
+    testing.assertTrue(strings.startsWith(changedRun(false), "http: http: file changed size"));
+}
+
+# pieceBytes bounds each read below 64 KiB, under every framing.
+func testStreamPieceBytes() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of bytes init spawn {
+        return serveFrames($listener, [CHUNKED_HEAD + "a\r\n0123456789\r\n0\r\n\r\n"], 0);
+    };
+    def s as Stream init openStream("GET", "http://" + $addr + "/", {}, "", defaultOptions());
+    $s.pieceBytes = 4;
+    def pieces as list of string init [];
+    while (true) {
+        def r as StreamRead init readStream($s);
+        $s = $r.stream;
+        if ($r.done) {
+            break;
+        }
+        $pieces[] = encoding.decode("utf-8", $r.data);
+    }
+    task.wait($server);
+    net.close($listener);
+    testing.assertEqual($pieces, ["0123", "4567", "89"]);
 }

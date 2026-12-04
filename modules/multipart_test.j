@@ -127,7 +127,13 @@ func testExtractParamKeyBoundary() {
 # round-trips through extractParam.
 func testBuildEscapesParams() {
     def parts as list of Part init [
-        Part{name: "f", filename: "a\".txt", contentType: "", data: encoding.encode("utf-8", "x")}
+        Part{
+            name: "f",
+            filename: "a\".txt",
+            contentType: "",
+            data: encoding.encode("utf-8", "x"),
+            path: ""
+        }
     ];
     def form as Built init buildBoundary($parts, "B");
     def text as string init encoding.decode("utf-8", $form.body);
@@ -310,4 +316,53 @@ func testPartHeaderCaps() {
     testing.assertThrows("bigPartHeader", "limit");
     testing.assertThrows("longPartName", "limit");
     testing.assertThrows("headerNotUtf8", "multipart");
+}
+
+# ---- buildParts (M30.10) ----
+
+# buildParts turns a form into data pieces (headers and in-memory parts,
+# adjacent ones merged) and a file piece for each fileFrom part; the pieces,
+# with the file's content in place, parse back as the form.
+func testBuildParts() {
+    def form as Streamed init buildParts([
+        field("a", "1"),
+        fileFrom("f", "big.bin", "application/octet-stream", "/data/big.bin"),
+        file("m", "m.txt", "text/plain", encoding.encode("utf-8", "mem"))
+    ]);
+    testing.assertTrue(strings.startsWith($form.contentType, "multipart/form-data; boundary="));
+    testing.assertEqual(len($form.parts), 3);
+    testing.assertEqual($form.parts[0].path, "");
+    testing.assertEqual($form.parts[1].path, "/data/big.bin");
+    testing.assertEqual(len($form.parts[1].data), 0);
+    testing.assertEqual($form.parts[2].path, "");
+    def body as bytes init binary.join([
+        $form.parts[0].data,
+        encoding.encode("utf-8", "FILE"),
+        $form.parts[2].data
+    ]);
+    def back as list of Part init parse($form.contentType, $body);
+    testing.assertEqual(len($back), 3);
+    testing.assertEqual(text($back[0]), "1");
+    testing.assertEqual($back[1].filename, "big.bin");
+    testing.assertEqual($back[1].contentType, "application/octet-stream");
+    testing.assertEqual(text($back[1]), "FILE");
+    testing.assertEqual(text($back[2]), "mem");
+    testing.assertEqual($back[2].path, "");
+}
+
+func buildWithPathPart() {
+    build([fileFrom("f", "x", "text/plain", "/etc/hostname")]);
+}
+
+func buildPartsBoth() {
+    def p as Part init fileFrom("f", "x", "text/plain", "/etc/hostname");
+    $p.data = encoding.encode("utf-8", "x");
+    buildParts([$p]);
+}
+
+# build reads no files: a fileFrom part is for buildParts; a part may not set
+# both data and path.
+func testBuildRefusesPathParts() {
+    testing.assertThrows("buildWithPathPart", "multipart");
+    testing.assertThrows("buildPartsBoth", "multipart");
 }

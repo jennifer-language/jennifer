@@ -16,6 +16,9 @@
  * this module needs the default `jennifer` binary. A text `Response` body is
  * decoded as UTF-8 (a binary body raises an error; use `sendBytes` /
  * `getBytes` for that). Chunked and Content-Length framing are both handled.
+ * `openStream` / `readStream` read a body as it arrives (the `sse` module
+ * builds on them); `requestFromFile` / `requestFromParts` send a body from
+ * disk a piece at a time.
  * @module http
  * @example
  * use io;
@@ -37,7 +40,9 @@ use regex;
 use hash;
 use crypto;
 use math;
+use fs;
 import "./uri.j" as uri;
+import "./multipart.j" as multipart;
 
 # A parsed request URL.
 def struct Url {
@@ -1926,6 +1931,29 @@ func readOneRaw(conn as net.Conn, timeoutMs as int, maxBytes as int, method as s
     if ($limit == 0) {
         $limit = MAX_BODY_BYTES;
     }
+    def h as Head init readHead($conn, $timeoutMs);
+    try {
+        return readBody($conn, $h.buf, $h.hend, $h.status, $timeoutMs, $limit, $method);
+    } catch (e) {
+        if ($e.kind == "net") {
+            throw withFacts($e, true, true);
+        }
+        throw $e;
+    }
+}
+
+# Head is a final response head read off a connection: `buf` holds it and any
+# body bytes read with it, the head ending at `hend` (its CRLFCRLF).
+def struct Head {
+    buf as bytes,
+    hend as int,
+    status as int
+};
+
+# readHead reads the final response head (skipping interim 1xx responses, 101
+# excepted), bounded by MAX_HEADER_BYTES. A failed read is a NetError with the
+# exchange facts set, a close after part of the head is kind "closed".
+func readHead(conn as net.Conn, timeoutMs as int) {
     def buf as bytes;
     def hend as int init -1;
     def status as int init 0;
@@ -1981,14 +2009,7 @@ func readOneRaw(conn as net.Conn, timeoutMs as int, maxBytes as int, method as s
             headGuard(len($buf));
         }
     }
-    try {
-        return readBody($conn, $buf, $hend, $status, $timeoutMs, $limit, $method);
-    } catch (e) {
-        if ($e.kind == "net") {
-            throw withFacts($e, true, true);
-        }
-        throw $e;
-    }
+    return Head{buf: $buf, hend: $hend, status: $status};
 }
 
 # withFacts returns a NetError with the exchange facts set: whether the whole
@@ -2377,4 +2398,482 @@ export func close(session as Session) {
         }
     }
     return;
+}
+
+# --- streaming responses (exported) --------------------------------
+
+# A body framing a Stream reads: none (a bodiless answer), Content-Length,
+# chunked, or up to the server's close.
+def const FRAME_NONE as int init 0;
+def const FRAME_LENGTH as int init 1;
+def const FRAME_CHUNKED as int init 2;
+def const FRAME_CLOSE as int init 3;
+
+# A chunked Stream is at a size line, in chunk data, at the CRLF after the
+# data, or in the trailers.
+def const PHASE_SIZE as int init 0;
+def const PHASE_DATA as int init 1;
+def const PHASE_CRLF as int init 2;
+def const PHASE_TRAILER as int init 3;
+
+# STREAM_PIECE_BYTES is the most one `readStream` returns.
+def const STREAM_PIECE_BYTES as int init 65536;
+
+# CR ends a chunk line before its LF.
+def const CR as bytes init encoding.encode("utf-8", "\r");
+
+/**
+ * A response whose body is read as it arrives (`openStream`). `status`,
+ * `statusText` and `headers` are set when `openStream` returns; the other
+ * fields are the read state `readStream` threads forward, not to be set by
+ * hand. Copies share the connection (a `net.Conn`), so read on from the
+ * `stream` of the last `StreamRead` only.
+ * @field status {int} the numeric status code
+ * @field statusText {string} the reason phrase from the status line
+ * @field headers {map of string to string} response headers, keys lowercased
+ * @field conn {net.Conn} the connection (shared across copies)
+ * @field framing {int} the body framing (internal)
+ * @field remaining {int} body or chunk bytes still due (internal)
+ * @field phase {int} the position in a chunked body (internal)
+ * @field pending {bytes} bytes read but not yet returned (internal)
+ * @field received {int} body bytes returned so far
+ * @field overhead {int} chunked framing bytes read so far (internal)
+ * @field limit {int} the body cap in bytes, -1 for none (internal)
+ * @field timeoutMs {int} the idle timeout per read, 0 for none (internal)
+ * @field done {bool} whether the body is complete and the connection closed
+ * @field pieceBytes {int} the most one `readStream` returns, capped at 64 KiB (0 = 64 KiB); a caller may set it
+ */
+export def struct Stream {
+    status as int,
+    statusText as string,
+    headers as map of string to string,
+    conn as net.Conn,
+    framing as int,
+    remaining as int,
+    phase as int,
+    pending as bytes,
+    received as int,
+    overhead as int,
+    limit as int,
+    timeoutMs as int,
+    done as bool,
+    pieceBytes as int
+};
+
+/**
+ * One `readStream` result: the next piece of the body, or `done`.
+ * @field data {bytes} the next body bytes (empty when `done`)
+ * @field done {bool} true once the body is complete; `data` is then empty
+ * @field stream {Stream} the stream to read on from
+ */
+export def struct StreamRead {
+    data as bytes,
+    done as bool,
+    stream as Stream
+};
+
+# LineRead is a chunk size or trailer line and the stream after it.
+def struct LineRead {
+    line as string,
+    stream as Stream
+};
+
+# singleLimits checks Options for a call that follows no redirects and makes
+# no retries: a positive maxRedirects or maxRetries is refused, not ignored.
+func singleLimits(o as Options, call as string) {
+    def lim as Limits init limitsOf($o);
+    if ($o.maxRedirects > 0 or $o.maxRetries > 0) {
+        throw Error{
+            kind: "http",
+            message: "http: {$call} follows no redirects and makes no retries " +
+                "(Options.maxRedirects and maxRetries must be 0)"
+        };
+    }
+    return $lim;
+}
+
+/**
+ * Send a request and return once the response head is read, its body unread:
+ * check `status` and `headers` before reading, then call `readStream` until
+ * `done`. The request is sent as `send` sends it (`Connection: close`).
+ * Redirects are not followed and nothing is retried (a 3xx comes back like any
+ * status). `options` gives the TLS settings, the cap on the whole body (64 MiB
+ * by default, checked as it arrives) and the idle timeout, which bounds each
+ * read, so a stalled stream fails with kind "timeout". Closing the stream's
+ * connection from another task ends a read blocked on it with kind "closed".
+ * @param method {string} the HTTP method
+ * @param url {string} the absolute request URL
+ * @param headers {map of string to string} request headers ({} for none)
+ * @param body {string} the request body ("" for none), sent UTF-8-encoded
+ * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @return {Stream} the open stream, `status` and `headers` set
+ * @throws {Error} as `send`; kind "http" also for a positive maxRedirects or maxRetries
+ * @example
+ * def s as http.Stream init http.openStream("GET", $url, {}, "", http.defaultOptions());
+ * while (true) {
+ *     def r as http.StreamRead init http.readStream($s);
+ *     $s = $r.stream;
+ *     if ($r.done) {
+ *         break;
+ *     }
+ *     io.printf("%d bytes\n", len($r.data));
+ * }
+ */
+export func openStream(
+    method as string,
+    url as string,
+    headers as map of string to string,
+    body as string,
+    options as Options) as Stream {
+    def lim as Limits init singleLimits($options, "openStream");
+    def u as Url init parseUrl($url);
+    def payload as bytes init encoding.encode("utf-8", $body);
+    def head as bytes init encoding.encode(
+        "utf-8",
+        buildHead($method, $u, $headers, len($payload)));
+    def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
+    errdefer net.close($conn);
+    writeIdle($conn, binary.concat($head, $payload), $lim.timeoutMs);
+    def h as Head init readHead($conn, $lim.timeoutMs);
+    return startStream($conn, $h, $method, $lim);
+}
+
+# startStream parses a response head and sets up the body framing.
+func startStream(conn as net.Conn, h as Head, method as string, lim as Limits) {
+    def lines as list of string init strings.split(bytesToStr($h.buf, 0, $h.hend), "\r\n");
+    def sl as StatusLine init parseStatusLine($lines[0]);
+    def s as Stream;
+    $s.status = $sl.status;
+    $s.statusText = $sl.text;
+    $s.headers = parseHeaders($lines);
+    $s.conn = $conn;
+    $s.limit = $lim.limit;
+    $s.timeoutMs = $lim.timeoutMs;
+    $s.pending = sliceBytes($h.buf, $h.hend + 4, len($h.buf));
+    $s.framing = FRAME_CLOSE;
+    if (hasNoBody($method, $s.status)) {
+        $s.framing = FRAME_NONE;
+    } elseif (isChunked($s.headers)) {
+        $s.framing = FRAME_CHUNKED;
+        $s.phase = PHASE_SIZE;
+    } elseif (maps.has($s.headers, "content-length")) {
+        $s.framing = FRAME_LENGTH;
+        $s.remaining = contentLength($s.headers);
+        capGuard($s.remaining, $s.limit);
+    }
+    if ($s.framing == FRAME_NONE or ($s.framing == FRAME_LENGTH and $s.remaining == 0)) {
+        return finishStream($s).stream;
+    }
+    return $s;
+}
+
+# finishStream closes a stream's connection and returns the final read.
+func finishStream(stream as Stream) {
+    def s as Stream init $stream;
+    closeQuietly($s.conn);
+    $s.done = true;
+    $s.pending = $s.pending[0..0];
+    $s.remaining = 0;
+    return StreamRead{data: $s.pending, done: true, stream: $s};
+}
+
+# pieceOf is the most one readStream returns: the stream's pieceBytes within
+# 1 to STREAM_PIECE_BYTES, 0 (or anything outside) meaning STREAM_PIECE_BYTES.
+func pieceOf(s as Stream) {
+    if ($s.pieceBytes > 0 and $s.pieceBytes < STREAM_PIECE_BYTES) {
+        return $s.pieceBytes;
+    }
+    return STREAM_PIECE_BYTES;
+}
+
+# fromSocket does one read of at most `want` bytes, arming the idle timeout
+# first. Empty means the server closed.
+func fromSocket(s as Stream, want as int) {
+    armIdle($s.conn, $s.timeoutMs);
+    return net.readBytes($s.conn, $want);
+}
+
+# streamLine reads a chunk size or trailer line, which must end in CRLF.
+# Its bytes count as framing, bounded as `chunkGuard` bounds them.
+func streamLine(stream as Stream) {
+    def s as Stream init $stream;
+    while (true) {
+        def lf as int init binary.indexOf($s.pending, LF);
+        if ($lf > MAX_CHUNK_LINE or ($lf < 0 and len($s.pending) > MAX_CHUNK_LINE)) {
+            throw Error{kind: "limit", message: "chunk size or trailer line too long"};
+        }
+        if ($lf >= 0) {
+            if ($lf == 0 or $s.pending[$lf - 1..$lf] != CR) {
+                headerFail("chunk line not ended by CRLF");
+            }
+            def text as string init bytesToStr($s.pending, 0, $lf - 1);
+            $s.pending = $s.pending[$lf + 1..];
+            $s.overhead = $s.overhead + $lf + 1;
+            framingGuard($s.overhead, $s.limit);
+            return LineRead{line: $text, stream: $s};
+        }
+        def more as bytes init fromSocket($s, 4096);
+        if (len($more) == 0) {
+            throw Error{kind: "closed", message: "connection closed mid chunked body"};
+        }
+        $s.pending = binary.concat($s.pending, $more);
+    }
+    return LineRead{line: "", stream: $s};
+}
+
+# framingGuard bounds a streamed chunked body's framing (its size lines,
+# CRLFs and trailers) by max(limit, MAX_HEADER_BYTES), as chunkGuard does; an
+# unlimited body has no framing bound.
+func framingGuard(overhead as int, limit as int) {
+    if ($limit <= 0) {
+        return;
+    }
+    def allowance as int init $limit;
+    if ($allowance < MAX_HEADER_BYTES) {
+        $allowance = MAX_HEADER_BYTES;
+    }
+    if ($overhead > $allowance) {
+        throw Error{kind: "limit", message: "http: chunked framing exceeds {$allowance} bytes"};
+    }
+}
+
+# takeBody returns up to `want` body bytes: the pending ones first, else one
+# socket read. A close before the body is complete is kind "closed".
+func takeBody(s as Stream, want as int) {
+    if (len($s.pending) > 0) {
+        return $s.pending[0..lowerOf(len($s.pending), $want)];
+    }
+    def got as bytes init fromSocket($s, $want);
+    if (len($got) == 0) {
+        throw Error{kind: "closed", message: "connection closed mid body"};
+    }
+    return $got;
+}
+
+# streamStep is readStream without the error handling.
+func streamStep(stream as Stream) {
+    def s as Stream init $stream;
+    if ($s.done) {
+        return StreamRead{data: $s.pending[0..0], done: true, stream: $s};
+    }
+    if ($s.framing == FRAME_LENGTH) {
+        if ($s.remaining == 0) {
+            return finishStream($s);
+        }
+        def piece as bytes init takeBody($s, lowerOf($s.remaining, pieceOf($s)));
+        $s = consumed($s, len($piece));
+        $s.remaining = $s.remaining - len($piece);
+        return StreamRead{data: $piece, done: false, stream: $s};
+    }
+    if ($s.framing == FRAME_CLOSE) {
+        def got as bytes;
+        if (len($s.pending) > 0) {
+            $got = $s.pending[0..lowerOf(len($s.pending), pieceOf($s))];
+        } else {
+            $got = fromSocket($s, pieceOf($s));
+            if (len($got) == 0) {
+                return finishStream($s);
+            }
+        }
+        $s = consumed($s, len($got));
+        capGuard($s.received, $s.limit);
+        return StreamRead{data: $got, done: false, stream: $s};
+    }
+    while (true) {
+        if ($s.phase == PHASE_DATA) {
+            def chunk as bytes init takeBody($s, lowerOf($s.remaining, pieceOf($s)));
+            $s = consumed($s, len($chunk));
+            $s.remaining = $s.remaining - len($chunk);
+            if ($s.remaining == 0) {
+                $s.phase = PHASE_CRLF;
+            }
+            return StreamRead{data: $chunk, done: false, stream: $s};
+        }
+        def lr as LineRead init streamLine($s);
+        $s = $lr.stream;
+        if ($s.phase == PHASE_SIZE) {
+            def size as int init chunkSize($lr.line);
+            if ($size == 0) {
+                $s.phase = PHASE_TRAILER;
+            } else {
+                capGuard($s.received + $size, $s.limit);
+                $s.remaining = $size;
+                $s.phase = PHASE_DATA;
+            }
+        } elseif ($s.phase == PHASE_CRLF) {
+            if ($lr.line != "") {
+                headerFail("chunk data not followed by CRLF");
+            }
+            $s.phase = PHASE_SIZE;
+        } elseif ($lr.line == "") {
+            return finishStream($s);
+        }
+    }
+    return finishStream($s);
+}
+
+# consumed records `n` body bytes as returned: dropped from the pending ones
+# (when they came from there) and added to `received`.
+func consumed(stream as Stream, n as int) {
+    def s as Stream init $stream;
+    if (len($s.pending) > 0) {
+        $s.pending = $s.pending[$n..];
+    }
+    $s.received = $s.received + $n;
+    return $s;
+}
+
+/**
+ * Read the next piece of a stream's body: one chunk under chunked framing (a
+ * chunk over 64 KiB in pieces of at most 64 KiB), otherwise what has arrived,
+ * up to 64 KiB. Returns `done` (and empty `data`) once the body is complete,
+ * and closes the connection then. Reassign the stream: `$s = $r.stream;`.
+ * After an error the connection is closed and the stream is unusable.
+ * @param stream {Stream} the stream (from `openStream` or the last `StreamRead`)
+ * @return {StreamRead} the data, whether the body is done, and the stream to read on from
+ * @throws {Error} kind "timeout" past the idle timeout, "closed" when the server closes mid body or the stream was closed, "limit" past the body cap or a chunk line cap, "http" for malformed chunked framing, or a `net.NetError` (kind "net")
+ */
+export func readStream(stream as Stream) as StreamRead {
+    try {
+        return streamStep($stream);
+    } catch (e) {
+        closeQuietly($stream.conn);
+        if ($e.kind == "net") {
+            throw withFacts($e, true, true);
+        }
+        throw $e;
+    }
+}
+
+/**
+ * Close a stream before its body is complete (or after: closing twice is
+ * safe). A read blocked on the stream in another task fails with kind "closed".
+ * @param stream {Stream} the stream to close
+ */
+export func closeStream(stream as Stream) as null {
+    closeQuietly($stream.conn);
+    return;
+}
+
+# --- streaming request bodies (exported) ---------------------------
+
+# FILE_PIECE_BYTES is how much of a file is read for each write.
+def const FILE_PIECE_BYTES as int init 1048576;
+
+# fileChanged throws the error for a file whose size changed while sent.
+func fileChanged(path as string) {
+    throw Error{kind: "http", message: "http: file changed size while being sent: " + $path};
+}
+
+# partSizes checks each BodyPart (data or a regular file, not both) and
+# returns their sizes: a data part's length, a file's size now.
+func partSizes(parts as list of multipart.BodyPart) {
+    def sizes as list of int init [];
+    for (def p in $parts) {
+        if ($p.path == "") {
+            $sizes[] = len($p.data);
+            continue;
+        }
+        if (len($p.data) > 0) {
+            throw Error{kind: "http", message: "http: a BodyPart sets both data and path"};
+        }
+        if (not fs.isFile($p.path)) {
+            throw Error{kind: "http", message: "http: not a regular file: " + $p.path};
+        }
+        $sizes[] = fs.stat($p.path).size;
+    }
+    return $sizes;
+}
+
+# sendFile writes the `size` bytes of the file at `path` to conn, a piece at a
+# time. A file that ends early, or holds more than `size` bytes at the end,
+# changed size while sent: an error, the request incomplete or not trusted.
+func sendFile(conn as net.Conn, path as string, size as int, timeoutMs as int) {
+    def f as fs.File init fs.open($path, "read");
+    defer fs.close($f);
+    def sent as int init 0;
+    while ($sent < $size) {
+        def piece as bytes init fs.readBytes($f, lowerOf($size - $sent, FILE_PIECE_BYTES));
+        if (len($piece) == 0) {
+            fileChanged($path);
+        }
+        writeIdle($conn, $piece, $timeoutMs);
+        $sent = $sent + len($piece);
+    }
+    if (len(fs.readBytes($f, 1)) > 0 or fs.stat($path).size != $size) {
+        fileChanged($path);
+    }
+}
+
+/**
+ * Send a request whose body is the file at `path`, read and written a piece
+ * (1 MiB) at a time, so the file is never held in memory. `Content-Length` is
+ * the file's size (no chunked encoding). The file must be a regular file and
+ * must not change size while it is sent. Redirects are not followed and
+ * nothing is retried: a streamed body is not replayed.
+ * @param method {string} the HTTP method (e.g. "PUT", "POST")
+ * @param url {string} the absolute request URL
+ * @param headers {map of string to string} request headers ({} for none; set your own Content-Type)
+ * @param path {string} the file to send
+ * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @return {Response} the response
+ * @throws {Error} as `send`; kind "http" also for a path that is not a regular file, a file that changed size while sent, or a positive maxRedirects or maxRetries
+ */
+export func requestFromFile(
+    method as string,
+    url as string,
+    headers as map of string to string,
+    path as string,
+    options as Options) as Response {
+    def none as bytes;
+    def parts as list of multipart.BodyPart init [multipart.BodyPart{data: $none, path: $path}];
+    return requestFromParts($method, $url, $headers, $parts, $options);
+}
+
+/**
+ * Send a request whose body is a list of pieces, each in-memory `data` or the
+ * file at `path` (read and written a piece at a time, as `requestFromFile`).
+ * `Content-Length` is the sum of the sizes. `multipart.buildParts` builds such
+ * a list for a `multipart/form-data` upload. Redirects are not followed and
+ * nothing is retried.
+ * @param method {string} the HTTP method
+ * @param url {string} the absolute request URL
+ * @param headers {map of string to string} request headers ({} for none; set your own Content-Type)
+ * @param parts {list of multipart.BodyPart} the body pieces, in order
+ * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
+ * @return {Response} the response
+ * @throws {Error} as `requestFromFile`; kind "http" also for a part that sets both data and path
+ * @example
+ * def form as multipart.Streamed init multipart.buildParts([
+ *     multipart.field("purpose", "upload"),
+ *     multipart.fileFrom("file", "big.bin", "application/octet-stream", "/data/big.bin")
+ * ]);
+ * def r as http.Response init http.requestFromParts("POST", $url,
+ *     {"Content-Type": $form.contentType}, $form.parts, http.defaultOptions());
+ */
+export func requestFromParts(
+    method as string,
+    url as string,
+    headers as map of string to string,
+    parts as list of multipart.BodyPart,
+    options as Options) as Response {
+    def lim as Limits init singleLimits($options, "requestFromParts");
+    def u as Url init parseUrl($url);
+    def sizes as list of int init partSizes($parts);
+    def total as int init 0;
+    for (def n in $sizes) {
+        $total = $total + $n;
+    }
+    def head as bytes init encoding.encode("utf-8", buildHead($method, $u, $headers, $total));
+    def conn as net.Conn init dial($u, $lim.tls, $lim.timeoutMs);
+    defer net.close($conn);
+    writeIdle($conn, $head, $lim.timeoutMs);
+    for (def i in 0..len($parts)) {
+        if ($parts[$i].path == "") {
+            writeIdle($conn, $parts[$i].data, $lim.timeoutMs);
+        } else {
+            sendFile($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
+        }
+    }
+    return textOf(parseRaw(readOneRaw($conn, $lim.timeoutMs, $lim.limit, $method)));
 }

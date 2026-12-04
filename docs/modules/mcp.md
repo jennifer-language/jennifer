@@ -240,9 +240,9 @@ io.printf("isError=%t text=%s\n",
   `notifications/initialized` (and any other `notifications/` message) is
   accepted and answered with no reply. The HTTP client reads a POST's event
   stream whole, once the server has closed it after the response; the
-  standalone GET stream for server-initiated messages needs an HTTP response
-  read as it arrives, which `http` does not do. It waits on streaming `http`
-  responses and an `sse` module (M30.9 in the [roadmap](../roadmap.md)).
+  standalone GET stream for server-initiated messages, and reading a POST's
+  stream as it arrives, are not implemented; [`http.openStream`](http.md#streaming-responses)
+  and the [`sse`](sse.md) module provide the transport for them.
 - **Transports.** Server side: the stdio server (`serveStdio`) and the
   transport-agnostic `handle` (wire to `httpd` / `net`). Client side: the HTTP
   client (`connect` + the call verbs) and the stdio subprocess client

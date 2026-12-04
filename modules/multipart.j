@@ -7,7 +7,9 @@
  * counterpart to `mime`'s email multipart. `build` assembles a list of `Part`s
  * (form fields and files) into a `(contentType, body)` pair ready to POST;
  * `parse` takes a `Content-Type` header and a body and returns the parts.
- * Bodies are `bytes`, so binary file content round-trips intact.
+ * Bodies are `bytes`, so binary file content round-trips intact. For a large
+ * upload, `buildParts` returns the body as pieces with `fileFrom` files left
+ * on disk, for `http.requestFromParts` to send a piece at a time.
  *
  * Pairs with `web` / `httpd` for handling uploads and with `http` for sending
  * them. `parse` runs in Go (`encoding.parseMultipart`); runs on both binaries.
@@ -35,12 +37,14 @@ use encoding;
  * @field filename {string} the file name ("" for a plain field)
  * @field contentType {string} the part's Content-Type ("" for a plain field)
  * @field data {bytes} the part body
+ * @field path {string} a file holding the part body, sent from disk by `buildParts` ("" for none)
  */
 export def struct Part {
     name as string,
     filename as string,
     contentType as string,
-    data as bytes
+    data as bytes,
+    path as string
 };
 
 /**
@@ -51,6 +55,27 @@ export def struct Part {
 export def struct Built {
     contentType as string,
     body as bytes
+};
+
+/**
+ * One piece of a request body for `http.requestFromParts`: in-memory `data`,
+ * or the file at `path`, which `http` reads and sends a piece at a time.
+ * @field data {bytes} the bytes to send (empty for a file piece)
+ * @field path {string} the file to send ("" for a data piece)
+ */
+export def struct BodyPart {
+    data as bytes,
+    path as string
+};
+
+/**
+ * A form body as pieces (`buildParts`), plus the matching Content-Type.
+ * @field contentType {string} the `multipart/form-data; boundary=...` value
+ * @field parts {list of BodyPart} the body pieces, for `http.requestFromParts`
+ */
+export def struct Streamed {
+    contentType as string,
+    parts as list of BodyPart
 };
 
 func fail(msg as string) {
@@ -76,7 +101,13 @@ def const MAX_PARTS as int init 1000;
  * @return {Part} the part
  */
 export func field(name as string, value as string) as Part {
-    return Part{name: $name, filename: "", contentType: "", data: encoding.encode("utf-8", $value)};
+    return Part{
+        name: $name,
+        filename: "",
+        contentType: "",
+        data: encoding.encode("utf-8", $value),
+        path: ""
+    };
 }
 
 /**
@@ -88,7 +119,22 @@ export func field(name as string, value as string) as Part {
  * @return {Part} the part
  */
 export func file(name as string, filename as string, contentType as string, data as bytes) as Part {
-    return Part{name: $name, filename: $filename, contentType: $contentType, data: $data};
+    return Part{name: $name, filename: $filename, contentType: $contentType, data: $data, path: ""};
+}
+
+/**
+ * A file part whose content stays on disk: `buildParts` lists it as a file
+ * piece, which `http.requestFromParts` sends a piece at a time. `build` and
+ * `buildBoundary` refuse it.
+ * @param name {string} the field name
+ * @param filename {string} the file name sent in the part header
+ * @param mime {string} the file's Content-Type (e.g. "application/pdf")
+ * @param path {string} the file to send
+ * @return {Part} the part
+ */
+export func fileFrom(name as string, filename as string, mime as string, path as string) as Part {
+    def none as bytes;
+    return Part{name: $name, filename: $filename, contentType: $mime, data: $none, path: $path};
 }
 
 /**
@@ -165,38 +211,47 @@ export func buildBoundary(parts as list of Part, boundary as string) as Built {
     def delim as bytes init encoding.encode("utf-8", "--" + $boundary);
     def chunks as list of bytes init [];
     for (def p in $parts) {
+        if ($p.path != "") {
+            fail("a part with a path is sent from disk; use buildParts");
+        }
         if (binary.contains($p.data, $delim)) {
             fail("a part's data contains the boundary; choose another");
         }
-        def head as string init "--" + $boundary + "\r\n" +
-            "Content-Disposition: form-data; name=\"" + escapeParam($p.name) + "\"";
-        if (len($p.filename) > 0) {
-            $head = $head + "; filename=\"" + escapeParam($p.filename) + "\"";
-        }
-        $head = $head + "\r\n";
-        if (len($p.contentType) > 0) {
-            $head = $head + "Content-Type: " + stripLines($p.contentType) + "\r\n";
-        }
-        $head = $head + "\r\n";
-        # Append header bytes then data bytes into `body` in place: a by-value
+        # Collect header bytes and data bytes in a list joined once: a by-value
         # putStr / appendBytes copies the whole growing body on every call
-        # (O(parts^2 x size)); in-place append stays amortized O(total size).
-        $chunks[] = encoding.encode("utf-8", $head);
+        # (O(parts^2 x size)); the list stays amortized O(total size).
+        $chunks[] = encoding.encode("utf-8", partHead($p, $boundary));
         $chunks[] = $p.data;
         $chunks[] = $crlf;
     }
     $chunks[] = encoding.encode("utf-8", "--{$boundary}--\r\n");
-    # A boundary that is not an RFC 2045 token (a space, or one of the tspecials
-    # "(),/:=?" bchars allows) is only a valid parameter value quoted. No bchar
-    # needs a backslash inside the quotes.
-    def param as string init $boundary;
-    if (not regex.matches("^[0-9A-Za-z'+_.-]+$", $boundary)) {
-        $param = "\"" + $boundary + "\"";
+    return Built{contentType: contentTypeOf($boundary), body: binary.join($chunks)};
+}
+
+# partHead renders a part's delimiter line and headers, up to and including
+# the blank line before its body.
+func partHead(p as Part, boundary as string) {
+    def head as string init "--" + $boundary + "\r\n" +
+        "Content-Disposition: form-data; name=\"" + escapeParam($p.name) + "\"";
+    if (len($p.filename) > 0) {
+        $head = $head + "; filename=\"" + escapeParam($p.filename) + "\"";
     }
-    return Built{
-        contentType: "multipart/form-data; boundary=" + $param,
-        body: binary.join($chunks)
-    };
+    $head = $head + "\r\n";
+    if (len($p.contentType) > 0) {
+        $head = $head + "Content-Type: " + stripLines($p.contentType) + "\r\n";
+    }
+    return $head + "\r\n";
+}
+
+# contentTypeOf is the form's Content-Type for a boundary. A boundary that is
+# not an RFC 2045 token (a space, or one of the tspecials "(),/:=?" bchars
+# allows) is only a valid parameter value quoted. No bchar needs a backslash
+# inside the quotes.
+func contentTypeOf(boundary as string) {
+    if (not regex.matches("^[0-9A-Za-z'+_.-]+$", $boundary)) {
+        return "multipart/form-data; boundary=\"" + $boundary + "\"";
+    }
+    return "multipart/form-data; boundary=" + $boundary;
 }
 
 /**
@@ -218,6 +273,51 @@ export func buildWith(parts as list of Part, boundary as string) as Built {
  */
 export func build(parts as list of Part) as Built {
     return buildBoundary($parts, generateBoundary());
+}
+
+/**
+ * Build a form body as pieces for `http.requestFromParts`, with a fresh random
+ * boundary: the part headers and in-memory data become data pieces (adjacent
+ * ones merged), and each `fileFrom` part a file piece, so a file is never read
+ * into memory. A file's content is not searched for the boundary; the random
+ * 96-bit boundary makes a match negligible.
+ * @param parts {list of Part} the parts
+ * @return {Streamed} the Content-Type and the body pieces
+ * @throws {Error} kind `"multipart"` when an in-memory part's data contains the boundary
+ * @example
+ * def form as multipart.Streamed init multipart.buildParts([
+ *     multipart.field("purpose", "upload"),
+ *     multipart.fileFrom("file", "big.bin", "application/octet-stream", "/data/big.bin")
+ * ]);
+ * # http.requestFromParts("POST", $url, {"Content-Type": $form.contentType}, $form.parts, $o)
+ */
+export func buildParts(parts as list of Part) as Streamed {
+    def boundary as string init generateBoundary();
+    def delim as bytes init encoding.encode("utf-8", "--" + $boundary);
+    def crlf as bytes init encoding.encode("utf-8", "\r\n");
+    def none as bytes;
+    def out as list of BodyPart init [];
+    def run as list of bytes init [];
+    for (def p in $parts) {
+        $run[] = encoding.encode("utf-8", partHead($p, $boundary));
+        if ($p.path == "") {
+            if (binary.contains($p.data, $delim)) {
+                fail("a part's data contains the boundary; choose another");
+            }
+            $run[] = $p.data;
+        } else {
+            if (len($p.data) > 0) {
+                fail("a part sets both data and path");
+            }
+            $out[] = BodyPart{data: binary.join($run), path: ""};
+            $out[] = BodyPart{data: $none, path: $p.path};
+            $run = [];
+        }
+        $run[] = $crlf;
+    }
+    $run[] = encoding.encode("utf-8", "--{$boundary}--\r\n");
+    $out[] = BodyPart{data: binary.join($run), path: ""};
+    return Streamed{contentType: contentTypeOf($boundary), parts: $out};
 }
 
 # --- parse (exported) -------------------------------------------------------
@@ -341,7 +441,8 @@ export func parse(contentType as string, body as bytes) as list of Part {
             name: $p.name,
             filename: $p.filename,
             contentType: $p.contentType,
-            data: $p.data
+            data: $p.data,
+            path: ""
         };
     }
     return $parts;
