@@ -570,6 +570,34 @@ func testClientAgentRoundTrip() {
     net.close($socket);
 }
 
+# A Client literal without maxWalkRows (the 0.28.0 fields) walks with the
+# default cap, as clientWith reads 0, instead of refusing the first row. Inside
+# the module a literal must name every field; outside it the omitted field is
+# 0, which the literal here spells out.
+func testWalkLiteralWithoutMaxWalkRows() {
+    def ag as Agent init agent(
+        "public",
+        VERSION2C,
+        [stringVar("1.3.6.1.2.1.1.1.0", "a"), stringVar("1.3.6.1.2.1.1.2.0", "b")]);
+    def socket as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+    def stop as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        serveOn($ag, $socket, $stop);
+    };
+    def c as Client init Client{
+        address: net.address($socket),
+        community: "public",
+        version: VERSION2C,
+        timeoutMs: 2000,
+        retries: 1,
+        maxWalkRows: 0
+    };
+    testing.assertEqual(len(walk($c, "1.3.6.1.2.1.1")), 2);
+    channel.send($stop, true);
+    task.wait($server);
+    net.close($socket);
+}
+
 # client() convenience + oidVar builder.
 func testClientAndOidVarConstructors() {
     def c as Client init client("127.0.0.1", "public");

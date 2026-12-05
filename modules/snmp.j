@@ -68,7 +68,8 @@ def const SHUTDOWN_POLL_MS as int init 250;
  * @field version {int} the protocol version (snmp.VERSION1 or snmp.VERSION2C)
  * @field timeoutMs {int} the per-attempt receive timeout, in milliseconds (0 = none)
  * @field retries {int} the number of extra attempts after the first
- * @field maxWalkRows {int} the most rows a walk returns before it throws "limit"
+ * @field maxWalkRows {int} the most rows a walk returns before it throws "limit" (0 or less:
+ *   the 400000 default)
  */
 export def struct Client {
     address as string,
@@ -389,6 +390,12 @@ export func set(c as Client, varbinds as list of Varbind) as list of Varbind {
 export func walk(c as Client, rootOid as string) as list of Varbind {
     def results as list of Varbind;
     def current as string init $rootOid;
+    # A Client literal written before maxWalkRows existed leaves it 0, which
+    # clientWith also reads as the default.
+    def maxRows as int init $c.maxWalkRows;
+    if ($maxRows <= 0) {
+        $maxRows = MAX_WALK;
+    }
     while (true) {
         def vbs as list of Varbind;
         def atEnd as bool init false;
@@ -418,10 +425,10 @@ export func walk(c as Client, rootOid as string) as list of Varbind {
         if (compareOid($vb.oid, $current) <= 0) {
             fail("snmp.walk: agent did not advance past " + $current + " (returned " + $vb.oid + ")");
         }
-        if (len($results) >= $c.maxWalkRows) {
+        if (len($results) >= $maxRows) {
             throw Error{
                 kind: "limit",
-                message: "snmp.walk: more than {$c.maxWalkRows} rows under {$rootOid} " +
+                message: "snmp.walk: more than {$maxRows} rows under {$rootOid} " +
                     "(raise Options.maxWalkRows)"
             };
         }
