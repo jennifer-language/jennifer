@@ -1,6 +1,6 @@
 module jennifer-lang.dev/jennifer
 
-go 1.26.3
+go 1.27.0
 
 require (
 	golang.org/x/term v0.48.0

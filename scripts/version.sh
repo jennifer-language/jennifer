@@ -13,7 +13,7 @@
 #
 # Consumed by the Makefile to (re)generate internal/version/version_gen.go
 # before each build. We don't use `go build -ldflags -X` because TinyGo
-# 0.41 silently ignores the -X directive; codegen works on both toolchains.
+# before 0.43 silently ignores the -X directive; codegen works on every toolchain.
 
 set -eu
 

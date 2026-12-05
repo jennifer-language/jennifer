@@ -30,13 +30,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The go.mod minimum, with the TinyGo release the release
-          # pipeline builds jennifer-tiny with.
-          - go: '1.26'
-            tinygo: '0.41.1'
-          # The current Go (what rolling distros such as Arch ship). Go 1.27
-          # needs TinyGo >= 0.43.0: older releases reject it or fail the
-          # -scheduler=tasks link (tinygo#5652).
+          # The go.mod minimum (also the current Go, what rolling distros
+          # such as Arch ship), with the TinyGo release the release pipeline
+          # builds jennifer-tiny with. Go 1.27 needs TinyGo >= 0.43.0: older
+          # releases reject it or fail the -scheduler=tasks link
+          # (tinygo#5652). Add a leg here when the two drift apart again.
           - go: '1.27'
             tinygo: '0.45.0'
     steps:

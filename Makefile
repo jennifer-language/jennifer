@@ -22,8 +22,8 @@
 # name flip only reflects which one distributors ship as default.
 #
 # We use codegen rather than `-ldflags -X` because TinyGo before 0.43.0
-# silently ignores -X, and 0.41.1 is still a supported (CI-tested) toolchain.
-# Codegen works identically on every toolchain.
+# silently ignores -X. The floor is 0.43.0 now (Go 1.27 needs it); codegen
+# works identically on every toolchain.
 
 .PHONY: build build-tinygo build-tinygo-dev build-go test clean version gen-version docker
 

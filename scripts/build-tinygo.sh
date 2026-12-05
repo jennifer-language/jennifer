@@ -8,14 +8,14 @@
 # setups pair Go 1.27 with an older TinyGo: TinyGo <= 0.41 rejects Go 1.27 at
 # its version check ("requires go version 1.19 through 1.26, got go1.27"), and
 # TinyGo 0.42 accepts Go 1.27 but fails to link with `duplicate symbol:
-# tinygo_task_exit` (tinygo#5652, fixed in TinyGo 0.43.0). Go 1.27 therefore
-# needs TinyGo >= 0.43.0; Go <= 1.26 builds with TinyGo 0.41.1 and later.
+# tinygo_task_exit` (tinygo#5652, fixed in TinyGo 0.43.0). Go 1.27 (the go.mod
+# minimum) therefore needs TinyGo >= 0.43.0.
 #
 # The skip is gated on a PROBE build of a trivial goroutine program with the same
 # flags, NOT on swallowing the real build's errors. Both failure modes above
 # break that probe too, whereas a TinyGo-cleanliness regression in Jennifer's own
 # code does not (the trivial program still builds) - so a genuine regression
-# still fails the build loudly, and CI (a capable TinyGo 0.41.1 + Go 1.26) keeps
+# still fails the build loudly, and CI (a capable TinyGo 0.45.0 + Go 1.27) keeps
 # enforcing TinyGo-cleanliness through this same script.
 #
 # Usage:

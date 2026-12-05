@@ -26,13 +26,13 @@
 # See packaging/docker/README.md.
 
 # ---- build ----------------------------------------------------------------
-FROM --platform=$BUILDPLATFORM golang:1.26.3-bookworm AS build
+FROM --platform=$BUILDPLATFORM golang:1.27.4-bookworm AS build
 
 # The same TinyGo the release pipeline pins (acifani/setup-tinygo), installed
-# into the Go 1.26.3 image so both toolchains share that Go - the pairing
+# into the Go 1.27.4 image so both toolchains share that Go - the pairing
 # `make build` uses. BUILDARCH (amd64/arm64) matches TinyGo's .deb arch suffix,
 # so this works even when the build host itself is arm64.
-ARG TINYGO_VERSION=0.41.1
+ARG TINYGO_VERSION=0.45.0
 ARG BUILDARCH
 RUN set -eux; \
     arch="${BUILDARCH:-amd64}"; \
