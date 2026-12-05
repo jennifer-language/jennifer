@@ -7,9 +7,9 @@ func init() {
 	add("heap", `
 new(func) heap.Heap
 newWith(func, heap.Options) heap.Heap
-push(heap.Heap, any) null
-owned pop(heap.Heap) any
+owned push(heap.Heap, any) heap.Heap
 owned peek(heap.Heap) any
+owned pop(heap.Heap) heap.Heap
 size(heap.Heap) int
 `)
 }

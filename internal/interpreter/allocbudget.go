@@ -57,6 +57,9 @@ func allocEstimate(v runtime.Value) int64 {
 			s += elemBytes(e.Key, true) + elemBytes(e.Value, true)
 		}
 		return 2*runtime.ValueCellBytes*int64(n) + s/int64(k)*int64(n)
+	case runtime.KindObject:
+		// Opaque library values: what the payload reports (runtime.AllocSizer).
+		return v.NativeAllocBytes()
 	case runtime.KindStruct, runtime.KindEnum:
 		f := v.Fields()
 		n := len(f)

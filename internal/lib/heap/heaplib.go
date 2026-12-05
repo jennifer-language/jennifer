@@ -2,22 +2,25 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 // Package heaplib is the `heap` library: a priority queue over any element
-// type. `heap.new(keyFn)` returns a `heap.Heap`; `push` adds an element, `pop`
-// removes the one with the smallest key, both O(log n).
-// `heap.newWith(keyFn, heap.Options{order: "max"})` makes the largest key
-// leave first. Elements with equal keys leave in the order they were pushed,
-// in either order.
+// type, as a value. `heap.new(keyFn)` returns an empty `heap.Heap`;
+// `$h = heap.push($h, x)` adds an element, `heap.peek($h)` reads the one with
+// the smallest key and `$h = heap.pop($h)` removes it, push and pop
+// O(log n). `heap.newWith(keyFn, heap.Options{order: "max"})` makes the
+// largest key leave first. Elements with equal keys leave in the order they
+// were pushed, in either order.
 //
-// A heap.Heap is a handle, as a channel is: every copy of the value, and every
-// task it is passed to, shares one heap behind a mutex. The key function runs
-// once per push, before the lock is taken, so a key function that touches the
-// same heap cannot deadlock, and no callback ever runs under the lock. Pure Go
+// A heap.Heap is a value like a list (stance 5): push and pop return a new
+// heap and leave the one they were given unchanged. The payload is a
+// persistent leftist heap, immutable once built, so a new heap shares every
+// node it did not change with the old one: no copy on push, on assignment or
+// on a call, and a payload shared between tasks is never written. Pure Go
 // standard library: both binaries.
 package heaplib
 
 import (
 	"fmt"
-	"sync"
+	"strings"
+	"unsafe"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
@@ -27,16 +30,15 @@ import (
 // LibraryName is the namespace prefix (`heap.`) and the `use` name.
 const LibraryName = "heap"
 
-// typeName is the opaque handle type, `heap.Heap`.
+// typeName is the opaque value type, `heap.Heap`.
 const typeName = "Heap"
 
 // maxElements caps one heap, as lists.push caps a list.
 var maxElements = limits.MaxRangeElements
 
 // Install registers the heap surface and the opaque heap.Heap type. The type
-// has no registered zero: an uninitialised `def q as heap.Heap;` holds no heap
-// and every call refuses it, since a shared zero payload would be one heap
-// for every such variable.
+// has no registered zero: an uninitialised `def q as heap.Heap;` has no key
+// function, and every call refuses it.
 func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, typeName, nil)
 	// order: "" or "min" (the smallest key first, as heap.new), "max".
@@ -45,9 +47,9 @@ func Install(in runtime.Registry) {
 	})
 	in.RegisterNamespaced(LibraryName, "new", newFn)
 	in.RegisterNamespaced(LibraryName, "newWith", newWithFn)
-	in.RegisterNamespaced(LibraryName, "push", pushFn)
-	in.RegisterNamespacedOwned(LibraryName, "pop", popFn)
+	in.RegisterNamespacedOwned(LibraryName, "push", pushFn)
 	in.RegisterNamespacedOwned(LibraryName, "peek", peekFn)
+	in.RegisterNamespacedOwned(LibraryName, "pop", popFn)
 	in.RegisterNamespaced(LibraryName, "size", sizeFn)
 }
 
@@ -93,29 +95,78 @@ type entry struct {
 	elem runtime.Value
 }
 
-// heapBox is the shared payload behind every copy of a heap.Heap value.
-type heapBox struct {
-	keyFn runtime.Value // immutable after new
-	max   bool          // the largest key leaves first; immutable after new
-
-	mu    sync.Mutex
-	class keyClass // set by the first push; every later key must match it
-	seq   uint64
-	items []entry
+// node is a leftist-heap node. Never written after it is built, so any number
+// of heaps (and tasks) may share it. The entry is held by pointer: a merge
+// rebuilds the nodes along a right spine, and copying a pointer instead of
+// the key, sequence and element keeps those nodes small, which is most of the
+// cost of a push or pop (allocation and garbage-collector scanning).
+type node struct {
+	e           *entry
+	left, right *node
+	rank        int // length of the right spine
 }
 
-// EqualNative: two heap.Heap values are equal when they are the same heap.
+func rank(n *node) int {
+	if n == nil {
+		return 0
+	}
+	return n.rank
+}
+
+// heapBox is the payload of one heap.Heap value. Immutable: push and pop
+// build a new box.
+type heapBox struct {
+	keyFn runtime.Value
+	max   bool     // the largest key leaves first
+	class keyClass // the key kind of the elements; classNone when empty
+	seq   uint64   // the sequence number of the last push
+	n     int
+	root  *node
+	alloc int64 // bytes the operation that built this value allocated
+}
+
+// Sizes for AllocBytes: what a push or pop allocates, charged against the
+// task's allocation budget.
+var (
+	nodeBytes  = int64(unsafe.Sizeof(node{}))
+	entryBytes = int64(unsafe.Sizeof(entry{}))
+	boxBytes   = int64(unsafe.Sizeof(heapBox{})) + 2*runtime.ValueCellBytes
+)
+
+// AllocBytes implements runtime.AllocSizer: the nodes, entry and element copy
+// this value's operation built (a new heap shares the rest with the old one).
+func (h *heapBox) AllocBytes() int64 { return h.alloc }
+
+// EqualNative: two heaps are equal when they have the same order and key
+// function and would hand out equal elements in the same order.
 func (h *heapBox) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*heapBox)
-	return ok && o == h
+	if !ok {
+		return false
+	}
+	if h == o {
+		return true
+	}
+	if h.n != o.n || h.max != o.max || !h.keyFn.Equal(o.keyFn) {
+		return false
+	}
+	a, b := h.root, o.root
+	for a != nil && b != nil {
+		if !a.e.elem.Equal(b.e.elem) {
+			return false
+		}
+		a, b = h.merge(a.left, a.right), o.merge(b.left, b.right)
+	}
+	return a == nil && b == nil
 }
 
-// DisplayNative renders the handle with its current size.
+// DisplayNative renders the value with its size and order.
 func (h *heapBox) DisplayNative() string {
-	h.mu.Lock()
-	n := len(h.items)
-	h.mu.Unlock()
-	return fmt.Sprintf("<heap.Heap size=%d>", n)
+	order := "min"
+	if h.max {
+		order = "max"
+	}
+	return fmt.Sprintf("<heap.Heap size=%d order=%s>", h.n, order)
 }
 
 // before orders two entries: the smaller key first (the larger in a max
@@ -136,7 +187,7 @@ func compareKeys(a, b runtime.Value) int {
 	case a.Kind == runtime.KindInt && b.Kind == runtime.KindInt:
 		return cmp3(a.Int() < b.Int(), a.Int() > b.Int())
 	case a.Kind == runtime.KindString:
-		return cmp3(a.Str() < b.Str(), a.Str() > b.Str())
+		return strings.Compare(a.Str(), b.Str())
 	case a.Kind == runtime.KindBool:
 		return cmp3(!a.Bool() && b.Bool(), a.Bool() && !b.Bool())
 	}
@@ -154,32 +205,23 @@ func cmp3(lt, gt bool) int {
 	return 0
 }
 
-func (h *heapBox) up(i int) {
-	for i > 0 {
-		p := (i - 1) / 2
-		if !h.before(&h.items[i], &h.items[p]) {
-			return
-		}
-		h.items[i], h.items[p] = h.items[p], h.items[i]
-		i = p
+// merge joins two leftist heaps into a new one, building new nodes only along
+// the right spines (O(log n)) and sharing the rest.
+func (h *heapBox) merge(a, b *node) *node {
+	if a == nil {
+		return b
 	}
-}
-
-func (h *heapBox) down(i int) {
-	n := len(h.items)
-	for {
-		least := i
-		for _, c := range [2]int{2*i + 1, 2*i + 2} {
-			if c < n && h.before(&h.items[c], &h.items[least]) {
-				least = c
-			}
-		}
-		if least == i {
-			return
-		}
-		h.items[i], h.items[least] = h.items[least], h.items[i]
-		i = least
+	if b == nil {
+		return a
 	}
+	if h.before(b.e, a.e) {
+		a, b = b, a
+	}
+	l, r := a.left, h.merge(a.right, b)
+	if rank(l) < rank(r) {
+		l, r = r, l
+	}
+	return &node{e: a.e, left: l, right: r, rank: rank(r) + 1}
 }
 
 // resolve returns the heap behind a heap.Heap argument.
@@ -201,6 +243,14 @@ func arity(fn string, args []runtime.Value, want int) error {
 	return nil
 }
 
+// heapIdentity is heap.Heap's interned type identity, looked up once: every
+// push and pop builds a value.
+var heapIdentity = runtime.ObjectIdentity(LibraryName, typeName)
+
+func value(h *heapBox) runtime.Value {
+	return runtime.NativeObjectValOf(heapIdentity, h)
+}
+
 // newFn: heap.new(keyFn) -> heap.Heap. keyFn(x) returns the element's key: an
 // int, float, string or bool; the smallest key leaves first.
 func newFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
@@ -210,7 +260,7 @@ func newFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if args[0].Kind != runtime.KindFunc {
 		return runtime.Null(), fmt.Errorf("heap.new: argument 1 must be a func, got %s", args[0].Kind)
 	}
-	return runtime.NativeObjectVal(LibraryName, typeName, &heapBox{keyFn: args[0]}), nil
+	return value(&heapBox{keyFn: args[0], alloc: boxBytes}), nil
 }
 
 // newWithFn: heap.newWith(keyFn, heap.Options) -> heap.Heap. Options.order is
@@ -226,7 +276,7 @@ func newWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "Options" {
 		return runtime.Null(), fmt.Errorf("heap.newWith: argument 2 must be a heap.Options, got %s", o.Kind)
 	}
-	h := &heapBox{keyFn: args[0]}
+	h := &heapBox{keyFn: args[0], alloc: boxBytes}
 	for _, f := range o.Fields() {
 		if f.Name != "order" {
 			continue
@@ -239,10 +289,10 @@ func newWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 			return runtime.Null(), fmt.Errorf("heap.newWith: order %q is not \"min\" or \"max\"", f.Value.Str())
 		}
 	}
-	return runtime.NativeObjectVal(LibraryName, typeName, h), nil
+	return value(h), nil
 }
 
-// pushFn: heap.push(h, x). The key is computed before the lock is taken.
+// pushFn: heap.push(h, x) -> a new heap with x added; h is unchanged.
 func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arity("push", args, 2); err != nil {
 		return runtime.Null(), err
@@ -251,8 +301,13 @@ func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if err != nil {
 		return runtime.Null(), err
 	}
+	if h.n >= maxElements {
+		return runtime.Null(), limits.Capf("heap.push: the heap holds the limit of %d elements", maxElements)
+	}
 	elem := args[1].Copy()
-	key, err := ctx.Invoke(h.keyFn, elem.Copy())
+	// The key function's parameter binds its own copy (or borrows a value its
+	// body never writes), so elem is passed as it is: no second copy.
+	key, err := ctx.Invoke(h.keyFn, elem)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -260,50 +315,22 @@ func pushFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if class == classNone {
 		return runtime.Null(), fmt.Errorf("heap.push: the key function must return int, float, string or bool, got %s", key.Kind)
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
 	if h.class != classNone && class != h.class {
 		return runtime.Null(), fmt.Errorf("heap.push: a %s key in a heap of %s keys", class, h.class)
 	}
-	if len(h.items) >= maxElements {
-		return runtime.Null(), limits.Capf("heap.push: the heap holds the limit of %d elements", maxElements)
-	}
-	h.class = class
-	h.seq++
-	h.items = append(h.items, entry{key: key, seq: h.seq, elem: elem})
-	h.up(len(h.items) - 1)
-	return runtime.Null(), nil
+	out := *h
+	out.class = class
+	out.seq++
+	out.n++
+	out.root = h.merge(h.root, &node{e: &entry{key: key, seq: out.seq, elem: elem}, rank: 1})
+	// A merge with one node rebuilds at most the root's right spine.
+	out.alloc = boxBytes + entryBytes + nodeBytes*int64(rank(h.root)+1) +
+		runtime.ValueCellBytes + runtime.ShallowValueBytes(elem)
+	return value(&out), nil
 }
 
-// popFn: heap.pop(h) -> the element with the smallest key, removed.
-func popFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if err := arity("pop", args, 1); err != nil {
-		return runtime.Null(), err
-	}
-	h, err := resolve("pop", args[0])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	n := len(h.items)
-	if n == 0 {
-		return runtime.Null(), fmt.Errorf("heap.pop: the heap is empty")
-	}
-	top := h.items[0].elem
-	h.items[0] = h.items[n-1]
-	h.items[n-1] = entry{} // drop the references the slice tail would keep
-	h.items = h.items[:n-1]
-	if len(h.items) > 0 {
-		h.down(0)
-	} else {
-		h.class = classNone
-	}
-	// The heap held the only reference: the caller owns it.
-	return top, nil
-}
-
-// peekFn: heap.peek(h) -> a copy of the element pop would return.
+// peekFn: heap.peek(h) -> a copy of the element with the smallest key (the
+// largest in a max heap).
 func peekFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arity("peek", args, 1); err != nil {
 		return runtime.Null(), err
@@ -312,12 +339,34 @@ func peekFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if len(h.items) == 0 {
+	if h.root == nil {
 		return runtime.Null(), fmt.Errorf("heap.peek: the heap is empty")
 	}
-	return h.items[0].elem.Copy(), nil
+	return h.root.e.elem.Copy(), nil
+}
+
+// popFn: heap.pop(h) -> a new heap without the element peek returns; h is
+// unchanged. As ringbuffer.pop, it returns the container, not the element:
+// read that with peek first.
+func popFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if err := arity("pop", args, 1); err != nil {
+		return runtime.Null(), err
+	}
+	h, err := resolve("pop", args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	if h.root == nil {
+		return runtime.Null(), fmt.Errorf("heap.pop: the heap is empty")
+	}
+	out := *h
+	out.n--
+	out.root = h.merge(h.root.left, h.root.right)
+	out.alloc = boxBytes + nodeBytes*int64(rank(h.root.left)+rank(h.root.right))
+	if out.n == 0 {
+		out.class = classNone
+	}
+	return value(&out), nil
 }
 
 // sizeFn: heap.size(h) -> the number of elements.
@@ -329,8 +378,5 @@ func sizeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	h.mu.Lock()
-	n := len(h.items)
-	h.mu.Unlock()
-	return runtime.IntVal(int64(n)), nil
+	return runtime.IntVal(int64(h.n)), nil
 }

@@ -5,5 +5,5 @@
   3 Clear drains
   4 Feed cat
   5 Make tea
+still queued: 6
 best score: 99
-after the workers: 30 jobs

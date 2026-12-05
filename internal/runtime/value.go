@@ -748,7 +748,41 @@ func ObjectVal(ns, name string, inner Value) Value {
 
 // NativeObjectVal wraps a library-native payload as an opaque KindObject.
 func NativeObjectVal(ns, name string, native NativeObject) Value {
-	return Value{Kind: KindObject, tag: refObj << 4, ref: unsafe.Pointer(&ObjectBox{id: InternIdentity(ns, "", name, ""), native: native})}
+	return NativeObjectValOf(InternIdentity(ns, "", name, ""), native)
+}
+
+// AllocSizer is implemented by a native payload that knows how many bytes the
+// builtin that made it allocated: the task allocation budget charges that for
+// an opaque object (task.setAllocBudget), which it cannot measure otherwise.
+// A persistent payload reports only what its operation built, not the parts
+// it shares with the value it came from.
+type AllocSizer interface {
+	AllocBytes() int64
+}
+
+// NativeAllocBytes is the AllocBytes of v's native payload, 0 when v is not an
+// opaque object or its payload does not report one.
+func (v Value) NativeAllocBytes() int64 {
+	if v.Kind != KindObject || v.Obj() == nil {
+		return 0
+	}
+	if s, ok := v.Obj().native.(AllocSizer); ok {
+		return s.AllocBytes()
+	}
+	return 0
+}
+
+// ObjectIdentity is the interned identity of the opaque object type ns.name,
+// for NativeObjectValOf. A library that builds many values of one type looks
+// it up once (InternIdentity's lookup boxes its key, an allocation per call).
+func ObjectIdentity(ns, name string) *Identity {
+	return InternIdentity(ns, "", name, "")
+}
+
+// NativeObjectValOf is NativeObjectVal with the type's identity already
+// interned (ObjectIdentity).
+func NativeObjectValOf(id *Identity, native NativeObject) Value {
+	return Value{Kind: KindObject, tag: refObj << 4, ref: unsafe.Pointer(&ObjectBox{id: id, native: native})}
 }
 
 // AsObject unwraps a KindObject of the given ns/name, returning its inner

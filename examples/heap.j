@@ -4,13 +4,13 @@
 /**
  * A priority queue with `heap`: jobs leave by priority, equal priorities in
  * the order they arrived, and order "max" turns it into a largest-first
- * queue. Workers spawned as tasks push into the same heap.
+ * queue. A heap.Heap is a value: push and pop return a new heap, and a
+ * function that adds to a heap returns it.
  * @module heap
  */
 
 use io;
 use heap;
-use task;
 
 def struct Job {
     priority as int,
@@ -25,39 +25,39 @@ func identity(n as int) as int {
     return $n;
 }
 
-def jobs as heap.Heap init heap.new(priorityOf);
-heap.push($jobs, Job{priority: 3, name: "Clear drains"});
-heap.push($jobs, Job{priority: 4, name: "Feed cat"});
-heap.push($jobs, Job{priority: 5, name: "Make tea"});
-heap.push($jobs, Job{priority: 1, name: "Solve RC tasks"});
-heap.push($jobs, Job{priority: 2, name: "Tax return"});
-heap.push($jobs, Job{priority: 1, name: "Reply to mail"});
+# addAll returns the heap with the jobs added; the caller's heap is unchanged.
+func addAll(q as heap.Heap, jobs as list of Job) as heap.Heap {
+    for (def j in $jobs) {
+        $q = heap.push($q, $j);
+    }
+    return $q;
+}
+
+def jobs as heap.Heap init addAll(
+    heap.new(priorityOf),
+    [
+        Job{priority: 3, name: "Clear drains"},
+        Job{priority: 4, name: "Feed cat"},
+        Job{priority: 5, name: "Make tea"},
+        Job{priority: 1, name: "Solve RC tasks"},
+        Job{priority: 2, name: "Tax return"},
+        Job{priority: 1, name: "Reply to mail"}
+    ]);
 
 def next as Job init heap.peek($jobs);
 io.printf("%d jobs, next: %s\n", heap.size($jobs), $next.name);
-while (heap.size($jobs) > 0) {
-    def j as Job init heap.pop($jobs);
+def todo as heap.Heap init $jobs;
+while (heap.size($todo) > 0) {
+    def j as Job init heap.peek($todo);
     io.printf("  %d %s\n", $j.priority, $j.name);
+    $todo = heap.pop($todo);
 }
+io.printf("still queued: %d\n", heap.size($jobs));
 
 # Largest first: order "max".
 def scores as heap.Heap init heap.newWith(identity, heap.Options{order: "max"});
 for (def s in [42, 7, 99, 13]) {
-    heap.push($scores, $s);
+    $scores = heap.push($scores, $s);
 }
-def best as int init heap.pop($scores);
+def best as int init heap.peek($scores);
 io.printf("best score: %d\n", $best);
-
-# A heap.Heap is a handle: tasks push into the same heap.
-def workers as list of task of null init [];
-for (def w in 0..3) {
-    $workers[] = spawn {
-        for (def k in 0..10) {
-            heap.push($jobs, Job{priority: $k, name: "worker"});
-        }
-    };
-}
-for (def t in $workers) {
-    task.wait($t);
-}
-io.printf("after the workers: %d jobs\n", heap.size($jobs));
