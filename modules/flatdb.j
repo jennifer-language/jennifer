@@ -975,6 +975,11 @@ def const SQL_ROWS_PER_INSERT as int init 100;
 def const SQL_MAX_NAME_BYTES as int init 63;
 # The longest string key, in characters: a key column is VARCHAR(255).
 def const SQL_MAX_KEY_CHARS as int init 255;
+# A string key column's collation for "mysql": MySQL's and MariaDB's defaults
+# fold case and accents (`Ada` = `ada`, `e` = `é`), so a key unique byte for
+# byte would collide. utf8mb4_bin compares code points, but pads with spaces,
+# so a key ending in a space is refused for "mysql".
+def const SQL_MYSQL_KEY_COLLATION as string init "CHARACTER SET utf8mb4 COLLATE utf8mb4_bin";
 
 func sqlFail(msg as string) {
     throw Error{kind: "flatdb", message: "flatdb.toSql: " + $msg};
@@ -986,8 +991,9 @@ func sqlPtr(name as string) as string {
 }
 
 # sqlName checks a table or column name and returns it quoted as an SQL
-# identifier ("..." with `"` doubled).
-func sqlName(name as string, what as string) as string {
+# identifier ("..." with `"` doubled). MySQL and MariaDB keep identifiers in
+# utf8mb3, so for "mysql" a code point above U+FFFF (an emoji) is refused too.
+func sqlName(name as string, what as string, dialect as string) as string {
     if ($name == "") {
         sqlFail($what + " has an empty name");
     }
@@ -999,6 +1005,14 @@ func sqlName(name as string, what as string) as string {
     }
     if (strings.endsWith($name, " ")) {
         sqlFail($what + " \"" + $name + "\" has a name ending in a space");
+    }
+    if ($dialect == "mysql") {
+        for (def ch in strings.chars($name)) {
+            if (len(encoding.encode("utf-8", $ch)) > 3) {
+                sqlFail($what + " \"" + $name +
+                    "\" has a character above U+FFFF in its name, which MySQL refuses");
+            }
+        }
     }
     return "\"" + strings.replace($name, "\"", "\"\"") + "\"";
 }
@@ -1095,7 +1109,7 @@ def struct SqlCols {
     filled as list of int
 };
 
-func sqlAddColumn(c as SqlCols, name as string, table as string) as SqlCols {
+func sqlAddColumn(c as SqlCols, name as string, table as string, dialect as string) as SqlCols {
     def folded as string init strings.lower($name);
     for (def other in $c.names) {
         if (strings.lower($other) == $folded) {
@@ -1103,7 +1117,7 @@ func sqlAddColumn(c as SqlCols, name as string, table as string) as SqlCols {
                 "\" differ only in case (MySQL takes them for one)");
         }
     }
-    sqlName($name, "a column of \"" + $table + "\"");
+    sqlName($name, "a column of \"" + $table + "\"", $dialect);
     $c.index[$name] = len($c.names);
     $c.names[] = $name;
     $c.types[] = {};
@@ -1111,10 +1125,10 @@ func sqlAddColumn(c as SqlCols, name as string, table as string) as SqlCols {
     return $c;
 }
 
-func sqlColumns(r as SqlRows, t as SqlTable) as SqlCols {
+func sqlColumns(r as SqlRows, t as SqlTable, dialect as string) as SqlCols {
     def c as SqlCols;
     if ($r.keyed) {
-        $c = sqlAddColumn($c, $t.key, $t.name);
+        $c = sqlAddColumn($c, $t.key, $t.name, $dialect);
         $c.types[0]["string"] = true;
         $c.filled[0] = len($r.rows);
     }
@@ -1124,7 +1138,7 @@ func sqlColumns(r as SqlRows, t as SqlTable) as SqlCols {
                 sqlFail($r.where[$i] + ": the field \"" + $name + "\" has the key column's name");
             }
             if (not maps.has($c.index, $name)) {
-                $c = sqlAddColumn($c, $name, $t.name);
+                $c = sqlAddColumn($c, $name, $t.name, $dialect);
             }
             def k as int init $c.index[$name];
             def ty as string init json.typeOf($r.rows[$i], sqlPtr($name));
@@ -1168,6 +1182,10 @@ func sqlValue(row as json.Value, col as string, colType as string, where as stri
         return "NULL";
     }
     def at as string init $where + $p;
+    if ($ty == "string") {
+        # TEXT, or a string key's VARCHAR: no other column type holds strings.
+        return sqlString(json.asString($row, $p), $at);
+    }
     match ($colType) {
         when "BIGINT" {
             def n as int init 0;
@@ -1183,26 +1201,20 @@ func sqlValue(row as json.Value, col as string, colType as string, where as stri
             return "TRUE";
         }
         return "FALSE"; }
-        when "TEXT" {
-            # "ansi" keeps objects and lists in TEXT too; a column holds only
-            # strings or only those (sqlType).
-            if ($ty == "string") {
-                return sqlString(json.asString($row, $p), $at);
-            }
-        }
         else {
         }
     }
-    # A JSON column (or "ansi" TEXT holding an object or list).
+    # A JSON column (or "ansi" TEXT holding an object or list: a column holds
+    # only strings or only those, see sqlType).
     def v as json.Value init json.get($row, $p);
     sqlNoNul($v, $at);
     return sqlString(json.encode($v), $at);
 }
 
 # sqlKeyCheck checks a primary key: every row has one, of one type (integer or
-# string), unique, a string at most SQL_MAX_KEY_CHARS long. It returns the
-# column's type.
-func sqlKeyCheck(r as SqlRows, c as SqlCols, t as SqlTable) as string {
+# string), unique, a string at most SQL_MAX_KEY_CHARS long (and for "mysql" not
+# ending in a space). It returns the column's type.
+func sqlKeyCheck(r as SqlRows, c as SqlCols, t as SqlTable, dialect as string) as string {
     if (not maps.has($c.index, $t.key)) {
         sqlFail("table \"" + $t.name + "\": no row has the key field \"" + $t.key + "\"");
     }
@@ -1229,6 +1241,10 @@ func sqlKeyCheck(r as SqlRows, c as SqlCols, t as SqlTable) as string {
         if ($ty == "string" and len($v) > SQL_MAX_KEY_CHARS) {
             sqlFail($r.where[$i] + ": a key over {SQL_MAX_KEY_CHARS} characters");
         }
+        if ($ty == "string" and $dialect == "mysql" and strings.endsWith($v, " ")) {
+            sqlFail($r.where[$i] + ": the key \"" + $v +
+                "\" ends in a space, which MySQL ignores in comparing keys");
+        }
         if (maps.has($seen, $v)) {
             sqlFail($r.where[$i] + ": the key \"" + $v + "\" again (first at " + $seen[$v] + ")");
         }
@@ -1237,14 +1253,17 @@ func sqlKeyCheck(r as SqlRows, c as SqlCols, t as SqlTable) as string {
     if ($ty == "int") {
         return "BIGINT";
     }
+    if ($dialect == "mysql") {
+        return "VARCHAR({SQL_MAX_KEY_CHARS}) " + SQL_MYSQL_KEY_COLLATION;
+    }
     return "VARCHAR({SQL_MAX_KEY_CHARS})";
 }
 
 # sqlTable writes one table's CREATE TABLE and INSERT statements.
 func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of string {
-    def tname as string init sqlName($t.name, "a table");
+    def tname as string init sqlName($t.name, "a table", $dialect);
     def r as SqlRows init sqlRowsOf($data, $t);
-    def c as SqlCols init sqlColumns($r, $t);
+    def c as SqlCols init sqlColumns($r, $t, $dialect);
     if (len($c.names) == 0) {
         sqlFail("table \"" + $t.name + "\": no row has a field to make a column of");
     }
@@ -1254,12 +1273,12 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
         $types[] = sqlType($c.types[$k], $dialect, $label);
     }
     if ($t.key != "") {
-        $types[$c.index[$t.key]] = sqlKeyCheck($r, $c, $t);
+        $types[$c.index[$t.key]] = sqlKeyCheck($r, $c, $t, $dialect);
     }
     def defs as list of string init [];
     def quoted as list of string init [];
     for (def k in 0..len($c.names)) {
-        def q as string init sqlName($c.names[$k], "a column");
+        def q as string init sqlName($c.names[$k], "a column", $dialect);
         $quoted[] = $q;
         def d as string init "  " + $q + " " + $types[$k];
         if ($c.filled[$k] == len($r.rows) and len($r.rows) > 0) {
@@ -1268,7 +1287,7 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
         $defs[] = $d;
     }
     if ($t.key != "") {
-        $defs[] = "  PRIMARY KEY (" + sqlName($t.key, "a column") + ")";
+        $defs[] = "  PRIMARY KEY (" + sqlName($t.key, "a column", $dialect) + ")";
     }
     def out as list of string init [
         "CREATE TABLE " + $tname + " (\n" + strings.join($defs, ",\n") + "\n);"
@@ -1305,8 +1324,11 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
  * string's backslash is a backslash on MySQL too. Column types come from the
  * values: integers `BIGINT`, numbers `DOUBLE PRECISION`, booleans `BOOLEAN`,
  * strings `TEXT`, objects and lists JSON (`JSON` on MySQL, `JSONB` on
- * Postgres, `TEXT` holding the JSON for "ansi"). A column is `NOT NULL` when
- * every row has a value. Nothing is written to a file.
+ * Postgres, `TEXT` holding the JSON for "ansi"). A string key is
+ * `VARCHAR(255)`, on MySQL with collation `utf8mb4_bin` so that keys compare
+ * byte for byte (the default collation takes `Ada` and `ada` for one key). A
+ * column is `NOT NULL` when every row has a value. Nothing is written to a
+ * file.
  * @param db {DB} the store
  * @param tables {list of SqlTable} the tables to write, in order
  * @param dialect {string} "mysql" (MySQL, MariaDB, Galera, as `sql.open`
@@ -1315,8 +1337,10 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
  * @throws {Error} kind "flatdb": an unknown dialect, a pointer to anything but a list or an
  *   object of rows, a row that is not an object, a column mixing types (other
  *   than integers with numbers), a bad or duplicate table or column name (empty,
- *   over 63 bytes, ending in a space, or two columns differing only in case), a
- *   bad key (missing, null, repeated, mixed, or a string over 255 characters), a
+ *   over 63 bytes, ending in a space, for "mysql" holding a character above
+ *   U+FFFF, or two columns differing only in case), a
+ *   bad key (missing, null, repeated, mixed, a string over 255 characters, or
+ *   for "mysql" a string ending in a space), a
  *   NUL character, or an integer outside 64 bits
  * @example
  * def users as flatdb.SqlTable init flatdb.SqlTable{pointer: "/users", name: "users", key: "id"};

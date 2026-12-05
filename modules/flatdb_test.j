@@ -790,7 +790,7 @@ func testToSqlDump() {
             "SET sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES');\n" +
             "BEGIN;\n" +
             "CREATE TABLE \"users\" (\n" +
-            "  \"name\" VARCHAR(255) NOT NULL,\n" +
+            "  \"name\" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n" +
             "  \"age\" BIGINT NOT NULL,\n" +
             "  \"admin\" BOOLEAN NOT NULL,\n" +
             "  \"tags\" JSON,\n" +
@@ -880,6 +880,30 @@ func testToSqlRefuses() {
         ['{"t": [{"": 1}]}', "/t", "t", "", "ansi", "has an empty name"],
         ['{"t": [{"a ": 1}]}', "/t", "t", "", "ansi", "has a name ending in a space"],
         ['{"t": [{"' + $long + '": 1}]}', "/t", "t", "", "ansi", "has a name over 63 bytes"],
+        [
+            '{"t": [{"a\ud83d\ude00": 1}]}',
+            "/t",
+            "t",
+            "",
+            "mysql",
+            "a column of \"t\" \"a\U0001F600\" has a character above U+FFFF"
+        ],
+        [
+            '{"t": [{"a": 1}]}',
+            "/t",
+            "t\U0001F600",
+            "",
+            "mysql",
+            "a table \"t\U0001F600\" has a character above U+FFFF"
+        ],
+        [
+            '{"t": {"a": {"v": 1}}}',
+            "/t",
+            "t",
+            "k\U0001F600",
+            "mysql",
+            "a column of \"t\" \"k\U0001F600\" has a character above U+FFFF"
+        ],
         ['{"t": [{"a": 1}]}', "/t", "", "", "ansi", "a table has an empty name"],
         [
             '{"t": [{"a": "x\u0000"}]}',
@@ -980,6 +1004,59 @@ func testToSqlRefuses() {
             $c[4]);
         testing.assertContains($got, $c[5]);
         testing.assertEqual($got[0..8], "flatdb: ");
+    }
+}
+
+# MySQL keeps identifiers in utf8mb3: a name with a code point above U+FFFF is
+# refused there, while the other dialects take it, and the BMP is fine on all.
+func testToSqlMysqlNamesBmp() {
+    def db as DB init sqlStore('{"t": [{"a\ud83d\ude00": 1, "\uffff\u00e9": 2}]}');
+    def t as SqlTable init SqlTable{pointer: "/t", name: "t", key: ""};
+    testing.assertContains(toSql($db, [$t], "postgres"), "  \"a\U0001F600\" BIGINT NOT NULL,\n");
+    testing.assertContains(toSql($db, [$t], "ansi"), "  \"a\U0001F600\" BIGINT NOT NULL,\n");
+    $db = sqlStore('{"t": [{"\uffff\u00e9": 2}]}');
+    testing.assertContains(toSql($db, [$t], "mysql"), "  \"\uFFFF\u00e9\" BIGINT NOT NULL\n");
+}
+
+# MySQL's and MariaDB's default collations fold case and accents and ignore
+# trailing spaces, so string keys unique byte for byte would collide there
+# (ERROR 1062): for "mysql" the key column is utf8mb4_bin, and a key ending in
+# a space (which that collation still pads away) is refused. Postgres and
+# "ansi" keep a plain VARCHAR and take it.
+func testToSqlMysqlKeyCollation() {
+    def db as DB init sqlStore(
+        '{"u": {"Ada": {"n": 1}, "ada": {"n": 2}, "e": {"n": 3}, "\u00e9": {"n": 4}}, ' +
+            '"l": [{"id": "x", "n": 1}, {"id": "X", "n": 2}], ' +
+            '"sp": [{"id": "x", "n": 1}, {"id": "x ", "n": 2}], "sk": {"x ": {"n": 1}}}');
+    def u as SqlTable init SqlTable{pointer: "/u", name: "u", key: "name"};
+    def l as SqlTable init SqlTable{pointer: "/l", name: "l", key: "id"};
+    testing.assertContains(
+        toSql($db, [$u], "mysql"),
+        "  \"name\" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n");
+    testing.assertContains(
+        toSql($db, [$l], "mysql"),
+        "  \"id\" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n");
+    testing.assertContains(toSql($db, [$u], "postgres"), "  \"name\" VARCHAR(255) NOT NULL,\n");
+    testing.assertContains(toSql($db, [$u], "ansi"), "  \"name\" VARCHAR(255) NOT NULL,\n");
+    def sp as SqlTable init SqlTable{pointer: "/sp", name: "sp", key: "id"};
+    testing.assertEqual(
+        sqlError('{"sp": [{"id": "x", "n": 1}, {"id": "x ", "n": 2}]}', $sp, "mysql"),
+        "flatdb: flatdb.toSql: /sp/1: the key \"x \" ends in a space, " +
+            "which MySQL ignores in comparing keys");
+    def sk as SqlTable init SqlTable{pointer: "/sk", name: "sk", key: "name"};
+    testing.assertContains(
+        sqlError('{"sk": {"x ": {"n": 1}}}', $sk, "mysql"),
+        "/sk/x : the key \"x \" ends in a space");
+    testing.assertContains(toSql($db, [$sp], "postgres"), "  ('x ', 2);");
+    testing.assertContains(toSql($db, [$sk], "ansi"), "  ('x ', 1);");
+}
+
+# A string key of a list of rows is written as the string, not as its JSON.
+func testToSqlListStringKey() {
+    def db as DB init sqlStore('{"l": [{"id": "x", "n": 1}, {"id": "it' + "'" + 's", "n": 2}]}');
+    def l as SqlTable init SqlTable{pointer: "/l", name: "l", key: "id"};
+    for (def d in ["mysql", "postgres", "ansi"]) {
+        testing.assertContains(toSql($db, [$l], $d), "VALUES\n  ('x', 1),\n  ('it''s', 2);");
     }
 }
 
