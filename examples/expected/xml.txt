@@ -21,3 +21,6 @@ k:Document: local Document, name B
 fragment ns: http://www.opengis.net/kml/2.2
 fragment: <k:Placemark xmlns:k="http://www.opengis.net/kml/2.2"><k:name>C</k:name></k:Placemark>
 built ns: <kml:Placemark xml:lang="en" xmlns:kml="http://www.opengis.net/kml/2.2"/>
+trkpt 47.1,11.4 at depth 3
+trkpt 47.2,11.5 at depth 3
+events: ["start a", "text hi", "start b", "end b", "end a", "eof "]

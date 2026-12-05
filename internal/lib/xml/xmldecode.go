@@ -189,21 +189,8 @@ func decodeXMLIn(src string, seed *nsScope, caps doctree.DecodeCaps) (node, erro
 	if err := d.checkRawChars(); err != nil {
 		return node{}, err
 	}
-	// A byte-order mark may open the document (XML 1.0, 4.3.3), and the XML
-	// declaration may only come right after it.
-	if strings.HasPrefix(src, "\xEF\xBB\xBF") {
-		d.pos = 3
-	}
-	if d.startsWith("<?xml") && d.pos+5 < len(src) && (isSpace(src[d.pos+5]) || src[d.pos+5] == '?') {
-		if err := d.skipPI(true); err != nil {
-			return node{}, err
-		}
-	}
-	if err := d.skipMisc(true); err != nil {
+	if err := d.parseProlog(); err != nil {
 		return node{}, err
-	}
-	if d.eof() || d.peek() != '<' {
-		return node{}, d.errf("expected a root element")
 	}
 	root, err := d.parseElement(0, seed)
 	if err != nil {
@@ -216,6 +203,28 @@ func decodeXMLIn(src string, seed *nsScope, caps doctree.DecodeCaps) (node, erro
 		return node{}, d.errf("unexpected content after the root element")
 	}
 	return root, nil
+}
+
+// parseProlog reads everything before the root element and leaves d.pos at
+// its '<'.
+func (d *decoder) parseProlog() error {
+	// A byte-order mark may open the document (XML 1.0, 4.3.3), and the XML
+	// declaration may only come right after it.
+	if strings.HasPrefix(d.s, "\xEF\xBB\xBF") {
+		d.pos = 3
+	}
+	if d.startsWith("<?xml") && d.pos+5 < len(d.s) && (isSpace(d.s[d.pos+5]) || d.s[d.pos+5] == '?') {
+		if err := d.skipPI(true); err != nil {
+			return err
+		}
+	}
+	if err := d.skipMisc(true); err != nil {
+		return err
+	}
+	if d.eof() || d.peek() != '<' {
+		return d.errf("expected a root element")
+	}
+	return nil
 }
 
 // skipMisc skips whitespace, comments, and processing instructions between
@@ -421,32 +430,43 @@ func (d *decoder) skipDoctype() error {
 // level, capped to keep the recursion from overflowing the Go stack; scope is
 // the namespace bindings in scope at the parent.
 func (d *decoder) parseElement(depth int, scope *nsScope) (node, error) {
+	e, selfClose, err := d.parseStartTag(depth, scope)
+	if err != nil {
+		return node{}, err
+	}
+	if !selfClose {
+		if e.children, err = d.parseContent(e.name, depth, e.scope); err != nil {
+			return node{}, err
+		}
+	}
+	return node{el: newElement(e)}, nil
+}
+
+// parseStartTag parses a start tag (or a self-closing tag) at d.pos, checks
+// the depth cap and resolves its names; the element's content follows. The
+// streaming reader (xmlreader.go) calls it directly.
+func (d *decoder) parseStartTag(depth int, scope *nsScope) (*element, bool, error) {
 	if depth >= d.capDepth {
-		return node{}, d.capf("element nesting exceeds %d levels", d.capDepth)
+		return nil, false, d.capf("element nesting exceeds %d levels", d.capDepth)
 	}
 	if err := d.addNodes(1); err != nil {
-		return node{}, err
+		return nil, false, err
 	}
 	start := d.pos
 	d.pos++ // '<'
 	name, err := d.parseName()
 	if err != nil {
-		return node{}, err
+		return nil, false, err
 	}
 	attrs, selfClose, err := d.parseAttributes()
 	if err != nil {
-		return node{}, err
+		return nil, false, err
 	}
 	e := &element{name: name, attrs: attrs, aware: true}
 	if err := d.resolveNames(start, e, scope); err != nil {
-		return node{}, err
+		return nil, false, err
 	}
-	if !selfClose {
-		if e.children, err = d.parseContent(name, depth, e.scope); err != nil {
-			return node{}, err
-		}
-	}
-	return node{el: newElement(e)}, nil
+	return e, selfClose, nil
 }
 
 // seedScope turns a caller's prefix map (prefix -> URI, "" for the default

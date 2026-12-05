@@ -48,6 +48,9 @@ func Install(in *interpreter.Interpreter) {
 		return encodeFn(args, true)
 	})
 
+	// The streaming reader (xmlreader.go).
+	installReader(in)
+
 	// Read accessors (xmlaccess.go).
 	in.RegisterNamespaced(LibraryName, "typeOf", typeOfFn)
 	in.RegisterNamespaced(LibraryName, "tag", tagFn)

@@ -31,5 +31,9 @@ setAttr(xml.Value, string, string) xml.Value
 setAttrNS(xml.Value, string, string, string) xml.Value
 setText(xml.Value, string) xml.Value
 append(xml.Value, xml.Value) xml.Value
+reader(string|bytes) xml.Reader
+next(xml.Reader) xml.Event
+nextElement(xml.Reader, string, map of string to string?) xml.Event
+close(xml.Reader) null
 `)
 }

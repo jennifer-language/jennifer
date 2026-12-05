@@ -70,3 +70,31 @@ def mark as xml.Value init xml.setAttrNS(
     "xml:lang",
     "en");
 io.printf("built ns: %s\n", xml.encode($mark));
+
+# Stream a large document: nextElement reads one matching element at a time,
+# here by local name, whatever prefix the file uses.
+def track as string init "<g:gpx xmlns:g=\"http://www.topografix.com/GPX/1/1\"><g:trk>" +
+    "<g:trkpt lat=\"47.1\" lon=\"11.4\"/><g:trkpt lat=\"47.2\" lon=\"11.5\"/></g:trk></g:gpx>";
+def rd as xml.Reader init xml.reader($track);
+while (true) {
+    def ev as xml.Event init xml.nextElement($rd, "*:trkpt");
+    if ($ev.kind == "eof") {
+        break;
+    }
+    def pt as xml.Value init $ev.node;
+    io.printf("trkpt %s,%s at depth %d\n", xml.attr($pt, "lat"), xml.attr($pt, "lon"), $ev.depth);
+}
+xml.close($rd);
+
+# Or event by event.
+def events as xml.Reader init xml.reader("<a x=\"1\">hi<b/></a>");
+def kinds as list of string;
+while (true) {
+    def ev as xml.Event init xml.next($events);
+    $kinds[] = $ev.kind + " " + $ev.tag + $ev.text;
+    if ($ev.kind == "eof") {
+        break;
+    }
+}
+xml.close($events);
+io.printf("events: %v\n", $kinds);
