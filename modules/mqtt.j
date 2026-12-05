@@ -569,7 +569,7 @@ func pendingCap(name as string, v as int, dflt as int) {
 # message the client could not keep.
 func queuePublish(client as Client, pkt as Packet) {
     def maxMessages as int init pendingCap("maxPending", $client.opts.maxPending, MAX_PENDING);
-    if (channel.len($client.pending) >= $maxMessages) {
+    if (channel.size($client.pending) >= $maxMessages) {
         throw Error{
             kind: "limit",
             message: "mqtt: over {$maxMessages} messages arrived while waiting for an ack"
@@ -621,7 +621,7 @@ func pendingCounter() {
 # empty list when nothing is queued.
 func takePending(client as Client) {
     def out as list of Message init [];
-    if (channel.len($client.pending) > 0) {
+    if (channel.size($client.pending) > 0) {
         $out[] = channel.recv($client.pending);
         def queued as int init channel.recv($client.pendingBytes);
         channel.send($client.pendingBytes, $queued - len($out[0].payload));
@@ -759,7 +759,7 @@ export func reconnect(client as Client) as Client {
     # throws, the caller still holds the old Client, and a retry (or a
     # queuePublish on it) must find its queue and byte count as they were.
     def queued as list of Message;
-    while (channel.len($client.pending) > 0) {
+    while (channel.size($client.pending) > 0) {
         $queued[] = channel.recv($client.pending);
     }
     for (def m in $queued) {

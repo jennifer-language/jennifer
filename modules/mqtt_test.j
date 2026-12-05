@@ -625,7 +625,7 @@ func testQueuedBytesAreCapped() {
         $kind = $e.kind;
     }
     testing.assertEqual($kind, "limit");
-    testing.assertEqual(channel.len($c.pending), 2);
+    testing.assertEqual(channel.size($c.pending), 2);
     testing.assertEqual(len(takePending($c)[0].payload), 30000000);
     def left as int init channel.recv($c.pendingBytes);
     testing.assertEqual($left, 30000000);
@@ -911,7 +911,7 @@ func testALatePubackDoesNotAckTheNextPublish() {
     def c as Client init connect(fakeOptions($listener));
     publishQos1($c, "t", encoding.encode("utf-8", "one"), false);
     publishQos1($c, "t", encoding.encode("utf-8", "two"), false);
-    testing.assertEqual(channel.len($c.pending), 1);
+    testing.assertEqual(channel.size($c.pending), 1);
     disconnect($c);
     testing.assertEqual(task.wait($server), [1, 2]);
     net.close($listener);

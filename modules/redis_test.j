@@ -485,7 +485,7 @@ func testSubscribeWaitsForConfirmation() {
         net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
         5000);
     subscribe($s, ["news"]);
-    testing.assertEqual(channel.len($answered), 1);
+    testing.assertEqual(channel.size($answered), 1);
     testing.assertEqual(receiveMessage($s).payload, "first");
     testing.assertEqual(receiveMessage($s).payload, "second");
     net.close($s.conn);

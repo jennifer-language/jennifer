@@ -41,7 +41,9 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 	in.RegisterNamespaced(LibraryName, "select", selectFn)
 	in.RegisterNamespaced(LibraryName, "selectTimeout", selectTimeoutFn)
-	in.RegisterNamespaced(LibraryName, "len", lenFn)
+	in.RegisterNamespaced(LibraryName, "size", sizeFn("channel.size"))
+	// Deprecated (M30.49): channel.len; removed in 0.30.0.
+	in.RegisterNamespaced(LibraryName, "len", sizeFn("channel.len"))
 	in.RegisterNamespaced(LibraryName, "capacity", capacityFn)
 }
 
@@ -372,17 +374,20 @@ func selectRecv(states []*runtime.ChannelState, cancel <-chan struct{}, timeout 
 	return runtime.Value{}, false, false, nil
 }
 
-// lenFn: channel.len(ch) -> int. The number of values currently buffered (Go
-// len(ch)).
-func lenFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("channel.len expects 1 argument (channel), got %d", len(args))
+// sizeFn: channel.size(ch) -> int, the values waiting in the buffer: a
+// container's item count is `size`, as heap.size and ringbuffer.size are
+// (conventions.md). `channel.len` is the deprecated old name.
+func sizeFn(name string) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 1 {
+			return runtime.Null(), fmt.Errorf("%s expects 1 argument (channel), got %d", name, len(args))
+		}
+		state, err := extractChannel(name, args[0])
+		if err != nil {
+			return runtime.Null(), err
+		}
+		return runtime.IntVal(int64(len(state.Ch))), nil
 	}
-	state, err := extractChannel("channel.len", args[0])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return runtime.IntVal(int64(len(state.Ch))), nil
 }
 
 // capacityFn: channel.capacity(ch) -> int. The channel's buffer capacity (0 =

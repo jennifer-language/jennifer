@@ -917,7 +917,7 @@ func feedKey(keys as channel of Key, k as Key) {
  * @return {bool} true if a key is buffered
  */
 export func hasKey(input as Input) as bool {
-    return channel.len($input.keys) > 0;
+    return channel.size($input.keys) > 0;
 }
 
 /**
@@ -927,7 +927,7 @@ export func hasKey(input as Input) as bool {
  * @return {Key} the next key, or `Key{name: "none", char: ""}` when none is ready
  */
 export func pollKey(input as Input) as Key {
-    if (channel.len($input.keys) > 0) {
+    if (channel.size($input.keys) > 0) {
         return channel.recv($input.keys);
     }
     return Key{name: "none", char: ""};

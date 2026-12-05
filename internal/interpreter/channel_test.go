@@ -70,7 +70,7 @@ use channel;
 def ch as channel of string init channel.make(3);
 channel.send($ch, "a");
 channel.send($ch, "b");
-io.printf("len=%d cap=%d %s%s\n", channel.len($ch), channel.capacity($ch), channel.recv($ch), channel.recv($ch));
+io.printf("len=%d cap=%d %s%s\n", channel.size($ch), channel.capacity($ch), channel.recv($ch), channel.recv($ch));
 `)
 	if err != nil {
 		t.Fatalf("run: %v", err)

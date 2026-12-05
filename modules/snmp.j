@@ -516,7 +516,7 @@ export func serve(a as Agent, address as string) as null {
 export func serveOn(a as Agent, socket as net.UDPSocket, stop as channel of bool) as null {
     def mib as Mib init indexMib($a.bindings);
     while (true) {
-        if (channel.len($stop) > 0) {
+        if (channel.size($stop) > 0) {
             return;
         }
         # Bound the wait so the loop periodically re-checks the shutdown channel;
