@@ -18,11 +18,12 @@ recorded in [design-decisions.md](design-decisions.md) and named here.
 | Rule | Example | Checked by |
 |---|---|---|
 | Functions and parameters are `camelCase`, constants `UPPER_SNAKE`, types `CamelCase`; no other underscores. | `readSecretBytes`, `MAX_RETRIES`, `HttpError` | the parser |
-| No name spelled like a keyword, even where `alias.name` would parse. Eleven core names are recorded exceptions (`lists.map`, `json.map`, `fs.list`, ...; see [design-decisions](design-decisions.md#core-names-spelled-like-a-keyword)). | `bitAnd`, `listObjects`, not `and`, `list` | survey |
+| No name spelled like a keyword, even where `alias.name` would parse. Fifteen core names are recorded exceptions (`lists.map`, `json.map`, `fs.list`, ...; see [design-decisions](design-decisions.md#core-names-spelled-like-a-keyword)). | `bitAnd`, `listObjects`, not `and`, `list` | survey |
 | A predicate starts with `is` or `has` and returns `bool`; nothing else does. | `fs.isFile`, `maps.has` | survey |
 | A variant that takes more control is the base name plus `With`, taking one options struct, last; the base form is exactly `xWith` with zero options. Tuning parameters go in that struct, not in trailing optional arguments. A variant that takes other data is named for it (`attributedNode`, `buildBoundary`). `lists.sortWith` (a comparator) is a [recorded exception](design-decisions.md#listssortwith-takes-a-comparator-not-options). | `connect` / `connectWith(addr, Options)` | survey |
 | A variant that returns or takes `bytes` instead of `string` is the base name plus `Bytes` (or a `String` / `Bytes` pair). | `fetch` / `fetchBytes`, `readString` / `readBytes` | review |
 | A quantity carries its unit in its name: durations in milliseconds as `...Ms`; seconds as `...Sec` only where the protocol counts seconds; sizes as `...Bytes`. Never a bare `timeout`. A value typed `time.Duration` carries its unit in the type. | `timeoutMs`, `ttlSec`, `maxBytes` | survey |
+| A count has one name per kind of value: `len(x)` (the language construct) for a string, list, map or bytes; `LIB.length(v[, ptr])` for the children of a document node; `LIB.size(c)` for the items a container holds now, with `capacity` its limit. No library adds a `length` for a language type. | `len($xs)`, `json.length($doc, "/items")`, `heap.size($h)`, `channel.size($ch)` / `channel.capacity($ch)` | review |
 | An option that weakens security says so: `allowInsecure...` for a flag, `skipVerify` for TLS certificate checks, and nothing shorter. | `allowInsecureAuth`, `allowInsecureHttp`, `TLSOptions.skipVerify` | survey |
 
 ## Arguments and values
