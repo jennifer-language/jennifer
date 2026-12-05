@@ -282,3 +282,58 @@ func TestNewArguments(t *testing.T) {
 		t.Errorf("size of an int: %v", err)
 	}
 }
+
+// TestMaxOrder: order "max" takes the largest key first, for string keys
+// too (which a negated key cannot do); equal keys still leave in push order.
+// "min" and "" are heap.new.
+func TestMaxOrder(t *testing.T) {
+	got := run(t, taskDecl+`
+func word(s as string) as string {
+    return $s;
+}
+def q as heap.Heap init heap.newWith(priorityOf, heap.Options{order: "max"});
+heap.push($q, Job{priority: 3, name: "c"});
+heap.push($q, Job{priority: 5, name: "e1"});
+heap.push($q, Job{priority: 1, name: "a"});
+heap.push($q, Job{priority: 5, name: "e2"});
+def p as Job init heap.peek($q);
+io.printf("peek %s: ", $p.name);
+while (heap.size($q) > 0) {
+    def j as Job init heap.pop($q);
+    io.printf("%s ", $j.name);
+}
+def w as heap.Heap init heap.newWith(word, heap.Options{order: "max"});
+for (def s in ["fig", "pear", "apple"]) {
+    heap.push($w, $s);
+}
+def top as string init heap.pop($w);
+io.printf("| %s", $top);
+for (def order in ["", "min"]) {
+    def m as heap.Heap init heap.newWith(word, heap.Options{order: $order});
+    for (def s in ["fig", "pear", "apple"]) {
+        heap.push($m, $s);
+    }
+    def low as string init heap.pop($m);
+    io.printf(" | %s", $low);
+}
+io.printf("\n");
+`)
+	expect(t, got, "peek e1: e1 e2 c a | pear | apple | apple\n")
+}
+
+// TestNewWithErrors: an unknown order, a missing func and a wrong options
+// value are errors before any heap exists.
+func TestNewWithErrors(t *testing.T) {
+	got := run(t, `
+use io;
+use heap;
+func id(x as int) as int {
+    return $x;
+}
+try { heap.newWith(id, heap.Options{order: "desc"}); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
+`)
+	expect(t, got, "runtime: heap.newWith: order \"desc\" is not \"min\" or \"max\"\n")
+	if _, err := newWithFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(2)}); err == nil || !strings.Contains(err.Error(), "must be a func") {
+		t.Errorf("int key function: %v", err)
+	}
+}

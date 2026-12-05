@@ -3,7 +3,7 @@
 
 /**
  * A priority queue with `heap`: jobs leave by priority, equal priorities in
- * the order they arrived, and a negated key turns it into a largest-first
+ * the order they arrived, and order "max" turns it into a largest-first
  * queue. Workers spawned as tasks push into the same heap.
  * @module heap
  */
@@ -21,8 +21,8 @@ func priorityOf(j as Job) as int {
     return $j.priority;
 }
 
-func negated(n as int) as int {
-    return 0 - $n;
+func identity(n as int) as int {
+    return $n;
 }
 
 def jobs as heap.Heap init heap.new(priorityOf);
@@ -40,8 +40,8 @@ while (heap.size($jobs) > 0) {
     io.printf("  %d %s\n", $j.priority, $j.name);
 }
 
-# Largest first: negate the key.
-def scores as heap.Heap init heap.new(negated);
+# Largest first: order "max".
+def scores as heap.Heap init heap.newWith(identity, heap.Options{order: "max"});
 for (def s in [42, 7, 99, 13]) {
     heap.push($scores, $s);
 }

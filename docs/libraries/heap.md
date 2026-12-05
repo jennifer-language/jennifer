@@ -33,6 +33,7 @@ while (heap.size($q) > 0) {
 | Call | Returns | Notes |
 | --- | --- | --- |
 | `heap.new(keyFn)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. |
+| `heap.newWith(keyFn, opts)` | `heap.Heap` | An empty heap with `heap.Options{order}`: `""` or `"min"` (the smallest key first, as `new`), `"max"` (the largest first). |
 | `heap.push(h, x)` | `null` | Adds a copy of `x`. Calls `keyFn` once. |
 | `heap.pop(h)` | the element | Removes and returns the element with the smallest key. |
 | `heap.peek(h)` | the element | A copy of the element `pop` would return, left in the heap. |
@@ -42,8 +43,9 @@ while (heap.size($q) > 0) {
 
 - **Smallest key first.** Keys compare as `lists.sortBy` compares them: `int`
   and `float` together and exactly, strings by byte, `false` before `true`.
-  For the largest first, negate a number key (`return 0 - $j.priority;`).
-- **Ties leave in push order.** Two elements with equal keys come out in the
+  `heap.newWith(keyFn, heap.Options{order: "max"})` takes the largest key
+  first, for any key kind.
+- **Ties leave in push order,** in a max heap too. Two elements with equal keys come out in the
   order they went in, so a heap keyed by priority alone is also first in,
   first out within a priority.
 - **One kind of key per heap.** The first push fixes it (a number, a string
@@ -77,7 +79,7 @@ error. Initialise it with `heap.new`.
 | Kind | Raised for |
 | --- | --- |
 | `"limit"` | `push` past `limits.MaxRangeElements` elements (16,777,216; 1,048,576 on `jennifer-tiny`) |
-| `"runtime"` | `pop` / `peek` on an empty heap; a key that is not an `int`, `float`, `string` or `bool`, or of another kind than the heap's keys; a `heap.Heap` that `heap.new` did not make; a wrong argument |
+| `"runtime"` | an `order` other than `""`, `"min"`, `"max"`; `pop` / `peek` on an empty heap; a key that is not an `int`, `float`, `string` or `bool`, or of another kind than the heap's keys; a `heap.Heap` that `heap.new` did not make; a wrong argument |
 
 An error the key function throws reaches the caller of `push` unchanged, and
 nothing is pushed.
