@@ -14,7 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // answerWithDirFile answers a serveDir request with the file at
@@ -33,7 +33,7 @@ func answerWithDirFile(rs *reqState, root, full string, etag bool) (Value, error
 	if rs.responded {
 		err := answeredErr("", rs)
 		rs.mu.Unlock()
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.responded = true
 	rs.useServeFile = true
@@ -42,7 +42,7 @@ func answerWithDirFile(rs *reqState, root, full string, etag bool) (Value, error
 	rs.serveEtag = etag
 	rs.mu.Unlock()
 	close(rs.done)
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // containedFS opens files beneath one directory and never outside it. Every open

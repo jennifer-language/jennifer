@@ -28,7 +28,7 @@ import (
 	"os"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // tempArgs parses the trailing-optional (dir, prefix, suffix) string arguments,
@@ -39,7 +39,7 @@ func tempArgs(fnName string, args []Value, maxN int) (dir, prefix, suffix string
 	}
 	parts := make([]string, maxN)
 	for i := 0; i < len(args); i++ {
-		if args[i].Kind != interpreter.KindString {
+		if args[i].Kind != runtime.KindString {
 			return "", "", "", fmt.Errorf("%s: argument %d must be string, got %s", fnName, i+1, args[i].Kind)
 		}
 		parts[i] = args[i].Str()
@@ -76,33 +76,33 @@ func checkNameComponent(fnName, role, s string) error {
 // makeTempFileFn implements fs.makeTempFile([dir[, prefix[, suffix]]]) -> path.
 // The file is created empty and closed; the caller writes it with the ordinary
 // path-based verbs and removes it with fs.remove.
-func makeTempFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func makeTempFileFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	dir, prefix, suffix, err := tempArgs("fs.makeTempFile", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// os.CreateTemp treats dir == "" as os.TempDir() and substitutes the random
 	// string for the "*" between prefix and suffix.
 	f, cerr := os.CreateTemp(dir, prefix+"*"+suffix)
 	if cerr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.makeTempFile: %v", cerr)
+		return runtime.Null(), fmt.Errorf("fs.makeTempFile: %v", cerr)
 	}
 	name := f.Name()
 	if clErr := f.Close(); clErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.makeTempFile: %s: %s", name, osErr(clErr, name))
+		return runtime.Null(), fmt.Errorf("fs.makeTempFile: %s: %s", name, osErr(clErr, name))
 	}
-	return interpreter.StringVal(name), nil
+	return runtime.StringVal(name), nil
 }
 
 // makeTempDirFn implements fs.makeTempDir([dir[, prefix]]) -> path.
-func makeTempDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func makeTempDirFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	dir, prefix, _, err := tempArgs("fs.makeTempDir", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, mkErr := os.MkdirTemp(dir, prefix+"*")
 	if mkErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.makeTempDir: %v", mkErr)
+		return runtime.Null(), fmt.Errorf("fs.makeTempDir: %v", mkErr)
 	}
-	return interpreter.StringVal(path), nil
+	return runtime.StringVal(path), nil
 }

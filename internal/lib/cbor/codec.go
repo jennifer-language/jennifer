@@ -60,6 +60,7 @@ type decoder struct {
 	nodes    int
 	maxDepth int
 	maxNodes int
+	reserve  int // slots left to preallocate; see room
 }
 
 // head is one initial byte plus its argument. indef is set for additional
@@ -84,7 +85,7 @@ func (d *decoder) capAt(at int, format string, a ...any) *codecError {
 
 // decodeAll decodes b as exactly one data item.
 func decodeAll(b []byte, caps doctree.DecodeCaps) (node, *codecError) {
-	d := &decoder{b: b, maxDepth: caps.Depth, maxNodes: caps.Nodes}
+	d := &decoder{b: b, maxDepth: caps.Depth, maxNodes: caps.Nodes, reserve: len(b)}
 	if len(b) == 0 {
 		return node{}, d.errAt(0, "empty input")
 	}
@@ -249,6 +250,20 @@ func (d *decoder) chunk(h head) ([]byte, *codecError) {
 	return b, nil
 }
 
+// room is the capacity to preallocate for a container declaring n items or
+// members. Each one takes at least one input byte, so the declared counts of
+// a valid document add up to less than its length: every container shares one
+// budget of len(input) slots. Nested headers that each claim the rest of the
+// input pass the per-level checks, but only the first gets its reservation;
+// the others grow as their items are read.
+func (d *decoder) room(n uint64) int {
+	if n > uint64(d.reserve) {
+		n = uint64(d.reserve)
+	}
+	d.reserve -= int(n)
+	return int(n)
+}
+
 // push enters a container, checking the nesting cap.
 func (d *decoder) push(at int) *codecError {
 	if d.depth >= d.maxDepth {
@@ -289,13 +304,13 @@ func (d *decoder) array(h head) (node, *codecError) {
 	if h.arg > uint64(d.maxNodes-d.nodes) {
 		return node{}, d.capAt(h.at, "document exceeds the %d-node limit", d.maxNodes)
 	}
-	elems := make([]node, h.arg)
-	for i := range elems {
+	elems := make([]node, 0, d.room(h.arg))
+	for i := uint64(0); i < h.arg; i++ {
 		e, err := d.item()
 		if err != nil {
 			return node{}, err
 		}
-		elems[i] = e
+		elems = append(elems, e)
 	}
 	return doctree.List(elems), nil
 }
@@ -353,9 +368,10 @@ func (d *decoder) mapItem(h head) (node, *codecError) {
 		if h.arg > uint64(d.maxNodes-d.nodes) {
 			return node{}, d.capAt(h.at, "document exceeds the %d-node limit", d.maxNodes)
 		}
-		elems = make([]node, 0, h.arg)
-		ks.keys = make([]string, 0, h.arg)
-		ks.ikeys = make([]bool, 0, h.arg)
+		n := d.room(h.arg)
+		elems = make([]node, 0, n)
+		ks.keys = make([]string, 0, n)
+		ks.ikeys = make([]bool, 0, n)
 	}
 	for i := uint64(0); h.indef || i < h.arg; i++ {
 		if h.indef && d.isBreak() {

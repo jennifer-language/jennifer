@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 const (
@@ -17,9 +17,9 @@ const (
 	dcNS   = "http://purl.org/dc/elements/1.1/"
 )
 
-func sval(s string) interpreter.Value { return interpreter.StringVal(s) }
+func sval(s string) runtime.Value { return runtime.StringVal(s) }
 
-func call(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func call(t *testing.T, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
 	v, err := fn(noCtx, args)
 	if err != nil {
@@ -28,18 +28,18 @@ func call(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) inter
 	return v
 }
 
-func nsMap(kv ...string) interpreter.Value {
-	var entries []interpreter.MapEntry
+func nsMap(kv ...string) runtime.Value {
+	var entries []runtime.MapEntry
 	for i := 0; i < len(kv); i += 2 {
-		entries = append(entries, interpreter.MapEntry{Key: sval(kv[i]), Value: sval(kv[i+1])})
+		entries = append(entries, runtime.MapEntry{Key: sval(kv[i]), Value: sval(kv[i+1])})
 	}
 	str := parser.PrimitiveType(parser.TypeString)
-	return interpreter.MapVal(str, str, entries)
+	return runtime.MapVal(str, str, entries)
 }
 
-func encoded(t *testing.T, v interpreter.Value) string {
+func encoded(t *testing.T, v runtime.Value) string {
 	t.Helper()
-	return call(t, func(_ interpreter.BuiltinCtx, a []interpreter.Value) (interpreter.Value, error) {
+	return call(t, func(_ runtime.BuiltinCtx, a []runtime.Value) (runtime.Value, error) {
 		return encodeFn(a, false)
 	}, v).Str()
 }
@@ -94,7 +94,7 @@ func TestLookupPrefixOnSubtree(t *testing.T) {
 			t.Errorf("lookupPrefix(%q) = %q, want %q", prefix, got, want)
 		}
 	}
-	if _, err := lookupPrefixFn(noCtx, []interpreter.Value{sub, sval("zz")}); err == nil {
+	if _, err := lookupPrefixFn(noCtx, []runtime.Value{sub, sval("zz")}); err == nil {
 		t.Error("an unbound prefix should error")
 	}
 	if got := call(t, lookupPrefixFn, mustDecode(t, `<a/>`), sval("")).Str(); got != "" {
@@ -146,7 +146,7 @@ func TestPathPrefixMap(t *testing.T) {
 	plain := mustDecode(t, `<kml xmlns="`+kmlNS+`"><Document><Placemark/><Placemark/></Document></kml>`)
 	prefixed := mustDecode(t, `<k:kml xmlns:k="`+kmlNS+`"><k:Document><k:Placemark/><k:Placemark/></k:Document></k:kml>`)
 	m := nsMap("g", kmlNS)
-	for name, doc := range map[string]interpreter.Value{"default": plain, "prefixed": prefixed} {
+	for name, doc := range map[string]runtime.Value{"default": plain, "prefixed": prefixed} {
 		got := call(t, findAllFn, doc, sval("g:Document/g:Placemark"), m)
 		if len(got.List()) != 2 {
 			t.Errorf("%s: g:Document/g:Placemark = %d, want 2", name, len(got.List()))
@@ -172,13 +172,13 @@ func TestPathPrefixMap(t *testing.T) {
 	if !call(t, hasFn, plain, sval("Document"), nsMap("", kmlNS)).Bool() {
 		t.Error(`a "" entry should give unprefixed steps that namespace`)
 	}
-	if _, err := findAllFn(noCtx, []interpreter.Value{plain, sval("x:Document"), m}); err == nil {
+	if _, err := findAllFn(noCtx, []runtime.Value{plain, sval("x:Document"), m}); err == nil {
 		t.Error("a prefix missing from the map should error")
 	}
-	if _, err := findAllFn(noCtx, []interpreter.Value{plain, sval("*:"), m}); err == nil {
+	if _, err := findAllFn(noCtx, []runtime.Value{plain, sval("*:"), m}); err == nil {
 		t.Error("*: with no local name should error")
 	}
-	if _, err := findAllFn(noCtx, []interpreter.Value{plain, sval("Document"), sval("not a map")}); err == nil {
+	if _, err := findAllFn(noCtx, []runtime.Value{plain, sval("Document"), sval("not a map")}); err == nil {
 		t.Error("a non-map namespace argument should error")
 	}
 }
@@ -244,16 +244,16 @@ func TestBuildNamespaces(t *testing.T) {
 		t.Errorf("setAttrNS replace: value %q, %d attrs", got, len(call(t, attrsFn, el).List()))
 	}
 	for _, bad := range [][]string{{"", "p:a"}, {"urn:x", "xmlns:a"}, {"urn:x", "a:b:c"}, {"urn:x", "xml:a"}, {xmlNamespace, "a"}} {
-		if _, err := elementNSFn(noCtx, []interpreter.Value{sval(bad[0]), sval(bad[1])}); err == nil {
+		if _, err := elementNSFn(noCtx, []runtime.Value{sval(bad[0]), sval(bad[1])}); err == nil {
 			t.Errorf("elementNS(%q, %q) should be refused", bad[0], bad[1])
 		}
 	}
-	if _, err := setAttrNSFn(noCtx, []interpreter.Value{creator, sval("urn:x"), sval("a"), sval("1")}); err == nil {
+	if _, err := setAttrNSFn(noCtx, []runtime.Value{creator, sval("urn:x"), sval("a"), sval("1")}); err == nil {
 		t.Error("a namespaced attribute without a prefix should be refused")
 	}
 	// Two namespaces on one prefix of one element cannot be encoded.
 	clash := call(t, setAttrNSFn, call(t, elementNSFn, sval("urn:1"), sval("p:a")), sval("urn:2"), sval("p:x"), sval("1"))
-	if _, err := encodeFn([]interpreter.Value{clash}, false); err == nil {
+	if _, err := encodeFn([]runtime.Value{clash}, false); err == nil {
 		t.Error("prefix bound to two namespaces on one element should not encode")
 	}
 }

@@ -8,23 +8,23 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func strList(keys ...string) interpreter.Value {
-	out := make([]interpreter.Value, len(keys))
+func strList(keys ...string) runtime.Value {
+	out := make([]runtime.Value, len(keys))
 	for i, k := range keys {
-		out[i] = interpreter.StringVal(k)
+		out[i] = runtime.StringVal(k)
 	}
-	return interpreter.GenericListVal(out)
+	return runtime.GenericListVal(out)
 }
 
 // TestWithout: removes every listed key, keeps the others in order, leaves
 // the source intact; a duplicate key is removed once.
 func TestWithout(t *testing.T) {
-	m := mapOf(interpreter.StringVal("a"), interpreter.IntVal(1), interpreter.StringVal("b"), interpreter.IntVal(2),
-		interpreter.StringVal("c"), interpreter.IntVal(3), interpreter.StringVal("d"), interpreter.IntVal(4))
-	out, err := withoutFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, strList("c", "a", "c")})
+	m := mapOf(runtime.StringVal("a"), runtime.IntVal(1), runtime.StringVal("b"), runtime.IntVal(2),
+		runtime.StringVal("c"), runtime.IntVal(3), runtime.StringVal("d"), runtime.IntVal(4))
+	out, err := withoutFn(runtime.BuiltinCtx{}, []runtime.Value{m, strList("c", "a", "c")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,14 +34,14 @@ func TestWithout(t *testing.T) {
 	if len(m.Map()) != 4 {
 		t.Fatalf("source changed: %s", m.Display())
 	}
-	if out.LookupKey(interpreter.StringVal("d")) != 1 || out.LookupKey(interpreter.StringVal("a")) >= 0 {
+	if out.LookupKey(runtime.StringVal("d")) != 1 || out.LookupKey(runtime.StringVal("a")) >= 0 {
 		t.Fatalf("lookups on result")
 	}
-	empty, err := withoutFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, strList()})
+	empty, err := withoutFn(runtime.BuiltinCtx{}, []runtime.Value{m, strList()})
 	if err != nil || len(empty.Map()) != 4 {
 		t.Fatalf("no keys: %v %v", empty.Display(), err)
 	}
-	all, err := withoutFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, strList("a", "b", "c", "d")})
+	all, err := withoutFn(runtime.BuiltinCtx{}, []runtime.Value{m, strList("a", "b", "c", "d")})
 	if err != nil || len(all.Map()) != 0 {
 		t.Fatalf("all keys: %v %v", all.Display(), err)
 	}
@@ -50,18 +50,18 @@ func TestWithout(t *testing.T) {
 // TestWithoutErrors: a missing key, a non-map or non-list argument and a
 // wrong argument count are errors.
 func TestWithoutErrors(t *testing.T) {
-	m := mapOf(interpreter.StringVal("a"), interpreter.IntVal(1))
+	m := mapOf(runtime.StringVal("a"), runtime.IntVal(1))
 	cases := []struct {
-		args []interpreter.Value
+		args []runtime.Value
 		msg  string
 	}{
-		{[]interpreter.Value{m, strList("a", "zz")}, "maps.without: map has no entry for key zz"},
-		{[]interpreter.Value{interpreter.IntVal(1), strList("a")}, "maps.without: first argument must be a map"},
-		{[]interpreter.Value{m, interpreter.StringVal("a")}, "maps.without: second argument must be a list"},
-		{[]interpreter.Value{m}, "maps.without expects 2 arguments"},
+		{[]runtime.Value{m, strList("a", "zz")}, "maps.without: map has no entry for key zz"},
+		{[]runtime.Value{runtime.IntVal(1), strList("a")}, "maps.without: first argument must be a map"},
+		{[]runtime.Value{m, runtime.StringVal("a")}, "maps.without: second argument must be a list"},
+		{[]runtime.Value{m}, "maps.without expects 2 arguments"},
 	}
 	for i, c := range cases {
-		if _, err := withoutFn(interpreter.BuiltinCtx{}, c.args); err == nil || !strings.HasPrefix(err.Error(), c.msg) {
+		if _, err := withoutFn(runtime.BuiltinCtx{}, c.args); err == nil || !strings.HasPrefix(err.Error(), c.msg) {
 			t.Errorf("case %d: got %v, want %q", i, err, c.msg)
 		}
 	}
@@ -77,10 +77,10 @@ func TestWithoutSingleCopy(t *testing.T) {
 		keys[i] = fmt.Sprintf("k%d", i*20)
 	}
 	kl := strList(keys...)
-	var out interpreter.Value
+	var out runtime.Value
 	allocs := testing.AllocsPerRun(5, func() {
 		var err error
-		if out, err = withoutFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, kl}); err != nil {
+		if out, err = withoutFn(runtime.BuiltinCtx{}, []runtime.Value{m, kl}); err != nil {
 			t.Fatal(err)
 		}
 	})

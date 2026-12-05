@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestEncodeSizeCapIsKindLimit: an encoding past the size cap, or one whose
@@ -18,7 +18,7 @@ func TestEncodeSizeCapIsKindLimit(t *testing.T) {
 	for _, doublings := range []int{30, 64} {
 		v := mustBuild(t, nullFn)
 		for i := 0; i < doublings; i++ {
-			v = mustBuild(t, sequenceFn, interpreter.ListVal(childListType, []interpreter.Value{v, v}))
+			v = mustBuild(t, sequenceFn, runtime.ListVal(childListType, []runtime.Value{v, v}))
 		}
 		if _, err := call(encodeFn, v); !errors.As(err, &ce) {
 			t.Errorf("%d doublings: %T %v, want a limits.CapError", doublings, err, err)

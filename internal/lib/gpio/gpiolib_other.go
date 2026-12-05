@@ -12,11 +12,11 @@ package gpiolib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func unavailable(fn string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: the gpiochip character device is Linux-only; use the default `jennifer` binary on Linux", fn)
+	return runtime.Null(), fmt.Errorf("%s: the gpiochip character device is Linux-only; use the default `jennifer` binary on Linux", fn)
 }
 
 // ResetForTest is a no-op where no state exists.
@@ -24,10 +24,10 @@ func ResetForTest() {}
 
 // verb is a line verb's stub: the argument count is checked as on Linux, so
 // a removed pin-only call reads the same everywhere.
-func verb(fn, arity string) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func verb(fn, arity string) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		if err := checkArity(fn, args, arity); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return unavailable(fn)
 	}
@@ -40,5 +40,5 @@ var (
 	releaseFn = verb("gpio.release", releaseArity)
 )
 
-func openFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("gpio.open") }
-func closeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("gpio.close") }
+func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("gpio.open") }
+func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("gpio.close") }

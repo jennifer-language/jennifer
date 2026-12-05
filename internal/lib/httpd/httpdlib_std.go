@@ -39,9 +39,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/memlimit"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/tlsconf"
 	"jennifer-lang.dev/jennifer/internal/unixsock"
 )
@@ -383,7 +383,7 @@ func resolveServer(fnName string, id int64) (*serverState, error) {
 		if id == 0 {
 			return nil, fmt.Errorf("%s: httpd.Server is unset (a zero value, not one httpd.listen returned)", fnName)
 		}
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: httpd.Server id %d is not running (already shut down, or never started)", fnName, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: httpd.Server id %d is not running (already shut down, or never started)", fnName, id))
 	}
 	return st, nil
 }
@@ -416,7 +416,7 @@ func resolveReq(fnName string, id int64) (*reqState, error) {
 		if timedOut[id] {
 			return nil, lateReplyErr(fnName)
 		}
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: httpd.Request id %d is not open (already responded, or never accepted)", fnName, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: httpd.Request id %d is not open (already responded, or never accepted)", fnName, id))
 	}
 	return rs, nil
 }
@@ -431,9 +431,9 @@ const lateReplyMsg = "request was already answered with 503 by the server, becau
 // closed to the program, so web tells it apart by kind, not by the text.
 func lateReplyErr(fnName string) error {
 	if fnName == "" {
-		return interpreter.KindedError("closed", lateReplyMsg)
+		return runtime.KindedError("closed", lateReplyMsg)
 	}
-	return interpreter.KindedError("closed", fnName+": "+lateReplyMsg)
+	return runtime.KindedError("closed", fnName+": "+lateReplyMsg)
 }
 
 // markTimedOut records that the engine answered id itself after the respond
@@ -458,22 +458,22 @@ func answeredErr(fnName string, rs *reqState) error {
 	}
 	msg := "request already answered"
 	if fnName == "" {
-		return interpreter.KindedError("closed", msg)
+		return runtime.KindedError("closed", msg)
 	}
-	return interpreter.KindedError("closed", fnName+": "+msg)
+	return runtime.KindedError("closed", fnName+": "+msg)
 }
 
 // timedOutFn implements httpd.timedOut(req) -> bool: whether the engine itself
 // answered the request with 503 because the program did not respond within the
 // respond timeout. A handler (or web's dispatcher) uses it to tell "my reply came
 // too late" from a real failure.
-func timedOutFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func timedOutFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.timedOut expects 1 argument (request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.timedOut expects 1 argument (request), got %d", len(args))
 	}
 	id, err := extractID("httpd.timedOut", "Request", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	reqsMu.Lock()
 	rs, ok := reqStates[id]
@@ -484,30 +484,30 @@ func timedOutFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		marked = marked || rs.timedOut
 		rs.mu.Unlock()
 	}
-	return interpreter.BoolVal(marked), nil
+	return runtime.BoolVal(marked), nil
 }
 
 // isOpenFn implements httpd.isOpen(req) -> bool: whether the request is still
 // waiting for its answer. false once the program has responded, the engine has
 // answered it after the respond timeout, or the server shut down - so a slow
 // handler can check before doing work whose reply could no longer be sent.
-func isOpenFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func isOpenFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.isOpen expects 1 argument (request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.isOpen expects 1 argument (request), got %d", len(args))
 	}
 	id, err := extractID("httpd.isOpen", "Request", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	reqsMu.Lock()
 	rs, ok := reqStates[id]
 	reqsMu.Unlock()
 	if !ok {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	return interpreter.BoolVal(!rs.responded), nil
+	return runtime.BoolVal(!rs.responded), nil
 }
 
 // -------- handler --------
@@ -910,22 +910,22 @@ func resolveServerLimits(maxBody, inFlight int64) (int64, int, error) {
 // per-server: several servers in one process share that RAM, so size the budget
 // for their combined worst case. Floored at one default body so it can't be set
 // to a value that rejects every listenWith.
-func setMaxBufferBudgetFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setMaxBufferBudgetFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudget expects 1 argument (bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudget expects 1 argument (bytes), got %d", len(args))
 	}
 	n, err := takeIntArg("httpd.setMaxBufferBudget", args, 0, "bytes")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n < minBufferBudget {
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudget: budget %d is below the %d MiB floor (one default-sized request body)", n, minBufferBudget>>20)
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudget: budget %d is below the %d MiB floor (one default-sized request body)", n, minBufferBudget>>20)
 	}
 	if n > maxBufferBudget {
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudget: budget %d exceeds the %d TiB sanity ceiling (larger than any real machine - check the value)", n, maxBufferBudget>>40)
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudget: budget %d exceeds the %d TiB sanity ceiling (larger than any real machine - check the value)", n, maxBufferBudget>>40)
 	}
 	bufferBudget.Store(n)
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // setMaxBufferBudgetFromRAMFn is the OPT-IN, cgroup-aware convenience: it sizes
@@ -936,29 +936,29 @@ func setMaxBufferBudgetFn(_ interpreter.BuiltinCtx, args []Value) (Value, error)
 // plain httpd.listen keeps the fixed default - and errors (rather than guessing)
 // on a host where the limit cannot be determined, pointing at the explicit
 // setter. Floored at one default body via budgetFromLimit.
-func setMaxBufferBudgetFromRAMFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setMaxBufferBudgetFromRAMFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM expects 1 argument (fraction in (0, 1]), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM expects 1 argument (fraction in (0, 1]), got %d", len(args))
 	}
 	var frac float64
 	switch args[0].Kind {
-	case interpreter.KindFloat:
+	case runtime.KindFloat:
 		frac = args[0].Float()
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		frac = float64(args[0].Int())
 	default:
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM: fraction must be a float in (0, 1], got %s", args[0].Kind)
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM: fraction must be a float in (0, 1], got %s", args[0].Kind)
 	}
 	if !(frac > 0 && frac <= 1.0) {
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM: fraction must be > 0 and <= 1.0, got %v", frac)
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM: fraction must be > 0 and <= 1.0, got %v", frac)
 	}
 	limit, err := memlimit.Detect()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM: %v; set an explicit budget with httpd.setMaxBufferBudget instead", err)
+		return runtime.Null(), fmt.Errorf("httpd.setMaxBufferBudgetFromRAM: %v; set an explicit budget with httpd.setMaxBufferBudget instead", err)
 	}
 	budget := budgetFromLimit(limit, frac)
 	bufferBudget.Store(budget)
-	return interpreter.IntVal(budget), nil
+	return runtime.IntVal(budget), nil
 }
 
 // doListen opens the listener for addr: TCP, or a unix: socket through
@@ -986,58 +986,58 @@ func doListen(fnName, addr string) (net.Listener, error) {
 // openServer opens a plaintext server on addr with the given resolved limits.
 func openServer(fnName, addr string, lim serverLimits) (Value, error) {
 	if serverCount() >= maxServers {
-		return interpreter.Null(), limits.Capf("%s: too many open servers (limit %d); each httpd.listen needs a matching httpd.shutdown", fnName, maxServers)
+		return runtime.Null(), limits.Capf("%s: too many open servers (limit %d); each httpd.listen needs a matching httpd.shutdown", fnName, maxServers)
 	}
 	ln, err := doListen(fnName, addr)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	st := newServer(ln, lim)
 	go func() { _ = st.srv.Serve(ln) }()
 	return makeServer(registerServer(st)), nil
 }
 
-func listenFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func listenFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.listen expects 1 argument (address), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.listen expects 1 argument (address), got %d", len(args))
 	}
 	addr, err := takeStringArg("httpd.listen", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return openServer("httpd.listen", addr, defaultLimits())
 }
 
 // listenWithFn is httpd.listen with an explicit httpd.Options; a 0 field
 // selects that limit's default, and certPem + keyPem serve TLS.
-func listenWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func listenWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.listenWith expects 2 arguments (address, httpd.Options), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.listenWith expects 2 arguments (address, httpd.Options), got %d", len(args))
 	}
 	addr, err := takeStringArg("httpd.listenWith", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o, err := takeOptionsArg("httpd.listenWith", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	lim, err := resolveLimits(o)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("httpd.listenWith: %v", err)
+		return runtime.Null(), fmt.Errorf("httpd.listenWith: %v", err)
 	}
 	if (len(o.certPem) > 0) != (len(o.keyPem) > 0) {
-		return interpreter.Null(), fmt.Errorf("httpd.listenWith: set both httpd.Options.certPem and keyPem for TLS, or neither")
+		return runtime.Null(), fmt.Errorf("httpd.listenWith: set both httpd.Options.certPem and keyPem for TLS, or neither")
 	}
 	pol, err := tlsconf.Parse(o.minVersion, o.keyExchange)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.%v", err)
+		return runtime.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.%v", err)
 	}
 	if len(o.certPem) > 0 {
 		return openServerTLS("httpd.listenWith", addr, o.certPem, o.keyPem, lim, pol)
 	}
 	if o.minVersion != "" || o.keyExchange != "" {
-		return interpreter.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them empty")
+		return runtime.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them empty")
 	}
 	return openServer("httpd.listenWith", addr, lim)
 }
@@ -1046,15 +1046,15 @@ func listenWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // limits, under the minVersion / keyExchange policy pol.
 func openServerTLS(fnName, addr string, certPEM, keyPEM []byte, lim serverLimits, pol tlsconf.Policy) (Value, error) {
 	if serverCount() >= maxServers {
-		return interpreter.Null(), limits.Capf("%s: too many open servers (limit %d); each httpd.listen needs a matching httpd.shutdown", fnName, maxServers)
+		return runtime.Null(), limits.Capf("%s: too many open servers (limit %d); each httpd.listen needs a matching httpd.shutdown", fnName, maxServers)
 	}
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: bad certificate / key pair: %v", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: bad certificate / key pair: %v", fnName, err)
 	}
 	ln, err := doListen(fnName, addr)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	st := newServer(ln, lim)
 	// Floor at TLS 1.2 (pol may raise it to 1.3): 1.0/1.1 are deprecated
@@ -1091,61 +1091,61 @@ func newServer(ln net.Listener, lim serverLimits) *serverState {
 	return st
 }
 
-func addressFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func addressFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.address expects 1 argument (httpd.Server), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.address expects 1 argument (httpd.Server), got %d", len(args))
 	}
 	id, err := extractID("httpd.address", "Server", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	st, err := resolveServer("httpd.address", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(st.addr), nil
+	return runtime.StringVal(st.addr), nil
 }
 
 // maxInFlightFn implements httpd.maxInFlight(srv): the server's in-flight
 // request limit, so a serve loop can bound its own workers to match.
-func maxInFlightFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func maxInFlightFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.maxInFlight expects 1 argument (httpd.Server), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.maxInFlight expects 1 argument (httpd.Server), got %d", len(args))
 	}
 	id, err := extractID("httpd.maxInFlight", "Server", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	st, err := resolveServer("httpd.maxInFlight", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.IntVal(int64(st.inFlight)), nil
+	return runtime.IntVal(int64(st.inFlight)), nil
 }
 
-func shutdownFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func shutdownFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.shutdown expects 1 argument (httpd.Server), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.shutdown expects 1 argument (httpd.Server), got %d", len(args))
 	}
 	id, err := extractID("httpd.shutdown", "Server", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if id != 0 {
 		serversMu.Lock()
 		_, live := servers[id]
 		serversMu.Unlock()
 		if !live {
-			return interpreter.Null(), nil // a second shutdown does nothing (M29.46)
+			return runtime.Null(), nil // a second shutdown does nothing (M29.46)
 		}
 	}
 	st, err := resolveServer("httpd.shutdown", id)
 	if err != nil {
 		// unset, or shut down by another task in between
 		if id != 0 {
-			return interpreter.Null(), nil
+			return runtime.Null(), nil
 		}
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Answer requests not yet accepted with 503 and wake accept() callers;
 	// accepted requests keep shutdownGrace to be answered and written.
@@ -1168,28 +1168,28 @@ func shutdownFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	serversMu.Lock()
 	delete(servers, id)
 	serversMu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // -------- pull loop --------
 
-func acceptFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func acceptFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.accept expects 1 argument (httpd.Server), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.accept expects 1 argument (httpd.Server), got %d", len(args))
 	}
 	id, err := extractID("httpd.accept", "Server", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	st, err := resolveServer("httpd.accept", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	select {
 	case rs := <-st.reqs:
 		return makeRequest(rs.id), nil
 	case <-st.closing:
-		return interpreter.Null(), interpreter.KindedError("closed", "httpd.accept: server has been shut down")
+		return runtime.Null(), runtime.KindedError("closed", "httpd.accept: server has been shut down")
 	}
 }
 
@@ -1200,9 +1200,9 @@ func acceptFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // values are client-supplied bytes (Go decodes %FF and passes obs-text).
 func reqText(fnName, s string) (Value, error) {
 	if err := limits.CheckUTF8(fnName, s); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // reqField resolves a Request handle to its state for a read accessor.
@@ -1217,68 +1217,68 @@ func reqField(fnName string, args []Value) (*reqState, error) {
 	return resolveReq(fnName, id)
 }
 
-func methodFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func methodFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.method expects 1 argument (httpd.Request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.method expects 1 argument (httpd.Request), got %d", len(args))
 	}
 	rs, err := reqField("httpd.method", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(rs.r.Method), nil
+	return runtime.StringVal(rs.r.Method), nil
 }
 
-func pathFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func pathFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.path expects 1 argument (httpd.Request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.path expects 1 argument (httpd.Request), got %d", len(args))
 	}
 	rs, err := reqField("httpd.path", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return reqText("httpd.path", rs.r.URL.Path)
 }
 
 // rawQueryFn returns the request's query string as sent, without the "?":
 // still percent-encoded, every key and repeat in order.
-func rawQueryFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func rawQueryFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.rawQuery expects 1 argument (httpd.Request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.rawQuery expects 1 argument (httpd.Request), got %d", len(args))
 	}
 	rs, err := reqField("httpd.rawQuery", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return reqText("httpd.rawQuery", rs.r.URL.RawQuery)
 }
 
-func queryFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func queryFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.query expects 2 arguments (httpd.Request, name), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.query expects 2 arguments (httpd.Request, name), got %d", len(args))
 	}
 	rs, err := reqField("httpd.query", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	name, err := takeStringArg("httpd.query", args, 1, "name")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.queryOnce.Do(func() { rs.query = rs.r.URL.Query() })
 	return reqText("httpd.query", rs.query.Get(name))
 }
 
-func headerFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func headerFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.header expects 2 arguments (httpd.Request, name), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.header expects 2 arguments (httpd.Request, name), got %d", len(args))
 	}
 	rs, err := reqField("httpd.header", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	name, err := takeStringArg("httpd.header", args, 1, "name")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Repeated header lines are one value, joined with ", " (RFC 9110 5.3);
 	// Cookie lines with "; " (RFC 9113 8.2.3: HTTP/2 splits the cookies over
@@ -1294,80 +1294,80 @@ func headerFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // hostFn implements `httpd.host(req) -> string`: the Host the client asked
 // for (the request line's authority, else the Host header).
-func hostFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func hostFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.host expects 1 argument (httpd.Request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.host expects 1 argument (httpd.Request), got %d", len(args))
 	}
 	rs, err := reqField("httpd.host", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return reqText("httpd.host", rs.r.Host)
 }
 
-func bodyFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func bodyFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.body expects 1 argument (httpd.Request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.body expects 1 argument (httpd.Request), got %d", len(args))
 	}
 	rs, err := reqField("httpd.body", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]byte, len(rs.body))
 	copy(out, rs.body)
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
-func remoteAddrFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func remoteAddrFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("httpd.remoteAddr expects 1 argument (httpd.Request), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.remoteAddr expects 1 argument (httpd.Request), got %d", len(args))
 	}
 	rs, err := reqField("httpd.remoteAddr", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(rs.r.RemoteAddr), nil
+	return runtime.StringVal(rs.r.RemoteAddr), nil
 }
 
 // -------- response --------
 
-func setHeaderFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setHeaderFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("httpd.setHeader expects 3 arguments (httpd.Request, name, value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.setHeader expects 3 arguments (httpd.Request, name, value), got %d", len(args))
 	}
 	rs, err := reqField("httpd.setHeader", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	name, err := takeStringArg("httpd.setHeader", args, 1, "name")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	value, err := takeStringArg("httpd.setHeader", args, 2, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// net/http drops a header with an invalid name and turns CR / LF in a value
 	// into spaces, both silently; a lost or rewritten Set-Cookie should be an
 	// error the handler sees instead.
 	if !validHeaderName(name) {
-		return interpreter.Null(), fmt.Errorf("httpd.setHeader: invalid header name %q (letters, digits and !#$%%&'*+-.^_`|~ only)", name)
+		return runtime.Null(), fmt.Errorf("httpd.setHeader: invalid header name %q (letters, digits and !#$%%&'*+-.^_`|~ only)", name)
 	}
 	if !validHeaderValue(value) {
-		return interpreter.Null(), fmt.Errorf("httpd.setHeader: header %s value contains a control character (CR, LF, NUL, ...)", name)
+		return runtime.Null(), fmt.Errorf("httpd.setHeader: header %s value contains a control character (CR, LF, NUL, ...)", name)
 	}
 	// The engine frames the response; a Transfer-Encoding of the program's
 	// would describe an encoding the body never gets.
 	if strings.EqualFold(name, "Transfer-Encoding") {
-		return interpreter.Null(), fmt.Errorf("httpd.setHeader: Transfer-Encoding is set by the server, not the program")
+		return runtime.Null(), fmt.Errorf("httpd.setHeader: Transfer-Encoding is set by the server, not the program")
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
 	if rs.responded {
-		return interpreter.Null(), answeredErr("httpd.setHeader", rs)
+		return runtime.Null(), answeredErr("httpd.setHeader", rs)
 	}
 	rs.respHeaders = append(rs.respHeaders, respHeader{key: name, value: value})
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // validHeaderName reports whether s is an RFC 9110 token (a field name).
@@ -1406,21 +1406,21 @@ func validHeaderValue(s string) bool {
 // minting a second token (which would reset the `csrf` cookie and invalidate
 // every form already rendered). Guarded by rs.mu so it is safe if the request
 // is handed to a `spawn`.
-func setRequestValueFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setRequestValueFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("httpd.setRequestValue expects 3 arguments (httpd.Request, key, value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.setRequestValue expects 3 arguments (httpd.Request, key, value), got %d", len(args))
 	}
 	rs, err := reqField("httpd.setRequestValue", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := takeStringArg("httpd.setRequestValue", args, 1, "key")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	value, err := takeStringArg("httpd.setRequestValue", args, 2, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
@@ -1428,7 +1428,7 @@ func setRequestValueFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		rs.scratch = map[string]string{}
 	}
 	rs.scratch[key] = value
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // requestValueFn reads a note set by setRequestValueFn, or "" if none. The
@@ -1436,62 +1436,62 @@ func setRequestValueFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // token, an id) treat "" as "not computed yet", which is all `web.csrfToken`
 // needs; a caller wanting to store a legitimately-empty value should record a
 // separate presence flag.
-func requestValueFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func requestValueFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.requestValue expects 2 arguments (httpd.Request, key), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.requestValue expects 2 arguments (httpd.Request, key), got %d", len(args))
 	}
 	rs, err := reqField("httpd.requestValue", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := takeStringArg("httpd.requestValue", args, 1, "key")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.mu.Lock()
 	defer rs.mu.Unlock()
-	return interpreter.StringVal(rs.scratch[key]), nil
+	return runtime.StringVal(rs.scratch[key]), nil
 }
 
-func respondFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func respondFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("httpd.respond expects 3 arguments (httpd.Request, status, body), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.respond expects 3 arguments (httpd.Request, status, body), got %d", len(args))
 	}
 	rs, err := reqField("httpd.respond", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	status, err := takeIntArg("httpd.respond", args, 1, "status")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// A final response needs a final status. net/http's WriteHeader panics
 	// outside [100, 999], and a 1xx is informational: 101 would claim a
 	// protocol switch that never happens, and any other 1xx is followed by an
 	// implicit 200. Reject them at the boundary as a catchable error.
 	if status < 200 || status > 999 {
-		return interpreter.Null(), fmt.Errorf("httpd.respond: status %d out of range [200, 999] (a 1xx is not a final response)", status)
+		return runtime.Null(), fmt.Errorf("httpd.respond: status %d out of range [200, 999] (a 1xx is not a final response)", status)
 	}
 	body, err := takeBodyArg("httpd.respond", args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.mu.Lock()
 	if rs.responded {
 		err := answeredErr("httpd.respond", rs)
 		rs.mu.Unlock()
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := checkContentLength(rs, int(status), body); err != nil {
 		rs.mu.Unlock()
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.responded = true
 	rs.status = int(status)
 	rs.respBody = body
 	rs.mu.Unlock()
 	close(rs.done)
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // checkContentLength refuses a Content-Length the program set that disagrees
@@ -1558,20 +1558,20 @@ func validEtag(tag string) bool {
 // the 304 (RFC 7232 wants the validator on a 304). `tag` is the app's choice of
 // validator (a content hash, a row version, an mtime), so the engine hashes
 // nothing.
-func etagFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func etagFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.etag expects 2 arguments (httpd.Request, tag), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.etag expects 2 arguments (httpd.Request, tag), got %d", len(args))
 	}
 	rs, err := reqField("httpd.etag", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tag, err := takeStringArg("httpd.etag", args, 1, "tag")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if !validEtag(tag) {
-		return interpreter.Null(), fmt.Errorf("httpd.etag: invalid tag %q (no quote, space or control character)", tag)
+		return runtime.Null(), fmt.Errorf("httpd.etag: invalid tag %q (no quote, space or control character)", tag)
 	}
 	quoted := "\"" + tag + "\""
 	inm := rs.r.Header.Get("If-None-Match")
@@ -1579,7 +1579,7 @@ func etagFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if rs.responded {
 		err := answeredErr("httpd.etag", rs)
 		rs.mu.Unlock()
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Set the validator now, so it is present on whichever response follows.
 	rs.respHeaders = append(rs.respHeaders, respHeader{key: "ETag", value: quoted})
@@ -1595,23 +1595,23 @@ func etagFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		rs.respBody = nil
 		rs.mu.Unlock()
 		close(rs.done)
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	rs.mu.Unlock()
-	return interpreter.BoolVal(false), nil
+	return runtime.BoolVal(false), nil
 }
 
-func serveFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func serveFileFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("httpd.serveFile expects 2 arguments (httpd.Request, path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("httpd.serveFile expects 2 arguments (httpd.Request, path), got %d", len(args))
 	}
 	rs, err := reqField("httpd.serveFile", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, err := takeStringArg("httpd.serveFile", args, 1, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if unlistedDir(rs, p) {
 		return answerWithStatus(rs, http.StatusNotFound, "not found")
@@ -1619,10 +1619,10 @@ func serveFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return answerWithFileEtag(rs, p, rs.srv != nil && rs.srv.etag)
 }
 
-func serveDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func serveDirFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	rs, root, err := serveDirArgs("httpd.serveDir", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	full, ok, v, err := resolveDirPath(rs, root)
 	if !ok {
@@ -1684,7 +1684,7 @@ func resolveDirPath(rs *reqState, root string) (string, bool, Value, error) {
 		v, err := answerWithStatus(rs, http.StatusNotFound, "not found")
 		return "", false, v, err
 	}
-	return full, true, interpreter.Null(), nil
+	return full, true, runtime.Null(), nil
 }
 
 // hideDotFS serves the directory root for a dirListing server: its listing
@@ -1867,14 +1867,14 @@ func answerWithStatus(rs *reqState, status int, body string) (Value, error) {
 	if rs.responded {
 		err := answeredErr("", rs)
 		rs.mu.Unlock()
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.responded = true
 	rs.status = status
 	rs.respBody = []byte(body)
 	rs.mu.Unlock()
 	close(rs.done)
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // answerWithFileEtag marks a request to be answered by ServeFile from the
@@ -1886,7 +1886,7 @@ func answerWithFileEtag(rs *reqState, p string, etag bool) (Value, error) {
 	if rs.responded {
 		err := answeredErr("", rs)
 		rs.mu.Unlock()
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rs.responded = true
 	rs.useServeFile = true
@@ -1894,5 +1894,5 @@ func answerWithFileEtag(rs *reqState, p string, etag bool) (Value, error) {
 	rs.serveEtag = etag
 	rs.mu.Unlock()
 	close(rs.done)
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

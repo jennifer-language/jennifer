@@ -19,43 +19,43 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // formatFn implements `time.format($t, layout)`.
-func formatFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func formatFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("time.format expects 2 arguments (time, layout), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.format expects 2 arguments (time, layout), got %d", len(args))
 	}
 	nanos, offset, err := extractTime("time.format", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("time.format: layout must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("time.format: layout must be string, got %s", args[1].Kind)
 	}
 	out, err := strftimeFormat(goTimeFrom(nanos, offset), offset, args[1].Str())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("time.format: %w", err)
+		return runtime.Null(), fmt.Errorf("time.format: %w", err)
 	}
-	return interpreter.StringVal(out), nil
+	return runtime.StringVal(out), nil
 }
 
 // parseFn implements `time.parse(s, layout)`.
-func parseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func parseFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("time.parse expects 2 arguments (string, layout), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.parse expects 2 arguments (string, layout), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("time.parse: input must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("time.parse: input must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("time.parse: layout must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("time.parse: layout must be string, got %s", args[1].Kind)
 	}
 	t, err := strftimeParse(args[1].Str(), args[0].Str())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("time.parse: %w", err)
+		return runtime.Null(), fmt.Errorf("time.parse: %w", err)
 	}
 	v, err := makeTime(t)
 	return v, dataerr.Wrap("time", err)
@@ -63,15 +63,15 @@ func parseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 
 // isoFn implements `time.iso($t)`. Returns an RFC 3339 string with
 // fractional seconds when the nanosecond part is non-zero.
-func isoFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func isoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("time.iso expects 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.iso expects 1 argument, got %d", len(args))
 	}
 	nanos, offset, err := extractTime("time.iso", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(formatISO(goTimeFrom(nanos, offset), offset)), nil
+	return runtime.StringVal(formatISO(goTimeFrom(nanos, offset), offset)), nil
 }
 
 // isoShape is the RFC 3339 shape time.fromIso accepts.
@@ -87,21 +87,33 @@ func limitText(s string) string {
 
 // fromIsoFn implements `time.fromIso(s)`. Accepts RFC 3339 (`T`
 // separator, `Z` or `+HH:MM` zone, optional fractional seconds).
-func fromIsoFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromIsoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("time.fromIso expects 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.fromIso expects 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("time.fromIso: input must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("time.fromIso: input must be string, got %s", args[0].Kind)
 	}
 	// The documented shape only: time.Parse also takes a one-digit hour, a
 	// comma before the fraction, and more than 9 fraction digits (dropped).
 	if !isoShape.MatchString(args[0].Str()) {
-		return interpreter.Null(), dataerr.New("time", "time.fromIso: %q is not YYYY-MM-DDTHH:MM:SS[.fraction of 1 to 9 digits](Z|+HH:MM|-HH:MM)", limitText(args[0].Str()))
+		return runtime.Null(), dataerr.New("time", "time.fromIso: %q is not YYYY-MM-DDTHH:MM:SS[.fraction of 1 to 9 digits](Z|+HH:MM|-HH:MM)", limitText(args[0].Str()))
+	}
+	// time.Parse takes an offset hour of 24 and a minute of 60 (+00:60 reads
+	// as +01:00); RFC 3339 allows hours 00-23 and minutes 00-59.
+	if s := args[0].Str(); s[len(s)-1] != 'Z' {
+		zone := s[len(s)-6:]
+		if zone[1:3] > "23" || zone[4:6] > "59" {
+			return runtime.Null(), dataerr.New("time", "time.fromIso: UTC offset %s is outside -23:59 to +23:59", zone)
+		}
 	}
 	t, err := stdtime.Parse(stdtime.RFC3339Nano, args[0].Str())
 	if err != nil {
-		return interpreter.Null(), dataerr.New("time", "time.fromIso: %v", err)
+		return runtime.Null(), dataerr.New("time", "time.fromIso: %v", err)
+	}
+	_, offset := t.Zone()
+	if err := checkOffset("time.fromIso", int64(offset)); err != nil {
+		return runtime.Null(), dataerr.Wrap("time", err)
 	}
 	v, err := makeTime(t)
 	return v, dataerr.Wrap("time", err)

@@ -10,22 +10,23 @@ import (
 	"testing"
 
 	"golang.org/x/crypto/scrypt"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestScryptParallelismCap: p up to 4 runs, p 5 is a "limit" error. Before
 // 0.27.0 the cap was 16 (ln=20, r=8, p=16 took 48 s).
 func TestScryptParallelismCap(t *testing.T) {
 	var ce *limits.CapError
-	args := func(p int64) []interpreter.Value {
-		return []interpreter.Value{interpreter.BytesVal([]byte("pw")), interpreter.BytesVal([]byte("saltsalt")),
-			interpreter.IntVal(16), interpreter.IntVal(1), interpreter.IntVal(p), interpreter.IntVal(16)}
+	args := func(p int64) []runtime.Value {
+		return []runtime.Value{runtime.BytesVal([]byte("pw")), runtime.BytesVal([]byte("saltsalt")),
+			runtime.IntVal(16), runtime.IntVal(1), runtime.IntVal(p), runtime.IntVal(16)}
 	}
-	if _, err := scryptFn(interpreter.BuiltinCtx{}, args(4)); err != nil {
+	if _, err := scryptFn(runtime.BuiltinCtx{}, args(4)); err != nil {
 		t.Fatalf("p=4: %v", err)
 	}
-	if _, err := scryptFn(interpreter.BuiltinCtx{}, args(5)); !errors.As(err, &ce) {
+	if _, err := scryptFn(runtime.BuiltinCtx{}, args(5)); !errors.As(err, &ce) {
 		t.Fatalf("p=5: %T %v, want a limits.CapError", err, err)
 	}
 }

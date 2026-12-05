@@ -8,22 +8,22 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.45: time.sleep(0) returns at once and a negative Duration throws
 // "runtime" (it used to return at once like Go's time.Sleep).
 func TestSleepBounds(t *testing.T) {
 	dur := makeDuration
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	start := stdtime.Now()
-	if _, err := sleepFn(ctx, []interpreter.Value{dur(0)}); err != nil {
+	if _, err := sleepFn(ctx, []runtime.Value{dur(0)}); err != nil {
 		t.Fatalf("time.sleep(0): %v", err)
 	}
 	if el := stdtime.Since(start); el > 100*stdtime.Millisecond {
 		t.Errorf("time.sleep(0) took %v", el)
 	}
-	_, err := sleepFn(ctx, []interpreter.Value{dur(-1)})
+	_, err := sleepFn(ctx, []runtime.Value{dur(-1)})
 	if err == nil {
 		t.Fatal("time.sleep(-1 ns): no error")
 	}

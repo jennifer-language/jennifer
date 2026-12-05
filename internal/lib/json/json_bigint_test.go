@@ -8,26 +8,26 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.40: an integer outside int64 keeps every digit; asInt refuses it and
 // asDecimal reads it; asFloat refuses an integer the float does not hold
 // exactly.
 func TestBigIntegers(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
-	doc := func(src string) interpreter.Value {
+	ctx := runtime.BuiltinCtx{}
+	doc := func(src string) runtime.Value {
 		t.Helper()
-		n, err := decodeFn([]interpreter.Value{interpreter.StringVal(src)})
+		n, err := decodeFn([]runtime.Value{runtime.StringVal(src)})
 		if err != nil {
 			t.Fatalf("decode %s: %v", src, err)
 		}
 		return lib.Wrap(n)
 	}
-	call := func(name string, args ...interpreter.Value) (interpreter.Value, error) {
+	call := func(name string, args ...runtime.Value) (runtime.Value, error) {
 		return lib.Builtin(name)(ctx, args)
 	}
-	ptr := interpreter.StringVal
+	ptr := runtime.StringVal
 
 	v := doc(`{"id": 12345678901234567891, "neg": -98765432109876543210, "edge": 9223372036854775807}`)
 	if got, _ := call("typeOf", v, ptr("/id")); got.Str() != "int" {
@@ -45,7 +45,7 @@ func TestBigIntegers(t *testing.T) {
 			t.Errorf("asDecimal %s = %v, %v", p, d, err)
 		}
 	}
-	if enc, err := encodeFn([]interpreter.Value{v}, false); err != nil ||
+	if enc, err := encodeFn([]runtime.Value{v}, false); err != nil ||
 		enc.Str() != `{"id":12345678901234567891,"neg":-98765432109876543210,"edge":9223372036854775807}` {
 		t.Errorf("encode: %q, %v", enc.Str(), err)
 	}
@@ -86,7 +86,7 @@ func TestBigIntegers(t *testing.T) {
 	}
 
 	// Canonical form holds only IEEE doubles.
-	n, _ := decodeFn([]interpreter.Value{interpreter.StringVal(`12345678901234567891`)})
+	n, _ := decodeFn([]runtime.Value{runtime.StringVal(`12345678901234567891`)})
 	e := &encoder{canonical: true}
 	if err := e.node(n, 0); err == nil || !strings.Contains(err.Error(), "canonical form cannot hold the integer 12345678901234567891") {
 		t.Errorf("canonical big int: %v", err)
@@ -95,11 +95,11 @@ func TestBigIntegers(t *testing.T) {
 
 // A huge integer's error message shows a bounded prefix and the digit count.
 func TestBigIntegerMessageBounded(t *testing.T) {
-	n, err := decodeFn([]interpreter.Value{interpreter.StringVal("[" + strings.Repeat("7", 100_000) + "]")})
+	n, err := decodeFn([]runtime.Value{runtime.StringVal("[" + strings.Repeat("7", 100_000) + "]")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = lib.Builtin("asInt")(interpreter.BuiltinCtx{}, []interpreter.Value{lib.Wrap(n), interpreter.StringVal("/0")})
+	_, err = lib.Builtin("asInt")(runtime.BuiltinCtx{}, []runtime.Value{lib.Wrap(n), runtime.StringVal("/0")})
 	if dataerr.KindOf(err) != "json" || len(err.Error()) > 300 || !strings.Contains(err.Error(), "7777... (100000 digits)") {
 		t.Errorf("%.400v", err)
 	}

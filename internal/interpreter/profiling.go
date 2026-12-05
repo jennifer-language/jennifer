@@ -6,6 +6,8 @@ package interpreter
 import (
 	"time"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -38,7 +40,7 @@ type Profiler interface {
 	// (def / assignment / parameter binding), where value semantics turn a
 	// store into a real copy up front rather than deferring to Ensure. bytes
 	// estimates what the copy allocated (copyBytes) and typ labels the copied
-	// value (valueTypeLabel), so a report can rank sites by size, not count.
+	// value (runtime.TypeLabel), so a report can rank sites by size, not count.
 	RecordEagerCopy(file string, line, col int, bytes int64, typ string)
 	// RecordSpawnCopy counts one spawn-frame deep copy and its cost at the
 	// spawn site.
@@ -122,7 +124,7 @@ func (i *Interpreter) blockingCall(c *parser.QualifiedCallExpr) bool {
 
 // waitCall runs a blocking builtin and adds its duration to the running
 // statement's wait (CallChain.wait), which execStmt keeps out of self time.
-func (i *Interpreter) waitCall(fn Builtin, ctx BuiltinCtx, args []Value, env *Environment) (Value, error) {
+func (i *Interpreter) waitCall(fn runtime.Builtin, ctx runtime.BuiltinCtx, args []runtime.Value, env *Environment) (runtime.Value, error) {
 	start := time.Now()
 	v, err := fn(ctx, args)
 	if chain := env.depth; chain != nil {
@@ -134,8 +136,8 @@ func (i *Interpreter) waitCall(fn Builtin, ctx BuiltinCtx, args []Value, env *En
 // isCompoundCopyKind reports whether a value of kind k gets a real deep copy
 // from Copy() (bytes/list/map/struct). Scalars copy trivially and tasks share
 // a pointer, so neither is a meaningful "eager copy" to count.
-func isCompoundCopyKind(k ValueKind) bool {
-	return (k >= KindBytes && k <= KindStruct) || k == KindEnum
+func isCompoundCopyKind(k runtime.ValueKind) bool {
+	return (k >= runtime.KindBytes && k <= runtime.KindStruct) || k == runtime.KindEnum
 }
 
 // eagerCopy is the profiling-aware form of Value.Copy() used wherever value
@@ -143,7 +145,7 @@ func isCompoundCopyKind(k ValueKind) bool {
 // append write, a thrown value, a defer argument, a catch binding. It behaves
 // exactly like Copy() but, when allocation profiling is on and the value is a
 // compound (so the copy is real work), attributes the copy to n's position.
-func (i *Interpreter) eagerCopy(v Value, n positioned) Value {
+func (i *Interpreter) eagerCopy(v runtime.Value, n positioned) runtime.Value {
 	if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
 		i.recordEagerCopy(v, n)
 	}
@@ -152,7 +154,7 @@ func (i *Interpreter) eagerCopy(v Value, n positioned) Value {
 
 // recordCopy reports, under --allocs, a copy of the compound v made at n by a
 // helper that copies on its own (writeIndexedSlot, appendInto, a slice).
-func (i *Interpreter) recordCopy(v Value, n positioned) {
+func (i *Interpreter) recordCopy(v runtime.Value, n positioned) {
 	if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
 		i.recordEagerCopy(v, n)
 	}
@@ -161,30 +163,30 @@ func (i *Interpreter) recordCopy(v Value, n positioned) {
 // recordEagerCopy reports one eager copy of v at n's position, with its size and
 // type. The caller has already checked that allocation profiling is on and v is
 // a compound, so the size walk is paid only by `jennifer profile --allocs`.
-func (i *Interpreter) recordEagerCopy(v Value, n positioned) {
+func (i *Interpreter) recordEagerCopy(v runtime.Value, n positioned) {
 	file, line, col := posOf(n)
-	i.prof.RecordEagerCopy(file, line, col, copyBytes(v), valueTypeLabel(v))
+	i.prof.RecordEagerCopy(file, line, col, copyBytes(v), runtime.TypeLabel(v))
 }
 
 // recordParamCopy reports an eager copy made binding parameter p on a dispatch
 // path that has no call-site node (a call from another module, a func value
 // called across a module boundary, meta.call / callMain), so the copy is placed
 // at the parameter's declaration instead.
-func (i *Interpreter) recordParamCopy(v Value, p parser.Param) {
+func (i *Interpreter) recordParamCopy(v runtime.Value, p parser.Param) {
 	if i.prof != nil && i.profAllocs && isCompoundCopyKind(v.Kind) {
-		i.prof.RecordEagerCopy(p.File, p.Line, p.Col, copyBytes(v), valueTypeLabel(v))
+		i.prof.RecordEagerCopy(p.File, p.Line, p.Col, copyBytes(v), runtime.TypeLabel(v))
 	}
 }
 
 // copyBytes is the heap a deep copy of v allocates: one Value cell per list
 // element and struct / enum field, two per map entry, plus each bytes buffer,
 // recursively. Strings count nothing - they are immutable, so a copy shares
-// their backing. Unlike shallowValueBytes (the recursion memory guard's O(1)
+// their backing. Unlike runtime.ShallowValueBytes (the recursion memory guard's O(1)
 // estimate) this walks the whole value, which is what makes a struct holding a
 // large list rank above a one-byte buffer under `profile --allocs`, and what
 // the allocation budget charges for an eager copy (the walk is paid only by a
 // task with a budget, and costs no more than the copy itself).
-func copyBytes(v Value) int64 {
+func copyBytes(v runtime.Value) int64 {
 	return copyBytesOf(&v)
 }
 
@@ -193,27 +195,27 @@ func copyBytes(v Value) int64 {
 // fixed stack).
 //
 //go:noinline
-func copyBytesOf(v *Value) int64 {
+func copyBytesOf(v *runtime.Value) int64 {
 	switch v.Kind {
-	case KindBytes:
+	case runtime.KindBytes:
 		return int64(len(v.Bytes()))
-	case KindList:
+	case runtime.KindList:
 		l := v.List()
-		n := valueCellBytes * int64(len(l))
+		n := runtime.ValueCellBytes * int64(len(l))
 		for k := range l {
 			n += copyBytesOf(&l[k])
 		}
 		return n
-	case KindMap:
+	case runtime.KindMap:
 		m := v.Map()
-		n := valueCellBytes * 2 * int64(len(m))
+		n := runtime.ValueCellBytes * 2 * int64(len(m))
 		for k := range m {
 			n += copyBytesOf(&m[k].Key) + copyBytesOf(&m[k].Value)
 		}
 		return n
-	case KindStruct, KindEnum:
+	case runtime.KindStruct, runtime.KindEnum:
 		f := v.Fields()
-		n := valueCellBytes * int64(len(f))
+		n := runtime.ValueCellBytes * int64(len(f))
 		for k := range f {
 			n += copyBytesOf(&f[k].Value)
 		}

@@ -12,6 +12,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 type zeros struct{}
@@ -31,8 +32,8 @@ func assertLimitKind(t *testing.T, err error) {
 	}
 }
 
-func stdinCtx(r io.Reader) interpreter.BuiltinCtx {
-	return interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: r}
+func stdinCtx(r io.Reader) runtime.BuiltinCtx {
+	return runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: r}
 }
 
 // TestReadLineCap: a line past maxLineBytes on stdin is a catchable error.
@@ -80,14 +81,14 @@ func TestReadCharsCap(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
 	fn := in.LookupNamespacedBuiltin("io", "readChars")
-	_, err := fn(stdinCtx(strings.NewReader("abc")), []interpreter.Value{interpreter.IntVal(9000000000000)})
+	_, err := fn(stdinCtx(strings.NewReader("abc")), []runtime.Value{runtime.IntVal(9000000000000)})
 	if err == nil || !strings.Contains(err.Error(), "readChars: count 9000000000000 exceeds") {
 		t.Fatalf("got %v", err)
 	}
 	assertLimitKind(t, err)
-	_, err = in.LookupNamespacedBuiltin("io", "readBytes")(stdinCtx(strings.NewReader("abc")), []interpreter.Value{interpreter.IntVal(maxReadBytes + 1)})
+	_, err = in.LookupNamespacedBuiltin("io", "readBytes")(stdinCtx(strings.NewReader("abc")), []runtime.Value{runtime.IntVal(maxReadBytes + 1)})
 	assertLimitKind(t, err)
-	v, err := fn(stdinCtx(strings.NewReader("abc")), []interpreter.Value{interpreter.IntVal(limits.MaxAllocBytes / 4)})
+	v, err := fn(stdinCtx(strings.NewReader("abc")), []runtime.Value{runtime.IntVal(limits.MaxAllocBytes / 4)})
 	if err != nil || v.Str() != "abc" {
 		t.Fatalf("at cap: %q, %v", v.Str(), err)
 	}
@@ -101,13 +102,13 @@ func TestPrintfFieldCapKind(t *testing.T) {
 	Install(in)
 	cases := []struct {
 		format string
-		arg    interpreter.Value
+		arg    runtime.Value
 	}{
-		{"%s|pad=4097", interpreter.StringVal("x")},
-		{"%s|max=99999999999999999999", interpreter.StringVal("x")},
-		{"%f|prec=999999999", interpreter.FloatVal(1.5)},
-		{"%d|group=8000000|sep=,", interpreter.IntVal(1)},
-		{"%f|pad=5000|fill=0", interpreter.FloatVal(1.5)},
+		{"%s|pad=4097", runtime.StringVal("x")},
+		{"%s|max=99999999999999999999", runtime.StringVal("x")},
+		{"%f|prec=999999999", runtime.FloatVal(1.5)},
+		{"%d|group=8000000|sep=,", runtime.IntVal(1)},
+		{"%f|pad=5000|fill=0", runtime.FloatVal(1.5)},
 	}
 	for _, c := range cases {
 		_, err := callSprintf(in, vals(c.format, c.arg))
@@ -116,7 +117,7 @@ func TestPrintfFieldCapKind(t *testing.T) {
 		}
 		assertLimitKind(t, err)
 	}
-	if _, err := callSprintf(in, vals("%d|pad=4096", interpreter.IntVal(1))); err != nil {
+	if _, err := callSprintf(in, vals("%d|pad=4096", runtime.IntVal(1))); err != nil {
 		t.Fatalf("pad at the cap: %v", err)
 	}
 }

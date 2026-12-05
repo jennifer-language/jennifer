@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // -------- a canned in-memory database/sql driver (test only) --------
@@ -81,9 +81,9 @@ func mockConnValue(t *testing.T) Value {
 	return handle("Connection", id)
 }
 
-func ctx() interpreter.BuiltinCtx { return interpreter.BuiltinCtx{} }
+func ctx() runtime.BuiltinCtx { return runtime.BuiltinCtx{} }
 
-func sv(s string) Value { return interpreter.StringVal(s) }
+func sv(s string) Value { return runtime.StringVal(s) }
 
 // -------- tests --------
 
@@ -95,7 +95,7 @@ func TestQueryCursorAndAccessors(t *testing.T) {
 	}
 	// columns
 	cols, err := columnsFn(ctx(), []Value{rowsV})
-	if err != nil || cols.Kind != interpreter.KindList || len(cols.List()) != 5 {
+	if err != nil || cols.Kind != runtime.KindList || len(cols.List()) != 5 {
 		t.Fatalf("columns: %v (%+v)", err, cols)
 	}
 	// row 1
@@ -118,7 +118,7 @@ func TestQueryCursorAndAccessors(t *testing.T) {
 		t.Error("asInt on NULL should error")
 	}
 	// column by index works too
-	assertInt(t, rowsV, interpreter.IntVal(0), 1)
+	assertInt(t, rowsV, runtime.IntVal(0), 1)
 
 	// row 2
 	ok, _ = nextFn(ctx(), []Value{rowsV})
@@ -150,11 +150,11 @@ func TestQueryCursorAndAccessors(t *testing.T) {
 
 func TestExecResult(t *testing.T) {
 	conn := mockConnValue(t)
-	res, err := execFn(ctx(), []Value{conn, sv("INSERT INTO t VALUES (?)"), interpreter.IntVal(7)})
+	res, err := execFn(ctx(), []Value{conn, sv("INSERT INTO t VALUES (?)"), runtime.IntVal(7)})
 	if err != nil {
 		t.Fatalf("exec: %v", err)
 	}
-	if res.Kind != interpreter.KindStruct || res.StructName() != "Result" {
+	if res.Kind != runtime.KindStruct || res.StructName() != "Result" {
 		t.Fatalf("exec result shape: %+v", res)
 	}
 	var affected, lastId int64 = -99, -99
@@ -178,7 +178,7 @@ func TestTransactionAndPrepared(t *testing.T) {
 		t.Fatalf("begin: %v (%+v)", err, tx)
 	}
 	// exec on a Tx (querier dispatch)
-	if _, err := execFn(ctx(), []Value{tx, sv("UPDATE t SET x=?"), interpreter.IntVal(1)}); err != nil {
+	if _, err := execFn(ctx(), []Value{tx, sv("UPDATE t SET x=?"), runtime.IntVal(1)}); err != nil {
 		t.Fatalf("exec on tx: %v", err)
 	}
 	if _, err := commitFn(ctx(), []Value{tx}); err != nil {
@@ -193,7 +193,7 @@ func TestTransactionAndPrepared(t *testing.T) {
 	if err != nil || st.StructName() != "Statement" {
 		t.Fatalf("prepare: %v (%+v)", err, st)
 	}
-	rowsV, err := queryStmtFn(ctx(), []Value{st, interpreter.IntVal(1)})
+	rowsV, err := queryStmtFn(ctx(), []Value{st, runtime.IntVal(1)})
 	if err != nil {
 		t.Fatalf("queryStmt: %v", err)
 	}
@@ -215,30 +215,30 @@ func TestErrorsAndBinding(t *testing.T) {
 		}
 	}
 	// wrong handle kind
-	if _, err := queryFn(ctx(), []Value{interpreter.IntVal(5), sv("SELECT 1")}); err == nil {
+	if _, err := queryFn(ctx(), []Value{runtime.IntVal(5), sv("SELECT 1")}); err == nil {
 		t.Error("query with a non-handle target should error")
 	}
 	// A lone list argument is spread into the parameter sequence (what the orm
 	// module relies on): a list of scalars binds element by element.
-	list := interpreter.ListVal(parser.PrimitiveType(parser.TypeInt),
-		[]Value{interpreter.IntVal(1), interpreter.IntVal(2)})
+	list := runtime.ListVal(parser.PrimitiveType(parser.TypeInt),
+		[]Value{runtime.IntVal(1), runtime.IntVal(2)})
 	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ? ?"), list}); err != nil {
 		t.Errorf("a lone list param should spread and bind, got %v", err)
 	}
 	// A list mixed with other params does NOT spread (only a lone list does), so
 	// the list is an unbindable parameter and errors.
-	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ? ?"), interpreter.IntVal(9), list}); err == nil || !strings.Contains(err.Error(), "placeholder") {
+	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ? ?"), runtime.IntVal(9), list}); err == nil || !strings.Contains(err.Error(), "placeholder") {
 		t.Errorf("a list among other params should not bind, got %v", err)
 	}
 	// A lone list whose element is itself non-scalar errors after the spread.
-	nested := interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{list})
+	nested := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{list})
 	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ?"), nested}); err == nil || !strings.Contains(err.Error(), "placeholder") {
 		t.Errorf("a spread list of lists should error, got %v", err)
 	}
 	// every scalar kind binds fine (int/float/string/bool/bytes/null)
 	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ?"),
-		interpreter.IntVal(1), interpreter.FloatVal(2.0), sv("s"), interpreter.BoolVal(true),
-		interpreter.BytesVal([]byte{1}), interpreter.Null()}); err != nil {
+		runtime.IntVal(1), runtime.FloatVal(2.0), sv("s"), runtime.BoolVal(true),
+		runtime.BytesVal([]byte{1}), runtime.Null()}); err != nil {
 		t.Errorf("scalar params should bind: %v", err)
 	}
 	// accessor before next()
@@ -356,7 +356,7 @@ func TestRedactDSN(t *testing.T) {
 
 // closedKind is the kind of a library error that is no thrown struct.
 func closedKind(err error) string {
-	kind, _, _, _, _ := interpreter.ClassifyError(err)
+	kind, _, _, _, _ := runtime.ClassifyError(err)
 	return kind
 }
 

@@ -14,27 +14,27 @@ package seriallib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func unavailable(fn string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: serial-port I/O is Linux-only; use the default `jennifer` binary on Linux", fn)
+	return runtime.Null(), fmt.Errorf("%s: serial-port I/O is Linux-only; use the default `jennifer` binary on Linux", fn)
 }
 
 // ResetForTest is a no-op where no state exists.
 func ResetForTest() {}
 
-func openFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.open") }
-func openWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.open") }
+func openWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("serial.openWith")
 }
-func readFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("serial.read") }
-func writeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.write") }
-func flushFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.flush") }
-func closeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.close") }
-func setReadDeadlineFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func readFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("serial.read") }
+func writeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.write") }
+func flushFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.flush") }
+func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("serial.close") }
+func setReadDeadlineFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("serial.setReadDeadline")
 }
-func setWriteDeadlineFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func setWriteDeadlineFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("serial.setWriteDeadline")
 }

@@ -126,10 +126,12 @@ type Collector struct {
 	sources            map[string][]string // source lines per file, read on first render
 
 	// Sampling profile (ModeSample, sample.go): the clock's tick counter, its
-	// interval, and the samples per distinct stack.
-	tick     atomic.Int64
-	interval time.Duration
-	samples  map[string]*stackSample
+	// interval, and the sampled stacks as a trie (sampleRoot's descendants,
+	// looked up through sampleKids).
+	tick       atomic.Int64
+	interval   time.Duration
+	sampleRoot stackNode
+	sampleKids map[nodeKey]*stackNode
 }
 
 // View selects how Table renders: statement rows or one row per function, how
@@ -186,15 +188,15 @@ func NewCollector(mode Mode, maxCallEvents int) *Collector {
 		maxCallEvents = DefaultMaxCallEvents
 	}
 	return &Collector{
-		mode:     mode,
-		stmts:    map[posKey]*stmtSample{},
-		eager:    map[posKey]*eventSample{},
-		spawn:    map[posKey]*eventSample{},
-		depths:   map[posKey]int{},
-		maxCall:  maxCallEvents,
-		regions:  map[string][]funcRegion{},
-		declared: map[posKey]bool{},
-		samples:  map[string]*stackSample{},
+		mode:       mode,
+		stmts:      map[posKey]*stmtSample{},
+		eager:      map[posKey]*eventSample{},
+		spawn:      map[posKey]*eventSample{},
+		depths:     map[posKey]int{},
+		maxCall:    maxCallEvents,
+		regions:    map[string][]funcRegion{},
+		declared:   map[posKey]bool{},
+		sampleKids: map[nodeKey]*stackNode{},
 	}
 }
 
@@ -208,7 +210,7 @@ func (c *Collector) Mode() Mode { return c.mode }
 func (c *Collector) Empty() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.stmts) == 0 && len(c.eager) == 0 && len(c.spawn) == 0 && len(c.calls) == 0 && len(c.samples) == 0
+	return len(c.stmts) == 0 && len(c.eager) == 0 && len(c.spawn) == 0 && len(c.calls) == 0 && len(c.sampleKids) == 0
 }
 
 // Position is a source location where a statement executed. Exposed so a

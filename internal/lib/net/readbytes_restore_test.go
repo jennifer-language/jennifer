@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // lockCheckConn records every SetReadDeadline made while the conn's readMu
@@ -47,7 +47,7 @@ func TestReadBytesRestoresIdleDeadlineUnderLock(t *testing.T) {
 	conns[1] = s
 	connsMu.Unlock()
 	go func() { _, _ = b.Write([]byte("x")) }()
-	v, err := readBytesFn(interpreter.BuiltinCtx{}, []Value{makeConn(1), interpreter.IntVal(4)})
+	v, err := readBytesFn(runtime.BuiltinCtx{}, []Value{makeConn(1), runtime.IntVal(4)})
 	if err != nil || string(v.Bytes()) != "x" {
 		t.Fatalf("readBytes: %v, %v", v, err)
 	}

@@ -23,10 +23,10 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`json.`) and the `use` name.
@@ -35,15 +35,15 @@ const LibraryName = "json"
 // Install registers the json surface. `decode` returns an opaque
 // `json.Value` (a KindObject) that callers walk with the accessors below;
 // `encode` accepts ordinary typed values and json.Values alike.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// The json.Value type (an uninitialised one holds JSON null), its
 	// accessors and its write surface (internal/lib/doctree).
 	lib.Install(in)
 
-	in.RegisterNamespaced(LibraryName, "encode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, false)
 	})
-	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, true)
 	})
 	// Options for encodeWith. The zero value is json.encode's output, so
@@ -55,16 +55,16 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "rawHtml", Type: parser.PrimitiveType(parser.TypeBool)},
 		{Name: "canonical", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
-	in.RegisterNamespaced(LibraryName, "encodeWith", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeWithFn(args)
 	})
-	in.RegisterNamespaced(LibraryName, "mergePatch", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "mergePatch", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return mergePatchFn(args)
 	})
-	in.RegisterNamespaced(LibraryName, "decode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		tree, err := decodeFn(args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return wrap(tree), nil
 	})
@@ -72,10 +72,10 @@ func Install(in *interpreter.Interpreter) {
 	// a service decoding untrusted input lowers them to bound what a document
 	// may build (2M nodes can take some 300 MB from 6 MB of text).
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		tree, err := decodeWithFn(args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return wrap(tree), nil
 	})
@@ -101,7 +101,7 @@ const maxIndent = 16
 // prettyIndent is encodePretty's indent.
 const prettyIndent = "  "
 
-func encodeFn(args []interpreter.Value, pretty bool) (interpreter.Value, error) {
+func encodeFn(args []runtime.Value, pretty bool) (runtime.Value, error) {
 	verb := "json.encode"
 	e := &encoder{}
 	if pretty {
@@ -109,28 +109,28 @@ func encodeFn(args []interpreter.Value, pretty bool) (interpreter.Value, error) 
 		e.indent = prettyIndent
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
 	}
 	return e.run(verb, args[0])
 }
 
 // encodeWithFn is json.encodeWith(value, json.EncodeOptions).
-func encodeWithFn(args []interpreter.Value) (interpreter.Value, error) {
+func encodeWithFn(args []runtime.Value) (runtime.Value, error) {
 	const verb = "json.encodeWith"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (value, json.EncodeOptions), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (value, json.EncodeOptions), got %d", verb, len(args))
 	}
 	e, err := encoderFor(verb, args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return e.run(verb, args[0])
 }
 
 // encoderFor reads a json.EncodeOptions. Settings that contradict each other
 // are an error rather than one silently winning.
-func encoderFor(verb string, v interpreter.Value) (*encoder, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "EncodeOptions" {
+func encoderFor(verb string, v runtime.Value) (*encoder, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "EncodeOptions" {
 		return nil, fmt.Errorf("%s: options must be a json.EncodeOptions, got %s", verb, v.Kind)
 	}
 	e := &encoder{}
@@ -160,11 +160,11 @@ func encoderFor(verb string, v interpreter.Value) (*encoder, error) {
 	return e, nil
 }
 
-func (e *encoder) run(verb string, v interpreter.Value) (interpreter.Value, error) {
+func (e *encoder) run(verb string, v runtime.Value) (runtime.Value, error) {
 	if err := e.value(v, 0); err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", verb, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", verb, err)
 	}
-	return interpreter.StringVal(e.sb.String()), nil
+	return runtime.StringVal(e.sb.String()), nil
 }
 
 // encodeNode writes n's compact JSON image to sb (the json.Value display).
@@ -181,7 +181,7 @@ func encodeNode(sb *strings.Builder, n node, pretty bool, depth int) error {
 }
 
 // value writes v's JSON image. depth drives the indent.
-func (e *encoder) value(v interpreter.Value, depth int) error {
+func (e *encoder) value(v runtime.Value, depth int) error {
 	// The decoder caps nesting at MaxNestingDepth, but the json.set / insert /
 	// append write API can grow a json.Value tree past it; without this the
 	// symmetric encode recursion (one Go frame per level) is an uncatchable stack
@@ -191,25 +191,25 @@ func (e *encoder) value(v interpreter.Value, depth int) error {
 	}
 	sb := &e.sb
 	switch v.Kind {
-	case interpreter.KindNull:
+	case runtime.KindNull:
 		sb.WriteString("null")
-	case interpreter.KindBool:
+	case runtime.KindBool:
 		writeBool(sb, v.Bool())
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		return e.int(v.Int())
-	case interpreter.KindFloat:
+	case runtime.KindFloat:
 		return e.float(v.Float())
-	case interpreter.KindString:
+	case runtime.KindString:
 		e.string(v.Str())
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		e.string(base64.StdEncoding.EncodeToString(v.Bytes()))
-	case interpreter.KindList:
+	case runtime.KindList:
 		return e.seq(len(v.List()), depth, '[', ']', nil, func(i int) error {
 			return e.value(v.List()[i], depth+1)
 		})
-	case interpreter.KindMap:
+	case runtime.KindMap:
 		for _, m := range v.Map() {
-			if m.Key.Kind != interpreter.KindString {
+			if m.Key.Kind != runtime.KindString {
 				return fmt.Errorf("map key must be string, got %s", m.Key.Kind)
 			}
 		}
@@ -217,9 +217,9 @@ func (e *encoder) value(v interpreter.Value, depth int) error {
 			e.member(v.Map()[i].Key.Str())
 			return e.value(v.Map()[i].Value, depth+1)
 		})
-	case interpreter.KindStruct:
+	case runtime.KindStruct:
 		return e.fields(v.Fields(), depth)
-	case interpreter.KindEnum:
+	case runtime.KindEnum:
 		// Externally tagged, the conventional JSON encoding for a sum type: a
 		// payload-less variant is its name as a string, a payloaded one is a
 		// single-key object `{"Variant": {fields}}`. Both are unambiguous about
@@ -235,13 +235,13 @@ func (e *encoder) value(v interpreter.Value, depth int) error {
 			e.member(v.Variant())
 			return e.fields(v.Fields(), depth+1)
 		})
-	case interpreter.KindObject:
+	case runtime.KindObject:
 		// a json.Value round-trips: encode its node tree.
 		if n, ok := asNode(v); ok {
 			return e.node(n, depth)
 		}
 		return fmt.Errorf("cannot encode an opaque %s.%s value", v.StructNS(), v.StructName())
-	case interpreter.KindTask:
+	case runtime.KindTask:
 		return fmt.Errorf("cannot encode a task value")
 	default:
 		return fmt.Errorf("cannot encode value of kind %s", v.Kind)
@@ -250,7 +250,7 @@ func (e *encoder) value(v interpreter.Value, depth int) error {
 }
 
 // fields writes a struct's (or an enum payload's) fields as an object.
-func (e *encoder) fields(fs []interpreter.StructField, depth int) error {
+func (e *encoder) fields(fs []runtime.StructField, depth int) error {
 	return e.seq(len(fs), depth, '{', '}', func(i int) string { return fs[i].Name }, func(i int) error {
 		e.member(fs[i].Name)
 		return e.value(fs[i].Value, depth+1)

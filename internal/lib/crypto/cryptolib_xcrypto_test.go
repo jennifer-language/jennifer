@@ -14,7 +14,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func seq(from, n int) []byte {
@@ -36,7 +36,7 @@ func TestChachaVectorsFromLibsodium(t *testing.T) {
 		{"xchacha20-poly1305", seq(200, 24), "330d46ea2b14191478c613d334b01f0f71b6b688c3f25fdc9ea524a330f6add80444af41a741e271"},
 	}
 	for _, c := range cases {
-		args := []interpreter.Value{strArg(c.algo), bytesArg(pt), bytesArg(key), bytesArg(c.nonce), bytesArg(aad)}
+		args := []runtime.Value{strArg(c.algo), bytesArg(pt), bytesArg(key), bytesArg(c.nonce), bytesArg(aad)}
 		got, err := encryptFn(noCtx, args)
 		if err != nil {
 			t.Fatalf("%s encrypt: %v", c.algo, err)
@@ -68,7 +68,7 @@ func TestChachaKeyAndNonceLengths(t *testing.T) {
 		{"chacha20-poly1305", 32, 24, "nonce must be 12 bytes"},
 		{"xchacha20-poly1305", 32, 12, "nonce must be 24 bytes"},
 	} {
-		_, err := encryptFn(noCtx, []interpreter.Value{strArg(c.algo), bytesArg(nil), bytesArg(make([]byte, c.key)), bytesArg(make([]byte, c.nonce)), bytesArg(nil)})
+		_, err := encryptFn(noCtx, []runtime.Value{strArg(c.algo), bytesArg(nil), bytesArg(make([]byte, c.key)), bytesArg(make([]byte, c.nonce)), bytesArg(nil)})
 		wantErr(t, c.algo, err, c.want)
 	}
 }
@@ -80,41 +80,41 @@ const (
 )
 
 func TestSealedBoxOpensLibsodiumBox(t *testing.T) {
-	got, err := unwrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), bytesArg(unhex(t, sbBox)), bytesArg(unhex(t, sbPriv))})
+	got, err := unwrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), bytesArg(unhex(t, sbBox)), bytesArg(unhex(t, sbPriv))})
 	if err != nil || string(got.Bytes()) != "secret value" {
 		t.Fatalf("unwrap: %q, %v", got.Bytes(), err)
 	}
 	tampered := unhex(t, sbBox)
 	tampered[len(tampered)-1] ^= 1
-	_, err = unwrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), bytesArg(tampered), bytesArg(unhex(t, sbPriv))})
+	_, err = unwrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), bytesArg(tampered), bytesArg(unhex(t, sbPriv))})
 	wantErr(t, "tampered", err, "authentication failed")
 }
 
 func TestSealedBoxRoundTripAndChecks(t *testing.T) {
 	for _, msg := range [][]byte{{}, []byte("x"), bytes.Repeat([]byte("ab"), 5000)} {
-		box, err := wrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), bytesArg(msg), bytesArg(unhex(t, sbPub))})
+		box, err := wrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), bytesArg(msg), bytesArg(unhex(t, sbPub))})
 		if err != nil {
 			t.Fatalf("wrap: %v", err)
 		}
 		if len(box.Bytes()) != len(msg)+48 {
 			t.Errorf("a box of %d bytes is %d long, want %d", len(msg), len(box.Bytes()), len(msg)+48)
 		}
-		back, err := unwrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), box, bytesArg(unhex(t, sbPriv))})
+		back, err := unwrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), box, bytesArg(unhex(t, sbPriv))})
 		if err != nil || !bytes.Equal(back.Bytes(), msg) {
 			t.Errorf("round trip of %d bytes: %v", len(msg), err)
 		}
 	}
-	_, err := wrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), bytesArg(nil), bytesArg(make([]byte, 31))})
+	_, err := wrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), bytesArg(nil), bytesArg(make([]byte, 31))})
 	wantErr(t, "short key", err, "public key is 32 bytes")
-	_, err = wrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), bytesArg(nil), bytesArg(make([]byte, 32))})
+	_, err = wrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), bytesArg(nil), bytesArg(make([]byte, 32))})
 	wantErr(t, "zero key", err, "low-order point")
-	_, err = unwrapFn(noCtx, []interpreter.Value{strArg("nacl-sealedbox"), bytesArg(make([]byte, 47)), bytesArg(unhex(t, sbPriv))})
+	_, err = unwrapFn(noCtx, []runtime.Value{strArg("nacl-sealedbox"), bytesArg(make([]byte, 47)), bytesArg(unhex(t, sbPriv))})
 	wantErr(t, "short box", err, "at least 48 bytes")
 }
 
 func hashPw(t *testing.T, algo, pw string) string {
 	t.Helper()
-	v, err := hashPasswordFn(noCtx, []interpreter.Value{strArg(algo), bytesArg([]byte(pw))})
+	v, err := hashPasswordFn(noCtx, []runtime.Value{strArg(algo), bytesArg([]byte(pw))})
 	if err != nil {
 		t.Fatalf("hashPassword(%s): %v", algo, err)
 	}
@@ -122,7 +122,7 @@ func hashPw(t *testing.T, algo, pw string) string {
 }
 
 func verifyPw(pw, stored string) (bool, error) {
-	v, err := verifyPasswordFn(noCtx, []interpreter.Value{bytesArg([]byte(pw)), strArg(stored)})
+	v, err := verifyPasswordFn(noCtx, []runtime.Value{bytesArg([]byte(pw)), strArg(stored)})
 	return v.Bool(), err
 }
 
@@ -163,9 +163,9 @@ func TestHashPasswordRoundTrip(t *testing.T) {
 			t.Errorf("%s: wrong password %v, %v", algo, ok, err)
 		}
 	}
-	_, err := hashPasswordFn(noCtx, []interpreter.Value{strArg("bcrypt"), bytesArg([]byte(strings.Repeat("x", 73)))})
+	_, err := hashPasswordFn(noCtx, []runtime.Value{strArg("bcrypt"), bytesArg([]byte(strings.Repeat("x", 73)))})
 	wantErr(t, "long bcrypt", err, "at most 72 bytes")
-	_, err = hashPasswordFn(noCtx, []interpreter.Value{strArg("md5"), bytesArg([]byte("x"))})
+	_, err = hashPasswordFn(noCtx, []runtime.Value{strArg("md5"), bytesArg([]byte("x"))})
 	wantErr(t, "unknown", err, `known: "argon2id", "bcrypt", "scrypt"`)
 }
 
@@ -191,16 +191,16 @@ func TestVerifyPasswordRefusesMalformedAndCostly(t *testing.T) {
 }
 
 func TestRawKdfVectors(t *testing.T) {
-	a, err := argon2idFn(noCtx, []interpreter.Value{bytesArg([]byte("pw")), bytesArg([]byte("saltsalt")), interpreter.IntVal(2), interpreter.IntVal(1024), interpreter.IntVal(2), interpreter.IntVal(32)})
+	a, err := argon2idFn(noCtx, []runtime.Value{bytesArg([]byte("pw")), bytesArg([]byte("saltsalt")), runtime.IntVal(2), runtime.IntVal(1024), runtime.IntVal(2), runtime.IntVal(32)})
 	if err != nil || !bytes.Equal(a.Bytes(), unhex(t, "1eb9fb74859d81724892f66222f75c1801c1b3933543766d6e0a051d223e6989")) {
 		t.Errorf("argon2id: %x, %v", a.Bytes(), err)
 	}
-	s, err := scryptFn(noCtx, []interpreter.Value{bytesArg([]byte("pw")), bytesArg([]byte("saltsalt")), interpreter.IntVal(1024), interpreter.IntVal(8), interpreter.IntVal(2), interpreter.IntVal(32)})
+	s, err := scryptFn(noCtx, []runtime.Value{bytesArg([]byte("pw")), bytesArg([]byte("saltsalt")), runtime.IntVal(1024), runtime.IntVal(8), runtime.IntVal(2), runtime.IntVal(32)})
 	if err != nil || !bytes.Equal(s.Bytes(), unhex(t, "db7b553159cf6630d4449ffb48d14876c5070363617dac28a89f18dfd7fac115")) {
 		t.Errorf("scrypt: %x, %v", s.Bytes(), err)
 	}
 	for _, c := range []struct {
-		fn   func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
+		fn   func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
 		args []int64
 		salt string
 		want string
@@ -212,9 +212,9 @@ func TestRawKdfVectors(t *testing.T) {
 		{scryptFn, []int64{1 << 21, 8, 1, 32}, "saltsalt", "over the limits"},
 		{scryptFn, []int64{1024, 8, 1, 0}, "saltsalt", "keyLen must be at least 1"},
 	} {
-		args := []interpreter.Value{bytesArg([]byte("pw")), bytesArg([]byte(c.salt))}
+		args := []runtime.Value{bytesArg([]byte("pw")), bytesArg([]byte(c.salt))}
 		for _, n := range c.args {
-			args = append(args, interpreter.IntVal(n))
+			args = append(args, runtime.IntVal(n))
 		}
 		_, err := c.fn(noCtx, args)
 		wantErr(t, c.want, err, c.want)

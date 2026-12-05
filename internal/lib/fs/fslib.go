@@ -34,9 +34,9 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -47,7 +47,7 @@ const LibraryName = "fs"
 const dataKind = "fs"
 
 // Install registers the fs surface with the interpreter.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// fs.Stat mirrors the fields most callers want without dragging in
 	// `time.Time` (fs stays decoupled from time at the Go-package
 	// level). Callers who want a time.Time for the mtime write
@@ -138,7 +138,7 @@ func Install(in *interpreter.Interpreter) {
 
 // takeStringArg is the boundary check for a positional string argument.
 func takeStringArg(fnName string, args []Value, idx int, role string) (string, error) {
-	if args[idx].Kind != interpreter.KindString {
+	if args[idx].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Str(), nil
@@ -171,42 +171,42 @@ func osErr(err error, named ...string) string {
 }
 
 // Value type-alias keeps signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // -------- One-shot reads --------
 
-func readStringFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readStringFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.readString expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.readString expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.readString", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := readWhole("fs.readString", path)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s := string(data)
 	if err := dataerr.Wrap(dataKind, limits.CheckUTF8("fs.readString: "+path, s)); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
-func readBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.readBytes expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.readBytes expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.readBytes", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := readWhole("fs.readBytes", path)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(data), nil
+	return runtime.BytesVal(data), nil
 }
 
 // readWhole reads a whole file for readString / readBytes, capped at
@@ -287,21 +287,21 @@ func removeCreated(made os.FileInfo, path string) {
 	os.Remove(path)
 }
 
-func writeStringFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeStringFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.writeString expects 2 arguments (path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.writeString expects 2 arguments (path, content), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.writeString", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("fs.writeString: content must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("fs.writeString: content must be string, got %s", args[1].Kind)
 	}
 	if err := writeCommon("fs.writeString", path, []byte(args[1].Str()), os.O_WRONLY|os.O_CREATE|os.O_TRUNC); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // writeNewFn implements `fs.writeNew(path, content) -> null`: create `path` with
@@ -316,78 +316,78 @@ func writeStringFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // symlink-follow surprise `fs.exists` has on a link whose target is a label.
 // A write that fails (disk full, file size limit) removes the file it created,
 // so no truncated file is left to block the next try.
-func writeNewFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeNewFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.writeNew expects 2 arguments (path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.writeNew expects 2 arguments (path, content), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.writeNew", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var payload []byte
 	switch args[1].Kind {
-	case interpreter.KindString:
+	case runtime.KindString:
 		payload = []byte(args[1].Str())
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		payload = args[1].Bytes()
 	default:
-		return interpreter.Null(), fmt.Errorf("fs.writeNew: content must be string or bytes, got %s", args[1].Kind)
+		return runtime.Null(), fmt.Errorf("fs.writeNew: content must be string or bytes, got %s", args[1].Kind)
 	}
 	if err := writeCommon("fs.writeNew", path, payload, os.O_WRONLY|os.O_CREATE|os.O_EXCL); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func writeBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.writeBytes expects 2 arguments (path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.writeBytes expects 2 arguments (path, content), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.writeBytes", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("fs.writeBytes: content must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("fs.writeBytes: content must be bytes, got %s", args[1].Kind)
 	}
 	if err := writeCommon("fs.writeBytes", path, args[1].Bytes(), os.O_WRONLY|os.O_CREATE|os.O_TRUNC); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func appendStringFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func appendStringFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.appendString expects 2 arguments (path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.appendString expects 2 arguments (path, content), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.appendString", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("fs.appendString: content must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("fs.appendString: content must be string, got %s", args[1].Kind)
 	}
 	if err := writeCommon("fs.appendString", path, []byte(args[1].Str()), os.O_WRONLY|os.O_CREATE|os.O_APPEND); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func appendBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func appendBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.appendBytes expects 2 arguments (path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.appendBytes expects 2 arguments (path, content), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.appendBytes", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("fs.appendBytes: content must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("fs.appendBytes: content must be bytes, got %s", args[1].Kind)
 	}
 	if err := writeCommon("fs.appendBytes", path, args[1].Bytes(), os.O_WRONLY|os.O_CREATE|os.O_APPEND); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // -------- Metadata --------
@@ -401,26 +401,26 @@ func appendBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // interpreter's internal base-dir resolution, which falls back on error, this
 // throws a catchable error when the path does not exist or cannot be resolved -
 // a data-file locator wants to know.
-func realpathFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func realpathFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.realpath expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.realpath expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.realpath", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	abs, absErr := filepath.Abs(path)
 	if absErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.realpath: %s: %s", path, osErr(absErr, path))
+		return runtime.Null(), fmt.Errorf("fs.realpath: %s: %s", path, osErr(absErr, path))
 	}
 	resolved, evalErr := filepath.EvalSymlinks(abs)
 	if evalErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.realpath: %s: %s", path, osErr(evalErr, path))
+		return runtime.Null(), fmt.Errorf("fs.realpath: %s: %s", path, osErr(evalErr, path))
 	}
 	if err := checkName("fs.realpath", path, "resolved path", resolved, ""); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(resolved), nil
+	return runtime.StringVal(resolved), nil
 }
 
 // symlinkFn creates a symbolic link at `linkPath` that points to `target`:
@@ -430,100 +430,100 @@ func realpathFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // whose `linkPath` already exists is an error (os.Symlink does not replace);
 // remove it first (fs.remove) to re-point. Symlinks are a Unix concept; on a
 // platform or filesystem without them the OS error surfaces as a catchable error.
-func symlinkFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func symlinkFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.symlink expects 2 arguments (target, linkPath), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.symlink expects 2 arguments (target, linkPath), got %d", len(args))
 	}
 	target, err := takeStringArg("fs.symlink", args, 0, "target")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	linkPath, err := takeStringArg("fs.symlink", args, 1, "link path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if slErr := os.Symlink(target, linkPath); slErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.symlink: %s -> %s: %s", linkPath, target, osErr(slErr, linkPath, target))
+		return runtime.Null(), fmt.Errorf("fs.symlink: %s -> %s: %s", linkPath, target, osErr(slErr, linkPath, target))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // readlinkFn returns the target a symbolic link points to, verbatim (the stored
 // link text, not a fully-resolved absolute path - use fs.realpath for that):
 // fs.readlink(path). A `path` that is not a symlink, or that does not exist, is a
 // catchable error.
-func readlinkFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readlinkFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.readlink expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.readlink expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.readlink", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	target, rlErr := os.Readlink(path)
 	if rlErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.readlink: %s: %s", path, osErr(rlErr, path))
+		return runtime.Null(), fmt.Errorf("fs.readlink: %s: %s", path, osErr(rlErr, path))
 	}
 	if err := checkName("fs.readlink", path, "link target", target, ""); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(target), nil
+	return runtime.StringVal(target), nil
 }
 
-func existsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func existsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.exists expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.exists expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.exists", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, statErr := os.Stat(path)
 	if statErr == nil {
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	if missing(statErr) {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	// Permission denied and other unusual errors get surfaced. Users
 	// who want "true/false only, never error" can wrap with try/catch.
-	return interpreter.Null(), fmt.Errorf("fs.exists: %s: %s", path, osErr(statErr, path))
+	return runtime.Null(), fmt.Errorf("fs.exists: %s: %s", path, osErr(statErr, path))
 }
 
-func isFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func isFileFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.isFile expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.isFile expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.isFile", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	info, statErr := os.Stat(path)
 	if statErr != nil {
 		if missing(statErr) {
-			return interpreter.BoolVal(false), nil
+			return runtime.BoolVal(false), nil
 		}
-		return interpreter.Null(), fmt.Errorf("fs.isFile: %s: %s", path, osErr(statErr, path))
+		return runtime.Null(), fmt.Errorf("fs.isFile: %s: %s", path, osErr(statErr, path))
 	}
-	return interpreter.BoolVal(info.Mode().IsRegular()), nil
+	return runtime.BoolVal(info.Mode().IsRegular()), nil
 }
 
-func isDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func isDirFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.isDir expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.isDir expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.isDir", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	info, statErr := os.Stat(path)
 	if statErr != nil {
 		if missing(statErr) {
-			return interpreter.BoolVal(false), nil
+			return runtime.BoolVal(false), nil
 		}
-		return interpreter.Null(), fmt.Errorf("fs.isDir: %s: %s", path, osErr(statErr, path))
+		return runtime.Null(), fmt.Errorf("fs.isDir: %s: %s", path, osErr(statErr, path))
 	}
-	return interpreter.BoolVal(info.IsDir()), nil
+	return runtime.BoolVal(info.IsDir()), nil
 }
 
 // makeStat is the shared "os.FileInfo -> fs.Stat Value" conversion.
@@ -534,18 +534,18 @@ func makeStat(fn, path string, info os.FileInfo) (Value, error) {
 	// UnixNano is undefined outside about 1678..2262 and wraps silently.
 	mt := info.ModTime()
 	if mt.Before(minNanoTime) || mt.After(maxNanoTime) {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: %s: modification time %s is outside the range mtimeNanos holds (years 1678 to 2262)", fn, path, mt.UTC().Format(time.RFC3339))
+		return runtime.Null(), dataerr.New(dataKind, "%s: %s: modification time %s is outside the range mtimeNanos holds (years 1678 to 2262)", fn, path, mt.UTC().Format(time.RFC3339))
 	}
 	size := info.Size()
 	if info.IsDir() {
 		size = -1
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Stat", []interpreter.StructField{
-		{Name: "path", Value: interpreter.StringVal(path)},
-		{Name: "size", Value: interpreter.IntVal(size)},
-		{Name: "isDir", Value: interpreter.BoolVal(info.IsDir())},
-		{Name: "mtimeNanos", Value: interpreter.IntVal(mt.UnixNano())},
-		{Name: "mode", Value: interpreter.IntVal(unixMode(info.Mode()))},
+	return runtime.NamespacedStructVal(LibraryName, "Stat", []runtime.StructField{
+		{Name: "path", Value: runtime.StringVal(path)},
+		{Name: "size", Value: runtime.IntVal(size)},
+		{Name: "isDir", Value: runtime.BoolVal(info.IsDir())},
+		{Name: "mtimeNanos", Value: runtime.IntVal(mt.UnixNano())},
+		{Name: "mode", Value: runtime.IntVal(unixMode(info.Mode()))},
 	}), nil
 }
 
@@ -561,17 +561,17 @@ func missing(err error) bool {
 	return os.IsNotExist(err) || errors.Is(err, syscall.ENOTDIR)
 }
 
-func statFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func statFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.stat expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.stat expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.stat", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	info, statErr := os.Stat(path)
 	if statErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.stat: %s: %s", path, osErr(statErr, path))
+		return runtime.Null(), fmt.Errorf("fs.stat: %s: %s", path, osErr(statErr, path))
 	}
 	return makeStat("fs.stat", path, info)
 }
@@ -582,25 +582,25 @@ func statFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // token / key store can be tightened after writing. Rejects a mode outside
 // [0, 0o7777]; any OS failure is a catchable error. Unix/Linux semantics: on
 // Windows only the read-only bit is honoured (the platform target is Linux).
-func chmodFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func chmodFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.chmod expects 2 arguments (path, mode), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.chmod expects 2 arguments (path, mode), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.chmod", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("fs.chmod: mode must be int, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("fs.chmod: mode must be int, got %s", args[1].Kind)
 	}
 	mode := args[1].Int()
 	if mode < 0 || mode > 0o7777 {
-		return interpreter.Null(), fmt.Errorf("fs.chmod: mode %d out of range [0, 0o7777]", mode)
+		return runtime.Null(), fmt.Errorf("fs.chmod: mode %d out of range [0, 0o7777]", mode)
 	}
 	if cerr := os.Chmod(path, toGoFileMode(mode)); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.chmod: %s: %s", path, osErr(cerr, path))
+		return runtime.Null(), fmt.Errorf("fs.chmod: %s: %s", path, osErr(cerr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // toGoFileMode translates a Unix 12-bit mode (0o7777: rwx + setuid / setgid /
@@ -657,108 +657,108 @@ func chownID(which string, v int64) (int, error) {
 	return int(v), nil
 }
 
-func chownFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func chownFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("fs.chown expects 3 arguments (path, uid, gid), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.chown expects 3 arguments (path, uid, gid), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.chown", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("fs.chown: uid must be int, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("fs.chown: uid must be int, got %s", args[1].Kind)
 	}
-	if args[2].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("fs.chown: gid must be int, got %s", args[2].Kind)
+	if args[2].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("fs.chown: gid must be int, got %s", args[2].Kind)
 	}
 	uid, err := chownID("uid", args[1].Int())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	gid, err := chownID("gid", args[2].Int())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if cerr := os.Chown(path, uid, gid); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.chown: %s: %s", path, osErr(cerr, path))
+		return runtime.Null(), fmt.Errorf("fs.chown: %s: %s", path, osErr(cerr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // -------- Directory operations --------
 
-func mkdirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func mkdirFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.mkdir expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.mkdir expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.mkdir", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if mkErr := os.Mkdir(path, 0o755); mkErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.mkdir: %s: %s", path, osErr(mkErr, path))
+		return runtime.Null(), fmt.Errorf("fs.mkdir: %s: %s", path, osErr(mkErr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func mkdirAllFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func mkdirAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.mkdirAll expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.mkdirAll expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.mkdirAll", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if mkErr := os.MkdirAll(path, 0o755); mkErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.mkdirAll: %s: %s", path, osErr(mkErr, path))
+		return runtime.Null(), fmt.Errorf("fs.mkdirAll: %s: %s", path, osErr(mkErr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func removeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func removeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.remove expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.remove expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.remove", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if rmErr := os.Remove(path); rmErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.remove: %s: %s", path, osErr(rmErr, path))
+		return runtime.Null(), fmt.Errorf("fs.remove: %s: %s", path, osErr(rmErr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func removeAllFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func removeAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.removeAll expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.removeAll expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.removeAll", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if rmErr := os.RemoveAll(path); rmErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.removeAll: %s: %s", path, osErr(rmErr, path))
+		return runtime.Null(), fmt.Errorf("fs.removeAll: %s: %s", path, osErr(rmErr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func renameFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func renameFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.rename expects 2 arguments (old, new), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.rename expects 2 arguments (old, new), got %d", len(args))
 	}
 	oldPath, err := takeStringArg("fs.rename", args, 0, "old path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	newPath, err := takeStringArg("fs.rename", args, 1, "new path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if rnErr := os.Rename(oldPath, newPath); rnErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.rename: %s -> %s: %s", oldPath, newPath, osErr(rnErr, oldPath, newPath))
+		return runtime.Null(), fmt.Errorf("fs.rename: %s -> %s: %s", oldPath, newPath, osErr(rnErr, oldPath, newPath))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // checkName refuses a name read from the filesystem that is not valid UTF-8
@@ -795,47 +795,47 @@ func readNames(fn, path string) ([]string, error) {
 
 // listFn implements fs.list(path) -> list of string: the sorted entry names.
 // A name that is not valid UTF-8 throws kind "fs" (fs.listBytes reads any).
-func listFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func listFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.list expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.list expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.list", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	names, err := readNames("fs.list", path)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]Value, len(names))
 	for i, n := range names {
 		if err := checkName("fs.list", path, "entry", n, "fs.listBytes"); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		out[i] = interpreter.StringVal(n)
+		out[i] = runtime.StringVal(n)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // listBytesFn implements fs.listBytes(path) -> list of bytes: fs.list with
 // each name as bytes, whatever the filesystem holds.
-func listBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func listBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.listBytes expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.listBytes expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.listBytes", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	names, err := readNames("fs.listBytes", path)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]Value, len(names))
 	for i, n := range names {
-		out[i] = interpreter.BytesVal([]byte(n))
+		out[i] = runtime.BytesVal([]byte(n))
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeBytes), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), out), nil
 }
 
 // walkReported maps a path under the resolved walk root back under the
@@ -919,56 +919,56 @@ var errWalkCap = errors.New("walk cap")
 
 // walkFn implements fs.walk(path) -> list of fs.Stat. A path that is not
 // valid UTF-8 throws kind "fs" (fs.walkBytes reads any).
-func walkFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func walkFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.walk expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.walk expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.walk", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	entries, err := walkTree("fs.walk", path)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	results := make([]Value, len(entries))
 	for i, e := range entries {
 		if err := checkName("fs.walk", path, "entry", e.path, "fs.walkBytes"); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		st, err := makeStat("fs.walk", e.path, e.info)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		results[i] = st
 	}
 	statType := parser.NamespacedStructType(LibraryName, "Stat")
-	return interpreter.ListVal(statType, results), nil
+	return runtime.ListVal(statType, results), nil
 }
 
 // walkBytesFn implements fs.walkBytes(path) -> list of fs.StatBytes: fs.walk
 // with each path as bytes, whatever the filesystem holds.
-func walkBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func walkBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.walkBytes expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.walkBytes expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.walkBytes", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	entries, err := walkTree("fs.walkBytes", path)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	results := make([]Value, len(entries))
 	for i, e := range entries {
 		st, err := makeStat("fs.walkBytes", e.path, e.info)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		fields := append([]interpreter.StructField(nil), st.Fields()...)
-		fields[0].Value = interpreter.BytesVal([]byte(e.path))
-		results[i] = interpreter.NamespacedStructVal(LibraryName, "StatBytes", fields)
+		fields := append([]runtime.StructField(nil), st.Fields()...)
+		fields[0].Value = runtime.BytesVal([]byte(e.path))
+		results[i] = runtime.NamespacedStructVal(LibraryName, "StatBytes", fields)
 	}
-	return interpreter.ListVal(parser.NamespacedStructType(LibraryName, "StatBytes"), results), nil
+	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "StatBytes"), results), nil
 }

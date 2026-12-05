@@ -10,12 +10,12 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func packBytes(t *testing.T, format string, in []entry) []byte {
 	t.Helper()
-	v, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), entriesVal(in)})
+	v, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal(in)})
 	if err != nil {
 		t.Fatalf("%s pack: %v", format, err)
 	}
@@ -82,7 +82,7 @@ func TestStoredMtime(t *testing.T) {
 		}
 	}
 	for _, bad := range []int64{1, 315532799, 4354819200} {
-		_, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zip"),
+		_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("zip"),
 			entriesVal([]entry{{name: "m", data: []byte("d"), mtime: bad, stored: true}})})
 		if err == nil || !strings.Contains(err.Error(), "MS-DOS time") {
 			t.Errorf("mtime %d: err = %v, want the MS-DOS range error", bad, err)

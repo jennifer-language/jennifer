@@ -10,22 +10,23 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-type listFn = func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
+type listFn = func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
 
-func okCall(t *testing.T, fn listFn, args ...interpreter.Value) interpreter.Value {
+func okCall(t *testing.T, fn listFn, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	return v
 }
 
-func errCall(t *testing.T, label string, fn listFn, args ...interpreter.Value) {
+func errCall(t *testing.T, label string, fn listFn, args ...runtime.Value) {
 	t.Helper()
-	if _, err := fn(interpreter.BuiltinCtx{}, args); err == nil {
+	if _, err := fn(runtime.BuiltinCtx{}, args); err == nil {
 		t.Errorf("%s: expected an error, got nil", label)
 	}
 }
@@ -40,7 +41,7 @@ func TestFirstAndLast(t *testing.T) {
 	}
 	errCall(t, "first(empty)", firstFn, intList())
 	errCall(t, "last(empty)", lastFn, intList())
-	errCall(t, "first(non-list)", firstFn, interpreter.IntVal(1))
+	errCall(t, "first(non-list)", firstFn, runtime.IntVal(1))
 	errCall(t, "first() arity", firstFn)
 }
 
@@ -53,7 +54,7 @@ func TestReverseIsNonMutating(t *testing.T) {
 	if xs.List()[0].Int() != 1 {
 		t.Errorf("reverse mutated the input")
 	}
-	errCall(t, "reverse(non-list)", reverseFn, interpreter.IntVal(1))
+	errCall(t, "reverse(non-list)", reverseFn, runtime.IntVal(1))
 }
 
 func TestConcat(t *testing.T) {
@@ -67,7 +68,7 @@ func TestConcat(t *testing.T) {
 	if len(a.List()) != 2 || len(b.List()) != 2 {
 		t.Errorf("concat mutated an input")
 	}
-	errCall(t, "concat(list, non-list)", concatFn, a, interpreter.IntVal(1))
+	errCall(t, "concat(list, non-list)", concatFn, a, runtime.IntVal(1))
 	errCall(t, "concat arity", concatFn, a)
 }
 

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // linearModel is ordinary-least-squares / ridge linear regression: a coefficient
@@ -130,17 +130,17 @@ func fitLinear(x [][]float64, y []float64, alpha float64) (*linearModel, error) 
 	return &linearModel{coef: beta[1:], intercept: beta[0], nf: k}, nil
 }
 
-func linearRegressionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.linearRegression expects 2 arguments (X, y), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.linearRegression expects 2 arguments (X, y), got %d", len(args))
 	}
 	x, y, err := fitData("linearRegression", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	m, err := fitLinear(x, y, 0)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("ml.linearRegression: %v", err)
+		return runtime.Null(), fmt.Errorf("ml.linearRegression: %v", err)
 	}
 	return storeModel(m), nil
 }
@@ -229,43 +229,43 @@ func fitLasso(x [][]float64, y []float64, alpha float64) (*linearModel, error) {
 	return &linearModel{coef: beta, intercept: intercept, nf: d}, nil
 }
 
-func lassoFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lassoFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("ml.lasso expects 3 arguments (X, y, alpha), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.lasso expects 3 arguments (X, y, alpha), got %d", len(args))
 	}
 	x, y, err := fitData("lasso", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	alpha, ok := args[2].AsFloat()
 	if !ok || alpha < 0 {
-		return interpreter.Null(), fmt.Errorf("ml.lasso: alpha must be a non-negative number")
+		return runtime.Null(), fmt.Errorf("ml.lasso: alpha must be a non-negative number")
 	}
 	m, err := fitLasso(x, y, alpha)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("ml.lasso: %v", err)
+		return runtime.Null(), fmt.Errorf("ml.lasso: %v", err)
 	}
 	return storeModel(m), nil
 }
 
-func ridgeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func ridgeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("ml.ridge expects 3 arguments (X, y, alpha), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.ridge expects 3 arguments (X, y, alpha), got %d", len(args))
 	}
 	x, y, err := fitData("ridge", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	alpha, ok := args[2].AsFloat()
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("ml.ridge: alpha must be int or float, got %s", args[2].Kind)
+		return runtime.Null(), fmt.Errorf("ml.ridge: alpha must be int or float, got %s", args[2].Kind)
 	}
 	if alpha < 0 {
-		return interpreter.Null(), fmt.Errorf("ml.ridge: alpha must be non-negative, got %s", interpreter.DisplayFloat(alpha))
+		return runtime.Null(), fmt.Errorf("ml.ridge: alpha must be non-negative, got %s", runtime.DisplayFloat(alpha))
 	}
 	m, err := fitLinear(x, y, alpha)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("ml.ridge: %v", err)
+		return runtime.Null(), fmt.Errorf("ml.ridge: %v", err)
 	}
 	return storeModel(m), nil
 }

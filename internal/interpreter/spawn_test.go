@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"jennifer-lang.dev/jennifer/internal/parser"
@@ -154,7 +156,7 @@ func TestSpawnExitInsideBodySurfacesAtDrain(t *testing.T) {
 	if len(unwaited) != 1 {
 		t.Fatalf("expected 1 unwaited error (the ExitSignal), got %d", len(unwaited))
 	}
-	ex, ok := unwaited[0].(*interpreter.ExitSignal)
+	ex, ok := unwaited[0].(*runtime.ExitSignal)
 	if !ok {
 		t.Fatalf("unwaited error is %T, want *interpreter.ExitSignal", unwaited[0])
 	}
@@ -245,8 +247,8 @@ func TestMarkObservedSuppressesLoudFail(t *testing.T) {
 	// about the registry-side semantics.
 	done := make(chan struct{})
 	close(done)
-	bogusErr := &interpreter.ExitSignal{Code: 1}
-	state := &interpreter.TaskState{Done: done, Err: bogusErr}
+	bogusErr := &runtime.ExitSignal{Code: 1}
+	state := &runtime.TaskState{Done: done, Err: bogusErr}
 
 	in := interpreter.New()
 	in.RegisterTaskForTest(state)

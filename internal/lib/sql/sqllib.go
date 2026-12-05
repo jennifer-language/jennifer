@@ -26,15 +26,15 @@
 package sqllib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "sql"
 
 // Value keeps builtin signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 func idField() []parser.StructField {
 	return []parser.StructField{{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)}}
@@ -42,7 +42,7 @@ func idField() []parser.StructField {
 
 // Install registers the sql surface. The engine-driving verbs are provided by
 // the build-tag-selected file (sqllib_std.go or sqllib_tiny.go).
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// Handle structs (integer registry ids).
 	in.RegisterNamespacedStruct(LibraryName, "Connection", idField())
 	in.RegisterNamespacedStruct(LibraryName, "Rows", idField())

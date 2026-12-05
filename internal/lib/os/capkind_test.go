@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestSpawnHandleCapIsKindLimit: os.spawn past the live-child cap is kind
@@ -32,8 +32,8 @@ func TestSpawnHandleCapIsKindLimit(t *testing.T) {
 		handles = saved
 		handlesMu.Unlock()
 	}()
-	argv := interpreter.ListVal(parser.PrimitiveType(parser.TypeString), []interpreter.Value{interpreter.StringVal("true")})
-	_, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{argv})
+	argv := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{runtime.StringVal("true")})
+	_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{argv})
 	var ce *limits.CapError
 	if !errors.As(err, &ce) {
 		t.Fatalf("got %T %v, want a limits.CapError", err, err)
@@ -51,17 +51,17 @@ func TestWaitKeepsHandle(t *testing.T) {
 	if !execSupported() {
 		t.Skip("no exec on this build")
 	}
-	argv := interpreter.ListVal(parser.PrimitiveType(parser.TypeString), []interpreter.Value{interpreter.StringVal("true")})
-	p, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{argv})
+	argv := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{runtime.StringVal("true")})
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{argv})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p}); err != nil {
+		if _, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err != nil {
 			t.Fatalf("wait %d: %v", i+1, err)
 		}
 	}
-	r, err := releaseFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+	r, err := releaseFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 	if err != nil || !r.Bool() {
 		t.Fatalf("release after wait: %v %v, want true (the handle was still registered)", r, err)
 	}

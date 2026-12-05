@@ -6,6 +6,8 @@ package interpreter
 import (
 	"fmt"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -88,13 +90,13 @@ func (i *Interpreter) checkEnumLit(ex *parser.StructLit) error {
 	file, line, col := posFor(ex)
 	switch {
 	case vdef == nil:
-		return &runtimeError{Msg: fmt.Sprintf("enum %s has no variant %q", def.Name, ex.Name), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("enum %s has no variant %q", def.Name, ex.Name), File: file, Line: line, Col: col}
 	case ex.Bare && len(vdef.Fields) > 0:
-		return &runtimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 	case ex.Bare:
 		return nil
 	case len(vdef.Fields) == 0:
-		return &runtimeError{Msg: fmt.Sprintf("variant %s.%s has no payload; write it as %s.%s, without braces", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s has no payload; write it as %s.%s, without braces", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 	}
 	return litFieldsError(ex, vdef.Fields,
 		func(name string) string {
@@ -117,7 +119,7 @@ func litFieldsError(ex *parser.StructLit, declared []parser.StructField, unknown
 	provided := make(map[string]bool, len(ex.Fields))
 	for _, f := range ex.Fields {
 		if !known[f.Name] {
-			return &runtimeError{Msg: unknown(f.Name), File: f.File, Line: f.Line, Col: f.Col}
+			return &runtime.RuntimeError{Msg: unknown(f.Name), File: f.File, Line: f.Line, Col: f.Col}
 		}
 		provided[f.Name] = true
 	}
@@ -128,7 +130,7 @@ func litFieldsError(ex *parser.StructLit, declared []parser.StructField, unknown
 				continue // a field the literal may leave out
 			}
 			file, line, col := posFor(ex)
-			return &runtimeError{Msg: msg, File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: msg, File: file, Line: line, Col: col}
 		}
 	}
 	return nil

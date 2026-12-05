@@ -7,20 +7,20 @@ import (
 	"bytes"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // childListType is the element type of the Jennifer lists the tests pass to
 // sequence / set; the builders never check it.
 var childListType = parser.PrimitiveType(parser.TypeNull)
 
-func call(fn interpreter.Builtin, args ...interpreter.Value) (interpreter.Value, error) {
-	return fn(interpreter.BuiltinCtx{}, args)
+func call(fn runtime.Builtin, args ...runtime.Value) (runtime.Value, error) {
+	return fn(runtime.BuiltinCtx{}, args)
 }
 
 // mustBuild runs a constructor and fails the test on error.
-func mustBuild(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func mustBuild(t *testing.T, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
 	v, err := call(fn, args...)
 	if err != nil {
@@ -29,21 +29,21 @@ func mustBuild(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) 
 	return v
 }
 
-func der(t *testing.T, v interpreter.Value) []byte {
+func der(t *testing.T, v runtime.Value) []byte {
 	t.Helper()
 	out, err := call(encodeFn, v)
 	if err != nil {
 		t.Fatalf("encode error: %v", err)
 	}
-	if out.Kind != interpreter.KindBytes {
+	if out.Kind != runtime.KindBytes {
 		t.Fatalf("encode returned %s, want bytes", out.Kind)
 	}
 	return out.Bytes()
 }
 
-func decode(t *testing.T, data []byte) interpreter.Value {
+func decode(t *testing.T, data []byte) runtime.Value {
 	t.Helper()
-	v, err := call(decodeFn, interpreter.BytesVal(data))
+	v, err := call(decodeFn, runtime.BytesVal(data))
 	if err != nil {
 		t.Fatalf("decode error: %v", err)
 	}
@@ -53,9 +53,9 @@ func decode(t *testing.T, data []byte) interpreter.Value {
 // TestDEREncoding pins the exact bytes of a known structure against a
 // hand-verified reference: SEQUENCE { INTEGER 42, OCTET STRING "hi", NULL }.
 func TestDEREncoding(t *testing.T) {
-	seq := mustBuild(t, sequenceFn, interpreter.ListVal(childListType, []interpreter.Value{
-		mustBuild(t, integerFn, interpreter.IntVal(42)),
-		mustBuild(t, octetStringFn, interpreter.BytesVal([]byte("hi"))),
+	seq := mustBuild(t, sequenceFn, runtime.ListVal(childListType, []runtime.Value{
+		mustBuild(t, integerFn, runtime.IntVal(42)),
+		mustBuild(t, octetStringFn, runtime.BytesVal([]byte("hi"))),
 		mustBuild(t, nullFn),
 	}))
 	got := der(t, seq)
@@ -69,7 +69,7 @@ func TestDEREncoding(t *testing.T) {
 // two's-complement boundaries where a minimal encoding is subtle.
 func TestIntegerCodec(t *testing.T) {
 	for _, n := range []int64{0, 1, -1, 127, 128, 255, 256, -128, -129, -256, 32767, -32768, 1 << 40, -(1 << 40), 1<<63 - 1, -(1 << 63)} {
-		v := mustBuild(t, integerFn, interpreter.IntVal(n))
+		v := mustBuild(t, integerFn, runtime.IntVal(n))
 		back := decode(t, der(t, v))
 		got, err := call(asIntFn, back)
 		if err != nil {
@@ -85,7 +85,7 @@ func TestIntegerCodec(t *testing.T) {
 // base-128) and the first-arc / second-arc combining rule.
 func TestOIDCodec(t *testing.T) {
 	for _, oid := range []string{"1.2.840.113549.1.1.11", "0.0", "2.100.3", "1.3.6.1.4.1.311", "2.999999"} {
-		v, err := call(oidFn, interpreter.StringVal(oid))
+		v, err := call(oidFn, runtime.StringVal(oid))
 		if err != nil {
 			t.Fatalf("oid(%q): %v", oid, err)
 		}
@@ -103,13 +103,13 @@ func TestOIDCodec(t *testing.T) {
 // TestRoundTripStable checks that decode -> encode reproduces the original DER
 // for a nested structure with several types.
 func TestRoundTripStable(t *testing.T) {
-	seq := mustBuild(t, sequenceFn, interpreter.ListVal(childListType, []interpreter.Value{
-		mustBuild(t, booleanFn, interpreter.BoolVal(true)),
-		mustBuild(t, enumeratedFn, interpreter.IntVal(2)),
-		mustBuild(t, utf8StringFn, interpreter.StringVal("héllo")),
-		mustBuild(t, oidFn, interpreter.StringVal("1.2.840.113549")),
-		mustBuild(t, taggedFn, interpreter.StringVal("context"), interpreter.IntVal(0),
-			mustBuild(t, integerFn, interpreter.IntVal(99))),
+	seq := mustBuild(t, sequenceFn, runtime.ListVal(childListType, []runtime.Value{
+		mustBuild(t, booleanFn, runtime.BoolVal(true)),
+		mustBuild(t, enumeratedFn, runtime.IntVal(2)),
+		mustBuild(t, utf8StringFn, runtime.StringVal("héllo")),
+		mustBuild(t, oidFn, runtime.StringVal("1.2.840.113549")),
+		mustBuild(t, taggedFn, runtime.StringVal("context"), runtime.IntVal(0),
+			mustBuild(t, integerFn, runtime.IntVal(99))),
 	}))
 	original := der(t, seq)
 	reencoded := der(t, decode(t, original))
@@ -121,8 +121,8 @@ func TestRoundTripStable(t *testing.T) {
 // TestImplicitRetag pins IMPLICIT tagging: retag replaces the outer tag but keeps
 // the content, so an integer retagged [context 1] still reads back as that int.
 func TestImplicitRetag(t *testing.T) {
-	inner := mustBuild(t, integerFn, interpreter.IntVal(500))
-	retagged, err := call(retagFn, interpreter.StringVal("context"), interpreter.IntVal(1), inner)
+	inner := mustBuild(t, integerFn, runtime.IntVal(500))
+	retagged, err := call(retagFn, runtime.StringVal("context"), runtime.IntVal(1), inner)
 	if err != nil {
 		t.Fatalf("retag: %v", err)
 	}
@@ -148,7 +148,7 @@ func TestDecodeBER(t *testing.T) {
 	if err != nil || length.Int() != 1 {
 		t.Fatalf("indefinite length: len = %v, %v; want 1", length, err)
 	}
-	got, err := call(asIntFn, v, interpreter.StringVal("/0"))
+	got, err := call(asIntFn, v, runtime.StringVal("/0"))
 	if err != nil || got.Int() != 5 {
 		t.Fatalf("indefinite child: %v, %v; want 5", got, err)
 	}
@@ -178,7 +178,7 @@ func TestDecodeErrors(t *testing.T) {
 		{"missing length", []byte{0x02}},
 	}
 	for _, c := range cases {
-		if _, err := call(decodeFn, interpreter.BytesVal(c.data)); err == nil {
+		if _, err := call(decodeFn, runtime.BytesVal(c.data)); err == nil {
 			t.Errorf("%s: expected a decode error, got nil", c.name)
 		}
 	}
@@ -187,14 +187,14 @@ func TestDecodeErrors(t *testing.T) {
 // TestAccessorTypeMismatch confirms a leaf extractor rejects the wrong element
 // type rather than returning garbage.
 func TestAccessorTypeMismatch(t *testing.T) {
-	octet := mustBuild(t, octetStringFn, interpreter.BytesVal([]byte{1, 2, 3}))
+	octet := mustBuild(t, octetStringFn, runtime.BytesVal([]byte{1, 2, 3}))
 	if _, err := call(asIntFn, octet); err == nil {
 		t.Error("asInt on an octet string: expected an error")
 	}
 	if _, err := call(asOidFn, octet); err == nil {
 		t.Error("asOid on an octet string: expected an error")
 	}
-	num := mustBuild(t, integerFn, interpreter.IntVal(1))
+	num := mustBuild(t, integerFn, runtime.IntVal(1))
 	if _, err := call(asStringFn, num); err == nil {
 		t.Error("asString on an integer: expected an error")
 	}
@@ -203,7 +203,7 @@ func TestAccessorTypeMismatch(t *testing.T) {
 		t.Error("length on a primitive: expected an error")
 	}
 	// asString rejects non-UTF-8 octet content.
-	bad := mustBuild(t, octetStringFn, interpreter.BytesVal([]byte{0xff, 0xfe}))
+	bad := mustBuild(t, octetStringFn, runtime.BytesVal([]byte{0xff, 0xfe}))
 	if _, err := call(asStringFn, bad); err == nil {
 		t.Error("asString on non-UTF-8 octets: expected an error")
 	}
@@ -221,7 +221,7 @@ func TestNestingDepthGuard(t *testing.T) {
 	for i := 0; i < n; i++ {
 		data = append(data, 0x00, 0x00)
 	}
-	if _, err := call(decodeFn, interpreter.BytesVal(data)); err == nil {
+	if _, err := call(decodeFn, runtime.BytesVal(data)); err == nil {
 		t.Error("deeply nested indefinite input: expected a depth-limit error")
 	}
 }
@@ -234,7 +234,7 @@ func TestNodeBudgetGuard(t *testing.T) {
 	defer func() { maxNodes = saved }()
 	// SEQUENCE { NULL, NULL, NULL, NULL } is 5 nodes (root + 4), over the budget.
 	data := []byte{0x30, 0x08, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00, 0x05, 0x00}
-	if _, err := call(decodeFn, interpreter.BytesVal(data)); err == nil {
+	if _, err := call(decodeFn, runtime.BytesVal(data)); err == nil {
 		t.Error("input over the node budget: expected a decode-bomb error")
 	}
 }
@@ -249,7 +249,7 @@ func TestLongFormLength(t *testing.T) {
 		{0x04, 0x88, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}, // 8-octet length 2^64-1
 	}
 	for _, data := range cases {
-		if _, err := call(decodeFn, interpreter.BytesVal(data)); err == nil {
+		if _, err := call(decodeFn, runtime.BytesVal(data)); err == nil {
 			t.Errorf("oversized long-form length % x: expected a decode error, got nil", data)
 		}
 	}
@@ -257,7 +257,7 @@ func TestLongFormLength(t *testing.T) {
 	// 0x81 0xC8 two-byte form.
 	body := make([]byte, 200)
 	valid := append([]byte{0x04, 0x81, 0xC8}, body...)
-	v, err := call(decodeFn, interpreter.BytesVal(valid))
+	v, err := call(decodeFn, runtime.BytesVal(valid))
 	if err != nil {
 		t.Fatalf("valid long-form length: %v", err)
 	}
@@ -270,21 +270,21 @@ func TestLongFormLength(t *testing.T) {
 // TestTagNumberBounds pins that a builder rejects a tag number decode could not
 // read back, keeping build and decode symmetric.
 func TestTagNumberBounds(t *testing.T) {
-	inner := mustBuild(t, integerFn, interpreter.IntVal(1))
+	inner := mustBuild(t, integerFn, runtime.IntVal(1))
 	// At the cap: accepted and round-trips.
-	if _, err := call(taggedFn, interpreter.StringVal("context"), interpreter.IntVal(maxTagNumber), inner); err != nil {
+	if _, err := call(taggedFn, runtime.StringVal("context"), runtime.IntVal(maxTagNumber), inner); err != nil {
 		t.Errorf("tagged at the cap: unexpected error %v", err)
 	}
 	// Over the cap: rejected by both builders.
-	over := interpreter.IntVal(maxTagNumber + 1)
-	if _, err := call(taggedFn, interpreter.StringVal("context"), over, inner); err == nil {
+	over := runtime.IntVal(maxTagNumber + 1)
+	if _, err := call(taggedFn, runtime.StringVal("context"), over, inner); err == nil {
 		t.Error("tagged past the cap: expected an error, got nil")
 	}
-	if _, err := call(retagFn, interpreter.StringVal("context"), over, inner); err == nil {
+	if _, err := call(retagFn, runtime.StringVal("context"), over, inner); err == nil {
 		t.Error("retag past the cap: expected an error, got nil")
 	}
 	// A negative tag is rejected too.
-	if _, err := call(taggedFn, interpreter.StringVal("context"), interpreter.IntVal(-1), inner); err == nil {
+	if _, err := call(taggedFn, runtime.StringVal("context"), runtime.IntVal(-1), inner); err == nil {
 		t.Error("tagged with a negative tag: expected an error, got nil")
 	}
 }
@@ -295,12 +295,12 @@ func TestTagNumberBounds(t *testing.T) {
 // int). The bytes below encode tag 2^25, which is > maxTagNumber (2^24).
 func TestHighTagDecodeCap(t *testing.T) {
 	overCap := []byte{0x1f, 0x90, 0x80, 0x80, 0x00, 0x00} // id (tag 2^25) + length 0
-	if _, err := call(decodeFn, interpreter.BytesVal(overCap)); err == nil {
+	if _, err := call(decodeFn, runtime.BytesVal(overCap)); err == nil {
 		t.Error("high-tag identifier past the cap: expected a decode error, got nil")
 	}
 	// A tag exactly at the cap round-trips build -> encode -> decode symmetrically.
-	atCap := mustBuild(t, taggedFn, interpreter.StringVal("application"),
-		interpreter.IntVal(maxTagNumber), mustBuild(t, integerFn, interpreter.IntVal(1)))
+	atCap := mustBuild(t, taggedFn, runtime.StringVal("application"),
+		runtime.IntVal(maxTagNumber), mustBuild(t, integerFn, runtime.IntVal(1)))
 	back := decode(t, der(t, atCap))
 	num, err := call(tagNumberFn, back)
 	if err != nil || num.Int() != maxTagNumber {
@@ -314,7 +314,7 @@ func TestHighTagDecodeCap(t *testing.T) {
 func TestOIDArcCap(t *testing.T) {
 	// A big-but-valid arc (2^32) round-trips.
 	big := "1.2.4294967296"
-	v, err := call(oidFn, interpreter.StringVal(big))
+	v, err := call(oidFn, runtime.StringVal(big))
 	if err != nil {
 		t.Fatalf("oid(%q): %v", big, err)
 	}
@@ -324,13 +324,13 @@ func TestOIDArcCap(t *testing.T) {
 	}
 	// An arc past the cap is rejected rather than encoded to something decode
 	// would refuse. 2^57 is one past maxOIDArc (2^57 - 1).
-	if _, err := call(oidFn, interpreter.StringVal("1.2.144115188075855872")); err == nil {
+	if _, err := call(oidFn, runtime.StringVal("1.2.144115188075855872")); err == nil {
 		t.Error("OID with an over-cap arc: expected an error, got nil")
 	}
 }
 
 // mustUnwrap pulls the inner element out of an asn1.Value for a white-box check.
-func mustUnwrap(t *testing.T, v interpreter.Value) *elem {
+func mustUnwrap(t *testing.T, v runtime.Value) *elem {
 	t.Helper()
 	inner, err := takeElem("test", v)
 	if err != nil {

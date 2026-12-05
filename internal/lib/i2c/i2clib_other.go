@@ -11,24 +11,24 @@ package i2clib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func unavailable(fn string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: I2C is Linux-only; use the default `jennifer` binary on Linux", fn)
+	return runtime.Null(), fmt.Errorf("%s: I2C is Linux-only; use the default `jennifer` binary on Linux", fn)
 }
 
 // ResetForTest is a no-op where no state exists.
 func ResetForTest() {}
 
-func openFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("i2c.open") }
-func readFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("i2c.read") }
-func writeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("i2c.write") }
-func readRegFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("i2c.readReg") }
-func writeRegFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("i2c.open") }
+func readFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)    { return unavailable("i2c.read") }
+func writeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("i2c.write") }
+func readRegFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("i2c.readReg") }
+func writeRegFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("i2c.writeReg")
 }
-func writeReadFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func writeReadFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("i2c.writeRead")
 }
-func closeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("i2c.close") }
+func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("i2c.close") }

@@ -10,20 +10,20 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // tlsServer opens an httpd TLS server with the given extra Options fields and
 // returns its address.
-func tlsServer(t *testing.T, extra ...interpreter.StructField) string {
+func tlsServer(t *testing.T, extra ...runtime.StructField) string {
 	t.Helper()
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
-	fields := append([]interpreter.StructField{
-		field("certPem", interpreter.BytesVal(certPEM)),
-		field("keyPem", interpreter.BytesVal(keyPEM)),
+	fields := append([]runtime.StructField{
+		field("certPem", runtime.BytesVal(certPEM)),
+		field("keyPem", runtime.BytesVal(keyPEM)),
 	}, extra...)
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(fields...)})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(fields...)})
 	if err != nil {
 		t.Fatalf("listenWith TLS: %v", err)
 	}
@@ -47,7 +47,7 @@ func handshake(addr string, cfg *tls.Config) (tls.ConnectionState, error) {
 	return c.ConnectionState(), nil
 }
 
-func str(s string) Value { return interpreter.StringVal(s) }
+func str(s string) Value { return runtime.StringVal(s) }
 
 // M30.45: minVersion "1.3" refuses a client capped at TLS 1.2; the default
 // accepts it.
@@ -117,23 +117,23 @@ func TestTLSServerRefusesCBCSuites(t *testing.T) {
 func TestTLSServerOptionErrors(t *testing.T) {
 	certPEM, keyPEM := selfSignedPEM(t)
 	cases := []struct {
-		fields []interpreter.StructField
+		fields []runtime.StructField
 		want   string
 	}{
-		{[]interpreter.StructField{field("minVersion", str("1.1"))}, `httpd.Options.minVersion must be "1.2" or "1.3", got "1.1"`},
-		{[]interpreter.StructField{field("minVersion", str("TLS1.3"))}, `minVersion must be`},
-		{[]interpreter.StructField{field("keyExchange", str("pq"))}, `httpd.Options.keyExchange must be "default", "hybrid" or "classical", got "pq"`},
-		{[]interpreter.StructField{field("keyExchange", str("Hybrid"))}, `keyExchange must be`},
-		{[]interpreter.StructField{field("keyExchange", str("hybrid")), field("minVersion", str("1.2"))}, `keyExchange "hybrid" needs TLS 1.3`},
-		{[]interpreter.StructField{field("minVersion", interpreter.IntVal(3))}, `httpd.Options.minVersion must be string`},
+		{[]runtime.StructField{field("minVersion", str("1.1"))}, `httpd.Options.minVersion must be "1.2" or "1.3", got "1.1"`},
+		{[]runtime.StructField{field("minVersion", str("TLS1.3"))}, `minVersion must be`},
+		{[]runtime.StructField{field("keyExchange", str("pq"))}, `httpd.Options.keyExchange must be "default", "hybrid" or "classical", got "pq"`},
+		{[]runtime.StructField{field("keyExchange", str("Hybrid"))}, `keyExchange must be`},
+		{[]runtime.StructField{field("keyExchange", str("hybrid")), field("minVersion", str("1.2"))}, `keyExchange "hybrid" needs TLS 1.3`},
+		{[]runtime.StructField{field("minVersion", runtime.IntVal(3))}, `httpd.Options.minVersion must be string`},
 	}
 	for _, c := range cases {
 		ResetForTest()
-		fields := append([]interpreter.StructField{
-			field("certPem", interpreter.BytesVal(certPEM)),
-			field("keyPem", interpreter.BytesVal(keyPEM)),
+		fields := append([]runtime.StructField{
+			field("certPem", runtime.BytesVal(certPEM)),
+			field("keyPem", runtime.BytesVal(keyPEM)),
 		}, c.fields...)
-		srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(fields...)})
+		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(fields...)})
 		if err == nil {
 			shutdownFn(noCtx, []Value{srv})
 			t.Errorf("%v: no error", c.fields)
@@ -149,7 +149,7 @@ func TestTLSServerOptionErrors(t *testing.T) {
 		if name == "keyExchange" {
 			val = "classical"
 		}
-		srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(field(name, str(val)))})
+		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field(name, str(val)))})
 		if err == nil {
 			shutdownFn(noCtx, []Value{srv})
 			t.Errorf("%s on a plaintext server: no error", name)

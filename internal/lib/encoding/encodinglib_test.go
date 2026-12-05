@@ -9,14 +9,14 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // callFn invokes a builtin with the given Values, returning the
 // result Value. Failure shape: t.Fatal so individual cases stay tidy.
-func callFn(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func callFn(t *testing.T, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("call: %v", err)
 	}
@@ -25,9 +25,9 @@ func callFn(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) int
 
 // expectErr invokes a builtin expecting an error and returns the
 // error message for substring checks.
-func expectErr(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) string {
+func expectErr(t *testing.T, fn runtime.Builtin, args ...runtime.Value) string {
 	t.Helper()
-	_, err := fn(interpreter.BuiltinCtx{}, args)
+	_, err := fn(runtime.BuiltinCtx{}, args)
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -37,31 +37,31 @@ func expectErr(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) 
 // ----- introspection ------------------------------------------------
 
 func TestIsAscii(t *testing.T) {
-	if v := callFn(t, isAsciiFn, interpreter.BytesVal([]byte("hello"))); v.Bool() != true {
+	if v := callFn(t, isAsciiFn, runtime.BytesVal([]byte("hello"))); v.Bool() != true {
 		t.Errorf(`isAscii("hello") = %v, want true`, v.Bool())
 	}
-	if v := callFn(t, isAsciiFn, interpreter.BytesVal([]byte{0x80})); v.Bool() != false {
+	if v := callFn(t, isAsciiFn, runtime.BytesVal([]byte{0x80})); v.Bool() != false {
 		t.Errorf(`isAscii(0x80) = %v, want false`, v.Bool())
 	}
-	if v := callFn(t, isAsciiFn, interpreter.BytesVal(nil)); v.Bool() != true {
+	if v := callFn(t, isAsciiFn, runtime.BytesVal(nil)); v.Bool() != true {
 		t.Errorf(`isAscii(empty) = %v, want true`, v.Bool())
 	}
 }
 
 func TestLenBytesVsLenRunes(t *testing.T) {
 	// "café" is 5 UTF-8 bytes (c, a, f, 0xC3 0xA9) but 4 runes.
-	bytesVal := callFn(t, lenBytesFn, interpreter.StringVal("café"))
+	bytesVal := callFn(t, lenBytesFn, runtime.StringVal("café"))
 	if bytesVal.Int() != 5 {
 		t.Errorf(`lenBytes("café") = %d, want 5`, bytesVal.Int())
 	}
-	runesVal := callFn(t, lenRunesFn, interpreter.BytesVal([]byte("café")))
+	runesVal := callFn(t, lenRunesFn, runtime.BytesVal([]byte("café")))
 	if runesVal.Int() != 4 {
 		t.Errorf(`lenRunes("café".bytes) = %d, want 4`, runesVal.Int())
 	}
 }
 
 func TestLenRunesRejectsInvalidUTF8(t *testing.T) {
-	msg := expectErr(t, lenRunesFn, interpreter.BytesVal([]byte{0xFF, 0xFE}))
+	msg := expectErr(t, lenRunesFn, runtime.BytesVal([]byte{0xFF, 0xFE}))
 	if !strings.Contains(msg, "valid UTF-8") {
 		t.Errorf("err does not mention UTF-8 validity: %v", msg)
 	}
@@ -70,11 +70,11 @@ func TestLenRunesRejectsInvalidUTF8(t *testing.T) {
 // ----- toText / fromText (hex, base64, base64-url) ------------------
 
 func TestToTextHexRoundTrip(t *testing.T) {
-	enc := callFn(t, toTextFn, interpreter.StringVal("hex"), interpreter.BytesVal([]byte{0xDE, 0xAD, 0xBE, 0xEF}))
+	enc := callFn(t, toTextFn, runtime.StringVal("hex"), runtime.BytesVal([]byte{0xDE, 0xAD, 0xBE, 0xEF}))
 	if enc.Str() != "deadbeef" {
 		t.Errorf("hex got %q, want %q", enc.Str(), "deadbeef")
 	}
-	dec := callFn(t, fromTextFn, interpreter.StringVal("hex"), interpreter.StringVal("DEADBEEF"))
+	dec := callFn(t, fromTextFn, runtime.StringVal("hex"), runtime.StringVal("DEADBEEF"))
 	if !bytes.Equal(dec.Bytes(), []byte{0xDE, 0xAD, 0xBE, 0xEF}) {
 		t.Errorf("fromText hex (uppercase) = %x, want deadbeef", dec.Bytes())
 	}
@@ -82,11 +82,11 @@ func TestToTextHexRoundTrip(t *testing.T) {
 
 func TestToTextEmptyRoundTrip(t *testing.T) {
 	for _, fmtName := range []string{"hex", "base64", "base64-url", "quoted-printable"} {
-		enc := callFn(t, toTextFn, interpreter.StringVal(fmtName), interpreter.BytesVal(nil))
+		enc := callFn(t, toTextFn, runtime.StringVal(fmtName), runtime.BytesVal(nil))
 		if enc.Str() != "" {
 			t.Errorf("toText(%q, empty) = %q, want empty", fmtName, enc.Str())
 		}
-		dec := callFn(t, fromTextFn, interpreter.StringVal(fmtName), interpreter.StringVal(""))
+		dec := callFn(t, fromTextFn, runtime.StringVal(fmtName), runtime.StringVal(""))
 		if len(dec.Bytes()) != 0 {
 			t.Errorf("fromText(%q, empty) = %x, want empty", fmtName, dec.Bytes())
 		}
@@ -96,8 +96,8 @@ func TestToTextEmptyRoundTrip(t *testing.T) {
 func TestBase32Ascii85Z85RoundTrip(t *testing.T) {
 	src := []byte("Hello, World") // 12 bytes - also a valid z85 length (multiple of 4)
 	for _, f := range []string{"base32", "base32-hex", "ascii85", "z85"} {
-		enc := callFn(t, toTextFn, interpreter.StringVal(f), interpreter.BytesVal(src))
-		dec := callFn(t, fromTextFn, interpreter.StringVal(f), interpreter.StringVal(enc.Str()))
+		enc := callFn(t, toTextFn, runtime.StringVal(f), runtime.BytesVal(src))
+		dec := callFn(t, fromTextFn, runtime.StringVal(f), runtime.StringVal(enc.Str()))
 		if string(dec.Bytes()) != string(src) {
 			t.Errorf("%s round-trip: got %q, want %q", f, dec.Bytes(), src)
 		}
@@ -107,11 +107,11 @@ func TestBase32Ascii85Z85RoundTrip(t *testing.T) {
 func TestZ85CanonicalVector(t *testing.T) {
 	// The RFC 32 canonical test vector.
 	in := []byte{0x86, 0x4F, 0xD2, 0x6F, 0xB5, 0x59, 0xF7, 0x5B}
-	enc := callFn(t, toTextFn, interpreter.StringVal("z85"), interpreter.BytesVal(in))
+	enc := callFn(t, toTextFn, runtime.StringVal("z85"), runtime.BytesVal(in))
 	if enc.Str() != "HelloWorld" {
 		t.Errorf("z85(RFC 32 vector) = %q, want %q", enc.Str(), "HelloWorld")
 	}
-	dec := callFn(t, fromTextFn, interpreter.StringVal("z85"), interpreter.StringVal("HelloWorld"))
+	dec := callFn(t, fromTextFn, runtime.StringVal("z85"), runtime.StringVal("HelloWorld"))
 	if !bytes.Equal(dec.Bytes(), in) {
 		t.Errorf("z85 decode = % x, want % x", dec.Bytes(), in)
 	}
@@ -119,15 +119,15 @@ func TestZ85CanonicalVector(t *testing.T) {
 
 func TestZ85Errors(t *testing.T) {
 	// encode: input length must be a multiple of 4
-	if _, err := toTextFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("z85"), interpreter.BytesVal([]byte("abc"))}); err == nil {
+	if _, err := toTextFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("z85"), runtime.BytesVal([]byte("abc"))}); err == nil {
 		t.Error("z85 encode of 3 bytes should error")
 	}
 	// decode: input length must be a multiple of 5
-	if _, err := fromTextFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("z85"), interpreter.StringVal("abcd")}); err == nil {
+	if _, err := fromTextFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("z85"), runtime.StringVal("abcd")}); err == nil {
 		t.Error("z85 decode of 4 chars should error")
 	}
 	// decode: character outside the z85 alphabet (space)
-	if _, err := fromTextFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("z85"), interpreter.StringVal("Hello Worl")}); err == nil {
+	if _, err := fromTextFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("z85"), runtime.StringVal("Hello Worl")}); err == nil {
 		t.Error("z85 decode with an invalid character should error")
 	}
 }
@@ -135,18 +135,18 @@ func TestZ85Errors(t *testing.T) {
 func TestToTextQuotedPrintable(t *testing.T) {
 	// RFC 2045: `=` -> `=3D`, printable ASCII stays literal, 8-bit bytes -> `=XX`.
 	in := []byte("a = caf\xc3\xa9") // "a = café" (é is UTF-8 C3 A9)
-	enc := callFn(t, toTextFn, interpreter.StringVal("quoted-printable"), interpreter.BytesVal(in))
+	enc := callFn(t, toTextFn, runtime.StringVal("quoted-printable"), runtime.BytesVal(in))
 	if enc.Str() != "a =3D caf=C3=A9" {
 		t.Errorf("QP encode = %q, want %q", enc.Str(), "a =3D caf=C3=A9")
 	}
-	dec := callFn(t, fromTextFn, interpreter.StringVal("quoted-printable"), interpreter.StringVal(enc.Str()))
+	dec := callFn(t, fromTextFn, runtime.StringVal("quoted-printable"), runtime.StringVal(enc.Str()))
 	if string(dec.Bytes()) != string(in) {
 		t.Errorf("QP round-trip = %q, want %q", dec.Bytes(), in)
 	}
 	// format names are exact (strict): a non-canonical spelling errors,
 	// unlike the charset codec names, which normalise.
-	if _, err := toTextFn(interpreter.BuiltinCtx{},
-		[]interpreter.Value{interpreter.StringVal("QUOTED_PRINTABLE"), interpreter.BytesVal(in)}); err == nil {
+	if _, err := toTextFn(runtime.BuiltinCtx{},
+		[]runtime.Value{runtime.StringVal("QUOTED_PRINTABLE"), runtime.BytesVal(in)}); err == nil {
 		t.Error("expected an error for a non-canonical format name (formats are exact)")
 	}
 }
@@ -155,20 +155,20 @@ func TestToTextQuotedPrintableSoftWrap(t *testing.T) {
 	// A long all-printable run is soft-wrapped to <= 76 columns, and decode
 	// unwinds the `=`+CRLF soft breaks back to the original bytes.
 	in := bytes.Repeat([]byte("a"), 200)
-	enc := callFn(t, toTextFn, interpreter.StringVal("quoted-printable"), interpreter.BytesVal(in))
+	enc := callFn(t, toTextFn, runtime.StringVal("quoted-printable"), runtime.BytesVal(in))
 	for _, line := range strings.Split(enc.Str(), "\r\n") {
 		if len(line) > 76 {
 			t.Errorf("QP line exceeds 76 columns: %d (%q)", len(line), line)
 		}
 	}
-	dec := callFn(t, fromTextFn, interpreter.StringVal("quoted-printable"), interpreter.StringVal(enc.Str()))
+	dec := callFn(t, fromTextFn, runtime.StringVal("quoted-printable"), runtime.StringVal(enc.Str()))
 	if !bytes.Equal(dec.Bytes(), in) {
 		t.Error("QP soft-wrap did not round-trip")
 	}
 }
 
 func TestFromTextHexRejectsOddLength(t *testing.T) {
-	msg := expectErr(t, fromTextFn, interpreter.StringVal("hex"), interpreter.StringVal("abc"))
+	msg := expectErr(t, fromTextFn, runtime.StringVal("hex"), runtime.StringVal("abc"))
 	if !strings.Contains(msg, "encoding.fromText") {
 		t.Errorf("err lacks fn name: %v", msg)
 	}
@@ -176,11 +176,11 @@ func TestFromTextHexRejectsOddLength(t *testing.T) {
 
 func TestToTextBase64StandardRoundTrip(t *testing.T) {
 	// "Hello" -> "SGVsbG8=" (RFC 4648 standard).
-	enc := callFn(t, toTextFn, interpreter.StringVal("base64"), interpreter.BytesVal([]byte("Hello")))
+	enc := callFn(t, toTextFn, runtime.StringVal("base64"), runtime.BytesVal([]byte("Hello")))
 	if enc.Str() != "SGVsbG8=" {
 		t.Errorf("base64 got %q, want SGVsbG8=", enc.Str())
 	}
-	dec := callFn(t, fromTextFn, interpreter.StringVal("base64"), interpreter.StringVal("SGVsbG8="))
+	dec := callFn(t, fromTextFn, runtime.StringVal("base64"), runtime.StringVal("SGVsbG8="))
 	if string(dec.Bytes()) != "Hello" {
 		t.Errorf("fromText base64 got %q, want Hello", string(dec.Bytes()))
 	}
@@ -192,8 +192,8 @@ func TestToTextBase64StandardRoundTrip(t *testing.T) {
 // `/` while url-safe uses `-` and `_`.
 func TestBase64UrlSafeDistinguishes(t *testing.T) {
 	input := []byte{0xFF, 0xFE}
-	std := callFn(t, toTextFn, interpreter.StringVal("base64"), interpreter.BytesVal(input)).Str()
-	url := callFn(t, toTextFn, interpreter.StringVal("base64-url"), interpreter.BytesVal(input)).Str()
+	std := callFn(t, toTextFn, runtime.StringVal("base64"), runtime.BytesVal(input)).Str()
+	url := callFn(t, toTextFn, runtime.StringVal("base64-url"), runtime.BytesVal(input)).Str()
 	if std == url {
 		t.Fatalf("standard and url-safe produced same output: %q", std)
 	}
@@ -203,14 +203,14 @@ func TestBase64UrlSafeDistinguishes(t *testing.T) {
 	if strings.ContainsAny(url, "+/") {
 		t.Errorf("url-safe output %q contains +/", url)
 	}
-	dec := callFn(t, fromTextFn, interpreter.StringVal("base64-url"), interpreter.StringVal(url))
+	dec := callFn(t, fromTextFn, runtime.StringVal("base64-url"), runtime.StringVal(url))
 	if !bytes.Equal(dec.Bytes(), input) {
 		t.Errorf("url-safe round-trip mismatch: %x vs %x", dec.Bytes(), input)
 	}
 }
 
 func TestToTextUnknownFormat(t *testing.T) {
-	msg := expectErr(t, toTextFn, interpreter.StringVal("morse"), interpreter.BytesVal(nil))
+	msg := expectErr(t, toTextFn, runtime.StringVal("morse"), runtime.BytesVal(nil))
 	if !strings.Contains(msg, `unknown text format "morse"`) {
 		t.Errorf("err does not name the bad format: %v", msg)
 	}
@@ -220,7 +220,7 @@ func TestToTextUnknownFormat(t *testing.T) {
 
 func TestCodecsLists(t *testing.T) {
 	v := callFn(t, codecsFn)
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		t.Fatalf("codecs() = %v", v)
 	}
 	// The Unicode forms lead the list, then the two hand-written codecs;
@@ -240,11 +240,11 @@ func TestCodecsLists(t *testing.T) {
 func TestISO885915(t *testing.T) {
 	// Latin-9: EURO at 0xA4, and Latin-1 code points elsewhere unchanged
 	// (e.g. é at 0xE9).
-	enc := callFn(t, encodeFn, interpreter.StringVal("iso-8859-15"), interpreter.StringVal("€é"))
+	enc := callFn(t, encodeFn, runtime.StringVal("iso-8859-15"), runtime.StringVal("€é"))
 	if len(enc.Bytes()) != 2 || enc.Bytes()[0] != 0xA4 || enc.Bytes()[1] != 0xE9 {
 		t.Errorf("iso-8859-15 encode = % x, want a4 e9", enc.Bytes())
 	}
-	dec := callFn(t, decodeFn, interpreter.StringVal("iso-8859-15"), interpreter.BytesVal([]byte{0xA4, 0xE9}))
+	dec := callFn(t, decodeFn, runtime.StringVal("iso-8859-15"), runtime.BytesVal([]byte{0xA4, 0xE9}))
 	if dec.Str() != "€é" {
 		t.Errorf("iso-8859-15 decode = %q, want euro+e-acute", dec.Str())
 	}
@@ -262,7 +262,7 @@ func TestGeneratedCodecs(t *testing.T) {
 		{"windows-1251", 0xC0, "А"}, // CYRILLIC CAPITAL LETTER A
 	}
 	for _, tc := range cases {
-		dec := callFn(t, decodeFn, interpreter.StringVal(tc.codec), interpreter.BytesVal([]byte{tc.b}))
+		dec := callFn(t, decodeFn, runtime.StringVal(tc.codec), runtime.BytesVal([]byte{tc.b}))
 		if dec.Str() != tc.want {
 			t.Errorf("%s 0x%02X = %q, want %q", tc.codec, tc.b, dec.Str(), tc.want)
 		}
@@ -295,25 +295,25 @@ func TestCodecNamesAreExact(t *testing.T) {
 }
 
 func TestEncodeDecodeAsciiRoundTrip(t *testing.T) {
-	enc := callFn(t, encodeFn, interpreter.StringVal("ascii"), interpreter.StringVal("hello"))
+	enc := callFn(t, encodeFn, runtime.StringVal("ascii"), runtime.StringVal("hello"))
 	if !bytes.Equal(enc.Bytes(), []byte("hello")) {
 		t.Errorf("encode ascii: %x", enc.Bytes())
 	}
-	dec := callFn(t, decodeFn, interpreter.StringVal("ascii"), interpreter.BytesVal([]byte("hello")))
+	dec := callFn(t, decodeFn, runtime.StringVal("ascii"), runtime.BytesVal([]byte("hello")))
 	if dec.Str() != "hello" {
 		t.Errorf("decode ascii: %q", dec.Str())
 	}
 }
 
 func TestAsciiRejectsHighRune(t *testing.T) {
-	msg := expectErr(t, encodeFn, interpreter.StringVal("ascii"), interpreter.StringVal("café"))
+	msg := expectErr(t, encodeFn, runtime.StringVal("ascii"), runtime.StringVal("café"))
 	if !strings.Contains(msg, "ASCII") {
 		t.Errorf("err lacks ASCII mention: %v", msg)
 	}
 }
 
 func TestAsciiRejectsHighByteOnDecode(t *testing.T) {
-	msg := expectErr(t, decodeFn, interpreter.StringVal("ascii"), interpreter.BytesVal([]byte{'h', 'i', 0xE9}))
+	msg := expectErr(t, decodeFn, runtime.StringVal("ascii"), runtime.BytesVal([]byte{'h', 'i', 0xE9}))
 	if !strings.Contains(msg, "ASCII") {
 		t.Errorf("err lacks ASCII mention: %v", msg)
 	}
@@ -321,11 +321,11 @@ func TestAsciiRejectsHighByteOnDecode(t *testing.T) {
 
 func TestLatin1RoundTrip(t *testing.T) {
 	// "café" -> 0x63 0x61 0x66 0xE9 in Latin-1.
-	enc := callFn(t, encodeFn, interpreter.StringVal("iso-8859-1"), interpreter.StringVal("café"))
+	enc := callFn(t, encodeFn, runtime.StringVal("iso-8859-1"), runtime.StringVal("café"))
 	if !bytes.Equal(enc.Bytes(), []byte{0x63, 0x61, 0x66, 0xE9}) {
 		t.Errorf("encode latin-1: %x", enc.Bytes())
 	}
-	dec := callFn(t, decodeFn, interpreter.StringVal("iso-8859-1"), interpreter.BytesVal([]byte{0x63, 0x61, 0x66, 0xE9}))
+	dec := callFn(t, decodeFn, runtime.StringVal("iso-8859-1"), runtime.BytesVal([]byte{0x63, 0x61, 0x66, 0xE9}))
 	if dec.Str() != "café" {
 		t.Errorf("decode latin-1: %q", dec.Str())
 	}
@@ -333,7 +333,7 @@ func TestLatin1RoundTrip(t *testing.T) {
 
 func TestLatin1RejectsBmpRune(t *testing.T) {
 	// € has no byte in ISO-8859-1; encode errors, naming the codec and rune.
-	msg := expectErr(t, encodeFn, interpreter.StringVal("iso-8859-1"), interpreter.StringVal("€100"))
+	msg := expectErr(t, encodeFn, runtime.StringVal("iso-8859-1"), runtime.StringVal("€100"))
 	if !strings.Contains(msg, "iso-8859-1") || !strings.Contains(msg, "U+20AC") {
 		t.Errorf("err lacks codec/rune mention: %v", msg)
 	}
@@ -343,11 +343,11 @@ func TestWindows1252EuroDecode(t *testing.T) {
 	// 0x80 in Windows-1252 is EURO SIGN; same byte in Latin-1 is a
 	// C1 control char. This is the textbook reason the two codecs
 	// are distinct.
-	dec := callFn(t, decodeFn, interpreter.StringVal("windows-1252"), interpreter.BytesVal([]byte{0x80, '1', '0', '0'}))
+	dec := callFn(t, decodeFn, runtime.StringVal("windows-1252"), runtime.BytesVal([]byte{0x80, '1', '0', '0'}))
 	if dec.Str() != "€100" {
 		t.Errorf("decode 0x80 = %q, want €100", dec.Str())
 	}
-	enc := callFn(t, encodeFn, interpreter.StringVal("windows-1252"), interpreter.StringVal("€100"))
+	enc := callFn(t, encodeFn, runtime.StringVal("windows-1252"), runtime.StringVal("€100"))
 	if !bytes.Equal(enc.Bytes(), []byte{0x80, '1', '0', '0'}) {
 		t.Errorf("encode €100 = %x", enc.Bytes())
 	}
@@ -355,7 +355,7 @@ func TestWindows1252EuroDecode(t *testing.T) {
 
 func TestWindows1252UndefinedByte(t *testing.T) {
 	// 0x81 is one of the five canonical-undefined positions.
-	msg := expectErr(t, decodeFn, interpreter.StringVal("windows-1252"), interpreter.BytesVal([]byte{0x81}))
+	msg := expectErr(t, decodeFn, runtime.StringVal("windows-1252"), runtime.BytesVal([]byte{0x81}))
 	if !strings.Contains(msg, "no mapping") {
 		t.Errorf("err lacks mapping language: %v", msg)
 	}
@@ -363,12 +363,12 @@ func TestWindows1252UndefinedByte(t *testing.T) {
 
 func TestEbcdicHelloRoundTrip(t *testing.T) {
 	// EBCDIC IBM-1047: "Hello" = 0xC8 0x85 0x93 0x93 0x96
-	enc := callFn(t, encodeFn, interpreter.StringVal("ebcdic"), interpreter.StringVal("Hello"))
+	enc := callFn(t, encodeFn, runtime.StringVal("ebcdic"), runtime.StringVal("Hello"))
 	want := []byte{0xC8, 0x85, 0x93, 0x93, 0x96}
 	if !bytes.Equal(enc.Bytes(), want) {
 		t.Errorf("encode Hello -> %x, want %x", enc.Bytes(), want)
 	}
-	dec := callFn(t, decodeFn, interpreter.StringVal("ebcdic"), interpreter.BytesVal(want))
+	dec := callFn(t, decodeFn, runtime.StringVal("ebcdic"), runtime.BytesVal(want))
 	if dec.Str() != "Hello" {
 		t.Errorf("decode = %q", dec.Str())
 	}
@@ -376,15 +376,15 @@ func TestEbcdicHelloRoundTrip(t *testing.T) {
 
 func TestEbcdicLatin1Range(t *testing.T) {
 	// EBCDIC IBM-1047 covers Latin-1 so "café" must round-trip.
-	enc := callFn(t, encodeFn, interpreter.StringVal("ebcdic"), interpreter.StringVal("café"))
-	dec := callFn(t, decodeFn, interpreter.StringVal("ebcdic"), interpreter.BytesVal(enc.Bytes()))
+	enc := callFn(t, encodeFn, runtime.StringVal("ebcdic"), runtime.StringVal("café"))
+	dec := callFn(t, decodeFn, runtime.StringVal("ebcdic"), runtime.BytesVal(enc.Bytes()))
 	if dec.Str() != "café" {
 		t.Errorf("ebcdic café round-trip: enc=%x dec=%q", enc.Bytes(), dec.Str())
 	}
 }
 
 func TestUnknownCodec(t *testing.T) {
-	msg := expectErr(t, encodeFn, interpreter.StringVal("klingon"), interpreter.StringVal("hi"))
+	msg := expectErr(t, encodeFn, runtime.StringVal("klingon"), runtime.StringVal("hi"))
 	if !strings.Contains(msg, `unknown codec "klingon"`) {
 		t.Errorf("err lacks unknown-codec phrasing: %v", msg)
 	}
@@ -394,14 +394,14 @@ func TestUnknownCodec(t *testing.T) {
 }
 
 func TestEncodeWrongScalarType(t *testing.T) {
-	msg := expectErr(t, encodeFn, interpreter.StringVal("ascii"), interpreter.BytesVal(nil))
+	msg := expectErr(t, encodeFn, runtime.StringVal("ascii"), runtime.BytesVal(nil))
 	if !strings.Contains(msg, "must be string") {
 		t.Errorf("err lacks type complaint: %v", msg)
 	}
 }
 
 func TestDecodeWrongScalarType(t *testing.T) {
-	msg := expectErr(t, decodeFn, interpreter.StringVal("ascii"), interpreter.StringVal("hi"))
+	msg := expectErr(t, decodeFn, runtime.StringVal("ascii"), runtime.StringVal("hi"))
 	if !strings.Contains(msg, "must be bytes") {
 		t.Errorf("err lacks type complaint: %v", msg)
 	}

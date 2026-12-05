@@ -13,10 +13,10 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	decimallib "jennifer-lang.dev/jennifer/internal/lib/decimal"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Lib is one document library (`json`, `toml`, `yaml`) over the shared tree:
@@ -39,7 +39,7 @@ type Lib struct {
 	// TimeNode, when set, stores a `time.Time` struct as a datetime node
 	// (toml, yaml); without it a time.Time is an ordinary struct, stored as a
 	// map of its fields (json). It also enables `isDatetime` / `asDatetime`.
-	TimeNode func(v interpreter.Value) (Node, bool, error)
+	TimeNode func(v runtime.Value) (Node, bool, error)
 	// AsTime converts a datetime node to a Go time for `asDatetime`; an error
 	// refuses the node (toml's local forms, which have no offset).
 	AsTime func(n Node) (stdtime.Time, error)
@@ -59,7 +59,7 @@ type Lib struct {
 	// Throw, when set, rewrites an error a shared builtin returns before it is
 	// raised: a library whose data errors are a struct (cbor.CborError) turns
 	// its own kind into that struct.
-	Throw func(ctx interpreter.BuiltinCtx, err error) error
+	Throw func(ctx runtime.BuiltinCtx, err error) error
 }
 
 // nodeType is n's type name as `typeOf` reports it.
@@ -72,7 +72,7 @@ func (l *Lib) nodeType(n Node) string {
 
 // NodeAt unpacks a (NAME.Value[, pointer]) argument list and resolves the
 // pointer, for a library's own accessor (toml.asLocal).
-func (l *Lib) NodeAt(fnName string, args []interpreter.Value) (Node, error) {
+func (l *Lib) NodeAt(fnName string, args []runtime.Value) (Node, error) {
 	return l.nodeAt(fnName, args)
 }
 
@@ -86,13 +86,13 @@ type payload struct {
 	lib  *Lib
 }
 
-// EqualNative implements interpreter.NativeObject.
-func (p *payload) EqualNative(other interpreter.NativeObject) bool {
+// EqualNative implements runtime.NativeObject.
+func (p *payload) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*payload)
 	return ok && o.lib == p.lib && p.root.Equal(o.root)
 }
 
-// DisplayNative implements interpreter.NativeObject.
+// DisplayNative implements runtime.NativeObject.
 func (p *payload) DisplayNative() string {
 	if p.lib.Display != nil {
 		if s, err := p.lib.Display(p.root); err == nil {
@@ -106,12 +106,12 @@ func (p *payload) DisplayNative() string {
 func (l *Lib) TypeName() string { return l.Name + ".Value" }
 
 // Wrap makes a `NAME.Value` handle over n.
-func (l *Lib) Wrap(n Node) interpreter.Value {
-	return interpreter.NativeObjectVal(l.Name, "Value", &payload{root: n, lib: l})
+func (l *Lib) Wrap(n Node) runtime.Value {
+	return runtime.NativeObjectVal(l.Name, "Value", &payload{root: n, lib: l})
 }
 
 // Zero is the value of an uninitialised `def v as NAME.Value;`: null.
-func (l *Lib) Zero() interpreter.Value { return l.Wrap(Null()) }
+func (l *Lib) Zero() runtime.Value { return l.Wrap(Null()) }
 
 // ValueType is the parser type of a `NAME.Value`, stamped on a returned
 // `list of NAME.Value` so it binds to a declared one.
@@ -122,7 +122,7 @@ func (l *Lib) ValueType() parser.Type {
 // AsNode returns the node a `NAME.Value` handle holds. A handle with no native
 // payload (an uninitialised value built outside the registered zero) reads as
 // null, the same as the registered zero.
-func (l *Lib) AsNode(v interpreter.Value) (Node, bool) {
+func (l *Lib) AsNode(v runtime.Value) (Node, bool) {
 	if p, ok := v.AsNativeObject(l.Name, "Value"); ok {
 		if dp, ok := p.(*payload); ok && dp.lib == l {
 			return dp.root, true
@@ -137,7 +137,7 @@ func (l *Lib) AsNode(v interpreter.Value) (Node, bool) {
 
 // Take unwraps a `NAME.Value` argument to its node, or reports a type error
 // naming the builtin.
-func (l *Lib) Take(fnName string, v interpreter.Value) (Node, error) {
+func (l *Lib) Take(fnName string, v runtime.Value) (Node, error) {
 	n, ok := l.AsNode(v)
 	if !ok {
 		return Node{}, fmt.Errorf("%s: argument must be a %s, got %s", fnName, l.TypeName(), v.Kind)
@@ -153,24 +153,24 @@ func (l *Lib) Take(fnName string, v interpreter.Value) (Node, error) {
 // Any other kind, including another library's opaque value, is an error, as
 // is a result nesting deeper than limits.MaxNestingDepth (the recursion is
 // bounded before it can overflow the Go stack).
-func (l *Lib) ToNode(v interpreter.Value, keepBytes bool) (Node, error) {
+func (l *Lib) ToNode(v runtime.Value, keepBytes bool) (Node, error) {
 	return l.toNode(v, keepBytes, 0)
 }
 
 // toNode is ToNode below depth enclosing containers.
-func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, error) {
+func (l *Lib) toNode(v runtime.Value, keepBytes bool, depth int) (Node, error) {
 	switch v.Kind {
-	case interpreter.KindNull:
+	case runtime.KindNull:
 		return Null(), nil
-	case interpreter.KindBool:
+	case runtime.KindBool:
 		return Bool(v.Bool()), nil
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		return Int(v.Int()), nil
-	case interpreter.KindFloat:
+	case runtime.KindFloat:
 		return Float(v.Float()), nil
-	case interpreter.KindString:
+	case runtime.KindString:
 		return String(v.Str()), nil
-	case interpreter.KindObject:
+	case runtime.KindObject:
 		if n, ok := l.AsNode(v); ok {
 			if n.ExceedsDepth(limits.MaxNestingDepth - depth) {
 				return Node{}, errTooDeep()
@@ -178,12 +178,12 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 			return n, nil
 		}
 		return Node{}, fmt.Errorf("cannot convert an opaque %s.%s to a %s", v.StructNS(), v.StructName(), l.TypeName())
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		if keepBytes {
 			return Bytes(v.Bytes()), nil
 		}
 		return String(base64.StdEncoding.EncodeToString(v.Bytes())), nil
-	case interpreter.KindList:
+	case runtime.KindList:
 		if depth >= limits.MaxNestingDepth {
 			return Node{}, errTooDeep()
 		}
@@ -196,7 +196,7 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 			out[i] = n
 		}
 		return List(out), nil
-	case interpreter.KindMap:
+	case runtime.KindMap:
 		if depth >= limits.MaxNestingDepth {
 			return Node{}, errTooDeep()
 		}
@@ -205,9 +205,9 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 		var ikeys []bool
 		for i, e := range v.Map() {
 			switch {
-			case e.Key.Kind == interpreter.KindString:
+			case e.Key.Kind == runtime.KindString:
 				keys[i] = e.Key.Str()
-			case e.Key.Kind == interpreter.KindInt && l.IntKeys:
+			case e.Key.Kind == runtime.KindInt && l.IntKeys:
 				if ikeys == nil {
 					ikeys = make([]bool, len(v.Map()))
 				}
@@ -234,7 +234,7 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 			return MapIntKeys(keys, ikeys, elems), nil
 		}
 		return Map(keys, elems), nil
-	case interpreter.KindStruct:
+	case runtime.KindStruct:
 		if l.TimeNode != nil {
 			if dt, ok, err := l.TimeNode(v); err != nil {
 				return Node{}, err
@@ -255,7 +255,7 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 			keys[i], elems[i] = f.Name, n
 		}
 		return Map(keys, elems), nil
-	case interpreter.KindEnum:
+	case runtime.KindEnum:
 		// Externally tagged, as json.encode writes an enum: a payload-less
 		// variant is its name, a payloaded one a single-key map
 		// {Variant: {fields}}.
@@ -287,8 +287,8 @@ func errTooDeep() error {
 
 // TimeParts reads a `time.Time` struct's (nanos, offset), or reports that v is
 // not one.
-func TimeParts(v interpreter.Value) (nanos, offset int64, ok bool) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != "time" || v.StructName() != "Time" {
+func TimeParts(v runtime.Value) (nanos, offset int64, ok bool) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != "time" || v.StructName() != "Time" {
 		return 0, 0, false
 	}
 	for _, f := range v.Fields() {
@@ -306,7 +306,7 @@ func TimeParts(v interpreter.Value) (nanos, offset int64, ok bool) {
 // ok is false for a value that is not a time.Time. An offset RFC 3339 cannot
 // write (beyond 23:59, or not whole minutes) is an error: the text would be
 // one the decoders refuse (`+100:00`), or name another instant.
-func TimeRFC3339(v interpreter.Value) (text string, ok bool, err error) {
+func TimeRFC3339(v runtime.Value) (text string, ok bool, err error) {
 	nanos, offset, ok := TimeParts(v)
 	if !ok {
 		return "", false, nil
@@ -323,11 +323,11 @@ func TimeRFC3339(v interpreter.Value) (text string, ok bool, err error) {
 // asString asBool` (plus `isNull`, and `isDatetime` / `asDatetime` where the
 // library has them) and the write verbs `map list set insert append remove
 // move`.
-func (l *Lib) Install(in *interpreter.Interpreter) {
+func (l *Lib) Install(in runtime.Registry) {
 	// The displayer covers a handle with no native payload (a wrapped Value,
 	// in practice only a null an older zero path builds); a native payload
 	// displays through payload.DisplayNative.
-	in.RegisterNamespacedObject(l.Name, "Value", func(inner interpreter.Value) string {
+	in.RegisterNamespacedObject(l.Name, "Value", func(inner runtime.Value) string {
 		n, err := l.ToNode(inner, true)
 		if err == nil {
 			return (&payload{root: n, lib: l}).DisplayNative()
@@ -354,7 +354,7 @@ var ownedResults = map[string]bool{
 // accessor is one shared builtin before it is bound to its qualified name.
 type accessor struct {
 	name string
-	fn   func(fnName string, args []interpreter.Value) (interpreter.Value, error)
+	fn   func(fnName string, args []runtime.Value) (runtime.Value, error)
 }
 
 // surface lists the shared builtins this library registers.
@@ -383,9 +383,9 @@ func (l *Lib) surface() []accessor {
 		accessor{"remove", l.remove}, accessor{"move", l.move})
 }
 
-func (l *Lib) builtin(name string, fn func(string, []interpreter.Value) (interpreter.Value, error)) interpreter.Builtin {
+func (l *Lib) builtin(name string, fn func(string, []runtime.Value) (runtime.Value, error)) runtime.Builtin {
 	fnName := l.Name + "." + name
-	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		v, err := fn(fnName, args)
 		if err != nil && l.Throw != nil {
 			return v, l.Throw(ctx, err)
@@ -397,7 +397,7 @@ func (l *Lib) builtin(name string, fn func(string, []interpreter.Value) (interpr
 // Builtin returns one of the shared builtins by name, bound as Install
 // registers it (nil for a name the library does not have) - for a library's
 // own tests.
-func (l *Lib) Builtin(name string) interpreter.Builtin {
+func (l *Lib) Builtin(name string) runtime.Builtin {
 	for _, b := range l.surface() {
 		if b.name == name {
 			return l.builtin(b.name, b.fn)
@@ -414,7 +414,7 @@ func (l *Lib) Builtin(name string) interpreter.Builtin {
 // stays opaque); the `as*` extractors return the leaf as an ordinary value.
 
 // nodeAt unpacks (NAME.Value[, pointer]) and resolves the pointer.
-func (l *Lib) nodeAt(fnName string, args []interpreter.Value) (Node, error) {
+func (l *Lib) nodeAt(fnName string, args []runtime.Value) (Node, error) {
 	if len(args) < 1 || len(args) > 2 {
 		return Node{}, fmt.Errorf("%s expects 1 or 2 arguments (%s[, pointer]), got %d", fnName, l.TypeName(), len(args))
 	}
@@ -424,7 +424,7 @@ func (l *Lib) nodeAt(fnName string, args []interpreter.Value) (Node, error) {
 	}
 	ptr := ""
 	if len(args) == 2 {
-		if args[1].Kind != interpreter.KindString {
+		if args[1].Kind != runtime.KindString {
 			return Node{}, fmt.Errorf("%s: pointer must be string, got %s", fnName, args[1].Kind)
 		}
 		ptr = args[1].Str()
@@ -435,102 +435,102 @@ func (l *Lib) nodeAt(fnName string, args []interpreter.Value) (Node, error) {
 // typeOf names the addressed node's type, or "missing" when a well-formed
 // pointer does not resolve (exactly when `has` is false), so one call both tests
 // for a member and says which getter reads it. A malformed pointer is an error.
-func (l *Lib) typeOf(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) typeOf(fnName string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		n, err := l.nodeAt(fnName, args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.StringVal(l.nodeType(n)), nil
+		return runtime.StringVal(l.nodeType(n)), nil
 	}
 	n, err := l.Take(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: pointer must be string, got %s", fnName, args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: pointer must be string, got %s", fnName, args[1].Kind)
 	}
 	tokens, err := ParsePointer(fnName, args[1].Str())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	at, werr := Walk(fnName, n, tokens)
 	if werr != nil {
-		return interpreter.StringVal("missing"), nil
+		return runtime.StringVal("missing"), nil
 	}
-	return interpreter.StringVal(l.nodeType(at)), nil
+	return runtime.StringVal(l.nodeType(at)), nil
 }
 
 // get returns the addressed sub-node as a handle sharing the sub-tree.
-func (l *Lib) get(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) get(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(n), nil
 }
 
 // has reports whether the pointer resolves. A malformed pointer is an error;
 // a well-formed pointer that simply doesn't resolve is a plain false.
-func (l *Lib) has(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) has(fnName string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (%s, pointer), got %d", fnName, l.TypeName(), len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (%s, pointer), got %d", fnName, l.TypeName(), len(args))
 	}
 	n, err := l.Take(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: pointer must be string, got %s", fnName, args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: pointer must be string, got %s", fnName, args[1].Kind)
 	}
 	tokens, err := ParsePointer(fnName, args[1].Str())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, werr := Walk(fnName, n, tokens)
-	return interpreter.BoolVal(werr == nil), nil
+	return runtime.BoolVal(werr == nil), nil
 }
 
 // keys lists the addressed map's keys, in document order.
-func (l *Lib) keys(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) keys(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.k != KindMap {
-		return interpreter.Null(), fmt.Errorf("%s: expected a map, got a %s", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: expected a map, got a %s", fnName, l.nodeType(n))
 	}
-	out := make([]interpreter.Value, n.Len())
+	out := make([]runtime.Value, n.Len())
 	for i, k := range n.c.keys {
-		out[i] = interpreter.StringVal(strings.Clone(k)) // not a slice of the input
+		out[i] = runtime.StringVal(strings.Clone(k)) // not a slice of the input
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // length is a list's element count or a map's member count.
-func (l *Lib) length(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) length(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if !n.IsContainer() {
-		return interpreter.Null(), fmt.Errorf("%s: expected a list or map, got a %s", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: expected a list or map, got a %s", fnName, l.nodeType(n))
 	}
-	return interpreter.IntVal(int64(n.Len())), nil
+	return runtime.IntVal(int64(n.Len())), nil
 }
 
 // asInt is strict: a float node is not an int, and an integer outside int64
 // (a document's, read from outside) is a data error naming asDecimal.
-func (l *Lib) asInt(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asInt(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.k == KindBigInt {
-		return interpreter.Null(), l.bigIntErr(fnName, "", n)
+		return runtime.Null(), l.bigIntErr(fnName, "", n)
 	}
 	if n.k != KindInt {
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not an int", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not an int", fnName, l.nodeType(n))
 	}
 	return n.ScalarValue(), nil
 }
@@ -576,10 +576,10 @@ func (l *Lib) numberFloat(fnName, at string, n Node) (float64, bool, error) {
 // asDecimal reads a number node as a decimal.Decimal, every digit of an
 // integer kept (one outside int64 too); a float goes through its shortest
 // round-trip form, as decimal.from takes it.
-func (l *Lib) asDecimal(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asDecimal(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var text string
 	switch n.k {
@@ -590,15 +590,15 @@ func (l *Lib) asDecimal(fnName string, args []interpreter.Value) (interpreter.Va
 	case KindFloat:
 		f := n.FloatVal()
 		if math.IsNaN(f) || math.IsInf(f, 0) {
-			return interpreter.Null(), fmt.Errorf("%s: node is a non-finite float (%v), which has no Jennifer value", fnName, f)
+			return runtime.Null(), fmt.Errorf("%s: node is a non-finite float (%v), which has no Jennifer value", fnName, f)
 		}
 		text = strconv.FormatFloat(f, 'g', -1, 64)
 	default:
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not a number", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not a number", fnName, l.nodeType(n))
 	}
 	v, err := decimallib.FromText(text)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
 	return v, nil
 }
@@ -607,25 +607,25 @@ func (l *Lib) asDecimal(fnName string, args []interpreter.Value) (interpreter.Va
 // non-finite float (TOML's `inf` / `nan`, YAML's `.inf` / `.nan`) has no
 // Jennifer value, so it is an error rather than a NaN leaking into arithmetic;
 // typeOf still reports it as a float, and it encodes back unchanged.
-func (l *Lib) asFloat(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asFloat(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	f, ok, err := l.numberFloat(fnName, "node ", n)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not a number", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not a number", fnName, l.nodeType(n))
 	}
-	return interpreter.FloatVal(f), nil
+	return runtime.FloatVal(f), nil
 }
 
 // listAt resolves the pointer to a list node and returns its elements: the
 // bulk readers (asFloats / asInts / asStrings) read a whole list in one call,
 // with no per-element pointer.
-func (l *Lib) listAt(fnName string, args []interpreter.Value) ([]Node, error) {
+func (l *Lib) listAt(fnName string, args []runtime.Value) ([]Node, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
 		return nil, err
@@ -638,96 +638,96 @@ func (l *Lib) listAt(fnName string, args []interpreter.Value) ([]Node, error) {
 
 // asFloats reads a list of numbers as a list of float, each element as
 // asFloat reads it (an int is promoted; a non-finite float is an error).
-func (l *Lib) asFloats(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asFloats(fnName string, args []runtime.Value) (runtime.Value, error) {
 	elems, err := l.listAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	out := make([]interpreter.Value, len(elems))
+	out := make([]runtime.Value, len(elems))
 	for i, e := range elems {
 		f, ok, err := l.numberFloat(fnName, fmt.Sprintf("element %d ", i), e)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if !ok {
-			return interpreter.Null(), fmt.Errorf("%s: element %d is a %s, not a number", fnName, i, l.nodeType(e))
+			return runtime.Null(), fmt.Errorf("%s: element %d is a %s, not a number", fnName, i, l.nodeType(e))
 		}
-		out[i] = interpreter.FloatVal(f)
+		out[i] = runtime.FloatVal(f)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out), nil
 }
 
 // asInts reads a list of int nodes as a list of int, as asInt reads each.
-func (l *Lib) asInts(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asInts(fnName string, args []runtime.Value) (runtime.Value, error) {
 	return l.scalarList(fnName, args, KindInt, "an int", parser.TypeInt)
 }
 
 // asStrings reads a list of string nodes as a list of string, as asString
 // reads each.
-func (l *Lib) asStrings(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asStrings(fnName string, args []runtime.Value) (runtime.Value, error) {
 	return l.scalarList(fnName, args, KindString, "a string", parser.TypeString)
 }
 
-func (l *Lib) scalarList(fnName string, args []interpreter.Value, k Kind, what string, elem parser.TypeKind) (interpreter.Value, error) {
+func (l *Lib) scalarList(fnName string, args []runtime.Value, k Kind, what string, elem parser.TypeKind) (runtime.Value, error) {
 	elems, err := l.listAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	out := make([]interpreter.Value, len(elems))
+	out := make([]runtime.Value, len(elems))
 	for i, e := range elems {
 		if k == KindInt && e.k == KindBigInt {
-			return interpreter.Null(), l.bigIntErr(fnName, fmt.Sprintf("element %d ", i), e)
+			return runtime.Null(), l.bigIntErr(fnName, fmt.Sprintf("element %d ", i), e)
 		}
 		if e.k != k {
-			return interpreter.Null(), fmt.Errorf("%s: element %d is a %s, not %s", fnName, i, l.nodeType(e), what)
+			return runtime.Null(), fmt.Errorf("%s: element %d is a %s, not %s", fnName, i, l.nodeType(e), what)
 		}
 		out[i] = e.ScalarValue()
 	}
-	return interpreter.ListVal(parser.PrimitiveType(elem), out), nil
+	return runtime.ListVal(parser.PrimitiveType(elem), out), nil
 }
 
-func (l *Lib) asString(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asString(fnName string, args []runtime.Value) (runtime.Value, error) {
 	return l.asKind(fnName, args, KindString, "a string")
 }
 
-func (l *Lib) asBool(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asBool(fnName string, args []runtime.Value) (runtime.Value, error) {
 	return l.asKind(fnName, args, KindBool, "a bool")
 }
 
 // asKind resolves the pointer and returns the node's scalar value when it has
 // kind k.
-func (l *Lib) asKind(fnName string, args []interpreter.Value, k Kind, what string) (interpreter.Value, error) {
+func (l *Lib) asKind(fnName string, args []runtime.Value, k Kind, what string) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.k != k {
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not %s", fnName, l.nodeType(n), what)
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not %s", fnName, l.nodeType(n), what)
 	}
 	return n.ScalarValue(), nil
 }
 
 // asBytes reads a bytes node (a format's binary string) as `bytes`.
-func (l *Lib) asBytes(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asBytes(fnName string, args []runtime.Value) (runtime.Value, error) {
 	return l.asKind(fnName, args, KindBytes, "bytes")
 }
 
-func (l *Lib) isNull(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) isNull(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(n.k == KindNull), nil
+	return runtime.BoolVal(n.k == KindNull), nil
 }
 
 // isDatetime reports whether asDatetime reads the node: a datetime whose type
 // is "datetime" (not one of toml's local forms).
-func (l *Lib) isDatetime(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) isDatetime(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(n.k == KindDatetime && l.nodeType(n) == "datetime"), nil
+	return runtime.BoolVal(n.k == KindDatetime && l.nodeType(n) == "datetime"), nil
 }
 
 // minNanoTime and maxNanoTime bound the instants whose UnixNano fits int64
@@ -740,26 +740,26 @@ var (
 // asDatetime converts a datetime node to a `time.Time` (nanoseconds since the
 // Unix epoch plus a zone offset). An instant outside the int64 nanosecond range
 // is an error, not a wrapped value.
-func (l *Lib) asDatetime(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) asDatetime(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.k != KindDatetime {
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not a datetime", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not a datetime", fnName, l.nodeType(n))
 	}
 	t, err := l.AsTime(n)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
 	if t.Before(minNanoTime) || t.After(maxNanoTime) {
-		return interpreter.Null(), fmt.Errorf("%s: %s is outside the time.Time range (1677-09-21 .. 2262-04-11)",
+		return runtime.Null(), fmt.Errorf("%s: %s is outside the time.Time range (1677-09-21 .. 2262-04-11)",
 			fnName, t.Format(stdtime.RFC3339Nano))
 	}
 	_, offset := t.Zone()
-	return interpreter.NamespacedStructVal("time", "Time", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(t.UnixNano())},
-		{Name: "offset", Value: interpreter.IntVal(int64(offset))},
+	return runtime.NamespacedStructVal("time", "Time", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(t.UnixNano())},
+		{Name: "offset", Value: runtime.IntVal(int64(offset))},
 	}), nil
 }
 
@@ -768,120 +768,120 @@ func (l *Lib) asDatetime(fnName string, args []interpreter.Value) (interpreter.V
 // list returns a fresh list: empty, or built in one step from a Jennifer list
 // whose elements convert as a written value does (scalars, nested lists and
 // maps, and this library's Value handles, shared rather than copied).
-func (l *Lib) list(fnName string, args []interpreter.Value) (interpreter.Value, error) {
-	return l.construct(fnName, args, interpreter.KindList, "list", List([]Node{}))
+func (l *Lib) list(fnName string, args []runtime.Value) (runtime.Value, error) {
+	return l.construct(fnName, args, runtime.KindList, "list", List([]Node{}))
 }
 
 // mapFn returns a fresh map: empty, or built in one step from a Jennifer
 // `map of string to V` (members in the map's insertion order).
-func (l *Lib) mapFn(fnName string, args []interpreter.Value) (interpreter.Value, error) {
-	return l.construct(fnName, args, interpreter.KindMap, "map", Map(nil, nil))
+func (l *Lib) mapFn(fnName string, args []runtime.Value) (runtime.Value, error) {
+	return l.construct(fnName, args, runtime.KindMap, "map", Map(nil, nil))
 }
 
 // construct backs list / map: no argument yields empty, one argument of the
 // matching kind is converted whole (linear, unlike a chain of appends / sets).
-func (l *Lib) construct(fnName string, args []interpreter.Value, kind interpreter.ValueKind, what string, empty Node) (interpreter.Value, error) {
+func (l *Lib) construct(fnName string, args []runtime.Value, kind runtime.ValueKind, what string, empty Node) (runtime.Value, error) {
 	if len(args) == 0 {
 		return l.Wrap(empty), nil
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 0 or 1 arguments, got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 0 or 1 arguments, got %d", fnName, len(args))
 	}
 	if args[0].Kind != kind {
-		return interpreter.Null(), fmt.Errorf("%s: initial value must be a %s, got %s", fnName, what, args[0].Kind)
+		return runtime.Null(), fmt.Errorf("%s: initial value must be a %s, got %s", fnName, what, args[0].Kind)
 	}
 	n, err := l.ToNode(args[0], l.KeepBytes)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
 	if err := CheckDepth(fnName, 0, n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckSize(fnName, n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(n), nil
 }
 
 // set upserts a map key / replaces an in-range list index; "" replaces the
 // whole document.
-func (l *Lib) set(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) set(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, tokens, raw, err := l.writeArgs(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckDepth(fnName, len(tokens), raw); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := Set(fnName, n, tokens, raw)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckSize(fnName, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(out), nil
 }
 
 // insert inserts into a list at an index or `-` (the end).
-func (l *Lib) insert(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) insert(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, tokens, raw, err := l.writeArgs(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckDepth(fnName, len(tokens), raw); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := Insert(fnName, n, tokens, raw)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckSize(fnName, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(out), nil
 }
 
 // appendFn pushes onto the list the pointer addresses (insert at ptr + "/-").
-func (l *Lib) appendFn(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) appendFn(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, tokens, raw, err := l.writeArgs(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// append targets the container at `tokens` and adds one level (the `-`
 	// position), so the value lands at len(tokens)+1.
 	if err := CheckDepth(fnName, len(tokens)+1, raw); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := Insert(fnName, n, append(tokens, "-"), raw)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckSize(fnName, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(out), nil
 }
 
 // remove drops the addressed member / element.
-func (l *Lib) remove(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) remove(fnName string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (%s, pointer), got %d", fnName, l.TypeName(), len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (%s, pointer), got %d", fnName, l.TypeName(), len(args))
 	}
 	n, err := l.Take(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tokens, err := pointerArg(fnName, args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(tokens) == 0 {
-		return interpreter.Null(), fmt.Errorf("%s: cannot remove the whole document", fnName)
+		return runtime.Null(), fmt.Errorf("%s: cannot remove the whole document", fnName)
 	}
 	out, err := Remove(fnName, n, tokens)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(out), nil
 }
@@ -889,52 +889,52 @@ func (l *Lib) remove(fnName string, args []interpreter.Value) (interpreter.Value
 // move relocates the subtree at `from` to `to`: read `from`, remove it, then
 // set `to` (upsert a map key / replace an in-range list index). To reorder
 // within a list, use remove + insert.
-func (l *Lib) move(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) move(fnName string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 arguments (%s, from, to), got %d", fnName, l.TypeName(), len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (%s, from, to), got %d", fnName, l.TypeName(), len(args))
 	}
 	n, err := l.Take(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	fromTokens, err := pointerArg(fnName, args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	toTokens, err := pointerArg(fnName, args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(fromTokens) == 0 {
-		return interpreter.Null(), fmt.Errorf("%s: cannot move the whole document", fnName)
+		return runtime.Null(), fmt.Errorf("%s: cannot move the whole document", fnName)
 	}
 	moved, err := Walk(fnName, n, fromTokens)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Unlike set/insert/append (which add at most one level), move splices a
 	// whole subtree under an arbitrary location, so the result can nest far
 	// deeper than either operand - guard it too.
 	if err := CheckDepth(fnName, len(toTokens), moved); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	removed, err := Remove(fnName, n, fromTokens)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := Set(fnName, removed, toTokens, moved)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckSize(fnName, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(out), nil
 }
 
 // writeArgs unpacks the (NAME.Value, pointer, value) shape shared by set /
 // insert / append, normalizing the value to a node.
-func (l *Lib) writeArgs(fnName string, args []interpreter.Value) (Node, []string, Node, error) {
+func (l *Lib) writeArgs(fnName string, args []runtime.Value) (Node, []string, Node, error) {
 	if len(args) != 3 {
 		return Node{}, nil, Node{}, fmt.Errorf("%s expects 3 arguments (%s, pointer, value), got %d", fnName, l.TypeName(), len(args))
 	}
@@ -955,62 +955,62 @@ func (l *Lib) writeArgs(fnName string, args []interpreter.Value) (Node, []string
 
 // keyKinds lists the addressed map's key kinds, in document order: "int" for
 // an integer key, "string" for a text key.
-func (l *Lib) keyKinds(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) keyKinds(fnName string, args []runtime.Value) (runtime.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.k != KindMap {
-		return interpreter.Null(), fmt.Errorf("%s: expected a map, got a %s", fnName, l.nodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: expected a map, got a %s", fnName, l.nodeType(n))
 	}
-	out := make([]interpreter.Value, n.Len())
+	out := make([]runtime.Value, n.Len())
 	for i := range out {
 		kind := "string"
 		if n.IntKey(i) {
 			kind = "int"
 		}
-		out[i] = interpreter.StringVal(kind)
+		out[i] = runtime.StringVal(kind)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // setIntKey upserts an integer-keyed member of the map the pointer addresses:
 // setIntKey(v, ptr, key, value).
-func (l *Lib) setIntKey(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+func (l *Lib) setIntKey(fnName string, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("%s expects 4 arguments (%s, pointer, key, value), got %d", fnName, l.TypeName(), len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 4 arguments (%s, pointer, key, value), got %d", fnName, l.TypeName(), len(args))
 	}
 	n, err := l.Take(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tokens, err := pointerArg(fnName, args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[2].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("%s: key must be int, got %s", fnName, args[2].Kind)
+	if args[2].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("%s: key must be int, got %s", fnName, args[2].Kind)
 	}
 	raw, err := l.ToNode(args[3], l.KeepBytes)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
 	if err := CheckDepth(fnName, len(tokens)+1, raw); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := SetIntKey(fnName, n, tokens, args[2].Int(), raw)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := CheckSize(fnName, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return l.Wrap(out), nil
 }
 
 // pointerArg validates a string pointer argument and parses it to tokens.
-func pointerArg(fnName string, arg interpreter.Value) ([]string, error) {
-	if arg.Kind != interpreter.KindString {
+func pointerArg(fnName string, arg runtime.Value) ([]string, error) {
+	if arg.Kind != runtime.KindString {
 		return nil, fmt.Errorf("%s: pointer must be string, got %s", fnName, arg.Kind)
 	}
 	return ParsePointer(fnName, arg.Str())

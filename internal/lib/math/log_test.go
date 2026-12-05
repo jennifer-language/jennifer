@@ -10,10 +10,11 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // callable returns the installed math builtin name.
-func callable(name string) interpreter.Builtin {
+func callable(name string) runtime.Builtin {
 	in := interpreter.New()
 	Install(in)
 	return in.LookupNamespacedBuiltin("math", name)

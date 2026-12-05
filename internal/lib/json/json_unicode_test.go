@@ -6,7 +6,7 @@ package jsonlib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestDecodeUnicodeEscapes covers the JSON string `\u` escape path
@@ -16,16 +16,16 @@ import (
 func TestDecodeUnicodeEscapes(t *testing.T) {
 	bs := string(rune(0x5C)) // one backslash, no literal escape in the source
 
-	dec := func(jsonText string) (interpreter.Value, error) {
-		raw, err := decodeFn([]interpreter.Value{interpreter.StringVal(jsonText)})
+	dec := func(jsonText string) (runtime.Value, error) {
+		raw, err := decodeFn([]runtime.Value{runtime.StringVal(jsonText)})
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return wrap(raw), nil // wrap as json.Value
 	}
-	asStr := func(node interpreter.Value, ptr string) string {
+	asStr := func(node runtime.Value, ptr string) string {
 		t.Helper()
-		v, err := asStringFn(interpreter.BuiltinCtx{}, []interpreter.Value{node, interpreter.StringVal(ptr)})
+		v, err := asStringFn(runtime.BuiltinCtx{}, []runtime.Value{node, runtime.StringVal(ptr)})
 		if err != nil {
 			t.Fatalf("asString(%q): %v", ptr, err)
 		}

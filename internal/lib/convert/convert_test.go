@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // convert.toInt converts an integral float only: it rejects a fractional one
@@ -17,12 +18,12 @@ import (
 // bare int64(f) cast - convert is canonical-only.
 func TestToIntRejectsUnrepresentableFloats(t *testing.T) {
 	for _, v := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 1e300, -1e300, 9223372036854775808.0} {
-		if _, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(v)}); err == nil {
+		if _, err := toIntFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.FloatVal(v)}); err == nil {
 			t.Errorf("toInt(%g) should error, got nil", v)
 		}
 	}
 	for _, v := range []float64{3.9, -3.9, 0.5, -0.5, 1e15 + 0.5} {
-		_, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(v)})
+		_, err := toIntFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.FloatVal(v)})
 		if err == nil || !strings.Contains(err.Error(), "not an integral float") || !strings.Contains(err.Error(), "math.trunc") {
 			t.Errorf("toInt(%g): got %v, want the integral-float error naming math.trunc", v, err)
 		}
@@ -32,7 +33,7 @@ func TestToIntRejectsUnrepresentableFloats(t *testing.T) {
 		f    float64
 		want int64
 	}{{3.0, 3}, {-3.0, -3}, {0, 0}, {math.Copysign(0, -1), 0}, {1e18, 1e18}, {-9223372036854775808.0, math.MinInt64}} {
-		if r, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(c.f)}); err != nil || r.Int() != c.want {
+		if r, err := toIntFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.FloatVal(c.f)}); err != nil || r.Int() != c.want {
 			t.Errorf("toInt(%g) = %+v, err %v; want %d", c.f, r, err, c.want)
 		}
 	}
@@ -42,36 +43,36 @@ func TestToIntRejectsUnrepresentableFloats(t *testing.T) {
 // ("NaN", "Inf", "Infinity"): Jennifer's float model forbids those values.
 func TestToFloatRejectsNonFinite(t *testing.T) {
 	for _, s := range []string{"NaN", "nan", "Inf", "inf", "+Inf", "-Inf", "Infinity"} {
-		if _, err := toFloatFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(s)}); err == nil {
+		if _, err := toFloatFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)}); err == nil {
 			t.Errorf("toFloat(%q) should error", s)
 		}
 	}
 	// A normal float string still parses.
-	if v, err := toFloatFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("3.5")}); err != nil || v.Float() != 3.5 {
+	if v, err := toFloatFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("3.5")}); err != nil || v.Float() != 3.5 {
 		t.Errorf("toFloat(\"3.5\") = %+v, err %v", v, err)
 	}
 }
 
 // callFn invokes a convert builtin directly. ok asserts success and the returned
 // value; !ok asserts an error.
-func mustVal(t *testing.T, fn func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error), args ...interpreter.Value) interpreter.Value {
+func mustVal(t *testing.T, fn func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error), args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	return v
 }
 
-func mustErr(t *testing.T, label string, fn func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error), args ...interpreter.Value) {
+func mustErr(t *testing.T, label string, fn func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error), args ...runtime.Value) {
 	t.Helper()
-	if _, err := fn(interpreter.BuiltinCtx{}, args); err == nil {
+	if _, err := fn(runtime.BuiltinCtx{}, args); err == nil {
 		t.Errorf("%s: expected an error, got nil", label)
 	}
 }
 
 func TestToIntAcrossKinds(t *testing.T) {
-	I, F, S, B := interpreter.IntVal, interpreter.FloatVal, interpreter.StringVal, interpreter.BoolVal
+	I, F, S, B := runtime.IntVal, runtime.FloatVal, runtime.StringVal, runtime.BoolVal
 	if v := mustVal(t, toIntFn, I(7)); v.Int() != 7 {
 		t.Errorf("toInt(int 7) = %d", v.Int())
 	}
@@ -92,15 +93,15 @@ func TestToIntAcrossKinds(t *testing.T) {
 	mustErr(t, "toInt(\"3.5\")", toIntFn, S("3.5"))   // not an integer string
 	mustErr(t, "toInt(\"0xff\")", toIntFn, S("0xff")) // one-arg is decimal; a prefix errors
 	// ... with a hint pointing at the radix form.
-	if _, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{S("0xff")}); err == nil || !strings.Contains(err.Error(), "toInt(s, radix)") {
+	if _, err := toIntFn(runtime.BuiltinCtx{}, []runtime.Value{S("0xff")}); err == nil || !strings.Contains(err.Error(), "toInt(s, radix)") {
 		t.Errorf("toInt(\"0xff\") should hint at the radix form, got %v", err)
 	}
-	mustErr(t, "toInt(null)", toIntFn, interpreter.Null())
+	mustErr(t, "toInt(null)", toIntFn, runtime.Null())
 	mustErr(t, "toInt() arity", toIntFn)
 }
 
 func TestToIntRadix(t *testing.T) {
-	I, S := interpreter.IntVal, interpreter.StringVal
+	I, S := runtime.IntVal, runtime.StringVal
 	// Bases 2 / 8 / 10 / 16 parse bare digits; a sign is allowed.
 	for _, c := range []struct {
 		s    string
@@ -123,13 +124,13 @@ func TestToIntRadix(t *testing.T) {
 	mustErr(t, "toInt(\"0x41\",16)", toIntFn, S("0x41"), I(16))
 	// A prefixed string errors with an actionable hint (not a bare "invalid"),
 	// since 0x/0o/0b is never accepted under an explicit radix.
-	if _, err := toIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{S("0x41"), I(16)}); err == nil || !strings.Contains(err.Error(), "prefix is not accepted") {
+	if _, err := toIntFn(runtime.BuiltinCtx{}, []runtime.Value{S("0x41"), I(16)}); err == nil || !strings.Contains(err.Error(), "prefix is not accepted") {
 		t.Errorf("toInt(\"0x41\", 16) should hint about the prefix, got %v", err)
 	}
 }
 
 func TestToFloatAcrossKinds(t *testing.T) {
-	I, F, S, B := interpreter.IntVal, interpreter.FloatVal, interpreter.StringVal, interpreter.BoolVal
+	I, F, S, B := runtime.IntVal, runtime.FloatVal, runtime.StringVal, runtime.BoolVal
 	if v := mustVal(t, toFloatFn, I(5)); v.Float() != 5.0 {
 		t.Errorf("toFloat(int 5) = %g", v.Float())
 	}
@@ -140,23 +141,23 @@ func TestToFloatAcrossKinds(t *testing.T) {
 		t.Errorf("toFloat(true) = %g", v.Float())
 	}
 	mustErr(t, "toFloat(\"x\")", toFloatFn, S("x"))
-	mustErr(t, "toFloat(null)", toFloatFn, interpreter.Null())
+	mustErr(t, "toFloat(null)", toFloatFn, runtime.Null())
 }
 
 func TestToString(t *testing.T) {
 	cases := []struct {
-		in   interpreter.Value
+		in   runtime.Value
 		want string
 	}{
-		{interpreter.IntVal(42), "42"},
-		{interpreter.BoolVal(true), "true"},
-		{interpreter.BoolVal(false), "false"},
-		{interpreter.Null(), "null"},
-		{interpreter.StringVal("hi"), "hi"},
-		{interpreter.FloatVal(2.5), "2.5"},
+		{runtime.IntVal(42), "42"},
+		{runtime.BoolVal(true), "true"},
+		{runtime.BoolVal(false), "false"},
+		{runtime.Null(), "null"},
+		{runtime.StringVal("hi"), "hi"},
+		{runtime.FloatVal(2.5), "2.5"},
 	}
 	for _, c := range cases {
-		if v := mustVal(t, toStringFn, c.in); v.Kind != interpreter.KindString || v.Str() != c.want {
+		if v := mustVal(t, toStringFn, c.in); v.Kind != runtime.KindString || v.Str() != c.want {
 			t.Errorf("toString(%+v) = %q, want %q", c.in, v.Str(), c.want)
 		}
 	}
@@ -166,8 +167,8 @@ func TestToString(t *testing.T) {
 // TestToStringRadixRemoved: the radix form went in 0.28.0 (M29.35); its error
 // names the printf form to write. toInt still parses a radix.
 func TestToStringRadixRemoved(t *testing.T) {
-	I, S := interpreter.IntVal, interpreter.StringVal
-	_, err := toStringFn(interpreter.BuiltinCtx{}, []interpreter.Value{I(204), I(16)})
+	I, S := runtime.IntVal, runtime.StringVal
+	_, err := toStringFn(runtime.BuiltinCtx{}, []runtime.Value{I(204), I(16)})
 	if err == nil || !strings.Contains(err.Error(), `io.sprintf("%d|base=16", n)`) {
 		t.Errorf("toString(204, 16): want the removal error, got %v", err)
 	}
@@ -177,7 +178,7 @@ func TestToStringRadixRemoved(t *testing.T) {
 }
 
 func TestToBoolCanonicalOnly(t *testing.T) {
-	I, F, S, B := interpreter.IntVal, interpreter.FloatVal, interpreter.StringVal, interpreter.BoolVal
+	I, F, S, B := runtime.IntVal, runtime.FloatVal, runtime.StringVal, runtime.BoolVal
 	if v := mustVal(t, toBoolFn, B(true)); !v.Bool() {
 		t.Error("toBool(true) should be true")
 	}
@@ -197,20 +198,20 @@ func TestToBoolCanonicalOnly(t *testing.T) {
 	mustErr(t, "toBool(2)", toBoolFn, I(2))
 	mustErr(t, "toBool(0.5)", toBoolFn, F(0.5))
 	mustErr(t, "toBool(\"yes\")", toBoolFn, S("yes"))
-	mustErr(t, "toBool(null)", toBoolFn, interpreter.Null())
+	mustErr(t, "toBool(null)", toBoolFn, runtime.Null())
 }
 
 func TestTypeOf(t *testing.T) {
 	cases := []struct {
-		in   interpreter.Value
+		in   runtime.Value
 		want string
 	}{
-		{interpreter.IntVal(1), "int"},
-		{interpreter.FloatVal(1), "float"},
-		{interpreter.StringVal(""), "string"},
-		{interpreter.BoolVal(true), "bool"},
-		{interpreter.Null(), "null"},
-		{interpreter.BytesVal(nil), "bytes"},
+		{runtime.IntVal(1), "int"},
+		{runtime.FloatVal(1), "float"},
+		{runtime.StringVal(""), "string"},
+		{runtime.BoolVal(true), "bool"},
+		{runtime.Null(), "null"},
+		{runtime.BytesVal(nil), "bytes"},
 	}
 	for _, c := range cases {
 		if v := mustVal(t, typeOfFn, c.in); v.Str() != c.want {
@@ -220,7 +221,7 @@ func TestTypeOf(t *testing.T) {
 }
 
 func TestObjectType(t *testing.T) {
-	obj := interpreter.ObjectVal("json", "Value", interpreter.Null())
+	obj := runtime.ObjectVal("json", "Value", runtime.Null())
 	if v := mustVal(t, objectTypeFn, obj); v.Str() != "json.Value" {
 		t.Errorf("objectType(json.Value) = %q", v.Str())
 	}
@@ -228,7 +229,7 @@ func TestObjectType(t *testing.T) {
 	if v := mustVal(t, typeOfFn, obj); v.Str() != "object" {
 		t.Errorf("typeOf(object) = %q, want \"object\"", v.Str())
 	}
-	mustErr(t, "objectType(int)", objectTypeFn, interpreter.IntVal(1))
+	mustErr(t, "objectType(int)", objectTypeFn, runtime.IntVal(1))
 }
 
 func TestCodepointRoundTrip(t *testing.T) {
@@ -237,23 +238,23 @@ func TestCodepointRoundTrip(t *testing.T) {
 		s string
 		n int64
 	}{{"A", 65}, {"\u00e9", 0xE9}, {"\u20ac", 0x20AC}, {"\U0001F600", 0x1F600}} {
-		if v := mustVal(t, toCodepointFn, interpreter.StringVal(c.s)); v.Int() != c.n {
+		if v := mustVal(t, toCodepointFn, runtime.StringVal(c.s)); v.Int() != c.n {
 			t.Errorf("toCodepoint(%q) = %d, want %d", c.s, v.Int(), c.n)
 		}
-		if v := mustVal(t, fromCodepointFn, interpreter.IntVal(c.n)); v.Str() != c.s {
+		if v := mustVal(t, fromCodepointFn, runtime.IntVal(c.n)); v.Str() != c.s {
 			t.Errorf("fromCodepoint(%d) = %q, want %q", c.n, v.Str(), c.s)
 		}
 	}
 	// toCodepoint requires exactly one code point.
-	mustErr(t, "two runes", toCodepointFn, interpreter.StringVal("ab"))
-	mustErr(t, "empty", toCodepointFn, interpreter.StringVal(""))
-	mustErr(t, "NFD é (2 code points)", toCodepointFn, interpreter.StringVal("é"))
-	mustErr(t, "non-string", toCodepointFn, interpreter.IntVal(65))
+	mustErr(t, "two runes", toCodepointFn, runtime.StringVal("ab"))
+	mustErr(t, "empty", toCodepointFn, runtime.StringVal(""))
+	mustErr(t, "NFD é (2 code points)", toCodepointFn, runtime.StringVal("é"))
+	mustErr(t, "non-string", toCodepointFn, runtime.IntVal(65))
 	// fromCodepoint rejects negatives, surrogates, and out-of-range values.
-	mustErr(t, "negative", fromCodepointFn, interpreter.IntVal(-1))
-	mustErr(t, "surrogate", fromCodepointFn, interpreter.IntVal(0xD800))
-	mustErr(t, "above MaxRune", fromCodepointFn, interpreter.IntVal(0x110000))
-	mustErr(t, "non-int", fromCodepointFn, interpreter.StringVal("A"))
+	mustErr(t, "negative", fromCodepointFn, runtime.IntVal(-1))
+	mustErr(t, "surrogate", fromCodepointFn, runtime.IntVal(0xD800))
+	mustErr(t, "above MaxRune", fromCodepointFn, runtime.IntVal(0x110000))
+	mustErr(t, "non-int", fromCodepointFn, runtime.StringVal("A"))
 }
 
 func TestInstallRegistersEveryConvertBuiltin(t *testing.T) {
@@ -275,7 +276,7 @@ func TestToFloatDecimalOnly(t *testing.T) {
 		"-1.5e+2": -150, "007": 7, "0.0": 0,
 	}
 	for s, want := range ok {
-		v, err := toFloatFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(s)})
+		v, err := toFloatFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)})
 		if err != nil || v.Float() != want {
 			t.Errorf("toFloat(%q) = %v, %v; want %g", s, v.Float(), err, want)
 		}
@@ -284,7 +285,7 @@ func TestToFloatDecimalOnly(t *testing.T) {
 		"1_000", "1_0.5", "0x1p4", "0x10", "0X1P-2", "0b1", "0o7", "", ".", "+", "-.",
 		"e5", "1e", "1e+", " 1", "1 ", "1.2.3", "１", "Infinity", "nan",
 	} {
-		if _, err := toFloatFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(s)}); err == nil {
+		if _, err := toFloatFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)}); err == nil {
 			t.Errorf("toFloat(%q) should error", s)
 		}
 	}
@@ -294,44 +295,44 @@ func TestToFloatDecimalOnly(t *testing.T) {
 // toCodepoint("\xff") returned 65533 (U+FFFD), a character the input lacks.
 func TestToCodepointInvalidUTF8(t *testing.T) {
 	for _, s := range []string{"\xff", "\x80", "\xc3"} {
-		if v, err := toCodepointFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(s)}); err == nil {
+		if v, err := toCodepointFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)}); err == nil {
 			t.Errorf("toCodepoint(%q) = %d, want an error", s, v.Int())
 		}
 	}
-	if v, err := toCodepointFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("\uFFFD")}); err != nil || v.Int() != 0xFFFD {
+	if v, err := toCodepointFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("\uFFFD")}); err != nil || v.Int() != 0xFFFD {
 		t.Errorf("toCodepoint(U+FFFD) = %v, %v", v.Int(), err)
 	}
 }
 
 // TestMessagePrefix pins M29.52: every convert error starts with "convert.fn".
 func TestMessagePrefix(t *testing.T) {
-	type fn = func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
-	s, i, f := interpreter.StringVal, interpreter.IntVal, interpreter.FloatVal
+	type fn = func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
+	s, i, f := runtime.StringVal, runtime.IntVal, runtime.FloatVal
 	cases := []struct {
 		name string
 		fn   fn
-		args []interpreter.Value
+		args []runtime.Value
 	}{
-		{"toCodepoint", toCodepointFn, []interpreter.Value{s("ab")}},
-		{"fromCodepoint", fromCodepointFn, []interpreter.Value{i(-1)}},
+		{"toCodepoint", toCodepointFn, []runtime.Value{s("ab")}},
+		{"fromCodepoint", fromCodepointFn, []runtime.Value{i(-1)}},
 		{"toInt", toIntFn, nil},
-		{"toInt", toIntFn, []interpreter.Value{s("abc")}},
-		{"toInt", toIntFn, []interpreter.Value{s("0x1f")}},
-		{"toInt", toIntFn, []interpreter.Value{s("zz"), i(16)}},
-		{"toInt", toIntFn, []interpreter.Value{s("0x1f"), i(16)}},
-		{"toInt", toIntFn, []interpreter.Value{s("1"), i(3)}},
-		{"toInt", toIntFn, []interpreter.Value{f(1e300)}},
-		{"toFloat", toFloatFn, []interpreter.Value{s("x")}},
-		{"toFloat", toFloatFn, []interpreter.Value{s("NaN")}},
+		{"toInt", toIntFn, []runtime.Value{s("abc")}},
+		{"toInt", toIntFn, []runtime.Value{s("0x1f")}},
+		{"toInt", toIntFn, []runtime.Value{s("zz"), i(16)}},
+		{"toInt", toIntFn, []runtime.Value{s("0x1f"), i(16)}},
+		{"toInt", toIntFn, []runtime.Value{s("1"), i(3)}},
+		{"toInt", toIntFn, []runtime.Value{f(1e300)}},
+		{"toFloat", toFloatFn, []runtime.Value{s("x")}},
+		{"toFloat", toFloatFn, []runtime.Value{s("NaN")}},
 		{"toString", toStringFn, nil},
-		{"toBool", toBoolFn, []interpreter.Value{i(2)}},
-		{"toBool", toBoolFn, []interpreter.Value{f(0.5)}},
-		{"toBool", toBoolFn, []interpreter.Value{s("yes")}},
+		{"toBool", toBoolFn, []runtime.Value{i(2)}},
+		{"toBool", toBoolFn, []runtime.Value{f(0.5)}},
+		{"toBool", toBoolFn, []runtime.Value{s("yes")}},
 		{"typeOf", typeOfFn, nil},
-		{"objectType", objectTypeFn, []interpreter.Value{i(1)}},
+		{"objectType", objectTypeFn, []runtime.Value{i(1)}},
 	}
 	for _, c := range cases {
-		_, err := c.fn(interpreter.BuiltinCtx{}, c.args)
+		_, err := c.fn(runtime.BuiltinCtx{}, c.args)
 		if err == nil || !strings.HasPrefix(err.Error(), "convert."+c.name) {
 			t.Errorf("%s%v: got %v, want prefix convert.%s", c.name, c.args, err, c.name)
 		}

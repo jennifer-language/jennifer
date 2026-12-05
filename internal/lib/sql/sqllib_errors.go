@@ -27,7 +27,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // SqlErrorKind is the kind of every sql.SqlError: a server error, and bad
@@ -38,28 +38,28 @@ const SqlErrorKind = "sql"
 // newSqlError throws a sql.SqlError anchored at the call site. code is the
 // MySQL error number (0 on Postgres and for a data error), sqlState the
 // five-character SQLSTATE ("" when the server sent none).
-func newSqlError(ctx interpreter.BuiltinCtx, message string, code int64, sqlState string) error {
-	v := interpreter.NamespacedStructVal(LibraryName, "SqlError", []interpreter.StructField{
-		{Name: "kind", Value: interpreter.StringVal(SqlErrorKind)},
-		{Name: "message", Value: interpreter.StringVal(message)},
-		{Name: "code", Value: interpreter.IntVal(code)},
-		{Name: "sqlState", Value: interpreter.StringVal(sqlState)},
+func newSqlError(ctx runtime.BuiltinCtx, message string, code int64, sqlState string) error {
+	v := runtime.NamespacedStructVal(LibraryName, "SqlError", []runtime.StructField{
+		{Name: "kind", Value: runtime.StringVal(SqlErrorKind)},
+		{Name: "message", Value: runtime.StringVal(message)},
+		{Name: "code", Value: runtime.IntVal(code)},
+		{Name: "sqlState", Value: runtime.StringVal(sqlState)},
 	})
-	return &interpreter.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
+	return &runtime.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
 }
 
 // newNetError throws a net.NetError, the struct the net library throws for
 // a transport failure; sent / replied are false (no protocol exchange facts).
-func newNetError(ctx interpreter.BuiltinCtx, op, reason, message string) error {
-	v := interpreter.NamespacedStructVal("net", "NetError", []interpreter.StructField{
-		{Name: "kind", Value: interpreter.StringVal("net")},
-		{Name: "message", Value: interpreter.StringVal(message)},
-		{Name: "op", Value: interpreter.StringVal(op)},
-		{Name: "reason", Value: interpreter.StringVal(reason)},
-		{Name: "sent", Value: interpreter.BoolVal(false)},
-		{Name: "replied", Value: interpreter.BoolVal(false)},
+func newNetError(ctx runtime.BuiltinCtx, op, reason, message string) error {
+	v := runtime.NamespacedStructVal("net", "NetError", []runtime.StructField{
+		{Name: "kind", Value: runtime.StringVal("net")},
+		{Name: "message", Value: runtime.StringVal(message)},
+		{Name: "op", Value: runtime.StringVal(op)},
+		{Name: "reason", Value: runtime.StringVal(reason)},
+		{Name: "sent", Value: runtime.BoolVal(false)},
+		{Name: "replied", Value: runtime.BoolVal(false)},
 	})
-	return &interpreter.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
+	return &runtime.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
 }
 
 // serverError extracts the error number and SQLSTATE of a server error.
@@ -148,7 +148,7 @@ func isTLSError(err error) bool {
 // dbFailure turns a driver error from fn into the error Jennifer raises.
 // limit is the client query timeout in force (0 = none), named in a timeout's
 // message; defaultOp the transport step for an error that names none.
-func dbFailure(ctx interpreter.BuiltinCtx, fn, defaultOp string, err error, limit time.Duration) error {
+func dbFailure(ctx runtime.BuiltinCtx, fn, defaultOp string, err error, limit time.Duration) error {
 	msg := fmt.Sprintf("%s: %s", fn, redactDSN(err.Error()))
 	if code, state, ok := serverError(err); ok {
 		return newSqlError(ctx, msg, code, state)
@@ -157,7 +157,7 @@ func dbFailure(ctx interpreter.BuiltinCtx, fn, defaultOp string, err error, limi
 		if errors.Is(err, context.DeadlineExceeded) && limit > 0 {
 			msg = fmt.Sprintf("%s: the client query timeout (%s) passed; raise it with sql.Options.queryTimeoutMs", fn, limit)
 		}
-		return interpreter.RaiseError("timeout", msg, ctx.File, ctx.Line, ctx.Col)
+		return runtime.RaiseError("timeout", msg, ctx.File, ctx.Line, ctx.Col)
 	}
 	if op, reason, ok := transportFailure(err, defaultOp); ok {
 		if reason == "dns" {

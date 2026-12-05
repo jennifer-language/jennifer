@@ -9,7 +9,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A write that fails after fs.writeNew's exclusive create (disk full, file
@@ -25,14 +25,14 @@ func TestWriteNewRemovesAFailedFile(t *testing.T) {
 	dir := t.TempDir()
 	fresh := filepath.Join(dir, "fresh")
 	plain := filepath.Join(dir, "plain")
-	_, err := writeNewFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(fresh), interpreter.StringVal("0123456789")})
+	_, err := writeNewFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(fresh), runtime.StringVal("0123456789")})
 	if err == nil || err.Error() != "fs.writeNew: "+fresh+": file too large" {
 		t.Fatalf("writeNew error = %v", err)
 	}
 	if _, serr := os.Lstat(fresh); !os.IsNotExist(serr) {
 		t.Fatalf("writeNew left the file behind: %v", serr)
 	}
-	if _, err := writeStringFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(plain), interpreter.StringVal("0123456789")}); err == nil {
+	if _, err := writeStringFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(plain), runtime.StringVal("0123456789")}); err == nil {
 		t.Fatal("writeString: expected the write error")
 	}
 	if _, serr := os.Lstat(plain); serr != nil {

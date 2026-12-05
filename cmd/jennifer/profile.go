@@ -23,6 +23,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/profile"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // profileMaxCallEvents bounds the method-call timeline recorded for
@@ -152,7 +153,7 @@ func runProfile(args []string) int {
 	hadError := false
 	runErr := in.Run(prog)
 	if runErr != nil {
-		if ex, ok := runErr.(*interpreter.ExitSignal); ok {
+		if ex, ok := runErr.(*runtime.ExitSignal); ok {
 			code = ex.Code
 		} else {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", label, runErr.Error())

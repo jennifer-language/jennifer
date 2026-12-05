@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestCorrelationExtremeMagnitudes: sx*sy overflowed to +Inf (r = 0) for data
@@ -16,12 +17,12 @@ func TestCorrelationExtremeMagnitudes(t *testing.T) {
 	want := math.Sqrt(300.0 / 301) // r of [0, 2, 1] and [0, 2, 1.1]
 	for _, s := range []float64{1, 1e150, 1e-170, 1e300} {
 		x, y := floatList(0, 2*s, s), floatList(0, 2*s, 1.1*s)
-		v, err := correlationFn(interpreter.BuiltinCtx{}, []interpreter.Value{x, y})
+		v, err := correlationFn(runtime.BuiltinCtx{}, []runtime.Value{x, y})
 		if err != nil || !near(v.Float(), want, 1e-12) {
 			t.Errorf("scale %g: correlation = %v, %v; want %v", s, v.Float(), err, want)
 		}
 	}
-	reg, err := linearRegressionFn(interpreter.BuiltinCtx{}, []interpreter.Value{floatList(0, 2e150, 1e150), floatList(0, 2e150, 1.1e150)})
+	reg, err := linearRegressionFn(runtime.BuiltinCtx{}, []runtime.Value{floatList(0, 2e150, 1e150), floatList(0, 2e150, 1.1e150)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -48,7 +49,7 @@ func relErr(got, want float64) float64 { return math.Abs(got-want) / math.Abs(wa
 // parameter: tPdf(0, 1e15) was 8.66 (a density above 1), poissonPmf(1e15,
 // 1e15) 8.9 times too large, binomialPmf(5e11, 1e12, 0.5) off by 1.7e-3.
 func TestLargeParameterDensities(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	for _, c := range [][3]float64{ // t, df, density
 		{0, 1e15, 0.3989422804014326},
 		{1.5, 1e12, 0.12951759566587756},
@@ -58,7 +59,7 @@ func TestLargeParameterDensities(t *testing.T) {
 		{0.3, 0.5, 0.23819425165813704},
 		{1.5, 1, 0.09794150344116637},
 	} {
-		v, err := tPdfFn(ctx, []interpreter.Value{sf(c[0]), sf(c[1])})
+		v, err := tPdfFn(ctx, []runtime.Value{sf(c[0]), sf(c[1])})
 		if err != nil || relErr(v.Float(), c[2]) > 1e-13 {
 			t.Errorf("tPdf(%v, %v) = %v, %v; want %v", c[0], c[1], v.Float(), err, c[2])
 		}
@@ -74,7 +75,7 @@ func TestLargeParameterDensities(t *testing.T) {
 		{3, 10, 0.3, 0.266827932},
 		{2, 5, 0.999999, 9.999980000872668e-18},
 	} {
-		v, err := binomialPmfFn(ctx, []interpreter.Value{si(c.k), si(c.n), sf(c.p)})
+		v, err := binomialPmfFn(ctx, []runtime.Value{si(c.k), si(c.n), sf(c.p)})
 		if err != nil || relErr(v.Float(), c.want) > 1e-13 {
 			t.Errorf("binomialPmf(%d, %d, %v) = %v, %v; want %v", c.k, c.n, c.p, v.Float(), err, c.want)
 		}
@@ -90,7 +91,7 @@ func TestLargeParameterDensities(t *testing.T) {
 		{20, 2.5, 3.0685934366680707e-12},
 		{5, 1e-3, 8.325004165278126e-18},
 	} {
-		v, err := poissonPmfFn(ctx, []interpreter.Value{si(c.k), sf(c.lambda)})
+		v, err := poissonPmfFn(ctx, []runtime.Value{si(c.k), sf(c.lambda)})
 		if err != nil || relErr(v.Float(), c.want) > 1e-13 {
 			t.Errorf("poissonPmf(%d, %v) = %v, %v; want %v", c.k, c.lambda, v.Float(), err, c.want)
 		}
@@ -110,7 +111,7 @@ func TestTQuantileFarTail(t *testing.T) {
 		{0.975, 10, 2.2281388519862742},
 		{0.999999, 3, 103.29946777942897},
 	} {
-		v, err := tQuantileFn(interpreter.BuiltinCtx{}, []interpreter.Value{sf(c[0]), sf(c[1])})
+		v, err := tQuantileFn(runtime.BuiltinCtx{}, []runtime.Value{sf(c[0]), sf(c[1])})
 		if err != nil || relErr(v.Float(), c[2]) > 2e-13 {
 			t.Errorf("tQuantile(%v, %v) = %v, %v; want %v", c[0], c[1], v.Float(), err, c[2])
 		}

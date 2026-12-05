@@ -15,15 +15,15 @@ package oslib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func catchSignalFn(_ interpreter.BuiltinCtx, _ []interpreter.Value) (interpreter.Value, error) {
-	return interpreter.Null(), fmt.Errorf("os.catchSignal: signal handling is not available on this platform; Unix signals do not exist here")
+func catchSignalFn(_ runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
+	return runtime.Null(), fmt.Errorf("os.catchSignal: signal handling is not available on this platform; Unix signals do not exist here")
 }
 
-func gotSignalFn(_ interpreter.BuiltinCtx, _ []interpreter.Value) (interpreter.Value, error) {
-	return interpreter.BoolVal(false), nil
+func gotSignalFn(_ runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
+	return runtime.BoolVal(false), nil
 }
 
 func resetSignalsForTest() {}

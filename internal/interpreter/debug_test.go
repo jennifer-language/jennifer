@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
@@ -217,6 +219,8 @@ show(P{name: "ann", tags: ["a", "b"]});
 		{"bump()", "", "does not call bump()"},
 		{"io.printf(\"x\")", "", "does not call io.printf()"},
 		{"lists.map($p.tags, strings.upper)", "", "does not call lists.map()"},
+		{"lists.shuffle($p.tags)", "", "does not call lists.shuffle()"},
+		{"lists.reverse($p.tags)", `["b", "a"]`, ""},
 		{"spawn { return 1; }", "", "does not start tasks"},
 		{"1 +", "", "parse"},
 		{"", "", "needs an expression"},
@@ -317,7 +321,7 @@ try {
 			if st.Reason != interpreter.StopCatch {
 				t.Errorf("reason %v", st.Reason)
 			}
-			kind, _, _, _, _ := interpreter.ClassifyError(st.Err)
+			kind, _, _, _, _ := runtime.ClassifyError(st.Err)
 			got = append(got, where(st), kind)
 			if v, err := st.Eval(0, "$v"); err != nil || (v != "-1" && v != "3") {
 				t.Errorf("the throwing frame's $v: %q %v", v, err)
@@ -393,6 +397,61 @@ io.printf("%d\n", task.wait($a) + task.wait($b));
 	}
 	if !sawWaiting {
 		t.Error("the second task never waited for its turn")
+	}
+	if out != "30\n" {
+		t.Errorf("output %q", out)
+	}
+}
+
+// A task waiting for its turn at a breakpoint that is deleted meanwhile does
+// not stop there.
+func TestDebugDeletedBreakpointWhileWaiting(t *testing.T) {
+	src := `use task;
+use io;
+func work(id as int) as int {
+    def r as int init $id * 10;
+    return $r;
+}
+def a as task of int init spawn {
+    return work(1);
+};
+def b as task of int init spawn {
+    return work(2);
+};
+io.printf("%d\n", task.wait($a) + task.wait($b));
+`
+	var stops []string
+	var sawWaiting bool
+	var dbg *interpreter.Debugger
+	out, err := debugRun(t, src, func(d *interpreter.Debugger) {
+		dbg = d
+		mustBreak(t, d, 4, "")
+	}, func(st *interpreter.Stop) interpreter.StepMode {
+		stops = append(stops, fmt.Sprintf("task %d %v bp %d", st.Task, st.Reason, st.Breakpoint))
+		if len(stops) == 1 {
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) && !sawWaiting {
+				for _, ti := range dbg.Tasks() {
+					if ti.State == "waiting" && ti.ID != st.Task && ti.Line == 4 {
+						sawWaiting = true
+					}
+				}
+				time.Sleep(time.Millisecond)
+			}
+			if err := dbg.Delete(0); err != nil {
+				t.Error(err)
+			}
+		}
+		return interpreter.ResumeContinue
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !sawWaiting {
+		t.Fatal("the second task never waited for its turn")
+	}
+	if len(stops) != 1 {
+		t.Errorf("stops %v, want only the first", stops)
 	}
 	if out != "30\n" {
 		t.Errorf("output %q", out)

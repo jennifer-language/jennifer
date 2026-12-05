@@ -15,12 +15,12 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.57: os.SpawnOptions.group and os.signal.
 
-var groupOpt = interpreter.StructField{Name: "group", Value: interpreter.BoolVal(true)}
+var groupOpt = runtime.StructField{Name: "group", Value: runtime.BoolVal(true)}
 
 // waitForFile polls until path exists and returns its trimmed content.
 func waitForFile(t *testing.T, path string) string {
@@ -68,14 +68,14 @@ func awaitDead(t *testing.T, pid int) {
 
 // spawnBackground starts `sh -c 'sleep 30 & echo $! > F; <tail>'` and returns
 // the process and the background sleep's pid. The sleep is killed at cleanup.
-func spawnBackground(t *testing.T, group bool, tail string) (interpreter.Value, int) {
+func spawnBackground(t *testing.T, group bool, tail string) (runtime.Value, int) {
 	t.Helper()
 	pidFile := filepath.Join(t.TempDir(), "pid")
-	var fields []interpreter.StructField
+	var fields []runtime.StructField
 	if group {
 		fields = append(fields, groupOpt)
 	}
-	p, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{
 		stringList("sh", "-c", "sleep 30 & echo $! > "+pidFile+"; "+tail),
 		spawnOptsWith(fields...),
 	})
@@ -90,9 +90,9 @@ func spawnBackground(t *testing.T, group bool, tail string) (interpreter.Value, 
 	return p, bg
 }
 
-func sendSig(t *testing.T, p interpreter.Value, name string) {
+func sendSig(t *testing.T, p runtime.Value, name string) {
 	t.Helper()
-	if _, err := signalFn(interpreter.BuiltinCtx{}, []interpreter.Value{p, interpreter.StringVal(name)}); err != nil {
+	if _, err := signalFn(runtime.BuiltinCtx{}, []runtime.Value{p, runtime.StringVal(name)}); err != nil {
 		t.Fatalf("os.signal(%q): %v", name, err)
 	}
 }
@@ -101,17 +101,17 @@ func sendSig(t *testing.T, p interpreter.Value, name string) {
 // background child too; without, only the shell dies.
 func TestSignalGroupKillsBackgroundChild(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	p, bg := spawnBackground(t, true, "wait")
 	sendSig(t, p, "kill")
-	if _, err := waitFn(ctx, []interpreter.Value{p}); err != nil {
+	if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
 		t.Fatal(err)
 	}
 	awaitDead(t, bg)
 
 	p, bg = spawnBackground(t, false, "wait")
 	sendSig(t, p, "kill")
-	if _, err := waitFn(ctx, []interpreter.Value{p}); err != nil {
+	if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)
@@ -125,9 +125,9 @@ func TestSignalGroupKillsBackgroundChild(t *testing.T) {
 // empty a further signal is no error.
 func TestSignalGroupAfterLeaderExit(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	p, bg := spawnBackground(t, true, "exit 0")
-	if _, err := waitFn(ctx, []interpreter.Value{p}); err != nil {
+	if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
 		t.Fatal(err)
 	}
 	if !alive(bg) {
@@ -142,9 +142,9 @@ func TestSignalGroupAfterLeaderExit(t *testing.T) {
 // and is stopped by "kill".
 func TestSignalKillAfterIgnoredTerm(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	ready := filepath.Join(t.TempDir(), "ready")
-	p, err := spawnWithFn(ctx, []interpreter.Value{
+	p, err := spawnWithFn(ctx, []runtime.Value{
 		stringList("sh", "-c", `trap "" TERM; echo > `+ready+`; exec sleep 30`),
 		spawnOptsWith(),
 	})
@@ -153,11 +153,11 @@ func TestSignalKillAfterIgnoredTerm(t *testing.T) {
 	}
 	waitForFile(t, ready)
 	sendSig(t, p, "term")
-	if _, err := waitTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(200)}); kindOf(err) != "timeout" {
+	if _, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(200)}); kindOf(err) != "timeout" {
 		t.Fatalf("after term: %v (want the child still running)", err)
 	}
 	sendSig(t, p, "kill")
-	if _, err := waitTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(5000)}); err != nil {
+	if _, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(5000)}); err != nil {
 		t.Fatalf("after kill: %v", err)
 	}
 	// An exited child: nothing is sent and that is no error.
@@ -166,9 +166,9 @@ func TestSignalKillAfterIgnoredTerm(t *testing.T) {
 
 func TestSignalNames(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	for _, name := range sendSignalNames {
-		p, err := spawnWithFn(ctx, []interpreter.Value{stringList("sleep", "30"), spawnOptsWith()})
+		p, err := spawnWithFn(ctx, []runtime.Value{stringList("sleep", "30"), spawnOptsWith()})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -176,24 +176,24 @@ func TestSignalNames(t *testing.T) {
 		if name != "kill" {
 			sendSig(t, p, "kill")
 		}
-		if _, err := waitFn(ctx, []interpreter.Value{p}); err != nil {
+		if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	p, err := spawnWithFn(ctx, []interpreter.Value{stringList("true"), spawnOptsWith()})
+	p, err := spawnWithFn(ctx, []runtime.Value{stringList("true"), spawnOptsWith()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = waitFn(ctx, []interpreter.Value{p})
+	_, _ = waitFn(ctx, []runtime.Value{p})
 	for _, c := range []struct {
-		args []interpreter.Value
+		args []runtime.Value
 		want string
 	}{
-		{[]interpreter.Value{p, interpreter.StringVal("TERM")}, `os.signal: unknown signal "TERM"; known: "term", "kill", "int", "hup", "quit", "usr1", "usr2"`},
-		{[]interpreter.Value{p, interpreter.StringVal("sigterm")}, `os.signal: unknown signal "sigterm"`},
-		{[]interpreter.Value{p, interpreter.IntVal(9)}, "os.signal: signal name must be string, got int"},
-		{[]interpreter.Value{p}, "os.signal expects 2 arguments"},
-		{[]interpreter.Value{interpreter.StringVal("x"), interpreter.StringVal("kill")}, "os.signal: argument must be an os.Process"},
+		{[]runtime.Value{p, runtime.StringVal("TERM")}, `os.signal: unknown signal "TERM"; known: "term", "kill", "int", "hup", "quit", "usr1", "usr2"`},
+		{[]runtime.Value{p, runtime.StringVal("sigterm")}, `os.signal: unknown signal "sigterm"`},
+		{[]runtime.Value{p, runtime.IntVal(9)}, "os.signal: signal name must be string, got int"},
+		{[]runtime.Value{p}, "os.signal expects 2 arguments"},
+		{[]runtime.Value{runtime.StringVal("x"), runtime.StringVal("kill")}, "os.signal: argument must be an os.Process"},
 	} {
 		_, err := signalFn(ctx, c.args)
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {

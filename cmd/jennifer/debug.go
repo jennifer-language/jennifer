@@ -26,6 +26,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // debugPrompt is the debugger's prompt; a scripted session echoes each
@@ -202,7 +203,7 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 	go func() {
 		runErr := in.Run(prog)
 		if runErr != nil {
-			if _, ok := runErr.(*interpreter.ExitSignal); !ok {
+			if _, ok := runErr.(*runtime.ExitSignal); !ok {
 				fmt.Fprintf(os.Stderr, "%s: %s\n", label, runErr.Error())
 				printErrorContext(src, absPath, runErr)
 			}
@@ -212,7 +213,7 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 		switch {
 		case runErr != nil:
 			code = 1
-			if ex, ok := runErr.(*interpreter.ExitSignal); ok {
+			if ex, ok := runErr.(*runtime.ExitSignal); ok {
 				code = ex.Code
 			}
 		case unwaitedExit != nil:
@@ -438,7 +439,7 @@ func (s *debugSession) printStop(st *interpreter.Stop) {
 	case interpreter.StopBreakpoint:
 		s.printf("[task %d] breakpoint %d: %s\n", st.Task, st.Breakpoint, where)
 	case interpreter.StopCatch:
-		kind, msg, _, _, _ := interpreter.ClassifyError(st.Err)
+		kind, msg, _, _, _ := runtime.ClassifyError(st.Err)
 		s.printf("[task %d] error thrown, kind %q: %s\n  in %s\n", st.Task, kind, msg, where)
 	case interpreter.StopPause:
 		s.printf("[task %d] interrupted: %s\n", st.Task, where)

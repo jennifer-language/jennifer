@@ -6,7 +6,7 @@ package statslib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A constant list has mean equal to its value and variance exactly 0, so the
@@ -20,12 +20,12 @@ func TestConstantListIsExact(t *testing.T) {
 	if v := call(t, varianceFn, c); v.Float() != 0 {
 		t.Errorf("variance = %v, want 0", v.Float())
 	}
-	for name, fn := range map[string]interpreter.Builtin{"zscore": zscoreFn, "skewness": skewnessFn, "kurtosis": kurtosisFn} {
-		if _, err := fn(interpreter.BuiltinCtx{}, []interpreter.Value{c}); err == nil {
+	for name, fn := range map[string]runtime.Builtin{"zscore": zscoreFn, "skewness": skewnessFn, "kurtosis": kurtosisFn} {
+		if _, err := fn(runtime.BuiltinCtx{}, []runtime.Value{c}); err == nil {
 			t.Errorf("%s of a constant list: want an error", name)
 		}
 	}
-	if _, err := tTestFn(interpreter.BuiltinCtx{}, []interpreter.Value{c, interpreter.FloatVal(0)}); err == nil {
+	if _, err := tTestFn(runtime.BuiltinCtx{}, []runtime.Value{c, runtime.FloatVal(0)}); err == nil {
 		t.Error("tTest of a constant list: want an error")
 	}
 	// The residual correction leaves a non-constant mean where it was.

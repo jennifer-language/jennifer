@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // deferOut runs src and asserts no error, returning the captured output.
@@ -130,7 +130,7 @@ exit 5;`)
 	if out != "start\ntop-clean\n" {
 		t.Errorf("output = %q, want start/top-clean", out)
 	}
-	var ex *interpreter.ExitSignal
+	var ex *runtime.ExitSignal
 	if !errors.As(err, &ex) {
 		t.Fatalf("expected ExitSignal, got %v", err)
 	}

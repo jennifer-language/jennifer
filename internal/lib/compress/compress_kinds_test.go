@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: input unpack cannot decompress is kind "compress", the output cap
@@ -25,16 +25,16 @@ func TestErrorKinds(t *testing.T) {
 		q[i] ^= 0xff
 		return q
 	}
-	unpackOf := func(algo string, in []byte, extra ...interpreter.Value) func() error {
+	unpackOf := func(algo string, in []byte, extra ...runtime.Value) func() error {
 		return func() error {
-			args := append([]interpreter.Value{str(algo), interpreter.BytesVal(in)}, extra...)
-			_, err := unpackFn(interpreter.BuiltinCtx{}, args)
+			args := append([]runtime.Value{str(algo), runtime.BytesVal(in)}, extra...)
+			_, err := unpackFn(runtime.BuiltinCtx{}, args)
 			return err
 		}
 	}
 	unpackCapped := func(algo string, in []byte, maxBytes int64) func() error {
 		return func() error {
-			_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), interpreter.BytesVal(in), unpackOpts(maxBytes)})
+			_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), runtime.BytesVal(in), unpackOpts(maxBytes)})
 			return err
 		}
 	}
@@ -56,13 +56,13 @@ func TestErrorKinds(t *testing.T) {
 		{"deflate truncated", unpackOf("deflate", df[:len(df)/2]), "compress"},
 		{"unknown algorithm", unpackOf("lzma", gz), ""},
 		{"maxBytes negative", unpackCapped("gzip", gz, -1), ""},
-		{"positional maxBytes", unpackOf("gzip", gz, interpreter.IntVal(10)), ""},
+		{"positional maxBytes", unpackOf("gzip", gz, runtime.IntVal(10)), ""},
 		{"unpack not bytes", func() error {
-			_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), str("x")})
+			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), str("x")})
 			return err
 		}, ""},
 		{"pack unknown level", func() error {
-			_, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), b("x"), str("max")})
+			_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b("x"), str("max")})
 			return err
 		}, ""},
 	}
@@ -79,7 +79,7 @@ func TestErrorKinds(t *testing.T) {
 
 	// The output cap is raised as kind "limit" directly.
 	err := unpackCapped("gzip", gz, 10)()
-	sig, ok := err.(*interpreter.ErrorSignal)
+	sig, ok := err.(*runtime.ErrorSignal)
 	if !ok || errorField(sig.Value, "kind") != "limit" {
 		t.Errorf("over maxBytes: %T %v, want kind limit", err, err)
 	}

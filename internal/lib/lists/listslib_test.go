@@ -7,22 +7,22 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func intList(vs ...int64) interpreter.Value {
-	out := make([]interpreter.Value, len(vs))
+func intList(vs ...int64) runtime.Value {
+	out := make([]runtime.Value, len(vs))
 	for i, v := range vs {
-		out[i] = interpreter.IntVal(v)
+		out[i] = runtime.IntVal(v)
 	}
-	return interpreter.GenericListVal(out)
+	return runtime.GenericListVal(out)
 }
 
 func TestPushIsNonMutating(t *testing.T) {
 	a := intList(1, 2, 3)
-	b, err := pushFn(interpreter.BuiltinCtx{}, []interpreter.Value{a, interpreter.IntVal(4)})
+	b, err := pushFn(runtime.BuiltinCtx{}, []runtime.Value{a, runtime.IntVal(4)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -35,38 +35,38 @@ func TestPushIsNonMutating(t *testing.T) {
 }
 
 func TestSortMixedKindRejected(t *testing.T) {
-	mixed := interpreter.GenericListVal([]interpreter.Value{
-		interpreter.IntVal(1), interpreter.StringVal("a"),
+	mixed := runtime.GenericListVal([]runtime.Value{
+		runtime.IntVal(1), runtime.StringVal("a"),
 	})
-	_, err := sortFn(interpreter.BuiltinCtx{}, []interpreter.Value{mixed})
+	_, err := sortFn(runtime.BuiltinCtx{}, []runtime.Value{mixed})
 	if err == nil || !strings.Contains(err.Error(), "mixed-kind") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestSortPromotesIntFloat(t *testing.T) {
-	mixed := interpreter.GenericListVal([]interpreter.Value{
-		interpreter.IntVal(3), interpreter.FloatVal(1.5), interpreter.IntVal(2),
+	mixed := runtime.GenericListVal([]runtime.Value{
+		runtime.IntVal(3), runtime.FloatVal(1.5), runtime.IntVal(2),
 	})
-	out, err := sortFn(interpreter.BuiltinCtx{}, []interpreter.Value{mixed})
+	out, err := sortFn(runtime.BuiltinCtx{}, []runtime.Value{mixed})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
 	if len(out.List()) != 3 {
 		t.Fatalf("bad len: %d", len(out.List()))
 	}
-	if !(out.List()[0].Kind == interpreter.KindFloat && out.List()[0].Float() == 1.5) {
+	if !(out.List()[0].Kind == runtime.KindFloat && out.List()[0].Float() == 1.5) {
 		t.Errorf("first = %+v", out.List()[0])
 	}
 }
 
 func TestContainsHaystackNeedleOrder(t *testing.T) {
 	xs := intList(10, 20, 30)
-	got, _ := containsFn(interpreter.BuiltinCtx{}, []interpreter.Value{xs, interpreter.IntVal(20)})
+	got, _ := containsFn(runtime.BuiltinCtx{}, []runtime.Value{xs, runtime.IntVal(20)})
 	if !got.Bool() {
 		t.Errorf("expected true")
 	}
-	got, _ = containsFn(interpreter.BuiltinCtx{}, []interpreter.Value{xs, interpreter.IntVal(99)})
+	got, _ = containsFn(runtime.BuiltinCtx{}, []runtime.Value{xs, runtime.IntVal(99)})
 	if got.Bool() {
 		t.Errorf("expected false")
 	}
@@ -74,15 +74,15 @@ func TestContainsHaystackNeedleOrder(t *testing.T) {
 
 func TestIndexOf(t *testing.T) {
 	xs := intList(10, 20, 30, 20)
-	got, _ := indexOfFn(interpreter.BuiltinCtx{}, []interpreter.Value{xs, interpreter.IntVal(20)})
+	got, _ := indexOfFn(runtime.BuiltinCtx{}, []runtime.Value{xs, runtime.IntVal(20)})
 	if got.Int() != 1 {
 		t.Errorf("indexOf first match: got %d, want 1", got.Int())
 	}
-	got, _ = indexOfFn(interpreter.BuiltinCtx{}, []interpreter.Value{xs, interpreter.IntVal(99)})
+	got, _ = indexOfFn(runtime.BuiltinCtx{}, []runtime.Value{xs, runtime.IntVal(99)})
 	if got.Int() != -1 {
 		t.Errorf("indexOf absent: got %d, want -1", got.Int())
 	}
-	if _, err := indexOfFn(interpreter.BuiltinCtx{}, []interpreter.Value{xs}); err == nil {
+	if _, err := indexOfFn(runtime.BuiltinCtx{}, []runtime.Value{xs}); err == nil {
 		t.Errorf("indexOf arity: expected error")
 	}
 }
@@ -91,7 +91,7 @@ func TestIndexOf(t *testing.T) {
 
 func TestRangeAscendingHalfOpen(t *testing.T) {
 	// Half-open: range(1, 5) yields 1, 2, 3, 4 (4 elements; 5 excluded).
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(5), interpreter.IntVal(1)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(5), runtime.IntVal(1)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -108,7 +108,7 @@ func TestRangeAscendingHalfOpen(t *testing.T) {
 
 func TestRangeCoincidentBoundsEmpty(t *testing.T) {
 	// Half-open with start == end is empty.
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(5), interpreter.IntVal(5), interpreter.IntVal(1)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(5), runtime.IntVal(5), runtime.IntVal(1)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestRangeCoincidentBoundsEmpty(t *testing.T) {
 func TestRangeIndexAlignment(t *testing.T) {
 	// The motivating use case: range(0, n) yields valid 0-based indices
 	// into an n-element list.
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(5), interpreter.IntVal(1)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(0), runtime.IntVal(5), runtime.IntVal(1)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -139,10 +139,10 @@ func TestRangeCompositionInvariant(t *testing.T) {
 	// concat(range(a, b), range(b, c)) == range(a, c) - the composability
 	// guarantee that drove the choice of half-open.
 	a, b, c := int64(2), int64(7), int64(12)
-	left, _ := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(a), interpreter.IntVal(b)})
-	right, _ := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(b), interpreter.IntVal(c)})
-	whole, _ := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(a), interpreter.IntVal(c)})
-	combined := append([]interpreter.Value{}, left.List()...)
+	left, _ := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(a), runtime.IntVal(b)})
+	right, _ := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(b), runtime.IntVal(c)})
+	whole, _ := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(a), runtime.IntVal(c)})
+	combined := append([]runtime.Value{}, left.List()...)
 	combined = append(combined, right.List()...)
 	if len(combined) != len(whole.List()) {
 		t.Fatalf("len mismatch: combined=%d whole=%d", len(combined), len(whole.List()))
@@ -156,7 +156,7 @@ func TestRangeCompositionInvariant(t *testing.T) {
 
 func TestRangeStepHalfOpen(t *testing.T) {
 	// Half-open stepping: 0, 3, 6 (9 excluded).
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(9), interpreter.IntVal(3)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(0), runtime.IntVal(9), runtime.IntVal(3)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestRangeStepHalfOpen(t *testing.T) {
 func TestRangeStepStopsBeforeEnd(t *testing.T) {
 	// Same "stops before end" rule regardless of whether the step would
 	// have landed: range(1, 9, 3) → 1, 4, 7 (10 > 9 anyway).
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(9), interpreter.IntVal(3)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(9), runtime.IntVal(3)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -192,7 +192,7 @@ func TestRangeStepStopsBeforeEnd(t *testing.T) {
 func TestRangeDescendingHalfOpen(t *testing.T) {
 	// Descending half-open: end is excluded too. range(10, 1, -3) emits
 	// while current > 1, so 10, 7, 4 (1 is the exclusive end).
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(10), interpreter.IntVal(1), interpreter.IntVal(-3)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(10), runtime.IntVal(1), runtime.IntVal(-3)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -208,7 +208,7 @@ func TestRangeDescendingHalfOpen(t *testing.T) {
 }
 
 func TestRangeDescendingDefaultStep(t *testing.T) {
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(3), interpreter.IntVal(0), interpreter.IntVal(-1)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(3), runtime.IntVal(0), runtime.IntVal(-1)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -219,18 +219,18 @@ func TestRangeDescendingDefaultStep(t *testing.T) {
 }
 
 func TestRangeStepZeroErrors(t *testing.T) {
-	_, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(9), interpreter.IntVal(0)})
+	_, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(9), runtime.IntVal(0)})
 	if err == nil || !strings.Contains(err.Error(), "non-zero") {
 		t.Errorf("err = %v", err)
 	}
 }
 
 func TestRangeStepDirectionMismatch(t *testing.T) {
-	_, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(9), interpreter.IntVal(-1)})
+	_, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.IntVal(9), runtime.IntVal(-1)})
 	if err == nil || !strings.Contains(err.Error(), "positive step") {
 		t.Errorf("ascending+neg: err = %v", err)
 	}
-	_, err = rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(9), interpreter.IntVal(1), interpreter.IntVal(1)})
+	_, err = rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(9), runtime.IntVal(1), runtime.IntVal(1)})
 	if err == nil || !strings.Contains(err.Error(), "negative step") {
 		t.Errorf("descending+pos: err = %v", err)
 	}
@@ -238,7 +238,7 @@ func TestRangeStepDirectionMismatch(t *testing.T) {
 
 func TestShuffleIsNonMutating(t *testing.T) {
 	a := intList(1, 2, 3, 4, 5)
-	b, err := shuffleFn(interpreter.BuiltinCtx{}, []interpreter.Value{a})
+	b, err := shuffleFn(runtime.BuiltinCtx{}, []runtime.Value{a})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -261,7 +261,7 @@ func TestShuffleIsNonMutating(t *testing.T) {
 }
 
 func TestShuffleEmpty(t *testing.T) {
-	out, err := shuffleFn(interpreter.BuiltinCtx{}, []interpreter.Value{intList()})
+	out, err := shuffleFn(runtime.BuiltinCtx{}, []runtime.Value{intList()})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestShuffleEmpty(t *testing.T) {
 }
 
 func TestShuffleSingleElement(t *testing.T) {
-	out, err := shuffleFn(interpreter.BuiltinCtx{}, []interpreter.Value{intList(42)})
+	out, err := shuffleFn(runtime.BuiltinCtx{}, []runtime.Value{intList(42)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -284,8 +284,8 @@ func TestShuffleSingleElement(t *testing.T) {
 // bounds (the increment can wrap and stay on the correct side of `end`).
 func TestRangeNearMaxIntTerminates(t *testing.T) {
 	max := int64(9223372036854775807)
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.IntVal(max - 2), interpreter.IntVal(max), interpreter.IntVal(3),
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.IntVal(max - 2), runtime.IntVal(max), runtime.IntVal(3),
 	})
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -299,12 +299,12 @@ func TestRangeNearMaxIntTerminates(t *testing.T) {
 func TestRangeElementCap(t *testing.T) {
 	// The element count is checked before any allocation, so a huge span errors
 	// cheaply rather than exhausting memory.
-	_, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.IntVal(0), interpreter.IntVal(int64(limits.MaxRangeElements) + 1), interpreter.IntVal(1)})
+	_, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.IntVal(0), runtime.IntVal(int64(limits.MaxRangeElements) + 1), runtime.IntVal(1)})
 	if err == nil || !strings.Contains(err.Error(), "exceeds the limit") {
 		t.Errorf("over-cap range: expected a limit error, got %v", err)
 	}
-	out, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(5), interpreter.IntVal(1)})
+	out, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(0), runtime.IntVal(5), runtime.IntVal(1)})
 	if err != nil || len(out.List()) != 5 {
 		t.Errorf("small range should build, got len=%d err=%v", len(out.List()), err)
 	}
@@ -312,9 +312,9 @@ func TestRangeElementCap(t *testing.T) {
 
 func TestSortLargeInts(t *testing.T) {
 	// Two ints that round to the same float64 must still sort by exact value.
-	out, err := sortFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), []interpreter.Value{
-			interpreter.IntVal(9007199254740993), interpreter.IntVal(9007199254740992),
+	out, err := sortFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{
+			runtime.IntVal(9007199254740993), runtime.IntVal(9007199254740992),
 		}),
 	})
 	if err != nil {
@@ -329,28 +329,28 @@ func TestSortLargeInts(t *testing.T) {
 // and a mixed int / float pair compared exactly at the 2^53 boundary (an int
 // one above 2^53 sorts after the float 2^53, which a float64 view would tie).
 func TestSortComparisonPaths(t *testing.T) {
-	sorted := func(vs ...interpreter.Value) []interpreter.Value {
+	sorted := func(vs ...runtime.Value) []runtime.Value {
 		t.Helper()
-		out, err := sortFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.GenericListVal(vs)})
+		out, err := sortFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.GenericListVal(vs)})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return out.List()
 	}
-	if got := sorted(interpreter.IntVal(3), interpreter.IntVal(-1), interpreter.IntVal(2)); got[0].Int() != -1 || got[2].Int() != 3 {
+	if got := sorted(runtime.IntVal(3), runtime.IntVal(-1), runtime.IntVal(2)); got[0].Int() != -1 || got[2].Int() != 3 {
 		t.Errorf("ints: %v", got)
 	}
-	if got := sorted(interpreter.FloatVal(2.5), interpreter.FloatVal(-0.5), interpreter.FloatVal(1)); got[0].Float() != -0.5 || got[2].Float() != 2.5 {
+	if got := sorted(runtime.FloatVal(2.5), runtime.FloatVal(-0.5), runtime.FloatVal(1)); got[0].Float() != -0.5 || got[2].Float() != 2.5 {
 		t.Errorf("floats: %v", got)
 	}
-	if got := sorted(interpreter.StringVal("b"), interpreter.StringVal("a")); got[0].Str() != "a" {
+	if got := sorted(runtime.StringVal("b"), runtime.StringVal("a")); got[0].Str() != "a" {
 		t.Errorf("strings: %v", got)
 	}
-	if got := sorted(interpreter.BoolVal(true), interpreter.BoolVal(false)); got[0].Bool() {
+	if got := sorted(runtime.BoolVal(true), runtime.BoolVal(false)); got[0].Bool() {
 		t.Errorf("bools: %v", got)
 	}
-	got := sorted(interpreter.IntVal(9007199254740993), interpreter.FloatVal(9007199254740992), interpreter.IntVal(1))
-	if got[0].Int() != 1 || got[1].Kind != interpreter.KindFloat || got[2].Int() != 9007199254740993 {
+	got := sorted(runtime.IntVal(9007199254740993), runtime.FloatVal(9007199254740992), runtime.IntVal(1))
+	if got[0].Int() != 1 || got[1].Kind != runtime.KindFloat || got[2].Int() != 9007199254740993 {
 		t.Errorf("mixed int / float at 2^53: %v", got)
 	}
 }
@@ -359,9 +359,9 @@ func TestSortComparisonPaths(t *testing.T) {
 // lists differ in value or in length, -1 when they agree to the end, and a
 // positioned boundary error for a bad `from`.
 func TestMismatch(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	cases := []struct {
-		a, b interpreter.Value
+		a, b runtime.Value
 		from int64 // -1: omitted
 		want int64
 	}{
@@ -377,9 +377,9 @@ func TestMismatch(t *testing.T) {
 		{intList(), intList(7), -1, 0},
 	}
 	for _, c := range cases {
-		args := []interpreter.Value{c.a, c.b}
+		args := []runtime.Value{c.a, c.b}
 		if c.from >= 0 {
-			args = append(args, interpreter.IntVal(c.from))
+			args = append(args, runtime.IntVal(c.from))
 		}
 		got, err := mismatchFn(ctx, args)
 		if err != nil {
@@ -389,12 +389,12 @@ func TestMismatch(t *testing.T) {
 			t.Errorf("mismatch(%v, %v, %d) = %d, want %d", c.a.List(), c.b.List(), c.from, got.Int(), c.want)
 		}
 	}
-	for _, bad := range [][]interpreter.Value{
+	for _, bad := range [][]runtime.Value{
 		{intList(1)},
-		{intList(1), interpreter.IntVal(1)},
-		{intList(1), intList(1), interpreter.IntVal(-1)},
-		{intList(1), intList(1), interpreter.IntVal(2)},
-		{intList(1), intList(1), interpreter.StringVal("0")},
+		{intList(1), runtime.IntVal(1)},
+		{intList(1), intList(1), runtime.IntVal(-1)},
+		{intList(1), intList(1), runtime.IntVal(2)},
+		{intList(1), intList(1), runtime.StringVal("0")},
 	} {
 		if _, err := mismatchFn(ctx, bad); err == nil || !strings.Contains(err.Error(), "lists.mismatch") {
 			t.Errorf("mismatch(%v): err = %v, want a lists.mismatch error", bad, err)

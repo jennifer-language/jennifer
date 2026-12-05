@@ -6,8 +6,8 @@ package asn1lib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every builtin Install registers with
@@ -16,24 +16,24 @@ import (
 // extra arguments: a result that handed out the element's content would share
 // their backing.
 func TestOwnedResults(t *testing.T) {
-	content := interpreter.BytesVal([]byte("payload"))
+	content := runtime.BytesVal([]byte("payload"))
 	built := ownedtest.Call(t, octetStringFn, content)
 	encoded := ownedtest.Call(t, encodeFn, built)
-	input := interpreter.BytesVal(append([]byte(nil), encoded.Bytes()...))
+	input := runtime.BytesVal(append([]byte(nil), encoded.Bytes()...))
 	decoded := ownedtest.Call(t, decodeFn, input)
-	seq := ownedtest.Call(t, sequenceFn, interpreter.ListVal(childListType, []interpreter.Value{built, decoded}))
+	seq := ownedtest.Call(t, sequenceFn, runtime.ListVal(childListType, []runtime.Value{built, decoded}))
 	cases := []struct {
 		name  string
-		fn    interpreter.Builtin
-		args  []interpreter.Value
-		extra []interpreter.Value
+		fn    runtime.Builtin
+		args  []runtime.Value
+		extra []runtime.Value
 	}{
-		{"encode built", encodeFn, []interpreter.Value{built}, []interpreter.Value{content}},
-		{"encode decoded", encodeFn, []interpreter.Value{decoded}, []interpreter.Value{input}},
-		{"encode sequence", encodeFn, []interpreter.Value{seq}, []interpreter.Value{content, input}},
-		{"asBytes built", asBytesFn, []interpreter.Value{built}, []interpreter.Value{content}},
-		{"asBytes decoded", asBytesFn, []interpreter.Value{decoded}, []interpreter.Value{input}},
-		{"asBytes path", asBytesFn, []interpreter.Value{seq, interpreter.StringVal("/1")}, []interpreter.Value{content, input}},
+		{"encode built", encodeFn, []runtime.Value{built}, []runtime.Value{content}},
+		{"encode decoded", encodeFn, []runtime.Value{decoded}, []runtime.Value{input}},
+		{"encode sequence", encodeFn, []runtime.Value{seq}, []runtime.Value{content, input}},
+		{"asBytes built", asBytesFn, []runtime.Value{built}, []runtime.Value{content}},
+		{"asBytes decoded", asBytesFn, []runtime.Value{decoded}, []runtime.Value{input}},
+		{"asBytes path", asBytesFn, []runtime.Value{seq, runtime.StringVal("/1")}, []runtime.Value{content, input}},
 	}
 	for _, c := range cases {
 		ownedtest.Check(t, c.name, ownedtest.Func(t, c.fn, c.args...), append(c.args, c.extra...)...)

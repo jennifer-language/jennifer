@@ -34,6 +34,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/memlimit"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // sha256Tag is the quoted strong ETag contentEtag produces for the given bytes.
@@ -43,13 +44,13 @@ func sha256Tag(b []byte) string {
 }
 
 // noCtx is a zero BuiltinCtx; the httpd builtins ignore it.
-var noCtx interpreter.BuiltinCtx
+var noCtx runtime.BuiltinCtx
 
 // startServer listens on an ephemeral port and returns the Server handle value
 // and its bound address.
 func startServer(t *testing.T) (Value, string) {
 	t.Helper()
-	srv, err := listenFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0")})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0")})
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -63,8 +64,8 @@ func startServer(t *testing.T) (Value, string) {
 // startEtagServer is startServer with httpd.Options{etag: true}.
 func startEtagServer(t *testing.T) (Value, string) {
 	t.Helper()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "etag", Value: interpreter.BoolVal(true)},
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "etag", Value: runtime.BoolVal(true)},
 	})})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
@@ -93,7 +94,7 @@ func TestRespondRoundTrip(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(201), interpreter.StringVal("hello\n")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(201), runtime.StringVal("hello\n")})
 	})
 
 	resp, err := http.Get("http://" + addr + "/greet")
@@ -122,12 +123,12 @@ func TestRequestAccessors(t *testing.T) {
 		defer wg.Done()
 		m, _ := methodFn(noCtx, []Value{req})
 		p, _ := pathFn(noCtx, []Value{req})
-		q, _ := queryFn(noCtx, []Value{req, interpreter.StringVal("x")})
-		h, _ := headerFn(noCtx, []Value{req, interpreter.StringVal("X-Test")})
+		q, _ := queryFn(noCtx, []Value{req, runtime.StringVal("x")})
+		h, _ := headerFn(noCtx, []Value{req, runtime.StringVal("X-Test")})
 		b, _ := bodyFn(noCtx, []Value{req})
 		gotMethod, gotPath, gotQuery, gotHeader = m.Str(), p.Str(), q.Str(), h.Str()
 		gotBody = string(b.Bytes())
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 
 	req, _ := http.NewRequest("POST", "http://"+addr+"/users/42?x=1", strings.NewReader("payload"))
@@ -162,8 +163,8 @@ func TestSetHeaderAndByteBody(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = setHeaderFn(noCtx, []Value{req, interpreter.StringVal("Content-Type"), interpreter.StringVal("application/json")})
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.BytesVal([]byte("{\"ok\":true}"))})
+		_, _ = setHeaderFn(noCtx, []Value{req, runtime.StringVal("Content-Type"), runtime.StringVal("application/json")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.BytesVal([]byte("{\"ok\":true}"))})
 	})
 
 	resp, err := http.Get("http://" + addr + "/")
@@ -191,7 +192,7 @@ func TestServeFile(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
+		_, _ = serveFileFn(noCtx, []Value{req, runtime.StringVal(fpath)})
 	})
 
 	resp, err := http.Get("http://" + addr + "/whatever")
@@ -215,8 +216,8 @@ func TestDoubleRespondErrors(t *testing.T) {
 	wg.Add(1)
 	serveOnce(srv, func(req Value) {
 		defer wg.Done()
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("first")})
-		_, secondErr = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("second")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("first")})
+		_, secondErr = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("second")})
 	})
 	resp, err := http.Get("http://" + addr + "/")
 	if err != nil {
@@ -271,7 +272,7 @@ func TestShutdownUnblocksAccept(t *testing.T) {
 func TestUnixSocketListen(t *testing.T) {
 	ResetForTest()
 	sock := filepath.Join(t.TempDir(), "httpd.sock")
-	srv, err := listenFn(noCtx, []Value{interpreter.StringVal("unix:" + sock)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("unix:" + sock)})
 	if err != nil {
 		t.Fatalf("listen unix: %v", err)
 	}
@@ -284,7 +285,7 @@ func TestUnixSocketListen(t *testing.T) {
 	}
 
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("over-unix")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("over-unix")})
 	})
 
 	client := &http.Client{Transport: &http.Transport{
@@ -310,10 +311,10 @@ func TestRespondRejectsBadStatus(t *testing.T) {
 	id := registerReq(rs)
 	defer unregisterReq(id)
 	req := makeRequest(id)
-	if _, err := respondFn(noCtx, []Value{req, interpreter.IntVal(0), interpreter.StringVal("x")}); err == nil {
+	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(0), runtime.StringVal("x")}); err == nil {
 		t.Error("expected error for status 0")
 	}
-	if _, err := respondFn(noCtx, []Value{req, interpreter.IntVal(1000), interpreter.StringVal("x")}); err == nil {
+	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(1000), runtime.StringVal("x")}); err == nil {
 		t.Error("expected error for status 1000")
 	}
 }
@@ -328,19 +329,19 @@ func TestRequestScratch(t *testing.T) {
 	req := makeRequest(id)
 
 	// Absent key -> "".
-	got, err := requestValueFn(noCtx, []Value{req, interpreter.StringVal("k")})
+	got, err := requestValueFn(noCtx, []Value{req, runtime.StringVal("k")})
 	if err != nil {
 		t.Fatalf("requestValue (absent): %v", err)
 	}
-	if got.Kind != interpreter.KindString || got.Str() != "" {
+	if got.Kind != runtime.KindString || got.Str() != "" {
 		t.Fatalf("absent key: want empty string, got %v %q", got.Kind, got.Str())
 	}
 
 	// Set then read back.
-	if _, err := setRequestValueFn(noCtx, []Value{req, interpreter.StringVal("k"), interpreter.StringVal("v1")}); err != nil {
+	if _, err := setRequestValueFn(noCtx, []Value{req, runtime.StringVal("k"), runtime.StringVal("v1")}); err != nil {
 		t.Fatalf("setRequestValue: %v", err)
 	}
-	got, err = requestValueFn(noCtx, []Value{req, interpreter.StringVal("k")})
+	got, err = requestValueFn(noCtx, []Value{req, runtime.StringVal("k")})
 	if err != nil {
 		t.Fatalf("requestValue (set): %v", err)
 	}
@@ -349,10 +350,10 @@ func TestRequestScratch(t *testing.T) {
 	}
 
 	// Overwrite.
-	if _, err := setRequestValueFn(noCtx, []Value{req, interpreter.StringVal("k"), interpreter.StringVal("v2")}); err != nil {
+	if _, err := setRequestValueFn(noCtx, []Value{req, runtime.StringVal("k"), runtime.StringVal("v2")}); err != nil {
 		t.Fatalf("setRequestValue (overwrite): %v", err)
 	}
-	got, _ = requestValueFn(noCtx, []Value{req, interpreter.StringVal("k")})
+	got, _ = requestValueFn(noCtx, []Value{req, runtime.StringVal("k")})
 	if got.Str() != "v2" {
 		t.Fatalf("after overwrite: want %q, got %q", "v2", got.Str())
 	}
@@ -370,7 +371,7 @@ func TestServeDirRejectsBackslash(t *testing.T) {
 	id := registerReq(rs)
 	defer unregisterReq(id)
 	req := makeRequest(id)
-	if _, err := serveDirFn(noCtx, []Value{req, interpreter.StringVal("/tmp/root")}); err != nil {
+	if _, err := serveDirFn(noCtx, []Value{req, runtime.StringVal("/tmp/root")}); err != nil {
 		t.Fatalf("serveDir returned an error instead of a 400 answer: %v", err)
 	}
 	<-rs.done
@@ -391,9 +392,9 @@ func TestSetCookieMultiple(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = setHeaderFn(noCtx, []Value{req, interpreter.StringVal("Set-Cookie"), interpreter.StringVal("sid=abc; HttpOnly")})
-		_, _ = setHeaderFn(noCtx, []Value{req, interpreter.StringVal("Set-Cookie"), interpreter.StringVal("theme=dark")})
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = setHeaderFn(noCtx, []Value{req, runtime.StringVal("Set-Cookie"), runtime.StringVal("sid=abc; HttpOnly")})
+		_, _ = setHeaderFn(noCtx, []Value{req, runtime.StringVal("Set-Cookie"), runtime.StringVal("theme=dark")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 
 	resp, err := http.Get("http://" + addr + "/")
@@ -416,8 +417,8 @@ func TestRespondCopiesBytesBody(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		buf := interpreter.BytesVal([]byte("hello"))
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), buf})
+		buf := runtime.BytesVal([]byte("hello"))
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), buf})
 		// Simulates `$buf[0] = 88;` right after httpd.respond returns.
 		buf.Bytes()[0] = 'X'
 	})
@@ -462,7 +463,7 @@ func TestOversizeBodyRejectedNotTruncated(t *testing.T) {
 		if err == nil {
 			gotLen = int64(len(b.Bytes()))
 		}
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	atCap := bytes.Repeat([]byte("y"), int(defaultMaxBodyBytes))
 	resp2, err := http.Post("http://"+addr+"/", "application/octet-stream", bytes.NewReader(atCap))
@@ -486,10 +487,10 @@ func optionsVal(maxBody, inFlight int64) Value {
 
 // optionsValRespond is optionsVal with an explicit respondTimeoutMs.
 func optionsValRespond(maxBody, inFlight, respondMs int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "maxBodyBytes", Value: interpreter.IntVal(maxBody)},
-		{Name: "maxInFlight", Value: interpreter.IntVal(inFlight)},
-		{Name: "respondTimeoutMs", Value: interpreter.IntVal(respondMs)},
+	return runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "maxBodyBytes", Value: runtime.IntVal(maxBody)},
+		{Name: "maxInFlight", Value: runtime.IntVal(inFlight)},
+		{Name: "respondTimeoutMs", Value: runtime.IntVal(respondMs)},
 	})
 }
 
@@ -567,7 +568,7 @@ func TestResolveServerLimitsNoOverflowAtHighBudget(t *testing.T) {
 // the per-server limit threads all the way to the handler.
 func TestListenWithEnforcesPerServerBodyCap(t *testing.T) {
 	ResetForTest()
-	srvV, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
+	srvV, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -598,7 +599,7 @@ func TestListenWithEnforcesPerServerBodyCap(t *testing.T) {
 		if err == nil {
 			gotLen = int64(len(b.Bytes()))
 		}
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	under := bytes.Repeat([]byte("y"), 512)
 	resp2, err := http.Post("http://"+addr+"/", "application/octet-stream", bytes.NewReader(under))
@@ -622,7 +623,7 @@ func TestListenWithGuardRejectsOverBudget(t *testing.T) {
 	before := serverCount()
 	// 3 GiB body at the default 256 concurrency = ~768 GiB worst case, far over
 	// the 4 GiB ceiling.
-	_, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsVal(3<<30, 0)})
+	_, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(3<<30, 0)})
 	if err == nil {
 		t.Fatal("expected listenWith to reject an over-budget Options, got nil")
 	}
@@ -647,7 +648,7 @@ func TestSetMaxBufferBudget(t *testing.T) {
 	}
 
 	// Raise the budget to 8 GiB (an 8 GiB VPS); now 5 GiB x 1 fits.
-	if _, err := setMaxBufferBudgetFn(noCtx, []Value{interpreter.IntVal(8 << 30)}); err != nil {
+	if _, err := setMaxBufferBudgetFn(noCtx, []Value{runtime.IntVal(8 << 30)}); err != nil {
 		t.Fatalf("setMaxBufferBudget(8 GiB): %v", err)
 	}
 	gotBody, gotInFlt, err := resolveServerLimits(5<<30, 1)
@@ -659,12 +660,12 @@ func TestSetMaxBufferBudget(t *testing.T) {
 	}
 
 	// A below-floor budget is refused (would reject every listenWith).
-	if _, err := setMaxBufferBudgetFn(noCtx, []Value{interpreter.IntVal(1024)}); err == nil {
+	if _, err := setMaxBufferBudgetFn(noCtx, []Value{runtime.IntVal(1024)}); err == nil {
 		t.Fatal("setMaxBufferBudget below the floor should error")
 	}
 
 	// An absurd fat-finger above the sanity ceiling is refused, not stored.
-	if _, err := setMaxBufferBudgetFn(noCtx, []Value{interpreter.IntVal(9000000000000000000)}); err == nil {
+	if _, err := setMaxBufferBudgetFn(noCtx, []Value{runtime.IntVal(9000000000000000000)}); err == nil {
 		t.Fatal("setMaxBufferBudget above the sanity ceiling should error")
 	}
 	// budgetFromLimit caps at the ceiling even for an absurd detected limit.
@@ -694,7 +695,7 @@ func TestSetMaxBufferBudgetFromRAM(t *testing.T) {
 	defer ResetForTest()
 
 	// Fraction out of range is rejected without touching the budget.
-	for _, bad := range []Value{interpreter.FloatVal(0), interpreter.FloatVal(1.5), interpreter.FloatVal(-0.1)} {
+	for _, bad := range []Value{runtime.FloatVal(0), runtime.FloatVal(1.5), runtime.FloatVal(-0.1)} {
 		if _, err := setMaxBufferBudgetFromRAMFn(noCtx, []Value{bad}); err == nil {
 			t.Errorf("fraction %v should be rejected", bad)
 		}
@@ -703,7 +704,7 @@ func TestSetMaxBufferBudgetFromRAM(t *testing.T) {
 	// On this Linux host, detection should succeed and set a floored, positive
 	// budget no larger than the detected machine limit.
 	limit, derr := memlimit.Detect()
-	res, err := setMaxBufferBudgetFromRAMFn(noCtx, []Value{interpreter.FloatVal(0.5)})
+	res, err := setMaxBufferBudgetFromRAMFn(noCtx, []Value{runtime.FloatVal(0.5)})
 	if derr != nil {
 		// Non-Linux / unusual host: the builtin must error cleanly, not panic.
 		if err == nil {
@@ -714,7 +715,7 @@ func TestSetMaxBufferBudgetFromRAM(t *testing.T) {
 	if err != nil {
 		t.Fatalf("setMaxBufferBudgetFromRAM(0.5): %v", err)
 	}
-	if res.Kind != interpreter.KindInt || res.Int() < minBufferBudget || res.Int() > limit {
+	if res.Kind != runtime.KindInt || res.Int() < minBufferBudget || res.Int() > limit {
 		t.Fatalf("budget = %v (%s), want an int in [%d, %d]", res, res.Kind, int64(minBufferBudget), limit)
 	}
 	if bufferBudget.Load() != res.Int() {
@@ -783,11 +784,11 @@ func TestSlowBodyTimesOut(t *testing.T) {
 
 // optionsValBody is optionsVal with an explicit bodyTimeoutMs.
 func optionsValBody(maxBody, inFlight, bodyMs int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "maxBodyBytes", Value: interpreter.IntVal(maxBody)},
-		{Name: "maxInFlight", Value: interpreter.IntVal(inFlight)},
-		{Name: "respondTimeoutMs", Value: interpreter.IntVal(0)},
-		{Name: "bodyTimeoutMs", Value: interpreter.IntVal(bodyMs)},
+	return runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "maxBodyBytes", Value: runtime.IntVal(maxBody)},
+		{Name: "maxInFlight", Value: runtime.IntVal(inFlight)},
+		{Name: "respondTimeoutMs", Value: runtime.IntVal(0)},
+		{Name: "bodyTimeoutMs", Value: runtime.IntVal(bodyMs)},
 	})
 }
 
@@ -808,7 +809,7 @@ func trickle(t *testing.T, addr string, contentLength int) net.Conn {
 // answered at once, because the body is read before a slot is taken.
 func TestSlowBodiesDoNotBlockOtherRequests(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsVal(0, 2)})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(0, 2)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -821,7 +822,7 @@ func TestSlowBodiesDoNotBlockOtherRequests(t *testing.T) {
 	}
 	time.Sleep(100 * time.Millisecond) // let the trickling handlers start reading
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	client := &http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get("http://" + addr + "/health")
@@ -838,7 +839,7 @@ func TestSlowBodiesDoNotBlockOtherRequests(t *testing.T) {
 // httpd.Options.bodyTimeoutMs sets the whole-body deadline per server.
 func TestBodyTimeoutOption(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsValBody(0, 0, 150)})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, 150)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -856,7 +857,7 @@ func TestBodyTimeoutOption(t *testing.T) {
 	if resp.StatusCode != http.StatusRequestTimeout || time.Since(start) > 2*time.Second {
 		t.Errorf("status = %d after %v, want 408 near 150 ms", resp.StatusCode, time.Since(start))
 	}
-	if _, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsValBody(0, 0, -1)}); err == nil ||
+	if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, -1)}); err == nil ||
 		!strings.Contains(err.Error(), "bodyTimeoutMs") {
 		t.Errorf("negative bodyTimeoutMs err = %v", err)
 	}
@@ -867,7 +868,7 @@ func TestBodyTimeoutOption(t *testing.T) {
 // little for a second body, which is answered 503 with Retry-After.
 func TestBodyBufferBudget(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -947,8 +948,8 @@ func TestSlowReadResponseTimesOut(t *testing.T) {
 // 5 minute default.
 func TestWriteTimeoutOption(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "writeTimeoutMs", Value: interpreter.IntVal(300)},
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "writeTimeoutMs", Value: runtime.IntVal(300)},
 	})})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
@@ -957,8 +958,8 @@ func TestWriteTimeoutOption(t *testing.T) {
 	addrV, _ := addressFn(noCtx, []Value{srv})
 	assertStalledWriteAborted(t, srv, addrV.Str(), "writeTimeoutMs (300ms)")
 
-	_, err = listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "writeTimeoutMs", Value: interpreter.IntVal(-1)},
+	_, err = listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "writeTimeoutMs", Value: runtime.IntVal(-1)},
 	})})
 	if err == nil || !strings.Contains(err.Error(), "writeTimeoutMs") {
 		t.Errorf("negative writeTimeoutMs: err = %v", err)
@@ -976,7 +977,7 @@ func assertStalledWriteAborted(t *testing.T, srv Value, addr, what string) {
 	// deadline get exercised.
 	big := strings.Repeat("x", 128<<20)
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal(big)})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal(big)})
 	})
 
 	c, err := net.Dial("tcp", addr)
@@ -1027,7 +1028,7 @@ func TestIdleKeepAliveTimesOut(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("hi")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("hi")})
 	})
 
 	c, err := net.Dial("tcp", addr)
@@ -1098,9 +1099,9 @@ func TestEtagConditionalGET(t *testing.T) {
 	wg.Add(1)
 	serveOnce(srv, func(req Value) {
 		defer wg.Done()
-		firstRet, _ = etagFn(noCtx, []Value{req, interpreter.StringVal("v1")})
+		firstRet, _ = etagFn(noCtx, []Value{req, runtime.StringVal("v1")})
 		if !firstRet.Bool() {
-			_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("full body")})
+			_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("full body")})
 		}
 	})
 	resp, err := http.Get("http://" + addr + "/asset")
@@ -1126,9 +1127,9 @@ func TestEtagConditionalGET(t *testing.T) {
 	wg.Add(1)
 	serveOnce(srv, func(req Value) {
 		defer wg.Done()
-		secondRet, _ = etagFn(noCtx, []Value{req, interpreter.StringVal("v1")})
+		secondRet, _ = etagFn(noCtx, []Value{req, runtime.StringVal("v1")})
 		if !secondRet.Bool() {
-			_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("full body")})
+			_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("full body")})
 		}
 	})
 	req, _ := http.NewRequest("GET", "http://"+addr+"/asset", nil)
@@ -1171,7 +1172,7 @@ func TestServeFileEtag(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
+		_, _ = serveFileFn(noCtx, []Value{req, runtime.StringVal(fpath)})
 	})
 	resp, err := http.Get("http://" + addr + "/whatever")
 	if err != nil {
@@ -1187,7 +1188,7 @@ func TestServeFileEtag(t *testing.T) {
 	}
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
+		_, _ = serveFileFn(noCtx, []Value{req, runtime.StringVal(fpath)})
 	})
 	req, _ := http.NewRequest("GET", "http://"+addr+"/whatever", nil)
 	req.Header.Set("If-None-Match", wantTag)
@@ -1247,7 +1248,7 @@ func TestServeDirEtag(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 
 	serveOnce(srv, func(req Value) {
-		_, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(dir)})
+		_, _ = serveDirFn(noCtx, []Value{req, runtime.StringVal(dir)})
 	})
 	resp, err := http.Get("http://" + addr + "/style.css")
 	if err != nil {
@@ -1268,7 +1269,7 @@ func TestServeDirEtag(t *testing.T) {
 // and httpd.isOpen tells it the request is no longer waiting.
 func TestRespondTimeoutOption(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, 150)})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, 150)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -1292,7 +1293,7 @@ func TestRespondTimeoutOption(t *testing.T) {
 		time.Sleep(400 * time.Millisecond) // past the 150 ms deadline
 		after, _ := isOpenFn(noCtx, []Value{req})
 		tAfter, _ := timedOutFn(noCtx, []Value{req})
-		_, rerr := respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("late")})
+		_, rerr := respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("late")})
 		got <- late{before.Bool(), after.Bool(), tBefore.Bool(), tAfter.Bool(), rerr}
 	}()
 
@@ -1324,7 +1325,7 @@ func TestRespondTimeoutOption(t *testing.T) {
 	}
 
 	// A negative value is rejected (an unbounded wait would leak per request).
-	if _, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, -1)}); err == nil {
+	if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, -1)}); err == nil {
 		t.Error("respondTimeoutMs < 0 should be rejected")
 	}
 }
@@ -1364,7 +1365,7 @@ func serveLoop(srv Value, handler func(req Value)) {
 // uploads hold the whole budget (a health check must not get "server busy").
 func TestBodilessRequestServedWhenBudgetFull(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1000, 1)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -1380,7 +1381,7 @@ func TestBodilessRequestServedWhenBudgetFull(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	if got := rawRequest(t, addrV.Str(), "GET /health HTTP/1.1"); got != http.StatusOK {
 		t.Errorf("GET while the budget is in use = %d, want 200", got)
@@ -1422,12 +1423,12 @@ func TestServeDirNoListingNoDotfiles(t *testing.T) {
 	write("site/index.html", "<h1>hi</h1>")
 	write(".well-known/acme-challenge/tok", "proof")
 	serve := func(opts Value) string {
-		srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), opts})
+		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
 		if err != nil {
 			t.Fatalf("listenWith: %v", err)
 		}
 		t.Cleanup(func() { shutdownFn(noCtx, []Value{srv}) })
-		serveLoop(srv, func(req Value) { _, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(dir)}) })
+		serveLoop(srv, func(req Value) { _, _ = serveDirFn(noCtx, []Value{req, runtime.StringVal(dir)}) })
 		addrV, _ := addressFn(noCtx, []Value{srv})
 		return addrV.Str()
 	}
@@ -1446,8 +1447,8 @@ func TestServeDirNoListingNoDotfiles(t *testing.T) {
 			t.Errorf("GET %s = %d, want %d", path, got, want)
 		}
 	}
-	listing := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "dirListing", Value: interpreter.BoolVal(true)},
+	listing := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "dirListing", Value: runtime.BoolVal(true)},
 	})
 	addr = serve(listing)
 	if got := rawRequest(t, addr, "GET /sub/ HTTP/1.1"); got != http.StatusOK {
@@ -1468,7 +1469,7 @@ func TestDotSegmentsRejected(t *testing.T) {
 	serveLoop(srv, func(req Value) {
 		p, _ := pathFn(noCtx, []Value{req})
 		seen <- p.Str()
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	for _, line := range []string{
 		"GET /a/../admin HTTP/1.1",
@@ -1496,7 +1497,7 @@ func TestSetHeaderRejectsInvalid(t *testing.T) {
 	defer unregisterReq(id)
 	req := makeRequest(id)
 	set := func(name, value string) error {
-		_, err := setHeaderFn(noCtx, []Value{req, interpreter.StringVal(name), interpreter.StringVal(value)})
+		_, err := setHeaderFn(noCtx, []Value{req, runtime.StringVal(name), runtime.StringVal(value)})
 		return err
 	}
 	for _, name := range []string{"", "X A", "X-A: 1\r\nX-B", "Xé", "X(A)"} {
@@ -1525,11 +1526,11 @@ func TestEtagRejectsInvalidTag(t *testing.T) {
 	defer unregisterReq(id)
 	req := makeRequest(id)
 	for _, tag := range []string{`a"b`, "a b", "a\r\nb", "a\x7f"} {
-		if _, err := etagFn(noCtx, []Value{req, interpreter.StringVal(tag)}); err == nil {
+		if _, err := etagFn(noCtx, []Value{req, runtime.StringVal(tag)}); err == nil {
 			t.Errorf("etag %q accepted", tag)
 		}
 	}
-	if _, err := etagFn(noCtx, []Value{req, interpreter.StringVal("v1-abc/def")}); err != nil {
+	if _, err := etagFn(noCtx, []Value{req, runtime.StringVal("v1-abc/def")}); err != nil {
 		t.Errorf("valid tag rejected: %v", err)
 	}
 }
@@ -1542,11 +1543,11 @@ func TestRespondRejectsInformationalStatus(t *testing.T) {
 	defer unregisterReq(id)
 	req := makeRequest(id)
 	for _, status := range []int64{100, 101, 103, 199, 1000} {
-		if _, err := respondFn(noCtx, []Value{req, interpreter.IntVal(status), interpreter.StringVal("")}); err == nil {
+		if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(status), runtime.StringVal("")}); err == nil {
 			t.Errorf("respond %d accepted", status)
 		}
 	}
-	if _, err := respondFn(noCtx, []Value{req, interpreter.IntVal(204), interpreter.StringVal("")}); err != nil {
+	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(204), runtime.StringVal("")}); err != nil {
 		t.Errorf("respond 204: %v", err)
 	}
 }
@@ -1581,16 +1582,16 @@ func TestListenTLSUnixSocket(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
 	sock := filepath.Join(t.TempDir(), "tls.sock")
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("unix:" + sock), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "certPem", Value: interpreter.BytesVal(certPEM)},
-		{Name: "keyPem", Value: interpreter.BytesVal(keyPEM)},
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("unix:" + sock), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "certPem", Value: runtime.BytesVal(certPEM)},
+		{Name: "keyPem", Value: runtime.BytesVal(keyPEM)},
 	})})
 	if err != nil {
 		t.Fatalf("listenWith TLS unix: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("tls")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("tls")})
 	})
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -1619,7 +1620,7 @@ func TestShutdownClosesBusyConnections(t *testing.T) {
 	srv, addr := startServer(t)
 	const size = 64 << 20
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.BytesVal(make([]byte, size))})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.BytesVal(make([]byte, size))})
 	})
 	c, err := net.Dial("tcp", addr)
 	if err != nil {
@@ -1654,11 +1655,11 @@ func TestQueryParsedOnce(t *testing.T) {
 	rs := &reqState{r: httptest.NewRequest("GET", "/?"+strings.Join(q, "&"), nil), done: make(chan struct{}), status: 200}
 	id := registerReq(rs)
 	defer unregisterReq(id)
-	args := []Value{makeRequest(id), interpreter.StringVal("p25")}
+	args := []Value{makeRequest(id), runtime.StringVal("p25")}
 	if v, err := queryFn(noCtx, args); err != nil || v.Str() != "v25" {
 		t.Fatalf("query p25 = %q, %v", v.Str(), err)
 	}
-	if v, _ := queryFn(noCtx, []Value{args[0], interpreter.StringVal("missing")}); v.Str() != "" {
+	if v, _ := queryFn(noCtx, []Value{args[0], runtime.StringVal("missing")}); v.Str() != "" {
 		t.Errorf("query missing = %q", v.Str())
 	}
 	allocs := testing.AllocsPerRun(100, func() { _, _ = queryFn(noCtx, args) })
@@ -1696,7 +1697,7 @@ func TestServeFileEtagHashesOffCaller(t *testing.T) {
 	rs := &reqState{done: make(chan struct{}), status: 200, srv: &serverState{serverLimits: serverLimits{etag: true}}}
 	id := registerReq(rs)
 	defer unregisterReq(id)
-	if _, err := serveFileFn(noCtx, []Value{makeRequest(id), interpreter.StringVal(fpath)}); err != nil {
+	if _, err := serveFileFn(noCtx, []Value{makeRequest(id), runtime.StringVal(fpath)}); err != nil {
 		t.Fatalf("serveFile: %v", err)
 	}
 	etagCacheMu.Lock()
@@ -1754,7 +1755,7 @@ func TestRelistenAfterShutdown(t *testing.T) {
 	srv, addr := startServer(t)
 	_, _ = shutdownFn(noCtx, []Value{srv})
 	for i := 0; i < 100; i++ {
-		s, err := listenFn(noCtx, []Value{interpreter.StringVal(addr)})
+		s, err := listenFn(noCtx, []Value{runtime.StringVal(addr)})
 		if err != nil {
 			t.Fatalf("listen %d on %s after shutdown: %v", i, addr, err)
 		}
@@ -1776,7 +1777,7 @@ func TestMaxHeaderBytes(t *testing.T) {
 	srv, addr := startServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 	serveLoop(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	if got := headerRequest(t, addr, 8<<10); got != 200 {
 		t.Errorf("8 KiB header: status %d, want 200", got)
@@ -1786,24 +1787,24 @@ func TestMaxHeaderBytes(t *testing.T) {
 	}
 
 	opts := func(n int64) Value {
-		return interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-			{Name: "maxHeaderBytes", Value: interpreter.IntVal(n)},
+		return runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+			{Name: "maxHeaderBytes", Value: runtime.IntVal(n)},
 		})
 	}
-	big, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), opts(512 << 10)})
+	big, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts(512 << 10)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{big})
 	bigAddr, _ := addressFn(noCtx, []Value{big})
 	serveLoop(big, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	if got := headerRequest(t, bigAddr.Str(), 200<<10); got != 200 {
 		t.Errorf("200 KiB header under a 512 KiB cap: status %d, want 200", got)
 	}
 	for _, bad := range []int64{-1, 2 << 20} {
-		if _, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), opts(bad)}); err == nil || !strings.Contains(err.Error(), "maxHeaderBytes") {
+		if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts(bad)}); err == nil || !strings.Contains(err.Error(), "maxHeaderBytes") {
 			t.Errorf("maxHeaderBytes %d: err = %v", bad, err)
 		}
 	}
@@ -1840,7 +1841,7 @@ func TestEtagWriteIsPreconditionFailed(t *testing.T) {
 		{http.MethodPost, http.StatusPreconditionFailed},
 	} {
 		rs, req := bareReq(t, c.method, "/x", http.Header{"If-None-Match": {"*"}})
-		ret, err := etagFn(noCtx, []Value{req, interpreter.StringVal("v1")})
+		ret, err := etagFn(noCtx, []Value{req, runtime.StringVal("v1")})
 		if err != nil || !ret.Bool() {
 			t.Fatalf("%s: etag = %v, %v; want true", c.method, ret, err)
 		}
@@ -1854,7 +1855,7 @@ func TestEtagWriteIsPreconditionFailed(t *testing.T) {
 func TestSetHeaderRefusesTransferEncoding(t *testing.T) {
 	ResetForTest()
 	_, req := bareReq(t, http.MethodGet, "/", nil)
-	if _, err := setHeaderFn(noCtx, []Value{req, interpreter.StringVal("transfer-encoding"), interpreter.StringVal("gzip")}); err == nil {
+	if _, err := setHeaderFn(noCtx, []Value{req, runtime.StringVal("transfer-encoding"), runtime.StringVal("gzip")}); err == nil {
 		t.Fatal("setHeader accepted Transfer-Encoding")
 	}
 }
@@ -1865,10 +1866,10 @@ func TestRespondChecksContentLength(t *testing.T) {
 	ResetForTest()
 	cl := func(method string, status int64, declared, body string) error {
 		_, req := bareReq(t, method, "/", nil)
-		if _, err := setHeaderFn(noCtx, []Value{req, interpreter.StringVal("Content-Length"), interpreter.StringVal(declared)}); err != nil {
+		if _, err := setHeaderFn(noCtx, []Value{req, runtime.StringVal("Content-Length"), runtime.StringVal(declared)}); err != nil {
 			t.Fatalf("setHeader: %v", err)
 		}
-		_, err := respondFn(noCtx, []Value{req, interpreter.IntVal(status), interpreter.StringVal(body)})
+		_, err := respondFn(noCtx, []Value{req, runtime.IntVal(status), runtime.StringVal(body)})
 		return err
 	}
 	if err := cl(http.MethodGet, 200, "100", "short"); err == nil {
@@ -1896,7 +1897,7 @@ func TestServeFileDirectoryNotListed(t *testing.T) {
 	for _, etag := range []bool{false, true} {
 		rs, req := bareReq(t, http.MethodGet, "/", nil)
 		rs.srv = &serverState{serverLimits: serverLimits{etag: etag}}
-		if _, err := serveFileFn(noCtx, []Value{req, interpreter.StringVal(dir)}); err != nil {
+		if _, err := serveFileFn(noCtx, []Value{req, runtime.StringVal(dir)}); err != nil {
 			t.Fatalf("serveFile: %v", err)
 		}
 		if rs.status != http.StatusNotFound || rs.useServeFile {
@@ -1905,7 +1906,7 @@ func TestServeFileDirectoryNotListed(t *testing.T) {
 	}
 	rs, req := bareReq(t, http.MethodGet, "/", nil)
 	rs.srv = &serverState{serverLimits: serverLimits{dirListing: true}}
-	if _, err := serveFileFn(noCtx, []Value{req, interpreter.StringVal(dir)}); err != nil {
+	if _, err := serveFileFn(noCtx, []Value{req, runtime.StringVal(dir)}); err != nil {
 		t.Fatalf("serveFile: %v", err)
 	}
 	if !rs.useServeFile {
@@ -1923,10 +1924,10 @@ func thrownKind(t *testing.T, err error) string {
 	}
 	in := interpreter.New()
 	var kind string
-	in.RegisterNamespaced("probe", "fail", func(interpreter.BuiltinCtx, []Value) (Value, error) { return interpreter.Null(), err })
-	in.RegisterNamespaced("probe", "record", func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+	in.RegisterNamespaced("probe", "fail", func(runtime.BuiltinCtx, []Value) (Value, error) { return runtime.Null(), err })
+	in.RegisterNamespaced("probe", "record", func(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		kind = args[0].Str()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	})
 	if rerr := in.Run(prog); rerr != nil {
 		t.Fatalf("run: %v", rerr)

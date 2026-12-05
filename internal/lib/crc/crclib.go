@@ -24,9 +24,9 @@ import (
 	"hash/crc64"
 	"sync"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -76,7 +76,7 @@ type streamEntry struct {
 }
 
 // Install registers the crc surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -88,19 +88,19 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "discard", discardFn)
 }
 
-func makeStream(id int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Stream", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+func makeStream(id int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Stream", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
-func extractStreamID(fnName string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Stream" {
+func extractStreamID(fnName string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Stream" {
 		return 0, fmt.Errorf("%s: argument must be a crc.Stream, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: crc.Stream.id is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -112,19 +112,19 @@ func extractStreamID(fnName string, v interpreter.Value) (int64, error) {
 // computeFn implements `crc.compute(algo, bytes) -> bytes`. Renders
 // the digest big-endian (network byte order); the alternative is to
 // force the user to remember which.
-func computeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func computeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("crc.compute expects 2 arguments (algo, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crc.compute expects 2 arguments (algo, bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("crc.compute: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("crc.compute: algo must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("crc.compute: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("crc.compute: second argument must be bytes, got %s", args[1].Kind)
 	}
 	spec, ok := algoSpecs[args[0].Str()]
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("crc.compute: unknown algorithm %q; known: %s", args[0].Str(), algoList)
+		return runtime.Null(), fmt.Errorf("crc.compute: unknown algorithm %q; known: %s", args[0].Str(), algoList)
 	}
 	h := spec.newStream()
 	h.Write(args[1].Bytes())
@@ -134,7 +134,7 @@ func computeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	if len(out) != spec.width {
 		out = padToWidth(out, spec.width)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // padToWidth zero-pads `b` on the left to `width` bytes (big-endian
@@ -148,21 +148,21 @@ func padToWidth(b []byte, width int) []byte {
 	return out
 }
 
-func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("crc.stream expects 1 argument (algo), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crc.stream expects 1 argument (algo), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("crc.stream: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("crc.stream: algo must be string, got %s", args[0].Kind)
 	}
 	spec, ok := algoSpecs[args[0].Str()]
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("crc.stream: unknown algorithm %q; known: %s", args[0].Str(), algoList)
+		return runtime.Null(), fmt.Errorf("crc.stream: unknown algorithm %q; known: %s", args[0].Str(), algoList)
 	}
 	streamsMu.Lock()
 	if len(streams) >= maxStreams {
 		streamsMu.Unlock()
-		return interpreter.Null(), limits.Capf("crc.stream: too many open streams (limit %d); each needs a matching crc.finalize or discard", maxStreams)
+		return runtime.Null(), limits.Capf("crc.stream: too many open streams (limit %d); each needs a matching crc.finalize or discard", maxStreams)
 	}
 	nextID++
 	id := nextID
@@ -171,36 +171,36 @@ func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	return makeStream(id), nil
 }
 
-func updateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func updateFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("crc.update expects 2 arguments (stream, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crc.update expects 2 arguments (stream, bytes), got %d", len(args))
 	}
 	id, err := extractStreamID("crc.update", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("crc.update: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("crc.update: second argument must be bytes, got %s", args[1].Kind)
 	}
 	streamsMu.Lock()
 	entry, ok := streams[id]
 	streamsMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("crc.update: stream %d has already been finalized or discarded, or never existed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("crc.update: stream %d has already been finalized or discarded, or never existed", id))
 	}
 	entry.mu.Lock()
 	entry.h.Write(args[1].Bytes())
 	entry.mu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func finalizeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("crc.finalize expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crc.finalize expects 1 argument (stream), got %d", len(args))
 	}
 	id, err := extractStreamID("crc.finalize", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	streamsMu.Lock()
 	entry, ok := streams[id]
@@ -209,7 +209,7 @@ func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	}
 	streamsMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("crc.finalize: stream %d has already been finalized or discarded, or never existed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("crc.finalize: stream %d has already been finalized or discarded, or never existed", id))
 	}
 	entry.mu.Lock()
 	digest := entry.h.Sum(nil)
@@ -217,25 +217,25 @@ func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	if len(digest) != entry.width {
 		digest = padToWidth(digest, entry.width)
 	}
-	return interpreter.BytesVal(digest), nil
+	return runtime.BytesVal(digest), nil
 }
 
 // discardFn drops a live stream without computing its checksum, releasing its
 // state. The abort path for a stream opened but abandoned before finalize, and
 // safe in a `defer`: on a finalized or discarded stream it does nothing.
-func discardFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func discardFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("crc.discard expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crc.discard expects 1 argument (stream), got %d", len(args))
 	}
 	id, err := extractStreamID("crc.discard", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Discarding a finalized or discarded stream does nothing (M29.46).
 	streamsMu.Lock()
 	delete(streams, id)
 	streamsMu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // resetForTest clears the live-stream map and id counter. Test-only.

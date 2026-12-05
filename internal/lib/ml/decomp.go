@@ -8,8 +8,8 @@ import (
 	"math"
 	"sort"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // pcaModel projects centered features onto the top principal components.
@@ -43,27 +43,27 @@ const maxJacobiSweeps = 100
 // about 1 to 1.7 s (7 to 9 sweeps), d = 512 already 8 to 16 s.
 const maxPCAFeatures = 256
 
-func pcaFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func pcaFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.pca expects 2 arguments (X, nComponents), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.pca expects 2 arguments (X, nComponents), got %d", len(args))
 	}
 	x, err := matrix("pca", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("ml.pca: nComponents must be an int")
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("ml.pca: nComponents must be an int")
 	}
 	d := len(x[0])
 	// int64 compare before narrowing (32-bit int safety).
 	if nc64 := args[1].Int(); nc64 < 1 || nc64 > int64(d) {
-		return interpreter.Null(), fmt.Errorf("ml.pca: nComponents must be in [1, features] (got %d, features=%d)", nc64, d)
+		return runtime.Null(), fmt.Errorf("ml.pca: nComponents must be in [1, features] (got %d, features=%d)", nc64, d)
 	}
 	nc := int(args[1].Int())
 	// The covariance is d x d and every Jacobi sweep O(d^3): cap d before
 	// allocating.
 	if d > maxPCAFeatures {
-		return interpreter.Null(), limits.Capf("ml.pca: %d features, over the limit of %d", d, maxPCAFeatures)
+		return runtime.Null(), limits.Capf("ml.pca: %d features, over the limit of %d", d, maxPCAFeatures)
 	}
 	// Center, build the covariance matrix, eigendecompose (Jacobi), take the top.
 	mu := make([]float64, d)
@@ -97,12 +97,12 @@ func pcaFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 	}
 	vals, vecs, err := jacobiEigen(cov, func() error {
 		if ctx.Cancel != nil && ctx.Cancel.Cancelled.Load() {
-			return interpreter.ErrTaskCancelled()
+			return runtime.ErrTaskCancelled()
 		}
 		return nil
 	})
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Sort components by descending eigenvalue.
 	idx := make([]int, d)
@@ -127,7 +127,7 @@ func pcaFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 		for i := 0; i < d; i++ {
 			comps[c][i] = vecs[i][col]
 			if !isFinite(comps[c][i]) {
-				return interpreter.Null(), fmt.Errorf("ml.pca: eigendecomposition failed (non-finite result)")
+				return runtime.Null(), fmt.Errorf("ml.pca: eigendecomposition failed (non-finite result)")
 			}
 		}
 		ev := vals[col]

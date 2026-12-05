@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"math/rand"
@@ -159,14 +159,14 @@ func TestRuneCursorConcurrent(t *testing.T) {
 	}
 }
 
-// TestRuneSpanSlices: runeSpan agrees with a []rune slice for forward,
+// TestRuneSpanSlices: RuneSpan agrees with a []rune slice for forward,
 // overlapping and backward slice sequences on a non-ASCII string.
 func TestRuneSpanSlices(t *testing.T) {
 	s := strings.Repeat("x漢é🙂", 300)
 	rs := []rune(s)
 	spans := [][2]int{{0, 5}, {100, 200}, {200, 200}, {150, 1199}, {1100, 1200}, {64, 65}, {500, 900}, {10, 1100}}
 	for _, sp := range spans {
-		lo, hi := runeSpan(s, sp[0], sp[1])
+		lo, hi := RuneSpan(s, sp[0], sp[1])
 		if got, want := s[lo:hi], string(rs[sp[0]:sp[1]]); got != want {
 			t.Fatalf("span %v: %q, want %q", sp, got, want)
 		}
@@ -197,7 +197,7 @@ func TestRuneCursorSurvivesSubstrings(t *testing.T) {
 	s := strings.Repeat("<p title=\"é漢\">x</p>", 3000)
 	for r := 100; r < 50000; r += 17 {
 		RuneOffset(s, r)
-		lo, hi := runeSpan(s, r, r+300)
+		lo, hi := RuneSpan(s, r, r+300)
 		piece := s[lo:hi]
 		RuneOffset(piece, 70)
 		RuneOffset(piece[1:], 80)

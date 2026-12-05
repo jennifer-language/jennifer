@@ -6,32 +6,32 @@ package jsonlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // mergePatchFn is json.mergePatch(target, patch): RFC 7386 JSON Merge Patch.
 // Either argument may be a json.Value or any value json.set accepts (a
 // Jennifer map, list, struct, scalar), so a patch can be written inline.
-func mergePatchFn(args []interpreter.Value) (interpreter.Value, error) {
+func mergePatchFn(args []runtime.Value) (runtime.Value, error) {
 	const verb = "json.mergePatch"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (target, patch), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (target, patch), got %d", verb, len(args))
 	}
 	target, err := lib.ToNode(args[0], false)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: target: %w", verb, err)
+		return runtime.Null(), fmt.Errorf("%s: target: %w", verb, err)
 	}
 	patch, err := lib.ToNode(args[1], false)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: patch: %w", verb, err)
+		return runtime.Null(), fmt.Errorf("%s: patch: %w", verb, err)
 	}
 	out := mergePatch(target, patch)
 	if err := doctree.CheckDepth(verb, 0, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := doctree.CheckSize(verb, out); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return wrap(out), nil
 }

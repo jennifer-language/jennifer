@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Mac OS Roman ("macintosh", M29.56), from Apple's ROMAN.TXT: the controls
@@ -25,7 +25,7 @@ func TestMacintoshDecode(t *testing.T) {
 		{0xFF, "ˇ"},
 	}
 	for _, c := range cases {
-		got := callFn(t, decodeFn, interpreter.StringVal("macintosh"), interpreter.BytesVal([]byte{c.b})).Str()
+		got := callFn(t, decodeFn, runtime.StringVal("macintosh"), runtime.BytesVal([]byte{c.b})).Str()
 		if got != c.want {
 			t.Errorf("decode 0x%02X = %q, want %q", c.b, got, c.want)
 		}
@@ -38,8 +38,8 @@ func TestMacintoshRoundTripAllBytes(t *testing.T) {
 	for i := range all {
 		all[i] = byte(i)
 	}
-	s := callFn(t, decodeFn, interpreter.StringVal("macintosh"), interpreter.BytesVal(all))
-	back := callFn(t, encodeFn, interpreter.StringVal("macintosh"), s)
+	s := callFn(t, decodeFn, runtime.StringVal("macintosh"), runtime.BytesVal(all))
+	back := callFn(t, encodeFn, runtime.StringVal("macintosh"), s)
 	if !bytes.Equal(back.Bytes(), all) {
 		t.Fatalf("round trip differs: %x", back.Bytes())
 	}
@@ -48,9 +48,9 @@ func TestMacintoshRoundTripAllBytes(t *testing.T) {
 // A character the set lacks is an error naming it, as for the other tables.
 func TestMacintoshEncodeUnmapped(t *testing.T) {
 	for _, s := range []string{"Ł", "¤", "€½"} {
-		expectErr(t, encodeFn, interpreter.StringVal("macintosh"), interpreter.StringVal(s))
+		expectErr(t, encodeFn, runtime.StringVal("macintosh"), runtime.StringVal(s))
 	}
-	enc := callFn(t, encodeFn, interpreter.StringVal("macintosh"), interpreter.StringVal("Café €5"))
+	enc := callFn(t, encodeFn, runtime.StringVal("macintosh"), runtime.StringVal("Café €5"))
 	if want := []byte{'C', 'a', 'f', 0x8E, ' ', 0xDB, '5'}; !bytes.Equal(enc.Bytes(), want) {
 		t.Errorf("encode = %x, want %x", enc.Bytes(), want)
 	}

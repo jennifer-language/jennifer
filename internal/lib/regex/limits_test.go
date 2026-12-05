@@ -5,12 +5,13 @@ package regexlib
 
 import (
 	"fmt"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func callRegex(name string, args ...string) (Value, error) {
@@ -18,17 +19,17 @@ func callRegex(name string, args ...string) (Value, error) {
 	Install(in)
 	vs := make([]Value, len(args))
 	for i, a := range args {
-		vs[i] = interpreter.StringVal(a)
+		vs[i] = runtime.StringVal(a)
 	}
-	return in.LookupNamespacedBuiltin("regex", name)(interpreter.BuiltinCtx{}, vs)
+	return in.LookupNamespacedBuiltin("regex", name)(runtime.BuiltinCtx{}, vs)
 }
 
 // allocDuring returns the bytes allocated while f runs.
 func allocDuring(f func()) uint64 {
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
+	var a, b goruntime.MemStats
+	goruntime.ReadMemStats(&a)
 	f()
-	runtime.ReadMemStats(&b)
+	goruntime.ReadMemStats(&b)
 	return b.TotalAlloc - a.TotalAlloc
 }
 

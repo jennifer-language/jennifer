@@ -167,9 +167,7 @@ func (d *decoder) extendKeys(prefix string, segs []string, keys []string) []stri
 		keys = append(keys, k)
 		if i < len(segs)-1 {
 			if idx, ok := d.arrayIdx[k]; ok {
-				// A segment starts with its length's digits, so the `#` of an
-				// index tag cannot be read as part of a path.
-				fmt.Fprintf(&b, "#%d", idx)
+				writeIdx(&b, idx)
 			}
 		}
 	}
@@ -182,6 +180,15 @@ func (d *decoder) extendKeys(prefix string, segs []string, keys []string) []stri
 func writeSeg(b *strings.Builder, seg string) {
 	fmt.Fprintf(b, "%d:", len(seg))
 	b.WriteString(seg)
+}
+
+// writeIdx appends the index tag of an array of tables' current element. The
+// `;` ends the index: without it the index digits would run into the length
+// digits of the next segment, and `x[3]."c8:abcdefgh"` would share a key with
+// `x[31].c.abcdefgh`. A segment starts with a digit, so neither `#` nor `;`
+// can be read as part of a path.
+func writeIdx(b *strings.Builder, idx int) {
+	fmt.Fprintf(b, "#%d;", idx)
 }
 
 func (d *decoder) errf(format string, a ...interface{}) error {
@@ -529,7 +536,10 @@ func (d *decoder) parseKeyValue(current node) error {
 		if n := len(d.curKeys); n > 0 {
 			d.curTail = d.curKeys[n-1]
 			if idx, ok := d.arrayIdx[d.curTail]; ok {
-				d.curTail += fmt.Sprintf("#%d", idx)
+				var b strings.Builder
+				b.WriteString(d.curTail)
+				writeIdx(&b, idx)
+				d.curTail = b.String()
 			}
 		}
 		d.curReady = true

@@ -9,8 +9,8 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestMakeRawCapIsKindLimit: makeRaw past the raw-state cap is kind "limit"
@@ -25,7 +25,7 @@ func TestMakeRawCapIsKindLimit(t *testing.T) {
 	}
 	statesMu.Unlock()
 	var ce *limits.CapError
-	if _, err := makeRawFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("stdin")}); !errors.As(err, &ce) {
+	if _, err := makeRawFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("stdin")}); !errors.As(err, &ce) {
 		t.Errorf("makeRaw at the cap: %T %v, want a limits.CapError", err, err)
 	}
 }

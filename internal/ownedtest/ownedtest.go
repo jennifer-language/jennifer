@@ -21,7 +21,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Check calls call twice (call runs one owned builtin) and checks that the
@@ -34,7 +34,7 @@ import (
 // stateful result (time.now, crypto.randBytes, lists.shuffle, a read from a
 // handle) is checked the same way. A builtin that cannot be called a second
 // time takes CheckResult.
-func Check(t testing.TB, name string, call func() interpreter.Value, vals ...interpreter.Value) {
+func Check(t testing.TB, name string, call func() runtime.Value, vals ...runtime.Value) {
 	t.Helper()
 	r1, r2 := call(), call()
 	check(t, name, r1, &r2, vals)
@@ -43,15 +43,15 @@ func Check(t testing.TB, name string, call func() interpreter.Value, vals ...int
 // CheckResult runs the checks of Check on one result res, without a second
 // call: for a builtin whose input is consumed (a read to the end of a stream)
 // or that can fail on a second call.
-func CheckResult(t testing.TB, name string, res interpreter.Value, vals ...interpreter.Value) {
+func CheckResult(t testing.TB, name string, res runtime.Value, vals ...runtime.Value) {
 	t.Helper()
 	check(t, name, res, nil, vals)
 }
 
 // Call calls fn with args and a zero BuiltinCtx, failing t on an error.
-func Call(t testing.TB, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func Call(t testing.TB, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -60,8 +60,8 @@ func Call(t testing.TB, fn interpreter.Builtin, args ...interpreter.Value) inter
 
 // Func returns a function that calls fn with args, as Call does: the call
 // argument of Check.
-func Func(t testing.TB, fn interpreter.Builtin, args ...interpreter.Value) func() interpreter.Value {
-	return func() interpreter.Value {
+func Func(t testing.TB, fn runtime.Builtin, args ...runtime.Value) func() runtime.Value {
+	return func() runtime.Value {
 		t.Helper()
 		return Call(t, fn, args...)
 	}
@@ -70,39 +70,39 @@ func Func(t testing.TB, fn interpreter.Builtin, args ...interpreter.Value) func(
 // Mutate overwrites every byte, list element, map key and value and struct
 // field reachable from v in place, innermost first: a value sharing any
 // backing with v changes.
-func Mutate(v interpreter.Value) {
+func Mutate(v runtime.Value) {
 	switch v.Kind {
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		b := v.Bytes()
 		for i := range b {
 			b[i] ^= 0xff
 		}
-	case interpreter.KindList:
+	case runtime.KindList:
 		l := v.List()
 		for i := range l {
 			Mutate(l[i])
-			l[i] = interpreter.StringVal("mutated")
+			l[i] = runtime.StringVal("mutated")
 		}
-	case interpreter.KindMap:
+	case runtime.KindMap:
 		m := v.Map()
 		for i := range m {
 			Mutate(m[i].Key)
 			Mutate(m[i].Value)
-			m[i].Value = interpreter.StringVal("mutated")
+			m[i].Value = runtime.StringVal("mutated")
 		}
-	case interpreter.KindStruct:
+	case runtime.KindStruct:
 		f := v.Fields()
 		for i := range f {
 			Mutate(f[i].Value)
-			f[i].Value = interpreter.StringVal("mutated")
+			f[i].Value = runtime.StringVal("mutated")
 		}
 	}
 }
 
 // check is Check and CheckResult; r2 is nil without a second result.
-func check(t testing.TB, name string, r1 interpreter.Value, r2 *interpreter.Value, vals []interpreter.Value) {
+func check(t testing.TB, name string, r1 runtime.Value, r2 *runtime.Value, vals []runtime.Value) {
 	t.Helper()
-	snaps := make([]interpreter.Value, len(vals))
+	snaps := make([]runtime.Value, len(vals))
 	var valSpans []span
 	for i, a := range vals {
 		snaps[i] = a.DeepCopy()
@@ -116,7 +116,7 @@ func check(t testing.TB, name string, r1 interpreter.Value, r2 *interpreter.Valu
 	if a, b, ok := overlap(s1, valSpans, false); ok {
 		t.Errorf("%s: %s shares a backing with %s", name, a.what, b.what)
 	}
-	var snap2 interpreter.Value
+	var snap2 runtime.Value
 	if r2 != nil {
 		snap2 = r2.DeepCopy()
 		var s2 []span
@@ -144,7 +144,7 @@ type span struct {
 
 // spans appends the backing of every bytes, list, map and struct value
 // reachable from v.
-func spans(v interpreter.Value, path string, out *[]span) {
+func spans(v runtime.Value, path string, out *[]span) {
 	add := func(p unsafe.Pointer, n int, size uintptr) {
 		if p != nil && n > 0 {
 			lo := uintptr(p)
@@ -152,25 +152,25 @@ func spans(v interpreter.Value, path string, out *[]span) {
 		}
 	}
 	switch v.Kind {
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		b := v.Bytes()
 		add(unsafe.Pointer(unsafe.SliceData(b)), cap(b), 1)
-	case interpreter.KindList:
+	case runtime.KindList:
 		l := v.List()
-		add(unsafe.Pointer(unsafe.SliceData(l)), cap(l), unsafe.Sizeof(interpreter.Value{}))
+		add(unsafe.Pointer(unsafe.SliceData(l)), cap(l), unsafe.Sizeof(runtime.Value{}))
 		for i := range l {
 			spans(l[i], fmt.Sprintf("%s[%d]", path, i), out)
 		}
-	case interpreter.KindMap:
+	case runtime.KindMap:
 		m := v.Map()
-		add(unsafe.Pointer(unsafe.SliceData(m)), cap(m), unsafe.Sizeof(interpreter.MapEntry{}))
+		add(unsafe.Pointer(unsafe.SliceData(m)), cap(m), unsafe.Sizeof(runtime.MapEntry{}))
 		for i := range m {
 			spans(m[i].Key, fmt.Sprintf("%s{key %d}", path, i), out)
 			spans(m[i].Value, fmt.Sprintf("%s{%d}", path, i), out)
 		}
-	case interpreter.KindStruct:
+	case runtime.KindStruct:
 		f := v.Fields()
-		add(unsafe.Pointer(unsafe.SliceData(f)), cap(f), unsafe.Sizeof(interpreter.StructField{}))
+		add(unsafe.Pointer(unsafe.SliceData(f)), cap(f), unsafe.Sizeof(runtime.StructField{}))
 		for i := range f {
 			spans(f[i].Value, path+"."+f[i].Name, out)
 		}

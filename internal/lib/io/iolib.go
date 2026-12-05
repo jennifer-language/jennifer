@@ -12,7 +12,7 @@ import (
 	"io"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions.
@@ -23,7 +23,7 @@ const dataKind = "io"
 
 // Install registers io library functions on an interpreter.
 // Call this before Interpreter.Run(prog).
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "printf", printf)
 	in.RegisterNamespaced(LibraryName, "eprintf", eprintf)
 	in.RegisterNamespaced(LibraryName, "sprintf", sprintf)
@@ -39,38 +39,38 @@ func Install(in *interpreter.Interpreter) {
 //   - printf(format, args...)       -> format must be string; substitutes verbs
 //
 // Verbs: %d (int), %f (float), %s (string), %t (bool), %v (any/display), %%.
-func printf(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func printf(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	s, err := formatArgs("io.printf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, err := io.WriteString(ctx.Out, s); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // eprintf is printf's stderr sibling: same formatting, writes to the error
 // stream instead of stdout. For diagnostics / logs that must not pollute a
 // program's stdout data.
-func eprintf(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func eprintf(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	s, err := formatArgs("io.eprintf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, err := io.WriteString(ctx.Err, s); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // sprintf is like printf but returns the formatted string instead of writing.
-func sprintf(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func sprintf(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	s, err := formatArgs("io.sprintf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // formatArgs implements the shared single-arg / format-string semantics:
@@ -82,11 +82,11 @@ func sprintf(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 //     display form was removed in 0.28.0 (M29.35): write `"%v"`.
 //
 // Errors are prefixed with fn (`io.printf` / `io.eprintf` / `io.sprintf`).
-func formatArgs(fn string, args []interpreter.Value) (string, error) {
+func formatArgs(fn string, args []runtime.Value) (string, error) {
 	if len(args) == 0 {
 		return "", fmt.Errorf("%s: expects at least 1 argument", fn)
 	}
-	if args[0].Kind == interpreter.KindString {
+	if args[0].Kind == runtime.KindString {
 		s, err := formatString(args[0].Str(), args[1:])
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", fn, err)
@@ -96,7 +96,7 @@ func formatArgs(fn string, args []interpreter.Value) (string, error) {
 	return "", fmt.Errorf("%s: the first argument is the format and must be a string, got %s; to print a value, write %s(\"%%v\", value)", fn, args[0].Kind, fn)
 }
 
-func formatString(fmtStr string, args []interpreter.Value) (string, error) {
+func formatString(fmtStr string, args []runtime.Value) (string, error) {
 	var b strings.Builder
 	argIdx := 0
 	err := scanFormat(fmtStr, b.WriteByte, func(spec FormatSpec) error {

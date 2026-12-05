@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOneByteRunePath: substring and indexOf(from) on strings whose runes are
@@ -31,10 +32,10 @@ func TestOneByteRunePath(t *testing.T) {
 	}
 	bad := []struct {
 		fn   string
-		args []interpreter.Value
+		args []runtime.Value
 		msg  string
 	}{
-		{"indexOf", []interpreter.Value{sv("abc"), sv("a"), iv(4)}, "strings.indexOf: from index 4 out of range (length 3)"},
+		{"indexOf", []runtime.Value{sv("abc"), sv("a"), iv(4)}, "strings.indexOf: from index 4 out of range (length 3)"},
 	}
 	for i, c := range bad {
 		if _, err := rawFn(in, c.fn, c.args...); err == nil || err.Error() != c.msg {
@@ -43,7 +44,7 @@ func TestOneByteRunePath(t *testing.T) {
 	}
 	// A string Value built without StringVal has no cached count: RuneLen
 	// counts, the result is the same.
-	raw := interpreter.Value{Kind: interpreter.KindString}
+	raw := runtime.Value{Kind: runtime.KindString}
 	raw.SetStr("xyzxyz")
 	if got := callFn(t, in, "indexOf", raw, sv("x"), iv(1)).Int(); got != 3 {
 		t.Errorf("uncached indexOf: %d", got)
@@ -60,7 +61,7 @@ func BenchmarkIndexOfFromWalk(b *testing.B) {
 	sub := sv("j")
 	for i := 0; i < b.N; i++ {
 		from := int64(i*100) % 239900
-		if _, err := fn(interpreter.BuiltinCtx{}, []interpreter.Value{s, sub, iv(from)}); err != nil {
+		if _, err := fn(runtime.BuiltinCtx{}, []runtime.Value{s, sub, iv(from)}); err != nil {
 			b.Fatal(err)
 		}
 	}

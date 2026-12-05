@@ -14,8 +14,8 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // maxHandleRead caps a single caller-requested fs.readBytes so a huge `n` cannot
@@ -77,7 +77,7 @@ func ResetForTest() {
 	nextID = 0
 }
 
-func installHandles(in *interpreter.Interpreter) {
+func installHandles(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 	in.RegisterNamespaced(LibraryName, "readLine", readLineFn)
@@ -93,8 +93,8 @@ func installHandles(in *interpreter.Interpreter) {
 
 // makeFile builds the Jennifer-side `fs.File{id}` value.
 func makeFile(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "File", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "File", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
@@ -102,12 +102,12 @@ func makeFile(id int64) Value {
 // Every handle-consuming builtin routes through this to keep the
 // boundary errors uniform.
 func extractFileID(fnName string, v Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "File" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "File" {
 		return 0, fmt.Errorf("%s: argument must be an fs.File, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: fs.File.id is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -123,24 +123,24 @@ func resolveHandle(fnName string, id int64) (*handleState, error) {
 	defer handlesMu.Unlock()
 	h, ok := handles[id]
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: fs.File id %d is not open (already closed, or never opened)", fnName, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: fs.File id %d is not open (already closed, or never opened)", fnName, id))
 	}
 	return h, nil
 }
 
 // -------- open / close --------
 
-func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.open expects 2 arguments (path, mode), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.open expects 2 arguments (path, mode), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.open", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mode, err := takeStringArg("fs.open", args, 1, "mode")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var flag int
 	switch mode {
@@ -151,11 +151,11 @@ func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	case "append":
 		flag = os.O_WRONLY | os.O_CREATE | os.O_APPEND
 	default:
-		return interpreter.Null(), fmt.Errorf(`fs.open: unknown mode %q; known: "read", "write", "append"`, mode)
+		return runtime.Null(), fmt.Errorf(`fs.open: unknown mode %q; known: "read", "write", "append"`, mode)
 	}
 	f, opErr := os.OpenFile(path, flag, 0o644)
 	if opErr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.open: %s: %s", path, osErr(opErr, path))
+		return runtime.Null(), fmt.Errorf("fs.open: %s: %s", path, osErr(opErr, path))
 	}
 	state := &handleState{
 		f:    f,
@@ -169,7 +169,7 @@ func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if len(handles) >= maxOpenHandles {
 		handlesMu.Unlock()
 		_ = f.Close()
-		return interpreter.Null(), limits.Capf("fs.open: too many open file handles (limit %d); each fs.open needs a matching fs.close", maxOpenHandles)
+		return runtime.Null(), limits.Capf("fs.open: too many open file handles (limit %d); each fs.open needs a matching fs.close", maxOpenHandles)
 	}
 	nextID++
 	id := nextID
@@ -178,24 +178,24 @@ func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return makeFile(id), nil
 }
 
-func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.close expects 1 argument (fs.File or fs.Watcher), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.close expects 1 argument (fs.File or fs.Watcher), got %d", len(args))
 	}
 	// Polymorphic: fs.close stops a watcher too (dispatch on the struct).
 	if isWatcher(args[0]) {
 		id, err := extractWatcherID("fs.close", args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if cerr := closeWatcher(id); cerr != nil {
-			return interpreter.Null(), cerr
+			return runtime.Null(), cerr
 		}
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	id, err := extractFileID("fs.close", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	handlesMu.Lock()
 	h, ok := handles[id]
@@ -203,7 +203,7 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		// A second close does nothing (M29.46), so a deferred close and an
 		// explicit one can both run.
 		handlesMu.Unlock()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(handles, id)
 	handlesMu.Unlock()
@@ -212,17 +212,17 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// kind "closed"). os.File.Close is safe beside a read in progress.
 	if h.f != nil {
 		if cerr := h.f.Close(); cerr != nil {
-			return interpreter.Null(), fmt.Errorf("fs.close: %s: %s", h.path, osErr(cerr, h.path))
+			return runtime.Null(), fmt.Errorf("fs.close: %s: %s", h.path, osErr(cerr, h.path))
 		}
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // handleErr is the error of an I/O call on h: kind "closed" when fs.close
 // closed the file while the call was in progress, else the OS error.
 func handleErr(fn string, h *handleState, err error) error {
 	if errors.Is(err, os.ErrClosed) {
-		return interpreter.KindedError("closed", fmt.Sprintf("%s: %s: the file was closed", fn, h.path))
+		return runtime.KindedError("closed", fmt.Sprintf("%s: %s: the file was closed", fn, h.path))
 	}
 	return fmt.Errorf("%s: %s: %s", fn, h.path, osErr(err, h.path))
 }
@@ -232,27 +232,27 @@ func handleErr(fn string, h *handleState, err error) error {
 // bytes reach the kernel; `sync` is what makes them durable - the "safe to remove
 // the USB stick" step. Handle stays open afterwards. Write/append handles only
 // (a read handle has nothing to flush).
-func syncFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func syncFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.sync expects 1 argument (fs.File), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.sync expects 1 argument (fs.File), got %d", len(args))
 	}
 	id, err := extractFileID("fs.sync", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := resolveHandle("fs.sync", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := requireWriteMode("fs.sync", h); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if serr := h.f.Sync(); serr != nil {
-		return interpreter.Null(), handleErr("fs.sync", h, serr)
+		return runtime.Null(), handleErr("fs.sync", h, serr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // -------- reads --------
@@ -267,46 +267,46 @@ func requireReadMode(fnName string, h *handleState) error {
 	return nil
 }
 
-func readLineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readLineFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.readLine expects 1 argument (fs.File), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.readLine expects 1 argument (fs.File), got %d", len(args))
 	}
 	id, err := extractFileID("fs.readLine", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := resolveHandle("fs.readLine", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := requireReadMode("fs.readLine", h); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if h.sticky {
-		return interpreter.Null(), fmt.Errorf("fs.readLine: %s: end of input", h.path)
+		return runtime.Null(), fmt.Errorf("fs.readLine: %s: end of input", h.path)
 	}
 	raw, rerr := limits.ReadDelim(h.reader, '\n', maxLineBytes)
 	if errors.Is(rerr, limits.ErrTooLarge) {
-		return interpreter.Null(), limits.Capf("fs.readLine: %s: line exceeds the %d-byte limit", h.path, maxLineBytes)
+		return runtime.Null(), limits.Capf("fs.readLine: %s: line exceeds the %d-byte limit", h.path, maxLineBytes)
 	}
 	if rerr != nil && !errors.Is(rerr, io.EOF) {
-		return interpreter.Null(), handleErr("fs.readLine", h, rerr)
+		return runtime.Null(), handleErr("fs.readLine", h, rerr)
 	}
 	line := string(raw)
 	if errors.Is(rerr, io.EOF) {
 		h.sticky = true
 		if line == "" {
-			return interpreter.Null(), fmt.Errorf("fs.readLine: %s: end of input", h.path)
+			return runtime.Null(), fmt.Errorf("fs.readLine: %s: end of input", h.path)
 		}
 		// Trailing unterminated line: return normally; next call errors.
 	}
 	// The line is consumed either way; the offset is within the line.
 	if err := dataerr.Wrap(dataKind, limits.CheckUTF8("fs.readLine: "+h.path, line)); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(stripTrailingNewline(line)), nil
+	return runtime.StringVal(stripTrailingNewline(line)), nil
 }
 
 // stripTrailingNewline removes an LF or CRLF terminator. A CR without an LF
@@ -318,32 +318,32 @@ func stripTrailingNewline(s string) string {
 	return s
 }
 
-func readCharsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readCharsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.readChars expects 2 arguments (fs.File, n), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.readChars expects 2 arguments (fs.File, n), got %d", len(args))
 	}
 	id, err := extractFileID("fs.readChars", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("fs.readChars: n must be int, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("fs.readChars: n must be int, got %s", args[1].Kind)
 	}
 	n := args[1].Int()
 	if n < 0 {
-		return interpreter.Null(), fmt.Errorf("fs.readChars: n must be non-negative, got %d", n)
+		return runtime.Null(), fmt.Errorf("fs.readChars: n must be non-negative, got %d", n)
 	}
 	if n > maxReadChars {
-		return interpreter.Null(), limits.Capf("fs.readChars: %d exceeds the %d-character per-call limit", n, maxReadChars)
+		return runtime.Null(), limits.Capf("fs.readChars: %d exceeds the %d-character per-call limit", n, maxReadChars)
 	}
 	h, err := resolveHandle("fs.readChars", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := requireReadMode("fs.readChars", h); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var sb strings.Builder
 	for i := int64(0); i < n; i++ {
@@ -353,16 +353,16 @@ func readCharsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 				h.sticky = true
 				break
 			}
-			return interpreter.Null(), handleErr("fs.readChars", h, rerr)
+			return runtime.Null(), handleErr("fs.readChars", h, rerr)
 		}
 		// U+FFFD with size 1 is an invalid byte; a genuine U+FFFD in the file
 		// decodes with size 3 and is valid content.
 		if r == utf8.RuneError && size == 1 {
-			return interpreter.Null(), dataerr.New(dataKind, "fs.readChars: %s: invalid UTF-8 at byte %d", h.path, sb.Len())
+			return runtime.Null(), dataerr.New(dataKind, "fs.readChars: %s: invalid UTF-8 at byte %d", h.path, sb.Len())
 		}
 		sb.WriteRune(r)
 	}
-	return interpreter.StringVal(sb.String()), nil
+	return runtime.StringVal(sb.String()), nil
 }
 
 // readBytesDispatchFn routes `fs.readBytes` to either the one-shot
@@ -370,35 +370,35 @@ func readCharsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // read below, depending on the argument shape. Arity-1 with a string
 // arg is the whole-file form; arity-2 with an fs.File then an int is
 // the handle form. Anything else surfaces at the boundary.
-func readBytesDispatchFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readBytesDispatchFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) == 1 {
 		return readBytesFn(ctx, args)
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.readBytes expects (path) for whole file or (fs.File, n) for partial read; got %d arguments", len(args))
+		return runtime.Null(), fmt.Errorf("fs.readBytes expects (path) for whole file or (fs.File, n) for partial read; got %d arguments", len(args))
 	}
 	id, err := extractFileID("fs.readBytes", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("fs.readBytes: n must be int, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("fs.readBytes: n must be int, got %s", args[1].Kind)
 	}
 	n := args[1].Int()
 	if n < 0 {
-		return interpreter.Null(), fmt.Errorf("fs.readBytes: n must be non-negative, got %d", n)
+		return runtime.Null(), fmt.Errorf("fs.readBytes: n must be non-negative, got %d", n)
 	}
 	if n > maxHandleRead {
-		return interpreter.Null(), limits.Capf("fs.readBytes: %d exceeds the %d-byte per-call limit", n, maxHandleRead)
+		return runtime.Null(), limits.Capf("fs.readBytes: %d exceeds the %d-byte per-call limit", n, maxHandleRead)
 	}
 	h, err := resolveHandle("fs.readBytes", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := requireReadMode("fs.readBytes", h); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// ReadN grows its buffer with the data, so a large n near EOF allocates
 	// only what the file delivers.
@@ -406,11 +406,11 @@ func readBytesDispatchFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error
 	if rerr != nil {
 		if errors.Is(rerr, io.EOF) || errors.Is(rerr, io.ErrUnexpectedEOF) {
 			h.sticky = true
-			return interpreter.BytesVal(buf), nil
+			return runtime.BytesVal(buf), nil
 		}
-		return interpreter.Null(), handleErr("fs.readBytes", h, rerr)
+		return runtime.Null(), handleErr("fs.readBytes", h, rerr)
 	}
-	return interpreter.BytesVal(buf), nil
+	return runtime.BytesVal(buf), nil
 }
 
 // -------- writes --------
@@ -423,83 +423,83 @@ func requireWriteMode(fnName string, h *handleState) error {
 	return nil
 }
 
-func writeHandleStringFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeHandleStringFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.writeString expects 2 arguments (fs.File or path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.writeString expects 2 arguments (fs.File or path, content), got %d", len(args))
 	}
 	// Disambiguate: the one-shot form takes (path, content); the
 	// handle form takes (fs.File, content). Route by the first arg's
 	// kind so both stay under the same name at the call site.
-	if args[0].Kind == interpreter.KindString {
-		return writeStringFn(interpreter.BuiltinCtx{}, args)
+	if args[0].Kind == runtime.KindString {
+		return writeStringFn(runtime.BuiltinCtx{}, args)
 	}
 	id, err := extractFileID("fs.writeString", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("fs.writeString: content must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("fs.writeString: content must be string, got %s", args[1].Kind)
 	}
 	h, err := resolveHandle("fs.writeString", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := requireWriteMode("fs.writeString", h); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, werr := h.f.WriteString(args[1].Str()); werr != nil {
-		return interpreter.Null(), handleErr("fs.writeString", h, werr)
+		return runtime.Null(), handleErr("fs.writeString", h, werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func writeHandleBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeHandleBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.writeBytes expects 2 arguments (fs.File or path, content), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.writeBytes expects 2 arguments (fs.File or path, content), got %d", len(args))
 	}
-	if args[0].Kind == interpreter.KindString {
-		return writeBytesFn(interpreter.BuiltinCtx{}, args)
+	if args[0].Kind == runtime.KindString {
+		return writeBytesFn(runtime.BuiltinCtx{}, args)
 	}
 	id, err := extractFileID("fs.writeBytes", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("fs.writeBytes: content must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("fs.writeBytes: content must be bytes, got %s", args[1].Kind)
 	}
 	h, err := resolveHandle("fs.writeBytes", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if err := requireWriteMode("fs.writeBytes", h); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, werr := h.f.Write(args[1].Bytes()); werr != nil {
-		return interpreter.Null(), handleErr("fs.writeBytes", h, werr)
+		return runtime.Null(), handleErr("fs.writeBytes", h, werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func eofFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.eof expects 1 argument (fs.File), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.eof expects 1 argument (fs.File), got %d", len(args))
 	}
 	id, err := extractFileID("fs.eof", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := resolveHandle("fs.eof", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.sticky {
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	// Peek without consuming to see whether the next read would find
 	// anything. When the previous read completed exactly at a newline
@@ -509,10 +509,10 @@ func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if h.reader != nil {
 		if _, peekErr := h.reader.Peek(1); errors.Is(peekErr, io.EOF) {
 			h.sticky = true
-			return interpreter.BoolVal(true), nil
+			return runtime.BoolVal(true), nil
 		}
 	}
-	return interpreter.BoolVal(false), nil
+	return runtime.BoolVal(false), nil
 }
 
 // -------- position --------
@@ -524,55 +524,55 @@ func eofFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // offset next (past the end, the gap reads as zero bytes). An append handle
 // always writes at the end, so seeking it is refused, as is a handle that
 // cannot seek (a FIFO or a terminal).
-func seekFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func seekFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("fs.seek expects 2 arguments (fs.File, offset), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.seek expects 2 arguments (fs.File, offset), got %d", len(args))
 	}
 	id, err := extractFileID("fs.seek", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("fs.seek: offset must be int, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("fs.seek: offset must be int, got %s", args[1].Kind)
 	}
 	off := args[1].Int()
 	if off < 0 {
-		return interpreter.Null(), fmt.Errorf("fs.seek: offset must be non-negative, got %d", off)
+		return runtime.Null(), fmt.Errorf("fs.seek: offset must be non-negative, got %d", off)
 	}
 	h, err := resolveHandle("fs.seek", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.mode == "append" {
-		return interpreter.Null(), fmt.Errorf(`fs.seek: fs.File %q was opened in mode "append", which always writes at the end; open with mode "write" to write at an offset`, h.path)
+		return runtime.Null(), fmt.Errorf(`fs.seek: fs.File %q was opened in mode "append", which always writes at the end; open with mode "write" to write at an offset`, h.path)
 	}
 	if _, serr := h.f.Seek(off, io.SeekStart); serr != nil {
-		return interpreter.Null(), handleErr("fs.seek", h, serr)
+		return runtime.Null(), handleErr("fs.seek", h, serr)
 	}
 	if h.reader != nil {
 		h.reader.Reset(h.f)
 	}
 	h.sticky = false
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // tellFn implements fs.tell(fs.File): the current position in bytes from the
 // start. For a read handle that is the position after the bytes already
 // returned (the OS offset minus what the read buffer holds); for an append
 // handle it is the end of the file, where the next write goes.
-func tellFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func tellFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.tell expects 1 argument (fs.File), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.tell expects 1 argument (fs.File), got %d", len(args))
 	}
 	id, err := extractFileID("fs.tell", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := resolveHandle("fs.tell", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -585,10 +585,10 @@ func tellFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	pos, serr := h.f.Seek(0, whence)
 	if serr != nil {
-		return interpreter.Null(), handleErr("fs.tell", h, serr)
+		return runtime.Null(), handleErr("fs.tell", h, serr)
 	}
 	if h.reader != nil {
 		pos -= int64(h.reader.Buffered())
 	}
-	return interpreter.IntVal(pos), nil
+	return runtime.IntVal(pos), nil
 }

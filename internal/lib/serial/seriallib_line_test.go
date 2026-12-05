@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // dirtyTermios sets, through fd, the flags a previous user of a port may leave
@@ -42,18 +42,18 @@ func openSlave(t *testing.T, path string) int {
 	return fd
 }
 
-func openWith(t *testing.T, path string, fields ...interpreter.StructField) Value {
+func openWith(t *testing.T, path string, fields ...runtime.StructField) Value {
 	t.Helper()
-	p, err := openWithFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(path), options(fields...)})
+	p, err := openWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(path), options(fields...)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _, _ = closeFn(interpreter.BuiltinCtx{}, []Value{p}) })
+	t.Cleanup(func() { _, _ = closeFn(runtime.BuiltinCtx{}, []Value{p}) })
 	return p
 }
 
-func field(name string, v Value) interpreter.StructField {
-	return interpreter.StructField{Name: name, Value: v}
+func field(name string, v Value) runtime.StructField {
+	return runtime.StructField{Name: name, Value: v}
 }
 
 // TestRawModeClearsLeftoverFlags: a port left with CRTSCTS / IXOFF / IXANY /
@@ -81,10 +81,10 @@ func TestRawModeClearsLeftoverFlags(t *testing.T) {
 			fd := openSlave(t, slave)
 			dirtyTermios(t, fd)
 			openWith(t, slave,
-				field("baud", interpreter.IntVal(115200)),
-				field("parity", interpreter.StringVal(c.parity)),
-				field("flowControl", interpreter.StringVal(c.flow)),
-				field("shared", interpreter.BoolVal(true)))
+				field("baud", runtime.IntVal(115200)),
+				field("parity", runtime.StringVal(c.parity)),
+				field("flowControl", runtime.StringVal(c.flow)),
+				field("shared", runtime.BoolVal(true)))
 			tio, err := unix.IoctlGetTermios(fd, unix.TCGETS)
 			if err != nil {
 				t.Fatal(err)
@@ -136,19 +136,19 @@ func TestExclusiveOpen(t *testing.T) {
 	}
 	ResetForTest()
 	_, slave := ptyPair(t)
-	p, err := openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(slave), interpreter.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(slave), interpreter.IntVal(9600)})
+	_, err = openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
 	if err == nil || !strings.Contains(err.Error(), "serial.open: "+slave+": device or resource busy (another program") {
 		t.Fatalf("second open: %v", err)
 	}
-	if _, err := closeFn(interpreter.BuiltinCtx{}, []Value{p}); err != nil {
+	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{p}); err != nil {
 		t.Fatal(err)
 	}
-	openWith(t, slave, field("shared", interpreter.BoolVal(true)))
-	openWith(t, slave, field("shared", interpreter.BoolVal(true)))
+	openWith(t, slave, field("shared", runtime.BoolVal(true)))
+	openWith(t, slave, field("shared", runtime.BoolVal(true)))
 }
 
 // TestOpenErrors: errors carry the function and the path; argument errors come
@@ -156,23 +156,23 @@ func TestExclusiveOpen(t *testing.T) {
 func TestOpenErrors(t *testing.T) {
 	ResetForTest()
 	cases := []struct {
-		fn   func(interpreter.BuiltinCtx, []Value) (Value, error)
+		fn   func(runtime.BuiltinCtx, []Value) (Value, error)
 		args []Value
 		want string
 	}{
-		{openFn, []Value{interpreter.StringVal("/dev/null"), interpreter.IntVal(9600)},
+		{openFn, []Value{runtime.StringVal("/dev/null"), runtime.IntVal(9600)},
 			"serial.open: /dev/null: configuring the port: inappropriate ioctl for device (not a serial port)"},
-		{openFn, []Value{interpreter.StringVal("/no/such/tty"), interpreter.IntVal(14400)},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), runtime.IntVal(14400)},
 			"serial.open: unsupported baud rate 14400"},
-		{openFn, []Value{interpreter.StringVal("/no/such/tty"), interpreter.IntVal(9600)},
+		{openFn, []Value{runtime.StringVal("/no/such/tty"), runtime.IntVal(9600)},
 			"serial.open: /no/such/tty: no such file or directory"},
-		{openWithFn, []Value{interpreter.StringVal("/no/such/tty"), options(field("flowControl", interpreter.StringVal("dtrdsr")))},
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("flowControl", runtime.StringVal("dtrdsr")))},
 			`serial.openWith: flowControl must be "none", "rtscts", or "xonxoff", got "dtrdsr"`},
-		{openWithFn, []Value{interpreter.StringVal("/no/such/tty"), options(field("parity", interpreter.StringVal("mark")))},
+		{openWithFn, []Value{runtime.StringVal("/no/such/tty"), options(field("parity", runtime.StringVal("mark")))},
 			`serial.openWith: parity must be`},
 	}
 	for _, c := range cases {
-		_, err := c.fn(interpreter.BuiltinCtx{}, c.args)
+		_, err := c.fn(runtime.BuiltinCtx{}, c.args)
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("got %v, want prefix %q", err, c.want)
 		}
@@ -181,7 +181,7 @@ func TestOpenErrors(t *testing.T) {
 
 // errKind returns a raised error's kind and message ("runtime" otherwise).
 func errKind(err error) (string, string) {
-	sig, ok := err.(*interpreter.ErrorSignal)
+	sig, ok := err.(*runtime.ErrorSignal)
 	if !ok {
 		return "runtime", err.Error()
 	}
@@ -203,21 +203,21 @@ func errKind(err error) (string, string) {
 func TestHangup(t *testing.T) {
 	ResetForTest()
 	master, slave := ptyPair(t)
-	p, err := openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(slave), interpreter.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeFn(interpreter.BuiltinCtx{}, []Value{p})
+	defer closeFn(runtime.BuiltinCtx{}, []Value{p})
 	if _, err := master.Write([]byte("hi")); err != nil {
 		t.Fatal(err)
 	}
-	v, err := readFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.IntVal(16)})
+	v, err := readFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(16)})
 	if err != nil || string(v.Bytes()) != "hi" {
 		t.Fatalf("read before hangup: %q %v", v.Bytes(), err)
 	}
 	master.Close()
 	for i := 0; i < 3; i++ {
-		_, err := readFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.IntVal(16)})
+		_, err := readFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(16)})
 		if err == nil {
 			t.Fatal("read after hangup returned without an error")
 		}
@@ -225,7 +225,7 @@ func TestHangup(t *testing.T) {
 			t.Fatalf("read %d after hangup: %s %q", i, kind, msg)
 		}
 	}
-	_, err = writeFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.BytesVal([]byte("x"))})
+	_, err = writeFn(runtime.BuiltinCtx{}, []Value{p, runtime.BytesVal([]byte("x"))})
 	if err == nil {
 		t.Fatal("write after hangup returned without an error")
 	}

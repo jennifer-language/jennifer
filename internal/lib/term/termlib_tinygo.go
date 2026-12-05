@@ -13,7 +13,7 @@ package termlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // ResetForTest is a no-op under TinyGo since no state exists.
@@ -26,21 +26,21 @@ func RestoreAll() {}
 
 // unavailable is the shared error every stub returns.
 func unavailable(fnName string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: `jennifer-tiny` (TinyGo build) has no terminal control; use the default `jennifer` binary", fnName)
+	return runtime.Null(), fmt.Errorf("%s: `jennifer-tiny` (TinyGo build) has no terminal control; use the default `jennifer` binary", fnName)
 }
 
-func makeRawFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func makeRawFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("term.makeRaw")
 }
-func restoreFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func restoreFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("term.restore")
 }
-func sizeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func sizeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("term.size")
 }
-func readByteFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func readByteFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("term.readByte")
 }
-func readByteTimeoutFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func readByteTimeoutFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("term.readByteTimeout")
 }

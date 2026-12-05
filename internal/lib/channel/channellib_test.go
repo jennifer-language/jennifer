@@ -12,6 +12,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func newLib(t *testing.T) *interpreter.Interpreter {
@@ -21,16 +22,16 @@ func newLib(t *testing.T) *interpreter.Interpreter {
 	return in
 }
 
-func invoke(t *testing.T, in *interpreter.Interpreter, name string, args ...interpreter.Value) (interpreter.Value, error) {
+func invoke(t *testing.T, in *interpreter.Interpreter, name string, args ...runtime.Value) (runtime.Value, error) {
 	t.Helper()
 	fn := in.LookupNamespacedBuiltin("channel", name)
 	if fn == nil {
 		t.Fatalf("builtin channel.%s is not registered", name)
 	}
-	return fn(interpreter.BuiltinCtx{}, args)
+	return fn(runtime.BuiltinCtx{}, args)
 }
 
-func mustInvoke(t *testing.T, in *interpreter.Interpreter, name string, args ...interpreter.Value) interpreter.Value {
+func mustInvoke(t *testing.T, in *interpreter.Interpreter, name string, args ...runtime.Value) runtime.Value {
 	t.Helper()
 	v, err := invoke(t, in, name, args...)
 	if err != nil {
@@ -39,7 +40,7 @@ func mustInvoke(t *testing.T, in *interpreter.Interpreter, name string, args ...
 	return v
 }
 
-func wantErr(t *testing.T, in *interpreter.Interpreter, name string, substr string, args ...interpreter.Value) {
+func wantErr(t *testing.T, in *interpreter.Interpreter, name string, substr string, args ...runtime.Value) {
 	t.Helper()
 	_, err := invoke(t, in, name, args...)
 	if err == nil {
@@ -51,9 +52,9 @@ func wantErr(t *testing.T, in *interpreter.Interpreter, name string, substr stri
 	}
 }
 
-func makeChan(t *testing.T, in *interpreter.Interpreter, capacity int64) interpreter.Value {
+func makeChan(t *testing.T, in *interpreter.Interpreter, capacity int64) runtime.Value {
 	t.Helper()
-	return mustInvoke(t, in, "make", interpreter.IntVal(capacity))
+	return mustInvoke(t, in, "make", runtime.IntVal(capacity))
 }
 
 func TestInstallRegistersEveryBuiltin(t *testing.T) {
@@ -69,7 +70,7 @@ func TestMakeReturnsChannel(t *testing.T) {
 	in := newLib(t)
 	for _, capacity := range []int64{0, 1, 5} {
 		ch := makeChan(t, in, capacity)
-		if ch.Kind != interpreter.KindChannel {
+		if ch.Kind != runtime.KindChannel {
 			t.Fatalf("make(%d): kind = %s, want channel", capacity, ch.Kind)
 		}
 		if ch.Chan() == nil {
@@ -83,21 +84,21 @@ func TestMakeReturnsChannel(t *testing.T) {
 
 func TestMakeErrors(t *testing.T) {
 	in := newLib(t)
-	wantErr(t, in, "make", "1 argument")                                               // no args
-	wantErr(t, in, "make", "1 argument", interpreter.IntVal(1), interpreter.IntVal(2)) // too many
-	wantErr(t, in, "make", "must be int", interpreter.FloatVal(1.0))                   // wrong kind
-	wantErr(t, in, "make", ">= 0", interpreter.IntVal(-1))                             // negative
-	wantErr(t, in, "make", "exceeds the limit", interpreter.IntVal(int64(limits.MaxChannelCapacity)+1))
+	wantErr(t, in, "make", "1 argument")                                       // no args
+	wantErr(t, in, "make", "1 argument", runtime.IntVal(1), runtime.IntVal(2)) // too many
+	wantErr(t, in, "make", "must be int", runtime.FloatVal(1.0))               // wrong kind
+	wantErr(t, in, "make", ">= 0", runtime.IntVal(-1))                         // negative
+	wantErr(t, in, "make", "exceeds the limit", runtime.IntVal(int64(limits.MaxChannelCapacity)+1))
 }
 
 // TestMakeCapacityCapIsKindLimit: a capacity past the cap is kind "limit"; a
 // negative one stays an ordinary error.
 func TestMakeCapacityCapIsKindLimit(t *testing.T) {
 	var ce *limits.CapError
-	if _, err := makeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(int64(limits.MaxChannelCapacity) + 1)}); !errors.As(err, &ce) {
+	if _, err := makeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(int64(limits.MaxChannelCapacity) + 1)}); !errors.As(err, &ce) {
 		t.Errorf("over the cap: %T %v, want a limits.CapError", err, err)
 	}
-	if _, err := makeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(-1)}); err == nil || errors.As(err, &ce) {
+	if _, err := makeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(-1)}); err == nil || errors.As(err, &ce) {
 		t.Errorf("negative: %T %v, want a plain error", err, err)
 	}
 }
@@ -105,13 +106,13 @@ func TestMakeCapacityCapIsKindLimit(t *testing.T) {
 func TestSendRecvRoundTrip(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 2)
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(42))
-	mustInvoke(t, in, "send", ch, interpreter.StringVal("hi"))
+	mustInvoke(t, in, "send", ch, runtime.IntVal(42))
+	mustInvoke(t, in, "send", ch, runtime.StringVal("hi"))
 	// Buffered FIFO: values come back in send order.
-	if got := mustInvoke(t, in, "recv", ch); got.Kind != interpreter.KindInt || got.Int() != 42 {
+	if got := mustInvoke(t, in, "recv", ch); got.Kind != runtime.KindInt || got.Int() != 42 {
 		t.Errorf("recv 1 = %+v, want int 42", got)
 	}
-	if got := mustInvoke(t, in, "recv", ch); got.Kind != interpreter.KindString || got.Str() != "hi" {
+	if got := mustInvoke(t, in, "recv", ch); got.Kind != runtime.KindString || got.Str() != "hi" {
 		t.Errorf("recv 2 = %+v, want string \"hi\"", got)
 	}
 }
@@ -121,12 +122,12 @@ func TestSendRecvRoundTrip(t *testing.T) {
 func TestSendDeepCopiesValue(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 1)
-	orig := interpreter.ListVal(parser.PrimitiveType(parser.TypeInt),
-		[]interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(2)})
+	orig := runtime.ListVal(parser.PrimitiveType(parser.TypeInt),
+		[]runtime.Value{runtime.IntVal(1), runtime.IntVal(2)})
 	mustInvoke(t, in, "send", ch, orig)
-	orig.List()[0] = interpreter.IntVal(999) // mutate the original after the send
+	orig.List()[0] = runtime.IntVal(999) // mutate the original after the send
 	got := mustInvoke(t, in, "recv", ch)
-	if got.Kind != interpreter.KindList || len(got.List()) != 2 || got.List()[0].Int() != 1 {
+	if got.Kind != runtime.KindList || len(got.List()) != 2 || got.List()[0].Int() != 1 {
 		t.Errorf("send must deep-copy: received first element = %+v, want 1 (unaffected by later mutation)", got.List()[0])
 	}
 }
@@ -135,7 +136,7 @@ func TestSendOnClosedChannelErrors(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 1)
 	mustInvoke(t, in, "close", ch)
-	wantErr(t, in, "send", "closed", ch, interpreter.IntVal(1))
+	wantErr(t, in, "send", "closed", ch, runtime.IntVal(1))
 }
 
 // TestRecvDrainsThenErrorsAfterClose: buffered values still receive after close;
@@ -143,8 +144,8 @@ func TestSendOnClosedChannelErrors(t *testing.T) {
 func TestRecvDrainsThenErrorsAfterClose(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 2)
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(10))
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(20))
+	mustInvoke(t, in, "send", ch, runtime.IntVal(10))
+	mustInvoke(t, in, "send", ch, runtime.IntVal(20))
 	mustInvoke(t, in, "close", ch)
 	if got := mustInvoke(t, in, "recv", ch); got.Int() != 10 {
 		t.Errorf("recv after close 1 = %d, want 10", got.Int())
@@ -168,8 +169,8 @@ func TestLenTracksBuffer(t *testing.T) {
 	if got := mustInvoke(t, in, "len", ch); got.Int() != 0 {
 		t.Errorf("len of fresh channel = %d, want 0", got.Int())
 	}
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(1))
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(2))
+	mustInvoke(t, in, "send", ch, runtime.IntVal(1))
+	mustInvoke(t, in, "send", ch, runtime.IntVal(2))
 	if got := mustInvoke(t, in, "len", ch); got.Int() != 2 {
 		t.Errorf("len after 2 sends = %d, want 2", got.Int())
 	}
@@ -183,10 +184,10 @@ func TestSelectReturnsReadyValue(t *testing.T) {
 	in := newLib(t)
 	a := makeChan(t, in, 1)
 	b := makeChan(t, in, 1)
-	mustInvoke(t, in, "send", b, interpreter.IntVal(99))
-	chans := interpreter.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []interpreter.Value{a, b})
+	mustInvoke(t, in, "send", b, runtime.IntVal(99))
+	chans := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{a, b})
 	got := mustInvoke(t, in, "select", chans)
-	if got.Kind != interpreter.KindInt || got.Int() != 99 {
+	if got.Kind != runtime.KindInt || got.Int() != 99 {
 		t.Errorf("select returned %+v, want int 99 from the ready channel", got)
 	}
 }
@@ -197,9 +198,9 @@ func TestSelectSkipsClosedChannel(t *testing.T) {
 	in := newLib(t)
 	a := makeChan(t, in, 1)
 	b := makeChan(t, in, 1)
-	mustInvoke(t, in, "send", a, interpreter.IntVal(7))
+	mustInvoke(t, in, "send", a, runtime.IntVal(7))
 	mustInvoke(t, in, "close", b) // b is closed and empty
-	chans := interpreter.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []interpreter.Value{b, a})
+	chans := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{b, a})
 	got := mustInvoke(t, in, "select", chans)
 	if got.Int() != 7 {
 		t.Errorf("select over [closed b, live a] = %+v, want 7 from a", got)
@@ -212,18 +213,18 @@ func TestSelectAllClosedErrors(t *testing.T) {
 	b := makeChan(t, in, 0)
 	mustInvoke(t, in, "close", a)
 	mustInvoke(t, in, "close", b)
-	chans := interpreter.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []interpreter.Value{a, b})
+	chans := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{a, b})
 	wantErr(t, in, "select", "all channels are closed", chans)
 }
 
 func TestSelectArgumentErrors(t *testing.T) {
 	in := newLib(t)
 	// not a list
-	wantErr(t, in, "select", "list of channel", interpreter.IntVal(1))
+	wantErr(t, in, "select", "list of channel", runtime.IntVal(1))
 	// empty list
-	wantErr(t, in, "select", "empty", interpreter.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), nil))
+	wantErr(t, in, "select", "empty", runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), nil))
 	// a non-channel element
-	bad := interpreter.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []interpreter.Value{interpreter.IntVal(1)})
+	bad := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{runtime.IntVal(1)})
 	wantErr(t, in, "select", "must be a channel", bad)
 }
 
@@ -240,8 +241,8 @@ func TestCapacityValues(t *testing.T) {
 // TestNonChannelArgument: every op that takes a channel rejects a non-channel.
 func TestNonChannelArgument(t *testing.T) {
 	in := newLib(t)
-	notCh := interpreter.IntVal(5)
-	wantErr(t, in, "send", "must be a channel", notCh, interpreter.IntVal(1))
+	notCh := runtime.IntVal(5)
+	wantErr(t, in, "send", "must be a channel", notCh, runtime.IntVal(1))
 	wantErr(t, in, "recv", "must be a channel", notCh)
 	wantErr(t, in, "close", "must be a channel", notCh)
 	wantErr(t, in, "len", "must be a channel", notCh)
@@ -252,9 +253,9 @@ func TestNonChannelArgument(t *testing.T) {
 // catchable error, not a nil-deref crash.
 func TestUninitializedChannel(t *testing.T) {
 	in := newLib(t)
-	uninit := interpreter.Value{Kind: interpreter.KindChannel} // Chan == nil
+	uninit := runtime.Value{Kind: runtime.KindChannel} // Chan == nil
 	wantErr(t, in, "recv", "no state", uninit)
-	wantErr(t, in, "send", "no state", uninit, interpreter.IntVal(1))
+	wantErr(t, in, "send", "no state", uninit, runtime.IntVal(1))
 	wantErr(t, in, "len", "no state", uninit)
 	wantErr(t, in, "capacity", "no state", uninit)
 	wantErr(t, in, "close", "no state", uninit)
@@ -279,8 +280,8 @@ func TestSendElementTypeCheck(t *testing.T) {
 	ch := makeChan(t, in, 1)
 	intT := parser.PrimitiveType(parser.TypeInt)
 	ch.Chan().ElemTyp.Store(&intT)
-	wantErr(t, in, "send", "must be int", ch, interpreter.StringVal("nope"))
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(1)) // right type is accepted
+	wantErr(t, in, "send", "must be int", ch, runtime.StringVal("nope"))
+	mustInvoke(t, in, "send", ch, runtime.IntVal(1)) // right type is accepted
 }
 
 // TestSelectFanInStress drives select as a fan-in over several channels fed by
@@ -291,7 +292,7 @@ func TestSelectFanInStress(t *testing.T) {
 	for _, capacity := range []int64{0, 1, 8} {
 		in := newLib(t)
 		const senders, perSender = 6, 300
-		chans := make([]interpreter.Value, senders)
+		chans := make([]runtime.Value, senders)
 		for i := range chans {
 			chans[i] = makeChan(t, in, capacity)
 		}
@@ -300,16 +301,16 @@ func TestSelectFanInStress(t *testing.T) {
 		for s := 0; s < senders; s++ {
 			go func(s int) {
 				for k := 0; k < perSender; k++ {
-					if _, err := sendFn(interpreter.BuiltinCtx{}, []interpreter.Value{chans[s], interpreter.IntVal(int64(s*perSender + k))}); err != nil {
+					if _, err := sendFn(runtime.BuiltinCtx{}, []runtime.Value{chans[s], runtime.IntVal(int64(s*perSender + k))}); err != nil {
 						panic(err)
 					}
 				}
-				if _, err := closeFn(interpreter.BuiltinCtx{}, []interpreter.Value{chans[s]}); err != nil {
+				if _, err := closeFn(runtime.BuiltinCtx{}, []runtime.Value{chans[s]}); err != nil {
 					panic(err)
 				}
 			}(s)
 		}
-		list := interpreter.GenericListVal(chans)
+		list := runtime.GenericListVal(chans)
 		seen := make(map[int64]bool)
 		for {
 			v, err := invoke(t, in, "select", list)
@@ -335,16 +336,16 @@ func TestSelectFanInStress(t *testing.T) {
 func TestSelectWakesOnLaterSend(t *testing.T) {
 	in := newLib(t)
 	a, b := makeChan(t, in, 0), makeChan(t, in, 0)
-	got := make(chan interpreter.Value, 1)
+	got := make(chan runtime.Value, 1)
 	go func() {
-		v, err := invoke(t, in, "select", interpreter.GenericListVal([]interpreter.Value{a, b}))
+		v, err := invoke(t, in, "select", runtime.GenericListVal([]runtime.Value{a, b}))
 		if err != nil {
 			panic(err)
 		}
 		got <- v
 	}()
 	time.Sleep(20 * time.Millisecond)
-	mustInvoke(t, in, "send", b, interpreter.IntVal(7))
+	mustInvoke(t, in, "send", b, runtime.IntVal(7))
 	select {
 	case v := <-got:
 		if v.Int() != 7 {
@@ -364,7 +365,7 @@ func TestCloseWakesBlockedSender(t *testing.T) {
 	ch := makeChan(t, in, 0)
 	errc := make(chan error, 1)
 	go func() {
-		_, err := invoke(t, in, "send", ch, interpreter.IntVal(1))
+		_, err := invoke(t, in, "send", ch, runtime.IntVal(1))
 		errc <- err
 	}()
 	for !ch.Chan().HasPendingSend() {
@@ -388,8 +389,8 @@ func TestCloseWakesBlockedSender(t *testing.T) {
 func TestSelectSameChannelTwice(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 1)
-	both := interpreter.GenericListVal([]interpreter.Value{ch, ch})
-	mustInvoke(t, in, "send", ch, interpreter.IntVal(3))
+	both := runtime.GenericListVal([]runtime.Value{ch, ch})
+	mustInvoke(t, in, "send", ch, runtime.IntVal(3))
 	if got := mustInvoke(t, in, "select", both); got.Int() != 3 {
 		t.Errorf("select = %d, want 3", got.Int())
 	}

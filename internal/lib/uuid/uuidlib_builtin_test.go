@@ -7,12 +7,13 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // These tests exercise the builtin wrappers (parseFn / isValidFn / versionFn +
 // their arg validation), which the core-logic tests leave uncovered.
 
-func str(s string) interpreter.Value { return interpreter.StringVal(s) }
+func str(s string) runtime.Value { return runtime.StringVal(s) }
 
 func TestInstallRegistersEveryUuidBuiltin(t *testing.T) {
 	in := interpreter.New()
@@ -27,11 +28,11 @@ func TestInstallRegistersEveryUuidBuiltin(t *testing.T) {
 func TestParseFnBuiltin(t *testing.T) {
 	// A well-formed v4 UUID: byte 6 is 0x41, so the version nibble is 4.
 	const v4 = "550e8400-e29b-41d4-a716-446655440000"
-	got, err := parseFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(v4)})
+	got, err := parseFn(runtime.BuiltinCtx{}, []runtime.Value{str(v4)})
 	if err != nil {
 		t.Fatalf("parse(%q): %v", v4, err)
 	}
-	if got.Kind != interpreter.KindBytes || len(got.Bytes()) != 16 {
+	if got.Kind != runtime.KindBytes || len(got.Bytes()) != 16 {
 		t.Fatalf("parse: got %+v, want 16 bytes", got)
 	}
 	if got.Bytes()[0] != 0x55 || got.Bytes()[6] != 0x41 || got.Bytes()[15] != 0x00 {
@@ -39,14 +40,14 @@ func TestParseFnBuiltin(t *testing.T) {
 	}
 	// Errors: malformed string, wrong type, wrong arity.
 	for _, bad := range []string{"not-a-uuid", "550e8400e29b41d4a716446655440000", ""} {
-		if _, err := parseFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(bad)}); err == nil {
+		if _, err := parseFn(runtime.BuiltinCtx{}, []runtime.Value{str(bad)}); err == nil {
 			t.Errorf("parse(%q) should error", bad)
 		}
 	}
-	if _, err := parseFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := parseFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("parse(int) should error")
 	}
-	if _, err := parseFn(interpreter.BuiltinCtx{}, nil); err == nil {
+	if _, err := parseFn(runtime.BuiltinCtx{}, nil); err == nil {
 		t.Error("parse() with no args should error")
 	}
 }
@@ -61,16 +62,16 @@ func TestIsValidFnBuiltin(t *testing.T) {
 		"zzzzzzzz-e29b-41d4-a716-446655440000": false, // non-hex
 	}
 	for s, want := range cases {
-		got, err := isValidFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(s)})
+		got, err := isValidFn(runtime.BuiltinCtx{}, []runtime.Value{str(s)})
 		if err != nil {
 			t.Errorf("isValid(%q): %v", s, err)
 			continue
 		}
-		if got.Kind != interpreter.KindBool || got.Bool() != want {
+		if got.Kind != runtime.KindBool || got.Bool() != want {
 			t.Errorf("isValid(%q) = %v, want %v", s, got.Bool(), want)
 		}
 	}
-	if _, err := isValidFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := isValidFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("isValid(int) should error")
 	}
 }
@@ -82,20 +83,20 @@ func TestVersionFnBuiltin(t *testing.T) {
 		"00000000-0000-0000-0000-000000000000": 0, // nil UUID -> version 0
 	}
 	for s, want := range cases {
-		got, err := versionFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(s)})
+		got, err := versionFn(runtime.BuiltinCtx{}, []runtime.Value{str(s)})
 		if err != nil {
 			t.Errorf("version(%q): %v", s, err)
 			continue
 		}
-		if got.Kind != interpreter.KindInt || got.Int() != want {
+		if got.Kind != runtime.KindInt || got.Int() != want {
 			t.Errorf("version(%q) = %d, want %d", s, got.Int(), want)
 		}
 	}
 	// Errors: malformed input, wrong type.
-	if _, err := versionFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("nope")}); err == nil {
+	if _, err := versionFn(runtime.BuiltinCtx{}, []runtime.Value{str("nope")}); err == nil {
 		t.Error("version(malformed) should error")
 	}
-	if _, err := versionFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := versionFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("version(int) should error")
 	}
 }

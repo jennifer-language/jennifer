@@ -19,9 +19,9 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions and
@@ -29,7 +29,7 @@ import (
 const LibraryName = "linalg"
 
 // Install registers the linalg builtins.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// Vectors (list of float).
 	in.RegisterNamespaced(LibraryName, "dot", dotFn)
 	in.RegisterNamespacedOwned(LibraryName, "cross", crossFn)
@@ -56,8 +56,8 @@ func Install(in *interpreter.Interpreter) {
 // is itself a list) rather than a vector. An empty list reads as an empty
 // vector. This is what lets `norm` / `scale` / `add` / `sub` / `matmul` accept
 // either shape.
-func isMatrixArg(v interpreter.Value) bool {
-	return v.Kind == interpreter.KindList && len(v.List()) > 0 && v.List()[0].Kind == interpreter.KindList
+func isMatrixArg(v runtime.Value) bool {
+	return v.Kind == runtime.KindList && len(v.List()) > 0 && v.List()[0].Kind == runtime.KindList
 }
 
 // exceedsElementBudget reports whether an r-by-c value (c = 1 for a vector) would
@@ -77,9 +77,9 @@ func exceedsElementBudget(r, c int64) bool {
 
 // vector validates that args[i] is a non-empty `list of int|float` and returns
 // its float64 view.
-func vector(name string, args []interpreter.Value, i int) ([]float64, error) {
+func vector(name string, args []runtime.Value, i int) ([]float64, error) {
 	v := args[i]
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("linalg.%s: argument must be a vector (list of float), got %s", name, v.Kind)
 	}
 	if exceedsElementBudget(int64(len(v.List())), 1) {
@@ -98,9 +98,9 @@ func vector(name string, args []interpreter.Value, i int) ([]float64, error) {
 
 // matrix validates that args[i] is a rectangular, non-empty
 // `list of list of int|float` and returns its float64 view.
-func matrix(name string, args []interpreter.Value, i int) ([][]float64, error) {
+func matrix(name string, args []runtime.Value, i int) ([][]float64, error) {
 	v := args[i]
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("linalg.%s: argument must be a matrix (list of list of float), got %s", name, v.Kind)
 	}
 	if len(v.List()) == 0 {
@@ -109,7 +109,7 @@ func matrix(name string, args []interpreter.Value, i int) ([][]float64, error) {
 	out := make([][]float64, len(v.List()))
 	cols := -1
 	for r, rowv := range v.List() {
-		if rowv.Kind != interpreter.KindList {
+		if rowv.Kind != runtime.KindList {
 			return nil, fmt.Errorf("linalg.%s: matrix row %d must be a list, got %s", name, r, rowv.Kind)
 		}
 		if cols == -1 {
@@ -151,63 +151,63 @@ func requireSquare(name string, m [][]float64) (int, error) {
 
 func isFinite(r float64) bool { return !math.IsNaN(r) && !math.IsInf(r, 0) }
 
-func nonFinite(name string) (interpreter.Value, error) {
-	return interpreter.Null(), fmt.Errorf("linalg.%s: result is undefined or infinite (magnitudes overflow the computation)", name)
+func nonFinite(name string) (runtime.Value, error) {
+	return runtime.Null(), fmt.Errorf("linalg.%s: result is undefined or infinite (magnitudes overflow the computation)", name)
 }
 
 // scalarVal wraps a computed float, rejecting a non-finite result.
-func scalarVal(name string, r float64) (interpreter.Value, error) {
+func scalarVal(name string, r float64) (runtime.Value, error) {
 	if !isFinite(r) {
 		return nonFinite(name)
 	}
-	return interpreter.FloatVal(r), nil
+	return runtime.FloatVal(r), nil
 }
 
 // vectorVal builds a `list of float`, rejecting a non-finite element.
-func vectorVal(name string, v []float64) (interpreter.Value, error) {
-	cells := make([]interpreter.Value, len(v))
+func vectorVal(name string, v []float64) (runtime.Value, error) {
+	cells := make([]runtime.Value, len(v))
 	for i, f := range v {
 		if !isFinite(f) {
 			return nonFinite(name)
 		}
-		cells[i] = interpreter.FloatVal(f)
+		cells[i] = runtime.FloatVal(f)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), cells), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), cells), nil
 }
 
 // matrixVal builds a `list of list of float`, rejecting a non-finite element.
-func matrixVal(name string, m [][]float64) (interpreter.Value, error) {
+func matrixVal(name string, m [][]float64) (runtime.Value, error) {
 	rowType := parser.ListType(parser.PrimitiveType(parser.TypeFloat))
-	rows := make([]interpreter.Value, len(m))
+	rows := make([]runtime.Value, len(m))
 	for i, r := range m {
-		cells := make([]interpreter.Value, len(r))
+		cells := make([]runtime.Value, len(r))
 		for j, f := range r {
 			if !isFinite(f) {
 				return nonFinite(name)
 			}
-			cells[j] = interpreter.FloatVal(f)
+			cells[j] = runtime.FloatVal(f)
 		}
-		rows[i] = interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), cells)
+		rows[i] = runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), cells)
 	}
-	return interpreter.ListVal(rowType, rows), nil
+	return runtime.ListVal(rowType, rows), nil
 }
 
 // ---- vectors ----
 
-func dotFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func dotFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.dot expects 2 arguments (vector, vector), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.dot expects 2 arguments (vector, vector), got %d", len(args))
 	}
 	a, err := vector("dot", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := vector("dot", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(a) != len(b) {
-		return interpreter.Null(), fmt.Errorf("linalg.dot: vectors must be the same length (%d vs %d)", len(a), len(b))
+		return runtime.Null(), fmt.Errorf("linalg.dot: vectors must be the same length (%d vs %d)", len(a), len(b))
 	}
 	s := 0.0
 	for i := range a {
@@ -218,33 +218,33 @@ func dotFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Valu
 
 // normFn returns the Euclidean (L2) norm of a vector, or the Frobenius norm of a
 // matrix (the square root of the sum of squared entries).
-func normFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func normFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.norm expects 1 argument (vector or matrix), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.norm expects 1 argument (vector or matrix), got %d", len(args))
 	}
 	if isMatrixArg(args[0]) {
 		m, err := matrix("norm", args, 0)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return scalarVal("norm", l2(m...))
 	}
 	v, err := vector("norm", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return scalarVal("norm", l2(v))
 }
 
 // normalizeFn returns the unit vector v / norm(v). The zero vector has no
 // direction and is a catchable error.
-func normalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func normalizeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.normalize expects 1 argument (vector), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.normalize expects 1 argument (vector), got %d", len(args))
 	}
 	v, err := vector("normalize", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n := l2(v)
 	// A non-finite norm means the magnitudes overflowed; dividing by +Inf would
@@ -254,7 +254,7 @@ func normalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 		return nonFinite("normalize")
 	}
 	if n == 0 {
-		return interpreter.Null(), fmt.Errorf("linalg.normalize: cannot normalize the zero vector (it has no direction)")
+		return runtime.Null(), fmt.Errorf("linalg.normalize: cannot normalize the zero vector (it has no direction)")
 	}
 	out := make([]float64, len(v))
 	for i := range v {
@@ -263,13 +263,13 @@ func normalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	return vectorVal("normalize", out)
 }
 
-func distanceFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func distanceFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.distance expects 2 arguments (vector, vector), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.distance expects 2 arguments (vector, vector), got %d", len(args))
 	}
 	a, b, err := twoVectors("distance", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	d := make([]float64, len(a))
 	for i := range a {
@@ -279,18 +279,18 @@ func distanceFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 }
 
 // scaleFn multiplies every element of a vector or a matrix by a scalar.
-func scaleFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func scaleFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.scale expects 2 arguments (vector or matrix, scalar), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.scale expects 2 arguments (vector or matrix, scalar), got %d", len(args))
 	}
 	s, ok := args[1].AsFloat()
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("linalg.scale: scalar must be int or float, got %s", args[1].Kind)
+		return runtime.Null(), fmt.Errorf("linalg.scale: scalar must be int or float, got %s", args[1].Kind)
 	}
 	if isMatrixArg(args[0]) {
 		m, err := matrix("scale", args, 0)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		out := make([][]float64, len(m))
 		for i, row := range m {
@@ -303,7 +303,7 @@ func scaleFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 	}
 	v, err := vector("scale", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]float64, len(v))
 	for i := range v {
@@ -312,28 +312,28 @@ func scaleFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 	return vectorVal("scale", out)
 }
 
-func addFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func addFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return elementwise("add", args, func(x, y float64) float64 { return x + y })
 }
 
-func subFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func subFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return elementwise("sub", args, func(x, y float64) float64 { return x - y })
 }
 
-func crossFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func crossFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.cross expects 2 arguments (vector, vector), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.cross expects 2 arguments (vector, vector), got %d", len(args))
 	}
 	a, err := vector("cross", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := vector("cross", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(a) != 3 || len(b) != 3 {
-		return interpreter.Null(), fmt.Errorf("linalg.cross: both vectors must have length 3 (got %d and %d)", len(a), len(b))
+		return runtime.Null(), fmt.Errorf("linalg.cross: both vectors must have length 3 (got %d and %d)", len(a), len(b))
 	}
 	out := []float64{
 		a[1]*b[2] - a[2]*b[1],
@@ -349,9 +349,9 @@ func crossFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 // a matrix times a vector -> the vector `M v` (v as a column); a vector times a
 // matrix -> the vector `v M` (v as a row). Two vectors are ambiguous - `dot` is
 // the tool for that.
-func matmulFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func matmulFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.matmul expects 2 arguments (matrix or vector, matrix or vector), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.matmul expects 2 arguments (matrix or vector, matrix or vector), got %d", len(args))
 	}
 	leftMat := isMatrixArg(args[0])
 	rightMat := isMatrixArg(args[1])
@@ -359,28 +359,28 @@ func matmulFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	case leftMat && rightMat:
 		a, err := matrix("matmul", args, 0)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		b, err := matrix("matmul", args, 1)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		// a is m x n, b is n x p; the inner dimensions must match.
 		if len(a[0]) != len(b) {
-			return interpreter.Null(), fmt.Errorf("linalg.matmul: inner dimensions must match (left is %dx%d, right is %dx%d)", len(a), len(a[0]), len(b), len(b[0]))
+			return runtime.Null(), fmt.Errorf("linalg.matmul: inner dimensions must match (left is %dx%d, right is %dx%d)", len(a), len(a[0]), len(b), len(b[0]))
 		}
 		m, n, p := len(a), len(a[0]), len(b[0])
 		// Inputs within the element cap can still give an m x p result far
 		// past it (a column times a row). With m*n, n*p and m*p each at most
 		// E = MaxMatrixElements, the work m*n*p is at most E^1.5 (2^33).
 		if exceedsElementBudget(int64(m), int64(p)) {
-			return interpreter.Null(), limits.Capf("linalg.matmul: result too large (%dx%d exceeds the %d-element limit)", m, p, limits.MaxMatrixElements)
+			return runtime.Null(), limits.Capf("linalg.matmul: result too large (%dx%d exceeds the %d-element limit)", m, p, limits.MaxMatrixElements)
 		}
 		stop := cancelCheck(ctx)
 		out := make([][]float64, m)
 		for i := 0; i < m; i++ {
 			if err := stop(); err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
 			// i-k-j order walks b and the result row by row instead of
 			// striding down b's columns (2048x2048: 73 s in i-j-k order).
@@ -400,14 +400,14 @@ func matmulFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	case leftMat: // matrix x vector -> vector (v as a column)
 		a, err := matrix("matmul", args, 0)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		v, err := vector("matmul", args, 1)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if len(a[0]) != len(v) {
-			return interpreter.Null(), fmt.Errorf("linalg.matmul: matrix columns (%d) must match vector length (%d)", len(a[0]), len(v))
+			return runtime.Null(), fmt.Errorf("linalg.matmul: matrix columns (%d) must match vector length (%d)", len(a[0]), len(v))
 		}
 		out := make([]float64, len(a))
 		for i := range a {
@@ -422,14 +422,14 @@ func matmulFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	case rightMat: // vector x matrix -> vector (v as a row)
 		v, err := vector("matmul", args, 0)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		b, err := matrix("matmul", args, 1)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if len(v) != len(b) {
-			return interpreter.Null(), fmt.Errorf("linalg.matmul: vector length (%d) must match matrix rows (%d)", len(v), len(b))
+			return runtime.Null(), fmt.Errorf("linalg.matmul: vector length (%d) must match matrix rows (%d)", len(v), len(b))
 		}
 		// Row-wise over b, each element summed from k = 0 up as before.
 		out := make([]float64, len(b[0]))
@@ -442,17 +442,17 @@ func matmulFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		return vectorVal("matmul", out)
 
 	default: // vector x vector
-		return interpreter.Null(), fmt.Errorf("linalg.matmul of two vectors is ambiguous; use linalg.dot for the dot product")
+		return runtime.Null(), fmt.Errorf("linalg.matmul of two vectors is ambiguous; use linalg.dot for the dot product")
 	}
 }
 
-func transposeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func transposeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.transpose expects 1 argument (matrix), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.transpose expects 1 argument (matrix), got %d", len(args))
 	}
 	a, err := matrix("transpose", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	rows, cols := len(a), len(a[0])
 	out := make([][]float64, cols)
@@ -465,84 +465,84 @@ func transposeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	return matrixVal("transpose", out)
 }
 
-func determinantFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func determinantFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.determinant expects 1 argument (matrix), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.determinant expects 1 argument (matrix), got %d", len(args))
 	}
 	a, err := matrix("determinant", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, err := requireSquare("determinant", a); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	det, err := determinant(a, cancelCheck(ctx))
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return scalarVal("determinant", det)
 }
 
-func inverseFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func inverseFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.inverse expects 1 argument (matrix), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.inverse expects 1 argument (matrix), got %d", len(args))
 	}
 	a, err := matrix("inverse", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, err := requireSquare("inverse", a); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	inv, err := inverse(a, cancelCheck(ctx))
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return matrixVal("inverse", inv)
 }
 
-func solveFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func solveFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.solve expects 2 arguments (matrix, vector), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.solve expects 2 arguments (matrix, vector), got %d", len(args))
 	}
 	a, err := matrix("solve", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := requireSquare("solve", a)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := vector("solve", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(b) != n {
-		return interpreter.Null(), fmt.Errorf("linalg.solve: right-hand side length %d must match the %dx%d matrix", len(b), n, n)
+		return runtime.Null(), fmt.Errorf("linalg.solve: right-hand side length %d must match the %dx%d matrix", len(b), n, n)
 	}
 	x, err := solve(a, b, cancelCheck(ctx))
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return vectorVal("solve", x)
 }
 
-func identityFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func identityFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.identity expects 1 argument (n), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.identity expects 1 argument (n), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("linalg.identity: n must be int, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("linalg.identity: n must be int, got %s", args[0].Kind)
 	}
 	n := args[0].Int()
 	if n < 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.identity: n must be >= 1, got %d", n)
+		return runtime.Null(), fmt.Errorf("linalg.identity: n must be >= 1, got %d", n)
 	}
 	// Bound the allocation: identity(n) materialises n*n elements. Reject a
 	// dimension that would size make() past the cap, turning an uncatchable OOM
 	// into a positioned, catchable error.
 	if exceedsElementBudget(n, n) {
-		return interpreter.Null(), limits.Capf("linalg.identity: matrix too large (%dx%d exceeds the %d-element limit)", n, n, limits.MaxMatrixElements)
+		return runtime.Null(), limits.Capf("linalg.identity: matrix too large (%dx%d exceeds the %d-element limit)", n, n, limits.MaxMatrixElements)
 	}
 	out := make([][]float64, n)
 	for i := int64(0); i < n; i++ {
@@ -553,32 +553,32 @@ func identityFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 }
 
 // shapeFn returns [rows, cols] of a matrix as a `list of int`.
-func shapeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func shapeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.shape expects 1 argument (matrix), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.shape expects 1 argument (matrix), got %d", len(args))
 	}
 	a, err := matrix("shape", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), []interpreter.Value{
-		interpreter.IntVal(int64(len(a))),
-		interpreter.IntVal(int64(len(a[0]))),
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{
+		runtime.IntVal(int64(len(a))),
+		runtime.IntVal(int64(len(a[0]))),
 	}), nil
 }
 
 // traceFn returns the trace (sum of the main-diagonal entries) of a square matrix.
-func traceFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func traceFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.trace expects 1 argument (matrix), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.trace expects 1 argument (matrix), got %d", len(args))
 	}
 	m, err := matrix("trace", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := requireSquare("trace", m)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s := 0.0
 	for i := 0; i < n; i++ {
@@ -588,21 +588,21 @@ func traceFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 }
 
 // zerosFn builds a `rows x cols` matrix of zeros (the companion to identity).
-func zerosFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func zerosFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.zeros expects 2 arguments (rows, cols), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("linalg.zeros expects 2 arguments (rows, cols), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("linalg.zeros: rows and cols must be int")
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("linalg.zeros: rows and cols must be int")
 	}
 	rows, cols := args[0].Int(), args[1].Int()
 	if rows < 1 || cols < 1 {
-		return interpreter.Null(), fmt.Errorf("linalg.zeros: rows and cols must be >= 1, got %dx%d", rows, cols)
+		return runtime.Null(), fmt.Errorf("linalg.zeros: rows and cols must be >= 1, got %dx%d", rows, cols)
 	}
 	// Bound the allocation the same way identity does: reject dimensions that
 	// would size make() past the cap (a thin 1 x N / N x 1 shape too).
 	if exceedsElementBudget(rows, cols) {
-		return interpreter.Null(), limits.Capf("linalg.zeros: matrix too large (%dx%d exceeds the %d-element limit)", rows, cols, limits.MaxMatrixElements)
+		return runtime.Null(), limits.Capf("linalg.zeros: matrix too large (%dx%d exceeds the %d-element limit)", rows, cols, limits.MaxMatrixElements)
 	}
 	out := make([][]float64, rows)
 	for i := range out {
@@ -639,7 +639,7 @@ func l2(vs ...[]float64) float64 {
 	return scale * math.Sqrt(s)
 }
 
-func twoVectors(name string, args []interpreter.Value) ([]float64, []float64, error) {
+func twoVectors(name string, args []runtime.Value) ([]float64, []float64, error) {
 	a, err := vector(name, args, 0)
 	if err != nil {
 		return nil, nil, err
@@ -656,21 +656,21 @@ func twoVectors(name string, args []interpreter.Value) ([]float64, []float64, er
 
 // elementwise applies op pairwise over two vectors or two matrices (both
 // operands must be the same shape category and the same dimensions).
-func elementwise(name string, args []interpreter.Value, op func(x, y float64) float64) (interpreter.Value, error) {
+func elementwise(name string, args []runtime.Value, op func(x, y float64) float64) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("linalg.%s expects 2 arguments (both vectors or both matrices), got %d", name, len(args))
+		return runtime.Null(), fmt.Errorf("linalg.%s expects 2 arguments (both vectors or both matrices), got %d", name, len(args))
 	}
 	if isMatrixArg(args[0]) || isMatrixArg(args[1]) {
 		a, err := matrix(name, args, 0)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		b, err := matrix(name, args, 1)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if len(a) != len(b) || len(a[0]) != len(b[0]) {
-			return interpreter.Null(), fmt.Errorf("linalg.%s: matrices must have the same shape (%dx%d vs %dx%d)", name, len(a), len(a[0]), len(b), len(b[0]))
+			return runtime.Null(), fmt.Errorf("linalg.%s: matrices must have the same shape (%dx%d vs %dx%d)", name, len(a), len(a[0]), len(b), len(b[0]))
 		}
 		out := make([][]float64, len(a))
 		for i := range a {
@@ -683,7 +683,7 @@ func elementwise(name string, args []interpreter.Value, op func(x, y float64) fl
 	}
 	a, b, err := twoVectors(name, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]float64, len(a))
 	for i := range a {
@@ -695,11 +695,11 @@ func elementwise(name string, args []interpreter.Value, op func(x, y float64) fl
 // cancelCheck returns the poll the O(n^3) routines run once per outer row or
 // column: an error once the calling task is cancelled (task.cancel, a request
 // deadline), nil otherwise and always on the main goroutine.
-func cancelCheck(ctx interpreter.BuiltinCtx) func() error {
+func cancelCheck(ctx runtime.BuiltinCtx) func() error {
 	ts := ctx.Cancel
 	return func() error {
 		if ts != nil && ts.Cancelled.Load() {
-			return interpreter.ErrTaskCancelled()
+			return runtime.ErrTaskCancelled()
 		}
 		return nil
 	}

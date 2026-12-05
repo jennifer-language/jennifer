@@ -26,7 +26,7 @@ import (
 	"strconv"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Kind is a node's type.
@@ -493,20 +493,20 @@ func (n Node) bigIntSmall() *big.Int {
 // (callers check the kind); they render as null. A string is copied out: a
 // decoded string may be a slice of the whole input text, which a short value
 // kept by the program must not hold alive.
-func (n Node) ScalarValue() interpreter.Value {
+func (n Node) ScalarValue() runtime.Value {
 	switch n.k {
 	case KindBool:
-		return interpreter.BoolVal(n.BoolVal())
+		return runtime.BoolVal(n.BoolVal())
 	case KindInt:
-		return interpreter.IntVal(n.IntVal())
+		return runtime.IntVal(n.IntVal())
 	case KindFloat:
-		return interpreter.FloatVal(n.FloatVal())
+		return runtime.FloatVal(n.FloatVal())
 	case KindString:
-		return interpreter.StringVal(strings.Clone(n.str))
+		return runtime.StringVal(strings.Clone(n.str))
 	case KindBytes:
-		return interpreter.BytesVal([]byte(n.str))
+		return runtime.BytesVal([]byte(n.str))
 	}
-	return interpreter.Null()
+	return runtime.Null()
 }
 
 // Height is n's container nesting depth: 0 for a scalar, 1 for a container of

@@ -21,7 +21,7 @@ import (
 	"sync"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // mtweiCurve holds the short-Weierstrass form of Curve25519 (y^2 = x^3 + a*x + b
@@ -399,57 +399,57 @@ func mtweiServerKey(priv, clientKey, serverKey, validator []byte) ([]byte, error
 // mtweiKeygenFn implements crypto.mtweiKeygen() -> crypto.Keypair. The client
 // keypair for a MAC-Telnet EC-SRP login: private is the 32-byte scalar, public
 // the 33-byte compressed point sent to the router.
-func mtweiKeygenFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func mtweiKeygenFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiKeygen expects no arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crypto.mtweiKeygen expects no arguments, got %d", len(args))
 	}
 	priv, pub, err := mtweiKeygen(nil)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiKeygen: %v", err)
+		return runtime.Null(), fmt.Errorf("crypto.mtweiKeygen: %v", err)
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Keypair", []interpreter.StructField{
-		{Name: "public", Value: interpreter.BytesVal(pub)},
-		{Name: "private", Value: interpreter.BytesVal(priv)},
+	return runtime.NamespacedStructVal(LibraryName, "Keypair", []runtime.StructField{
+		{Name: "public", Value: runtime.BytesVal(pub)},
+		{Name: "private", Value: runtime.BytesVal(priv)},
 	}), nil
 }
 
 // mtweiIdFn implements crypto.mtweiId(username, password, salt) -> bytes: the
 // 32-byte SRP validator for the login.
-func mtweiIdFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func mtweiIdFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiId expects 3 arguments (username, password, salt), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crypto.mtweiId expects 3 arguments (username, password, salt), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString || args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiId: username and password must be strings")
+	if args[0].Kind != runtime.KindString || args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("crypto.mtweiId: username and password must be strings")
 	}
-	if args[2].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiId: salt must be bytes")
+	if args[2].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("crypto.mtweiId: salt must be bytes")
 	}
 	if len(args[2].Bytes()) != 16 {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiId: salt must be 16 bytes, got %d", len(args[2].Bytes()))
+		return runtime.Null(), fmt.Errorf("crypto.mtweiId: salt must be 16 bytes, got %d", len(args[2].Bytes()))
 	}
 	out := mtweiID(args[0].Str(), args[1].Str(), args[2].Bytes())
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // mtweiClientKeyFn implements crypto.mtweiClientKey(private, serverKey,
 // clientKey, validator) -> bytes: the 32-byte authenticator sent as the
 // password in an EC-SRP MAC-Telnet login.
-func mtweiClientKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func mtweiClientKeyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiClientKey expects 4 arguments (private, serverKey, clientKey, validator), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("crypto.mtweiClientKey expects 4 arguments (private, serverKey, clientKey, validator), got %d", len(args))
 	}
 	for i, name := range []string{"private", "serverKey", "clientKey", "validator"} {
-		if args[i].Kind != interpreter.KindBytes {
-			return interpreter.Null(), fmt.Errorf("crypto.mtweiClientKey: %s must be bytes", name)
+		if args[i].Kind != runtime.KindBytes {
+			return runtime.Null(), fmt.Errorf("crypto.mtweiClientKey: %s must be bytes", name)
 		}
 	}
 	if len(args[0].Bytes()) != 32 {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiClientKey: private must be 32 bytes, got %d", len(args[0].Bytes()))
+		return runtime.Null(), fmt.Errorf("crypto.mtweiClientKey: private must be 32 bytes, got %d", len(args[0].Bytes()))
 	}
 	out, err := mtweiClientKey(args[0].Bytes(), args[1].Bytes(), args[2].Bytes(), args[3].Bytes())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.mtweiClientKey: %w", err)
+		return runtime.Null(), fmt.Errorf("crypto.mtweiClientKey: %w", err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }

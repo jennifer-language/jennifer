@@ -8,17 +8,17 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: malformed input is kind "encoding", a cap stays "limit", and misuse
 // (wrong arguments, an unknown format or codec, a string a codec cannot
 // encode) stays "runtime" ("").
 func TestErrorKinds(t *testing.T) {
-	str := interpreter.StringVal
-	byt := func(b ...byte) interpreter.Value { return interpreter.BytesVal(b) }
-	call := func(fn interpreter.Builtin, args ...interpreter.Value) func() error {
-		return func() error { _, err := fn(interpreter.BuiltinCtx{}, args); return err }
+	str := runtime.StringVal
+	byt := func(b ...byte) runtime.Value { return runtime.BytesVal(b) }
+	call := func(fn runtime.Builtin, args ...runtime.Value) func() error {
+		return func() error { _, err := fn(runtime.BuiltinCtx{}, args); return err }
 	}
 	manyFields := strings.Repeat("a=1&", MaxFormFields+1)
 	cases := []struct {
@@ -54,7 +54,7 @@ func TestErrorKinds(t *testing.T) {
 		{"parseMultipart truncated", call(parseMultipartFn, str("multipart/form-data; boundary=X"), byt('-', '-', 'X')), "encoding"},
 		{"parseForm fields cap", call(parseFormFn, str(manyFields)), "limit"},
 		{"fromText unknown format", call(fromTextFn, str("base99"), str("")), ""},
-		{"fromText not a string", call(fromTextFn, str("hex"), interpreter.IntVal(1)), ""},
+		{"fromText not a string", call(fromTextFn, str("hex"), runtime.IntVal(1)), ""},
 		{"toText z85 length", call(toTextFn, str("z85"), byt(1)), ""},
 		{"toText unknown format", call(toTextFn, str("base99"), byt()), ""},
 		{"decode unknown codec", call(decodeFn, str("klingon"), byt()), ""},

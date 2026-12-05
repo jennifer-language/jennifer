@@ -9,29 +9,29 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: malformed input is kind "json", a cap stays "limit", and misuse
 // (wrong argument types, unencodable program values) stays "runtime" ("").
 func TestErrorKinds(t *testing.T) {
-	str := interpreter.StringVal
+	str := runtime.StringVal
 	deep := strings.Repeat("[", limits.MaxNestingDepth+2)
 	cases := []struct {
 		name string
 		call func() error
 		kind string
 	}{
-		{"syntax", func() error { _, err := decodeFn([]interpreter.Value{str(`{"a":}`)}); return err }, "json"},
-		{"trailing", func() error { _, err := decodeFn([]interpreter.Value{str(`1 2`)}); return err }, "json"},
-		{"bad escape", func() error { _, err := decodeFn([]interpreter.Value{str(`"\uZZZZ"`)}); return err }, "json"},
-		{"empty", func() error { _, err := decodeFn([]interpreter.Value{str(``)}); return err }, "json"},
-		{"unterminated", func() error { _, err := decodeFn([]interpreter.Value{str(`"abc`)}); return err }, "json"},
-		{"depth cap", func() error { _, err := decodeFn([]interpreter.Value{str(deep)}); return err }, "limit"},
-		{"not a string", func() error { _, err := decodeFn([]interpreter.Value{interpreter.IntVal(1)}); return err }, ""},
+		{"syntax", func() error { _, err := decodeFn([]runtime.Value{str(`{"a":}`)}); return err }, "json"},
+		{"trailing", func() error { _, err := decodeFn([]runtime.Value{str(`1 2`)}); return err }, "json"},
+		{"bad escape", func() error { _, err := decodeFn([]runtime.Value{str(`"\uZZZZ"`)}); return err }, "json"},
+		{"empty", func() error { _, err := decodeFn([]runtime.Value{str(``)}); return err }, "json"},
+		{"unterminated", func() error { _, err := decodeFn([]runtime.Value{str(`"abc`)}); return err }, "json"},
+		{"depth cap", func() error { _, err := decodeFn([]runtime.Value{str(deep)}); return err }, "limit"},
+		{"not a string", func() error { _, err := decodeFn([]runtime.Value{runtime.IntVal(1)}); return err }, ""},
 		{"encode NaN", func() error {
-			_, err := encodeFn([]interpreter.Value{interpreter.FloatVal(math.NaN())}, false)
+			_, err := encodeFn([]runtime.Value{runtime.FloatVal(math.NaN())}, false)
 			return err
 		}, ""},
 	}

@@ -13,31 +13,23 @@ import (
 	"math"
 	"sort"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // sampleVarOf is the Bessel-corrected (n-1) sample variance of a slice with
 // at least two elements.
-func sampleVarOf(fs []float64) float64 {
-	m := meanOf(fs)
-	s := 0.0
-	for _, f := range fs {
-		d := f - m
-		s += d * d
-	}
-	return s / float64(len(fs)-1)
-}
+func sampleVarOf(fs []float64) float64 { return sampleVarianceOf(fs) }
 
 // matrixArg reads a `list of list of float/int` as a [][]float64, erroring on a
 // non-list or a ragged / non-numeric row.
-func matrixArg(name string, v interpreter.Value) ([][]float64, error) {
-	if v.Kind != interpreter.KindList {
+func matrixArg(name string, v runtime.Value) ([][]float64, error) {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("stats.%s: argument must be a list of rows, got %s", name, v.Kind)
 	}
 	rows := make([][]float64, len(v.List()))
 	for i, r := range v.List() {
-		if r.Kind != interpreter.KindList {
+		if r.Kind != runtime.KindList {
 			return nil, fmt.Errorf("stats.%s: row %d must be a list, got %s", name, i, r.Kind)
 		}
 		row := make([]float64, len(r.List()))
@@ -70,7 +62,7 @@ func twoSidedT(t, df float64) (float64, bool) {
 
 // registerInferenceStructs registers the result structs the inference functions
 // return. Called from Install.
-func registerInferenceStructs(in *interpreter.Interpreter) {
+func registerInferenceStructs(in runtime.Registry) {
 	fl := parser.PrimitiveType(parser.TypeFloat)
 	in.RegisterNamespacedStruct(LibraryName, "Regression", []parser.StructField{
 		{Name: "n", Type: parser.PrimitiveType(parser.TypeInt)},
@@ -96,42 +88,42 @@ func registerInferenceStructs(in *interpreter.Interpreter) {
 	})
 }
 
-func intervalVal(lower, upper float64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Interval", []interpreter.StructField{
-		{Name: "lower", Value: interpreter.FloatVal(lower)},
-		{Name: "upper", Value: interpreter.FloatVal(upper)},
+func intervalVal(lower, upper float64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Interval", []runtime.StructField{
+		{Name: "lower", Value: runtime.FloatVal(lower)},
+		{Name: "upper", Value: runtime.FloatVal(upper)},
 	})
 }
 
-func testVal(stat, df1, df2, p float64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Test", []interpreter.StructField{
-		{Name: "statistic", Value: interpreter.FloatVal(stat)},
-		{Name: "df1", Value: interpreter.FloatVal(df1)},
-		{Name: "df2", Value: interpreter.FloatVal(df2)},
-		{Name: "pValue", Value: interpreter.FloatVal(p)},
+func testVal(stat, df1, df2, p float64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Test", []runtime.StructField{
+		{Name: "statistic", Value: runtime.FloatVal(stat)},
+		{Name: "df1", Value: runtime.FloatVal(df1)},
+		{Name: "df2", Value: runtime.FloatVal(df2)},
+		{Name: "pValue", Value: runtime.FloatVal(p)},
 	})
 }
 
 // --- Linear regression ---
 
-func linearRegressionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func linearRegressionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression expects 2 arguments (xs, ys), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.linearRegression expects 2 arguments (xs, ys), got %d", len(args))
 	}
 	_, xs, err := numbers("linearRegression", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, ys, err := numbers("linearRegression", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n := len(xs)
 	if n != len(ys) {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression: xs and ys must have equal length (%d vs %d)", n, len(ys))
+		return runtime.Null(), fmt.Errorf("stats.linearRegression: xs and ys must have equal length (%d vs %d)", n, len(ys))
 	}
 	if n < 3 {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression: need at least 3 points, got %d", n)
+		return runtime.Null(), fmt.Errorf("stats.linearRegression: need at least 3 points, got %d", n)
 	}
 	xbar, ybar := meanOf(xs), meanOf(ys)
 	var sxx, sxy, syy float64
@@ -142,13 +134,13 @@ func linearRegressionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (int
 		syy += dy * dy
 	}
 	if !isFinite(sxx) || !isFinite(sxy) || !isFinite(syy) {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.linearRegression: input magnitudes overflow the computation")
 	}
 	if sxx == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression: xs has zero variance (a vertical fit has no slope)")
+		return runtime.Null(), fmt.Errorf("stats.linearRegression: xs has zero variance (a vertical fit has no slope)")
 	}
 	if syy == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression: ys has zero variance (no relationship to fit)")
+		return runtime.Null(), fmt.Errorf("stats.linearRegression: ys has zero variance (no relationship to fit)")
 	}
 	slope := sxy / sxx
 	intercept := ybar - slope*xbar
@@ -162,55 +154,55 @@ func linearRegressionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (int
 	tstat := slope / stdErr
 	p, ok := twoSidedT(tstat, float64(n-2))
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.linearRegression: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.linearRegression: p-value did not converge")
 	}
-	fields := []interpreter.StructField{
-		{Name: "n", Value: interpreter.IntVal(int64(n))},
-		{Name: "slope", Value: interpreter.FloatVal(slope)},
-		{Name: "intercept", Value: interpreter.FloatVal(intercept)},
-		{Name: "r", Value: interpreter.FloatVal(r)},
-		{Name: "r2", Value: interpreter.FloatVal(r * r)},
-		{Name: "stdErr", Value: interpreter.FloatVal(stdErr)},
-		{Name: "pValue", Value: interpreter.FloatVal(clamp01(p))},
+	fields := []runtime.StructField{
+		{Name: "n", Value: runtime.IntVal(int64(n))},
+		{Name: "slope", Value: runtime.FloatVal(slope)},
+		{Name: "intercept", Value: runtime.FloatVal(intercept)},
+		{Name: "r", Value: runtime.FloatVal(r)},
+		{Name: "r2", Value: runtime.FloatVal(r * r)},
+		{Name: "stdErr", Value: runtime.FloatVal(stdErr)},
+		{Name: "pValue", Value: runtime.FloatVal(clamp01(p))},
 	}
 	for _, f := range fields {
-		if f.Value.Kind == interpreter.KindFloat && !isFinite(f.Value.Float()) {
-			return interpreter.Null(), fmt.Errorf("stats.linearRegression: result is undefined or infinite")
+		if f.Value.Kind == runtime.KindFloat && !isFinite(f.Value.Float()) {
+			return runtime.Null(), fmt.Errorf("stats.linearRegression: result is undefined or infinite")
 		}
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Regression", fields), nil
+	return runtime.NamespacedStructVal(LibraryName, "Regression", fields), nil
 }
 
 // --- Confidence interval for the mean ---
 
-func confidenceIntervalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func confidenceIntervalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.confidenceInterval expects 2 arguments (data, level), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.confidenceInterval expects 2 arguments (data, level), got %d", len(args))
 	}
 	_, fs, err := numbers("confidenceInterval", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	level, ok := args[1].AsFloat()
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.confidenceInterval: level must be int or float, got %s", args[1].Kind)
+		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: level must be int or float, got %s", args[1].Kind)
 	}
 	if level <= 0 || level >= 1 {
-		return interpreter.Null(), fmt.Errorf("stats.confidenceInterval: level must be in (0, 1), got %s", interpreter.DisplayFloat(level))
+		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: level must be in (0, 1), got %s", runtime.DisplayFloat(level))
 	}
 	n := len(fs)
 	if n < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.confidenceInterval: need at least 2 observations, got %d", n)
+		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: need at least 2 observations, got %d", n)
 	}
 	mean := meanOf(fs)
 	se := math.Sqrt(sampleVarOf(fs) / float64(n))
 	tcrit, ok := tQuantile((1+level)/2, float64(n-1))
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.confidenceInterval: critical value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: critical value did not converge")
 	}
 	lower, upper := mean-tcrit*se, mean+tcrit*se
 	if !isFinite(lower) || !isFinite(upper) {
-		return interpreter.Null(), fmt.Errorf("stats.confidenceInterval: result is undefined or infinite")
+		return runtime.Null(), fmt.Errorf("stats.confidenceInterval: result is undefined or infinite")
 	}
 	return intervalVal(lower, upper), nil
 }
@@ -219,30 +211,30 @@ func confidenceIntervalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 
 // proportionCiFn implements `stats.proportionCi(method, successes, n, level)
 // -> stats.Interval`, with method "wald", "wilson" or "clopper-pearson".
-func proportionCiFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func proportionCiFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi expects 4 arguments (method, successes, n, level), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.proportionCi expects 4 arguments (method, successes, n, level), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: method must be a string")
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: method must be a string")
 	}
 	method := args[0].Str()
-	if args[1].Kind != interpreter.KindInt || args[2].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: successes and n must be ints")
+	if args[1].Kind != runtime.KindInt || args[2].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: successes and n must be ints")
 	}
 	x, n := args[1].Int(), args[2].Int()
 	level, ok := args[3].AsFloat()
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: level must be int or float, got %s", args[3].Kind)
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: level must be int or float, got %s", args[3].Kind)
 	}
 	if n <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: n must be positive, got %d", n)
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: n must be positive, got %d", n)
 	}
 	if x < 0 || x > n {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: successes must be in [0, n], got %d of %d", x, n)
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: successes must be in [0, n], got %d of %d", x, n)
 	}
 	if level <= 0 || level >= 1 {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: level must be in (0, 1), got %s", interpreter.DisplayFloat(level))
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: level must be in (0, 1), got %s", runtime.DisplayFloat(level))
 	}
 	nf, xf := float64(n), float64(x)
 	phat := xf / nf
@@ -265,7 +257,7 @@ func proportionCiFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 		} else {
 			lower, ok = betaQuantile(alpha/2, xf, nf-xf+1)
 			if !ok {
-				return interpreter.Null(), fmt.Errorf("stats.proportionCi: Clopper-Pearson lower bound did not converge")
+				return runtime.Null(), fmt.Errorf("stats.proportionCi: Clopper-Pearson lower bound did not converge")
 			}
 		}
 		if x == n {
@@ -273,81 +265,81 @@ func proportionCiFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 		} else {
 			upper, ok = betaQuantile(1-alpha/2, xf+1, nf-xf)
 			if !ok {
-				return interpreter.Null(), fmt.Errorf("stats.proportionCi: Clopper-Pearson upper bound did not converge")
+				return runtime.Null(), fmt.Errorf("stats.proportionCi: Clopper-Pearson upper bound did not converge")
 			}
 		}
 	default:
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: unknown method %q (use \"wald\", \"wilson\", or \"clopper-pearson\")", method)
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: unknown method %q (use \"wald\", \"wilson\", or \"clopper-pearson\")", method)
 	}
 	// Guard before clamping: clamp01(NaN) would be NaN, so a non-finite bound
 	// must error, not silently clamp to a bogus 0/1.
 	if !isFinite(lower) || !isFinite(upper) {
-		return interpreter.Null(), fmt.Errorf("stats.proportionCi: result is undefined or infinite")
+		return runtime.Null(), fmt.Errorf("stats.proportionCi: result is undefined or infinite")
 	}
 	return intervalVal(clamp01(lower), clamp01(upper)), nil
 }
 
 // --- One-sample t-test ---
 
-func tTestFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tTestFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.tTest expects 2 arguments (data, mu), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.tTest expects 2 arguments (data, mu), got %d", len(args))
 	}
 	_, fs, err := numbers("tTest", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mu, ok := args[1].AsFloat()
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.tTest: mu must be int or float, got %s", args[1].Kind)
+		return runtime.Null(), fmt.Errorf("stats.tTest: mu must be int or float, got %s", args[1].Kind)
 	}
 	n := len(fs)
 	if n < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.tTest: need at least 2 observations, got %d", n)
+		return runtime.Null(), fmt.Errorf("stats.tTest: need at least 2 observations, got %d", n)
 	}
 	sv := sampleVarOf(fs)
 	if !isFinite(sv) {
-		return interpreter.Null(), fmt.Errorf("stats.tTest: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.tTest: input magnitudes overflow the computation")
 	}
 	if sv == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.tTest: data has zero variance")
+		return runtime.Null(), fmt.Errorf("stats.tTest: data has zero variance")
 	}
 	df := float64(n - 1)
 	t := (meanOf(fs) - mu) / math.Sqrt(sv/float64(n))
 	if !isFinite(t) {
-		return interpreter.Null(), fmt.Errorf("stats.tTest: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.tTest: input magnitudes overflow the computation")
 	}
 	p, ok := twoSidedT(t, df)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.tTest: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.tTest: p-value did not converge")
 	}
 	return testVal(t, df, 0, clamp01(p)), nil
 }
 
 // --- Two-sample (Welch) t-test ---
 
-func tTest2Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tTest2Fn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.tTest2 expects 2 arguments (a, b), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.tTest2 expects 2 arguments (a, b), got %d", len(args))
 	}
 	_, a, err := numbers("tTest2", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, b, err := numbers("tTest2", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	na, nb := len(a), len(b)
 	if na < 2 || nb < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.tTest2: each sample needs at least 2 observations (%d, %d)", na, nb)
+		return runtime.Null(), fmt.Errorf("stats.tTest2: each sample needs at least 2 observations (%d, %d)", na, nb)
 	}
 	va, vb := sampleVarOf(a), sampleVarOf(b)
 	if !isFinite(va) || !isFinite(vb) {
-		return interpreter.Null(), fmt.Errorf("stats.tTest2: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.tTest2: input magnitudes overflow the computation")
 	}
 	if va == 0 && vb == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.tTest2: both samples have zero variance")
+		return runtime.Null(), fmt.Errorf("stats.tTest2: both samples have zero variance")
 	}
 	sa, sb := va/float64(na), vb/float64(nb)
 	se := math.Sqrt(sa + sb)
@@ -355,95 +347,95 @@ func tTest2Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	// Welch-Satterthwaite degrees of freedom.
 	df := (sa + sb) * (sa + sb) / (sa*sa/float64(na-1) + sb*sb/float64(nb-1))
 	if !isFinite(t) || !isFinite(df) {
-		return interpreter.Null(), fmt.Errorf("stats.tTest2: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.tTest2: input magnitudes overflow the computation")
 	}
 	p, ok := twoSidedT(t, df)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.tTest2: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.tTest2: p-value did not converge")
 	}
 	return testVal(t, df, 0, clamp01(p)), nil
 }
 
 // --- Chi-square goodness-of-fit test ---
 
-func chiSquareTestFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func chiSquareTestFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareTest expects 2 arguments (observed, expected), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.chiSquareTest expects 2 arguments (observed, expected), got %d", len(args))
 	}
 	_, obs, err := numbers("chiSquareTest", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, exp, err := numbers("chiSquareTest", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(obs) != len(exp) {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareTest: observed and expected must have equal length (%d vs %d)", len(obs), len(exp))
+		return runtime.Null(), fmt.Errorf("stats.chiSquareTest: observed and expected must have equal length (%d vs %d)", len(obs), len(exp))
 	}
 	if len(obs) < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareTest: need at least 2 categories")
+		return runtime.Null(), fmt.Errorf("stats.chiSquareTest: need at least 2 categories")
 	}
 	var stat float64
 	for i := range obs {
 		if obs[i] < 0 {
-			return interpreter.Null(), fmt.Errorf("stats.chiSquareTest: observed count %d must be non-negative, got %s", i, interpreter.DisplayFloat(obs[i]))
+			return runtime.Null(), fmt.Errorf("stats.chiSquareTest: observed count %d must be non-negative, got %s", i, runtime.DisplayFloat(obs[i]))
 		}
 		if exp[i] <= 0 {
-			return interpreter.Null(), fmt.Errorf("stats.chiSquareTest: expected count %d must be positive, got %s", i, interpreter.DisplayFloat(exp[i]))
+			return runtime.Null(), fmt.Errorf("stats.chiSquareTest: expected count %d must be positive, got %s", i, runtime.DisplayFloat(exp[i]))
 		}
 		d := obs[i] - exp[i]
 		stat += d * d / exp[i]
 	}
 	if !isFinite(stat) {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareTest: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.chiSquareTest: input magnitudes overflow the computation")
 	}
 	df := float64(len(obs) - 1)
 	sf, ok := chiSquareSfStd(stat, df)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareTest: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.chiSquareTest: p-value did not converge")
 	}
 	return testVal(stat, df, 0, clamp01(sf)), nil
 }
 
 // --- F-test for equality of variances ---
 
-func fTestFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fTestFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.fTest expects 2 arguments (a, b), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.fTest expects 2 arguments (a, b), got %d", len(args))
 	}
 	_, a, err := numbers("fTest", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, b, err := numbers("fTest", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(a) < 2 || len(b) < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.fTest: each sample needs at least 2 observations")
+		return runtime.Null(), fmt.Errorf("stats.fTest: each sample needs at least 2 observations")
 	}
 	va, vb := sampleVarOf(a), sampleVarOf(b)
 	if !isFinite(va) || !isFinite(vb) {
-		return interpreter.Null(), fmt.Errorf("stats.fTest: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.fTest: input magnitudes overflow the computation")
 	}
 	if va == 0 || vb == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.fTest: a sample has zero variance")
+		return runtime.Null(), fmt.Errorf("stats.fTest: a sample has zero variance")
 	}
 	f := va / vb
 	if !isFinite(f) {
-		return interpreter.Null(), fmt.Errorf("stats.fTest: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.fTest: input magnitudes overflow the computation")
 	}
 	df1, df2 := float64(len(a)-1), float64(len(b)-1)
 	cdf, ok := fCdfStd(f, df1, df2)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.fTest: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.fTest: p-value did not converge")
 	}
 	// Two-sided: twice the smaller tail. The upper tail comes straight from
 	// fSfStd (not 1 - cdf), so when f is large the small tail keeps its precision.
 	sf, ok := fSfStd(f, df1, df2)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.fTest: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.fTest: p-value did not converge")
 	}
 	p := 2 * math.Min(cdf, sf)
 	return testVal(f, df1, df2, clamp01(p)), nil
@@ -451,23 +443,23 @@ func fTestFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 
 // --- One-way ANOVA ---
 
-func anovaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func anovaFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("stats.anova expects 1 argument (list of groups), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.anova expects 1 argument (list of groups), got %d", len(args))
 	}
 	groups, err := matrixArg("anova", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	k := len(groups)
 	if k < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.anova: need at least 2 groups, got %d", k)
+		return runtime.Null(), fmt.Errorf("stats.anova: need at least 2 groups, got %d", k)
 	}
 	var total int
 	var grandSum float64
 	for i, g := range groups {
 		if len(g) < 1 {
-			return interpreter.Null(), fmt.Errorf("stats.anova: group %d is empty", i)
+			return runtime.Null(), fmt.Errorf("stats.anova: group %d is empty", i)
 		}
 		total += len(g)
 		for _, v := range g {
@@ -475,7 +467,7 @@ func anovaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 		}
 	}
 	if total <= k {
-		return interpreter.Null(), fmt.Errorf("stats.anova: need more observations than groups (%d obs, %d groups)", total, k)
+		return runtime.Null(), fmt.Errorf("stats.anova: need more observations than groups (%d obs, %d groups)", total, k)
 	}
 	grand := grandSum / float64(total)
 	var ssb, ssw float64
@@ -488,42 +480,42 @@ func anovaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 	}
 	df1, df2 := float64(k-1), float64(total-k)
 	if !isFinite(ssb) || !isFinite(ssw) {
-		return interpreter.Null(), fmt.Errorf("stats.anova: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.anova: input magnitudes overflow the computation")
 	}
 	if ssw == 0 {
-		return interpreter.Null(), fmt.Errorf("stats.anova: zero within-group variance (F is undefined)")
+		return runtime.Null(), fmt.Errorf("stats.anova: zero within-group variance (F is undefined)")
 	}
 	f := (ssb / df1) / (ssw / df2)
 	if !isFinite(f) {
-		return interpreter.Null(), fmt.Errorf("stats.anova: input magnitudes overflow the computation")
+		return runtime.Null(), fmt.Errorf("stats.anova: input magnitudes overflow the computation")
 	}
 	sf, ok := fSfStd(f, df1, df2)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.anova: p-value did not converge")
+		return runtime.Null(), fmt.Errorf("stats.anova: p-value did not converge")
 	}
 	return testVal(f, df1, df2, clamp01(sf)), nil
 }
 
 // --- Histogram (NumPy-style edges) ---
 
-func histogramFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func histogramFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("stats.histogram expects 2 arguments (data, binEdges), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("stats.histogram expects 2 arguments (data, binEdges), got %d", len(args))
 	}
 	_, data, err := numbers("histogram", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, edges, err := numbers("histogram", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(edges) < 2 {
-		return interpreter.Null(), fmt.Errorf("stats.histogram: need at least 2 bin edges, got %d", len(edges))
+		return runtime.Null(), fmt.Errorf("stats.histogram: need at least 2 bin edges, got %d", len(edges))
 	}
 	for i := 1; i < len(edges); i++ {
 		if edges[i] <= edges[i-1] {
-			return interpreter.Null(), fmt.Errorf("stats.histogram: bin edges must be strictly ascending (edge %d)", i)
+			return runtime.Null(), fmt.Errorf("stats.histogram: bin edges must be strictly ascending (edge %d)", i)
 		}
 	}
 	nbins := len(edges) - 1
@@ -542,9 +534,9 @@ func histogramFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 		}
 		counts[b]++
 	}
-	out := make([]interpreter.Value, nbins)
+	out := make([]runtime.Value, nbins)
 	for i, c := range counts {
-		out[i] = interpreter.IntVal(c)
+		out[i] = runtime.IntVal(c)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
 }

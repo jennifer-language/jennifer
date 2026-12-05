@@ -12,7 +12,7 @@ import (
 	stdos "os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"syscall"
@@ -20,9 +20,9 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // procWaitDelay bounds how long cmd.Wait waits for a child's stdout / stderr
@@ -41,11 +41,11 @@ const procWaitDelay = 500 * time.Millisecond
 // like "files setting not implemented". The pre-check turns that
 // into a friendly Jennifer-level error pointing at the build choice.
 func execSupported() bool {
-	return runtime.Compiler != "tinygo"
+	return goruntime.Compiler != "tinygo"
 }
 
 func execUnsupportedErr(fnName string) error {
-	return fmt.Errorf("%s: external-program execution is not supported by `jennifer-tiny` (TinyGo build; compiler=%s); use the default `jennifer` binary (`make build` produces both, or `make build-go` for just the Go binary)", fnName, runtime.Compiler)
+	return fmt.Errorf("%s: external-program execution is not supported by `jennifer-tiny` (TinyGo build; compiler=%s); use the default `jennifer` binary (`make build` produces both, or `make build-go` for just the Go binary)", fnName, goruntime.Compiler)
 }
 
 // processState holds the Go-side state for an `os.spawn`'d child.
@@ -150,8 +150,8 @@ const maxProcHandles = 4096
 // argvFromList unwraps a Jennifer `list of string` into a Go []string.
 // Empty list and non-list values produce a typed error tagged with
 // the caller's function name (`os.run` / `os.spawn`).
-func argvFromList(fnName string, v interpreter.Value) ([]string, error) {
-	if v.Kind != interpreter.KindList {
+func argvFromList(fnName string, v runtime.Value) ([]string, error) {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("%s: argv must be a list of string, got %s", fnName, v.Kind)
 	}
 	if len(v.List()) == 0 {
@@ -159,7 +159,7 @@ func argvFromList(fnName string, v interpreter.Value) ([]string, error) {
 	}
 	out := make([]string, len(v.List()))
 	for i, elem := range v.List() {
-		if elem.Kind != interpreter.KindString {
+		if elem.Kind != runtime.KindString {
 			return nil, fmt.Errorf("%s: argv[%d] must be string, got %s", fnName, i, elem.Kind)
 		}
 		out[i] = elem.Str()
@@ -172,17 +172,17 @@ func argvFromList(fnName string, v interpreter.Value) ([]string, error) {
 // `os.wait` (waiting on a `spawn`'d handle). Captured output that is not valid
 // UTF-8 is a data error (kind dataKind) naming fnName, the stream and the byte offset; binary
 // output is read with os.runBytes / waitBytes.
-func makeResult(fnName string, exitCode int64, stdout, stderr string) (interpreter.Value, error) {
+func makeResult(fnName string, exitCode int64, stdout, stderr string) (runtime.Value, error) {
 	if err := dataerr.Wrap(dataKind, limits.CheckUTF8(fnName+": stdout", stdout)); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := dataerr.Wrap(dataKind, limits.CheckUTF8(fnName+": stderr", stderr)); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.NamespacedStructVal("os", "Result", []interpreter.StructField{
-		{Name: "exitCode", Value: interpreter.IntVal(exitCode)},
-		{Name: "stdout", Value: interpreter.StringVal(stdout)},
-		{Name: "stderr", Value: interpreter.StringVal(stderr)},
+	return runtime.NamespacedStructVal("os", "Result", []runtime.StructField{
+		{Name: "exitCode", Value: runtime.IntVal(exitCode)},
+		{Name: "stdout", Value: runtime.StringVal(stdout)},
+		{Name: "stderr", Value: runtime.StringVal(stderr)},
 	}), nil
 }
 
@@ -190,19 +190,19 @@ func makeResult(fnName string, exitCode int64, stdout, stderr string) (interpret
 // truncated}` Value for os.runBytes / waitBytes: the captured bytes as
 // written, no UTF-8 check and no truncation marker; truncated reports that the
 // 16 MiB cap cut either stream.
-func makeBytesResult(exitCode int64, stdout, stderr string, truncated bool) interpreter.Value {
-	return interpreter.NamespacedStructVal("os", "BytesResult", []interpreter.StructField{
-		{Name: "exitCode", Value: interpreter.IntVal(exitCode)},
-		{Name: "stdout", Value: interpreter.BytesVal([]byte(stdout))},
-		{Name: "stderr", Value: interpreter.BytesVal([]byte(stderr))},
-		{Name: "truncated", Value: interpreter.BoolVal(truncated)},
+func makeBytesResult(exitCode int64, stdout, stderr string, truncated bool) runtime.Value {
+	return runtime.NamespacedStructVal("os", "BytesResult", []runtime.StructField{
+		{Name: "exitCode", Value: runtime.IntVal(exitCode)},
+		{Name: "stdout", Value: runtime.BytesVal([]byte(stdout))},
+		{Name: "stderr", Value: runtime.BytesVal([]byte(stderr))},
+		{Name: "truncated", Value: runtime.BoolVal(truncated)},
 	})
 }
 
 // captureResult builds the result of fnName from captured streams: an
 // os.BytesResult when asBytes, else an os.Result (UTF-8 checked, marked when
 // truncated).
-func captureResult(fnName string, asBytes bool, exitCode int64, out, errOut string, outTrunc, errTrunc bool) (interpreter.Value, error) {
+func captureResult(fnName string, asBytes bool, exitCode int64, out, errOut string, outTrunc, errTrunc bool) (runtime.Value, error) {
 	if asBytes {
 		return makeBytesResult(exitCode, out, errOut, outTrunc || errTrunc), nil
 	}
@@ -214,10 +214,10 @@ func captureResult(fnName string, asBytes bool, exitCode int64, out, errOut stri
 // release); `pid` is the real OS process id (for logging, `ps`, `/proc`, or an
 // out-of-band signal). They are distinct on purpose: the OS recycles a pid once
 // the child is reaped, so the registry must key on the stable handle, not the pid.
-func makeProcess(handle, pid int64) interpreter.Value {
-	return interpreter.NamespacedStructVal("os", "Process", []interpreter.StructField{
-		{Name: "handle", Value: interpreter.IntVal(handle)},
-		{Name: "pid", Value: interpreter.IntVal(pid)},
+func makeProcess(handle, pid int64) runtime.Value {
+	return runtime.NamespacedStructVal("os", "Process", []runtime.StructField{
+		{Name: "handle", Value: runtime.IntVal(handle)},
+		{Name: "pid", Value: runtime.IntVal(pid)},
 	})
 }
 
@@ -226,13 +226,13 @@ func makeProcess(handle, pid int64) interpreter.Value {
 // typed runtime error; a missing field is an internal error (the struct was built
 // outside this library). The OS pid field is informational only and is not used
 // here (the handle, not the recyclable pid, identifies the child).
-func extractHandle(fnName string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != "os" || v.StructName() != "Process" {
+func extractHandle(fnName string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != "os" || v.StructName() != "Process" {
 		return 0, fmt.Errorf("%s: argument must be an os.Process, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "handle" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: os.Process.handle is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -244,11 +244,11 @@ func extractHandle(fnName string, v interpreter.Value) (int64, error) {
 // stdinBytes extracts the optional `stdin` argument to os.run: a string or
 // bytes value, fed to the child's standard input (which is then closed, so the
 // child sees EOF). Any other kind is a typed runtime error.
-func stdinBytes(fnName string, v interpreter.Value) ([]byte, error) {
+func stdinBytes(fnName string, v runtime.Value) ([]byte, error) {
 	switch v.Kind {
-	case interpreter.KindString:
+	case runtime.KindString:
 		return []byte(v.Str()), nil
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		return v.Bytes(), nil
 	default:
 		return nil, fmt.Errorf("%s: stdin must be a string or bytes, got %s", fnName, v.Kind)
@@ -266,34 +266,34 @@ func stdinBytes(fnName string, v interpreter.Value) ([]byte, error) {
 // bytes.Reader) and the output is drained into the capped buffers as the child
 // runs, so neither side blocks on a full pipe. Output stays capped at 16 MiB per
 // stream (capBuffer).
-func runFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func runFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return runCommand("os.run", args, false)
 }
 
 // runBytesFn implements `os.runBytes(argv[, stdin]) -> os.BytesResult`: os.run
 // with stdout and stderr returned as bytes (binary output, no UTF-8 check).
-func runBytesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func runBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return runCommand("os.runBytes", args, true)
 }
 
 // runCommand is os.run (asBytes false) and os.runBytes (asBytes true).
-func runCommand(fnName string, args []interpreter.Value, asBytes bool) (interpreter.Value, error) {
+func runCommand(fnName string, args []runtime.Value, asBytes bool) (runtime.Value, error) {
 	if !execSupported() {
-		return interpreter.Null(), execUnsupportedErr(fnName)
+		return runtime.Null(), execUnsupportedErr(fnName)
 	}
 	if len(args) < 1 || len(args) > 2 {
-		return interpreter.Null(), fmt.Errorf(
+		return runtime.Null(), fmt.Errorf(
 			"%s expects 1 argument (argv list) or 2 (argv, stdin), got %d", fnName, len(args))
 	}
 	argv, err := argvFromList(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	if len(args) == 2 {
 		in, serr := stdinBytes(fnName, args[1])
 		if serr != nil {
-			return interpreter.Null(), serr
+			return runtime.Null(), serr
 		}
 		cmd.Stdin = bytes.NewReader(in)
 	}
@@ -301,7 +301,7 @@ func runCommand(fnName string, args []interpreter.Value, asBytes bool) (interpre
 	cmd.Stdout = &outBuf
 	cmd.Stderr = &errBuf
 	cmd.WaitDelay = procWaitDelay
-	result := func(code int) (interpreter.Value, error) {
+	result := func(code int) (runtime.Value, error) {
 		return captureResult(fnName, asBytes, int64(code), outBuf.buf.String(), errBuf.buf.String(), outBuf.truncated, errBuf.truncated)
 	}
 	if err := cmd.Run(); err != nil {
@@ -316,7 +316,7 @@ func runCommand(fnName string, args []interpreter.Value, asBytes bool) (interpre
 		if cmd.ProcessState != nil && errors.Is(err, exec.ErrWaitDelay) {
 			return result(exitCode(cmd.ProcessState))
 		}
-		return interpreter.Null(), fmt.Errorf("%s: %v", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fnName, err)
 	}
 	return result(exitCode(cmd.ProcessState))
 }
@@ -384,19 +384,19 @@ func sameSpawnFile(f *stdos.File, path string) bool {
 // background goroutine calls cmd.Wait() and records the result; `os.wait` /
 // `os.poll` consult it. An options argument is refused, naming os.spawnWith,
 // which takes the stream modes in an os.SpawnOptions.
-func spawnFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func spawnFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) == 2 {
-		return interpreter.Null(), errors.New("os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})")
+		return runtime.Null(), errors.New("os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})")
 	}
 	if !execSupported() {
-		return interpreter.Null(), execUnsupportedErr("os.spawn")
+		return runtime.Null(), execUnsupportedErr("os.spawn")
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.spawn expects 1 argument (argv list), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.spawn expects 1 argument (argv list), got %d", len(args))
 	}
 	argv, err := argvFromList("os.spawn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return spawnProcess("os.spawn", argv, spawnConfig{})
 }
@@ -419,37 +419,37 @@ type spawnConfig struct {
 // the process group in an options struct. The zero value captures both streams
 // and inherits the rest, so os.spawnWith(argv, os.SpawnOptions{}) is
 // os.spawn(argv).
-func spawnWithFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func spawnWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "os.spawnWith"
 	if !execSupported() {
-		return interpreter.Null(), execUnsupportedErr(fn)
+		return runtime.Null(), execUnsupportedErr(fn)
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (argv list, os.SpawnOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (argv list, os.SpawnOptions), got %d", fn, len(args))
 	}
 	argv, err := argvFromList(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o := args[1]
-	if o.Kind != interpreter.KindStruct || o.StructNS() != LibraryName || o.StructName() != "SpawnOptions" {
-		return interpreter.Null(), fmt.Errorf("%s: options must be an os.SpawnOptions, got %s", fn, o.Kind)
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "SpawnOptions" {
+		return runtime.Null(), fmt.Errorf("%s: options must be an os.SpawnOptions, got %s", fn, o.Kind)
 	}
 	cfg, err := spawnConfigFrom(fn, o)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return spawnProcess(fn, argv, cfg)
 }
 
 // spawnConfigFrom reads and validates an os.SpawnOptions value. A field left
 // out of the literal holds its zero value, which keeps os.spawn's behaviour.
-func spawnConfigFrom(fn string, o interpreter.Value) (spawnConfig, error) {
+func spawnConfigFrom(fn string, o runtime.Value) (spawnConfig, error) {
 	var cfg spawnConfig
 	for _, f := range o.Fields() {
 		switch f.Name {
 		case "stdout", "stderr", "dir":
-			if f.Value.Kind != interpreter.KindString {
+			if f.Value.Kind != runtime.KindString {
 				return cfg, fmt.Errorf("%s: os.SpawnOptions.%s must be string, got %s", fn, f.Name, f.Value.Kind)
 			}
 			switch f.Name {
@@ -461,7 +461,7 @@ func spawnConfigFrom(fn string, o interpreter.Value) (spawnConfig, error) {
 				cfg.dir = f.Value.Str()
 			}
 		case "cleanEnv", "group":
-			if f.Value.Kind != interpreter.KindBool {
+			if f.Value.Kind != runtime.KindBool {
 				return cfg, fmt.Errorf("%s: os.SpawnOptions.%s must be bool, got %s", fn, f.Name, f.Value.Kind)
 			}
 			if f.Name == "cleanEnv" {
@@ -489,17 +489,17 @@ func spawnConfigFrom(fn string, o interpreter.Value) (spawnConfig, error) {
 // spawnEnvPairs turns os.SpawnOptions.env into "KEY=value" pairs. A key must be
 // non-empty and hold no '=' or NUL; a value holds no NUL. Either would be cut or
 // misread by the OS, so it is an error, not a silent truncation.
-func spawnEnvPairs(fn string, m interpreter.Value) ([]string, error) {
-	if m.Kind == interpreter.KindNull {
+func spawnEnvPairs(fn string, m runtime.Value) ([]string, error) {
+	if m.Kind == runtime.KindNull {
 		return nil, nil
 	}
-	if m.Kind != interpreter.KindMap {
+	if m.Kind != runtime.KindMap {
 		return nil, fmt.Errorf("%s: os.SpawnOptions.env must be a map of string to string, got %s", fn, m.Kind)
 	}
 	entries := m.Map()
 	out := make([]string, 0, len(entries))
 	for _, e := range entries {
-		if e.Key.Kind != interpreter.KindString || e.Value.Kind != interpreter.KindString {
+		if e.Key.Kind != runtime.KindString || e.Value.Kind != runtime.KindString {
 			return nil, fmt.Errorf("%s: os.SpawnOptions.env must be a map of string to string, got a %s key with a %s value", fn, e.Key.Kind, e.Value.Kind)
 		}
 		k, v := e.Key.Str(), e.Value.Str()
@@ -519,7 +519,7 @@ func spawnEnvPairs(fn string, m interpreter.Value) ([]string, error) {
 // spawnProcess starts argv as cfg says and registers the handle. Everything that
 // can be checked is checked before a redirect file is created, so a bad dir
 // leaves no empty log file behind.
-func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value, error) {
+func spawnProcess(fn string, argv []string, cfg spawnConfig) (runtime.Value, error) {
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.WaitDelay = procWaitDelay
 	state := &processState{cmd: cmd, done: make(chan struct{}), group: cfg.group}
@@ -527,11 +527,11 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 		info, serr := stdos.Stat(cfg.dir)
 		switch {
 		case errors.Is(serr, stdos.ErrNotExist):
-			return interpreter.Null(), fmt.Errorf("%s: dir %q does not exist", fn, cfg.dir)
+			return runtime.Null(), fmt.Errorf("%s: dir %q does not exist", fn, cfg.dir)
 		case serr != nil:
-			return interpreter.Null(), fmt.Errorf("%s: dir %q: %v", fn, cfg.dir, serr)
+			return runtime.Null(), fmt.Errorf("%s: dir %q: %v", fn, cfg.dir, serr)
 		case !info.IsDir():
-			return interpreter.Null(), fmt.Errorf("%s: dir %q is not a directory", fn, cfg.dir)
+			return runtime.Null(), fmt.Errorf("%s: dir %q is not a directory", fn, cfg.dir)
 		}
 		cmd.Dir = cfg.dir
 	}
@@ -546,7 +546,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 	}
 	if cfg.group {
 		if err := setProcessGroup(cmd); err != nil {
-			return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+			return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 		}
 	}
 	outMode, errMode := cfg.outMode, cfg.errMode
@@ -555,7 +555,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 	// close any file already opened for the other stream, so no fd leaks.
 	outW, outBuf, outFile, err := resolveSpawnStream(fn, "stdout", outMode, stdos.Stdout)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var errW io.Writer
 	var errBuf *capBuffer
@@ -569,7 +569,7 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 			if outFile != nil {
 				_ = outFile.Close()
 			}
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	}
 	cmd.Stdout, cmd.Stderr = outW, errW
@@ -585,11 +585,11 @@ func spawnProcess(fn string, argv []string, cfg spawnConfig) (interpreter.Value,
 	handlesMu.Unlock()
 	if tooMany {
 		closeSpawnFiles(outFile, errFile)
-		return interpreter.Null(), limits.Capf("%s: too many unreleased process handles (limit %d); os.release each handle once its result is read (os.wait keeps it)", fn, maxProcHandles)
+		return runtime.Null(), limits.Capf("%s: too many unreleased process handles (limit %d); os.release each handle once its result is read (os.wait keeps it)", fn, maxProcHandles)
 	}
 	if err := cmd.Start(); err != nil {
 		closeSpawnFiles(outFile, errFile)
-		return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
 	// The real OS pid, captured now (cmd.Process is set once Start succeeds). It is
 	// informational only; os.wait / poll / kill / release use the registry handle.
@@ -650,27 +650,27 @@ func closeSpawnFiles(files ...*stdos.File) {
 // process terminates, then returns the captured streams and exit
 // code. Subsequent calls on the same handle return the same result
 // (idempotent).
-func waitFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	return waitProcess(interpreter.BuiltinCtx{}, "os.wait", args, false, false)
+func waitFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return waitProcess(runtime.BuiltinCtx{}, "os.wait", args, false, false)
 }
 
 // waitBytesFn implements `os.waitBytes(p) -> os.BytesResult`: os.wait with
 // the captured streams as bytes. Either form may read the same handle.
-func waitBytesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	return waitProcess(interpreter.BuiltinCtx{}, "os.waitBytes", args, true, false)
+func waitBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return waitProcess(runtime.BuiltinCtx{}, "os.waitBytes", args, true, false)
 }
 
 // waitTimeoutFn implements `os.waitTimeout(p, ms) -> os.Result`: os.wait
 // bounded by a millisecond deadline. When the process has not exited in time
 // it throws kind "timeout" and leaves the process running; a later wait (or
 // os.kill) still works. ms 0 polls. task.cancel wakes it with "task cancelled".
-func waitTimeoutFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func waitTimeoutFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return waitProcess(ctx, "os.waitTimeout", args, false, true)
 }
 
 // waitBytesTimeoutFn implements `os.waitBytesTimeout(p, ms) ->
 // os.BytesResult`: os.waitTimeout with the captured streams as bytes.
-func waitBytesTimeoutFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func waitBytesTimeoutFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return waitProcess(ctx, "os.waitBytesTimeout", args, true, true)
 }
 
@@ -679,36 +679,36 @@ const maxTimeoutMillis = int64(math.MaxInt64) / int64(time.Millisecond)
 
 // waitProcess is os.wait / os.waitBytes and, with bounded, their xTimeout
 // forms, which take a second argument ms (0 to maxTimeoutMillis; 0 polls).
-func waitProcess(ctx interpreter.BuiltinCtx, fnName string, args []interpreter.Value, asBytes, bounded bool) (interpreter.Value, error) {
+func waitProcess(ctx runtime.BuiltinCtx, fnName string, args []runtime.Value, asBytes, bounded bool) (runtime.Value, error) {
 	if !bounded && len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (process handle), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (process handle), got %d", fnName, len(args))
 	}
 	if bounded && len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (process handle, ms), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (process handle, ms), got %d", fnName, len(args))
 	}
 	handle, err := extractHandle(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var ms int64
 	if bounded {
-		if args[1].Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("%s: ms must be int, got %s", fnName, args[1].Kind)
+		if args[1].Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("%s: ms must be int, got %s", fnName, args[1].Kind)
 		}
 		ms = args[1].Int()
 		if ms < 0 || ms > maxTimeoutMillis {
-			return interpreter.Null(), fmt.Errorf("%s: ms must be 0 to %d, got %d", fnName, maxTimeoutMillis, ms)
+			return runtime.Null(), fmt.Errorf("%s: ms must be 0 to %d, got %d", fnName, maxTimeoutMillis, ms)
 		}
 	}
 	handlesMu.Lock()
 	state, ok := handles[handle]
 	handlesMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("%s: unknown process handle (%d): already released, or never spawned", fnName, handle))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("%s: unknown process handle (%d): already released, or never spawned", fnName, handle))
 	}
 	if bounded {
 		if err := awaitExit(ctx, fnName, state, ms); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	} else {
 		<-state.done
@@ -721,7 +721,7 @@ func waitProcess(ctx interpreter.BuiltinCtx, fnName string, args []interpreter.V
 	handlesMu.Unlock()
 	if werr != nil {
 		if _, isExit := werr.(*exec.ExitError); !isExit {
-			return interpreter.Null(), fmt.Errorf("%s: process did not complete cleanly: %v", fnName, werr)
+			return runtime.Null(), fmt.Errorf("%s: process did not complete cleanly: %v", fnName, werr)
 		}
 	}
 	// The reaper has drained the buffers into outRaw / errRaw by the time
@@ -735,7 +735,7 @@ func waitProcess(ctx interpreter.BuiltinCtx, fnName string, args []interpreter.V
 // "timeout" error when ms pass first (the process keeps running), "task
 // cancelled" when task.cancel fires first. An exited process wins over a ready
 // timer or cancel, so ms 0 on a finished process always returns it.
-func awaitExit(ctx interpreter.BuiltinCtx, fnName string, state *processState, ms int64) error {
+func awaitExit(ctx runtime.BuiltinCtx, fnName string, state *processState, ms int64) error {
 	select {
 	case <-state.done:
 		return nil
@@ -753,14 +753,14 @@ func awaitExit(ctx interpreter.BuiltinCtx, fnName string, state *processState, m
 			return nil
 		default:
 		}
-		return interpreter.ErrTaskCancelled()
+		return runtime.ErrTaskCancelled()
 	}
 	select {
 	case <-state.done:
 		return nil
 	default:
 	}
-	return interpreter.KindedError("timeout", fmt.Sprintf("%s: the process did not exit within %d ms", fnName, ms))
+	return runtime.KindedError("timeout", fmt.Sprintf("%s: the process did not exit within %d ms", fnName, ms))
 }
 
 // releaseFn implements `os.release(p) -> bool`. Drops the process handle from
@@ -768,51 +768,51 @@ func awaitExit(ctx interpreter.BuiltinCtx, fnName string, state *processState, m
 // (os.wait / os.poll true); releasing a live handle is an error. Returns
 // whether the handle existed. A server spawning a child per job calls this once
 // it has read the result, so the registry does not grow without bound.
-func releaseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func releaseFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.release expects 1 argument (process handle), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.release expects 1 argument (process handle), got %d", len(args))
 	}
 	handle, err := extractHandle("os.release", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	handlesMu.Lock()
 	defer handlesMu.Unlock()
 	state, ok := handles[handle]
 	if !ok {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	select {
 	case <-state.done:
 		delete(handles, handle)
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	default:
-		return interpreter.Null(), fmt.Errorf("os.release: process is still running (wait or kill it first)")
+		return runtime.Null(), fmt.Errorf("os.release: process is still running (wait or kill it first)")
 	}
 }
 
 // pollFn implements `os.poll(p) -> bool`. Pure predicate, no side
 // effects: true if and only if a following `os.wait` would return
 // immediately.
-func pollFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func pollFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.poll expects 1 argument (process handle), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.poll expects 1 argument (process handle), got %d", len(args))
 	}
 	handle, err := extractHandle("os.poll", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	handlesMu.Lock()
 	state, ok := handles[handle]
 	handlesMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("os.poll: unknown process handle (%d): already released, or never spawned", handle))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("os.poll: unknown process handle (%d): already released, or never spawned", handle))
 	}
 	select {
 	case <-state.done:
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	default:
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 }
 
@@ -820,31 +820,31 @@ func pollFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 // child that leads a process group; it is os.signal(p, "term") for a child
 // spawned without group. A subsequent `os.wait` returns whatever the OS reports
 // for the terminated process.
-func killFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func killFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.kill expects 1 argument (process handle), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.kill expects 1 argument (process handle), got %d", len(args))
 	}
 	handle, err := extractHandle("os.kill", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	handlesMu.Lock()
 	state, ok := handles[handle]
 	handlesMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("os.kill: unknown process handle (%d): already released, or never spawned", handle))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("os.kill: unknown process handle (%d): already released, or never spawned", handle))
 	}
 	if state.cmd.Process == nil {
-		return interpreter.Null(), fmt.Errorf("os.kill: process has no live OS handle")
+		return runtime.Null(), fmt.Errorf("os.kill: process has no live OS handle")
 	}
 	if err := terminateProcess(state.cmd.Process); err != nil {
 		// "process already finished" is a benign race - the wait
 		// goroutine just hasn't recorded yet. Surface as a no-op.
 		if err != stdos.ErrProcessDone {
-			return interpreter.Null(), fmt.Errorf("os.kill: %v", err)
+			return runtime.Null(), fmt.Errorf("os.kill: %v", err)
 		}
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // sendSignalNames are the names os.signal accepts, in the lowercase,
@@ -859,20 +859,20 @@ var sendSignalNames = []string{"term", "kill", "int", "hup", "quit", "usr1", "us
 // and that is no error. A group is signalled even after its leader exited,
 // since other members keep the group alive; a group with no member left is no
 // error either.
-func signalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func signalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "os.signal"
 	if !execSupported() {
-		return interpreter.Null(), execUnsupportedErr(fn)
+		return runtime.Null(), execUnsupportedErr(fn)
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (os.Process, signal name), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (os.Process, signal name), got %d", fn, len(args))
 	}
 	handle, err := extractHandle(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: signal name must be string, got %s", fn, args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: signal name must be string, got %s", fn, args[1].Kind)
 	}
 	name := args[1].Str()
 	known := false
@@ -880,36 +880,36 @@ func signalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 		known = known || n == name
 	}
 	if !known {
-		return interpreter.Null(), fmt.Errorf("%s: unknown signal %q; known: \"%s\"", fn, name, strings.Join(sendSignalNames, `", "`))
+		return runtime.Null(), fmt.Errorf("%s: unknown signal %q; known: \"%s\"", fn, name, strings.Join(sendSignalNames, `", "`))
 	}
 	handlesMu.Lock()
 	state, ok := handles[handle]
 	handlesMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("%s: unknown process handle (%d): already released, or never spawned", fn, handle))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("%s: unknown process handle (%d): already released, or never spawned", fn, handle))
 	}
 	if state.group {
 		if err := signalGroup(state.pid, name); err != nil {
-			return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+			return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 		}
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	select {
 	case <-state.done:
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	default:
 	}
 	if err := signalChild(state.cmd.Process, name); err != nil && !errors.Is(err, stdos.ErrProcessDone) {
-		return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // terminateProcess asks a child to stop, portably. On Unix it sends SIGTERM;
 // on Windows, which supports only Kill/Interrupt through Process.Signal, it
 // falls back to Process.Kill so os.kill isn't a silent no-op.
 func terminateProcess(p *stdos.Process) error {
-	if runtime.GOOS == "windows" {
+	if goruntime.GOOS == "windows" {
 		return p.Kill()
 	}
 	return p.Signal(syscall.SIGTERM)

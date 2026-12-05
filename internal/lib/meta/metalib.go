@@ -25,24 +25,24 @@ package metalib
 
 import (
 	"fmt"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/capabilities"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
 
 // capabilitiesConstant builds the `meta.CAPABILITIES` list-of-string value from the
 // build's capability set.
-func capabilitiesConstant() interpreter.Value {
+func capabilitiesConstant() runtime.Value {
 	caps := capabilities.All()
-	data := make([]interpreter.Value, len(caps))
+	data := make([]runtime.Value, len(caps))
 	for i, c := range caps {
-		data[i] = interpreter.StringVal(c)
+		data[i] = runtime.StringVal(c)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), data)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), data)
 }
 
 // LibraryName is the Jennifer name programs `use` to enable these
@@ -62,10 +62,10 @@ var sysmoddir string
 func SetSysmoddir(dir string) { sysmoddir = dir }
 
 // Install registers the meta library's constants and reflection helpers.
-func Install(in *interpreter.Interpreter) {
-	in.RegisterNamespacedConst(LibraryName, "VERSION", interpreter.StringVal(version.Version))
-	in.RegisterNamespacedConst(LibraryName, "BUILD", interpreter.StringVal(buildTag()))
-	in.RegisterNamespacedConst(LibraryName, "SYSMODDIR", interpreter.StringVal(sysmoddir))
+func Install(in runtime.Registry) {
+	in.RegisterNamespacedConst(LibraryName, "VERSION", runtime.StringVal(version.Version))
+	in.RegisterNamespacedConst(LibraryName, "BUILD", runtime.StringVal(buildTag()))
+	in.RegisterNamespacedConst(LibraryName, "SYSMODDIR", runtime.StringVal(sysmoddir))
 
 	// Host capabilities this interpreter was built with (the same set the
 	// `# pragma-jennifer-capability:` header is checked against): `net`, `exec`,
@@ -73,19 +73,31 @@ func Install(in *interpreter.Interpreter) {
 	// `meta.hasCapability(name)` lets a script branch on one and throws on a
 	// name no build knows.
 	in.RegisterNamespacedConst(LibraryName, "CAPABILITIES", capabilitiesConstant())
-	in.RegisterNamespaced(LibraryName, "hasCapability", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("meta.hasCapability expects 1 argument (name), got %d", len(args))
+
+	// call / defined / callMain / definedMain resolve names in the program
+	// the library is installed on, also when one is passed as a value and
+	// called from another program's code (a module's lists.map). A registry
+	// that is no engine (a bare test) falls back to the caller's.
+	host, _ := in.(runtime.Host)
+	on := func(ctx runtime.BuiltinCtx) runtime.BuiltinCtx {
+		if host != nil {
+			ctx.Host = host
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("meta.hasCapability: name must be string, got %s", args[0].Kind)
+		return ctx
+	}
+	in.RegisterNamespaced(LibraryName, "hasCapability", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 1 {
+			return runtime.Null(), fmt.Errorf("meta.hasCapability expects 1 argument (name), got %d", len(args))
+		}
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("meta.hasCapability: name must be string, got %s", args[0].Kind)
 		}
 		// An unknown name is a typo, not a capability this build lacks.
 		if !capabilities.Known(args[0].Str()) {
-			return interpreter.Null(), fmt.Errorf("meta.hasCapability: unknown capability %q (known: %s)",
+			return runtime.Null(), fmt.Errorf("meta.hasCapability: unknown capability %q (known: %s)",
 				args[0].Str(), strings.Join(capabilities.KnownNames(), ", "))
 		}
-		return interpreter.BoolVal(capabilities.Has(args[0].Str())), nil
+		return runtime.BoolVal(capabilities.Has(args[0].Str())), nil
 	})
 
 	// Dynamic dispatch: invoke a top-level user method by a runtime string
@@ -94,30 +106,33 @@ func Install(in *interpreter.Interpreter) {
 	// and calls it here. Unlike `testing.run`, it does not catch `exit`: dispatch
 	// is transparent, so a runtime error or thrown Error propagates to the
 	// caller (catchable with `try` / `catch`) and `exit` ends the program.
-	in.RegisterNamespaced(LibraryName, "call", func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "call", func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) < 1 {
-			return interpreter.Null(), fmt.Errorf("meta.call expects at least 1 argument (name[, args...]), got 0")
+			return runtime.Null(), fmt.Errorf("meta.call expects at least 1 argument (name[, args...]), got 0")
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("meta.call: name must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("meta.call: name must be string, got %s", args[0].Kind)
 		}
 		// Thread the caller's call-depth counter and global frame (ctx handles
 		// both) so recursion that bounces through meta.call still trips the
 		// catchable guard, and a meta.call inside a spawn body resolves against
 		// that goroutine's snapshot rather than the live globals.
+		if host != nil {
+			return host.CallNamed(ctx, args[0].Str(), args[1:])
+		}
 		return ctx.CallByName(args[0].Str(), args[1:]...)
 	})
 
 	// meta.defined(name) reports whether a top-level user method exists, so a
 	// dispatcher can validate a handler name at registration time.
-	in.RegisterNamespaced(LibraryName, "defined", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "defined", func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("meta.defined expects 1 argument (name), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("meta.defined expects 1 argument (name), got %d", len(args))
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("meta.defined: name must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("meta.defined: name must be string, got %s", args[0].Kind)
 		}
-		return interpreter.BoolVal(in.HasMethod(args[0].Str())), nil
+		return runtime.BoolVal(on(ctx).HasMethod(args[0].Str())), nil
 	})
 
 	// meta.callMain / meta.definedMain are the module-to-entry-program siblings
@@ -128,27 +143,27 @@ func Install(in *interpreter.Interpreter) {
 	// that boundary - this is the one explicit way to do so. Called from the
 	// entry program itself, `main` and the plain forms coincide (the entry
 	// program is its own host).
-	in.RegisterNamespaced(LibraryName, "callMain", func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "callMain", func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) < 1 {
-			return interpreter.Null(), fmt.Errorf("meta.callMain expects at least 1 argument (name[, args...]), got 0")
+			return runtime.Null(), fmt.Errorf("meta.callMain expects at least 1 argument (name[, args...]), got 0")
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("meta.callMain: name must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("meta.callMain: name must be string, got %s", args[0].Kind)
 		}
 		// Thread the caller's call-depth counter (see meta.call) so a handler
 		// dispatched into the host keeps accumulating depth on the caller's
 		// goroutine-local counter and stays catchable under recursion.
-		return in.CallHostWithDepth(args[0].Str(), ctx.Depth, args[1:]...)
+		return on(ctx).CallHost(args[0].Str(), args[1:]...)
 	})
 
-	in.RegisterNamespaced(LibraryName, "definedMain", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "definedMain", func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("meta.definedMain expects 1 argument (name), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("meta.definedMain expects 1 argument (name), got %d", len(args))
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("meta.definedMain: name must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("meta.definedMain: name must be string, got %s", args[0].Kind)
 		}
-		return interpreter.BoolVal(in.Host().HasMethod(args[0].Str())), nil
+		return runtime.BoolVal(on(ctx).HostHasMethod(args[0].Str())), nil
 	})
 }
 
@@ -159,12 +174,12 @@ func Install(in *interpreter.Interpreter) {
 // compiler identifier. Any other value is passed through so future
 // alternative compilers (gccgo, etc.) appear honestly.
 func buildTag() string {
-	switch runtime.Compiler {
+	switch goruntime.Compiler {
 	case "tinygo":
 		return "tinygo"
 	case "gc":
 		return "go"
 	default:
-		return runtime.Compiler
+		return goruntime.Compiler
 	}
 }

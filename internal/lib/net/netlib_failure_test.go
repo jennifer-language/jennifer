@@ -15,7 +15,7 @@ import (
 	"syscall"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestFailureClassifiesSocketErrors pins failure's mapping of a Go socket error
@@ -24,7 +24,7 @@ import (
 // any other socket error is a net.NetError (kind "net") with the OS text and a
 // reason; a malformed address stays an unclassified runtime error.
 func TestFailureClassifiesSocketErrors(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{File: "f.j", Line: 3, Col: 5}
+	ctx := runtime.BuiltinCtx{File: "f.j", Line: 3, Col: 5}
 	sysErr := func(op string, errno syscall.Errno) error {
 		return &stdnet.OpError{Op: op, Net: "tcp", Err: os.NewSyscallError(op, errno)}
 	}
@@ -50,7 +50,7 @@ func TestFailureClassifiesSocketErrors(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := failure(ctx, "net.readBytes", c.op, c.err)
-		var sig *interpreter.ErrorSignal
+		var sig *runtime.ErrorSignal
 		if !errors.As(got, &sig) {
 			if c.kind != "" {
 				t.Errorf("%v: got %T %q, want a %q Error", c.err, got, got, c.kind)

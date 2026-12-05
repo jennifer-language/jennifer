@@ -4,20 +4,20 @@
 package compresslib
 
 import (
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // allocBytes reports the bytes allocated while fn runs.
 func allocBytes(fn func()) uint64 {
-	var before, after runtime.MemStats
-	runtime.GC()
-	runtime.ReadMemStats(&before)
+	var before, after goruntime.MemStats
+	goruntime.GC()
+	goruntime.ReadMemStats(&before)
 	fn()
-	runtime.ReadMemStats(&after)
+	goruntime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc
 }
 
@@ -25,16 +25,16 @@ func allocBytes(fn func()) uint64 {
 // to ~1 MiB, so the open-stream cap keeps leaked streams within MaxAllocBytes
 // (it was 4096, about 4 GB of compressors).
 func TestStreamCapBoundsMemory(t *testing.T) {
-	var opened []interpreter.Value
+	var opened []runtime.Value
 	defer func() {
 		for _, s := range opened {
-			_, _ = discardFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
+			_, _ = discardFn(runtime.BuiltinCtx{}, []runtime.Value{s})
 		}
 	}()
 	var err error
 	for i := 0; i <= maxStreams; i++ {
-		var s interpreter.Value
-		if s, err = streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("deflate"), str("fast")}); err != nil {
+		var s runtime.Value
+		if s, err = streamFn(runtime.BuiltinCtx{}, []runtime.Value{str("deflate"), str("fast")}); err != nil {
 			break
 		}
 		opened = append(opened, s)
@@ -51,8 +51,8 @@ func TestStreamCapBoundsMemory(t *testing.T) {
 // so a large result costs about one copy, not io.ReadAll's growth copies.
 func TestGzipUnpackPresized(t *testing.T) {
 	const size = 16 << 20
-	p := pack(t, str("gzip"), interpreter.BytesVal(make([]byte, size)))
-	var got interpreter.Value
+	p := pack(t, str("gzip"), runtime.BytesVal(make([]byte, size)))
+	var got runtime.Value
 	n := allocBytes(func() { got = unpack(t, str("gzip"), p) })
 	if len(got.Bytes()) != size {
 		t.Fatalf("unpacked %d bytes, want %d", len(got.Bytes()), size)
@@ -63,7 +63,7 @@ func TestGzipUnpackPresized(t *testing.T) {
 	// A forged trailer only sizes the buffer: the data still decides.
 	forged := append([]byte(nil), pack(t, str("gzip"), b("short")).Bytes()...)
 	forged[len(forged)-4], forged[len(forged)-3] = 0xff, 0xff
-	if _, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), interpreter.BytesVal(forged)}); err == nil {
+	if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), runtime.BytesVal(forged)}); err == nil {
 		t.Error("gzip with a forged size trailer: want gzip's size-mismatch error")
 	}
 }

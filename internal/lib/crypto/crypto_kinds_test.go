@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: input data found bad (a ciphertext that does not open, a malformed
@@ -21,9 +21,9 @@ import (
 // reached cap stays "limit", and misuse (a wrong argument, an unknown name, a
 // key or nonce of the wrong length or type) stays "runtime" ("").
 func TestErrorKinds(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	s, b := opStr, opBytes
-	call := func(fn opFn, args ...interpreter.Value) func() error {
+	call := func(fn opFn, args ...runtime.Value) func() error {
 		return func() error { _, err := fn(ctx, args); return err }
 	}
 	key32, nonce12, iv16 := make([]byte, 32), make([]byte, 12), make([]byte, 16)
@@ -56,7 +56,7 @@ func TestErrorKinds(t *testing.T) {
 		{"decrypt short box", call(decryptFn, s("chacha20-poly1305"), b([]byte{1}), b(key32), b(nonce12), b(nil)), "crypto"},
 		{"decrypt wrong aad", call(decryptFn, s("aes-gcm"), b(box), b(key32), b(nonce12), b([]byte("x"))), "crypto"},
 		{"blockDecrypt bad padding", call(blockDecryptFn, s("aes-cbc-pkcs7"), b(cbcPad), b(iv16), b(iv16)), "crypto"},
-		{"blockDecrypt empty pkcs7", call(blockDecryptFn, s("aes-ecb-pkcs7"), b(nil), b(iv16), interpreter.Null()), "crypto"},
+		{"blockDecrypt empty pkcs7", call(blockDecryptFn, s("aes-ecb-pkcs7"), b(nil), b(iv16), runtime.Null()), "crypto"},
 		{"blockDecrypt unaligned", call(blockDecryptFn, s("aes-cbc-nopad"), b([]byte{1, 2, 3}), b(iv16), b(iv16)), "crypto"},
 		{"sign ed25519 mismatched half", call(signFn, s("ed25519"), b(nil), b(edBad)), "crypto"},
 		{"publicKey ed25519 mismatched half", call(publicKeyFn, s("ed25519"), b(edBad)), "crypto"},
@@ -66,7 +66,7 @@ func TestErrorKinds(t *testing.T) {
 		{"sign rsa bad DER", call(signFn, s("rsa-pkcs1-sha256"), b(nil), b(notPEM)), "crypto"},
 		{"sign ecdsa bad DER", call(signFn, s("ecdsa-sha256"), b(nil), b(notPEM)), "crypto"},
 		{"jwkPublic bad DER", call(jwkPublicFn, b(notPEM)), "crypto"},
-		{"csr bad DER", call(csrFn, b(notPEM), interpreter.ListVal(parser.PrimitiveType(parser.TypeString), []interpreter.Value{s("a.example")})), "crypto"},
+		{"csr bad DER", call(csrFn, b(notPEM), runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{s("a.example")})), "crypto"},
 		{"unwrap rsa garbage", call(unwrapFn, s("rsa-oaep-sha256"), b(make([]byte, 256)), b(opField(rsa, "private"))), "crypto"},
 		{"unwrap sealedbox tampered", call(unwrapFn, s("nacl-sealedbox"), b(sealed), b(opField(x, "private"))), "crypto"},
 		{"unwrap sealedbox short", call(unwrapFn, s("nacl-sealedbox"), b([]byte{1}), b(opField(x, "private"))), "crypto"},
@@ -138,7 +138,7 @@ func TestMtweiOffCurveKind(t *testing.T) {
 	key := make([]byte, 33)
 	for i := 0; i < 64; i++ {
 		key[0] = byte(i)
-		_, err := mtweiClientKeyFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+		_, err := mtweiClientKeyFn(runtime.BuiltinCtx{}, []runtime.Value{
 			opBytes(make([]byte, 32)), opBytes(key), opBytes(make([]byte, 33)), opBytes(bytes.Repeat([]byte{1}, 32)),
 		})
 		if err != nil && strings.Contains(err.Error(), "not on the curve") {

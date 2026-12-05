@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func cat(parts ...[]byte) []byte {
@@ -21,7 +21,7 @@ func cat(parts ...[]byte) []byte {
 }
 
 func unpackErr(algo string, data []byte) error {
-	_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), interpreter.BytesVal(data)})
+	_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), runtime.BytesVal(data)})
 	return err
 }
 
@@ -31,7 +31,7 @@ func TestZlibDeflateRefuseTrailingBytes(t *testing.T) {
 	for _, algo := range []string{"zlib", "deflate"} {
 		one := pack(t, str(algo), b("hello")).Bytes()
 		two := pack(t, str(algo), b(" world")).Bytes()
-		if got := unpack(t, str(algo), interpreter.BytesVal(one)); string(got.Bytes()) != "hello" {
+		if got := unpack(t, str(algo), runtime.BytesVal(one)); string(got.Bytes()) != "hello" {
 			t.Errorf("%s: exact stream = %q", algo, got.Bytes())
 		}
 		for name, data := range map[string][]byte{
@@ -66,7 +66,7 @@ func TestZlibDeflateRefuseTrailingBytes(t *testing.T) {
 func TestGzipMembers(t *testing.T) {
 	one := pack(t, str("gzip"), b("hello")).Bytes()
 	two := pack(t, str("gzip"), b(" world")).Bytes()
-	if got := unpack(t, str("gzip"), interpreter.BytesVal(cat(one, two))); string(got.Bytes()) != "hello world" {
+	if got := unpack(t, str("gzip"), runtime.BytesVal(cat(one, two))); string(got.Bytes()) != "hello world" {
 		t.Errorf("two members = %q, want both", got.Bytes())
 	}
 	for name, data := range map[string][]byte{
@@ -85,9 +85,9 @@ func TestGzipMembers(t *testing.T) {
 	}
 }
 
-func unpackOpts(maxBytes int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", []interpreter.StructField{
-		{Name: "maxBytes", Value: interpreter.IntVal(maxBytes)},
+func unpackOpts(maxBytes int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "UnpackOptions", []runtime.StructField{
+		{Name: "maxBytes", Value: runtime.IntVal(maxBytes)},
 	})
 }
 
@@ -97,8 +97,8 @@ func TestUnpackWith(t *testing.T) {
 	data := strings.Repeat("a", 1000)
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		comp := pack(t, str(algo), b(data))
-		call := func(o interpreter.Value) (interpreter.Value, error) {
-			return unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), comp, o})
+		call := func(o runtime.Value) (runtime.Value, error) {
+			return unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, o})
 		}
 		for _, m := range []int64{0, 1000, math.MaxInt64} {
 			got, err := call(unpackOpts(m))
@@ -107,7 +107,7 @@ func TestUnpackWith(t *testing.T) {
 			}
 		}
 		_, err := call(unpackOpts(999))
-		sig, ok := err.(*interpreter.ErrorSignal)
+		sig, ok := err.(*runtime.ErrorSignal)
 		if !ok || errorField(sig.Value, "kind") != "limit" {
 			t.Errorf("%s maxBytes 999: %T %v, want kind limit", algo, err, err)
 		} else if m := errorField(sig.Value, "message"); !strings.HasPrefix(m, "compress.unpackWith: ") {
@@ -117,13 +117,13 @@ func TestUnpackWith(t *testing.T) {
 		if err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("%s maxBytes -1: %v, want a runtime error", algo, err)
 		}
-		if _, err := call(interpreter.IntVal(10)); err == nil {
+		if _, err := call(runtime.IntVal(10)); err == nil {
 			t.Errorf("%s: an int for options should be refused", algo)
 		}
 	}
 	// Trailing bytes are refused through unpackWith too.
 	comp := pack(t, str("zlib"), b(data)).Bytes()
-	_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib"), interpreter.BytesVal(cat(comp, comp)), unpackOpts(0)})
+	_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), runtime.BytesVal(cat(comp, comp)), unpackOpts(0)})
 	if dataerr.KindOf(err) != "compress" {
 		t.Errorf("unpackWith two zlib streams: %v", err)
 	}
@@ -134,7 +134,7 @@ func TestUnpackWithDefaultIsUnpack(t *testing.T) {
 	data := strings.Repeat("ab", 5000)
 	comp := pack(t, str("gzip"), b(data))
 	a := unpack(t, str("gzip"), comp)
-	w, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), comp, unpackOpts(0)})
+	w, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), comp, unpackOpts(0)})
 	if err != nil || string(w.Bytes()) != string(a.Bytes()) {
 		t.Errorf("unpackWith{} = %v, want unpack's output", err)
 	}

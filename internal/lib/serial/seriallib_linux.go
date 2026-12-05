@@ -20,9 +20,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // portState is one open port. The fd stays non-blocking on Go's poller (never
@@ -60,12 +60,12 @@ func clampMillis(ms int64) time.Duration {
 // uses: a passed deadline is a catchable Error{kind: "timeout"} ("serial.read:
 // read timed out"), a port closed under the call Error{kind: "closed"}, anything
 // else a runtime error with the OS text.
-func failure(ctx interpreter.BuiltinCtx, fn, op string, err error) error {
+func failure(ctx runtime.BuiltinCtx, fn, op string, err error) error {
 	if errors.Is(err, os.ErrDeadlineExceeded) {
-		return interpreter.RaiseError("timeout", fmt.Sprintf("%s: %s timed out", fn, op), ctx.File, ctx.Line, ctx.Col)
+		return runtime.RaiseError("timeout", fmt.Sprintf("%s: %s timed out", fn, op), ctx.File, ctx.Line, ctx.Col)
 	}
 	if errors.Is(err, os.ErrClosed) {
-		return interpreter.RaiseError("closed", fmt.Sprintf("%s: %s on a closed port", fn, op), ctx.File, ctx.Line, ctx.Col)
+		return runtime.RaiseError("closed", fmt.Sprintf("%s: %s on a closed port", fn, op), ctx.File, ctx.Line, ctx.Col)
 	}
 	return fmt.Errorf("%s: %v", fn, err)
 }
@@ -75,7 +75,7 @@ func failure(ctx interpreter.BuiltinCtx, fn, op string, err error) error {
 // deadline moves into the past. stop ends the watch and reports whether the
 // cancel fired; the caller then restores the user's deadline. A no-op outside
 // a task.
-func watchCancel(ctx interpreter.BuiltinCtx, p *portState) func() bool {
+func watchCancel(ctx runtime.BuiltinCtx, p *portState) func() bool {
 	if ctx.Cancel == nil {
 		return func() bool { return false }
 	}
@@ -133,7 +133,7 @@ func resolvePort(fn string, args []Value) (*portState, error) {
 	defer portsMu.Unlock()
 	p, ok := ports[id]
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: serial.Port id %d is not open (already closed, or never opened)", fn, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: serial.Port id %d is not open (already closed, or never opened)", fn, id))
 	}
 	return p, nil
 }
@@ -306,11 +306,11 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 	// waits for carrier detect, before configure can set CLOCAL.
 	f, err := os.OpenFile(path, os.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK, 0)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %s: %s", fn, path, explain(err))
+		return runtime.Null(), fmt.Errorf("%s: %s: %s", fn, path, explain(err))
 	}
 	if err := control(f, func(fd int) error { return configure(fd, c) }); err != nil {
 		_ = f.Close()
-		return interpreter.Null(), fmt.Errorf("%s: %s: configuring the port: %s", fn, path, explain(err))
+		return runtime.Null(), fmt.Errorf("%s: %s: configuring the port: %s", fn, path, explain(err))
 	}
 	portsMu.Lock()
 	// The registry is capped like net's, fs's and sql's, so a program that
@@ -318,7 +318,7 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 	if len(ports) >= maxPorts {
 		portsMu.Unlock()
 		_ = f.Close()
-		return interpreter.Null(), limits.Capf("%s: too many open serial.Port (limit %d); close some with serial.close", fn, maxPorts)
+		return runtime.Null(), limits.Capf("%s: too many open serial.Port (limit %d); close some with serial.close", fn, maxPorts)
 	}
 	nextID++
 	id := nextID
@@ -331,37 +331,37 @@ func openPort(fn, path string, c lineConfig) (Value, error) {
 const maxPorts = 256
 
 // serial.open(path, baud) -> serial.Port, the 8N1 shorthand.
-func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.open", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, err := devio.StringArg("serial.open", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	baud, err := devio.IntArg("serial.open", args, 1, "baud")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	c, err := newLineConfig("serial.open", baud, 8, "none", 1, "none", false)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return openPort("serial.open", path, c)
 }
 
 // serial.openWith(path, serial.Options) -> serial.Port.
-func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.openWith", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, err := devio.StringArg("serial.openWith", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	opts := args[1]
-	if opts.Kind != interpreter.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
-		return interpreter.Null(), fmt.Errorf("serial.openWith: second argument must be a serial.Options, got %s", opts.Kind)
+	if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
+		return runtime.Null(), fmt.Errorf("serial.openWith: second argument must be a serial.Options, got %s", opts.Kind)
 	}
 	// An omitted field is its zero value in the struct literal: 0 / "" / false
 	// take the 9600 8N1 default, no flow control, exclusive.
@@ -395,7 +395,7 @@ func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	c, err := newLineConfig("serial.openWith", baud, dataBits, parity, stopBits, flow, shared)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return openPort("serial.openWith", path, c)
 }
@@ -404,21 +404,21 @@ func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // then returns up to n bytes. A read deadline (serial.setReadDeadline) that
 // passes makes it throw kind "timeout"; a close from another task or a hangup,
 // kind "closed"; task.cancel of the calling task wakes it with "task cancelled".
-func readFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.read", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, err := resolvePort("serial.read", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := devio.IntArg("serial.read", args, 1, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	sz, err := devio.ReadSize("serial.read", n)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if p.marked {
 		return readMarked(ctx, p, sz)
@@ -431,43 +431,43 @@ func readFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		p.mu.Lock()
 		_ = p.f.SetReadDeadline(p.deadline)
 		p.mu.Unlock()
-		return interpreter.Null(), interpreter.ErrTaskCancelled()
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	// With VMIN=1 a read returns 0 bytes (io.EOF) only once the tty is hung
 	// up; a pty whose master closed fails with EIO instead. Either way no byte
 	// will come again, so returning empty bytes would make a read loop spin.
 	if rerr == io.EOF || (rerr != nil && hungUp(rerr)) {
-		return interpreter.Null(), interpreter.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
+		return runtime.Null(), runtime.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
 	}
 	if rerr != nil {
-		return interpreter.Null(), failure(ctx, "serial.read", "read", rerr)
+		return runtime.Null(), failure(ctx, "serial.read", "read", rerr)
 	}
-	return interpreter.BytesVal(buf[:got]), nil
+	return runtime.BytesVal(buf[:got]), nil
 }
 
 // serial.write(port, data) -> null; every byte is written or it throws. A write deadline
 // (serial.setWriteDeadline) that passes makes it throw kind "timeout"; a
 // hung-up port, kind "closed".
-func writeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.write", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, err := resolvePort("serial.write", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := devio.BytesArg("serial.write", args, 1, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, werr := p.f.Write(data)
 	if werr != nil && hungUp(werr) {
-		return interpreter.Null(), interpreter.RaiseError("closed", "serial.write: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
+		return runtime.Null(), runtime.RaiseError("closed", "serial.write: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
 	}
 	if werr != nil {
-		return interpreter.Null(), failure(ctx, "serial.write", "write", werr)
+		return runtime.Null(), failure(ctx, "serial.write", "write", werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // applyDeadline is the body of serial.setReadDeadline / setWriteDeadline: a
@@ -477,18 +477,18 @@ func writeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // net, so a write after a read timeout still goes out.
 func applyDeadline(fn string, args []Value, read bool) (Value, error) {
 	if err := devio.WantArgs(fn, args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, err := resolvePort(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ms, err := devio.IntArg(fn, args, 1, "ms")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if ms < 0 {
-		return interpreter.Null(), fmt.Errorf("%s: ms must be 0 (clear) or positive, got %d", fn, ms)
+		return runtime.Null(), fmt.Errorf("%s: ms must be 0 (clear) or positive, got %d", fn, ms)
 	}
 	var when time.Time // the zero Time clears the deadline
 	if ms > 0 {
@@ -504,51 +504,51 @@ func applyDeadline(fn string, args []Value, read bool) (Value, error) {
 		derr = p.f.SetWriteDeadline(when)
 	}
 	if derr != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %v", fn, derr)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, derr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // serial.setReadDeadline(port, ms) -> null. The poll-with-timeout primitive.
-func setReadDeadlineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setReadDeadlineFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return applyDeadline("serial.setReadDeadline", args, true)
 }
 
 // serial.setWriteDeadline(port, ms) -> null. Bounds a stalled send (flow
 // control holding the line); reads are untouched.
-func setWriteDeadlineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setWriteDeadlineFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return applyDeadline("serial.setWriteDeadline", args, false)
 }
 
 // serial.flush(port) -> null. Discards buffered input and output (TCIOFLUSH).
-func flushFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func flushFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.flush", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, err := resolvePort("serial.flush", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if ferr := control(p.f, func(fd int) error { return unix.IoctlSetInt(fd, unix.TCFLSH, unix.TCIOFLUSH) }); ferr != nil {
-		return interpreter.Null(), fmt.Errorf("serial.flush: %v", ferr)
+		return runtime.Null(), fmt.Errorf("serial.flush: %v", ferr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // serial.close(port) -> null. A second close of the same port does nothing.
-func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("serial.close", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	id, err := devio.HandleID("serial.close", args[0], LibraryName, "Port")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	portsMu.Lock()
 	p, ok := ports[id]
 	if !ok {
 		portsMu.Unlock()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(ports, id)
 	portsMu.Unlock()
@@ -560,7 +560,7 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		_ = control(p.f, func(fd int) error { return unix.IoctlSetInt(fd, unix.TIOCNXCL, 0) })
 	}
 	if cerr := p.f.Close(); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("serial.close: %v", cerr)
+		return runtime.Null(), fmt.Errorf("serial.close: %v", cerr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

@@ -15,160 +15,33 @@ import (
 	"sync/atomic"
 	"time"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// BuiltinCtx is the I/O context the interpreter passes to every builtin.
-// `Out` is where stdout-like effects write (e.g. `printf`); `In` is the
-// reader stdin-consuming builtins read from (e.g. `readLine`); `InREPL`
-// is true when the call originates inside the interactive REPL, so
-// stdin-consuming builtins can refuse rather than racing the line
-// editor for input.
-type BuiltinCtx struct {
-	Out    io.Writer
-	Err    io.Writer
-	In     io.Reader
-	InREPL bool
-	// Call-site position, so a builtin that raises a Jennifer error (via
-	// RaiseError) can anchor it at the call - e.g. testing assertions point
-	// at the failing `testing.assertEqual(...)` line. Zero when unknown.
-	File string
-	Line int
-	Col  int
-	// Depth is the caller frame's call-depth counter (env.depth at the call
-	// site). A dispatch builtin that re-enters the interpreter - meta.call /
-	// meta.callMain - threads it into CallByNameWithDepth / CallHostWithDepth so
-	// the re-entered chain keeps accumulating on the caller's goroutine-local
-	// counter instead of resetting: that is what keeps recursion that bounces
-	// through such a builtin tripping the catchable call-depth guard rather than
-	// overflowing the Go stack fatally. nil when unknown (the counter then starts
-	// fresh, as at a true root entry).
-	Depth *CallChain
-	// interp is the owning interpreter, set at the call site. It backs Invoke so a
-	// higher-order builtin (lists.map / filter / reduce / ...) can call back a
-	// function-value argument without every library importing the dispatch core.
-	// Unexported: libraries receive a BuiltinCtx, they never construct one.
-	interp *Interpreter
-	// root is the caller's effective global frame (effectiveGlobal(env) at the
-	// call site): the goroutine-local spawn snapshot inside a spawn body, i.global
-	// otherwise. A builtin that re-enters the interpreter in the SAME interpreter
-	// (Invoke of a func-value argument, meta.call) threads it so the callee frame
-	// parents there rather than at the live i.global - without it a callback or
-	// meta.call inside a spawn body reads and writes the main goroutine's globals,
-	// an unsynchronised data race. nil when unknown (then i.global is used).
-	root *Environment
-	// moved is 1 + the index of an argument handed over for an in-place change
-	// (RegisterNamespacedInPlace), 0 for none.
-	moved int
-	// Cancel is the caller goroutine's running task state (env.root.cancel):
-	// non-nil inside a spawn body, nil on the main goroutine. task.cancelled()
-	// reads its Cancelled flag as a non-raising poll, so a spawn body can check for
-	// cooperative cancellation at an arbitrary point (the loop-checkpoint raise
-	// stays the mechanism for stopping a loop).
-	Cancel *TaskState
-}
-
-// Moved reports whether argument idx (0-based) was handed over by the call
-// site: its old value is dead, so a builtin registered with
-// RegisterNamespacedInPlace may change it in place and return it. Never true
-// for any other argument or builtin.
-func (c BuiltinCtx) Moved(idx int) bool { return c.moved == idx+1 }
-
-// Invoke calls a first-class function value with args, threading the caller's
-// call-depth counter so recursion through the callback still trips the catchable
-// depth guard. It is the callback bridge for higher-order builtins (lists.map /
-// filter / reduce / ...). Errors if fn is not a callable `func` value.
-func (c BuiltinCtx) Invoke(fn Value, args ...Value) (Value, error) {
-	if fn.Kind != KindFunc {
-		return Value{}, fmt.Errorf("expected a `func` value, got %s", fn.Kind)
-	}
-	if fn.IsNullFunc() {
-		return Value{}, fmt.Errorf("call of an uninitialized `func` value")
-	}
-	if c.interp == nil {
-		return Value{}, fmt.Errorf("no interpreter bound to this call context")
-	}
-	if bi, _ := fn.BuiltinFn(); bi != nil {
-		v, err := bi(c, args)
-		v.nest = 0
-		return v, err
-	}
-	// A func value defined in another interpreter (a module function handed
-	// out as a value) runs in that home context, as a direct `$f(...)` call
-	// does (evalCallValue): its body resolves the module's own structs and
-	// imports. Struct identities are the same on both sides, so the arguments,
-	// result and a thrown value cross as they are.
-	if home := fn.FnHome(); home != nil && home != c.interp {
-		return home.callFromModule(fn.Fn(), c.Depth, args)
-	}
-	return c.interp.callMethodWithDepthRoot(fn.Fn(), c.Depth, c.root, 0, args...)
-}
-
 // callFromModule runs one of this interpreter's functions, called as a func
 // value from another interpreter's code. When this is the entry program, the
 // global frame depends on the calling chain (hostgate.go).
-func (i *Interpreter) callFromModule(m *parser.MethodDef, chain *CallChain, args []Value) (Value, error) {
+func (i *Interpreter) callFromModule(m *parser.MethodDef, chain *CallChain, move int, args []runtime.Value) (runtime.Value, error) {
 	if !i.isHost() {
-		return i.callMethodWithDepth(m, chain, args...)
+		return i.callMethodWithDepthRoot(m, chain, nil, move, args...)
 	}
 	root, ro := i.enterHost(chain)
-	v, err := i.callMethodWithDepthRoot(m, chain, root, 0, args...)
+	v, err := i.callMethodWithDepthRoot(m, chain, root, move, args...)
 	if ro {
 		i.exitHost(chain)
 	}
 	return v, err
 }
 
-// CallByName invokes a top-level method of this call's interpreter by name,
-// threading the caller's depth counter and global frame so re-entry from inside
-// a spawn body resolves against that goroutine's snapshot rather than the live
-// i.global. Backs meta.call, which cannot reach the unexported root field.
-func (c BuiltinCtx) CallByName(name string, args ...Value) (Value, error) {
-	if c.interp == nil {
-		return Value{}, fmt.Errorf("no interpreter bound to this call context")
-	}
-	return c.interp.CallByNameWithRoot(name, c.Depth, c.root, args...)
-}
-
-// MethodParams returns the parameters of the top-level method CallByName would
-// dispatch to, ok=false when none is defined. A dispatcher checks it first to
-// tell a usage error (unknown name, wrong arity) from an error the body raises.
-func (c BuiltinCtx) MethodParams(name string) ([]parser.Param, bool) {
-	if c.interp == nil {
-		return nil, false
-	}
-	m, ok := c.interp.methods[name]
-	if !ok {
-		return nil, false
-	}
-	return m.Params, true
-}
-
-// HostSharedState exposes the owning interpreter's run-scoped shared state to a
-// builtin (see Interpreter.HostSharedState). A library resolves its
-// cross-module handle-registry through this at call time, rather than closing
-// over a per-Install registry that cannot cross a module boundary. mk is not
-// called when a caller has no bound interpreter (a bare test BuiltinCtx); the
-// returned value is then whatever mk produces, unshared.
-func (c BuiltinCtx) HostSharedState(key string, mk func() any) any {
-	if c.interp == nil {
-		return mk()
-	}
-	return c.interp.HostSharedState(key, mk)
-}
-
-// Builtin is a Go-implemented library function callable from Jennifer source.
-// The interpreter passes a populated BuiltinCtx; functions that don't need
-// I/O can ignore it. Returning Null() for void-like calls is fine.
-type Builtin func(ctx BuiltinCtx, args []Value) (Value, error)
-
 // builtinEntry records a registered builtin and the library that owns it.
 // A call resolves a callee name to its entry; the call is only allowed if
 // the owning library has been `use`d in the program.
 type builtinEntry struct {
 	Lib string
-	Fn  Builtin
+	Fn  runtime.Builtin
 }
 
 // libConstantEntry records a constant that ships with a library (e.g. math.PI).
@@ -177,7 +50,7 @@ type builtinEntry struct {
 // `use`d).
 type libConstantEntry struct {
 	Lib   string
-	Value Value
+	Value runtime.Value
 }
 
 // nsKey identifies a namespaced builtin or constant by (namespace,
@@ -198,10 +71,10 @@ type Interpreter struct {
 	InREPL          bool      // set by the REPL so stdin-consuming builtins refuse
 	Builtins        map[string]builtinEntry
 	LibConstants    map[string]libConstantEntry // library-provided constants (math.PI, ...)
-	NSBuiltins      map[nsKey]Builtin           // namespaced builtins: os.getEnv, bio.translate, ...
+	NSBuiltins      map[nsKey]runtime.Builtin   // namespaced builtins: os.getEnv, bio.translate, ...
 	NSOwned         map[nsKey]bool              // builtins whose result is private (RegisterNamespacedOwned)
 	NSInPlace       map[nsKey]int               // 1 + the argument a builtin may change in place (RegisterNamespacedInPlace)
-	NSConstants     map[nsKey]Value             // namespaced constants: os.PLATFORM, ...
+	NSConstants     map[nsKey]runtime.Value     // namespaced constants: os.PLATFORM, ...
 	nsConstErrors   map[nsKey]error             // constants whose read throws (os.ARGS with a non-UTF-8 argument)
 	NSStructs       map[nsKey]*parser.StructDef // namespaced struct definitions (os.Result, time.Time)
 	objectTypes     map[nsKey]bool              // opaque object types (json.Value): registered like structs, but KindObject at runtime
@@ -215,8 +88,8 @@ type Interpreter struct {
 	// collision detection against already-active libraries. Keyed
 	// lib -> name -> value so two libraries registering the same global
 	// name don't silently overwrite each other.
-	globalFnsByLib    map[string]map[string]Builtin
-	globalConstsByLib map[string]map[string]Value
+	globalFnsByLib    map[string]map[string]runtime.Builtin
+	globalConstsByLib map[string]map[string]runtime.Value
 	imported          map[string]bool   // libraries the program has `use`d
 	nsPrefixes        map[string]string // active call-site prefix -> canonical namespace (after aliasing)
 	nsAliasedAway     map[string]string // canonical namespace -> alias chosen by `use NAME as ALIAS;`
@@ -241,8 +114,9 @@ type Interpreter struct {
 	// REPL. It gates `export`: a module publishes names, a script may not.
 	isModule bool
 	// loading is set while loadModule runs this module's Run: its own imports
-	// load under the lock its loader holds, and its top-level chain is marked
-	// moduleInit, so plugin.load refuses there rather than deadlock.
+	// load under the lock its loader holds, and its top-level chain carries
+	// the load (CallChain.initOf), so plugin.load refuses there rather than
+	// deadlock.
 	loading bool
 
 	// entryGlobalsImmutable is set by Run for a non-module entry program when
@@ -307,7 +181,7 @@ type Interpreter struct {
 	// protects the slice itself, not the individual TaskStates (those
 	// coordinate via their own `done` channels).
 	tasksMu       sync.Mutex
-	tasks         []*TaskState
+	tasks         []*runtime.TaskState
 	taskCompactAt int   // registry length that triggers pruning observed tasks
 	spawnTotal    int64 // monotonic count of every task spawned this run (registry prunes, so len(tasks) is not a total); for diagnostics
 
@@ -358,18 +232,18 @@ func New() *Interpreter {
 		In:                os.Stdin,
 		Builtins:          map[string]builtinEntry{},
 		LibConstants:      map[string]libConstantEntry{},
-		NSBuiltins:        map[nsKey]Builtin{},
+		NSBuiltins:        map[nsKey]runtime.Builtin{},
 		NSOwned:           map[nsKey]bool{},
 		NSInPlace:         map[nsKey]int{},
-		NSConstants:       map[nsKey]Value{},
+		NSConstants:       map[nsKey]runtime.Value{},
 		nsConstErrors:     map[nsKey]error{},
 		NSStructs:         map[nsKey]*parser.StructDef{},
 		objectTypes:       map[nsKey]bool{},
 		knownLibs:         map[string]bool{},
 		knownNamespaces:   map[string]bool{},
 		libsWithGlobals:   map[string]bool{},
-		globalFnsByLib:    map[string]map[string]Builtin{},
-		globalConstsByLib: map[string]map[string]Value{},
+		globalFnsByLib:    map[string]map[string]runtime.Builtin{},
+		globalConstsByLib: map[string]map[string]runtime.Value{},
 		imported:          map[string]bool{},
 		nsPrefixes:        map[string]string{},
 		nsAliasedAway:     map[string]string{},
@@ -397,9 +271,9 @@ func New() *Interpreter {
 // Exception: if the library is already imported when RegisterGlobal
 // runs (auto-loaded `core` at startup), the entry is also written
 // directly into the resolution map so the names are immediately live.
-func (i *Interpreter) RegisterGlobal(lib, name string, fn Builtin) {
+func (i *Interpreter) RegisterGlobal(lib, name string, fn runtime.Builtin) {
 	if i.globalFnsByLib[lib] == nil {
-		i.globalFnsByLib[lib] = map[string]Builtin{}
+		i.globalFnsByLib[lib] = map[string]runtime.Builtin{}
 	}
 	i.globalFnsByLib[lib][name] = fn
 	i.knownLibs[lib] = true
@@ -413,9 +287,9 @@ func (i *Interpreter) RegisterGlobal(lib, name string, fn Builtin) {
 // Jennifer library name AND exposes it globally as a bare uppercase
 // identifier (e.g. `JENNIFER_VERSION`). Same high bar as
 // RegisterGlobal; same per-library storage and collision-at-use semantics.
-func (i *Interpreter) RegisterGlobalConst(lib, name string, value Value) {
+func (i *Interpreter) RegisterGlobalConst(lib, name string, value runtime.Value) {
 	if i.globalConstsByLib[lib] == nil {
-		i.globalConstsByLib[lib] = map[string]Value{}
+		i.globalConstsByLib[lib] = map[string]runtime.Value{}
 	}
 	i.globalConstsByLib[lib][name] = value
 	i.knownLibs[lib] = true
@@ -431,7 +305,7 @@ func (i *Interpreter) RegisterGlobalConst(lib, name string, value Value) {
 // the program writes `use os;`. This is the default; almost every
 // library uses this and only `core` adds dual RegisterGlobal exposure
 // on top.
-func (i *Interpreter) RegisterNamespaced(lib, name string, fn Builtin) {
+func (i *Interpreter) RegisterNamespaced(lib, name string, fn runtime.Builtin) {
 	i.NSBuiltins[nsKey{NS: lib, Name: name}] = fn
 	delete(i.NSOwned, nsKey{NS: lib, Name: name})
 	delete(i.NSInPlace, nsKey{NS: lib, Name: name})
@@ -446,7 +320,7 @@ func (i *Interpreter) RegisterNamespaced(lib, name string, fn Builtin) {
 // stores the result without the defensive copy (M30.6). Mark a builtin only
 // once audited, with a test that mutates the result and checks the arguments;
 // its internal/libsig line carries `owned` to match.
-func (i *Interpreter) RegisterNamespacedOwned(lib, name string, fn Builtin) {
+func (i *Interpreter) RegisterNamespacedOwned(lib, name string, fn runtime.Builtin) {
 	i.RegisterNamespaced(lib, name, fn)
 	i.NSOwned[nsKey{NS: lib, Name: name}] = true
 }
@@ -459,7 +333,7 @@ func (i *Interpreter) RegisterNamespacedOwned(lib, name string, fn Builtin) {
 // a value the builtin must not change, as for any builtin. The builtin changes
 // a moved argument only once it can no longer fail, so a catch never observes
 // a half-changed value, and returns it as its result.
-func (i *Interpreter) RegisterNamespacedInPlace(lib, name string, arg int, fn Builtin) {
+func (i *Interpreter) RegisterNamespacedInPlace(lib, name string, arg int, fn runtime.Builtin) {
 	i.RegisterNamespacedOwned(lib, name, fn)
 	i.NSInPlace[nsKey{NS: lib, Name: name}] = arg + 1
 }
@@ -467,7 +341,7 @@ func (i *Interpreter) RegisterNamespacedInPlace(lib, name string, arg int, fn Bu
 // RegisterNamespacedConst attaches a namespaced constant. Same
 // gating model as RegisterNamespaced - the constant is reachable only as
 // `<lib>.NAME` and only after `use <lib>;`.
-func (i *Interpreter) RegisterNamespacedConst(lib, name string, value Value) {
+func (i *Interpreter) RegisterNamespacedConst(lib, name string, value runtime.Value) {
 	i.NSConstants[nsKey{NS: lib, Name: name}] = value
 	delete(i.nsConstErrors, nsKey{NS: lib, Name: name})
 	i.knownLibs[lib] = true
@@ -479,7 +353,7 @@ func (i *Interpreter) RegisterNamespacedConst(lib, name string, value Value) {
 // keeps it): a host fact the program cannot be given as a value, such as
 // `os.ARGS` when an argument is not valid UTF-8.
 func (i *Interpreter) RegisterNamespacedConstError(lib, name string, err error) {
-	i.NSConstants[nsKey{NS: lib, Name: name}] = Null()
+	i.NSConstants[nsKey{NS: lib, Name: name}] = runtime.Null()
 	i.nsConstErrors[nsKey{NS: lib, Name: name}] = err
 	i.knownLibs[lib] = true
 	i.knownNamespaces[lib] = true
@@ -509,17 +383,17 @@ func (i *Interpreter) RegisterNamespacedStruct(lib, name string, fields []parser
 // inside. The library supplies the values through its own builtins. An
 // optional display func renders the wrapped payload for Display() (REPL echo,
 // `%v`); pass nil to fall back to the bare `<ns.name>` form.
-func (i *Interpreter) RegisterNamespacedObject(lib, name string, display ObjectDisplayer) {
+func (i *Interpreter) RegisterNamespacedObject(lib, name string, display runtime.ObjectDisplayer) {
 	i.RegisterNamespacedStruct(lib, name, nil)
 	i.objectTypes[nsKey{NS: lib, Name: name}] = true
-	registerObjectDisplayer(lib, name, display)
+	runtime.RegisterObjectDisplayer(lib, name, display)
 }
 
 // SetNativeObjectZero records the payload an uninitialised `def x as ns.name;`
 // of a native object type holds (json / toml / yaml register a null node, xml
 // an empty text node), so the zero value is an ordinary payload of that type
 // rather than a special case the library has to recognise.
-func (i *Interpreter) SetNativeObjectZero(lib, name string, zero NativeObject) {
+func (i *Interpreter) SetNativeObjectZero(lib, name string, zero runtime.NativeObject) {
 	objectZeros.Store(lib+"."+name, zero)
 }
 
@@ -529,11 +403,11 @@ func (i *Interpreter) SetNativeObjectZero(lib, name string, zero NativeObject) {
 var objectZeros sync.Map
 
 // zeroObject is the zero value of an opaque object type.
-func zeroObject(ns, name string) Value {
+func zeroObject(ns, name string) runtime.Value {
 	if z, ok := objectZeros.Load(ns + "." + name); ok {
-		return NativeObjectVal(ns, name, z.(NativeObject))
+		return runtime.NativeObjectVal(ns, name, z.(runtime.NativeObject))
 	}
-	return ObjectVal(ns, name, Null())
+	return runtime.ObjectVal(ns, name, runtime.Null())
 }
 
 // isObjectType reports whether (ns, name) names a registered opaque object
@@ -546,7 +420,7 @@ func (i *Interpreter) isObjectType(ns, name string) bool {
 // (namespace, name) or nil if none is registered. Test-only convenience
 // so libraries with namespaced builtins can be exercised end-to-end
 // without exporting the internal nsKey type.
-func (i *Interpreter) LookupNamespacedBuiltin(ns, name string) Builtin {
+func (i *Interpreter) LookupNamespacedBuiltin(ns, name string) runtime.Builtin {
 	return i.NSBuiltins[nsKey{NS: ns, Name: name}]
 }
 
@@ -572,38 +446,6 @@ func (i *Interpreter) KnownLibraries() []string {
 	return names
 }
 
-type runtimeError struct {
-	Msg  string
-	File string
-	Line int
-	Col  int
-	// Kind is the symbolic tag surfaced when the error is caught by an
-	// `try { ... } catch (err) { ... }` block: it becomes
-	// `$err.kind`. Empty means "no specific kind"; the wrapper defaults
-	// to `"runtime"`. New runtime-error sites should set this to a
-	// short snake_case tag (`"out_of_bounds"`, `"type_mismatch"`,
-	// ...) so user code can dispatch on it. Existing sites that don't
-	// set it keep working - they just appear as kind `"runtime"` to
-	// catch blocks.
-	Kind string
-}
-
-func (e *runtimeError) Error() string {
-	if e.Line == 0 && e.Col == 0 {
-		return "runtime error: " + e.Msg
-	}
-	if e.File != "" {
-		return fmt.Sprintf("runtime error at %s:%d:%d: %s", e.File, e.Line, e.Col, e.Msg)
-	}
-	return fmt.Sprintf("runtime error at %d:%d: %s", e.Line, e.Col, e.Msg)
-}
-
-// RuntimeError returns true if err is an interpreter runtime error.
-func RuntimeError(err error) bool {
-	_, ok := err.(*runtimeError)
-	return ok
-}
-
 // unhandledLoopFlowError converts a `break` or `continue` that
 // reached a boundary it shouldn't have crossed (top of Run, top of a
 // method body) into a positioned runtime error. Both signals are only
@@ -615,62 +457,11 @@ func unhandledLoopFlowError(r blockResult) error {
 		kw = "continue"
 	}
 	file, line, col := posFor(r.flow)
-	return &runtimeError{
+	return &runtime.RuntimeError{
 		Msg:  fmt.Sprintf("`%s` is only valid inside a loop", kw),
 		File: file, Line: line, Col: col,
 	}
 }
-
-// ExitSignal is the sentinel error returned by an `exit;` /
-// `exit EXPR;` statement. It bubbles out of every frame to Run /
-// EvalInteractive; the CLI catches it and translates Code into the
-// process exit status. Distinct from runtimeError so the CLI can tell
-// "user asked to terminate cleanly" apart from "interpreter found a
-// bug."
-type ExitSignal struct {
-	Code int
-}
-
-func (e *ExitSignal) Error() string {
-	return fmt.Sprintf("program requested exit with code %d", e.Code)
-}
-
-// ErrorSignal is the sentinel error returned by a `throw EXPR;`
-// statement, and also produced when a runtime error reaches a `try`
-// block (so user code can catch both kinds uniformly). It carries the
-// thrown Value - any kind, but the convention is an `Error` struct
-// matching the canonicalErrorStructDef shape. Position info captures
-// where the `throw` (or originating runtime error) fired. Distinct
-// from ExitSignal (uncatchable, program-level escape) and from
-// runtimeError (which wraps INTO an ErrorSignal when it enters a try
-// block, not the other way around).
-type ErrorSignal struct {
-	Value Value
-	File  string
-	Line  int
-	Col   int
-}
-
-func (e *ErrorSignal) Error() string {
-	if e.File != "" {
-		return fmt.Sprintf("uncaught error at %s:%d:%d: %s", e.File, e.Line, e.Col, e.Value.Display())
-	}
-	if e.Line != 0 {
-		return fmt.Sprintf("uncaught error at %d:%d: %s", e.Line, e.Col, e.Value.Display())
-	}
-	return "uncaught error: " + e.Value.Display()
-}
-
-// Position implements the positioned-error interface used by the CLI.
-func (e *ErrorSignal) Position() (file string, line, col int) {
-	return e.File, e.Line, e.Col
-}
-
-// canonicalErrorStructName is the conventional struct used by the
-// runtime to wrap runtime errors for catch blocks, and is the
-// recommended shape for user-thrown errors. Auto-hoisted by Run and
-// EvalInteractive so user code can rely on it without a `def struct`.
-const canonicalErrorStructName = "Error"
 
 // canonicalErrorStructDef returns the StructDef the runtime hoists at
 // startup. Field order matches the spec:
@@ -679,7 +470,7 @@ func canonicalErrorStructDef() *parser.StructDef {
 	str := parser.PrimitiveType(parser.TypeString)
 	in := parser.PrimitiveType(parser.TypeInt)
 	return &parser.StructDef{
-		Name: canonicalErrorStructName,
+		Name: runtime.ErrorStructName,
 		Fields: []parser.StructField{
 			{Name: "kind", Type: str},
 			{Name: "message", Type: str},
@@ -719,7 +510,7 @@ func (i *Interpreter) checkStructCycles() error {
 			}
 			switch color[t.StructName] {
 			case gray:
-				return &runtimeError{
+				return &runtime.RuntimeError{
 					Msg: fmt.Sprintf("struct %q cannot contain itself by value (field %q is %q); a by-value struct cycle has no finite zero value - use `list of %s` (or a `map`) for recursive data",
 						name, f.Name, t.StructName, t.StructName),
 					File: f.File, Line: f.Line, Col: f.Col,
@@ -785,7 +576,7 @@ func (i *Interpreter) checkEnumZeroCycles() error {
 			if ed != nil {
 				file, line, col = posFor(ed)
 			}
-			return &runtimeError{
+			return &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("enum %q has no finite zero value: its first variant recurses into itself by value; put a payload-less (or non-recursive) variant first, or recurse through a `list` / `map` field", rootEnum),
 				File: file, Line: line, Col: col,
 			}
@@ -825,169 +616,6 @@ func (i *Interpreter) checkEnumZeroCycles() error {
 		}
 	}
 	return nil
-}
-
-// ClassifyError extracts the (kind, message, file, line, col) tuple
-// from any interpreter error. Exported so libraries that intercept
-// errors at the Go level (`testing`) can populate their
-// Jennifer-visible result structs without duplicating the
-// classification logic.
-//
-// The `kind` values are the same strings surfaced to Jennifer via
-// `try`/`catch`:
-//
-//   - `"runtime"` (or the runtimeError's own Kind if set) - the
-//     built-in class of positioned interpreter errors
-//     (out-of-bounds, missing key, type mismatch, ...).
-//   - `"error"` - a user `throw`; if the thrown value was an
-//     `Error` struct, its fields override this tuple.
-//   - `"exit"` - an `ExitSignal`; `message` is
-//     "exit code N".
-//   - `"unknown"` - anything else (e.g. a boundary error from a
-//     Go-side library that doesn't go through *runtimeError).
-//
-// Positions are zero when the underlying error didn't carry them
-// (or is a non-Jennifer error).
-// errorShaped reports the kind and message of a struct value with string
-// `kind` and `message` fields.
-func errorShaped(v Value) (kind, message string, ok bool) {
-	if v.Kind != KindStruct {
-		return "", "", false
-	}
-	var hasKind, hasMessage bool
-	for _, fld := range v.Fields() {
-		switch fld.Name {
-		case "kind":
-			if fld.Value.Kind == KindString {
-				kind, hasKind = fld.Value.Str(), true
-			}
-		case "message":
-			if fld.Value.Kind == KindString {
-				message, hasMessage = fld.Value.Str(), true
-			}
-		}
-	}
-	return kind, message, hasKind && hasMessage
-}
-
-func ClassifyError(err error) (kind, message, file string, line, col int) {
-	if err == nil {
-		return "", "", "", 0, 0
-	}
-	if re, ok := err.(*runtimeError); ok {
-		k := re.Kind
-		if k == "" {
-			k = "runtime"
-		}
-		return k, re.Msg, re.File, re.Line, re.Col
-	}
-	if es, ok := err.(*ErrorSignal); ok {
-		// If the thrown value is an Error struct, prefer its fields
-		// (matches how try/catch presents them).
-		if es.Value.Kind == KindStruct && es.Value.StructName() == canonicalErrorStructName {
-			var k, m, f string
-			var ln, cl int
-			for _, fld := range es.Value.Fields() {
-				switch fld.Name {
-				case "kind":
-					if fld.Value.Kind == KindString {
-						k = fld.Value.Str()
-					}
-				case "message":
-					if fld.Value.Kind == KindString {
-						m = fld.Value.Str()
-					}
-				case "file":
-					if fld.Value.Kind == KindString {
-						f = fld.Value.Str()
-					}
-				case "line":
-					if fld.Value.Kind == KindInt {
-						ln = int(fld.Value.Int())
-					}
-				case "col":
-					if fld.Value.Kind == KindInt {
-						cl = int(fld.Value.Int())
-					}
-				}
-			}
-			if k == "" {
-				k = "error"
-			}
-			return k, m, f, ln, cl
-		}
-		// An error-shaped struct of another type (a module's own error, such
-		// as rest.HttpError: string `kind` and `message` fields, the shape
-		// lint's L104 accepts) is classified by those fields, so
-		// testing.assertThrows and the test report see the kind a catch
-		// handler sees. The position is the throw's.
-		if k, m, ok := errorShaped(es.Value); ok {
-			return k, m, es.File, es.Line, es.Col
-		}
-		return "error", es.Value.Display(), es.File, es.Line, es.Col
-	}
-	if ex, ok := err.(*ExitSignal); ok {
-		return "exit", fmt.Sprintf("exit code %d", ex.Code), "", 0, 0
-	}
-	return "unknown", err.Error(), "", 0, 0
-}
-
-// NewErrorValue builds the canonical `Error` struct Value
-// (kind, message, file, line, col). Exported so Go-level libraries can
-// construct the exact error shape Jennifer's `try`/`catch` and the testing
-// runner understand, without duplicating the field layout.
-func NewErrorValue(kind, message, file string, line, col int) Value {
-	return StructVal(canonicalErrorStructName, []StructField{
-		{Name: "kind", Value: StringVal(kind)},
-		{Name: "message", Value: StringVal(message)},
-		{Name: "file", Value: StringVal(file)},
-		{Name: "line", Value: IntVal(int64(line))},
-		{Name: "col", Value: IntVal(int64(col))},
-	})
-}
-
-// RaiseError returns a catchable *ErrorSignal wrapping a canonical `Error`
-// struct. A library builtin returns this to throw a Jennifer error that
-// `try`/`catch` catches and `testing.run` classifies by `kind` - the path
-// testing assertions use. Pass the call-site position from BuiltinCtx so the
-// error anchors at the call.
-func RaiseError(kind, message, file string, line, col int) error {
-	return &ErrorSignal{
-		Value: NewErrorValue(kind, message, file, line, col),
-		File:  file,
-		Line:  line,
-		Col:   col,
-	}
-}
-
-// KindedError returns a catchable runtime error of the given kind (`$e.kind` in
-// a catch) for a builtin to return. Unlike RaiseError it takes no position: the
-// call site fills it in, as for any error a builtin returns, so a helper with no
-// BuiltinCtx at hand (a handle lookup) can still classify its error.
-func KindedError(kind, message string) error {
-	return &runtimeError{Kind: kind, Msg: message}
-}
-
-// runtimeErrorToValue converts a *runtimeError into the conventional
-// `Error` struct Value so it can be bound to a catch variable. Kind
-// falls back to `"runtime"` when the originating site didn't set one.
-func runtimeErrorToValue(e *runtimeError) Value {
-	kind := e.Kind
-	if kind == "" {
-		kind = "runtime"
-	}
-	return StructVal(canonicalErrorStructName, []StructField{
-		{Name: "kind", Value: StringVal(kind)},
-		{Name: "message", Value: StringVal(e.Msg)},
-		{Name: "file", Value: StringVal(e.File)},
-		{Name: "line", Value: IntVal(int64(e.Line))},
-		{Name: "col", Value: IntVal(int64(e.Col))},
-	})
-}
-
-// Position implements the positioned-error interface used by the CLI.
-func (e *runtimeError) Position() (file string, line, col int) {
-	return e.File, e.Line, e.Col
 }
 
 // posFor extracts (file, line, col) from any AST node. Used to construct
@@ -1058,11 +686,11 @@ func (i *Interpreter) AbandonTaskErrors() []error {
 // spawned another meanwhile.
 func (i *Interpreter) takeTaskErrors(wait, mark bool) []error {
 	h := i.Host()
-	seen := map[*TaskState]bool{}
+	seen := map[*runtime.TaskState]bool{}
 	var errs []error
 	for {
 		h.tasksMu.Lock()
-		snapshot := append([]*TaskState(nil), h.tasks...)
+		snapshot := append([]*runtime.TaskState(nil), h.tasks...)
 		h.tasksMu.Unlock()
 		fresh := false
 		for _, t := range snapshot {
@@ -1105,18 +733,14 @@ func (i *Interpreter) takeTaskErrors(wait, mark bool) []error {
 // task.discard once those ship in Phase 3. Exposed here so the
 // `task` library can flip the flag without exporting the field
 // directly.
-func (i *Interpreter) MarkObserved(t *TaskState) {
-	if t != nil {
-		t.Observed.Store(true)
-	}
-}
+func (i *Interpreter) MarkObserved(t *runtime.TaskState) { t.MarkObserved() }
 
 // RegisterTaskForTest is the registry-side hook tests use to inject
 // a pre-constructed TaskState (already Done, holding a synthetic
 // error) so the registry-scan path can be exercised without going
 // through evalSpawn. Production code uses registerTask via
 // evalSpawn.
-func (i *Interpreter) RegisterTaskForTest(t *TaskState) { i.registerTask(t) }
+func (i *Interpreter) RegisterTaskForTest(t *runtime.TaskState) { i.registerTask(t) }
 
 // CallByName invokes a top-level user method by name, with no
 // arguments. Exported so libraries that need to dispatch by string
@@ -1126,16 +750,16 @@ func (i *Interpreter) RegisterTaskForTest(t *TaskState) { i.registerTask(t) }
 // The method must exist and take zero parameters; anything else
 // surfaces as a positioned runtime error. The call runs against the
 // interpreter's global env (same shape as calling the method from
-// top-level source), and every downstream error (runtimeError,
+// top-level source), and every downstream error (runtime.RuntimeError,
 // ErrorSignal, ExitSignal) propagates unchanged. The caller
 // decides how to classify each sentinel.
-func (i *Interpreter) CallByName(name string) (Value, error) {
+func (i *Interpreter) CallByName(name string) (runtime.Value, error) {
 	m, ok := i.methods[name]
 	if !ok {
-		return Value{}, fmt.Errorf("function %q is not defined", name)
+		return runtime.Value{}, fmt.Errorf("function %q is not defined", name)
 	}
 	if len(m.Params) != 0 {
-		return Value{}, fmt.Errorf("function %q takes %d parameter(s); CallByName only invokes zero-parameter functions", name, len(m.Params))
+		return runtime.Value{}, fmt.Errorf("function %q takes %d parameter(s); CallByName only invokes zero-parameter functions", name, len(m.Params))
 	}
 	return i.callMethodWithDepth(m, nil)
 }
@@ -1145,7 +769,7 @@ func (i *Interpreter) CallByName(name string) (Value, error) {
 // call. The variadic sibling to CallByName (which stays the zero-arg compat
 // entrypoint); used by testing.runWith and framework dispatchers that reach
 // methods by string name with runtime-computed argument lists.
-func (i *Interpreter) CallByNameWith(name string, args ...Value) (Value, error) {
+func (i *Interpreter) CallByNameWith(name string, args ...runtime.Value) (runtime.Value, error) {
 	return i.CallByNameWithDepth(name, nil, args...)
 }
 
@@ -1154,7 +778,7 @@ func (i *Interpreter) CallByNameWith(name string, args ...Value) (Value, error) 
 // keeps accumulating on the caller's goroutine-local counter and trips the
 // catchable depth guard instead of overflowing the Go stack. A nil counter
 // starts fresh (a true root entry).
-func (i *Interpreter) CallByNameWithDepth(name string, callerDepth *CallChain, args ...Value) (Value, error) {
+func (i *Interpreter) CallByNameWithDepth(name string, callerDepth *CallChain, args ...runtime.Value) (runtime.Value, error) {
 	return i.CallByNameWithRoot(name, callerDepth, nil, args...)
 }
 
@@ -1162,10 +786,10 @@ func (i *Interpreter) CallByNameWithDepth(name string, callerDepth *CallChain, a
 // (see callMethodWithDepthRoot). meta.call threads BuiltinCtx.root so a by-name
 // call from inside a spawn body resolves against that goroutine's snapshot, not
 // the live i.global.
-func (i *Interpreter) CallByNameWithRoot(name string, callerDepth *CallChain, callerRoot *Environment, args ...Value) (Value, error) {
+func (i *Interpreter) CallByNameWithRoot(name string, callerDepth *CallChain, callerRoot *Environment, args ...runtime.Value) (runtime.Value, error) {
 	m, ok := i.methods[name]
 	if !ok {
-		return Value{}, fmt.Errorf("function %q is not defined", name)
+		return runtime.Value{}, fmt.Errorf("function %q is not defined", name)
 	}
 	return i.callMethodWithDepthRoot(m, callerDepth, callerRoot, 0, args...)
 }
@@ -1173,7 +797,7 @@ func (i *Interpreter) CallByNameWithRoot(name string, callerDepth *CallChain, ca
 // CallMethodWith dispatches an already-resolved *MethodDef with the given args,
 // skipping the name-map lookup CallByNameWith does. CallByNameWith delegates
 // here after its lookup.
-func (i *Interpreter) CallMethodWith(m *parser.MethodDef, args ...Value) (Value, error) {
+func (i *Interpreter) CallMethodWith(m *parser.MethodDef, args ...runtime.Value) (runtime.Value, error) {
 	return i.callMethodWithDepth(m, nil, args...)
 }
 
@@ -1186,7 +810,7 @@ func (i *Interpreter) CallMethodWith(m *parser.MethodDef, args ...Value) (Value,
 // callerDepth mints a fresh counter: the correct behavior at a true root entry
 // (the CLI invoking the entry program, a `testing` harness) where there is no
 // caller chain to continue and each entry should stand alone.
-func (i *Interpreter) callMethodWithDepth(m *parser.MethodDef, callerDepth *CallChain, args ...Value) (Value, error) {
+func (i *Interpreter) callMethodWithDepth(m *parser.MethodDef, callerDepth *CallChain, args ...runtime.Value) (runtime.Value, error) {
 	return i.callMethodWithDepthRoot(m, callerDepth, nil, 0, args...)
 }
 
@@ -1200,17 +824,17 @@ func (i *Interpreter) callMethodWithDepth(m *parser.MethodDef, callerDepth *Call
 // call, meta.callMain), which must use the callee interpreter's own global.
 // moveArg is 1 + the index of an argument taken by move (parser.CallExpr.MoveArg:
 // that parameter binds it without the value-semantics copy), 0 for none.
-func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *CallChain, callerRoot *Environment, moveArg int, args ...Value) (Value, error) {
+func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *CallChain, callerRoot *Environment, moveArg int, args ...runtime.Value) (runtime.Value, error) {
 	if len(args) != len(m.Params) {
-		// A *runtimeError (not a plain fmt.Errorf) so this is catchable by a
+		// A *runtime.RuntimeError (not a plain fmt.Errorf) so this is catchable by a
 		// surrounding try/catch, exactly like the same-interpreter callUserMethod
 		// path. This dispatch entry is reached for a cross-module method call and
 		// for a func value called across a module boundary (evalCallValue); a plain
-		// error here escapes every try/catch (execTry catches only *runtimeError /
+		// error here escapes every try/catch (execTry catches only *runtime.RuntimeError /
 		// *ErrorSignal), so a wrong-arity handler passed to, e.g., web.onError would
 		// leave the request unanswered instead of raising a catchable error.
 		mf, ml, mc := posFor(m)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("function %q takes %d parameter(s), got %d", m.Name, len(m.Params), len(args)),
 			File: mf, Line: ml, Col: mc,
 		}
@@ -1233,14 +857,14 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 	for idx, p := range m.Params {
 		if !args[idx].MatchesDeclared(p.Type) {
 			releaseBlockEnv(callFrame)
-			// Catchable *runtimeError (see the arity check above): a plain error
+			// Catchable *runtime.RuntimeError (see the arity check above): a plain error
 			// would escape a surrounding try/catch on the cross-boundary path.
-			return Value{}, &runtimeError{
+			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, m.Name, p.Type, args[idx].Kind),
 				File: p.File, Line: p.Line, Col: p.Col,
 			}
 		}
-		var bound Value
+		var bound runtime.Value
 		owned := true
 		if moveArg == idx+1 {
 			bound = stampDeclaredType(args[idx], p.Type) // taken by move: no copy
@@ -1252,13 +876,13 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 				i.accountCopy(callFrame, bound)
 				i.recordParamCopy(args[idx], p)
 				if b := dc.budget; b != nil {
-					b.add(copyBytes(bound))
+					b.Add(copyBytes(bound))
 				}
 			}
 		}
 		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
 			releaseBlockEnv(callFrame)
-			return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
 		}
 		if owned {
 			callFrame.markOwned(idx)
@@ -1276,7 +900,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		// No call node reaches this entry: the error points at the function
 		// being entered.
 		file, line, col := posFor(m)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Kind: "limit",
 			Msg:  fmt.Sprintf("call stack too deep: exceeded the depth limit of %d nested calls, blocks, and expressions (possible infinite recursion)", limits.MaxCallDepth),
 			File: file, Line: line, Col: col,
@@ -1286,16 +910,16 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		dc.n--
 		releaseBlockEnv(callFrame)
 		err.File, err.Line, err.Col = posFor(m)
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	res, err := i.execBlock(m.Body, callFrame)
 	dc.n--
 	releaseBlockEnv(callFrame)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if res.hasBreak || res.hasContinue {
-		return Value{}, unhandledLoopFlowError(res)
+		return runtime.Value{}, unhandledLoopFlowError(res)
 	}
 	if res.hasReturn {
 		return takeReturn(dc), nil
@@ -1366,7 +990,7 @@ func (i *Interpreter) HostSharedState(key string, mk func() any) any {
 // module and in the entry program, so the arguments and the result cross as
 // they are. On the entry program itself (Host() == i) it is just
 // CallByNameWith. Backs meta.callMain.
-func (i *Interpreter) CallHostWith(name string, args ...Value) (Value, error) {
+func (i *Interpreter) CallHostWith(name string, args ...runtime.Value) (runtime.Value, error) {
 	return i.CallHostWithDepth(name, nil, args...)
 }
 
@@ -1375,7 +999,7 @@ func (i *Interpreter) CallHostWith(name string, args ...Value) (Value, error) {
 // the host keeps accumulating call depth on the caller's goroutine-local counter
 // (recursion through the hop still trips the catchable guard) while staying
 // isolated from other concurrent workers. A nil counter starts fresh.
-func (i *Interpreter) CallHostWithDepth(name string, callerDepth *CallChain, args ...Value) (Value, error) {
+func (i *Interpreter) CallHostWithDepth(name string, callerDepth *CallChain, args ...runtime.Value) (runtime.Value, error) {
 	host := i.Host()
 	if host == i {
 		return i.CallByNameWithDepth(name, callerDepth, args...)
@@ -1433,13 +1057,13 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	// statement. User code may not redefine it; the existing
 	// duplicate-struct check catches that as "struct \"Error\" is
 	// defined more than once".
-	if _, exists := i.structs[canonicalErrorStructName]; !exists {
-		i.structs[canonicalErrorStructName] = canonicalErrorStructDef()
+	if _, exists := i.structs[runtime.ErrorStructName]; !exists {
+		i.structs[runtime.ErrorStructName] = canonicalErrorStructDef()
 	}
 	for _, s := range prog.Structs {
 		if _, exists := i.structs[s.Name]; exists {
 			file, line, col := posFor(s)
-			return &runtimeError{Msg: fmt.Sprintf("struct %q is defined more than once", s.Name), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("struct %q is defined more than once", s.Name), File: file, Line: line, Col: col}
 		}
 		i.structs[s.Name] = s
 	}
@@ -1448,11 +1072,11 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	for _, e := range prog.Enums {
 		if _, exists := i.structs[e.Name]; exists {
 			file, line, col := posFor(e)
-			return &runtimeError{Msg: fmt.Sprintf("enum %q collides with a struct of the same name", e.Name), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("enum %q collides with a struct of the same name", e.Name), File: file, Line: line, Col: col}
 		}
 		if _, exists := i.enums[e.Name]; exists {
 			file, line, col := posFor(e)
-			return &runtimeError{Msg: fmt.Sprintf("enum %q is defined more than once", e.Name), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("enum %q is defined more than once", e.Name), File: file, Line: line, Col: col}
 		}
 		i.enums[e.Name] = e
 	}
@@ -1466,7 +1090,7 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	for _, m := range prog.Methods {
 		if _, exists := i.methods[m.Name]; exists {
 			file, line, col := posFor(m)
-			return &runtimeError{Msg: fmt.Sprintf("function %q is defined more than once", m.Name), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("function %q is defined more than once", m.Name), File: file, Line: line, Col: col}
 		}
 		if err := i.checkMethodNoShadow(m); err != nil {
 			return err
@@ -1474,7 +1098,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 		i.methods[m.Name] = m
 	}
 	i.global = NewEnvironment(nil)
-	i.global.depth.moduleInit = i.loading
+	if i.loading {
+		i.global.depth.initOf = i.modReg.active
+	}
 	// Pre-size the global slot slice so top-level `def`s fill fixed slots
 	// instead of growing the slice one entry at a time (O(n^2) for n globals).
 	if prog.NumGlobals > 0 {
@@ -1584,7 +1210,7 @@ func (i *Interpreter) processImports(prog *parser.Program, repl bool) error {
 	for _, imp := range prog.Imports {
 		if !i.knownLibs[imp.Name] {
 			file, line, col := posFor(imp)
-			return &runtimeError{
+			return &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("unknown library %q (available: %s)", imp.Name, i.availableLibsString()),
 				File: file, Line: line, Col: col,
 			}
@@ -1597,7 +1223,7 @@ func (i *Interpreter) processImports(prog *parser.Program, repl bool) error {
 		duplicate := seenThisRun[imp.Name] || (alreadyImported[imp.Name] && !repl)
 		if i.libsWithGlobals[imp.Name] && duplicate {
 			file, line, col := posFor(imp)
-			return &runtimeError{
+			return &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("library %q already in scope (it exposes global names; only one `use %s [as ALIAS];` is allowed)", imp.Name, imp.Name),
 				File: file, Line: line, Col: col,
 			}
@@ -1625,14 +1251,14 @@ func (i *Interpreter) processImports(prog *parser.Program, repl bool) error {
 		if i.libsWithGlobals[imp.Name] {
 			if imp.AsName != "" && !i.knownNamespaces[imp.Name] {
 				file, line, col := posFor(imp)
-				return &runtimeError{
+				return &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("library %q has no namespaced names; `as %s` aliasing is meaningless here", imp.Name, imp.AsName),
 					File: file, Line: line, Col: col,
 				}
 			}
 			if other, name, hit := i.findGlobalCollision(imp.Name); hit {
 				file, line, col := posFor(imp)
-				return &runtimeError{
+				return &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("library %q collides with already-active library %q on global %q (only one library may publish a given global name)", imp.Name, other, name),
 					File: file, Line: line, Col: col,
 				}
@@ -1667,7 +1293,7 @@ func (i *Interpreter) processImports(prog *parser.Program, repl bool) error {
 		}
 		if existingNS, taken := i.nsPrefixes[prefix]; taken && existingNS != imp.Name {
 			file, line, col := posFor(imp)
-			return &runtimeError{
+			return &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("namespace prefix %q is already bound to library %q", prefix, existingNS),
 				File: file, Line: line, Col: col,
 			}
@@ -1724,14 +1350,14 @@ func (i *Interpreter) findGlobalCollision(lib string) (string, string, bool) {
 func (i *Interpreter) checkMethodNoShadow(m *parser.MethodDef) error {
 	if b, isBuiltin := i.Builtins[m.Name]; isBuiltin && i.imported[b.Lib] {
 		file, line, col := posFor(m)
-		return &runtimeError{
+		return &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("function %q shadows a builtin from `%s`; rename it or remove `use %s;`", m.Name, b.Lib, b.Lib),
 			File: file, Line: line, Col: col,
 		}
 	}
 	if _, isPrefix := i.nsPrefixes[m.Name]; isPrefix {
 		file, line, col := posFor(m)
-		return &runtimeError{
+		return &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("function %q shadows imported namespace %q", m.Name, m.Name),
 			File: file, Line: line, Col: col,
 		}
@@ -1753,7 +1379,7 @@ func (i *Interpreter) checkMethodNoShadow(m *parser.MethodDef) error {
 //     print it. For non-expression-ending input, the returned Value is null.
 //
 // EvalInteractive is intended for the REPL only; ordinary CLI runs use Run.
-func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
+func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, error) {
 	if i.Out == nil {
 		i.Out = os.Stdout
 	}
@@ -1772,21 +1398,21 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 	// (spawn snapshots are isolated from the live global frame).
 	if len(prog.Methods) > 0 || len(prog.Structs) > 0 || len(prog.Enums) > 0 || len(prog.Imports) > 0 || len(prog.ModuleImports) > 0 {
 		if i.hasLiveTasks() {
-			return Null(), fmt.Errorf("cannot define functions or structs or add imports while spawned tasks are running; task.wait() or task.discard() them first")
+			return runtime.Null(), fmt.Errorf("cannot define functions or structs or add imports while spawned tasks are running; task.wait() or task.discard() them first")
 		}
 	}
 	if err := i.processImports(prog, true); err != nil {
-		return Null(), err
+		return runtime.Null(), err
 	}
 	// The REPL runs script-mode (not a module), so `export` is illegal here too
 	// - reject it as batch mode does rather than silently accepting it.
 	if !i.isModule {
 		if err := rejectExportInScript(prog); err != nil {
-			return Null(), err
+			return runtime.Null(), err
 		}
 	}
-	if _, exists := i.structs[canonicalErrorStructName]; !exists {
-		i.structs[canonicalErrorStructName] = canonicalErrorStructDef()
+	if _, exists := i.structs[runtime.ErrorStructName]; !exists {
+		i.structs[runtime.ErrorStructName] = canonicalErrorStructDef()
 	}
 	for _, s := range prog.Structs {
 		// REPL: silently re-define so a snippet can redeclare a struct.
@@ -1797,14 +1423,14 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 		i.enums[e.Name] = e
 	}
 	if err := i.checkStructCycles(); err != nil {
-		return Null(), err
+		return runtime.Null(), err
 	}
 	if err := i.checkEnumZeroCycles(); err != nil {
-		return Null(), err
+		return runtime.Null(), err
 	}
 	for _, m := range prog.Methods {
 		if err := i.checkMethodNoShadow(m); err != nil {
-			return Null(), err
+			return runtime.Null(), err
 		}
 		i.methods[m.Name] = m
 	}
@@ -1817,27 +1443,27 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 	// Modules stay disabled (a positioned error) if the REPL never called
 	// EnableModules.
 	if err := i.loadModuleImports(prog); err != nil {
-		return Null(), err
+		return runtime.Null(), err
 	}
 	// A top-level `defer` in the REPL runs at the end of the input that
 	// registered it (each input is its own top-level frame). Run them on every
 	// exit path; on an error path the original error wins over a defer failure.
-	last := Null()
+	last := runtime.Null()
 	for _, st := range prog.TopLevel {
 		if es, ok := st.(*parser.ExprStmt); ok {
 			v, err := i.evalExpr(es.Expr, i.global)
 			if err != nil {
 				i.runDeferredCalls(i.global, errdeferFires(err))
-				return Null(), err
+				return runtime.Null(), err
 			}
 			last = v
 			continue
 		}
-		last = Null()
+		last = runtime.Null()
 		res, err := i.execStmt(st, i.global)
 		if err != nil {
 			i.runDeferredCalls(i.global, errdeferFires(err))
-			return Null(), err
+			return runtime.Null(), err
 		}
 		if res.hasBreak || res.hasContinue {
 			// Plain defers run on any exit; an unhandled break / continue is
@@ -1845,11 +1471,11 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (Value, error) {
 			// matching finishFrame and the documented semantics (errdefer is
 			// skipped on break / continue).
 			i.runDeferredCalls(i.global, false)
-			return Null(), unhandledLoopFlowError(res)
+			return runtime.Null(), unhandledLoopFlowError(res)
 		}
 	}
 	if derr := i.runDeferredCalls(i.global, false); derr != nil {
-		return Null(), derr
+		return runtime.Null(), derr
 	}
 	return last, nil
 }
@@ -1878,7 +1504,7 @@ type blockResult struct {
 // setReturn hands a `return`'s value to the call site through the chain
 // (CallChain.ret): only the function's caller reads it, right after the body
 // ends, so it need not travel up through every statement's result.
-func setReturn(env *Environment, v Value) {
+func setReturn(env *Environment, v runtime.Value) {
 	if env.depth == nil {
 		env.depth = newDepthCounter()
 	}
@@ -1887,7 +1513,7 @@ func setReturn(env *Environment, v Value) {
 
 // checkReturn reports a value a `return` hands back that its function's
 // declared return type does not accept, with the check a `def` makes (M30.21).
-func (i *Interpreter) checkReturn(m *parser.MethodDef, v Value, at parser.Node) error {
+func (i *Interpreter) checkReturn(m *parser.MethodDef, v runtime.Value, at parser.Node) error {
 	rt := m.ReturnType
 	if err := i.resolveDeclaredStructNS(rt, at); err != nil {
 		return err
@@ -1896,20 +1522,20 @@ func (i *Interpreter) checkReturn(m *parser.MethodDef, v Value, at parser.Node) 
 		return nil
 	}
 	file, line, col := posFor(at)
-	return &runtimeError{
-		Msg:  fmt.Sprintf("function %q must return %s, got %s", m.Name, rt, valueTypeLabel(v)),
+	return &runtime.RuntimeError{
+		Msg:  fmt.Sprintf("function %q must return %s, got %s", m.Name, rt, runtime.TypeLabel(v)),
 		File: file, Line: line, Col: col,
 	}
 }
 
 // fallOff is the result of a body that ended without `return`: null, which a
 // declared return type other than `null` refuses.
-func (i *Interpreter) fallOff(m *parser.MethodDef) (Value, error) {
-	if m.ReturnType == nil || Null().MatchesDeclared(*m.ReturnType) {
-		return Null(), nil
+func (i *Interpreter) fallOff(m *parser.MethodDef) (runtime.Value, error) {
+	if m.ReturnType == nil || runtime.Null().MatchesDeclared(*m.ReturnType) {
+		return runtime.Null(), nil
 	}
 	file, line, col := posFor(m)
-	return Value{}, &runtimeError{
+	return runtime.Value{}, &runtime.RuntimeError{
 		Msg:  fmt.Sprintf("function %q ends without a `return`, but must return %s", m.Name, m.ReturnType),
 		File: file, Line: line, Col: col,
 	}
@@ -1917,9 +1543,9 @@ func (i *Interpreter) fallOff(m *parser.MethodDef) (Value, error) {
 
 // takeReturn returns the value the last `return` on chain dc set, and clears
 // it so the chain does not keep it alive.
-func takeReturn(dc *CallChain) Value {
+func takeReturn(dc *CallChain) runtime.Value {
 	v := dc.ret
-	dc.ret = Value{}
+	dc.ret = runtime.Value{}
 	return v
 }
 
@@ -2072,11 +1698,11 @@ func (i *Interpreter) execStmtRaw(s parser.Stmt, env *Environment) (blockResult,
 	case *parser.ReturnStmt:
 		if st.Value == nil {
 			if st.Func != nil {
-				if err := i.checkReturn(st.Func, Null(), st); err != nil {
+				if err := i.checkReturn(st.Func, runtime.Null(), st); err != nil {
 					return blockResult{}, err
 				}
 			}
-			setReturn(env, Null())
+			setReturn(env, runtime.Null())
 			return blockResult{hasReturn: true}, nil
 		}
 		v, err := i.evalExpr(st.Value, env)
@@ -2111,7 +1737,7 @@ func (i *Interpreter) execStmtRaw(s parser.Stmt, env *Environment) (blockResult,
 		return blockResult{}, nil
 	}
 	file, line, col := posFor(s)
-	return blockResult{}, &runtimeError{Msg: fmt.Sprintf("unsupported statement type %T", s), File: file, Line: line, Col: col}
+	return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unsupported statement type %T", s), File: file, Line: line, Col: col}
 }
 
 // rhsFreshLiteral reports whether an initializer / assignment RHS yields a
@@ -2171,7 +1797,7 @@ func literalElemFresh(src parser.Expr) bool {
 // budget beyond its cell: the copy literalElementValue made of it, nothing for
 // a nested literal, range or slice (charged where it was built) or a moved
 // variable.
-func literalElemBytes(src parser.Expr, v Value) int64 {
+func literalElemBytes(src parser.Expr, v runtime.Value) int64 {
 	if literalElemFresh(src) {
 		return 0
 	}
@@ -2182,8 +1808,8 @@ func literalElemBytes(src parser.Expr, v Value) int64 {
 // allocation budget: one cell per field, plus the copy of each field whose
 // source is not fresh (literalElemBytes) and each zero value a left-out field
 // took.
-func literalFieldsBytes(out []StructField, lits []parser.StructLitField, idx []int) int64 {
-	n := valueCellBytes * int64(len(out))
+func literalFieldsBytes(out []runtime.StructField, lits []parser.StructLitField, idx []int) int64 {
+	n := runtime.ValueCellBytes * int64(len(out))
 	for k, f := range out {
 		if k < len(idx) && idx[k] >= 0 {
 			n += literalElemBytes(lits[idx[k]].Expr, f.Value)
@@ -2253,7 +1879,7 @@ func matchLitFields(lits []parser.StructLitField, decls []parser.StructField, bu
 // construction (`$acc = Node{ parts: [$acc, ...] }`) linear instead of
 // quadratic. Everything else is copied, and under `profile --allocs` the copy
 // is reported at src's position like a def / assignment copy.
-func (i *Interpreter) literalElementValue(env *Environment, src parser.Expr, v Value) Value {
+func (i *Interpreter) literalElementValue(env *Environment, src parser.Expr, v runtime.Value) runtime.Value {
 	switch e := src.(type) {
 	case *parser.ListLit, *parser.MapLit, *parser.StructLit,
 		*parser.RangeExpr, *parser.SliceExpr:
@@ -2311,7 +1937,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 	if err := i.resolveDeclaredStructNS(&st.VarType, st); err != nil {
 		return err
 	}
-	var val Value
+	var val runtime.Value
 	if st.InitExpr != nil {
 		v, err := i.evalExpr(st.InitExpr, env)
 		if err != nil {
@@ -2323,7 +1949,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			if st.IsConst {
 				noun = "constant"
 			}
-			return &runtimeError{Msg: fmt.Sprintf("cannot initialize %s %s %q with value of type %s", st.VarType, noun, st.VarName, v.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot initialize %s %s %q with value of type %s", st.VarType, noun, st.VarName, v.Kind), File: file, Line: line, Col: col}
 		}
 		// Value semantics + type stamping: take an independent copy so the
 		// initializer expression can't alias into this binding, and stamp
@@ -2351,7 +1977,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			val = stampDeclaredType(i.eagerCopy(v, st), st.VarType)
 			i.accountCopy(env, val)
 			if b := env.allocBudget(); b != nil {
-				if err := b.chargeAt(copyBytes(val), st); err != nil {
+				if err := b.ChargeAt(copyBytes(val), st); err != nil {
 					return err
 				}
 			}
@@ -2362,7 +1988,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		// parser enforces this; the assertion below is defensive).
 		if st.IsConst {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: "internal: constant without init reached interpreter", File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: "internal: constant without init reached interpreter", File: file, Line: line, Col: col}
 		}
 		// structs need access to the interpreter's struct table to
 		// populate every field's zero value. Route through a dedicated
@@ -2387,7 +2013,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			}
 			val = zero
 		} else {
-			val = stampDeclaredType(ZeroFor(st.VarType), st.VarType)
+			val = stampDeclaredType(runtime.ZeroFor(st.VarType), st.VarType)
 		}
 	}
 	// A top-level def in the entry program adds a binding tasks may be reading
@@ -2396,7 +2022,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		g, err := env.hostWriteGate(env, st.VarName)
 		if err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		defer env.hostWriteDone(g)
 	}
@@ -2406,12 +2032,12 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 	if st.Slot >= 0 {
 		if err := env.DefineAt(st.Slot, st.VarName, val, st.VarType, st.IsConst); err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 	} else {
 		if err := env.Define(st.VarName, val, st.VarType, st.IsConst); err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 	}
 	return nil
@@ -2426,14 +2052,14 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 // Called at every binding boundary: Define, Assign, parameter pass,
 // for-each iteration variable. Operates in place on v (caller is
 // expected to have already Copy()'d if independence matters).
-func stampDeclaredType(v Value, declType parser.Type) Value {
+func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 	switch declType.Kind {
 	case parser.TypeFunc:
 		if declType.Sig != nil {
-			return v.withSig(declType.Sig)
+			return v.WithSig(declType.Sig)
 		}
 	case parser.TypeList:
-		if v.Kind != KindList {
+		if v.Kind != runtime.KindList {
 			return v
 		}
 		v.SetElemTyp(declType.Element)
@@ -2446,7 +2072,7 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 			}
 		}
 	case parser.TypeMap:
-		if v.Kind != KindMap {
+		if v.Kind != runtime.KindMap {
 			return v
 		}
 		v.SetMapTypes(declType.KeyType, declType.ValType)
@@ -2464,7 +2090,7 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 		// to the same task sees the same element type from now on. CompareAndSwap
 		// makes the first-stamp set-once and race-free: a generic task bound by two
 		// spawns concurrently deterministically keeps the first binder's type.
-		if v.Kind != KindTask || v.Task() == nil {
+		if v.Kind != runtime.KindTask || v.Task() == nil {
 			return v
 		}
 		if declType.Element != nil {
@@ -2475,7 +2101,7 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 		// Mirror the task arm: stamp the channel's element type onto its shared
 		// state (set-once via CompareAndSwap) so every Value referring to the same
 		// channel agrees on T without racing on the stamp.
-		if v.Kind != KindChannel || v.Chan() == nil {
+		if v.Kind != runtime.KindChannel || v.Chan() == nil {
 			return v
 		}
 		if declType.Element != nil {
@@ -2497,13 +2123,13 @@ func stampDeclaredType(v Value, declType parser.Type) Value {
 // likewise immutable (Copy shares the *MethodDef pointer and
 // stampDeclaredType is a no-op for the signature-less `func` type), so
 // it takes the same no-copy path.
-func bindParamValue(v Value, declType parser.Type) Value {
+func bindParamValue(v runtime.Value, declType parser.Type) runtime.Value {
 	switch v.Kind {
-	case KindInt, KindFloat, KindBool, KindNull, KindString:
+	case runtime.KindInt, runtime.KindFloat, runtime.KindBool, runtime.KindNull, runtime.KindString:
 		return v
-	case KindFunc:
+	case runtime.KindFunc:
 		if declType.Sig != nil {
-			return v.withSig(declType.Sig)
+			return v.WithSig(declType.Sig)
 		}
 		return v
 	}
@@ -2512,14 +2138,14 @@ func bindParamValue(v Value, declType parser.Type) Value {
 
 // accountCopy records that storing v into env's own binding added heap along
 // the call chain, for the recursion memory guard (MaxCopyChainBytes). Scalars
-// hold no separate backing (shallowValueBytes 0) and are skipped, so the
+// hold no separate backing (runtime.ShallowValueBytes 0) and are skipped, so the
 // common hot path pays nothing. Balanced by releaseBlockEnv, which returns
 // env.frameBytes to the shared counter when the frame is recycled.
-func (i *Interpreter) accountCopy(env *Environment, v Value) {
+func (i *Interpreter) accountCopy(env *Environment, v runtime.Value) {
 	if env.chainBytes == nil {
 		return
 	}
-	if n := shallowValueBytes(v); n != 0 {
+	if n := runtime.ShallowValueBytes(v); n != 0 {
 		env.frameBytes += n
 		atomic.AddInt64(env.chainBytes, n)
 	}
@@ -2543,11 +2169,11 @@ func newCopyChainBudget() *atomic.Int64 {
 // call-depth guard sites so a recursion that copies a large value per frame
 // raises the same catchable error as plain deep recursion, instead of growing
 // the heap to a fatal, uncatchable OOM.
-func chainBytesLimitErr(env *Environment) *runtimeError {
+func chainBytesLimitErr(env *Environment) *runtime.RuntimeError {
 	// The task's allocation budget (task.setAllocBudget): the parameter copies
 	// just bound were counted without a check; check it here, once per call.
 	if b := env.allocBudget(); b != nil {
-		if e := b.check(); e != nil {
+		if e := b.Check(); e != nil {
 			return e
 		}
 	}
@@ -2555,7 +2181,7 @@ func chainBytesLimitErr(env *Environment) *runtimeError {
 	if env.chainBytes == nil || atomic.LoadInt64(env.chainBytes) <= budget {
 		return nil
 	}
-	return &runtimeError{
+	return &runtime.RuntimeError{
 		Kind: "limit",
 		Msg:  fmt.Sprintf("recursion used too much memory: live value copies exceeded the %d-byte limit (a large value copied on each of many recursive frames; pass it as a read-only parameter, or index it in place, to avoid the per-frame copy)", budget),
 	}
@@ -2605,7 +2231,7 @@ func hasMutableTopLevelGlobal(prog *parser.Program) bool {
 // writes a borrowed parameter, so the alias is observationally identical to a
 // copy. A nested collection is borrowed only when it already carries the
 // declared types throughout (borrowable).
-func (i *Interpreter) bindArg(v Value, p parser.Param, borrowCtx bool) (bound Value, borrowed bool) {
+func (i *Interpreter) bindArg(v runtime.Value, p parser.Param, borrowCtx bool) (bound runtime.Value, borrowed bool) {
 	if p.Borrow && borrowCtx && borrowable(v, p.Type) {
 		return stampTopLevel(v, p.Type), true
 	}
@@ -2622,7 +2248,7 @@ func (i *Interpreter) bindArg(v Value, p parser.Param, borrowCtx bool) (bound Va
 // its declared type (stampedAs, a read-only walk over the containers, not their
 // scalars): then the stamp changes nothing below the header. Otherwise the
 // caller copies, and stamps the copy (M30.3).
-func borrowable(v Value, t parser.Type) bool {
+func borrowable(v runtime.Value, t parser.Type) bool {
 	return !nestedCollectionType(t) || stampedAs(v, t)
 }
 
@@ -2640,15 +2266,15 @@ func nestedCollectionType(t parser.Type) bool {
 
 // stampTopLevel is stampDeclaredType without the recursion into nested
 // elements: it writes only v's own header.
-func stampTopLevel(v Value, t parser.Type) Value {
+func stampTopLevel(v runtime.Value, t parser.Type) runtime.Value {
 	switch t.Kind {
 	case parser.TypeList:
-		if v.Kind == KindList {
+		if v.Kind == runtime.KindList {
 			v.SetElemTyp(t.Element)
 		}
 		return v
 	case parser.TypeMap:
-		if v.Kind == KindMap {
+		if v.Kind == runtime.KindMap {
 			v.SetMapTypes(t.KeyType, t.ValType)
 		}
 		return v
@@ -2660,11 +2286,11 @@ func stampTopLevel(v Value, t parser.Type) Value {
 // list, the values of a map, at each level t nests) already carries the type
 // stampDeclaredType would give it, so stamping v changes nothing below v's own
 // header. Only containers are visited, never their scalar elements.
-func stampedAs(v Value, t parser.Type) bool {
+func stampedAs(v runtime.Value, t parser.Type) bool {
 	switch t.Kind {
 	case parser.TypeList:
 		et := t.Element
-		if v.Kind != KindList || et == nil || (et.Kind != parser.TypeList && et.Kind != parser.TypeMap) {
+		if v.Kind != runtime.KindList || et == nil || (et.Kind != parser.TypeList && et.Kind != parser.TypeMap) {
 			return true
 		}
 		for _, e := range v.List() {
@@ -2674,7 +2300,7 @@ func stampedAs(v Value, t parser.Type) bool {
 		}
 	case parser.TypeMap:
 		vt := t.ValType
-		if v.Kind != KindMap || vt == nil || (vt.Kind != parser.TypeList && vt.Kind != parser.TypeMap) {
+		if v.Kind != runtime.KindMap || vt == nil || (vt.Kind != parser.TypeList && vt.Kind != parser.TypeMap) {
 			return true
 		}
 		for _, e := range v.Map() {
@@ -2689,14 +2315,14 @@ func stampedAs(v Value, t parser.Type) bool {
 // stampedNode reports whether the container e carries t's header stamp and,
 // below it, stampedAs. A non-container where a container is declared does
 // not match, so the caller copies (and the copy's check reports it).
-func stampedNode(e Value, t parser.Type) bool {
+func stampedNode(e runtime.Value, t parser.Type) bool {
 	switch t.Kind {
 	case parser.TypeList:
-		if e.Kind != KindList || !sameRecordedType(e.ElemTyp(), t.Element) {
+		if e.Kind != runtime.KindList || !sameRecordedType(e.ElemTyp(), t.Element) {
 			return false
 		}
 	case parser.TypeMap:
-		if e.Kind != KindMap || !sameRecordedType(e.KeyTyp(), t.KeyType) || !sameRecordedType(e.ValTyp(), t.ValType) {
+		if e.Kind != runtime.KindMap || !sameRecordedType(e.KeyTyp(), t.KeyType) || !sameRecordedType(e.ValTyp(), t.ValType) {
 			return false
 		}
 	}
@@ -2722,7 +2348,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 		v := &parser.VarExpr{Name: st.VarName, Depth: st.Depth, Slot: st.Slot}
 		if err := env.hostReadOnly(v); err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 	}
 	val, err := i.evalExpr(st.Value, env)
@@ -2746,7 +2372,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	}
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	// Validate against the declared type before stamping: stampDeclaredType
 	// writes the declared inner-type pointers onto the value, which would
@@ -2754,7 +2380,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	// when its entries don't. Check the raw value first, mirroring execDefine.
 	if !val.MatchesDeclared(b.DeclType) {
 		file, line, col := posFor(st)
-		return &runtimeError{
+		return &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("cannot assign %s to %s variable %q", val.Kind, b.DeclType, st.VarName),
 			File: file, Line: line, Col: col,
 		}
@@ -2769,7 +2395,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	} else {
 		val = stampDeclaredType(i.eagerCopy(val, st), b.DeclType)
 		if bud := env.allocBudget(); bud != nil {
-			if err := bud.chargeAt(copyBytes(val), st); err != nil {
+			if err := bud.ChargeAt(copyBytes(val), st); err != nil {
 				return err
 			}
 		}
@@ -2777,12 +2403,12 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	if st.Slot >= 0 {
 		if err := env.AssignAt(st.Depth, st.Slot, st.VarName, val); err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 	} else {
 		if err := env.Assign(st.VarName, val); err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 	}
 	return nil
@@ -2798,20 +2424,20 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	rootVar := findIndexRoot(st.Target)
 	if rootVar == nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: "internal: index-assign target has no root variable", File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: "internal: index-assign target has no root variable", File: file, Line: line, Col: col}
 	}
 	binding, err := env.getBindingRoot(rootVar)
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
 	}
 	if binding.IsConst {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
 	}
 	if err := env.hostReadOnly(rootVar); err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 
 	newVal, err := i.evalExpr(st.Value, env)
@@ -2839,7 +2465,7 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 		g, err := env.hostWriteGate(f, rootVar.Name)
 		if err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		defer env.hostWriteDone(g)
 	}
@@ -2850,7 +2476,7 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	binding, err = env.getBindingRoot(rootVar)
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
 	}
 	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil && f.gate.takeShared(rootVar.Name) {
 		// A task has read this value without a copy (hostgate.go): change a
@@ -2870,10 +2496,10 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 		if !storeValuePrivate(st) {
 			n = copyBytes(newVal)
 		}
-		if binding.Value.Kind == KindMap {
-			n += 2 * valueCellBytes
+		if binding.Value.Kind == runtime.KindMap {
+			n += 2 * runtime.ValueCellBytes
 		}
-		if err := b.chargeAt(n, st); err != nil {
+		if err := b.ChargeAt(n, st); err != nil {
 			return err
 		}
 	}
@@ -2883,7 +2509,7 @@ func (i *Interpreter) execIndexAssign(st *parser.IndexAssignStmt, env *Environme
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	return nil
 }
@@ -2896,25 +2522,25 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 	rootVar := lvalueRootVar(st.Target)
 	if rootVar == nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: "internal: append target has no root variable", File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: "internal: append target has no root variable", File: file, Line: line, Col: col}
 	}
 	binding, err := env.getBindingRoot(rootVar)
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
 	}
 	if binding.IsConst {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
 	}
 	if err := env.hostReadOnly(rootVar); err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	_, bare := st.Target.(*parser.VarExpr)
-	if bare && binding.Value.Kind != KindList && binding.Value.Kind != KindBytes {
+	if bare && binding.Value.Kind != runtime.KindList && binding.Value.Kind != runtime.KindBytes {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: fmt.Sprintf("`$%s[] = ...` requires a list or bytes, got %s", rootVar.Name, binding.Value.Kind), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("`$%s[] = ...` requires a list or bytes, got %s", rootVar.Name, binding.Value.Kind), File: file, Line: line, Col: col}
 	}
 	newVal, err := i.evalExpr(st.Value, env)
 	if err != nil {
@@ -2937,7 +2563,7 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 		g, err := env.hostWriteGate(f, rootVar.Name)
 		if err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		defer env.hostWriteDone(g)
 	}
@@ -2948,7 +2574,7 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 	binding, err = env.getBindingRoot(rootVar)
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
 	}
 	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil && f.gate.takeShared(rootVar.Name) {
 		// A task has read this value without a copy (hostgate.go): change a
@@ -2962,25 +2588,25 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 		return err
 	}
 	rootCopy := binding.Value
-	rootCopy.nest = 0
+	rootCopy.Nest = 0
 	container := &rootCopy
 	for _, step := range steps {
 		if container, err = i.lvalueStepInto(container, step); err != nil {
 			return err
 		}
-		container.nest = 0 // the append changes every container on the path
+		container.Nest = 0 // the append changes every container on the path
 	}
 	if b := env.allocBudget(); b != nil {
 		// Charged before the append, which changes the root's backing in place,
 		// so an append over budget changes nothing.
 		n := int64(1) // one byte
-		if container.Kind == KindList {
-			n = valueCellBytes
+		if container.Kind == runtime.KindList {
+			n = runtime.ValueCellBytes
 			if !storeValuePrivate(st) {
 				n += copyBytes(newVal)
 			}
 		}
-		if err := b.chargeAt(n, st); err != nil {
+		if err := b.ChargeAt(n, st); err != nil {
 			return err
 		}
 	}
@@ -2988,12 +2614,12 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 	if err := appendInto(container, newVal, st, private); err != nil {
 		return err
 	}
-	if !private && container.Kind == KindList {
+	if !private && container.Kind == runtime.KindList {
 		i.recordCopy(newVal, st) // appendInto stored a copy of newVal
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	return nil
 }
@@ -3003,23 +2629,23 @@ func (i *Interpreter) execAppend(st *parser.AppendStmt, env *Environment) error 
 // matches the list's declared element type and is stored as a stamped copy (so
 // a nested container keeps its ElemTyp / ValTyp and later writes into it stay
 // type-checked).
-func appendInto(container *Value, newVal Value, st parser.Node, private bool) error {
+func appendInto(container *runtime.Value, newVal runtime.Value, st parser.Node, private bool) error {
 	switch container.Kind {
-	case KindBytes:
-		if newVal.Kind != KindInt {
+	case runtime.KindBytes:
+		if newVal.Kind != runtime.KindInt {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: fmt.Sprintf("bytes element must be int in [0, 255], got %s", newVal.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("bytes element must be int in [0, 255], got %s", newVal.Kind), File: file, Line: line, Col: col}
 		}
 		if newVal.Int() < 0 || newVal.Int() > 255 {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: fmt.Sprintf("bytes element value %d out of range [0, 255]", newVal.Int()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("bytes element value %d out of range [0, 255]", newVal.Int()), File: file, Line: line, Col: col}
 		}
 		container.SetBytes(append(container.Bytes(), byte(newVal.Int())))
 		return nil
-	case KindList:
+	case runtime.KindList:
 		if container.ElemTyp() != nil && !newVal.MatchesDeclared(*container.ElemTyp()) {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: fmt.Sprintf("cannot append %s to list of declared element type %s", newVal.Kind, container.ElemTyp()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot append %s to list of declared element type %s", newVal.Kind, container.ElemTyp()), File: file, Line: line, Col: col}
 		}
 		stored := newVal
 		if !private {
@@ -3032,7 +2658,7 @@ func appendInto(container *Value, newVal Value, st parser.Node, private bool) er
 		return nil
 	}
 	file, line, col := posFor(st)
-	return &runtimeError{Msg: fmt.Sprintf("append `[] = ...` requires a list or bytes, got %s", container.Kind), File: file, Line: line, Col: col}
+	return &runtime.RuntimeError{Msg: fmt.Sprintf("append `[] = ...` requires a list or bytes, got %s", container.Kind), File: file, Line: line, Col: col}
 }
 
 // execFieldAssign handles `$p.field = expr;` and chained lvalues that
@@ -3044,20 +2670,20 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	rootVar := findFieldRoot(st.Target)
 	if rootVar == nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: "internal: field-assign target has no root variable", File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: "internal: field-assign target has no root variable", File: file, Line: line, Col: col}
 	}
 	binding, err := env.getBindingRoot(rootVar)
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
 	}
 	if binding.IsConst {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot mutate contents of constant %q (const is deep)", rootVar.Name), File: file, Line: line, Col: col}
 	}
 	if err := env.hostReadOnly(rootVar); err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	newVal, err := i.evalExpr(st.Value, env)
 	if err != nil {
@@ -3082,7 +2708,7 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 		g, err := env.hostWriteGate(f, rootVar.Name)
 		if err != nil {
 			file, line, col := posFor(st)
-			return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		defer env.hostWriteDone(g)
 	}
@@ -3092,7 +2718,7 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	binding, err = env.getBindingRoot(rootVar)
 	if err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: rootErrMsg(rootVar.Name, err), File: file, Line: line, Col: col}
 	}
 	if f := env.bindingFrame(rootVar); f != nil && f.gate != nil && f.gate.takeShared(rootVar.Name) {
 		// A task has read this value without a copy (hostgate.go): change a
@@ -3111,10 +2737,10 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 		if !storeValuePrivate(st) {
 			n = copyBytes(newVal)
 		}
-		if binding.Value.Kind == KindMap {
-			n += 2 * valueCellBytes
+		if binding.Value.Kind == runtime.KindMap {
+			n += 2 * runtime.ValueCellBytes
 		}
-		if err := b.chargeAt(n, st); err != nil {
+		if err := b.ChargeAt(n, st); err != nil {
 			return err
 		}
 	}
@@ -3124,7 +2750,7 @@ func (i *Interpreter) execFieldAssign(st *parser.FieldAssignStmt, env *Environme
 	}
 	if err := env.assignRoot(rootVar, rootCopy); err != nil {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	return nil
 }
@@ -3136,7 +2762,7 @@ type lvalueStep struct {
 	isField bool
 	field   string
 	slot    *int32 // the field node's index hint (fieldIndex)
-	index   Value
+	index   runtime.Value
 	// Position info for any error raised at this step.
 	file string
 	line int
@@ -3166,7 +2792,7 @@ func (i *Interpreter) collectLvalueSteps(leaf parser.Expr, env *Environment, st 
 			cur = nil
 		default:
 			file, line, col := posFor(st)
-			return nil, &runtimeError{Msg: fmt.Sprintf("internal: unexpected lvalue node %T", n), File: file, Line: line, Col: col}
+			return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("internal: unexpected lvalue node %T", n), File: file, Line: line, Col: col}
 		}
 	}
 	// Reverse: AST is leaf-on-outside, we want root-on-outside.
@@ -3180,10 +2806,10 @@ func (i *Interpreter) collectLvalueSteps(leaf parser.Expr, env *Environment, st 
 // into the structure at each non-leaf step, then writing newVal at the
 // leaf. Leaf step semantics match writeIndexedSlot for `[i]` and the
 // per-struct-field type check for `.field`.
-func (i *Interpreter) applyLvalueWrite(rootCopy *Value, steps []lvalueStep, newVal Value, st parser.Node) error {
+func (i *Interpreter) applyLvalueWrite(rootCopy *runtime.Value, steps []lvalueStep, newVal runtime.Value, st parser.Node) error {
 	if len(steps) == 0 {
 		file, line, col := posFor(st)
-		return &runtimeError{Msg: "internal: lvalue write with no steps", File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: "internal: lvalue write with no steps", File: file, Line: line, Col: col}
 	}
 	// The written value (and a map key) sits len(steps) containers below the
 	// root; the root's other branches were within the nesting cap already.
@@ -3194,14 +2820,14 @@ func (i *Interpreter) applyLvalueWrite(rootCopy *Value, steps []lvalueStep, newV
 		return err
 	}
 	cur := rootCopy
-	cur.nest = 0 // the write changes every container on the path
+	cur.Nest = 0 // the write changes every container on the path
 	for k := 0; k < len(steps)-1; k++ {
 		next, err := i.lvalueStepInto(cur, steps[k])
 		if err != nil {
 			return err
 		}
 		cur = next
-		cur.nest = 0
+		cur.Nest = 0
 	}
 	return i.lvalueWriteLeaf(cur, steps[len(steps)-1], newVal, st)
 }
@@ -3209,15 +2835,15 @@ func (i *Interpreter) applyLvalueWrite(rootCopy *Value, steps []lvalueStep, newV
 // lvalueStepInto descends one level into a struct field or container
 // element, returning a *Value pointing into the structure so the next
 // step writes through.
-func (i *Interpreter) lvalueStepInto(parent *Value, step lvalueStep) (*Value, error) {
+func (i *Interpreter) lvalueStepInto(parent *runtime.Value, step lvalueStep) (*runtime.Value, error) {
 	if step.isField {
-		if parent.Kind != KindStruct {
-			return nil, &runtimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", step.field, parent.Kind), File: step.file, Line: step.line, Col: step.col}
+		if parent.Kind != runtime.KindStruct {
+			return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", step.field, parent.Kind), File: step.file, Line: step.line, Col: step.col}
 		}
 		if k := fieldIndex(parent.Fields(), step.field, step.slot); k >= 0 {
 			return &parent.Fields()[k].Value, nil
 		}
-		return nil, &runtimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), step.field), File: step.file, Line: step.line, Col: step.col}
+		return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), step.field), File: step.file, Line: step.line, Col: step.col}
 	}
 	// Fake a parser.Node for the indexInto call site - it only reads
 	// position info from the node.
@@ -3255,14 +2881,14 @@ func storeValuePrivate(st parser.Node) bool {
 // the struct definition for the declared field type so the value can be
 // type-checked. Index writes route through writeIndexedSlot which
 // already enforces declared element / value types.
-func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Value, st parser.Node) error {
+func (i *Interpreter) lvalueWriteLeaf(parent *runtime.Value, step lvalueStep, newVal runtime.Value, st parser.Node) error {
 	if step.isField {
-		if parent.Kind != KindStruct {
-			return &runtimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", step.field, parent.Kind), File: step.file, Line: step.line, Col: step.col}
+		if parent.Kind != runtime.KindStruct {
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", step.field, parent.Kind), File: step.file, Line: step.line, Col: step.col}
 		}
 		def, ok := i.lookupStructDef(parent.StructNS(), parent.StructName(), parent.ModPath())
 		if !ok {
-			return &runtimeError{Msg: fmt.Sprintf("internal: struct %q definition missing at assignment", parent.StructName()), File: step.file, Line: step.line, Col: step.col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("internal: struct %q definition missing at assignment", parent.StructName()), File: step.file, Line: step.line, Col: step.col}
 		}
 		// The value stores its fields in declaration order, so one index
 		// serves both the definition and the value.
@@ -3272,7 +2898,7 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 			// identity when it loaded, so they match the values on either side.
 			declType := decl.Type
 			if !newVal.MatchesDeclared(declType) {
-				return &runtimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, parent.StructName(), declType, valueTypeLabel(newVal)), File: step.file, Line: step.line, Col: step.col}
+				return &runtime.RuntimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, parent.StructName(), declType, runtime.TypeLabel(newVal)), File: step.file, Line: step.line, Col: step.col}
 			}
 			k := dk
 			if k >= len(parent.Fields()) || parent.Fields()[k].Name != decl.Name {
@@ -3287,10 +2913,10 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 				return nil
 			}
 			// Defensive: the field is declared but the runtime value is missing.
-			parent.SetFields(append(parent.Fields(), StructField{Name: decl.Name, Value: stampDeclaredType(stored, declType)}))
+			parent.SetFields(append(parent.Fields(), runtime.StructField{Name: decl.Name, Value: stampDeclaredType(stored, declType)}))
 			return nil
 		}
-		return &runtimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), step.field), File: step.file, Line: step.line, Col: step.col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), step.field), File: step.file, Line: step.line, Col: step.col}
 	}
 	// Index write at the leaf - reuse the existing writer with a
 	// synthetic position node so error messages point at the index
@@ -3301,7 +2927,7 @@ func (i *Interpreter) lvalueWriteLeaf(parent *Value, step lvalueStep, newVal Val
 	}
 	// A list element or map value is stored as a copy (writeIndexedSlot);
 	// report it like the field write above.
-	if !private && (parent.Kind == KindList || parent.Kind == KindMap) {
+	if !private && (parent.Kind == runtime.KindList || parent.Kind == runtime.KindMap) {
 		i.recordCopy(newVal, st)
 	}
 	return nil
@@ -3325,7 +2951,7 @@ func (p posNode) Filename() string { return p.file }
 // fully-populated value (no nil fields slot through to runtime
 // surprises later). `ns` is empty for user-defined
 // structs and set for library-provided namespaced ones.
-func (i *Interpreter) zeroStructFor(ns, name, modPath string, st parser.Node) (Value, error) {
+func (i *Interpreter) zeroStructFor(ns, name, modPath string, st parser.Node) (runtime.Value, error) {
 	// An opaque library type (json.Value, ...) zeroes to its registered empty
 	// payload wherever it appears - a struct field or enum payload included -
 	// never to a struct of its (non-existent) fields.
@@ -3334,7 +2960,7 @@ func (i *Interpreter) zeroStructFor(ns, name, modPath string, st parser.Node) (V
 	}
 	// A bare name in a module that names one of its own structs (a type no
 	// resolve pass stamped) takes the module's identity, as a stamped one has.
-	if ns == "" && modPath == "" && i.modulePath != "" && name != canonicalErrorStructName {
+	if ns == "" && modPath == "" && i.modulePath != "" && name != runtime.ErrorStructName {
 		if _, own := i.structs[name]; own {
 			ns, modPath = i.ownTypeIdentity()
 		}
@@ -3361,19 +2987,19 @@ func (i *Interpreter) zeroStructFor(ns, name, modPath string, st parser.Node) (V
 	if !ok {
 		file, line, col := posFor(st)
 		if ns != "" {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown struct %s.%s", ns, name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown struct %s.%s", ns, name), File: file, Line: line, Col: col}
 		}
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown struct %q", name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown struct %q", name), File: file, Line: line, Col: col}
 	}
 	fields, err := i.zeroPayload(def.Fields, st)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if ns != "" {
 		// modPath is the module identity (empty for a library struct).
-		return ModuleStructVal(ns, modPath, name, fields), nil
+		return runtime.ModuleStructVal(ns, modPath, name, fields), nil
 	}
-	return StructVal(name, fields), nil
+	return runtime.StructVal(name, fields), nil
 }
 
 // lookupStructDef finds a struct definition by (namespace, name, module
@@ -3418,7 +3044,7 @@ func (i *Interpreter) lookupStructDef(ns, name, modPath string) (*parser.StructD
 	// A bare name: the entry program's own struct, or Error. Inside a module its
 	// own structs carry the module's identity, so a bare value named like one is
 	// some other program's struct, not this module's.
-	if i.modulePath != "" && name != canonicalErrorStructName {
+	if i.modulePath != "" && name != runtime.ErrorStructName {
 		return nil, false
 	}
 	def, ok := i.structs[name]
@@ -3504,32 +3130,32 @@ func posOf(p positioned) (file string, line, col int) {
 	return p.Filename(), line, col
 }
 
-func indexInto(parent *Value, idx Value, st positioned) (*Value, error) {
+func indexInto(parent *runtime.Value, idx runtime.Value, st positioned) (*runtime.Value, error) {
 	switch parent.Kind {
-	case KindList:
-		if idx.Kind != KindInt {
+	case runtime.KindList:
+		if idx.Kind != runtime.KindInt {
 			file, line, col := posOf(st)
-			return nil, &runtimeError{Msg: fmt.Sprintf("list index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
+			return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("list index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
 		}
 		// Compare in int64 before narrowing to int: on a 32-bit build (tinygo)
 		// int(1<<32) is 0, so a huge out-of-range index would pass the check and
 		// read/write element 0 - a silent wrong-slot instead of an error.
 		if idx.Int() < 0 || idx.Int() >= int64(len(parent.List())) {
 			file, line, col := posOf(st)
-			return nil, &runtimeError{Msg: fmt.Sprintf("list index %d out of bounds (len %d)", idx.Int(), len(parent.List())), File: file, Line: line, Col: col}
+			return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("list index %d out of bounds (len %d)", idx.Int(), len(parent.List())), File: file, Line: line, Col: col}
 		}
 		n := int(idx.Int())
 		return &parent.List()[n], nil
-	case KindMap:
+	case runtime.KindMap:
 		// Fast path: a complete index plus a hashable key answers hit and
 		// miss in O(1). The index being usable means every key is hashable,
 		// so a hashable key absent from it is a genuine miss.
-		if enc, ok := mapKeyEncode(idx); ok && parent.mapIndexUsable() {
-			if pos, hit := parent.mapIndex()[enc]; hit {
+		if enc, ok := runtime.MapKeyEncode(idx); ok && parent.MapIndexUsable() {
+			if pos, hit := parent.MapIndex()[enc]; hit {
 				return &parent.Map()[pos].Value, nil
 			}
 			file, line, col := posOf(st)
-			return nil, &runtimeError{Msg: fmt.Sprintf("map has no entry for key %s", idx.Display()), File: file, Line: line, Col: col}
+			return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("map has no entry for key %s", idx.Display()), File: file, Line: line, Col: col}
 		}
 		for k := range parent.Map() {
 			if parent.Map()[k].Key.Equal(idx) {
@@ -3537,31 +3163,31 @@ func indexInto(parent *Value, idx Value, st positioned) (*Value, error) {
 			}
 		}
 		file, line, col := posOf(st)
-		return nil, &runtimeError{Msg: fmt.Sprintf("map has no entry for key %s", idx.Display()), File: file, Line: line, Col: col}
+		return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("map has no entry for key %s", idx.Display()), File: file, Line: line, Col: col}
 	}
 	file, line, col := posOf(st)
-	return nil, &runtimeError{Msg: fmt.Sprintf("cannot index into %s", parent.Kind), File: file, Line: line, Col: col}
+	return nil, &runtime.RuntimeError{Msg: fmt.Sprintf("cannot index into %s", parent.Kind), File: file, Line: line, Col: col}
 }
 
 // writeIndexedSlot sets parent[idx] = newVal. Lists: in-bounds only.
 // Maps: existing key updates in place, missing key extends the map
 // (insertion order is preserved). Element/value-type mismatches error.
-func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned, private bool) error {
+func writeIndexedSlot(parent *runtime.Value, idx runtime.Value, newVal runtime.Value, st positioned, private bool) error {
 	switch parent.Kind {
-	case KindList:
-		if idx.Kind != KindInt {
+	case runtime.KindList:
+		if idx.Kind != runtime.KindInt {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("list index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("list index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
 		}
 		// int64 compare before narrowing (32-bit safety; see indexInto).
 		if idx.Int() < 0 || idx.Int() >= int64(len(parent.List())) {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("list index %d out of bounds (len %d)", idx.Int(), len(parent.List())), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("list index %d out of bounds (len %d)", idx.Int(), len(parent.List())), File: file, Line: line, Col: col}
 		}
 		n := int(idx.Int())
 		if parent.ElemTyp() != nil && !newVal.MatchesDeclared(*parent.ElemTyp()) {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("cannot assign %s to list element of declared type %s", newVal.Kind, parent.ElemTyp()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot assign %s to list element of declared type %s", newVal.Kind, parent.ElemTyp()), File: file, Line: line, Col: col}
 		}
 		// Stamp the stored copy with the declared element type: an
 		// unstamped nested container (a fresh literal RHS) carries no
@@ -3577,14 +3203,14 @@ func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned, pri
 		}
 		parent.List()[n] = stored
 		return nil
-	case KindMap:
+	case runtime.KindMap:
 		if parent.KeyTyp() != nil && !idx.MatchesDeclared(*parent.KeyTyp()) {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("map key must be %s, got %s", parent.KeyTyp(), idx.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("map key must be %s, got %s", parent.KeyTyp(), idx.Kind), File: file, Line: line, Col: col}
 		}
 		if parent.ValTyp() != nil && !newVal.MatchesDeclared(*parent.ValTyp()) {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("cannot assign %s to map value of declared type %s", newVal.Kind, parent.ValTyp()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot assign %s to map value of declared type %s", newVal.Kind, parent.ValTyp()), File: file, Line: line, Col: col}
 		}
 		// Stamp the stored copy with the declared value type (same
 		// reasoning as the list arm above).
@@ -3599,16 +3225,16 @@ func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned, pri
 		// (once, O(n)) if this map has not been indexed yet, then every
 		// update / insert is O(1) - turning `$m[$k] = $v` in a loop from
 		// O(n^2) into O(n).
-		if enc, hashable := mapKeyEncode(idx); hashable {
-			if !parent.mapIndexUsable() {
-				parent.buildMapIndex()
+		if enc, hashable := runtime.MapKeyEncode(idx); hashable {
+			if !parent.MapIndexUsable() {
+				parent.BuildMapIndex()
 			}
-			if parent.mapIndexUsable() {
-				mi := parent.mapIndex()
+			if parent.MapIndexUsable() {
+				mi := parent.MapIndex()
 				if pos, hit := mi[enc]; hit {
 					parent.Map()[pos].Value = stored
 				} else {
-					parent.SetMap(append(parent.Map(), MapEntry{Key: idx.Copy(), Value: stored}))
+					parent.SetMap(append(parent.Map(), runtime.MapEntry{Key: idx.Copy(), Value: stored}))
 					mi[enc] = len(parent.Map()) - 1
 				}
 				return nil
@@ -3624,36 +3250,36 @@ func writeIndexedSlot(parent *Value, idx Value, newVal Value, st positioned, pri
 			}
 		}
 		// New key: append, preserving insertion order.
-		parent.SetMap(append(parent.Map(), MapEntry{Key: idx.Copy(), Value: stored}))
-		parent.setMapIndex(nil)
+		parent.SetMap(append(parent.Map(), runtime.MapEntry{Key: idx.Copy(), Value: stored}))
+		parent.SetMapIndex(nil)
 		return nil
-	case KindBytes:
+	case runtime.KindBytes:
 		// byte slot writes accept an int in [0, 255]. Out-of-range
 		// writes are positioned runtime errors (same shape as list
 		// out-of-bounds), and a non-int RHS is rejected as a type error.
-		if idx.Kind != KindInt {
+		if idx.Kind != runtime.KindInt {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("bytes index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("bytes index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
 		}
 		// int64 compare before narrowing (32-bit safety; see indexInto).
 		if idx.Int() < 0 || idx.Int() >= int64(len(parent.Bytes())) {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("bytes index %d out of bounds (len %d)", idx.Int(), len(parent.Bytes())), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("bytes index %d out of bounds (len %d)", idx.Int(), len(parent.Bytes())), File: file, Line: line, Col: col}
 		}
 		n := int(idx.Int())
-		if newVal.Kind != KindInt {
+		if newVal.Kind != runtime.KindInt {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("bytes element must be int in [0, 255], got %s", newVal.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("bytes element must be int in [0, 255], got %s", newVal.Kind), File: file, Line: line, Col: col}
 		}
 		if newVal.Int() < 0 || newVal.Int() > 255 {
 			file, line, col := posOf(st)
-			return &runtimeError{Msg: fmt.Sprintf("bytes element value %d out of range [0, 255]", newVal.Int()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("bytes element value %d out of range [0, 255]", newVal.Int()), File: file, Line: line, Col: col}
 		}
 		parent.Bytes()[n] = byte(newVal.Int())
 		return nil
 	}
 	file, line, col := posOf(st)
-	return &runtimeError{Msg: fmt.Sprintf("cannot index-assign into %s", parent.Kind), File: file, Line: line, Col: col}
+	return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot index-assign into %s", parent.Kind), File: file, Line: line, Col: col}
 }
 
 // execForEach runs the body once per element (lists), once per key (maps) or
@@ -3676,22 +3302,22 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 	// must say which (strings.chars, an index loop over a byte slice, ...).
 	var iterType parser.Type
 	switch coll.Kind {
-	case KindList:
+	case runtime.KindList:
 		if coll.ElemTyp() != nil {
 			iterType = *coll.ElemTyp()
 		}
-	case KindMap:
+	case runtime.KindMap:
 		if coll.KeyTyp() != nil {
 			iterType = *coll.KeyTyp()
 		}
-	case KindBytes:
+	case runtime.KindBytes:
 		iterType = parser.PrimitiveType(parser.TypeInt)
 	default:
 		file, line, col := posFor(st)
-		return blockResult{}, &runtimeError{Msg: fmt.Sprintf("for-each requires a list, map or bytes, got %s", coll.Kind), File: file, Line: line, Col: col}
+		return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("for-each requires a list, map or bytes, got %s", coll.Kind), File: file, Line: line, Col: col}
 	}
 
-	emit := func(iter Value) (blockResult, error) {
+	emit := func(iter runtime.Value) (blockResult, error) {
 		if err := i.loopCheckpoint(env, st); err != nil {
 			return blockResult{}, err
 		}
@@ -3711,7 +3337,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		// result) gives the variable the type of the element it holds.
 		t := iterType
 		if t.Kind == parser.TypeInvalid {
-			t = shallowType(iter)
+			t = runtime.ShallowType(iter)
 		}
 		// iter comes from the loop's own deep-copied snapshot (below), so it is
 		// already private - no second copy needed here; or, for a borrowing
@@ -3719,7 +3345,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		if err := iterEnv.DefineAt(st.IterSlot, st.VarName, iter, t, false); err != nil {
 			releaseBlockEnv(iterEnv)
 			file, line, col := posFor(st)
-			return blockResult{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return blockResult{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		iterEnv.depth.n++
 		res, err := i.execStmts(st.Body.Stmts, iterEnv)
@@ -3750,13 +3376,13 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		// The snapshot is a deep copy, so it counts against the task's
 		// allocation budget like any other copy.
 		if bud := env.allocBudget(); bud != nil {
-			if err := bud.chargeAt(copyBytes(snap), st); err != nil {
+			if err := bud.ChargeAt(copyBytes(snap), st); err != nil {
 				return blockResult{}, err
 			}
 		}
 	}
 	switch coll.Kind {
-	case KindList:
+	case runtime.KindList:
 		snapshot := snap.List()
 		for _, elem := range snapshot {
 			res, err := emit(elem)
@@ -3770,7 +3396,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 				return blockResult{}, nil
 			}
 		}
-	case KindMap:
+	case runtime.KindMap:
 		snapshot := snap.Map()
 		for _, entry := range snapshot {
 			res, err := emit(entry.Key)
@@ -3784,11 +3410,11 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 				return blockResult{}, nil
 			}
 		}
-	case KindBytes:
+	case runtime.KindBytes:
 		// The snapshot is the loop's own copy: writes to the bytes in the
 		// body (`$b[0] = 9`) do not change what later iterations see.
 		for _, b := range snap.Bytes() {
-			res, err := emit(IntVal(int64(b)))
+			res, err := emit(runtime.IntVal(int64(b)))
 			if err != nil {
 				return blockResult{}, err
 			}
@@ -3840,7 +3466,7 @@ func (i *Interpreter) execMatch(st *parser.MatchStmt, env *Environment) (blockRe
 	if st.SnapSubject {
 		subject = subject.Copy() // an arm's values may change the global it read (argsnap.go)
 	}
-	isEnum := subject.Kind == KindEnum
+	isEnum := subject.Kind == runtime.KindEnum
 	for ai := range st.Arms {
 		arm := &st.Arms[ai]
 		// Enum-pattern arm (`when Circle(c)` / `when Empty`): the resolver set
@@ -3880,21 +3506,13 @@ func (i *Interpreter) execMatch(st *parser.MatchStmt, env *Environment) (blockRe
 	return blockResult{}, nil
 }
 
-// matchPayloadNS tags the struct value a `match` arm binds for a variant payload
-// (`when Circle(c)` -> `$c`). It is deliberately not a valid namespace / module
-// stem, so the snapshot carries an identity no declared type can match: without
-// this, a payload whose variant name equals its own enum (or an in-scope struct)
-// would satisfy an `as ThatType` binding and let a struct value leak into an
-// enum-typed slot - a soundness hole that silently breaks exhaustiveness.
-const matchPayloadNS = "\x00payload"
-
 // enumArmPattern reads an unresolved `when` arm head as a variant pattern of the
 // subject's enum: `Variant` (a ConstRef) or `Variant(bind)` (a Call binding one
 // bare name). It returns ok only when the name is an actual variant of the
 // subject's enum, so a genuine value arm (`when $other`, `when SOME_CONST`) still
 // falls through to value comparison. Only the resolver-skipped paths (spawn /
 // REPL) reach here; the batch path arrives pre-rewritten with arm.Variant set.
-func (i *Interpreter) enumArmPattern(e parser.Expr, subject Value) (variant, bind string, ok bool) {
+func (i *Interpreter) enumArmPattern(e parser.Expr, subject runtime.Value) (variant, bind string, ok bool) {
 	var name string
 	switch ex := e.(type) {
 	case *parser.ConstRefExpr:
@@ -3926,19 +3544,19 @@ func (i *Interpreter) enumArmPattern(e parser.Expr, subject Value) (variant, bin
 // runPatternArm runs an enum-variant pattern arm's body, binding the variant
 // payload (when the arm has a binder) as a read-only snapshot in a fresh frame.
 // BindSlot >= 0 uses the resolver-assigned slot; < 0 (spawn / REPL, unresolved)
-// binds by name. The payload carries matchPayloadNS so it can never be re-bound
+// binds by name. The payload carries runtime.MatchPayloadNS so it can never be re-bound
 // to a declared type, and is `const` so a write gets a clean "cannot mutate"
 // error rather than a struct-def-lookup failure - build a fresh value to
 // transform it. Mirrors how execForEach seeds its iteration variable.
-func (i *Interpreter) runPatternArm(arm *parser.MatchArm, bind string, subject Value, env *Environment) (blockResult, error) {
+func (i *Interpreter) runPatternArm(arm *parser.MatchArm, bind string, subject runtime.Value, env *Environment) (blockResult, error) {
 	if bind == "" {
 		return i.execBlock(arm.Body, env)
 	}
-	fields := make([]StructField, len(subject.Fields()))
+	fields := make([]runtime.StructField, len(subject.Fields()))
 	for k, f := range subject.Fields() {
-		fields[k] = StructField{Name: f.Name, Value: f.Value.Copy()}
+		fields[k] = runtime.StructField{Name: f.Name, Value: f.Value.Copy()}
 	}
-	payload := NamespacedStructVal(matchPayloadNS, subject.Variant(), fields)
+	payload := runtime.NamespacedStructVal(runtime.MatchPayloadNS, subject.Variant(), fields)
 	frame := borrowBlockEnv(env, arm.Body.NumSlots)
 	var derr error
 	if arm.BindSlot >= 0 {
@@ -3949,7 +3567,7 @@ func (i *Interpreter) runPatternArm(arm *parser.MatchArm, bind string, subject V
 	if derr != nil {
 		releaseBlockEnv(frame)
 		file, line, col := posFor(arm)
-		return blockResult{}, &runtimeError{Msg: derr.Error(), File: file, Line: line, Col: col}
+		return blockResult{}, &runtime.RuntimeError{Msg: derr.Error(), File: file, Line: line, Col: col}
 	}
 	frame.depth.n++
 	res, err := i.execStmts(arm.Body.Stmts, frame)
@@ -4076,13 +3694,13 @@ func (i *Interpreter) execExit(st *parser.ExitStmt, env *Environment) (blockResu
 		if err != nil {
 			return blockResult{}, err
 		}
-		if v.Kind != KindInt {
+		if v.Kind != runtime.KindInt {
 			file, line, col := posFor(st.Code)
-			return blockResult{}, &runtimeError{Msg: fmt.Sprintf("`exit` argument must be int, got %s", v.Kind), File: file, Line: line, Col: col}
+			return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("`exit` argument must be int, got %s", v.Kind), File: file, Line: line, Col: col}
 		}
 		code = v.Int()
 	}
-	return blockResult{}, &ExitSignal{Code: int(code)}
+	return blockResult{}, &runtime.ExitSignal{Code: int(code)}
 }
 
 // execThrow evaluates the thrown expression and returns an
@@ -4095,7 +3713,7 @@ func (i *Interpreter) execThrow(st *parser.ThrowStmt, env *Environment) error {
 		return err
 	}
 	file, line, col := posFor(st)
-	return &ErrorSignal{Value: stampThrowSite(i.eagerCopy(v, st), file, line, col), File: file, Line: line, Col: col}
+	return &runtime.ErrorSignal{Value: stampThrowSite(i.eagerCopy(v, st), file, line, col), File: file, Line: line, Col: col}
 }
 
 // errorLocationZero reports whether field is one of the location fields
@@ -4103,17 +3721,17 @@ func (i *Interpreter) execThrow(st *parser.ThrowStmt, env *Environment) error {
 // the reserved `Error` struct has them: a thrown Error with no location takes
 // the throw site's (stampThrowSite), so `throw Error{kind: k, message: m};`
 // needs no placeholder location.
-func errorLocationZero(ex *parser.StructLit, field string) (Value, bool) {
-	if ex.NS != "" || ex.Name != canonicalErrorStructName {
-		return Value{}, false
+func errorLocationZero(ex *parser.StructLit, field string) (runtime.Value, bool) {
+	if ex.NS != "" || ex.Name != runtime.ErrorStructName {
+		return runtime.Value{}, false
 	}
 	switch field {
 	case "file":
-		return StringVal(""), true
+		return runtime.StringVal(""), true
 	case "line", "col":
-		return IntVal(0), true
+		return runtime.IntVal(0), true
 	}
-	return Value{}, false
+	return runtime.Value{}, false
 }
 
 // stampThrowSite fills the location of a thrown `Error` that has none (file
@@ -4121,8 +3739,8 @@ func errorLocationZero(ex *parser.StructLit, field string) (Value, bool) {
 // raised. An Error that already carries a location - a caught runtime error
 // rethrown, or one built with an explicit position - is left as is; so is any
 // other thrown value.
-func stampThrowSite(v Value, file string, line, col int) Value {
-	if v.Kind != KindStruct || v.StructNS() != "" || v.StructName() != canonicalErrorStructName {
+func stampThrowSite(v runtime.Value, file string, line, col int) runtime.Value {
+	if v.Kind != runtime.KindStruct || v.StructNS() != "" || v.StructName() != runtime.ErrorStructName {
 		return v
 	}
 	var fileIdx, lineIdx, colIdx = -1, -1, -1
@@ -4140,9 +3758,9 @@ func stampThrowSite(v Value, file string, line, col int) Value {
 		v.Fields()[fileIdx].Value.Str() != "" || v.Fields()[lineIdx].Value.Int() != 0 || v.Fields()[colIdx].Value.Int() != 0 {
 		return v
 	}
-	v.Fields()[fileIdx].Value = StringVal(file)
-	v.Fields()[lineIdx].Value = IntVal(int64(line))
-	v.Fields()[colIdx].Value = IntVal(int64(col))
+	v.Fields()[fileIdx].Value = runtime.StringVal(file)
+	v.Fields()[lineIdx].Value = runtime.IntVal(int64(line))
+	v.Fields()[colIdx].Value = runtime.IntVal(int64(col))
 	return v
 }
 
@@ -4154,7 +3772,7 @@ func stampThrowSite(v Value, file string, line, col int) Value {
 // propagating error (see runDeferredCalls).
 type deferredCall struct {
 	call    parser.Expr // *parser.CallExpr or *parser.QualifiedCallExpr
-	args    []Value
+	args    []runtime.Value
 	onError bool
 }
 
@@ -4163,7 +3781,7 @@ type deferredCall struct {
 // Handles both `defer` and `errdefer` (DeferStmt.OnError).
 func (i *Interpreter) execDefer(st *parser.DeferStmt, env *Environment) error {
 	argExprs := deferCallArgs(st.Call)
-	args := make([]Value, len(argExprs))
+	args := make([]runtime.Value, len(argExprs))
 	for idx, a := range argExprs {
 		v, err := i.evalExpr(a, env)
 		if err != nil {
@@ -4206,7 +3824,7 @@ func (i *Interpreter) finishFrame(env *Environment, res blockResult, err error) 
 	// already returned: take it out of reach first.
 	// The deferred calls return values of their own through the same chain,
 	// so the frame's is kept aside while they run.
-	var ret Value
+	var ret runtime.Value
 	if res.hasReturn {
 		ret = env.depth.ret
 		if isCompoundCopyKind(ret.Kind) {
@@ -4220,7 +3838,7 @@ func (i *Interpreter) finishFrame(env *Environment, res blockResult, err error) 
 	if derr == nil {
 		return res, err
 	}
-	if _, isExit := err.(*ExitSignal); isExit {
+	if _, isExit := err.(*runtime.ExitSignal); isExit {
 		return res, err
 	}
 	return blockResult{}, derr
@@ -4235,7 +3853,7 @@ func errdeferFires(err error) bool {
 	if err == nil {
 		return false
 	}
-	_, isExit := err.(*ExitSignal)
+	_, isExit := err.(*runtime.ExitSignal)
 	return !isExit
 }
 
@@ -4291,7 +3909,7 @@ func (i *Interpreter) invokeDeferred(dc deferredCall, env *Environment) error {
 }
 
 // execTry runs the body and, if it produces a catchable error
-// (*ErrorSignal from `throw`, or *runtimeError from a builtin /
+// (*ErrorSignal from `throw`, or *runtime.RuntimeError from a builtin /
 // language operation), runs the handler with the catch variable
 // bound to the thrown value. *ExitSignal propagates uncaught (the
 // program-level escape is uncatchable per spec). blockResult flags
@@ -4315,16 +3933,16 @@ func (i *Interpreter) execTry(st *parser.TryStmt, env *Environment) (blockResult
 		return res, nil
 	}
 	// ExitSignal is uncatchable - propagate.
-	if _, ok := err.(*ExitSignal); ok {
+	if _, ok := err.(*runtime.ExitSignal); ok {
 		return blockResult{}, err
 	}
 	// Convert err into the catch value.
-	var caught Value
+	var caught runtime.Value
 	switch e := err.(type) {
-	case *ErrorSignal:
+	case *runtime.ErrorSignal:
 		caught = e.Value
-	case *runtimeError:
-		caught = runtimeErrorToValue(e)
+	case *runtime.RuntimeError:
+		caught = runtime.RuntimeErrorValue(e)
 	default:
 		// Unknown error type - don't try to catch it; let it propagate.
 		return blockResult{}, err
@@ -4339,17 +3957,17 @@ func (i *Interpreter) execTry(st *parser.TryStmt, env *Environment) (blockResult
 	// so DefineAt falls back to the name map and still runs the
 	// no-shadowing check (the resolver rejects shadowing at parse time
 	// on the batch path).
-	declType := parser.StructType(canonicalErrorStructName)
-	if caught.Kind != KindStruct || caught.StructName() != canonicalErrorStructName {
+	declType := parser.StructType(runtime.ErrorStructName)
+	if caught.Kind != runtime.KindStruct || caught.StructName() != runtime.ErrorStructName {
 		// User threw a non-Error value (any kind is permitted by the
 		// spec). The variable takes the type of that value, so the catch
 		// body can assign it one of the same type.
-		declType = shallowType(caught)
+		declType = runtime.ShallowType(caught)
 	}
 	catchEnv := borrowBlockEnv(env, st.CatchBody.NumSlots)
 	if err := catchEnv.DefineAt(st.CatchSlot, st.CatchName, i.eagerCopy(caught, posNode{file: st.CatchFile, line: st.CatchLine, col: st.CatchCol}), declType, false); err != nil {
 		releaseBlockEnv(catchEnv)
-		return blockResult{}, &runtimeError{Msg: err.Error(), File: st.CatchFile, Line: st.CatchLine, Col: st.CatchCol}
+		return blockResult{}, &runtime.RuntimeError{Msg: err.Error(), File: st.CatchFile, Line: st.CatchLine, Col: st.CatchCol}
 	}
 	catchEnv.depth.n++
 	res, err = i.execStmts(st.CatchBody.Stmts, catchEnv)
@@ -4371,9 +3989,9 @@ func (i *Interpreter) evalBool(e parser.Expr, env *Environment, ctx string) (boo
 	if err != nil {
 		return false, err
 	}
-	if v.Kind != KindBool {
+	if v.Kind != runtime.KindBool {
 		file, line, col := posFor(e)
-		return false, &runtimeError{Msg: fmt.Sprintf("%s must be bool, got %s", ctx, v.Kind), File: file, Line: line, Col: col}
+		return false, &runtime.RuntimeError{Msg: fmt.Sprintf("%s must be bool, got %s", ctx, v.Kind), File: file, Line: line, Col: col}
 	}
 	return v.Bool(), nil
 }
@@ -4383,7 +4001,7 @@ func (i *Interpreter) evalBool(e parser.Expr, env *Environment, ctx string) (boo
 // convert.toString produces), so no `use convert` is needed and any value kind
 // interpolates. Kept out of evalExpr so its builder does not enlarge the frame
 // of every expression evaluation.
-func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environment) (runtime.Value, error) {
 	var b strings.Builder
 	for _, part := range ex.Parts {
 		if part.Expr == nil {
@@ -4394,47 +4012,47 @@ func (i *Interpreter) evalInterpString(ex *parser.InterpStringExpr, env *Environ
 		v, err := i.evalExpr(part.Expr, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		d := v.Display()
 		// The same cap as `+` (evalArithmetic).
 		if b.Len()+len(d) > limits.MaxStringBytes {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Kind: "limit", Msg: fmt.Sprintf("interpolated string exceeds the %d-byte limit", limits.MaxStringBytes), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("interpolated string exceeds the %d-byte limit", limits.MaxStringBytes), File: file, Line: line, Col: col}
 		}
 		b.WriteString(d)
 	}
 	if bud := env.allocBudget(); bud != nil {
-		if err := bud.chargeAt(int64(b.Len()), ex); err != nil {
-			return Value{}, err
+		if err := bud.ChargeAt(int64(b.Len()), ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
-	return StringVal(b.String()), nil
+	return runtime.StringVal(b.String()), nil
 }
 
-func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (Value, error) {
+func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (runtime.Value, error) {
 	switch ex := e.(type) {
 	case *parser.PreEval:
 		// A value captured at a `defer` site, spliced back into the call's
 		// argument list (see invokeDeferred). Return it verbatim.
-		return ex.Value.(Value), nil
+		return ex.Value.(runtime.Value), nil
 	case *parser.IntLit:
-		return IntVal(ex.Value), nil
+		return runtime.IntVal(ex.Value), nil
 	case *parser.FloatLit:
-		return FloatVal(ex.Value), nil
+		return runtime.FloatVal(ex.Value), nil
 	case *parser.StringLit:
-		return StringVal(ex.Value), nil
+		return runtime.StringVal(ex.Value), nil
 	case *parser.InterpStringExpr:
 		return i.evalInterpString(ex, env)
 	case *parser.BoolLit:
-		return BoolVal(ex.Value), nil
+		return runtime.BoolVal(ex.Value), nil
 	case *parser.NullLit:
-		return Null(), nil
+		return runtime.Null(), nil
 	case *parser.VarExpr:
 		// prefer the O(1) slot path when the resolver
 		// annotated this reference. Falls back to the O(depth) name
 		// walk otherwise (REPL, hand-built AST fragments).
-		var v Value
+		var v runtime.Value
 		var err error
 		if ex.Slot >= 0 {
 			v, err = env.GetAt(ex.Depth, ex.Slot, ex.Name)
@@ -4443,7 +4061,7 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (Value, error) {
 		}
 		if err != nil {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		// Return the binding's value directly. It may share slice / map
 		// headers with the stored binding, but that is safe: any site that
@@ -4468,14 +4086,14 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (Value, error) {
 				// has not run yet: a method reached during top-level init reads a
 				// constant defined further down.
 				file, line, col := posFor(ex)
-				return Value{}, &runtimeError{
+				return runtime.Value{}, &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("constant %s is read before its definition has run; top-level constants are defined in source order, so define it above the code that first reaches this read", ex.Name),
 					File: file, Line: line, Col: col,
 				}
 			}
 			if !b.IsConst {
 				file, line, col := posFor(ex)
-				return Value{}, &runtimeError{
+				return runtime.Value{}, &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("%q is a variable; use `$%s` to reference it", ex.Name, ex.Name),
 					File: file, Line: line, Col: col,
 				}
@@ -4487,7 +4105,7 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (Value, error) {
 		if c, ok := i.LibConstants[ex.Name]; ok {
 			if !i.imported[c.Lib] {
 				file, line, col := posFor(ex)
-				return Value{}, &runtimeError{Msg: fmt.Sprintf("`%s` requires `use %s;`", ex.Name, c.Lib), File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("`%s` requires `use %s;`", ex.Name, c.Lib), File: file, Line: line, Col: col}
 			}
 			return c.Value, nil
 		}
@@ -4498,10 +4116,10 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (Value, error) {
 		if m, ok := i.methods[ex.Name]; ok {
 			// Record the defining interpreter so a cross-module call runs the body
 			// in its home context (its own `use` / `import` namespaces resolve).
-			return FuncValIn(m, i), nil
+			return runtime.FuncValIn(m, i), nil
 		}
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("undefined name %q", ex.Name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("undefined name %q", ex.Name), File: file, Line: line, Col: col}
 	case *parser.BinaryExpr:
 		return i.evalBinary(ex, env)
 	case *parser.UnaryExpr:
@@ -4534,25 +4152,25 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (Value, error) {
 		return i.evalFieldAccess(ex, env)
 	}
 	file, line, col := posFor(e)
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("unsupported expression type %T", e), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unsupported expression type %T", e), File: file, Line: line, Col: col}
 }
 
 // evalListLit builds a runtime list from a literal. Element types come
 // from the values; the declared element type is set later by the
 // surrounding Define/Assign when MatchesDeclared runs. The "list of T"
 // constraint is enforced at assignment time, not literal time.
-func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (Value, error) {
-	out := make([]Value, 0, len(ex.Elements))
+func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (runtime.Value, error) {
+	out := make([]runtime.Value, 0, len(ex.Elements))
 	h := 0
 	for _, e := range ex.Elements {
 		env.depth.n++
 		v, err := i.evalExpr(e, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if err := literalChild(&v, e, &h); err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		out = append(out, i.literalElementValue(env, e, v))
 	}
@@ -4561,16 +4179,16 @@ func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (Value, 
 	// the Define site. This keeps `[1, 2, 3]` usable as both `list of int`
 	// and `list of int`-element nesting without re-parsing.
 	if b := env.allocBudget(); b != nil {
-		n := valueCellBytes * int64(len(out))
+		n := runtime.ValueCellBytes * int64(len(out))
 		for k, e := range ex.Elements {
 			n += literalElemBytes(e, out[k])
 		}
-		if err := b.chargeAt(n, ex); err != nil {
-			return Value{}, err
+		if err := b.ChargeAt(n, ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
-	lv := GenericListVal(out)
-	lv.nest = uint16(h + 1)
+	lv := runtime.GenericListVal(out)
+	lv.Nest = uint16(h + 1)
 	return lv, nil
 }
 
@@ -4579,35 +4197,35 @@ func (i *Interpreter) evalListLit(ex *parser.ListLit, env *Environment) (Value, 
 // is *not* performed here - duplicate keys are caught when the value is
 // assigned to a typed binding, or simply produce extra entries the
 // reader can spot.
-func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (Value, error) {
-	entries := make([]MapEntry, 0, len(ex.Keys))
+func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (runtime.Value, error) {
+	entries := make([]runtime.MapEntry, 0, len(ex.Keys))
 	// A duplicate key makes a corrupt two-entry map (only the first reachable),
 	// so reject it. Hashable keys go through a seen-set; the rare non-hashable
 	// key (a list / map) falls back to an Equal scan of prior such keys.
 	seen := make(map[string]bool, len(ex.Keys))
-	var nonHashable []Value
+	var nonHashable []runtime.Value
 	h := 0
 	for k, keyExpr := range ex.Keys {
 		env.depth.n++
 		key, err := i.evalExpr(keyExpr, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if err := literalChild(&key, keyExpr, &h); err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
-		if enc, hashable := mapKeyEncode(key); hashable {
+		if enc, hashable := runtime.MapKeyEncode(key); hashable {
 			if seen[enc] {
 				file, line, col := posFor(keyExpr)
-				return Value{}, &runtimeError{Msg: fmt.Sprintf("duplicate key %s in map literal", key.Display()), File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("duplicate key %s in map literal", key.Display()), File: file, Line: line, Col: col}
 			}
 			seen[enc] = true
 		} else {
 			for _, prev := range nonHashable {
 				if prev.Equal(key) {
 					file, line, col := posFor(keyExpr)
-					return Value{}, &runtimeError{Msg: fmt.Sprintf("duplicate key %s in map literal", key.Display()), File: file, Line: line, Col: col}
+					return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("duplicate key %s in map literal", key.Display()), File: file, Line: line, Col: col}
 				}
 			}
 			nonHashable = append(nonHashable, key)
@@ -4616,29 +4234,29 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (Value, er
 		val, err := i.evalExpr(ex.Values[k], env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if err := literalChild(&val, ex.Values[k], &h); err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
-		entries = append(entries, MapEntry{Key: key.Copy(), Value: i.literalElementValue(env, ex.Values[k], val)})
+		entries = append(entries, runtime.MapEntry{Key: key.Copy(), Value: i.literalElementValue(env, ex.Values[k], val)})
 	}
 	if b := env.allocBudget(); b != nil {
-		n := 2 * valueCellBytes * int64(len(entries))
+		n := 2 * runtime.ValueCellBytes * int64(len(entries))
 		for k, e := range entries {
 			n += copyBytes(e.Key) + literalElemBytes(ex.Values[k], e.Value)
 		}
-		if err := b.chargeAt(n, ex); err != nil {
-			return Value{}, err
+		if err := b.ChargeAt(n, ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
-	out := GenericMapVal(entries)
-	out.nest = uint16(h + 1)
+	out := runtime.GenericMapVal(entries)
+	out.Nest = uint16(h + 1)
 	// Index the literal up front: `def m init {...}` skips the binding-site
 	// deep copy (rhsFreshLiteral), so this is where a literal map gets its
 	// index. buildMapIndex declines (leaves nil) for duplicate or
 	// non-hashable keys, so those keep linear-scanning.
-	out.buildMapIndex()
+	out.BuildMapIndex()
 	return out, nil
 }
 
@@ -4650,7 +4268,7 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (Value, er
 // type is checked against the declared field type. Fields are emitted
 // in *declaration* order regardless of the literal's source order so
 // the resulting Value is canonical.
-func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Value, error) {
+func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (runtime.Value, error) {
 	// Enum construction reuses the StructLit node: a local `Enum.Variant{...}`
 	// (NS names an enum type) or the cross-module `alias.Enum.Variant{...}`
 	// (Enum segment set). Everything else is an ordinary struct literal.
@@ -4675,11 +4293,11 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 		d, exists := mod.interp.structs[ex.Name]
 		if !exists {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("module %q has no struct %q", ex.NS, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("module %q has no struct %q", ex.NS, ex.Name), File: file, Line: line, Col: col}
 		}
 		if !mod.exports[ex.Name] {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s: struct %q is not exported from module %q", ex.NS, ex.Name, ex.Name, ex.NS), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("%s.%s: struct %q is not exported from module %q", ex.NS, ex.Name, ex.Name, ex.NS), File: file, Line: line, Col: col}
 		}
 		def = d
 		resolvedNS = mod.ns
@@ -4689,12 +4307,12 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 		canonical, err := i.resolveNamespacePrefix(ex.NS)
 		if err != nil {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		d, ok := i.NSStructs[nsKey{NS: canonical, Name: ex.Name}]
 		if !ok {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown struct %s.%s", ex.NS, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown struct %s.%s", ex.NS, ex.Name), File: file, Line: line, Col: col}
 		}
 		def = d
 		resolvedNS = canonical
@@ -4702,12 +4320,12 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 		d, ok := i.structs[ex.Name]
 		if !ok {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown struct %q", ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown struct %q", ex.Name), File: file, Line: line, Col: col}
 		}
 		def = d
 		// Inside a module the value carries the module's identity, the one its
 		// importers name it by (empty in the entry program; Error stays bare).
-		if ex.Name != canonicalErrorStructName {
+		if ex.Name != runtime.ErrorStructName {
 			resolvedNS, resolvedModPath = i.ownTypeIdentity()
 		}
 	}
@@ -4717,15 +4335,15 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 	var buf [16]int
 	idx, unknown := matchLitFields(ex.Fields, def.Fields, buf[:])
 	if unknown != nil {
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown field %q in struct %q", unknown.Name, ex.Name), File: unknown.File, Line: unknown.Line, Col: unknown.Col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown field %q in struct %q", unknown.Name, ex.Name), File: unknown.File, Line: unknown.Line, Col: unknown.Col}
 	}
-	out := make([]StructField, 0, len(def.Fields))
+	out := make([]runtime.StructField, 0, len(def.Fields))
 	h := 0
-	var zeroStruct Value // built on the first left-out field of a bundled-module struct
+	var zeroStruct runtime.Value // built on the first left-out field of a bundled-module struct
 	for k, decl := range def.Fields {
 		if idx[k] < 0 {
 			if zero, optional := errorLocationZero(ex, decl.Name); optional {
-				out = append(out, StructField{Name: decl.Name, Value: zero})
+				out = append(out, runtime.StructField{Name: decl.Name, Value: zero})
 				continue
 			}
 			if resolvedNS != "" && resolvedModPath == "" {
@@ -4735,7 +4353,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 				// would otherwise break every literal of it in user code.
 				zero, err := i.zeroPayload([]parser.StructField{decl}, ex)
 				if err != nil {
-					return Value{}, err
+					return runtime.Value{}, err
 				}
 				out = append(out, zero[0])
 				continue
@@ -4745,10 +4363,10 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 				// module dir. The zero is built as `def x as m.T;` builds it,
 				// inside the module, so a field naming a sibling module type
 				// carries the importer-visible identity.
-				if zeroStruct.Kind != KindStruct {
+				if zeroStruct.Kind != runtime.KindStruct {
 					z, err := i.zeroStructFor(resolvedNS, ex.Name, resolvedModPath, ex)
 					if err != nil {
-						return Value{}, err
+						return runtime.Value{}, err
 					}
 					zeroStruct = z
 				}
@@ -4761,37 +4379,37 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (Val
 				continue
 			}
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("missing field %q in struct %q literal", decl.Name, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("missing field %q in struct %q literal", decl.Name, ex.Name), File: file, Line: line, Col: col}
 		}
 		lit := &ex.Fields[idx[k]]
 		env.depth.n++
 		v, err := i.evalExpr(lit.Expr, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		declType := decl.Type
 		if !v.MatchesDeclared(declType) {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, ex.Name, declType, valueTypeLabel(v)), File: lit.File, Line: lit.Line, Col: lit.Col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("field %q of struct %q expects %s, got %s", decl.Name, ex.Name, declType, runtime.TypeLabel(v)), File: lit.File, Line: lit.Line, Col: lit.Col}
 		}
 		if err := literalChild(&v, lit.Expr, &h); err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
-		out = append(out, StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
+		out = append(out, runtime.StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
 	}
 	if resolvedNS == "" {
 		resolvedModPath = "" // a user struct: the bare name is its identity
 	}
 	// resolvedModPath: module identity (empty for a library struct).
-	sv := StructValOf(literalIdentity(ex, resolvedNS, resolvedModPath, ex.Name, ""), out)
+	sv := runtime.StructValOf(runtime.LiteralIdentity(ex, resolvedNS, resolvedModPath, ex.Name, ""), out)
 	// Cache the height only when every field came from the literal; a field
 	// left out took a zero value that literalChild did not measure.
 	if len(ex.Fields) == len(def.Fields) {
-		sv.nest = uint16(h + 1)
+		sv.Nest = uint16(h + 1)
 	}
 	if b := env.allocBudget(); b != nil {
-		if err := b.chargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
-			return Value{}, err
+		if err := b.ChargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
 	return sv, nil
@@ -4841,7 +4459,7 @@ func (i *Interpreter) isEnumType(ns, name, modPath string) bool {
 // variant, with any payload fields zeroed. Another module's enum is built
 // inside that module's own interpreter, mirroring zeroStructFor; the value
 // carries the module's identity, which is the one the importer uses too.
-func (i *Interpreter) zeroEnumFor(ns, name, modPath string, st parser.Node) (Value, error) {
+func (i *Interpreter) zeroEnumFor(ns, name, modPath string, st parser.Node) (runtime.Value, error) {
 	// A bare name in a module names one of its own enums (a type no resolve
 	// pass stamped): it takes the module's identity, as a stamped one has.
 	if ns == "" && modPath == "" && i.modulePath != "" {
@@ -4864,16 +4482,16 @@ func (i *Interpreter) zeroEnumFor(ns, name, modPath string, st parser.Node) (Val
 	if !ok {
 		file, line, col := posFor(st)
 		if ns != "" {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown enum %s.%s", ns, name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown enum %s.%s", ns, name), File: file, Line: line, Col: col}
 		}
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown enum %q", name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown enum %q", name), File: file, Line: line, Col: col}
 	}
 	v0 := def.Variants[0]
 	fields, err := i.zeroPayload(v0.Fields, st)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
-	return EnumVal(ns, modPath, name, v0.Name, fields), nil
+	return runtime.EnumVal(ns, modPath, name, v0.Name, fields), nil
 }
 
 // validatePendingEnumMatches completes the checks the resolver had to defer for
@@ -4896,7 +4514,7 @@ func (i *Interpreter) validatePendingEnumMatches(prog *parser.Program) error {
 		ed, ok := i.lookupEnumDef(t.StructNS, t.StructName, t.ModPath)
 		if !ok {
 			file, line, col := posFor(st)
-			return &runtimeError{
+			return &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("`match` uses variant patterns, but its subject type %s is not an enum", t.String()),
 				File: file, Line: line, Col: col,
 			}
@@ -4924,14 +4542,14 @@ func checkEnumArms(st *parser.MatchStmt, ed *parser.EnumDef, typeName string) er
 		file, line, col := posFor(arm)
 		vdef, isVariant := variantByName[arm.Variant]
 		if !isVariant {
-			return &runtimeError{Msg: fmt.Sprintf("%q is not a variant of enum %s", arm.Variant, typeName), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("%q is not a variant of enum %s", arm.Variant, typeName), File: file, Line: line, Col: col}
 		}
 		if covered[arm.Variant] {
-			return &runtimeError{Msg: fmt.Sprintf("variant %s is covered more than once in this `match`", arm.Variant), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s is covered more than once in this `match`", arm.Variant), File: file, Line: line, Col: col}
 		}
 		covered[arm.Variant] = true
 		if arm.Bind != "" && len(vdef.Fields) == 0 {
-			return &runtimeError{Msg: fmt.Sprintf("variant %s has no payload to bind (write `when %s`)", arm.Variant, arm.Variant), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s has no payload to bind (write `when %s`)", arm.Variant, arm.Variant), File: file, Line: line, Col: col}
 		}
 	}
 	if st.Else != nil {
@@ -4945,7 +4563,7 @@ func checkEnumArms(st *parser.MatchStmt, ed *parser.EnumDef, typeName string) er
 	}
 	if len(missing) > 0 {
 		file, line, col := posFor(st)
-		return &runtimeError{
+		return &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("`match` on enum %s is not exhaustive: missing %s (cover every variant or add an `else`)", typeName, strings.Join(missing, ", ")),
 			File: file, Line: line, Col: col,
 		}
@@ -4955,10 +4573,10 @@ func checkEnumArms(st *parser.MatchStmt, ed *parser.EnumDef, typeName string) er
 
 // zeroPayload builds the zero values for a variant's (or struct's) declared
 // field list, recursing into nested struct / enum field types.
-func (i *Interpreter) zeroPayload(declFields []parser.StructField, st parser.Node) ([]StructField, error) {
-	fields := make([]StructField, len(declFields))
+func (i *Interpreter) zeroPayload(declFields []parser.StructField, st parser.Node) ([]runtime.StructField, error) {
+	fields := make([]runtime.StructField, len(declFields))
 	for k, decl := range declFields {
-		var fv Value
+		var fv runtime.Value
 		switch {
 		case decl.Type.Kind == parser.TypeStruct && i.isEnumType(decl.Type.StructNS, decl.Type.StructName, decl.Type.ModPath):
 			sub, err := i.zeroEnumFor(decl.Type.StructNS, decl.Type.StructName, decl.Type.ModPath, st)
@@ -4979,9 +4597,9 @@ func (i *Interpreter) zeroPayload(declFields []parser.StructField, st parser.Nod
 			}
 			fv = sub
 		default:
-			fv = stampDeclaredType(ZeroFor(decl.Type), decl.Type)
+			fv = stampDeclaredType(runtime.ZeroFor(decl.Type), decl.Type)
 		}
-		fields[k] = StructField{Name: decl.Name, Value: fv}
+		fields[k] = runtime.StructField{Name: decl.Name, Value: fv}
 	}
 	return fields, nil
 }
@@ -4989,23 +4607,23 @@ func (i *Interpreter) zeroPayload(declFields []parser.StructField, st parser.Nod
 // evalEnumLit constructs an enum value from a StructLit reused as an enum
 // literal: local `Enum.Variant` / `Enum.Variant{...}` (NS = enum type) or
 // cross-module `alias.Enum.Variant[...]` (Enum segment set, NS = module alias).
-func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value, error) {
+func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runtime.Value, error) {
 	var def *parser.EnumDef
 	var resolvedNS, resolvedModPath string
 	if ex.Enum != "" {
 		mod, ok := i.moduleAliases[ex.NS]
 		if !ok {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown module alias %q in enum construction %s.%s.%s", ex.NS, ex.NS, ex.Enum, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown module alias %q in enum construction %s.%s.%s", ex.NS, ex.NS, ex.Enum, ex.Name), File: file, Line: line, Col: col}
 		}
 		d, exists := mod.interp.enums[ex.Enum]
 		if !exists {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("module %q has no enum %q", ex.NS, ex.Enum), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("module %q has no enum %q", ex.NS, ex.Enum), File: file, Line: line, Col: col}
 		}
 		if !mod.exports[ex.Enum] {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s: enum %q is not exported from module %q", ex.NS, ex.Enum, ex.Enum, ex.NS), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("%s.%s: enum %q is not exported from module %q", ex.NS, ex.Enum, ex.Enum, ex.NS), File: file, Line: line, Col: col}
 		}
 		def = d
 		resolvedNS = mod.ns
@@ -5023,54 +4641,54 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value
 	}
 	if vdef == nil {
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("enum %s has no variant %q", def.Name, ex.Name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("enum %s has no variant %q", def.Name, ex.Name), File: file, Line: line, Col: col}
 	}
 	if ex.Bare {
 		if len(vdef.Fields) > 0 {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 		}
-		return EnumValOf(literalIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), nil), nil
+		return runtime.EnumValOf(runtime.LiteralIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), nil), nil
 	}
 	// The mirror of the check above: a payload-less variant is written bare, so
 	// `Shape.Empty{}` is a mistake worth naming rather than silently accepting.
 	if len(vdef.Fields) == 0 {
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("variant %s.%s has no payload; write it as %s.%s, without braces", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s has no payload; write it as %s.%s, without braces", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 	}
 	var buf [16]int
 	idx, unknown := matchLitFields(ex.Fields, vdef.Fields, buf[:])
 	if unknown != nil {
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown field %q in variant %s.%s", unknown.Name, def.Name, ex.Name), File: unknown.File, Line: unknown.Line, Col: unknown.Col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown field %q in variant %s.%s", unknown.Name, def.Name, ex.Name), File: unknown.File, Line: unknown.Line, Col: unknown.Col}
 	}
-	out := make([]StructField, 0, len(vdef.Fields))
+	out := make([]runtime.StructField, 0, len(vdef.Fields))
 	h := 0
 	for k, decl := range vdef.Fields {
 		if idx[k] < 0 {
 			file, line, col := posFor(ex)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("missing field %q in variant %s.%s literal", decl.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("missing field %q in variant %s.%s literal", decl.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 		}
 		lit := &ex.Fields[idx[k]]
 		env.depth.n++
 		v, err := i.evalExpr(lit.Expr, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		declType := decl.Type
 		if !v.MatchesDeclared(declType) {
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("field %q of variant %s.%s expects %s, got %s", decl.Name, def.Name, ex.Name, declType, valueTypeLabel(v)), File: lit.File, Line: lit.Line, Col: lit.Col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("field %q of variant %s.%s expects %s, got %s", decl.Name, def.Name, ex.Name, declType, runtime.TypeLabel(v)), File: lit.File, Line: lit.Line, Col: lit.Col}
 		}
 		if err := literalChild(&v, lit.Expr, &h); err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
-		out = append(out, StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
+		out = append(out, runtime.StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
 	}
-	ev := EnumValOf(literalIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
-	ev.nest = uint16(h + 1)
+	ev := runtime.EnumValOf(runtime.LiteralIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
+	ev.Nest = uint16(h + 1)
 	if b := env.allocBudget(); b != nil {
-		if err := b.chargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
-			return Value{}, err
+		if err := b.ChargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
 	return ev, nil
@@ -5086,15 +4704,15 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (Value
 // spelled in caps (`RGB.Red`): the constant-name rule sends `RGB` down the
 // `ORIGIN.x` deep-const field-access path. handled is false when the target is
 // a real binding or is not an enum, leaving ordinary field access to run.
-func (i *Interpreter) enumVariantFromFieldAccess(ref *parser.ConstRefExpr, ex *parser.FieldAccessExpr, env *Environment) (Value, bool, error) {
+func (i *Interpreter) enumVariantFromFieldAccess(ref *parser.ConstRefExpr, ex *parser.FieldAccessExpr, env *Environment) (runtime.Value, bool, error) {
 	// A real binding always wins: `ORIGIN.x` keeps meaning field access even if
 	// an enum of the same name exists.
 	if _, err := env.GetBinding(ref.Name); err == nil {
-		return Value{}, false, nil
+		return runtime.Value{}, false, nil
 	}
 	ed, isEnum := i.enums[ref.Name]
 	if !isEnum {
-		return Value{}, false, nil
+		return runtime.Value{}, false, nil
 	}
 	for vi := range ed.Variants {
 		if ed.Variants[vi].Name != ex.Field {
@@ -5102,15 +4720,15 @@ func (i *Interpreter) enumVariantFromFieldAccess(ref *parser.ConstRefExpr, ex *p
 		}
 		if len(ed.Variants[vi].Fields) > 0 {
 			file, line, col := posFor(ex)
-			return Value{}, true, &runtimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", ed.Name, ex.Field, ed.Name, ex.Field), File: file, Line: line, Col: col}
+			return runtime.Value{}, true, &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", ed.Name, ex.Field, ed.Name, ex.Field), File: file, Line: line, Col: col}
 		}
-		return EnumVal(i.moduleNS, i.modulePath, ed.Name, ex.Field, nil), true, nil
+		return runtime.EnumVal(i.moduleNS, i.modulePath, ed.Name, ex.Field, nil), true, nil
 	}
 	file, line, col := posFor(ex)
-	return Value{}, true, &runtimeError{Msg: fmt.Sprintf("enum %s has no variant %q", ed.Name, ex.Field), File: file, Line: line, Col: col}
+	return runtime.Value{}, true, &runtime.RuntimeError{Msg: fmt.Sprintf("enum %s has no variant %q", ed.Name, ex.Field), File: file, Line: line, Col: col}
 }
 
-func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environment) (runtime.Value, error) {
 	// `Prefix.name` with a constant-shaped Prefix and a non-constant-shaped name
 	// parses as field access on a (deep-const) struct - the `ORIGIN.x` form. An
 	// enum whose type name happens to be spelled in caps (`RGB.Red`) lands in
@@ -5128,28 +4746,28 @@ func (i *Interpreter) evalFieldAccess(ex *parser.FieldAccessExpr, env *Environme
 	parent, err := i.evalExpr(ex.Target, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
-	if parent.Kind == KindObject {
+	if parent.Kind == runtime.KindObject {
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("`.%s`: a %s.%s is opaque - use the %s.* accessors (e.g. %s.get) to reach inside", ex.Field, parent.StructNS(), parent.StructName(), parent.StructNS(), parent.StructNS()), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("`.%s`: a %s.%s is opaque - use the %s.* accessors (e.g. %s.get) to reach inside", ex.Field, parent.StructNS(), parent.StructName(), parent.StructNS(), parent.StructNS()), File: file, Line: line, Col: col}
 	}
-	if parent.Kind != KindStruct {
+	if parent.Kind != runtime.KindStruct {
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", ex.Field, parent.Kind), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("field access `.%s` requires a struct, got %s", ex.Field, parent.Kind), File: file, Line: line, Col: col}
 	}
 	if k := fieldIndex(parent.Fields(), ex.Field, &ex.Slot); k >= 0 {
 		return parent.Fields()[k].Value, nil
 	}
 	file, line, col := posFor(ex)
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), ex.Field), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("struct %q has no field %q", parent.StructName(), ex.Field), File: file, Line: line, Col: col}
 }
 
 // fieldIndex returns the index of the field called name, or -1. hint, when
 // not nil, is a node's remembered index (FieldAccessExpr.Slot): tried first,
 // and updated after a scan, so repeated access through one node costs one
 // name compare whatever the field's position.
-func fieldIndex(fields []StructField, name string, hint *int32) int {
+func fieldIndex(fields []runtime.StructField, name string, hint *int32) int {
 	if hint != nil {
 		if h := int(atomic.LoadInt32(hint)); h < len(fields) && fields[h].Name == name {
 			return h
@@ -5188,12 +4806,12 @@ func fieldDeclIndex(fields []parser.StructField, name string, hint *int32) int {
 // nesting. Reads of out-of-bounds list indices and missing map keys are
 // positioned runtime errors (no null fallback - that's the decision
 // from milestones.md). Bytes read as int in [0, 255].
-func (i *Interpreter) evalIndex(ex *parser.IndexExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalIndex(ex *parser.IndexExpr, env *Environment) (runtime.Value, error) {
 	env.depth.n++
 	parent, err := i.evalExpr(ex.Target, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if ex.SnapTarget {
 		parent = parent.Copy() // the index may change the global it read (argsnap.go)
@@ -5202,45 +4820,45 @@ func (i *Interpreter) evalIndex(ex *parser.IndexExpr, env *Environment) (Value, 
 	idx, err := i.evalExpr(ex.Index, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
-	if parent.Kind == KindObject {
+	if parent.Kind == runtime.KindObject {
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("a %s.%s is opaque - cannot index with `[ ]`; use %s.get with a JSON pointer", parent.StructNS(), parent.StructName(), parent.StructNS()), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("a %s.%s is opaque - cannot index with `[ ]`; use %s.get with a JSON pointer", parent.StructNS(), parent.StructName(), parent.StructNS()), File: file, Line: line, Col: col}
 	}
-	if parent.Kind == KindBytes {
+	if parent.Kind == runtime.KindBytes {
 		return readByteAt(parent, idx, ex)
 	}
 	slot, err := indexInto(&parent, idx, ex)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	return *slot, nil
 }
 
 // readByteAt returns parent.Bytes[idx] as IntVal, with the same
 // out-of-bounds rules the list path uses.
-func readByteAt(parent Value, idx Value, node parser.Node) (Value, error) {
-	if idx.Kind != KindInt {
+func readByteAt(parent runtime.Value, idx runtime.Value, node parser.Node) (runtime.Value, error) {
+	if idx.Kind != runtime.KindInt {
 		file, line, col := posFor(node)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("bytes index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("bytes index must be int, got %s", idx.Kind), File: file, Line: line, Col: col}
 	}
 	// int64 compare before narrowing (32-bit safety; see indexInto).
 	if idx.Int() < 0 || idx.Int() >= int64(len(parent.Bytes())) {
 		file, line, col := posFor(node)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("bytes index %d out of bounds (len %d)", idx.Int(), len(parent.Bytes())), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("bytes index %d out of bounds (len %d)", idx.Int(), len(parent.Bytes())), File: file, Line: line, Col: col}
 	}
 	n := int(idx.Int())
-	return IntVal(int64(parent.Bytes()[n])), nil
+	return runtime.IntVal(int64(parent.Bytes()[n])), nil
 }
 
 // evalRange materialises a half-open range Lo..Hi into a fresh `list of int`.
 // A range used as a `for`-each source iterates lazily (execForEachRange) and
 // never reaches here.
-func (i *Interpreter) evalRange(ex *parser.RangeExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalRange(ex *parser.RangeExpr, env *Environment) (runtime.Value, error) {
 	lo, hi, err := i.rangeBounds(ex.Lo, ex.Hi, env, ex)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	// A range materialises every element at once. Guard the count so a bad or
 	// huge bound raises a positioned, catchable error instead of Go's
@@ -5256,18 +4874,18 @@ func (i *Interpreter) evalRange(ex *parser.RangeExpr, env *Environment) (Value, 
 		if count >= 0 {
 			size = fmt.Sprintf("%d elements", count)
 		}
-		return Value{}, &runtimeError{Kind: "limit", Msg: fmt.Sprintf("range too large to materialise into a list (%s exceeds the limit of %d); iterate lazily with `for (def i in lo..hi)` instead", size, limits.MaxRangeElements), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("range too large to materialise into a list (%s exceeds the limit of %d); iterate lazily with `for (def i in lo..hi)` instead", size, limits.MaxRangeElements), File: file, Line: line, Col: col}
 	}
 	if b := env.allocBudget(); b != nil {
-		if err := b.chargeAt(valueCellBytes*count, ex); err != nil {
-			return Value{}, err
+		if err := b.ChargeAt(runtime.ValueCellBytes*count, ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
-	out := make([]Value, 0, int(count))
+	out := make([]runtime.Value, 0, int(count))
 	for n := lo; n < hi; n++ {
-		out = append(out, IntVal(n))
+		out = append(out, runtime.IntVal(n))
 	}
-	return ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
 }
 
 // rangeBounds evaluates a range's endpoints (both required) and checks they are
@@ -5285,13 +4903,13 @@ func (i *Interpreter) rangeBounds(loE, hiE parser.Expr, env *Environment, node p
 	if err != nil {
 		return 0, 0, err
 	}
-	if lv.Kind != KindInt || hv.Kind != KindInt {
+	if lv.Kind != runtime.KindInt || hv.Kind != runtime.KindInt {
 		file, line, col := posFor(node)
-		return 0, 0, &runtimeError{Msg: fmt.Sprintf("range bounds must be int, got %s..%s", lv.Kind, hv.Kind), File: file, Line: line, Col: col}
+		return 0, 0, &runtime.RuntimeError{Msg: fmt.Sprintf("range bounds must be int, got %s..%s", lv.Kind, hv.Kind), File: file, Line: line, Col: col}
 	}
 	if lv.Int() > hv.Int() {
 		file, line, col := posFor(node)
-		return 0, 0, &runtimeError{Msg: fmt.Sprintf("range lower bound %d exceeds upper bound %d", lv.Int(), hv.Int()), File: file, Line: line, Col: col}
+		return 0, 0, &runtime.RuntimeError{Msg: fmt.Sprintf("range lower bound %d exceeds upper bound %d", lv.Int(), hv.Int()), File: file, Line: line, Col: col}
 	}
 	return lv.Int(), hv.Int(), nil
 }
@@ -5309,10 +4927,10 @@ func (i *Interpreter) execForEachRange(st *parser.ForEachStmt, rng *parser.Range
 			return blockResult{}, err
 		}
 		iterEnv := borrowBlockEnv(env, st.Body.NumSlots)
-		if err := iterEnv.DefineAt(st.IterSlot, st.VarName, IntVal(n), iterType, false); err != nil {
+		if err := iterEnv.DefineAt(st.IterSlot, st.VarName, runtime.IntVal(n), iterType, false); err != nil {
 			releaseBlockEnv(iterEnv)
 			file, line, col := posFor(st)
-			return blockResult{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return blockResult{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		iterEnv.depth.n++
 		res, rerr := i.execStmts(st.Body.Stmts, iterEnv)
@@ -5337,37 +4955,37 @@ func (i *Interpreter) execForEachRange(st *parser.ForEachStmt, rng *parser.Range
 // evalSlice returns a fresh half-open sub-collection Target[Lo..Hi] for a list,
 // bytes, or string (rune-indexed). Open ends default to 0 / len. The result is
 // a value-semantic copy, never a view.
-func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (runtime.Value, error) {
 	env.depth.n++
 	coll, err := i.evalExpr(ex.Target, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if ex.SnapTarget {
 		coll = coll.Copy() // the bounds may change the global it read (argsnap.go)
 	}
 	var n int
 	switch coll.Kind {
-	case KindList:
+	case runtime.KindList:
 		n = len(coll.List())
-	case KindBytes:
+	case runtime.KindBytes:
 		n = len(coll.Bytes())
-	case KindString:
-		n = coll.runeLen()
+	case runtime.KindString:
+		n = coll.RuneLen()
 	default:
 		file, line, col := posFor(ex)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("cannot slice a %s; `[a..b]` works on a list, bytes, or string", coll.Kind), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("cannot slice a %s; `[a..b]` works on a list, bytes, or string", coll.Kind), File: file, Line: line, Col: col}
 	}
 	lo, hi, err := i.sliceBounds(ex.Lo, ex.Hi, n, env, ex)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	switch coll.Kind {
-	case KindList:
+	case runtime.KindList:
 		out := coll // copy the header (preserves ElemTyp); rebuild the element slice
-		out.nest = 0
-		out.SetList(make([]Value, hi-lo))
+		out.Nest = 0
+		out.SetList(make([]runtime.Value, hi-lo))
 		for j := lo; j < hi; j++ {
 			out.List()[j-lo] = coll.List()[j].Copy()
 		}
@@ -5375,19 +4993,19 @@ func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (Value, 
 		// more (rhsFreshLiteral), so the copy is reported here, once per slice.
 		i.recordCopy(out, ex)
 		if b := env.allocBudget(); b != nil {
-			if err := b.chargeAt(copyBytes(out), ex); err != nil {
-				return Value{}, err
+			if err := b.ChargeAt(copyBytes(out), ex); err != nil {
+				return runtime.Value{}, err
 			}
 		}
 		return out, nil
-	case KindBytes:
+	case runtime.KindBytes:
 		b := make([]byte, hi-lo)
 		copy(b, coll.Bytes()[lo:hi])
-		out := BytesVal(b)
+		out := runtime.BytesVal(b)
 		i.recordCopy(out, ex)
 		if bud := env.allocBudget(); bud != nil {
-			if err := bud.chargeAt(int64(len(b)), ex); err != nil {
-				return Value{}, err
+			if err := bud.ChargeAt(int64(len(b)), ex); err != nil {
+				return runtime.Value{}, err
 			}
 		}
 		return out, nil
@@ -5399,14 +5017,14 @@ func (i *Interpreter) evalSlice(ex *parser.SliceExpr, env *Environment) (Value, 
 			// so this allocates nothing - unlike `[]rune(s)`, which allocated a
 			// 4-byte-per-rune copy of the whole string on every slice (a per-char
 			// loop was quadratic in allocation).
-			return stringValRunes(s[lo:hi], hi-lo), nil
+			return runtime.StringValRunes(s[lo:hi], hi-lo), nil
 		}
 		// Non-ASCII: find the byte offsets of rune lo and rune hi by decoding,
 		// rather than materialising the whole string as []rune. The walk
 		// resumes from the string's rune cursor (runecursor.go), so slicing
 		// forward through a string is O(n) overall.
-		blo, bhi := runeSpan(s, lo, hi)
-		return stringValRunes(s[blo:bhi], hi-lo), nil
+		blo, bhi := runtime.RuneSpan(s, lo, hi)
+		return runtime.StringValRunes(s[blo:bhi], hi-lo), nil
 	}
 }
 
@@ -5426,9 +5044,9 @@ func (i *Interpreter) sliceBounds(loE, hiE parser.Expr, n int, env *Environment,
 		if err != nil {
 			return 0, 0, err
 		}
-		if lv.Kind != KindInt {
+		if lv.Kind != runtime.KindInt {
 			file, line, col := posFor(node)
-			return 0, 0, &runtimeError{Msg: fmt.Sprintf("slice lower bound must be int, got %s", lv.Kind), File: file, Line: line, Col: col}
+			return 0, 0, &runtime.RuntimeError{Msg: fmt.Sprintf("slice lower bound must be int, got %s", lv.Kind), File: file, Line: line, Col: col}
 		}
 		lo = lv.Int()
 	}
@@ -5439,15 +5057,15 @@ func (i *Interpreter) sliceBounds(loE, hiE parser.Expr, n int, env *Environment,
 		if err != nil {
 			return 0, 0, err
 		}
-		if hv.Kind != KindInt {
+		if hv.Kind != runtime.KindInt {
 			file, line, col := posFor(node)
-			return 0, 0, &runtimeError{Msg: fmt.Sprintf("slice upper bound must be int, got %s", hv.Kind), File: file, Line: line, Col: col}
+			return 0, 0, &runtime.RuntimeError{Msg: fmt.Sprintf("slice upper bound must be int, got %s", hv.Kind), File: file, Line: line, Col: col}
 		}
 		hi = hv.Int()
 	}
 	if lo < 0 || hi > int64(n) || lo > hi {
 		file, line, col := posFor(node)
-		return 0, 0, &runtimeError{Msg: fmt.Sprintf("slice range [%d, %d) out of bounds for length %d", lo, hi, n), File: file, Line: line, Col: col}
+		return 0, 0, &runtime.RuntimeError{Msg: fmt.Sprintf("slice range [%d, %d) out of bounds for length %d", lo, hi, n), File: file, Line: line, Col: col}
 	}
 	return int(lo), int(hi), nil
 }
@@ -5466,7 +5084,7 @@ func (i *Interpreter) sliceBounds(loE, hiE parser.Expr, n int, env *Environment,
 // and a call plus a copy of the large Value result on every operand cost tight
 // numeric loops about a fifth of their speed.
 
-func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (runtime.Value, error) {
 	// constant-fold shortcut. Set by the resolver when both
 	// operands were compile-time literals (or nested folded chains).
 	// The folded value is itself a literal so evalExpr returns
@@ -5479,22 +5097,22 @@ func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (Value,
 	// Int and bool operands read in place, with no Value copies (intfast.go).
 	if b.Op.IsLogical() {
 		if r, ok := fastCondition(b, env); ok {
-			return BoolVal(r), nil
+			return runtime.BoolVal(r), nil
 		}
 		return i.evalLogical(b, env)
 	}
 	if b.Op.IsComparison() {
 		if r, ok := fastCondition(b, env); ok {
-			return BoolVal(r), nil
+			return runtime.BoolVal(r), nil
 		}
 	} else if n, ok := intOperand(b, env); ok {
-		return IntVal(n), nil
+		return runtime.IntVal(n), nil
 	}
 	env.depth.n++
 	lv, err := i.evalExpr(b.Left, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if b.SnapLeft {
 		lv = lv.Copy() // Right may change the global Left read (argsnap.go)
@@ -5503,7 +5121,7 @@ func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (Value,
 	rv, err := i.evalExpr(b.Right, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	// The position fields directly, not posFor: every operation reaches here,
 	// and posFor's interface call is costly on TinyGo.
@@ -5514,10 +5132,10 @@ func (i *Interpreter) evalBinary(b *parser.BinaryExpr, env *Environment) (Value,
 	if isBitOp(b.Op) {
 		return i.evalBitOp(b.Op, lv, rv, file, line, col)
 	}
-	if bud := env.depth.budget; bud != nil && lv.Kind == KindString && rv.Kind == KindString {
+	if bud := env.depth.budget; bud != nil && lv.Kind == runtime.KindString && rv.Kind == runtime.KindString {
 		// A concatenation allocates the whole result.
-		if err := bud.chargeAt(int64(len(lv.Str())+len(rv.Str())), b); err != nil {
-			return Value{}, err
+		if err := bud.ChargeAt(int64(len(lv.Str())+len(rv.Str())), b); err != nil {
+			return runtime.Value{}, err
 		}
 	}
 	return i.evalArithmetic(b.Op, lv, rv, file, line, col)
@@ -5543,9 +5161,9 @@ func isBitOp(op parser.BinaryOp) bool {
 //     end" result (0 for `<<` and for arithmetic `>>` of a non-negative
 //     value, -1 for arithmetic `>>` of a negative value). Predictable
 //     and matches what hardware does.
-func (i *Interpreter) evalBitOp(op parser.BinaryOp, lv, rv Value, file string, line, col int) (Value, error) {
-	if lv.Kind != KindInt || rv.Kind != KindInt {
-		return Value{}, &runtimeError{
+func (i *Interpreter) evalBitOp(op parser.BinaryOp, lv, rv runtime.Value, file string, line, col int) (runtime.Value, error) {
+	if lv.Kind != runtime.KindInt || rv.Kind != runtime.KindInt {
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("operator %s requires int operands, got %s and %s", op, lv.Kind, rv.Kind),
 			File: file, Line: line, Col: col,
 		}
@@ -5553,14 +5171,14 @@ func (i *Interpreter) evalBitOp(op parser.BinaryOp, lv, rv Value, file string, l
 	a, b := lv.Int(), rv.Int()
 	switch op {
 	case parser.OpBitAnd:
-		return IntVal(a & b), nil
+		return runtime.IntVal(a & b), nil
 	case parser.OpBitOr:
-		return IntVal(a | b), nil
+		return runtime.IntVal(a | b), nil
 	case parser.OpBitXor:
-		return IntVal(a ^ b), nil
+		return runtime.IntVal(a ^ b), nil
 	case parser.OpShl, parser.OpShr:
 		if b < 0 {
-			return Value{}, &runtimeError{
+			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("shift count must be non-negative, got %d", b),
 				File: file, Line: line, Col: col,
 			}
@@ -5570,72 +5188,72 @@ func (i *Interpreter) evalBitOp(op parser.BinaryOp, lv, rv Value, file string, l
 		// predictable result if we mask it ourselves.
 		if b >= 64 {
 			if op == parser.OpShl {
-				return IntVal(0), nil
+				return runtime.IntVal(0), nil
 			}
 			// Arithmetic right shift of >= 64 saturates to 0 or -1.
 			if a < 0 {
-				return IntVal(-1), nil
+				return runtime.IntVal(-1), nil
 			}
-			return IntVal(0), nil
+			return runtime.IntVal(0), nil
 		}
 		if op == parser.OpShl {
-			return IntVal(a << uint(b)), nil
+			return runtime.IntVal(a << uint(b)), nil
 		}
-		return IntVal(a >> uint(b)), nil
+		return runtime.IntVal(a >> uint(b)), nil
 	}
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown bitwise operator %s", op), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown bitwise operator %s", op), File: file, Line: line, Col: col}
 }
 
 // evalLogical implements short-circuit `and`/`or`. Both operands must be bool;
 // the right operand is only evaluated when the left doesn't already decide.
-func (i *Interpreter) evalLogical(b *parser.BinaryExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalLogical(b *parser.BinaryExpr, env *Environment) (runtime.Value, error) {
 	// An int-comparison operand is answered in place (intfast.go).
-	var lv Value
+	var lv runtime.Value
 	if r, ok := fastCondition(b.Left, env); ok {
-		lv = BoolVal(r)
+		lv = runtime.BoolVal(r)
 	} else {
 		var err error
 		env.depth.n++
 		lv, err = i.evalExpr(b.Left, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 	}
-	if lv.Kind != KindBool {
+	if lv.Kind != runtime.KindBool {
 		file, line, col := posFor(b.Left)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("left operand of `%s` must be bool, got %s", b.Op, lv.Kind),
 			File: file, Line: line, Col: col,
 		}
 	}
 	// Short-circuit
 	if b.Op == parser.OpAnd && !lv.Bool() {
-		return BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	if b.Op == parser.OpOr && lv.Bool() {
-		return BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	if r, ok := fastCondition(b.Right, env); ok {
-		return BoolVal(r), nil
+		return runtime.BoolVal(r), nil
 	}
 	env.depth.n++
 	rv, err := i.evalExpr(b.Right, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
-	if rv.Kind != KindBool {
+	if rv.Kind != runtime.KindBool {
 		file, line, col := posFor(b.Right)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("right operand of `%s` must be bool, got %s", b.Op, rv.Kind),
 			File: file, Line: line, Col: col,
 		}
 	}
-	return BoolVal(rv.Bool()), nil
+	return runtime.BoolVal(rv.Bool()), nil
 }
 
-func (i *Interpreter) evalUnary(u *parser.UnaryExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalUnary(u *parser.UnaryExpr, env *Environment) (runtime.Value, error) {
 	// constant-fold shortcut. Set by the resolver when the
 	// operand was a compile-time literal; the folded value is itself
 	// a literal so evalExpr returns immediately.
@@ -5646,124 +5264,124 @@ func (i *Interpreter) evalUnary(u *parser.UnaryExpr, env *Environment) (Value, e
 	v, err := i.evalExpr(u.Operand, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	file, line, col := u.File, u.Line, u.Col // not posFor: see evalBinary
 	switch u.Op {
 	case parser.OpNeg:
 		switch v.Kind {
-		case KindInt:
+		case runtime.KindInt:
 			// MinInt64 has no positive image; negating it wraps back to
 			// itself. Every other int op errors on overflow, so this must too.
 			if v.Int() == math.MinInt64 {
-				return Value{}, &runtimeError{
+				return runtime.Value{}, &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("integer overflow: -(%d)", v.Int()),
 					File: file, Line: line, Col: col,
 				}
 			}
-			return IntVal(-v.Int()), nil
-		case KindFloat:
-			return FloatVal(-v.Float()), nil
+			return runtime.IntVal(-v.Int()), nil
+		case runtime.KindFloat:
+			return runtime.FloatVal(-v.Float()), nil
 		}
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("unary `-` requires int or float, got %s", v.Kind),
 			File: file, Line: line, Col: col,
 		}
 	case parser.OpNot:
-		if v.Kind != KindBool {
-			return Value{}, &runtimeError{
+		if v.Kind != runtime.KindBool {
+			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("unary `not` requires bool, got %s", v.Kind),
 				File: file, Line: line, Col: col,
 			}
 		}
-		return BoolVal(!v.Bool()), nil
+		return runtime.BoolVal(!v.Bool()), nil
 	case parser.OpBitNot:
-		if v.Kind != KindInt {
-			return Value{}, &runtimeError{
+		if v.Kind != runtime.KindInt {
+			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("unary `~` requires int, got %s", v.Kind),
 				File: file, Line: line, Col: col,
 			}
 		}
-		return IntVal(^v.Int()), nil
+		return runtime.IntVal(^v.Int()), nil
 	}
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown unary operator %s", u.Op), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown unary operator %s", u.Op), File: file, Line: line, Col: col}
 }
 
-func (i *Interpreter) evalComparison(op parser.BinaryOp, lv, rv Value, file string, line, col int) (Value, error) {
+func (i *Interpreter) evalComparison(op parser.BinaryOp, lv, rv runtime.Value, file string, line, col int) (runtime.Value, error) {
 	// `==` / `!=` work for any same-kind comparison (and across int/float); `!=`
 	// is exactly the negation of `==`. Other comparisons require numeric operands.
 	if op == parser.OpEq {
-		return BoolVal(lv.Equal(rv)), nil
+		return runtime.BoolVal(lv.Equal(rv)), nil
 	}
 	if op == parser.OpNeq {
-		return BoolVal(!lv.Equal(rv)), nil
+		return runtime.BoolVal(!lv.Equal(rv)), nil
 	}
 	// pure-int fast path. Every numeric `for` loop
 	// (`$i < N`, `$i <= max`) hits this per iteration and would
 	// otherwise pay two `AsFloat` conversions per compare.
-	if lv.Kind == KindInt && rv.Kind == KindInt {
+	if lv.Kind == runtime.KindInt && rv.Kind == runtime.KindInt {
 		a, b := lv.Int(), rv.Int()
 		switch op {
 		case parser.OpLt:
-			return BoolVal(a < b), nil
+			return runtime.BoolVal(a < b), nil
 		case parser.OpGt:
-			return BoolVal(a > b), nil
+			return runtime.BoolVal(a > b), nil
 		case parser.OpLe:
-			return BoolVal(a <= b), nil
+			return runtime.BoolVal(a <= b), nil
 		case parser.OpGe:
-			return BoolVal(a >= b), nil
+			return runtime.BoolVal(a >= b), nil
 		}
 	}
 	// pure-float fast path. Symmetrical to the int case.
-	if lv.Kind == KindFloat && rv.Kind == KindFloat {
+	if lv.Kind == runtime.KindFloat && rv.Kind == runtime.KindFloat {
 		a, b := lv.Float(), rv.Float()
 		switch op {
 		case parser.OpLt:
-			return BoolVal(a < b), nil
+			return runtime.BoolVal(a < b), nil
 		case parser.OpGt:
-			return BoolVal(a > b), nil
+			return runtime.BoolVal(a > b), nil
 		case parser.OpLe:
-			return BoolVal(a <= b), nil
+			return runtime.BoolVal(a <= b), nil
 		case parser.OpGe:
-			return BoolVal(a >= b), nil
+			return runtime.BoolVal(a >= b), nil
 		}
 	}
 	// Mixed int/float: compare exactly. Converting the int to float64 would
 	// lose precision above 2^53 (e.g. 9007199254740993 > 9007199254740992.0
-	// must be true), so route through compareIntFloat.
+	// must be true), so route through runtime.CompareIntFloat.
 	// A NaN operand is unordered: every ordering comparison (< > <= >=) is false,
 	// per IEEE - matching the pure-float fast path above. (== / != already returned
-	// via Equal.) Without this, the NaN would route through compareIntFloat and
+	// via Equal.) Without this, the NaN would route through runtime.CompareIntFloat and
 	// compare as a truncated integer.
-	if lv.Kind == KindInt && rv.Kind == KindFloat {
-		if isNaN(rv.Float()) {
-			return BoolVal(false), nil
+	if lv.Kind == runtime.KindInt && rv.Kind == runtime.KindFloat {
+		if runtime.IsNaN(rv.Float()) {
+			return runtime.BoolVal(false), nil
 		}
-		return i.orderResult(op, compareIntFloat(lv.Int(), rv.Float()), file, line, col)
+		return i.orderResult(op, runtime.CompareIntFloat(lv.Int(), rv.Float()), file, line, col)
 	}
-	if lv.Kind == KindFloat && rv.Kind == KindInt {
-		if isNaN(lv.Float()) {
-			return BoolVal(false), nil
+	if lv.Kind == runtime.KindFloat && rv.Kind == runtime.KindInt {
+		if runtime.IsNaN(lv.Float()) {
+			return runtime.BoolVal(false), nil
 		}
-		return i.orderResult(op, -compareIntFloat(rv.Int(), lv.Float()), file, line, col)
+		return i.orderResult(op, -runtime.CompareIntFloat(rv.Int(), lv.Float()), file, line, col)
 	}
 	// String ordering: lexicographic by UTF-8 bytes (which is Unicode
 	// code-point order for valid UTF-8), matching how == / != already accept
 	// strings. A mixed string/number comparison stays a type error below.
-	if lv.Kind == KindString && rv.Kind == KindString {
+	if lv.Kind == runtime.KindString && rv.Kind == runtime.KindString {
 		switch op {
 		case parser.OpLt:
-			return BoolVal(lv.Str() < rv.Str()), nil
+			return runtime.BoolVal(lv.Str() < rv.Str()), nil
 		case parser.OpGt:
-			return BoolVal(lv.Str() > rv.Str()), nil
+			return runtime.BoolVal(lv.Str() > rv.Str()), nil
 		case parser.OpLe:
-			return BoolVal(lv.Str() <= rv.Str()), nil
+			return runtime.BoolVal(lv.Str() <= rv.Str()), nil
 		case parser.OpGe:
-			return BoolVal(lv.Str() >= rv.Str()), nil
+			return runtime.BoolVal(lv.Str() >= rv.Str()), nil
 		}
 	}
-	if !lv.isNumeric() || !rv.isNumeric() {
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("operator %s needs two numbers or two strings, got %s and %s", op, lv.Kind, rv.Kind), File: file, Line: line, Col: col}
+	if !lv.IsNumeric() || !rv.IsNumeric() {
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("operator %s needs two numbers or two strings, got %s and %s", op, lv.Kind, rv.Kind), File: file, Line: line, Col: col}
 	}
 	// Any remaining numeric combination is same-kind (handled above) or would
 	// have matched a fast path; fall back to float compare for completeness.
@@ -5774,18 +5392,18 @@ func (i *Interpreter) evalComparison(op parser.BinaryOp, lv, rv Value, file stri
 
 // orderResult turns the sign of (lhs - rhs) into the boolean an ordering
 // operator asks for.
-func (i *Interpreter) orderResult(op parser.BinaryOp, sign int, file string, line, col int) (Value, error) {
+func (i *Interpreter) orderResult(op parser.BinaryOp, sign int, file string, line, col int) (runtime.Value, error) {
 	switch op {
 	case parser.OpLt:
-		return BoolVal(sign < 0), nil
+		return runtime.BoolVal(sign < 0), nil
 	case parser.OpGt:
-		return BoolVal(sign > 0), nil
+		return runtime.BoolVal(sign > 0), nil
 	case parser.OpLe:
-		return BoolVal(sign <= 0), nil
+		return runtime.BoolVal(sign <= 0), nil
 	case parser.OpGe:
-		return BoolVal(sign >= 0), nil
+		return runtime.BoolVal(sign >= 0), nil
 	}
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown comparison %s", op), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown comparison %s", op), File: file, Line: line, Col: col}
 }
 
 func floatSign(a, b float64) int {
@@ -5798,53 +5416,53 @@ func floatSign(a, b float64) int {
 	return 0
 }
 
-func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file string, line, col int) (Value, error) {
+func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv runtime.Value, file string, line, col int) (runtime.Value, error) {
 	// String concatenation with `+`
-	if op == parser.OpAdd && lv.Kind == KindString && rv.Kind == KindString {
+	if op == parser.OpAdd && lv.Kind == runtime.KindString && rv.Kind == runtime.KindString {
 		// The cap a library-built string has (strings.replicate / join): a
 		// doubling loop ends in a catchable "limit", not Go's out-of-memory
 		// fatal.
 		if n := len(lv.Str()) + len(rv.Str()); n > limits.MaxStringBytes {
-			return Value{}, &runtimeError{Kind: "limit", Msg: fmt.Sprintf("string concatenation of %d bytes exceeds the %d-byte limit", n, limits.MaxStringBytes), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Kind: "limit", Msg: fmt.Sprintf("string concatenation of %d bytes exceeds the %d-byte limit", n, limits.MaxStringBytes), File: file, Line: line, Col: col}
 		}
 		r := rv.Str()
 		if r != "" && r[0] >= 0x80 && r[0] < 0xC0 {
 			// A continuation byte first can complete a sequence the left side
 			// ends with, so the counts do not add up: count the result.
-			return StringVal(lv.Str() + r), nil
+			return runtime.StringVal(lv.Str() + r), nil
 		}
-		return stringValRunes(lv.Str()+r, lv.runeLen()+rv.runeLen()), nil
+		return runtime.StringValRunes(lv.Str()+r, lv.RuneLen()+rv.RuneLen()), nil
 	}
 	// Pure-int fast path keeps int results exact for +, -, *, div, %.
 	// `/` is NOT in the int fast path: per Python 3 semantics it always
 	// returns float (see the mixed/float section below).
-	if lv.Kind == KindInt && rv.Kind == KindInt {
+	if lv.Kind == runtime.KindInt && rv.Kind == runtime.KindInt {
 		switch op {
 		case parser.OpAdd:
 			s, ovf := addOverflow(lv.Int(), rv.Int())
 			if ovf {
-				return Value{}, &runtimeError{Msg: fmt.Sprintf("integer overflow: %d + %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("integer overflow: %d + %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
 			}
-			return IntVal(s), nil
+			return runtime.IntVal(s), nil
 		case parser.OpSub:
 			d, ovf := subOverflow(lv.Int(), rv.Int())
 			if ovf {
-				return Value{}, &runtimeError{Msg: fmt.Sprintf("integer overflow: %d - %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("integer overflow: %d - %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
 			}
-			return IntVal(d), nil
+			return runtime.IntVal(d), nil
 		case parser.OpMul:
 			p, ovf := mulOverflow(lv.Int(), rv.Int())
 			if ovf {
-				return Value{}, &runtimeError{Msg: fmt.Sprintf("integer overflow: %d * %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("integer overflow: %d * %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
 			}
-			return IntVal(p), nil
+			return runtime.IntVal(p), nil
 		case parser.OpFloorDiv:
 			if rv.Int() == 0 {
-				return Value{}, &runtimeError{Msg: "integer division by zero", File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: "integer division by zero", File: file, Line: line, Col: col}
 			}
 			// MinInt64 / -1 overflows (its magnitude has no positive image).
 			if lv.Int() == minInt64 && rv.Int() == -1 {
-				return Value{}, &runtimeError{Msg: fmt.Sprintf("integer overflow: %d // %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("integer overflow: %d // %d", lv.Int(), rv.Int()), File: file, Line: line, Col: col}
 			}
 			// Go's `/` on ints is truncate-toward-zero. Python-style `div`
 			// (floor) only differs when signs differ; align with Python here.
@@ -5852,12 +5470,12 @@ func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file stri
 			if (lv.Int()%rv.Int() != 0) && ((lv.Int() < 0) != (rv.Int() < 0)) {
 				q--
 			}
-			return IntVal(q), nil
+			return runtime.IntVal(q), nil
 		case parser.OpMod:
 			if rv.Int() == 0 {
-				return Value{}, &runtimeError{Msg: "integer modulo by zero", File: file, Line: line, Col: col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: "integer modulo by zero", File: file, Line: line, Col: col}
 			}
-			return IntVal(flooredMod(lv.Int(), rv.Int())), nil
+			return runtime.IntVal(flooredMod(lv.Int(), rv.Int())), nil
 		}
 	}
 	// Mixed or float operands: promote both to float (modulo is rejected for
@@ -5865,7 +5483,7 @@ func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file stri
 	a, aok := lv.AsFloat()
 	b, bok := rv.AsFloat()
 	if !aok || !bok {
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("operator %s requires numeric operands, got %s and %s", op, lv.Kind, rv.Kind), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("operator %s requires numeric operands, got %s and %s", op, lv.Kind, rv.Kind), File: file, Line: line, Col: col}
 	}
 	var r float64
 	switch op {
@@ -5877,24 +5495,24 @@ func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file stri
 		r = a * b
 	case parser.OpDiv:
 		if b == 0 {
-			return Value{}, &runtimeError{Msg: "division by zero", File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: "division by zero", File: file, Line: line, Col: col}
 		}
 		r = a / b
 	case parser.OpFloorDiv:
 		if b == 0 {
-			return Value{}, &runtimeError{Msg: "division by zero", File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: "division by zero", File: file, Line: line, Col: col}
 		}
 		r = floorDiv(a, b)
 	case parser.OpMod:
-		return Value{}, &runtimeError{Msg: "operator % requires int operands, got float", File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: "operator % requires int operands, got float", File: file, Line: line, Col: col}
 	default:
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown binary operator %s", op), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown binary operator %s", op), File: file, Line: line, Col: col}
 	}
 	// r - r is NaN exactly when r is +/-Inf or NaN.
 	if r-r != 0 {
-		return Value{}, floatOverflowError(a, b, op, file, line, col)
+		return runtime.Value{}, floatOverflowError(a, b, op, file, line, col)
 	}
-	return FloatVal(r), nil
+	return runtime.FloatVal(r), nil
 }
 
 // floatOverflowError enforces the language's strict "undefined results error"
@@ -5906,7 +5524,7 @@ func (i *Interpreter) evalArithmetic(op parser.BinaryOp, lv, rv Value, file stri
 // check stays in evalArithmetic with one shared result path; only this cold
 // error build is out of line, so the float fast path keeps a small frame.
 func floatOverflowError(a, b float64, op parser.BinaryOp, file string, line, col int) error {
-	return &runtimeError{
+	return &runtime.RuntimeError{
 		Msg:  fmt.Sprintf("float overflow: %v %s %v produced a non-finite result", a, op, b),
 		File: file, Line: line, Col: col,
 	}
@@ -5991,27 +5609,27 @@ func floorDiv(a, b float64) float64 {
 // error. The shape mirrors what the old core.lenFn did, but the
 // invocation is a parser-level primary expression rather than a
 // library function call.
-func (i *Interpreter) evalLen(ex *parser.LenExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalLen(ex *parser.LenExpr, env *Environment) (runtime.Value, error) {
 	env.depth.n++
 	v, err := i.evalExpr(ex.Operand, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	switch v.Kind {
-	case KindString:
+	case runtime.KindString:
 		// Rune count (Unicode code points), not byte count. Uses the strRunes
 		// cache so len() is O(1) on a string built via StringVal.
-		return IntVal(int64(v.runeLen())), nil
-	case KindList:
-		return IntVal(int64(len(v.List()))), nil
-	case KindMap:
-		return IntVal(int64(len(v.Map()))), nil
-	case KindBytes:
-		return IntVal(int64(len(v.Bytes()))), nil
+		return runtime.IntVal(int64(v.RuneLen())), nil
+	case runtime.KindList:
+		return runtime.IntVal(int64(len(v.List()))), nil
+	case runtime.KindMap:
+		return runtime.IntVal(int64(len(v.Map()))), nil
+	case runtime.KindBytes:
+		return runtime.IntVal(int64(len(v.Bytes()))), nil
 	}
 	file, line, col := posFor(ex)
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("len() expects a string, list, map or bytes, got %s", v.Kind), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("len() expects a string, list, map or bytes, got %s", v.Kind), File: file, Line: line, Col: col}
 }
 
 // evalSpawn implements `spawn { ... }`. Phase 2 launches a
@@ -6043,7 +5661,7 @@ func (i *Interpreter) evalLen(ex *parser.LenExpr, env *Environment) (Value, erro
 // Assign) to enforce via MatchesDeclared; this function just records
 // the body's return value when the goroutine finishes. Phase 3
 // surfaces the result via task.wait.
-func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (runtime.Value, error) {
 	var spawnEnv *Environment
 	if i.prof != nil && i.profAllocs {
 		start := time.Now()
@@ -6062,14 +5680,14 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 				n += copyBytes(b.Value)
 			}
 		}
-		if err := bud.chargeAt(n, ex); err != nil {
-			return Value{}, err
+		if err := bud.ChargeAt(n, ex); err != nil {
+			return runtime.Value{}, err
 		}
 	}
 	if i.prof != nil {
 		i.prof.RecordTask()
 	}
-	state := &TaskState{Done: make(chan struct{})}
+	state := &runtime.TaskState{Done: make(chan struct{})}
 	i.registerTask(state)
 	if i.dbg != nil {
 		i.dbg.spawned(state, ex)
@@ -6096,6 +5714,11 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 		if b := env.allocBudget(); b != nil {
 			spawnEnv.depth.budget = b
 		}
+		// A task started by a module's constant initialiser belongs to that
+		// load: plugin.load refuses on it while the load runs.
+		if env.depth != nil {
+			spawnEnv.depth.initOf = env.depth.initOf
+		}
 	}
 
 	i.enableHostGate()
@@ -6108,8 +5731,8 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 // multi-way waiter) so every observer (task.wait future-phase, the registry
 // scan, the display form) sees the same final state. Writes to state happen
 // before the close; readers must observe close before reading.
-func (i *Interpreter) runSpawn(state *TaskState, ex *parser.SpawnExpr, spawnEnv *Environment) {
-	defer state.finish()
+func (i *Interpreter) runSpawn(state *runtime.TaskState, ex *parser.SpawnExpr, spawnEnv *Environment) {
+	defer state.Finish()
 
 	res, err := i.execSpawnBody(ex, spawnEnv)
 	if err != nil {
@@ -6123,7 +5746,7 @@ func (i *Interpreter) runSpawn(state *TaskState, ex *parser.SpawnExpr, spawnEnv 
 	if res.hasReturn {
 		state.Result = takeReturn(spawnEnv.depth)
 	} else {
-		state.Result = Null()
+		state.Result = runtime.Null()
 	}
 }
 
@@ -6149,7 +5772,7 @@ func (i *Interpreter) execSpawnBody(ex *parser.SpawnExpr, spawnEnv *Environment)
 
 // registerTask appends a freshly-spawned task to the per-run registry.
 // The registry feeds the exit-time loud-fail scan (UnwaitedTaskErrors).
-func (i *Interpreter) registerTask(state *TaskState) {
+func (i *Interpreter) registerTask(state *runtime.TaskState) {
 	// One registry per run, on the entry program, wherever the spawn is: the
 	// exit-time scan and the diagnostics read it there.
 	i = i.Host()
@@ -6224,7 +5847,7 @@ func (i *Interpreter) loopCheckpoint(env *Environment, node positioned) error {
 		i.dumpDiagnostics(node)
 	}
 	if code := i.Host().exitReq.Load(); code != 0 && env.rootCancel() == nil {
-		return &ExitSignal{Code: int(code)}
+		return &runtime.ExitSignal{Code: int(code)}
 	}
 	// Inside a cancelled spawn body, raise a catchable "task cancelled" so the loop
 	// stops at this safe point. The body catches it to exit cleanly with a partial
@@ -6232,7 +5855,7 @@ func (i *Interpreter) loopCheckpoint(env *Environment, node positioned) error {
 	// main goroutine env.rootCancel() is nil, so this never fires.
 	if ts := env.rootCancel(); ts != nil && ts.Cancelled.Load() {
 		file, line, col := posOf(node)
-		return &runtimeError{Kind: "cancelled", Msg: "task cancelled", File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Kind: "cancelled", Msg: "task cancelled", File: file, Line: line, Col: col}
 	}
 	return nil
 }
@@ -6392,8 +6015,8 @@ func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptu
 // wrapTask builds the KindTask Value from a completed (or pending,
 // post-Phase 2) TaskState. The element type is unknown at this point;
 // the caller's Define / Assign check enforces it via MatchesDeclared.
-func wrapTask(state *TaskState) Value {
-	return taskVal(state)
+func wrapTask(state *runtime.TaskState) runtime.Value {
+	return runtime.TaskHandleVal(state)
 }
 
 // callUserMethod runs a resolved top-level method `m` with argument expressions
@@ -6407,10 +6030,10 @@ func wrapTask(state *TaskState) Value {
 // guard while concurrent chains stay isolated), runs the body, and maps the block
 // result to a return value. `calleeName` and `node` supply the display name and
 // positions for errors / the profiler.
-func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr, argSnap []bool, env *Environment, calleeName string, node parser.Expr) (Value, error) {
+func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr, argSnap []bool, env *Environment, calleeName string, node parser.Expr) (runtime.Value, error) {
 	if len(argExprs) != len(m.Params) {
 		file, line, col := posFor(node)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("function %q takes %d argument(s), got %d", calleeName, len(m.Params), len(argExprs)),
 			File: file, Line: line, Col: col,
 		}
@@ -6431,12 +6054,12 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 		env.depth.n--
 		if err != nil {
 			releaseBlockEnv(callFrame)
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if !v.MatchesDeclared(p.Type) {
 			releaseBlockEnv(callFrame)
 			file, line, col := posFor(a)
-			return Value{}, &runtimeError{
+			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, calleeName, p.Type, v.Kind),
 				File: file, Line: line, Col: col,
 			}
@@ -6456,12 +6079,12 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 				i.recordEagerCopy(v, a)
 			}
 			if b := env.depth.budget; b != nil {
-				b.add(copyBytes(bound))
+				b.Add(copyBytes(bound))
 			}
 		}
 		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
 			releaseBlockEnv(callFrame)
-			return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
 		}
 		// A borrowed temporary (a fresh literal, an owned result) is held by
 		// nothing else: the frame owns it too.
@@ -6483,7 +6106,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 		dc.n--
 		releaseBlockEnv(callFrame)
 		file, line, col := posFor(node)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Kind: "limit",
 			Msg:  fmt.Sprintf("call stack too deep: exceeded the depth limit of %d nested calls, blocks, and expressions (possible infinite recursion)", limits.MaxCallDepth),
 			File: file, Line: line, Col: col,
@@ -6498,7 +6121,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 		releaseBlockEnv(callFrame)
 		file, line, col := posFor(node)
 		cbErr.File, cbErr.Line, cbErr.Col = file, line, col
-		return Value{}, cbErr
+		return runtime.Value{}, cbErr
 	}
 	if i.prof != nil && i.profStmts {
 		pf, pl, pc := posFor(node)
@@ -6517,13 +6140,13 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 	dc.n--
 	releaseBlockEnv(callFrame)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if res.hasBreak || res.hasContinue {
 		// A `break` or `continue` in the method body that wasn't caught by an
 		// inner loop is a misuse - they don't cross the method-call boundary into
 		// the caller's loop.
-		return Value{}, unhandledLoopFlowError(res)
+		return runtime.Value{}, unhandledLoopFlowError(res)
 	}
 	if res.hasReturn {
 		return takeReturn(dc), nil
@@ -6536,28 +6159,28 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 // be a non-null KindFunc; dispatch then reuses callUserMethod, so arity / type
 // checks, value-semantics arg copies, and the call-depth guard are identical to
 // a named method call.
-func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
 	env.depth.n++
 	fv, err := i.evalExpr(c.Callee, env)
 	env.depth.n--
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
-	if fv.Kind != KindFunc {
+	if fv.Kind != runtime.KindFunc {
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("cannot call a %s value; only a `func` value is callable", fv.Kind),
 			File: file, Line: line, Col: col,
 		}
 	}
 	if fv.IsNullFunc() {
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  "call of an uninitialized `func` value (it was never assigned a function)",
 			File: file, Line: line, Col: col,
 		}
 	}
-	if sig := fv.funcSig(); sig != nil {
+	if sig := fv.FuncSig(); sig != nil {
 		return i.callWithSig(fv, sig, c, env)
 	}
 	return i.callFuncValue(fv, c, env)
@@ -6567,10 +6190,10 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 // arguments are checked against the signature's parameter types before the
 // call, and the result against its result type after it. A wrong result throws
 // kind "result", apart from a fault inside the function.
-func (i *Interpreter) callWithSig(fv Value, sig *parser.FuncSig, c *parser.CallValueExpr, env *Environment) (Value, error) {
+func (i *Interpreter) callWithSig(fv runtime.Value, sig *parser.FuncSig, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
 	file, line, col := posFor(c)
 	if len(c.Args) != len(sig.Params) {
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("a %s value takes %d argument(s), got %d", parser.Type{Kind: parser.TypeFunc, Sig: sig}, len(sig.Params), len(c.Args)),
 			File: file, Line: line, Col: col,
 		}
@@ -6581,12 +6204,12 @@ func (i *Interpreter) callWithSig(fv Value, sig *parser.FuncSig, c *parser.CallV
 		v, err := i.evalExpr(a, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if !v.MatchesDeclared(sig.Params[idx]) {
 			af, al, ac := posFor(a)
-			return Value{}, &runtimeError{
-				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, parser.Type{Kind: parser.TypeFunc, Sig: sig}, sig.Params[idx], valueTypeLabel(v)),
+			return runtime.Value{}, &runtime.RuntimeError{
+				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, parser.Type{Kind: parser.TypeFunc, Sig: sig}, sig.Params[idx], runtime.TypeLabel(v)),
 				File: af, Line: al, Col: ac,
 			}
 		}
@@ -6598,12 +6221,12 @@ func (i *Interpreter) callWithSig(fv Value, sig *parser.FuncSig, c *parser.CallV
 	call.ArgSnap = nil
 	res, err := i.callFuncValue(fv, &call, env)
 	if err != nil {
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	if sig.Result != nil && !res.MatchesDeclared(*sig.Result) {
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Kind: "result",
-			Msg:  fmt.Sprintf("a %s value returned %s", parser.Type{Kind: parser.TypeFunc, Sig: sig}, valueTypeLabel(res)),
+			Msg:  fmt.Sprintf("a %s value returned %s", parser.Type{Kind: parser.TypeFunc, Sig: sig}, runtime.TypeLabel(res)),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6612,7 +6235,7 @@ func (i *Interpreter) callWithSig(fv Value, sig *parser.FuncSig, c *parser.CallV
 
 // callFuncValue runs the function a non-null func value holds with c's
 // arguments.
-func (i *Interpreter) callFuncValue(fv Value, c *parser.CallValueExpr, env *Environment) (Value, error) {
+func (i *Interpreter) callFuncValue(fv runtime.Value, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
 	if bi, _ := fv.BuiltinFn(); bi != nil {
 		return i.callBuiltinValue(bi, c, env)
 	}
@@ -6622,23 +6245,23 @@ func (i *Interpreter) callFuncValue(fv Value, c *parser.CallValueExpr, env *Envi
 	// run against the caller's namespaces and fail to resolve its aliases).
 	// Struct identities are the same in every interpreter, so the arguments, the
 	// result and a thrown value cross as they are.
-	if fv.FnHome() != nil && fv.FnHome() != i {
-		args := make([]Value, len(c.Args))
+	if home := fnHome(fv); home != nil && home != i {
+		args := make([]runtime.Value, len(c.Args))
 		for idx, a := range c.Args {
 			env.depth.n++
 			v, err := i.evalExpr(a, env)
 			env.depth.n--
 			if err != nil {
-				return Value{}, err
+				return runtime.Value{}, err
 			}
 			args[idx] = snapArg(v, c.ArgSnap, idx)
 		}
-		return fv.FnHome().callFromModule(fv.Fn(), env.depth, args)
+		return home.callFromModule(fv.Fn(), env.depth, 0, args)
 	}
 	return i.callUserMethod(fv.Fn(), c.Args, c.ArgSnap, env, fv.Fn().Name, c)
 }
 
-func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Value, error) {
 	// User method? Prefer the pre-resolved pointer the
 	// resolver pass stamped onto the CallExpr; fall back to the
 	// method-name map for resolver-less paths (REPL turns, tests
@@ -6660,7 +6283,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 		// path. Keep the two in lock-step if either changes.
 		if len(c.Args) != len(m.Params) {
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{
+			return runtime.Value{}, &runtime.RuntimeError{
 				Msg:  fmt.Sprintf("function %q takes %d argument(s), got %d", c.Callee, len(m.Params), len(c.Args)),
 				File: file, Line: line, Col: col,
 			}
@@ -6676,17 +6299,17 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 			env.depth.n--
 			if err != nil {
 				releaseBlockEnv(callFrame)
-				return Value{}, err
+				return runtime.Value{}, err
 			}
 			if !v.MatchesDeclared(p.Type) {
 				releaseBlockEnv(callFrame)
 				file, line, col := posFor(a)
-				return Value{}, &runtimeError{
+				return runtime.Value{}, &runtime.RuntimeError{
 					Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, c.Callee, p.Type, v.Kind),
 					File: file, Line: line, Col: col,
 				}
 			}
-			var bound Value
+			var bound runtime.Value
 			owned := true
 			if c.MoveArg == idx+1 {
 				// The caller's binding is dead after this call (parser.CallExpr.MoveArg),
@@ -6704,13 +6327,13 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 						i.recordEagerCopy(v, a)
 					}
 					if b := env.depth.budget; b != nil {
-						b.add(copyBytes(bound))
+						b.Add(copyBytes(bound))
 					}
 				}
 			}
 			if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
 				releaseBlockEnv(callFrame)
-				return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+				return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
 			}
 			if owned {
 				callFrame.markOwned(idx)
@@ -6723,7 +6346,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 			dc.n--
 			releaseBlockEnv(callFrame)
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{
+			return runtime.Value{}, &runtime.RuntimeError{
 				Kind: "limit",
 				Msg:  fmt.Sprintf("call stack too deep: exceeded the depth limit of %d nested calls, blocks, and expressions (possible infinite recursion)", limits.MaxCallDepth),
 				File: file, Line: line, Col: col,
@@ -6734,7 +6357,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 			releaseBlockEnv(callFrame)
 			file, line, col := posFor(c)
 			cbErr.File, cbErr.Line, cbErr.Col = file, line, col
-			return Value{}, cbErr
+			return runtime.Value{}, cbErr
 		}
 		if i.prof != nil && i.profStmts {
 			pf, pl, pc := posFor(c)
@@ -6753,10 +6376,10 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 		dc.n--
 		releaseBlockEnv(callFrame)
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if res.hasBreak || res.hasContinue {
-			return Value{}, unhandledLoopFlowError(res)
+			return runtime.Value{}, unhandledLoopFlowError(res)
 		}
 		if res.hasReturn {
 			return takeReturn(dc), nil
@@ -6767,34 +6390,34 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (Value, err
 	if b, ok := i.Builtins[c.Callee]; ok {
 		if !i.imported[b.Lib] {
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("`%s` requires `use %s;`", c.Callee, b.Lib), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("`%s` requires `use %s;`", c.Callee, b.Lib), File: file, Line: line, Col: col}
 		}
-		args := make([]Value, 0, len(c.Args))
+		args := make([]runtime.Value, 0, len(c.Args))
 		for _, a := range c.Args {
 			env.depth.n++
 			v, err := i.evalExpr(a, env)
 			env.depth.n--
 			if err != nil {
-				return Value{}, err
+				return runtime.Value{}, err
 			}
 			args = append(args, v)
 		}
 		pf, pl, pc := posFor(c)
-		ctx := BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, interp: i, Cancel: env.rootCancel(), root: effectiveGlobal(env)}
+		ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env)}
 		v, err := b.Fn(ctx, args)
 		if err != nil {
-			return Value{}, builtinError(err, pf, pl, pc)
+			return runtime.Value{}, builtinError(err, pf, pl, pc)
 		}
-		v.nest = 0 // a library may derive its result from an argument (nesting.go)
+		v.Nest = 0 // a library may derive its result from an argument (nesting.go)
 		if bud := env.allocBudget(); bud != nil {
-			if err := bud.chargeAt(allocEstimate(v), c); err != nil {
-				return Value{}, err
+			if err := bud.ChargeAt(allocEstimate(v), c); err != nil {
+				return runtime.Value{}, err
 			}
 		}
 		return v, nil
 	}
 	file, line, col := posFor(c)
-	return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown function %q", c.Callee), File: file, Line: line, Col: col}
+	return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown function %q", c.Callee), File: file, Line: line, Col: col}
 }
 
 // resolveNamespacePrefix turns the source-level prefix on a qualified
@@ -6844,7 +6467,7 @@ func (i *Interpreter) resolveNamespacePrefix(prefix string) (string, error) {
 // evalQualifiedCall handles `prefix.callee(args)`. The prefix is
 // resolved to a namespace (alias-aware), then the (namespace, callee)
 // pair is looked up in the namespaced-builtin registry.
-func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Environment) (Value, error) {
+func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Environment) (runtime.Value, error) {
 	// Pre-resolved module-alias method stamped by resolveQualifiedRefs: dispatch
 	// straight through, skipping the moduleAliases lookup + existence / export
 	// checks (already done at stamp time). The Builtin fast path below handles
@@ -6862,9 +6485,9 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	// resolveQualifiedRefs. Falls back to the resolveNamespacePrefix
 	// + NSBuiltins path for resolver-less callers (REPL, hand-built
 	// ASTs, prefixes that weren't valid at resolve time).
-	var fn Builtin
+	var fn runtime.Builtin
 	if c.Fn != nil {
-		if hit, ok := c.Fn.(Builtin); ok {
+		if hit, ok := c.Fn.(runtime.Builtin); ok {
 			fn = hit
 		}
 	}
@@ -6872,32 +6495,32 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 		ns, err := i.resolveNamespacePrefix(c.Prefix)
 		if err != nil {
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 		hit, ok := i.NSBuiltins[nsKey{NS: ns, Name: c.Callee}]
 		if !ok {
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown function %q in namespace %q", c.Callee, ns), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown function %q in namespace %q", c.Callee, ns), File: file, Line: line, Col: col}
 		}
 		fn = hit
 	}
-	args := make([]Value, 0, len(c.Args))
+	args := make([]runtime.Value, 0, len(c.Args))
 	for idx, a := range c.Args {
 		env.depth.n++
 		v, err := i.evalExpr(a, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, interp: i, Cancel: env.rootCancel(), root: effectiveGlobal(env)}
+	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env)}
 	var gate *hostGate
 	if c.InPlace {
-		ctx.moved, gate = i.inPlaceHandOver(c, env)
+		ctx.MovedArg, gate = i.inPlaceHandOver(c, env)
 	}
-	var v Value
+	var v runtime.Value
 	var err error
 	switch {
 	case i.prof == nil:
@@ -6911,14 +6534,14 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	}
 	env.hostWriteDone(gate)
 	if err != nil {
-		return Value{}, builtinError(err, pf, pl, pc)
+		return runtime.Value{}, builtinError(err, pf, pl, pc)
 	}
-	v.nest = 0 // a library may derive its result from an argument (nesting.go)
-	if bud := env.allocBudget(); bud != nil && ctx.moved == 0 {
+	v.Nest = 0 // a library may derive its result from an argument (nesting.go)
+	if bud := env.allocBudget(); bud != nil && ctx.MovedArg == 0 {
 		// A builtin's result is estimated here, at the call site, so no
 		// library has to count what it allocates.
-		if err := bud.chargeAt(allocEstimate(v), c); err != nil {
-			return Value{}, err
+		if err := bud.ChargeAt(allocEstimate(v), c); err != nil {
+			return runtime.Value{}, err
 		}
 	}
 	return v, nil
@@ -6970,13 +6593,13 @@ func (i *Interpreter) inPlaceHandOver(c *parser.QualifiedCallExpr, env *Environm
 // signals - a thrown Jennifer error (*ErrorSignal) or an exit (*ExitSignal) -
 // propagate unwrapped, so a Go builtin can raise a catchable Jennifer error
 // (testing assertions, RaiseError). Any other Go error is wrapped into a
-// positioned runtimeError at the call site, the long-standing behavior, of
+// positioned runtime.RuntimeError at the call site, the long-standing behavior, of
 // the kind it names if it has an ErrorKind method.
 func builtinError(err error, file string, line, col int) error {
 	switch e := err.(type) {
-	case *ErrorSignal, *ExitSignal:
+	case *runtime.ErrorSignal, *runtime.ExitSignal:
 		return err
-	case *runtimeError:
+	case *runtime.RuntimeError:
 		// Already a positioned, classified runtime error - e.g. a Kind:"limit"
 		// depth error raised inside a lists.map callback / meta.call, or a
 		// cross-boundary dispatch arity/type error. Preserve it rather than
@@ -7002,14 +6625,14 @@ func builtinError(err error, file string, line, col int) error {
 	// whole wrapped text.
 	var kinded interface{ ErrorKind() string }
 	if errors.As(err, &kinded) {
-		return &runtimeError{Kind: kinded.ErrorKind(), Msg: err.Error(), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Kind: kinded.ErrorKind(), Msg: err.Error(), File: file, Line: line, Col: col}
 	}
-	return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+	return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 }
 
 // evalQualifiedConst handles `prefix.NAME`. Resolution mirrors
 // evalQualifiedCall; the result is the constant's value.
-func (i *Interpreter) evalQualifiedConst(c *parser.QualifiedConstRefExpr) (Value, error) {
+func (i *Interpreter) evalQualifiedConst(c *parser.QualifiedConstRefExpr) (runtime.Value, error) {
 	// Prefer the pre-resolved Value stamped by resolveQualifiedRefs - a library
 	// OR module-alias const. It is immutable / deep-const and store sites copy,
 	// so returning the shared value is safe. This is the O(1) hot path; both the
@@ -7017,7 +6640,7 @@ func (i *Interpreter) evalQualifiedConst(c *parser.QualifiedConstRefExpr) (Value
 	// fallbacks reached only for an unstamped ref (REPL, or a missing / private
 	// name whose proper error the fallback still produces).
 	if c.Const != nil {
-		if v, ok := c.Const.(Value); ok {
+		if v, ok := c.Const.(runtime.Value); ok {
 			return v, nil
 		}
 	}
@@ -7029,13 +6652,13 @@ func (i *Interpreter) evalQualifiedConst(c *parser.QualifiedConstRefExpr) (Value
 			if ed.Variants[vi].Name == c.Name {
 				if len(ed.Variants[vi].Fields) > 0 {
 					file, line, col := posFor(c)
-					return Value{}, &runtimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", ed.Name, c.Name, ed.Name, c.Name), File: file, Line: line, Col: col}
+					return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", ed.Name, c.Name, ed.Name, c.Name), File: file, Line: line, Col: col}
 				}
-				return EnumVal(i.moduleNS, i.modulePath, ed.Name, c.Name, nil), nil
+				return runtime.EnumVal(i.moduleNS, i.modulePath, ed.Name, c.Name, nil), nil
 			}
 		}
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("enum %s has no variant %q", ed.Name, c.Name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("enum %s has no variant %q", ed.Name, c.Name), File: file, Line: line, Col: col}
 	}
 	// A module alias reads a constant from the loaded module's own scope.
 	if m, ok := i.moduleAliases[c.Prefix]; ok {
@@ -7044,21 +6667,21 @@ func (i *Interpreter) evalQualifiedConst(c *parser.QualifiedConstRefExpr) (Value
 	ns, err := i.resolveNamespacePrefix(c.Prefix)
 	if err != nil {
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 	}
 	v, ok := i.NSConstants[nsKey{NS: ns, Name: c.Name}]
 	if cerr, bad := i.nsConstErrors[nsKey{NS: ns, Name: c.Name}]; ok && bad {
 		file, line, col := posFor(c)
-		return Value{}, builtinError(cerr, file, line, col)
+		return runtime.Value{}, builtinError(cerr, file, line, col)
 	}
 	if !ok {
 		file, line, col := posFor(c)
 		// A function of the namespace without `(` is the function as a
 		// value (M30.20).
 		if b, isFn := i.NSBuiltins[nsKey{NS: ns, Name: c.Name}]; isFn {
-			return BuiltinFuncVal(ns+"."+c.Name, b), nil
+			return runtime.BuiltinFuncVal(ns+"."+c.Name, b), nil
 		}
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("unknown constant %q in namespace %q", c.Name, ns), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("unknown constant %q in namespace %q", c.Name, ns), File: file, Line: line, Col: col}
 	}
 	return v, nil
 }
@@ -7194,7 +6817,7 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 			if v, hit := i.NSConstants[nsKey{NS: ns, Name: ex.Name}]; hit && i.nsConstErrors[nsKey{NS: ns, Name: ex.Name}] == nil {
 				ex.Const = v
 			} else if b, isFn := i.NSBuiltins[nsKey{NS: ns, Name: ex.Name}]; isFn && !hit {
-				ex.Const = BuiltinFuncVal(ns+"."+ex.Name, b)
+				ex.Const = runtime.BuiltinFuncVal(ns+"."+ex.Name, b)
 			}
 		} else if m, ok := i.moduleAliases[ex.Prefix]; ok {
 			// Module-alias constant: stamp the exported const's deep-const value
@@ -7210,7 +6833,7 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 			} else if md, found := m.interp.methods[ex.Name]; found && m.exports[ex.Name] {
 				// An exported module function without `(` is the function as
 				// a value, running in its module (M30.20).
-				ex.Const = FuncValIn(md, m.interp)
+				ex.Const = runtime.FuncValIn(md, m.interp)
 			}
 		}
 	case *parser.CallExpr:
@@ -7272,27 +6895,27 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 // callBuiltinValue calls a library builtin held in a `func` value (M30.20):
 // the arguments evaluated as for a direct call, the builtin's own checks, and
 // its error anchored at the call.
-func (i *Interpreter) callBuiltinValue(bi Builtin, c *parser.CallValueExpr, env *Environment) (Value, error) {
-	args := make([]Value, 0, len(c.Args))
+func (i *Interpreter) callBuiltinValue(bi runtime.Builtin, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
+	args := make([]runtime.Value, 0, len(c.Args))
 	for idx, a := range c.Args {
 		env.depth.n++
 		v, err := i.evalExpr(a, env)
 		env.depth.n--
 		if err != nil {
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		args = append(args, snapArg(v, c.ArgSnap, idx))
 	}
 	pf, pl, pc := posFor(c)
-	ctx := BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, interp: i, Cancel: env.rootCancel(), root: effectiveGlobal(env)}
+	ctx := runtime.BuiltinCtx{Out: i.Out, Err: i.Err, In: i.In, InREPL: i.InREPL, File: pf, Line: pl, Col: pc, Depth: env.depth, Host: i, Cancel: env.rootCancel(), Frame: effectiveGlobal(env)}
 	v, err := bi(ctx, args)
 	if err != nil {
-		return Value{}, builtinError(err, pf, pl, pc)
+		return runtime.Value{}, builtinError(err, pf, pl, pc)
 	}
-	v.nest = 0 // a library may derive its result from an argument (nesting.go)
+	v.Nest = 0 // a library may derive its result from an argument (nesting.go)
 	if bud := env.allocBudget(); bud != nil {
-		if err := bud.chargeAt(allocEstimate(v), c); err != nil {
-			return Value{}, err
+		if err := bud.ChargeAt(allocEstimate(v), c); err != nil {
+			return runtime.Value{}, err
 		}
 	}
 	return v, nil

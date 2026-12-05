@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // typedDriver returns the Go types go-sql-driver/mysql produces beyond the
@@ -160,7 +160,7 @@ func TestBeginReleasesConnection(t *testing.T) {
 	conns[conn.Fields()[0].Value.Int()].db.SetMaxOpenConns(1)
 	mu.Unlock()
 	setConnTimeout(conn, time.Second)
-	for i, end := range []func(interpreter.BuiltinCtx, []Value) (Value, error){commitFn, rollbackFn, commitFn} {
+	for i, end := range []func(runtime.BuiltinCtx, []Value) (Value, error){commitFn, rollbackFn, commitFn} {
 		tx, err := beginFn(ctx(), []Value{conn})
 		if err != nil {
 			t.Fatalf("begin %d: %v", i, err)

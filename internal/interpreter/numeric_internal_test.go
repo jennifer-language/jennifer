@@ -7,6 +7,8 @@ import (
 	"math"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -45,29 +47,29 @@ func TestDisplayFloatNonFinite(t *testing.T) {
 		{math.NaN(), "NaN"},
 	}
 	for _, c := range cases {
-		if got := DisplayFloat(c.f); got != c.want {
+		if got := runtime.DisplayFloat(c.f); got != c.want {
 			t.Errorf("DisplayFloat(%g) = %q, want %q", c.f, got, c.want)
 		}
 	}
 }
 
-// TestCompareIntFloatNaN pins the NaN guard in compareIntFloat: a NaN is
+// TestCompareIntFloatNaN pins the NaN guard in runtime.CompareIntFloat: a NaN is
 // unordered, so it must never report equal (== 0) to an integer. Without the
 // guard, int64(NaN) truncates to MinInt64 (amd64) and a NaN would compare as an
 // ordinary integer, corrupting mixed int/float comparisons.
 func TestCompareIntFloatNaN(t *testing.T) {
 	nan := math.NaN()
 	for _, n := range []int64{-1, 0, 1, math.MinInt64, math.MaxInt64} {
-		if compareIntFloat(n, nan) == 0 {
-			t.Errorf("compareIntFloat(%d, NaN) == 0 (reported equal); a NaN is never equal to an integer", n)
+		if runtime.CompareIntFloat(n, nan) == 0 {
+			t.Errorf("runtime.CompareIntFloat(%d, NaN) == 0 (reported equal); a NaN is never equal to an integer", n)
 		}
 	}
 	// Finite comparisons are unaffected.
-	if compareIntFloat(4, 4.0) != 0 {
-		t.Error("compareIntFloat(4, 4.0) should be 0")
+	if runtime.CompareIntFloat(4, 4.0) != 0 {
+		t.Error("runtime.CompareIntFloat(4, 4.0) should be 0")
 	}
-	if compareIntFloat(3, 3.5) != -1 {
-		t.Error("compareIntFloat(3, 3.5) should be -1")
+	if runtime.CompareIntFloat(3, 3.5) != -1 {
+		t.Error("runtime.CompareIntFloat(3, 3.5) should be -1")
 	}
 }
 
@@ -78,16 +80,16 @@ func TestCompareIntFloatNaN(t *testing.T) {
 // A NaN is unordered: <, >, <=, >= are all false; == is false; != is true.
 func TestEvalComparisonNaN(t *testing.T) {
 	in := New()
-	nan := FloatVal(math.NaN())
-	one := IntVal(1)
+	nan := runtime.FloatVal(math.NaN())
+	one := runtime.IntVal(1)
 
-	check := func(label string, op parser.BinaryOp, lv, rv Value, want bool) {
+	check := func(label string, op parser.BinaryOp, lv, rv runtime.Value, want bool) {
 		t.Helper()
 		v, err := in.evalComparison(op, lv, rv, "", 0, 0)
 		if err != nil {
 			t.Fatalf("%s: unexpected error %v", label, err)
 		}
-		if v.Kind != KindBool {
+		if v.Kind != runtime.KindBool {
 			t.Fatalf("%s: result kind %s, want bool", label, v.Kind)
 		}
 		if v.Bool() != want {
@@ -98,7 +100,7 @@ func TestEvalComparisonNaN(t *testing.T) {
 	// Both operand orders: float-NaN vs int, and int vs float-NaN.
 	for _, o := range []struct {
 		who    string
-		lv, rv Value
+		lv, rv runtime.Value
 	}{
 		{"NaN,int", nan, one},
 		{"int,NaN", one, nan},
@@ -112,7 +114,7 @@ func TestEvalComparisonNaN(t *testing.T) {
 	}
 
 	// A finite mixed comparison is unaffected by the guard.
-	check("3<3.5", parser.OpLt, IntVal(3), FloatVal(3.5), true)
-	check("4==4.0", parser.OpEq, IntVal(4), FloatVal(4.0), true)
-	check("5>4.5", parser.OpGt, IntVal(5), FloatVal(4.5), true)
+	check("3<3.5", parser.OpLt, runtime.IntVal(3), runtime.FloatVal(3.5), true)
+	check("4==4.0", parser.OpEq, runtime.IntVal(4), runtime.FloatVal(4.0), true)
+	check("5>4.5", parser.OpGt, runtime.IntVal(5), runtime.FloatVal(4.5), true)
 }

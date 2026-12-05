@@ -12,16 +12,16 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func decodeFn(args []interpreter.Value) (node, error) {
+func decodeFn(args []runtime.Value) (node, error) {
 	if len(args) != 1 {
 		return node{}, fmt.Errorf("json.decode expects 1 argument (string), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return node{}, fmt.Errorf("json.decode: argument must be string, got %s", args[0].Kind)
 	}
 	return decodeText("json.decode", args[0].Str(), maxNestingDepth, maxDecodedNodes)
@@ -30,11 +30,11 @@ func decodeFn(args []interpreter.Value) (node, error) {
 // decodeWithFn implements `json.decodeWith(text, json.DecodeOptions)`: decode
 // under lower caps than json.decode's. A zero field keeps the default; a value
 // above the default, or negative, is an error: the options only lower a cap.
-func decodeWithFn(args []interpreter.Value) (node, error) {
+func decodeWithFn(args []runtime.Value) (node, error) {
 	if len(args) != 2 {
 		return node{}, fmt.Errorf("json.decodeWith expects 2 arguments (string, json.DecodeOptions), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return node{}, fmt.Errorf("json.decodeWith: argument 1 must be string, got %s", args[0].Kind)
 	}
 	caps, err := doctree.ReadDecodeOptions("json.decodeWith", LibraryName, args[1], doctree.DecodeCaps{Depth: maxNestingDepth, Nodes: maxDecodedNodes})

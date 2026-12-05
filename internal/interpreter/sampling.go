@@ -6,6 +6,8 @@ package interpreter
 import (
 	"sync/atomic"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -25,6 +27,8 @@ type SampleFrame = struct {
 // end), taken while blocked in a builtin that waits (blockingBuiltins) when
 // wait is true.
 // Called from every task's goroutine, so it must be safe for concurrent use.
+// stack is the chain's own buffer, reused for its next samples: the sampler
+// must not keep it.
 type Sampler interface {
 	RecordSamples(stack []SampleFrame, n int64, wait bool)
 }
@@ -57,10 +61,11 @@ func (i *Interpreter) SetSampler(s Sampler, tick *atomic.Int64) {
 // rest of an expression after a call returned) runs no statement of its own.
 // Only the start of a statement reads the tick, so its end costs one decrement.
 type sampleState struct {
-	tick  *atomic.Int64
-	last  int64 // the tick accounted up to
-	n, hw int
-	stack []parser.Stmt
+	tick   *atomic.Int64
+	last   int64 // the tick accounted up to
+	n, hw  int
+	stack  []parser.Stmt
+	frames []SampleFrame // recordSamples' buffer, reused per sample
 }
 
 // grow pushes s on a full stack, doubling it.
@@ -90,7 +95,7 @@ func (i *Interpreter) chainSamples(env *Environment) *sampleState {
 // go to the statement calling it, as waits when it is one of
 // blockingBuiltins. The namespace is resolved only when a tick passed, so a
 // fast builtin pays two loads and compares.
-func (i *Interpreter) sampledCall(c *parser.QualifiedCallExpr, fn Builtin, ctx BuiltinCtx, args []Value, env *Environment) (Value, error) {
+func (i *Interpreter) sampledCall(c *parser.QualifiedCallExpr, fn runtime.Builtin, ctx runtime.BuiltinCtx, args []runtime.Value, env *Environment) (runtime.Value, error) {
 	chain := env.depth
 	if chain == nil || chain.samp.tick == nil {
 		return fn(ctx, args)
@@ -117,7 +122,10 @@ func (i *Interpreter) recordSamples(ss *sampleState, wait bool) {
 	if n <= 0 || ss.hw == 0 {
 		return
 	}
-	frames := make([]SampleFrame, ss.hw)
+	if cap(ss.frames) < ss.hw {
+		ss.frames = make([]SampleFrame, 2*ss.hw)
+	}
+	frames := ss.frames[:ss.hw]
 	for k, st := range ss.stack[:ss.hw] {
 		file, line, col := posFor(st)
 		frames[k] = SampleFrame{File: file, Line: line, Col: col}

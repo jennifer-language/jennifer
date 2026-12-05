@@ -8,16 +8,16 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func decodeHex(t *testing.T, h string) (interpreter.Value, error) {
+func decodeHex(t *testing.T, h string) (runtime.Value, error) {
 	t.Helper()
 	b, err := hex.DecodeString(h)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return decodeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.BytesVal(b)})
+	return decodeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.BytesVal(b)})
 }
 
 // Encodings X.690 forbids in BER as in DER are refused at decode, so two byte
@@ -59,7 +59,7 @@ func TestStrictTextIndicesAndArcs(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := asStringFn(interpreter.BuiltinCtx{}, []interpreter.Value{v}); err == nil {
+		if _, err := asStringFn(runtime.BuiltinCtx{}, []runtime.Value{v}); err == nil {
 			t.Errorf("asString of %s: want an error", h)
 		}
 	}
@@ -68,11 +68,11 @@ func TestStrictTextIndicesAndArcs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, ptr := range []string{"/+0", "/00", "/-0"} {
-		if _, err := getFn(interpreter.BuiltinCtx{}, []interpreter.Value{seq, interpreter.StringVal(ptr)}); err == nil {
+		if _, err := getFn(runtime.BuiltinCtx{}, []runtime.Value{seq, runtime.StringVal(ptr)}); err == nil {
 			t.Errorf("get %q: want an error", ptr)
 		}
 	}
-	if _, err := getFn(interpreter.BuiltinCtx{}, []interpreter.Value{seq, interpreter.StringVal("/0")}); err != nil {
+	if _, err := getFn(runtime.BuiltinCtx{}, []runtime.Value{seq, runtime.StringVal("/0")}); err != nil {
 		t.Errorf("get /0: %v", err)
 	}
 	// An arc past what asn1.oid accepts does not come back out of asOid.
@@ -80,7 +80,7 @@ func TestStrictTextIndicesAndArcs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := asOidFn(interpreter.BuiltinCtx{}, []interpreter.Value{big}); err == nil {
+	if _, err := asOidFn(runtime.BuiltinCtx{}, []runtime.Value{big}); err == nil {
 		t.Error("asOid of an arc past the maximum: want an error")
 	}
 	if _, err := encodeOID("1.02.3"); err == nil {
@@ -91,14 +91,14 @@ func TestStrictTextIndicesAndArcs(t *testing.T) {
 // Equality of values that share children compares each pair of nodes once:
 // sixty levels of sequence([a, a]) are 2^60 paths over 61 nodes.
 func TestEqualityOverSharedChildren(t *testing.T) {
-	build := func() interpreter.Value {
-		v, err := nullFn(interpreter.BuiltinCtx{}, nil)
+	build := func() runtime.Value {
+		v, err := nullFn(runtime.BuiltinCtx{}, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		for i := 0; i < 60; i++ {
-			list := interpreter.GenericListVal([]interpreter.Value{v, v})
-			if v, err = sequenceFn(interpreter.BuiltinCtx{}, []interpreter.Value{list}); err != nil {
+			list := runtime.GenericListVal([]runtime.Value{v, v})
+			if v, err = sequenceFn(runtime.BuiltinCtx{}, []runtime.Value{list}); err != nil {
 				t.Fatal(err)
 			}
 		}

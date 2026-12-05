@@ -8,7 +8,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: bytes decode / info cannot read as an image are kind "images", the
@@ -19,8 +19,8 @@ func TestErrorKinds(t *testing.T) {
 	pngData := call(t, encodeFn, str("png"), m).Bytes()
 	jpgData := call(t, encodeFn, str("jpeg"), m).Bytes()
 	gifData := call(t, encodeFn, str("gif"), m).Bytes()
-	run := func(fn interpreter.Builtin, args ...Value) func() error {
-		return func() error { _, err := fn(interpreter.BuiltinCtx{}, args); return err }
+	run := func(fn runtime.Builtin, args ...Value) func() error {
+		return func() error { _, err := fn(runtime.BuiltinCtx{}, args); return err }
 	}
 	cases := []struct {
 		name string
@@ -55,7 +55,7 @@ func TestErrorKinds(t *testing.T) {
 	}
 
 	// The pixel cap is raised as kind "limit" directly.
-	_, err := decodeWithFn(interpreter.BuiltinCtx{}, []Value{raw(pngData), decodeOpts(10)})
+	_, err := decodeWithFn(runtime.BuiltinCtx{}, []Value{raw(pngData), decodeOpts(10)})
 	if k := errorKind(t, err); k != "limit" {
 		t.Errorf("over maxPixels: kind %q, want limit", k)
 	}

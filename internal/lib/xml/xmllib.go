@@ -14,14 +14,14 @@ import (
 	"strings"
 	"sync/atomic"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Install registers the xml surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// An xml.Value displays as its (compact) XML (xmlValue.DisplayNative), so
 	// `$v` at the REPL and `%v` show the document rather than an opaque
 	// `<xml.Value>`. An uninitialised `def v as xml.Value;` holds an empty
@@ -29,7 +29,7 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedObject(LibraryName, "Value", nil)
 	in.SetNativeObjectZero(LibraryName, "Value", &xmlValue{root: textNode("")})
 
-	in.RegisterNamespaced(LibraryName, "decode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeFn(args)
 	})
 	// Caps for decodeWith, each at most xml.decode's and 0 for that default,
@@ -38,13 +38,13 @@ func Install(in *interpreter.Interpreter) {
 		Name: "namespaces",
 		Type: parser.MapType(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeString)),
 	}))
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeWithFn(args)
 	})
-	in.RegisterNamespaced(LibraryName, "encode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, false)
 	})
-	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, true)
 	})
 
@@ -79,36 +79,36 @@ func Install(in *interpreter.Interpreter) {
 
 // decodeFn implements `xml.decode(text)`. Namespaces in scope at the root go
 // through xml.decodeWith's DecodeOptions.namespaces.
-func decodeFn(args []interpreter.Value) (interpreter.Value, error) {
+func decodeFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.decode"
 	if len(args) == 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (string), got 2; for namespaces in scope at the root, write xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})", fn)
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string), got 2; for namespaces in scope at the root, write xml.decodeWith(s, xml.DecodeOptions{namespaces: ns})", fn)
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (string), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: argument must be string, got %s", fn, args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: argument must be string, got %s", fn, args[0].Kind)
 	}
-	return decodeWithNS(fn, args[0].Str(), interpreter.Null(), defaultCaps())
+	return decodeWithNS(fn, args[0].Str(), runtime.Null(), defaultCaps())
 }
 
 // decodeWithFn implements `xml.decodeWith(text, xml.DecodeOptions)`: decode
 // under lower caps than xml.decode's, with the options' namespaces in scope at
 // the root.
-func decodeWithFn(args []interpreter.Value) (interpreter.Value, error) {
+func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.decodeWith"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (string, xml.DecodeOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (string, xml.DecodeOptions), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: argument 1 must be string, got %s", fn, args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: argument 1 must be string, got %s", fn, args[0].Kind)
 	}
 	caps, err := doctree.ReadDecodeOptions(fn, LibraryName, args[1], defaultCaps())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	ns := interpreter.Null()
+	ns := runtime.Null()
 	for _, f := range args[1].Fields() {
 		if f.Name == "namespaces" {
 			ns = f.Value
@@ -120,43 +120,43 @@ func decodeWithFn(args []interpreter.Value) (interpreter.Value, error) {
 // decodeWithNS decodes text under caps with the prefix map ns (a map of
 // string to string; null or empty for none) in scope at the root: a fragment
 // cut out of a larger document decodes against its root's declarations.
-func decodeWithNS(fn, text string, ns interpreter.Value, caps doctree.DecodeCaps) (interpreter.Value, error) {
+func decodeWithNS(fn, text string, ns runtime.Value, caps doctree.DecodeCaps) (runtime.Value, error) {
 	var seed *nsScope
-	if ns.Kind != interpreter.KindNull && !(ns.Kind == interpreter.KindMap && len(ns.Map()) == 0) {
+	if ns.Kind != runtime.KindNull && !(ns.Kind == runtime.KindMap && len(ns.Map()) == 0) {
 		m, err := prefixMap(fn, ns)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if seed, err = seedScope(m); err != nil {
-			return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+			return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 		}
 	}
 	tree, err := decodeXMLIn(text, seed, caps)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	return wrap(tree), nil
 }
 
 // ---- encode ----
 
-func encodeFn(args []interpreter.Value, pretty bool) (interpreter.Value, error) {
+func encodeFn(args []runtime.Value, pretty bool) (runtime.Value, error) {
 	verb := "xml.encode"
 	if pretty {
 		verb = "xml.encodePretty"
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (xml.Value), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (xml.Value), got %d", verb, len(args))
 	}
 	n, err := takeNode(verb, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var sb strings.Builder
 	if err := encodeNode(&sb, n, pretty, 0, &outScope{}); err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", verb, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", verb, err)
 	}
-	return interpreter.StringVal(sb.String()), nil
+	return runtime.StringVal(sb.String()), nil
 }
 
 // outScope is the namespace bindings in force at the point encode has reached:
@@ -414,37 +414,37 @@ func validNameChars(s string) bool {
 }
 
 // elementFn: xml.element(name) -> a fresh empty element.
-func elementFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func elementFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("xml.element expects 1 argument (name), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.element expects 1 argument (name), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("xml.element: name must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("xml.element: name must be string, got %s", args[0].Kind)
 	}
 	if !validName(args[0].Str()) {
-		return interpreter.Null(), fmt.Errorf("xml.element: %q is not a valid element name", args[0].Str())
+		return runtime.Null(), fmt.Errorf("xml.element: %q is not a valid element name", args[0].Str())
 	}
 	return wrap(elementNode(args[0].Str(), nil, nil)), nil
 }
 
 // setAttrFn: xml.setAttr(node, name, value) -> the element with the attribute
 // added or updated.
-func setAttrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func setAttrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("xml.setAttr expects 3 arguments (xml.Value, name, value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.setAttr expects 3 arguments (xml.Value, name, value), got %d", len(args))
 	}
 	n, err := takeNode("xml.setAttr", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := requireElement("xml.setAttr", n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString || args[2].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("xml.setAttr: name and value must be strings")
+	if args[1].Kind != runtime.KindString || args[2].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("xml.setAttr: name and value must be strings")
 	}
 	if !validName(args[1].Str()) {
-		return interpreter.Null(), fmt.Errorf("xml.setAttr: %q is not a valid attribute name", args[1].Str())
+		return runtime.Null(), fmt.Errorf("xml.setAttr: %q is not a valid attribute name", args[1].Str())
 	}
 	// On a namespace-aware element (decoded, or built with elementNS) a
 	// prefixed name must resolve through the prefixes in scope, or encode
@@ -458,13 +458,13 @@ func setAttrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 			uri := args[2].Str()
 			switch {
 			case p == "xmlns":
-				return interpreter.Null(), fmt.Errorf("xml.setAttr: the xmlns prefix must not be declared")
+				return runtime.Null(), fmt.Errorf("xml.setAttr: the xmlns prefix must not be declared")
 			case p == "xml" && uri != xmlNamespace:
-				return interpreter.Null(), fmt.Errorf("xml.setAttr: the xml prefix can only be bound to %s", xmlNamespace)
+				return runtime.Null(), fmt.Errorf("xml.setAttr: the xml prefix can only be bound to %s", xmlNamespace)
 			case p != "xml" && (uri == xmlNamespace || uri == xmlnsNamespace):
-				return interpreter.Null(), fmt.Errorf("xml.setAttr: %s cannot be bound to a prefix", uri)
+				return runtime.Null(), fmt.Errorf("xml.setAttr: %s cannot be bound to a prefix", uri)
 			case p != "" && uri == "":
-				return interpreter.Null(), fmt.Errorf("xml.setAttr: %s=\"\" is not allowed: a prefix cannot be undeclared", args[1].Str())
+				return runtime.Null(), fmt.Errorf("xml.setAttr: %s=\"\" is not allowed: a prefix cannot be undeclared", args[1].Str())
 			}
 			ns = xmlnsNamespace
 			if p != "xml" {
@@ -473,13 +473,13 @@ func setAttrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 		} else if p, _ := splitQName(args[1].Str()); p != "" {
 			uri, ok := n.el.scope.lookup(p)
 			if !ok {
-				return interpreter.Null(), fmt.Errorf("xml.setAttr: prefix %q is not declared on <%s>; use xml.setAttrNS(v, uri, %q, value)", p, n.el.name, args[1].Str())
+				return runtime.Null(), fmt.Errorf("xml.setAttr: prefix %q is not declared on <%s>; use xml.setAttrNS(v, uri, %q, value)", p, n.el.name, args[1].Str())
 			}
 			ns = uri
 		}
 	}
 	if err := checkChars("xml.setAttr", "the value", args[2].Str()); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Copy the attribute list so the shared source element is never mutated.
 	attrs := make([]attr, len(n.el.attrs), len(n.el.attrs)+1)
@@ -528,16 +528,16 @@ func checkNSName(fn, what, uri, qname string) error {
 // elementNSFn: xml.elementNS(uri, qname) -> a fresh empty element in namespace
 // uri ("" for none). encode declares the prefix (or default namespace) it
 // needs wherever it is not already in scope.
-func elementNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func elementNSFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("xml.elementNS expects 2 arguments (uri, qname), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.elementNS expects 2 arguments (uri, qname), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString || args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("xml.elementNS: uri and qname must be strings")
+	if args[0].Kind != runtime.KindString || args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("xml.elementNS: uri and qname must be strings")
 	}
 	uri, qname := args[0].Str(), args[1].Str()
 	if err := checkNSName("xml.elementNS", "element", uri, qname); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, _ := splitQName(qname)
 	var scope *nsScope
@@ -550,33 +550,33 @@ func elementNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 // setAttrNSFn: xml.setAttrNS(node, uri, qname, value) -> the element with the
 // attribute named (uri, local part of qname) added or updated. A namespaced
 // attribute needs a prefix (an unprefixed attribute is in no namespace).
-func setAttrNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func setAttrNSFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.setAttrNS"
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("%s expects 4 arguments (xml.Value, uri, qname, value), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 4 arguments (xml.Value, uri, qname, value), got %d", fn, len(args))
 	}
 	n, err := takeNode(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := requireElement(fn, n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	for _, a := range args[1:] {
-		if a.Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("%s: uri, qname and value must be strings", fn)
+		if a.Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("%s: uri, qname and value must be strings", fn)
 		}
 	}
 	uri, qname, value := args[1].Str(), args[2].Str(), args[3].Str()
 	if err := checkNSName(fn, "attribute", uri, qname); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := checkChars(fn, "the value", value); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, local := splitQName(qname)
 	if p == "" && uri != "" {
-		return interpreter.Null(), fmt.Errorf("%s: an attribute in namespace %s needs a prefix", fn, uri)
+		return runtime.Null(), fmt.Errorf("%s: an attribute in namespace %s needs a prefix", fn, uri)
 	}
 	attrs := make([]attr, 0, len(n.el.attrs)+1)
 	replaced := false
@@ -589,7 +589,7 @@ func setAttrNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 			continue
 		}
 		if a.name == qname {
-			return interpreter.Null(), fmt.Errorf("%s: <%s> already has an attribute %q in another namespace", fn, n.el.name, qname)
+			return runtime.Null(), fmt.Errorf("%s: <%s> already has an attribute %q in another namespace", fn, n.el.name, qname)
 		}
 		attrs = append(attrs, a)
 	}
@@ -601,53 +601,53 @@ func setAttrNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 
 // setTextFn: xml.setText(node, s) -> the element with its children replaced by
 // a single text node.
-func setTextFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func setTextFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("xml.setText expects 2 arguments (xml.Value, text), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.setText expects 2 arguments (xml.Value, text), got %d", len(args))
 	}
 	n, err := takeNode("xml.setText", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := requireElement("xml.setText", n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("xml.setText: text must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("xml.setText: text must be string, got %s", args[1].Kind)
 	}
 	if err := checkChars("xml.setText", "the text", args[1].Str()); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return wrap(n.el.with(n.el.attrs, []node{textNode(args[1].Str())})), nil
 }
 
 // appendFn: xml.append(parent, child) -> the parent element with child (an
 // xml.Value element) appended to its children.
-func appendFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func appendFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("xml.append expects 2 arguments (parent, child), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.append expects 2 arguments (parent, child), got %d", len(args))
 	}
 	parent, err := takeNode("xml.append", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := requireElement("xml.append", parent); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	child, err := takeNode("xml.append", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Bound the depth of a tree built by appending (decode bounds its own):
 	// equality and encoding recurse once per level.
 	if child.height()+1 > maxDepth {
-		return interpreter.Null(), limits.Capf("xml.append: the result would nest deeper than %d levels", maxDepth)
+		return runtime.Null(), limits.Capf("xml.append: the result would nest deeper than %d levels", maxDepth)
 	}
 	// Bound the expanded size: appending one value repeatedly shares it, and
 	// encode / == walk every place it appears.
 	size := addSize(parent.el.size, child.size())
 	if size > uint64(maxDecodedNodes) {
-		return interpreter.Null(), limits.Capf("xml.append: result expands to more than %d nodes", maxDecodedNodes)
+		return runtime.Null(), limits.Capf("xml.append: result expands to more than %d nodes", maxDecodedNodes)
 	}
 	e := parent.el
 	h := e.height

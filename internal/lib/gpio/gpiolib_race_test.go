@@ -13,8 +13,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestReleaseWaitsForIoctl: a release from another task must not close a line
@@ -24,11 +24,11 @@ func TestReleaseWaitsForIoctl(t *testing.T) {
 	chip := devio.Handle(LibraryName, "Chip", 1)
 	for _, fn := range []struct {
 		name string
-		b    interpreter.Builtin
+		b    runtime.Builtin
 		args []Value
 	}{
-		{"read", readFn, []Value{chip, interpreter.IntVal(5)}},
-		{"write", writeFn, []Value{chip, interpreter.IntVal(5), interpreter.IntVal(1)}},
+		{"read", readFn, []Value{chip, runtime.IntVal(5)}},
+		{"write", writeFn, []Value{chip, runtime.IntVal(5), runtime.IntVal(1)}},
 	} {
 		t.Run(fn.name, func(t *testing.T) {
 			ResetForTest()
@@ -68,13 +68,13 @@ func TestReleaseWaitsForIoctl(t *testing.T) {
 
 			done := make(chan error, 1)
 			go func() {
-				_, err := fn.b(interpreter.BuiltinCtx{}, fn.args)
+				_, err := fn.b(runtime.BuiltinCtx{}, fn.args)
 				done <- err
 			}()
 			<-entered
 			released := make(chan error, 1)
 			go func() {
-				_, err := releaseFn(interpreter.BuiltinCtx{}, []Value{chip, interpreter.IntVal(5)})
+				_, err := releaseFn(runtime.BuiltinCtx{}, []Value{chip, runtime.IntVal(5)})
 				released <- err
 			}()
 			var relErr error

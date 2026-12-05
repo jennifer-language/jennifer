@@ -9,6 +9,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: malformed input is kind "yaml", a cap stays "limit", and misuse
@@ -17,14 +18,14 @@ import (
 func TestErrorKinds(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
-	str := interpreter.StringVal
-	callErr := func(name string, args ...interpreter.Value) func() error {
+	str := runtime.StringVal
+	callErr := func(name string, args ...runtime.Value) func() error {
 		return func() error {
-			_, err := in.LookupNamespacedBuiltin("yaml", name)(interpreter.BuiltinCtx{}, args)
+			_, err := in.LookupNamespacedBuiltin("yaml", name)(runtime.BuiltinCtx{}, args)
 			return err
 		}
 	}
-	doc, err := in.LookupNamespacedBuiltin("yaml", "decode")(interpreter.BuiltinCtx{}, []interpreter.Value{str("a: x\n")})
+	doc, err := in.LookupNamespacedBuiltin("yaml", "decode")(runtime.BuiltinCtx{}, []runtime.Value{str("a: x\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,7 +44,7 @@ func TestErrorKinds(t *testing.T) {
 		{"merge of a scalar", callErr("decode", str("b: 1\na:\n  <<: 1\n")), "yaml"},
 		{"invalid UTF-8", callErr("decode", str("a: \xff\n")), "yaml"},
 		{"depth cap", callErr("decode", str(strings.Repeat("[", 200))), "limit"},
-		{"not a string", callErr("decode", interpreter.IntVal(1)), ""},
+		{"not a string", callErr("decode", runtime.IntVal(1)), ""},
 		{"accessor on another type", callErr("asInt", doc, str("/a")), ""},
 		{"missing key", callErr("get", doc, str("/b")), ""},
 	}

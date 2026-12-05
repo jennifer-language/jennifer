@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestCapsAreKindLimit: a reached size cap is kind "limit" (M28.54), not
@@ -18,10 +18,10 @@ func TestCapsAreKindLimit(t *testing.T) {
 	if err := wholeTooLarge("fs.readString", "/x"); !errors.As(err, &ce) {
 		t.Errorf("readString cap: %T %v", err, err)
 	}
-	if _, err := readCharsFn(interpreter.BuiltinCtx{}, []Value{makeFile(1), interpreter.IntVal(maxReadChars + 1)}); !errors.As(err, &ce) {
+	if _, err := readCharsFn(runtime.BuiltinCtx{}, []Value{makeFile(1), runtime.IntVal(maxReadChars + 1)}); !errors.As(err, &ce) {
 		t.Errorf("readChars cap: %T %v", err, err)
 	}
-	if _, err := readBytesDispatchFn(interpreter.BuiltinCtx{}, []Value{makeFile(1), interpreter.IntVal(maxHandleRead + 1)}); !errors.As(err, &ce) {
+	if _, err := readBytesDispatchFn(runtime.BuiltinCtx{}, []Value{makeFile(1), runtime.IntVal(maxHandleRead + 1)}); !errors.As(err, &ce) {
 		t.Errorf("readBytes cap: %T %v", err, err)
 	}
 }

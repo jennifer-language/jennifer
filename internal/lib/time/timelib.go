@@ -22,9 +22,9 @@ import (
 	"fmt"
 	stdtime "time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // durationFromUnits scales a signed count of a time unit into nanoseconds,
@@ -53,7 +53,7 @@ var sleepFunc = stdtime.Sleep
 
 // Install registers the `time` library: two structs and the
 // function set (constructors, accessors, arithmetic, comparison).
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	intT := parser.PrimitiveType(parser.TypeInt)
 	strT := parser.PrimitiveType(parser.TypeString)
 	in.RegisterNamespacedStruct(LibraryName, "Time", []parser.StructField{
@@ -138,27 +138,27 @@ var (
 // makeTime constructs a `time.Time{...}` Value from a Go time.Time, rejecting
 // an instant outside the representable int64-nanosecond range. Use it wherever
 // the instant derives from user input (parse, fromUnix, arithmetic).
-func makeTime(t stdtime.Time) (interpreter.Value, error) {
+func makeTime(t stdtime.Time) (runtime.Value, error) {
 	if t.Before(minRepresentable) || t.After(maxRepresentable) {
-		return interpreter.Null(), fmt.Errorf("time %s is outside the representable range (roughly year 1678 to 2262)", t.UTC().Format("2006-01-02T15:04:05Z"))
+		return runtime.Null(), fmt.Errorf("time %s is outside the representable range (roughly year 1678 to 2262)", t.UTC().Format("2006-01-02T15:04:05Z"))
 	}
 	return makeTimeUnchecked(t), nil
 }
 
 // makeTimeUnchecked skips the range check for instants known to be in range
 // (the wall clock, and a nanosecond count that is itself the stored value).
-func makeTimeUnchecked(t stdtime.Time) interpreter.Value {
+func makeTimeUnchecked(t stdtime.Time) runtime.Value {
 	_, offset := t.Zone()
-	return interpreter.NamespacedStructVal(LibraryName, "Time", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(t.UnixNano())},
-		{Name: "offset", Value: interpreter.IntVal(int64(offset))},
+	return runtime.NamespacedStructVal(LibraryName, "Time", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(t.UnixNano())},
+		{Name: "offset", Value: runtime.IntVal(int64(offset))},
 	})
 }
 
 // makeDuration constructs a `time.Duration{nanos}` Value.
-func makeDuration(nanos int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Duration", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(nanos)},
+func makeDuration(nanos int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Duration", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(nanos)},
 	})
 }
 
@@ -166,8 +166,8 @@ func makeDuration(nanos int64) interpreter.Value {
 // boundary type checking. Mismatched argument kind / wrong struct
 // shape are plain Go errors; the interpreter positions them at the
 // call site.
-func extractTime(fnName string, v interpreter.Value) (int64, int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Time" {
+func extractTime(fnName string, v runtime.Value) (int64, int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Time" {
 		return 0, 0, fmt.Errorf("%s: argument must be a time.Time, got %s", fnName, v.Kind)
 	}
 	var nanos, offset int64
@@ -175,13 +175,13 @@ func extractTime(fnName string, v interpreter.Value) (int64, int64, error) {
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "nanos":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, 0, fmt.Errorf("%s: time.Time.nanos is not int (got %s)", fnName, f.Value.Kind)
 			}
 			nanos = f.Value.Int()
 			sawNanos = true
 		case "offset":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, 0, fmt.Errorf("%s: time.Time.offset is not int (got %s)", fnName, f.Value.Kind)
 			}
 			offset = f.Value.Int()
@@ -200,10 +200,10 @@ func extractTime(fnName string, v interpreter.Value) (int64, int64, error) {
 }
 
 // extractDuration pulls nanos out of a `time.Duration` Value.
-func extractDuration(fnName string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Duration" {
+func extractDuration(fnName string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Duration" {
 		hint := ""
-		if v.Kind == interpreter.KindInt {
+		if v.Kind == runtime.KindInt {
 			// The common trap: `seconds` / `milliseconds` are accessors
 			// (Duration -> int), not constructors. Point at the real ones so a
 			// caller (e.g. a lock retry loop) does not just retry the same
@@ -214,7 +214,7 @@ func extractDuration(fnName string, v interpreter.Value) (int64, error) {
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "nanos" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: time.Duration.nanos is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -232,54 +232,54 @@ func goTimeFrom(nanos, offset int64) stdtime.Time {
 
 // ----- constructors ---------------------------------------------------
 
-func nowFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func nowFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("time.now expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.now expects 0 arguments, got %d", len(args))
 	}
 	return makeTimeUnchecked(nowFunc()), nil
 }
 
-func utcFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func utcFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("time.utc expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.utc expects 0 arguments, got %d", len(args))
 	}
 	return makeTimeUnchecked(nowFunc().UTC()), nil
 }
 
-func intArg(fnName, paramName string, args []interpreter.Value) (int64, error) {
+func intArg(fnName, paramName string, args []runtime.Value) (int64, error) {
 	if len(args) != 1 {
 		return 0, fmt.Errorf("%s expects 1 argument (%s), got %d", fnName, paramName, len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
+	if args[0].Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fnName, paramName, args[0].Kind)
 	}
 	return args[0].Int(), nil
 }
 
-func fromUnixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromUnixFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	seconds, err := intArg("time.fromUnix", "seconds", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeTime(stdtime.Unix(seconds, 0).UTC())
 }
 
 // fromUnixMillisecondsFn builds time.fromUnixMilliseconds under the name its
 // messages report.
-func fromUnixMillisecondsFn(name string) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromUnixMillisecondsFn(name string) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		ms, err := intArg(name, "milliseconds", args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return makeTime(stdtime.UnixMilli(ms).UTC())
 	}
 }
 
-func fromUnixNanosFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromUnixNanosFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	ns, err := intArg("time.fromUnixNanos", "nanoseconds", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// A nanosecond count is exactly the stored value, always in range.
 	return makeTimeUnchecked(stdtime.Unix(0, ns).UTC()), nil
@@ -287,85 +287,85 @@ func fromUnixNanosFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interp
 
 // ----- unix accessors -------------------------------------------------
 
-func unixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unixFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("time.unix expects 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.unix expects 1 argument, got %d", len(args))
 	}
 	nanos, _, err := extractTime("time.unix", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Unix seconds floor toward negative infinity; Go integer division
 	// truncates toward zero, so a pre-epoch instant would be off by one.
 	// stdtime.Unix(0, nanos).Unix() floors correctly.
-	return interpreter.IntVal(stdtime.Unix(0, nanos).Unix()), nil
+	return runtime.IntVal(stdtime.Unix(0, nanos).Unix()), nil
 }
 
 // unixMillisecondsFn builds time.unixMilliseconds under the name its messages
 // report.
-func unixMillisecondsFn(name string) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unixMillisecondsFn(name string) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("%s expects 1 argument, got %d", name, len(args))
+			return runtime.Null(), fmt.Errorf("%s expects 1 argument, got %d", name, len(args))
 		}
 		nanos, _, err := extractTime(name, args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		// Floor toward negative infinity (see time.unix) for pre-epoch instants.
-		return interpreter.IntVal(stdtime.Unix(0, nanos).UnixMilli()), nil
+		return runtime.IntVal(stdtime.Unix(0, nanos).UnixMilli()), nil
 	}
 }
 
-func unixNanosFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unixNanosFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("time.unixNanos expects 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.unixNanos expects 1 argument, got %d", len(args))
 	}
 	nanos, _, err := extractTime("time.unixNanos", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.IntVal(nanos), nil
+	return runtime.IntVal(nanos), nil
 }
 
 // ----- calendar accessors --------------------------------------------
 
-func calendarPart(fnName string, args []interpreter.Value, pick func(stdtime.Time) int64) (interpreter.Value, error) {
+func calendarPart(fnName string, args []runtime.Value, pick func(stdtime.Time) int64) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument, got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument, got %d", fnName, len(args))
 	}
 	nanos, offset, err := extractTime(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.IntVal(pick(goTimeFrom(nanos, offset))), nil
+	return runtime.IntVal(pick(goTimeFrom(nanos, offset))), nil
 }
 
-func yearFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func yearFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.year", args, func(t stdtime.Time) int64 { return int64(t.Year()) })
 }
 
-func monthFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func monthFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.month", args, func(t stdtime.Time) int64 { return int64(t.Month()) })
 }
 
-func dayFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func dayFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.day", args, func(t stdtime.Time) int64 { return int64(t.Day()) })
 }
 
-func hourFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hourFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.hour", args, func(t stdtime.Time) int64 { return int64(t.Hour()) })
 }
 
-func minuteFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func minuteFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.minute", args, func(t stdtime.Time) int64 { return int64(t.Minute()) })
 }
 
-func secondFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func secondFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.second", args, func(t stdtime.Time) int64 { return int64(t.Second()) })
 }
 
-func nanosecondFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func nanosecondFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.nanosecond", args, func(t stdtime.Time) int64 { return int64(t.Nanosecond()) })
 }
 
@@ -373,7 +373,7 @@ func nanosecondFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpret
 // own Weekday() is Sunday=0 ... Saturday=6; we remap so the API stays
 // consistent with Jennifer's 1-based calendar accessors (month 1-12,
 // day 1-31).
-func weekdayFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func weekdayFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return calendarPart("time.weekday", args, func(t stdtime.Time) int64 {
 		// Go: Sunday=0, Monday=1, ..., Saturday=6.
 		// ISO: Monday=1, Tuesday=2, ..., Sunday=7.
@@ -387,153 +387,153 @@ func weekdayFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 
 // ----- duration constructors -----------------------------------------
 
-func fromSecondsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromSecondsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, err := intArg("time.fromSeconds", "seconds", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ns, err := durationFromUnits("time.fromSeconds", "seconds", n, stdtime.Second)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeDuration(ns), nil
 }
 
-func fromMillisecondsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromMillisecondsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, err := intArg("time.fromMilliseconds", "milliseconds", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ns, err := durationFromUnits("time.fromMilliseconds", "milliseconds", n, stdtime.Millisecond)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeDuration(ns), nil
 }
 
-func fromMinutesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromMinutesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, err := intArg("time.fromMinutes", "minutes", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ns, err := durationFromUnits("time.fromMinutes", "minutes", n, stdtime.Minute)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeDuration(ns), nil
 }
 
-func fromHoursFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromHoursFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, err := intArg("time.fromHours", "hours", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ns, err := durationFromUnits("time.fromHours", "hours", n, stdtime.Hour)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeDuration(ns), nil
 }
 
 // ----- duration accessors --------------------------------------------
 
-func durationAs(fnName string, args []interpreter.Value, unit int64) (interpreter.Value, error) {
+func durationAs(fnName string, args []runtime.Value, unit int64) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument, got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument, got %d", fnName, len(args))
 	}
 	nanos, err := extractDuration(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.IntVal(nanos / unit), nil
+	return runtime.IntVal(nanos / unit), nil
 }
 
-func secondsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func secondsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return durationAs("time.seconds", args, int64(stdtime.Second))
 }
 
-func millisecondsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func millisecondsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return durationAs("time.milliseconds", args, int64(stdtime.Millisecond))
 }
 
-func minutesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func minutesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return durationAs("time.minutes", args, int64(stdtime.Minute))
 }
 
-func hoursFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hoursFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return durationAs("time.hours", args, int64(stdtime.Hour))
 }
 
 // ----- arithmetic ----------------------------------------------------
 
-func addFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func addFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("time.add expects 2 arguments (time, duration), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.add expects 2 arguments (time, duration), got %d", len(args))
 	}
 	nanos, offset, err := extractTime("time.add", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	dn, err := extractDuration("time.add", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Detect int64 wrap in the nanosecond sum before it lands an instant in a
 	// wrong era (a wrapped value could otherwise pass the range check).
 	sum := nanos + dn
 	if (nanos > 0 && dn > 0 && sum < 0) || (nanos < 0 && dn < 0 && sum >= 0) {
-		return interpreter.Null(), fmt.Errorf("time.add: result overflows the representable range")
+		return runtime.Null(), fmt.Errorf("time.add: result overflows the representable range")
 	}
 	loc := stdtime.FixedZone("", int(offset))
 	result := stdtime.Unix(0, sum).In(loc)
 	return makeTime(result)
 }
 
-func subFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func subFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("time.sub expects 2 arguments (time, time), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.sub expects 2 arguments (time, time), got %d", len(args))
 	}
 	an, _, err := extractTime("time.sub", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	bn, _, err := extractTime("time.sub", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Detect int64 wrap in the nanosecond difference (two in-range instants far
 	// apart in sign can still overflow), mirroring time.add.
 	diff := an - bn
 	if (an >= 0 && bn < 0 && diff < 0) || (an < 0 && bn >= 0 && diff >= 0) {
-		return interpreter.Null(), fmt.Errorf("time.sub: result overflows the representable duration range")
+		return runtime.Null(), fmt.Errorf("time.sub: result overflows the representable duration range")
 	}
 	return makeDuration(diff), nil
 }
 
-func cmpFn(fnName string, args []interpreter.Value, pick func(a, b int64) bool) (interpreter.Value, error) {
+func cmpFn(fnName string, args []runtime.Value, pick func(a, b int64) bool) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (time, time), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (time, time), got %d", fnName, len(args))
 	}
 	an, _, err := extractTime(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	bn, _, err := extractTime(fnName, args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(pick(an, bn)), nil
+	return runtime.BoolVal(pick(an, bn)), nil
 }
 
-func beforeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func beforeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return cmpFn("time.before", args, func(a, b int64) bool { return a < b })
 }
 
-func afterFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func afterFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return cmpFn("time.after", args, func(a, b int64) bool { return a > b })
 }
 
-func equalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func equalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return cmpFn("time.equal", args, func(a, b int64) bool { return a == b })
 }
 
@@ -543,27 +543,27 @@ func equalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 // a Duration cannot be oversized). Returns null - callers who want the
 // wake-up instant call `time.now()` afterward. Inside a spawn body,
 // task.cancel ends the sleep with "task cancelled".
-func sleepFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func sleepFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("time.sleep expects 1 argument (duration), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.sleep expects 1 argument (duration), got %d", len(args))
 	}
 	nanos, err := extractDuration("time.sleep", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if nanos < 0 {
-		return interpreter.Null(), fmt.Errorf("time.sleep: duration must be >= 0, got %d ns", nanos)
+		return runtime.Null(), fmt.Errorf("time.sleep: duration must be >= 0, got %d ns", nanos)
 	}
 	if ctx.Cancel == nil || nanos == 0 {
 		sleepFunc(stdtime.Duration(nanos))
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	timer := stdtime.NewTimer(stdtime.Duration(nanos))
 	defer timer.Stop()
 	select {
 	case <-timer.C:
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	case <-ctx.Cancel.CancelSignal():
-		return interpreter.Null(), interpreter.ErrTaskCancelled()
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 }

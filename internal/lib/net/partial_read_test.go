@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // pipeConn registers one end of a net.Pipe as connection 1.
@@ -38,16 +38,16 @@ func TestReadNTimeoutKeepsPartialFrame(t *testing.T) {
 		_, _ = peer.Write([]byte("CDEFGH"))
 	}()
 	conn := makeConn(1)
-	if _, err := setReadDeadlineFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(100)}); err != nil {
+	if _, err := setReadDeadlineFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(100)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readNFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(4)}); err == nil {
+	if _, err := readNFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(4)}); err == nil {
 		t.Fatal("first readN should time out")
 	}
-	if _, err := setReadDeadlineFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(0)}); err != nil {
+	if _, err := setReadDeadlineFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(0)}); err != nil {
 		t.Fatal(err)
 	}
-	v, err := readNFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(4)})
+	v, err := readNFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(4)})
 	if err != nil || string(v.Bytes()) != "ABCD" {
 		t.Fatalf("second readN = %q, %v; want ABCD", v.Bytes(), err)
 	}
@@ -60,19 +60,19 @@ func TestDeadlineSetDuringReadSurvives(t *testing.T) {
 	conn := makeConn(1)
 	result := make(chan error, 1)
 	// An idle timeout makes readN arm (and then restore) its own deadline.
-	if _, err := setIdleTimeoutFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(5000)}); err != nil {
+	if _, err := setIdleTimeoutFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(5000)}); err != nil {
 		t.Fatal(err)
 	}
 	go func() {
-		if _, err := readNFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(4)}); err != nil {
+		if _, err := readNFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(4)}); err != nil {
 			result <- err
 			return
 		}
-		_, err := readBytesFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(10)})
+		_, err := readBytesFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(10)})
 		result <- err
 	}()
 	time.Sleep(50 * time.Millisecond)
-	if _, err := setReadDeadlineFn(interpreter.BuiltinCtx{}, []Value{conn, interpreter.IntVal(300)}); err != nil {
+	if _, err := setReadDeadlineFn(runtime.BuiltinCtx{}, []Value{conn, runtime.IntVal(300)}); err != nil {
 		t.Fatal(err)
 	}
 	time.Sleep(50 * time.Millisecond)

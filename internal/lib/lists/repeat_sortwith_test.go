@@ -8,12 +8,12 @@ import (
 	"math"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestReplicate(t *testing.T) {
-	got := okCall(t, replicateFn, intList(1, 0), interpreter.IntVal(3))
+	got := okCall(t, replicateFn, intList(1, 0), runtime.IntVal(3))
 	want := []int64{1, 0, 1, 0, 1, 0}
 	if len(got.List()) != len(want) {
 		t.Fatalf("replicate([1, 0], 3) has %d elements, want %d", len(got.List()), len(want))
@@ -23,15 +23,15 @@ func TestReplicate(t *testing.T) {
 			t.Errorf("replicate([1, 0], 3)[%d] = %d, want %d", i, got.List()[i].Int(), w)
 		}
 	}
-	if v := okCall(t, replicateFn, intList(1, 2), interpreter.IntVal(0)); len(v.List()) != 0 {
+	if v := okCall(t, replicateFn, intList(1, 2), runtime.IntVal(0)); len(v.List()) != 0 {
 		t.Errorf("replicate(xs, 0) = %v, want []", v.List())
 	}
-	if v := okCall(t, replicateFn, intList(), interpreter.IntVal(math.MaxInt64)); len(v.List()) != 0 {
+	if v := okCall(t, replicateFn, intList(), runtime.IntVal(math.MaxInt64)); len(v.List()) != 0 {
 		t.Errorf("replicate([], huge) = %v, want []", v.List())
 	}
-	errCall(t, "replicate negative", replicateFn, intList(1), interpreter.IntVal(-1))
-	errCall(t, "replicate float count", replicateFn, intList(1), interpreter.FloatVal(2))
-	errCall(t, "replicate non-list", replicateFn, interpreter.IntVal(1), interpreter.IntVal(2))
+	errCall(t, "replicate negative", replicateFn, intList(1), runtime.IntVal(-1))
+	errCall(t, "replicate float count", replicateFn, intList(1), runtime.FloatVal(2))
+	errCall(t, "replicate non-list", replicateFn, runtime.IntVal(1), runtime.IntVal(2))
 	errCall(t, "replicate arity", replicateFn, intList(1))
 }
 
@@ -55,12 +55,12 @@ io.printf("%d %d %d %d\n", len($grid), $grid[0][0], $grid[1][0], $grid[2][0]);
 func TestReplicateCap(t *testing.T) {
 	defer func(n int) { maxListElements = n }(maxListElements)
 	maxListElements = 10
-	if v := okCall(t, replicateFn, intList(1, 2), interpreter.IntVal(5)); len(v.List()) != 10 {
+	if v := okCall(t, replicateFn, intList(1, 2), runtime.IntVal(5)); len(v.List()) != 10 {
 		t.Errorf("replicate at the cap: %d elements, want 10", len(v.List()))
 	}
 	var ce *limits.CapError
 	for _, n := range []int64{6, math.MaxInt64, math.MaxInt64 / 2} {
-		if _, err := replicateFn(interpreter.BuiltinCtx{}, []interpreter.Value{intList(1, 2), interpreter.IntVal(n)}); !errors.As(err, &ce) {
+		if _, err := replicateFn(runtime.BuiltinCtx{}, []runtime.Value{intList(1, 2), runtime.IntVal(n)}); !errors.As(err, &ce) {
 			t.Errorf("replicate(2 elements, %d): %T %v, want a limit error", n, err, err)
 		}
 	}

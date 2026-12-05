@@ -3,7 +3,10 @@
 
 package interpreter
 
-import "jennifer-lang.dev/jennifer/internal/parser"
+import (
+	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
+)
 
 // Argument snapshots. The same holds for the left operand of a binary
 // operator, the value of an index / field / append write (evaluated before the
@@ -51,7 +54,7 @@ func (i *Interpreter) stampArgSnapshots(prog *parser.Program) {
 
 // snapArg returns the argument value a call should use: a private copy when the
 // call's ArgSnap marks it, else v itself.
-func snapArg(v Value, snap []bool, idx int) Value {
+func snapArg(v runtime.Value, snap []bool, idx int) runtime.Value {
 	if snap != nil && snap[idx] {
 		return v.Copy()
 	}

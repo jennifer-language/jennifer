@@ -20,8 +20,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // GPIO v2 line flags (<linux/gpio.h>).
@@ -145,27 +146,36 @@ var ioctlPtr = func(fd int, req uintptr, p unsafe.Pointer) error {
 	return nil
 }
 
+// maxChips bounds the open-chip registry.
+const maxChips = 256
+
 // gpio.open(path) -> gpio.Chip. Opens a gpiochip device and checks it is one
 // (GPIO_GET_CHIPINFO); its lines are requested through the handle.
-func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("gpio.open", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, err := devio.StringArg("gpio.open", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	f, oerr := os.OpenFile(path, os.O_RDWR, 0)
 	if oerr != nil {
-		return interpreter.Null(), fmt.Errorf("gpio.open: %s: %s", path, explain(oerr))
+		return runtime.Null(), fmt.Errorf("gpio.open: %s: %s", path, explain(oerr))
 	}
 	var info gpioChipInfo
 	if ierr := ioctlPtr(int(f.Fd()), gpioGetInfo, unsafe.Pointer(&info)); ierr != nil {
 		_ = f.Close()
-		return interpreter.Null(), fmt.Errorf("gpio.open: %s: %s", path, explain(ierr))
+		return runtime.Null(), fmt.Errorf("gpio.open: %s: %s", path, explain(ierr))
 	}
 	linesMu.Lock()
 	defer linesMu.Unlock()
+	// The registry is capped like serial's, so a program that leaks chips
+	// gets a catchable "limit", not the OS descriptor ceiling.
+	if len(chips) >= maxChips {
+		_ = f.Close()
+		return runtime.Null(), limits.Capf("gpio.open: too many open gpio.Chip (limit %d); close some with gpio.close", maxChips)
+	}
 	nextChip++
 	chips[nextChip] = &chipState{path: path, f: f}
 	return devio.Handle(LibraryName, "Chip", nextChip), nil
@@ -173,19 +183,19 @@ func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // gpio.close(chip) -> null. Releases the chip's requested lines and closes
 // it. A second close of the same chip does nothing.
-func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("gpio.close", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	id, err := devio.HandleID("gpio.close", args[0], LibraryName, "Chip")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	linesMu.Lock()
 	defer linesMu.Unlock()
 	c, ok := chips[id]
 	if !ok {
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(chips, id)
 	var first error
@@ -202,9 +212,9 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		first = fmt.Errorf("gpio.close: %s: %v", c.path, cerr)
 	}
 	if first != nil {
-		return interpreter.Null(), first
+		return runtime.Null(), first
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // target is the chip and pin a call addresses, from its (chip, pin, ...)
@@ -227,7 +237,7 @@ func target(fn string, args []Value, arity string) (chip int64, pin int64, rest 
 func liveChip(fn string, id int64) (*chipState, error) {
 	c, ok := chips[id]
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: gpio.Chip id %d is not open (already closed, or never opened)", fn, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: gpio.Chip id %d is not open (already closed, or never opened)", fn, id))
 	}
 	return c, nil
 }
@@ -247,21 +257,21 @@ func lookupLine(fn string, chip, pin int64) (*lineState, error) {
 
 // gpio.setup(chip, pin, direction) -> null. Requests `pin` with direction
 // gpio.IN or gpio.OUT.
-func setupFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setupFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	chip, pin, rest, err := target("gpio.setup", args, setupArity)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	dir, err := devio.StringArg("gpio.setup", rest, 0, "direction")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// A line offset is a u32 on the chip; the 64 in the ABI is GPIO_V2_LINES_MAX
 	// (lines per request), not the offset range, and we always request one line.
 	// Many SoC gpiochips expose 100+ lines, so bound by the u32 range and let the
 	// kernel's EINVAL surface for an offset the chip does not have.
 	if pin < 0 || pin > math.MaxUint32 {
-		return interpreter.Null(), fmt.Errorf("gpio.setup: pin %d out of range (0..%d)", pin, uint32(math.MaxUint32))
+		return runtime.Null(), fmt.Errorf("gpio.setup: pin %d out of range (0..%d)", pin, uint32(math.MaxUint32))
 	}
 	var flags uint64
 	switch dir {
@@ -270,18 +280,18 @@ func setupFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	case "out":
 		flags = gpioLineFlagOutput
 	default:
-		return interpreter.Null(), fmt.Errorf(`gpio.setup: direction must be gpio.IN ("in") or gpio.OUT ("out"), got %q`, dir)
+		return runtime.Null(), fmt.Errorf(`gpio.setup: direction must be gpio.IN ("in") or gpio.OUT ("out"), got %q`, dir)
 	}
 
 	linesMu.Lock()
 	defer linesMu.Unlock()
 	c, cerr := liveChip("gpio.setup", chip)
 	if cerr != nil {
-		return interpreter.Null(), cerr
+		return runtime.Null(), cerr
 	}
 	path, chipFd := c.path, int(c.f.Fd())
 	if _, exists := lines[lineKey{chip, pin}]; exists {
-		return interpreter.Null(), fmt.Errorf("gpio.setup: pin %d is already set up; release it first", pin)
+		return runtime.Null(), fmt.Errorf("gpio.setup: pin %d is already set up; release it first", pin)
 	}
 
 	req := gpioV2LineRequest{numLines: 1}
@@ -289,13 +299,13 @@ func setupFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	req.config.flags = flags
 	copy(req.consumer[:], "jennifer")
 	if ierr := ioctlPtr(chipFd, gpioGetLine, unsafe.Pointer(&req)); ierr != nil {
-		return interpreter.Null(), fmt.Errorf("gpio.setup: %s: requesting pin %d: %s", path, pin, explain(ierr))
+		return runtime.Null(), fmt.Errorf("gpio.setup: %s: requesting pin %d: %s", path, pin, explain(ierr))
 	}
 	if req.fd < 0 {
-		return interpreter.Null(), fmt.Errorf("gpio.setup: kernel returned no line fd for pin %d", pin)
+		return runtime.Null(), fmt.Errorf("gpio.setup: kernel returned no line fd for pin %d", pin)
 	}
 	lines[lineKey{chip, pin}] = &lineState{fd: int(req.fd), dir: dir}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // explain is err's OS text plus a hint for the errno values a gpiochip open or
@@ -321,10 +331,10 @@ func explain(err error) string {
 }
 
 // gpio.read(chip, pin) -> int (0 or 1).
-func readFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	chip, pin, _, err := target("gpio.read", args, readArity)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Held across the ioctl: a concurrent release must not close the line fd
 	// (whose number a later open could reuse) while it is in use. Line ioctls
@@ -333,72 +343,72 @@ func readFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	defer linesMu.Unlock()
 	l, err := lookupLine("gpio.read", chip, pin)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	vals := gpioV2LineValues{mask: 1}
 	if ierr := ioctlPtr(l.fd, gpioGetVals, unsafe.Pointer(&vals)); ierr != nil {
-		return interpreter.Null(), fmt.Errorf("gpio.read: pin %d: %v", pin, ierr)
+		return runtime.Null(), fmt.Errorf("gpio.read: pin %d: %v", pin, ierr)
 	}
 	if vals.bits&1 != 0 {
-		return interpreter.IntVal(1), nil
+		return runtime.IntVal(1), nil
 	}
-	return interpreter.IntVal(0), nil
+	return runtime.IntVal(0), nil
 }
 
 // gpio.write(chip, pin, value) -> null, value 0 or 1.
-func writeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	chip, pin, rest, err := target("gpio.write", args, writeArity)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	value, err := devio.IntArg("gpio.write", rest, 0, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if value != 0 && value != 1 {
-		return interpreter.Null(), fmt.Errorf("gpio.write: value must be 0 or 1, got %d", value)
+		return runtime.Null(), fmt.Errorf("gpio.write: value must be 0 or 1, got %d", value)
 	}
 	linesMu.Lock() // held across the ioctl, as in read
 	defer linesMu.Unlock()
 	l, err := lookupLine("gpio.write", chip, pin)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if l.dir != "out" {
-		return interpreter.Null(), fmt.Errorf("gpio.write: pin %d was set up as input; set it up with gpio.OUT to write", pin)
+		return runtime.Null(), fmt.Errorf("gpio.write: pin %d was set up as input; set it up with gpio.OUT to write", pin)
 	}
 	vals := gpioV2LineValues{mask: 1}
 	if value == 1 {
 		vals.bits = 1
 	}
 	if ierr := ioctlPtr(l.fd, gpioSetVals, unsafe.Pointer(&vals)); ierr != nil {
-		return interpreter.Null(), fmt.Errorf("gpio.write: pin %d: %v", pin, ierr)
+		return runtime.Null(), fmt.Errorf("gpio.write: pin %d: %v", pin, ierr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // gpio.release(chip, pin) -> null. Closes the requested line, freeing it.
-func releaseFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func releaseFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	chip, pin, _, err := target("gpio.release", args, releaseArity)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	linesMu.Lock()
 	if _, cerr := liveChip("gpio.release", chip); cerr != nil {
 		linesMu.Unlock()
-		return interpreter.Null(), cerr
+		return runtime.Null(), cerr
 	}
 	l, ok := lines[lineKey{chip, pin}]
 	if !ok {
 		linesMu.Unlock()
-		return interpreter.Null(), fmt.Errorf("gpio.release: pin %d is not set up", pin)
+		return runtime.Null(), fmt.Errorf("gpio.release: pin %d is not set up", pin)
 	}
 	// No read / write holds l past its own critical section, so closing
 	// after the unlock cannot hit an ioctl in flight.
 	delete(lines, lineKey{chip, pin})
 	linesMu.Unlock()
 	if cerr := unix.Close(l.fd); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("gpio.release: pin %d: %v", pin, cerr)
+		return runtime.Null(), fmt.Errorf("gpio.release: pin %d: %v", pin, cerr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

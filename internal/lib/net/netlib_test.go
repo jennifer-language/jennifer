@@ -14,7 +14,7 @@ import (
 	"bytes"
 	"fmt"
 	stdnet "net"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -822,8 +822,8 @@ func TestReadNGrowsWithData(t *testing.T) {
 			c.Close()
 		}
 	}()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net;
 		def n as int init 0;
@@ -834,7 +834,7 @@ func TestReadNGrowsWithData(t *testing.T) {
 		}
 		io.printf("%%d", $n);
 	`, addr))
-	runtime.ReadMemStats(&after)
+	goruntime.ReadMemStats(&after)
 	if runErr != nil {
 		t.Fatalf("run: %v", runErr)
 	}

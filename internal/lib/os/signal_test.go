@@ -12,25 +12,25 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func sv(s string) interpreter.Value { return interpreter.StringVal(s) }
+func sv(s string) runtime.Value { return runtime.StringVal(s) }
 
 func TestCatchAndPollSignal(t *testing.T) {
 	resetSignalsForTest()
 	defer resetSignalsForTest()
 
 	// Not caught yet: never pending.
-	if v, err := gotSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")}); err != nil || v.Bool() {
+	if v, err := gotSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")}); err != nil || v.Bool() {
 		t.Fatalf("gotSignal before catch = (%v, %v), want (false, nil)", v.Bool(), err)
 	}
 
-	if _, err := catchSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")}); err != nil {
+	if _, err := catchSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")}); err != nil {
 		t.Fatalf("catchSignal: %v", err)
 	}
 	// Idempotent: a second catch is a no-op, not an error.
-	if _, err := catchSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")}); err != nil {
+	if _, err := catchSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")}); err != nil {
 		t.Fatalf("second catchSignal: %v", err)
 	}
 
@@ -40,7 +40,7 @@ func TestCatchAndPollSignal(t *testing.T) {
 	}
 	got := false
 	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
-		v, err := gotSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")})
+		v, err := gotSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")})
 		if err != nil {
 			t.Fatalf("gotSignal: %v", err)
 		}
@@ -54,7 +54,7 @@ func TestCatchAndPollSignal(t *testing.T) {
 		t.Fatal("SIGUSR2 was never observed via gotSignal")
 	}
 	// The poll cleared the flag: the next poll is false.
-	if v, _ := gotSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")}); v.Bool() {
+	if v, _ := gotSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")}); v.Bool() {
 		t.Error("gotSignal did not clear the flag")
 	}
 }
@@ -73,7 +73,7 @@ func TestSignalCaught(t *testing.T) {
 	if SignalCaught("bogus") {
 		t.Error("SignalCaught of an unknown signal should be false")
 	}
-	if _, err := catchSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("term")}); err != nil {
+	if _, err := catchSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("term")}); err != nil {
 		t.Fatalf("catchSignal: %v", err)
 	}
 	if !SignalCaught("term") {
@@ -89,17 +89,17 @@ func TestSignalErrors(t *testing.T) {
 	resetSignalsForTest()
 	defer resetSignalsForTest()
 
-	for _, fn := range []func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error){catchSignalFn, gotSignalFn} {
+	for _, fn := range []func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error){catchSignalFn, gotSignalFn} {
 		// Unknown signal name.
-		if _, err := fn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("kill")}); err == nil {
+		if _, err := fn(runtime.BuiltinCtx{}, []runtime.Value{sv("kill")}); err == nil {
 			t.Error("unknown signal should error")
 		}
 		// Wrong arity.
-		if _, err := fn(interpreter.BuiltinCtx{}, nil); err == nil {
+		if _, err := fn(runtime.BuiltinCtx{}, nil); err == nil {
 			t.Error("missing arg should error")
 		}
 		// Non-string.
-		if _, err := fn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(9)}); err == nil {
+		if _, err := fn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(9)}); err == nil {
 			t.Error("non-string signal name should error")
 		}
 	}
@@ -108,7 +108,7 @@ func TestSignalErrors(t *testing.T) {
 func TestCatchSignalReservesUsr1(t *testing.T) {
 	resetSignalsForTest()
 	defer resetSignalsForTest()
-	if _, err := catchSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr1")}); err == nil {
+	if _, err := catchSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr1")}); err == nil {
 		t.Error("catchSignal(\"usr1\") must be rejected (reserved for diagnostics)")
 	}
 }
@@ -120,7 +120,7 @@ func TestCatchIsArmedOnce(t *testing.T) {
 	resetSignalsForTest()
 	defer resetSignalsForTest()
 	for i := 0; i < 50; i++ {
-		if _, err := catchSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")}); err != nil {
+		if _, err := catchSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")}); err != nil {
 			t.Fatalf("catch %d: %v", i, err)
 		}
 	}
@@ -147,17 +147,17 @@ func TestCatchIsArmedOnce(t *testing.T) {
 func TestConcurrentPollRace(t *testing.T) {
 	resetSignalsForTest()
 	defer resetSignalsForTest()
-	if _, err := catchSignalFn(interpreter.BuiltinCtx{}, []interpreter.Value{sv("usr2")}); err != nil {
+	if _, err := catchSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")}); err != nil {
 		t.Fatal(err)
 	}
-	args := []interpreter.Value{sv("usr2")}
+	args := []runtime.Value{sv("usr2")}
 	var wg sync.WaitGroup
 	for i := 0; i < 16; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 20000; j++ {
-				gotSignalFn(interpreter.BuiltinCtx{}, args)
+				gotSignalFn(runtime.BuiltinCtx{}, args)
 			}
 		}()
 	}

@@ -24,9 +24,9 @@ import (
 	"sync"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // dataKind is the error kind for input unpack cannot decompress: a bad
@@ -138,7 +138,7 @@ var (
 )
 
 // Install registers the compress surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -229,11 +229,11 @@ func releaseReader(algo string, rc io.ReadCloser) {
 
 // levelFor reads the optional level argument at args[idx]. Absent -> default
 // compression; otherwise a string in {fast, default, best}.
-func levelFor(fnName string, args []interpreter.Value, idx int) (int, error) {
+func levelFor(fnName string, args []runtime.Value, idx int) (int, error) {
 	if len(args) <= idx {
 		return flate.DefaultCompression, nil
 	}
-	if args[idx].Kind != interpreter.KindString {
+	if args[idx].Kind != runtime.KindString {
 		return 0, fmt.Errorf("%s: level must be string, got %s", fnName, args[idx].Kind)
 	}
 	switch args[idx].Str() {
@@ -248,41 +248,41 @@ func levelFor(fnName string, args []interpreter.Value, idx int) (int, error) {
 }
 
 // packFn implements `compress.pack(algo, bytes [, level]) -> bytes`.
-func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 2 || len(args) > 3 {
-		return interpreter.Null(), fmt.Errorf("compress.pack expects 2 or 3 arguments (algo, bytes[, level]), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("compress.pack expects 2 or 3 arguments (algo, bytes[, level]), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("compress.pack: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("compress.pack: algo must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("compress.pack: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("compress.pack: second argument must be bytes, got %s", args[1].Kind)
 	}
 	level, err := levelFor("compress.pack", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var buf bytes.Buffer
 	algo := args[0].Str()
 	if algo == "lzw" {
 		if len(args) == 3 {
-			return interpreter.Null(), lzwOptionsError("compress.pack", "level")
+			return runtime.Null(), lzwOptionsError("compress.pack", "level")
 		}
-		return interpreter.BytesVal(lzwEncode(args[1].Bytes())), nil
+		return runtime.BytesVal(lzwEncode(args[1].Bytes())), nil
 	}
 	w, err := acquireWriter(algo, &buf, level)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("compress.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("compress.pack: %v", err)
 	}
 	if _, err := w.Write(args[1].Bytes()); err != nil {
 		w.Close()
-		return interpreter.Null(), fmt.Errorf("compress.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("compress.pack: %v", err)
 	}
 	if err := w.Close(); err != nil {
-		return interpreter.Null(), fmt.Errorf("compress.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("compress.pack: %v", err)
 	}
 	releaseWriter(algo, level, w)
-	return interpreter.BytesVal(buf.Bytes()), nil
+	return runtime.BytesVal(buf.Bytes()), nil
 }
 
 // resetWriter is a compressor that can be pointed at a new destination and
@@ -340,16 +340,16 @@ func releaseWriter(algo string, level int, rw resetWriter) {
 
 // unpackFn implements `compress.unpack(algo, bytes) -> bytes` under the
 // default output cap; compress.unpackWith sets another.
-func unpackFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "compress.unpack"
 	if len(args) == 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got 3; for another output cap, write compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})", fn)
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got 3; for another output cap, write compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})", fn)
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got %d", fn, len(args))
 	}
 	if err := unpackArgs(fn, args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), int64(maxDecompressed), false)
 }
@@ -357,24 +357,24 @@ func unpackFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 // unpackWithFn implements `compress.unpackWith(algo, bytes,
 // compress.UnpackOptions) -> bytes`: maxBytes 0 is the default cap, a negative
 // value throws, math.MAX_INT reads without a cap.
-func unpackWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "compress.unpackWith"
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 arguments (algo, bytes, compress.UnpackOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (algo, bytes, compress.UnpackOptions), got %d", fn, len(args))
 	}
 	if err := unpackArgs(fn, args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o := args[2]
-	if o.Kind != interpreter.KindStruct || o.StructNS() != LibraryName || o.StructName() != "UnpackOptions" {
-		return interpreter.Null(), fmt.Errorf("%s: argument 3 must be a compress.UnpackOptions, got %s", fn, o.Kind)
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "UnpackOptions" {
+		return runtime.Null(), fmt.Errorf("%s: argument 3 must be a compress.UnpackOptions, got %s", fn, o.Kind)
 	}
 	limit := int64(maxDecompressed)
 	late := false
 	for _, f := range o.Fields() {
 		if f.Name == "lateChange" {
-			if f.Value.Kind != interpreter.KindBool {
-				return interpreter.Null(), fmt.Errorf("%s: lateChange must be bool, got %s", fn, f.Value.Kind)
+			if f.Value.Kind != runtime.KindBool {
+				return runtime.Null(), fmt.Errorf("%s: lateChange must be bool, got %s", fn, f.Value.Kind)
 			}
 			late = f.Value.Bool()
 			continue
@@ -382,28 +382,28 @@ func unpackWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 		if f.Name != "maxBytes" {
 			continue
 		}
-		if f.Value.Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("%s: maxBytes must be int, got %s", fn, f.Value.Kind)
+		if f.Value.Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("%s: maxBytes must be int, got %s", fn, f.Value.Kind)
 		}
 		if f.Value.Int() < 0 {
-			return interpreter.Null(), fmt.Errorf("%s: maxBytes must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, f.Value.Int())
+			return runtime.Null(), fmt.Errorf("%s: maxBytes must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, f.Value.Int())
 		}
 		if f.Value.Int() > 0 {
 			limit = f.Value.Int()
 		}
 	}
 	if late && args[0].Str() != "lzw" {
-		return interpreter.Null(), fmt.Errorf("%s: lateChange is an lzw option, not one of %q", fn, args[0].Str())
+		return runtime.Null(), fmt.Errorf("%s: lateChange is an lzw option, not one of %q", fn, args[0].Str())
 	}
 	return unpackBytes(ctx, fn, args[0].Str(), args[1].Bytes(), limit, late)
 }
 
 // unpackArgs checks the (algo, bytes, ...) arguments unpack and unpackWith share.
-func unpackArgs(fn string, args []interpreter.Value) error {
-	if args[0].Kind != interpreter.KindString {
+func unpackArgs(fn string, args []runtime.Value) error {
+	if args[0].Kind != runtime.KindString {
 		return fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
+	if args[1].Kind != runtime.KindBytes {
 		return fmt.Errorf("%s: second argument must be bytes, got %s", fn, args[1].Kind)
 	}
 	return nil
@@ -413,7 +413,7 @@ func unpackArgs(fn string, args []interpreter.Value) error {
 // to the end). zlib and deflate data is one stream, so any byte after it is a
 // data error; gzip reads every member (RFC 1952 allows concatenated members)
 // and refuses trailing bytes that are not one.
-func unpackBytes(ctx interpreter.BuiltinCtx, fn, algo string, data []byte, limit int64, late bool) (interpreter.Value, error) {
+func unpackBytes(ctx runtime.BuiltinCtx, fn, algo string, data []byte, limit int64, late bool) (runtime.Value, error) {
 	if algo == "lzw" {
 		early := 1
 		if late {
@@ -423,16 +423,16 @@ func unpackBytes(ctx interpreter.BuiltinCtx, fn, algo string, data []byte, limit
 		if err != nil {
 			var ce *capError
 			if errors.As(err, &ce) {
-				return interpreter.Null(), interpreter.RaiseError("limit", fn+": "+ce.Error(), ctx.File, ctx.Line, ctx.Col)
+				return runtime.Null(), runtime.RaiseError("limit", fn+": "+ce.Error(), ctx.File, ctx.Line, ctx.Col)
 			}
-			return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+			return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 		}
-		return interpreter.BytesVal(out), nil
+		return runtime.BytesVal(out), nil
 	}
 	src := bytes.NewReader(data)
 	r, err := acquireReader(algo, src)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	var hint int64
 	if algo == "gzip" {
@@ -443,35 +443,35 @@ func unpackBytes(ctx interpreter.BuiltinCtx, fn, algo string, data []byte, limit
 	if err != nil {
 		var ce *capError
 		if errors.As(err, &ce) {
-			return interpreter.Null(), interpreter.RaiseError("limit", fn+": "+ce.Error(), ctx.File, ctx.Line, ctx.Col)
+			return runtime.Null(), runtime.RaiseError("limit", fn+": "+ce.Error(), ctx.File, ctx.Line, ctx.Col)
 		}
 		if errors.Is(err, io.ErrUnexpectedEOF) {
-			return interpreter.Null(), dataerr.New(dataKind, "%s: the %s data ends inside a stream: truncated, or followed by bytes that are not another stream", fn, algo)
+			return runtime.Null(), dataerr.New(dataKind, "%s: the %s data ends inside a stream: truncated, or followed by bytes that are not another stream", fn, algo)
 		}
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, dataerr.Wrap(dataKind, err))
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, dataerr.Wrap(dataKind, err))
 	}
 	// The decompressors read a bytes.Reader byte by byte (it is an
 	// io.ByteReader), so what is left is exactly what follows the stream.
 	if algo != "gzip" && src.Len() > 0 {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: %d byte(s) after the end of the %s stream", fn, src.Len(), algo)
+		return runtime.Null(), dataerr.New(dataKind, "%s: %d byte(s) after the end of the %s stream", fn, src.Len(), algo)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // makeStream / extractStreamID mirror hash's handle helpers.
-func makeStream(id int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Stream", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+func makeStream(id int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Stream", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
-func extractStreamID(fnName string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Stream" {
+func extractStreamID(fnName string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Stream" {
 		return 0, fmt.Errorf("%s: argument must be a compress.Stream, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: compress.Stream.id is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -481,29 +481,29 @@ func extractStreamID(fnName string, v interpreter.Value) (int64, error) {
 }
 
 // streamFn implements `compress.stream(algo[, level]) -> compress.Stream`.
-func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
-		return interpreter.Null(), fmt.Errorf("compress.stream expects 1 or 2 arguments (algo[, level]), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("compress.stream expects 1 or 2 arguments (algo[, level]), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("compress.stream: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("compress.stream: algo must be string, got %s", args[0].Kind)
 	}
 	level, err := levelFor("compress.stream", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if args[0].Str() == "lzw" {
-		return interpreter.Null(), lzwOptionsError("compress.stream", "streaming form; use compress.pack")
+		return runtime.Null(), lzwOptionsError("compress.stream", "streaming form; use compress.pack")
 	}
 	var buf bytes.Buffer
 	w, err := writerFor(args[0].Str(), &buf, level)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("compress.stream: %v", err)
+		return runtime.Null(), fmt.Errorf("compress.stream: %v", err)
 	}
 	streamsMu.Lock()
 	if len(streams) >= maxStreams {
 		streamsMu.Unlock()
-		return interpreter.Null(), limits.Capf("compress.stream: too many open streams (limit %d); each needs a matching compress.finalize or discard", maxStreams)
+		return runtime.Null(), limits.Capf("compress.stream: too many open streams (limit %d); each needs a matching compress.finalize or discard", maxStreams)
 	}
 	nextID++
 	id := nextID
@@ -513,41 +513,41 @@ func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 }
 
 // updateFn feeds one chunk of uncompressed bytes into a live stream.
-func updateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func updateFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("compress.update expects 2 arguments (stream, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("compress.update expects 2 arguments (stream, bytes), got %d", len(args))
 	}
 	id, err := extractStreamID("compress.update", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("compress.update: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("compress.update: second argument must be bytes, got %s", args[1].Kind)
 	}
 	streamsMu.Lock()
 	st, ok := streams[id]
 	streamsMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("compress.update: stream %d has already been finalized or discarded, or never existed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("compress.update: stream %d has already been finalized or discarded, or never existed", id))
 	}
 	st.mu.Lock()
 	_, werr := st.w.Write(args[1].Bytes())
 	st.mu.Unlock()
 	if werr != nil {
-		return interpreter.Null(), fmt.Errorf("compress.update: %v", werr)
+		return runtime.Null(), fmt.Errorf("compress.update: %v", werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // finalizeFn closes the compressor (flushing the trailer), returns the full
 // compressed output, and removes the handle.
-func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func finalizeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("compress.finalize expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("compress.finalize expects 1 argument (stream), got %d", len(args))
 	}
 	id, err := extractStreamID("compress.finalize", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	streamsMu.Lock()
 	st, ok := streams[id]
@@ -556,28 +556,28 @@ func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	}
 	streamsMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("compress.finalize: stream %d has already been finalized or discarded, or never existed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("compress.finalize: stream %d has already been finalized or discarded, or never existed", id))
 	}
 	st.mu.Lock()
 	defer st.mu.Unlock()
 	if err := st.w.Close(); err != nil {
-		return interpreter.Null(), fmt.Errorf("compress.finalize: %v", err)
+		return runtime.Null(), fmt.Errorf("compress.finalize: %v", err)
 	}
 	out := st.buf.Bytes()
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // discardFn drops a live stream without flushing/returning its output, closing
 // the underlying writer to release its state. The abort path for a stream
 // opened but abandoned before finalize, and safe in a `defer`: on a finalized
 // or discarded stream it does nothing.
-func discardFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func discardFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("compress.discard expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("compress.discard expects 1 argument (stream), got %d", len(args))
 	}
 	id, err := extractStreamID("compress.discard", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	streamsMu.Lock()
 	st, ok := streams[id]
@@ -587,10 +587,10 @@ func discardFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	streamsMu.Unlock()
 	if !ok {
 		// Discarding a finalized or discarded stream does nothing (M29.46).
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	st.mu.Lock()
 	st.w.Close() // release the writer's buffers; the output is intentionally dropped
 	st.mu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

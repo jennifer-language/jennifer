@@ -13,37 +13,39 @@ import (
 	"errors"
 	"fmt"
 	stdnet "net"
-	"runtime"
+	goruntime "runtime"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 const msgTrunc = 0
 
-func closeDesc(int) error { return errors.New("no descriptors on " + runtime.GOOS) }
+func closeDesc(int) error { return errors.New("no descriptors on " + goruntime.GOOS) }
 
-func dupCloexec(int) (int, error) { return -1, errors.New("no descriptor passing on " + runtime.GOOS) }
+func dupCloexec(int) (int, error) {
+	return -1, errors.New("no descriptor passing on " + goruntime.GOOS)
+}
 
 func unboundGram() (stdnet.PacketConn, error) {
-	return nil, fmt.Errorf("unixgram: sockets are not supported on %s", runtime.GOOS)
+	return nil, fmt.Errorf("unixgram: sockets are not supported on %s", goruntime.GOOS)
 }
 
 func noFds(fnName string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: descriptor passing is not supported on %s", fnName, runtime.GOOS)
+	return runtime.Null(), fmt.Errorf("%s: descriptor passing is not supported on %s", fnName, goruntime.GOOS)
 }
 
-func fdOfFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return noFds("net.fdOf") }
-func writeWithFdsFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func fdOfFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return noFds("net.fdOf") }
+func writeWithFdsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return noFds("net.writeWithFds")
 }
-func readWithFdsFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func readWithFdsFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return noFds("net.readWithFds")
 }
-func fdToFileFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return noFds("net.fdToFile") }
-func fdToConnFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return noFds("net.fdToConn") }
-func fdToListenerFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func fdToFileFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return noFds("net.fdToFile") }
+func fdToConnFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return noFds("net.fdToConn") }
+func fdToListenerFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return noFds("net.fdToListener")
 }
-func inheritedFdFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func inheritedFdFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return noFds("net.inheritedFd")
 }

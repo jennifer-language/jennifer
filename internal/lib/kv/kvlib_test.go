@@ -12,15 +12,15 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-var ctx = interpreter.BuiltinCtx{}
+var ctx = runtime.BuiltinCtx{}
 
-func str(s string) interpreter.Value { return interpreter.StringVal(s) }
-func iv(n int64) interpreter.Value   { return interpreter.IntVal(n) }
+func str(s string) runtime.Value { return runtime.StringVal(s) }
+func iv(n int64) runtime.Value   { return runtime.IntVal(n) }
 
-func mustOpen(t *testing.T, r *registry) interpreter.Value {
+func mustOpen(t *testing.T, r *registry) runtime.Value {
 	t.Helper()
 	st, err := r.openFn(ctx, nil)
 	if err != nil {
@@ -29,7 +29,7 @@ func mustOpen(t *testing.T, r *registry) interpreter.Value {
 	return st
 }
 
-func call(t *testing.T, fn func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error), args ...interpreter.Value) interpreter.Value {
+func call(t *testing.T, fn func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error), args ...runtime.Value) runtime.Value {
 	t.Helper()
 	v, err := fn(ctx, args)
 	if err != nil {
@@ -129,7 +129,7 @@ func TestStoresIsolated(t *testing.T) {
 		t.Errorf("store b saw store a's key: %q", got.Str())
 	}
 	call(t, r.closeFn, a)
-	if _, err := r.getFn(ctx, []interpreter.Value{a, str("k")}); err == nil {
+	if _, err := r.getFn(ctx, []runtime.Value{a, str("k")}); err == nil {
 		t.Error("get on a closed store should error")
 	}
 }
@@ -139,7 +139,7 @@ func TestNonNumericIncr(t *testing.T) {
 	r := &registry{stores: map[int64]*store{}}
 	st := mustOpen(t, r)
 	call(t, r.setFn, st, str("word"), str("hello"), iv(0))
-	if _, err := r.incrFn(ctx, []interpreter.Value{st, str("word"), iv(1)}); err == nil {
+	if _, err := r.incrFn(ctx, []runtime.Value{st, str("word"), iv(1)}); err == nil {
 		t.Error("incr on a non-numeric value should error")
 	}
 }
@@ -150,7 +150,7 @@ func TestIncrOverflowErrors(t *testing.T) {
 	r := &registry{stores: map[int64]*store{}}
 	st := mustOpen(t, r)
 	call(t, r.setFn, st, str("big"), str("9223372036854775807"), iv(0)) // MaxInt64
-	if _, err := r.incrFn(ctx, []interpreter.Value{st, str("big"), iv(1)}); err == nil {
+	if _, err := r.incrFn(ctx, []runtime.Value{st, str("big"), iv(1)}); err == nil {
 		t.Error("incr past MaxInt64 should error, not wrap")
 	}
 	// still readable and unchanged after the rejected overflow
@@ -164,7 +164,7 @@ func TestIncrOverflowErrors(t *testing.T) {
 func TestFilePersistence(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "kv.dat")
 	r1 := &registry{stores: map[int64]*store{}}
-	st1, err := r1.openFileFn(ctx, []interpreter.Value{str(path)})
+	st1, err := r1.openFileFn(ctx, []runtime.Value{str(path)})
 	if err != nil {
 		t.Fatalf("openFile: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestFilePersistence(t *testing.T) {
 
 	// Reopen in a fresh registry: the file is loaded.
 	r2 := &registry{stores: map[int64]*store{}}
-	st2, err := r2.openFileFn(ctx, []interpreter.Value{str(path)})
+	st2, err := r2.openFileFn(ctx, []runtime.Value{str(path)})
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -227,7 +227,7 @@ func TestConcurrentIncr(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			for j := 0; j < 500; j++ {
-				if _, err := r.incrFn(ctx, []interpreter.Value{st, str("c"), iv(1)}); err != nil {
+				if _, err := r.incrFn(ctx, []runtime.Value{st, str("c"), iv(1)}); err != nil {
 					t.Errorf("incr: %v", err)
 					return
 				}
@@ -258,13 +258,13 @@ func TestConcurrentCrossProcessFlush(t *testing.T) {
 		go func(p int) {
 			defer wg.Done()
 			r := &registry{stores: map[int64]*store{}}
-			stv, err := r.openFileFn(ctx, []interpreter.Value{str(path)})
+			stv, err := r.openFileFn(ctx, []runtime.Value{str(path)})
 			if err != nil {
 				errs <- fmt.Errorf("proc %d openFile: %w", p, err)
 				return
 			}
 			for i := 0; i < ops; i++ {
-				if _, err := r.setFn(ctx, []interpreter.Value{stv, str(fmt.Sprintf("k%d-%d", p, i)), str("v"), iv(0)}); err != nil {
+				if _, err := r.setFn(ctx, []runtime.Value{stv, str(fmt.Sprintf("k%d-%d", p, i)), str("v"), iv(0)}); err != nil {
 					if dataerr.KindOf(err) == "kv" {
 						return // refused lost update: this process would reopen
 					}
@@ -300,7 +300,7 @@ func TestOpenFilePreservesPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := &registry{stores: map[int64]*store{}}
-	st, err := r.openFileFn(ctx, []interpreter.Value{str(path)})
+	st, err := r.openFileFn(ctx, []runtime.Value{str(path)})
 	if err != nil {
 		t.Fatalf("openFile: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestOpenFilePreservesPermissions(t *testing.T) {
 	// A new store is 0600 (it can hold session data).
 	newPath := filepath.Join(t.TempDir(), "fresh.db")
 	r2 := &registry{stores: map[int64]*store{}}
-	st2, err := r2.openFileFn(ctx, []interpreter.Value{str(newPath)})
+	st2, err := r2.openFileFn(ctx, []runtime.Value{str(newPath)})
 	if err != nil {
 		t.Fatalf("openFile: %v", err)
 	}
@@ -336,12 +336,12 @@ func TestOpenFilePreservesPermissions(t *testing.T) {
 func TestSetGetValue(t *testing.T) {
 	r := &registry{stores: map[int64]*store{}}
 	st := mustOpen(t, r)
-	inner := interpreter.StringVal("payload")
-	doc := interpreter.ObjectVal("json", "Value", inner)
+	inner := runtime.StringVal("payload")
+	doc := runtime.ObjectVal("json", "Value", inner)
 
 	call(t, r.setValueFn, st, str("doc"), doc, iv(0))
 	got := call(t, r.getValueFn, st, str("doc"))
-	if got.Kind != interpreter.KindObject || got.StructNS() != "json" || got.StructName() != "Value" {
+	if got.Kind != runtime.KindObject || got.StructNS() != "json" || got.StructName() != "Value" {
 		t.Fatalf("getValue = %v, want the json.Value", got)
 	}
 	if got.Obj() != doc.Obj() {
@@ -351,7 +351,7 @@ func TestSetGetValue(t *testing.T) {
 		t.Error("has(doc) = false for a value entry")
 	}
 
-	expectErr := func(name string, fn func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error), args ...interpreter.Value) {
+	expectErr := func(name string, fn func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error), args ...runtime.Value) {
 		t.Helper()
 		if _, err := fn(ctx, args); err == nil {
 			t.Errorf("%s: expected an error", name)
@@ -365,7 +365,7 @@ func TestSetGetValue(t *testing.T) {
 	expectErr("setValue of a non-opaque value", r.setValueFn, st, str("x"), str("text"), iv(0))
 
 	// A value replaced by setValue is seen by later readers; delete removes it.
-	doc2 := interpreter.ObjectVal("json", "Value", interpreter.IntVal(2))
+	doc2 := runtime.ObjectVal("json", "Value", runtime.IntVal(2))
 	call(t, r.setValueFn, st, str("doc"), doc2, iv(0))
 	if call(t, r.getValueFn, st, str("doc")).Obj() != doc2.Obj() {
 		t.Error("getValue after a replace did not return the new value")
@@ -385,7 +385,7 @@ func TestSetGetValue(t *testing.T) {
 	expectErr("getValue on an expired key", r.getValueFn, st, str("short"))
 
 	// A file-backed store persists text only.
-	fileSt, err := r.openFileFn(ctx, []interpreter.Value{str(filepath.Join(t.TempDir(), "kv.db"))})
+	fileSt, err := r.openFileFn(ctx, []runtime.Value{str(filepath.Join(t.TempDir(), "kv.db"))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestFailedFlushLeavesMemoryUnchanged(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "kv.dat")
 	r := &registry{stores: map[int64]*store{}}
-	st, err := r.openFileFn(ctx, []interpreter.Value{str(path)})
+	st, err := r.openFileFn(ctx, []runtime.Value{str(path)})
 	if err != nil {
 		t.Fatalf("openFile: %v", err)
 	}
@@ -416,15 +416,15 @@ func TestFailedFlushLeavesMemoryUnchanged(t *testing.T) {
 	defer os.Chmod(dir, 0o700)
 	failing := []struct {
 		name string
-		fn   func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
-		args []interpreter.Value
+		fn   func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
+		args []runtime.Value
 	}{
-		{"delete", r.deleteFn, []interpreter.Value{st, str("sess")}},
-		{"set existing", r.setFn, []interpreter.Value{st, str("sess"), str("mallory"), iv(0)}},
-		{"set new", r.setFn, []interpreter.Value{st, str("new"), str("x"), iv(0)}},
-		{"add", r.addFn, []interpreter.Value{st, str("added"), str("x"), iv(0)}},
-		{"touch", r.touchFn, []interpreter.Value{st, str("sess"), iv(60)}},
-		{"incr", r.incrFn, []interpreter.Value{st, str("n"), iv(5)}},
+		{"delete", r.deleteFn, []runtime.Value{st, str("sess")}},
+		{"set existing", r.setFn, []runtime.Value{st, str("sess"), str("mallory"), iv(0)}},
+		{"set new", r.setFn, []runtime.Value{st, str("new"), str("x"), iv(0)}},
+		{"add", r.addFn, []runtime.Value{st, str("added"), str("x"), iv(0)}},
+		{"touch", r.touchFn, []runtime.Value{st, str("sess"), iv(60)}},
+		{"incr", r.incrFn, []runtime.Value{st, str("n"), iv(5)}},
 	}
 	for _, f := range failing {
 		if _, err := f.fn(ctx, f.args); err == nil {
@@ -435,7 +435,7 @@ func TestFailedFlushLeavesMemoryUnchanged(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	check := func(label string, reg *registry, h interpreter.Value) {
+	check := func(label string, reg *registry, h runtime.Value) {
 		t.Helper()
 		want := map[string]string{"sess": "alice", "n": "1", "new": "", "added": ""}
 		for k, v := range want {
@@ -450,7 +450,7 @@ func TestFailedFlushLeavesMemoryUnchanged(t *testing.T) {
 		t.Errorf("memory: failed touch left an expiry on sess")
 	}
 	r2 := &registry{stores: map[int64]*store{}}
-	st2, err := r2.openFileFn(ctx, []interpreter.Value{str(path)})
+	st2, err := r2.openFileFn(ctx, []runtime.Value{str(path)})
 	if err != nil {
 		t.Fatalf("reopen: %v", err)
 	}
@@ -462,7 +462,7 @@ func TestFailedFlushLeavesMemoryUnchanged(t *testing.T) {
 func TestKeys(t *testing.T) {
 	r := &registry{stores: map[int64]*store{}}
 	st := mustOpen(t, r)
-	names := func(v interpreter.Value) string {
+	names := func(v runtime.Value) string {
 		out := ""
 		for _, e := range v.List() {
 			out += e.Str() + ","
@@ -475,7 +475,7 @@ func TestKeys(t *testing.T) {
 	call(t, r.setFn, st, str("hits:b"), str("1"), iv(0))
 	call(t, r.setFn, st, str("hits:a"), str("1"), iv(0))
 	call(t, r.setFn, st, str("other"), str("1"), iv(0))
-	call(t, r.setValueFn, st, str("hits:c"), interpreter.ObjectVal("json", "Value", interpreter.Null()), iv(0))
+	call(t, r.setValueFn, st, str("hits:c"), runtime.ObjectVal("json", "Value", runtime.Null()), iv(0))
 	call(t, r.setFn, st, str("hits:old"), str("1"), iv(1))
 	s, _ := r.resolve("test", st)
 	s.mu.Lock()
@@ -490,7 +490,7 @@ func TestKeys(t *testing.T) {
 	if got := names(call(t, r.keysFn, st, str("hits:"))); got != "hits:a,hits:b,hits:c," {
 		t.Errorf("keys hits: = %q", got)
 	}
-	if _, err := r.keysFn(ctx, []interpreter.Value{st, iv(1)}); err == nil {
+	if _, err := r.keysFn(ctx, []runtime.Value{st, iv(1)}); err == nil {
 		t.Error("a non-string prefix should be rejected")
 	}
 }
@@ -502,9 +502,9 @@ func TestNegativeTTLIsAnError(t *testing.T) {
 	st := mustOpen(t, r)
 	call(t, r.setFn, st, str("k"), str("v"), iv(0))
 	cases := map[string]func() error{
-		"set":   func() error { _, e := r.setFn(ctx, []interpreter.Value{st, str("k"), str("v"), iv(-1)}); return e },
-		"add":   func() error { _, e := r.addFn(ctx, []interpreter.Value{st, str("n"), str("v"), iv(-1)}); return e },
-		"touch": func() error { _, e := r.touchFn(ctx, []interpreter.Value{st, str("k"), iv(-5)}); return e },
+		"set":   func() error { _, e := r.setFn(ctx, []runtime.Value{st, str("k"), str("v"), iv(-1)}); return e },
+		"add":   func() error { _, e := r.addFn(ctx, []runtime.Value{st, str("n"), str("v"), iv(-1)}); return e },
+		"touch": func() error { _, e := r.touchFn(ctx, []runtime.Value{st, str("k"), iv(-5)}); return e },
 	}
 	for name, f := range cases {
 		if err := f(); err == nil {
@@ -536,7 +536,7 @@ func TestOpenFileRefusesMalformedFiles(t *testing.T) {
 			t.Fatal(err)
 		}
 		r := &registry{stores: map[int64]*store{}}
-		if _, err := r.openFileFn(ctx, []interpreter.Value{str(path)}); err == nil {
+		if _, err := r.openFileFn(ctx, []runtime.Value{str(path)}); err == nil {
 			t.Errorf("%s: openFile should fail", name)
 		}
 		if got, _ := os.ReadFile(path); string(got) != content {

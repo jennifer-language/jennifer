@@ -21,7 +21,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func opHex(t *testing.T, s string) []byte {
@@ -42,29 +42,29 @@ func opFile(t *testing.T, name string) []byte {
 	return b
 }
 
-func opStr(s string) interpreter.Value   { return interpreter.StringVal(s) }
-func opBytes(b []byte) interpreter.Value { return interpreter.BytesVal(b) }
+func opStr(s string) runtime.Value   { return runtime.StringVal(s) }
+func opBytes(b []byte) runtime.Value { return runtime.BytesVal(b) }
 
-type opFn func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
+type opFn func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
 
-func opCall(t *testing.T, fn opFn, args ...interpreter.Value) interpreter.Value {
+func opCall(t *testing.T, fn opFn, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	return v
 }
 
-func opErr(t *testing.T, want string, fn opFn, args ...interpreter.Value) {
+func opErr(t *testing.T, want string, fn opFn, args ...runtime.Value) {
 	t.Helper()
-	_, err := fn(interpreter.BuiltinCtx{}, args)
+	_, err := fn(runtime.BuiltinCtx{}, args)
 	if err == nil || !strings.Contains(err.Error(), want) {
 		t.Errorf("want an error containing %q, got %v", want, err)
 	}
 }
 
-func opField(v interpreter.Value, name string) []byte {
+func opField(v runtime.Value, name string) []byte {
 	for _, f := range v.Fields() {
 		if f.Name == name {
 			return f.Value.Bytes()
@@ -142,7 +142,7 @@ func TestEncryptArgumentErrors(t *testing.T) {
 	opErr(t, "nonce must be 12 bytes", encryptFn, opStr("aes-gcm"), opBytes(e), opBytes(k), opBytes(n[:8]), opBytes(e))
 	opErr(t, "expects 5 arguments", encryptFn, opStr("aes-gcm"), opBytes(e), opBytes(k))
 	opErr(t, "algorithm (first argument) must be a string", encryptFn, opBytes(k), opBytes(e), opBytes(k), opBytes(n), opBytes(e))
-	opErr(t, "argument 5 must be bytes", encryptFn, opStr("aes-gcm"), opBytes(e), opBytes(k), opBytes(n), interpreter.Null())
+	opErr(t, "argument 5 must be bytes", encryptFn, opStr("aes-gcm"), opBytes(e), opBytes(k), opBytes(n), runtime.Null())
 }
 
 // ----- blockEncrypt / blockDecrypt ------------------------------------------
@@ -192,7 +192,7 @@ func TestKatBlockModes(t *testing.T) {
 		}
 		ivArg := opBytes(iv)
 		if strings.HasPrefix(algo, "aes-ecb") {
-			ivArg = interpreter.Null()
+			ivArg = runtime.Null()
 		}
 		got := opCall(t, blockEncryptFn, opStr(algo), opBytes(data), opBytes(key), ivArg).Bytes()
 		if hex.EncodeToString(got) != wantHex {
@@ -207,7 +207,7 @@ func TestKatBlockModes(t *testing.T) {
 
 func TestBlockModeErrors(t *testing.T) {
 	k, iv := bytes.Repeat([]byte{1}, 16), bytes.Repeat([]byte{2}, 16)
-	null := interpreter.Null()
+	null := runtime.Null()
 	opErr(t, `takes no IV; pass null`, blockEncryptFn, opStr("aes-ecb-nopad"), opBytes(make([]byte, 16)), opBytes(k), opBytes(iv))
 	opErr(t, `needs a 16-byte IV`, blockEncryptFn, opStr("aes-cbc-pkcs7"), opBytes([]byte("x")), opBytes(k), null)
 	opErr(t, `IV must be 16 bytes`, blockEncryptFn, opStr("aes-ctr"), opBytes([]byte("x")), opBytes(k), opBytes(iv[:8]))
@@ -237,7 +237,7 @@ func TestEncryptThenMacRecipe(t *testing.T) {
 	k, iv := bytes.Repeat([]byte{3}, 32), bytes.Repeat([]byte{4}, 16)
 	ct := opCall(t, blockEncryptFn, opStr("aes-cbc-pkcs7"), opBytes([]byte("attack at dawn")), opBytes(k), opBytes(iv)).Bytes()
 	ct[len(ct)-1] ^= 0x01
-	if v, err := blockDecryptFn(interpreter.BuiltinCtx{}, []interpreter.Value{opStr("aes-cbc-pkcs7"), opBytes(ct), opBytes(k), opBytes(iv)}); err == nil && string(v.Bytes()) == "attack at dawn" {
+	if v, err := blockDecryptFn(runtime.BuiltinCtx{}, []runtime.Value{opStr("aes-cbc-pkcs7"), opBytes(ct), opBytes(k), opBytes(iv)}); err == nil && string(v.Bytes()) == "attack at dawn" {
 		t.Error("a tampered CBC ciphertext decrypted to the original plaintext")
 	}
 }
@@ -428,7 +428,7 @@ func TestKatRSAOAEP(t *testing.T) {
 // RC4 (M30.26): the RFC 6229 keystreams at offsets 0 and 1536 for a 40-bit and
 // a 256-bit key, the classic short vectors, the round trip, and the bounds.
 func TestRC4(t *testing.T) {
-	null := interpreter.Null()
+	null := runtime.Null()
 	keystream := func(key []byte, n int) []byte {
 		return opCall(t, blockEncryptFn, opStr("rc4"), opBytes(make([]byte, n)), opBytes(key), null).Bytes()
 	}

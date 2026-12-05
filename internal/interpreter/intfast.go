@@ -3,7 +3,10 @@
 
 package interpreter
 
-import "jennifer-lang.dev/jennifer/internal/parser"
+import (
+	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
+)
 
 // Integer fast path. A Value is a large struct, and the general evaluator moves
 // one in and out of every node: each operand of `$n % $d == 0` is returned as a
@@ -53,7 +56,7 @@ func (e *Environment) gatedFrame(depth int) bool {
 }
 
 // varValue returns a pointer to a resolved variable's value, or nil.
-func varValue(ex *parser.VarExpr, env *Environment) *Value {
+func varValue(ex *parser.VarExpr, env *Environment) *runtime.Value {
 	if ex.Slot < 0 {
 		return nil
 	}
@@ -69,7 +72,7 @@ func intOperand(e parser.Expr, env *Environment) (int64, bool) {
 	case *parser.IntLit:
 		return ex.Value, true
 	case *parser.VarExpr:
-		if v := varValue(ex, env); v != nil && v.Kind == KindInt {
+		if v := varValue(ex, env); v != nil && v.Kind == runtime.KindInt {
 			return v.Int(), true
 		}
 	case *parser.IndexExpr:
@@ -86,13 +89,13 @@ func intOperand(e parser.Expr, env *Environment) (int64, bool) {
 			return 0, false
 		}
 		switch parent.Kind {
-		case KindBytes:
+		case runtime.KindBytes:
 			if idx < int64(len(parent.Bytes())) {
 				return int64(parent.Bytes()[idx]), true
 			}
-		case KindList:
+		case runtime.KindList:
 			if idx < int64(len(parent.List())) {
-				if el := &parent.List()[idx]; el.Kind == KindInt {
+				if el := &parent.List()[idx]; el.Kind == runtime.KindInt {
 					return el.Int(), true
 				}
 			}
@@ -180,7 +183,7 @@ func fastCondition(e parser.Expr, env *Environment) (bool, bool) {
 	case *parser.BoolLit:
 		return ex.Value, true
 	case *parser.VarExpr:
-		if v := varValue(ex, env); v != nil && v.Kind == KindBool {
+		if v := varValue(ex, env); v != nil && v.Kind == runtime.KindBool {
 			return v.Bool(), true
 		}
 	case *parser.UnaryExpr:
@@ -234,12 +237,12 @@ func fastAssign(st *parser.AssignStmt, env *Environment) bool {
 	}
 	v := &b.Value
 	switch {
-	case b.DeclType.Kind == parser.TypeInt && v.Kind == KindInt:
+	case b.DeclType.Kind == parser.TypeInt && v.Kind == runtime.KindInt:
 		if n, ok := intOperand(st.Value, env); ok {
 			v.SetInt(n)
 			return true
 		}
-	case b.DeclType.Kind == parser.TypeBool && v.Kind == KindBool:
+	case b.DeclType.Kind == parser.TypeBool && v.Kind == runtime.KindBool:
 		if r, ok := fastCondition(st.Value, env); ok {
 			v.SetBool(r)
 			return true

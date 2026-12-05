@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestInstallRegistersInferenceStructs(t *testing.T) {
@@ -21,13 +22,13 @@ func TestInstallRegistersInferenceStructs(t *testing.T) {
 
 func TestNormalSample(t *testing.T) {
 	// A draw is a finite float (finiteResult rejects a non-finite one).
-	if v := call(t, normalSampleFn, interpreter.FloatVal(5), interpreter.FloatVal(2)); v.Kind != interpreter.KindFloat {
+	if v := call(t, normalSampleFn, runtime.FloatVal(5), runtime.FloatVal(2)); v.Kind != runtime.KindFloat {
 		t.Errorf("normalSample(5,2) = %+v, want a float", v)
 	}
 	// sd must be positive; arity is checked.
-	callFail(t, normalSampleFn, interpreter.FloatVal(0), interpreter.FloatVal(0))
-	callFail(t, normalSampleFn, interpreter.FloatVal(0), interpreter.FloatVal(-1))
-	callFail(t, normalSampleFn, interpreter.FloatVal(0))
+	callFail(t, normalSampleFn, runtime.FloatVal(0), runtime.FloatVal(0))
+	callFail(t, normalSampleFn, runtime.FloatVal(0), runtime.FloatVal(-1))
+	callFail(t, normalSampleFn, runtime.FloatVal(0))
 }
 
 func TestTwoSampleTests(t *testing.T) {
@@ -35,10 +36,10 @@ func TestTwoSampleTests(t *testing.T) {
 	b := floatList(3, 4, 5, 6, 7)
 
 	// tTest2 (Welch) and fTest both return a stats.Test struct.
-	if v := call(t, tTest2Fn, a, b); v.Kind != interpreter.KindStruct {
+	if v := call(t, tTest2Fn, a, b); v.Kind != runtime.KindStruct {
 		t.Errorf("tTest2 = %+v, want a struct", v)
 	}
-	if v := call(t, fTestFn, a, b); v.Kind != interpreter.KindStruct {
+	if v := call(t, fTestFn, a, b); v.Kind != runtime.KindStruct {
 		t.Errorf("fTest = %+v, want a struct", v)
 	}
 
@@ -52,15 +53,15 @@ func TestTwoSampleTests(t *testing.T) {
 
 func TestTQuantile(t *testing.T) {
 	// The t distribution is symmetric: the 0.5 quantile is 0 for any df.
-	if v := call(t, tQuantileFn, interpreter.FloatVal(0.5), interpreter.FloatVal(10)); v.Kind != interpreter.KindFloat {
+	if v := call(t, tQuantileFn, runtime.FloatVal(0.5), runtime.FloatVal(10)); v.Kind != runtime.KindFloat {
 		t.Errorf("tQuantile(0.5, 10) = %+v, want a float", v)
 	}
 	// An upper-tail quantile is positive.
-	up := call(t, tQuantileFn, interpreter.FloatVal(0.975), interpreter.FloatVal(10))
-	if up.Kind != interpreter.KindFloat || up.Float() <= 0 {
+	up := call(t, tQuantileFn, runtime.FloatVal(0.975), runtime.FloatVal(10))
+	if up.Kind != runtime.KindFloat || up.Float() <= 0 {
 		t.Errorf("tQuantile(0.975, 10) = %+v, want a positive float", up)
 	}
 	// p outside (0, 1) is an error.
-	callFail(t, tQuantileFn, interpreter.FloatVal(1.5), interpreter.FloatVal(10))
-	callFail(t, tQuantileFn, interpreter.FloatVal(0.5), interpreter.FloatVal(0)) // df must be positive
+	callFail(t, tQuantileFn, runtime.FloatVal(1.5), runtime.FloatVal(10))
+	callFail(t, tQuantileFn, runtime.FloatVal(0.5), runtime.FloatVal(0)) // df must be positive
 }

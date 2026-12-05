@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"unsafe"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -108,7 +110,7 @@ func releaseBlockEnv(e *Environment) {
 // slot-indexed storage after finding the binding by name. -1 means
 // "no slot mirror" (resolver-less path, REPL, tests).
 type Binding struct {
-	Value    Value
+	Value    runtime.Value
 	DeclType parser.Type
 	IsConst  bool
 	// Owned is set on a parameter the call bound by copy or by move, never on
@@ -176,9 +178,9 @@ type Environment struct {
 	// to observe cooperative cancellation. nil on the main goroutine's root
 	// (i.global) and on pooled block frames (they read through env.root, never
 	// carry their own).
-	cancel *TaskState
+	cancel *runtime.TaskState
 	// chainBytes points at the goroutine-local recursion memory counter: the sum
-	// of shallowValueBytes over every value copy currently live along this call
+	// of runtime.ShallowValueBytes over every value copy currently live along this call
 	// chain. Every frame in a goroutine shares one counter (a call frame parents
 	// at the goroutine root via effectiveGlobal, so the pointer is inherited
 	// transitively), and a fresh one is minted at each goroutine root (i.global, a
@@ -209,7 +211,7 @@ type Environment struct {
 // Cancelled flag), or nil when the frame is not inside a cancellable spawn. Read
 // at loop checkpoints and threaded into BuiltinCtx so task.cancelled() can poll
 // it.
-func (e *Environment) rootCancel() *TaskState {
+func (e *Environment) rootCancel() *runtime.TaskState {
 	if e == nil {
 		return nil
 	}
@@ -286,7 +288,7 @@ type callChainState struct {
 	// goroutine). It travels with the chain into another module's functions,
 	// whose frames root at that module's globals rather than the spawn
 	// snapshot, so task.cancel reaches a loop or a blocking builtin there too.
-	cancel *TaskState
+	cancel *runtime.TaskState
 	// stack is jennifer-tiny's stack-bytes guard (stackguard_tiny.go); an empty
 	// struct in the default binary.
 	stack stackGuard
@@ -294,7 +296,7 @@ type callChainState struct {
 	// (task.setAllocBudget), nil when it has none: the charged paths then cost
 	// one nil check. A spawn copies its parent chain's pointer, so tasks spawned
 	// under a budget share it.
-	budget *AllocBudget
+	budget *runtime.AllocBudget
 	// hostRoot is the global snapshot of a task spawned by the entry program's
 	// own code. When the task reaches the entry program again through a module
 	// (meta.callMain, a func value called there), it runs against this snapshot,
@@ -308,13 +310,15 @@ type callChainState struct {
 	roReads  int
 	// ret is the value of the `return` that ended the innermost function body
 	// on this chain, until its call site takes it (setReturn / takeReturn).
-	ret Value
+	ret runtime.Value
 	// gateHeld marks a write statement holding the host gate, so the binding
 	// write it ends with does not take the gate again.
 	gateHeld bool
-	// moduleInit marks the chain running a module's constant initialisers
-	// while it loads; plugin.load refuses on it (see BuiltinCtx.LoadPlugin).
-	moduleInit bool
+	// initOf is the load whose constant initialisers this chain runs, or
+	// which started this chain's task from one (directly or through further
+	// spawns); plugin.load refuses while that load runs (see
+	// Interpreter.LoadPlugin).
+	initOf *loadToken
 }
 
 type chainCell struct {
@@ -391,7 +395,7 @@ func (e *Environment) markOwned(slot int) {
 	}
 }
 
-func (e *Environment) DefineAt(slot int, name string, val Value, declType parser.Type, isConst bool) error {
+func (e *Environment) DefineAt(slot int, name string, val runtime.Value, declType parser.Type, isConst bool) error {
 	b := Binding{Value: val, DeclType: declType, IsConst: isConst, Slot: slot, Name: name}
 	if slot < 0 {
 		// Name-based fallback (REPL, hand-built ASTs): the resolver did not
@@ -447,11 +451,11 @@ func (e *Environment) lookupIn(cur *Environment, name string) (Binding, int, boo
 // GetAt reads a binding by (depth, slot). Walks depth parent pointers
 // then indexes into slots. Returns the fallback name-based Get error
 // on a bad address so the runtime error text stays uniform.
-func (e *Environment) GetAt(depth, slot int, name string) (Value, error) {
+func (e *Environment) GetAt(depth, slot int, name string) (runtime.Value, error) {
 	cur := e
 	for d := 0; d < depth; d++ {
 		if cur.parent == nil {
-			return Value{}, fmt.Errorf("undefined variable %q", name)
+			return runtime.Value{}, fmt.Errorf("undefined variable %q", name)
 		}
 		cur = cur.parent
 	}
@@ -461,18 +465,18 @@ func (e *Environment) GetAt(depth, slot int, name string) (Value, error) {
 		if b, ok := cur.vars[name]; ok {
 			return b.Value, nil
 		}
-		return Value{}, fmt.Errorf("undefined variable %q", name)
+		return runtime.Value{}, fmt.Errorf("undefined variable %q", name)
 	}
 	if cur.gate != nil && e.roRead(cur) {
 		b := cur.sharedSlot(slot)
 		if b.Name == "" {
-			return Value{}, beforeDefinition(name, "read")
+			return runtime.Value{}, beforeDefinition(name, "read")
 		}
 		return b.Value, nil
 	}
 	b := &cur.slots[slot]
 	if b.Name == "" {
-		return Value{}, beforeDefinition(name, "read")
+		return runtime.Value{}, beforeDefinition(name, "read")
 	}
 	return b.Value, nil
 }
@@ -540,7 +544,7 @@ func rootErrMsg(name string, err error) string {
 	return fmt.Sprintf("undefined variable %q", name)
 }
 
-func (e *Environment) assignRoot(v *parser.VarExpr, val Value) error {
+func (e *Environment) assignRoot(v *parser.VarExpr, val runtime.Value) error {
 	if v.Slot >= 0 {
 		return e.AssignAt(v.Depth, v.Slot, v.Name, val)
 	}
@@ -549,7 +553,7 @@ func (e *Environment) assignRoot(v *parser.VarExpr, val Value) error {
 
 // AssignAt writes a new value to the binding at (depth, slot). Const
 // and type-mismatch checks match the name-based Assign path.
-func (e *Environment) AssignAt(depth, slot int, name string, val Value) error {
+func (e *Environment) AssignAt(depth, slot int, name string, val runtime.Value) error {
 	cur := e
 	for d := 0; d < depth; d++ {
 		if cur.parent == nil {
@@ -574,7 +578,7 @@ func (e *Environment) AssignAt(depth, slot int, name string, val Value) error {
 }
 
 // assignSlot is AssignAt's write to slot in this frame.
-func (cur *Environment) assignSlot(slot int, name string, val Value) error {
+func (cur *Environment) assignSlot(slot int, name string, val runtime.Value) error {
 	b := cur.slots[slot]
 	if b.Name == "" {
 		return beforeDefinition(name, "assigned")
@@ -601,7 +605,7 @@ func (cur *Environment) assignSlot(slot int, name string, val Value) error {
 // Define introduces a new binding in the current frame.
 // Returns an error if the name already exists in this frame or any enclosing
 // scope (spec: lower scopes may not overwrite existing bindings).
-func (e *Environment) Define(name string, val Value, declType parser.Type, isConst bool) error {
+func (e *Environment) Define(name string, val runtime.Value, declType parser.Type, isConst bool) error {
 	if e.existsInChain(name) {
 		return fmt.Errorf("name %q is already defined in an enclosing scope", name)
 	}
@@ -614,7 +618,7 @@ func (e *Environment) Define(name string, val Value, declType parser.Type, isCon
 // kind doesn't match the declared type. When the binding was
 // installed via DefineAt (Slot >= 0), mirror the write into
 // cur.slots[Slot] so a subsequent GetAt sees the update.
-func (e *Environment) Assign(name string, val Value) error {
+func (e *Environment) Assign(name string, val runtime.Value) error {
 	for cur := e; cur != nil; cur = cur.parent {
 		if b, si, ok := e.lookupIn(cur, name); ok {
 			if cur.gate != nil {
@@ -647,13 +651,13 @@ func (e *Environment) Assign(name string, val Value) error {
 
 // Get looks up a name, walking outward. For a slot-backed binding the value
 // returned by lookupLocal comes straight from the (authoritative) slot.
-func (e *Environment) Get(name string) (Value, error) {
+func (e *Environment) Get(name string) (runtime.Value, error) {
 	for cur := e; cur != nil; cur = cur.parent {
 		if b, _, ok := e.lookupIn(cur, name); ok {
 			return b.Value, nil
 		}
 	}
-	return Value{}, fmt.Errorf("undefined variable %q", name)
+	return runtime.Value{}, fmt.Errorf("undefined variable %q", name)
 }
 
 // GetBinding looks up a binding (value + metadata) by name, walking outward.

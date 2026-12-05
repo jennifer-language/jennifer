@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A plain integer of any length, and a hex / octal one past int64, decodes
@@ -116,7 +116,7 @@ func TestDatetimeFlowRoundTrip(t *testing.T) {
 
 // decodeWith's messages, its caps' included, name decodeWith.
 func TestDecodeWithMessagesNameIt(t *testing.T) {
-	s := interpreter.StringVal
+	s := runtime.StringVal
 	for _, doc := range []string{"a:\n  b:\n    c: 1\n", "a: [1, 2, 3, 4, 5]\n", "a: 1\na: 2\n", "x: !!int abc\n", "x: 012\n"} {
 		_, err := yamlCall(t, "decodeWith", s(doc), yamlOpts(2, 4))
 		if err == nil || !strings.HasPrefix(err.Error(), "yaml.decodeWith: ") {

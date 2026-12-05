@@ -11,6 +11,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: malformed input is kind "xml", a cap stays "limit", and misuse
@@ -19,19 +20,19 @@ import (
 func TestErrorKinds(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
-	str := interpreter.StringVal
-	callErr := func(name string, args ...interpreter.Value) func() error {
+	str := runtime.StringVal
+	callErr := func(name string, args ...runtime.Value) func() error {
 		return func() error {
-			_, err := in.LookupNamespacedBuiltin("xml", name)(interpreter.BuiltinCtx{}, args)
+			_, err := in.LookupNamespacedBuiltin("xml", name)(runtime.BuiltinCtx{}, args)
 			return err
 		}
 	}
-	doc, err := in.LookupNamespacedBuiltin("xml", "decode")(interpreter.BuiltinCtx{}, []interpreter.Value{str("<a/>")})
+	doc, err := in.LookupNamespacedBuiltin("xml", "decode")(runtime.BuiltinCtx{}, []runtime.Value{str("<a/>")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	strT := parser.PrimitiveType(parser.TypeString)
-	badNS := interpreter.MapVal(strT, strT, []interpreter.MapEntry{{Key: str("xmlns"), Value: str("urn:x")}})
+	badNS := runtime.MapVal(strT, strT, []runtime.MapEntry{{Key: str("xmlns"), Value: str("urn:x")}})
 	deep := strings.Repeat("<a>", limits.MaxNestingDepth+2)
 	cases := []struct {
 		name string
@@ -47,7 +48,7 @@ func TestErrorKinds(t *testing.T) {
 		{"invalid UTF-8", callErr("decode", str("<a>\xff</a>")), "xml"},
 		{"empty", callErr("decode", str("")), "xml"},
 		{"depth cap", callErr("decode", str(deep)), "limit"},
-		{"not a string", callErr("decode", interpreter.IntVal(1)), ""},
+		{"not a string", callErr("decode", runtime.IntVal(1)), ""},
 		{"bad namespace map", callErr("decode", str("<a/>"), badNS), ""},
 		{"bad element name", callErr("element", str("1a")), ""},
 		{"no such attribute", callErr("attr", doc, str("x")), ""},

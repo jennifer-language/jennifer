@@ -8,6 +8,8 @@ import (
 	"sort"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -183,8 +185,8 @@ run();`
 	}
 	// The snapshot built from a frame holding both holds only the read one.
 	env := NewEnvironment(in.global)
-	_ = env.Define("big", IntVal(1), parser.Type{}, false)
-	_ = env.Define("used", IntVal(2), parser.Type{}, false)
+	_ = env.Define("big", runtime.IntVal(1), parser.Type{}, false)
+	_ = env.Define("used", runtime.IntVal(2), parser.Type{}, false)
 	snap := in.snapshotForSpawn(env, &parser.SpawnCaptures{AllGlobals: true, Locals: map[string]bool{"used": true}})
 	if _, ok := snap.vars["big"]; ok {
 		t.Error("snapshot copied an unread local")

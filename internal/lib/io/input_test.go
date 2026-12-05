@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // callReadLine and callEof invoke the registered namespaced builtins
@@ -16,15 +17,15 @@ import (
 // first so the package-level buffered reader doesn't leak state across
 // cases. The io library is namespaced, so the lookup goes
 // through the interpreter's namespaced lookup helper.
-func callReadLine(in *interpreter.Interpreter, ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func callReadLine(in *interpreter.Interpreter, ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return in.LookupNamespacedBuiltin("io", "readLine")(ctx, args)
 }
 
-func callEof(in *interpreter.Interpreter, ctx interpreter.BuiltinCtx) (interpreter.Value, error) {
+func callEof(in *interpreter.Interpreter, ctx runtime.BuiltinCtx) (runtime.Value, error) {
 	return in.LookupNamespacedBuiltin("io", "eof")(ctx, nil)
 }
 
-func callReadLines(in *interpreter.Interpreter, ctx interpreter.BuiltinCtx) (interpreter.Value, error) {
+func callReadLines(in *interpreter.Interpreter, ctx runtime.BuiltinCtx) (runtime.Value, error) {
 	return in.LookupNamespacedBuiltin("io", "readLines")(ctx, nil)
 }
 
@@ -47,19 +48,19 @@ func TestReadLines(t *testing.T) {
 			resetInputForTest()
 			in := interpreter.New()
 			Install(in)
-			ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader(tc.input)}
+			ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader(tc.input)}
 			v, err := callReadLines(in, ctx)
 			if err != nil {
 				t.Fatalf("err: %v", err)
 			}
-			if v.Kind != interpreter.KindList {
+			if v.Kind != runtime.KindList {
 				t.Fatalf("got %s, want List", v.Kind)
 			}
 			if len(v.List()) != len(tc.want) {
 				t.Fatalf("got %d lines, want %d", len(v.List()), len(tc.want))
 			}
 			for i, w := range tc.want {
-				if v.List()[i].Kind != interpreter.KindString || v.List()[i].Str() != w {
+				if v.List()[i].Kind != runtime.KindString || v.List()[i].Str() != w {
 					t.Errorf("line %d: got %s(%q), want %q", i, v.List()[i].Kind, v.List()[i].Str(), w)
 				}
 			}
@@ -74,7 +75,7 @@ func TestReadLineBareCRPreserved(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\r")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\r")}
 	v, err := callReadLine(in, ctx, nil)
 	if err != nil {
 		t.Fatalf("err: %v", err)
@@ -88,7 +89,7 @@ func TestReadLinesREPLGuard(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\n"), InREPL: true}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\n"), InREPL: true}
 	if _, err := callReadLines(in, ctx); err == nil {
 		t.Fatal("expected readLines to refuse in the REPL")
 	}
@@ -99,13 +100,13 @@ func TestReadLineSingleLine(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
 	var out bytes.Buffer
-	ctx := interpreter.BuiltinCtx{Out: &out, In: strings.NewReader("hello\n")}
+	ctx := runtime.BuiltinCtx{Out: &out, In: strings.NewReader("hello\n")}
 
 	v, err := callReadLine(in, ctx, nil)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if v.Kind != interpreter.KindString || v.Str() != "hello" {
+	if v.Kind != runtime.KindString || v.Str() != "hello" {
 		t.Errorf("got %s(%q), want String(%q)", v.Kind, v.Str(), "hello")
 	}
 }
@@ -114,7 +115,7 @@ func TestReadLineStripsCRLF(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("hello\r\n")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("hello\r\n")}
 
 	v, err := callReadLine(in, ctx, nil)
 	if err != nil {
@@ -129,7 +130,7 @@ func TestReadLineFinalUnterminatedLine(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("a\nb")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("a\nb")}
 
 	v, err := callReadLine(in, ctx, nil)
 	if err != nil || v.Str() != "a" {
@@ -152,7 +153,7 @@ func TestReadLineEOFOnEmpty(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
 
 	_, err := callReadLine(in, ctx, nil)
 	if err == nil || !strings.Contains(err.Error(), "end of input") {
@@ -165,9 +166,9 @@ func TestReadLineWithPrompt(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
 	var out bytes.Buffer
-	ctx := interpreter.BuiltinCtx{Out: &out, In: strings.NewReader("answer\n")}
+	ctx := runtime.BuiltinCtx{Out: &out, In: strings.NewReader("answer\n")}
 
-	v, err := callReadLine(in, ctx, []interpreter.Value{interpreter.StringVal("name: ")})
+	v, err := callReadLine(in, ctx, []runtime.Value{runtime.StringVal("name: ")})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
@@ -185,9 +186,9 @@ func TestReadLinePromptOnPipedInputStillWritten(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
 	var out bytes.Buffer
-	ctx := interpreter.BuiltinCtx{Out: &out, In: strings.NewReader("X\n")}
+	ctx := runtime.BuiltinCtx{Out: &out, In: strings.NewReader("X\n")}
 
-	_, _ = callReadLine(in, ctx, []interpreter.Value{interpreter.StringVal("> ")})
+	_, _ = callReadLine(in, ctx, []runtime.Value{runtime.StringVal("> ")})
 	if out.String() != "> " {
 		t.Errorf("prompt not written: got %q", out.String())
 	}
@@ -197,13 +198,13 @@ func TestEofEmptyInput(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
 
 	v, err := callEof(in, ctx)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if v.Kind != interpreter.KindBool || !v.Bool() {
+	if v.Kind != runtime.KindBool || !v.Bool() {
 		t.Errorf("eof on empty input: got %s(%v), want Bool(true)", v.Kind, v.Bool())
 	}
 }
@@ -212,7 +213,7 @@ func TestEofBeforeReads(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("one\n")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("one\n")}
 
 	v, err := callEof(in, ctx)
 	if err != nil {
@@ -227,7 +228,7 @@ func TestEofAfterAllConsumed(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("one\n")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("one\n")}
 
 	if _, err := callReadLine(in, ctx, nil); err != nil {
 		t.Fatalf("read: %v", err)
@@ -245,7 +246,7 @@ func TestEofStickyOnceTrue(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
 
 	_, _ = callEof(in, ctx)
 	v, err := callEof(in, ctx)
@@ -262,7 +263,7 @@ func TestReadEofLoop(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("a\nb\nc\n")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("a\nb\nc\n")}
 
 	var got []string
 	for {
@@ -288,7 +289,7 @@ func TestReadLineInREPLRefuses(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\n"), InREPL: true}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\n"), InREPL: true}
 
 	_, err := callReadLine(in, ctx, nil)
 	if err == nil || !strings.Contains(err.Error(), "REPL") {
@@ -304,15 +305,15 @@ func TestReadLineArgumentErrors(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\n")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("x\n")}
 
 	cases := []struct {
 		name string
-		args []interpreter.Value
+		args []runtime.Value
 		want string
 	}{
-		{"too many args", []interpreter.Value{interpreter.StringVal("a"), interpreter.StringVal("b")}, "0 or 1 argument"},
-		{"non-string prompt", []interpreter.Value{interpreter.IntVal(1)}, "prompt must be string"},
+		{"too many args", []runtime.Value{runtime.StringVal("a"), runtime.StringVal("b")}, "0 or 1 argument"},
+		{"non-string prompt", []runtime.Value{runtime.IntVal(1)}, "prompt must be string"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -329,9 +330,9 @@ func TestEofArgumentError(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()
 	Install(in)
-	ctx := interpreter.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
+	ctx := runtime.BuiltinCtx{Out: &bytes.Buffer{}, In: strings.NewReader("")}
 
-	_, err := in.LookupNamespacedBuiltin("io", "eof")(ctx, []interpreter.Value{interpreter.IntVal(1)})
+	_, err := in.LookupNamespacedBuiltin("io", "eof")(ctx, []runtime.Value{runtime.IntVal(1)})
 	if err == nil || !strings.Contains(err.Error(), "no arguments") {
 		t.Errorf("got %v", err)
 	}
@@ -344,14 +345,14 @@ func TestReadBytesHugeCountShortStream(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
 	var out bytes.Buffer
-	ctx := interpreter.BuiltinCtx{Out: &out, In: strings.NewReader("hello")}
+	ctx := runtime.BuiltinCtx{Out: &out, In: strings.NewReader("hello")}
 	readBytesFn := in.LookupNamespacedBuiltin("io", "readBytes")
 	// The largest allowed request against a 5-byte stream must not allocate it.
-	v, err := readBytesFn(ctx, []interpreter.Value{interpreter.IntVal(maxReadBytes)})
+	v, err := readBytesFn(ctx, []runtime.Value{runtime.IntVal(maxReadBytes)})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if v.Kind != interpreter.KindBytes || string(v.Bytes()) != "hello" {
+	if v.Kind != runtime.KindBytes || string(v.Bytes()) != "hello" {
 		t.Errorf("got %s(%q), want the 5 available bytes", v.Kind, string(v.Bytes()))
 	}
 }

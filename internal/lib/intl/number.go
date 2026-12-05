@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // maxFractionDigits bounds the digits after the decimal separator: enough for
@@ -92,25 +92,25 @@ func styleFor(tag string) (numberStyle, bool) {
 // (int, float or decimal.Decimal) with exactly `digits` fraction digits,
 // rounded half to even, grouped and separated the way `locale` writes numbers.
 // Every error is a misuse, kind "runtime".
-func formatNumberFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	fail := func(format string, a ...any) (interpreter.Value, error) {
-		return interpreter.Null(), fmt.Errorf("intl.formatNumber: "+format, a...)
+func formatNumberFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	fail := func(format string, a ...any) (runtime.Value, error) {
+		return runtime.Null(), fmt.Errorf("intl.formatNumber: "+format, a...)
 	}
 	if len(args) != 3 {
 		return fail("expects 3 arguments (locale, value, digits), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return fail("locale must be string, got %s", args[0].Kind)
 	}
 	tag, err := normalizeLocale("intl.formatNumber", args[0].Str())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	style, ok := styleFor(tag)
 	if !ok {
 		return fail("no number format for locale %q", args[0].Str())
 	}
-	if args[2].Kind != interpreter.KindInt {
+	if args[2].Kind != runtime.KindInt {
 		return fail("digits must be int, got %s", args[2].Kind)
 	}
 	digits := args[2].Int()
@@ -132,17 +132,17 @@ func formatNumberFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 	if neg {
 		out = style.minus + out
 	}
-	return interpreter.StringVal(out), nil
+	return runtime.StringVal(out), nil
 }
 
 // plainDecimal writes a number as a plain decimal string ("-1234.5"): an int
 // exactly, a float as its shortest exact decimal form, a decimal.Decimal as
 // its own digits.
-func plainDecimal(v interpreter.Value) (string, error) {
+func plainDecimal(v runtime.Value) (string, error) {
 	switch v.Kind {
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		return strconv.FormatInt(v.Int(), 10), nil
-	case interpreter.KindFloat:
+	case runtime.KindFloat:
 		if math.IsNaN(v.Float()) || math.IsInf(v.Float(), 0) {
 			return "", fmt.Errorf("value is not a finite number")
 		}

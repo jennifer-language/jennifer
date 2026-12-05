@@ -11,8 +11,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // FormatSpec is the parsed shape of one `%verb[|key=value]*` site in a
@@ -699,18 +699,18 @@ func validateSpec(spec *FormatSpec) error {
 // configured replacement, padded/truncated by any layout modifiers but
 // otherwise skipping verb-specific rendering. Without `null=`, a null
 // value is a type-mismatch error against any verb except `%v`.
-func renderValue(spec FormatSpec, v interpreter.Value) (string, error) {
-	if v.Kind == interpreter.KindNull && spec.NullSet {
+func renderValue(spec FormatSpec, v runtime.Value) (string, error) {
+	if v.Kind == runtime.KindNull && spec.NullSet {
 		return layoutOnly(spec, nullText(spec)), nil
 	}
 	switch spec.Verb {
 	case 'd':
-		if v.Kind != interpreter.KindInt {
+		if v.Kind != runtime.KindInt {
 			return "", fmt.Errorf("`%%d` requires int, got %s", v.Kind)
 		}
 		return applyLayout(spec, renderInt(spec, v.Int())), nil
 	case 'f':
-		if v.Kind != interpreter.KindFloat {
+		if v.Kind != runtime.KindFloat {
 			return "", fmt.Errorf("`%%f` requires float, got %s", v.Kind)
 		}
 		if math.IsNaN(v.Float()) || math.IsInf(v.Float(), 0) {
@@ -719,19 +719,19 @@ func renderValue(spec FormatSpec, v interpreter.Value) (string, error) {
 		}
 		return applyLayout(spec, renderFloat(spec, v.Float())), nil
 	case 's':
-		if v.Kind != interpreter.KindString {
+		if v.Kind != runtime.KindString {
 			return "", fmt.Errorf("`%%s` requires string, got %s", v.Kind)
 		}
 		return applyLayout(spec, renderString(spec, v.Str())), nil
 	case 't':
-		if v.Kind != interpreter.KindBool {
+		if v.Kind != runtime.KindBool {
 			return "", fmt.Errorf("`%%t` requires bool, got %s", v.Kind)
 		}
 		return applyLayout(spec, renderBool(spec, v.Bool())), nil
 	case 'v':
 		return v.Display(), nil
 	case 'a':
-		if v.Kind != interpreter.KindList && v.Kind != interpreter.KindMap {
+		if v.Kind != runtime.KindList && v.Kind != runtime.KindMap {
 			return "", fmt.Errorf("`%%a` requires list or map, got %s", v.Kind)
 		}
 		return renderAggregate(spec, v, 0), nil
@@ -746,9 +746,9 @@ func renderValue(spec FormatSpec, v interpreter.Value) (string, error) {
 // "[...]"/"{...}". Per-element rendering uses Value.Display(), which
 // matches `%v` semantics (so primitive values inside an aggregate
 // look the way they would in a print statement).
-func renderAggregate(spec FormatSpec, v interpreter.Value, level int) string {
+func renderAggregate(spec FormatSpec, v runtime.Value, level int) string {
 	switch v.Kind {
-	case interpreter.KindList:
+	case runtime.KindList:
 		open, close := "[", "]"
 		if spec.HasAggOpen {
 			open = spec.AggOpen
@@ -765,13 +765,13 @@ func renderAggregate(spec FormatSpec, v interpreter.Value, level int) string {
 		}
 		var parts []string
 		for _, elem := range v.List() {
-			if elem.Kind == interpreter.KindNull && spec.NullSkipA {
+			if elem.Kind == runtime.KindNull && spec.NullSkipA {
 				continue
 			}
 			parts = append(parts, aggElement(spec, elem, level+1))
 		}
 		return open + strings.Join(parts, sep) + close
-	case interpreter.KindMap:
+	case runtime.KindMap:
 		open, close := "{", "}"
 		if spec.HasAggOpen {
 			open = spec.AggOpen
@@ -792,7 +792,7 @@ func renderAggregate(spec FormatSpec, v interpreter.Value, level int) string {
 		}
 		var parts []string
 		for _, entry := range v.Map() {
-			if entry.Value.Kind == interpreter.KindNull && spec.NullSkipA {
+			if entry.Value.Kind == runtime.KindNull && spec.NullSkipA {
 				continue
 			}
 			parts = append(parts, aggElement(spec, entry.Key, level+1)+kv+aggElement(spec, entry.Value, level+1))
@@ -807,19 +807,19 @@ func renderAggregate(spec FormatSpec, v interpreter.Value, level int) string {
 // same shape `%v` produces) unless an element presentation modifier is
 // set, in which case each scalar goes through its typed verb's renderer.
 // Other kinds (structs, enums, opaque objects, null) always use Display.
-func aggElement(spec FormatSpec, v interpreter.Value, level int) string {
-	if v.Kind == interpreter.KindList || v.Kind == interpreter.KindMap {
+func aggElement(spec FormatSpec, v runtime.Value, level int) string {
+	if v.Kind == runtime.KindList || v.Kind == runtime.KindMap {
 		return renderAggregate(spec, v, level)
 	}
 	if spec.AggElem {
 		switch v.Kind {
-		case interpreter.KindFloat:
+		case runtime.KindFloat:
 			return renderFloat(spec, v.Float())
-		case interpreter.KindInt:
+		case runtime.KindInt:
 			return renderInt(spec, v.Int())
-		case interpreter.KindString:
+		case runtime.KindString:
 			return renderString(spec, v.Str())
-		case interpreter.KindBool:
+		case runtime.KindBool:
 			return renderBool(spec, v.Bool())
 		}
 	}
@@ -990,7 +990,7 @@ func renderFloat(spec FormatSpec, f float64) string {
 	case spec.Sci:
 		body = strconv.FormatFloat(mag, 'e', prec, 64)
 	case prec < 0:
-		body = interpreter.DisplayFloat(mag)
+		body = runtime.DisplayFloat(mag)
 	case finite:
 		body = roundFixed(strconv.FormatFloat(mag, 'f', -1, 64), prec)
 	default:

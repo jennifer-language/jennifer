@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // httpd.listen follows net's unix: address rules (internal/unixsock): an
@@ -22,7 +22,7 @@ import (
 func TestUnixAddressRules(t *testing.T) {
 	ResetForTest()
 	name := fmt.Sprintf("@jennifer-httpd-%d-%d", os.Getpid(), time.Now().UnixNano())
-	srv, err := listenFn(noCtx, []Value{interpreter.StringVal("unix:" + name)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("unix:" + name)})
 	if err != nil {
 		t.Fatalf("listen %s: %v", name, err)
 	}
@@ -37,7 +37,7 @@ func TestUnixAddressRules(t *testing.T) {
 	}
 	_, _ = shutdownFn(noCtx, []Value{srv})
 	for _, addr := range []string{"unix:", "unix:@", "unix:/tmp/" + strings.Repeat("x", 103)} {
-		if _, err := listenFn(noCtx, []Value{interpreter.StringVal(addr)}); err == nil {
+		if _, err := listenFn(noCtx, []Value{runtime.StringVal(addr)}); err == nil {
 			t.Errorf("listen %q succeeded", addr)
 		}
 	}

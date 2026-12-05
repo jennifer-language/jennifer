@@ -9,7 +9,7 @@ import (
 	"crypto/tls"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M30.43: an httpd TLS server negotiates the hybrid post-quantum key exchange
@@ -19,9 +19,9 @@ import (
 func TestTLSServerNegotiatesX25519MLKEM768(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "certPem", Value: interpreter.BytesVal(certPEM)},
-		{Name: "keyPem", Value: interpreter.BytesVal(keyPEM)},
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "certPem", Value: runtime.BytesVal(certPEM)},
+		{Name: "keyPem", Value: runtime.BytesVal(keyPEM)},
 	})})
 	if err != nil {
 		t.Fatalf("listenWith TLS: %v", err)

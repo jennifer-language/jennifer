@@ -21,9 +21,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	fslib "jennifer-lang.dev/jennifer/internal/lib/fs"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // msgTrunc is the recvmsg flag of a datagram cut to the buffer.
@@ -53,16 +53,16 @@ func unboundGram() (stdnet.PacketConn, error) {
 // of the descriptor behind an fs.File, net.Conn, net.Listener or
 // net.UDPSocket; the handle stays open. Bytes a read has buffered in the
 // handle stay with the handle.
-func fdOfFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fdOfFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.fdOf"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (fs.File, net.Conn, net.Listener or net.UDPSocket), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (fs.File, net.Conn, net.Listener or net.UDPSocket), got %d", fnName, len(args))
 	}
 	v := args[0]
 	var d int
 	var err error
 	switch {
-	case v.Kind == interpreter.KindStruct && v.StructNS() == fslib.LibraryName && v.StructName() == "File":
+	case v.Kind == runtime.KindStruct && v.StructNS() == fslib.LibraryName && v.StructName() == "File":
 		err = fslib.WithFile(fnName, v, func(f *os.File) error {
 			rc, rerr := f.SyscallConn()
 			if rerr != nil {
@@ -71,7 +71,7 @@ func fdOfFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 			d, rerr = dupRaw(fnName, rc)
 			return rerr
 		})
-	case v.Kind == interpreter.KindStruct && v.StructNS() == LibraryName && v.StructName() == "Conn":
+	case v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "Conn":
 		d, err = dupHandle(fnName, v, "Conn", func(id int64) (any, error) {
 			s, rerr := resolveConn(fnName, id)
 			if rerr != nil {
@@ -81,7 +81,7 @@ func fdOfFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 			defer s.mu.Unlock()
 			return s.c, nil
 		})
-	case v.Kind == interpreter.KindStruct && v.StructNS() == LibraryName && v.StructName() == "Listener":
+	case v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "Listener":
 		d, err = dupHandle(fnName, v, "Listener", func(id int64) (any, error) {
 			s, rerr := resolveListener(fnName, id)
 			if rerr != nil {
@@ -89,7 +89,7 @@ func fdOfFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 			}
 			return s.l, nil
 		})
-	case v.Kind == interpreter.KindStruct && v.StructNS() == LibraryName && v.StructName() == "UDPSocket":
+	case v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "UDPSocket":
 		d, err = dupHandle(fnName, v, "UDPSocket", func(id int64) (any, error) {
 			s, rerr := resolveUDP(fnName, id)
 			if rerr != nil {
@@ -98,14 +98,14 @@ func fdOfFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 			return s.c, nil
 		})
 	default:
-		return interpreter.Null(), fmt.Errorf("%s: argument must be an fs.File, net.Conn, net.Listener or net.UDPSocket, got %s", fnName, typeName(v))
+		return runtime.Null(), fmt.Errorf("%s: argument must be an fs.File, net.Conn, net.Listener or net.UDPSocket, got %s", fnName, typeName(v))
 	}
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := registerFds(fnName, []int{d})
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return out[0], nil
 }
@@ -154,41 +154,41 @@ func unixConnArg(fnName string, v Value) (*connState, *stdnet.UnixConn, error) {
 // and fds stay open here. At most 253 descriptors (SCM_MAX_FD), and at least
 // one byte with them (a stream socket delivers no descriptors without data):
 // both checked before anything is sent.
-func writeWithFdsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeWithFdsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.writeWithFds"
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 arguments (net.Conn, bytes, list of net.Fd), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (net.Conn, bytes, list of net.Fd), got %d", fnName, len(args))
 	}
 	data, err := takeBytesArg(fnName, args, 1, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[2].Kind != interpreter.KindList {
-		return interpreter.Null(), fmt.Errorf("%s: fds must be list of net.Fd, got %s", fnName, args[2].Kind)
+	if args[2].Kind != runtime.KindList {
+		return runtime.Null(), fmt.Errorf("%s: fds must be list of net.Fd, got %s", fnName, args[2].Kind)
 	}
 	list := args[2].List()
 	if len(list) > maxFdsPerMsg {
-		return interpreter.Null(), limits.Capf("%s: %d descriptors, at most %d fit in one message", fnName, len(list), maxFdsPerMsg)
+		return runtime.Null(), limits.Capf("%s: %d descriptors, at most %d fit in one message", fnName, len(list), maxFdsPerMsg)
 	}
 	if len(list) > 0 && len(data) == 0 {
-		return interpreter.Null(), fmt.Errorf("%s: descriptors need at least one byte of data to travel with", fnName)
+		return runtime.Null(), fmt.Errorf("%s: descriptors need at least one byte of data to travel with", fnName)
 	}
 	ids := make([]int64, len(list))
 	for i, e := range list {
 		if ids[i], err = fdArg(fnName, e); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	}
 	_, uc, err := unixConnArg(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	dups := make([]int, 0, len(ids))
 	defer func() { closeRaw(dups) }()
 	for _, id := range ids {
 		d, derr := dupRegistered(fnName, id)
 		if derr != nil {
-			return interpreter.Null(), derr
+			return runtime.Null(), derr
 		}
 		dups = append(dups, d)
 	}
@@ -203,9 +203,9 @@ func writeWithFdsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		_, werr = uc.Write(data[n:])
 	}
 	if werr != nil {
-		return interpreter.Null(), failure(ctx, fnName, "write", werr)
+		return runtime.Null(), failure(ctx, fnName, "write", werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // readWithFdsFn implements `net.readWithFds(conn, n) -> net.FdRead`: read up
@@ -214,24 +214,24 @@ func writeWithFdsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // come first, without descriptors (the kernel closed any that came with
 // them). A truncated or malformed control message closes every descriptor it
 // brought and throws.
-func readWithFdsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readWithFdsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.readWithFds"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn, n), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn, n), got %d", fnName, len(args))
 	}
 	n, err := takeIntArg(fnName, args, 1, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n < 1 {
-		return interpreter.Null(), fmt.Errorf("%s: n must be >= 1, got %d", fnName, n)
+		return runtime.Null(), fmt.Errorf("%s: n must be >= 1, got %d", fnName, n)
 	}
 	if n > maxReadBytes {
-		return interpreter.Null(), limits.Capf("%s: %d exceeds the %d-byte per-call limit", fnName, n, maxReadBytes)
+		return runtime.Null(), limits.Capf("%s: %d exceeds the %d-byte per-call limit", fnName, n, maxReadBytes)
 	}
 	s, uc, err := unixConnArg(fnName, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.readMu.Lock()
 	defer s.readMu.Unlock()
@@ -267,17 +267,17 @@ func readWithFdsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if rerr != nil {
 		closeRaw(raw)
 		if w.stop() {
-			return interpreter.Null(), interpreter.ErrTaskCancelled()
+			return runtime.Null(), runtime.ErrTaskCancelled()
 		}
-		return interpreter.Null(), failure(ctx, fnName, "read", rerr)
+		return runtime.Null(), failure(ctx, fnName, "read", rerr)
 	}
 	if flags&unix.MSG_CTRUNC != 0 {
 		closeRaw(raw)
-		return interpreter.Null(), fmt.Errorf("%s: the control message was truncated; the descriptors it carried are closed", fnName)
+		return runtime.Null(), fmt.Errorf("%s: the control message was truncated; the descriptors it carried are closed", fnName)
 	}
 	if perr != nil {
 		closeRaw(raw)
-		return interpreter.Null(), fmt.Errorf("%s: %v; the descriptors it carried are closed", fnName, perr)
+		return runtime.Null(), fmt.Errorf("%s: %v; the descriptors it carried are closed", fnName, perr)
 	}
 	if read == 0 && len(raw) == 0 {
 		s.mu.Lock()
@@ -287,7 +287,7 @@ func readWithFdsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	vals, err := registerFds(fnName, raw)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeFdRead(buf[:read], vals), nil
 }
@@ -340,15 +340,15 @@ func parseRights(b []byte) ([]int, error) {
 func adopt(fnName string, v Value, mk func(dup int) (Value, error)) (Value, error) {
 	id, err := fdArg(fnName, v)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	d, err := dupRegistered(fnName, id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out, err := mk(d)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_ = releaseFd(id)
 	return out, nil
@@ -367,23 +367,23 @@ func sockKind(fd int) (isSock bool, typ int, listening bool) {
 // fdToFileFn implements `net.fdToFile(fd, mode) -> fs.File`. mode is "read",
 // "write" or "append", and the descriptor must be open for it ("append" also
 // needs O_APPEND).
-func fdToFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fdToFileFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.fdToFile"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (net.Fd, mode), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (net.Fd, mode), got %d", fnName, len(args))
 	}
 	mode, err := takeStringArg(fnName, args, 1, "mode")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if mode != "read" && mode != "write" && mode != "append" {
-		return interpreter.Null(), fmt.Errorf(`%s: unknown mode %q; known: "read", "write", "append"`, fnName, mode)
+		return runtime.Null(), fmt.Errorf(`%s: unknown mode %q; known: "read", "write", "append"`, fnName, mode)
 	}
 	return adopt(fnName, args[0], func(d int) (Value, error) {
 		fl, ferr := unix.FcntlInt(uintptr(d), unix.F_GETFL, 0)
 		if ferr != nil {
 			_ = unix.Close(d)
-			return interpreter.Null(), fmt.Errorf("%s: %v", fnName, ferr)
+			return runtime.Null(), fmt.Errorf("%s: %v", fnName, ferr)
 		}
 		acc := fl & unix.O_ACCMODE
 		var ok bool
@@ -397,13 +397,13 @@ func fdToFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		}
 		if !ok {
 			_ = unix.Close(d)
-			return interpreter.Null(), fmt.Errorf("%s: the descriptor is not open for %q", fnName, mode)
+			return runtime.Null(), fmt.Errorf("%s: the descriptor is not open for %q", fnName, mode)
 		}
 		f := os.NewFile(uintptr(d), "net.Fd")
 		v, aerr := fslib.AdoptFile(fnName, f, mode, "net.Fd")
 		if aerr != nil {
 			_ = f.Close()
-			return interpreter.Null(), aerr
+			return runtime.Null(), aerr
 		}
 		return v, nil
 	})
@@ -411,21 +411,21 @@ func fdToFileFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // fdToConnFn implements `net.fdToConn(fd) -> net.Conn`: a connected stream
 // socket (TCP or unix).
-func fdToConnFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fdToConnFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.fdToConn"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (net.Fd), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (net.Fd), got %d", fnName, len(args))
 	}
 	return adopt(fnName, args[0], func(d int) (Value, error) {
 		if err := wantSocket(fnName, d, false); err != nil {
 			_ = unix.Close(d)
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		f := os.NewFile(uintptr(d), "net.Fd")
 		c, err := stdnet.FileConn(f)
 		_ = f.Close() // FileConn holds a duplicate
 		if err != nil {
-			return interpreter.Null(), fmt.Errorf("%s: %v", fnName, err)
+			return runtime.Null(), fmt.Errorf("%s: %v", fnName, err)
 		}
 		return registerConn(fnName, c, "")
 	})
@@ -434,21 +434,21 @@ func fdToConnFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // fdToListenerFn implements `net.fdToListener(fd) -> net.Listener`: a
 // listening stream socket (TCP or unix). net.close on it does not remove a
 // socket file: the process that bound it owns the file.
-func fdToListenerFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fdToListenerFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.fdToListener"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (net.Fd), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (net.Fd), got %d", fnName, len(args))
 	}
 	return adopt(fnName, args[0], func(d int) (Value, error) {
 		if err := wantSocket(fnName, d, true); err != nil {
 			_ = unix.Close(d)
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		f := os.NewFile(uintptr(d), "net.Fd")
 		l, err := stdnet.FileListener(f)
 		_ = f.Close() // FileListener holds a duplicate
 		if err != nil {
-			return interpreter.Null(), fmt.Errorf("%s: %v", fnName, err)
+			return runtime.Null(), fmt.Errorf("%s: %v", fnName, err)
 		}
 		return registerListener(fnName, l)
 	})
@@ -476,41 +476,41 @@ func wantSocket(fnName string, fd int, listening bool) error {
 // LISTEN_PID to this process and LISTEN_FDS to more than n. The descriptor
 // becomes close-on-exec and is adopted itself (no duplicate), so each n is
 // adopted at most once.
-func inheritedFdFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func inheritedFdFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.inheritedFd"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (n), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (n), got %d", fnName, len(args))
 	}
 	n, err := takeIntArg(fnName, args, 0, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pidS, fdsS := os.Getenv("LISTEN_PID"), os.Getenv("LISTEN_FDS")
 	if pidS == "" || fdsS == "" {
-		return interpreter.Null(), fmt.Errorf("%s: LISTEN_PID and LISTEN_FDS are not set; the process was not started by socket activation", fnName)
+		return runtime.Null(), fmt.Errorf("%s: LISTEN_PID and LISTEN_FDS are not set; the process was not started by socket activation", fnName)
 	}
 	pid, perr := strconv.Atoi(pidS)
 	count, cerr := strconv.Atoi(fdsS)
 	if perr != nil || cerr != nil || count < 0 {
-		return interpreter.Null(), fmt.Errorf("%s: LISTEN_PID %q / LISTEN_FDS %q are not numbers", fnName, pidS, fdsS)
+		return runtime.Null(), fmt.Errorf("%s: LISTEN_PID %q / LISTEN_FDS %q are not numbers", fnName, pidS, fdsS)
 	}
 	if pid != os.Getpid() {
-		return interpreter.Null(), fmt.Errorf("%s: LISTEN_PID %d is not this process (%d); the descriptors were meant for another", fnName, pid, os.Getpid())
+		return runtime.Null(), fmt.Errorf("%s: LISTEN_PID %d is not this process (%d); the descriptors were meant for another", fnName, pid, os.Getpid())
 	}
 	if n >= int64(count) {
-		return interpreter.Null(), fmt.Errorf("%s: n %d is out of range: LISTEN_FDS passes %d", fnName, n, count)
+		return runtime.Null(), fmt.Errorf("%s: n %d is out of range: LISTEN_FDS passes %d", fnName, n, count)
 	}
 	fd := 3 + int(n)
 	fdsMu.Lock()
 	defer fdsMu.Unlock()
 	if inherited[fd] {
-		return interpreter.Null(), fmt.Errorf("%s: descriptor %d (n %d) was adopted already", fnName, fd, n)
+		return runtime.Null(), fmt.Errorf("%s: descriptor %d (n %d) was adopted already", fnName, fd, n)
 	}
 	if _, err := unix.FcntlInt(uintptr(fd), unix.F_GETFD, 0); err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: descriptor %d (n %d) is not open: %v", fnName, fd, n, err)
+		return runtime.Null(), fmt.Errorf("%s: descriptor %d (n %d) is not open: %v", fnName, fd, n, err)
 	}
 	if len(fds) >= maxNetHandles {
-		return interpreter.Null(), limits.Capf("%s: too many open descriptors (limit %d); each net.Fd needs a matching net.closeFd", fnName, maxNetHandles)
+		return runtime.Null(), limits.Capf("%s: too many open descriptors (limit %d); each net.Fd needs a matching net.closeFd", fnName, maxNetHandles)
 	}
 	unix.CloseOnExec(fd)
 	inherited[fd] = true

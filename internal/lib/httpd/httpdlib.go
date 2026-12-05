@@ -29,20 +29,20 @@ package httpdlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "httpd"
 
 // Value type alias keeps signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the httpd surface. The listen / accept / respond / ...
 // implementations come from the build-tag-selected file (httpdlib_std.go or
 // httpdlib_tinygo.go); this file registers them and the shared struct types.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Server", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -108,26 +108,26 @@ func Install(in *interpreter.Interpreter) {
 // makeServer / makeRequest build the Jennifer struct values wrapping a registry
 // id. Defined here so both build tags produce them identically.
 func makeServer(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Server", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "Server", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 func makeRequest(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Request", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "Request", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 // extractID pulls the integer id out of a namespaced-struct value, with a
 // boundary error naming what the caller passed.
 func extractID(fnName, wantStruct string, v Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != wantStruct {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != wantStruct {
 		return 0, fmt.Errorf("%s: argument must be a httpd.%s, got %s", fnName, wantStruct, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: httpd.%s.id is not int (got %s)", fnName, wantStruct, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -138,7 +138,7 @@ func extractID(fnName, wantStruct string, v Value) (int64, error) {
 
 // takeStringArg pulls a positional string argument or errors with the role.
 func takeStringArg(fnName string, args []Value, idx int, role string) (string, error) {
-	if args[idx].Kind != interpreter.KindString {
+	if args[idx].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Str(), nil
@@ -146,7 +146,7 @@ func takeStringArg(fnName string, args []Value, idx int, role string) (string, e
 
 // takeIntArg pulls a positional int argument.
 func takeIntArg(fnName string, args []Value, idx int, role string) (int64, error) {
-	if args[idx].Kind != interpreter.KindInt {
+	if args[idx].Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Int(), nil
@@ -154,7 +154,7 @@ func takeIntArg(fnName string, args []Value, idx int, role string) (int64, error
 
 // takeBytesArg pulls a positional bytes argument.
 func takeBytesArg(fnName string, args []Value, idx int, role string) ([]byte, error) {
-	if args[idx].Kind != interpreter.KindBytes {
+	if args[idx].Kind != runtime.KindBytes {
 		return nil, fmt.Errorf("%s: %s must be bytes, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Bytes(), nil
@@ -175,13 +175,13 @@ type serverOpts struct {
 // takeOptionsArg reads an httpd.Options struct value into serverOpts.
 func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 	var o serverOpts
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Options" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Options" {
 		return o, fmt.Errorf("%s: options must be a httpd.Options, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "dirListing", "followSymlinks", "etag":
-			if f.Value.Kind != interpreter.KindBool {
+			if f.Value.Kind != runtime.KindBool {
 				return o, fmt.Errorf("%s: httpd.Options.%s must be bool, got %s", fnName, f.Name, f.Value.Kind)
 			}
 			switch f.Name {
@@ -194,10 +194,10 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 			}
 			continue
 		case "certPem", "keyPem":
-			if f.Value.Kind == interpreter.KindNull {
+			if f.Value.Kind == runtime.KindNull {
 				continue
 			}
-			if f.Value.Kind != interpreter.KindBytes {
+			if f.Value.Kind != runtime.KindBytes {
 				return o, fmt.Errorf("%s: httpd.Options.%s must be bytes, got %s", fnName, f.Name, f.Value.Kind)
 			}
 			if f.Name == "certPem" {
@@ -207,7 +207,7 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 			}
 			continue
 		case "minVersion", "keyExchange":
-			if f.Value.Kind != interpreter.KindString {
+			if f.Value.Kind != runtime.KindString {
 				return o, fmt.Errorf("%s: httpd.Options.%s must be string, got %s", fnName, f.Name, f.Value.Kind)
 			}
 			if f.Name == "minVersion" {
@@ -234,7 +234,7 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 		default:
 			continue
 		}
-		if f.Value.Kind != interpreter.KindInt {
+		if f.Value.Kind != runtime.KindInt {
 			return o, fmt.Errorf("%s: httpd.Options.%s must be int, got %s", fnName, f.Name, f.Value.Kind)
 		}
 		*dst = f.Value.Int()
@@ -245,9 +245,9 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 // takeBodyArg accepts a response body as either a string or bytes.
 func takeBodyArg(fnName string, v Value) ([]byte, error) {
 	switch v.Kind {
-	case interpreter.KindString:
+	case runtime.KindString:
 		return []byte(v.Str()), nil
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		// Copy at the boundary: the socket write happens later, on the
 		// handler goroutine, after respond has returned - handing it the
 		// caller's backing would let a post-respond `$buf[i] = ...`

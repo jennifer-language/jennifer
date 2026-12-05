@@ -8,60 +8,60 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // --- test helpers ---
 
-func mat(rows ...[]float64) interpreter.Value {
-	out := make([]interpreter.Value, len(rows))
+func mat(rows ...[]float64) runtime.Value {
+	out := make([]runtime.Value, len(rows))
 	for i, r := range rows {
 		out[i] = vec(r...)
 	}
-	return interpreter.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), out)
+	return runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), out)
 }
-func vec(fs ...float64) interpreter.Value {
-	out := make([]interpreter.Value, len(fs))
+func vec(fs ...float64) runtime.Value {
+	out := make([]runtime.Value, len(fs))
 	for i, f := range fs {
-		out[i] = interpreter.FloatVal(f)
+		out[i] = runtime.FloatVal(f)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
 }
-func iv(n int64) interpreter.Value { return interpreter.IntVal(n) }
+func iv(n int64) runtime.Value { return runtime.IntVal(n) }
 
 // The options structs of the *With fit functions.
-func treeOpt(maxDepth int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "TreeOptions", []interpreter.StructField{{Name: "maxDepth", Value: iv(maxDepth)}})
+func treeOpt(maxDepth int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "TreeOptions", []runtime.StructField{{Name: "maxDepth", Value: iv(maxDepth)}})
 }
-func forestOpt(nTrees, maxDepth int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "ForestOptions", []interpreter.StructField{{Name: "nTrees", Value: iv(nTrees)}, {Name: "maxDepth", Value: iv(maxDepth)}})
+func forestOpt(nTrees, maxDepth int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "ForestOptions", []runtime.StructField{{Name: "nTrees", Value: iv(nTrees)}, {Name: "maxDepth", Value: iv(maxDepth)}})
 }
-func kMeansOpt(maxIter int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "KMeansOptions", []interpreter.StructField{{Name: "maxIter", Value: iv(maxIter)}})
+func kMeansOpt(maxIter int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "KMeansOptions", []runtime.StructField{{Name: "maxIter", Value: iv(maxIter)}})
 }
-func logisticOpt(lr float64, epochs int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "LogisticOptions", []interpreter.StructField{{Name: "learningRate", Value: interpreter.FloatVal(lr)}, {Name: "epochs", Value: iv(epochs)}})
+func logisticOpt(lr float64, epochs int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "LogisticOptions", []runtime.StructField{{Name: "learningRate", Value: runtime.FloatVal(lr)}, {Name: "epochs", Value: iv(epochs)}})
 }
 
-func ok(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func ok(t *testing.T, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	return v
 }
-func fails(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) {
+func fails(t *testing.T, fn runtime.Builtin, args ...runtime.Value) {
 	t.Helper()
-	if _, err := fn(interpreter.BuiltinCtx{}, args); err == nil {
+	if _, err := fn(runtime.BuiltinCtx{}, args); err == nil {
 		t.Fatalf("expected error, got none")
 	}
 }
-func fvals(v interpreter.Value) []float64 {
+func fvals(v runtime.Value) []float64 {
 	out := make([]float64, len(v.List()))
 	for i, e := range v.List() {
-		if e.Kind == interpreter.KindInt {
+		if e.Kind == runtime.KindInt {
 			out[i] = float64(e.Int())
 		} else {
 			out[i] = e.Float()
@@ -87,14 +87,14 @@ func TestLinearRegression(t *testing.T) {
 	}
 	// Ridge shrinks coefficients toward zero vs OLS.
 	ols := modelOf(m).(*linearModel)
-	mr := ok(t, ridgeFn, X, y, interpreter.FloatVal(10))
+	mr := ok(t, ridgeFn, X, y, runtime.FloatVal(10))
 	ridge := modelOf(mr).(*linearModel)
 	if math.Abs(ridge.coef[0]) >= math.Abs(ols.coef[0]) {
 		t.Errorf("ridge coef %v not shrunk vs OLS %v", ridge.coef[0], ols.coef[0])
 	}
 	// Errors.
 	fails(t, linearRegressionFn, X, vec(1, 2)) // length mismatch
-	fails(t, ridgeFn, X, y, interpreter.FloatVal(-1))
+	fails(t, ridgeFn, X, y, runtime.FloatVal(-1))
 }
 
 // TestClassifiers checks kNN / naiveBayes / decisionTree / randomForest /
@@ -106,7 +106,7 @@ func TestClassifiers(t *testing.T) {
 	want := []float64{0, 1}
 	for _, tc := range []struct {
 		name  string
-		model interpreter.Value
+		model runtime.Value
 	}{
 		{"kNN", ok(t, kNNFn, X, y, iv(3))},
 		{"naiveBayes", ok(t, naiveBayesFn, X, y)},
@@ -255,7 +255,7 @@ func TestIntrospectionAndExtras(t *testing.T) {
 		t.Errorf("intercept = %v, want 1", ok(t, interceptFn, lr).Float())
 	}
 	// Lasso shrinks coefficients vs OLS (L1 penalty).
-	las := ok(t, lassoFn, X, y, interpreter.FloatVal(2))
+	las := ok(t, lassoFn, X, y, runtime.FloatVal(2))
 	lc := fvals(ok(t, coefficientsFn, las))
 	if math.Abs(lc[0]) >= math.Abs(coef[0]) {
 		t.Errorf("lasso coef %v not shrunk vs OLS %v", lc[0], coef[0])
@@ -275,7 +275,7 @@ func TestIntrospectionAndExtras(t *testing.T) {
 
 	// Regression variants: kNN + tree regressors return floats near the target.
 	knnr := ok(t, kNNRegressorFn, X, y, iv(3))
-	if v := ok(t, predictFn, knnr, mat([]float64{2, 2})); v.List()[0].Kind != interpreter.KindFloat {
+	if v := ok(t, predictFn, knnr, mat([]float64{2, 2})); v.List()[0].Kind != runtime.KindFloat {
 		t.Errorf("kNNRegressor should return floats")
 	}
 	ok(t, decisionTreeRegressorFn, X, y)
@@ -334,24 +334,24 @@ func TestResourceCaps(t *testing.T) {
 	fails(t, polynomialFeaturesFn, mat([]float64{1e200}), iv(2))
 	// ... and caps total cells (rows*cols), not just columns: 2000 rows of 8
 	// features at degree 8 is 2000*12870 > the 20M cell limit.
-	wideRows := make([]interpreter.Value, 2000)
+	wideRows := make([]runtime.Value, 2000)
 	r8 := vec(1, 2, 3, 4, 5, 6, 7, 8)
 	for i := range wideRows {
 		wideRows[i] = r8
 	}
-	bigMat := interpreter.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), wideRows)
+	bigMat := runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), wideRows)
 	fails(t, polynomialFeaturesFn, bigMat, iv(8))
 
 	// Multiclass logistic caps the class count (continuous y mistaken for
 	// labels would train one classifier per distinct value).
-	manyRows := make([]interpreter.Value, maxClasses+1)
-	manyLabels := make([]interpreter.Value, maxClasses+1)
+	manyRows := make([]runtime.Value, maxClasses+1)
+	manyLabels := make([]runtime.Value, maxClasses+1)
 	for i := range manyRows {
 		manyRows[i] = vec(float64(i))
-		manyLabels[i] = interpreter.FloatVal(float64(i)) // all distinct
+		manyLabels[i] = runtime.FloatVal(float64(i)) // all distinct
 	}
-	bigX := interpreter.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), manyRows)
-	bigY := interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), manyLabels)
+	bigX := runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), manyRows)
+	bigY := runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), manyLabels)
 	fails(t, logisticRegressionFn, bigX, bigY)
 }
 
@@ -360,7 +360,7 @@ func TestResourceCaps(t *testing.T) {
 func TestSplitAndFold(t *testing.T) {
 	X := mat([]float64{1}, []float64{2}, []float64{3}, []float64{4}, []float64{5}, []float64{6}, []float64{7}, []float64{8}, []float64{9}, []float64{10})
 	y := vec(1, 2, 3, 4, 5, 6, 7, 8, 9, 10)
-	sp := ok(t, trainTestSplitFn, X, y, interpreter.FloatVal(0.3))
+	sp := ok(t, trainTestSplitFn, X, y, runtime.FloatVal(0.3))
 	trX := sp.Fields()[0].Value
 	teX := sp.Fields()[2].Value
 	if len(trX.List()) != 7 || len(teX.List()) != 3 {
@@ -469,29 +469,29 @@ func TestChainedArgumentsRefused(t *testing.T) {
 	X := mat([]float64{1, 1}, []float64{1, 2}, []float64{2, 2}, []float64{8, 8}, []float64{8, 9}, []float64{9, 9})
 	y := vec(0, 0, 0, 1, 1, 1)
 	for _, tc := range []struct {
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 		want string
 	}{
-		{logisticRegressionFn, []interpreter.Value{X, y, interpreter.FloatVal(0.1)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
-		{logisticRegressionFn, []interpreter.Value{X, y, interpreter.FloatVal(0.1), iv(100)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
-		{kMeansFn, []interpreter.Value{X, iv(2), iv(100)}, "ml.kMeansWith(X, k, ml.KMeansOptions{"},
-		{decisionTreeFn, []interpreter.Value{X, y, iv(4)}, "ml.decisionTreeWith(X, y, ml.TreeOptions{"},
-		{decisionTreeRegressorFn, []interpreter.Value{X, y, iv(4)}, "ml.decisionTreeRegressorWith(X, y, ml.TreeOptions{"},
-		{randomForestFn, []interpreter.Value{X, y, iv(5)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
-		{randomForestFn, []interpreter.Value{X, y, iv(5), iv(4)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
-		{randomForestRegressorFn, []interpreter.Value{X, y, iv(5), iv(4)}, "ml.randomForestRegressorWith(X, y, ml.ForestOptions{"},
+		{logisticRegressionFn, []runtime.Value{X, y, runtime.FloatVal(0.1)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
+		{logisticRegressionFn, []runtime.Value{X, y, runtime.FloatVal(0.1), iv(100)}, "ml.logisticRegressionWith(X, y, ml.LogisticOptions{"},
+		{kMeansFn, []runtime.Value{X, iv(2), iv(100)}, "ml.kMeansWith(X, k, ml.KMeansOptions{"},
+		{decisionTreeFn, []runtime.Value{X, y, iv(4)}, "ml.decisionTreeWith(X, y, ml.TreeOptions{"},
+		{decisionTreeRegressorFn, []runtime.Value{X, y, iv(4)}, "ml.decisionTreeRegressorWith(X, y, ml.TreeOptions{"},
+		{randomForestFn, []runtime.Value{X, y, iv(5)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
+		{randomForestFn, []runtime.Value{X, y, iv(5), iv(4)}, "ml.randomForestWith(X, y, ml.ForestOptions{"},
+		{randomForestRegressorFn, []runtime.Value{X, y, iv(5), iv(4)}, "ml.randomForestRegressorWith(X, y, ml.ForestOptions{"},
 	} {
-		_, err := tc.fn(interpreter.BuiltinCtx{}, tc.args)
+		_, err := tc.fn(runtime.BuiltinCtx{}, tc.args)
 		if err == nil || !strings.Contains(err.Error(), tc.want) {
 			t.Errorf("%d arguments: got %v, want an error naming %s", len(tc.args), err, tc.want)
 		}
 	}
 	// Too few or too many arguments keep the plain count error.
-	if _, err := kMeansFn(interpreter.BuiltinCtx{}, []interpreter.Value{X}); err == nil || strings.Contains(err.Error(), "With") {
+	if _, err := kMeansFn(runtime.BuiltinCtx{}, []runtime.Value{X}); err == nil || strings.Contains(err.Error(), "With") {
 		t.Errorf("kMeans(X): %v", err)
 	}
-	if _, err := randomForestFn(interpreter.BuiltinCtx{}, []interpreter.Value{X, y, iv(5), iv(4), iv(1)}); err == nil || strings.Contains(err.Error(), "With") {
+	if _, err := randomForestFn(runtime.BuiltinCtx{}, []runtime.Value{X, y, iv(5), iv(4), iv(1)}); err == nil || strings.Contains(err.Error(), "With") {
 		t.Errorf("randomForest with 5 arguments: %v", err)
 	}
 }

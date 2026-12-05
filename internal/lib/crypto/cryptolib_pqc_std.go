@@ -32,7 +32,7 @@ import (
 	"fmt"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // ----- ML-KEM ----------------------------------------------------------------
@@ -173,42 +173,42 @@ func hybridPublic(fn string, priv []byte) ([]byte, error) {
 
 // hpkeSeal implements wrap("hpke-mlkem768x25519", plaintext, publicKey): the
 // box is enc (1120 bytes) || AEAD ciphertext (plaintext + 16-byte tag).
-func hpkeSeal(plaintext, pub []byte) (interpreter.Value, error) {
+func hpkeSeal(plaintext, pub []byte) (runtime.Value, error) {
 	if len(pub) != hybridPubSize {
-		return interpreter.Null(), fmt.Errorf("crypto.wrap: an hpke-mlkem768x25519 public key is %d raw bytes (from crypto.keypair(\"mlkem768x25519\")), got %d", hybridPubSize, len(pub))
+		return runtime.Null(), fmt.Errorf("crypto.wrap: an hpke-mlkem768x25519 public key is %d raw bytes (from crypto.keypair(\"mlkem768x25519\")), got %d", hybridPubSize, len(pub))
 	}
 	pk, err := hpke.MLKEM768X25519().NewPublicKey(pub)
 	if err != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.wrap: invalid mlkem768x25519 public key: %v", err)
+		return runtime.Null(), dataerr.New("crypto", "crypto.wrap: invalid mlkem768x25519 public key: %v", err)
 	}
 	if err := checkX25519Public(pub[mlkem.EncapsulationKeySize768:]); err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.wrap: mlkem768x25519 X25519 half: %w", err)
+		return runtime.Null(), fmt.Errorf("crypto.wrap: mlkem768x25519 X25519 half: %w", err)
 	}
 	out, err := hpke.Seal(pk, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), nil, plaintext)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.wrap: %v", err)
+		return runtime.Null(), fmt.Errorf("crypto.wrap: %v", err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // hpkeOpen implements unwrap("hpke-mlkem768x25519", box, privateKey). Every
 // failure past the length check is the one authentication error.
-func hpkeOpen(sealed, priv []byte) (interpreter.Value, error) {
+func hpkeOpen(sealed, priv []byte) (runtime.Value, error) {
 	k, err := hybridPrivate("unwrap", priv)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(sealed) < hybridEncSize+hpkeTagSize {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.unwrap: an hpke-mlkem768x25519 box is at least %d bytes, got %d", hybridEncSize+hpkeTagSize, len(sealed))
+		return runtime.Null(), dataerr.New("crypto", "crypto.unwrap: an hpke-mlkem768x25519 box is at least %d bytes, got %d", hybridEncSize+hpkeTagSize, len(sealed))
 	}
 	pt, err := hpke.Open(k, hpke.HKDFSHA256(), hpke.ChaCha20Poly1305(), nil, sealed)
 	if err != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.unwrap: authentication failed (wrong key or tampered data)")
+		return runtime.Null(), dataerr.New("crypto", "crypto.unwrap: authentication failed (wrong key or tampered data)")
 	}
 	if pt == nil {
 		pt = []byte{}
 	}
-	return interpreter.BytesVal(pt), nil
+	return runtime.BytesVal(pt), nil
 }
 
 // ----- ML-DSA ------------------------------------------------------------------

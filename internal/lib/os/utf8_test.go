@@ -8,7 +8,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestRunWaitInvalidUTF8: captured stdout / stderr that is not valid UTF-8
@@ -16,25 +16,25 @@ import (
 // fix the raw bytes came back as a string.
 func TestRunWaitInvalidUTF8(t *testing.T) {
 	skipIfNotLinux(t)
-	_, err := runFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		stringList("/bin/cat"), interpreter.BytesVal([]byte("ab\xffc"))})
+	_, err := runFn(runtime.BuiltinCtx{}, []runtime.Value{
+		stringList("/bin/cat"), runtime.BytesVal([]byte("ab\xffc"))})
 	if err == nil || err.Error() != "os.run: stdout: invalid UTF-8 at byte 2" {
 		t.Fatalf("os.run stdout: %v", err)
 	}
-	_, err = runFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	_, err = runFn(runtime.BuiltinCtx{}, []runtime.Value{
 		stringList("/bin/sh", "-c", `printf 'x\376' >&2; exit 3`)})
 	if err == nil || err.Error() != "os.run: stderr: invalid UTF-8 at byte 1" {
 		t.Fatalf("os.run stderr: %v", err)
 	}
-	p, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("/bin/sh", "-c", `printf '\303'`)})
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("/bin/sh", "-c", `printf '\303'`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p}); err == nil ||
+	if _, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err == nil ||
 		err.Error() != "os.wait: stdout: invalid UTF-8 at byte 0" {
 		t.Fatalf("os.wait: %v", err)
 	}
-	_, _ = releaseFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+	_, _ = releaseFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 }
 
 // TestCapBufferKeepsRunes: the 16 MiB cap drops a rune it splits instead of

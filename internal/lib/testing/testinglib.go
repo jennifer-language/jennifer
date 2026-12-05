@@ -27,15 +27,15 @@ import (
 	stdtime "time"
 	"unicode"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "testing"
 
 // Value alias.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // -------- Registry --------
 
@@ -70,7 +70,7 @@ func ResetForTest() {
 // Install registers the testing surface. Unlike most
 // libraries, `testing.run` needs to invoke user methods; capture
 // the interpreter reference so runFn can dispatch.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Result", []parser.StructField{
 		{Name: "name", Type: parser.PrimitiveType(parser.TypeString)},
 		{Name: "ms", Type: parser.PrimitiveType(parser.TypeInt)},
@@ -105,27 +105,27 @@ func Install(in *interpreter.Interpreter) {
 // -------- Helpers --------
 
 func takeStringArg(fnName string, args []Value, idx int, role string) (string, error) {
-	if args[idx].Kind != interpreter.KindString {
+	if args[idx].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Str(), nil
 }
 
 func recToValue(r Record) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Result", []interpreter.StructField{
-		{Name: "name", Value: interpreter.StringVal(r.Name)},
-		{Name: "ms", Value: interpreter.IntVal(r.Ms)},
-		{Name: "passed", Value: interpreter.BoolVal(r.Passed)},
-		{Name: "errorKind", Value: interpreter.StringVal(r.ErrorKind)},
-		{Name: "errorMessage", Value: interpreter.StringVal(r.ErrorMessage)},
-		{Name: "file", Value: interpreter.StringVal(r.File)},
-		{Name: "line", Value: interpreter.IntVal(int64(r.Line))},
-		{Name: "col", Value: interpreter.IntVal(int64(r.Col))},
+	return runtime.NamespacedStructVal(LibraryName, "Result", []runtime.StructField{
+		{Name: "name", Value: runtime.StringVal(r.Name)},
+		{Name: "ms", Value: runtime.IntVal(r.Ms)},
+		{Name: "passed", Value: runtime.BoolVal(r.Passed)},
+		{Name: "errorKind", Value: runtime.StringVal(r.ErrorKind)},
+		{Name: "errorMessage", Value: runtime.StringVal(r.ErrorMessage)},
+		{Name: "file", Value: runtime.StringVal(r.File)},
+		{Name: "line", Value: runtime.IntVal(int64(r.Line))},
+		{Name: "col", Value: runtime.IntVal(int64(r.Col))},
 	})
 }
 
 func valueToRec(fnName string, v Value) (Record, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Result" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Result" {
 		return Record{}, fmt.Errorf("%s: expected a testing.Result, got %s", fnName, v.Kind)
 	}
 	var r Record
@@ -164,7 +164,7 @@ func timeAndRecord(name string, call func() (Value, error)) Value {
 	if callErr == nil {
 		rec.Passed = true
 	} else {
-		rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = interpreter.ClassifyError(callErr)
+		rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = runtime.ClassifyError(callErr)
 	}
 	resultsMu.Lock()
 	results = append(results, rec)
@@ -175,14 +175,14 @@ func timeAndRecord(name string, call func() (Value, error)) Value {
 // makeRunFn returns testing.run: it invokes a zero-arg user method by name
 // through the caller's context (BuiltinCtx.CallByName), so recursion through
 // testing.run keeps the caller's call depth and a spawn body's snapshot.
-func makeRunFn(_ *interpreter.Interpreter) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func makeRunFn(_ runtime.Registry) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("testing.run expects 1 argument (name), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("testing.run expects 1 argument (name), got %d", len(args))
 		}
 		name, err := takeStringArg("testing.run", args, 0, "name")
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return timeAndRecord(name, func() (Value, error) {
 			if params, ok := ctx.MethodParams(name); ok && len(params) != 0 {
@@ -195,17 +195,17 @@ func makeRunFn(_ *interpreter.Interpreter) interpreter.Builtin {
 
 // makeRunWithFn mirrors testing.run for methods that take arguments: it binds
 // the list's elements to the method's parameters.
-func makeRunWithFn(_ *interpreter.Interpreter, fnName string) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func makeRunWithFn(_ runtime.Registry, fnName string) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		if len(args) != 2 {
-			return interpreter.Null(), fmt.Errorf("testing.%s expects 2 arguments (name, args), got %d", fnName, len(args))
+			return runtime.Null(), fmt.Errorf("testing.%s expects 2 arguments (name, args), got %d", fnName, len(args))
 		}
 		name, err := takeStringArg("testing."+fnName, args, 0, "name")
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		if args[1].Kind != interpreter.KindList {
-			return interpreter.Null(), fmt.Errorf("testing.%s: args must be a list, got %s", fnName, args[1].Kind)
+		if args[1].Kind != runtime.KindList {
+			return runtime.Null(), fmt.Errorf("testing.%s: args must be a list, got %s", fnName, args[1].Kind)
 		}
 		callArgs := args[1].List()
 		return timeAndRecord(name, func() (Value, error) { return ctx.CallByName(name, callArgs...) }), nil
@@ -228,9 +228,9 @@ func RenderReport(recs []Record, format string) (string, error) {
 	}
 }
 
-func resultsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func resultsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("testing.results expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("testing.results expects 0 arguments, got %d", len(args))
 	}
 	resultsMu.Lock()
 	snapshot := make([]Record, len(results))
@@ -241,53 +241,53 @@ func resultsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	for i, r := range snapshot {
 		out[i] = recToValue(r)
 	}
-	return interpreter.ListVal(
+	return runtime.ListVal(
 		parser.NamespacedStructType(LibraryName, "Result"), out,
 	), nil
 }
 
-func resetFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func resetFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("testing.reset expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("testing.reset expects 0 arguments, got %d", len(args))
 	}
 	resultsMu.Lock()
 	results = nil
 	resultsMu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // reportFn implements `testing.report(format, results) -> string`, with
 // format "text", "tap" or "junit".
-func reportFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func reportFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("testing.report expects 2 arguments (format, results), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("testing.report expects 2 arguments (format, results), got %d", len(args))
 	}
 	format, err := takeStringArg("testing.report", args, 0, "format")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindList {
-		return interpreter.Null(), fmt.Errorf("testing.report: results must be a list of testing.Result, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindList {
+		return runtime.Null(), fmt.Errorf("testing.report: results must be a list of testing.Result, got %s", args[1].Kind)
 	}
 
 	recs := make([]Record, len(args[1].List()))
 	for i, v := range args[1].List() {
 		r, err := valueToRec("testing.report", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		recs[i] = r
 	}
 
 	switch format {
 	case "text":
-		return interpreter.StringVal(renderText(recs)), nil
+		return runtime.StringVal(renderText(recs)), nil
 	case "tap":
-		return interpreter.StringVal(renderTAP(recs)), nil
+		return runtime.StringVal(renderTAP(recs)), nil
 	case "junit":
-		return interpreter.StringVal(renderJUnit(recs)), nil
+		return runtime.StringVal(renderJUnit(recs)), nil
 	default:
-		return interpreter.Null(), fmt.Errorf(`testing.report: unknown format %q; known: "text", "tap", "junit"`, format)
+		return runtime.Null(), fmt.Errorf(`testing.report: unknown format %q; known: "text", "tap", "junit"`, format)
 	}
 }
 

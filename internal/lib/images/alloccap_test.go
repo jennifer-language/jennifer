@@ -7,11 +7,11 @@ import (
 	"bytes"
 	"image"
 	"math/rand"
-	"runtime"
+	goruntime "runtime"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestMaxPixelsFollowsAllocCap: the canvas cap is one MaxAllocBytes buffer of
@@ -31,7 +31,7 @@ func TestMaxPixelsFollowsAllocCap(t *testing.T) {
 	}
 	// One row past the cap is refused before anything is allocated.
 	w := int64(4096)
-	_, err := createFn(interpreter.BuiltinCtx{}, []Value{interpreter.IntVal(w), interpreter.IntVal(maxPixels/w + 1)})
+	_, err := createFn(runtime.BuiltinCtx{}, []Value{runtime.IntVal(w), runtime.IntVal(maxPixels/w + 1)})
 	if err == nil || errorKind(t, err) != "limit" {
 		t.Fatalf("create past the cap: %v", err)
 	}
@@ -69,19 +69,19 @@ func TestResampleStrips(t *testing.T) {
 	} {
 		src := randomImage(rng, tc.sw, tc.sh)
 		want := image.NewNRGBA(image.Rect(0, 0, tc.dw, tc.dh))
-		if err := resample(interpreter.BuiltinCtx{}, "t", src, want, tc.k); err != nil {
+		if err := resample(runtime.BuiltinCtx{}, "t", src, want, tc.k); err != nil {
 			t.Fatal(err)
 		}
 		hFirst := int64(tc.dw) * int64(tc.sh)
 		limit := hFirst / 8
 		got := image.NewNRGBA(image.Rect(0, 0, tc.dw, tc.dh))
-		var a, b runtime.MemStats
+		var a, b goruntime.MemStats
 		withResampleCells(t, limit, func() {
-			runtime.ReadMemStats(&a)
-			if err := resample(interpreter.BuiltinCtx{}, "t", src, got, tc.k); err != nil {
+			goruntime.ReadMemStats(&a)
+			if err := resample(runtime.BuiltinCtx{}, "t", src, got, tc.k); err != nil {
 				t.Fatal(err)
 			}
-			runtime.ReadMemStats(&b)
+			goruntime.ReadMemStats(&b)
 		})
 		if !bytes.Equal(got.Pix, want.Pix) {
 			t.Fatalf("%v: stripped result differs", tc)
@@ -101,7 +101,7 @@ func TestResampleStrips(t *testing.T) {
 func TestResampleBufferCapLimit(t *testing.T) {
 	src := call(t, createFn, num(100), num(100), col(red))
 	withResampleCells(t, 64, func() {
-		_, err := resizeFn(interpreter.BuiltinCtx{}, []Value{src, num(99), num(99), str("bilinear")})
+		_, err := resizeFn(runtime.BuiltinCtx{}, []Value{src, num(99), num(99), str("bilinear")})
 		if err == nil || errorKind(t, err) != "limit" {
 			t.Fatalf("err = %v", err)
 		}

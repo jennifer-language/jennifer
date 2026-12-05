@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // The shared source must not be seeded with a compile-time constant: every
@@ -43,13 +43,13 @@ func TestRandIntWideRanges(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			args := []interpreter.Value{interpreter.IntVal(c.lo), interpreter.IntVal(c.hi)}
+			args := []runtime.Value{runtime.IntVal(c.lo), runtime.IntVal(c.hi)}
 			for i := 0; i < 1000; i++ {
-				v, err := randIntFn(interpreter.BuiltinCtx{}, args)
+				v, err := randIntFn(runtime.BuiltinCtx{}, args)
 				if err != nil {
 					t.Fatalf("randInt(%d, %d): unexpected error: %v", c.lo, c.hi, err)
 				}
-				if v.Kind != interpreter.KindInt {
+				if v.Kind != runtime.KindInt {
 					t.Fatalf("randInt returned %s, want int", v.Kind)
 				}
 				if v.Int() < c.lo || v.Int() > c.hi {
@@ -64,26 +64,26 @@ func TestRandIntWideRanges(t *testing.T) {
 // out of range) rather than returning platform-defined garbage from a bare
 // int64(f) cast - math's strict stance.
 func TestFloorCeilRoundRejectUnrepresentable(t *testing.T) {
-	bad := []interpreter.Value{
-		interpreter.FloatVal(1e300),
-		interpreter.FloatVal(-1e300),
-		interpreter.FloatVal(math.Inf(1)),
-		interpreter.FloatVal(math.Inf(-1)),
-		interpreter.FloatVal(math.NaN()),
-		interpreter.FloatVal(9223372036854775808.0), // exactly 2^63
+	bad := []runtime.Value{
+		runtime.FloatVal(1e300),
+		runtime.FloatVal(-1e300),
+		runtime.FloatVal(math.Inf(1)),
+		runtime.FloatVal(math.Inf(-1)),
+		runtime.FloatVal(math.NaN()),
+		runtime.FloatVal(9223372036854775808.0), // exactly 2^63
 	}
 	for _, fn := range []struct {
 		name string
-		f    func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
+		f    func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
 	}{{"floor", floorFn}, {"ceil", ceilFn}, {"round", roundFn}} {
 		for _, v := range bad {
-			if _, err := fn.f(interpreter.BuiltinCtx{}, []interpreter.Value{v}); err == nil {
+			if _, err := fn.f(runtime.BuiltinCtx{}, []runtime.Value{v}); err == nil {
 				t.Errorf("%s(%g) should error, got nil", fn.name, v.Float())
 			}
 		}
 	}
 	// A representable value still works.
-	if r, err := floorFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.FloatVal(3.7)}); err != nil || r.Int() != 3 {
+	if r, err := floorFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.FloatVal(3.7)}); err != nil || r.Int() != 3 {
 		t.Errorf("floor(3.7) = %+v, err %v; want 3", r, err)
 	}
 }
@@ -91,11 +91,11 @@ func TestFloorCeilRoundRejectUnrepresentable(t *testing.T) {
 // abs(MinInt64) has no representable result (|-2^63| = 2^63 > MaxInt64), so it
 // must error rather than return the wrong (still-negative) value.
 func TestAbsMinInt64Errors(t *testing.T) {
-	if _, err := absFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(math.MinInt64)}); err == nil {
+	if _, err := absFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(math.MinInt64)}); err == nil {
 		t.Error("abs(MinInt64) should error, got nil")
 	}
 	// A normal negative still flips.
-	if r, err := absFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(-5)}); err != nil || r.Int() != 5 {
+	if r, err := absFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(-5)}); err != nil || r.Int() != 5 {
 		t.Errorf("abs(-5) = %+v, err %v; want 5", r, err)
 	}
 }
@@ -103,20 +103,20 @@ func TestAbsMinInt64Errors(t *testing.T) {
 // Every math error names its function as `math.NAME` (like `stats.mean: ...`),
 // not the bare `sqrt():` it once had.
 func TestErrorsNameMathFunction(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
-	f := interpreter.FloatVal
-	i := interpreter.IntVal
+	ctx := runtime.BuiltinCtx{}
+	f := runtime.FloatVal
+	i := runtime.IntVal
 	cases := []struct {
 		got  func() error
 		want string
 	}{
-		{func() error { _, e := sqrtFn(ctx, []interpreter.Value{f(-1)}); return e }, "math.sqrt: undefined for negative input -1.0"},
+		{func() error { _, e := sqrtFn(ctx, []runtime.Value{f(-1)}); return e }, "math.sqrt: undefined for negative input -1.0"},
 		{func() error { _, e := sqrtFn(ctx, nil); return e }, "math.sqrt expects 1 argument, got 0"},
-		{func() error { _, e := absFn(ctx, []interpreter.Value{interpreter.StringVal("x")}); return e }, "math.abs: requires int or float, got string"},
-		{func() error { _, e := factorialFn(ctx, []interpreter.Value{i(-1)}); return e }, "math.factorial(-1): undefined for a negative argument"},
-		{func() error { _, e := floorFn(ctx, []interpreter.Value{f(1e300)}); return e }, "math.floor: result"},
-		{func() error { _, e := lgammaFn(ctx, []interpreter.Value{f(0)}); return e }, "math.lgamma(0.0): result is undefined or infinite"},
-		{func() error { _, e := regBetaIFn(ctx, []interpreter.Value{f(2), f(1), f(1)}); return e }, "math.regBetaI: x must be in [0, 1]"},
+		{func() error { _, e := absFn(ctx, []runtime.Value{runtime.StringVal("x")}); return e }, "math.abs: requires int or float, got string"},
+		{func() error { _, e := factorialFn(ctx, []runtime.Value{i(-1)}); return e }, "math.factorial(-1): undefined for a negative argument"},
+		{func() error { _, e := floorFn(ctx, []runtime.Value{f(1e300)}); return e }, "math.floor: result"},
+		{func() error { _, e := lgammaFn(ctx, []runtime.Value{f(0)}); return e }, "math.lgamma(0.0): result is undefined or infinite"},
+		{func() error { _, e := regBetaIFn(ctx, []runtime.Value{f(2), f(1), f(1)}); return e }, "math.regBetaI: x must be in [0, 1]"},
 	}
 	for _, c := range cases {
 		err := c.got()

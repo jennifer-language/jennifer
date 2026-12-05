@@ -8,7 +8,7 @@ import (
 	"math"
 	"strconv"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // oneFloat wraps a total-or-domain-restricted float64->float64 Go function as
@@ -17,47 +17,47 @@ import (
 // asin(2) or ln(0), or an overflow like exp(1e9)) becomes a catchable error
 // rather than a propagating NaN. Functions whose domain is all reals (sin,
 // atan, cbrt, erf, ...) simply never trip the check.
-func oneFloat(name string, fn func(float64) float64) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func oneFloat(name string, fn func(float64) float64) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if err := arityOne(name, args); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		x, ok := args[0].AsFloat()
 		if !ok {
-			return interpreter.Null(), fmt.Errorf("%s: requires int or float, got %s", name, args[0].Kind)
+			return runtime.Null(), fmt.Errorf("%s: requires int or float, got %s", name, args[0].Kind)
 		}
 		r := fn(x)
 		if math.IsNaN(r) || math.IsInf(r, 0) {
-			return interpreter.Null(), fmt.Errorf("%s(%s): result is undefined or infinite", name, interpreter.DisplayFloat(x))
+			return runtime.Null(), fmt.Errorf("%s(%s): result is undefined or infinite", name, runtime.DisplayFloat(x))
 		}
-		return interpreter.FloatVal(r), nil
+		return runtime.FloatVal(r), nil
 	}
 }
 
 // twoFloat is the two-argument analogue of oneFloat (atan2, hypot, log-with-base):
 // arity 2, both int or float, float result, strict on a non-finite outcome.
-func twoFloat(name string, fn func(float64, float64) float64) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func twoFloat(name string, fn func(float64, float64) float64) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if err := arityTwo(name, args); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		a, aok := args[0].AsFloat()
 		b, bok := args[1].AsFloat()
 		if !aok || !bok {
-			return interpreter.Null(), fmt.Errorf("%s: requires numeric operands, got %s and %s", name, args[0].Kind, args[1].Kind)
+			return runtime.Null(), fmt.Errorf("%s: requires numeric operands, got %s and %s", name, args[0].Kind, args[1].Kind)
 		}
 		r := fn(a, b)
 		if math.IsNaN(r) || math.IsInf(r, 0) {
-			return interpreter.Null(), fmt.Errorf("%s(%s, %s): result is undefined or infinite", name, interpreter.DisplayFloat(a), interpreter.DisplayFloat(b))
+			return runtime.Null(), fmt.Errorf("%s(%s, %s): result is undefined or infinite", name, runtime.DisplayFloat(a), runtime.DisplayFloat(b))
 		}
-		return interpreter.FloatVal(r), nil
+		return runtime.FloatVal(r), nil
 	}
 }
 
 // installElementary registers the everyday trigonometric, hyperbolic,
 // exponential / logarithmic, and combinatorial functions on the `math`
 // namespace, plus the TAU constant.
-func installElementary(in *interpreter.Interpreter) {
+func installElementary(in runtime.Registry) {
 	// Trigonometry (radians). asin / acos error outside [-1, 1] via the
 	// strict NaN check; atan2 takes (y, x).
 	in.RegisterNamespaced(LibraryName, "sin", oneFloat("math.sin", math.Sin))
@@ -105,100 +105,100 @@ func installElementary(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "lcm", lcmFn)
 
 	// TAU = 2*PI, the full-turn constant (companion to PI / E).
-	in.RegisterNamespacedConst(LibraryName, "TAU", interpreter.FloatVal(2*math.Pi))
+	in.RegisterNamespacedConst(LibraryName, "TAU", runtime.FloatVal(2*math.Pi))
 }
 
 // signFn returns -1, 0, or 1 with the sign of the operand, preserving its type
 // (int -> int, float -> float). A NaN float would have no meaningful sign, so
 // it errors (defensive - the language does not normally admit NaN).
-func signFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func signFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityOne("math.sign", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v := args[0]
 	switch v.Kind {
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		switch {
 		case v.Int() < 0:
-			return interpreter.IntVal(-1), nil
+			return runtime.IntVal(-1), nil
 		case v.Int() > 0:
-			return interpreter.IntVal(1), nil
+			return runtime.IntVal(1), nil
 		default:
-			return interpreter.IntVal(0), nil
+			return runtime.IntVal(0), nil
 		}
-	case interpreter.KindFloat:
+	case runtime.KindFloat:
 		f := v.Float()
 		if math.IsNaN(f) {
-			return interpreter.Null(), fmt.Errorf("math.sign: argument is not a number")
+			return runtime.Null(), fmt.Errorf("math.sign: argument is not a number")
 		}
 		switch {
 		case f < 0:
-			return interpreter.FloatVal(-1), nil
+			return runtime.FloatVal(-1), nil
 		case f > 0:
-			return interpreter.FloatVal(1), nil
+			return runtime.FloatVal(1), nil
 		default: // +0.0 and -0.0
-			return interpreter.FloatVal(0), nil
+			return runtime.FloatVal(0), nil
 		}
 	}
-	return interpreter.Null(), fmt.Errorf("math.sign: requires int or float, got %s", v.Kind)
+	return runtime.Null(), fmt.Errorf("math.sign: requires int or float, got %s", v.Kind)
 }
 
 // truncFn rounds toward zero, returning int - the companion to floor / ceil /
 // round. An int argument is the identity.
-func truncFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func truncFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityOne("math.trunc", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v := args[0]
-	if v.Kind == interpreter.KindInt {
+	if v.Kind == runtime.KindInt {
 		return v, nil
 	}
-	if v.Kind != interpreter.KindFloat {
-		return interpreter.Null(), fmt.Errorf("math.trunc: requires int or float, got %s", v.Kind)
+	if v.Kind != runtime.KindFloat {
+		return runtime.Null(), fmt.Errorf("math.trunc: requires int or float, got %s", v.Kind)
 	}
 	return floatToInt("math.trunc", math.Trunc(v.Float()))
 }
 
 // factorialFn returns n! as an int, rejecting a negative n and an overflow
 // past int64 (21! and beyond).
-func factorialFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func factorialFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityOne("math.factorial", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("math.factorial: requires an int, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("math.factorial: requires an int, got %s", args[0].Kind)
 	}
 	n := args[0].Int()
 	if n < 0 {
-		return interpreter.Null(), fmt.Errorf("math.factorial(%d): undefined for a negative argument", n)
+		return runtime.Null(), fmt.Errorf("math.factorial(%d): undefined for a negative argument", n)
 	}
 	result := int64(1)
 	for i := int64(2); i <= n; i++ {
 		if result > math.MaxInt64/i {
-			return interpreter.Null(), fmt.Errorf("math.factorial(%d): result overflows an int", n)
+			return runtime.Null(), fmt.Errorf("math.factorial(%d): result overflows an int", n)
 		}
 		result *= i
 	}
-	return interpreter.IntVal(result), nil
+	return runtime.IntVal(result), nil
 }
 
 // combFn returns the binomial coefficient nCr (n choose k) as an exact int.
 // Negative n or k errors; k > n is 0 (as in Python's math.comb). Uses the
 // multiplicative form with per-step exact division, erroring only if an
 // intermediate product would overflow int64.
-func combFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func combFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityTwo("math.comb", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("math.comb: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("math.comb: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
 	}
 	n, k := args[0].Int(), args[1].Int()
 	if n < 0 || k < 0 {
-		return interpreter.Null(), fmt.Errorf("math.comb(%d, %d): requires non-negative arguments", n, k)
+		return runtime.Null(), fmt.Errorf("math.comb(%d, %d): requires non-negative arguments", n, k)
 	}
 	if k > n {
-		return interpreter.IntVal(0), nil
+		return runtime.IntVal(0), nil
 	}
 	if k > n-k { // symmetry: fewer multiplications, smaller intermediates
 		k = n - k
@@ -218,38 +218,38 @@ func combFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		ii := i / g
 		result /= ii // exact: gcd(num, ii) == 1 and ii divides result*num
 		if result > math.MaxInt64/num {
-			return interpreter.Null(), fmt.Errorf("math.comb(%d, %d): result overflows an int", args[0].Int(), args[1].Int())
+			return runtime.Null(), fmt.Errorf("math.comb(%d, %d): result overflows an int", args[0].Int(), args[1].Int())
 		}
 		result *= num
 	}
-	return interpreter.IntVal(result), nil
+	return runtime.IntVal(result), nil
 }
 
 // permFn returns the number of k-permutations of n (nPr = n! / (n-k)!) as an
 // exact int. Negative arguments error; k > n is 0 (as in Python's math.perm).
-func permFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func permFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityTwo("math.perm", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("math.perm: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("math.perm: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
 	}
 	n, k := args[0].Int(), args[1].Int()
 	if n < 0 || k < 0 {
-		return interpreter.Null(), fmt.Errorf("math.perm(%d, %d): requires non-negative arguments", n, k)
+		return runtime.Null(), fmt.Errorf("math.perm(%d, %d): requires non-negative arguments", n, k)
 	}
 	if k > n {
-		return interpreter.IntVal(0), nil
+		return runtime.IntVal(0), nil
 	}
 	result := int64(1)
 	for i := int64(0); i < k; i++ {
 		m := n - i
 		if m > 0 && result > math.MaxInt64/m {
-			return interpreter.Null(), fmt.Errorf("math.perm(%d, %d): result overflows an int", n, k)
+			return runtime.Null(), fmt.Errorf("math.perm(%d, %d): result overflows an int", n, k)
 		}
 		result *= m
 	}
-	return interpreter.IntVal(result), nil
+	return runtime.IntVal(result), nil
 }
 
 // absU returns the magnitude of x as a uint64, correct even for math.MinInt64
@@ -272,44 +272,44 @@ func gcdU(a, b uint64) uint64 {
 // gcdFn returns the greatest common divisor of two ints (non-negative;
 // gcd(0, 0) == 0). Magnitudes are taken in uint64 so MinInt64 is handled; the
 // one result that does not fit int64 (gcd(MinInt64, MinInt64) == 2^63) errors.
-func gcdFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func gcdFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityTwo("math.gcd", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("math.gcd: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("math.gcd: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
 	}
 	g := gcdU(absU(args[0].Int()), absU(args[1].Int()))
 	if g > math.MaxInt64 {
-		return interpreter.Null(), fmt.Errorf("math.gcd(%d, %d): result overflows an int", args[0].Int(), args[1].Int())
+		return runtime.Null(), fmt.Errorf("math.gcd(%d, %d): result overflows an int", args[0].Int(), args[1].Int())
 	}
-	return interpreter.IntVal(int64(g)), nil
+	return runtime.IntVal(int64(g)), nil
 }
 
 // lcmFn returns the least common multiple of two ints (non-negative;
 // lcm(x, 0) == 0). Computed as |a|/gcd * |b| in uint64, erroring if it
 // overflows int64.
-func lcmFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lcmFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityTwo("math.lcm", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("math.lcm: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("math.lcm: requires int operands, got %s and %s", args[0].Kind, args[1].Kind)
 	}
 	a, b := args[0].Int(), args[1].Int()
 	if a == 0 || b == 0 {
-		return interpreter.IntVal(0), nil
+		return runtime.IntVal(0), nil
 	}
 	ua, ub := absU(a), absU(b)
 	q := ua / gcdU(ua, ub) // divide first to keep the product small
 	if q > uint64(math.MaxInt64)/ub {
-		return interpreter.Null(), fmt.Errorf("math.lcm(%d, %d): result overflows an int", a, b)
+		return runtime.Null(), fmt.Errorf("math.lcm(%d, %d): result overflows an int", a, b)
 	}
 	l := q * ub
 	if l > math.MaxInt64 {
-		return interpreter.Null(), fmt.Errorf("math.lcm(%d, %d): result overflows an int", a, b)
+		return runtime.Null(), fmt.Errorf("math.lcm(%d, %d): result overflows an int", a, b)
 	}
-	return interpreter.IntVal(int64(l)), nil
+	return runtime.IntVal(int64(l)), nil
 }
 
 // logBase returns log_base(x). ln(x) / ln(base) misses exact powers by an ulp

@@ -16,8 +16,8 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	cryptolib "jennifer-lang.dev/jennifer/internal/lib/crypto"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`uuid.`) and the `use` name.
@@ -35,13 +35,13 @@ var nowFunc = stdtime.Now
 // Install registers v4 / v7 / parse / isValid / version and the NIL constant.
 // The version is a real method (`uuid.v4()` / `uuid.v7()`) now that identifiers
 // admit interior digits, rather than a string argument to a `generate` verb.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "v4", v4Fn)
 	in.RegisterNamespaced(LibraryName, "v7", v7Fn)
 	in.RegisterNamespacedOwned(LibraryName, "parse", parseFn)
 	in.RegisterNamespaced(LibraryName, "isValid", isValidFn)
 	in.RegisterNamespaced(LibraryName, "version", versionFn)
-	in.RegisterNamespacedConst(LibraryName, "NIL", interpreter.StringVal(NIL))
+	in.RegisterNamespacedConst(LibraryName, "NIL", runtime.StringVal(NIL))
 }
 
 // randFill fills b with crypto-grade random bytes in one shared-lock
@@ -49,30 +49,30 @@ func Install(in *interpreter.Interpreter) {
 // random source is an error, never a predictable UUID.
 func randFill(b []byte) error { return cryptolib.RandFill(b) }
 
-func v4Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func v4Fn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := noArgs("v4", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := genV4()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("uuid.v4: %v", err)
+		return runtime.Null(), fmt.Errorf("uuid.v4: %v", err)
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
-func v7Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func v7Fn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := noArgs("v7", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := genV7()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("uuid.v7: %v", err)
+		return runtime.Null(), fmt.Errorf("uuid.v7: %v", err)
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // noArgs rejects any argument to a nullary generator.
-func noArgs(fn string, args []interpreter.Value) error {
+func noArgs(fn string, args []runtime.Value) error {
 	if len(args) != 0 {
 		return fmt.Errorf("uuid.%s expects no arguments, got %d", fn, len(args))
 	}
@@ -150,39 +150,39 @@ func genV7() (string, error) {
 	return format(b), nil
 }
 
-func parseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func parseFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	s, err := strArg("parse", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, ok := parse(s)
 	if !ok {
-		return interpreter.Null(), errInvalid("parse", s)
+		return runtime.Null(), errInvalid("parse", s)
 	}
 	out := make([]byte, 16)
 	copy(out, b[:])
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
-func isValidFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func isValidFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	s, err := strArg("isValid", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, ok := parse(s)
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }
 
-func versionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func versionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	s, err := strArg("version", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, ok := parse(s)
 	if !ok {
-		return interpreter.Null(), errInvalid("version", s)
+		return runtime.Null(), errInvalid("version", s)
 	}
-	return interpreter.IntVal(int64(b[6] >> 4)), nil
+	return runtime.IntVal(int64(b[6] >> 4)), nil
 }
 
 // format renders the 16 bytes as lowercase 8-4-4-4-12 hex.
@@ -226,11 +226,11 @@ func parse(s string) (b [16]byte, ok bool) {
 }
 
 // strArg validates a single string argument.
-func strArg(fn string, args []interpreter.Value) (string, error) {
+func strArg(fn string, args []runtime.Value) (string, error) {
 	if len(args) != 1 {
 		return "", fmt.Errorf("uuid.%s expects 1 argument (string), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return "", fmt.Errorf("uuid.%s: argument must be string, got %s", fn, args[0].Kind)
 	}
 	return args[0].Str(), nil

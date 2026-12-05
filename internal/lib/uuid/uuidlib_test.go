@@ -10,7 +10,7 @@ import (
 	"testing"
 	stdtime "time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestGenerateV4(t *testing.T) {
@@ -202,24 +202,24 @@ func TestVersionOfNilIsZero(t *testing.T) {
 }
 
 func TestGeneratorFns(t *testing.T) {
-	out, err := v4Fn(interpreter.BuiltinCtx{}, nil)
+	out, err := v4Fn(runtime.BuiltinCtx{}, nil)
 	if err != nil {
 		t.Fatalf("v4: %v", err)
 	}
 	if b, ok := parse(out.Str()); !ok || b[6]>>4 != 4 {
 		t.Errorf("v4() produced %q (version %d), want a valid v4", out.Str(), b[6]>>4)
 	}
-	out7, err := v7Fn(interpreter.BuiltinCtx{}, nil)
+	out7, err := v7Fn(runtime.BuiltinCtx{}, nil)
 	if err != nil {
 		t.Fatalf("v7: %v", err)
 	}
 	if b, ok := parse(out7.Str()); !ok || b[6]>>4 != 7 {
 		t.Errorf("v7() produced %q (version %d), want a valid v7", out7.Str(), b[6]>>4)
 	}
-	if _, err := v4Fn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("v4")}); err == nil {
+	if _, err := v4Fn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("v4")}); err == nil {
 		t.Error("expected an arity error when v4 is given an argument")
 	}
-	if _, err := v7Fn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := v7Fn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("expected an arity error when v7 is given an argument")
 	}
 }

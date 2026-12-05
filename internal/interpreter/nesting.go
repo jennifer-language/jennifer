@@ -6,6 +6,8 @@ package interpreter
 import (
 	"fmt"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
@@ -43,25 +45,25 @@ import (
 // frame stays small.
 //
 //go:noinline
-func nestHeight(v *Value, budget int) int {
+func nestHeight(v *runtime.Value, budget int) int {
 	switch v.Kind {
-	case KindList, KindMap, KindStruct:
-	case KindEnum:
+	case runtime.KindList, runtime.KindMap, runtime.KindStruct:
+	case runtime.KindEnum:
 		if len(v.Fields()) == 0 {
 			return 0
 		}
 	default:
 		return 0
 	}
-	if v.nest != 0 {
-		return min(int(v.nest), budget+1)
+	if v.Nest != 0 {
+		return min(int(v.Nest), budget+1)
 	}
 	if budget < 1 {
 		return budget + 1
 	}
 	h := 0
 	switch v.Kind {
-	case KindList:
+	case runtime.KindList:
 		if primitiveType(v.ElemTyp()) {
 			return 1
 		}
@@ -70,7 +72,7 @@ func nestHeight(v *Value, budget int) int {
 				return budget + 1
 			}
 		}
-	case KindMap:
+	case runtime.KindMap:
 		if primitiveType(v.KeyTyp()) && primitiveType(v.ValTyp()) {
 			return 1
 		}
@@ -94,7 +96,7 @@ func nestHeight(v *Value, budget int) int {
 // deepest so far, and returns the catchable "limit" error, positioned at node,
 // when the literal would nest past limits.MaxNestingDepth. The literal then
 // caches its height, *h + 1, in Value.nest.
-func literalChild(v *Value, node parser.Node, h *int) error {
+func literalChild(v *runtime.Value, node parser.Node, h *int) error {
 	c := nestHeight(v, limits.MaxNestingDepth-1)
 	if c > limits.MaxNestingDepth-1 {
 		file, line, col := posFor(node)
@@ -110,7 +112,7 @@ func literalChild(v *Value, node parser.Node, h *int) error {
 // limits.MaxNestingDepth; nil otherwise. The root's other branches were within
 // the cap already. The writer clears the cached height of every container
 // along the path (clearNestPath).
-func checkNesting(levels int, v *Value, node parser.Node) error {
+func checkNesting(levels int, v *runtime.Value, node parser.Node) error {
 	budget := limits.MaxNestingDepth - levels
 	if nestHeight(v, budget) <= budget {
 		return nil
@@ -120,8 +122,8 @@ func checkNesting(levels int, v *Value, node parser.Node) error {
 }
 
 // nestingLimitError is the "limit" error for a value built past the nesting cap.
-func nestingLimitError(file string, line, col int) *runtimeError {
-	return &runtimeError{
+func nestingLimitError(file string, line, col int) *runtime.RuntimeError {
+	return &runtime.RuntimeError{
 		Kind: "limit",
 		Msg:  fmt.Sprintf("value nests deeper than the %d-level limit", limits.MaxNestingDepth),
 		File: file, Line: line, Col: col,

@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestContentLengthMaxInt64: a declared Content-Length of MaxInt64 must not
@@ -21,7 +21,7 @@ import (
 // read nothing and the program got an empty body; now an over-cap body is 413.
 func TestContentLengthMaxInt64(t *testing.T) {
 	ResetForTest()
-	srvV, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
+	srvV, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -31,7 +31,7 @@ func TestContentLengthMaxInt64(t *testing.T) {
 	serveOnce(srvV, func(req Value) {
 		b, _ := bodyFn(noCtx, []Value{req})
 		handled <- len(b.Bytes())
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	c, err := net.Dial("tcp", addrV.Str())
 	if err != nil {

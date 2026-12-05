@@ -30,10 +30,22 @@ const maxFieldNumber = 1<<29 - 1
 // maxVarintLen is the longest a 64-bit varint can be.
 const maxVarintLen = 10
 
-// maxFields is the per-decode field-count budget (2M on the default build, 256K
-// on jennifer-tiny): every field costs at least two input bytes, so the input
-// size bounds the work too, and the budget bounds the Field list it builds.
-var maxFields = limits.MaxDecodedNodes
+// fieldNodes is what one decoded Field costs against the decode node budget
+// (limits.MaxDecodedNodes). A Field is a list element and a struct of four
+// fields, about 300 bytes at the decode peak against the 80 to 200 bytes of a
+// json / toml node, so it counts as two nodes and the budget bounds memory as
+// it does for those decoders.
+const fieldNodes = 2
+
+// maxFields is the per-decode field-count budget (1M on the default build,
+// 128K on jennifer-tiny): the node budget over fieldNodes. Every field costs
+// at least two input bytes, so the input size bounds the work too, and the
+// budget bounds the Field list it builds.
+var maxFields = limits.MaxDecodedNodes / fieldNodes
+
+// maxPackedValues caps the values one asPacked returns: each is a single
+// list element, one node.
+var maxPackedValues = limits.MaxDecodedNodes
 
 // field is one decoded or to-be-encoded record: value holds a varint or the
 // raw bits of a fixed32 / fixed64, data a length-delimited payload.
@@ -143,25 +155,43 @@ func unzigzag(u uint64) int64 { return int64(u>>1) ^ -int64(u&1) }
 // decodeMessage reads every field of one message level, in wire order. A
 // length-delimited payload is copied out (its own backing, capacity = length),
 // so a Field shares nothing with the input or with another Field.
+//
+// A first pass checks the input and counts the fields, so the list is
+// allocated once at its final size: growing it by append would allocate
+// several times the list's own size on a large input.
 func decodeMessage(b []byte) ([]field, *wireError) {
-	var out []field
+	n, err := walkMessage(b, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]field, 0, n)
+	walkMessage(b, func(f field) { out = append(out, f) })
+	return out, nil
+}
+
+// walkMessage checks every field of b and returns how many there are. With a
+// non-nil emit it also hands each field to emit, its payload copied out; a
+// second walk of input a first one accepted cannot fail. With a nil emit it
+// allocates nothing.
+func walkMessage(b []byte, emit func(field)) (int, *wireError) {
+	count := 0
 	off := 0
 	for off < len(b) {
 		start := off
 		tag, next, err := readVarint(b, off)
 		if err != nil {
-			return nil, err
+			return 0, err
 		}
 		num := tag >> 3
 		wt := int(tag & 7)
 		if num == 0 {
-			return nil, malformed(start, "field number 0 at offset %d", start)
+			return 0, malformed(start, "field number 0 at offset %d", start)
 		}
 		if num > maxFieldNumber {
-			return nil, malformed(start, "field number %d at offset %d is above %d", num, start, maxFieldNumber)
+			return 0, malformed(start, "field number %d at offset %d is above %d", num, start, maxFieldNumber)
 		}
-		if len(out) >= maxFields {
-			return nil, &wireError{kind: "limit", msg: fmt.Sprintf("more than %d fields (offset %d)", maxFields, start), offset: start}
+		if count >= maxFields {
+			return 0, &wireError{kind: "limit", msg: fmt.Sprintf("more than %d fields (offset %d)", maxFields, start), offset: start}
 		}
 		f := field{number: int64(num), wire: wt}
 		off = next
@@ -169,41 +199,46 @@ func decodeMessage(b []byte) ([]field, *wireError) {
 		case wireVarint:
 			v, n, err := readVarint(b, off)
 			if err != nil {
-				return nil, malformed(start, "field %d at offset %d: %s", num, start, err.msg)
+				return 0, malformed(start, "field %d at offset %d: %s", num, start, err.msg)
 			}
 			f.value, off = v, n
 		case wireFixed64:
 			if len(b)-off < 8 {
-				return nil, malformed(start, "field %d at offset %d: truncated fixed64", num, start)
+				return 0, malformed(start, "field %d at offset %d: truncated fixed64", num, start)
 			}
 			f.value = le64(b[off:])
 			off += 8
 		case wireFixed32:
 			if len(b)-off < 4 {
-				return nil, malformed(start, "field %d at offset %d: truncated fixed32", num, start)
+				return 0, malformed(start, "field %d at offset %d: truncated fixed32", num, start)
 			}
 			f.value = uint64(le32(b[off:]))
 			off += 4
 		case wireBytes:
 			n, after, err := readVarint(b, off)
 			if err != nil {
-				return nil, malformed(start, "field %d at offset %d: length %s", num, start, err.msg)
+				return 0, malformed(start, "field %d at offset %d: length %s", num, start, err.msg)
 			}
 			// Checked against what is left before anything is allocated.
 			if n > uint64(len(b)-after) {
-				return nil, malformed(start, "field %d at offset %d: length %d is past the end of the input (%d bytes left)", num, start, n, len(b)-after)
+				return 0, malformed(start, "field %d at offset %d: length %d is past the end of the input (%d bytes left)", num, start, n, len(b)-after)
 			}
-			f.data = make([]byte, int(n))
-			copy(f.data, b[after:after+int(n)])
+			if emit != nil {
+				f.data = make([]byte, int(n))
+				copy(f.data, b[after:after+int(n)])
+			}
 			off = after + int(n)
 		case wireStartGroup, wireEndGroup:
-			return nil, malformed(start, "field %d at offset %d uses the group wire type %d (deprecated proto2 groups are not supported)", num, start, wt)
+			return 0, malformed(start, "field %d at offset %d uses the group wire type %d (deprecated proto2 groups are not supported)", num, start, wt)
 		default:
-			return nil, malformed(start, "field %d at offset %d has invalid wire type %d", num, start, wt)
+			return 0, malformed(start, "field %d at offset %d has invalid wire type %d", num, start, wt)
 		}
-		out = append(out, f)
+		if emit != nil {
+			emit(f)
+		}
+		count++
 	}
-	return out, nil
+	return count, nil
 }
 
 // encodedLen is the encoded size of f.

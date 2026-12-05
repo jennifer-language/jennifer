@@ -12,6 +12,8 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
@@ -166,7 +168,7 @@ const (
 // spawned one.
 type dbgTask struct {
 	id     int
-	state  *TaskState
+	state  *runtime.TaskState
 	spawn  parser.Node
 	status atomic.Int32
 	at     atomic.Pointer[stmtInfo] // the statement it runs, for Tasks
@@ -233,7 +235,7 @@ type Debugger struct {
 	nextBP    int
 	catchKind map[string]bool // nil: every kind
 	tasks     []*dbgTask
-	byState   map[*TaskState]*dbgTask
+	byState   map[*runtime.TaskState]*dbgTask
 	main      *dbgTask
 	seen      map[error]bool // errors already reported by a catch stop
 }
@@ -250,7 +252,7 @@ func NewDebugger() *Debugger {
 		done:    make(chan struct{}),
 		progs:   map[*parser.Program]bool{},
 		files:   map[string][]*stmtInfo{},
-		byState: map[*TaskState]*dbgTask{},
+		byState: map[*runtime.TaskState]*dbgTask{},
 		seen:    map[error]bool{},
 		nextBP:  1,
 	}
@@ -584,7 +586,7 @@ func (d *Debugger) rebuildBPs() {
 }
 
 // spawned registers a task as evalSpawn starts it.
-func (d *Debugger) spawned(state *TaskState, at parser.Node) {
+func (d *Debugger) spawned(state *runtime.TaskState, at parser.Node) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	// Forget finished tasks, so a server that spawns per request does not
@@ -747,8 +749,7 @@ func (d *Debugger) check(dc *dbgChain, s parser.Stmt, si *stmtInfo, depth int) {
 	if d.killed.Load() {
 		d.block()
 	}
-	if id, ok := (*d.bps.Load())[s]; ok {
-		d.stop(dc, StopBreakpoint, id, nil)
+	if _, ok := (*d.bps.Load())[s]; ok && d.stopBreak(dc, s) {
 		return
 	}
 	switch dc.mode {
@@ -785,13 +786,13 @@ func (d *Debugger) check(dc *dbgChain, s parser.Stmt, si *stmtInfo, depth int) {
 // see it, before any frame unwinds. An error seen once is not reported again
 // as it propagates.
 func (d *Debugger) checkCatch(dc *dbgChain, err error) {
-	if _, ok := err.(*ExitSignal); ok {
+	if _, ok := err.(*runtime.ExitSignal); ok {
 		return
 	}
 	if !reflect.TypeOf(err).Comparable() {
 		return
 	}
-	kind, _, _, _, _ := ClassifyError(err)
+	kind, _, _, _, _ := runtime.ClassifyError(err)
 	d.mu.Lock()
 	if d.seen[err] || (d.catchKind != nil && !d.catchKind[kind]) {
 		d.mu.Unlock()
@@ -813,13 +814,39 @@ func (d *Debugger) block() {
 // stop pauses the task until OnStop says how it resumes. A task that stops
 // while another is stopped waits for its turn.
 func (d *Debugger) stop(dc *dbgChain, reason StopReason, bp int, err error) {
-	t := dc.task
-	t.status.Store(taskWaiting)
+	d.waitTurn(dc)
+	d.paused(dc, reason, bp, err)
+}
+
+// stopBreak stops the task at breakpoint statement s. The breakpoint is looked
+// up again once the task has its turn: one deleted while the task waited does
+// not stop it, and stopBreak reports false.
+func (d *Debugger) stopBreak(dc *dbgChain, s parser.Stmt) bool {
+	d.waitTurn(dc)
+	id, ok := (*d.bps.Load())[s]
+	if !ok {
+		dc.task.status.Store(taskRunning)
+		d.turn.Unlock()
+		return false
+	}
+	d.paused(dc, StopBreakpoint, id, nil)
+	return true
+}
+
+// waitTurn takes the turn to stop, waiting while another task is stopped.
+func (d *Debugger) waitTurn(dc *dbgChain) {
+	dc.task.status.Store(taskWaiting)
 	d.turn.Lock()
 	if d.killed.Load() {
 		d.turn.Unlock()
 		d.block()
 	}
+}
+
+// paused reports the stop to OnStop and releases the turn when the task
+// resumes. Call with the turn held.
+func (d *Debugger) paused(dc *dbgChain, reason StopReason, bp int, err error) {
+	t := dc.task
 	t.status.Store(taskPaused)
 	st := &Stop{Reason: reason, Breakpoint: bp, Err: err, Task: t.id, d: d, dc: dc}
 	st.frames = dc.frames()
@@ -899,9 +926,9 @@ const debugValueLimit = 4096
 
 // showValue is a value's form in the debugger: Display, with a string quoted
 // so it reads apart from a number.
-func showValue(v Value) string {
+func showValue(v runtime.Value) string {
 	var b strings.Builder
-	v.display(&b, true)
+	v.DisplayTo(&b, true)
 	out := b.String()
 	if len(out) > debugValueLimit {
 		cut := debugValueLimit
@@ -978,21 +1005,78 @@ func (s *Stop) Locals(n int) ([]Var, error) {
 	return out, nil
 }
 
-// pureLibraries are the libraries `print` may call: they compute a result
-// from their arguments and change nothing (math's random numbers aside,
-// refused by name). A user or module function, a func value, a spawn and
-// every other library are refused, so printing never changes the program's
-// state.
-var pureLibraries = map[string]bool{
-	"binary": true, "convert": true, "crc": true, "decimal": true, "encoding": true,
-	"hash": true, "json": true, "lists": true, "maps": true, "math": true,
-	"path": true, "regex": true, "stats": true, "strings": true, "toml": true,
-	"yaml": true,
+// pureBuiltins are the library functions `print` may call, by library: each
+// computes its result from its arguments alone. Left out on purpose: the
+// hash and crc stream functions (stream, update, finalize, discard; they
+// create or change a handle), math.rand / randInt / randSeed,
+// lists.shuffle and stats.normalSample (they advance or reseed the shared
+// random source), and the builtins that call a func value (lists.map, ...).
+// A user or module function, a func value, a spawn and every other library
+// are refused, so printing never changes the program's state. A function
+// added to one of these libraries is refused until it is listed here.
+var pureBuiltins = func() map[string]map[string]bool {
+	lists := map[string]string{
+		"binary": "make concat join indexOf contains split startsWith endsWith bitXor bitAnd bitOr bitNot " +
+			"readInt readUint readFloat readInts readFloats fromInt fromUint fromFloat fromInts fromFloats " +
+			"setInt setUint setFloat",
+		"convert":  "toInt toFloat toString toBool typeOf objectType toCodepoint fromCodepoint",
+		"crc":      "compute",
+		"decimal":  "from add sub mul div neg abs normalize round pow sum compare sign scale isInteger toInt toFloat",
+		"encoding": "isAscii lenBytes lenRunes toText fromText encode decode codecs parseForm parseCookies parseMultipart",
+		"hash":     "compute hmac equal",
+		"json": "typeOf get has keys length asInt asFloat asString asBool asDecimal isNull list map " +
+			"set insert append remove move asFloats asInts asStrings encode encodePretty encodeWith mergePatch decode decodeWith",
+		"lists": "push first last reverse sort contains indexOf mismatch concat replicate range unique",
+		"maps":  "keys values has delete without merge intersect",
+		"math": "abs min max sqrt pow floor ceil round sin cos tan asin acos atan atan2 sinh cosh tanh " +
+			"asinh acosh atanh exp expm1 ln log10 log2 log1p log cbrt hypot sign trunc factorial comb perm " +
+			"gcd lcm erf erfc gamma lgamma beta lbeta regGammaP regGammaQ regBetaI",
+		"path":  "base dir ext stem join clean isAbs split",
+		"regex": "matches find findAll replace split escape",
+		"stats": "mean median mode variance stddev percentile min max sum correlation sampleVariance sampleStddev " +
+			"range covariance iqr quartiles zscore geometricMean harmonicMean skewness kurtosis sampleCovariance " +
+			"mad weightedMean modes describe normalPdf normalCdf normalQuantile tPdf tCdf tQuantile chiSquareCdf " +
+			"chiSquareQuantile fCdf fQuantile binomialPmf binomialCdf poissonPmf poissonCdf linearRegression " +
+			"confidenceInterval proportionCi tTest tTest2 chiSquareTest fTest anova histogram",
+		"strings": "upper lower fold contains startsWith endsWith indexOf lastIndexOf count trim trimLeft trimRight " +
+			"trimPrefix trimSuffix trimSet trimLeftSet trimRightSet replace replicate split chars graphemes join",
+		"toml": "typeOf get has keys length asInt asFloat asString asFloats asInts asStrings asBool asDecimal " +
+			"isDatetime asDatetime asLocal list map set insert append remove move decode decodeWith encode encodePretty",
+		"yaml": "typeOf get has keys length asInt asFloat asString asFloats asInts asStrings asBool asDecimal " +
+			"isNull isDatetime asDatetime asBytes list map set insert append remove move decode decodeWith " +
+			"decodeAll encode encodePretty",
+	}
+	out := map[string]map[string]bool{}
+	for lib, names := range lists {
+		out[lib] = map[string]bool{}
+		for _, n := range strings.Fields(names) {
+			out[lib][n] = true
+		}
+	}
+	return out
+}()
+
+// PrintCallables lists the library functions the debugger's print may call,
+// by library, for the test that checks each one is registered.
+func PrintCallables() map[string][]string {
+	out := map[string][]string{}
+	for lib, names := range pureBuiltins {
+		for n := range names {
+			out[lib] = append(out[lib], n)
+		}
+		sort.Strings(out[lib])
+	}
+	return out
+}
+
+// printAllows reports whether print may call lib's function name.
+func printAllows(lib, name string) bool {
+	return pureBuiltins[lib][name] && !jCallbackBuiltins[[2]string{lib, name}]
 }
 
 // Eval evaluates the expression src in frame n of the stopped task, as the
 // REPL would there, and returns the value's form. It refuses an expression
-// that could change state (see pureLibraries) or reads a variable whose value
+// that could change state (see pureBuiltins) or reads a variable whose value
 // was moved out. A failing evaluation is an error; the task is unaffected.
 func (s *Stop) Eval(n int, src string) (out string, err error) {
 	e, err := s.frame(n)
@@ -1045,7 +1129,7 @@ func (s *Stop) Eval(n int, src string) (out string, err error) {
 	if verr != nil {
 		// The position is in the typed expression, not the program: leave it
 		// out, keep the kind when it says more than "runtime".
-		kind, msg, _, _, _ := ClassifyError(verr)
+		kind, msg, _, _, _ := runtime.ClassifyError(verr)
 		if kind != "runtime" {
 			msg += fmt.Sprintf(" (kind %q)", kind)
 		}
@@ -1075,7 +1159,7 @@ func (i *Interpreter) checkPrintable(e parser.Expr, moved []string) error {
 		case *parser.CallValueExpr:
 			bad = fmt.Errorf("print does not call func values (it calls only side-effect-free library functions)")
 		case *parser.CallExpr:
-			if be, ok := i.Builtins[n.Callee]; ok && pureLibraries[be.Lib] {
+			if be, ok := i.Builtins[n.Callee]; ok && printAllows(be.Lib, n.Callee) {
 				return
 			}
 			bad = fmt.Errorf("print does not call %s(): it calls only side-effect-free library functions, so printing cannot change the program's state", n.Callee)
@@ -1085,9 +1169,8 @@ func (i *Interpreter) checkPrintable(e parser.Expr, moved []string) error {
 				return
 			}
 			ns := i.nsPrefixes[n.Prefix]
-			if !pureLibraries[ns] || jCallbackBuiltins[[2]string{ns, n.Callee}] ||
-				(ns == "math" && strings.HasPrefix(n.Callee, "rand")) {
-				bad = fmt.Errorf("print does not call %s.%s(): it calls only side-effect-free library functions (%s)", n.Prefix, n.Callee, pureLibraryList())
+			if !printAllows(ns, n.Callee) {
+				bad = fmt.Errorf("print does not call %s.%s(): it calls only side-effect-free library functions (of %s; not the stream, random or callback ones)", n.Prefix, n.Callee, pureLibraryList())
 			}
 		}
 	})
@@ -1096,7 +1179,7 @@ func (i *Interpreter) checkPrintable(e parser.Expr, moved []string) error {
 
 func pureLibraryList() string {
 	var ls []string
-	for l := range pureLibraries {
+	for l := range pureBuiltins {
 		ls = append(ls, l)
 	}
 	sort.Strings(ls)

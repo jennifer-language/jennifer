@@ -7,7 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -81,8 +81,8 @@ func TestExamples(t *testing.T) {
 // linux/amd64 and prints os.ARCH, so on another architecture (GOARCH=386 runs
 // natively on amd64; the 32-bit targets of M29.6) the arch lines name it.
 func hostGolden(name string, expected []byte) []byte {
-	if name != "osinfo.j" || runtime.GOARCH == "amd64" {
+	if name != "osinfo.j" || goruntime.GOARCH == "amd64" {
 		return expected
 	}
-	return []byte(strings.ReplaceAll(string(expected), "= amd64\n", "= "+runtime.GOARCH+"\n"))
+	return []byte(strings.ReplaceAll(string(expected), "= amd64\n", "= "+goruntime.GOARCH+"\n"))
 }

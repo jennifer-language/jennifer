@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // installSpecial registers the special functions the probability layer is
@@ -16,7 +16,7 @@ import (
 // distribution CDF. Go's stdlib supplies erf / gamma / lgamma; the regularized
 // incomplete forms are hand-rolled by the standard series / continued-fraction
 // algorithms below.
-func installSpecial(in *interpreter.Interpreter) {
+func installSpecial(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "erf", oneFloat("math.erf", math.Erf))
 	in.RegisterNamespaced(LibraryName, "erfc", oneFloat("math.erfc", math.Erfc))
 	// gamma has poles at 0 and the negative integers (NaN / Inf there) and
@@ -75,24 +75,24 @@ func LgammaVal(x float64) float64 { return lgammaVal(x) }
 
 // lgammaFn returns ln|gamma(x)|. At the poles (x a non-positive integer) the
 // value is +Inf, which the strict check rejects.
-func lgammaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lgammaFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if err := arityOne("math.lgamma", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, ok := args[0].AsFloat()
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("math.lgamma: requires int or float, got %s", args[0].Kind)
+		return runtime.Null(), fmt.Errorf("math.lgamma: requires int or float, got %s", args[0].Kind)
 	}
 	r := lgammaVal(x)
 	if math.IsNaN(r) || math.IsInf(r, 0) {
-		return interpreter.Null(), fmt.Errorf("math.lgamma(%s): result is undefined or infinite", interpreter.DisplayFloat(x))
+		return runtime.Null(), fmt.Errorf("math.lgamma(%s): result is undefined or infinite", runtime.DisplayFloat(x))
 	}
-	return interpreter.FloatVal(r), nil
+	return runtime.FloatVal(r), nil
 }
 
 // twoPositiveFloats reads two positive float/int arguments for beta / lbeta,
 // erroring on a wrong count, a non-numeric operand, or a non-positive value.
-func twoPositiveFloats(name string, args []interpreter.Value) (a, b float64, err error) {
+func twoPositiveFloats(name string, args []runtime.Value) (a, b float64, err error) {
 	if len(args) != 2 {
 		return 0, 0, fmt.Errorf("%s expects 2 arguments, got %d", name, len(args))
 	}
@@ -103,37 +103,37 @@ func twoPositiveFloats(name string, args []interpreter.Value) (a, b float64, err
 		return 0, 0, fmt.Errorf("%s: requires numeric operands, got %s and %s", name, args[0].Kind, args[1].Kind)
 	}
 	if a <= 0 || b <= 0 {
-		return 0, 0, fmt.Errorf("%s(%s, %s): requires positive arguments", name, interpreter.DisplayFloat(a), interpreter.DisplayFloat(b))
+		return 0, 0, fmt.Errorf("%s(%s, %s): requires positive arguments", name, runtime.DisplayFloat(a), runtime.DisplayFloat(b))
 	}
 	return a, b, nil
 }
 
 // betaFn returns the beta function B(a, b) = gamma(a)*gamma(b)/gamma(a+b) for
 // positive a, b, computed through the logs for range. An overflow errors.
-func betaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func betaFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, b, err := twoPositiveFloats("math.beta", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	r := math.Exp(lbetaVal(a, b))
 	if math.IsNaN(r) || math.IsInf(r, 0) {
-		return interpreter.Null(), fmt.Errorf("math.beta(%s, %s): result is undefined or infinite", interpreter.DisplayFloat(a), interpreter.DisplayFloat(b))
+		return runtime.Null(), fmt.Errorf("math.beta(%s, %s): result is undefined or infinite", runtime.DisplayFloat(a), runtime.DisplayFloat(b))
 	}
-	return interpreter.FloatVal(r), nil
+	return runtime.FloatVal(r), nil
 }
 
 // lbetaFn returns ln B(a, b) for positive a, b - the numerically-stable log
 // of the beta function.
-func lbetaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lbetaFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, b, err := twoPositiveFloats("math.lbeta", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	r := lbetaVal(a, b)
 	if math.IsNaN(r) || math.IsInf(r, 0) {
-		return interpreter.Null(), fmt.Errorf("math.lbeta(%s, %s): result is undefined or infinite", interpreter.DisplayFloat(a), interpreter.DisplayFloat(b))
+		return runtime.Null(), fmt.Errorf("math.lbeta(%s, %s): result is undefined or infinite", runtime.DisplayFloat(a), runtime.DisplayFloat(b))
 	}
-	return interpreter.FloatVal(r), nil
+	return runtime.FloatVal(r), nil
 }
 
 // Iteration limits for the hand-rolled series / continued fractions. EPS is
@@ -374,40 +374,40 @@ func clamp01(x float64) float64 {
 // value, is a catchable error rather than a silently-wrong or NaN result; a
 // finite converged value is clamped into [0, 1]. `ctx` is the pre-formatted
 // "name(args)" for the message.
-func finiteCDF(ctx string, v float64, converged bool) (interpreter.Value, error) {
+func finiteCDF(ctx string, v float64, converged bool) (runtime.Value, error) {
 	if !converged {
-		return interpreter.Null(), fmt.Errorf("%s: did not converge (arguments outside the reliable range)", ctx)
+		return runtime.Null(), fmt.Errorf("%s: did not converge (arguments outside the reliable range)", ctx)
 	}
 	if math.IsNaN(v) || math.IsInf(v, 0) {
-		return interpreter.Null(), fmt.Errorf("%s: result is undefined or infinite", ctx)
+		return runtime.Null(), fmt.Errorf("%s: result is undefined or infinite", ctx)
 	}
-	return interpreter.FloatVal(clamp01(v)), nil
+	return runtime.FloatVal(clamp01(v)), nil
 }
 
 // regGammaPFn is the Jennifer builtin for the regularized lower incomplete
 // gamma P(a, x): the CDF of the gamma distribution. a > 0, x >= 0.
-func regGammaPFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func regGammaPFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, x, err := gammaArgs("math.regGammaP", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, ok := regularizedGammaP(a, x)
-	return finiteCDF(fmt.Sprintf("math.regGammaP(%s, %s)", interpreter.DisplayFloat(a), interpreter.DisplayFloat(x)), p, ok)
+	return finiteCDF(fmt.Sprintf("math.regGammaP(%s, %s)", runtime.DisplayFloat(a), runtime.DisplayFloat(x)), p, ok)
 }
 
 // regGammaQFn is the complement Q(a, x) = 1 - P(a, x).
-func regGammaQFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func regGammaQFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, x, err := gammaArgs("math.regGammaQ", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, q, ok := regularizedGammaPQ(a, x)
-	return finiteCDF(fmt.Sprintf("math.regGammaQ(%s, %s)", interpreter.DisplayFloat(a), interpreter.DisplayFloat(x)), q, ok)
+	return finiteCDF(fmt.Sprintf("math.regGammaQ(%s, %s)", runtime.DisplayFloat(a), runtime.DisplayFloat(x)), q, ok)
 }
 
 // gammaArgs validates (a, x) for the regularized incomplete gamma: a > 0 and
 // x >= 0.
-func gammaArgs(name string, args []interpreter.Value) (a, x float64, err error) {
+func gammaArgs(name string, args []runtime.Value) (a, x float64, err error) {
 	if len(args) != 2 {
 		return 0, 0, fmt.Errorf("%s expects 2 arguments (a, x), got %d", name, len(args))
 	}
@@ -418,10 +418,10 @@ func gammaArgs(name string, args []interpreter.Value) (a, x float64, err error) 
 		return 0, 0, fmt.Errorf("%s: requires numeric operands, got %s and %s", name, args[0].Kind, args[1].Kind)
 	}
 	if a <= 0 {
-		return 0, 0, fmt.Errorf("%s: a must be positive, got %s", name, interpreter.DisplayFloat(a))
+		return 0, 0, fmt.Errorf("%s: a must be positive, got %s", name, runtime.DisplayFloat(a))
 	}
 	if x < 0 {
-		return 0, 0, fmt.Errorf("%s: x must be non-negative, got %s", name, interpreter.DisplayFloat(x))
+		return 0, 0, fmt.Errorf("%s: x must be non-negative, got %s", name, runtime.DisplayFloat(x))
 	}
 	return a, x, nil
 }
@@ -429,22 +429,22 @@ func gammaArgs(name string, args []interpreter.Value) (a, x float64, err error) 
 // regBetaIFn is the Jennifer builtin for the regularized incomplete beta
 // I_x(a, b): the CDF engine of the beta, Student's t, F, and binomial
 // distributions. 0 <= x <= 1, a > 0, b > 0.
-func regBetaIFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func regBetaIFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("math.regBetaI expects 3 arguments (x, a, b), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("math.regBetaI expects 3 arguments (x, a, b), got %d", len(args))
 	}
 	x, xok := args[0].AsFloat()
 	a, aok := args[1].AsFloat()
 	b, bok := args[2].AsFloat()
 	if !xok || !aok || !bok {
-		return interpreter.Null(), fmt.Errorf("math.regBetaI: requires numeric operands, got %s, %s and %s", args[0].Kind, args[1].Kind, args[2].Kind)
+		return runtime.Null(), fmt.Errorf("math.regBetaI: requires numeric operands, got %s, %s and %s", args[0].Kind, args[1].Kind, args[2].Kind)
 	}
 	if x < 0 || x > 1 {
-		return interpreter.Null(), fmt.Errorf("math.regBetaI: x must be in [0, 1], got %s", interpreter.DisplayFloat(x))
+		return runtime.Null(), fmt.Errorf("math.regBetaI: x must be in [0, 1], got %s", runtime.DisplayFloat(x))
 	}
 	if a <= 0 || b <= 0 {
-		return interpreter.Null(), fmt.Errorf("math.regBetaI: a and b must be positive, got %s and %s", interpreter.DisplayFloat(a), interpreter.DisplayFloat(b))
+		return runtime.Null(), fmt.Errorf("math.regBetaI: a and b must be positive, got %s and %s", runtime.DisplayFloat(a), runtime.DisplayFloat(b))
 	}
 	v, ok := regularizedIncBeta(x, a, b)
-	return finiteCDF(fmt.Sprintf("math.regBetaI(%s, %s, %s)", interpreter.DisplayFloat(x), interpreter.DisplayFloat(a), interpreter.DisplayFloat(b)), v, ok)
+	return finiteCDF(fmt.Sprintf("math.regBetaI(%s, %s, %s)", runtime.DisplayFloat(x), runtime.DisplayFloat(a), runtime.DisplayFloat(b)), v, ok)
 }

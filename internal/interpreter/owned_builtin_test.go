@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	binarylib "jennifer-lang.dev/jennifer/internal/lib/binary"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
@@ -28,12 +30,12 @@ func ownedTable(t *testing.T, src string) string {
 	in.Out = &bytes.Buffer{}
 	iolib.Install(in)
 	binarylib.Install(in)
-	build := func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error) {
-		vs := make([]interpreter.Value, 100)
+	build := func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error) {
+		vs := make([]runtime.Value, 100)
 		for k := range vs {
-			vs[k] = interpreter.IntVal(int64(k))
+			vs[k] = runtime.IntVal(int64(k))
 		}
-		return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), vs), nil
+		return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), vs), nil
 	}
 	in.RegisterNamespacedOwned("t", "fresh", build)
 	in.RegisterNamespaced("t", "plain", build)
@@ -118,8 +120,8 @@ io.printf("%d %d %d %d", $a[0], $a[1], $b[0], $c[1]);
 	var out bytes.Buffer
 	in.Out = &out
 	iolib.Install(in)
-	in.RegisterNamespacedOwned("t", "fresh", func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error) {
-		return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(1)}), nil
+	in.RegisterNamespacedOwned("t", "fresh", func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error) {
+		return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{runtime.IntVal(0), runtime.IntVal(1)}), nil
 	})
 	if err := in.Run(prog); err != nil {
 		t.Fatal(err)

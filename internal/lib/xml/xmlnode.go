@@ -15,7 +15,7 @@ package xmllib
 import (
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // node is one entry in an element's content: an element (el set) or a text
@@ -293,13 +293,13 @@ type xmlValue struct {
 	root node
 }
 
-// EqualNative implements interpreter.NativeObject.
-func (v *xmlValue) EqualNative(other interpreter.NativeObject) bool {
+// EqualNative implements runtime.NativeObject.
+func (v *xmlValue) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*xmlValue)
 	return ok && v.root.equal(o.root)
 }
 
-// DisplayNative implements interpreter.NativeObject: the compact XML, so `$v`
+// DisplayNative implements runtime.NativeObject: the compact XML, so `$v`
 // at the REPL and `%v` show the document.
 func (v *xmlValue) DisplayNative() string {
 	var sb strings.Builder
@@ -310,14 +310,14 @@ func (v *xmlValue) DisplayNative() string {
 }
 
 // wrap makes an xml.Value handle over n.
-func wrap(n node) interpreter.Value {
-	return interpreter.NativeObjectVal(LibraryName, "Value", &xmlValue{root: n})
+func wrap(n node) runtime.Value {
+	return runtime.NativeObjectVal(LibraryName, "Value", &xmlValue{root: n})
 }
 
 // asNode returns the node an xml.Value handle holds. A handle with no native
 // payload (an uninitialised value built outside the registered zero) reads as
 // an empty text node, the same as the registered zero.
-func asNode(v interpreter.Value) (node, bool) {
+func asNode(v runtime.Value) (node, bool) {
 	if p, ok := v.AsNativeObject(LibraryName, "Value"); ok {
 		if xv, ok := p.(*xmlValue); ok {
 			return xv.root, true

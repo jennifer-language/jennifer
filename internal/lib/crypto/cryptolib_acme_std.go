@@ -28,7 +28,7 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // b64uRaw is unpadded base64url, the encoding JOSE / JWK members use.
@@ -110,35 +110,35 @@ func parseAnyPrivate(fn string, keyPem []byte) (crypto.Signer, error) {
 // canonical public JWK JSON (members in lexicographic order, no whitespace) of
 // the key's public half. Hashing this with SHA-256 yields the JWK thumbprint
 // (RFC 7638); embedding it verbatim gives a JWS `jwk` header.
-func jwkPublicFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 1 || args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("crypto.jwkPublic expects 1 bytes argument (private PEM)")
+func jwkPublicFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 || args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("crypto.jwkPublic expects 1 bytes argument (private PEM)")
 	}
 	signer, err := parseAnyPrivate("jwkPublic", args[0].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	switch pub := signer.Public().(type) {
 	case *rsa.PublicKey:
 		e := big.NewInt(int64(pub.E)).Bytes()
 		jwk := `{"e":"` + b64uRaw.EncodeToString(e) + `","kty":"RSA","n":"` + b64uRaw.EncodeToString(pub.N.Bytes()) + `"}`
-		return interpreter.StringVal(jwk), nil
+		return runtime.StringVal(jwk), nil
 	case *ecdsa.PublicKey:
 		size := coordBytes(pub.Curve.Params().BitSize)
 		crv, err := curveName(pub.Curve)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkPublic: %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkPublic: %v", err)
 		}
 		// Bytes is the uncompressed point: 0x04, then x and y of size bytes.
 		point, err := pub.Bytes()
 		if err != nil || len(point) != 1+2*size {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkPublic: invalid EC public key")
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkPublic: invalid EC public key")
 		}
 		jwk := `{"crv":"` + crv + `","kty":"EC","x":"` + b64uRaw.EncodeToString(point[1:1+size]) +
 			`","y":"` + b64uRaw.EncodeToString(point[1+size:]) + `"}`
-		return interpreter.StringVal(jwk), nil
+		return runtime.StringVal(jwk), nil
 	default:
-		return interpreter.Null(), dataerr.New("crypto", "crypto.jwkPublic: unsupported key type")
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkPublic: unsupported key type")
 	}
 }
 
@@ -227,9 +227,9 @@ func jwkMembers(text string) (map[string]string, error) {
 	return out, nil
 }
 
-func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 1 || args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("crypto.jwkToPem expects 1 string argument (JWK JSON)")
+func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 || args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("crypto.jwkToPem expects 1 string argument (JWK JSON)")
 	}
 	var jwk struct {
 		Kty string `json:"kty"`
@@ -241,7 +241,7 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	}
 	members, err := jwkMembers(args[0].Str())
 	if err != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid JWK JSON: %v", err)
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid JWK JSON: %v", err)
 	}
 	jwk.Kty, jwk.N, jwk.E = members["kty"], members["n"], members["e"]
 	jwk.Crv, jwk.X, jwk.Y = members["crv"], members["x"], members["y"]
@@ -249,15 +249,15 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	switch jwk.Kty {
 	case "RSA":
 		if jwk.N == "" || jwk.E == "" {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA JWK is missing \"n\" or \"e\"")
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA JWK is missing \"n\" or \"e\"")
 		}
 		nb, err := b64uRaw.DecodeString(jwk.N)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA modulus \"n\": %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA modulus \"n\": %v", err)
 		}
 		eb, err := b64uRaw.DecodeString(jwk.E)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA exponent \"e\": %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad RSA exponent \"e\": %v", err)
 		}
 		n := new(big.Int).SetBytes(nb)
 		e := new(big.Int).SetBytes(eb)
@@ -267,32 +267,32 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		// The exponent is odd and at least 3 (RFC 8017 3.1); the modulus is
 		// odd and at least 1024 bits, below which a key offers no security.
 		if n.Sign() <= 0 || e.Sign() <= 0 || !e.IsInt64() || e.Int64() > (1<<31-1) || e.Int64() < 3 || e.Bit(0) == 0 {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid RSA parameters")
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid RSA parameters")
 		}
 		if n.Bit(0) == 0 || n.BitLen() < minJWKRSABits {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA modulus of %d bits is not a usable key (odd, at least %d bits)", n.BitLen(), minJWKRSABits)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: RSA modulus of %d bits is not a usable key (odd, at least %d bits)", n.BitLen(), minJWKRSABits)
 		}
 		// Cap the modulus size (see maxRSABits): this key typically comes from
 		// a remote, attacker-influenced JWKS.
 		if err := checkRSABits("jwkToPem", n); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		pub = &rsa.PublicKey{N: n, E: int(e.Int64())}
 	case "EC":
 		curve, err := curveByName(jwk.Crv)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: %v", err)
 		}
 		if jwk.X == "" || jwk.Y == "" {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: EC JWK is missing \"x\" or \"y\"")
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: EC JWK is missing \"x\" or \"y\"")
 		}
 		xb, err := b64uRaw.DecodeString(jwk.X)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"x\": %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"x\": %v", err)
 		}
 		yb, err := b64uRaw.DecodeString(jwk.Y)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"y\": %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: bad EC coordinate \"y\": %v", err)
 		}
 		// The uncompressed point 0x04 || x || y, each coordinate left-padded
 		// to the curve's size; ParseUncompressedPublicKey checks the range
@@ -300,7 +300,7 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		size := coordBytes(curve.Params().BitSize)
 		xb, yb = bytes.TrimLeft(xb, "\x00"), bytes.TrimLeft(yb, "\x00")
 		if len(xb) > size || len(yb) > size {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: overflowing coordinate")
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: overflowing coordinate")
 		}
 		point := make([]byte, 1+2*size)
 		point[0] = 4
@@ -308,23 +308,23 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 		copy(point[1+2*size-len(yb):], yb)
 		ecPub, err := ecdsa.ParseUncompressedPublicKey(curve, point)
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)
 		}
 		pub = ecPub
 	default:
-		return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: unsupported key type %q (want \"RSA\" or \"EC\")", jwk.Kty)
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: unsupported key type %q (want \"RSA\" or \"EC\")", jwk.Kty)
 	}
 	der, err := x509.MarshalPKIXPublicKey(pub)
 	if err != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: %v", err)
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: %v", err)
 	}
 	// Round-trip the DER to validate the key (rejects an off-curve EC point,
 	// which MarshalPKIXPublicKey does not check but ParsePKIXPublicKey does).
 	if _, err := x509.ParsePKIXPublicKey(der); err != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)
+		return runtime.Null(), dataerr.New("crypto", "crypto.jwkToPem: invalid public key: %v", err)
 	}
 	out := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // ----- CSR (PKCS#10) -----
@@ -333,23 +333,23 @@ func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 // PKCS#10 certificate-signing request for `domains` (as subject-alt DNS names,
 // the first also the common name), signed with the private key. ACME's finalize
 // step wants base64url of this DER.
-func csrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 2 || args[0].Kind != interpreter.KindBytes || args[1].Kind != interpreter.KindList {
-		return interpreter.Null(), fmt.Errorf("crypto.csr expects (private PEM bytes, list of domain strings)")
+func csrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 2 || args[0].Kind != runtime.KindBytes || args[1].Kind != runtime.KindList {
+		return runtime.Null(), fmt.Errorf("crypto.csr expects (private PEM bytes, list of domain strings)")
 	}
 	domains := make([]string, 0, len(args[1].List()))
 	for _, d := range args[1].List() {
-		if d.Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("crypto.csr: every domain must be a string")
+		if d.Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("crypto.csr: every domain must be a string")
 		}
 		domains = append(domains, d.Str())
 	}
 	if len(domains) == 0 {
-		return interpreter.Null(), fmt.Errorf("crypto.csr: need at least one domain")
+		return runtime.Null(), fmt.Errorf("crypto.csr: need at least one domain")
 	}
 	signer, err := parseAnyPrivate("csr", args[0].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tmpl := &x509.CertificateRequest{
 		Subject:  pkix.Name{CommonName: domains[0]},
@@ -357,7 +357,7 @@ func csrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Valu
 	}
 	der, err := x509.CreateCertificateRequest(crand.Reader, tmpl, signer)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.csr: %v", err)
+		return runtime.Null(), fmt.Errorf("crypto.csr: %v", err)
 	}
-	return interpreter.BytesVal(der), nil
+	return runtime.BytesVal(der), nil
 }

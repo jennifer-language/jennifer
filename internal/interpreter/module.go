@@ -8,6 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
+
+	"jennifer-lang.dev/jennifer/internal/runtime"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/module"
@@ -35,6 +38,12 @@ type moduleReg struct {
 	// whole recursion, so stack and resolved need no lock of their own. A
 	// module's own imports run inside its holder's load (Interpreter.loading).
 	loadMu sync.Mutex
+	// active is the load holding loadMu (nil when none), written under it.
+	// The chains running that load's constant initialisers, and every task
+	// they spawn, carry it (CallChain.initOf): a plugin.load on one of them
+	// while the load runs would wait for loadMu, which its own load holds
+	// until the initialiser returns, so it is refused instead.
+	active *loadToken
 	// cacheMu guards cache against moduleByPath and the plugin library, which
 	// read it from any task while a plugin.load may be adding to it.
 	cacheMu sync.RWMutex
@@ -71,7 +80,7 @@ func (m *loadedModule) isOwnStruct(name string) bool {
 	// single bare (empty-NS, empty-path) identity shared program-wide, so it is
 	// never a module's *declared* struct and never takes the module's identity:
 	// a module's Error binds to an entry-program `as Error` parameter.
-	if name == canonicalErrorStructName {
+	if name == runtime.ErrorStructName {
 		return false
 	}
 	if _, ok := m.interp.structs[name]; ok {
@@ -165,7 +174,7 @@ func (i *Interpreter) loadModuleImports(prog *parser.Program) error {
 	if i.modReg == nil {
 		mi := prog.ModuleImports[0]
 		file, line, col := posFor(mi)
-		return &runtimeError{Msg: "module imports are not enabled in this context (run a program file)", File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: "module imports are not enabled in this context (run a program file)", File: file, Line: line, Col: col}
 	}
 	for _, mi := range prog.ModuleImports {
 		m, err := i.loadModule(mi.Path, mi)
@@ -197,7 +206,7 @@ func moduleStem(importPath string) string {
 func (i *Interpreter) bindModuleAlias(alias string, m *loadedModule, at parser.Node) error {
 	if _, taken := i.nsPrefixes[alias]; taken {
 		file, line, col := posFor(at)
-		return &runtimeError{Msg: fmt.Sprintf("module alias %q collides with an imported library namespace; import the module `as` a different name", alias), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("module alias %q collides with an imported library namespace; import the module `as` a different name", alias), File: file, Line: line, Col: col}
 	}
 	if i.moduleAliases == nil {
 		i.moduleAliases = map[string]*loadedModule{}
@@ -212,7 +221,7 @@ func (i *Interpreter) bindModuleAlias(alias string, m *loadedModule, at parser.N
 			return nil
 		}
 		file, line, col := posFor(at)
-		return &runtimeError{Msg: fmt.Sprintf("module alias %q is already bound; import the module `as` a different name", alias), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("module alias %q is already bound; import the module `as` a different name", alias), File: file, Line: line, Col: col}
 	}
 	i.moduleAliases[alias] = m
 	return nil
@@ -225,9 +234,9 @@ func (i *Interpreter) bindModuleAlias(alias string, m *loadedModule, at parser.N
 // module's types carry the module's (stem, path) identity on both sides of
 // the boundary; this only names the offender once a module call's argument
 // check has failed (moduleArgError).
-func findImpostorStruct(v Value, m *loadedModule) (Value, bool) {
+func findImpostorStruct(v runtime.Value, m *loadedModule) (runtime.Value, bool) {
 	switch v.Kind {
-	case KindStruct:
+	case runtime.KindStruct:
 		// A struct carrying a foreign identity - e.g. a `net.Conn` field named
 		// "Conn" nested in a genuine module struct - is not an impostor.
 		if m.isOwnStruct(v.StructName()) && v.StructNS() == "" && v.ModPath() == "" {
@@ -238,7 +247,7 @@ func findImpostorStruct(v Value, m *loadedModule) (Value, bool) {
 				return imp, true
 			}
 		}
-	case KindEnum:
+	case runtime.KindEnum:
 		// An enum impostor is a bare enum whose type name is module-owned - the
 		// enum analogue of the struct case above.
 		if m.isOwnStruct(v.StructName()) && v.StructNS() == "" && v.ModPath() == "" {
@@ -249,18 +258,18 @@ func findImpostorStruct(v Value, m *loadedModule) (Value, bool) {
 				return imp, true
 			}
 		}
-	case KindList:
+	case runtime.KindList:
 		if primitiveType(v.ElemTyp()) {
-			return Value{}, false // typed elements of a primitive kind hold no struct
+			return runtime.Value{}, false // typed elements of a primitive kind hold no struct
 		}
 		for _, e := range v.List() {
 			if imp, found := findImpostorStruct(e, m); found {
 				return imp, true
 			}
 		}
-	case KindMap:
+	case runtime.KindMap:
 		if primitiveType(v.KeyTyp()) && primitiveType(v.ValTyp()) {
-			return Value{}, false
+			return runtime.Value{}, false
 		}
 		for _, e := range v.Map() {
 			if imp, found := findImpostorStruct(e.Key, m); found {
@@ -271,7 +280,7 @@ func findImpostorStruct(v Value, m *loadedModule) (Value, bool) {
 			}
 		}
 	}
-	return Value{}, false
+	return runtime.Value{}, false
 }
 
 // callModuleMethod dispatches `alias.method(args)` into the loaded module's
@@ -280,14 +289,14 @@ func findImpostorStruct(v Value, m *loadedModule) (Value, bool) {
 // CallByNameWith). Arity / type mismatches are repositioned at the consumer's
 // call site; a runtime error, `throw`, or `exit` from the module body
 // propagates unchanged so `try`/`catch` and exit codes keep working.
-func (i *Interpreter) callModuleMethod(m *loadedModule, c *parser.QualifiedCallExpr, env *Environment) (Value, error) {
+func (i *Interpreter) callModuleMethod(m *loadedModule, c *parser.QualifiedCallExpr, env *Environment) (runtime.Value, error) {
 	file, line, col := posFor(c)
 	md, ok := m.interp.methods[c.Callee]
 	if !ok {
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("module %q has no function %q", c.Prefix, c.Callee), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("module %q has no function %q", c.Prefix, c.Callee), File: file, Line: line, Col: col}
 	}
 	if !m.exports[c.Callee] {
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Callee, c.Callee, c.Prefix), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Callee, c.Callee, c.Prefix), File: file, Line: line, Col: col}
 	}
 	return i.dispatchModuleMethod(m, md, c, env)
 }
@@ -315,11 +324,11 @@ type moduleMethodTarget struct {
 // against the module's own interpreter. The binding mirrors
 // callMethodWithDepthRoot, which serves the paths that arrive with an argument
 // slice (a func value from another module, meta.call, meta.callMain).
-func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCallExpr, env *Environment) (Value, error) {
+func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCallExpr, env *Environment) (runtime.Value, error) {
 	callee := m.interp
 	if len(c.Args) != len(md.Params) {
 		mf, ml, mc := posFor(md)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Msg:  fmt.Sprintf("function %q takes %d parameter(s), got %d", md.Name, len(md.Params), len(c.Args)),
 			File: mf, Line: ml, Col: mc,
 		}
@@ -333,13 +342,13 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		env.depth.n--
 		if err != nil {
 			releaseBlockEnv(callFrame)
-			return Value{}, err
+			return runtime.Value{}, err
 		}
 		if !v.MatchesDeclared(p.Type) {
 			releaseBlockEnv(callFrame)
-			return Value{}, moduleArgError(m, md, c, idx, v, p)
+			return runtime.Value{}, moduleArgError(m, md, c, idx, v, p)
 		}
-		var bound Value
+		var bound runtime.Value
 		if c.MoveArg == idx+1 {
 			bound = stampDeclaredType(v, p.Type) // taken by move: no copy
 		} else {
@@ -351,13 +360,13 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 				callee.accountCopy(callFrame, bound)
 				callee.recordParamCopy(v, p)
 				if b := env.allocBudget(); b != nil {
-					b.add(copyBytes(bound))
+					b.Add(copyBytes(bound))
 				}
 			}
 		}
 		if err := callFrame.DefineAt(idx, p.Name, bound, p.Type, false); err != nil {
 			releaseBlockEnv(callFrame)
-			return Value{}, &runtimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), Line: p.Line, Col: p.Col}
 		}
 	}
 	// Thread the consumer's call-depth counter across the boundary so a chain
@@ -378,7 +387,7 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		dc.n--
 		releaseBlockEnv(callFrame)
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{
+		return runtime.Value{}, &runtime.RuntimeError{
 			Kind: "limit",
 			Msg:  fmt.Sprintf("call stack too deep: exceeded the depth limit of %d nested calls, blocks, and expressions (possible infinite recursion)", limits.MaxCallDepth),
 			File: file, Line: line, Col: col,
@@ -388,24 +397,24 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		dc.n--
 		releaseBlockEnv(callFrame)
 		err.File, err.Line, err.Col = posFor(c)
-		return Value{}, err
+		return runtime.Value{}, err
 	}
 	res, err := callee.execBlock(md.Body, callFrame)
 	dc.n--
 	releaseBlockEnv(callFrame)
 	if err != nil {
 		switch err.(type) {
-		case *ErrorSignal, *runtimeError, *ExitSignal:
+		case *runtime.ErrorSignal, *runtime.RuntimeError, *runtime.ExitSignal:
 			// A thrown value (whose module structs already carry the identity
 			// the consumer's catch names) or a positioned / control-flow error.
-			return Value{}, err
+			return runtime.Value{}, err
 		default:
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 		}
 	}
 	if res.hasBreak || res.hasContinue {
-		return Value{}, unhandledLoopFlowError(res)
+		return runtime.Value{}, unhandledLoopFlowError(res)
 	}
 	if res.hasReturn {
 		return takeReturn(dc), nil
@@ -419,16 +428,16 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 // the module wants its `Point`), the message says so at the call site; any
 // other mismatch names the parameter's type at its declaration, as the other
 // call paths do.
-func moduleArgError(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCallExpr, idx int, v Value, p parser.Param) error {
+func moduleArgError(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCallExpr, idx int, v runtime.Value, p parser.Param) error {
 	if imp, found := findImpostorStruct(v, m); found {
 		what := "struct"
-		if imp.Kind == KindEnum {
+		if imp.Kind == runtime.KindEnum {
 			what = "enum"
 		}
 		file, line, col := posFor(c)
-		return &runtimeError{Msg: fmt.Sprintf("argument %d to %s.%s: %s %q is not %s.%s (a consumer-defined %s cannot impersonate a module %s)", idx+1, m.ns, c.Callee, what, imp.StructName(), m.ns, imp.StructName(), what, what), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("argument %d to %s.%s: %s %q is not %s.%s (a consumer-defined %s cannot impersonate a module %s)", idx+1, m.ns, c.Callee, what, imp.StructName(), m.ns, imp.StructName(), what, what), File: file, Line: line, Col: col}
 	}
-	return &runtimeError{
+	return &runtime.RuntimeError{
 		Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, md.Name, p.Type, v.Kind),
 		File: p.File, Line: p.Line, Col: p.Col,
 	}
@@ -443,10 +452,10 @@ func moduleArgError(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCa
 func (i *Interpreter) stampModuleStructType(t *parser.Type, mod *loadedModule, at parser.Node) error {
 	file, line, col := posFor(at)
 	if !mod.isOwnStruct(t.StructName) {
-		return &runtimeError{Msg: fmt.Sprintf("module %q has no struct %q", t.StructNS, t.StructName), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("module %q has no struct %q", t.StructNS, t.StructName), File: file, Line: line, Col: col}
 	}
 	if !mod.exports[t.StructName] {
-		return &runtimeError{Msg: fmt.Sprintf("%s.%s: struct %q is not exported from module %q", t.StructNS, t.StructName, t.StructName, t.StructNS), File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: fmt.Sprintf("%s.%s: struct %q is not exported from module %q", t.StructNS, t.StructName, t.StructName, t.StructNS), File: file, Line: line, Col: col}
 	}
 	t.StructNS = mod.ns
 	t.ModPath = mod.path
@@ -546,11 +555,11 @@ func (i *Interpreter) resolveDeclaredStructNS(t *parser.Type, at parser.Node) er
 			canonical, err := i.resolveNamespacePrefix(t.StructNS)
 			if err != nil {
 				file, line, col := posFor(at)
-				return &runtimeError{Msg: err.Error(), File: file, Line: line, Col: col}
+				return &runtime.RuntimeError{Msg: err.Error(), File: file, Line: line, Col: col}
 			}
 			if _, ok := i.NSStructs[nsKey{NS: canonical, Name: t.StructName}]; !ok {
 				file, line, col := posFor(at)
-				return &runtimeError{Msg: fmt.Sprintf("unknown struct type %s.%s", t.StructNS, t.StructName), File: file, Line: line, Col: col}
+				return &runtime.RuntimeError{Msg: fmt.Sprintf("unknown struct type %s.%s", t.StructNS, t.StructName), File: file, Line: line, Col: col}
 			}
 			t.StructNS = canonical
 		} else {
@@ -558,14 +567,14 @@ func (i *Interpreter) resolveDeclaredStructNS(t *parser.Type, at parser.Node) er
 			_, isEnum := i.enums[t.StructName]
 			if !isStruct && !isEnum {
 				file, line, col := posFor(at)
-				return &runtimeError{Msg: fmt.Sprintf("unknown struct type %q", t.StructName), File: file, Line: line, Col: col}
+				return &runtime.RuntimeError{Msg: fmt.Sprintf("unknown struct type %q", t.StructName), File: file, Line: line, Col: col}
 			}
 			// A bare name inside a module names one of the module's own types:
 			// stamp the module's (stem, path) identity, the one its importers
 			// use, so a value of it is the same type on both sides of the
 			// boundary. Error keeps its single program-wide bare identity. In
 			// the entry program both are empty and the type stays bare.
-			if t.StructName != canonicalErrorStructName {
+			if t.StructName != runtime.ErrorStructName {
 				t.StructNS, t.ModPath = i.ownTypeIdentity()
 			}
 		}
@@ -868,24 +877,24 @@ func (i *Interpreter) moduleByPath(path string) *loadedModule {
 
 // moduleConst reads `alias.NAME`, a constant declared at the module's top
 // level, from the loaded module's global scope.
-func (i *Interpreter) moduleConst(m *loadedModule, c *parser.QualifiedConstRefExpr) (Value, error) {
+func (i *Interpreter) moduleConst(m *loadedModule, c *parser.QualifiedConstRefExpr) (runtime.Value, error) {
 	b, err := m.interp.global.GetBinding(c.Name)
 	if md, isFn := m.interp.methods[c.Name]; isFn && (err != nil || !b.IsConst) {
 		// An exported module function without `(` is the function as a value,
 		// running in its module (M30.20).
 		if !m.exports[c.Name] {
 			file, line, col := posFor(c)
-			return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Name, c.Name, c.Prefix), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Name, c.Name, c.Prefix), File: file, Line: line, Col: col}
 		}
-		return FuncValIn(md, m.interp), nil
+		return runtime.FuncValIn(md, m.interp), nil
 	}
 	if err != nil || !b.IsConst {
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("module %q has no constant %q", c.Prefix, c.Name), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("module %q has no constant %q", c.Prefix, c.Name), File: file, Line: line, Col: col}
 	}
 	if !m.exports[c.Name] {
 		file, line, col := posFor(c)
-		return Value{}, &runtimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Name, c.Name, c.Prefix), File: file, Line: line, Col: col}
+		return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("%s.%s: %q is not exported from module %q", c.Prefix, c.Name, c.Name, c.Prefix), File: file, Line: line, Col: col}
 	}
 	return b.Value, nil
 }
@@ -909,7 +918,7 @@ func checkModuleDeclarationsOnly(prog *parser.Program) error {
 		if d, ok := s.(*parser.DefineStmt); ok && !d.IsConst {
 			msg = "mutable `def` is not allowed at a module's top level (a module holds no mutable state); use `def const` for a module constant"
 		}
-		return &runtimeError{Msg: msg, File: file, Line: line, Col: col}
+		return &runtime.RuntimeError{Msg: msg, File: file, Line: line, Col: col}
 	}
 	return nil
 }
@@ -957,7 +966,7 @@ func checkReferentialClosure(prog *parser.Program, exports map[string]bool) erro
 		}
 		for _, f := range s.Fields {
 			if bad := privateStructIn(f.Type); bad != "" {
-				return &runtimeError{Msg: fmt.Sprintf("exported struct %q exposes private struct %q through field %q; `export` %q too, or drop the field", s.Name, bad, f.Name, bad), File: f.File, Line: f.Line, Col: f.Col}
+				return &runtime.RuntimeError{Msg: fmt.Sprintf("exported struct %q exposes private struct %q through field %q; `export` %q too, or drop the field", s.Name, bad, f.Name, bad), File: f.File, Line: f.Line, Col: f.Col}
 			}
 		}
 	}
@@ -967,7 +976,7 @@ func checkReferentialClosure(prog *parser.Program, exports map[string]bool) erro
 		}
 		for _, p := range m.Params {
 			if bad := privateStructIn(p.Type); bad != "" {
-				return &runtimeError{Msg: fmt.Sprintf("exported func %q takes private struct %q as parameter %q; `export` %q too", m.Name, bad, p.Name, bad), File: p.File, Line: p.Line, Col: p.Col}
+				return &runtime.RuntimeError{Msg: fmt.Sprintf("exported func %q takes private struct %q as parameter %q; `export` %q too", m.Name, bad, p.Name, bad), File: p.File, Line: p.Line, Col: p.Col}
 			}
 		}
 	}
@@ -982,28 +991,49 @@ func rejectExportInScript(prog *parser.Program) error {
 	for _, m := range prog.Methods {
 		if m.Exported {
 			file, line, col := posFor(m)
-			return &runtimeError{Msg: msg, File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: msg, File: file, Line: line, Col: col}
 		}
 	}
 	for _, s := range prog.Structs {
 		if s.Exported {
 			file, line, col := posFor(s)
-			return &runtimeError{Msg: msg, File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: msg, File: file, Line: line, Col: col}
 		}
 	}
 	for _, e := range prog.Enums {
 		if e.Exported {
 			file, line, col := posFor(e)
-			return &runtimeError{Msg: msg, File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: msg, File: file, Line: line, Col: col}
 		}
 	}
 	for _, st := range prog.TopLevel {
 		if d, ok := st.(*parser.DefineStmt); ok && d.Exported {
 			file, line, col := posFor(d)
-			return &runtimeError{Msg: msg, File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: msg, File: file, Line: line, Col: col}
 		}
 	}
 	return nil
+}
+
+// loadToken is one outermost load; done is set when it releases loadMu.
+type loadToken struct {
+	done atomic.Bool
+}
+
+// running reports whether the load t is still in progress.
+func (t *loadToken) running() bool { return t != nil && !t.done.Load() }
+
+// beginLoad takes loadMu for an outermost load and returns the function that
+// ends it.
+func (reg *moduleReg) beginLoad() (end func()) {
+	reg.loadMu.Lock()
+	t := &loadToken{}
+	reg.active = t
+	return func() {
+		t.done.Store(true)
+		reg.active = nil
+		reg.loadMu.Unlock()
+	}
 }
 
 // loadModule resolves importPath (relative to this interpreter's base dir,
@@ -1015,8 +1045,7 @@ func (i *Interpreter) loadModule(importPath string, at parser.Node) (*loadedModu
 	// A module's own imports load inside the load of that module, whose
 	// outermost caller holds loadMu already.
 	if !i.loading {
-		reg.loadMu.Lock()
-		defer reg.loadMu.Unlock()
+		defer reg.beginLoad()()
 	}
 	return i.loadModuleLocked(importPath, at)
 }
@@ -1037,7 +1066,7 @@ func (i *Interpreter) loadModuleLocked(importPath string, at parser.Node) (*load
 	}
 	if rr.err != nil {
 		file, line, col := posFor(at)
-		return nil, &runtimeError{Msg: rr.err.Error(), File: file, Line: line, Col: col}
+		return nil, &runtime.RuntimeError{Msg: rr.err.Error(), File: file, Line: line, Col: col}
 	}
 	canonical := rr.canonical
 
@@ -1046,7 +1075,7 @@ func (i *Interpreter) loadModuleLocked(importPath string, at parser.Node) (*load
 		if p == canonical {
 			file, line, col := posFor(at)
 			chain := strings.Join(append(append([]string{}, reg.stack...), canonical), " -> ")
-			return nil, &runtimeError{Msg: "module cycle: " + chain, File: file, Line: line, Col: col}
+			return nil, &runtime.RuntimeError{Msg: "module cycle: " + chain, File: file, Line: line, Col: col}
 		}
 	}
 

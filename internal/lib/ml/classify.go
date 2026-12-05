@@ -8,8 +8,8 @@ import (
 	"math"
 	"sort"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // --- k-nearest-neighbours (classifier) ---
@@ -106,32 +106,32 @@ func (m *knnModel) nearest(x []float64) []neighbour {
 	return h
 }
 
-func kNNFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kNNFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return fitKNN("kNN", args, false)
 }
-func kNNRegressorFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kNNRegressorFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return fitKNN("kNNRegressor", args, true)
 }
 
-func fitKNN(name string, args []interpreter.Value, regress bool) (interpreter.Value, error) {
+func fitKNN(name string, args []runtime.Value, regress bool) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, k), got %d", name, len(args))
+		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, k), got %d", name, len(args))
 	}
 	x, y, err := fitData(name, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if !regress {
 		if err := classLabels(name, y); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	}
-	if args[2].Kind != interpreter.KindInt || args[2].Int() < 1 {
-		return interpreter.Null(), fmt.Errorf("ml.%s: k must be a positive int", name)
+	if args[2].Kind != runtime.KindInt || args[2].Int() < 1 {
+		return runtime.Null(), fmt.Errorf("ml.%s: k must be a positive int", name)
 	}
 	// int64 compare before narrowing (32-bit int safety).
 	if args[2].Int() > int64(len(x)) {
-		return interpreter.Null(), fmt.Errorf("ml.%s: k=%d exceeds the %d training rows", name, args[2].Int(), len(x))
+		return runtime.Null(), fmt.Errorf("ml.%s: k=%d exceeds the %d training rows", name, args[2].Int(), len(x))
 	}
 	k := int(args[2].Int())
 	return storeModel(&knnModel{x: x, y: y, k: k, nf: len(x[0]), regress: regress}), nil
@@ -165,16 +165,16 @@ func (m *naiveBayesModel) predictOne(x []float64) float64 {
 	return best
 }
 
-func naiveBayesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func naiveBayesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.naiveBayes expects 2 arguments (X, y), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.naiveBayes expects 2 arguments (X, y), got %d", len(args))
 	}
 	x, y, err := fitData("naiveBayes", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := classLabels("naiveBayes", y); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	classes := uniqueSorted(y)
 	nf := len(x[0])
@@ -281,14 +281,14 @@ func sigmoid(z float64) float64 {
 
 // fitBinaryLogistic runs batch gradient descent on the log-loss for 0/1 targets,
 // returning the weights and bias (or an error if it diverges).
-func fitBinaryLogistic(x [][]float64, t []float64, lr float64, epochs int, ts *interpreter.TaskState) ([]float64, float64, error) {
+func fitBinaryLogistic(x [][]float64, t []float64, lr float64, epochs int, ts *runtime.TaskState) ([]float64, float64, error) {
 	nf := len(x[0])
 	w := make([]float64, nf)
 	b := 0.0
 	n := float64(len(x))
 	for e := 0; e < epochs; e++ {
 		if cancelled(ts) {
-			return nil, 0, interpreter.ErrTaskCancelled()
+			return nil, 0, runtime.ErrTaskCancelled()
 		}
 		gw := make([]float64, nf)
 		gb := 0.0
@@ -325,62 +325,62 @@ const (
 // logisticRegressionFn fits with the default learning rate and epochs;
 // logisticRegressionWithFn takes them as options. The trailing (X, y, lr
 // [, epochs]) arguments are refused, naming the options form.
-func logisticRegressionFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func logisticRegressionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) == 3 || len(args) == 4 {
-		return interpreter.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d; for a learning rate or epoch count, write ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate: ..., epochs: ...})", len(args))
+		return runtime.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d; for a learning rate or epoch count, write ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate: ..., epochs: ...})", len(args))
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.logisticRegression expects 2 arguments (X, y), got %d", len(args))
 	}
 	x, y, err := fitData("logisticRegression", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := classLabels("logisticRegression", y); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return fitLogistic("logisticRegression", x, y, defaultLearningRate, defaultEpochs, ctx.Cancel)
 }
 
 // logisticRegressionWithFn implements
 // `ml.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate, epochs})`.
-func logisticRegressionWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func logisticRegressionWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const name = "logisticRegressionWith"
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.LogisticOptions), got %d", name, len(args))
+		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, y, ml.LogisticOptions), got %d", name, len(args))
 	}
 	o, err := options(name, args[2], "LogisticOptions")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	lr, err := o.float("learningRate", defaultLearningRate)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	epochs, err := o.count("epochs", defaultEpochs, maxLogisticEpochs)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, y, err := fitData(name, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := classLabels(name, y); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return fitLogistic(name, x, y, lr, epochs, ctx.Cancel)
 }
 
 // fitLogistic trains binary or one-vs-rest logistic regression.
-func fitLogistic(name string, x [][]float64, y []float64, lr float64, epochs int, ts *interpreter.TaskState) (interpreter.Value, error) {
+func fitLogistic(name string, x [][]float64, y []float64, lr float64, epochs int, ts *runtime.TaskState) (runtime.Value, error) {
 	classes := uniqueSorted(y)
 	if len(classes) < 2 {
-		return interpreter.Null(), fmt.Errorf("ml.%s: need at least 2 classes, got %d", name, len(classes))
+		return runtime.Null(), fmt.Errorf("ml.%s: need at least 2 classes, got %d", name, len(classes))
 	}
 	// One-vs-rest trains one classifier per class; an unbounded class count
 	// (e.g. continuous y mistaken for labels) would train that many models.
 	if len(classes) > maxClasses {
-		return interpreter.Null(), limits.Capf("ml.%s: %d distinct labels exceed the %d-class limit (is y continuous? use a regressor)", name, len(classes), maxClasses)
+		return runtime.Null(), limits.Capf("ml.%s: %d distinct labels exceed the %d-class limit (is y continuous? use a regressor)", name, len(classes), maxClasses)
 	}
 	nf := len(x[0])
 	if len(classes) == 2 {
@@ -394,9 +394,9 @@ func fitLogistic(name string, x [][]float64, y []float64, lr float64, epochs int
 		w, b, err := fitBinaryLogistic(x, t, lr, epochs, ts)
 		if err != nil {
 			if cancelled(ts) {
-				return interpreter.Null(), err // kind "cancelled", as task.cancel raises it
+				return runtime.Null(), err // kind "cancelled", as task.cancel raises it
 			}
-			return interpreter.Null(), fmt.Errorf("ml.%s: %v", name, err)
+			return runtime.Null(), fmt.Errorf("ml.%s: %v", name, err)
 		}
 		return storeModel(&logisticModel{classes: [2]float64{classes[0], classes[1]}, w: w, b: b, nf: nf}), nil
 	}
@@ -413,9 +413,9 @@ func fitLogistic(name string, x [][]float64, y []float64, lr float64, epochs int
 		w, b, err := fitBinaryLogistic(x, t, lr, epochs, ts)
 		if err != nil {
 			if cancelled(ts) {
-				return interpreter.Null(), err // kind "cancelled", as task.cancel raises it
+				return runtime.Null(), err // kind "cancelled", as task.cancel raises it
 			}
-			return interpreter.Null(), fmt.Errorf("ml.%s: %v", name, err)
+			return runtime.Null(), fmt.Errorf("ml.%s: %v", name, err)
 		}
 		ws[c], bs[c] = w, b
 	}
@@ -432,31 +432,69 @@ func mean(fs []float64) float64 {
 		return math.NaN()
 	}
 	constant := true
-	s := 0.0
 	for _, f := range fs {
-		s += f
 		constant = constant && f == fs[0]
 	}
 	if constant {
 		return fs[0]
 	}
+	m := correctedMean(fs, 1)
+	if math.IsInf(m, 0) || math.IsNaN(m) {
+		// The sum or a residual left the float range, though the mean of
+		// finite values is representable: scale by the largest magnitude, as
+		// linalg's l2 does (stats' meanOf). k = 1 above keeps ordinary results unchanged.
+		if k := maxAbs(fs); k > 0 && !math.IsInf(k, 0) && !math.IsNaN(k) {
+			return correctedMean(fs, k) * k
+		}
+	}
+	return m
+}
+
+// correctedMean is the mean of fs/k, corrected by one pass over the residuals.
+func correctedMean(fs []float64, k float64) float64 {
 	n := float64(len(fs))
+	s := 0.0
+	for _, f := range fs {
+		s += f / k
+	}
 	m := s / n
 	r := 0.0
 	for _, f := range fs {
-		r += f - m
+		r += f/k - m
 	}
 	return m + r/n
 }
 
+// maxAbs is the largest magnitude in fs (NaN if one is NaN).
+func maxAbs(fs []float64) float64 {
+	k := 0.0
+	for _, f := range fs {
+		k = math.Max(k, math.Abs(f))
+	}
+	return k
+}
+
+// popVar is the population variance. Squares past the float range are
+// summed scaled by the largest magnitude (stats' sqDev).
 func popVar(fs []float64) float64 {
 	m := mean(fs)
+	n := float64(len(fs))
 	s := 0.0
 	for _, f := range fs {
 		d := f - m
 		s += d * d
 	}
-	return s / float64(len(fs))
+	if math.IsInf(s, 0) {
+		if k := maxAbs(fs); k > 0 && !math.IsInf(k, 0) && !math.IsNaN(k) {
+			t := 0.0
+			for _, f := range fs {
+				d := f/k - m/k
+				t += d * d
+			}
+			return t / n * k * k
+		}
+	}
+	return s / n
 }
 
 // uniqueSorted returns the distinct values of y in ascending order.

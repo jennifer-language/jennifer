@@ -26,9 +26,9 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`images.`) and the `use` name.
@@ -52,7 +52,7 @@ const maxPixels = limits.MaxAllocBytes / 4
 // defaultJPEGQuality matches what most tools default to.
 const defaultJPEGQuality = 90
 
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // imageValue is the native payload of an images.Image. img always has
 // Stride == 4*width and origin (0, 0). gray records that every pixel has
@@ -62,7 +62,7 @@ type imageValue struct {
 	gray bool
 }
 
-func (v *imageValue) EqualNative(other interpreter.NativeObject) bool {
+func (v *imageValue) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*imageValue)
 	if !ok {
 		return false
@@ -75,7 +75,7 @@ func (v *imageValue) DisplayNative() string {
 }
 
 // Install registers the images surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, "Image", nil)
 	// An uninitialised `def m as images.Image;` is a 1x1 transparent pixel, so
 	// every accessor works on it.
@@ -91,9 +91,9 @@ func Install(in *interpreter.Interpreter) {
 		intField("width"), intField("height"),
 	})
 
-	reg := func(name string, fn interpreter.Builtin) { in.RegisterNamespaced(LibraryName, name, fn) }
+	reg := func(name string, fn runtime.Builtin) { in.RegisterNamespaced(LibraryName, name, fn) }
 	// regOwned registers a builtin whose result is private to the caller (M30.6).
-	regOwned := func(name string, fn interpreter.Builtin) { in.RegisterNamespacedOwned(LibraryName, name, fn) }
+	regOwned := func(name string, fn runtime.Builtin) { in.RegisterNamespacedOwned(LibraryName, name, fn) }
 	reg("decode", decodeFn)
 	// The pixel cap of decodeWith: 0 is the default, math.MAX_INT none.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []parser.StructField{intField("maxPixels")})
@@ -105,19 +105,19 @@ func Install(in *interpreter.Interpreter) {
 	regOwned("pixels", pixelsFn)
 	regOwned("colorPixels", colorPixelsFn)
 	regOwned("alphaPixels", alphaPixelsFn)
-	reg("width", func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+	reg("width", func(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		m, err := oneImage("images.width", args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.IntVal(int64(m.img.Rect.Dx())), nil
+		return runtime.IntVal(int64(m.img.Rect.Dx())), nil
 	})
-	reg("height", func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+	reg("height", func(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		m, err := oneImage("images.height", args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.IntVal(int64(m.img.Rect.Dy())), nil
+		return runtime.IntVal(int64(m.img.Rect.Dy())), nil
 	})
 	regOwned("pixel", pixelFn)
 	regOwned("rgb", rgbFn)
@@ -137,7 +137,7 @@ func Install(in *interpreter.Interpreter) {
 // --- argument helpers -------------------------------------------------------
 
 func wrap(img *image.NRGBA, gray bool) Value {
-	return interpreter.NativeObjectVal(LibraryName, "Image", &imageValue{img: img, gray: gray})
+	return runtime.NativeObjectVal(LibraryName, "Image", &imageValue{img: img, gray: gray})
 }
 
 func imageArg(fn string, v Value, what string) (*imageValue, error) {
@@ -156,14 +156,14 @@ func oneImage(fn string, args []Value) (*imageValue, error) {
 }
 
 func describe(v Value) string {
-	if v.Kind == interpreter.KindObject || v.Kind == interpreter.KindStruct {
+	if v.Kind == runtime.KindObject || v.Kind == runtime.KindStruct {
 		return v.StructNS() + "." + v.StructName()
 	}
 	return v.Kind.String()
 }
 
 func intArg(fn string, v Value, what string) (int, error) {
-	if v.Kind != interpreter.KindInt {
+	if v.Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fn, what, describe(v))
 	}
 	// On a 32-bit int (jennifer-tiny) a value past the int range would
@@ -175,7 +175,7 @@ func intArg(fn string, v Value, what string) (int, error) {
 }
 
 func stringArg(fn string, v Value, what string) (string, error) {
-	if v.Kind != interpreter.KindString {
+	if v.Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fn, what, describe(v))
 	}
 	return v.Str(), nil
@@ -183,7 +183,7 @@ func stringArg(fn string, v Value, what string) (string, error) {
 
 // colorArg reads an images.Color; a field outside 0..255 is an error.
 func colorArg(fn string, v Value) (color.NRGBA, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Color" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Color" {
 		return color.NRGBA{}, fmt.Errorf("%s: color must be an images.Color, got %s", fn, describe(v))
 	}
 	var c [4]uint8
@@ -192,7 +192,7 @@ func colorArg(fn string, v Value) (color.NRGBA, error) {
 		if len(f.Name) != 1 || idx < 0 {
 			continue
 		}
-		if f.Value.Kind != interpreter.KindInt || f.Value.Int() < 0 || f.Value.Int() > 255 {
+		if f.Value.Kind != runtime.KindInt || f.Value.Int() < 0 || f.Value.Int() > 255 {
 			return color.NRGBA{}, fmt.Errorf("%s: images.Color.%s must be an int in 0..255", fn, f.Name)
 		}
 		c[idx] = uint8(f.Value.Int())
@@ -201,23 +201,23 @@ func colorArg(fn string, v Value) (color.NRGBA, error) {
 }
 
 func colorVal(c color.NRGBA) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Color", []interpreter.StructField{
-		{Name: "r", Value: interpreter.IntVal(int64(c.R))},
-		{Name: "g", Value: interpreter.IntVal(int64(c.G))},
-		{Name: "b", Value: interpreter.IntVal(int64(c.B))},
-		{Name: "a", Value: interpreter.IntVal(int64(c.A))},
+	return runtime.NamespacedStructVal(LibraryName, "Color", []runtime.StructField{
+		{Name: "r", Value: runtime.IntVal(int64(c.R))},
+		{Name: "g", Value: runtime.IntVal(int64(c.G))},
+		{Name: "b", Value: runtime.IntVal(int64(c.B))},
+		{Name: "a", Value: runtime.IntVal(int64(c.A))},
 	})
 }
 
 // limitErr raises the catchable Error{kind: "limit"} for an oversized canvas.
-func limitErr(ctx interpreter.BuiltinCtx, fn string, w, h int, limit int64) error {
-	return interpreter.RaiseError("limit",
+func limitErr(ctx runtime.BuiltinCtx, fn string, w, h int, limit int64) error {
+	return runtime.RaiseError("limit",
 		fmt.Sprintf("%s: a %dx%d image exceeds the %d-pixel limit", fn, w, h, limit),
 		ctx.File, ctx.Line, ctx.Col)
 }
 
 // newCanvas allocates a w x h image after checking the size against the cap.
-func newCanvas(ctx interpreter.BuiltinCtx, fn string, w, h int) (*image.NRGBA, error) {
+func newCanvas(ctx runtime.BuiltinCtx, fn string, w, h int) (*image.NRGBA, error) {
 	if w < 1 || h < 1 {
 		return nil, fmt.Errorf("%s: width and height must be at least 1, got %dx%d", fn, w, h)
 	}
@@ -232,16 +232,16 @@ func newCanvas(ctx interpreter.BuiltinCtx, fn string, w, h int) (*image.NRGBA, e
 
 // decodeFn implements `images.decode(data) -> images.Image` under the default
 // pixel cap; images.decodeWith sets another.
-func decodeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.decode"
 	if len(args) == 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (data), got 2; for another pixel cap, write images.decodeWith(data, images.DecodeOptions{maxPixels: n})", fn)
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (data), got 2; for another pixel cap, write images.decodeWith(data, images.DecodeOptions{maxPixels: n})", fn)
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (data), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (data), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
 	}
 	return decodeImage(ctx, fn, args[0].Bytes(), int64(maxPixels))
 }
@@ -249,28 +249,28 @@ func decodeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // decodeWithFn implements `images.decodeWith(data, images.DecodeOptions) ->
 // images.Image`: maxPixels 0 is the default cap, a negative value throws,
 // math.MAX_INT decodes without a cap.
-func decodeWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func decodeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.decodeWith"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (data, images.DecodeOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (data, images.DecodeOptions), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
 	}
 	o := args[1]
-	if o.Kind != interpreter.KindStruct || o.StructNS() != LibraryName || o.StructName() != "DecodeOptions" {
-		return interpreter.Null(), fmt.Errorf("%s: options must be an images.DecodeOptions, got %s", fn, describe(o))
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "DecodeOptions" {
+		return runtime.Null(), fmt.Errorf("%s: options must be an images.DecodeOptions, got %s", fn, describe(o))
 	}
 	limit := int64(maxPixels)
 	for _, f := range o.Fields() {
 		if f.Name != "maxPixels" {
 			continue
 		}
-		if f.Value.Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("%s: maxPixels must be int, got %s", fn, describe(f.Value))
+		if f.Value.Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("%s: maxPixels must be int, got %s", fn, describe(f.Value))
 		}
 		if f.Value.Int() < 0 {
-			return interpreter.Null(), fmt.Errorf("%s: maxPixels must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, f.Value.Int())
+			return runtime.Null(), fmt.Errorf("%s: maxPixels must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, f.Value.Int())
 		}
 		if f.Value.Int() > 0 {
 			limit = f.Value.Int()
@@ -281,23 +281,23 @@ func decodeWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // decodeImage decodes data under the pixel cap limit, checked against the
 // header before the pixels are allocated.
-func decodeImage(ctx interpreter.BuiltinCtx, fn string, data []byte, limit int64) (Value, error) {
+func decodeImage(ctx runtime.BuiltinCtx, fn string, data []byte, limit int64) (Value, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if errors.Is(err, image.ErrFormat) {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: not a PNG, JPEG or GIF image", fn)
+		return runtime.Null(), dataerr.New(dataKind, "%s: not a PNG, JPEG or GIF image", fn)
 	}
 	if err != nil {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
+		return runtime.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
 	}
 	if err := checkHeaderSize(fn, cfg); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if int64(cfg.Width)*int64(cfg.Height) > limit {
-		return interpreter.Null(), limitErr(ctx, fn, cfg.Width, cfg.Height, limit)
+		return runtime.Null(), limitErr(ctx, fn, cfg.Width, cfg.Height, limit)
 	}
 	src, format, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
+		return runtime.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
 	}
 	img, gray := toNRGBA(src)
 	if screen := image.Rect(0, 0, cfg.Width, cfg.Height); format == "gif" && src.Bounds() != screen {
@@ -330,55 +330,55 @@ func onScreen(frame *image.NRGBA, at image.Point, screen image.Rectangle) *image
 
 // infoFn implements `images.info(data) -> images.Info`: the format and size
 // from the header alone, without decoding the pixels.
-func infoFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func infoFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.info"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (data), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (data), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[0]))
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(args[0].Bytes()))
 	if errors.Is(err, image.ErrFormat) {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: not a PNG, JPEG or GIF image", fn)
+		return runtime.Null(), dataerr.New(dataKind, "%s: not a PNG, JPEG or GIF image", fn)
 	}
 	if err != nil {
-		return interpreter.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
+		return runtime.Null(), dataerr.New(dataKind, "%s: %v", fn, err)
 	}
 	if err := checkHeaderSize(fn, cfg); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Info", []interpreter.StructField{
-		{Name: "format", Value: interpreter.StringVal(format)},
-		{Name: "width", Value: interpreter.IntVal(int64(cfg.Width))},
-		{Name: "height", Value: interpreter.IntVal(int64(cfg.Height))},
+	return runtime.NamespacedStructVal(LibraryName, "Info", []runtime.StructField{
+		{Name: "format", Value: runtime.StringVal(format)},
+		{Name: "width", Value: runtime.IntVal(int64(cfg.Width))},
+		{Name: "height", Value: runtime.IntVal(int64(cfg.Height))},
 	}), nil
 }
 
 // encodeFn implements `images.encode(format, img[, quality]) -> bytes`.
-func encodeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.encode"
 	if len(args) != 2 && len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 or 3 arguments (format, image[, quality]), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (format, image[, quality]), got %d", fn, len(args))
 	}
 	format, err := stringArg(fn, args[0], "format")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	m, err := imageArg(fn, args[1], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	quality := defaultJPEGQuality
 	if len(args) == 3 {
 		if format != "jpeg" {
-			return interpreter.Null(), fmt.Errorf("%s: quality applies only to \"jpeg\", not %q", fn, format)
+			return runtime.Null(), fmt.Errorf("%s: quality applies only to \"jpeg\", not %q", fn, format)
 		}
 		if quality, err = intArg(fn, args[2], "quality"); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if quality < 1 || quality > 100 {
-			return interpreter.Null(), fmt.Errorf("%s: quality must be in 1..100, got %d", fn, quality)
+			return runtime.Null(), fmt.Errorf("%s: quality must be in 1..100, got %d", fn, quality)
 		}
 	}
 	var buf bytes.Buffer
@@ -401,39 +401,39 @@ func encodeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	case "gif":
 		err = gif.Encode(&buf, m.img, nil)
 	default:
-		return interpreter.Null(), fmt.Errorf("%s: unknown format %q; known: \"png\", \"jpeg\", \"gif\"", fn, format)
+		return runtime.Null(), fmt.Errorf("%s: unknown format %q; known: \"png\", \"jpeg\", \"gif\"", fn, format)
 	}
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
-	return interpreter.BytesVal(buf.Bytes()), nil
+	return runtime.BytesVal(buf.Bytes()), nil
 }
 
 // --- construction and pixel access -------------------------------------------
 
 // createFn implements `images.create(width, height[, color]) -> images.Image`.
-func createFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func createFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.create"
 	if len(args) != 2 && len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 or 3 arguments (width, height[, color]), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (width, height[, color]), got %d", fn, len(args))
 	}
 	w, err := intArg(fn, args[0], "width")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := intArg(fn, args[1], "height")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var c color.NRGBA
 	if len(args) == 3 {
 		if c, err = colorArg(fn, args[2]); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	}
 	img, err := newCanvas(ctx, fn, w, h)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if c != (color.NRGBA{}) {
 		px := [4]uint8{c.R, c.G, c.B, c.A}
@@ -446,28 +446,28 @@ func createFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // fromPixelsFn implements `images.fromPixels(width, height, data)`: data is
 // width*height RGBA quadruples, row by row (the layout `pixels` returns).
-func fromPixelsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fromPixelsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.fromPixels"
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 arguments (width, height, data), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (width, height, data), got %d", fn, len(args))
 	}
 	w, err := intArg(fn, args[0], "width")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := intArg(fn, args[1], "height")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[2].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[2]))
+	if args[2].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: data must be bytes, got %s", fn, describe(args[2]))
 	}
 	img, err := newCanvas(ctx, fn, w, h)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(args[2].Bytes()) != len(img.Pix) {
-		return interpreter.Null(), fmt.Errorf("%s: a %dx%d image needs %d bytes (4 per pixel), got %d",
+		return runtime.Null(), fmt.Errorf("%s: a %dx%d image needs %d bytes (4 per pixel), got %d",
 			fn, w, h, len(img.Pix), len(args[2].Bytes()))
 	}
 	copy(img.Pix, args[2].Bytes())
@@ -476,69 +476,69 @@ func fromPixelsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // pixelsFn implements `images.pixels(img) -> bytes`: RGBA, 4 bytes a pixel,
 // row by row from the top left.
-func pixelsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func pixelsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	m, err := oneImage("images.pixels", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]byte, len(m.img.Pix))
 	copy(out, m.img.Pix)
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // colorPixelsFn implements `images.colorPixels(img) -> bytes`: the RGB bytes,
 // 3 per pixel, alpha dropped (not premultiplied). With alphaPixels it splits an
 // image into the colour and soft-mask streams a PDF embeds, which a loop in
 // Jennifer would do a byte at a time.
-func colorPixelsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func colorPixelsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	m, err := oneImage("images.colorPixels", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pix := m.img.Pix
 	out := make([]byte, 0, len(pix)/4*3)
 	for i := 0; i+3 < len(pix); i += 4 {
 		out = append(out, pix[i], pix[i+1], pix[i+2])
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // alphaPixelsFn implements `images.alphaPixels(img) -> bytes`: the alpha byte
 // of each pixel, row by row.
-func alphaPixelsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func alphaPixelsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	m, err := oneImage("images.alphaPixels", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pix := m.img.Pix
 	out := make([]byte, 0, len(pix)/4)
 	for i := 3; i < len(pix); i += 4 {
 		out = append(out, pix[i])
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // pixelFn implements `images.pixel(img, x, y) -> images.Color`.
-func pixelFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func pixelFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.pixel"
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 arguments (image, x, y), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, x, y), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, err := intArg(fn, args[1], "x")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	y, err := intArg(fn, args[2], "y")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	w, h := m.img.Rect.Dx(), m.img.Rect.Dy()
 	if x < 0 || y < 0 || x >= w || y >= h {
-		return interpreter.Null(), fmt.Errorf("%s: (%d, %d) is outside the %dx%d image", fn, x, y, w, h)
+		return runtime.Null(), fmt.Errorf("%s: (%d, %d) is outside the %dx%d image", fn, x, y, w, h)
 	}
 	return colorVal(m.img.NRGBAAt(x, y)), nil
 }
@@ -562,28 +562,28 @@ func channels(fn string, args []Value, names ...string) ([]uint8, error) {
 }
 
 // rgbFn implements `images.rgb(r, g, b) -> images.Color` (opaque).
-func rgbFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func rgbFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	c, err := channels("images.rgb", args, "r", "g", "b")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return colorVal(color.NRGBA{R: c[0], G: c[1], B: c[2], A: 255}), nil
 }
 
 // hexFn implements `images.hex(s) -> images.Color` for "#rgb", "#rrggbb" and
 // "#rrggbbaa" (a missing alpha is opaque).
-func hexFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func hexFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.hex"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (string), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string), got %d", fn, len(args))
 	}
 	s, err := stringArg(fn, args[0], "argument")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	bad := fmt.Errorf("%s: %q is not a #rgb, #rrggbb or #rrggbbaa color", fn, s)
 	if !strings.HasPrefix(s, "#") {
-		return interpreter.Null(), bad
+		return runtime.Null(), bad
 	}
 	digits := s[1:]
 	if len(digits) == 3 {
@@ -593,14 +593,14 @@ func hexFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		digits += "ff"
 	}
 	if len(digits) != 8 {
-		return interpreter.Null(), bad
+		return runtime.Null(), bad
 	}
 	var c [4]uint8
 	for i := 0; i < 4; i++ {
 		hi, ok1 := hexDigit(digits[2*i])
 		lo, ok2 := hexDigit(digits[2*i+1])
 		if !ok1 || !ok2 {
-			return interpreter.Null(), bad
+			return runtime.Null(), bad
 		}
 		c[i] = hi<<4 | lo
 	}
@@ -623,24 +623,24 @@ func hexDigit(b byte) (uint8, bool) {
 
 // cropFn implements `images.crop(img, x, y, width, height)`; the rectangle must
 // lie inside the image.
-func cropFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func cropFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.crop"
 	if len(args) != 5 {
-		return interpreter.Null(), fmt.Errorf("%s expects 5 arguments (image, x, y, width, height), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 5 arguments (image, x, y, width, height), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	r, err := rectArgs(fn, args[1:5])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if r.Dx() < 1 || r.Dy() < 1 {
-		return interpreter.Null(), fmt.Errorf("%s: width and height must be at least 1, got %dx%d", fn, r.Dx(), r.Dy())
+		return runtime.Null(), fmt.Errorf("%s: width and height must be at least 1, got %dx%d", fn, r.Dx(), r.Dy())
 	}
 	if !r.In(m.img.Rect) {
-		return interpreter.Null(), fmt.Errorf("%s: %dx%d at (%d, %d) is outside the %dx%d image",
+		return runtime.Null(), fmt.Errorf("%s: %dx%d at (%d, %d) is outside the %dx%d image",
 			fn, r.Dx(), r.Dy(), r.Min.X, r.Min.Y, m.img.Rect.Dx(), m.img.Rect.Dy())
 	}
 	out := image.NewNRGBA(image.Rect(0, 0, r.Dx(), r.Dy()))
@@ -696,31 +696,31 @@ func filterArg(fn string, args []Value, idx int) (kernel, error) {
 
 // resizeFn implements `images.resize(img, width, height[, filter])`. A 0
 // width or height is computed from the other, keeping the aspect ratio.
-func resizeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func resizeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.resize"
 	if len(args) != 3 && len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, width, height[, filter]), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, width, height[, filter]), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	w, err := intArg(fn, args[1], "width")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	h, err := intArg(fn, args[2], "height")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	k, err := filterArg(fn, args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	sw, sh := m.img.Rect.Dx(), m.img.Rect.Dy()
 	switch {
 	case w < 0 || h < 0 || (w == 0 && h == 0):
-		return interpreter.Null(), fmt.Errorf("%s: width and height must not be negative, and only one may be 0; got %dx%d", fn, w, h)
+		return runtime.Null(), fmt.Errorf("%s: width and height must not be negative, and only one may be 0; got %dx%d", fn, w, h)
 	case w == 0:
 		w = max(1, int((int64(sw)*int64(h)+int64(sh)/2)/int64(sh)))
 	case h == 0:
@@ -728,10 +728,10 @@ func resizeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	out, err := newCanvas(ctx, fn, w, h)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := resample(ctx, fn, m.img, out, k); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return wrap(out, m.gray), nil
 }
@@ -740,7 +740,7 @@ func resizeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // is clamped rather than refused: it bounds nothing an image can reach, so
 // it means the same as math.MaxInt.
 func boundArg(fn string, v Value, what string) (int, error) {
-	if v.Kind == interpreter.KindInt && v.Int() > math.MaxInt {
+	if v.Kind == runtime.KindInt && v.Int() > math.MaxInt {
 		return math.MaxInt, nil
 	}
 	return intArg(fn, v, what)
@@ -748,29 +748,29 @@ func boundArg(fn string, v Value, what string) (int, error) {
 
 // fitFn implements `images.fit(img, maxWidth, maxHeight[, filter])`: the
 // largest size inside the box that keeps the aspect ratio, never enlarging.
-func fitFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fitFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.fit"
 	if len(args) != 3 && len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, maxWidth, maxHeight[, filter]), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, maxWidth, maxHeight[, filter]), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	bw, err := boundArg(fn, args[1], "maxWidth")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	bh, err := boundArg(fn, args[2], "maxHeight")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if bw < 1 || bh < 1 {
-		return interpreter.Null(), fmt.Errorf("%s: maxWidth and maxHeight must be at least 1, got %dx%d", fn, bw, bh)
+		return runtime.Null(), fmt.Errorf("%s: maxWidth and maxHeight must be at least 1, got %dx%d", fn, bw, bh)
 	}
 	k, err := filterArg(fn, args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	sw, sh := m.img.Rect.Dx(), m.img.Rect.Dy()
 	if sw <= bw && sh <= bh {
@@ -790,31 +790,31 @@ func fitFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	out, err := newCanvas(ctx, fn, w, h)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := resample(ctx, fn, m.img, out, k); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return wrap(out, m.gray), nil
 }
 
 // rotateFn implements `images.rotate(img, degrees)` for multiples of 90,
 // clockwise (a negative angle turns counter-clockwise).
-func rotateFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func rotateFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.rotate"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (image, degrees), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (image, degrees), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	deg, err := intArg(fn, args[1], "degrees")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if deg%90 != 0 {
-		return interpreter.Null(), fmt.Errorf("%s: degrees must be a multiple of 90, got %d", fn, deg)
+		return runtime.Null(), fmt.Errorf("%s: degrees must be a multiple of 90, got %d", fn, deg)
 	}
 	turns := ((deg/90)%4 + 4) % 4
 	if turns == 0 {
@@ -848,18 +848,18 @@ func rotateFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 }
 
 // flipFn implements `images.flip(img, "horizontal" | "vertical")`.
-func flipFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func flipFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.flip"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (image, direction), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (image, direction), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	dir, err := stringArg(fn, args[1], "direction")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	src := m.img
 	w, h := src.Rect.Dx(), src.Rect.Dy()
@@ -878,7 +878,7 @@ func flipFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 			}
 		}
 	default:
-		return interpreter.Null(), fmt.Errorf("%s: direction must be \"horizontal\" or \"vertical\", got %q", fn, dir)
+		return runtime.Null(), fmt.Errorf("%s: direction must be \"horizontal\" or \"vertical\", got %q", fn, dir)
 	}
 	return wrap(out, m.gray), nil
 }
@@ -902,31 +902,31 @@ func mapLuma(src *image.NRGBA, f func(uint8) uint8) *image.NRGBA {
 }
 
 // grayscaleFn implements `images.grayscale(img)`.
-func grayscaleFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func grayscaleFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	m, err := oneImage("images.grayscale", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return wrap(mapLuma(m.img, func(v uint8) uint8 { return v }), true), nil
 }
 
 // thresholdFn implements `images.threshold(img, level)`: luminance at or
 // above level becomes white, below it black.
-func thresholdFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func thresholdFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.threshold"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (image, level), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (image, level), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	level, err := intArg(fn, args[1], "level")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if level < 0 || level > 256 {
-		return interpreter.Null(), fmt.Errorf("%s: level must be in 0..256, got %d", fn, level)
+		return runtime.Null(), fmt.Errorf("%s: level must be in 0..256, got %d", fn, level)
 	}
 	return wrap(mapLuma(m.img, func(v uint8) uint8 {
 		if int(v) >= level {
@@ -938,10 +938,10 @@ func thresholdFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // ditherFn implements `images.dither(img)`: black and white by Floyd-Steinberg
 // error diffusion over the luminance, so mid-tones survive as dot density.
-func ditherFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func ditherFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	m, err := oneImage("images.dither", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	src := m.img
 	w, h := src.Rect.Dx(), src.Rect.Dy()
@@ -1018,22 +1018,22 @@ func clone(src *image.NRGBA) *image.NRGBA {
 
 // fillFn implements `images.fill(img, x, y, width, height, color)`: the
 // rectangle (clipped to the image) painted over with color, alpha-blended.
-func fillFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fillFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.fill"
 	if len(args) != 6 {
-		return interpreter.Null(), fmt.Errorf("%s expects 6 arguments (image, x, y, width, height, color), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 6 arguments (image, x, y, width, height, color), got %d", fn, len(args))
 	}
 	m, err := imageArg(fn, args[0], "image")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	r, err := rectArgs(fn, args[1:5])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	c, err := colorArg(fn, args[5])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := clone(m.img)
 	r = r.Intersect(out.Rect)
@@ -1049,26 +1049,26 @@ func fillFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // drawFn implements `images.draw(dst, src, x, y)`: src composited over dst
 // with its top left at (x, y), clipped to dst.
-func drawFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func drawFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.draw"
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("%s expects 4 arguments (dst, src, x, y), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 4 arguments (dst, src, x, y), got %d", fn, len(args))
 	}
 	dst, err := imageArg(fn, args[0], "dst")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	src, err := imageArg(fn, args[1], "src")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ox, err := intArg(fn, args[2], "x")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	oy, err := intArg(fn, args[3], "y")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := clone(dst.img)
 	r := src.img.Rect.Add(image.Pt(ox, oy)).Intersect(out.Rect)

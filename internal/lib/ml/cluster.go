@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // kMeansModel holds the learned centroids; predict assigns the nearest one.
@@ -32,12 +32,12 @@ func (m *kMeansModel) predictOne(x []float64) float64 {
 const defaultMaxIter = 100
 
 // kMeansArgs reads (X, k) of kMeans / kMeansWith.
-func kMeansArgs(name string, args []interpreter.Value) ([][]float64, int, error) {
+func kMeansArgs(name string, args []runtime.Value) ([][]float64, int, error) {
 	x, err := matrix(name, args, 0)
 	if err != nil {
 		return nil, 0, err
 	}
-	if args[1].Kind != interpreter.KindInt {
+	if args[1].Kind != runtime.KindInt {
 		return nil, 0, fmt.Errorf("ml.%s: k must be an int", name)
 	}
 	// Compared as int64 before narrowing: on a 32-bit int, 1<<32 + 1 would
@@ -50,22 +50,22 @@ func kMeansArgs(name string, args []interpreter.Value) ([][]float64, int, error)
 }
 
 // kMeansWithFn implements `ml.kMeansWith(X, k, ml.KMeansOptions{maxIter})`.
-func kMeansWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kMeansWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const name = "kMeansWith"
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, k, ml.KMeansOptions), got %d", name, len(args))
+		return runtime.Null(), fmt.Errorf("ml.%s expects 3 arguments (X, k, ml.KMeansOptions), got %d", name, len(args))
 	}
 	o, err := options(name, args[2], "KMeansOptions")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	maxIter, err := o.count("maxIter", defaultMaxIter, maxKMeansIter)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, k, err := kMeansArgs(name, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return trainKMeans(name, x, k, maxIter, ctx.Cancel)
 }
@@ -73,40 +73,40 @@ func kMeansWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpr
 // kMeansFn fits with the default iteration cap; kMeansWithFn takes it as an
 // option. A trailing (X, k, maxIter) argument is refused, naming the options
 // form.
-func kMeansFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kMeansFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) == 3 {
-		return interpreter.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got 3; for an iteration cap, write ml.kMeansWith(X, k, ml.KMeansOptions{maxIter: ...})")
+		return runtime.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got 3; for an iteration cap, write ml.kMeansWith(X, k, ml.KMeansOptions{maxIter: ...})")
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.kMeans expects 2 arguments (X, k), got %d", len(args))
 	}
 	x, k, err := kMeansArgs("kMeans", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return trainKMeans("kMeans", x, k, defaultMaxIter, ctx.Cancel)
 }
 
-func trainKMeans(name string, x [][]float64, k, maxIter int, ts *interpreter.TaskState) (interpreter.Value, error) {
+func trainKMeans(name string, x [][]float64, k, maxIter int, ts *runtime.TaskState) (runtime.Value, error) {
 	cen, err := kMeansFit(x, k, maxIter, ts)
 	if err != nil {
 		if cancelled(ts) {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.Null(), fmt.Errorf("ml.%s: %v", name, err)
+		return runtime.Null(), fmt.Errorf("ml.%s: %v", name, err)
 	}
 	return storeModel(&kMeansModel{centroids: cen, nf: len(x[0])}), nil
 }
 
 // kMeansFit runs Lloyd's algorithm with k-means++ seeding, drawing from `math`'s
 // shared random source (so `math.randSeed` makes it reproducible).
-func kMeansFit(x [][]float64, k, maxIter int, ts *interpreter.TaskState) ([][]float64, error) {
+func kMeansFit(x [][]float64, k, maxIter int, ts *runtime.TaskState) ([][]float64, error) {
 	n, d := len(x), len(x[0])
 	centroids := kmeansppSeed(x, k)
 	assign := make([]int, n)
 	for iter := 0; iter < maxIter; iter++ {
 		if cancelled(ts) {
-			return nil, interpreter.ErrTaskCancelled()
+			return nil, runtime.ErrTaskCancelled()
 		}
 		changed := false
 		for i, row := range x {

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // ---- try / catch / throw ----
@@ -50,7 +50,7 @@ try {
 }
 
 func TestTryCatchesRuntimeError(t *testing.T) {
-	// Out-of-bounds is a runtimeError; it should be wrapped into an
+	// Out-of-bounds is a runtime.RuntimeError; it should be wrapped into an
 	// Error struct and bound to the catch variable.
 	out, err := run(t, `
 use io;
@@ -192,7 +192,7 @@ throw Error{kind: "escape", message: "x", file: "", line: 0, col: 0};
 	if err == nil {
 		t.Fatal("expected uncaught error")
 	}
-	if _, ok := err.(*interpreter.ErrorSignal); !ok {
+	if _, ok := err.(*runtime.ErrorSignal); !ok {
 		t.Fatalf("got %T, want *ErrorSignal", err)
 	}
 }
@@ -210,7 +210,7 @@ try {
 	if err == nil {
 		t.Fatal("expected ExitSignal")
 	}
-	ex, ok := err.(*interpreter.ExitSignal)
+	ex, ok := err.(*runtime.ExitSignal)
 	if !ok {
 		t.Fatalf("got %T", err)
 	}

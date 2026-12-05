@@ -19,6 +19,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdlib"
 )
 
@@ -253,26 +254,26 @@ func lintLibSurface() (map[string]*parser.StructDef, map[string]parser.Type, []s
 // constType returns the static type of a library constant's value: a scalar's
 // kind, a struct's identity, a collection with its recorded element type (open
 // when none is recorded). ok=false for any other kind.
-func constType(v interpreter.Value) (parser.Type, bool) {
+func constType(v runtime.Value) (parser.Type, bool) {
 	switch v.Kind {
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		return parser.Type{Kind: parser.TypeInt}, true
-	case interpreter.KindFloat:
+	case runtime.KindFloat:
 		return parser.Type{Kind: parser.TypeFloat}, true
-	case interpreter.KindString:
+	case runtime.KindString:
 		return parser.Type{Kind: parser.TypeString}, true
-	case interpreter.KindBool:
+	case runtime.KindBool:
 		return parser.Type{Kind: parser.TypeBool}, true
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		return parser.Type{Kind: parser.TypeBytes}, true
-	case interpreter.KindStruct, interpreter.KindObject:
+	case runtime.KindStruct, runtime.KindObject:
 		if v.StructNS() == "" || v.ModPath() != "" {
 			return parser.Type{}, false
 		}
 		return parser.Type{Kind: parser.TypeStruct, StructNS: v.StructNS(), StructName: v.StructName()}, true
-	case interpreter.KindList:
+	case runtime.KindList:
 		return parser.Type{Kind: parser.TypeList, Element: v.ElemTyp()}, true
-	case interpreter.KindMap:
+	case runtime.KindMap:
 		if v.KeyTyp() == nil || v.ValTyp() == nil {
 			return parser.Type{Kind: parser.TypeMap}, true
 		}

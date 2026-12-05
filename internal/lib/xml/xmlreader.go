@@ -22,9 +22,9 @@ import (
 	"strings"
 	"sync"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // evKind is a stream event's kind.
@@ -249,7 +249,7 @@ var (
 	readerID  int64
 )
 
-func installReader(in *interpreter.Interpreter) {
+func installReader(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Reader", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -267,45 +267,45 @@ func installReader(in *interpreter.Interpreter) {
 }
 
 // readerFn: xml.reader(src) -> xml.Reader over a string or bytes document.
-func readerFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func readerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.reader"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (string or bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string or bytes), got %d", fn, len(args))
 	}
 	var src string
 	switch args[0].Kind {
-	case interpreter.KindString:
+	case runtime.KindString:
 		src = args[0].Str()
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		// One copy: the reader outlives this call, and the caller's bytes
 		// may be written in place afterwards.
 		src = string(args[0].Bytes())
 	default:
-		return interpreter.Null(), fmt.Errorf("%s: argument must be string or bytes, got %s", fn, args[0].Kind)
+		return runtime.Null(), fmt.Errorf("%s: argument must be string or bytes, got %s", fn, args[0].Kind)
 	}
 	s, err := newStream(src)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	readersMu.Lock()
 	defer readersMu.Unlock()
 	if len(readers) >= maxOpenReaders {
-		return interpreter.Null(), limits.Capf("%s: too many open readers (limit %d); each xml.reader needs a matching xml.close", fn, maxOpenReaders)
+		return runtime.Null(), limits.Capf("%s: too many open readers (limit %d); each xml.reader needs a matching xml.close", fn, maxOpenReaders)
 	}
 	readerID++
 	readers[readerID] = &readerState{s: s}
-	return interpreter.NamespacedStructVal(LibraryName, "Reader", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(readerID)},
+	return runtime.NamespacedStructVal(LibraryName, "Reader", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(readerID)},
 	}), nil
 }
 
 // readerIDArg reads the id out of an xml.Reader argument.
-func readerIDArg(fn string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Reader" {
+func readerIDArg(fn string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Reader" {
 		return 0, fmt.Errorf("%s: argument 1 must be an xml.Reader, got %s", fn, v.Kind)
 	}
 	for _, f := range v.Fields() {
-		if f.Name == "id" && f.Value.Kind == interpreter.KindInt {
+		if f.Name == "id" && f.Value.Kind == runtime.KindInt {
 			return f.Value.Int(), nil
 		}
 	}
@@ -313,7 +313,7 @@ func readerIDArg(fn string, v interpreter.Value) (int64, error) {
 }
 
 // readerArg resolves an xml.Reader argument to its live state.
-func readerArg(fn string, v interpreter.Value) (*readerState, error) {
+func readerArg(fn string, v runtime.Value) (*readerState, error) {
 	id, err := readerIDArg(fn, v)
 	if err != nil {
 		return nil, err
@@ -322,7 +322,7 @@ func readerArg(fn string, v interpreter.Value) (*readerState, error) {
 	r, ok := readers[id]
 	readersMu.Unlock()
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: xml.Reader id %d is not open (already closed, or never opened)", fn, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: xml.Reader id %d is not open (already closed, or never opened)", fn, id))
 	}
 	return r, nil
 }
@@ -331,12 +331,12 @@ var kindNames = [...]string{evStart: "start", evText: "text", evEnd: "end", evEO
 
 // eventVal builds an xml.Event. Strings are copied out of the input so a kept
 // event does not hold the whole document.
-func eventVal(kind, tag, text string, depth int, n node) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Event", []interpreter.StructField{
+func eventVal(kind, tag, text string, depth int, n node) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Event", []runtime.StructField{
 		{Name: "kind", Value: sv(kind)},
 		{Name: "tag", Value: own(tag)},
 		{Name: "text", Value: own(text)},
-		{Name: "depth", Value: interpreter.IntVal(int64(depth))},
+		{Name: "depth", Value: runtime.IntVal(int64(depth))},
 		{Name: "node", Value: wrap(n)},
 	})
 }
@@ -344,20 +344,20 @@ func eventVal(kind, tag, text string, depth int, n node) interpreter.Value {
 // nextFn: xml.next(reader) -> the next xml.Event: "start" (tag, depth, node:
 // the element with its attributes and no children), "text", "end" (tag,
 // depth), then "eof" for every later call.
-func nextFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func nextFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.next"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (xml.Reader), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (xml.Reader), got %d", fn, len(args))
 	}
 	r, err := readerArg(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	r.mu.Lock()
 	ev, err := r.s.step()
 	r.mu.Unlock()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	switch ev.kind {
 	case evStart:
@@ -374,32 +374,32 @@ func nextFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 // "element" whose node is the next element matching name (one path step:
 // `name`, `*:local` or `*`, by namespace under a prefix map), read whole; or
 // kind "eof".
-func nextElementFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func nextElementFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.nextElement"
 	if len(args) != 2 && len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 or 3 arguments (xml.Reader, name[, ns]), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (xml.Reader, name[, ns]), got %d", fn, len(args))
 	}
 	r, err := readerArg(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: name must be string, got %s", fn, args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: name must be string, got %s", fn, args[1].Kind)
 	}
 	steps, err := parsePath(fn, args[1].Str())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(steps) != 1 || steps[0].hasIndex || strings.HasPrefix(args[1].Str(), "/") {
-		return interpreter.Null(), fmt.Errorf("%s: name must be one step (`name`, `*:local` or `*`), got %q", fn, args[1].Str())
+		return runtime.Null(), fmt.Errorf("%s: name must be one step (`name`, `*:local` or `*`), got %q", fn, args[1].Str())
 	}
 	if len(args) == 3 {
 		ns, err := prefixMap(fn, args[2])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if err := bindPathPrefixes(fn, steps, ns); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	}
 	st := steps[0]
@@ -407,7 +407,7 @@ func nextElementFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 	n, depth, ok, err := r.s.nextElement(st.matches)
 	r.mu.Unlock()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	if !ok {
 		return eventVal("eof", "", "", 0, textNode("")), nil
@@ -417,17 +417,17 @@ func nextElementFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 
 // closeFn: xml.close(reader) releases the reader. Closing it again does
 // nothing, so a deferred close and an explicit one can both run.
-func closeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.close"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (xml.Reader), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (xml.Reader), got %d", fn, len(args))
 	}
 	id, err := readerIDArg(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	readersMu.Lock()
 	delete(readers, id)
 	readersMu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

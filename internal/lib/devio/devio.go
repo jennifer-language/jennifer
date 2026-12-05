@@ -12,29 +12,29 @@ package devio
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Value keeps signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Handle builds a `ns.name{id: id}` handle value (the integer-registry idiom).
 func Handle(ns, name string, id int64) Value {
-	return interpreter.NamespacedStructVal(ns, name, []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(ns, name, []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 // HandleID pulls the integer id out of a `ns.name{...}` handle value, with a
 // uniform boundary error when the argument is the wrong kind of struct.
 func HandleID(fn string, v Value, ns, name string) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != ns || v.StructName() != name {
+	if v.Kind != runtime.KindStruct || v.StructNS() != ns || v.StructName() != name {
 		return 0, fmt.Errorf("%s: argument must be a %s.%s, got %s", fn, ns, name, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: %s.%s.id is not int", fn, ns, name)
 			}
 			return f.Value.Int(), nil
@@ -75,7 +75,7 @@ func StringArg(fn string, args []Value, i int, name string) (string, error) {
 	if i >= len(args) {
 		return "", fmt.Errorf("%s: missing argument %d (%s)", fn, i+1, name)
 	}
-	if args[i].Kind != interpreter.KindString {
+	if args[i].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fn, name, args[i].Kind)
 	}
 	return args[i].Str(), nil
@@ -85,7 +85,7 @@ func IntArg(fn string, args []Value, i int, name string) (int64, error) {
 	if i >= len(args) {
 		return 0, fmt.Errorf("%s: missing argument %d (%s)", fn, i+1, name)
 	}
-	if args[i].Kind != interpreter.KindInt {
+	if args[i].Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fn, name, args[i].Kind)
 	}
 	return args[i].Int(), nil
@@ -95,7 +95,7 @@ func BytesArg(fn string, args []Value, i int, name string) ([]byte, error) {
 	if i >= len(args) {
 		return nil, fmt.Errorf("%s: missing argument %d (%s)", fn, i+1, name)
 	}
-	if args[i].Kind != interpreter.KindBytes {
+	if args[i].Kind != runtime.KindBytes {
 		return nil, fmt.Errorf("%s: %s must be bytes, got %s", fn, name, args[i].Kind)
 	}
 	return args[i].Bytes(), nil

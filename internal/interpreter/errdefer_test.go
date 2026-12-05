@@ -8,6 +8,8 @@ import (
 	"errors"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 )
@@ -24,7 +26,7 @@ func TestErrdeferReplSkippedOnExit(t *testing.T) {
 errdefer io.printf("ERRDEFER\n");
 defer io.printf("DEFER\n");
 exit 0;`)
-	var ex *interpreter.ExitSignal
+	var ex *runtime.ExitSignal
 	if !errors.As(err, &ex) {
 		t.Fatalf("expected ExitSignal, got %v", err)
 	}
@@ -114,7 +116,7 @@ exit 5;`)
 	if out != "start\nclean\n" {
 		t.Errorf("output = %q, want start/clean (no undo)", out)
 	}
-	var ex *interpreter.ExitSignal
+	var ex *runtime.ExitSignal
 	if !errors.As(err, &ex) {
 		t.Fatalf("expected ExitSignal, got %v", err)
 	}

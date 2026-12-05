@@ -26,9 +26,9 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // maxDecompressed / maxEntries are the DEFAULT caps for archive.unpack: the total
@@ -175,7 +175,7 @@ type entry struct {
 }
 
 // Install registers the archive surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Entry", []parser.StructField{
 		{Name: "name", Type: parser.PrimitiveType(parser.TypeString)},
 		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
@@ -199,46 +199,46 @@ func Install(in *interpreter.Interpreter) {
 }
 
 // makeEntry builds the Jennifer-side `archive.Entry` value.
-func makeEntry(e entry) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Entry", []interpreter.StructField{
-		{Name: "name", Value: interpreter.StringVal(e.name)},
-		{Name: "data", Value: interpreter.BytesVal(e.data)},
-		{Name: "mode", Value: interpreter.IntVal(e.mode)},
-		{Name: "mtime", Value: interpreter.IntVal(e.mtime)},
-		{Name: "stored", Value: interpreter.BoolVal(e.stored)},
+func makeEntry(e entry) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Entry", []runtime.StructField{
+		{Name: "name", Value: runtime.StringVal(e.name)},
+		{Name: "data", Value: runtime.BytesVal(e.data)},
+		{Name: "mode", Value: runtime.IntVal(e.mode)},
+		{Name: "mtime", Value: runtime.IntVal(e.mtime)},
+		{Name: "stored", Value: runtime.BoolVal(e.stored)},
 	})
 }
 
 // extractEntry pulls the fields out of an `archive.Entry`.
-func extractEntry(idx int, v interpreter.Value) (entry, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Entry" {
+func extractEntry(idx int, v runtime.Value) (entry, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Entry" {
 		return entry{}, fmt.Errorf("archive.pack: entry %d must be an archive.Entry, got %s", idx, v.Kind)
 	}
 	var e entry
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "name":
-			if f.Value.Kind != interpreter.KindString {
+			if f.Value.Kind != runtime.KindString {
 				return entry{}, fmt.Errorf("archive.pack: entry %d name must be string, got %s", idx, f.Value.Kind)
 			}
 			e.name = f.Value.Str()
 		case "data":
-			if f.Value.Kind != interpreter.KindBytes {
+			if f.Value.Kind != runtime.KindBytes {
 				return entry{}, fmt.Errorf("archive.pack: entry %d data must be bytes, got %s", idx, f.Value.Kind)
 			}
 			e.data = f.Value.Bytes()
 		case "mode":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return entry{}, fmt.Errorf("archive.pack: entry %d mode must be int, got %s", idx, f.Value.Kind)
 			}
 			e.mode = f.Value.Int()
 		case "mtime":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return entry{}, fmt.Errorf("archive.pack: entry %d mtime must be int, got %s", idx, f.Value.Kind)
 			}
 			e.mtime = f.Value.Int()
 		case "stored":
-			if f.Value.Kind != interpreter.KindBool {
+			if f.Value.Kind != runtime.KindBool {
 				return entry{}, fmt.Errorf("archive.pack: entry %d stored must be bool, got %s", idx, f.Value.Kind)
 			}
 			e.stored = f.Value.Bool()
@@ -247,36 +247,36 @@ func extractEntry(idx int, v interpreter.Value) (entry, error) {
 	return e, nil
 }
 
-func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("archive.pack expects 2 arguments (format, entries), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("archive.pack expects 2 arguments (format, entries), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("archive.pack: format must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("archive.pack: format must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindList {
-		return interpreter.Null(), fmt.Errorf("archive.pack: second argument must be a list of archive.Entry, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindList {
+		return runtime.Null(), fmt.Errorf("archive.pack: second argument must be a list of archive.Entry, got %s", args[1].Kind)
 	}
 	entries := make([]entry, 0, len(args[1].List()))
 	packed := map[string]bool{}
 	for i, ev := range args[1].List() {
 		e, err := extractEntry(i, ev)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		// Refuse to write a member unpack would refuse to read, so pack never
 		// produces an archive that is unsafe (or impossible) to extract.
 		if err := checkEntryName(e.name); err != nil {
-			return interpreter.Null(), fmt.Errorf("archive.pack: %v", err)
+			return runtime.Null(), fmt.Errorf("archive.pack: %v", err)
 		}
 		if packed[memberKey(e.name)] {
-			return interpreter.Null(), fmt.Errorf("archive.pack: archive entry %q appears more than once", e.name)
+			return runtime.Null(), fmt.Errorf("archive.pack: archive entry %q appears more than once", e.name)
 		}
 		packed[memberKey(e.name)] = true
 		// Permission bits only: a higher bit is a file type to Go's archive
 		// writers (a zip member with the symlink bit is written as a symlink).
 		if e.mode < 0 || e.mode > 0o7777 {
-			return interpreter.Null(), fmt.Errorf("archive.pack: entry %q has mode %#o; a mode holds permission bits only (0 to 0o7777)", e.name, e.mode)
+			return runtime.Null(), fmt.Errorf("archive.pack: entry %q has mode %#o; a mode holds permission bits only (0 to 0o7777)", e.name, e.mode)
 		}
 		entries = append(entries, e)
 	}
@@ -295,23 +295,23 @@ func packFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 			out, err = gzipBytes(raw)
 		}
 	default:
-		return interpreter.Null(), fmt.Errorf("archive.pack: %s", unknownFormat(args[0].Str()))
+		return runtime.Null(), fmt.Errorf("archive.pack: %s", unknownFormat(args[0].Str()))
 	}
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("archive.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("archive.pack: %v", err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
-func unpackFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unpackFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("archive.unpack expects 2 arguments (format, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("archive.unpack expects 2 arguments (format, bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("archive.unpack: format must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("archive.unpack: format must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("archive.unpack: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("archive.unpack: second argument must be bytes, got %s", args[1].Kind)
 	}
 	entries, err := unpackBytes(args[1].Bytes(), args[0].Str(), defaultUnpackCaps())
 	return finishUnpack(ctx, "archive.unpack", entries, err)
@@ -321,19 +321,19 @@ func unpackFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 // bytes, archive.UnpackOptions). A 0 option field takes the default cap;
 // math.MAX_INT disables that cap (for a trusted archive); a negative field
 // throws. Exceeding a cap raises Error{kind: "limit"}.
-func unpackWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unpackWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("archive.unpackWith expects 3 arguments (format, bytes, archive.UnpackOptions), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("archive.unpackWith expects 3 arguments (format, bytes, archive.UnpackOptions), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("archive.unpackWith: format must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("archive.unpackWith: format must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("archive.unpackWith: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("archive.unpackWith: second argument must be bytes, got %s", args[1].Kind)
 	}
 	caps, err := capsFromOptions(args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	entries, derr := unpackBytes(args[1].Bytes(), args[0].Str(), caps)
 	return finishUnpack(ctx, "archive.unpackWith", entries, derr)
@@ -379,26 +379,26 @@ func asData(err error) error {
 // a failure into an error - a cap breach (*capError) into a catchable
 // Error{kind: "limit"} anchored at the call site, any other failure into an
 // error that keeps its kind (a bad archive "archive", misuse "runtime").
-func finishUnpack(ctx interpreter.BuiltinCtx, fnName string, entries []entry, err error) (interpreter.Value, error) {
+func finishUnpack(ctx runtime.BuiltinCtx, fnName string, entries []entry, err error) (runtime.Value, error) {
 	if err != nil {
 		var ce *capError
 		if errors.As(err, &ce) {
-			return interpreter.Null(), interpreter.RaiseError("limit", fnName+": "+ce.msg, ctx.File, ctx.Line, ctx.Col)
+			return runtime.Null(), runtime.RaiseError("limit", fnName+": "+ce.msg, ctx.File, ctx.Line, ctx.Col)
 		}
-		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
-	out := make([]interpreter.Value, len(entries))
+	out := make([]runtime.Value, len(entries))
 	for i, e := range entries {
 		out[i] = makeEntry(e)
 	}
-	return interpreter.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), out), nil
+	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), out), nil
 }
 
 // capsFromOptions reads an archive.UnpackOptions into unpackCaps: a 0 field takes
 // the default, math.MAX_INT is unlimited, another positive field is that cap, a
 // negative field is an error.
-func capsFromOptions(v interpreter.Value) (unpackCaps, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "UnpackOptions" {
+func capsFromOptions(v runtime.Value) (unpackCaps, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "UnpackOptions" {
 		return unpackCaps{}, fmt.Errorf("archive.unpackWith: options must be an archive.UnpackOptions, got %s", v.Kind)
 	}
 	def := defaultUnpackCaps()

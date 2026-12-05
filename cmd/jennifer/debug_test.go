@@ -12,6 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/stdlib"
 )
 
 // syncBuf is a buffer the program's tasks and the test may share.
@@ -291,6 +294,73 @@ continue
 		"*#0  pick at main.j:3:5\n #1  <top level> at main.j:5:1",
 		"program exited with status 1",
 	)
+}
+
+// print calls only the pure functions of its allowed libraries: the hash and
+// crc stream functions and everything that draws on or reseeds the shared
+// random source are refused, so the program's hash and its seeded random
+// number come out as they do without the debugger.
+func TestDebugPrintPureFunctions(t *testing.T) {
+	prog := map[string]string{"main.j": `use crc;
+use encoding;
+use hash;
+use io;
+use lists;
+use math;
+use stats;
+def s as hash.Stream init hash.stream("sha256");
+def c as crc.Stream init crc.stream("crc32");
+hash.update($s, encoding.fromText("hex", "61"));
+math.randSeed(1);
+def d as bytes init hash.finalize($s);
+io.printf("%d %d\n", len($d), math.randInt(0, 1000000));
+`}
+	_, want, code := debugScript(t, prog, "continue\n")
+	if code != 0 {
+		t.Fatalf("plain run: exit %d", code)
+	}
+	refused := []string{
+		`hash.finalize($s)`, `hash.update($s, encoding.fromText("hex", "62"))`,
+		`hash.discard($s)`, `hash.stream("sha256")`,
+		`crc.finalize($c)`, `crc.update($c, encoding.fromText("hex", "62"))`,
+		`crc.discard($c)`, `crc.stream("crc32")`,
+		`lists.shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9])`, `stats.normalSample(0.0, 1.0)`,
+		`math.randInt(0, 9)`, `math.rand()`, `math.randSeed(2)`,
+		`lists.map([1], math.abs)`,
+	}
+	cmds := "break 12\ncontinue\n"
+	for _, e := range refused {
+		cmds += "print " + e + "\n"
+	}
+	cmds += "print encoding.toText(\"hex\", hash.compute(\"sha256\", encoding.fromText(\"hex\", \"61\")))\n" +
+		"print lists.reverse([1, 2])\ncontinue\n"
+	session, out, code := debugScript(t, prog, cmds)
+	if code != 0 || out != want {
+		t.Fatalf("print changed the program: exit %d, output %q, want %q\n%s", code, out, want, session)
+	}
+	var pieces []string
+	for _, e := range refused {
+		name := e[:strings.Index(e, "(")]
+		pieces = append(pieces, "(debug) print "+e+"\nerror: print does not call "+name+"()")
+	}
+	pieces = append(pieces,
+		`"ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb"`,
+		"[2, 1]")
+	expectInOrder(t, session, pieces...)
+}
+
+// Every function print may call is a registered library function: the
+// allowlist names functions, so a typo or a rename would silently refuse it.
+func TestDebugPrintCallablesRegistered(t *testing.T) {
+	in := interpreter.New()
+	stdlib.InstallAll(in)
+	for lib, names := range interpreter.PrintCallables() {
+		for _, n := range names {
+			if in.LookupNamespacedBuiltin(lib, n) == nil {
+				t.Errorf("print allows %s.%s, which is not a registered builtin", lib, n)
+			}
+		}
+	}
 }
 
 // The program's exit status is the session's; quit (or the end of the

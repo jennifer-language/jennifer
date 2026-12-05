@@ -15,30 +15,30 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func str(s string) interpreter.Value { return interpreter.StringVal(s) }
+func str(s string) runtime.Value { return runtime.StringVal(s) }
 
-func entriesVal(es []entry) interpreter.Value {
-	vs := make([]interpreter.Value, len(es))
+func entriesVal(es []entry) runtime.Value {
+	vs := make([]runtime.Value, len(es))
 	for i, e := range es {
 		vs[i] = makeEntry(e)
 	}
-	return interpreter.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), vs)
+	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), vs)
 }
 
 func roundtrip(t *testing.T, format string, in []entry) []entry {
 	t.Helper()
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), entriesVal(in)})
+	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal(in)})
 	if err != nil {
 		t.Fatalf("%s pack: %v", format, err)
 	}
-	if packed.Kind != interpreter.KindBytes {
+	if packed.Kind != runtime.KindBytes {
 		t.Fatalf("%s: pack returned %s, want bytes", format, packed.Kind)
 	}
-	back, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), packed})
+	back, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), packed})
 	if err != nil {
 		t.Fatalf("%s unpack: %v", format, err)
 	}
@@ -100,7 +100,7 @@ func TestDefaultMode(t *testing.T) {
 }
 
 func TestTarGzIsGzip(t *testing.T) {
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{
 		str("tar.gz"), entriesVal([]entry{{name: "x", data: []byte("d")}})})
 	if err != nil {
 		t.Fatal(err)
@@ -121,25 +121,25 @@ func TestEmptyArchive(t *testing.T) {
 
 func TestErrors(t *testing.T) {
 	entries := entriesVal([]entry{{name: "x", data: []byte("d")}})
-	ctx := interpreter.BuiltinCtx{}
-	if _, err := packFn(ctx, []interpreter.Value{str("rar"), entries}); err == nil {
+	ctx := runtime.BuiltinCtx{}
+	if _, err := packFn(ctx, []runtime.Value{str("rar"), entries}); err == nil {
 		t.Error("pack: unknown format should error")
 	}
-	if _, err := unpackFn(ctx, []interpreter.Value{str("rar"), interpreter.BytesVal([]byte("x"))}); err == nil {
+	if _, err := unpackFn(ctx, []runtime.Value{str("rar"), runtime.BytesVal([]byte("x"))}); err == nil {
 		t.Error("unpack: unknown format should error")
 	}
-	if _, err := packFn(ctx, []interpreter.Value{str("tar"), str("not a list")}); err == nil {
+	if _, err := packFn(ctx, []runtime.Value{str("tar"), str("not a list")}); err == nil {
 		t.Error("pack: non-list second argument should error")
 	}
 	// a list whose element is not an archive.Entry
-	badList := interpreter.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), []interpreter.Value{interpreter.IntVal(3)})
-	if _, err := packFn(ctx, []interpreter.Value{str("tar"), badList}); err == nil {
+	badList := runtime.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), []runtime.Value{runtime.IntVal(3)})
+	if _, err := packFn(ctx, []runtime.Value{str("tar"), badList}); err == nil {
 		t.Error("pack: non-Entry list element should error")
 	}
-	if _, err := unpackFn(ctx, []interpreter.Value{str("zip"), interpreter.BytesVal([]byte("not a zip file"))}); err == nil {
+	if _, err := unpackFn(ctx, []runtime.Value{str("zip"), runtime.BytesVal([]byte("not a zip file"))}); err == nil {
 		t.Error("unpack: corrupt zip should error")
 	}
-	if _, err := unpackFn(ctx, []interpreter.Value{str("tar"), str("x")}); err == nil {
+	if _, err := unpackFn(ctx, []runtime.Value{str("tar"), str("x")}); err == nil {
 		t.Error("unpack: non-bytes second argument should error")
 	}
 }
@@ -163,12 +163,12 @@ func TestUnpackAggregateCaps(t *testing.T) {
 		{name: "c", data: big, mtime: 1700000000},
 	}
 	for _, format := range []string{"tar", "zip", "tar.gz"} {
-		packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), entriesVal(bomb)})
+		packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal(bomb)})
 		if err != nil {
 			t.Fatalf("%s pack: %v", format, err)
 		}
 		restore := lowerCaps(1024, 1000)
-		_, err = unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), packed})
+		_, err = unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), packed})
 		restore()
 		if err == nil || !strings.Contains(err.Error(), "limit") {
 			t.Errorf("%s: want aggregate-size error, got %v", format, err)
@@ -181,12 +181,12 @@ func TestUnpackAggregateCaps(t *testing.T) {
 		many[i] = entry{name: string(rune('a' + i)), data: []byte("x"), mtime: 1700000000}
 	}
 	for _, format := range []string{"tar", "zip"} {
-		packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), entriesVal(many)})
+		packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal(many)})
 		if err != nil {
 			t.Fatalf("%s pack: %v", format, err)
 		}
 		restore := lowerCaps(maxDecompressed, 4)
-		_, err = unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), packed})
+		_, err = unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), packed})
 		restore()
 		if err == nil || !strings.Contains(err.Error(), "entries") {
 			t.Errorf("%s: want entry-count error, got %v", format, err)
@@ -194,11 +194,11 @@ func TestUnpackAggregateCaps(t *testing.T) {
 	}
 
 	// Under the caps everything still unpacks.
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), entriesVal(bomb)})
+	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), entriesVal(bomb)})
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
-	if _, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), packed}); err != nil {
+	if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed}); err != nil {
 		t.Errorf("in-budget unpack failed: %v", err)
 	}
 }
@@ -208,30 +208,30 @@ func TestUnpackAggregateCaps(t *testing.T) {
 // takes the default, math.MAX_INT disables the cap, a negative field throws
 // "runtime".
 func TestUnpackWithCaps(t *testing.T) {
-	opts := func(total, entryBytes, entries int64) interpreter.Value {
-		return interpreter.NamespacedStructVal("archive", "UnpackOptions", []interpreter.StructField{
-			{Name: "maxTotalBytes", Value: interpreter.IntVal(total)},
-			{Name: "maxEntryBytes", Value: interpreter.IntVal(entryBytes)},
-			{Name: "maxEntries", Value: interpreter.IntVal(entries)},
-			{Name: "skipSpecial", Value: interpreter.BoolVal(false)},
+	opts := func(total, entryBytes, entries int64) runtime.Value {
+		return runtime.NamespacedStructVal("archive", "UnpackOptions", []runtime.StructField{
+			{Name: "maxTotalBytes", Value: runtime.IntVal(total)},
+			{Name: "maxEntryBytes", Value: runtime.IntVal(entryBytes)},
+			{Name: "maxEntries", Value: runtime.IntVal(entries)},
+			{Name: "skipSpecial", Value: runtime.BoolVal(false)},
 		})
 	}
 	es := []entry{
 		{name: "a", data: make([]byte, 600), mtime: 1700000000},
 		{name: "b", data: make([]byte, 600), mtime: 1700000000},
 	}
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), entriesVal(es)})
+	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), entriesVal(es)})
 	if err != nil {
 		t.Fatalf("pack: %v", err)
 	}
 	// Each cap trips, and the breach classifies as kind "limit".
-	check := func(name string, o interpreter.Value) {
-		_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), packed, o})
+	check := func(name string, o runtime.Value) {
+		_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, o})
 		if err == nil {
 			t.Errorf("%s: expected a cap error", name)
 			return
 		}
-		if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "limit" {
+		if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "limit" {
 			t.Errorf("%s: kind = %q, want limit", name, kind)
 		}
 	}
@@ -239,7 +239,7 @@ func TestUnpackWithCaps(t *testing.T) {
 	check("per-entry", opts(0, 100, 0))
 	check("total", opts(1000, 0, 0))
 	// A 0 field = default, so a bare options unpacks fine.
-	if _, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), packed, opts(0, 0, 0)}); err != nil {
+	if _, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, opts(0, 0, 0)}); err != nil {
 		t.Errorf("default (all-zero) options should unpack: %v", err)
 	}
 	// math.MAX_INT disables every cap, with the defaults lowered so they
@@ -248,12 +248,12 @@ func TestUnpackWithCaps(t *testing.T) {
 	maxDecompressed, maxEntries = 100, 1
 	defer func() { maxDecompressed, maxEntries = savedTotal, savedEntries }()
 	check("lowered defaults", opts(0, 0, 0))
-	if _, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), packed, opts(math.MaxInt64, math.MaxInt64, math.MaxInt64)}); err != nil {
+	if _, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, opts(math.MaxInt64, math.MaxInt64, math.MaxInt64)}); err != nil {
 		t.Errorf("math.MAX_INT options should unpack: %v", err)
 	}
 	// A negative field is misuse ("runtime"), in every dimension.
-	for i, o := range []interpreter.Value{opts(-1, 0, 0), opts(0, -1, 0), opts(0, 0, -1)} {
-		_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), packed, o})
+	for i, o := range []runtime.Value{opts(-1, 0, 0), opts(0, -1, 0), opts(0, 0, -1)} {
+		_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), packed, o})
 		if err == nil {
 			t.Errorf("negative field %d: expected an error", i)
 			continue
@@ -268,22 +268,22 @@ func TestUnpackWithCaps(t *testing.T) {
 // unpackWith, naming "tar.gz".
 func TestTgzRefused(t *testing.T) {
 	es := []entry{{name: "a.txt", data: []byte("hi"), mtime: 1700000000}}
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar.gz"), entriesVal(es)})
+	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar.gz"), entriesVal(es)})
 	if err != nil {
 		t.Fatalf("pack tar.gz: %v", err)
 	}
-	opts := interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", nil)
+	opts := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", nil)
 	for name, call := range map[string]func() error{
 		"pack": func() error {
-			_, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), entriesVal(es)})
+			_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("tgz"), entriesVal(es)})
 			return err
 		},
 		"unpack": func() error {
-			_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), packed})
+			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tgz"), packed})
 			return err
 		},
 		"unpackWith": func() error {
-			_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tgz"), packed, opts})
+			_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("tgz"), packed, opts})
 			return err
 		},
 	} {
@@ -317,7 +317,7 @@ func TestCheckEntryNameDriveLetter(t *testing.T) {
 // and type bits must be masked to plain permission bits on unpack, matching the
 // zip path, so an untrusted tar cannot yield a setuid Entry.mode.
 func TestUnpackTarMasksSpecialBits(t *testing.T) {
-	packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{
 		str("tar"),
 		entriesVal([]entry{{name: "suid", data: []byte("x"), mode: 0o4755, mtime: 1700000000}}),
 	})
@@ -346,7 +346,7 @@ func TestDotDotSegmentsRefused(t *testing.T) {
 	if _, err := unpackTar(buf.Bytes(), defaultUnpackCaps()); err == nil || !strings.Contains(err.Error(), "`..` path segment") {
 		t.Errorf("unpackTar(%q) = %v, want a `..` segment error", name, err)
 	}
-	if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), entriesVal([]entry{{name: name, data: []byte("x")}})}); err == nil {
+	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), entriesVal([]entry{{name: name, data: []byte("x")}})}); err == nil {
 		t.Errorf("pack(%q) succeeded, want a refusal", name)
 	}
 }
@@ -432,7 +432,7 @@ func TestTarHardlinkResolves(t *testing.T) {
 func TestPackRefusesFileTypeModeBits(t *testing.T) {
 	for _, format := range []string{"zip", "tar"} {
 		in := entriesVal([]entry{{name: "link", data: []byte("/etc/passwd"), mode: 1<<27 | 0o777}})
-		if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), in}); err == nil || !strings.Contains(err.Error(), "permission bits only") {
+		if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), in}); err == nil || !strings.Contains(err.Error(), "permission bits only") {
 			t.Errorf("%s: err = %v, want a mode refusal", format, err)
 		}
 	}
@@ -483,13 +483,13 @@ func TestSpecialEntries(t *testing.T) {
 	}
 
 	// The option reaches unpackWith through archive.UnpackOptions.
-	opts := interpreter.NamespacedStructVal("archive", "UnpackOptions", []interpreter.StructField{
-		{Name: "maxTotalBytes", Value: interpreter.IntVal(0)},
-		{Name: "maxEntryBytes", Value: interpreter.IntVal(0)},
-		{Name: "maxEntries", Value: interpreter.IntVal(0)},
-		{Name: "skipSpecial", Value: interpreter.BoolVal(true)},
+	opts := runtime.NamespacedStructVal("archive", "UnpackOptions", []runtime.StructField{
+		{Name: "maxTotalBytes", Value: runtime.IntVal(0)},
+		{Name: "maxEntryBytes", Value: runtime.IntVal(0)},
+		{Name: "maxEntries", Value: runtime.IntVal(0)},
+		{Name: "skipSpecial", Value: runtime.BoolVal(true)},
 	})
-	got, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zip"), interpreter.BytesVal(buf.Bytes()), opts})
+	got, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("zip"), runtime.BytesVal(buf.Bytes()), opts})
 	if err != nil || len(got.List()) != 1 {
 		t.Errorf("unpackWith skipSpecial: %v entries, %v", len(got.List()), err)
 	}
@@ -573,7 +573,7 @@ func TestGitArchiveTarball(t *testing.T) {
 func TestZipMtimeOutOfRange(t *testing.T) {
 	for _, m := range []int64{-1, 1 << 32} {
 		in := []entry{{name: "a", data: []byte("x"), mode: 0o644, mtime: m}}
-		if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zip"), entriesVal(in)}); err == nil {
+		if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("zip"), entriesVal(in)}); err == nil {
 			t.Errorf("zip mtime %d: packed, want an error", m)
 		}
 		if back := roundtrip(t, "tar", in); back[0].mtime != m {

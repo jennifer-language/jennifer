@@ -23,9 +23,9 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Tag classes (the top two bits of the identifier octet).
@@ -101,7 +101,7 @@ func elemChildren(e *elem) []*elem { return e.children }
 
 // EqualNative reports whether other holds a structurally equal tree (the
 // language's `==` on two asn1.Value handles).
-func (e *elem) EqualNative(other interpreter.NativeObject) bool {
+func (e *elem) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*elem)
 	return ok && elemEqual(e, o, 0)
 }
@@ -235,6 +235,11 @@ func decodeOne(data []byte, depth int, st *decodeState) (*elem, []byte, error) {
 	if class == classUniversal && tag == 0 {
 		return nil, nil, fmt.Errorf("asn1.decode: end-of-contents octets outside an indefinite-length element")
 	}
+	if class == classUniversal {
+		if err := checkForm("asn1.decode", tag, constructed); err != nil {
+			return nil, nil, err
+		}
+	}
 
 	// Length octet(s).
 	if i >= len(data) {
@@ -317,7 +322,7 @@ func decodeOne(data []byte, depth int, st *decodeState) (*elem, []byte, error) {
 		return makeElem(class, tag, true, nil, children), rest, nil
 	}
 	if class == classUniversal {
-		if err := checkPrimitive(tag, content); err != nil {
+		if err := checkPrimitive("asn1.decode", tag, content); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -325,27 +330,60 @@ func decodeOne(data []byte, depth int, st *decodeState) (*elem, []byte, error) {
 	return makeElem(class, tag, false, append([]byte(nil), content...), nil), rest, nil
 }
 
-// checkPrimitive refuses universal primitive content X.690 forbids in BER as in
-// DER, so two byte strings never name the same value: a NULL with content, an
-// INTEGER / ENUMERATED with a redundant leading octet (8.3.2), and an OID
-// sub-identifier padded with a leading 0x80 octet (8.19.2).
-func checkPrimitive(tag int, content []byte) error {
+// checkForm refuses a universal type in the form X.690 forbids in BER as in
+// DER: a constructed BOOLEAN, INTEGER, ENUMERATED, NULL or OID (8.2.1, 8.3.1,
+// 8.4, 8.8.1, 8.19.1), a primitive SEQUENCE or SET (8.9.1, 8.11.1). fn names
+// the call in the message.
+func checkForm(fn string, tag int, constructed bool) error {
 	switch tag {
+	case tagBoolean, tagInteger, tagEnumerated, tagNull, tagOID:
+		if constructed {
+			return fmt.Errorf("%s: constructed %s", fn, typeName(classUniversal, tag))
+		}
+	case tagSequence, tagSet:
+		if !constructed {
+			return fmt.Errorf("%s: primitive %s", fn, typeName(classUniversal, tag))
+		}
+	}
+	return nil
+}
+
+// checkPrimitive refuses universal primitive content X.690 forbids in BER as in
+// DER, so two byte strings never name the same value and every typed reader
+// sees well-formed content: a BOOLEAN of other than one octet (8.2.1), a NULL
+// with content (8.8.2), an empty INTEGER / ENUMERATED or one with a redundant
+// leading octet (8.3), an empty OID, a sub-identifier padded with a leading
+// 0x80 octet or one cut short (8.19.2). fn names the call in the message.
+func checkPrimitive(fn string, tag int, content []byte) error {
+	switch tag {
+	case tagBoolean:
+		if len(content) != 1 {
+			return fmt.Errorf("%s: BOOLEAN with %d content octets", fn, len(content))
+		}
 	case tagNull:
 		if len(content) != 0 {
-			return fmt.Errorf("asn1.decode: NULL with %d content octets", len(content))
+			return fmt.Errorf("%s: NULL with %d content octets", fn, len(content))
 		}
 	case tagInteger, tagEnumerated:
+		if len(content) == 0 {
+			return fmt.Errorf("%s: %s with no content octets", fn, typeName(classUniversal, tag))
+		}
 		if len(content) > 1 && ((content[0] == 0x00 && content[1]&0x80 == 0) || (content[0] == 0xff && content[1]&0x80 != 0)) {
-			return fmt.Errorf("asn1.decode: %s with a redundant leading octet", typeName(classUniversal, tag))
+			return fmt.Errorf("%s: %s with a redundant leading octet", fn, typeName(classUniversal, tag))
 		}
 	case tagOID:
+		if len(content) == 0 {
+			return fmt.Errorf("%s: OID with no content octets", fn)
+		}
 		start := true
 		for _, c := range content {
 			if start && c == 0x80 {
-				return fmt.Errorf("asn1.decode: OID sub-identifier padded with a leading 0x80 octet")
+				return fmt.Errorf("%s: OID sub-identifier padded with a leading 0x80 octet", fn)
 			}
 			start = c&0x80 == 0
+		}
+		if !start {
+			return fmt.Errorf("%s: truncated OID sub-identifier", fn)
 		}
 	}
 	return nil

@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
@@ -18,7 +20,7 @@ import (
 // evalRepl mirrors the REPL's per-input pipeline (lex -> preproc -> parse ->
 // EvalInteractive) so module `import` statements reach loadModuleImports the
 // same way a typed line does.
-func evalRepl(t *testing.T, in *interpreter.Interpreter, cwd, src string) (interpreter.Value, error) {
+func evalRepl(t *testing.T, in *interpreter.Interpreter, cwd, src string) (runtime.Value, error) {
 	t.Helper()
 	toks, err := lexer.TokenizeWithFile(src, "<repl>")
 	if err != nil {
@@ -68,7 +70,7 @@ export def const K as int init 7;`
 	if err != nil {
 		t.Fatalf("dep.make failed: %v", err)
 	}
-	if got.Kind != interpreter.KindInt || got.Int() != 3 {
+	if got.Kind != runtime.KindInt || got.Int() != 3 {
 		t.Errorf("dep.make(3).n = %v %v, want int 3", got.Kind, got)
 	}
 	// A module constant resolves.
@@ -76,7 +78,7 @@ export def const K as int init 7;`
 	if err != nil {
 		t.Fatalf("dep.K failed: %v", err)
 	}
-	if got.Kind != interpreter.KindInt || got.Int() != 7 {
+	if got.Kind != runtime.KindInt || got.Int() != 7 {
 		t.Errorf("dep.K = %v %v, want int 7", got.Kind, got)
 	}
 	// A module struct type resolves in a declaration.
@@ -87,7 +89,7 @@ export def const K as int init 7;`
 	if err != nil {
 		t.Fatalf("read $b.n failed: %v", err)
 	}
-	if got.Kind != interpreter.KindInt || got.Int() != 9 {
+	if got.Kind != runtime.KindInt || got.Int() != 9 {
 		t.Errorf("$b.n = %v %v, want int 9", got.Kind, got)
 	}
 }

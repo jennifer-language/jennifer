@@ -6,11 +6,11 @@ package xmllib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func decodeText(src string) (interpreter.Value, error) {
-	return decodeFn([]interpreter.Value{interpreter.StringVal(src)})
+func decodeText(src string) (runtime.Value, error) {
+	return decodeFn([]runtime.Value{runtime.StringVal(src)})
 }
 
 // The XML declaration's pseudo-attributes are checked, and a document has at
@@ -48,11 +48,11 @@ func TestPathIndicesStrict(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []string{"a[02]", "a[+2]", "*[2]"} {
-		if _, err := getFn(interpreter.BuiltinCtx{}, []interpreter.Value{doc, interpreter.StringVal(p)}); err == nil {
+		if _, err := getFn(runtime.BuiltinCtx{}, []runtime.Value{doc, runtime.StringVal(p)}); err == nil {
 			t.Errorf("get %q: want an error", p)
 		}
 	}
-	if _, err := getFn(interpreter.BuiltinCtx{}, []interpreter.Value{doc, interpreter.StringVal("a[2]")}); err != nil {
+	if _, err := getFn(runtime.BuiltinCtx{}, []runtime.Value{doc, runtime.StringVal("a[2]")}); err != nil {
 		t.Errorf("get a[2]: %v", err)
 	}
 }

@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Fixed-width number readers: integers of 1, 2, 4 or 8 bytes and IEEE 754
@@ -27,7 +27,7 @@ import (
 // takeOrder reads the byte-order argument: "le" or "be".
 func takeOrder(fn string, args []Value, idx int) (binary.ByteOrder, error) {
 	v := args[idx]
-	if v.Kind != interpreter.KindString {
+	if v.Kind != runtime.KindString {
 		return nil, fmt.Errorf("%s: order must be a string (\"le\" or \"be\"), got %s", fn, v.Kind)
 	}
 	switch v.Str() {
@@ -133,40 +133,40 @@ func numberArgs(fn string, args []Value, allowed []int64) ([]byte, int64, int, b
 }
 
 // readIntFn reads a signed integer: binary.readInt(order, b, offset, size).
-func readIntFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readIntFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	b, off, size, order, err := numberArgs("binary.readInt", args, intSizes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.IntVal(signed(rawUint(b[off:], size, order), size)), nil
+	return runtime.IntVal(signed(rawUint(b[off:], size, order), size)), nil
 }
 
 // readUintFn reads an unsigned integer: binary.readUint(order, b, offset,
 // size). An 8-byte value above the int range is an error.
-func readUintFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readUintFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	b, off, size, order, err := numberArgs("binary.readUint", args, intSizes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	u := rawUint(b[off:], size, order)
 	if u > math.MaxInt64 {
-		return interpreter.Null(), fmt.Errorf("binary.readUint: the value at offset %d (%d) exceeds the int range", off, u)
+		return runtime.Null(), fmt.Errorf("binary.readUint: the value at offset %d (%d) exceeds the int range", off, u)
 	}
-	return interpreter.IntVal(int64(u)), nil
+	return runtime.IntVal(int64(u)), nil
 }
 
 // readFloatFn reads an IEEE 754 float: binary.readFloat(order, b, offset,
 // size), size 4 or 8.
-func readFloatFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readFloatFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	b, off, size, order, err := numberArgs("binary.readFloat", args, floatSizes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	f, err := floatAt("binary.readFloat", b[off:], size, order, off)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.FloatVal(f), nil
+	return runtime.FloatVal(f), nil
 }
 
 // bulkArgs reads (order, b, offset, count, size[, stride]) and checks that
@@ -237,35 +237,35 @@ func checkStrided(fn string, n, off, count int64, size int, stride int64) error 
 
 // readIntsFn reads count signed integers: binary.readInts(order, b, offset,
 // count, size[, stride]).
-func readIntsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readIntsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	b, off, count, size, order, stride, err := bulkArgs("binary.readInts", args, intSizes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]Value, count)
 	for i := int64(0); i < count; i++ {
 		p := off + i*stride
-		out[i] = interpreter.IntVal(signed(rawUint(b[p:], size, order), size))
+		out[i] = runtime.IntVal(signed(rawUint(b[p:], size, order), size))
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
 }
 
 // readFloatsFn reads count IEEE 754 floats: binary.readFloats(order, b,
 // offset, count, size[, stride]). A non-finite value is an error naming its
 // offset.
-func readFloatsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readFloatsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	b, off, count, size, order, stride, err := bulkArgs("binary.readFloats", args, floatSizes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]Value, count)
 	for i := int64(0); i < count; i++ {
 		p := off + i*stride
 		f, err := floatAt("binary.readFloats", b[p:], size, order, p)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		out[i] = interpreter.FloatVal(f)
+		out[i] = runtime.FloatVal(f)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out), nil
 }

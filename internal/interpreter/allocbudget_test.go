@@ -9,7 +9,7 @@ import (
 	"testing"
 	"unsafe"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // The per-task allocation budget (task.setAllocBudget, M29.3): a task counts the
@@ -352,7 +352,7 @@ func TestAllocBudgetChargesDeepCopiesInFull(t *testing.T) {
 		def n3 as int init task.allocatedBytes();
 		io.printf("%d %d %d", $n1 - $n0, $n2 - $n1, $n3 - $n2);
 	`)
-	cell := int(unsafe.Sizeof(interpreter.Value{}))
+	cell := int(unsafe.Sizeof(runtime.Value{}))
 	// list of 50 Rec: 50 cells, 2 fields each, 40 ints each; [$b, $b]: 2 cells
 	// plus two copies of b (2 + 6 cells); Box{rows: $b}: 1 field plus b.
 	want := fmt.Sprintf("%d %d %d", (50+50*2+50*40)*cell, (2+2*8)*cell, (1+8)*cell)

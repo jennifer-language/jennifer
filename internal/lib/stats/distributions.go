@@ -16,8 +16,8 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // clamp01 pins a value to [0, 1] - a CDF is in [0, 1] by definition, so the
@@ -35,7 +35,7 @@ func clamp01(x float64) float64 {
 
 // scalars reads exactly `want` numeric (int or float) scalar arguments, erroring
 // on a wrong count or a non-numeric operand.
-func scalars(name string, args []interpreter.Value, want int) ([]float64, error) {
+func scalars(name string, args []runtime.Value, want int) ([]float64, error) {
 	if len(args) != want {
 		return nil, fmt.Errorf("stats.%s expects %d arguments, got %d", name, want, len(args))
 	}
@@ -53,14 +53,14 @@ func scalars(name string, args []interpreter.Value, want int) ([]float64, error)
 // cdfResult wraps a CDF value in the strict contract: a non-converged internal
 // series / continued fraction, or a non-finite value, is a catchable error; a
 // finite value is clamped into [0, 1].
-func cdfResult(name string, v float64, ok bool) (interpreter.Value, error) {
+func cdfResult(name string, v float64, ok bool) (runtime.Value, error) {
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.%s: did not converge for the given parameters", name)
+		return runtime.Null(), fmt.Errorf("stats.%s: did not converge for the given parameters", name)
 	}
 	if !isFinite(v) {
-		return interpreter.Null(), fmt.Errorf("stats.%s: result is undefined or infinite", name)
+		return runtime.Null(), fmt.Errorf("stats.%s: result is undefined or infinite", name)
 	}
-	return interpreter.FloatVal(clamp01(v)), nil
+	return runtime.FloatVal(clamp01(v)), nil
 }
 
 // --- standard-normal building blocks ---
@@ -139,61 +139,61 @@ func bracketPositive(cdf func(float64) (float64, bool), p float64) (float64, boo
 // the boundaries map to +/-infinity for an unbounded support.
 func checkProb(name string, p float64) error {
 	if p <= 0 || p >= 1 {
-		return fmt.Errorf("stats.%s: probability must be in (0, 1), got %s", name, interpreter.DisplayFloat(p))
+		return fmt.Errorf("stats.%s: probability must be in (0, 1), got %s", name, runtime.DisplayFloat(p))
 	}
 	return nil
 }
 
 // --- Normal ---
 
-func normalPdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func normalPdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("normalPdf", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, mean, sd := a[0], a[1], a[2]
 	if sd <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.normalPdf: sd must be positive, got %s", interpreter.DisplayFloat(sd))
+		return runtime.Null(), fmt.Errorf("stats.normalPdf: sd must be positive, got %s", runtime.DisplayFloat(sd))
 	}
 	z := (x - mean) / sd
 	return finiteResult("normalPdf", math.Exp(-0.5*z*z)/(sd*math.Sqrt(2*math.Pi)))
 }
 
-func normalCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func normalCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("normalCdf", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, mean, sd := a[0], a[1], a[2]
 	if sd <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.normalCdf: sd must be positive, got %s", interpreter.DisplayFloat(sd))
+		return runtime.Null(), fmt.Errorf("stats.normalCdf: sd must be positive, got %s", runtime.DisplayFloat(sd))
 	}
 	return cdfResult("normalCdf", stdNormalCdf((x-mean)/sd), true)
 }
 
-func normalQuantileFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func normalQuantileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("normalQuantile", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, mean, sd := a[0], a[1], a[2]
 	if sd <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.normalQuantile: sd must be positive, got %s", interpreter.DisplayFloat(sd))
+		return runtime.Null(), fmt.Errorf("stats.normalQuantile: sd must be positive, got %s", runtime.DisplayFloat(sd))
 	}
 	if err := checkProb("normalQuantile", p); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return finiteResult("normalQuantile", mean+sd*stdNormalInv(p))
 }
 
-func normalSampleFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func normalSampleFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("normalSample", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mean, sd := a[0], a[1]
 	if sd <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.normalSample: sd must be positive, got %s", interpreter.DisplayFloat(sd))
+		return runtime.Null(), fmt.Errorf("stats.normalSample: sd must be positive, got %s", runtime.DisplayFloat(sd))
 	}
 	// Box-Muller: one standard-normal draw from two uniforms (u1 in (0, 1]).
 	u1 := 1 - mathlib.SharedFloat64()
@@ -246,14 +246,14 @@ func tSfTwoSidedStd(t, df float64) (float64, bool) {
 	return ib, true
 }
 
-func tPdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tPdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("tPdf", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	t, df := a[0], a[1]
 	if df <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.tPdf: df must be positive, got %s", interpreter.DisplayFloat(df))
+		return runtime.Null(), fmt.Errorf("stats.tPdf: df must be positive, got %s", runtime.DisplayFloat(df))
 	}
 	return finiteResult("tPdf", tPdf(t, df))
 }
@@ -284,34 +284,34 @@ func tPdf(x, n float64) float64 {
 	return math.Exp(t-u) / math.Sqrt(2*math.Pi) * inv
 }
 
-func tCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("tCdf", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	t, df := a[0], a[1]
 	if df <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.tCdf: df must be positive, got %s", interpreter.DisplayFloat(df))
+		return runtime.Null(), fmt.Errorf("stats.tCdf: df must be positive, got %s", runtime.DisplayFloat(df))
 	}
 	v, ok := tCdfStd(t, df)
 	return cdfResult("tCdf", v, ok)
 }
 
-func tQuantileFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tQuantileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("tQuantile", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, df := a[0], a[1]
 	if df <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.tQuantile: df must be positive, got %s", interpreter.DisplayFloat(df))
+		return runtime.Null(), fmt.Errorf("stats.tQuantile: df must be positive, got %s", runtime.DisplayFloat(df))
 	}
 	if err := checkProb("tQuantile", p); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, ok := tQuantile(p, df)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.tQuantile: did not converge for the given parameters")
+		return runtime.Null(), fmt.Errorf("stats.tQuantile: did not converge for the given parameters")
 	}
 	return finiteResult("tQuantile", v)
 }
@@ -368,42 +368,42 @@ func chiSquareSfStd(x, df float64) (float64, bool) {
 	return v, ok && isFinite(v)
 }
 
-func chiSquareCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func chiSquareCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("chiSquareCdf", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, df := a[0], a[1]
 	if df <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareCdf: df must be positive, got %s", interpreter.DisplayFloat(df))
+		return runtime.Null(), fmt.Errorf("stats.chiSquareCdf: df must be positive, got %s", runtime.DisplayFloat(df))
 	}
 	if x < 0 {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareCdf: x must be non-negative, got %s", interpreter.DisplayFloat(x))
+		return runtime.Null(), fmt.Errorf("stats.chiSquareCdf: x must be non-negative, got %s", runtime.DisplayFloat(x))
 	}
 	v, ok := chiSquareCdfStd(x, df)
 	return cdfResult("chiSquareCdf", v, ok)
 }
 
-func chiSquareQuantileFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func chiSquareQuantileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("chiSquareQuantile", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, df := a[0], a[1]
 	if df <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareQuantile: df must be positive, got %s", interpreter.DisplayFloat(df))
+		return runtime.Null(), fmt.Errorf("stats.chiSquareQuantile: df must be positive, got %s", runtime.DisplayFloat(df))
 	}
 	if err := checkProb("chiSquareQuantile", p); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	cdf := func(x float64) (float64, bool) { return chiSquareCdfStd(x, df) }
 	hi, ok := bracketPositive(cdf, p)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareQuantile: did not converge for the given parameters")
+		return runtime.Null(), fmt.Errorf("stats.chiSquareQuantile: did not converge for the given parameters")
 	}
 	v, ok := bisectCdf(cdf, p, 0, hi)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.chiSquareQuantile: did not converge for the given parameters")
+		return runtime.Null(), fmt.Errorf("stats.chiSquareQuantile: did not converge for the given parameters")
 	}
 	return finiteResult("chiSquareQuantile", v)
 }
@@ -432,55 +432,55 @@ func fSfStd(x, d1, d2 float64) (float64, bool) {
 	return v, ok && isFinite(v)
 }
 
-func fCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("fCdf", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, d1, d2 := a[0], a[1], a[2]
 	if d1 <= 0 || d2 <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.fCdf: degrees of freedom must be positive, got %s and %s", interpreter.DisplayFloat(d1), interpreter.DisplayFloat(d2))
+		return runtime.Null(), fmt.Errorf("stats.fCdf: degrees of freedom must be positive, got %s and %s", runtime.DisplayFloat(d1), runtime.DisplayFloat(d2))
 	}
 	if x < 0 {
-		return interpreter.Null(), fmt.Errorf("stats.fCdf: x must be non-negative, got %s", interpreter.DisplayFloat(x))
+		return runtime.Null(), fmt.Errorf("stats.fCdf: x must be non-negative, got %s", runtime.DisplayFloat(x))
 	}
 	v, ok := fCdfStd(x, d1, d2)
 	return cdfResult("fCdf", v, ok)
 }
 
-func fQuantileFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fQuantileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	a, err := scalars("fQuantile", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, d1, d2 := a[0], a[1], a[2]
 	if d1 <= 0 || d2 <= 0 {
-		return interpreter.Null(), fmt.Errorf("stats.fQuantile: degrees of freedom must be positive, got %s and %s", interpreter.DisplayFloat(d1), interpreter.DisplayFloat(d2))
+		return runtime.Null(), fmt.Errorf("stats.fQuantile: degrees of freedom must be positive, got %s and %s", runtime.DisplayFloat(d1), runtime.DisplayFloat(d2))
 	}
 	if err := checkProb("fQuantile", p); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	cdf := func(x float64) (float64, bool) { return fCdfStd(x, d1, d2) }
 	hi, ok := bracketPositive(cdf, p)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.fQuantile: did not converge for the given parameters")
+		return runtime.Null(), fmt.Errorf("stats.fQuantile: did not converge for the given parameters")
 	}
 	v, ok := bisectCdf(cdf, p, 0, hi)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("stats.fQuantile: did not converge for the given parameters")
+		return runtime.Null(), fmt.Errorf("stats.fQuantile: did not converge for the given parameters")
 	}
 	return finiteResult("fQuantile", v)
 }
 
 // --- Binomial ---
 
-func binomialPmfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func binomialPmfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	k, n, p, err := binomialArgs("binomialPmf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if k < 0 || k > n {
-		return interpreter.FloatVal(0), nil
+		return runtime.FloatVal(0), nil
 	}
 	switch p {
 	case 0:
@@ -492,16 +492,16 @@ func binomialPmfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 	return finiteResult("binomialPmf", mathlib.DbinomRaw(float64(k), float64(n), p, 1-p))
 }
 
-func binomialCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func binomialCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	k, n, p, err := binomialArgs("binomialCdf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if k < 0 {
-		return interpreter.FloatVal(0), nil
+		return runtime.FloatVal(0), nil
 	}
 	if k >= n {
-		return interpreter.FloatVal(1), nil
+		return runtime.FloatVal(1), nil
 	}
 	// P(X <= k) = I_{1-p}(n-k, k+1).
 	v, ok := mathlib.RegularizedIncBeta(1-p, float64(n-k), float64(k+1))
@@ -510,11 +510,11 @@ func binomialCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 
 // binomialArgs reads (k int, n int, p float) for the binomial builtins,
 // validating n >= 0 and 0 <= p <= 1.
-func binomialArgs(name string, args []interpreter.Value) (k, n int64, p float64, err error) {
+func binomialArgs(name string, args []runtime.Value) (k, n int64, p float64, err error) {
 	if len(args) != 3 {
 		return 0, 0, 0, fmt.Errorf("stats.%s expects 3 arguments (k, n, p), got %d", name, len(args))
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
 		return 0, 0, 0, fmt.Errorf("stats.%s: k and n must be ints", name)
 	}
 	pf, ok := args[2].AsFloat()
@@ -526,32 +526,32 @@ func binomialArgs(name string, args []interpreter.Value) (k, n int64, p float64,
 		return 0, 0, 0, fmt.Errorf("stats.%s: n must be non-negative, got %d", name, n)
 	}
 	if pf < 0 || pf > 1 {
-		return 0, 0, 0, fmt.Errorf("stats.%s: p must be in [0, 1], got %s", name, interpreter.DisplayFloat(pf))
+		return 0, 0, 0, fmt.Errorf("stats.%s: p must be in [0, 1], got %s", name, runtime.DisplayFloat(pf))
 	}
 	return k, n, pf, nil
 }
 
 // --- Poisson ---
 
-func poissonPmfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func poissonPmfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	k, lambda, err := poissonArgs("poissonPmf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if k < 0 {
-		return interpreter.FloatVal(0), nil
+		return runtime.FloatVal(0), nil
 	}
 	// Loader's saddle-point form: lgamma differences cancel for large k.
 	return finiteResult("poissonPmf", mathlib.DpoisRaw(float64(k), lambda))
 }
 
-func poissonCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func poissonCdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	k, lambda, err := poissonArgs("poissonCdf", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if k < 0 {
-		return interpreter.FloatVal(0), nil
+		return runtime.FloatVal(0), nil
 	}
 	// P(X <= k) = Q(k+1, lambda), taken straight from the continued fraction
 	// (not as 1 - P) so a small CDF for small k / large lambda keeps its precision.
@@ -560,11 +560,11 @@ func poissonCdfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpret
 }
 
 // poissonArgs reads (k int, lambda float) with lambda > 0.
-func poissonArgs(name string, args []interpreter.Value) (k int64, lambda float64, err error) {
+func poissonArgs(name string, args []runtime.Value) (k int64, lambda float64, err error) {
 	if len(args) != 2 {
 		return 0, 0, fmt.Errorf("stats.%s expects 2 arguments (k, lambda), got %d", name, len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
+	if args[0].Kind != runtime.KindInt {
 		return 0, 0, fmt.Errorf("stats.%s: k must be an int", name)
 	}
 	lf, ok := args[1].AsFloat()
@@ -572,17 +572,17 @@ func poissonArgs(name string, args []interpreter.Value) (k int64, lambda float64
 		return 0, 0, fmt.Errorf("stats.%s: lambda must be int or float, got %s", name, args[1].Kind)
 	}
 	if lf <= 0 {
-		return 0, 0, fmt.Errorf("stats.%s: lambda must be positive, got %s", name, interpreter.DisplayFloat(lf))
+		return 0, 0, fmt.Errorf("stats.%s: lambda must be positive, got %s", name, runtime.DisplayFloat(lf))
 	}
 	return args[0].Int(), lf, nil
 }
 
 // boolFloat maps a bool to the float 1.0 / 0.0 (a degenerate pmf spike).
-func boolFloat(b bool) interpreter.Value {
+func boolFloat(b bool) runtime.Value {
 	if b {
-		return interpreter.FloatVal(1)
+		return runtime.FloatVal(1)
 	}
-	return interpreter.FloatVal(0)
+	return runtime.FloatVal(0)
 }
 
 // betaQuantile inverts the regularized incomplete beta I_x(a,b) = p on [0, 1] -

@@ -9,6 +9,8 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -56,9 +58,9 @@ func TestRecursionMemoryGuardTripsCatchably(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a limit error, got nil (guard did not fire)")
 	}
-	re, ok := err.(*runtimeError)
+	re, ok := err.(*runtime.RuntimeError)
 	if !ok {
-		t.Fatalf("expected *runtimeError, got %T: %v", err, err)
+		t.Fatalf("expected *runtime.RuntimeError, got %T: %v", err, err)
 	}
 	if re.Kind != "limit" {
 		t.Fatalf("error kind = %q, want %q", re.Kind, "limit")
@@ -119,7 +121,7 @@ func TestRecursionMemoryCounterBalances(t *testing.T) {
 	// list and all have been released. The residual must be a single list's worth,
 	// not 200 of them.
 	live := atomic.LoadInt64(in.global.chainBytes)
-	oneList := int64(100) * valueCellBytes
+	oneList := int64(100) * runtime.ValueCellBytes
 	if live > 3*oneList {
 		t.Fatalf("counter did not balance: live=%d bytes, want <= %d (a drift of ~%d frames)",
 			live, 3*oneList, live/oneList)

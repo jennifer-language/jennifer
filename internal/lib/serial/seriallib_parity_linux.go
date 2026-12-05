@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"io"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // parityDecoder undoes the marking the tty line discipline applies with PARMRK
@@ -93,9 +93,9 @@ func (d *parityDecoder) take(n int) (out []byte, errAt int, ok bool) {
 
 // readMarked is serial.read on a port with parity on: it returns buffered
 // decoded bytes first, and reads the device only when none are left.
-func readMarked(ctx interpreter.BuiltinCtx, p *portState, n int) (Value, error) {
+func readMarked(ctx runtime.BuiltinCtx, p *portState, n int) (Value, error) {
 	if n == 0 {
-		return interpreter.BytesVal([]byte{}), nil
+		return runtime.BytesVal([]byte{}), nil
 	}
 	p.rmu.Lock()
 	defer p.rmu.Unlock()
@@ -103,10 +103,10 @@ func readMarked(ctx interpreter.BuiltinCtx, p *portState, n int) (Value, error) 
 	for {
 		out, errAt, ok := p.dec.take(n)
 		if errAt >= 0 {
-			return interpreter.Null(), interpreter.RaiseError("serial", fmt.Sprintf("serial.read: parity error at byte offset %d (the bytes before it come back from the next read)", errAt), ctx.File, ctx.Line, ctx.Col)
+			return runtime.Null(), runtime.RaiseError("serial", fmt.Sprintf("serial.read: parity error at byte offset %d (the bytes before it come back from the next read)", errAt), ctx.File, ctx.Line, ctx.Col)
 		}
 		if ok {
-			return interpreter.BytesVal(out), nil
+			return runtime.BytesVal(out), nil
 		}
 		stop := watchCancel(ctx, p)
 		got, rerr := p.f.Read(buf)
@@ -114,13 +114,13 @@ func readMarked(ctx interpreter.BuiltinCtx, p *portState, n int) (Value, error) 
 			p.mu.Lock()
 			_ = p.f.SetReadDeadline(p.deadline)
 			p.mu.Unlock()
-			return interpreter.Null(), interpreter.ErrTaskCancelled()
+			return runtime.Null(), runtime.ErrTaskCancelled()
 		}
 		if rerr == io.EOF || (rerr != nil && hungUp(rerr)) {
-			return interpreter.Null(), interpreter.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
+			return runtime.Null(), runtime.RaiseError("closed", "serial.read: port hung up (device unplugged or the other end closed)", ctx.File, ctx.Line, ctx.Col)
 		}
 		if rerr != nil {
-			return interpreter.Null(), failure(ctx, "serial.read", "read", rerr)
+			return runtime.Null(), failure(ctx, "serial.read", "read", rerr)
 		}
 		p.dec.feed(buf[:got])
 	}

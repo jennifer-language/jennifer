@@ -7,24 +7,24 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func b(s string) interpreter.Value   { return interpreter.BytesVal([]byte(s)) }
-func str(s string) interpreter.Value { return interpreter.StringVal(s) }
+func b(s string) runtime.Value   { return runtime.BytesVal([]byte(s)) }
+func str(s string) runtime.Value { return runtime.StringVal(s) }
 
 // pack / unpack call the builtins the way the interpreter would.
-func pack(t *testing.T, args ...interpreter.Value) interpreter.Value {
+func pack(t *testing.T, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := packFn(interpreter.BuiltinCtx{}, args)
+	v, err := packFn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("pack%v: %v", args, err)
 	}
 	return v
 }
-func unpack(t *testing.T, args ...interpreter.Value) interpreter.Value {
+func unpack(t *testing.T, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := unpackFn(interpreter.BuiltinCtx{}, args)
+	v, err := unpackFn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unpack%v: %v", args, err)
 	}
@@ -35,7 +35,7 @@ func TestRoundTripAll(t *testing.T) {
 	data := "the quick brown fox the quick brown fox the quick brown fox"
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		comp := pack(t, str(algo), b(data))
-		if comp.Kind != interpreter.KindBytes {
+		if comp.Kind != runtime.KindBytes {
 			t.Fatalf("%s: pack result is %s, want bytes", algo, comp.Kind)
 		}
 		dec := unpack(t, str(algo), comp)
@@ -78,12 +78,12 @@ func TestPackConcurrent(t *testing.T) {
 	for g := 0; g < 8; g++ {
 		go func() {
 			for i := 0; i < 50; i++ {
-				v, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("deflate"), b(data)})
+				v, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("deflate"), b(data)})
 				if err != nil {
 					done <- err.Error()
 					return
 				}
-				out, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("deflate"), v})
+				out, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("deflate"), v})
 				if err != nil || string(out.Bytes()) != data {
 					done <- "round-trip mismatch"
 					return
@@ -117,22 +117,22 @@ func TestLevels(t *testing.T) {
 	if len(best.Bytes()) > len(fast.Bytes()) {
 		t.Errorf("best (%d) should not exceed fast (%d)", len(best.Bytes()), len(fast.Bytes()))
 	}
-	if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), b(data), str("turbo")}); err == nil {
+	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b(data), str("turbo")}); err == nil {
 		t.Error("expected an error for an unknown level")
 	}
 }
 
 func TestStreamingMatchesOneShot(t *testing.T) {
-	s, err := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip")})
+	s, err := streamFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for _, chunk := range []string{"hello ", "world"} {
-		if _, err := updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, b(chunk)}); err != nil {
+		if _, err := updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, b(chunk)}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	out, err := finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
+	out, err := finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,15 +142,15 @@ func TestStreamingMatchesOneShot(t *testing.T) {
 	}
 	// finalize consumes the handle: a second finalize / update is kind
 	// "closed", a discard does nothing (M29.46).
-	_, err = finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Errorf("second finalize: kind %q (%v), want closed", kind, err)
 	}
-	_, err = updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, b("x")})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, b("x")})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Errorf("update after finalize: kind %q (%v), want closed", kind, err)
 	}
-	if _, err := discardFn(interpreter.BuiltinCtx{}, []interpreter.Value{s}); err != nil {
+	if _, err := discardFn(runtime.BuiltinCtx{}, []runtime.Value{s}); err != nil {
 		t.Errorf("discard after finalize: %v", err)
 	}
 }
@@ -158,49 +158,49 @@ func TestStreamingMatchesOneShot(t *testing.T) {
 // TestDiscardTwice: a second discard does nothing, any other use of a
 // discarded stream is kind "closed" (M29.46).
 func TestDiscardTwice(t *testing.T) {
-	s, err := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib")})
+	s, err := streamFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	for i := 0; i < 2; i++ {
-		if _, err := discardFn(interpreter.BuiltinCtx{}, []interpreter.Value{s}); err != nil {
+		if _, err := discardFn(runtime.BuiltinCtx{}, []runtime.Value{s}); err != nil {
 			t.Fatalf("discard %d: %v", i+1, err)
 		}
 	}
-	_, err = updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, b("x")})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, b("x")})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Errorf("update after discard: kind %q (%v), want closed", kind, err)
 	}
-	_, err = finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Errorf("finalize after discard: kind %q (%v), want closed", kind, err)
 	}
 }
 
 func TestErrors(t *testing.T) {
 	// unknown algorithm in each entry point
-	if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("lzma"), b("x")}); err == nil {
+	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("lzma"), b("x")}); err == nil {
 		t.Error("pack: unknown algorithm should error")
 	}
-	if _, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("lzma"), b("x")}); err == nil {
+	if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("lzma"), b("x")}); err == nil {
 		t.Error("unpack: unknown algorithm should error")
 	}
-	if _, err := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("lzma")}); err == nil {
+	if _, err := streamFn(runtime.BuiltinCtx{}, []runtime.Value{str("lzma")}); err == nil {
 		t.Error("stream: unknown algorithm should error")
 	}
 	// decompressing garbage
-	if _, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), b("not gzip at all")}); err == nil {
+	if _, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b("not gzip at all")}); err == nil {
 		t.Error("invalid gzip input should error")
 	}
 	// wrong kinds / arity
-	if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("gzip"), interpreter.IntVal(5)}); err == nil {
+	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), runtime.IntVal(5)}); err == nil {
 		t.Error("non-bytes input should error")
 	}
-	if _, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{b("x")}); err == nil {
+	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{b("x")}); err == nil {
 		t.Error("missing algo should error")
 	}
 	// stream-handle validation
-	if _, err := extractStreamID("compress.update", interpreter.IntVal(1)); err == nil {
+	if _, err := extractStreamID("compress.update", runtime.IntVal(1)); err == nil {
 		t.Error("non-Stream handle should error")
 	}
 }
@@ -212,12 +212,12 @@ func TestUnpackMaxBytes(t *testing.T) {
 	data := strings.Repeat("a", 1000)
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		comp := pack(t, str(algo), b(data))
-		got, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), comp, unpackOpts(1000)})
+		got, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, unpackOpts(1000)})
 		if err != nil || string(got.Bytes()) != data {
 			t.Errorf("%s: output at exactly maxBytes should be returned whole: %v", algo, err)
 		}
-		_, err = unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(algo), comp, unpackOpts(999)})
-		sig, ok := err.(*interpreter.ErrorSignal)
+		_, err = unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), comp, unpackOpts(999)})
+		sig, ok := err.(*runtime.ErrorSignal)
 		if !ok {
 			t.Fatalf("%s: over the cap want *ErrorSignal, got %T %v", algo, err, err)
 		}
@@ -229,9 +229,9 @@ func TestUnpackMaxBytes(t *testing.T) {
 		}
 	}
 	comp := pack(t, str("zlib"), b(data))
-	bad := interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", []interpreter.StructField{{Name: "maxBytes", Value: str("10")}})
-	for _, o := range []interpreter.Value{unpackOpts(-1), bad} {
-		if _, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib"), comp, o}); err == nil {
+	bad := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", []runtime.StructField{{Name: "maxBytes", Value: str("10")}})
+	for _, o := range []runtime.Value{unpackOpts(-1), bad} {
+		if _, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), comp, o}); err == nil {
 			t.Errorf("maxBytes %v should be rejected", o)
 		}
 	}
@@ -241,13 +241,13 @@ func TestUnpackMaxBytes(t *testing.T) {
 // naming compress.unpackWith.
 func TestUnpackPositionalCapRemoved(t *testing.T) {
 	comp := pack(t, str("zlib"), b("data"))
-	_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zlib"), comp, interpreter.IntVal(1000)})
+	_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("zlib"), comp, runtime.IntVal(1000)})
 	if err == nil || !strings.Contains(err.Error(), "compress.unpackWith(algo, bytes, compress.UnpackOptions{maxBytes: n})") {
 		t.Errorf("unpack(algo, bytes, n): %v, want an error naming compress.unpackWith", err)
 	}
 }
 
-func errorField(v interpreter.Value, name string) string {
+func errorField(v runtime.Value, name string) string {
 	for _, f := range v.Fields() {
 		if f.Name == name {
 			return f.Value.Str()

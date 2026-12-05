@@ -8,8 +8,8 @@ import (
 	"image"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // kernel is a separable resampling filter: support is its radius in source
@@ -155,7 +155,7 @@ func stripEnd(rows *taps, y0, dh, dw int) (y1, lo, hi int) {
 // whole-image buffer (dst-width x src-height or src-width x dst-height) is
 // smaller runs, the other one only when a single row or strip of the first
 // does not fit; when neither fits, Error{kind: "limit"}.
-func resample(ctx interpreter.BuiltinCtx, fn string, src, dst *image.NRGBA, k kernel) error {
+func resample(ctx runtime.BuiltinCtx, fn string, src, dst *image.NRGBA, k kernel) error {
 	sw, sh := src.Rect.Dx(), src.Rect.Dy()
 	dw, dh := dst.Rect.Dx(), dst.Rect.Dy()
 	if k.at == nil {
@@ -178,7 +178,7 @@ func resample(ctx interpreter.BuiltinCtx, fn string, src, dst *image.NRGBA, k ke
 	rb, okr := planBytes(sh, dh, k)
 	need, ok := limits.AddInt64(cb, rb)
 	if !okc || !okr || !ok || need > limits.MaxAllocBytes {
-		return interpreter.RaiseError("limit",
+		return runtime.RaiseError("limit",
 			fmt.Sprintf("%s: resampling %dx%d to %dx%d needs %d bytes of filter weights, over the %d-byte limit", fn, sw, sh, dw, dh, need, int64(limits.MaxAllocBytes)),
 			ctx.File, ctx.Line, ctx.Col)
 	}
@@ -196,7 +196,7 @@ func resample(ctx interpreter.BuiltinCtx, fn string, src, dst *image.NRGBA, k ke
 	vMin := int64(sw)
 	hOK, vOK := hMin <= resampleCells, vMin <= resampleCells
 	if !hOK && !vOK {
-		return interpreter.RaiseError("limit",
+		return runtime.RaiseError("limit",
 			fmt.Sprintf("%s: resampling %dx%d to %dx%d needs a %d-cell buffer, over the %d-cell limit", fn, sw, sh, dw, dh, min(hMin, vMin), resampleCells),
 			ctx.File, ctx.Line, ctx.Col)
 	}

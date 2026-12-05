@@ -7,15 +7,15 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestCapsAreKindLimit: kFold past its index cap is kind "limit" (M28.54),
 // not "runtime".
 func TestCapsAreKindLimit(t *testing.T) {
 	var ce *limits.CapError
-	if _, err := mlCall("kFold", interpreter.IntVal(1<<40), interpreter.IntVal(1<<20)); !errors.As(err, &ce) {
+	if _, err := mlCall("kFold", runtime.IntVal(1<<40), runtime.IntVal(1<<20)); !errors.As(err, &ce) {
 		t.Errorf("kFold: %T %v", err, err)
 	}
 }

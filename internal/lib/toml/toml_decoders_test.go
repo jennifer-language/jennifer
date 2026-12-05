@@ -9,10 +9,11 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // tomlCall runs a registered toml builtin.
-func tomlCall(t *testing.T, name string, args ...interpreter.Value) (interpreter.Value, error) {
+func tomlCall(t *testing.T, name string, args ...runtime.Value) (runtime.Value, error) {
 	t.Helper()
 	in := interpreter.New()
 	Install(in)
@@ -20,10 +21,10 @@ func tomlCall(t *testing.T, name string, args ...interpreter.Value) (interpreter
 	if b == nil {
 		t.Fatalf("toml.%s is not registered", name)
 	}
-	return b(interpreter.BuiltinCtx{}, args)
+	return b(runtime.BuiltinCtx{}, args)
 }
 
-func mustToml(t *testing.T, name string, args ...interpreter.Value) interpreter.Value {
+func mustToml(t *testing.T, name string, args ...runtime.Value) runtime.Value {
 	t.Helper()
 	v, err := tomlCall(t, name, args...)
 	if err != nil {
@@ -32,24 +33,24 @@ func mustToml(t *testing.T, name string, args ...interpreter.Value) interpreter.
 	return v
 }
 
-func decodeOpts(depth, nodes int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "DecodeOptions", []interpreter.StructField{
-		{Name: "maxDepth", Value: interpreter.IntVal(depth)},
-		{Name: "maxNodes", Value: interpreter.IntVal(nodes)},
+func decodeOpts(depth, nodes int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "DecodeOptions", []runtime.StructField{
+		{Name: "maxDepth", Value: runtime.IntVal(depth)},
+		{Name: "maxNodes", Value: runtime.IntVal(nodes)},
 	})
 }
 
 // M29.47: decodeWith lowers the caps (a reached one is "limit"), 0 keeps the
 // default, a value above the default or a negative one is "runtime".
 func TestDecodeWithCaps(t *testing.T) {
-	s := interpreter.StringVal
+	s := runtime.StringVal
 	doc := "a = [[1, 2], [3]]\nb = { c = 1 }\n"
 	plain := mustToml(t, "decode", s(doc))
 	if got := mustToml(t, "decodeWith", s(doc), decodeOpts(0, 0)); !got.Equal(plain) {
 		t.Errorf("zero options = %v, want %v", got, plain)
 	}
 	mustToml(t, "decodeWith", s(doc), decodeOpts(2, 8))
-	for name, o := range map[string]interpreter.Value{
+	for name, o := range map[string]runtime.Value{
 		"depth": decodeOpts(1, 0),
 		"nodes": decodeOpts(0, 5),
 	} {
@@ -65,7 +66,7 @@ func TestDecodeWithCaps(t *testing.T) {
 	if _, err := tomlCall(t, "decodeWith", s("[a.b.c]\nx = 1\n"), decodeOpts(2, 0)); dataerr.KindOf(err) != "limit" {
 		t.Errorf("header depth: %v, want limit", err)
 	}
-	for name, o := range map[string]interpreter.Value{
+	for name, o := range map[string]runtime.Value{
 		"depth above the default": decodeOpts(int64(maxNestingDepth)+1, 0),
 		"nodes above the default": decodeOpts(0, int64(maxDecodedNodes)+1),
 		"negative depth":          decodeOpts(-1, 0),
@@ -81,7 +82,7 @@ func TestDecodeWithCaps(t *testing.T) {
 // M29.47: typeOf names the local forms, asLocal reads each, asDatetime reads
 // only the offset form, and encode writes every form back unchanged.
 func TestLocalDatetimes(t *testing.T) {
-	s := interpreter.StringVal
+	s := runtime.StringVal
 	src := "odt = 2024-01-02T03:04:05.5+02:00\n" +
 		"ldt = 2024-01-02T03:04:05.123456789\n" +
 		"ld = 2024-01-02\n" +
@@ -95,7 +96,7 @@ func TestLocalDatetimes(t *testing.T) {
 			t.Errorf("isDatetime(%s) = %v", ptr, got)
 		}
 	}
-	fields := func(v interpreter.Value) map[string]int64 {
+	fields := func(v runtime.Value) map[string]int64 {
 		out := map[string]int64{}
 		for _, f := range v.Fields() {
 			out[f.Name] = f.Value.Int()
@@ -167,7 +168,7 @@ func TestDecodeMessageShape(t *testing.T) {
 		{"s = \"open", "toml.decode: unterminated string at line 1, column 10"},
 	}
 	for _, c := range cases {
-		_, err := tomlCall(t, "decode", interpreter.StringVal(c.src))
+		_, err := tomlCall(t, "decode", runtime.StringVal(c.src))
 		if err == nil {
 			t.Errorf("%q: no error", c.src)
 			continue
@@ -179,7 +180,7 @@ func TestDecodeMessageShape(t *testing.T) {
 			t.Errorf("%q: kind %q, want toml", c.src, k)
 		}
 	}
-	_, err := tomlCall(t, "decodeWith", interpreter.StringVal("a = "), decodeOpts(0, 0))
+	_, err := tomlCall(t, "decodeWith", runtime.StringVal("a = "), decodeOpts(0, 0))
 	if err == nil || err.Error() != "toml.decodeWith: unexpected end of input at line 1, column 5" {
 		t.Errorf("decodeWith message: %v", err)
 	}
@@ -188,7 +189,7 @@ func TestDecodeMessageShape(t *testing.T) {
 // The tables that headers, array-of-tables headers and dotted keys create count
 // against maxNodes (and the default cap) like values do.
 func TestDecodeWithNodesCountTables(t *testing.T) {
-	s := interpreter.StringVal
+	s := runtime.StringVal
 	for _, doc := range []string{
 		"[a]\n[b]\n[c]\n[d]\n[e]\n[f]\n",
 		strings.Repeat("[[a]]\n", 5),

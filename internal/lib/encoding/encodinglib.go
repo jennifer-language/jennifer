@@ -34,8 +34,8 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -48,7 +48,7 @@ const LibraryName = "encoding"
 const dataKind = "encoding"
 
 // Install registers the encoding surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "isAscii", isAsciiFn)
 	in.RegisterNamespaced(LibraryName, "lenBytes", lenBytesFn)
 	in.RegisterNamespaced(LibraryName, "lenRunes", lenRunesFn)
@@ -66,46 +66,46 @@ func Install(in *interpreter.Interpreter) {
 // ----- introspection helpers -----------------------------------------
 
 // isAsciiFn returns true iff every byte in `b` is < 0x80.
-func isAsciiFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func isAsciiFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("encoding.isAscii expects 1 argument (bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.isAscii expects 1 argument (bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("encoding.isAscii: argument must be bytes, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("encoding.isAscii: argument must be bytes, got %s", args[0].Kind)
 	}
 	for _, by := range args[0].Bytes() {
 		if by >= 0x80 {
-			return interpreter.BoolVal(false), nil
+			return runtime.BoolVal(false), nil
 		}
 	}
-	return interpreter.BoolVal(true), nil
+	return runtime.BoolVal(true), nil
 }
 
 // lenBytesFn returns the UTF-8 byte length of a Jennifer string. Pair
 // this with `len(s)` (rune count) when the difference matters.
-func lenBytesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lenBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("encoding.lenBytes expects 1 argument (string), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.lenBytes expects 1 argument (string), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.lenBytes: argument must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.lenBytes: argument must be string, got %s", args[0].Kind)
 	}
-	return interpreter.IntVal(int64(len(args[0].Str()))), nil
+	return runtime.IntVal(int64(len(args[0].Str()))), nil
 }
 
 // lenRunesFn returns the rune count of UTF-8 encoded bytes; errors
 // positionally on invalid UTF-8.
-func lenRunesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lenRunesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("encoding.lenRunes expects 1 argument (bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.lenRunes expects 1 argument (bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("encoding.lenRunes: argument must be bytes, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("encoding.lenRunes: argument must be bytes, got %s", args[0].Kind)
 	}
 	if !utf8.Valid(args[0].Bytes()) {
-		return interpreter.Null(), dataerr.New(dataKind, "encoding.lenRunes: input is not valid UTF-8")
+		return runtime.Null(), dataerr.New(dataKind, "encoding.lenRunes: input is not valid UTF-8")
 	}
-	return interpreter.IntVal(int64(utf8.RuneCount(args[0].Bytes()))), nil
+	return runtime.IntVal(int64(utf8.RuneCount(args[0].Bytes()))), nil
 }
 
 // ----- binary-to-text encodings (toText / fromText) -----------------
@@ -446,100 +446,100 @@ func z85Decode(s string) ([]byte, error) {
 }
 
 // toTextFn implements `encoding.toText(format, b) -> string`.
-func toTextFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func toTextFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("encoding.toText expects 2 arguments (format, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.toText expects 2 arguments (format, bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.toText: format must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.toText: format must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("encoding.toText: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("encoding.toText: second argument must be bytes, got %s", args[1].Kind)
 	}
 	out, err := textEncode(args[0].Str(), args[1].Bytes())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("encoding.toText: %v", err)
+		return runtime.Null(), fmt.Errorf("encoding.toText: %v", err)
 	}
-	return interpreter.StringVal(out), nil
+	return runtime.StringVal(out), nil
 }
 
 // fromTextFn implements `encoding.fromText(format, s) -> bytes`.
-func fromTextFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func fromTextFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("encoding.fromText expects 2 arguments (format, string), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.fromText expects 2 arguments (format, string), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.fromText: format must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.fromText: format must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.fromText: second argument must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.fromText: second argument must be string, got %s", args[1].Kind)
 	}
 	out, err := textDecode(args[0].Str(), args[1].Str())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("encoding.fromText: %w", err)
+		return runtime.Null(), fmt.Errorf("encoding.fromText: %w", err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // ----- codec table ---------------------------------------------------
 
 // encodeFn implements `encoding.encode(codec, s) -> bytes`.
-func encodeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func encodeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("encoding.encode expects 2 arguments (codec, string), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.encode expects 2 arguments (codec, string), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.encode: codec must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.encode: codec must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.encode: second argument must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.encode: second argument must be string, got %s", args[1].Kind)
 	}
 	c, ok := lookupCodec(args[0].Str())
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("encoding.encode: unknown codec %q; known: %s",
+		return runtime.Null(), fmt.Errorf("encoding.encode: unknown codec %q; known: %s",
 			args[0].Str(), knownCodecList())
 	}
 	out, err := c.encodeFn(args[1].Str())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("encoding.encode (%s): %v", c.canonical, err)
+		return runtime.Null(), fmt.Errorf("encoding.encode (%s): %v", c.canonical, err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // decodeFn implements `encoding.decode(codec, b) -> string`.
-func decodeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func decodeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("encoding.decode expects 2 arguments (codec, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.decode expects 2 arguments (codec, bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.decode: codec must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.decode: codec must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("encoding.decode: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("encoding.decode: second argument must be bytes, got %s", args[1].Kind)
 	}
 	c, ok := lookupCodec(args[0].Str())
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("encoding.decode: unknown codec %q; known: %s",
+		return runtime.Null(), fmt.Errorf("encoding.decode: unknown codec %q; known: %s",
 			args[0].Str(), knownCodecList())
 	}
 	out, err := c.decodeFn(args[1].Bytes())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("encoding.decode (%s): %w", c.canonical, dataerr.Wrap(dataKind, err))
+		return runtime.Null(), fmt.Errorf("encoding.decode (%s): %w", c.canonical, dataerr.Wrap(dataKind, err))
 	}
-	return interpreter.StringVal(out), nil
+	return runtime.StringVal(out), nil
 }
 
 // codecsFn implements `encoding.codecs() -> list of string`. Returns
 // the canonical codec names in registration order.
-func codecsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func codecsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("encoding.codecs expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.codecs expects 0 arguments, got %d", len(args))
 	}
-	out := make([]interpreter.Value, len(canonicalCodecOrder))
+	out := make([]runtime.Value, len(canonicalCodecOrder))
 	for i, name := range canonicalCodecOrder {
-		out[i] = interpreter.StringVal(name)
+		out[i] = runtime.StringVal(name)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // checkASCII85Groups refuses a group of five characters whose value passes

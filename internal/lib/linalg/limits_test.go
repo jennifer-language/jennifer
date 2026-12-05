@@ -5,12 +5,12 @@ package linalglib
 
 import (
 	"math"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestMatmulOutputCap: an N x 1 column times a 1 x N row is within the
@@ -24,10 +24,10 @@ func TestMatmulOutputCap(t *testing.T) {
 		row[i] = 1
 	}
 	a, b := mat(col...), mat(row)
-	var m0, m1 runtime.MemStats
-	runtime.ReadMemStats(&m0)
+	var m0, m1 goruntime.MemStats
+	goruntime.ReadMemStats(&m0)
 	_, err := call(matmulFn, a, b)
-	runtime.ReadMemStats(&m1)
+	goruntime.ReadMemStats(&m1)
 	if err == nil || !strings.Contains(err.Error(), "linalg.matmul: result too large") {
 		t.Fatalf("got %v", err)
 	}
@@ -44,22 +44,22 @@ func TestCubicRoutinesCancel(t *testing.T) {
 	v := vec(1, 2, 3)
 	cases := []struct {
 		name string
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 	}{
-		{"matmul", matmulFn, []interpreter.Value{a, a}},
-		{"determinant", determinantFn, []interpreter.Value{a}},
-		{"solve", solveFn, []interpreter.Value{a, v}},
-		{"inverse", inverseFn, []interpreter.Value{a}},
+		{"matmul", matmulFn, []runtime.Value{a, a}},
+		{"determinant", determinantFn, []runtime.Value{a}},
+		{"solve", solveFn, []runtime.Value{a, v}},
+		{"inverse", inverseFn, []runtime.Value{a}},
 	}
 	for _, tc := range cases {
-		ts := &interpreter.TaskState{}
+		ts := &runtime.TaskState{}
 		ts.RequestCancel()
-		_, err := tc.fn(interpreter.BuiltinCtx{Cancel: ts}, tc.args)
+		_, err := tc.fn(runtime.BuiltinCtx{Cancel: ts}, tc.args)
 		if err == nil || !strings.Contains(err.Error(), "task cancelled") {
 			t.Errorf("%s: got %v, want task cancelled", tc.name, err)
 		}
-		if _, err := tc.fn(interpreter.BuiltinCtx{Cancel: &interpreter.TaskState{}}, tc.args); err != nil {
+		if _, err := tc.fn(runtime.BuiltinCtx{Cancel: &runtime.TaskState{}}, tc.args); err != nil {
 			t.Errorf("%s, uncancelled task: %v", tc.name, err)
 		}
 	}

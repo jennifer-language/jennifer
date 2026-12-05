@@ -6,7 +6,7 @@ package jsonlib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestNumberGrammarConformance pins the decoder to the json.org number
@@ -20,7 +20,7 @@ func TestNumberGrammarConformance(t *testing.T) {
 		"1e10", "6.022e23", "1E-5", "2.5e+3",
 	}
 	for _, s := range valid {
-		if _, err := decodeFn([]interpreter.Value{interpreter.StringVal(s)}); err != nil {
+		if _, err := decodeFn([]runtime.Value{runtime.StringVal(s)}); err != nil {
 			t.Errorf("decode(%q): unexpected error %v", s, err)
 		}
 	}
@@ -36,7 +36,7 @@ func TestNumberGrammarConformance(t *testing.T) {
 		"Infinity", "NaN", // not JSON
 	}
 	for _, s := range invalid {
-		if _, err := decodeFn([]interpreter.Value{interpreter.StringVal(s)}); err == nil {
+		if _, err := decodeFn([]runtime.Value{runtime.StringVal(s)}); err == nil {
 			t.Errorf("decode(%q): expected a grammar error, got none", s)
 		}
 	}

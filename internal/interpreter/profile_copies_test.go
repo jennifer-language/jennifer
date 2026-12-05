@@ -10,6 +10,8 @@ import (
 	"testing"
 	"unsafe"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
@@ -163,7 +165,7 @@ for (def k in 0..10) { $c = step($c); }
 		t.Fatalf("want 10 copies at the literal field:\n%s", out)
 	}
 	// Ten copies of 2,000 list cells of one Value (48 bytes) each: 937.5 KiB.
-	if want := fmt.Sprintf("%.1f KiB", float64(10*2000*unsafe.Sizeof(interpreter.Value{}))/1024); !strings.Contains(row, want) {
+	if want := fmt.Sprintf("%.1f KiB", float64(10*2000*unsafe.Sizeof(runtime.Value{}))/1024); !strings.Contains(row, want) {
 		t.Fatalf("ten copies of a 2,000-element list should be %s:\n%s", want, out)
 	}
 }

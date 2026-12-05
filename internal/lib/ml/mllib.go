@@ -19,10 +19,10 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions.
@@ -83,7 +83,7 @@ type modelValue struct{ m any }
 // EqualNative: a model equals itself and its copies. Two separate fits are
 // different models even on the same data (a forest or k-means fit draws from
 // the random source), so equality is identity of the fitted model.
-func (v *modelValue) EqualNative(other interpreter.NativeObject) bool {
+func (v *modelValue) EqualNative(other runtime.NativeObject) bool {
 	o, ok := other.(*modelValue)
 	return ok && o.m == v.m
 }
@@ -130,13 +130,13 @@ func modelKind(m any) string {
 }
 
 // storeModel wraps a fitted model as an `ml.Model` value.
-func storeModel(m any) interpreter.Value {
-	return interpreter.NativeObjectVal(LibraryName, "Model", &modelValue{m: m})
+func storeModel(m any) runtime.Value {
+	return runtime.NativeObjectVal(LibraryName, "Model", &modelValue{m: m})
 }
 
 // resolveModel pulls the fitted model out of an `ml.Model` argument. The zero
 // value (`def m as ml.Model;`) holds no model and is refused.
-func resolveModel(fnName string, v interpreter.Value) (any, error) {
+func resolveModel(fnName string, v runtime.Value) (any, error) {
 	nv, ok := v.AsNativeObject(LibraryName, "Model")
 	if !ok {
 		return nil, fmt.Errorf("ml.%s: argument must be an ml.Model, got %s", fnName, v.Kind)
@@ -149,7 +149,7 @@ func resolveModel(fnName string, v interpreter.Value) (any, error) {
 }
 
 // Install registers the ml library.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, "Model", nil)
 	in.SetNativeObjectZero(LibraryName, "Model", &modelValue{})
 
@@ -212,7 +212,7 @@ func Install(in *interpreter.Interpreter) {
 
 // registerStructs registers the plain-data result structs (split, confusion)
 // and the fit options.
-func registerStructs(in *interpreter.Interpreter) {
+func registerStructs(in runtime.Registry) {
 	intT := parser.PrimitiveType(parser.TypeInt)
 	in.RegisterNamespacedStruct(LibraryName, "LogisticOptions", []parser.StructField{
 		{Name: "learningRate", Type: parser.PrimitiveType(parser.TypeFloat)},
@@ -252,9 +252,9 @@ func registerStructs(in *interpreter.Interpreter) {
 
 // matrix reads args[i] as a `list of list of int/float` -> [][]float64,
 // requiring a non-empty, rectangular matrix.
-func matrix(name string, args []interpreter.Value, i int) ([][]float64, error) {
+func matrix(name string, args []runtime.Value, i int) ([][]float64, error) {
 	v := args[i]
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("ml.%s: argument %d must be a list of rows, got %s", name, i+1, v.Kind)
 	}
 	if len(v.List()) == 0 {
@@ -263,7 +263,7 @@ func matrix(name string, args []interpreter.Value, i int) ([][]float64, error) {
 	rows := make([][]float64, len(v.List()))
 	cols := -1
 	for r, row := range v.List() {
-		if row.Kind != interpreter.KindList {
+		if row.Kind != runtime.KindList {
 			return nil, fmt.Errorf("ml.%s: row %d must be a list, got %s", name, r, row.Kind)
 		}
 		if cols == -1 {
@@ -288,9 +288,9 @@ func matrix(name string, args []interpreter.Value, i int) ([][]float64, error) {
 }
 
 // vector reads args[i] as a `list of int/float` -> []float64.
-func vector(name string, args []interpreter.Value, i int) ([]float64, error) {
+func vector(name string, args []runtime.Value, i int) ([]float64, error) {
 	v := args[i]
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("ml.%s: argument %d must be a list, got %s", name, i+1, v.Kind)
 	}
 	out := make([]float64, len(v.List()))
@@ -305,7 +305,7 @@ func vector(name string, args []interpreter.Value, i int) ([]float64, error) {
 }
 
 // fitData reads (X, y) with matching row counts.
-func fitData(name string, args []interpreter.Value) ([][]float64, []float64, error) {
+func fitData(name string, args []runtime.Value) ([][]float64, []float64, error) {
 	if len(args) < 2 {
 		return nil, nil, fmt.Errorf("ml.%s expects at least 2 arguments (X, y)", name)
 	}
@@ -330,30 +330,30 @@ func fitData(name string, args []interpreter.Value) ([][]float64, []float64, err
 // cap throws "limit".
 type fitOptions struct {
 	fn     string
-	fields []interpreter.StructField
+	fields []runtime.StructField
 }
 
 // options checks that v is an ml.<typ> and returns its fields.
-func options(fn string, v interpreter.Value, typ string) (fitOptions, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != typ {
+func options(fn string, v runtime.Value, typ string) (fitOptions, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != typ {
 		return fitOptions{}, fmt.Errorf("ml.%s: argument 3 must be an ml.%s, got %s", fn, typ, v.Kind)
 	}
 	return fitOptions{fn: fn, fields: v.Fields()}, nil
 }
 
-func (o fitOptions) field(name string) interpreter.Value {
+func (o fitOptions) field(name string) runtime.Value {
 	for _, f := range o.fields {
 		if f.Name == name {
 			return f.Value
 		}
 	}
-	return interpreter.IntVal(0)
+	return runtime.IntVal(0)
 }
 
 // count reads an int field: 0 -> def, negative -> error, past max -> "limit".
 func (o fitOptions) count(name string, def, max int) (int, error) {
 	v := o.field(name)
-	if v.Kind != interpreter.KindInt {
+	if v.Kind != runtime.KindInt {
 		return 0, fmt.Errorf("ml.%s: %s must be int, got %s", o.fn, name, v.Kind)
 	}
 	switch {
@@ -383,69 +383,69 @@ func (o fitOptions) float(name string, def float64) (float64, error) {
 
 // --- Value builders ---
 
-func floatVec(fs []float64) interpreter.Value {
-	out := make([]interpreter.Value, len(fs))
+func floatVec(fs []float64) runtime.Value {
+	out := make([]runtime.Value, len(fs))
 	for i, f := range fs {
-		out[i] = interpreter.FloatVal(f)
+		out[i] = runtime.FloatVal(f)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
 }
 
-func intVec(is []int64) interpreter.Value {
-	out := make([]interpreter.Value, len(is))
+func intVec(is []int64) runtime.Value {
+	out := make([]runtime.Value, len(is))
 	for i, n := range is {
-		out[i] = interpreter.IntVal(n)
+		out[i] = runtime.IntVal(n)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), out)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out)
 }
 
-func floatMat(m [][]float64) interpreter.Value {
-	out := make([]interpreter.Value, len(m))
+func floatMat(m [][]float64) runtime.Value {
+	out := make([]runtime.Value, len(m))
 	for i, row := range m {
 		out[i] = floatVec(row)
 	}
-	return interpreter.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), out)
+	return runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), out)
 }
 
-func intMat(m [][]int64) interpreter.Value {
-	out := make([]interpreter.Value, len(m))
+func intMat(m [][]int64) runtime.Value {
+	out := make([]runtime.Value, len(m))
 	for i, row := range m {
 		out[i] = intVec(row)
 	}
-	return interpreter.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeInt)), out)
+	return runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeInt)), out)
 }
 
 // --- predict / transform dispatch ---
 
-func predictFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func predictFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.predict expects 2 arguments (model, X), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.predict expects 2 arguments (model, X), got %d", len(args))
 	}
 	m, err := resolveModel("predict", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	p, ok := m.(predictor)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("ml.predict: this model does not predict labels/values (try ml.transform)")
+		return runtime.Null(), fmt.Errorf("ml.predict: this model does not predict labels/values (try ml.transform)")
 	}
 	x, err := matrix("predict", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(x[0]) != p.numFeatures() {
-		return interpreter.Null(), fmt.Errorf("ml.predict: X has %d features, the model was fit on %d", len(x[0]), p.numFeatures())
+		return runtime.Null(), fmt.Errorf("ml.predict: X has %d features, the model was fit on %d", len(x[0]), p.numFeatures())
 	}
 	if p.intLabels() {
 		out := make([]int64, len(x))
 		for i, row := range x {
 			v := p.predictOne(row)
 			if !isFinite(v) {
-				return interpreter.Null(), fmt.Errorf("ml.predict: prediction is undefined or infinite")
+				return runtime.Null(), fmt.Errorf("ml.predict: prediction is undefined or infinite")
 			}
 			li, err := labelToInt("ml.predict", v)
 			if err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
 			out[i] = li
 		}
@@ -455,38 +455,38 @@ func predictFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	for i, row := range x {
 		v := p.predictOne(row)
 		if !isFinite(v) {
-			return interpreter.Null(), fmt.Errorf("ml.predict: prediction is undefined or infinite")
+			return runtime.Null(), fmt.Errorf("ml.predict: prediction is undefined or infinite")
 		}
 		out[i] = v
 	}
 	return floatVec(out), nil
 }
 
-func transformFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func transformFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.transform expects 2 arguments (model, X), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.transform expects 2 arguments (model, X), got %d", len(args))
 	}
 	m, err := resolveModel("transform", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tr, ok := m.(transformer)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("ml.transform: this model does not transform features (try ml.predict)")
+		return runtime.Null(), fmt.Errorf("ml.transform: this model does not transform features (try ml.predict)")
 	}
 	x, err := matrix("transform", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(x[0]) != tr.numFeatures() {
-		return interpreter.Null(), fmt.Errorf("ml.transform: X has %d features, the model was fit on %d", len(x[0]), tr.numFeatures())
+		return runtime.Null(), fmt.Errorf("ml.transform: X has %d features, the model was fit on %d", len(x[0]), tr.numFeatures())
 	}
 	out := make([][]float64, len(x))
 	for i, row := range x {
 		res := tr.transformOne(row)
 		for _, v := range res {
 			if !isFinite(v) {
-				return interpreter.Null(), fmt.Errorf("ml.transform: result is undefined or infinite")
+				return runtime.Null(), fmt.Errorf("ml.transform: result is undefined or infinite")
 			}
 		}
 		out[i] = res
@@ -494,30 +494,30 @@ func transformFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	return floatMat(out), nil
 }
 
-func predictProbaFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func predictProbaFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.predictProba expects 2 arguments (model, X), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.predictProba expects 2 arguments (model, X), got %d", len(args))
 	}
 	m, err := resolveModel("predictProba", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pb, ok := m.(prober)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("ml.predictProba: this model does not produce probabilities")
+		return runtime.Null(), fmt.Errorf("ml.predictProba: this model does not produce probabilities")
 	}
 	x, err := matrix("predictProba", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(x[0]) != pb.numFeatures() {
-		return interpreter.Null(), fmt.Errorf("ml.predictProba: X has %d features, the model was fit on %d", len(x[0]), pb.numFeatures())
+		return runtime.Null(), fmt.Errorf("ml.predictProba: X has %d features, the model was fit on %d", len(x[0]), pb.numFeatures())
 	}
 	out := make([]float64, len(x))
 	for i, row := range x {
 		v := pb.probaOne(row)
 		if !isFinite(v) {
-			return interpreter.Null(), fmt.Errorf("ml.predictProba: probability is undefined or infinite")
+			return runtime.Null(), fmt.Errorf("ml.predictProba: probability is undefined or infinite")
 		}
 		out[i] = v
 	}
@@ -529,7 +529,7 @@ func isFinite(r float64) bool { return !math.IsNaN(r) && !math.IsInf(r, 0) }
 
 // cancelled reports whether the task running a fit was cancelled
 // (task.cancel); the long loops check it once per epoch, iteration or tree.
-func cancelled(ts *interpreter.TaskState) bool {
+func cancelled(ts *runtime.TaskState) bool {
 	return ts != nil && ts.Cancelled.Load()
 }
 

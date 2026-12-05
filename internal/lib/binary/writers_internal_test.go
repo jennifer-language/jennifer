@@ -11,19 +11,19 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func fv(x float64) Value { return interpreter.FloatVal(x) }
+func fv(x float64) Value { return runtime.FloatVal(x) }
 
 func intList(ns ...int64) Value {
 	vs := make([]Value, len(ns))
 	for i, n := range ns {
 		vs[i] = iv(n)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), vs)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), vs)
 }
 
 func floatList(xs ...float64) Value {
@@ -31,7 +31,7 @@ func floatList(xs ...float64) Value {
 	for i, x := range xs {
 		vs[i] = fv(x)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), vs)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), vs)
 }
 
 // TestWriteIntRoundTrip: every size and order, at both ends of the range and
@@ -150,7 +150,7 @@ func TestWriteRefusals(t *testing.T) {
 	b := bv(make([]byte, 4))
 	cases := []struct {
 		name string
-		fn   interpreter.Builtin
+		fn   runtime.Builtin
 		args []Value
 		want string
 	}{
@@ -186,7 +186,7 @@ func TestWriteRefusals(t *testing.T) {
 		{"set arity", setIntFn, []Value{sv("le"), b, iv(0), iv(0)}, "expects 5 arguments"},
 	}
 	for _, c := range cases {
-		_, err := c.fn(interpreter.BuiltinCtx{}, c.args)
+		_, err := c.fn(runtime.BuiltinCtx{}, c.args)
 		if err == nil {
 			t.Errorf("%s: no error", c.name)
 			continue

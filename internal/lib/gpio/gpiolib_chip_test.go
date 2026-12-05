@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestChipHandle (M29.49): gpio.open returns a chip handle; setup / read /
@@ -56,9 +56,9 @@ func TestChipHandle(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := interpreter.BuiltinCtx{}
-	iv, sv := interpreter.IntVal, interpreter.StringVal
-	call := func(fn interpreter.Builtin, args ...Value) Value {
+	ctx := runtime.BuiltinCtx{}
+	iv, sv := runtime.IntVal, runtime.StringVal
+	call := func(fn runtime.Builtin, args ...Value) Value {
 		t.Helper()
 		v, err := fn(ctx, args)
 		if err != nil {
@@ -98,7 +98,7 @@ func TestChipHandle(t *testing.T) {
 		"write":   func() error { _, err := writeFn(ctx, []Value{a, iv(17), iv(0)}); return err },
 		"release": func() error { _, err := releaseFn(ctx, []Value{a, iv(17)}); return err },
 	} {
-		if kind, _, _, _, _ := interpreter.ClassifyError(fn()); kind != "closed" {
+		if kind, _, _, _, _ := runtime.ClassifyError(fn()); kind != "closed" {
 			t.Errorf("%s on a closed chip: kind %q", name, kind)
 		}
 	}
@@ -108,11 +108,11 @@ func TestChipHandle(t *testing.T) {
 // TestOpenNotAChip: gpio.open checks the device is a gpiochip.
 func TestOpenNotAChip(t *testing.T) {
 	ResetForTest()
-	_, err := openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("/dev/null")})
+	_, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("/dev/null")})
 	if err == nil || !strings.Contains(err.Error(), "gpio.open: /dev/null: inappropriate ioctl for device (not a gpiochip device)") {
 		t.Errorf("open /dev/null: %v", err)
 	}
-	_, err = openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("/dev/gpiochip-nope")})
+	_, err = openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("/dev/gpiochip-nope")})
 	if err == nil || !strings.Contains(err.Error(), "gpio.open: /dev/gpiochip-nope: no such file or directory") {
 		t.Errorf("open missing: %v", err)
 	}

@@ -5,9 +5,10 @@ package lint
 
 import (
 	"fmt"
-	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"strings"
 	"unicode/utf8"
+
+	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 
 	"jennifer-lang.dev/jennifer/internal/capabilities"
 	"jennifer-lang.dev/jennifer/internal/libsig"

@@ -8,17 +8,17 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func encodeAs(t *testing.T, codec, s string) []byte {
 	t.Helper()
-	return callFn(t, encodeFn, interpreter.StringVal(codec), interpreter.StringVal(s)).Bytes()
+	return callFn(t, encodeFn, runtime.StringVal(codec), runtime.StringVal(s)).Bytes()
 }
 
 func decodeAs(t *testing.T, codec string, b []byte) string {
 	t.Helper()
-	return callFn(t, decodeFn, interpreter.StringVal(codec), interpreter.BytesVal(b)).Str()
+	return callFn(t, decodeFn, runtime.StringVal(codec), runtime.BytesVal(b)).Str()
 }
 
 // "aé€😀": ASCII, two-byte, three-byte and a supplementary-plane rune
@@ -86,7 +86,7 @@ func TestUTFDecodeStrict(t *testing.T) {
 		{"utf-32le", []byte{0, 0xD8, 0, 0}, "0x0000D800 at byte 0 is not a Unicode scalar value"},
 	}
 	for _, c := range cases {
-		msg := expectErr(t, decodeFn, interpreter.StringVal(c.codec), interpreter.BytesVal(c.in))
+		msg := expectErr(t, decodeFn, runtime.StringVal(c.codec), runtime.BytesVal(c.in))
 		if !strings.Contains(msg, c.want) {
 			t.Errorf("%s % X: err = %q, want %q", c.codec, c.in, msg, c.want)
 		}

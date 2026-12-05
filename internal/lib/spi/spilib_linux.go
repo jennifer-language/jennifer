@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"math"
 	"os"
-	"runtime"
+	goruntime "runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -23,8 +23,9 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // asm-generic ioctl encoding: dir<<30 | size<<16 | type<<8 | nr.
@@ -167,7 +168,7 @@ func resolveDev(fn string, args []Value) (*devState, error) {
 	defer devsMu.Unlock()
 	d, ok := devs[id]
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: spi.Device id %d is not open (already closed, or never opened)", fn, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: spi.Device id %d is not open (already closed, or never opened)", fn, id))
 	}
 	return d, nil
 }
@@ -213,13 +214,20 @@ func checkModeSpeed(fn string, mode, speed int64) error {
 func openDevice(fn, path string, mode uint8, speedHz uint32, bits uint8) (Value, error) {
 	f, oerr := os.OpenFile(path, os.O_RDWR, 0)
 	if oerr != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %s: %s", fn, path, explain(oerr))
+		return runtime.Null(), fmt.Errorf("%s: %s: %s", fn, path, explain(oerr))
 	}
 	if cerr := applyConfig(int(f.Fd()), mode, speedHz, bits); cerr != nil {
 		_ = f.Close()
-		return interpreter.Null(), fmt.Errorf("%s: %s: %v", fn, path, cerr)
+		return runtime.Null(), fmt.Errorf("%s: %s: %v", fn, path, cerr)
 	}
 	devsMu.Lock()
+	// The registry is capped like serial's, so a program that leaks devices
+	// gets a catchable "limit", not the OS descriptor ceiling.
+	if len(devs) >= maxDevices {
+		devsMu.Unlock()
+		_ = f.Close()
+		return runtime.Null(), limits.Capf("%s: too many open spi.Device (limit %d); close some with spi.close", fn, maxDevices)
+	}
 	nextID++
 	id := nextID
 	devs[id] = &devState{f: f, mode: mode, speedHz: speedHz, bits: bits, bufsiz: spidevBufsiz()}
@@ -227,37 +235,40 @@ func openDevice(fn, path string, mode uint8, speedHz uint32, bits uint8) (Value,
 	return devio.Handle(LibraryName, "Device", id), nil
 }
 
+// maxDevices bounds the open-device registry.
+const maxDevices = 256
+
 // spi.open(path) -> spi.Device: spi.openWith with every option at its default
 // (mode 0, 500 kHz, 8 bits per word).
-func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("spi.open", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, err := devio.StringArg("spi.open", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return openDevice("spi.open", path, 0, defaultSpeedHz, 8)
 }
 
 // spi.openWith(path, spi.Options) -> spi.Device. A zero field takes the
 // default: mode 0, speedHz 500000, bitsPerWord 8.
-func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "spi.openWith"
 	if err := devio.WantArgs(fn, args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, err := devio.StringArg(fn, args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	opts := args[1]
-	if opts.Kind != interpreter.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
-		return interpreter.Null(), fmt.Errorf("%s: second argument must be a spi.Options, got %s", fn, opts.Kind)
+	if opts.Kind != runtime.KindStruct || opts.StructNS() != LibraryName || opts.StructName() != "Options" {
+		return runtime.Null(), fmt.Errorf("%s: second argument must be a spi.Options, got %s", fn, opts.Kind)
 	}
 	var mode, speed, bits int64
 	for _, f := range opts.Fields() {
-		if f.Value.Kind != interpreter.KindInt {
+		if f.Value.Kind != runtime.KindInt {
 			continue
 		}
 		switch f.Name {
@@ -276,10 +287,10 @@ func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		bits = 8
 	}
 	if err := checkModeSpeed(fn, mode, speed); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if bits < 1 || bits > 32 {
-		return interpreter.Null(), fmt.Errorf("%s: bitsPerWord must be 1..32 (0 for the default 8), got %d", fn, bits)
+		return runtime.Null(), fmt.Errorf("%s: bitsPerWord must be 1..32 (0 for the default 8), got %d", fn, bits)
 	}
 	return openDevice(fn, path, uint8(mode), uint32(speed), uint8(bits))
 }
@@ -287,8 +298,8 @@ func openWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // limitError is the Error{kind: "limit"} for a transfer over spidev's buffer.
 // One transfer is one message with chip select held for its whole length, so
 // it is not split: splitting would drop chip select between the parts.
-func limitError(ctx interpreter.BuiltinCtx, n, bufsiz int) error {
-	return interpreter.RaiseError("limit", fmt.Sprintf("spi.transfer: %d bytes exceed the spidev buffer of %d bytes "+
+func limitError(ctx runtime.BuiltinCtx, n, bufsiz int) error {
+	return runtime.RaiseError("limit", fmt.Sprintf("spi.transfer: %d bytes exceed the spidev buffer of %d bytes "+
 		"(one transfer is one chip-select assertion and is not split; raise the spidev.bufsiz module parameter, "+
 		"e.g. spidev.bufsiz=65536 on the kernel command line, or transfer in parts if the device allows "+
 		"chip select to drop between them)", n, bufsiz), ctx.File, ctx.Line, ctx.Col)
@@ -297,31 +308,31 @@ func limitError(ctx interpreter.BuiltinCtx, n, bufsiz int) error {
 // spi.transfer(dev, data) -> bytes. Full-duplex: clocks out len(data) bytes and
 // returns the len(data) bytes clocked in simultaneously, in one message (chip
 // select asserted throughout). More than spidev's bufsiz bytes is kind "limit".
-func transferFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func transferFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("spi.transfer", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	d, err := resolveDev("spi.transfer", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tx, err := devio.BytesArg("spi.transfer", args, 1, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(tx) == 0 {
-		return interpreter.BytesVal(nil), nil
+		return runtime.BytesVal(nil), nil
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.f == nil {
-		return interpreter.Null(), interpreter.RaiseError("closed", "spi.transfer: the device was closed", ctx.File, ctx.Line, ctx.Col)
+		return runtime.Null(), runtime.RaiseError("closed", "spi.transfer: the device was closed", ctx.File, ctx.Line, ctx.Col)
 	}
 	if len(tx) > d.bufsiz {
-		return interpreter.Null(), limitError(ctx, len(tx), d.bufsiz)
+		return runtime.Null(), limitError(ctx, len(tx), d.bufsiz)
 	}
 	if w := d.wordBytes(); len(tx)%w != 0 {
-		return interpreter.Null(), fmt.Errorf("spi.transfer: %d bits per word take %d bytes each; %d bytes is not a whole number of words", d.bitsPerWord(), w, len(tx))
+		return runtime.Null(), fmt.Errorf("spi.transfer: %d bits per word take %d bytes each; %d bytes is not a whole number of words", d.bitsPerWord(), w, len(tx))
 	}
 	rx := make([]byte, len(tx))
 	xfer := spiIocTransfer{
@@ -333,30 +344,30 @@ func transferFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	if terr := ioctl(int(d.f.Fd()), spiMessage1(), unsafe.Pointer(&xfer)); terr != nil {
 		if errors.Is(terr, unix.EMSGSIZE) {
-			return interpreter.Null(), limitError(ctx, len(tx), d.bufsiz)
+			return runtime.Null(), limitError(ctx, len(tx), d.bufsiz)
 		}
-		return interpreter.Null(), fmt.Errorf("spi.transfer: %s", explain(terr))
+		return runtime.Null(), fmt.Errorf("spi.transfer: %s", explain(terr))
 	}
 	// Keep tx/rx alive until the ioctl returns (their addresses live in xfer).
-	runtime.KeepAlive(tx)
-	runtime.KeepAlive(rx)
-	return interpreter.BytesVal(rx), nil
+	goruntime.KeepAlive(tx)
+	goruntime.KeepAlive(rx)
+	return runtime.BytesVal(rx), nil
 }
 
 // spi.close(dev) -> null. A second close of the same device does nothing.
-func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("spi.close", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	id, err := devio.HandleID("spi.close", args[0], LibraryName, "Device")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	devsMu.Lock()
 	d, ok := devs[id]
 	if !ok {
 		devsMu.Unlock()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(devs, id)
 	devsMu.Unlock()
@@ -365,7 +376,7 @@ func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	f := d.f
 	d.f = nil
 	if cerr := f.Close(); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("spi.close: %v", cerr)
+		return runtime.Null(), fmt.Errorf("spi.close: %v", cerr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

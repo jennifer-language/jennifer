@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -247,5 +248,80 @@ func TestStartSamplingTicks(t *testing.T) {
 			}()
 			c.StartSampling(d)
 		}()
+	}
+}
+
+// deepSamples records, rounds times, one sample at every depth of a
+// recursion depth statements deep: the shape of a loop over a deep recursive
+// call profiled at a high rate.
+func deepSamples(c *profile.Collector, depth, rounds int) {
+	stack := make([]profile.SampleFrame, 0, depth+1)
+	for r := 0; r < rounds; r++ {
+		stack = append(stack[:0], profile.SampleFrame{File: "d.j", Line: 9, Col: 1})
+		for d := 0; d < depth; d++ {
+			stack = append(stack, profile.SampleFrame{File: "d.j", Line: 3, Col: 5})
+			c.RecordSamples(stack, 1, false)
+		}
+	}
+}
+
+// A sample adds a node only for a frame no stack had at that place before, so
+// the samples of a deep recursion at every depth take memory linear in the
+// depth, not quadratic; the table keeps every frame (the top-level
+// statement's CUM is every sample) and pprof keeps the innermost
+// maxPprofFrames under a "..." frame.
+func TestSampleDeepRecursionBounded(t *testing.T) {
+	const depth, rounds = 1500, 3
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	c := profile.NewCollector(profile.ModeSample, 0)
+	deepSamples(c, depth, rounds)
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if grew := int64(after.HeapAlloc) - int64(before.HeapAlloc); grew > 8<<20 {
+		t.Errorf("%d stacks up to %d deep hold %d MB", depth, depth, grew>>20)
+	}
+	runtime.KeepAlive(c)
+
+	_, stop := c.StartSampling(profile.DefaultSampleInterval)
+	stop()
+	var b bytes.Buffer
+	c.Table(&b)
+	total := itoa(depth * rounds)
+	if !strings.Contains(b.String(), "2 positions, "+total+" samples") {
+		t.Errorf("summary:\n%s", b.String())
+	}
+	for _, r := range tableRows(b.String()) {
+		if r[3] != total {
+			t.Errorf("CUM of %v: want %s, every sample", r, total)
+		}
+	}
+
+	b.Reset()
+	if err := c.Pprof(&b); err != nil {
+		t.Fatal(err)
+	}
+	p := decodePprof(t, gunzip(t, b.Bytes()))
+	if len(p.samples) != depth {
+		t.Fatalf("%d pprof samples, want %d", len(p.samples), depth)
+	}
+	cut := 0
+	for _, s := range p.samples {
+		if len(s.locs) > 129 {
+			t.Fatalf("pprof sample of %d frames", len(s.locs))
+		}
+		if len(s.locs) == 129 {
+			cut++
+			if root := p.locs[s.locs[128]]; root.fn != "..." {
+				t.Errorf("truncated stack's root %+v, want the ... frame", root)
+			}
+			if leaf := p.locs[s.locs[0]]; leaf.line != 3 {
+				t.Errorf("truncated stack's leaf %+v, want line 3", leaf)
+			}
+		}
+	}
+	if cut != depth-127 {
+		t.Errorf("%d truncated stacks, want %d", cut, depth-127)
 	}
 }

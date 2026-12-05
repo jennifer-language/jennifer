@@ -14,11 +14,12 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdinbuf"
 )
 
 // ioCall calls an `io` builtin with the given context.
-func ioCall(t *testing.T, name string, ctx interpreter.BuiltinCtx, args ...Value) (Value, error) {
+func ioCall(t *testing.T, name string, ctx runtime.BuiltinCtx, args ...Value) (Value, error) {
 	t.Helper()
 	in := interpreter.New()
 	iolib.Install(in)
@@ -33,7 +34,7 @@ func TestTimedOutKeyThenReadLine(t *testing.T) {
 	ResetForTest()
 	r, w := io.Pipe()
 	defer w.Close()
-	ctx := interpreter.BuiltinCtx{In: r, Out: &bytes.Buffer{}}
+	ctx := runtime.BuiltinCtx{In: r, Out: &bytes.Buffer{}}
 	if got := readTimeout(t, ctx, 20); got != gotTimeout {
 		t.Fatalf("idle timed read = %d, want timeout", got)
 	}
@@ -50,10 +51,10 @@ func TestTimedOutKeyThenReadLine(t *testing.T) {
 	if v, err := readByteFn(ctx, nil); err != nil || v.Int() != 'a' {
 		t.Fatalf("readByte = %v, %v; want 'a'", v, err)
 	}
-	if v, err := ioCall(t, "readBytes", ctx, interpreter.IntVal(1)); err != nil || string(v.Bytes()) != "b" {
+	if v, err := ioCall(t, "readBytes", ctx, runtime.IntVal(1)); err != nil || string(v.Bytes()) != "b" {
 		t.Fatalf("io.readBytes(1) = %v, %v; want b", v, err)
 	}
-	if v, err := ioCall(t, "readChars", ctx, interpreter.IntVal(1)); err != nil || v.Str() != "c" {
+	if v, err := ioCall(t, "readChars", ctx, runtime.IntVal(1)); err != nil || v.Str() != "c" {
 		t.Fatalf("io.readChars(1) = %v, %v; want c", v, err)
 	}
 }
@@ -61,7 +62,7 @@ func TestTimedOutKeyThenReadLine(t *testing.T) {
 // io.eof peeks a byte; a term read then takes that same byte.
 func TestEofPeekThenKey(t *testing.T) {
 	ResetForTest()
-	ctx := interpreter.BuiltinCtx{In: strings.NewReader("q"), Out: &bytes.Buffer{}}
+	ctx := runtime.BuiltinCtx{In: strings.NewReader("q"), Out: &bytes.Buffer{}}
 	if v, err := ioCall(t, "eof", ctx); err != nil || v.Bool() {
 		t.Fatalf("io.eof = %v, %v; want false", v, err)
 	}
@@ -78,7 +79,7 @@ func TestEofPeekThenKey(t *testing.T) {
 func TestEOFReachesBothReaders(t *testing.T) {
 	ResetForTest()
 	r, w := io.Pipe()
-	ctx := interpreter.BuiltinCtx{In: r, Out: &bytes.Buffer{}}
+	ctx := runtime.BuiltinCtx{In: r, Out: &bytes.Buffer{}}
 	if got := readTimeout(t, ctx, 10); got != gotTimeout {
 		t.Fatalf("idle timed read = %d, want timeout", got)
 	}
@@ -98,7 +99,7 @@ func TestEOFReachesBothReaders(t *testing.T) {
 
 	// The other order: term sees the end first, io agrees.
 	stdinbuf.ResetForTest()
-	ctx = interpreter.BuiltinCtx{In: strings.NewReader(""), Out: &bytes.Buffer{}}
+	ctx = runtime.BuiltinCtx{In: strings.NewReader(""), Out: &bytes.Buffer{}}
 	if got := readOne(t, ctx); got != gotClosed {
 		t.Errorf("term.readByte on empty input = %d", got)
 	}
@@ -116,8 +117,8 @@ func TestClosedStdinReachesBothReaders(t *testing.T) {
 	}
 	defer w.Close()
 	_ = r.Close()
-	ctx := interpreter.BuiltinCtx{In: r, Out: &bytes.Buffer{}}
-	if _, err := readByteTimeoutFn(ctx, []Value{interpreter.IntVal(1000)}); err == nil || errKind(err) != "" || !strings.Contains(err.Error(), "closed") {
+	ctx := runtime.BuiltinCtx{In: r, Out: &bytes.Buffer{}}
+	if _, err := readByteTimeoutFn(ctx, []Value{runtime.IntVal(1000)}); err == nil || errKind(err) != "" || !strings.Contains(err.Error(), "closed") {
 		t.Errorf("term.readByteTimeout on closed stdin: %v", err)
 	}
 	if _, err := ioCall(t, "readLine", ctx); err == nil || !strings.Contains(err.Error(), "closed") {

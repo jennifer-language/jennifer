@@ -26,7 +26,7 @@ import (
 	"sync/atomic"
 	"syscall"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Signal slots. usr1 has a slot for a uniform gotSignal (it stays false - usr1 is
@@ -73,25 +73,25 @@ var (
 // catchSignalFn implements os.catchSignal(name): begin trapping the named signal.
 // Idempotent (a second catch of the same signal is a no-op). Once caught, the
 // signal no longer takes its default action; poll it with os.gotSignal.
-func catchSignalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func catchSignalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	name, err := signalNameArg("os.catchSignal", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	idx, sig, ok := lookupSignal(name)
 	if !ok {
-		return interpreter.Null(), unknownSignal("os.catchSignal", name)
+		return runtime.Null(), unknownSignal("os.catchSignal", name)
 	}
 	if idx == sigUsr1 {
 		// SIGUSR1 is the interpreter's diagnostics signal (`kill -USR1 <pid>`
 		// prints a state snapshot); reserve it so a program signal uses usr2.
-		return interpreter.Null(), fmt.Errorf("os.catchSignal: \"usr1\" is reserved for interpreter diagnostics (kill -USR1 dumps interpreter state); use \"usr2\" for a program signal")
+		return runtime.Null(), fmt.Errorf("os.catchSignal: \"usr1\" is reserved for interpreter diagnostics (kill -USR1 dumps interpreter state); use \"usr2\" for a program signal")
 	}
 
 	armMu.Lock()
 	defer armMu.Unlock()
 	if sigChans[idx] != nil {
-		return interpreter.Null(), nil // already armed
+		return runtime.Null(), nil // already armed
 	}
 	ch := make(chan stdos.Signal, 1)
 	signal.Notify(ch, sig)
@@ -105,23 +105,23 @@ func catchSignalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 			pending[idx].Store(true)
 		}
 	}()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // gotSignalFn implements os.gotSignal(name) -> bool: whether the named signal has
 // arrived since the last poll, clearing the flag. A signal never caught is never
 // pending (its slot stays false), so a poll without a prior catch is harmless.
 // Lock-free: a name switch plus one atomic Swap.
-func gotSignalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func gotSignalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	name, err := signalNameArg("os.gotSignal", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	idx, _, ok := lookupSignal(name)
 	if !ok {
-		return interpreter.Null(), unknownSignal("os.gotSignal", name)
+		return runtime.Null(), unknownSignal("os.gotSignal", name)
 	}
-	return interpreter.BoolVal(pending[idx].Swap(false)), nil
+	return runtime.BoolVal(pending[idx].Swap(false)), nil
 }
 
 // SignalCaught reports whether the program has armed the named signal via
@@ -142,11 +142,11 @@ func SignalCaught(name string) bool {
 	return sigChans[idx] != nil
 }
 
-func signalNameArg(fnName string, args []interpreter.Value) (string, error) {
+func signalNameArg(fnName string, args []runtime.Value) (string, error) {
 	if len(args) != 1 {
 		return "", fmt.Errorf("%s expects 1 argument (signal name), got %d", fnName, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: signal name must be string, got %s", fnName, args[0].Kind)
 	}
 	return args[0].Str(), nil

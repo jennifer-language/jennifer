@@ -7,18 +7,18 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestRandBytesCapIsKindLimit: a randBytes length past the 64 MiB cap is kind
 // "limit"; a negative one stays an ordinary error.
 func TestRandBytesCapIsKindLimit(t *testing.T) {
 	var ce *limits.CapError
-	if _, err := randBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(maxRandBytes + 1)}); !errors.As(err, &ce) {
+	if _, err := randBytesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(maxRandBytes + 1)}); !errors.As(err, &ce) {
 		t.Errorf("over the cap: %T %v, want a limits.CapError", err, err)
 	}
-	if _, err := randBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(-1)}); err == nil || errors.As(err, &ce) {
+	if _, err := randBytesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(-1)}); err == nil || errors.As(err, &ce) {
 		t.Errorf("negative: %T %v, want a plain error", err, err)
 	}
 }
@@ -27,17 +27,17 @@ func TestRandBytesCapIsKindLimit(t *testing.T) {
 // hkdf's bound (255 hash lengths) is the algorithm's, not a cap, so it stays
 // an ordinary error, as does a non-positive length.
 func TestKDFCapsAreKindLimit(t *testing.T) {
-	b := interpreter.BytesVal([]byte("x"))
-	algo := interpreter.StringVal("sha256")
+	b := runtime.BytesVal([]byte("x"))
+	algo := runtime.StringVal("sha256")
 	var ce *limits.CapError
-	if _, err := hkdfFn(interpreter.BuiltinCtx{}, []interpreter.Value{algo, b, b, b, interpreter.IntVal(8161)}); err == nil || errors.As(err, &ce) {
+	if _, err := hkdfFn(runtime.BuiltinCtx{}, []runtime.Value{algo, b, b, b, runtime.IntVal(8161)}); err == nil || errors.As(err, &ce) {
 		t.Errorf("hkdf past 255 hash lengths: %T %v, want a plain error", err, err)
 	}
-	if _, err := hkdfFn(interpreter.BuiltinCtx{}, []interpreter.Value{algo, b, b, b, interpreter.IntVal(0)}); err == nil || errors.As(err, &ce) {
+	if _, err := hkdfFn(runtime.BuiltinCtx{}, []runtime.Value{algo, b, b, b, runtime.IntVal(0)}); err == nil || errors.As(err, &ce) {
 		t.Errorf("hkdf length 0: %T %v, want a plain error", err, err)
 	}
 	pb := func(iterations, keyLen int64) error {
-		_, err := pbkdf2Fn(interpreter.BuiltinCtx{}, []interpreter.Value{algo, b, b, interpreter.IntVal(iterations), interpreter.IntVal(keyLen)})
+		_, err := pbkdf2Fn(runtime.BuiltinCtx{}, []runtime.Value{algo, b, b, runtime.IntVal(iterations), runtime.IntVal(keyLen)})
 		return err
 	}
 	if err := pb(1, maxKeyLen+1); !errors.As(err, &ce) {
@@ -56,12 +56,12 @@ func TestKDFCapsAreKindLimit(t *testing.T) {
 // pbkdf2's are; an invalid parameter (below its minimum) stays an ordinary error.
 func TestPasswordKDFCapsAreKindLimit(t *testing.T) {
 	var ce *limits.CapError
-	kdf := func(fn func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error), n ...int64) error {
-		args := []interpreter.Value{interpreter.BytesVal([]byte("pw")), interpreter.BytesVal([]byte("saltsalt"))}
+	kdf := func(fn func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error), n ...int64) error {
+		args := []runtime.Value{runtime.BytesVal([]byte("pw")), runtime.BytesVal([]byte("saltsalt"))}
 		for _, v := range n {
-			args = append(args, interpreter.IntVal(v))
+			args = append(args, runtime.IntVal(v))
 		}
-		_, err := fn(interpreter.BuiltinCtx{}, args)
+		_, err := fn(runtime.BuiltinCtx{}, args)
 		return err
 	}
 	for name, err := range map[string]error{

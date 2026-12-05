@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"errors"
@@ -73,9 +73,9 @@ func (t *TaskState) Subscribe(w chan struct{}) { t.waiters.add(w) }
 // Unsubscribe drops a registration made by Subscribe.
 func (t *TaskState) Unsubscribe(w chan struct{}) { t.waiters.remove(w) }
 
-// finish closes Done and wakes every multi-way waiter. Done is closed first, so
+// Finish closes Done and wakes every multi-way waiter. Done is closed first, so
 // a woken waiter's poll is guaranteed to see it.
-func (t *TaskState) finish() {
+func (t *TaskState) Finish() {
 	close(t.Done)
 	t.waiters.notify()
 }
@@ -105,7 +105,7 @@ func (c *ChannelState) Send(v Value, cancel <-chan struct{}) error {
 	c.pending.Add(1)
 	defer func() {
 		if c.pending.Add(-1) == 0 && c.closed.Load() {
-			c.markQuiet()
+			c.MarkQuiet()
 		}
 	}()
 	if c.closed.Load() {

@@ -12,7 +12,7 @@ package cryptolib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func pqcUnavailable(fn, algo, pkg string) error {
@@ -43,12 +43,12 @@ func hybridPublic(fn string, priv []byte) ([]byte, error) {
 	return nil, pqcUnavailable(fn, "mlkem768x25519", "crypto/hpke")
 }
 
-func hpkeSeal(plaintext, pub []byte) (interpreter.Value, error) {
-	return interpreter.Null(), pqcUnavailable("wrap", "hpke-mlkem768x25519", "crypto/hpke")
+func hpkeSeal(plaintext, pub []byte) (runtime.Value, error) {
+	return runtime.Null(), pqcUnavailable("wrap", "hpke-mlkem768x25519", "crypto/hpke")
 }
 
-func hpkeOpen(sealed, priv []byte) (interpreter.Value, error) {
-	return interpreter.Null(), pqcUnavailable("unwrap", "hpke-mlkem768x25519", "crypto/hpke")
+func hpkeOpen(sealed, priv []byte) (runtime.Value, error) {
+	return runtime.Null(), pqcUnavailable("unwrap", "hpke-mlkem768x25519", "crypto/hpke")
 }
 
 func mldsaKeypair(fn, algo string) (pub, priv []byte, err error) {

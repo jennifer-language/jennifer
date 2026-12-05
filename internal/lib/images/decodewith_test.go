@@ -8,12 +8,12 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func decodeOpts(maxPixels int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "DecodeOptions", []interpreter.StructField{
-		{Name: "maxPixels", Value: interpreter.IntVal(maxPixels)},
+	return runtime.NamespacedStructVal(LibraryName, "DecodeOptions", []runtime.StructField{
+		{Name: "maxPixels", Value: runtime.IntVal(maxPixels)},
 	})
 }
 
@@ -29,11 +29,11 @@ func TestDecodeWith(t *testing.T) {
 			t.Errorf("maxPixels %d: image differs from images.decode's", m)
 		}
 	}
-	_, err := decodeWithFn(interpreter.BuiltinCtx{}, []Value{png, decodeOpts(11)})
+	_, err := decodeWithFn(runtime.BuiltinCtx{}, []Value{png, decodeOpts(11)})
 	if k := errorKind(t, err); k != "limit" {
 		t.Errorf("maxPixels 11: kind %q, want limit", k)
 	}
-	_, err = decodeWithFn(interpreter.BuiltinCtx{}, []Value{png, decodeOpts(-1)})
+	_, err = decodeWithFn(runtime.BuiltinCtx{}, []Value{png, decodeOpts(-1)})
 	if err == nil || dataerr.KindOf(err) != "" {
 		t.Errorf("maxPixels -1: %v, want a runtime error", err)
 	}

@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -20,28 +22,28 @@ func probeInPlace(t *testing.T, src string, reentry bool) string {
 	}
 	in := New()
 	var seen []bool
-	fn := func(ctx BuiltinCtx, args []Value) (Value, error) {
+	fn := func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		seen = append(seen, ctx.Moved(0))
 		return args[0], nil
 	}
 	in.RegisterNamespacedInPlace("t", "probe", 0, fn)
 	in.RegisterNamespacedOwned("t", "plain", fn)
-	in.RegisterNamespacedInPlace("t", "second", 1, func(ctx BuiltinCtx, args []Value) (Value, error) {
+	in.RegisterNamespacedInPlace("t", "second", 1, func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		seen = append(seen, ctx.Moved(1))
 		return args[1], nil
 	})
 	// t.gateOn turns the host gate on, as the first spawn does; t.share marks
 	// `b` read by a read-only task (hostgate.go).
-	in.RegisterNamespaced("t", "gateOn", func(ctx BuiltinCtx, _ []Value) (Value, error) {
-		ctx.interp.enableHostGate()
-		return Null(), nil
+	in.RegisterNamespaced("t", "gateOn", func(ctx runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
+		ctx.Host.(*Interpreter).enableHostGate()
+		return runtime.Null(), nil
 	})
-	in.RegisterNamespaced("t", "share", func(ctx BuiltinCtx, _ []Value) (Value, error) {
-		h := ctx.interp.Host()
+	in.RegisterNamespaced("t", "share", func(ctx runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
+		h := ctx.Host.(*Interpreter).Host()
 		h.global.gate.mu.Lock()
 		h.global.gate.share("b")
 		h.global.gate.mu.Unlock()
-		return Null(), nil
+		return runtime.Null(), nil
 	})
 	if reentry {
 		in.spawnReentry.Store(true)

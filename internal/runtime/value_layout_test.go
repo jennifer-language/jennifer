@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"fmt"
@@ -135,12 +135,12 @@ func TestMapDescriptorIsNotWrittenInPlace(t *testing.T) {
 	kt, vt := parser.Type{Kind: parser.TypeString}, parser.Type{Kind: parser.TypeInt}
 	m := MapVal(kt, vt, nil)
 	m.UpsertKey(StringVal("a"), IntVal(1))
-	if !m.mapIndexUsable() || m.LookupKey(StringVal("a")) != 0 {
+	if !m.MapIndexUsable() || m.LookupKey(StringVal("a")) != 0 {
 		t.Fatalf("upsert did not index")
 	}
 	shared := m // a by-value copy shares the descriptor
 	m.DropMapIndex()
-	if m.mapIndexUsable() || !shared.mapIndexUsable() {
+	if m.MapIndexUsable() || !shared.MapIndexUsable() {
 		t.Fatalf("dropping the index reached the copy")
 	}
 	if m.KeyTyp() == nil || m.KeyTyp().Kind != parser.TypeString || m.ValTyp().Kind != parser.TypeInt {
@@ -152,10 +152,13 @@ func TestMapDescriptorIsNotWrittenInPlace(t *testing.T) {
 		t.Fatalf("retyping reached the copy")
 	}
 	c := shared.DeepCopy()
-	if c.mapDesc() == shared.mapDesc() || !c.mapIndexUsable() || c.ValTyp() != shared.ValTyp() {
+	if c.mapDesc() == shared.mapDesc() || !c.MapIndexUsable() || c.ValTyp() != shared.ValTyp() {
 		t.Fatalf("deep copy: fresh descriptor and index, shared types")
 	}
 }
+
+// stubHost stands in for the engine that defined a func value.
+type stubHost struct{ Host }
 
 // Func values keep their method and home interpreter out of line.
 func TestFuncValueHandle(t *testing.T) {
@@ -164,7 +167,7 @@ func TestFuncValueHandle(t *testing.T) {
 		t.Fatalf("zero func value")
 	}
 	m := &parser.MethodDef{Name: "f"}
-	in := &Interpreter{}
+	var in Host = &stubHost{}
 	f := FuncValIn(m, in)
 	if f.Fn() != m || f.FnHome() != in || !f.Equal(FuncVal(m)) || f.Display() != "<func f>" {
 		t.Fatalf("func value handle")
@@ -202,7 +205,7 @@ func TestLiteralIdentityMemo(t *testing.T) {
 			defer wg.Done()
 			for k := 0; k < 2000; k++ {
 				j := (g + k/100) % 3
-				if got := literalIdentity(ex, args[j][0], args[j][1], "Point", ""); got != want[j] {
+				if got := LiteralIdentity(ex, args[j][0], args[j][1], "Point", ""); got != want[j] {
 					bad <- fmt.Sprintf("goroutine %d: %+v, want %+v", g, *got, *want[j])
 					return
 				}
@@ -220,10 +223,10 @@ func TestLiteralIdentityMemo(t *testing.T) {
 // evaluated by many tasks at once; run with -cpu 1,8.
 func BenchmarkLiteralIdentity(b *testing.B) {
 	ex := &parser.StructLit{Name: "Point"}
-	literalIdentity(ex, "m", "/x/m.j", "Point", "")
+	LiteralIdentity(ex, "m", "/x/m.j", "Point", "")
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			literalIdentity(ex, "m", "/x/m.j", "Point", "")
+			LiteralIdentity(ex, "m", "/x/m.j", "Point", "")
 		}
 	})
 }

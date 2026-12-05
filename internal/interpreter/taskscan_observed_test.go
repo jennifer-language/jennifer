@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 )
 
@@ -15,7 +17,7 @@ import (
 // (or waits for) before it ends, is observed: its error is not reported.
 func TestTaskScanRechecksObservedAfterWaiting(t *testing.T) {
 	in := interpreter.New()
-	st := &interpreter.TaskState{Done: make(chan struct{})}
+	st := &runtime.TaskState{Done: make(chan struct{})}
 	in.RegisterTaskForTest(st)
 	go func() {
 		time.Sleep(20 * time.Millisecond) // the scan is waiting on Done by now

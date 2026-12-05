@@ -5,14 +5,19 @@ package protobuflib
 
 import (
 	"bytes"
+	goruntime "runtime"
+	"strconv"
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	encodinglib "jennifer-lang.dev/jennifer/internal/lib/encoding"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
+	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func runProg(t *testing.T, src string) string {
@@ -229,9 +234,9 @@ try {
 
 // TestLimitKind: the field budget throws a plain Error of kind "limit".
 func TestLimitKind(t *testing.T) {
-	saved := maxFields
-	maxFields = 2
-	defer func() { maxFields = saved }()
+	saved, savedPacked := maxFields, maxPackedValues
+	maxFields, maxPackedValues = 2, 2
+	defer func() { maxFields, maxPackedValues = saved, savedPacked }()
 	out := runProg(t, prelude+`
 try {
     protobuf.decode(unhex("080108020803"));
@@ -250,25 +255,90 @@ try {
 	}
 }
 
+// allocated is how many heap bytes fn allocates (the least of three runs, so
+// a stray allocation elsewhere does not count).
+func allocated(fn func()) uint64 {
+	var best uint64
+	for i := 0; i < 3; i++ {
+		var a, b goruntime.MemStats
+		goruntime.GC()
+		goruntime.ReadMemStats(&a)
+		fn()
+		goruntime.ReadMemStats(&b)
+		if n := b.TotalAlloc - a.TotalAlloc; i == 0 || n < best {
+			best = n
+		}
+	}
+	return best
+}
+
+// TestDecodeAllocatesOnce: decode builds the result list at its final size,
+// with no intermediate field list grown by append. A Field is a 48-byte list
+// element plus four 64-byte struct fields; growing lists cost hundreds of
+// bytes more per field.
+func TestDecodeAllocatesOnce(t *testing.T) {
+	const n = 20000
+	msg := runtime.BytesVal(bytes.Repeat([]byte{0x08, 0x01}, n))
+	got := allocated(func() {
+		if _, err := decodeFn(runtime.BuiltinCtx{}, []runtime.Value{msg}); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if perField := got / n; perField > 320 {
+		t.Errorf("decode allocates %d bytes per field, want at most 320", perField)
+	}
+}
+
+// TestDecodeCapBeforeAllocating: an input over the field cap is refused by
+// the counting pass, before any field is built.
+func TestDecodeCapBeforeAllocating(t *testing.T) {
+	saved := maxFields
+	maxFields = 1000
+	defer func() { maxFields = saved }()
+	msg := runtime.BytesVal(bytes.Repeat([]byte{0x08, 0x01}, 1001))
+	got := allocated(func() {
+		if _, err := decodeFn(runtime.BuiltinCtx{}, []runtime.Value{msg}); err == nil {
+			t.Fatal("1001 fields under a cap of 1000 decoded")
+		}
+	})
+	if got > 8192 {
+		t.Errorf("refusing 1001 fields allocated %d bytes, want at most 8192", got)
+	}
+}
+
+// TestFieldCostsTwoNodes: a Field counts as two nodes of the decode node
+// budget, so the default cap is half of it, and it still throws "limit".
+func TestFieldCostsTwoNodes(t *testing.T) {
+	want := limits.MaxDecodedNodes / 2
+	msg := runtime.BytesVal(bytes.Repeat([]byte{0x08, 0x01}, want+1))
+	_, err := decodeFn(runtime.BuiltinCtx{}, []runtime.Value{msg})
+	if err == nil || !strings.Contains(err.Error(), "more than "+strconv.Itoa(want)+" fields (offset "+strconv.Itoa(2*want)+")") {
+		t.Fatalf("%d fields: %v", want+1, err)
+	}
+	if kind := dataerr.KindOf(err); kind != "limit" {
+		t.Errorf("kind %q, want limit", kind)
+	}
+}
+
 // TestOwnedResults covers every builtin Install registers with
 // RegisterNamespacedOwned.
 func TestOwnedResults(t *testing.T) {
-	msg := interpreter.BytesVal(unhexMust("0a0361626308960112020102"))
+	msg := runtime.BytesVal(unhexMust("0a0361626308960112020102"))
 	ownedtest.Check(t, "decode", ownedtest.Func(t, decodeFn, msg), msg)
 	fields := ownedtest.Call(t, decodeFn, msg)
 	ownedtest.Check(t, "encode", ownedtest.Func(t, encodeFn, fields), fields)
 	packed := fields.List()[2]
-	ownedtest.Check(t, "asPacked", ownedtest.Func(t, asPackedFn, packed, interpreter.StringVal("int32")), packed)
-	n := interpreter.IntVal(3)
-	s := interpreter.StringVal("hello")
+	ownedtest.Check(t, "asPacked", ownedtest.Func(t, asPackedFn, packed, runtime.StringVal("int32")), packed)
+	n := runtime.IntVal(3)
+	s := runtime.StringVal("hello")
 	ownedtest.Check(t, "stringField", ownedtest.Func(t, stringFieldFn, n, s), s)
-	b := interpreter.BytesVal([]byte("abc"))
+	b := runtime.BytesVal([]byte("abc"))
 	ownedtest.Check(t, "bytesField", ownedtest.Func(t, bytesFieldFn, n, b), b)
 	ownedtest.Check(t, "messageField", ownedtest.Func(t, messageFieldFn, n, fields), fields)
-	ints := interpreter.ListVal(intType, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(-2)})
-	ownedtest.Check(t, "packedField", ownedtest.Func(t, packedFieldFn, n, interpreter.StringVal("sint32"), ints), ints)
-	ownedtest.Check(t, "varintBytes", ownedtest.Func(t, varintBytesFn, interpreter.IntVal(300)))
-	stream := interpreter.BytesVal(unhexMust("03616263"))
-	ownedtest.Check(t, "readDelimited", ownedtest.Func(t, readDelimitedFn, stream, interpreter.IntVal(0)), stream)
+	ints := runtime.ListVal(intType, []runtime.Value{runtime.IntVal(1), runtime.IntVal(-2)})
+	ownedtest.Check(t, "packedField", ownedtest.Func(t, packedFieldFn, n, runtime.StringVal("sint32"), ints), ints)
+	ownedtest.Check(t, "varintBytes", ownedtest.Func(t, varintBytesFn, runtime.IntVal(300)))
+	stream := runtime.BytesVal(unhexMust("03616263"))
+	ownedtest.Check(t, "readDelimited", ownedtest.Func(t, readDelimitedFn, stream, runtime.IntVal(0)), stream)
 	ownedtest.Check(t, "delimited", ownedtest.Func(t, delimitedFn, b), b)
 }

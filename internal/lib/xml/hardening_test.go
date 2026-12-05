@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A `]` or `>` inside a quoted literal, comment or PI of the DOCTYPE does not
@@ -22,11 +22,11 @@ func TestDoctypeSkipsLiteralsAndComments(t *testing.T) {
 		`<!DOCTYPE r [<?pi ]><a role="admin"/> ?>]><b role="guest"/>`,
 	} {
 		rv := mustDecode(t, src)
-		if got := str(tagFn(noCtx, []interpreter.Value{rv})); got != "b" {
+		if got := str(tagFn(noCtx, []runtime.Value{rv})); got != "b" {
 			t.Errorf("%s: root %q, want b", src, got)
 			continue
 		}
-		if got := str(attrFn(noCtx, []interpreter.Value{rv, sval("role")})); got != "guest" {
+		if got := str(attrFn(noCtx, []runtime.Value{rv, sval("role")})); got != "guest" {
 			t.Errorf("%s: role %q, want guest", src, got)
 		}
 	}
@@ -41,12 +41,12 @@ func TestDoctypeSkipsLiteralsAndComments(t *testing.T) {
 // (`<!--/>` opens a comment) or as a qualified name decode rejects.
 func TestBuildNamesMustBeXMLNames(t *testing.T) {
 	el := func(name string) error {
-		_, err := elementFn(noCtx, []interpreter.Value{sval(name)})
+		_, err := elementFn(noCtx, []runtime.Value{sval(name)})
 		return err
 	}
 	base := call(t, elementFn, sval("r"))
 	setAttr := func(name string) error {
-		_, err := setAttrFn(noCtx, []interpreter.Value{base, sval(name), sval("v")})
+		_, err := setAttrFn(noCtx, []runtime.Value{base, sval(name), sval("v")})
 		return err
 	}
 	for _, bad := range []string{"!--", "?x", "![CDATA[", "a:b:c", ":a", "a:", "1a", "-a", ".a", "a b", "a;b", ""} {
@@ -78,7 +78,7 @@ func TestAppendBoundsExpandedSize(t *testing.T) {
 	for i := 0; i < 40 && err == nil; i++ {
 		p := call(t, elementFn, sval("p"))
 		p = call(t, appendFn, p, v)
-		v, err = appendFn(noCtx, []interpreter.Value{p, v})
+		v, err = appendFn(noCtx, []runtime.Value{p, v})
 	}
 	if err == nil || !strings.Contains(err.Error(), "expands to more than 1000 nodes") {
 		t.Fatalf("doubling appends: err = %v", err)
@@ -92,7 +92,7 @@ func TestAppendChainReusesBacking(t *testing.T) {
 	kid := call(t, elementFn, sval("k"))
 	v := call(t, elementFn, sval("p"))
 	backings := map[*node]bool{}
-	var mid interpreter.Value
+	var mid runtime.Value
 	for i := 0; i < 2000; i++ {
 		v = call(t, appendFn, v, kid)
 		n, _ := asNode(v)
@@ -151,16 +151,16 @@ func TestDecodeRefusesNonXMLChars(t *testing.T) {
 func TestBuildRefusesNonXMLChars(t *testing.T) {
 	base := call(t, elementFn, sval("r"))
 	for _, bad := range []string{"\x00", "a\x01b", "\x1f", "￾", "￿"} {
-		if _, err := setTextFn(noCtx, []interpreter.Value{base, sval(bad)}); err == nil || !strings.Contains(err.Error(), "XML does not allow") {
+		if _, err := setTextFn(noCtx, []runtime.Value{base, sval(bad)}); err == nil || !strings.Contains(err.Error(), "XML does not allow") {
 			t.Errorf("setText(%q): err = %v", bad, err)
 		}
-		if _, err := setAttrFn(noCtx, []interpreter.Value{base, sval("k"), sval(bad)}); err == nil {
+		if _, err := setAttrFn(noCtx, []runtime.Value{base, sval("k"), sval(bad)}); err == nil {
 			t.Errorf("setAttr(%q) accepted", bad)
 		}
-		if _, err := setAttrNSFn(noCtx, []interpreter.Value{base, sval("urn:x"), sval("p:k"), sval(bad)}); err == nil {
+		if _, err := setAttrNSFn(noCtx, []runtime.Value{base, sval("urn:x"), sval("p:k"), sval(bad)}); err == nil {
 			t.Errorf("setAttrNS(%q) accepted", bad)
 		}
-		if _, err := elementNSFn(noCtx, []interpreter.Value{sval("urn:" + bad), sval("p:a")}); err == nil {
+		if _, err := elementNSFn(noCtx, []runtime.Value{sval("urn:" + bad), sval("p:a")}); err == nil {
 			t.Errorf("elementNS(uri %q) accepted", bad)
 		}
 	}
@@ -170,15 +170,15 @@ func TestBuildRefusesNonXMLChars(t *testing.T) {
 	out := call(t, encodeOnly, el)
 	back := mustDecode(t, out.Str())
 	str := strGetter(t)
-	if got := str(textFn(noCtx, []interpreter.Value{back})); got != text {
+	if got := str(textFn(noCtx, []runtime.Value{back})); got != text {
 		t.Errorf("text round trip: %q", got)
 	}
-	if got := str(attrFn(noCtx, []interpreter.Value{back, sval("k")})); got != text {
+	if got := str(attrFn(noCtx, []runtime.Value{back, sval("k")})); got != text {
 		t.Errorf("attr round trip: %q", got)
 	}
 }
 
-func encodeOnly(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func encodeOnly(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return encodeFn(args, false)
 }
 

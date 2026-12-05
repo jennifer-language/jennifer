@@ -9,11 +9,11 @@ import (
 	"bytes"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // field pulls a named bytes field out of a returned struct Value.
-func field(v interpreter.Value, name string) []byte {
+func field(v runtime.Value, name string) []byte {
 	for _, f := range v.Fields() {
 		if f.Name == name {
 			return f.Value.Bytes()
@@ -22,12 +22,12 @@ func field(v interpreter.Value, name string) []byte {
 	return nil
 }
 
-func encap(pub []byte) (interpreter.Value, error) {
-	return encapsulateFn(noCtx, []interpreter.Value{strArg("mlkem768"), bytesArg(pub)})
+func encap(pub []byte) (runtime.Value, error) {
+	return encapsulateFn(noCtx, []runtime.Value{strArg("mlkem768"), bytesArg(pub)})
 }
 
-func decap(ct, priv []byte) (interpreter.Value, error) {
-	return decapsulateFn(noCtx, []interpreter.Value{strArg("mlkem768"), bytesArg(ct), bytesArg(priv)})
+func decap(ct, priv []byte) (runtime.Value, error) {
+	return decapsulateFn(noCtx, []runtime.Value{strArg("mlkem768"), bytesArg(ct), bytesArg(priv)})
 }
 
 // TestMlkemRoundTrip exercises the full KEM: a keypair, encapsulation under the
@@ -39,7 +39,7 @@ func TestMlkemRoundTrip(t *testing.T) {
 	if len(pub) != 1184 || len(priv) != 64 {
 		t.Fatalf("key sizes: pub=%d (want 1184) priv=%d (want 64)", len(pub), len(priv))
 	}
-	pv, err := publicKeyFn(noCtx, []interpreter.Value{strArg("mlkem768"), bytesArg(priv)})
+	pv, err := publicKeyFn(noCtx, []runtime.Value{strArg("mlkem768"), bytesArg(priv)})
 	if err != nil || !bytes.Equal(pv.Bytes(), pub) {
 		t.Errorf("publicKey does not match the keypair's public key (err %v)", err)
 	}
@@ -60,7 +60,7 @@ func TestMlkemRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("decapsulate: %v", err)
 	}
-	if dec.Kind != interpreter.KindBytes || !bytes.Equal(dec.Bytes(), secret) {
+	if dec.Kind != runtime.KindBytes || !bytes.Equal(dec.Bytes(), secret) {
 		t.Fatalf("decapsulated secret does not match the encapsulated one")
 	}
 }
@@ -100,37 +100,37 @@ func TestMlkemBadInputs(t *testing.T) {
 
 	cases := []struct {
 		name string
-		fn   func() (interpreter.Value, error)
+		fn   func() (runtime.Value, error)
 	}{
-		{"keypair with an extra argument", func() (interpreter.Value, error) {
-			return keypairFn(noCtx, []interpreter.Value{alg, bytesArg(nil)})
+		{"keypair with an extra argument", func() (runtime.Value, error) {
+			return keypairFn(noCtx, []runtime.Value{alg, bytesArg(nil)})
 		}},
-		{"encapsulate arg count", func() (interpreter.Value, error) {
-			return encapsulateFn(noCtx, []interpreter.Value{alg})
+		{"encapsulate arg count", func() (runtime.Value, error) {
+			return encapsulateFn(noCtx, []runtime.Value{alg})
 		}},
-		{"encapsulate without algorithm", func() (interpreter.Value, error) {
-			return encapsulateFn(noCtx, []interpreter.Value{bytesArg(pub)})
+		{"encapsulate without algorithm", func() (runtime.Value, error) {
+			return encapsulateFn(noCtx, []runtime.Value{bytesArg(pub)})
 		}},
-		{"encapsulate non-bytes", func() (interpreter.Value, error) {
-			return encapsulateFn(noCtx, []interpreter.Value{alg, interpreter.IntVal(1)})
+		{"encapsulate non-bytes", func() (runtime.Value, error) {
+			return encapsulateFn(noCtx, []runtime.Value{alg, runtime.IntVal(1)})
 		}},
-		{"encapsulate short public", func() (interpreter.Value, error) {
+		{"encapsulate short public", func() (runtime.Value, error) {
 			return encap(pub[:100])
 		}},
-		{"decapsulate arg count", func() (interpreter.Value, error) {
-			return decapsulateFn(noCtx, []interpreter.Value{alg, bytesArg(ct)})
+		{"decapsulate arg count", func() (runtime.Value, error) {
+			return decapsulateFn(noCtx, []runtime.Value{alg, bytesArg(ct)})
 		}},
-		{"decapsulate short private", func() (interpreter.Value, error) {
+		{"decapsulate short private", func() (runtime.Value, error) {
 			return decap(ct, priv[:10])
 		}},
-		{"decapsulate short ciphertext", func() (interpreter.Value, error) {
+		{"decapsulate short ciphertext", func() (runtime.Value, error) {
 			return decap(ct[:10], priv)
 		}},
-		{"decapsulate old (private, ciphertext) order", func() (interpreter.Value, error) {
+		{"decapsulate old (private, ciphertext) order", func() (runtime.Value, error) {
 			return decap(priv, ct)
 		}},
-		{"publicKey short private", func() (interpreter.Value, error) {
-			return publicKeyFn(noCtx, []interpreter.Value{alg, bytesArg(priv[:63])})
+		{"publicKey short private", func() (runtime.Value, error) {
+			return publicKeyFn(noCtx, []runtime.Value{alg, bytesArg(priv[:63])})
 		}},
 	}
 	for _, c := range cases {

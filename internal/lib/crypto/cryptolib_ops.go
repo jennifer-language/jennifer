@@ -33,7 +33,7 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // The algorithm names each operation accepts, in the order error messages list
@@ -110,18 +110,18 @@ func rsaSignAlgo(algo string) (hashName string, pss, ok bool) {
 // opArgs checks the arity and that the first argument is the algorithm string,
 // then that every other argument is bytes (an index in nullable may also be
 // null). It returns the algorithm.
-func opArgs(fn, shape string, args []interpreter.Value, want int, nullable int) (string, error) {
+func opArgs(fn, shape string, args []runtime.Value, want int, nullable int) (string, error) {
 	if len(args) != want {
 		return "", fmt.Errorf("crypto.%s expects %d arguments %s, got %d", fn, want, shape, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return "", fmt.Errorf("crypto.%s: the algorithm (first argument) must be a string, got %s", fn, args[0].Kind)
 	}
 	for i := 1; i < want; i++ {
-		if i == nullable && args[i].Kind == interpreter.KindNull {
+		if i == nullable && args[i].Kind == runtime.KindNull {
 			continue
 		}
-		if args[i].Kind != interpreter.KindBytes {
+		if args[i].Kind != runtime.KindBytes {
 			return "", fmt.Errorf("crypto.%s: argument %d must be bytes, got %s %s", fn, i+1, args[i].Kind, shape)
 		}
 	}
@@ -170,39 +170,39 @@ func gcmFor(fn string, key, nonce []byte) (cipher.AEAD, error) {
 // encryptFn implements crypto.encrypt(algo, plaintext, key, nonce, aad) -> bytes:
 // the ciphertext with the 16-byte tag appended. The caller supplies the nonce,
 // and must never repeat one under the same key.
-func encryptFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func encryptFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("encrypt", "(algo, plaintext, key, nonce, aad)", args, 5, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	plaintext, key, nonce, aad := args[1].Bytes(), args[2].Bytes(), args[3].Bytes(), args[4].Bytes()
 	aead, most, err := aeadFor("encrypt", algo, key, nonce)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if uint64(len(plaintext)) > most {
-		return interpreter.Null(), fmt.Errorf("crypto.encrypt: plaintext too large for a single %s message (max %d bytes); split it into chunks", algo, most)
+		return runtime.Null(), fmt.Errorf("crypto.encrypt: plaintext too large for a single %s message (max %d bytes); split it into chunks", algo, most)
 	}
-	return interpreter.BytesVal(aead.Seal(nil, nonce, plaintext, aad)), nil
+	return runtime.BytesVal(aead.Seal(nil, nonce, plaintext, aad)), nil
 }
 
 // decryptFn implements crypto.decrypt(algo, box, key, nonce, aad) -> bytes. A
 // wrong key, nonce or aad, or a tampered box, is one authentication error.
-func decryptFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func decryptFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("decrypt", "(algo, box, key, nonce, aad)", args, 5, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	box, key, nonce, aad := args[1].Bytes(), args[2].Bytes(), args[3].Bytes(), args[4].Bytes()
 	aead, _, err := aeadFor("decrypt", algo, key, nonce)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pt, oerr := aead.Open(nil, nonce, box, aad)
 	if oerr != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.decrypt: authentication failed (wrong key, nonce or aad, or tampered data)")
+		return runtime.Null(), dataerr.New("crypto", "crypto.decrypt: authentication failed (wrong key, nonce or aad, or tampered data)")
 	}
-	return interpreter.BytesVal(pt), nil
+	return runtime.BytesVal(pt), nil
 }
 
 // ----- block modes, no authentication: blockEncrypt / blockDecrypt ---------
@@ -247,47 +247,47 @@ func rc4Stream(fn string, data, key []byte, ivNull bool) ([]byte, error) {
 	return out, nil
 }
 
-func blockFn(fn string, encrypt bool, args []interpreter.Value) (interpreter.Value, error) {
+func blockFn(fn string, encrypt bool, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs(fn, "(algo, data, key, iv)", args, 4, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mode, pkcs7, err := blockMode(fn, algo)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, key := args[1].Bytes(), args[2].Bytes()
 	if mode == "rc4" {
-		out, err := rc4Stream(fn, data, key, args[3].Kind == interpreter.KindNull)
+		out, err := rc4Stream(fn, data, key, args[3].Kind == runtime.KindNull)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.BytesVal(out), nil
+		return runtime.BytesVal(out), nil
 	}
 	if err := aesKey(fn, key); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	ivNull := args[3].Kind == interpreter.KindNull
+	ivNull := args[3].Kind == runtime.KindNull
 	if mode == "ecb" && !ivNull {
-		return interpreter.Null(), fmt.Errorf("crypto.%s: %q takes no IV; pass null", fn, algo)
+		return runtime.Null(), fmt.Errorf("crypto.%s: %q takes no IV; pass null", fn, algo)
 	}
 	if mode != "ecb" {
 		if ivNull {
-			return interpreter.Null(), fmt.Errorf("crypto.%s: %q needs a %d-byte IV", fn, algo, aes.BlockSize)
+			return runtime.Null(), fmt.Errorf("crypto.%s: %q needs a %d-byte IV", fn, algo, aes.BlockSize)
 		}
 		if len(args[3].Bytes()) != aes.BlockSize {
-			return interpreter.Null(), fmt.Errorf("crypto.%s: IV must be %d bytes, got %d", fn, aes.BlockSize, len(args[3].Bytes()))
+			return runtime.Null(), fmt.Errorf("crypto.%s: IV must be %d bytes, got %d", fn, aes.BlockSize, len(args[3].Bytes()))
 		}
 	}
 	block, err := aes.NewCipher(key)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.%s: %v", fn, err)
+		return runtime.Null(), fmt.Errorf("crypto.%s: %v", fn, err)
 	}
 	out, err := runBlock(fn, block, mode, pkcs7, encrypt, data, args[3].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // runBlock applies one mode. The stream modes (CTR, CFB) take any length; ECB
@@ -359,21 +359,21 @@ func unpad(fn string, b []byte, bs int) ([]byte, error) {
 	return b[:len(b)-n], nil
 }
 
-func blockEncryptFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func blockEncryptFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return blockFn("blockEncrypt", true, args)
 }
 
-func blockDecryptFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func blockDecryptFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return blockFn("blockDecrypt", false, args)
 }
 
 // ----- signatures: sign / verify ------------------------------------------
 
 // signFn implements crypto.sign(algo, message, privateKey) -> bytes.
-func signFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func signFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("sign", "(algo, message, privateKey)", args, 3, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	msg, key := args[1].Bytes(), args[2].Bytes()
 	var sig []byte
@@ -381,7 +381,7 @@ func signFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	case "ed25519":
 		priv, perr := ed25519Private("sign", key)
 		if perr != nil {
-			return interpreter.Null(), perr
+			return runtime.Null(), perr
 		}
 		sig = ed25519.Sign(priv, msg)
 	case "mldsa44", "mldsa65", "mldsa87":
@@ -391,29 +391,29 @@ func signFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	default:
 		hashName, pss, ok := rsaSignAlgo(algo)
 		if !ok {
-			return interpreter.Null(), signAlgoError("sign", algo)
+			return runtime.Null(), signAlgoError("sign", algo)
 		}
 		sig, err = rsaSign("sign", algo, hashName, pss, msg, key)
 	}
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(sig), nil
+	return runtime.BytesVal(sig), nil
 }
 
 // verifyFn implements crypto.verify(algo, message, signature, publicKey) -> bool.
 // A genuine mismatch is false; a malformed key is an error.
-func verifyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func verifyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("verify", "(algo, message, signature, publicKey)", args, 4, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	msg, sig, key := args[1].Bytes(), args[2].Bytes(), args[3].Bytes()
 	var ok bool
 	switch algo {
 	case "ed25519":
 		if len(key) != ed25519.PublicKeySize {
-			return interpreter.Null(), fmt.Errorf("crypto.verify: an ed25519 public key is %d raw bytes, got %d", ed25519.PublicKeySize, len(key))
+			return runtime.Null(), fmt.Errorf("crypto.verify: an ed25519 public key is %d raw bytes, got %d", ed25519.PublicKeySize, len(key))
 		}
 		ok = len(sig) == ed25519.SignatureSize && ed25519.Verify(ed25519.PublicKey(key), msg, sig)
 	case "mldsa44", "mldsa65", "mldsa87":
@@ -423,14 +423,14 @@ func verifyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	default:
 		hashName, pss, known := rsaSignAlgo(algo)
 		if !known {
-			return interpreter.Null(), signAlgoError("verify", algo)
+			return runtime.Null(), signAlgoError("verify", algo)
 		}
 		ok, err = rsaVerify("verify", algo, hashName, pss, msg, sig, key)
 	}
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }
 
 // ed25519Private checks a raw 64-byte Ed25519 private key (seed || public).
@@ -449,33 +449,33 @@ func ed25519Private(fn string, key []byte) (ed25519.PrivateKey, error) {
 
 // ----- keys: keypair / publicKey -------------------------------------------
 
-func keypairVal(pub, priv []byte) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Keypair", []interpreter.StructField{
-		{Name: "public", Value: interpreter.BytesVal(pub)},
-		{Name: "private", Value: interpreter.BytesVal(priv)},
+func keypairVal(pub, priv []byte) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Keypair", []runtime.StructField{
+		{Name: "public", Value: runtime.BytesVal(pub)},
+		{Name: "private", Value: runtime.BytesVal(priv)},
 	})
 }
 
 // keypairFn implements crypto.keypair(algo) -> crypto.Keypair{public, private}.
 // Raw bytes for ed25519 / x25519 and the post-quantum algorithms; PEM for RSA
 // and EC (private PKCS#8 / SEC1, public PKIX).
-func keypairFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func keypairFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("keypair", "(algo)", args, 1, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var pub, priv []byte
 	switch algo {
 	case "ed25519":
 		p, s, gerr := ed25519.GenerateKey(crand.Reader)
 		if gerr != nil {
-			return interpreter.Null(), fmt.Errorf("crypto.keypair: %v", gerr)
+			return runtime.Null(), fmt.Errorf("crypto.keypair: %v", gerr)
 		}
 		pub, priv = p, s
 	case "x25519":
 		k, gerr := ecdh.X25519().GenerateKey(crand.Reader)
 		if gerr != nil {
-			return interpreter.Null(), fmt.Errorf("crypto.keypair: %v", gerr)
+			return runtime.Null(), fmt.Errorf("crypto.keypair: %v", gerr)
 		}
 		pub, priv = k.PublicKey().Bytes(), k.Bytes()
 	case "mlkem768", "mlkem1024":
@@ -489,10 +489,10 @@ func keypairFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	case "p256", "p384", "p521":
 		pub, priv, err = ecKeypair("keypair", algo)
 	default:
-		return interpreter.Null(), unknownAlgo("keypair", algo, keypairAlgos)
+		return runtime.Null(), unknownAlgo("keypair", algo, keypairAlgos)
 	}
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return keypairVal(pub, priv), nil
 }
@@ -509,10 +509,10 @@ func rsaBits(algo string) int {
 
 // publicKeyFn implements crypto.publicKey(algo, privateKey) -> bytes: the public
 // key of a stored private key, in the form keypair returns it.
-func publicKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func publicKeyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("publicKey", "(algo, privateKey)", args, 2, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key := args[1].Bytes()
 	var pub []byte
@@ -520,13 +520,13 @@ func publicKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	case "ed25519":
 		priv, perr := ed25519Private("publicKey", key)
 		if perr != nil {
-			return interpreter.Null(), perr
+			return runtime.Null(), perr
 		}
 		pub = []byte(priv.Public().(ed25519.PublicKey))
 	case "x25519":
 		priv, perr := x25519Private("publicKey", key)
 		if perr != nil {
-			return interpreter.Null(), perr
+			return runtime.Null(), perr
 		}
 		pub = priv.PublicKey().Bytes()
 	case "mlkem768", "mlkem1024":
@@ -540,12 +540,12 @@ func publicKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	case "p256", "p384", "p521":
 		pub, err = ecPublicPEM("publicKey", algo, key)
 	default:
-		return interpreter.Null(), unknownAlgo("publicKey", algo, keypairAlgos)
+		return runtime.Null(), unknownAlgo("publicKey", algo, keypairAlgos)
 	}
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(pub), nil
+	return runtime.BytesVal(pub), nil
 }
 
 // ----- key agreement and KEM ----------------------------------------------
@@ -566,80 +566,80 @@ func x25519Private(fn string, key []byte) (*ecdh.PrivateKey, error) {
 
 // agreeFn implements crypto.agree(algo, privateKey, peerPublic) -> bytes: the
 // shared secret, to be run through crypto.hkdf before use as a key.
-func agreeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func agreeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("agree", "(algo, privateKey, peerPublic)", args, 3, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if algo != "x25519" {
-		return interpreter.Null(), unknownAlgo("agree", algo, agreeAlgos)
+		return runtime.Null(), unknownAlgo("agree", algo, agreeAlgos)
 	}
 	priv, err := x25519Private("agree", args[1].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(args[2].Bytes()) != x25519KeyLen {
-		return interpreter.Null(), fmt.Errorf("crypto.agree: an x25519 peer public key is %d raw bytes, got %d", x25519KeyLen, len(args[2].Bytes()))
+		return runtime.Null(), fmt.Errorf("crypto.agree: an x25519 peer public key is %d raw bytes, got %d", x25519KeyLen, len(args[2].Bytes()))
 	}
 	pub, err := ecdh.X25519().NewPublicKey(args[2].Bytes())
 	if err != nil {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.agree: invalid peer public key: %v", err)
+		return runtime.Null(), dataerr.New("crypto", "crypto.agree: invalid peer public key: %v", err)
 	}
 	secret, err := priv.ECDH(pub)
 	if err != nil {
 		// A low-order peer point would force an all-zero secret a hostile peer
 		// can predict.
-		return interpreter.Null(), dataerr.New("crypto", "crypto.agree: peer public key is a low-order point (the shared secret would be all zero)")
+		return runtime.Null(), dataerr.New("crypto", "crypto.agree: peer public key is a low-order point (the shared secret would be all zero)")
 	}
-	return interpreter.BytesVal(secret), nil
+	return runtime.BytesVal(secret), nil
 }
 
 // encapsulateFn implements crypto.encapsulate(algo, publicKey) ->
 // crypto.Encapsulation{ciphertext, sharedSecret}.
-func encapsulateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func encapsulateFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("encapsulate", "(algo, publicKey)", args, 2, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if algo != "mlkem768" && algo != "mlkem1024" {
-		return interpreter.Null(), unknownAlgo("encapsulate", algo, kemAlgos)
+		return runtime.Null(), unknownAlgo("encapsulate", algo, kemAlgos)
 	}
 	ct, secret, err := mlkemEncapsulate("encapsulate", algo, args[1].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Encapsulation", []interpreter.StructField{
-		{Name: "ciphertext", Value: interpreter.BytesVal(ct)},
-		{Name: "sharedSecret", Value: interpreter.BytesVal(secret)},
+	return runtime.NamespacedStructVal(LibraryName, "Encapsulation", []runtime.StructField{
+		{Name: "ciphertext", Value: runtime.BytesVal(ct)},
+		{Name: "sharedSecret", Value: runtime.BytesVal(secret)},
 	}), nil
 }
 
 // decapsulateFn implements crypto.decapsulate(algo, ciphertext, privateKey) ->
 // bytes. A ciphertext made for another key yields a different, useless secret
 // (implicit rejection), not an error.
-func decapsulateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func decapsulateFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("decapsulate", "(algo, ciphertext, privateKey)", args, 3, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if algo != "mlkem768" && algo != "mlkem1024" {
-		return interpreter.Null(), unknownAlgo("decapsulate", algo, kemAlgos)
+		return runtime.Null(), unknownAlgo("decapsulate", algo, kemAlgos)
 	}
 	secret, err := mlkemDecapsulate("decapsulate", algo, args[1].Bytes(), args[2].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(secret), nil
+	return runtime.BytesVal(secret), nil
 }
 
 // ----- key wrapping: wrap / unwrap -----------------------------------------
 
 // wrapFn implements crypto.wrap(algo, plaintext, publicKey) -> bytes
 // (RSAES-OAEP, sealed box, HPKE).
-func wrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func wrapFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("wrap", "(algo, plaintext, publicKey)", args, 3, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if algo == "nacl-sealedbox" {
 		return sealedBoxSeal(args[1].Bytes(), args[2].Bytes())
@@ -648,20 +648,20 @@ func wrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 		return hpkeSeal(args[1].Bytes(), args[2].Bytes())
 	}
 	if algo != "rsa-oaep-sha1" && algo != "rsa-oaep-sha256" {
-		return interpreter.Null(), unknownAlgo("wrap", algo, wrapAlgos)
+		return runtime.Null(), unknownAlgo("wrap", algo, wrapAlgos)
 	}
 	out, err := rsaOAEP("wrap", algo, true, args[1].Bytes(), args[2].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // unwrapFn implements crypto.unwrap(algo, ciphertext, privateKey) -> bytes.
-func unwrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unwrapFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("unwrap", "(algo, ciphertext, privateKey)", args, 3, -1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if algo == "nacl-sealedbox" {
 		return sealedBoxOpen(args[1].Bytes(), args[2].Bytes())
@@ -670,11 +670,11 @@ func unwrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 		return hpkeOpen(args[1].Bytes(), args[2].Bytes())
 	}
 	if algo != "rsa-oaep-sha1" && algo != "rsa-oaep-sha256" {
-		return interpreter.Null(), unknownAlgo("unwrap", algo, wrapAlgos)
+		return runtime.Null(), unknownAlgo("unwrap", algo, wrapAlgos)
 	}
 	out, err := rsaOAEP("unwrap", algo, false, args[1].Bytes(), args[2].Bytes())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }

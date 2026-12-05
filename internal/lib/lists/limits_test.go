@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestConcatPushCap: concat and push refuse a result over
@@ -20,15 +20,15 @@ func TestConcatPushCap(t *testing.T) {
 	}
 	defer func(n int) { maxListElements = n }(maxListElements)
 	maxListElements = 1000
-	half := interpreter.GenericListVal(make([]interpreter.Value, 500))
-	full, err := concatFn(interpreter.BuiltinCtx{}, []interpreter.Value{half, half})
+	half := runtime.GenericListVal(make([]runtime.Value, 500))
+	full, err := concatFn(runtime.BuiltinCtx{}, []runtime.Value{half, half})
 	if err != nil || len(full.List()) != 1000 {
 		t.Fatalf("concat at the cap: %v", err)
 	}
-	if _, err := concatFn(interpreter.BuiltinCtx{}, []interpreter.Value{full, intList(1)}); err == nil || !strings.Contains(err.Error(), "lists.concat: ") {
+	if _, err := concatFn(runtime.BuiltinCtx{}, []runtime.Value{full, intList(1)}); err == nil || !strings.Contains(err.Error(), "lists.concat: ") {
 		t.Fatalf("concat past the cap: %v", err)
 	}
-	if _, err := pushFn(interpreter.BuiltinCtx{}, []interpreter.Value{full, interpreter.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "lists.push: ") {
+	if _, err := pushFn(runtime.BuiltinCtx{}, []runtime.Value{full, runtime.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "lists.push: ") {
 		t.Fatalf("push past the cap: %v", err)
 	}
 }

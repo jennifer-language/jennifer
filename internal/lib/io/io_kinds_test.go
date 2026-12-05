@@ -9,6 +9,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: stdin text that is not valid UTF-8 is kind "io"; end of input and
@@ -25,12 +26,12 @@ func TestErrorKinds(t *testing.T) {
 		{"readLine", func() error { _, err := callReadLine(in, stdinCtx(strings.NewReader("a\xff\n")), nil); return err }, "io"},
 		{"readLines", func() error { _, err := callReadLines(in, stdinCtx(strings.NewReader("ok\n\xc3"))); return err }, "io"},
 		{"readChars", func() error {
-			_, err := readChars(stdinCtx(strings.NewReader("\xff")), []interpreter.Value{interpreter.IntVal(1)})
+			_, err := readChars(stdinCtx(strings.NewReader("\xff")), []runtime.Value{runtime.IntVal(1)})
 			return err
 		}, "io"},
 		{"end of input", func() error { _, err := callReadLine(in, stdinCtx(strings.NewReader("")), nil); return err }, ""},
 		{"readChars count", func() error {
-			_, err := readChars(stdinCtx(strings.NewReader("x")), []interpreter.Value{interpreter.StringVal("1")})
+			_, err := readChars(stdinCtx(strings.NewReader("x")), []runtime.Value{runtime.StringVal("1")})
 			return err
 		}, ""},
 	}

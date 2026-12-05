@@ -12,6 +12,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestGetEnvInvalidUTF8 (M29.50): a value that is not UTF-8 throws kind "os"
@@ -19,20 +20,20 @@ import (
 // an unset variable is empty bytes.
 func TestGetEnvInvalidUTF8(t *testing.T) {
 	t.Setenv("JENNIFER_T_BAD", "ab\xffc")
-	_, err := getEnvFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("JENNIFER_T_BAD")})
+	_, err := getEnvFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("JENNIFER_T_BAD")})
 	if err == nil || dataerr.KindOf(err) != "os" ||
 		err.Error() != "os.getEnv: JENNIFER_T_BAD: invalid UTF-8 at byte 2; use os.getEnvBytes" {
 		t.Fatalf("getEnv: %v", err)
 	}
-	v, err := getEnvBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("JENNIFER_T_BAD")})
-	if err != nil || v.Kind != interpreter.KindBytes || !bytes.Equal(v.Bytes(), []byte("ab\xffc")) {
+	v, err := getEnvBytesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("JENNIFER_T_BAD")})
+	if err != nil || v.Kind != runtime.KindBytes || !bytes.Equal(v.Bytes(), []byte("ab\xffc")) {
 		t.Fatalf("getEnvBytes: %v %v", v, err)
 	}
-	v, err = getEnvBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("JENNIFER_T_UNSET_XYZ")})
-	if err != nil || v.Kind != interpreter.KindBytes || len(v.Bytes()) != 0 {
+	v, err = getEnvBytesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("JENNIFER_T_UNSET_XYZ")})
+	if err != nil || v.Kind != runtime.KindBytes || len(v.Bytes()) != 0 {
 		t.Fatalf("getEnvBytes unset: %v %v", v, err)
 	}
-	if _, err := getEnvBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := getEnvBytesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Fatal("getEnvBytes(int) accepted")
 	}
 }

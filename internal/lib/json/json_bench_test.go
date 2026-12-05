@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // benchDoc is a document of n records mixing plain and escaped strings,
@@ -30,11 +30,11 @@ func benchDoc(n int) string {
 }
 
 func BenchmarkDecode(b *testing.B) {
-	text := interpreter.StringVal(benchDoc(2000))
+	text := runtime.StringVal(benchDoc(2000))
 	b.SetBytes(int64(len(text.Str())))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if _, err := decodeFn([]interpreter.Value{text}); err != nil {
+		if _, err := decodeFn([]runtime.Value{text}); err != nil {
 			b.Fatal(err)
 		}
 	}
@@ -42,7 +42,7 @@ func BenchmarkDecode(b *testing.B) {
 
 func BenchmarkEncode(b *testing.B) {
 	text := benchDoc(2000)
-	tree, err := decodeFn([]interpreter.Value{interpreter.StringVal(text)})
+	tree, err := decodeFn([]runtime.Value{runtime.StringVal(text)})
 	if err != nil {
 		b.Fatal(err)
 	}
@@ -50,21 +50,21 @@ func BenchmarkEncode(b *testing.B) {
 	b.SetBytes(int64(len(text)))
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if _, err := encodeFn([]interpreter.Value{v}, false); err != nil {
+		if _, err := encodeFn([]runtime.Value{v}, false); err != nil {
 			b.Fatal(err)
 		}
 	}
 }
 
 func BenchmarkEncodePretty(b *testing.B) {
-	tree, err := decodeFn([]interpreter.Value{interpreter.StringVal(benchDoc(2000))})
+	tree, err := decodeFn([]runtime.Value{runtime.StringVal(benchDoc(2000))})
 	if err != nil {
 		b.Fatal(err)
 	}
 	v := wrap(tree)
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		if _, err := encodeFn([]interpreter.Value{v}, true); err != nil {
+		if _, err := encodeFn([]runtime.Value{v}, true); err != nil {
 			b.Fatal(err)
 		}
 	}

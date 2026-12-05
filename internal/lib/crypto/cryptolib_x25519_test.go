@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func unhex(t *testing.T, s string) []byte {
@@ -21,7 +21,7 @@ func unhex(t *testing.T, s string) []byte {
 	return b
 }
 
-func keypairField(v interpreter.Value, name string) []byte {
+func keypairField(v runtime.Value, name string) []byte {
 	for _, f := range v.Fields() {
 		if f.Name == name {
 			return f.Value.Bytes()
@@ -30,12 +30,12 @@ func keypairField(v interpreter.Value, name string) []byte {
 	return nil
 }
 
-func x25519Pub(priv []byte) (interpreter.Value, error) {
-	return publicKeyFn(noCtx, []interpreter.Value{strArg("x25519"), bytesArg(priv)})
+func x25519Pub(priv []byte) (runtime.Value, error) {
+	return publicKeyFn(noCtx, []runtime.Value{strArg("x25519"), bytesArg(priv)})
 }
 
-func x25519Agree(priv, peer []byte) (interpreter.Value, error) {
-	return agreeFn(noCtx, []interpreter.Value{strArg("x25519"), bytesArg(priv), bytesArg(peer)})
+func x25519Agree(priv, peer []byte) (runtime.Value, error) {
+	return agreeFn(noCtx, []runtime.Value{strArg("x25519"), bytesArg(priv), bytesArg(peer)})
 }
 
 // The Diffie-Hellman test vector of RFC 7748 section 6.1: each side's public key
@@ -66,11 +66,11 @@ func TestX25519RFC7748Vector(t *testing.T) {
 // Two fresh keypairs agree on a secret, and the keypair's public half is the
 // one publicKey derives.
 func TestX25519KeypairRoundTrip(t *testing.T) {
-	ka, err := keypairFn(noCtx, []interpreter.Value{strArg("x25519")})
+	ka, err := keypairFn(noCtx, []runtime.Value{strArg("x25519")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	kb, err := keypairFn(noCtx, []interpreter.Value{strArg("x25519")})
+	kb, err := keypairFn(noCtx, []runtime.Value{strArg("x25519")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -100,20 +100,20 @@ func TestX25519KeypairRoundTrip(t *testing.T) {
 // A low-order peer key (the all-zero point) would force an all-zero secret and
 // is refused; wrong lengths and kinds are argument errors.
 func TestX25519Rejects(t *testing.T) {
-	kp, _ := keypairFn(noCtx, []interpreter.Value{strArg("x25519")})
+	kp, _ := keypairFn(noCtx, []runtime.Value{strArg("x25519")})
 	priv := bytesArg(keypairField(kp, "private"))
 	alg := strArg("x25519")
 	cases := []struct {
-		args []interpreter.Value
+		args []runtime.Value
 		want string
 	}{
-		{[]interpreter.Value{alg, priv, bytesArg(make([]byte, 32))}, "low-order point"},
-		{[]interpreter.Value{alg, priv, bytesArg(make([]byte, 31))}, "x25519 peer public key is 32 raw bytes, got 31"},
-		{[]interpreter.Value{alg, bytesArg(make([]byte, 64)), bytesArg(make([]byte, 32))}, "x25519 private key is 32 raw bytes, got 64"},
-		{[]interpreter.Value{alg, priv, interpreter.StringVal("k")}, "argument 3 must be bytes"},
-		{[]interpreter.Value{alg, priv}, "expects 3 arguments"},
-		{[]interpreter.Value{priv, priv}, "expects 3 arguments"},
-		{[]interpreter.Value{priv, priv, priv}, "the algorithm (first argument) must be a string"},
+		{[]runtime.Value{alg, priv, bytesArg(make([]byte, 32))}, "low-order point"},
+		{[]runtime.Value{alg, priv, bytesArg(make([]byte, 31))}, "x25519 peer public key is 32 raw bytes, got 31"},
+		{[]runtime.Value{alg, bytesArg(make([]byte, 64)), bytesArg(make([]byte, 32))}, "x25519 private key is 32 raw bytes, got 64"},
+		{[]runtime.Value{alg, priv, runtime.StringVal("k")}, "argument 3 must be bytes"},
+		{[]runtime.Value{alg, priv}, "expects 3 arguments"},
+		{[]runtime.Value{priv, priv}, "expects 3 arguments"},
+		{[]runtime.Value{priv, priv, priv}, "the algorithm (first argument) must be a string"},
 	}
 	for _, c := range cases {
 		_, err := agreeFn(noCtx, c.args)
@@ -121,13 +121,13 @@ func TestX25519Rejects(t *testing.T) {
 			t.Errorf("agree: error %v, want %q", err, c.want)
 		}
 	}
-	if _, err := publicKeyFn(noCtx, []interpreter.Value{alg, interpreter.IntVal(1)}); err == nil {
+	if _, err := publicKeyFn(noCtx, []runtime.Value{alg, runtime.IntVal(1)}); err == nil {
 		t.Error("publicKey should reject a non-bytes key")
 	}
 	if _, err := x25519Pub(make([]byte, 31)); err == nil {
 		t.Error("publicKey should reject a 31-byte x25519 key")
 	}
-	if _, err := keypairFn(noCtx, []interpreter.Value{alg, priv}); err == nil {
+	if _, err := keypairFn(noCtx, []runtime.Value{alg, priv}); err == nil {
 		t.Error("keypair takes only the algorithm")
 	}
 	if _, err := keypairFn(noCtx, nil); err == nil {

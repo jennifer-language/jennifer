@@ -7,31 +7,31 @@ import (
 	"fmt"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every compress builtin registered with
 // RegisterNamespacedOwned, for every algorithm and for empty input. The
 // pooled compressors and decompressors must not hand out a buffer they keep.
 func TestOwnedResults(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
-	must := func(v interpreter.Value, err error) interpreter.Value {
+	ctx := runtime.BuiltinCtx{}
+	must := func(v runtime.Value, err error) runtime.Value {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		return v
 	}
-	opts := interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", []interpreter.StructField{
-		{Name: "maxBytes", Value: interpreter.IntVal(0)},
-		{Name: "lateChange", Value: interpreter.BoolVal(false)},
+	opts := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", []runtime.StructField{
+		{Name: "maxBytes", Value: runtime.IntVal(0)},
+		{Name: "lateChange", Value: runtime.BoolVal(false)},
 	})
 	for _, algo := range []string{"gzip", "zlib", "deflate", "lzw"} {
 		for _, in := range []string{"compressible compressible compressible", ""} {
 			a := str(algo)
 			raw := b(in)
-			packed := must(packFn(ctx, []interpreter.Value{a, raw}))
+			packed := must(packFn(ctx, []runtime.Value{a, raw}))
 			label := fmt.Sprintf("%s %q", algo, in)
 			ownedtest.Check(t, "pack "+label, ownedtest.Func(t, packFn, a, raw), a, raw)
 			ownedtest.Check(t, "unpack "+label, ownedtest.Func(t, unpackFn, a, packed), a, packed)
@@ -41,10 +41,10 @@ func TestOwnedResults(t *testing.T) {
 			}
 			// A stream per call: finalize returns the stream's buffer, which
 			// leaves the registry with it.
-			ownedtest.Check(t, "finalize "+label, func() interpreter.Value {
-				s := must(streamFn(ctx, []interpreter.Value{a}))
-				must(updateFn(ctx, []interpreter.Value{s, raw}))
-				return must(finalizeFn(ctx, []interpreter.Value{s}))
+			ownedtest.Check(t, "finalize "+label, func() runtime.Value {
+				s := must(streamFn(ctx, []runtime.Value{a}))
+				must(updateFn(ctx, []runtime.Value{s, raw}))
+				return must(finalizeFn(ctx, []runtime.Value{s}))
 			}, a, raw)
 		}
 	}

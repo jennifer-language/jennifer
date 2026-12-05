@@ -12,9 +12,9 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdinbuf"
 )
 
@@ -111,78 +111,78 @@ func stripLineEnding(line string) string {
 // reaches it; the subsequent call errors. A line that is not valid UTF-8 is
 // consumed and reported (byte offset within the line); read binary input with
 // readBytes.
-func readLine(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func readLine(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("io.readLine: stdin is owned by the REPL editor")
+		return runtime.Null(), fmt.Errorf("io.readLine: stdin is owned by the REPL editor")
 	}
 	if len(args) > 1 {
-		return interpreter.Null(), fmt.Errorf("io.readLine: takes 0 or 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("io.readLine: takes 0 or 1 argument, got %d", len(args))
 	}
 	if len(args) == 1 {
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("io.readLine: prompt must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("io.readLine: prompt must be string, got %s", args[0].Kind)
 		}
 		if _, err := io.WriteString(ctx.Out, args[0].Str()); err != nil {
-			return interpreter.Null(), fmt.Errorf("io.readLine: writing prompt: %v", err)
+			return runtime.Null(), fmt.Errorf("io.readLine: writing prompt: %v", err)
 		}
 	}
 	inputMu.Lock()
 	defer inputMu.Unlock()
 	r := getReader(ctx.In)
 	if r == nil {
-		return interpreter.Null(), fmt.Errorf("io.readLine: no input source")
+		return runtime.Null(), fmt.Errorf("io.readLine: no input source")
 	}
 	if eofState {
-		return interpreter.Null(), fmt.Errorf("io.readLine: end of input")
+		return runtime.Null(), fmt.Errorf("io.readLine: end of input")
 	}
 	line, err := readCappedLine(r)
 	if errors.Is(err, limits.ErrTooLarge) {
-		return interpreter.Null(), limits.Capf("io.readLine: line exceeds the %d-byte limit", maxLineBytes)
+		return runtime.Null(), limits.Capf("io.readLine: line exceeds the %d-byte limit", maxLineBytes)
 	}
 	if err != nil && err != io.EOF {
-		return interpreter.Null(), fmt.Errorf("io.readLine: %v", err)
+		return runtime.Null(), fmt.Errorf("io.readLine: %v", err)
 	}
 	if err == io.EOF {
 		eofState = true
 		if line == "" {
-			return interpreter.Null(), fmt.Errorf("io.readLine: end of input")
+			return runtime.Null(), fmt.Errorf("io.readLine: end of input")
 		}
 	}
 	if err := dataerr.Wrap(dataKind, limits.CheckUTF8("io.readLine", line)); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(stripLineEnding(line)), nil
+	return runtime.StringVal(stripLineEnding(line)), nil
 }
 
 // readBytes reads exactly `n` bytes from stdin and returns them as a
 // `bytes` value. If EOF is hit before `n` bytes are available, the
 // partial result is returned and `eof()` becomes true on the next call.
 // `n` must be a non-negative int, at most maxReadBytes.
-func readBytes(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func readBytes(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("io.readBytes: stdin is owned by the REPL editor")
+		return runtime.Null(), fmt.Errorf("io.readBytes: stdin is owned by the REPL editor")
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("io.readBytes: takes 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("io.readBytes: takes 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("io.readBytes: count must be int, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("io.readBytes: count must be int, got %s", args[0].Kind)
 	}
 	n := args[0].Int()
 	if n < 0 {
-		return interpreter.Null(), fmt.Errorf("io.readBytes: count must be non-negative, got %d", n)
+		return runtime.Null(), fmt.Errorf("io.readBytes: count must be non-negative, got %d", n)
 	}
 	if n > maxReadBytes {
-		return interpreter.Null(), limits.Capf("io.readBytes: count %d exceeds the %d-byte per-call limit", n, maxReadBytes)
+		return runtime.Null(), limits.Capf("io.readBytes: count %d exceeds the %d-byte per-call limit", n, maxReadBytes)
 	}
 	inputMu.Lock()
 	defer inputMu.Unlock()
 	r := getReader(ctx.In)
 	if r == nil {
-		return interpreter.Null(), fmt.Errorf("io.readBytes: no input source")
+		return runtime.Null(), fmt.Errorf("io.readBytes: no input source")
 	}
 	if eofState {
-		return interpreter.BytesVal(nil), nil
+		return runtime.BytesVal(nil), nil
 	}
 	// ReadN grows its buffer with the data, so a large n on a short stream
 	// allocates only what arrives.
@@ -190,40 +190,40 @@ func readBytes(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		eofState = true
 	} else if err != nil {
-		return interpreter.Null(), fmt.Errorf("io.readBytes: %v", err)
+		return runtime.Null(), fmt.Errorf("io.readBytes: %v", err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // readChars reads exactly `n` Unicode code points from stdin's UTF-8
 // stream and returns them as a string. An invalid byte (also a partial rune
 // at EOF) is an error naming its offset within this call's read; the bytes up
 // to it are consumed. `eof()` becomes true once the stream is exhausted.
-func readChars(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func readChars(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("io.readChars: stdin is owned by the REPL editor")
+		return runtime.Null(), fmt.Errorf("io.readChars: stdin is owned by the REPL editor")
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("io.readChars: takes 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("io.readChars: takes 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("io.readChars: count must be int, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("io.readChars: count must be int, got %s", args[0].Kind)
 	}
 	n := args[0].Int()
 	if n < 0 {
-		return interpreter.Null(), fmt.Errorf("io.readChars: count must be non-negative, got %d", n)
+		return runtime.Null(), fmt.Errorf("io.readChars: count must be non-negative, got %d", n)
 	}
 	if n > maxReadChars {
-		return interpreter.Null(), limits.Capf("io.readChars: count %d exceeds the %d-character per-call limit", n, maxReadChars)
+		return runtime.Null(), limits.Capf("io.readChars: count %d exceeds the %d-character per-call limit", n, maxReadChars)
 	}
 	inputMu.Lock()
 	defer inputMu.Unlock()
 	r := getReader(ctx.In)
 	if r == nil {
-		return interpreter.Null(), fmt.Errorf("io.readChars: no input source")
+		return runtime.Null(), fmt.Errorf("io.readChars: no input source")
 	}
 	if eofState {
-		return interpreter.StringVal(""), nil
+		return runtime.StringVal(""), nil
 	}
 	var b strings.Builder
 	for i := int64(0); i < n; i++ {
@@ -233,17 +233,17 @@ func readChars(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 			break
 		}
 		if err != nil {
-			return interpreter.Null(), fmt.Errorf("io.readChars: %v", err)
+			return runtime.Null(), fmt.Errorf("io.readChars: %v", err)
 		}
 		// U+FFFD with size 1 is an invalid byte, not a genuine U+FFFD (size 3).
 		// readChars reads text; surface malformed input rather than silently
 		// substituting the replacement character.
 		if ch == utf8.RuneError && size == 1 {
-			return interpreter.Null(), dataerr.New(dataKind, "io.readChars: invalid UTF-8 at byte %d", b.Len())
+			return runtime.Null(), dataerr.New(dataKind, "io.readChars: invalid UTF-8 at byte %d", b.Len())
 		}
 		b.WriteRune(ch)
 	}
-	return interpreter.StringVal(b.String()), nil
+	return runtime.StringVal(b.String()), nil
 }
 
 // readLines reads every remaining line from stdin and returns them as a
@@ -257,32 +257,32 @@ func readChars(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 // or unbounded streams. Shares stdin state with `readLine`/`readBytes`, so it
 // returns only the lines not already consumed. Input that is not valid UTF-8
 // is an error naming the byte offset within this call's read and the line.
-func readLines(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func readLines(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("io.readLines: stdin is owned by the REPL editor")
+		return runtime.Null(), fmt.Errorf("io.readLines: stdin is owned by the REPL editor")
 	}
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("io.readLines: takes no arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("io.readLines: takes no arguments, got %d", len(args))
 	}
 	inputMu.Lock()
 	defer inputMu.Unlock()
 	r := getReader(ctx.In)
 	if r == nil {
-		return interpreter.Null(), fmt.Errorf("io.readLines: no input source")
+		return runtime.Null(), fmt.Errorf("io.readLines: no input source")
 	}
-	var out []interpreter.Value
+	var out []runtime.Value
 	total := 0
 	for !eofState {
 		line, err := readCappedLine(r)
 		if errors.Is(err, limits.ErrTooLarge) {
-			return interpreter.Null(), limits.Capf("io.readLines: a line exceeds the %d-byte limit", maxLineBytes)
+			return runtime.Null(), limits.Capf("io.readLines: a line exceeds the %d-byte limit", maxLineBytes)
 		}
 		if err != nil && err != io.EOF {
-			return interpreter.Null(), fmt.Errorf("io.readLines: %v", err)
+			return runtime.Null(), fmt.Errorf("io.readLines: %v", err)
 		}
 		total += len(line)
 		if total > maxLineBytes {
-			return interpreter.Null(), limits.Capf("io.readLines: input exceeds the %d-byte limit; use a readLine() loop", maxLineBytes)
+			return runtime.Null(), limits.Capf("io.readLines: input exceeds the %d-byte limit; use a readLine() loop", maxLineBytes)
 		}
 		if err == io.EOF {
 			eofState = true
@@ -291,43 +291,43 @@ func readLines(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 			}
 		}
 		if len(out) >= maxLines {
-			return interpreter.Null(), limits.Capf("io.readLines: input exceeds the %d-line limit; use a readLine() loop", maxLines)
+			return runtime.Null(), limits.Capf("io.readLines: input exceeds the %d-line limit; use a readLine() loop", maxLines)
 		}
 		if off := limits.InvalidUTF8At(line); off >= 0 {
-			return interpreter.Null(), dataerr.New(dataKind, "io.readLines: invalid UTF-8 at byte %d (line %d)", total-len(line)+off, len(out)+1)
+			return runtime.Null(), dataerr.New(dataKind, "io.readLines: invalid UTF-8 at byte %d (line %d)", total-len(line)+off, len(out)+1)
 		}
-		out = append(out, interpreter.StringVal(stripLineEnding(line)))
+		out = append(out, runtime.StringVal(stripLineEnding(line)))
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // eofFn reports whether the next `readLine()` would error. Implementation
 // peeks one byte through the shared reader; the byte stays in the buffer for
 // the next read (of `io` or `term`). Once true, eofState is sticky for the rest
 // of the run.
-func eofFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func eofFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("io.eof: stdin is owned by the REPL editor")
+		return runtime.Null(), fmt.Errorf("io.eof: stdin is owned by the REPL editor")
 	}
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("io.eof: takes no arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("io.eof: takes no arguments, got %d", len(args))
 	}
 	inputMu.Lock()
 	defer inputMu.Unlock()
 	if eofState {
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	r := getReader(ctx.In)
 	if r == nil {
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	err := r.Peek()
 	if err == io.EOF {
 		eofState = true
-		return interpreter.BoolVal(true), nil
+		return runtime.BoolVal(true), nil
 	}
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("io.eof: %v", err)
+		return runtime.Null(), fmt.Errorf("io.eof: %v", err)
 	}
-	return interpreter.BoolVal(false), nil
+	return runtime.BoolVal(false), nil
 }

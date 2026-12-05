@@ -6,20 +6,21 @@ package interpreter_test
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-func mkMap(pairs ...[2]interpreter.Value) interpreter.Value {
-	entries := make([]interpreter.MapEntry, len(pairs))
+func mkMap(pairs ...[2]runtime.Value) runtime.Value {
+	entries := make([]runtime.MapEntry, len(pairs))
 	for i, p := range pairs {
-		entries[i] = interpreter.MapEntry{Key: p[0], Value: p[1]}
+		entries[i] = runtime.MapEntry{Key: p[0], Value: p[1]}
 	}
-	return interpreter.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), entries)
+	return runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), entries)
 }
 
-func kv(k string, v int64) [2]interpreter.Value {
-	return [2]interpreter.Value{interpreter.StringVal(k), interpreter.IntVal(v)}
+func kv(k string, v int64) [2]runtime.Value {
+	return [2]runtime.Value{runtime.StringVal(k), runtime.IntVal(v)}
 }
 
 // Map equality must not be fooled by duplicate keys: a one-way containment
@@ -29,7 +30,7 @@ func kv(k string, v int64) [2]interpreter.Value {
 func TestMapEqualDuplicateKeys(t *testing.T) {
 	cases := []struct {
 		name string
-		a, b interpreter.Value
+		a, b runtime.Value
 		want bool
 	}{
 		{"same order", mkMap(kv("a", 1), kv("b", 2)), mkMap(kv("a", 1), kv("b", 2)), true},

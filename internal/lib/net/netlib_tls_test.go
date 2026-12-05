@@ -25,10 +25,10 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func ctx() interpreter.BuiltinCtx { return interpreter.BuiltinCtx{} }
+func ctx() runtime.BuiltinCtx { return runtime.BuiltinCtx{} }
 
 // genCert makes a self-signed cert valid for "localhost" / 127.0.0.1 and
 // a CertPool trusting it.
@@ -71,9 +71,9 @@ func trust(t *testing.T, pool *x509.CertPool) {
 
 // tlsOpts builds a net.TLSOptions value.
 func tlsOpts(skipVerify bool, caCert []byte) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "TLSOptions", []interpreter.StructField{
-		{Name: "skipVerify", Value: interpreter.BoolVal(skipVerify)},
-		{Name: "caCert", Value: interpreter.BytesVal(caCert)},
+	return runtime.NamespacedStructVal(LibraryName, "TLSOptions", []runtime.StructField{
+		{Name: "skipVerify", Value: runtime.BoolVal(skipVerify)},
+		{Name: "caCert", Value: runtime.BytesVal(caCert)},
 	})
 }
 
@@ -153,14 +153,14 @@ func TestConnectTLSRoundTrip(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	trust(t, pool)
 
-	conn, err := connectTLSFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(port))})
+	conn, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
 	if err != nil {
 		t.Fatalf("connectTLS: %v", err)
 	}
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte("ping"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("ping"))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(64)})
+	got, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(64)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestConnectTLSRejectsUntrustedCert(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	testRootCAs = nil // verify against system roots -> self-signed cert is untrusted
 
-	_, err := connectTLSFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(port))})
+	_, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
 	if err == nil {
 		t.Fatal("expected a certificate-verification error for a self-signed cert")
 	}
@@ -192,14 +192,14 @@ func TestConnectTLSSkipVerify(t *testing.T) {
 	testRootCAs = nil // untrusted...
 
 	conn, err := connectTLSFn(ctx(), []Value{
-		interpreter.StringVal("localhost:" + strconv.Itoa(port)), tlsOpts(true, nil)})
+		runtime.StringVal("localhost:" + strconv.Itoa(port)), tlsOpts(true, nil)})
 	if err != nil {
 		t.Fatalf("connectTLS with skipVerify: %v", err)
 	}
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte("x"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("x"))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(8)})
+	got, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -217,14 +217,14 @@ func TestConnectTLSWithCACert(t *testing.T) {
 	testRootCAs = nil // trust via caCert, not the test seam
 
 	conn, err := connectTLSFn(ctx(), []Value{
-		interpreter.StringVal("localhost:" + strconv.Itoa(port)), tlsOpts(false, caPEM)})
+		runtime.StringVal("localhost:" + strconv.Itoa(port)), tlsOpts(false, caPEM)})
 	if err != nil {
 		t.Fatalf("connectTLS with caCert: %v", err)
 	}
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte("ca"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("ca"))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(8)})
+	got, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -238,7 +238,7 @@ func TestConnectTLSWithCACert(t *testing.T) {
 func TestConnectTLSBadCACert(t *testing.T) {
 	ResetForTest()
 	_, err := connectTLSFn(ctx(), []Value{
-		interpreter.StringVal("localhost:443"), tlsOpts(false, []byte("-----not a pem-----"))})
+		runtime.StringVal("localhost:443"), tlsOpts(false, []byte("-----not a pem-----"))})
 	if err == nil {
 		t.Fatal("expected an error for an invalid caCert PEM")
 	}
@@ -250,15 +250,15 @@ func TestStartTLSUpgradesInPlace(t *testing.T) {
 	port := startTLSEchoServer(t, cert)
 	trust(t, pool)
 
-	conn, err := connectFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(port))})
+	conn, err := connectFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
 	if err != nil {
 		t.Fatalf("connect: %v", err)
 	}
 	// plaintext STARTTLS negotiation
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte("STARTTLS\n"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
 		t.Fatal(err)
 	}
-	ack, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(8)})
+	ack, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -275,10 +275,10 @@ func TestStartTLSUpgradesInPlace(t *testing.T) {
 		t.Errorf("startTLS changed the handle id: %d -> %d", conn.Fields()[0].Value.Int(), up.Fields()[0].Value.Int())
 	}
 	// now encrypted
-	if _, err := writeBytesFn(ctx(), []Value{up, interpreter.BytesVal([]byte("secret"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{up, runtime.BytesVal([]byte("secret"))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readBytesFn(ctx(), []Value{up, interpreter.IntVal(64)})
+	got, err := readBytesFn(ctx(), []Value{up, runtime.IntVal(64)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -291,22 +291,22 @@ func TestStartTLSUpgradesInPlace(t *testing.T) {
 func TestTLSArgErrors(t *testing.T) {
 	ResetForTest()
 	// arity / kind
-	if _, err := connectTLSFn(ctx(), []Value{interpreter.StringVal("no-port")}); err == nil {
+	if _, err := connectTLSFn(ctx(), []Value{runtime.StringVal("no-port")}); err == nil {
 		t.Error("connectTLS: address without a port should error")
 	}
-	if _, err := connectTLSFn(ctx(), []Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := connectTLSFn(ctx(), []Value{runtime.IntVal(1)}); err == nil {
 		t.Error("connectTLS: non-string address should error")
 	}
-	if _, err := startTLSFn(ctx(), []Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := startTLSFn(ctx(), []Value{runtime.IntVal(1)}); err == nil {
 		t.Error("startTLS: non-Conn argument should error")
 	}
 }
 
 // connectOpts builds a net.ConnectOptions value.
 func connectOpts(timeoutMs int64, useTLS bool, tlsOptions Value) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "ConnectOptions", []interpreter.StructField{
-		{Name: "timeoutMs", Value: interpreter.IntVal(timeoutMs)},
-		{Name: "tls", Value: interpreter.BoolVal(useTLS)},
+	return runtime.NamespacedStructVal(LibraryName, "ConnectOptions", []runtime.StructField{
+		{Name: "timeoutMs", Value: runtime.IntVal(timeoutMs)},
+		{Name: "tls", Value: runtime.BoolVal(useTLS)},
 		{Name: "tlsOptions", Value: tlsOptions},
 	})
 }
@@ -314,10 +314,10 @@ func connectOpts(timeoutMs int64, useTLS bool, tlsOptions Value) Value {
 // echoes writes msg on conn and wants it back.
 func echoes(t *testing.T, conn Value, msg string) {
 	t.Helper()
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte(msg))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte(msg))}); err != nil {
 		t.Fatal(err)
 	}
-	got, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(64)})
+	got, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(64)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,7 +333,7 @@ func TestConnectWithTLSOptions(t *testing.T) {
 	cert, _, caPEM := genCert(t)
 	port := tlsEchoServer(t, cert)
 	testRootCAs = nil
-	addr := interpreter.StringVal("localhost:" + strconv.Itoa(port))
+	addr := runtime.StringVal("localhost:" + strconv.Itoa(port))
 
 	conn, err := connectWithFn(ctx(), []Value{addr, connectOpts(5000, true, tlsOpts(false, caPEM))})
 	if err != nil {
@@ -363,14 +363,14 @@ func TestStartTLSWithUpgrades(t *testing.T) {
 	port := startTLSEchoServer(t, cert)
 	testRootCAs = nil
 
-	conn, err := connectWithFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(port)), connectOpts(0, false, tlsOpts(false, nil))})
+	conn, err := connectWithFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port)), connectOpts(0, false, tlsOpts(false, nil))})
 	if err != nil {
 		t.Fatalf("connectWith: %v", err)
 	}
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte("STARTTLS\n"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(8)}); err != nil {
+	if _, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)}); err != nil {
 		t.Fatal(err)
 	}
 	up, err := startTLSWithFn(ctx(), []Value{conn, connectOpts(5000, false, tlsOpts(false, caPEM))})
@@ -389,17 +389,17 @@ func TestStartTLSRestoresDeadlines(t *testing.T) {
 	port := startTLSEchoServer(t, cert)
 	trust(t, pool)
 
-	conn, err := connectFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(port))})
+	conn, err := connectFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setWriteDeadlineFn(ctx(), []Value{conn, interpreter.IntVal(60000)}); err != nil {
+	if _, err := setWriteDeadlineFn(ctx(), []Value{conn, runtime.IntVal(60000)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeBytesFn(ctx(), []Value{conn, interpreter.BytesVal([]byte("STARTTLS\n"))}); err != nil {
+	if _, err := writeBytesFn(ctx(), []Value{conn, runtime.BytesVal([]byte("STARTTLS\n"))}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readBytesFn(ctx(), []Value{conn, interpreter.IntVal(8)}); err != nil {
+	if _, err := readBytesFn(ctx(), []Value{conn, runtime.IntVal(8)}); err != nil {
 		t.Fatal(err)
 	}
 	s, err := resolveConn("test", conn.Fields()[0].Value.Int())

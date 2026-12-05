@@ -20,7 +20,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 type hpkeVector struct {
@@ -51,9 +51,9 @@ func hpkeVectors(t *testing.T) map[uint16]hpkeVector {
 }
 
 // kindOf calls fn and returns its error kind; it fails the test on no error.
-func kindOf(t *testing.T, name string, fn opFn, args ...interpreter.Value) string {
+func kindOf(t *testing.T, name string, fn opFn, args ...runtime.Value) string {
 	t.Helper()
-	_, err := fn(interpreter.BuiltinCtx{}, args)
+	_, err := fn(runtime.BuiltinCtx{}, args)
 	if err == nil {
 		t.Fatalf("%s: no error", name)
 	}
@@ -140,7 +140,7 @@ func TestHPKERoundTrip(t *testing.T) {
 			t.Errorf("box of %d bytes is %d, want %d", len(pt), len(box), 1120+len(pt)+16)
 		}
 		got := opCall(t, unwrapFn, opStr(hpkeAlgo), opBytes(box), opBytes(priv))
-		if got.Kind != interpreter.KindBytes || !bytes.Equal(got.Bytes(), pt) {
+		if got.Kind != runtime.KindBytes || !bytes.Equal(got.Bytes(), pt) {
 			t.Errorf("round trip of %d bytes failed", len(pt))
 		}
 	}
@@ -175,15 +175,15 @@ func TestHPKEFailures(t *testing.T) {
 	// Wrong-length keys are misuse; an undecodable key of the right length is bad data.
 	for name, c := range map[string]struct {
 		fn   opFn
-		args []interpreter.Value
+		args []runtime.Value
 		kind string
 	}{
-		"wrap short public":     {wrapFn, []interpreter.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(pub[:1184])}, ""},
-		"wrap x25519 key":       {wrapFn, []interpreter.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(pub[1184:])}, ""},
-		"unwrap long private":   {unwrapFn, []interpreter.Value{opStr(hpkeAlgo), opBytes(box), opBytes(make([]byte, 64))}, ""},
-		"publicKey short":       {publicKeyFn, []interpreter.Value{opStr("mlkem768x25519"), opBytes(priv[:31])}, ""},
-		"wrap undecodable":      {wrapFn, []interpreter.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(bytes.Repeat([]byte{0xff}, 1216))}, "crypto"},
-		"wrap low-order x25519": {wrapFn, []interpreter.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(append(bytes.Clone(pub[:1184]), make([]byte, 32)...))}, "crypto"},
+		"wrap short public":     {wrapFn, []runtime.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(pub[:1184])}, ""},
+		"wrap x25519 key":       {wrapFn, []runtime.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(pub[1184:])}, ""},
+		"unwrap long private":   {unwrapFn, []runtime.Value{opStr(hpkeAlgo), opBytes(box), opBytes(make([]byte, 64))}, ""},
+		"publicKey short":       {publicKeyFn, []runtime.Value{opStr("mlkem768x25519"), opBytes(priv[:31])}, ""},
+		"wrap undecodable":      {wrapFn, []runtime.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(bytes.Repeat([]byte{0xff}, 1216))}, "crypto"},
+		"wrap low-order x25519": {wrapFn, []runtime.Value{opStr(hpkeAlgo), opBytes(nil), opBytes(append(bytes.Clone(pub[:1184]), make([]byte, 32)...))}, "crypto"},
 	} {
 		if k := kindOf(t, name, c.fn, c.args...); k != c.kind {
 			t.Errorf("%s: kind %q, want %q", name, k, c.kind)
@@ -315,12 +315,12 @@ func TestMLDSASignVerify(t *testing.T) {
 		// A key of the wrong length is misuse.
 		for name, c := range map[string]struct {
 			fn   opFn
-			args []interpreter.Value
+			args []runtime.Value
 		}{
-			"sign short private":   {signFn, []interpreter.Value{opStr(algo), opBytes(msg), opBytes(priv[:31])}},
-			"sign expanded key":    {signFn, []interpreter.Value{opStr(algo), opBytes(msg), opBytes(make([]byte, 2560))}},
-			"verify short public":  {verifyFn, []interpreter.Value{opStr(algo), opBytes(msg), opBytes(sig), opBytes(pub[:100])}},
-			"publicKey short seed": {publicKeyFn, []interpreter.Value{opStr(algo), opBytes(priv[:16])}},
+			"sign short private":   {signFn, []runtime.Value{opStr(algo), opBytes(msg), opBytes(priv[:31])}},
+			"sign expanded key":    {signFn, []runtime.Value{opStr(algo), opBytes(msg), opBytes(make([]byte, 2560))}},
+			"verify short public":  {verifyFn, []runtime.Value{opStr(algo), opBytes(msg), opBytes(sig), opBytes(pub[:100])}},
+			"publicKey short seed": {publicKeyFn, []runtime.Value{opStr(algo), opBytes(priv[:16])}},
 		} {
 			if k := kindOf(t, algo+" "+name, c.fn, c.args...); k != "" {
 				t.Errorf("%s %s: kind %q, want runtime", algo, name, k)

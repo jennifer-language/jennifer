@@ -20,8 +20,8 @@ import (
 	"fmt"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // kdfParamFields is crypto.KdfParams in declaration order.
@@ -64,49 +64,49 @@ func kdfAlgoNames() string {
 	return `"hkdf-<hash>", "pbkdf2-<hash>", "argon2id", "scrypt"; <hash> is one of ` + quoteList(kdfHashNames)
 }
 
-func deriveKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func deriveKeyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const verb = "crypto.deriveKey"
 	if len(args) != 5 {
-		return interpreter.Null(), fmt.Errorf("%s expects 5 arguments (algo, secret, salt, length, crypto.KdfParams), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 5 arguments (algo, secret, salt, length, crypto.KdfParams), got %d", verb, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: algo must be string, got %s", verb, args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", verb, args[0].Kind)
 	}
 	algo := args[0].Str()
 	spec, ok := kdfSpecs[algo]
 	if algo == "hkdf-md5" || algo == "pbkdf2-md5" {
-		return interpreter.Null(), fmt.Errorf("%s: %q: %s", verb, algo, md5KDF)
+		return runtime.Null(), fmt.Errorf("%s: %q: %s", verb, algo, md5KDF)
 	}
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("%s: unknown algorithm %q; known: %s", verb, algo, kdfAlgoNames())
+		return runtime.Null(), fmt.Errorf("%s: unknown algorithm %q; known: %s", verb, algo, kdfAlgoNames())
 	}
 	fn := fmt.Sprintf("%s (%s)", verb, algo)
-	if args[1].Kind != interpreter.KindBytes || args[2].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: secret and salt must be bytes", fn)
+	if args[1].Kind != runtime.KindBytes || args[2].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: secret and salt must be bytes", fn)
 	}
-	if args[3].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("%s: length must be int, got %s", fn, args[3].Kind)
+	if args[3].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("%s: length must be int, got %s", fn, args[3].Kind)
 	}
 	pv := args[4]
-	if pv.Kind != interpreter.KindStruct || pv.StructNS() != LibraryName || pv.StructName() != "KdfParams" {
-		return interpreter.Null(), fmt.Errorf("%s: params must be a crypto.KdfParams, got %s", fn, pv.Kind)
+	if pv.Kind != runtime.KindStruct || pv.StructNS() != LibraryName || pv.StructName() != "KdfParams" {
+		return runtime.Null(), fmt.Errorf("%s: params must be a crypto.KdfParams, got %s", fn, pv.Kind)
 	}
-	params := map[string]interpreter.Value{}
+	params := map[string]runtime.Value{}
 	for _, f := range pv.Fields() {
 		params[f.Name] = f.Value
 	}
 	isSet := func(name string) bool {
 		v := params[name]
-		if v.Kind == interpreter.KindBytes {
+		if v.Kind == runtime.KindBytes {
 			return len(v.Bytes()) > 0
 		}
-		return v.Kind == interpreter.KindInt && v.Int() != 0
+		return v.Kind == runtime.KindInt && v.Int() != 0
 	}
 	takes := map[string]bool{}
 	for _, n := range spec.required {
 		takes[n] = true
 		if !isSet(n) {
-			return interpreter.Null(), fmt.Errorf("%s: needs KdfParams.%s (there is no default)", fn, n)
+			return runtime.Null(), fmt.Errorf("%s: needs KdfParams.%s (there is no default)", fn, n)
 		}
 	}
 	for _, n := range spec.optional {
@@ -114,22 +114,22 @@ func deriveKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 	}
 	for _, f := range kdfParamFields {
 		if !takes[f.Name] && isSet(f.Name) {
-			return interpreter.Null(), fmt.Errorf("%s: does not take KdfParams.%s; leave it out", fn, f.Name)
+			return runtime.Null(), fmt.Errorf("%s: does not take KdfParams.%s; leave it out", fn, f.Name)
 		}
 	}
 	secret, salt, length := args[1], args[2], args[3]
 	switch {
 	case strings.HasPrefix(algo, "hkdf-"):
 		info := params["info"]
-		if info.Kind != interpreter.KindBytes {
-			info = interpreter.BytesVal(nil)
+		if info.Kind != runtime.KindBytes {
+			info = runtime.BytesVal(nil)
 		}
-		return hkdfCore(fn, []interpreter.Value{interpreter.StringVal(spec.hash), secret, salt, info, length})
+		return hkdfCore(fn, []runtime.Value{runtime.StringVal(spec.hash), secret, salt, info, length})
 	case strings.HasPrefix(algo, "pbkdf2-"):
-		return pbkdf2Core(fn, []interpreter.Value{interpreter.StringVal(spec.hash), secret, salt, params["iterations"], length})
+		return pbkdf2Core(fn, []runtime.Value{runtime.StringVal(spec.hash), secret, salt, params["iterations"], length})
 	case algo == "argon2id":
-		return argon2idCore(fn, []interpreter.Value{secret, salt, params["time"], params["memoryKiB"], params["threads"], length})
+		return argon2idCore(fn, []runtime.Value{secret, salt, params["time"], params["memoryKiB"], params["threads"], length})
 	default: // scrypt
-		return scryptCore(fn, []interpreter.Value{secret, salt, params["n"], params["r"], params["p"], length})
+		return scryptCore(fn, []runtime.Value{secret, salt, params["n"], params["r"], params["p"], length})
 	}
 }

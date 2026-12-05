@@ -14,10 +14,11 @@ import (
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // modelOf returns the fitted model inside an ml.Model value.
-func modelOf(v interpreter.Value) any {
+func modelOf(v runtime.Value) any {
 	nv, ok := v.AsNativeObject(LibraryName, "Model")
 	if !ok {
 		return nil
@@ -88,15 +89,15 @@ ml.predict($m, $X);
 func TestOptionsDefaults(t *testing.T) {
 	X := mat([]float64{1, 1}, []float64{1, 2}, []float64{2, 2}, []float64{8, 8}, []float64{8, 9}, []float64{9, 9})
 	y := vec(0, 0, 0, 1, 1, 1)
-	opt := func(name string, fields ...interpreter.StructField) interpreter.Value {
-		return interpreter.NamespacedStructVal(LibraryName, name, fields)
+	opt := func(name string, fields ...runtime.StructField) runtime.Value {
+		return runtime.NamespacedStructVal(LibraryName, name, fields)
 	}
-	f := func(n string, v interpreter.Value) interpreter.StructField {
-		return interpreter.StructField{Name: n, Value: v}
+	f := func(n string, v runtime.Value) runtime.StructField {
+		return runtime.StructField{Name: n, Value: v}
 	}
 
 	lOld := modelOf(ok(t, logisticRegressionFn, X, y)).(*logisticModel)
-	lNew := modelOf(ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", interpreter.FloatVal(0)), f("epochs", iv(0))))).(*logisticModel)
+	lNew := modelOf(ok(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(0))))).(*logisticModel)
 	if lOld.b != lNew.b || lOld.w[0] != lNew.w[0] || lOld.w[1] != lNew.w[1] {
 		t.Errorf("logistic defaults differ: %v %v / %v %v", lOld.w, lOld.b, lNew.w, lNew.b)
 	}
@@ -117,14 +118,14 @@ func TestOptionsDefaults(t *testing.T) {
 	}
 
 	// Negative throws; past the cap is "limit"; a set value is used.
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", interpreter.FloatVal(-0.1)), f("epochs", iv(0))))
-	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", interpreter.FloatVal(0)), f("epochs", iv(-1))))
+	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(-0.1)), f("epochs", iv(0))))
+	fails(t, logisticRegressionWithFn, X, y, opt("LogisticOptions", f("learningRate", runtime.FloatVal(0)), f("epochs", iv(-1))))
 	fails(t, decisionTreeWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(-1))))
 	fails(t, randomForestWithFn, X, y, opt("ForestOptions", f("nTrees", iv(-1)), f("maxDepth", iv(0))))
 	fails(t, kMeansWithFn, X, iv(2), opt("KMeansOptions", f("maxIter", iv(-5))))
 	fails(t, kMeansWithFn, X, iv(2), opt("TreeOptions", f("maxDepth", iv(1))))
 	var ce *limits.CapError
-	if _, err := randomForestWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{X, y, opt("ForestOptions", f("nTrees", iv(maxForestTrees+1)), f("maxDepth", iv(0)))}); !errors.As(err, &ce) {
+	if _, err := randomForestWithFn(runtime.BuiltinCtx{}, []runtime.Value{X, y, opt("ForestOptions", f("nTrees", iv(maxForestTrees+1)), f("maxDepth", iv(0)))}); !errors.As(err, &ce) {
 		t.Errorf("nTrees past the cap: %T %v", err, err)
 	}
 	one := modelOf(ok(t, decisionTreeRegressorWithFn, X, y, opt("TreeOptions", f("maxDepth", iv(1))))).(*treeModel)

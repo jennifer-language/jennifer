@@ -11,21 +11,21 @@ package spilib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func unavailable(fn string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: SPI is Linux-only; use the default `jennifer` binary on Linux", fn)
+	return runtime.Null(), fmt.Errorf("%s: SPI is Linux-only; use the default `jennifer` binary on Linux", fn)
 }
 
 // ResetForTest is a no-op where no state exists.
 func ResetForTest() {}
 
-func openFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("spi.open") }
-func openWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("spi.open") }
+func openWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("spi.openWith")
 }
-func transferFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func transferFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("spi.transfer")
 }
-func closeFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("spi.close") }
+func closeFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("spi.close") }

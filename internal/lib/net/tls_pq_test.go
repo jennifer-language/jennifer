@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M30.43: net.connectTLS offers the hybrid post-quantum key exchange
@@ -40,7 +40,7 @@ func TestConnectTLSNegotiatesX25519MLKEM768(t *testing.T) {
 		}
 		curve <- tc.ConnectionState().CurveID
 	}()
-	conn, err := connectTLSFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(portOf(ln.Addr())))})
+	conn, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(portOf(ln.Addr())))})
 	if err != nil {
 		t.Fatalf("connectTLS: %v", err)
 	}

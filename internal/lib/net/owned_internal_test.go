@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every builtin Install registers with
@@ -31,15 +31,15 @@ func TestOwnedResults(t *testing.T) {
 		_ = peer.Close()
 	}()
 	conn := makeConn(1)
-	iv := interpreter.IntVal
+	iv := runtime.IntVal
 	ownedtest.Check(t, "readN", ownedtest.Func(t, readNFn, conn, iv(5)), conn)
 	ownedtest.Check(t, "readBytes", ownedtest.Func(t, readBytesFn, conn, iv(3)), conn)
 	ownedtest.Check(t, "readBytes pooled", ownedtest.Func(t, readBytesFn, conn, iv(100_000)), conn)
 	ownedtest.CheckResult(t, "readAll", ownedtest.Call(t, readAllFn, conn), conn)
 
-	sock := ownedtest.Call(t, listenUDPFn, interpreter.StringVal("127.0.0.1:0"))
+	sock := ownedtest.Call(t, listenUDPFn, runtime.StringVal("127.0.0.1:0"))
 	addr := ownedtest.Call(t, addressFn, sock)
-	payload := interpreter.BytesVal([]byte("datagram"))
+	payload := runtime.BytesVal([]byte("datagram"))
 	for range 2 {
 		ownedtest.Call(t, sendToFn, sock, addr, payload)
 	}
@@ -49,14 +49,14 @@ func TestOwnedResults(t *testing.T) {
 	// The lookups build their list from the resolver's strings; checked where
 	// the host resolves localhost without a network.
 	SetDefaultTimeoutForTest(t, 2*time.Second)
-	host := interpreter.StringVal("localhost")
-	if v, err := lookupFn(interpreter.BuiltinCtx{}, []Value{host}); err == nil {
+	host := runtime.StringVal("localhost")
+	if v, err := lookupFn(runtime.BuiltinCtx{}, []Value{host}); err == nil {
 		ownedtest.CheckResult(t, "lookup", v, host)
 	} else {
 		t.Logf("lookup localhost: %v (not checked)", err)
 	}
-	ip := interpreter.StringVal("127.0.0.1")
-	if v, err := reverseLookupFn(interpreter.BuiltinCtx{}, []Value{ip}); err == nil {
+	ip := runtime.StringVal("127.0.0.1")
+	if v, err := reverseLookupFn(runtime.BuiltinCtx{}, []Value{ip}); err == nil {
 		ownedtest.CheckResult(t, "reverseLookup", v, ip)
 	} else {
 		t.Logf("reverseLookup 127.0.0.1: %v (not checked)", err)

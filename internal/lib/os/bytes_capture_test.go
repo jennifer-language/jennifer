@@ -8,13 +8,13 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // bytesField returns a field of an os.BytesResult value.
-func bytesField(t *testing.T, v interpreter.Value, name string) interpreter.Value {
+func bytesField(t *testing.T, v runtime.Value, name string) runtime.Value {
 	t.Helper()
-	if v.Kind != interpreter.KindStruct || v.StructNS() != "os" || v.StructName() != "BytesResult" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != "os" || v.StructName() != "BytesResult" {
 		t.Fatalf("want os.BytesResult, got %s %s.%s", v.Kind, v.StructNS(), v.StructName())
 	}
 	for _, f := range v.Fields() {
@@ -23,7 +23,7 @@ func bytesField(t *testing.T, v interpreter.Value, name string) interpreter.Valu
 		}
 	}
 	t.Fatalf("os.BytesResult has no field %s", name)
-	return interpreter.Null()
+	return runtime.Null()
 }
 
 // TestRunBytesBinaryOutput: os.runBytes returns stdout and stderr as bytes,
@@ -31,12 +31,12 @@ func bytesField(t *testing.T, v interpreter.Value, name string) interpreter.Valu
 func TestRunBytesBinaryOutput(t *testing.T) {
 	skipIfNotLinux(t)
 	in := []byte{0x00, 0xff, 'a', 0x00, 0xfe, 0x80}
-	r, err := runBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		stringList("/bin/sh", "-c", `cat; printf '\377\000x' >&2; exit 4`), interpreter.BytesVal(in)})
+	r, err := runBytesFn(runtime.BuiltinCtx{}, []runtime.Value{
+		stringList("/bin/sh", "-c", `cat; printf '\377\000x' >&2; exit 4`), runtime.BytesVal(in)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := bytesField(t, r, "stdout"); got.Kind != interpreter.KindBytes || !bytes.Equal(got.Bytes(), in) {
+	if got := bytesField(t, r, "stdout"); got.Kind != runtime.KindBytes || !bytes.Equal(got.Bytes(), in) {
 		t.Errorf("stdout: %v %q", got.Kind, got.Bytes())
 	}
 	if got := bytesField(t, r, "stderr"); !bytes.Equal(got.Bytes(), []byte{0xff, 0x00, 'x'}) {
@@ -48,8 +48,8 @@ func TestRunBytesBinaryOutput(t *testing.T) {
 	if got := bytesField(t, r, "truncated"); got.Bool() {
 		t.Error("truncated set on short output")
 	}
-	if _, err := runFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		stringList("/bin/cat"), interpreter.BytesVal(in)}); err == nil {
+	if _, err := runFn(runtime.BuiltinCtx{}, []runtime.Value{
+		stringList("/bin/cat"), runtime.BytesVal(in)}); err == nil {
 		t.Error("os.run accepted binary output")
 	}
 }
@@ -59,14 +59,14 @@ func TestRunBytesBinaryOutput(t *testing.T) {
 // and waitBytes stays idempotent.
 func TestWaitBytesBinaryOutput(t *testing.T) {
 	skipIfNotLinux(t)
-	p, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{
 		stringList("/bin/sh", "-c", `printf 'a\000\377b'; printf '\376' >&2`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer releaseFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+	defer releaseFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 	for i := 0; i < 2; i++ {
-		r, err := waitBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+		r, err := waitBytesFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -77,11 +77,11 @@ func TestWaitBytesBinaryOutput(t *testing.T) {
 			t.Errorf("stderr: %q", got.Bytes())
 		}
 	}
-	if _, err := waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p}); err == nil ||
+	if _, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err == nil ||
 		err.Error() != "os.wait: stdout: invalid UTF-8 at byte 2" {
 		t.Errorf("os.wait: %v", err)
 	}
-	if _, err := waitBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil ||
+	if _, err := waitBytesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil ||
 		!strings.HasPrefix(err.Error(), "os.waitBytes: ") {
 		t.Errorf("waitBytes bad arg: %v", err)
 	}
@@ -93,7 +93,7 @@ func TestWaitBytesBinaryOutput(t *testing.T) {
 func TestRunBytesCap(t *testing.T) {
 	skipIfNotLinux(t)
 	script := `head -c 17000000 /dev/zero`
-	r, err := runBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("/bin/sh", "-c", script)})
+	r, err := runBytesFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("/bin/sh", "-c", script)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -104,19 +104,19 @@ func TestRunBytesCap(t *testing.T) {
 	if !bytesField(t, r, "truncated").Bool() {
 		t.Error("truncated not set")
 	}
-	p, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("/bin/sh", "-c", `head -c 17000000 /dev/zero | tr '\000' a`)})
+	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("/bin/sh", "-c", `head -c 17000000 /dev/zero | tr '\000' a`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer releaseFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
-	wb, err := waitBytesFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+	defer releaseFn(runtime.BuiltinCtx{}, []runtime.Value{p})
+	wb, err := waitBytesFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if n := len(bytesField(t, wb, "stdout").Bytes()); n != maxCaptureBytes || !bytesField(t, wb, "truncated").Bool() {
 		t.Errorf("waitBytes: %d bytes, truncated=%v", n, bytesField(t, wb, "truncated").Bool())
 	}
-	w, err := waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+	w, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 	if err != nil {
 		t.Fatal(err)
 	}

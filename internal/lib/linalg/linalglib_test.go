@@ -7,39 +7,39 @@ import (
 	"math"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // vec builds a `list of float` Value from raw floats.
-func vec(fs ...float64) interpreter.Value {
-	cells := make([]interpreter.Value, len(fs))
+func vec(fs ...float64) runtime.Value {
+	cells := make([]runtime.Value, len(fs))
 	for i, f := range fs {
-		cells[i] = interpreter.FloatVal(f)
+		cells[i] = runtime.FloatVal(f)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), cells)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), cells)
 }
 
 // mat builds a `list of list of float` Value from raw rows.
-func mat(rows ...[]float64) interpreter.Value {
+func mat(rows ...[]float64) runtime.Value {
 	rowType := parser.ListType(parser.PrimitiveType(parser.TypeFloat))
-	vals := make([]interpreter.Value, len(rows))
+	vals := make([]runtime.Value, len(rows))
 	for i, r := range rows {
 		vals[i] = vec(r...)
 	}
-	return interpreter.ListVal(rowType, vals)
+	return runtime.ListVal(rowType, vals)
 }
 
 // call invokes a builtin with the given args.
-func call(fn interpreter.Builtin, args ...interpreter.Value) (interpreter.Value, error) {
-	return fn(interpreter.BuiltinCtx{}, args)
+func call(fn runtime.Builtin, args ...runtime.Value) (runtime.Value, error) {
+	return fn(runtime.BuiltinCtx{}, args)
 }
 
 // floats reads back a `list of float` result.
-func floats(t *testing.T, v interpreter.Value) []float64 {
+func floats(t *testing.T, v runtime.Value) []float64 {
 	t.Helper()
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		t.Fatalf("expected list result, got %s", v.Kind)
 	}
 	out := make([]float64, len(v.List()))
@@ -65,7 +65,7 @@ func TestVectors(t *testing.T) {
 	if v, err := call(distanceFn, vec(0, 0), vec(3, 4)); err != nil || v.Float() != 5 {
 		t.Fatalf("distance = %v, %v; want 5", v, err)
 	}
-	if v, err := call(scaleFn, vec(1, 2), interpreter.FloatVal(3)); err != nil {
+	if v, err := call(scaleFn, vec(1, 2), runtime.FloatVal(3)); err != nil {
 		t.Fatalf("scale err %v", err)
 	} else if got := floats(t, v); got[0] != 3 || got[1] != 6 {
 		t.Fatalf("scale = %v; want [3 6]", got)
@@ -140,7 +140,7 @@ func TestSolve(t *testing.T) {
 }
 
 func TestIdentityAndShape(t *testing.T) {
-	id, err := call(identityFn, interpreter.IntVal(3))
+	id, err := call(identityFn, runtime.IntVal(3))
 	if err != nil {
 		t.Fatalf("identity err %v", err)
 	}
@@ -174,7 +174,7 @@ func TestMatrixArithmetic(t *testing.T) {
 	} else if r := floats(t, v.List()[1]); r[0] != 4 || r[1] != 4 {
 		t.Fatalf("mat sub row1 = %v; want [4 4]", r)
 	}
-	if v, err := call(scaleFn, a, interpreter.FloatVal(2)); err != nil {
+	if v, err := call(scaleFn, a, runtime.FloatVal(2)); err != nil {
 		t.Fatalf("mat scale err %v", err)
 	} else if r := floats(t, v.List()[0]); r[0] != 2 || r[1] != 4 {
 		t.Fatalf("mat scale row0 = %v; want [2 4]", r)
@@ -184,7 +184,7 @@ func TestMatrixArithmetic(t *testing.T) {
 		t.Fatalf("trace = %v, %v; want 5", v, err)
 	}
 	// zeros builds a rows x cols matrix.
-	if v, err := call(zerosFn, interpreter.IntVal(2), interpreter.IntVal(3)); err != nil {
+	if v, err := call(zerosFn, runtime.IntVal(2), runtime.IntVal(3)); err != nil {
 		t.Fatalf("zeros err %v", err)
 	} else if len(v.List()) != 2 || len(v.List()[0].List()) != 3 || floats(t, v.List()[0])[2] != 0 {
 		t.Fatalf("zeros = %v; want 2x3 of 0", v)
@@ -271,18 +271,18 @@ func TestElementBudget(t *testing.T) {
 // below the cap still builds.
 func TestConstructorAllocationBounded(t *testing.T) {
 	over := int64(limits.MaxMatrixElements) + 1
-	if _, err := call(identityFn, interpreter.IntVal(over)); err == nil {
+	if _, err := call(identityFn, runtime.IntVal(over)); err == nil {
 		t.Error("identity past the element cap: expected an error, got nil")
 	}
-	if _, err := call(zerosFn, interpreter.IntVal(over), interpreter.IntVal(2)); err == nil {
+	if _, err := call(zerosFn, runtime.IntVal(over), runtime.IntVal(2)); err == nil {
 		t.Error("zeros past the element cap: expected an error, got nil")
 	}
 	// A thin N x 1 shape must not slip past via the product check.
-	if _, err := call(zerosFn, interpreter.IntVal(over), interpreter.IntVal(1)); err == nil {
+	if _, err := call(zerosFn, runtime.IntVal(over), runtime.IntVal(1)); err == nil {
 		t.Error("zeros with an oversized thin dimension: expected an error, got nil")
 	}
 	// A modest matrix still builds.
-	if v, err := call(identityFn, interpreter.IntVal(4)); err != nil || len(v.List()) != 4 {
+	if v, err := call(identityFn, runtime.IntVal(4)); err != nil || len(v.List()) != 4 {
 		t.Fatalf("identity(4) = %v, %v; want a 4x4 matrix", v, err)
 	}
 }
@@ -293,40 +293,40 @@ func TestConstructorAllocationBounded(t *testing.T) {
 func TestStrictErrors(t *testing.T) {
 	cases := []struct {
 		name string
-		call func() (interpreter.Value, error)
+		call func() (runtime.Value, error)
 	}{
-		{"dot mismatch", func() (interpreter.Value, error) { return call(dotFn, vec(1, 2), vec(1)) }},
-		{"non-rectangular", func() (interpreter.Value, error) {
+		{"dot mismatch", func() (runtime.Value, error) { return call(dotFn, vec(1, 2), vec(1)) }},
+		{"non-rectangular", func() (runtime.Value, error) {
 			return call(transposeFn, mat([]float64{1, 2}, []float64{3}))
 		}},
-		{"matmul inner mismatch", func() (interpreter.Value, error) {
+		{"matmul inner mismatch", func() (runtime.Value, error) {
 			return call(matmulFn, mat([]float64{1, 2, 3}), mat([]float64{1, 2}))
 		}},
-		{"non-square determinant", func() (interpreter.Value, error) {
+		{"non-square determinant", func() (runtime.Value, error) {
 			return call(determinantFn, mat([]float64{1, 2, 3}, []float64{4, 5, 6}))
 		}},
-		{"singular inverse", func() (interpreter.Value, error) {
+		{"singular inverse", func() (runtime.Value, error) {
 			return call(inverseFn, mat([]float64{1, 2}, []float64{2, 4}))
 		}},
-		{"singular solve", func() (interpreter.Value, error) {
+		{"singular solve", func() (runtime.Value, error) {
 			return call(solveFn, mat([]float64{1, 2}, []float64{2, 4}), vec(1, 2))
 		}},
-		{"cross non-3", func() (interpreter.Value, error) { return call(crossFn, vec(1, 2), vec(3, 4)) }},
-		{"identity zero", func() (interpreter.Value, error) { return call(identityFn, interpreter.IntVal(0)) }},
-		{"matrix shape mismatch", func() (interpreter.Value, error) {
+		{"cross non-3", func() (runtime.Value, error) { return call(crossFn, vec(1, 2), vec(3, 4)) }},
+		{"identity zero", func() (runtime.Value, error) { return call(identityFn, runtime.IntVal(0)) }},
+		{"matrix shape mismatch", func() (runtime.Value, error) {
 			return call(addFn, mat([]float64{1, 2}), mat([]float64{1, 2}, []float64{3, 4}))
 		}},
-		{"vector plus matrix", func() (interpreter.Value, error) {
+		{"vector plus matrix", func() (runtime.Value, error) {
 			return call(addFn, vec(1, 2), mat([]float64{1, 2}))
 		}},
-		{"matvec dim mismatch", func() (interpreter.Value, error) {
+		{"matvec dim mismatch", func() (runtime.Value, error) {
 			return call(matmulFn, mat([]float64{1, 2}), vec(1, 2, 3))
 		}},
-		{"trace non-square", func() (interpreter.Value, error) {
+		{"trace non-square", func() (runtime.Value, error) {
 			return call(traceFn, mat([]float64{1, 2, 3}, []float64{4, 5, 6}))
 		}},
-		{"zeros non-positive", func() (interpreter.Value, error) {
-			return call(zerosFn, interpreter.IntVal(0), interpreter.IntVal(3))
+		{"zeros non-positive", func() (runtime.Value, error) {
+			return call(zerosFn, runtime.IntVal(0), runtime.IntVal(3))
 		}},
 	}
 	for _, c := range cases {
@@ -348,7 +348,7 @@ func TestNonFiniteRejected(t *testing.T) {
 	if _, err := call(dotFn, vec(big, big), vec(big, big)); err == nil {
 		t.Error("dot of overflowing vectors: expected an error, got nil")
 	}
-	if _, err := call(scaleFn, vec(big), interpreter.FloatVal(4)); err == nil {
+	if _, err := call(scaleFn, vec(big), runtime.FloatVal(4)); err == nil {
 		t.Error("scale past the float ceiling: expected an error, got nil")
 	}
 	if _, err := call(matmulFn, mat([]float64{big, big}), mat([]float64{big}, []float64{big})); err == nil {
@@ -360,7 +360,7 @@ func TestNonFiniteRejected(t *testing.T) {
 // components give their representable norm instead of 0 or an overflow.
 func TestNormNoUnderOrOverflow(t *testing.T) {
 	for _, tc := range []struct {
-		v    interpreter.Value
+		v    runtime.Value
 		want float64
 	}{
 		{vec(1e-200, 1e-200), math.Sqrt2 * 1e-200},

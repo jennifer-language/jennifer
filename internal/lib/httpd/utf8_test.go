@@ -10,7 +10,7 @@ import (
 	"net/url"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestRequestTextInvalidUTF8: path, rawQuery, query and header refuse
@@ -32,8 +32,8 @@ func TestRequestTextInvalidUTF8(t *testing.T) {
 
 	_, pathErr := pathFn(noCtx, []Value{req})
 	_, rawErr := rawQueryFn(noCtx, []Value{req})
-	_, queryErr := queryFn(noCtx, []Value{req, interpreter.StringVal("x")})
-	_, headerErr := headerFn(noCtx, []Value{req, interpreter.StringVal("X-Test")})
+	_, queryErr := queryFn(noCtx, []Value{req, runtime.StringVal("x")})
+	_, headerErr := headerFn(noCtx, []Value{req, runtime.StringVal("X-Test")})
 	want := map[string]error{
 		"httpd.path: invalid UTF-8 at byte 2":     pathErr,
 		"httpd.rawQuery: invalid UTF-8 at byte 2": rawErr,

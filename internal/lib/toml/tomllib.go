@@ -22,9 +22,9 @@ import (
 	"strings"
 	stdtime "time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`toml.decode`, `toml.get`, ...).
@@ -55,7 +55,7 @@ func display(n node) (string, error) {
 }
 
 // timeNode stores a time.Time as an offset date-time.
-func timeNode(v interpreter.Value) (node, bool, error) {
+func timeNode(v runtime.Value) (node, bool, error) {
 	text, ok, err := doctree.TimeRFC3339(v)
 	if !ok || err != nil {
 		return node{}, ok, err
@@ -74,22 +74,22 @@ func asTime(n node) (stdtime.Time, error) {
 
 // asLocalFn implements `toml.asLocal(v[, ptr]) -> toml.Local`: the fields of a
 // local date-time, date or time; the parts the form lacks are 0.
-func asLocalFn(args []interpreter.Value) (interpreter.Value, error) {
+func asLocalFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "toml.asLocal"
 	n, err := lib.NodeAt(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.Kind() != doctree.KindDatetime || n.Form() == formOffsetDatetime {
 		hint := ""
 		if n.Kind() == doctree.KindDatetime {
 			hint = "; read it with toml.asDatetime"
 		}
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not a local-datetime, local-date or local-time%s", fn, lib.NodeType(n), hint)
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not a local-datetime, local-date or local-time%s", fn, lib.NodeType(n), hint)
 	}
 	t, err := parseDatetimeText(n.Str(), n.Form())
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	var y, mo, d, h, mi, sec, ns int
 	if n.Form() != formLocalTime {
@@ -98,8 +98,8 @@ func asLocalFn(args []interpreter.Value) (interpreter.Value, error) {
 	if n.Form() != formLocalDate {
 		h, mi, sec, ns = t.Hour(), t.Minute(), t.Second(), t.Nanosecond()
 	}
-	iv := func(v int) interpreter.Value { return interpreter.IntVal(int64(v)) }
-	return interpreter.NamespacedStructVal(LibraryName, "Local", []interpreter.StructField{
+	iv := func(v int) runtime.Value { return runtime.IntVal(int64(v)) }
+	return runtime.NamespacedStructVal(LibraryName, "Local", []runtime.StructField{
 		{Name: "year", Value: iv(y)}, {Name: "month", Value: iv(mo)}, {Name: "day", Value: iv(d)},
 		{Name: "hour", Value: iv(h)}, {Name: "minute", Value: iv(mi)}, {Name: "second", Value: iv(sec)},
 		{Name: "nanosecond", Value: iv(ns)},
@@ -116,7 +116,7 @@ func inf(neg bool) float64 {
 func nan() float64 { return math.NaN() }
 
 // Install registers the toml library on in.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// The toml.Value type, its accessors (with isDatetime / asDatetime) and
 	// its write surface (internal/lib/doctree).
 	lib.Install(in)
@@ -129,49 +129,49 @@ func Install(in *interpreter.Interpreter) {
 		intField("year"), intField("month"), intField("day"),
 		intField("hour"), intField("minute"), intField("second"), intField("nanosecond"),
 	})
-	in.RegisterNamespacedOwned(LibraryName, "asLocal", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespacedOwned(LibraryName, "asLocal", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return asLocalFn(args)
 	})
 
-	in.RegisterNamespaced(LibraryName, "decode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("toml.decode expects 1 argument (text), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("toml.decode expects 1 argument (text), got %d", len(args))
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("toml.decode: argument must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("toml.decode: argument must be string, got %s", args[0].Kind)
 		}
 		tree, err := decodeToml(args[0].Str())
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return lib.Wrap(tree), nil
 	})
 	// Caps for decodeWith, each at most toml.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		tree, err := decodeWithFn(args)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return lib.Wrap(tree), nil
 	})
 
-	in.RegisterNamespaced(LibraryName, "encode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, false)
 	})
-	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, true)
 	})
 }
 
 // decodeWithFn implements `toml.decodeWith(text, toml.DecodeOptions)`: decode
 // under lower caps than toml.decode's.
-func decodeWithFn(args []interpreter.Value) (node, error) {
+func decodeWithFn(args []runtime.Value) (node, error) {
 	const fn = "toml.decodeWith"
 	if len(args) != 2 {
 		return node{}, fmt.Errorf("%s expects 2 arguments (string, toml.DecodeOptions), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return node{}, fmt.Errorf("%s: argument 1 must be string, got %s", fn, args[0].Kind)
 	}
 	caps, err := doctree.ReadDecodeOptions(fn, LibraryName, args[1], defaultCaps())
@@ -230,26 +230,26 @@ func parseDatetimeText(text string, form uint8) (stdtime.Time, error) {
 
 // ----- encode --------------------------------------------------------------
 
-func encodeFn(args []interpreter.Value, pretty bool) (interpreter.Value, error) {
+func encodeFn(args []runtime.Value, pretty bool) (runtime.Value, error) {
 	verb := "toml.encode"
 	if pretty {
 		verb = "toml.encodePretty"
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
 	}
 	s, err := encodeToml(args[0], pretty)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", verb, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", verb, err)
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // encodeToml renders a document: a toml.Value, or any value that converts to
 // one (a map / struct; `bytes` as a base64 string, a time.Time as an offset
 // date-time). The root must be a table; TOML has no top-level array or scalar
 // form.
-func encodeToml(v interpreter.Value, pretty bool) (string, error) {
+func encodeToml(v runtime.Value, pretty bool) (string, error) {
 	root, err := lib.ToNode(v, false)
 	if err != nil {
 		return "", err

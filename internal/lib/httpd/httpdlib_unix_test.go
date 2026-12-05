@@ -13,7 +13,7 @@ import (
 	"syscall"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A unix socket is never reachable under a looser mode than 0660, even with a
@@ -38,7 +38,7 @@ func TestUnixSocketNeverWorldConnectable(t *testing.T) {
 		}
 	}()
 	for i := 0; i < 200; i++ {
-		srv, err := listenFn(noCtx, []Value{interpreter.StringVal("unix:" + sock)})
+		srv, err := listenFn(noCtx, []Value{runtime.StringVal("unix:" + sock)})
 		if err != nil {
 			stop.Store(true)
 			t.Fatalf("listen %d: %v", i, err)
@@ -53,7 +53,7 @@ func TestUnixSocketNeverWorldConnectable(t *testing.T) {
 
 	// The published socket is 0660, shutdown removes it, and no private
 	// directory is left behind.
-	srv, err := listenFn(noCtx, []Value{interpreter.StringVal("unix:" + sock)})
+	srv, err := listenFn(noCtx, []Value{runtime.StringVal("unix:" + sock)})
 	if err != nil {
 		t.Fatalf("listen: %v", err)
 	}
@@ -61,7 +61,7 @@ func TestUnixSocketNeverWorldConnectable(t *testing.T) {
 		t.Errorf("socket mode = %v, %v; want 0660", fi.Mode().Perm(), err)
 	}
 	// A second server cannot take over a live socket.
-	if _, err := listenFn(noCtx, []Value{interpreter.StringVal("unix:" + sock)}); err == nil || !strings.Contains(err.Error(), "address already in use") {
+	if _, err := listenFn(noCtx, []Value{runtime.StringVal("unix:" + sock)}); err == nil || !strings.Contains(err.Error(), "address already in use") {
 		t.Errorf("second listen on a live socket: err = %v", err)
 	}
 	_, _ = shutdownFn(noCtx, []Value{srv})

@@ -12,15 +12,15 @@ import (
 	"testing"
 	stdtime "time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // testLib is a library with every optional feature on.
 var testLib = &Lib{
 	Name:    "t",
 	HasNull: true,
-	TimeNode: func(v interpreter.Value) (Node, bool, error) {
+	TimeNode: func(v runtime.Value) (Node, bool, error) {
 		text, ok, err := TimeRFC3339(v)
 		return Datetime(text, 7), ok, err
 	},
@@ -161,9 +161,9 @@ func TestExceedsDepth(t *testing.T) {
 }
 
 func TestToNode(t *testing.T) {
-	tm := interpreter.NamespacedStructVal("time", "Time", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(0)},
-		{Name: "offset", Value: interpreter.IntVal(3600)},
+	tm := runtime.NamespacedStructVal("time", "Time", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(0)},
+		{Name: "offset", Value: runtime.IntVal(3600)},
 	})
 	n, err := testLib.ToNode(tm, false)
 	if err != nil || n.Kind() != KindDatetime || n.Str() != "1970-01-01T01:00:00+01:00" || n.Form() != 7 {
@@ -173,15 +173,15 @@ func TestToNode(t *testing.T) {
 	if n, _ := plain.ToNode(tm, false); n.Kind() != KindMap || n.Key(0) != "nanos" {
 		t.Errorf("without TimeNode a time.Time is a map, got %s", n.TypeName())
 	}
-	b := interpreter.BytesVal([]byte("hi"))
+	b := runtime.BytesVal([]byte("hi"))
 	if n, _ := testLib.ToNode(b, false); n.Kind() != KindString || n.Str() != "aGk=" {
 		t.Errorf("bytes -> %s %q, want base64 string", n.TypeName(), n.Str())
 	}
 	if n, _ := testLib.ToNode(b, true); n.Kind() != KindBytes || n.Str() != "hi" {
 		t.Errorf("bytes keepBytes -> %s %q", n.TypeName(), n.Str())
 	}
-	m := interpreter.MapVal(parser.PrimitiveType(parser.TypeInt), parser.PrimitiveType(parser.TypeInt),
-		[]interpreter.MapEntry{{Key: interpreter.IntVal(1), Value: interpreter.IntVal(2)}})
+	m := runtime.MapVal(parser.PrimitiveType(parser.TypeInt), parser.PrimitiveType(parser.TypeInt),
+		[]runtime.MapEntry{{Key: runtime.IntVal(1), Value: runtime.IntVal(2)}})
 	if _, err := testLib.ToNode(m, false); err == nil || !strings.Contains(err.Error(), "key must be string") {
 		t.Errorf("int-keyed map: %v", err)
 	}
@@ -205,11 +205,11 @@ func TestOptionalSurface(t *testing.T) {
 			t.Errorf("a library with the feature lacks %s", name)
 		}
 	}
-	got, err := testLib.Builtin("typeOf")(interpreter.BuiltinCtx{}, []interpreter.Value{testLib.Wrap(Datetime("x", 0))})
+	got, err := testLib.Builtin("typeOf")(runtime.BuiltinCtx{}, []runtime.Value{testLib.Wrap(Datetime("x", 0))})
 	if err != nil || got.Str() != "datetime" {
 		t.Errorf("typeOf datetime = %q, %v", got.Str(), err)
 	}
-	if _, err := testLib.Builtin("get")(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "t.get: argument must be a t.Value") {
+	if _, err := testLib.Builtin("get")(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "t.get: argument must be a t.Value") {
 		t.Errorf("wrong argument: %v", err)
 	}
 }
@@ -231,10 +231,10 @@ func TestZeroAndCrossLibraryEquality(t *testing.T) {
 func TestAsFloatRefusesNonFinite(t *testing.T) {
 	for _, f := range []float64{math.Inf(1), math.Inf(-1), math.NaN()} {
 		v := testLib.Wrap(Float(f))
-		if _, err := testLib.Builtin("asFloat")(interpreter.BuiltinCtx{}, []interpreter.Value{v}); err == nil || !strings.Contains(err.Error(), "non-finite") {
+		if _, err := testLib.Builtin("asFloat")(runtime.BuiltinCtx{}, []runtime.Value{v}); err == nil || !strings.Contains(err.Error(), "non-finite") {
 			t.Errorf("asFloat(%v): %v", f, err)
 		}
-		if got, _ := testLib.Builtin("typeOf")(interpreter.BuiltinCtx{}, []interpreter.Value{v}); got.Str() != "float" {
+		if got, _ := testLib.Builtin("typeOf")(runtime.BuiltinCtx{}, []runtime.Value{v}); got.Str() != "float" {
 			t.Errorf("typeOf(%v) = %q", f, got.Str())
 		}
 	}
@@ -357,7 +357,7 @@ func TestAsDatetimeRange(t *testing.T) {
 	}}
 	as := lib.Builtin("asDatetime")
 	for _, text := range []string{"9999-12-31T00:00:00Z", "0001-01-01T00:00:00Z", "2300-01-01T00:00:00Z", "1677-09-21T00:12:43Z"} {
-		_, err := as(interpreter.BuiltinCtx{}, []interpreter.Value{lib.Wrap(Datetime(text, 0))})
+		_, err := as(runtime.BuiltinCtx{}, []runtime.Value{lib.Wrap(Datetime(text, 0))})
 		if err == nil || !strings.Contains(err.Error(), "outside the time.Time range") {
 			t.Errorf("%s: err = %v, want a range error", text, err)
 		}
@@ -367,7 +367,7 @@ func TestAsDatetimeRange(t *testing.T) {
 		"1677-09-21T00:12:43.145224192Z": math.MinInt64,
 		"1970-01-01T00:00:01+01:00":      -3599 * 1e9,
 	} {
-		v, err := as(interpreter.BuiltinCtx{}, []interpreter.Value{lib.Wrap(Datetime(text, 0))})
+		v, err := as(runtime.BuiltinCtx{}, []runtime.Value{lib.Wrap(Datetime(text, 0))})
 		if err != nil {
 			t.Errorf("%s: %v", text, err)
 			continue
@@ -382,20 +382,20 @@ func TestAsDatetimeRange(t *testing.T) {
 // limits.MaxDecodedNodes the write is refused (encode or == of the result
 // would be exponential), while the same value built once stays writable.
 func TestSharedWritesBoundExpandedSize(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	appendB, listB := testLib.Builtin("append"), testLib.Builtin("list")
 	v := testLib.Wrap(Int(1))
 	var err error
 	rounds := 0
 	for ; rounds < 64; rounds++ {
-		var l interpreter.Value
+		var l runtime.Value
 		if l, err = listB(ctx, nil); err != nil {
 			t.Fatal(err)
 		}
-		if l, err = appendB(ctx, []interpreter.Value{l, interpreter.StringVal(""), v}); err != nil {
+		if l, err = appendB(ctx, []runtime.Value{l, runtime.StringVal(""), v}); err != nil {
 			break
 		}
-		if l, err = appendB(ctx, []interpreter.Value{l, interpreter.StringVal(""), v}); err != nil {
+		if l, err = appendB(ctx, []runtime.Value{l, runtime.StringVal(""), v}); err != nil {
 			break
 		}
 		v = l
@@ -407,8 +407,8 @@ func TestSharedWritesBoundExpandedSize(t *testing.T) {
 		t.Errorf("refused only after %d doublings", rounds)
 	}
 	// list([v, v]) of the largest accepted value is refused the same way.
-	pair := interpreter.ListVal(parser.PrimitiveType(parser.TypeString), []interpreter.Value{v, v})
-	if _, err := listB(ctx, []interpreter.Value{pair}); err == nil || !strings.Contains(err.Error(), "expands to more than") {
+	pair := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{v, v})
+	if _, err := listB(ctx, []runtime.Value{pair}); err == nil || !strings.Contains(err.Error(), "expands to more than") {
 		t.Errorf("list([v, v]): err = %v", err)
 	}
 }

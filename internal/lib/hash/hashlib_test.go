@@ -9,21 +9,21 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // compute is a Go-side convenience wrapper around computeFn so the
 // table-driven tests below stay tidy.
 func compute(t *testing.T, in []byte, algo string) []byte {
 	t.Helper()
-	v, err := computeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal(algo),
-		interpreter.BytesVal(in),
+	v, err := computeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal(algo),
+		runtime.BytesVal(in),
 	})
 	if err != nil {
 		t.Fatalf("compute(%q): %v", algo, err)
 	}
-	if v.Kind != interpreter.KindBytes {
+	if v.Kind != runtime.KindBytes {
 		t.Fatalf("compute(%q): expected KindBytes, got %s", algo, v.Kind)
 	}
 	return v.Bytes()
@@ -69,9 +69,9 @@ func TestComputeKnownVectors(t *testing.T) {
 // TestComputeUnknownAlgo lists the supported algorithms in the
 // error message.
 func TestComputeUnknownAlgo(t *testing.T) {
-	_, err := computeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal("md4"),
-		interpreter.BytesVal(nil),
+	_, err := computeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal("md4"),
+		runtime.BytesVal(nil),
 	})
 	if err == nil {
 		t.Fatal("expected unknown-algo error")
@@ -86,9 +86,9 @@ func TestComputeUnknownAlgo(t *testing.T) {
 
 // TestComputeRejectsNonBytes confirms the bytes-only second argument.
 func TestComputeRejectsNonBytes(t *testing.T) {
-	_, err := computeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal("md5"),
-		interpreter.StringVal("abc"),
+	_, err := computeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal("md5"),
+		runtime.StringVal("abc"),
 	})
 	if err == nil {
 		t.Fatal("expected bytes-required error")
@@ -106,17 +106,17 @@ func TestStreamMatchesOneShot(t *testing.T) {
 
 	input := []byte("the quick brown fox jumps over the lazy dog")
 	for _, algo := range []string{"md5", "sha1", "sha256"} {
-		s, err := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(algo)})
+		s, err := streamFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(algo)})
 		if err != nil {
 			t.Fatalf("%s: stream: %v", algo, err)
 		}
 		// Three chunks to exercise multi-update.
 		for _, slice := range [][]byte{input[:10], input[10:25], input[25:]} {
-			if _, err := updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, interpreter.BytesVal(slice)}); err != nil {
+			if _, err := updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, runtime.BytesVal(slice)}); err != nil {
 				t.Fatalf("%s: update: %v", algo, err)
 			}
 		}
-		got, err := finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
+		got, err := finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
 		if err != nil {
 			t.Fatalf("%s: finalize: %v", algo, err)
 		}
@@ -131,7 +131,7 @@ func TestStreamMatchesOneShot(t *testing.T) {
 func TestStreamUnknownAlgo(t *testing.T) {
 	resetForTest()
 	t.Cleanup(resetForTest)
-	_, err := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("rot13")})
+	_, err := streamFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("rot13")})
 	if err == nil {
 		t.Fatal("expected unknown-algo error")
 	}
@@ -142,28 +142,28 @@ func TestFinalizeConsumes(t *testing.T) {
 	resetForTest()
 	t.Cleanup(resetForTest)
 
-	s, _ := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("md5")})
-	_, _ = finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
+	s, _ := streamFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("md5")})
+	_, _ = finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
 
-	_, err := updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, interpreter.BytesVal([]byte("x"))})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err := updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, runtime.BytesVal([]byte("x"))})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Fatalf("update after finalize: kind %q (%v), want closed", kind, err)
 	}
-	_, err = finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Fatalf("second finalize: kind %q (%v), want closed", kind, err)
 	}
 	// discard after finalize does nothing: safe in a defer (M29.46).
-	if _, err := discardFn(interpreter.BuiltinCtx{}, []interpreter.Value{s}); err != nil {
+	if _, err := discardFn(runtime.BuiltinCtx{}, []runtime.Value{s}); err != nil {
 		t.Fatalf("discard after finalize: %v", err)
 	}
 }
 
 // TestStreamWrongStruct rejects a struct from a different library.
 func TestStreamWrongStruct(t *testing.T) {
-	bogus := interpreter.NamespacedStructVal("os", "Process",
-		[]interpreter.StructField{{Name: "pid", Value: interpreter.IntVal(1)}})
-	_, err := updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{bogus, interpreter.BytesVal(nil)})
+	bogus := runtime.NamespacedStructVal("os", "Process",
+		[]runtime.StructField{{Name: "pid", Value: runtime.IntVal(1)}})
+	_, err := updateFn(runtime.BuiltinCtx{}, []runtime.Value{bogus, runtime.BytesVal(nil)})
 	if err == nil {
 		t.Fatal("expected struct-type error")
 	}
@@ -175,15 +175,15 @@ func TestStreamWrongStruct(t *testing.T) {
 // hmac is a Go-side wrapper around hmacFn for the table tests.
 func hmacHelper(t *testing.T, key, msg []byte, algo string) []byte {
 	t.Helper()
-	v, err := hmacFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal(algo),
-		interpreter.BytesVal(msg),
-		interpreter.BytesVal(key),
+	v, err := hmacFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal(algo),
+		runtime.BytesVal(msg),
+		runtime.BytesVal(key),
 	})
 	if err != nil {
 		t.Fatalf("hmac(%q): %v", algo, err)
 	}
-	if v.Kind != interpreter.KindBytes {
+	if v.Kind != runtime.KindBytes {
 		t.Fatalf("hmac(%q): expected KindBytes, got %s", algo, v.Kind)
 	}
 	return v.Bytes()
@@ -212,15 +212,15 @@ func TestHmacKnownVectors(t *testing.T) {
 
 // TestHmacErrors covers the boundary checks.
 func TestHmacErrors(t *testing.T) {
-	good := interpreter.BytesVal([]byte("k"))
-	cases := [][]interpreter.Value{
-		{interpreter.StringVal("sha256"), good},                             // too few args
-		{interpreter.StringVal("sha256"), good, interpreter.StringVal("k")}, // key not bytes
-		{interpreter.StringVal("sha256"), interpreter.StringVal("m"), good}, // message not bytes
-		{interpreter.StringVal("sha3"), good, good},                         // unknown algo
+	good := runtime.BytesVal([]byte("k"))
+	cases := [][]runtime.Value{
+		{runtime.StringVal("sha256"), good},                         // too few args
+		{runtime.StringVal("sha256"), good, runtime.StringVal("k")}, // key not bytes
+		{runtime.StringVal("sha256"), runtime.StringVal("m"), good}, // message not bytes
+		{runtime.StringVal("sha3"), good, good},                     // unknown algo
 	}
 	for i, args := range cases {
-		if _, err := hmacFn(interpreter.BuiltinCtx{}, args); err == nil {
+		if _, err := hmacFn(runtime.BuiltinCtx{}, args); err == nil {
 			t.Errorf("case %d: expected an error, got nil", i)
 		}
 	}
@@ -230,7 +230,7 @@ func TestHmacErrors(t *testing.T) {
 // constant-time byte compare (crypto/subtle), the safe way to verify a MAC.
 func TestEqualConstantTime(t *testing.T) {
 	eq := func(a, b []byte) bool {
-		v, err := equalFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.BytesVal(a), interpreter.BytesVal(b)})
+		v, err := equalFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.BytesVal(a), runtime.BytesVal(b)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,10 +252,10 @@ func TestEqualConstantTime(t *testing.T) {
 		t.Error("two empty should compare equal")
 	}
 	// type + arity errors
-	if _, err := equalFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("a"), interpreter.BytesVal([]byte("a"))}); err == nil {
+	if _, err := equalFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("a"), runtime.BytesVal([]byte("a"))}); err == nil {
 		t.Error("expected a type error for a non-bytes argument")
 	}
-	if _, err := equalFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.BytesVal([]byte("a"))}); err == nil {
+	if _, err := equalFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.BytesVal([]byte("a"))}); err == nil {
 		t.Error("expected an arity error")
 	}
 }
@@ -265,22 +265,22 @@ func TestEqualConstantTime(t *testing.T) {
 func TestStreamCap(t *testing.T) {
 	resetForTest()
 	defer resetForTest()
-	arg := []interpreter.Value{interpreter.StringVal("sha256")}
-	var last interpreter.Value
+	arg := []runtime.Value{runtime.StringVal("sha256")}
+	var last runtime.Value
 	for i := 0; i < maxStreams; i++ {
-		s, err := streamFn(interpreter.BuiltinCtx{}, arg)
+		s, err := streamFn(runtime.BuiltinCtx{}, arg)
 		if err != nil {
 			t.Fatalf("stream %d: %v", i, err)
 		}
 		last = s
 	}
-	if _, err := streamFn(interpreter.BuiltinCtx{}, arg); err == nil || !strings.Contains(err.Error(), "too many open streams") {
+	if _, err := streamFn(runtime.BuiltinCtx{}, arg); err == nil || !strings.Contains(err.Error(), "too many open streams") {
 		t.Fatalf("stream over the cap: err = %v, want too-many-streams error", err)
 	}
-	if _, err := discardFn(interpreter.BuiltinCtx{}, []interpreter.Value{last}); err != nil {
+	if _, err := discardFn(runtime.BuiltinCtx{}, []runtime.Value{last}); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
-	if _, err := streamFn(interpreter.BuiltinCtx{}, arg); err != nil {
+	if _, err := streamFn(runtime.BuiltinCtx{}, arg); err != nil {
 		t.Fatalf("stream after discard: %v", err)
 	}
 }

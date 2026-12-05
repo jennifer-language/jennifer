@@ -11,8 +11,8 @@ import (
 	"strconv"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // fillRegistries makes every handle registry look full (placeholder entries,
@@ -60,16 +60,16 @@ func TestHandleCapsAreKindLimit(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
-	addr := interpreter.StringVal(ln.Addr().String())
+	addr := runtime.StringVal(ln.Addr().String())
 
 	fillRegistries(t)
 	_, err = connectFn(ctx(), []Value{addr})
 	wantCapError(t, "net.connect", err)
 
-	_, err = listenFn(ctx(), []Value{interpreter.StringVal("127.0.0.1:0")})
+	_, err = listenFn(ctx(), []Value{runtime.StringVal("127.0.0.1:0")})
 	wantCapError(t, "net.listen", err)
 
-	_, err = listenUDPFn(ctx(), []Value{interpreter.StringVal("127.0.0.1:0")})
+	_, err = listenUDPFn(ctx(), []Value{runtime.StringVal("127.0.0.1:0")})
 	wantCapError(t, "net.listenUDP", err)
 }
 
@@ -77,7 +77,7 @@ func TestHandleCapsAreKindLimit(t *testing.T) {
 func TestAcceptCapIsKindLimit(t *testing.T) {
 	ResetForTest()
 	t.Cleanup(ResetForTest)
-	l, err := listenFn(ctx(), []Value{interpreter.StringVal("127.0.0.1:0")})
+	l, err := listenFn(ctx(), []Value{runtime.StringVal("127.0.0.1:0")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,6 +105,6 @@ func TestConnectTLSCapIsKindLimit(t *testing.T) {
 	port := tlsEchoServer(t, cert)
 	trust(t, pool)
 	fillRegistries(t)
-	_, err := connectTLSFn(ctx(), []Value{interpreter.StringVal("localhost:" + strconv.Itoa(port))})
+	_, err := connectTLSFn(ctx(), []Value{runtime.StringVal("localhost:" + strconv.Itoa(port))})
 	wantCapError(t, "net.connectTLS", err)
 }

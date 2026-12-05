@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // rawBytesRequest writes one raw HTTP/1.1 request and returns the status and body.
@@ -55,14 +55,14 @@ func TestServerRejectsInvalidUTF8(t *testing.T) {
 				return
 			}
 			p, perr := pathFn(noCtx, []Value{req})
-			q, qerr := queryFn(noCtx, []Value{req, interpreter.StringVal("x")})
-			h, herr := headerFn(noCtx, []Value{req, interpreter.StringVal("X-Test")})
+			q, qerr := queryFn(noCtx, []Value{req, runtime.StringVal("x")})
+			h, herr := headerFn(noCtx, []Value{req, runtime.StringVal("X-Test")})
 			got := p.Str() + "|" + q.Str() + "|" + h.Str()
 			if perr != nil || qerr != nil || herr != nil {
 				got = "error"
 			}
 			accepted <- got
-			_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+			_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 		}
 	}()
 

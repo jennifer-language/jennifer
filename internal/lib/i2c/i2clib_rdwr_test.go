@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // struct i2c_msg is { __u16 addr, flags, len; __u8 *buf; }: 12 bytes with buf
@@ -60,7 +60,7 @@ func fakeBus(t *testing.T, fake func(fd int, d *i2cRdwrData) (int, error)) Value
 }
 
 func errKind(err error) (string, string) {
-	sig, ok := err.(*interpreter.ErrorSignal)
+	sig, ok := err.(*runtime.ErrorSignal)
 	if !ok {
 		return "runtime", err.Error()
 	}
@@ -96,7 +96,7 @@ func TestWriteReadOneCombinedTransfer(t *testing.T) {
 		copy(unsafe.Slice(r.buf, r.len), "abc")
 		return 2, nil
 	})
-	v, err := writeReadFn(interpreter.BuiltinCtx{}, []Value{b, interpreter.BytesVal([]byte{0xf7, 0x01}), interpreter.IntVal(3)})
+	v, err := writeReadFn(runtime.BuiltinCtx{}, []Value{b, runtime.BytesVal([]byte{0xf7, 0x01}), runtime.IntVal(3)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -130,7 +130,7 @@ func TestWriteReadErrors(t *testing.T) {
 				called = true
 				return 0, c.errno
 			})
-			_, err := writeReadFn(interpreter.BuiltinCtx{}, []Value{b, interpreter.BytesVal(c.data), interpreter.IntVal(c.n)})
+			_, err := writeReadFn(runtime.BuiltinCtx{}, []Value{b, runtime.BytesVal(c.data), runtime.IntVal(c.n)})
 			if err == nil {
 				t.Fatal("no error")
 			}
@@ -149,7 +149,7 @@ func TestWriteReadErrors(t *testing.T) {
 // kernel driver owns it (I2C_SLAVE_FORCE is not used).
 func TestOpenErrorHints(t *testing.T) {
 	ResetForTest()
-	_, err := openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("/dev/null"), interpreter.IntVal(0x76)})
+	_, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("/dev/null"), runtime.IntVal(0x76)})
 	if err == nil || !strings.Contains(err.Error(), "i2c.open: /dev/null: selecting address 0x76: inappropriate ioctl for device (not an i2c-dev device)") {
 		t.Errorf("got %v", err)
 	}

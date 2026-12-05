@@ -12,18 +12,18 @@
 package spilib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "spi"
 
 // Value keeps builtin signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the spi surface. The device verbs are build-tag-selected.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Device", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})

@@ -16,6 +16,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // streamTree reads src through the streaming reader and builds the tree its
@@ -385,19 +386,19 @@ func TestStreamCaps(t *testing.T) {
 func TestReaderBuiltins(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
-	fn := func(name string) interpreter.Builtin { return in.LookupNamespacedBuiltin("xml", name) }
-	str := interpreter.StringVal
-	field := func(v interpreter.Value, name string) interpreter.Value {
+	fn := func(name string) runtime.Builtin { return in.LookupNamespacedBuiltin("xml", name) }
+	str := runtime.StringVal
+	field := func(v runtime.Value, name string) runtime.Value {
 		for _, f := range v.Fields() {
 			if f.Name == name {
 				return f.Value
 			}
 		}
 		t.Fatalf("no field %s", name)
-		return interpreter.Null()
+		return runtime.Null()
 	}
 	src := []byte(`<g:gpx xmlns:g="urn:gpx"><g:trkpt lat="1.5">a &amp; b</g:trkpt></g:gpx>`)
-	r, err := fn("reader")(noCtx, []interpreter.Value{interpreter.BytesVal(src)})
+	r, err := fn("reader")(noCtx, []runtime.Value{runtime.BytesVal(src)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,7 +406,7 @@ func TestReaderBuiltins(t *testing.T) {
 	src[1] = 'X'
 	var got []string
 	for {
-		ev, err := fn("next")(noCtx, []interpreter.Value{r})
+		ev, err := fn("next")(noCtx, []runtime.Value{r})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -413,11 +414,11 @@ func TestReaderBuiltins(t *testing.T) {
 		line := kind + " " + field(ev, "tag").Str() + " " + field(ev, "text").Str() + " " + strconv.FormatInt(field(ev, "depth").Int(), 10)
 		if kind == "start" && field(ev, "tag").Str() == "g:trkpt" {
 			n := field(ev, "node")
-			lat, err := attrFn(noCtx, []interpreter.Value{n, str("lat")})
+			lat, err := attrFn(noCtx, []runtime.Value{n, str("lat")})
 			if err != nil {
 				t.Fatal(err)
 			}
-			ns, _ := namespaceFn(noCtx, []interpreter.Value{n})
+			ns, _ := namespaceFn(noCtx, []runtime.Value{n})
 			line += " lat=" + lat.Str() + " ns=" + ns.Str()
 		}
 		got = append(got, line)
@@ -429,28 +430,28 @@ func TestReaderBuiltins(t *testing.T) {
 	if strings.Join(got, "|") != want {
 		t.Errorf("events:\n got %s\nwant %s", strings.Join(got, "|"), want)
 	}
-	if _, err := fn("close")(noCtx, []interpreter.Value{r}); err != nil {
+	if _, err := fn("close")(noCtx, []runtime.Value{r}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := fn("close")(noCtx, []interpreter.Value{r}); err != nil {
+	if _, err := fn("close")(noCtx, []runtime.Value{r}); err != nil {
 		t.Errorf("second close: %v", err)
 	}
 	// Kind "closed" (a KindedError; the Jennifer-level kind is checked by
 	// the example program).
-	if _, err := fn("next")(noCtx, []interpreter.Value{r}); err == nil || !strings.Contains(err.Error(), "is not open") {
+	if _, err := fn("next")(noCtx, []runtime.Value{r}); err == nil || !strings.Contains(err.Error(), "is not open") {
 		t.Errorf("next after close: %v", err)
 	}
 
 	// nextElement: a local-name step, and a prefix map.
 	doc := str(`<g:gpx xmlns:g="urn:gpx"><g:trkpt lat="1"/><g:wpt/><g:trkpt lat="2"/></g:gpx>`)
-	for _, args := range [][]interpreter.Value{{str("*:trkpt")}, {str("k:trkpt"), nsMap("k", "urn:gpx")}} {
-		r, err := fn("reader")(noCtx, []interpreter.Value{doc})
+	for _, args := range [][]runtime.Value{{str("*:trkpt")}, {str("k:trkpt"), nsMap("k", "urn:gpx")}} {
+		r, err := fn("reader")(noCtx, []runtime.Value{doc})
 		if err != nil {
 			t.Fatal(err)
 		}
 		var lats []string
 		for {
-			ev, err := fn("nextElement")(noCtx, append([]interpreter.Value{r}, args...))
+			ev, err := fn("nextElement")(noCtx, append([]runtime.Value{r}, args...))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -460,33 +461,33 @@ func TestReaderBuiltins(t *testing.T) {
 			if k := field(ev, "kind").Str(); k != "element" {
 				t.Fatalf("kind %q", k)
 			}
-			lat, _ := attrFn(noCtx, []interpreter.Value{field(ev, "node"), str("lat")})
+			lat, _ := attrFn(noCtx, []runtime.Value{field(ev, "node"), str("lat")})
 			lats = append(lats, lat.Str())
 		}
 		if strings.Join(lats, ",") != "1,2" {
 			t.Errorf("%v: lats %v", args, lats)
 		}
-		_, _ = fn("close")(noCtx, []interpreter.Value{r})
+		_, _ = fn("close")(noCtx, []runtime.Value{r})
 	}
 
 	// Argument and input errors.
-	r, _ = fn("reader")(noCtx, []interpreter.Value{doc})
-	defer func() { _, _ = fn("close")(noCtx, []interpreter.Value{r}) }()
+	r, _ = fn("reader")(noCtx, []runtime.Value{doc})
+	defer func() { _, _ = fn("close")(noCtx, []runtime.Value{r}) }()
 	for _, bad := range []string{"a/b", "a[1]", "/a", ""} {
-		if _, err := fn("nextElement")(noCtx, []interpreter.Value{r, str(bad)}); err == nil || dataerr.KindOf(err) != "" {
+		if _, err := fn("nextElement")(noCtx, []runtime.Value{r, str(bad)}); err == nil || dataerr.KindOf(err) != "" {
 			t.Errorf("nextElement %q: %v, want a runtime error", bad, err)
 		}
 	}
-	if _, err := fn("reader")(noCtx, []interpreter.Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := fn("reader")(noCtx, []runtime.Value{runtime.IntVal(1)}); err == nil {
 		t.Error("reader(1): no error")
 	}
-	if _, err := fn("reader")(noCtx, []interpreter.Value{str("<a>\xff</a>")}); dataerr.KindOf(err) != "xml" {
+	if _, err := fn("reader")(noCtx, []runtime.Value{str("<a>\xff</a>")}); dataerr.KindOf(err) != "xml" {
 		t.Errorf("reader on bad UTF-8: %v, want kind xml", err)
 	}
-	bad, _ := fn("reader")(noCtx, []interpreter.Value{str("<a></b>")})
-	defer func() { _, _ = fn("close")(noCtx, []interpreter.Value{bad}) }()
-	_, _ = fn("next")(noCtx, []interpreter.Value{bad})
-	_, err = fn("next")(noCtx, []interpreter.Value{bad})
+	bad, _ := fn("reader")(noCtx, []runtime.Value{str("<a></b>")})
+	defer func() { _, _ = fn("close")(noCtx, []runtime.Value{bad}) }()
+	_, _ = fn("next")(noCtx, []runtime.Value{bad})
+	_, err = fn("next")(noCtx, []runtime.Value{bad})
 	if dataerr.KindOf(err) != "xml" || !strings.HasPrefix(err.Error(), "xml.next: closing tag </b> does not match <a> at line 1") {
 		t.Errorf("mismatched: %v", err)
 	}
@@ -498,23 +499,23 @@ func TestReaderRegistryCap(t *testing.T) {
 	Install(in)
 	readerB := in.LookupNamespacedBuiltin("xml", "reader")
 	closeB := in.LookupNamespacedBuiltin("xml", "close")
-	var open []interpreter.Value
+	var open []runtime.Value
 	defer func() {
 		for _, r := range open {
-			_, _ = closeB(noCtx, []interpreter.Value{r})
+			_, _ = closeB(noCtx, []runtime.Value{r})
 		}
 	}()
 	readersMu.Lock()
 	live := len(readers)
 	readersMu.Unlock()
 	for range maxOpenReaders - live {
-		r, err := readerB(noCtx, []interpreter.Value{interpreter.StringVal("<a/>")})
+		r, err := readerB(noCtx, []runtime.Value{runtime.StringVal("<a/>")})
 		if err != nil {
 			t.Fatal(err)
 		}
 		open = append(open, r)
 	}
-	if _, err := readerB(noCtx, []interpreter.Value{interpreter.StringVal("<a/>")}); dataerr.KindOf(err) != "limit" {
+	if _, err := readerB(noCtx, []runtime.Value{runtime.StringVal("<a/>")}); dataerr.KindOf(err) != "limit" {
 		t.Errorf("reader past the cap: %v, want kind limit", err)
 	}
 }

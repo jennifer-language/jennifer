@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A float encodes the way JavaScript and Go's encoding/json print it: plain
@@ -35,12 +35,12 @@ func TestEncodeFloatForm(t *testing.T) {
 		{-3, "-3.0"},
 	}
 	for _, c := range cases {
-		got := enc(t, interpreter.FloatVal(c.f))
+		got := enc(t, runtime.FloatVal(c.f))
 		if got != c.want {
 			t.Errorf("encode(%v) = %s, want %s", c.f, got, c.want)
 			continue
 		}
-		back, err := decodeFn([]interpreter.Value{interpreter.StringVal(got)})
+		back, err := decodeFn([]runtime.Value{runtime.StringVal(got)})
 		if err != nil {
 			t.Errorf("decode(%s): %v", got, err)
 			continue
@@ -60,7 +60,7 @@ func TestEncodeStringEveryASCIIByte(t *testing.T) {
 	}
 	sb.WriteString("é漢字😀\u2028x\u2029")
 	s := sb.String()
-	out := enc(t, interpreter.StringVal(s))
+	out := enc(t, runtime.StringVal(s))
 	u := `\` + "u" // built up so no tool rewrites a literal escape
 	for _, want := range []string{u + "0000", u + "001f", `\n`, `\"`, `\\`, u + "003c", u + "003e", u + "0026", u + "2028", u + "2029", "é漢字😀"} {
 		if !strings.Contains(out, want) {
@@ -72,7 +72,7 @@ func TestEncodeStringEveryASCIIByte(t *testing.T) {
 			t.Fatalf("raw control byte %#x at %d in %q", out[i], i, out)
 		}
 	}
-	back, err := decodeFn([]interpreter.Value{interpreter.StringVal(out)})
+	back, err := decodeFn([]runtime.Value{runtime.StringVal(out)})
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
@@ -96,7 +96,7 @@ func TestDecodeEscapedStrings(t *testing.T) {
 		`"\/\b\f\r"`:                   "/\b\f\r",
 	}
 	for in, want := range cases {
-		n, err := decodeFn([]interpreter.Value{interpreter.StringVal(in)})
+		n, err := decodeFn([]runtime.Value{runtime.StringVal(in)})
 		if err != nil {
 			t.Errorf("decode(%s): %v", in, err)
 			continue
@@ -106,7 +106,7 @@ func TestDecodeEscapedStrings(t *testing.T) {
 		}
 	}
 	for _, bad := range []string{"\"a\\nb\x01\"", `"a\nb`, `"a\`, `"\x"`} {
-		if _, err := decodeFn([]interpreter.Value{interpreter.StringVal(bad)}); err == nil {
+		if _, err := decodeFn([]runtime.Value{runtime.StringVal(bad)}); err == nil {
 			t.Errorf("decode(%q): expected an error", bad)
 		}
 	}
@@ -115,7 +115,7 @@ func TestDecodeEscapedStrings(t *testing.T) {
 // An unexpected non-ASCII character is named as the character, not as its
 // first byte read as Latin-1.
 func TestDecodeErrorNamesTheCharacter(t *testing.T) {
-	_, err := decodeFn([]interpreter.Value{interpreter.StringVal("é")})
+	_, err := decodeFn([]runtime.Value{runtime.StringVal("é")})
 	if err == nil || !strings.Contains(err.Error(), `"é"`) {
 		t.Errorf("error = %v, want it to name \"é\"", err)
 	}
@@ -126,11 +126,11 @@ func TestDecodeErrorNamesTheCharacter(t *testing.T) {
 func TestPointerRejectsBadTilde(t *testing.T) {
 	d := doc(t, `{"a~2": 1, "b~": 2, "~1x": 3}`)
 	for _, p := range []string{"/a~2", "/b~", "/~"} {
-		if _, err := asIntFn(interpreter.BuiltinCtx{}, []interpreter.Value{d, ptr(p)}); err == nil ||
+		if _, err := asIntFn(runtime.BuiltinCtx{}, []runtime.Value{d, ptr(p)}); err == nil ||
 			!strings.Contains(err.Error(), "must be followed by 0 or 1") {
 			t.Errorf("asInt(%s): err = %v, want a tilde error", p, err)
 		}
-		if _, err := hasFn(interpreter.BuiltinCtx{}, []interpreter.Value{d, ptr(p)}); err == nil {
+		if _, err := hasFn(runtime.BuiltinCtx{}, []runtime.Value{d, ptr(p)}); err == nil {
 			t.Errorf("has(%s): want a malformed-pointer error", p)
 		}
 	}
@@ -143,16 +143,16 @@ func TestPointerRejectsBadTilde(t *testing.T) {
 // An enum stored with set / list / map takes the form json.encode gives it,
 // so building a document and encoding a value agree.
 func TestWritesAcceptEnums(t *testing.T) {
-	payload := interpreter.EnumVal("", "", "Shape", "Circle", []interpreter.StructField{
-		{Name: "r", Value: interpreter.FloatVal(2.5)},
+	payload := runtime.EnumVal("", "", "Shape", "Circle", []runtime.StructField{
+		{Name: "r", Value: runtime.FloatVal(2.5)},
 	})
-	bare := interpreter.EnumVal("", "", "Shape", "Empty", nil)
+	bare := runtime.EnumVal("", "", "Shape", "Empty", nil)
 	v := call(t, setFn, call(t, mapFn), ptr("/s"), payload)
 	v = call(t, setFn, v, ptr("/e"), bare)
 	if got := jstr(t, v); got != `{"s":{"Circle":{"r":2.5}},"e":"Empty"}` {
 		t.Errorf("set enums = %s", got)
 	}
-	list := interpreter.ListVal(parser.Type{}, []interpreter.Value{payload, bare})
+	list := runtime.ListVal(parser.Type{}, []runtime.Value{payload, bare})
 	if got, want := jstr(t, call(t, listFn, list)), enc(t, list); got != want {
 		t.Errorf("json.list(enums) = %s, json.encode = %s", got, want)
 	}

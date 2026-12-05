@@ -23,19 +23,19 @@ import (
 	"fmt"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`xml.`) and the `use` name.
 const LibraryName = "xml"
 
-func sv(s string) interpreter.Value { return interpreter.StringVal(s) }
+func sv(s string) runtime.Value { return runtime.StringVal(s) }
 
 // own copies a string out of the tree: names and plain text are slices of the
 // whole input, which a short value kept by the program must not hold alive.
-func own(s string) interpreter.Value { return interpreter.StringVal(strings.Clone(s)) }
+func own(s string) runtime.Value { return runtime.StringVal(strings.Clone(s)) }
 
 // elementChildren returns just the element (non-text) children of n.
 func elementChildren(n node) []node {
@@ -53,7 +53,7 @@ func elementChildren(n node) []node {
 
 // ---- argument plumbing ----
 
-func takeNode(fn string, v interpreter.Value) (node, error) {
+func takeNode(fn string, v runtime.Value) (node, error) {
 	n, ok := asNode(v)
 	if !ok {
 		return node{}, fmt.Errorf("%s: argument must be an xml.Value, got %s", fn, v.Kind)
@@ -209,7 +209,7 @@ func resolvePath(start node, steps []pathStep) []node {
 
 // nodeAndPath is the (xml.Value, path[, ns]) shape shared by the path
 // accessors; ns is a `map of string to string` from prefix to namespace URI.
-func nodeAndPath(fn string, args []interpreter.Value) ([]pathStep, node, error) {
+func nodeAndPath(fn string, args []runtime.Value) ([]pathStep, node, error) {
 	if len(args) != 2 && len(args) != 3 {
 		return nil, node{}, fmt.Errorf("%s expects 2 or 3 arguments (xml.Value, path[, ns]), got %d", fn, len(args))
 	}
@@ -217,7 +217,7 @@ func nodeAndPath(fn string, args []interpreter.Value) ([]pathStep, node, error) 
 	if err != nil {
 		return nil, node{}, err
 	}
-	if args[1].Kind != interpreter.KindString {
+	if args[1].Kind != runtime.KindString {
 		return nil, node{}, fmt.Errorf("%s: path must be string, got %s", fn, args[1].Kind)
 	}
 	steps, err := parsePath(fn, args[1].Str())
@@ -237,13 +237,13 @@ func nodeAndPath(fn string, args []interpreter.Value) ([]pathStep, node, error) 
 }
 
 // prefixMap reads a `map of string to string` (prefix -> namespace URI).
-func prefixMap(fn string, v interpreter.Value) (map[string]string, error) {
-	if v.Kind != interpreter.KindMap {
+func prefixMap(fn string, v runtime.Value) (map[string]string, error) {
+	if v.Kind != runtime.KindMap {
 		return nil, fmt.Errorf("%s: namespace map must be a map of string to string, got %s", fn, v.Kind)
 	}
 	ns := make(map[string]string, len(v.Map()))
 	for _, e := range v.Map() {
-		if e.Key.Kind != interpreter.KindString || e.Value.Kind != interpreter.KindString {
+		if e.Key.Kind != runtime.KindString || e.Value.Kind != runtime.KindString {
 			return nil, fmt.Errorf("%s: namespace map must be a map of string to string", fn)
 		}
 		ns[e.Key.Str()] = e.Value.Str()
@@ -254,41 +254,41 @@ func prefixMap(fn string, v interpreter.Value) (map[string]string, error) {
 // ---- read accessors ----
 
 // typeOfFn: xml.typeOf(node) -> "element" | "text".
-func typeOfFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func typeOfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("xml.typeOf expects 1 argument (xml.Value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.typeOf expects 1 argument (xml.Value), got %d", len(args))
 	}
 	n, err := takeNode("xml.typeOf", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return sv(n.kindName()), nil
 }
 
 // tagFn: xml.tag(node) -> the element's tag name.
-func tagFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tagFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("xml.tag expects 1 argument (xml.Value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.tag expects 1 argument (xml.Value), got %d", len(args))
 	}
 	n, err := takeNode("xml.tag", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := requireElement("xml.tag", n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return own(n.el.name), nil
 }
 
 // textFn: xml.text(node) -> the concatenated character data (an element's
 // direct text children, or a text node's own string).
-func textFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func textFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("xml.text expects 1 argument (xml.Value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.text expects 1 argument (xml.Value), got %d", len(args))
 	}
 	n, err := takeNode("xml.text", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.el == nil {
 		return own(n.text), nil
@@ -303,28 +303,28 @@ func textFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 }
 
 // attrFn: xml.attr(node, name) -> the attribute's value; errors if absent.
-func attrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func attrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, name, err := nodeAndName("xml.attr", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if v, ok := n.el.attr(name); ok {
 		return own(v), nil
 	}
-	return interpreter.Null(), fmt.Errorf("xml.attr: no attribute %q", name)
+	return runtime.Null(), fmt.Errorf("xml.attr: no attribute %q", name)
 }
 
 // hasAttrFn: xml.hasAttr(node, name) -> bool.
-func hasAttrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hasAttrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, name, err := nodeAndName("xml.hasAttr", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, ok := n.el.attr(name)
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }
 
-func nodeAndName(fn string, args []interpreter.Value) (node, string, error) {
+func nodeAndName(fn string, args []runtime.Value) (node, string, error) {
 	if len(args) != 2 {
 		return node{}, "", fmt.Errorf("%s expects 2 arguments (xml.Value, name), got %d", fn, len(args))
 	}
@@ -332,7 +332,7 @@ func nodeAndName(fn string, args []interpreter.Value) (node, string, error) {
 	if err != nil {
 		return node{}, "", err
 	}
-	if args[1].Kind != interpreter.KindString {
+	if args[1].Kind != runtime.KindString {
 		return node{}, "", fmt.Errorf("%s: name must be string, got %s", fn, args[1].Kind)
 	}
 	if err := requireElement(fn, n); err != nil {
@@ -342,101 +342,101 @@ func nodeAndName(fn string, args []interpreter.Value) (node, string, error) {
 }
 
 // attrsFn: xml.attrs(node) -> list of string, the attribute names in order.
-func attrsFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func attrsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("xml.attrs expects 1 argument (xml.Value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.attrs expects 1 argument (xml.Value), got %d", len(args))
 	}
 	n, err := takeNode("xml.attrs", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := requireElement("xml.attrs", n); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	out := make([]interpreter.Value, len(n.el.attrs))
+	out := make([]runtime.Value, len(n.el.attrs))
 	for i, a := range n.el.attrs {
 		out[i] = own(a.name)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // childrenFn: xml.children(node) -> list of xml.Value, the element children.
-func childrenFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func childrenFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("xml.children expects 1 argument (xml.Value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("xml.children expects 1 argument (xml.Value), got %d", len(args))
 	}
 	n, err := takeNode("xml.children", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	kids := elementChildren(n)
-	out := make([]interpreter.Value, len(kids))
+	out := make([]runtime.Value, len(kids))
 	for i, k := range kids {
 		out[i] = wrap(k)
 	}
-	return interpreter.ListVal(valueType(), out), nil
+	return runtime.ListVal(valueType(), out), nil
 }
 
 // getFn: xml.get(node, path) -> the first element matching the path; errors if
 // none match. With path "" it returns the node itself.
-func getFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func getFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	steps, n, err := nodeAndPath("xml.get", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	matches := resolvePath(n, steps)
 	if len(matches) == 0 {
-		return interpreter.Null(), fmt.Errorf("xml.get: no element matches path %q", args[1].Str())
+		return runtime.Null(), fmt.Errorf("xml.get: no element matches path %q", args[1].Str())
 	}
 	return wrap(matches[0]), nil
 }
 
 // findAllFn: xml.findAll(node, path) -> list of xml.Value, every match.
-func findAllFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func findAllFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	steps, n, err := nodeAndPath("xml.findAll", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	matches := resolvePath(n, steps)
-	out := make([]interpreter.Value, len(matches))
+	out := make([]runtime.Value, len(matches))
 	for i, m := range matches {
 		out[i] = wrap(m)
 	}
-	return interpreter.ListVal(valueType(), out), nil
+	return runtime.ListVal(valueType(), out), nil
 }
 
 // hasFn: xml.has(node, path) -> bool. A malformed path errors; a well-formed
 // path with no match is a plain false.
-func hasFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hasFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	steps, n, err := nodeAndPath("xml.has", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(len(resolvePath(n, steps)) > 0), nil
+	return runtime.BoolVal(len(resolvePath(n, steps)) > 0), nil
 }
 
 // ---- namespaces ----
 
 // localNameFn: xml.localName(node) -> the element's name without its prefix.
-func localNameFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func localNameFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, err := oneElement("xml.localName", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return own(n.el.localName()), nil
 }
 
 // namespaceFn: xml.namespace(node) -> the element's namespace URI ("" for none,
 // and for an element built with xml.element).
-func namespaceFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func namespaceFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, err := oneElement("xml.namespace", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return own(n.el.ns), nil
 }
 
-func oneElement(fn string, args []interpreter.Value) (node, error) {
+func oneElement(fn string, args []runtime.Value) (node, error) {
 	if len(args) != 1 {
 		return node{}, fmt.Errorf("%s expects 1 argument (xml.Value), got %d", fn, len(args))
 	}
@@ -450,14 +450,14 @@ func oneElement(fn string, args []interpreter.Value) (node, error) {
 // lookupPrefixFn: xml.lookupPrefix(node, prefix) -> the namespace URI bound to
 // prefix at the element ("" for an undeclared default namespace); errors when
 // a non-empty prefix is not bound there.
-func lookupPrefixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func lookupPrefixFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, prefix, err := nodeAndName("xml.lookupPrefix", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	uri, ok := n.el.scope.lookup(prefix)
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("xml.lookupPrefix: prefix %q is not bound at <%s>", prefix, n.el.name)
+		return runtime.Null(), fmt.Errorf("xml.lookupPrefix: prefix %q is not bound at <%s>", prefix, n.el.name)
 	}
 	return own(uri), nil
 }
@@ -480,7 +480,7 @@ func (e *element) findNS(uri, local string) (attr, bool) {
 	return attr{}, false
 }
 
-func nodeURILocal(fn string, args []interpreter.Value) (node, string, string, error) {
+func nodeURILocal(fn string, args []runtime.Value) (node, string, string, error) {
 	if len(args) != 3 {
 		return node{}, "", "", fmt.Errorf("%s expects 3 arguments (xml.Value, uri, local), got %d", fn, len(args))
 	}
@@ -488,7 +488,7 @@ func nodeURILocal(fn string, args []interpreter.Value) (node, string, string, er
 	if err != nil {
 		return node{}, "", "", err
 	}
-	if args[1].Kind != interpreter.KindString || args[2].Kind != interpreter.KindString {
+	if args[1].Kind != runtime.KindString || args[2].Kind != runtime.KindString {
 		return node{}, "", "", fmt.Errorf("%s: uri and local name must be strings", fn)
 	}
 	if err := requireElement(fn, n); err != nil {
@@ -499,23 +499,23 @@ func nodeURILocal(fn string, args []interpreter.Value) (node, string, string, er
 
 // attrNSFn: xml.attrNS(node, uri, local) -> the value of the attribute named
 // (uri, local); errors if absent.
-func attrNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func attrNSFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, uri, local, err := nodeURILocal("xml.attrNS", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if a, ok := n.el.findNS(uri, local); ok {
 		return own(a.value), nil
 	}
-	return interpreter.Null(), fmt.Errorf("xml.attrNS: no attribute {%s}%s", uri, local)
+	return runtime.Null(), fmt.Errorf("xml.attrNS: no attribute {%s}%s", uri, local)
 }
 
 // hasAttrNSFn: xml.hasAttrNS(node, uri, local) -> bool.
-func hasAttrNSFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hasAttrNSFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	n, uri, local, err := nodeURILocal("xml.hasAttrNS", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, ok := n.el.findNS(uri, local)
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }

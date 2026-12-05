@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // These tests call the builtins directly, so an aliased result shows even
@@ -20,16 +20,16 @@ import (
 // RegisterNamespacedOwned is stored by a binding site without a copy (M30.6),
 // so each must be covered here.
 
-func bv(b []byte) Value { return interpreter.BytesVal(b) }
-func iv(n int64) Value  { return interpreter.IntVal(n) }
-func sv(s string) Value { return interpreter.StringVal(s) }
+func bv(b []byte) Value { return runtime.BytesVal(b) }
+func iv(n int64) Value  { return runtime.IntVal(n) }
+func sv(s string) Value { return runtime.StringVal(s) }
 func listOf(vs []Value) Value {
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeBytes), vs)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), vs)
 }
 
-func call(t *testing.T, fn interpreter.Builtin, args ...Value) Value {
+func call(t *testing.T, fn runtime.Builtin, args ...Value) Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -71,7 +71,7 @@ func TestResultsDoNotAlias(t *testing.T) {
 	check("concat empty b")
 	scribble(call(t, concatFn, bv(empty), bv(src)).Bytes())
 	check("concat empty a")
-	for _, fn := range []interpreter.Builtin{bitXorFn, bitAndFn, bitOrFn} {
+	for _, fn := range []runtime.Builtin{bitXorFn, bitAndFn, bitOrFn} {
 		scribble(call(t, fn, bv(src), bv(key)).Bytes())
 		check("bitwise equal-length key")
 		scribble(call(t, fn, bv(src[:3]), bv(key)).Bytes())
@@ -79,16 +79,16 @@ func TestResultsDoNotAlias(t *testing.T) {
 	}
 	scribble(call(t, bitNotFn, bv(src)).Bytes())
 	check("bitNot")
-	for _, fn := range []interpreter.Builtin{readIntsFn, readFloatsFn} {
+	for _, fn := range []runtime.Builtin{readIntsFn, readFloatsFn} {
 		call(t, fn, sv("le"), bv(make([]byte, 8)), iv(0), iv(1), iv(8))
 	}
-	for _, fn := range []interpreter.Builtin{setIntFn, setUintFn} {
+	for _, fn := range []runtime.Builtin{setIntFn, setUintFn} {
 		scribble(call(t, fn, sv("le"), bv(src), iv(0), iv(1), iv(1)).Bytes())
 		check("setInt / setUint")
 	}
-	scribble(call(t, setFloatFn, sv("le"), bv(src), iv(0), interpreter.FloatVal(1), iv(4)).Bytes())
+	scribble(call(t, setFloatFn, sv("le"), bv(src), iv(0), runtime.FloatVal(1), iv(4)).Bytes())
 	check("setFloat")
-	ints := interpreter.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{iv(1), iv(2)})
+	ints := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{iv(1), iv(2)})
 	scribble(call(t, fromIntsFn, sv("le"), ints, iv(1)).Bytes())
 	if ints.List()[0].Int() != 1 || ints.List()[1].Int() != 2 {
 		t.Fatalf("fromInts: result aliased its input list")
@@ -99,10 +99,10 @@ func TestResultsDoNotAlias(t *testing.T) {
 		"fromInt":  func() Value { return call(t, fromIntFn, sv("le"), iv(7), iv(4)) },
 		"fromUint": func() Value { return call(t, fromUintFn, sv("le"), iv(7), iv(4)) },
 		"fromFloat": func() Value {
-			return call(t, fromFloatFn, sv("le"), interpreter.FloatVal(1), iv(8))
+			return call(t, fromFloatFn, sv("le"), runtime.FloatVal(1), iv(8))
 		},
 		"fromFloats": func() Value {
-			return call(t, fromFloatsFn, sv("le"), interpreter.ListVal(parser.PrimitiveType(parser.TypeFloat), []Value{interpreter.FloatVal(1)}), iv(8))
+			return call(t, fromFloatsFn, sv("le"), runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), []Value{runtime.FloatVal(1)}), iv(8))
 		},
 	} {
 		a, b := fn(), fn()
@@ -122,7 +122,7 @@ func TestJoinLimit(t *testing.T) {
 		parts[i] = bv(nil)
 	}
 	start := time.Now()
-	_, err := joinFn(interpreter.BuiltinCtx{}, []Value{listOf(parts), bv(sep)})
+	_, err := joinFn(runtime.BuiltinCtx{}, []Value{listOf(parts), bv(sep)})
 	if err == nil || !strings.Contains(err.Error(), "exceeds the") {
 		t.Fatalf("got %v, want a size-limit error", err)
 	}
@@ -131,7 +131,7 @@ func TestJoinLimit(t *testing.T) {
 	}
 	// Parts alone past the limit.
 	big := bv(make([]byte, maxMakeBytes/2+1))
-	_, err = joinFn(interpreter.BuiltinCtx{}, []Value{listOf([]Value{big, big})})
+	_, err = joinFn(runtime.BuiltinCtx{}, []Value{listOf([]Value{big, big})})
 	if err == nil || !strings.Contains(err.Error(), "exceeds the") {
 		t.Fatalf("got %v, want a size-limit error", err)
 	}
@@ -149,7 +149,7 @@ func TestJoinLimit(t *testing.T) {
 func TestElementLimit(t *testing.T) {
 	parts := limits.MaxSplitParts
 	seps := bytes.Repeat([]byte{','}, parts) // parts separators: parts + 1 parts
-	_, err := splitFn(interpreter.BuiltinCtx{}, []Value{bv(seps), bv([]byte{','})})
+	_, err := splitFn(runtime.BuiltinCtx{}, []Value{bv(seps), bv([]byte{','})})
 	if err == nil || !strings.Contains(err.Error(), "the limit of") {
 		t.Fatalf("split: got %v, want an element-limit error", err)
 	}
@@ -160,10 +160,10 @@ func TestElementLimit(t *testing.T) {
 	buf := make([]byte, 8*(n+1))
 	for _, c := range []struct {
 		name string
-		fn   interpreter.Builtin
+		fn   runtime.Builtin
 		size int64
 	}{{"readInts", readIntsFn, 1}, {"readFloats", readFloatsFn, 8}} {
-		_, err := c.fn(interpreter.BuiltinCtx{}, []Value{sv("le"), bv(buf), iv(0), iv(int64(n) + 1), iv(c.size)})
+		_, err := c.fn(runtime.BuiltinCtx{}, []Value{sv("le"), bv(buf), iv(0), iv(int64(n) + 1), iv(c.size)})
 		if err == nil || !strings.Contains(err.Error(), "the limit of") {
 			t.Fatalf("%s: got %v, want an element-limit error", c.name, err)
 		}
@@ -196,7 +196,7 @@ func TestBulkSpanOverflow(t *testing.T) {
 // reference across key lengths around the block boundaries.
 func TestBitwiseKeyBlocks(t *testing.T) {
 	ops := []struct {
-		fn  interpreter.Builtin
+		fn  runtime.Builtin
 		ref func(a, b byte) byte
 	}{
 		{bitXorFn, func(a, b byte) byte { return a ^ b }},
@@ -243,7 +243,7 @@ func TestMakeFill(t *testing.T) {
 // infinities throw, -0 keeps its sign, subnormals decode.
 func TestReadFloatEdgePatterns(t *testing.T) {
 	read := func(b []byte, size int64, order string) (float64, error) {
-		v, err := readFloatFn(interpreter.BuiltinCtx{}, []Value{sv(order), bv(b), iv(0), iv(size)})
+		v, err := readFloatFn(runtime.BuiltinCtx{}, []Value{sv(order), bv(b), iv(0), iv(size)})
 		return v.Float(), err
 	}
 	for _, c := range []struct {

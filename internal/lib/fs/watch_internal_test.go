@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestDiffSnap(t *testing.T) {
@@ -120,7 +120,7 @@ func TestWatchBuiltinSurface(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	v, err := watchWithFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(dir), watchOpts(20)})
+	v, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(20)})
 	if err != nil {
 		t.Fatalf("fs.watchWith: %v", err)
 	}
@@ -135,7 +135,7 @@ func TestWatchBuiltinSurface(t *testing.T) {
 	}
 	has := false
 	for i := 0; i < 200 && !has; i++ {
-		hv, herr := watchHasEventFn(interpreter.BuiltinCtx{}, []Value{v})
+		hv, herr := watchHasEventFn(runtime.BuiltinCtx{}, []Value{v})
 		if herr != nil {
 			t.Fatal(herr)
 		}
@@ -147,19 +147,19 @@ func TestWatchBuiltinSurface(t *testing.T) {
 		t.Fatal("fs.hasEvent never became true after a change")
 	}
 
-	ev, err := watchNextFn(interpreter.BuiltinCtx{}, []Value{v})
+	ev, err := watchNextFn(runtime.BuiltinCtx{}, []Value{v})
 	if err != nil {
 		t.Fatalf("fs.next: %v", err)
 	}
-	if ev.Kind != interpreter.KindStruct || ev.StructName() != "Event" {
+	if ev.Kind != runtime.KindStruct || ev.StructName() != "Event" {
 		t.Fatalf("fs.next did not return an fs.Event: %+v", ev)
 	}
 
 	// fs.close stops it (polymorphic), and fs.next then errors rather than blocks.
-	if _, err := closeFn(interpreter.BuiltinCtx{}, []Value{v}); err != nil {
+	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{v}); err != nil {
 		t.Fatalf("fs.close(watcher): %v", err)
 	}
-	if _, err := watchNextFn(interpreter.BuiltinCtx{}, []Value{v}); err == nil {
+	if _, err := watchNextFn(runtime.BuiltinCtx{}, []Value{v}); err == nil {
 		t.Error("fs.next on a closed watcher should error, not block")
 	}
 }
@@ -171,8 +171,8 @@ func TestWatchRefusesInterval(t *testing.T) {
 	watchMu.Lock()
 	before := len(watchers)
 	watchMu.Unlock()
-	_, err := watchFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal(dir), interpreter.IntVal(50),
+	_, err := watchFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal(dir), runtime.IntVal(50),
 	})
 	if err == nil || !strings.Contains(err.Error(), "fs.watchWith(path, fs.WatchOptions{intervalMs: ...})") {
 		t.Fatalf("err = %v, want the fs.watchWith hint", err)

@@ -10,6 +10,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestNormalizeLocale: the one rule load, setLocale and formatNumber share.
@@ -46,7 +47,7 @@ func TestSetLocaleNormalizesAndRefusesUnknown(t *testing.T) {
 	mustLoad(t, c, "EN", catalog("k", "en"))
 	mustLoad(t, c, "de_at", catalog("k", "de-AT"))
 	set := func(tag string) error {
-		_, err := c.setLocaleFn(noCtx, []interpreter.Value{interpreter.StringVal(tag)})
+		_, err := c.setLocaleFn(noCtx, []runtime.Value{runtime.StringVal(tag)})
 		return err
 	}
 	if err := set("DE-at"); err != nil {
@@ -55,7 +56,7 @@ func TestSetLocaleNormalizesAndRefusesUnknown(t *testing.T) {
 	if lv, _ := c.localeFn(noCtx, nil); lv.Str() != "de-AT" {
 		t.Errorf("locale = %q, want de-AT", lv.Str())
 	}
-	if got := tr(t, c, interpreter.StringVal("k")); got != "de-AT" {
+	if got := tr(t, c, runtime.StringVal("k")); got != "de-AT" {
 		t.Errorf("tr = %q, want de-AT", got)
 	}
 	if err := set("en_GB"); err != nil {

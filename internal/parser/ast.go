@@ -887,7 +887,7 @@ type StructLit struct {
 	Bare   bool // true for the payload-less enum form written with no braces (`Shape.Empty`); Fields is nil. Distinguishes it from an empty struct literal `Foo{}` only for diagnostics.
 	Fields []StructLitField
 	// Ident is the interpreter's memo of the type identity this literal last
-	// built (an *interpreter.Identity); the parser leaves it empty. Atomic:
+	// built (an *runtime.Identity); the parser leaves it empty. Atomic:
 	// tasks may evaluate one literal at once.
 	Ident atomic.Value
 }

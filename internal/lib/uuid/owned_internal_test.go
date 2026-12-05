@@ -6,15 +6,15 @@ package uuidlib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every builtin Install registers with
 // RegisterNamespacedOwned.
 func TestOwnedResults(t *testing.T) {
-	s := interpreter.StringVal("0190a6c4-8a2e-7b3c-9d4e-5f6a7b8c9d0e")
+	s := runtime.StringVal("0190a6c4-8a2e-7b3c-9d4e-5f6a7b8c9d0e")
 	ownedtest.Check(t, "parse", ownedtest.Func(t, parseFn, s), s)
-	nilID := interpreter.StringVal(NIL)
+	nilID := runtime.StringVal(NIL)
 	ownedtest.Check(t, "parse NIL", ownedtest.Func(t, parseFn, nilID), nilID)
 }

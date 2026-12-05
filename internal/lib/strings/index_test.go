@@ -8,8 +8,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestIndexNoWrap: an index past 2^32 is an error on every build. Before the
@@ -20,9 +20,9 @@ func TestIndexNoWrap(t *testing.T) {
 	in := newLib(t)
 	cases := []struct {
 		fn   string
-		args []interpreter.Value
+		args []runtime.Value
 	}{
-		{"indexOf", []interpreter.Value{sv("abcabc"), sv("a"), iv(1<<32 + 1)}},
+		{"indexOf", []runtime.Value{sv("abcabc"), sv("a"), iv(1<<32 + 1)}},
 	}
 	for i, c := range cases {
 		if v, err := rawFn(in, c.fn, c.args...); err == nil {
@@ -79,7 +79,7 @@ func TestIndexOfMidRuneHitKeepsCursor(t *testing.T) {
 	}
 	at := int(callFn(t, in, "indexOf", sv(s), sv("\xa9"), iv(100)).Int())
 	for r := at; r < at+4; r++ {
-		if b, _ := interpreter.RuneOffset(s, r); b != walk(r) {
+		if b, _ := runtime.RuneOffset(s, r); b != walk(r) {
 			t.Fatalf("after the mid-rune hit at %d: RuneOffset(%d) = %d, want %d", at, r, b, walk(r))
 		}
 	}
@@ -107,15 +107,15 @@ func TestSplitCharsJoinCaps(t *testing.T) {
 	// 1026 empty parts joined with a 1 MiB separator: 1 GiB + 1 MiB of
 	// separators (the separator scales with the limit on tiny).
 	sep := strings.Repeat("x", limits.MaxStringBytes>>10)
-	parts := make([]interpreter.Value, 1026)
+	parts := make([]runtime.Value, 1026)
 	for i := range parts {
 		parts[i] = sv("")
 	}
-	list := interpreter.ListVal(stringListType, parts)
+	list := runtime.ListVal(stringListType, parts)
 	if _, err := rawFn(in, "join", list, sv(sep)); err == nil || !strings.Contains(err.Error(), "strings.join: result exceeds") {
 		t.Fatalf("join: %v", err)
 	}
-	if got := callFn(t, in, "join", interpreter.ListVal(stringListType, parts[:3]), sv("-")).Str(); got != "--" {
+	if got := callFn(t, in, "join", runtime.ListVal(stringListType, parts[:3]), sv("-")).Str(); got != "--" {
 		t.Fatalf("join: %q", got)
 	}
 }

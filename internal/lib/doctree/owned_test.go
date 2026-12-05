@@ -7,7 +7,7 @@ import (
 	"testing"
 	stdtime "time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults calls every builtin in ownedResults twice, overwrites the
@@ -39,8 +39,8 @@ func TestOwnedResults(t *testing.T) {
 			t.Fatalf("%s is not in ownedResults", c.name)
 		}
 		fn := lib.Builtin(c.name)
-		call := func() interpreter.Value {
-			v, err := fn(interpreter.BuiltinCtx{}, []interpreter.Value{doc, interpreter.StringVal(c.ptr)})
+		call := func() runtime.Value {
+			v, err := fn(runtime.BuiltinCtx{}, []runtime.Value{doc, runtime.StringVal(c.ptr)})
 			if err != nil {
 				t.Fatalf("%s: %v", c.name, err)
 			}
@@ -49,15 +49,15 @@ func TestOwnedResults(t *testing.T) {
 		first, second := call(), call()
 		want := second.Display()
 		switch first.Kind {
-		case interpreter.KindList:
+		case runtime.KindList:
 			for k := range first.List() {
-				first.List()[k] = interpreter.IntVal(-1)
+				first.List()[k] = runtime.IntVal(-1)
 			}
-		case interpreter.KindStruct:
+		case runtime.KindStruct:
 			for k := range first.Fields() {
-				first.Fields()[k].Value = interpreter.IntVal(-1)
+				first.Fields()[k].Value = runtime.IntVal(-1)
 			}
-		case interpreter.KindBytes:
+		case runtime.KindBytes:
 			for k := range first.Bytes() {
 				first.Bytes()[k] = 0xff
 			}

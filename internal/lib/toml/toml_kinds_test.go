@@ -10,6 +10,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: malformed input is kind "toml", a cap stays "limit", and misuse
@@ -18,14 +19,14 @@ import (
 func TestErrorKinds(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
-	str := interpreter.StringVal
-	callErr := func(name string, args ...interpreter.Value) func() error {
+	str := runtime.StringVal
+	callErr := func(name string, args ...runtime.Value) func() error {
 		return func() error {
-			_, err := in.LookupNamespacedBuiltin("toml", name)(interpreter.BuiltinCtx{}, args)
+			_, err := in.LookupNamespacedBuiltin("toml", name)(runtime.BuiltinCtx{}, args)
 			return err
 		}
 	}
-	doc, err := in.LookupNamespacedBuiltin("toml", "decode")(interpreter.BuiltinCtx{}, []interpreter.Value{str("a = \"x\"\n")})
+	doc, err := in.LookupNamespacedBuiltin("toml", "decode")(runtime.BuiltinCtx{}, []runtime.Value{str("a = \"x\"\n")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -43,8 +44,8 @@ func TestErrorKinds(t *testing.T) {
 		{"invalid UTF-8", callErr("decode", str("a = \"\xff\"\n")), "toml"},
 		{"redefined table", callErr("decode", str("[t]\n[t]\n")), "toml"},
 		{"depth cap", callErr("decode", str(deep)), "limit"},
-		{"not a string", callErr("decode", interpreter.IntVal(1)), ""},
-		{"encode non-table", callErr("encode", interpreter.IntVal(1)), ""},
+		{"not a string", callErr("decode", runtime.IntVal(1)), ""},
+		{"encode non-table", callErr("encode", runtime.IntVal(1)), ""},
 		{"accessor on another type", callErr("asInt", doc, str("/a")), ""},
 		{"missing key", callErr("get", doc, str("/b")), ""},
 	}

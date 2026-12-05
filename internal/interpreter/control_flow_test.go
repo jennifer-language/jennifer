@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // ---- break ----
@@ -289,7 +289,7 @@ func TestExitReturnsSignal(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected ExitSignal, got nil")
 	}
-	ex, ok := err.(*interpreter.ExitSignal)
+	ex, ok := err.(*runtime.ExitSignal)
 	if !ok {
 		t.Fatalf("expected *ExitSignal, got %T", err)
 	}
@@ -300,7 +300,7 @@ func TestExitReturnsSignal(t *testing.T) {
 
 func TestBareExitYieldsZero(t *testing.T) {
 	_, err := run(t, `exit;`)
-	ex, ok := err.(*interpreter.ExitSignal)
+	ex, ok := err.(*runtime.ExitSignal)
 	if !ok {
 		t.Fatalf("expected *ExitSignal, got %T (%v)", err, err)
 	}
@@ -325,7 +325,7 @@ io.printf("before ");
 wrap();
 io.printf("after ");
 `)
-	ex, ok := err.(*interpreter.ExitSignal)
+	ex, ok := err.(*runtime.ExitSignal)
 	if !ok {
 		t.Fatalf("expected *ExitSignal, got %T", err)
 	}

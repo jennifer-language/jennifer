@@ -7,9 +7,9 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // scalerModel is a fitted feature scaler: standardize (z-score) or min-max.
@@ -28,23 +28,23 @@ func (m *scalerModel) transformOne(x []float64) []float64 {
 	return out
 }
 
-func standardScalerFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func standardScalerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return fitScaler("standardScaler", args, true)
 }
-func minMaxScalerFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func minMaxScalerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return fitScaler("minMaxScaler", args, false)
 }
 
 // fitScaler computes per-feature center/scale. standard: (mean, stddev);
 // minmax: (min, max-min). A zero scale (a constant feature) is stored as 1 so
 // the transform maps it to 0 rather than dividing by zero.
-func fitScaler(name string, args []interpreter.Value, standard bool) (interpreter.Value, error) {
+func fitScaler(name string, args []runtime.Value, standard bool) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("ml.%s expects 1 argument (X), got %d", name, len(args))
+		return runtime.Null(), fmt.Errorf("ml.%s expects 1 argument (X), got %d", name, len(args))
 	}
 	x, err := matrix(name, args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	d := len(x[0])
 	center := make([]float64, d)
@@ -98,16 +98,16 @@ func cappedBinom(n, k int) int64 {
 // with replacement), with a leading bias column of 1 - the same shape as
 // scikit's PolynomialFeatures. It is stateless (the expansion depends only on
 // the column count and degree), so the same call applies to train and test.
-func polynomialFeaturesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func polynomialFeaturesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.polynomialFeatures expects 2 arguments (X, degree), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.polynomialFeatures expects 2 arguments (X, degree), got %d", len(args))
 	}
 	x, err := matrix("polynomialFeatures", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt || args[1].Int() < 1 || args[1].Int() > maxPolyDegree {
-		return interpreter.Null(), fmt.Errorf("ml.polynomialFeatures: degree must be in [1, %d]", maxPolyDegree)
+	if args[1].Kind != runtime.KindInt || args[1].Int() < 1 || args[1].Int() > maxPolyDegree {
+		return runtime.Null(), fmt.Errorf("ml.polynomialFeatures: degree must be in [1, %d]", maxPolyDegree)
 	}
 	degree := int(args[1].Int())
 	d := len(x[0])
@@ -117,10 +117,10 @@ func polynomialFeaturesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 	// cannot OOM under the column cap alone.
 	width := cappedBinom(d+degree, degree)
 	if width > maxPolyFeatures {
-		return interpreter.Null(), limits.Capf("ml.polynomialFeatures: %d features at degree %d exceed the %d output-column limit", d, degree, maxPolyFeatures)
+		return runtime.Null(), limits.Capf("ml.polynomialFeatures: %d features at degree %d exceed the %d output-column limit", d, degree, maxPolyFeatures)
 	}
 	if int64(len(x))*width > maxPolyCells {
-		return interpreter.Null(), limits.Capf("ml.polynomialFeatures: %d rows x %d columns exceed the %d output-cell limit", len(x), width, maxPolyCells)
+		return runtime.Null(), limits.Capf("ml.polynomialFeatures: %d rows x %d columns exceed the %d output-cell limit", len(x), width, maxPolyCells)
 	}
 	// Enumerate non-decreasing feature-index multisets of each size 1..degree.
 	var combos [][]int
@@ -147,7 +147,7 @@ func polynomialFeaturesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 				p *= row[f]
 			}
 			if !isFinite(p) {
-				return interpreter.Null(), fmt.Errorf("ml.polynomialFeatures: a product overflows to a non-finite value (feature magnitudes too large for degree %d)", degree)
+				return runtime.Null(), fmt.Errorf("ml.polynomialFeatures: a product overflows to a non-finite value (feature magnitudes too large for degree %d)", degree)
 			}
 			r[1+c] = p
 		}
@@ -158,24 +158,24 @@ func polynomialFeaturesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 
 // --- train/test split ---
 
-func trainTestSplitFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func trainTestSplitFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("ml.trainTestSplit expects 3 arguments (X, y, testFraction), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.trainTestSplit expects 3 arguments (X, y, testFraction), got %d", len(args))
 	}
 	x, err := matrix("trainTestSplit", args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	y, err := vector("trainTestSplit", args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(x) != len(y) {
-		return interpreter.Null(), fmt.Errorf("ml.trainTestSplit: X has %d rows but y has %d labels", len(x), len(y))
+		return runtime.Null(), fmt.Errorf("ml.trainTestSplit: X has %d rows but y has %d labels", len(x), len(y))
 	}
 	frac, ok := args[2].AsFloat()
 	if !ok || frac <= 0 || frac >= 1 {
-		return interpreter.Null(), fmt.Errorf("ml.trainTestSplit: testFraction must be in (0, 1)")
+		return runtime.Null(), fmt.Errorf("ml.trainTestSplit: testFraction must be in (0, 1)")
 	}
 	n := len(x)
 	perm := make([]int, n)
@@ -205,7 +205,7 @@ func trainTestSplitFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (inter
 	}
 	trX, trY := gather(trainIdx)
 	teX, teY := gather(testIdx)
-	return interpreter.NamespacedStructVal(LibraryName, "Split", []interpreter.StructField{
+	return runtime.NamespacedStructVal(LibraryName, "Split", []runtime.StructField{
 		{Name: "trainX", Value: floatMat(trX)},
 		{Name: "trainY", Value: floatVec(trY)},
 		{Name: "testX", Value: floatMat(teX)},
@@ -215,28 +215,28 @@ func trainTestSplitFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (inter
 
 // --- k-fold cross-validation index sets ---
 
-func kFoldFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func kFoldFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("ml.kFold expects 2 arguments (nSamples, k), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("ml.kFold expects 2 arguments (nSamples, k), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt || args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("ml.kFold: nSamples and k must be ints")
+	if args[0].Kind != runtime.KindInt || args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("ml.kFold: nSamples and k must be ints")
 	}
 	// Checked as int64 and narrowed only after the cap: on a 32-bit int,
 	// nSamples 1<<32 would truncate to 0 and fail the wrong check.
 	n64, k64 := args[0].Int(), args[1].Int()
 	if k64 < 2 || k64 > n64 {
-		return interpreter.Null(), fmt.Errorf("ml.kFold: k must be in [2, nSamples] (got k=%d, n=%d)", k64, n64)
+		return runtime.Null(), fmt.Errorf("ml.kFold: k must be in [2, nSamples] (got k=%d, n=%d)", k64, n64)
 	}
 	// kFold takes bare ints, so bound nSamples*k (the total index storage) to
 	// stop two small arguments from allocating a huge result.
 	if cells, ok := limits.MulInt64(n64, k64); !ok || cells > maxFoldWork {
-		return interpreter.Null(), limits.Capf("ml.kFold: nSamples*k exceeds the %d-index limit (got %d and %d)", maxFoldWork, n64, k64)
+		return runtime.Null(), limits.Capf("ml.kFold: nSamples*k exceeds the %d-index limit (got %d and %d)", maxFoldWork, n64, k64)
 	}
 	n, k := int(n64), int(k64)
 	// Contiguous folds over 0..n-1 (shuffle the data yourself with
 	// trainTestSplit-style logic if you need randomized folds).
-	folds := make([]interpreter.Value, k)
+	folds := make([]runtime.Value, k)
 	base, extra := n/k, n%k
 	start := 0
 	for f := 0; f < k; f++ {
@@ -252,11 +252,11 @@ func kFoldFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Va
 				train = append(train, int64(i))
 			}
 		}
-		folds[f] = interpreter.NamespacedStructVal(LibraryName, "Fold", []interpreter.StructField{
+		folds[f] = runtime.NamespacedStructVal(LibraryName, "Fold", []runtime.StructField{
 			{Name: "trainIdx", Value: intVec(train)},
 			{Name: "testIdx", Value: intVec(test)},
 		})
 		start += sz
 	}
-	return interpreter.ListVal(parser.NamespacedStructType(LibraryName, "Fold"), folds), nil
+	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "Fold"), folds), nil
 }

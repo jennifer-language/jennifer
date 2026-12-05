@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestSweepIntervalScalesWithStore: a store with many live entries is not swept
@@ -69,16 +69,16 @@ func TestOpenFileSamePathSharesStore(t *testing.T) {
 			t.Errorf("reopened get %s = %q, want %q", k, got.Str(), want)
 		}
 	}
-	if _, err := r.setFn(ctx, []interpreter.Value{b, str("z"), str("3"), iv(0)}); closedKind(err) != "closed" {
+	if _, err := r.setFn(ctx, []runtime.Value{b, str("z"), str("3"), iv(0)}); closedKind(err) != "closed" {
 		t.Errorf("set after every handle closed: want kind closed, got %v", err)
 	}
-	if _, err := r.getFn(ctx, []interpreter.Value{a, str("x")}); closedKind(err) != "closed" {
+	if _, err := r.getFn(ctx, []runtime.Value{a, str("x")}); closedKind(err) != "closed" {
 		t.Errorf("get on a closed handle: want kind closed, got %v", err)
 	}
 }
 
 // closedKind reports the kind a catch would see for err.
 func closedKind(err error) string {
-	kind, _, _, _, _ := interpreter.ClassifyError(err)
+	kind, _, _, _, _ := runtime.ClassifyError(err)
 	return kind
 }

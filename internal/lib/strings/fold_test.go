@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestFold(t *testing.T) {
@@ -34,20 +35,20 @@ func TestFold(t *testing.T) {
 		{"日本語", "日本語"}, // non-Latin passes through unchanged
 	}
 	for _, c := range cases {
-		v, err := fold(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(c.in)})
+		v, err := fold(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(c.in)})
 		if err != nil {
 			t.Errorf("fold(%q): err %v", c.in, err)
 			continue
 		}
-		if v.Kind != interpreter.KindString || v.Str() != c.want {
+		if v.Kind != runtime.KindString || v.Str() != c.want {
 			t.Errorf("fold(%q) = %q, want %q", c.in, v.Str(), c.want)
 		}
 	}
 
-	if _, err := fold(interpreter.BuiltinCtx{}, nil); err == nil {
+	if _, err := fold(runtime.BuiltinCtx{}, nil); err == nil {
 		t.Error("fold() with no args should error")
 	}
-	if _, err := fold(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(5)}); err == nil {
+	if _, err := fold(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(5)}); err == nil {
 		t.Error("fold(int) should error")
 	}
 }
@@ -61,7 +62,7 @@ func TestFoldCanonicalEquivalence(t *testing.T) {
 	fold := in.LookupNamespacedBuiltin("strings", "fold")
 
 	foldOf := func(s string) string {
-		v, err := fold(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(s)})
+		v, err := fold(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)})
 		if err != nil {
 			t.Fatalf("fold(%q): %v", s, err)
 		}
@@ -82,8 +83,8 @@ func TestFoldCanonicalEquivalence(t *testing.T) {
 	// together (F-string-1): STRAẞE and STRASSE land on one key.
 	lower := in.LookupNamespacedBuiltin("strings", "lower")
 	key := func(s string) string {
-		f, _ := fold(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(s)})
-		l, _ := lower(interpreter.BuiltinCtx{}, []interpreter.Value{f})
+		f, _ := fold(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)})
+		l, _ := lower(runtime.BuiltinCtx{}, []runtime.Value{f})
 		return l.Str()
 	}
 	if a, b := key("STRAẞE"), key("STRASSE"); a != b {

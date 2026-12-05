@@ -27,8 +27,8 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/tlsconf"
 )
 
@@ -96,7 +96,7 @@ type cancelWatch struct {
 	once  sync.Once
 }
 
-func watchCancel(ctx interpreter.BuiltinCtx, c deadlineSetter) *cancelWatch {
+func watchCancel(ctx runtime.BuiltinCtx, c deadlineSetter) *cancelWatch {
 	if ctx.Cancel == nil {
 		return nil
 	}
@@ -275,7 +275,7 @@ const maxDatagram = 65535 - 8
 // Error{kind: "closed"}, the kind a call blocked on a socket that gets closed
 // raises too (failure), so a loop handles both the same way.
 func notOpen(message string) error {
-	return interpreter.KindedError("closed", message)
+	return runtime.KindedError("closed", message)
 }
 
 // failure turns a socket error into the error a Jennifer program sees. A
@@ -289,13 +289,13 @@ func notOpen(message string) error {
 // already-closed handle raises too (notOpen). Anything else is a transport
 // failure: a net.NetError (kind "net") whose reason says what went wrong and
 // whose message is the OS text, as it read when this was a runtime error.
-func failure(ctx interpreter.BuiltinCtx, prefix, op string, err error) error {
+func failure(ctx runtime.BuiltinCtx, prefix, op string, err error) error {
 	var ne stdnet.Error
 	if errors.As(err, &ne) && ne.Timeout() {
-		return interpreter.RaiseError("timeout", fmt.Sprintf("%s: %s timed out", prefix, op), ctx.File, ctx.Line, ctx.Col)
+		return runtime.RaiseError("timeout", fmt.Sprintf("%s: %s timed out", prefix, op), ctx.File, ctx.Line, ctx.Col)
 	}
 	if errors.Is(err, stdnet.ErrClosed) {
-		return interpreter.RaiseError("closed", fmt.Sprintf("%s: %s on a closed socket", prefix, op), ctx.File, ctx.Line, ctx.Col)
+		return runtime.RaiseError("closed", fmt.Sprintf("%s: %s on a closed socket", prefix, op), ctx.File, ctx.Line, ctx.Col)
 	}
 	if isAddrError(err) {
 		return fmt.Errorf("%s: %v", prefix, err)
@@ -416,24 +416,24 @@ const maxDNSServers = 16
 // connectOptions reads a net.ConnectOptions argument.
 func connectOptions(fnName string, v Value) (dialOptions, error) {
 	var o dialOptions
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "ConnectOptions" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "ConnectOptions" {
 		return o, fmt.Errorf("%s: options must be a net.ConnectOptions, got %s", fnName, typeName(v))
 	}
 	ms := int64(0)
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "timeoutMs":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return o, fmt.Errorf("%s: net.ConnectOptions.timeoutMs must be int, got %s", fnName, f.Value.Kind)
 			}
 			ms = f.Value.Int()
 		case "tls":
-			if f.Value.Kind != interpreter.KindBool {
+			if f.Value.Kind != runtime.KindBool {
 				return o, fmt.Errorf("%s: net.ConnectOptions.tls must be bool, got %s", fnName, f.Value.Kind)
 			}
 			o.tls = f.Value.Bool()
 		case "tlsOptions":
-			if f.Value.Kind == interpreter.KindNull {
+			if f.Value.Kind == runtime.KindNull {
 				continue
 			}
 			t, err := tlsOptions(fnName, []Value{f.Value}, 0)
@@ -454,14 +454,14 @@ func connectOptions(fnName string, v Value) (dialOptions, error) {
 // lookupOptions reads a net.LookupOptions argument.
 func lookupOptions(fnName string, v Value) (dialOptions, error) {
 	var o dialOptions
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "LookupOptions" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "LookupOptions" {
 		return o, fmt.Errorf("%s: options must be a net.LookupOptions, got %s", fnName, typeName(v))
 	}
 	ms := int64(0)
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "timeoutMs":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return o, fmt.Errorf("%s: net.LookupOptions.timeoutMs must be int, got %s", fnName, f.Value.Kind)
 			}
 			ms = f.Value.Int()
@@ -484,10 +484,10 @@ func lookupOptions(fnName string, v Value) (dialOptions, error) {
 // dnsServers reads LookupOptions.dnsServers: each "ip" or "ip:port" (port 53
 // by default) as host:port; a host name is an error.
 func dnsServers(fnName string, v Value) ([]string, error) {
-	if v.Kind == interpreter.KindNull {
+	if v.Kind == runtime.KindNull {
 		return nil, nil
 	}
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("%s: net.LookupOptions.dnsServers must be list of string, got %s", fnName, v.Kind)
 	}
 	list := v.List()
@@ -496,7 +496,7 @@ func dnsServers(fnName string, v Value) ([]string, error) {
 	}
 	var servers []string
 	for _, e := range list {
-		if e.Kind != interpreter.KindString {
+		if e.Kind != runtime.KindString {
 			return nil, fmt.Errorf("%s: net.LookupOptions.dnsServers must be list of string, got an element of %s", fnName, e.Kind)
 		}
 		addr, err := dnsconf.ServerAddr(e.Str())
@@ -510,7 +510,7 @@ func dnsServers(fnName string, v Value) ([]string, error) {
 
 // typeName names a value's type for an error: net.X for a net struct.
 func typeName(v Value) string {
-	if v.Kind == interpreter.KindStruct && v.StructName() != "" {
+	if v.Kind == runtime.KindStruct && v.StructName() != "" {
 		if v.StructNS() != "" {
 			return v.StructNS() + "." + v.StructName()
 		}
@@ -522,33 +522,33 @@ func typeName(v Value) string {
 // connectFn implements `net.connect(address) -> net.Conn`, a plaintext
 // connectWith with the zero ConnectOptions. A trailing timeoutMs is refused,
 // naming connectWith.
-func connectFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func connectFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) == 2 {
-		return interpreter.Null(), errors.New("net.connect expects 1 argument (address), got 2; for a timeout, write net.connectWith(address, net.ConnectOptions{timeoutMs: ...})")
+		return runtime.Null(), errors.New("net.connect expects 1 argument (address), got 2; for a timeout, write net.connectWith(address, net.ConnectOptions{timeoutMs: ...})")
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.connect expects 1 argument (address), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.connect expects 1 argument (address), got %d", len(args))
 	}
 	addr, err := takeStringArg("net.connect", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return dial(ctx, "net.connect", addr, dialOptions{timeout: defaultTimeout})
 }
 
 // connectWithFn implements `net.connectWith(address, net.ConnectOptions) ->
 // net.Conn`: connect, with TLS when the options say so, within timeoutMs.
-func connectWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func connectWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.connectWith expects 2 arguments (address, net.ConnectOptions), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.connectWith expects 2 arguments (address, net.ConnectOptions), got %d", len(args))
 	}
 	addr, err := takeStringArg("net.connectWith", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o, err := connectOptions("net.connectWith", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return dial(ctx, "net.connectWith", addr, o)
 }
@@ -556,22 +556,28 @@ func connectWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // dial opens a connection: TCP, then a TLS handshake when o.tls, both within
 // o.timeout (0 = no deadline). The deadline ends with the handshake; later
 // reads and writes are bounded only by setReadDeadline / setWriteDeadline.
-func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value, error) {
+func dial(ctx runtime.BuiltinCtx, fnName, addr string, o dialOptions) (Value, error) {
 	if network, path := splitUnix(addr); network != "" {
 		return dialUnix(ctx, fnName, addr, network, path, o)
 	}
 	host, _, splitErr := stdnet.SplitHostPort(addr) // recorded so a later startTLS can reuse it
+	// One deadline covers every address the hosts file lists for the name
+	// and the TLS handshake, so a name with several addresses waits no
+	// longer than o.timeout in all.
 	dialer := &stdnet.Dialer{Timeout: o.timeout}
+	if o.timeout > 0 {
+		dialer.Deadline = time.Now().Add(o.timeout)
+	}
 	var c stdnet.Conn
 	if o.tls {
 		if splitErr != nil {
-			return interpreter.Null(), fmt.Errorf("%s: address must be host:port: %v", fnName, splitErr)
+			return runtime.Null(), fmt.Errorf("%s: address must be host:port: %v", fnName, splitErr)
 		}
 		cfg, err := clientTLSConfig(fnName, host, o.tlsSettings)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		// DialWithDialer applies the dialer's timeout to the connect and the
+		// DialWithDialer applies the dialer's deadline to the connect and the
 		// handshake as a whole, and leaves no deadline on the connection. The
 		// certificate is checked against the name, also when the hosts file
 		// gave the address.
@@ -584,7 +590,7 @@ func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value
 			}
 		}
 		if dialErr != nil {
-			return interpreter.Null(), tlsDialFailure(ctx, fnName+": "+addr, dialErr)
+			return runtime.Null(), tlsDialFailure(ctx, fnName+": "+addr, dialErr)
 		}
 	} else {
 		var dialErr error
@@ -596,14 +602,14 @@ func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value
 			}
 		}
 		if dialErr != nil {
-			return interpreter.Null(), failure(ctx, fnName+": "+addr, "connect", dialErr)
+			return runtime.Null(), failure(ctx, fnName+": "+addr, "connect", dialErr)
 		}
 	}
 	connsMu.Lock()
 	if len(conns) >= maxNetHandles {
 		connsMu.Unlock()
 		_ = c.Close()
-		return interpreter.Null(), limits.Capf("net: too many open connections (limit %d); each connect needs a matching net.close", maxNetHandles)
+		return runtime.Null(), limits.Capf("net: too many open connections (limit %d); each connect needs a matching net.close", maxNetHandles)
 	}
 	nextConnID++
 	id := nextConnID
@@ -620,7 +626,7 @@ func registerConn(fnName string, c stdnet.Conn, peer string) (Value, error) {
 	if len(conns) >= maxNetHandles {
 		connsMu.Unlock()
 		_ = c.Close()
-		return interpreter.Null(), limits.Capf("%s: too many open connections (limit %d); each needs a matching net.close", fnName, maxNetHandles)
+		return runtime.Null(), limits.Capf("%s: too many open connections (limit %d); each needs a matching net.close", fnName, maxNetHandles)
 	}
 	nextConnID++
 	id := nextConnID
@@ -636,7 +642,7 @@ func registerListener(fnName string, l stdnet.Listener) (Value, error) {
 	if len(listeners) >= maxNetHandles {
 		listenersMu.Unlock()
 		_ = l.Close()
-		return interpreter.Null(), limits.Capf("%s: too many open listeners (limit %d); each needs a matching net.close", fnName, maxNetHandles)
+		return runtime.Null(), limits.Capf("%s: too many open listeners (limit %d); each needs a matching net.close", fnName, maxNetHandles)
 	}
 	nextListenerID++
 	id := nextListenerID
@@ -682,24 +688,24 @@ func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 		return t, nil
 	}
 	v := args[idx]
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "TLSOptions" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "TLSOptions" {
 		return t, fmt.Errorf("%s: options must be a net.TLSOptions, got %s", fnName, v.Kind)
 	}
 	var minVersion, keyExchange string
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "skipVerify":
-			if f.Value.Kind != interpreter.KindBool {
+			if f.Value.Kind != runtime.KindBool {
 				return t, fmt.Errorf("%s: net.TLSOptions.skipVerify must be bool, got %s", fnName, f.Value.Kind)
 			}
 			t.skipVerify = f.Value.Bool()
 		case "caCert":
-			if f.Value.Kind != interpreter.KindBytes {
+			if f.Value.Kind != runtime.KindBytes {
 				return t, fmt.Errorf("%s: net.TLSOptions.caCert must be bytes, got %s", fnName, f.Value.Kind)
 			}
 			t.caCert = f.Value.Bytes()
 		case "minVersion", "keyExchange":
-			if f.Value.Kind != interpreter.KindString {
+			if f.Value.Kind != runtime.KindString {
 				return t, fmt.Errorf("%s: net.TLSOptions.%s must be string, got %s", fnName, f.Name, f.Value.Kind)
 			}
 			if f.Name == "minVersion" {
@@ -722,7 +728,7 @@ func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
 // argument, or a third argument) is refused, naming the With form that
 // takes one (want).
 func tlsArity(fnName, head, want string, args []Value) error {
-	if len(args) == 3 || (len(args) == 2 && args[1].Kind == interpreter.KindInt) {
+	if len(args) == 3 || (len(args) == 2 && args[1].Kind == runtime.KindInt) {
 		return fmt.Errorf("%s expects 1 or 2 arguments (%s[, net.TLSOptions]), got a timeoutMs; for a timeout, write %s", fnName, head, want)
 	}
 	if len(args) < 1 || len(args) > 2 {
@@ -745,17 +751,17 @@ func (b *bufferedConn) Read(p []byte) (int, error) { return b.r.Read(p) }
 // net.Conn`, connectWith with `tls: true`: dial `address` (host:port) and
 // complete a TLS handshake within the default deadline, verifying the server
 // certificate against the address's host.
-func connectTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func connectTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := tlsArity("net.connectTLS", "address", "net.connectWith(address, net.ConnectOptions{timeoutMs: ..., tls: true, tlsOptions: ...})", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	addr, err := takeStringArg("net.connectTLS", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o := dialOptions{timeout: defaultTimeout, tls: true}
 	if o.tlsSettings, err = tlsOptions("net.connectTLS", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return dial(ctx, "net.connectTLS", addr, o)
 }
@@ -763,7 +769,7 @@ func connectTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // listenFailure is the error of a failed listen: a malformed address stays a
 // runtime error, anything else (the address in use, not available here, a
 // name that does not resolve) is a NetError with op "listen".
-func listenFailure(ctx interpreter.BuiltinCtx, msg string, err error) error {
+func listenFailure(ctx runtime.BuiltinCtx, msg string, err error) error {
 	if isAddrError(err) {
 		return errors.New(msg)
 	}
@@ -773,7 +779,7 @@ func listenFailure(ctx interpreter.BuiltinCtx, msg string, err error) error {
 // tlsDialFailure is failure for tls.Dial, which dials and shakes hands in one
 // call: a timeout or closed socket reads "connect" as before, and a NetError
 // names the step that failed (tlsDialOp).
-func tlsDialFailure(ctx interpreter.BuiltinCtx, prefix string, err error) error {
+func tlsDialFailure(ctx runtime.BuiltinCtx, prefix string, err error) error {
 	op := tlsDialOp(err)
 	if op == "connect" {
 		return failure(ctx, prefix, "connect", err)
@@ -798,16 +804,16 @@ func tlsDialFailure(ctx interpreter.BuiltinCtx, prefix string, err error) error 
 // sentinel for the rare trusted-peer case. The idle timeout of
 // net.setIdleTimeout re-arms the read deadline before each chunk; a trailing
 // idleTimeoutMs is refused, naming it.
-func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) == 3 {
-		return interpreter.Null(), errors.New("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
+		return runtime.Null(), errors.New("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
 	}
 	if len(args) < 1 || len(args) > 2 {
-		return interpreter.Null(), fmt.Errorf("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got %d", len(args))
 	}
 	id, err := extractID("net.readAll", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Default finite cap; omitted or 0 keeps it, >0 overrides it, <0 disables it
 	// (the explicit unlimited sentinel). readAll extracts the arg itself instead
@@ -815,8 +821,8 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	capped := true
 	maxBytes := int64(maxReadBytes)
 	if len(args) >= 2 {
-		if args[1].Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("net.readAll: maxBytes must be int, got %s", args[1].Kind)
+		if args[1].Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("net.readAll: maxBytes must be int, got %s", args[1].Kind)
 		}
 		switch m := args[1].Int(); {
 		case m > 0:
@@ -827,7 +833,7 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	s, err := resolveConn("net.readAll", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// The read lock first, then the reader: a read that timed out may have
 	// replaced s.r to put back what it took (pushBack).
@@ -840,7 +846,7 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	idle, userDeadline := s.idle, s.deadline
 	s.mu.Unlock()
 	if sticky {
-		return interpreter.BytesVal([]byte{}), nil
+		return runtime.BytesVal([]byte{}), nil
 	}
 	var out []byte
 	tmp := make([]byte, 32*1024)
@@ -863,13 +869,13 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			// Cancelled: what was read goes back in front of the stream, as
 			// on a timeout, for whoever reads the connection next.
 			s.pushBack(r, append(out, tmp[:nread]...))
-			return interpreter.Null(), interpreter.ErrTaskCancelled()
+			return runtime.Null(), runtime.ErrTaskCancelled()
 		}
 		if nread > 0 {
 			if capped && int64(len(out))+int64(nread) > maxBytes {
 				// kind "limit": a cap was reached, so a caller tells it from an
 				// I/O failure by kind, not by the message text
-				return interpreter.Null(), interpreter.KindedError("limit", fmt.Sprintf("net.readAll: stream exceeds the %d-byte limit", maxBytes))
+				return runtime.Null(), runtime.KindedError("limit", fmt.Sprintf("net.readAll: stream exceeds the %d-byte limit", maxBytes))
 			}
 			out = append(out, tmp[:nread]...)
 		}
@@ -878,12 +884,12 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 				s.mu.Lock()
 				s.sticky = true
 				s.mu.Unlock()
-				return interpreter.BytesVal(out), nil
+				return runtime.BytesVal(out), nil
 			}
 			// A timeout leaves the stream where it was: what was read goes
 			// back in front of the next read.
 			s.pushBack(r, out)
-			return interpreter.Null(), failure(ctx, "net.readAll", "read", rerr)
+			return runtime.Null(), failure(ctx, "net.readAll", "read", rerr)
 		}
 	}
 }
@@ -894,32 +900,32 @@ func readAllFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // interpreted accumulation. A peer that closes after fewer than n bytes is a
 // catchable "closed mid-frame" error, never a truncated return. The idle
 // timeout works as in readAll.
-func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readNFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) == 3 {
-		return interpreter.Null(), errors.New("net.readN expects 2 arguments (net.Conn, n), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
+		return runtime.Null(), errors.New("net.readN expects 2 arguments (net.Conn, n), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
 	}
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.readN expects 2 arguments (net.Conn, n), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.readN expects 2 arguments (net.Conn, n), got %d", len(args))
 	}
 	id, err := extractID("net.readN", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := takeIntArg("net.readN", args, 1, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n < 0 {
-		return interpreter.Null(), fmt.Errorf("net.readN: n must be >= 0, got %d", n)
+		return runtime.Null(), fmt.Errorf("net.readN: n must be >= 0, got %d", n)
 	}
 	// Same per-call ceiling readBytes / recvFrom use: a caller-supplied (often
 	// wire-derived) length can't force an unbounded up-front allocation.
 	if n > maxReadBytes {
-		return interpreter.Null(), limits.Capf("net.readN: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
+		return runtime.Null(), limits.Capf("net.readN: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
 	}
 	s, err := resolveConn("net.readN", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.readMu.Lock() // before reading s.r, as in readAll
 	defer s.readMu.Unlock()
@@ -941,37 +947,37 @@ func readNFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	buf, rerr := limits.ReadN(r, n, arm)
 	if w.stop() {
 		s.pushBack(r, buf) // the frame (or its start) stays readable, as on a timeout
-		return interpreter.Null(), interpreter.ErrTaskCancelled()
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	if rerr != nil {
 		if errors.Is(rerr, io.EOF) || errors.Is(rerr, io.ErrUnexpectedEOF) {
 			s.mu.Lock()
 			s.sticky = true
 			s.mu.Unlock()
-			return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("net.readN: connection closed after %d of %d bytes", len(buf), n))
+			return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("net.readN: connection closed after %d of %d bytes", len(buf), n))
 		}
 		// A timeout leaves the stream where it was: the part of the frame
 		// that arrived goes back in front of the next read.
 		s.pushBack(r, buf)
-		return interpreter.Null(), failure(ctx, "net.readN", "read", rerr)
+		return runtime.Null(), failure(ctx, "net.readN", "read", rerr)
 	}
-	return interpreter.BytesVal(buf), nil
+	return runtime.BytesVal(buf), nil
 }
 
 // startTLSFn implements `net.startTLS(conn[, net.TLSOptions]) -> net.Conn`:
 // upgrade an open plaintext connection to TLS in place (for STARTTLS) within
 // the default handshake deadline.
-func startTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func startTLSFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := tlsArity("net.startTLS", "net.Conn", "net.startTLSWith(conn, net.ConnectOptions{timeoutMs: ..., tlsOptions: ...})", args); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	id, err := extractID("net.startTLS", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o := dialOptions{timeout: defaultTimeout, tls: true}
 	if o.tlsSettings, err = tlsOptions("net.startTLS", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return upgradeTLS(ctx, "net.startTLS", id, o)
 }
@@ -979,17 +985,17 @@ func startTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // startTLSWithFn implements `net.startTLSWith(conn, net.ConnectOptions) ->
 // net.Conn`: startTLS with the options' timeoutMs and tlsOptions. The tls
 // flag is ignored: the call is the request for TLS.
-func startTLSWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func startTLSWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.startTLSWith expects 2 arguments (net.Conn, net.ConnectOptions), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.startTLSWith expects 2 arguments (net.Conn, net.ConnectOptions), got %d", len(args))
 	}
 	id, err := extractID("net.startTLSWith", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o, err := connectOptions("net.startTLSWith", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return upgradeTLS(ctx, "net.startTLSWith", id, o)
 }
@@ -998,20 +1004,20 @@ func startTLSWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // no deadline) and swaps the registry entry to the TLS connection. The
 // server certificate is verified against the hostname the connection was
 // opened with; the same handle is returned.
-func upgradeTLS(ctx interpreter.BuiltinCtx, fnName string, id int64, o dialOptions) (Value, error) {
+func upgradeTLS(ctx runtime.BuiltinCtx, fnName string, id int64, o dialOptions) (Value, error) {
 	s, err := resolveConn(fnName, id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if s.unix {
-		return interpreter.Null(), fmt.Errorf("%s: a unix: connection has no host name to verify; TLS runs over TCP only", fnName)
+		return runtime.Null(), fmt.Errorf("%s: a unix: connection has no host name to verify; TLS runs over TCP only", fnName)
 	}
 	if s.host == "" {
-		return interpreter.Null(), fmt.Errorf("%s: this connection has no recorded hostname to verify against; startTLS upgrades a connection opened with net.connect", fnName)
+		return runtime.Null(), fmt.Errorf("%s: this connection has no recorded hostname to verify against; startTLS upgrades a connection opened with net.connect", fnName)
 	}
 	cfg, err := clientTLSConfig(fnName, s.host, o.tlsSettings)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Hold readMu across the whole handshake-and-swap so no blocking read is in
 	// flight while the transport is upgraded: a reader parked in net.readBytes
@@ -1042,7 +1048,7 @@ func upgradeTLS(ctx interpreter.BuiltinCtx, fnName string, id int64, o dialOptio
 		_ = c.SetWriteDeadline(writeDeadline)
 	}
 	if hErr != nil {
-		return interpreter.Null(), failure(ctx, fnName, "handshake", hErr)
+		return runtime.Null(), failure(ctx, fnName, "handshake", hErr)
 	}
 	s.mu.Lock()
 	s.c = tlsConn
@@ -1052,26 +1058,26 @@ func upgradeTLS(ctx interpreter.BuiltinCtx, fnName string, id int64, o dialOptio
 	return makeConn(id), nil
 }
 
-func listenFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func listenFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.listen expects 1 argument (address), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.listen expects 1 argument (address), got %d", len(args))
 	}
 	addr, err := takeStringArg("net.listen", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if network, path := splitUnix(addr); network != "" {
 		return listenUnix(ctx, addr, network, path)
 	}
 	l, lErr := stdnet.Listen("tcp", addr)
 	if lErr != nil {
-		return interpreter.Null(), listenFailure(ctx, fmt.Sprintf("net.listen: %s: %v", addr, lErr), lErr)
+		return runtime.Null(), listenFailure(ctx, fmt.Sprintf("net.listen: %s: %v", addr, lErr), lErr)
 	}
 	listenersMu.Lock()
 	if len(listeners) >= maxNetHandles {
 		listenersMu.Unlock()
 		_ = l.Close()
-		return interpreter.Null(), limits.Capf("net.listen: too many open listeners (limit %d); each needs a matching net.close", maxNetHandles)
+		return runtime.Null(), limits.Capf("net.listen: too many open listeners (limit %d); each needs a matching net.close", maxNetHandles)
 	}
 	nextListenerID++
 	id := nextListenerID
@@ -1080,27 +1086,27 @@ func listenFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return makeListener(id), nil
 }
 
-func acceptFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func acceptFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.accept expects 1 argument (net.Listener), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.accept expects 1 argument (net.Listener), got %d", len(args))
 	}
 	id, err := extractID("net.accept", "Listener", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := resolveListener("net.accept", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	c, aErr := s.l.Accept()
 	if aErr != nil {
-		return interpreter.Null(), failure(ctx, "net.accept", "accept", aErr)
+		return runtime.Null(), failure(ctx, "net.accept", "accept", aErr)
 	}
 	connsMu.Lock()
 	if len(conns) >= maxNetHandles {
 		connsMu.Unlock()
 		_ = c.Close()
-		return interpreter.Null(), limits.Capf("net.accept: too many open connections (limit %d); each accepted conn needs a matching net.close", maxNetHandles)
+		return runtime.Null(), limits.Capf("net.accept: too many open connections (limit %d); each accepted conn needs a matching net.close", maxNetHandles)
 	}
 	nextConnID++
 	newID := nextConnID
@@ -1117,24 +1123,24 @@ func acceptFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // whatever the buffered reader has, capped at n. Callers who need
 // exactly N bytes call it in a loop until they've assembled the
 // payload.
-func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readBytesFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.readBytes expects 2 arguments (net.Conn, n), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.readBytes expects 2 arguments (net.Conn, n), got %d", len(args))
 	}
 	id, err := extractID("net.readBytes", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := takeIntArg("net.readBytes", args, 1, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n > maxReadBytes {
-		return interpreter.Null(), limits.Capf("net.readBytes: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
+		return runtime.Null(), limits.Capf("net.readBytes: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
 	}
 	s, err := resolveConn("net.readBytes", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Snapshot the reader pointer under the lock (a concurrent startTLS may
 	// swap it); do the blocking read outside the lock so net.setReadDeadline can
@@ -1173,7 +1179,7 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if w.stop() {
 		s.restoreReadDeadline(c)
 		s.readMu.Unlock()
-		return interpreter.Null(), interpreter.ErrTaskCancelled()
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	if armed {
 		s.restoreReadDeadline(c)
@@ -1184,16 +1190,16 @@ func readBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			s.mu.Lock()
 			s.sticky = true
 			s.mu.Unlock()
-			return interpreter.BytesVal(ownBytes(buf, read, pooled)), nil
+			return runtime.BytesVal(ownBytes(buf, read, pooled)), nil
 		}
 		// A deadline set by net.setReadDeadline surfaces as a catchable
 		// Error{kind: "timeout"}, so a poll-with-timeout loop can tell "no data
 		// yet, send a keepalive" apart from a real connection failure. The
 		// deadline is not cleared; the caller re-arms it (or clears it with ms
 		// 0) before the next read.
-		return interpreter.Null(), failure(ctx, "net.readBytes", "read", rerr)
+		return runtime.Null(), failure(ctx, "net.readBytes", "read", rerr)
 	}
-	return interpreter.BytesVal(ownBytes(buf, read, pooled)), nil
+	return runtime.BytesVal(ownBytes(buf, read, pooled)), nil
 }
 
 // readChunk is the most one net.readBytes reads when nothing is buffered
@@ -1247,11 +1253,11 @@ func armDeadline(d deadlineSetter, when time.Time, kind deadlineKind) error {
 // deadline - so a keepalive / reply after a read timeout still succeeds.
 func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn or net.UDPSocket, ms), got %d", fnName, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn or net.UDPSocket, ms), got %d", fnName, len(args))
 	}
 	ms, err := takeIntArg(fnName, args, 1, "ms")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var when time.Time // the zero Time clears any existing deadline
 	if ms > 0 {
@@ -1260,14 +1266,14 @@ func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error
 	// Dispatch on the handle kind: a stream net.Conn or a datagram
 	// net.UDPSocket (its PacketConn honours the same deadline methods).
 	v := args[0]
-	if v.Kind == interpreter.KindStruct && v.StructNS() == LibraryName && v.StructName() == "UDPSocket" {
+	if v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "UDPSocket" {
 		id, err := extractID(fnName, "UDPSocket", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		s, err := resolveUDP(fnName, id)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if kind == dlRead {
 			s.mu.Lock()
@@ -1275,17 +1281,17 @@ func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error
 			s.mu.Unlock()
 		}
 		if derr := armDeadline(s.c, when, kind); derr != nil {
-			return interpreter.Null(), fmt.Errorf("%s: %v", fnName, derr)
+			return runtime.Null(), fmt.Errorf("%s: %v", fnName, derr)
 		}
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	id, err := extractID(fnName, "Conn", v)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := resolveConn(fnName, id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	c := s.c
@@ -1302,9 +1308,9 @@ func applyDeadline(fnName string, args []Value, kind deadlineKind) (Value, error
 	derr := armDeadline(c, when, kind)
 	s.mu.Unlock()
 	if derr != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %v", fnName, derr)
+		return runtime.Null(), fmt.Errorf("%s: %v", fnName, derr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // restoreReadDeadline re-arms the read deadline net.setReadDeadline set (zero
@@ -1336,13 +1342,13 @@ func (s *connState) pushBack(r *bufio.Reader, taken []byte) {
 // setReadDeadlineFn arms or clears a read-only deadline: the poll-with-timeout
 // primitive. On a timeout the write side is untouched, so a reply / keepalive
 // still goes out.
-func setReadDeadlineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setReadDeadlineFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return applyDeadline("net.setReadDeadline", args, dlRead)
 }
 
 // setWriteDeadlineFn arms or clears a write-only deadline, bounding a slow / stalled
 // send without affecting reads.
-func setWriteDeadlineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setWriteDeadlineFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return applyDeadline("net.setWriteDeadline", args, dlWrite)
 }
 
@@ -1352,20 +1358,20 @@ func setWriteDeadlineFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // throws kind "timeout" and a slow but steady transfer is never cut. A
 // setReadDeadline deadline still applies: whichever passes first fires. 0 or
 // the largest int clears it; a negative value throws.
-func setIdleTimeoutFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setIdleTimeoutFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.setIdleTimeout expects 2 arguments (net.Conn, ms), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.setIdleTimeout expects 2 arguments (net.Conn, ms), got %d", len(args))
 	}
 	id, err := extractID("net.setIdleTimeout", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("net.setIdleTimeout: ms must be int, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("net.setIdleTimeout: ms must be int, got %s", args[1].Kind)
 	}
 	ms := args[1].Int()
 	if ms < 0 {
-		return interpreter.Null(), fmt.Errorf("net.setIdleTimeout: ms must be >= 0 (0 or %d = none), got %d", int64(noDeadlineMs), ms)
+		return runtime.Null(), fmt.Errorf("net.setIdleTimeout: ms must be >= 0 (0 or %d = none), got %d", int64(noDeadlineMs), ms)
 	}
 	var idle time.Duration
 	if ms != noDeadlineMs {
@@ -1373,37 +1379,37 @@ func setIdleTimeoutFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	s, err := resolveConn("net.setIdleTimeout", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	s.idle = idle
 	s.mu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func writeBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeBytesFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.writeBytes expects 2 arguments (net.Conn, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.writeBytes expects 2 arguments (net.Conn, bytes), got %d", len(args))
 	}
 	id, err := extractID("net.writeBytes", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := takeBytesArg("net.writeBytes", args, 1, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := resolveConn("net.writeBytes", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	c := s.c
 	s.mu.Unlock()
 	if _, werr := c.Write(data); werr != nil {
-		return interpreter.Null(), failure(ctx, "net.writeBytes", "write", werr)
+		return runtime.Null(), failure(ctx, "net.writeBytes", "write", werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // addressFn is polymorphic on the handle kind. For a net.Conn it
@@ -1411,53 +1417,53 @@ func writeBytesFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // net.Listener or net.UDPSocket it returns the local bound
 // address; that's the one servers need after binding to `:0` to
 // discover which ephemeral port the kernel picked.
-func addressFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func addressFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.address expects 1 argument (net.Conn, net.Listener, or net.UDPSocket), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.address expects 1 argument (net.Conn, net.Listener, or net.UDPSocket), got %d", len(args))
 	}
 	v := args[0]
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName {
-		return interpreter.Null(), fmt.Errorf("net.address: argument must be a net.Conn, net.Listener, or net.UDPSocket; got %s", v.Kind)
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName {
+		return runtime.Null(), fmt.Errorf("net.address: argument must be a net.Conn, net.Listener, or net.UDPSocket; got %s", v.Kind)
 	}
 	switch v.StructName() {
 	case "Conn":
 		id, err := extractID("net.address", "Conn", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		s, err := resolveConn("net.address", id)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		s.mu.Lock()
 		c := s.c
 		s.mu.Unlock()
 		if s.peer != "" {
-			return interpreter.StringVal(s.peer), nil
+			return runtime.StringVal(s.peer), nil
 		}
-		return interpreter.StringVal(addrString(c.RemoteAddr())), nil
+		return runtime.StringVal(addrString(c.RemoteAddr())), nil
 	case "Listener":
 		id, err := extractID("net.address", "Listener", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		s, err := resolveListener("net.address", id)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.StringVal(addrString(s.l.Addr())), nil
+		return runtime.StringVal(addrString(s.l.Addr())), nil
 	case "UDPSocket":
 		id, err := extractID("net.address", "UDPSocket", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		s, err := resolveUDP("net.address", id)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.StringVal(addrString(s.c.LocalAddr())), nil
+		return runtime.StringVal(addrString(s.c.LocalAddr())), nil
 	default:
-		return interpreter.Null(), fmt.Errorf("net.address: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.%s", v.StructName())
+		return runtime.Null(), fmt.Errorf("net.address: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.%s", v.StructName())
 	}
 }
 
@@ -1485,23 +1491,23 @@ func closeConn(id int64) error {
 // produces the failure a crashed or overloaded peer causes. A TLS connection
 // is aborted at its TCP layer, without a close_notify. The handle is retired
 // as by net.close.
-func abortFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func abortFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.abort expects 1 argument (net.Conn), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.abort expects 1 argument (net.Conn), got %d", len(args))
 	}
 	id, err := extractID("net.abort", "Conn", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	connsMu.Lock()
 	s, ok := conns[id]
 	if !ok {
 		connsMu.Unlock()
-		return interpreter.Null(), nil // already closed or aborted: nothing to do (M29.46)
+		return runtime.Null(), nil // already closed or aborted: nothing to do (M29.46)
 	}
 	if s.unix {
 		connsMu.Unlock()
-		return interpreter.Null(), errors.New("net.abort: a unix: connection has no reset; close it with net.close")
+		return runtime.Null(), errors.New("net.abort: a unix: connection has no reset; close it with net.close")
 	}
 	delete(conns, id)
 	connsMu.Unlock()
@@ -1511,16 +1517,16 @@ func abortFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	raw := tcpOf(c)
 	if raw == nil {
 		_ = c.Close()
-		return interpreter.Null(), fmt.Errorf("net.abort: not a TCP connection")
+		return runtime.Null(), fmt.Errorf("net.abort: not a TCP connection")
 	}
 	if err := raw.SetLinger(0); err != nil {
 		_ = raw.Close()
-		return interpreter.Null(), fmt.Errorf("net.abort: %v", err)
+		return runtime.Null(), fmt.Errorf("net.abort: %v", err)
 	}
 	if err := raw.Close(); err != nil {
-		return interpreter.Null(), fmt.Errorf("net.abort: %v", err)
+		return runtime.Null(), fmt.Errorf("net.abort: %v", err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // tcpOf finds the TCP connection under c: c itself, or the one a TLS
@@ -1560,26 +1566,26 @@ func closeListener(id int64) error {
 
 // -------- UDP --------
 
-func listenUDPFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func listenUDPFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.listenUDP expects 1 argument (address), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.listenUDP expects 1 argument (address), got %d", len(args))
 	}
 	addr, err := takeStringArg("net.listenUDP", args, 0, "address")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if network, path := splitUnix(addr); network != "" {
 		return listenUnixgram(ctx, addr, network, path)
 	}
 	c, lErr := stdnet.ListenPacket("udp", addr)
 	if lErr != nil {
-		return interpreter.Null(), listenFailure(ctx, fmt.Sprintf("net.listenUDP: %s: %v", addr, lErr), lErr)
+		return runtime.Null(), listenFailure(ctx, fmt.Sprintf("net.listenUDP: %s: %v", addr, lErr), lErr)
 	}
 	udpsMu.Lock()
 	if len(udps) >= maxNetHandles {
 		udpsMu.Unlock()
 		_ = c.Close()
-		return interpreter.Null(), limits.Capf("net.listenUDP: too many open UDP sockets (limit %d); each needs a matching net.close", maxNetHandles)
+		return runtime.Null(), limits.Capf("net.listenUDP: too many open UDP sockets (limit %d); each needs a matching net.close", maxNetHandles)
 	}
 	nextUDPID++
 	id := nextUDPID
@@ -1588,25 +1594,25 @@ func listenUDPFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return makeUDPSocket(id), nil
 }
 
-func sendToFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func sendToFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("net.sendTo expects 3 arguments (net.UDPSocket, peer, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.sendTo expects 3 arguments (net.UDPSocket, peer, bytes), got %d", len(args))
 	}
 	id, err := extractID("net.sendTo", "UDPSocket", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	peer, err := takeStringArg("net.sendTo", args, 1, "peer")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := takeBytesArg("net.sendTo", args, 2, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := resolveUDP("net.sendTo", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if network, path := splitUnix(peer); s.unix || network != "" {
 		return sendToUnix(ctx, s, peer, network, path, data)
@@ -1616,34 +1622,34 @@ func sendToFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		msg := fmt.Sprintf("net.sendTo: %s: %v", peer, resolveErr)
 		var dnsErr *stdnet.DNSError
 		if !errors.As(resolveErr, &dnsErr) {
-			return interpreter.Null(), errors.New(msg)
+			return runtime.Null(), errors.New(msg)
 		}
-		return interpreter.Null(), newNetError(ctx, "lookup", "dns", dnsconf.Setup().Explain(msg))
+		return runtime.Null(), newNetError(ctx, "lookup", "dns", dnsconf.Setup().Explain(msg))
 	}
 	if _, werr := s.c.WriteTo(data, peerAddr); werr != nil {
-		return interpreter.Null(), failure(ctx, "net.sendTo", "write", werr)
+		return runtime.Null(), failure(ctx, "net.sendTo", "write", werr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func recvFromFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func recvFromFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.recvFrom expects 2 arguments (net.UDPSocket, n), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.recvFrom expects 2 arguments (net.UDPSocket, n), got %d", len(args))
 	}
 	id, err := extractID("net.recvFrom", "UDPSocket", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := takeIntArg("net.recvFrom", args, 1, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n > maxReadBytes {
-		return interpreter.Null(), limits.Capf("net.recvFrom: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
+		return runtime.Null(), limits.Capf("net.recvFrom: %d exceeds the %d-byte per-call limit", n, maxReadBytes)
 	}
 	s, err := resolveUDP("net.recvFrom", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Read into a buffer of the largest possible datagram, whatever n is: a
 	// datagram longer than the buffer is cut short by the kernel and the rest
@@ -1658,6 +1664,12 @@ func recvFromFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// is then restored.
 	w := watchCancel(ctx, s.c)
 	if s.unix {
+		// A unix datagram may be longer than a UDP one, and the kernel's
+		// MSG_TRUNC reports a cut, so a buffer of n bytes serves; one above
+		// maxDatagram is allocated per call.
+		if n > maxDatagram {
+			buf = make([]byte, n)
+		}
 		return recvFromUnix(ctx, s, w, buf, n)
 	}
 	read, peer, rerr := s.c.ReadFrom(buf)
@@ -1665,10 +1677,10 @@ func recvFromFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		s.mu.Lock()
 		_ = s.c.SetReadDeadline(s.deadline)
 		s.mu.Unlock()
-		return interpreter.Null(), interpreter.ErrTaskCancelled()
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	if rerr != nil {
-		return interpreter.Null(), failure(ctx, "net.recvFrom", "read", rerr)
+		return runtime.Null(), failure(ctx, "net.recvFrom", "read", rerr)
 	}
 	truncated := int64(read) > n
 	if truncated {
@@ -1688,33 +1700,33 @@ var datagramPool = sync.Pool{New: func() any {
 // The kernel refuses a broadcast send on a socket without it; receiving a
 // broadcast needs no option. The actual setsockopt lives in a platform helper
 // (setSocketBroadcast) so the best-effort Windows build still compiles.
-func setBroadcastFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setBroadcastFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.setBroadcast expects 2 arguments (net.UDPSocket, enabled), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.setBroadcast expects 2 arguments (net.UDPSocket, enabled), got %d", len(args))
 	}
 	id, err := extractID("net.setBroadcast", "UDPSocket", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBool {
-		return interpreter.Null(), fmt.Errorf("net.setBroadcast: second argument (enabled) must be bool, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBool {
+		return runtime.Null(), fmt.Errorf("net.setBroadcast: second argument (enabled) must be bool, got %s", args[1].Kind)
 	}
 	s, err := resolveUDP("net.setBroadcast", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if s.unix {
-		return interpreter.Null(), errors.New("net.setBroadcast: a unixgram: socket has no broadcast")
+		return runtime.Null(), errors.New("net.setBroadcast: a unixgram: socket has no broadcast")
 	}
 	sc, ok := s.c.(interface {
 		SyscallConn() (syscall.RawConn, error)
 	})
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("net.setBroadcast: this UDP socket does not support broadcast control")
+		return runtime.Null(), fmt.Errorf("net.setBroadcast: this UDP socket does not support broadcast control")
 	}
 	rc, cerr := sc.SyscallConn()
 	if cerr != nil {
-		return interpreter.Null(), fmt.Errorf("net.setBroadcast: %v", cerr)
+		return runtime.Null(), fmt.Errorf("net.setBroadcast: %v", cerr)
 	}
 	val := 0
 	if args[1].Bool() {
@@ -1722,12 +1734,12 @@ func setBroadcastFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	var opErr error
 	if ctlErr := rc.Control(func(fd uintptr) { opErr = setSocketBroadcast(fd, val) }); ctlErr != nil {
-		return interpreter.Null(), fmt.Errorf("net.setBroadcast: %v", ctlErr)
+		return runtime.Null(), fmt.Errorf("net.setBroadcast: %v", ctlErr)
 	}
 	if opErr != nil {
-		return interpreter.Null(), fmt.Errorf("net.setBroadcast: %v", opErr)
+		return runtime.Null(), fmt.Errorf("net.setBroadcast: %v", opErr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // bindToDeviceFn binds a UDP socket to a specific network interface via
@@ -1739,43 +1751,43 @@ func setBroadcastFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // binding. Linux-only; unprivileged on Linux 5.7+ for a socket not yet bound
 // to a device, otherwise CAP_NET_RAW (EPERM without). The setsockopt lives in a platform helper
 // (setSocketBindToDevice) so the non-Linux best-effort builds still compile.
-func bindToDeviceFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func bindToDeviceFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("net.bindToDevice expects 2 arguments (net.UDPSocket, iface), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.bindToDevice expects 2 arguments (net.UDPSocket, iface), got %d", len(args))
 	}
 	id, err := extractID("net.bindToDevice", "UDPSocket", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	iface, err := takeStringArg("net.bindToDevice", args, 1, "iface")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := resolveUDP("net.bindToDevice", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if s.unix {
-		return interpreter.Null(), errors.New("net.bindToDevice: a unixgram: socket has no network interface")
+		return runtime.Null(), errors.New("net.bindToDevice: a unixgram: socket has no network interface")
 	}
 	sc, ok := s.c.(interface {
 		SyscallConn() (syscall.RawConn, error)
 	})
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("net.bindToDevice: this UDP socket does not support interface binding")
+		return runtime.Null(), fmt.Errorf("net.bindToDevice: this UDP socket does not support interface binding")
 	}
 	rc, cerr := sc.SyscallConn()
 	if cerr != nil {
-		return interpreter.Null(), fmt.Errorf("net.bindToDevice: %v", cerr)
+		return runtime.Null(), fmt.Errorf("net.bindToDevice: %v", cerr)
 	}
 	var opErr error
 	if ctlErr := rc.Control(func(fd uintptr) { opErr = setSocketBindToDevice(fd, iface) }); ctlErr != nil {
-		return interpreter.Null(), fmt.Errorf("net.bindToDevice: %v", ctlErr)
+		return runtime.Null(), fmt.Errorf("net.bindToDevice: %v", ctlErr)
 	}
 	if opErr != nil {
-		return interpreter.Null(), fmt.Errorf("net.bindToDevice: %v", opErr)
+		return runtime.Null(), fmt.Errorf("net.bindToDevice: %v", opErr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 func closeUDP(id int64) error {
@@ -1847,14 +1859,14 @@ func hostsFirst(lookup func(context.Context, string) ([]string, error)) func(con
 // lookupDeadline runs a lookup under timeout (0 = no deadline). A lookup cut
 // off by the deadline is kind "timeout"; any other failure a NetError with
 // op "lookup" and reason "dns".
-func lookupDeadline(ctx interpreter.BuiltinCtx, fnName, name string, timeout time.Duration,
+func lookupDeadline(ctx runtime.BuiltinCtx, fnName, name string, timeout time.Duration,
 	run func(context.Context, string) ([]string, error)) (Value, error) {
 	return lookupWithin(ctx, fnName, name, timeout, false, run)
 }
 
 // lookupWithin is lookupDeadline; explicitServers (lookupWith's dnsServers)
 // leaves out the configuration hint, which is about the configured resolver.
-func lookupWithin(ctx interpreter.BuiltinCtx, fnName, name string, timeout time.Duration, explicitServers bool,
+func lookupWithin(ctx runtime.BuiltinCtx, fnName, name string, timeout time.Duration, explicitServers bool,
 	run func(context.Context, string) ([]string, error)) (Value, error) {
 	c := context.Background()
 	if timeout > 0 {
@@ -1866,13 +1878,13 @@ func lookupWithin(ctx interpreter.BuiltinCtx, fnName, name string, timeout time.
 	if err != nil {
 		var dnsErr *stdnet.DNSError
 		if errors.Is(err, context.DeadlineExceeded) || (errors.As(err, &dnsErr) && dnsErr.IsTimeout) {
-			return interpreter.Null(), interpreter.RaiseError("timeout", fmt.Sprintf("%s: %s: lookup timed out", fnName, name), ctx.File, ctx.Line, ctx.Col)
+			return runtime.Null(), runtime.RaiseError("timeout", fmt.Sprintf("%s: %s: lookup timed out", fnName, name), ctx.File, ctx.Line, ctx.Col)
 		}
 		msg := fmt.Sprintf("%s: %s: %v", fnName, name, err)
 		if !explicitServers {
 			msg = dnsconf.Setup().Explain(msg)
 		}
-		return interpreter.Null(), newNetError(ctx, "lookup", "dns", msg)
+		return runtime.Null(), newNetError(ctx, "lookup", "dns", msg)
 	}
 	return stringSlice(out), nil
 }
@@ -1901,10 +1913,10 @@ func lookupArgs(fnName, role string, args []Value, with bool) (string, dialOptio
 	return name, o, nil
 }
 
-func lookupFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func lookupFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	host, o, err := lookupArgs("net.lookup", "host", args, false)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return lookupDeadline(ctx, "net.lookup", host, o.timeout, hostsFirst(resolver.LookupHost))
 }
@@ -1912,11 +1924,11 @@ func lookupFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // lookupWithFn implements `net.lookupWith(host, net.LookupOptions)`: lookup
 // within the options' timeoutMs. With dnsServers it asks only those (no hosts
 // file, no search list, A then AAAA).
-func lookupWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func lookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fnName = "net.lookupWith"
 	host, o, err := lookupArgs(fnName, "host", args, true)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(o.dnsServers) == 0 {
 		return lookupDeadline(ctx, fnName, host, o.timeout, hostsFirst(resolver.LookupHost))
@@ -1926,10 +1938,10 @@ func lookupWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	})
 }
 
-func reverseLookupFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func reverseLookupFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	ip, o, err := lookupArgs("net.reverseLookup", "ip", args, false)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return lookupDeadline(ctx, "net.reverseLookup", ip, o.timeout, resolver.LookupAddr)
 }
@@ -1938,13 +1950,13 @@ func reverseLookupFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // net.LookupOptions)`: reverseLookup within the options' timeoutMs, through
 // the configured resolver. It asks no named server, so a dnsServers list is
 // refused rather than ignored.
-func reverseLookupWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func reverseLookupWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	ip, o, err := lookupArgs("net.reverseLookupWith", "ip", args, true)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(o.dnsServers) > 0 {
-		return interpreter.Null(), fmt.Errorf("net.reverseLookupWith: net.LookupOptions.dnsServers is not supported (a reverse lookup asks the configured resolver)")
+		return runtime.Null(), fmt.Errorf("net.reverseLookupWith: net.LookupOptions.dnsServers is not supported (a reverse lookup asks the configured resolver)")
 	}
 	return lookupDeadline(ctx, "net.reverseLookupWith", ip, o.timeout, resolver.LookupAddr)
 }

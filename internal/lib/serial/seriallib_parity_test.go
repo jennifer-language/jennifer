@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestParityDecoder: the PARMRK marks decode across read boundaries; a read
@@ -65,19 +65,19 @@ func TestParityPortReadsMarkedFF(t *testing.T) {
 	ResetForTest()
 	master, slave := ptyPair(t)
 	p := openWith(t, slave,
-		field("baud", interpreter.IntVal(9600)),
-		field("parity", interpreter.StringVal("even")),
-		field("shared", interpreter.BoolVal(true)))
+		field("baud", runtime.IntVal(9600)),
+		field("parity", runtime.StringVal("even")),
+		field("shared", runtime.BoolVal(true)))
 	want := []byte{'a', 0xFF, 'b', 0x00, 0xFF}
 	if _, err := master.Write(want); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := setReadDeadlineFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.IntVal(2000)}); err != nil {
+	if _, err := setReadDeadlineFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(2000)}); err != nil {
 		t.Fatal(err)
 	}
 	var got []byte
 	for len(got) < len(want) {
-		v, err := readFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.IntVal(16)})
+		v, err := readFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(16)})
 		if err != nil {
 			t.Fatalf("read: %v (got %q so far)", err, got)
 		}
@@ -93,8 +93,8 @@ func TestParityPortReadsMarkedFF(t *testing.T) {
 func TestClosedPort(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)
-	p := openWith(t, slave, field("shared", interpreter.BoolVal(true)))
-	ctx := interpreter.BuiltinCtx{}
+	p := openWith(t, slave, field("shared", runtime.BoolVal(true)))
+	ctx := runtime.BuiltinCtx{}
 	if _, err := closeFn(ctx, []Value{p}); err != nil {
 		t.Fatal(err)
 	}
@@ -102,16 +102,16 @@ func TestClosedPort(t *testing.T) {
 		t.Fatalf("second close: %v", err)
 	}
 	for name, call := range map[string]func() error{
-		"read":  func() error { _, err := readFn(ctx, []Value{p, interpreter.IntVal(1)}); return err },
-		"write": func() error { _, err := writeFn(ctx, []Value{p, interpreter.BytesVal([]byte("x"))}); return err },
+		"read":  func() error { _, err := readFn(ctx, []Value{p, runtime.IntVal(1)}); return err },
+		"write": func() error { _, err := writeFn(ctx, []Value{p, runtime.BytesVal([]byte("x"))}); return err },
 		"flush": func() error { _, err := flushFn(ctx, []Value{p}); return err },
 		"setReadDeadline": func() error {
-			_, err := setReadDeadlineFn(ctx, []Value{p, interpreter.IntVal(1)})
+			_, err := setReadDeadlineFn(ctx, []Value{p, runtime.IntVal(1)})
 			return err
 		},
 	} {
 		err := call()
-		kind, msg, _, _, _ := interpreter.ClassifyError(err)
+		kind, msg, _, _, _ := runtime.ClassifyError(err)
 		if kind != "closed" || !strings.Contains(msg, "not open") {
 			t.Errorf("%s after close: kind %q, %v", name, kind, err)
 		}

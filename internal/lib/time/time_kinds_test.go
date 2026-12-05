@@ -7,20 +7,20 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: an input string that does not parse is kind "time", a reached cap
 // stays "limit", and misuse (a malformed layout, wrong argument types, an
 // out-of-range program value) stays "runtime" ("").
 func TestErrorKinds(t *testing.T) {
-	str := interpreter.StringVal
-	ctx := interpreter.BuiltinCtx{}
+	str := runtime.StringVal
+	ctx := runtime.BuiltinCtx{}
 	parse := func(s, layout string) func() error {
-		return func() error { _, err := parseFn(ctx, []interpreter.Value{str(s), str(layout)}); return err }
+		return func() error { _, err := parseFn(ctx, []runtime.Value{str(s), str(layout)}); return err }
 	}
 	fromIso := func(s string) func() error {
-		return func() error { _, err := fromIsoFn(ctx, []interpreter.Value{str(s)}); return err }
+		return func() error { _, err := fromIsoFn(ctx, []runtime.Value{str(s)}); return err }
 	}
 	cases := []struct {
 		name string
@@ -49,12 +49,12 @@ func TestErrorKinds(t *testing.T) {
 		{"trailing % in layout", parse("x", "%"), ""},
 		{"bad modifier", parse("1", "%Y|foo=1"), ""},
 		{"parse not a string", func() error {
-			_, err := parseFn(ctx, []interpreter.Value{interpreter.IntVal(1), str("%Y")})
+			_, err := parseFn(ctx, []runtime.Value{runtime.IntVal(1), str("%Y")})
 			return err
 		}, ""},
 		{"iso no args", func() error { _, err := fromIsoFn(ctx, nil); return err }, ""},
 		{"fromUnix overflow", func() error {
-			_, err := fromUnixFn(ctx, []interpreter.Value{interpreter.IntVal(1 << 62)})
+			_, err := fromUnixFn(ctx, []runtime.Value{runtime.IntVal(1 << 62)})
 			return err
 		}, ""},
 	}

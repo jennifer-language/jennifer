@@ -7,47 +7,47 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func mapOf(pairs ...interpreter.Value) interpreter.Value {
+func mapOf(pairs ...runtime.Value) runtime.Value {
 	if len(pairs)%2 != 0 {
 		panic("mapOf needs pairs")
 	}
-	entries := make([]interpreter.MapEntry, 0, len(pairs)/2)
+	entries := make([]runtime.MapEntry, 0, len(pairs)/2)
 	for i := 0; i < len(pairs); i += 2 {
-		entries = append(entries, interpreter.MapEntry{Key: pairs[i], Value: pairs[i+1]})
+		entries = append(entries, runtime.MapEntry{Key: pairs[i], Value: pairs[i+1]})
 	}
-	return interpreter.GenericMapVal(entries)
+	return runtime.GenericMapVal(entries)
 }
 
 func TestKeysAndValuesPreserveInsertionOrder(t *testing.T) {
 	m := mapOf(
-		interpreter.StringVal("b"), interpreter.IntVal(2),
-		interpreter.StringVal("a"), interpreter.IntVal(1),
-		interpreter.StringVal("c"), interpreter.IntVal(3),
+		runtime.StringVal("b"), runtime.IntVal(2),
+		runtime.StringVal("a"), runtime.IntVal(1),
+		runtime.StringVal("c"), runtime.IntVal(3),
 	)
-	keys, _ := keysFn(interpreter.BuiltinCtx{}, []interpreter.Value{m})
+	keys, _ := keysFn(runtime.BuiltinCtx{}, []runtime.Value{m})
 	if got := []string{keys.List()[0].Str(), keys.List()[1].Str(), keys.List()[2].Str()}; !(got[0] == "b" && got[1] == "a" && got[2] == "c") {
 		t.Errorf("keys out of order: %v", got)
 	}
-	vals, _ := valuesFn(interpreter.BuiltinCtx{}, []interpreter.Value{m})
+	vals, _ := valuesFn(runtime.BuiltinCtx{}, []runtime.Value{m})
 	if got := []int64{vals.List()[0].Int(), vals.List()[1].Int(), vals.List()[2].Int()}; !(got[0] == 2 && got[1] == 1 && got[2] == 3) {
 		t.Errorf("values out of order: %v", got)
 	}
 }
 
 func TestDeleteIsNonMutating(t *testing.T) {
-	m := mapOf(interpreter.StringVal("x"), interpreter.IntVal(1))
-	_, _ = deleteFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, interpreter.StringVal("x")})
+	m := mapOf(runtime.StringVal("x"), runtime.IntVal(1))
+	_, _ = deleteFn(runtime.BuiltinCtx{}, []runtime.Value{m, runtime.StringVal("x")})
 	if len(m.Map()) != 1 {
 		t.Errorf("input mutated, len=%d", len(m.Map()))
 	}
 }
 
 func TestDeleteMissingErrors(t *testing.T) {
-	m := mapOf(interpreter.StringVal("x"), interpreter.IntVal(1))
-	_, err := deleteFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, interpreter.StringVal("y")})
+	m := mapOf(runtime.StringVal("x"), runtime.IntVal(1))
+	_, err := deleteFn(runtime.BuiltinCtx{}, []runtime.Value{m, runtime.StringVal("y")})
 	if err == nil || !strings.Contains(err.Error(), "no entry for key") {
 		t.Errorf("err = %v", err)
 	}
@@ -55,14 +55,14 @@ func TestDeleteMissingErrors(t *testing.T) {
 
 func TestMergeOverlaysBOverA(t *testing.T) {
 	a := mapOf(
-		interpreter.StringVal("x"), interpreter.IntVal(1),
-		interpreter.StringVal("y"), interpreter.IntVal(2),
+		runtime.StringVal("x"), runtime.IntVal(1),
+		runtime.StringVal("y"), runtime.IntVal(2),
 	)
 	b := mapOf(
-		interpreter.StringVal("y"), interpreter.IntVal(99),
-		interpreter.StringVal("z"), interpreter.IntVal(3),
+		runtime.StringVal("y"), runtime.IntVal(99),
+		runtime.StringVal("z"), runtime.IntVal(3),
 	)
-	out, err := mergeFn(interpreter.BuiltinCtx{}, []interpreter.Value{a, b})
+	out, err := mergeFn(runtime.BuiltinCtx{}, []runtime.Value{a, b})
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}

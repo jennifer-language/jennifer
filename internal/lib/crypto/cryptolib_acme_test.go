@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // independentJWK rebuilds the RFC 7638 canonical public JWK from a PEM private
@@ -80,7 +80,7 @@ func TestJWKMatchesIndependentOracle(t *testing.T) {
 	_, ecKey := genKeypair(t, "p384")
 	_, rsaKey := genKeypair(t, "rsa2048")
 	for _, k := range [][]byte{ecKey, rsaKey} {
-		jv, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(k)})
+		jv, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(k)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -99,15 +99,15 @@ func TestEcKeypairAndJWK(t *testing.T) {
 		t.Fatalf("keypair(\"p256\") did not return a PKIX public PEM: %s", pubPEM)
 	}
 	// The generated key must sign and verify.
-	sig, err := signFn(noCtx, []interpreter.Value{strArg("ecdsa-sha256"), bytesArg([]byte("m")), bytesArg(keyPEM)})
+	sig, err := signFn(noCtx, []runtime.Value{strArg("ecdsa-sha256"), bytesArg([]byte("m")), bytesArg(keyPEM)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok, err := verifyFn(noCtx, []interpreter.Value{strArg("ecdsa-sha256"), bytesArg([]byte("m")), bytesArg(sig.Bytes()), bytesArg(pubPEM)}); err != nil || !ok.Bool() {
+	if ok, err := verifyFn(noCtx, []runtime.Value{strArg("ecdsa-sha256"), bytesArg([]byte("m")), bytesArg(sig.Bytes()), bytesArg(pubPEM)}); err != nil || !ok.Bool() {
 		t.Errorf("signature of the generated key did not verify (err %v)", err)
 	}
 	// JWK is canonical (members in lexicographic order crv, kty, x, y).
-	jv, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(keyPEM)})
+	jv, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(keyPEM)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +119,7 @@ func TestEcKeypairAndJWK(t *testing.T) {
 
 func TestRsaKeypairAndJWK(t *testing.T) {
 	_, kv := genKeypair(t, "rsa2048")
-	jv, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(kv)})
+	jv, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(kv)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,20 +129,20 @@ func TestRsaKeypairAndJWK(t *testing.T) {
 	}
 	// There is no weak size to ask for.
 	for _, algo := range []string{"rsa1024", "rsa512", "rsa"} {
-		if _, err := keypairFn(noCtx, []interpreter.Value{strArg(algo)}); err == nil {
+		if _, err := keypairFn(noCtx, []runtime.Value{strArg(algo)}); err == nil {
 			t.Errorf("keypair accepted %q", algo)
 		}
 	}
 	// The old integer-bits form is not an algorithm name.
-	if _, err := keypairFn(noCtx, []interpreter.Value{interpreter.IntVal(2048)}); err == nil {
+	if _, err := keypairFn(noCtx, []runtime.Value{runtime.IntVal(2048)}); err == nil {
 		t.Error("keypair accepted an int")
 	}
 }
 
 func TestJWKThumbprintStable(t *testing.T) {
 	_, kv := genKeypair(t, "p256")
-	a, _ := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(kv)})
-	b, _ := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(kv)})
+	a, _ := jwkPublicFn(noCtx, []runtime.Value{bytesArg(kv)})
+	b, _ := jwkPublicFn(noCtx, []runtime.Value{bytesArg(kv)})
 	if a.Str() != b.Str() {
 		t.Fatal("jwkPublic is not deterministic for the same key")
 	}
@@ -163,16 +163,16 @@ func TestJWKRejectsEd25519(t *testing.T) {
 	}
 	der, _ := x509.MarshalPKCS8PrivateKey(priv)
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	if _, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(keyPEM)}); err == nil {
+	if _, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(keyPEM)}); err == nil {
 		t.Error("jwkPublic accepted an Ed25519 key; want an unsupported-key-type error")
 	}
 }
 
 func TestCSRForDomains(t *testing.T) {
 	_, kv := genKeypair(t, "p256")
-	domains := interpreter.ListVal(parser.PrimitiveType(parser.TypeString),
-		[]interpreter.Value{interpreter.StringVal("example.com"), interpreter.StringVal("www.example.com")})
-	dv, err := csrFn(noCtx, []interpreter.Value{bytesArg(kv), domains})
+	domains := runtime.ListVal(parser.PrimitiveType(parser.TypeString),
+		[]runtime.Value{runtime.StringVal("example.com"), runtime.StringVal("www.example.com")})
+	dv, err := csrFn(noCtx, []runtime.Value{bytesArg(kv), domains})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,8 +188,8 @@ func TestCSRForDomains(t *testing.T) {
 		t.Errorf("csr SANs = %v, want [example.com www.example.com]", csr.DNSNames)
 	}
 	// An empty domain list is rejected.
-	empty := interpreter.ListVal(parser.PrimitiveType(parser.TypeString), nil)
-	if _, err := csrFn(noCtx, []interpreter.Value{bytesArg(kv), empty}); err == nil {
+	empty := runtime.ListVal(parser.PrimitiveType(parser.TypeString), nil)
+	if _, err := csrFn(noCtx, []runtime.Value{bytesArg(kv), empty}); err == nil {
 		t.Error("csr accepted an empty domain list")
 	}
 	_ = pem.Block{}
@@ -203,48 +203,48 @@ func TestJwkToPemRoundTrip(t *testing.T) {
 
 	// RSA
 	_, rsaKey := genKeypair(t, "rsa2048")
-	rjwk, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(rsaKey)})
+	rjwk, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(rsaKey)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	rpem, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(rjwk.Str())})
+	rpem, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(rjwk.Str())})
 	if err != nil {
 		t.Fatalf("jwkToPem RSA: %v", err)
 	}
-	if rpem.Kind != interpreter.KindBytes {
+	if rpem.Kind != runtime.KindBytes {
 		t.Fatalf("jwkToPem returned %s, want bytes", rpem.Kind)
 	}
-	rsig, err := signFn(noCtx, []interpreter.Value{strArg("rsa-pkcs1-sha256"), bytesArg(msg), bytesArg(rsaKey)})
+	rsig, err := signFn(noCtx, []runtime.Value{strArg("rsa-pkcs1-sha256"), bytesArg(msg), bytesArg(rsaKey)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err := verifyFn(noCtx, []interpreter.Value{strArg("rsa-pkcs1-sha256"), bytesArg(msg), bytesArg(rsig.Bytes()), bytesArg(rpem.Bytes())})
+	ok, err := verifyFn(noCtx, []runtime.Value{strArg("rsa-pkcs1-sha256"), bytesArg(msg), bytesArg(rsig.Bytes()), bytesArg(rpem.Bytes())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok.Kind != interpreter.KindBool || !ok.Bool() {
+	if ok.Kind != runtime.KindBool || !ok.Bool() {
 		t.Errorf("RSA: signature did not verify against the jwkToPem public key")
 	}
 
 	// EC (P-256)
 	_, ecKey := genKeypair(t, "p256")
-	ejwk, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(ecKey)})
+	ejwk, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(ecKey)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	epem, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(ejwk.Str())})
+	epem, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(ejwk.Str())})
 	if err != nil {
 		t.Fatalf("jwkToPem EC: %v", err)
 	}
-	esig, err := signFn(noCtx, []interpreter.Value{strArg("ecdsa-sha256"), bytesArg(msg), bytesArg(ecKey)})
+	esig, err := signFn(noCtx, []runtime.Value{strArg("ecdsa-sha256"), bytesArg(msg), bytesArg(ecKey)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	ok, err = verifyFn(noCtx, []interpreter.Value{strArg("ecdsa-sha256"), bytesArg(msg), bytesArg(esig.Bytes()), bytesArg(epem.Bytes())})
+	ok, err = verifyFn(noCtx, []runtime.Value{strArg("ecdsa-sha256"), bytesArg(msg), bytesArg(esig.Bytes()), bytesArg(epem.Bytes())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if ok.Kind != interpreter.KindBool || !ok.Bool() {
+	if ok.Kind != runtime.KindBool || !ok.Bool() {
 		t.Errorf("EC: signature did not verify against the jwkToPem public key")
 	}
 }
@@ -260,7 +260,7 @@ func TestJwkToPemRejectsMalformed(t *testing.T) {
 		`{"kty":"EC","crv":"P-256","x":"AAAA","y":"AAAA"}`, // off-curve point
 	}
 	for _, c := range cases {
-		if _, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(c)}); err == nil {
+		if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(c)}); err == nil {
 			t.Errorf("jwkToPem(%q) = nil error, want an error", c)
 		}
 	}
@@ -275,7 +275,7 @@ func TestJwkToPemRejectsOversizedModulus(t *testing.T) {
 		big[i] = 0xff
 	}
 	jwk := `{"kty":"RSA","e":"AQAB","n":"` + base64.RawURLEncoding.EncodeToString(big) + `"}`
-	if _, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(jwk)}); err == nil {
+	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(jwk)}); err == nil {
 		t.Fatal("jwkToPem accepted a >16384-bit RSA modulus; want an error")
 	}
 	// A normal 2048-bit modulus is still accepted (regression guard on the cap).
@@ -283,7 +283,7 @@ func TestJwkToPemRejectsOversizedModulus(t *testing.T) {
 	ok[0] = 0xff
 	ok[255] = 0x01 // a modulus is odd
 	jwk2 := `{"kty":"RSA","e":"AQAB","n":"` + base64.RawURLEncoding.EncodeToString(ok) + `"}`
-	if _, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(jwk2)}); err != nil {
+	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(jwk2)}); err != nil {
 		t.Fatalf("jwkToPem rejected a normal 2048-bit modulus: %v", err)
 	}
 }
@@ -293,7 +293,7 @@ func TestJwkToPemRejectsOversizedModulus(t *testing.T) {
 // field (x = p) is not a point.
 func TestJwkToPemCoordinates(t *testing.T) {
 	_, kv := genKeypair(t, "p256")
-	jwk, err := jwkPublicFn(noCtx, []interpreter.Value{bytesArg(kv)})
+	jwk, err := jwkPublicFn(noCtx, []runtime.Value{bytesArg(kv)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -305,19 +305,19 @@ func TestJwkToPemCoordinates(t *testing.T) {
 	enc := func(x []byte) string {
 		return `{"kty":"EC","crv":"P-256","x":"` + base64.RawURLEncoding.EncodeToString(x) + `","y":"` + m["y"] + `"}`
 	}
-	want, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(jwk.Str())})
+	want, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(jwk.Str())})
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(enc(append([]byte{0}, x...)))})
+	got, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(append([]byte{0}, x...)))})
 	if err != nil || string(got.Bytes()) != string(want.Bytes()) {
 		t.Errorf("a leading zero byte: %v", err)
 	}
-	if _, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(enc(append([]byte{1}, x...)))}); err == nil || !strings.Contains(err.Error(), "overflowing coordinate") {
+	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(append([]byte{1}, x...)))}); err == nil || !strings.Contains(err.Error(), "overflowing coordinate") {
 		t.Errorf("33-byte coordinate: %v", err)
 	}
 	p := elliptic.P256().Params().P.Bytes()
-	if _, err := jwkToPemFn(noCtx, []interpreter.Value{interpreter.StringVal(enc(p))}); err == nil {
+	if _, err := jwkToPemFn(noCtx, []runtime.Value{runtime.StringVal(enc(p))}); err == nil {
 		t.Error("x = p accepted")
 	}
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"math"
@@ -228,7 +228,7 @@ var identities sync.Map
 // creating it on first use; nil for the all-empty identity. Safe from any
 // goroutine. The table grows with the number of distinct types a program
 // uses, which is bounded by its declarations. A literal in the program keeps
-// the identity it built on its node (literalIdentity) and skips the lookup.
+// the identity it built on its node (LiteralIdentity) and skips the lookup.
 func InternIdentity(ns, modPath, name, variant string) *Identity {
 	key := Identity{ns: ns, modPath: modPath, name: name, variant: variant}
 	if key == (Identity{}) {
@@ -241,13 +241,13 @@ func InternIdentity(ns, modPath, name, variant string) *Identity {
 	return t.(*Identity)
 }
 
-// literalIdentity returns the identity a struct or enum literal builds: the
+// LiteralIdentity returns the identity a struct or enum literal builds: the
 // one memoised on the node when it was interned for the same strings (a node
 // is resolved the same way on every evaluation, so after the first this is a
 // load and four string compares that hit on pointer equality), else
 // InternIdentity, memoised for the next evaluation. Tasks may evaluate one
 // node at once; the memo is an atomic value holding an immutable *Identity.
-func literalIdentity(ex *parser.StructLit, ns, modPath, name, variant string) *Identity {
+func LiteralIdentity(ex *parser.StructLit, ns, modPath, name, variant string) *Identity {
 	if t, _ := ex.Ident.Load().(*Identity); t != nil &&
 		t.name == name && t.variant == variant && t.ns == ns && t.modPath == modPath {
 		return t
@@ -380,16 +380,16 @@ func (v *Value) SetMapTypes(key, val *parser.Type) {
 	v.setRefTag(refMap)
 }
 
-// mapIndex returns the map's key index (nil when it has none).
-func (v Value) mapIndex() map[string]int {
+// MapIndex returns the map's key index (nil when it has none).
+func (v Value) MapIndex() map[string]int {
 	if d := v.mapDesc(); d != nil {
 		return d.idx
 	}
 	return nil
 }
 
-// setMapIndex replaces the map's key index, keeping its types.
-func (v *Value) setMapIndex(idx map[string]int) {
+// SetMapIndex replaces the map's key index, keeping its types.
+func (v *Value) SetMapIndex(idx map[string]int) {
 	d := v.mapDesc()
 	if d == nil {
 		if idx == nil {
@@ -442,7 +442,7 @@ func (v Value) Obj() *ObjectBox {
 // its own namespace imports, nil = the caller's). Immutable, shared on copy.
 type funcRef struct {
 	fn   *parser.MethodDef
-	home *Interpreter
+	home Host
 	// bi is a library builtin held as a value (`math.sin`, M30.20), named by
 	// its namespace-qualified name; fn and home are nil then.
 	bi     Builtin
@@ -453,9 +453,9 @@ type funcRef struct {
 	sig *parser.FuncSig
 }
 
-// withSig returns v carrying signature sig (a fresh handle: the one v holds
+// WithSig returns v carrying signature sig (a fresh handle: the one v holds
 // may be shared by other values).
-func (v Value) withSig(sig *parser.FuncSig) Value {
+func (v Value) WithSig(sig *parser.FuncSig) Value {
 	if v.Kind != KindFunc || v.refTag() != refFunc || v.ref == nil {
 		return v
 	}
@@ -469,8 +469,8 @@ func (v Value) withSig(sig *parser.FuncSig) Value {
 	return v
 }
 
-// funcSig returns the signature a func value carries, nil when none.
-func (v Value) funcSig() *parser.FuncSig {
+// FuncSig returns the signature a func value carries, nil when none.
+func (v Value) FuncSig() *parser.FuncSig {
 	if v.Kind != KindFunc || v.refTag() != refFunc || v.ref == nil {
 		return nil
 	}
@@ -516,14 +516,16 @@ func (v Value) Fn() *parser.MethodDef {
 	return (*funcRef)(v.ref).fn
 }
 
-// FnHome returns the interpreter that defined a func value's method (nil when
+// FnHome returns the engine that defined a func value's method (nil when
 // unknown or for any other value).
-func (v Value) FnHome() *Interpreter {
+func (v Value) FnHome() Host {
 	if v.refTag() != refFunc || v.ref == nil {
 		return nil
 	}
 	return (*funcRef)(v.ref).home
 }
 
-// taskVal wraps a task state without touching its element type.
-func taskVal(state *TaskState) Value { return handleVal(KindTask, refTask, unsafe.Pointer(state)) }
+// TaskHandleVal wraps a task state without touching its element type.
+func TaskHandleVal(state *TaskState) Value {
+	return handleVal(KindTask, refTask, unsafe.Pointer(state))
+}

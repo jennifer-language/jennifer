@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every fs builtin registered with
@@ -37,10 +37,10 @@ func TestOwnedResults(t *testing.T) {
 	if err := os.Mkdir(emptyDir, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	sv := interpreter.StringVal
+	sv := runtime.StringVal
 	for _, c := range []struct {
 		name string
-		fn   interpreter.Builtin
+		fn   runtime.Builtin
 		args []Value
 	}{
 		{"readBytes", readBytesDispatchFn, []Value{sv(data)}},
@@ -56,10 +56,10 @@ func TestOwnedResults(t *testing.T) {
 		ownedtest.Check(t, c.name, ownedtest.Func(t, c.fn, c.args...), c.args...)
 	}
 	// The handle form: each call reads the next chunk into a buffer of its own.
-	h, err := openFn(interpreter.BuiltinCtx{}, []Value{sv(data), sv("read")})
+	h, err := openFn(runtime.BuiltinCtx{}, []Value{sv(data), sv("read")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeFn(interpreter.BuiltinCtx{}, []Value{h})
-	ownedtest.Check(t, "readBytes handle", ownedtest.Func(t, readBytesDispatchFn, h, interpreter.IntVal(4)), h)
+	defer closeFn(runtime.BuiltinCtx{}, []Value{h})
+	ownedtest.Check(t, "readBytes handle", ownedtest.Func(t, readBytesDispatchFn, h, runtime.IntVal(4)), h)
 }

@@ -11,16 +11,16 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // tlsOptsWith builds a net.TLSOptions with minVersion / keyExchange.
 func tlsOptsWith(minVersion, keyExchange string) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "TLSOptions", []interpreter.StructField{
-		{Name: "skipVerify", Value: interpreter.BoolVal(false)},
-		{Name: "caCert", Value: interpreter.BytesVal(nil)},
-		{Name: "minVersion", Value: interpreter.StringVal(minVersion)},
-		{Name: "keyExchange", Value: interpreter.StringVal(keyExchange)},
+	return runtime.NamespacedStructVal(LibraryName, "TLSOptions", []runtime.StructField{
+		{Name: "skipVerify", Value: runtime.BoolVal(false)},
+		{Name: "caCert", Value: runtime.BytesVal(nil)},
+		{Name: "minVersion", Value: runtime.StringVal(minVersion)},
+		{Name: "keyExchange", Value: runtime.StringVal(keyExchange)},
 	})
 }
 
@@ -53,7 +53,7 @@ func goTLSServer(t *testing.T, cfg *tls.Config) (Value, <-chan tls.ConnectionSta
 		}
 		out <- tc.ConnectionState()
 	}()
-	return interpreter.StringVal("localhost:" + strconv.Itoa(portOf(ln.Addr()))), out
+	return runtime.StringVal("localhost:" + strconv.Itoa(portOf(ln.Addr()))), out
 }
 
 // clientDial runs connectTLS with opts against addr and closes the result.
@@ -111,7 +111,7 @@ func TestClientTLSKeyExchange(t *testing.T) {
 // net.TLSOptions.
 func TestClientTLSOptionErrors(t *testing.T) {
 	ResetForTest()
-	addr := interpreter.StringVal("localhost:1")
+	addr := runtime.StringVal("localhost:1")
 	cases := []struct {
 		opts Value
 		want string
@@ -119,8 +119,8 @@ func TestClientTLSOptionErrors(t *testing.T) {
 		{tlsOptsWith("1.1", ""), `net.connectTLS: net.TLSOptions.minVersion must be "1.2" or "1.3", got "1.1"`},
 		{tlsOptsWith("", "pq"), `net.connectTLS: net.TLSOptions.keyExchange must be "default", "hybrid" or "classical", got "pq"`},
 		{tlsOptsWith("1.2", "hybrid"), `keyExchange "hybrid" needs TLS 1.3`},
-		{interpreter.NamespacedStructVal(LibraryName, "TLSOptions", []interpreter.StructField{
-			{Name: "keyExchange", Value: interpreter.IntVal(1)},
+		{runtime.NamespacedStructVal(LibraryName, "TLSOptions", []runtime.StructField{
+			{Name: "keyExchange", Value: runtime.IntVal(1)},
 		}), `net.TLSOptions.keyExchange must be string`},
 	}
 	for _, c := range cases {

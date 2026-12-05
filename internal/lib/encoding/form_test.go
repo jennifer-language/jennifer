@@ -6,11 +6,11 @@ package encodinglib
 import (
 	"errors"
 	"fmt"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func errKind(err error) string {
@@ -24,7 +24,7 @@ func errKind(err error) string {
 // formPairs renders a parseForm result as "k=v" lines in map order.
 func formPairs(t *testing.T, text string) []string {
 	t.Helper()
-	v, err := parseFormFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(text)})
+	v, err := parseFormFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(text)})
 	if err != nil {
 		t.Fatalf("parseForm(%q): %v", text, err)
 	}
@@ -60,12 +60,12 @@ func TestParseForm(t *testing.T) {
 // "encoding" with the function named in the message. There is no lenient mode.
 func TestParseFormRefusesMalformed(t *testing.T) {
 	for _, in := range []string{"a=%zz", "%4=1", "a=1&b=%", "a=%FF", "a=%C3", "a=%%41", "a=\xff"} {
-		_, err := parseFormFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(in)})
+		_, err := parseFormFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(in)})
 		if errKind(err) != "encoding" || !strings.HasPrefix(err.Error(), "encoding.parseForm: ") {
 			t.Errorf("%q: %v (kind %q), want kind encoding from encoding.parseForm", in, err, errKind(err))
 		}
 	}
-	if _, err := parseFormFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("a"), interpreter.BoolVal(true)}); err == nil {
+	if _, err := parseFormFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("a"), runtime.BoolVal(true)}); err == nil {
 		t.Error("a second argument must be refused")
 	}
 }
@@ -75,7 +75,7 @@ func TestParseFormFieldCap(t *testing.T) {
 	if got := len(formPairs(t, ok)); got != 1 {
 		t.Fatalf("repeated key: %d entries", got)
 	}
-	_, err := parseFormFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(ok + "a=1")})
+	_, err := parseFormFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(ok + "a=1")})
 	if errKind(err) != "limit" {
 		t.Errorf("%v, want kind limit", err)
 	}
@@ -83,10 +83,10 @@ func TestParseFormFieldCap(t *testing.T) {
 
 // allocDuring reports the bytes f allocates.
 func allocDuring(f func()) uint64 {
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
+	var before, after goruntime.MemStats
+	goruntime.ReadMemStats(&before)
 	f()
-	runtime.ReadMemStats(&after)
+	goruntime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc
 }
 
@@ -123,7 +123,7 @@ func TestParseCookies(t *testing.T) {
 		{"a=%41", "a=%41"},             // values are not decoded
 	}
 	for _, c := range cases {
-		v, err := parseCookiesFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(c.header)})
+		v, err := parseCookiesFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(c.header)})
 		if err != nil {
 			t.Fatalf("%q: %v", c.header, err)
 		}
@@ -203,7 +203,7 @@ func TestParseMultipartKinds(t *testing.T) {
 		{"part cap", mpCT, strings.Repeat(mpField("a", "1"), MaxMultipartParts+1) + "--B--", "limit"},
 	}
 	for _, c := range cases {
-		_, err := parseMultipartFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(c.ct), interpreter.BytesVal([]byte(c.body))})
+		_, err := parseMultipartFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(c.ct), runtime.BytesVal([]byte(c.body))})
 		if errKind(err) != c.kind {
 			t.Errorf("%s: %v (kind %q), want kind %s", c.name, err, errKind(err), c.kind)
 		}

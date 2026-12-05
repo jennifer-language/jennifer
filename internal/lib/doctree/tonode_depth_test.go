@@ -7,23 +7,23 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // nestValue wraps leaf in depth containers, cycling list / map / struct.
-func nestValue(depth int, leaf interpreter.Value) interpreter.Value {
+func nestValue(depth int, leaf runtime.Value) runtime.Value {
 	v := leaf
 	str := parser.PrimitiveType(parser.TypeString)
 	for i := 0; i < depth; i++ {
 		switch i % 3 {
 		case 0:
-			v = interpreter.ListVal(str, []interpreter.Value{v})
+			v = runtime.ListVal(str, []runtime.Value{v})
 		case 1:
-			v = interpreter.MapVal(str, str, []interpreter.MapEntry{{Key: interpreter.StringVal("k"), Value: v}})
+			v = runtime.MapVal(str, str, []runtime.MapEntry{{Key: runtime.StringVal("k"), Value: v}})
 		default:
-			v = interpreter.NamespacedStructVal("", "N", []interpreter.StructField{{Name: "kids", Value: v}})
+			v = runtime.NamespacedStructVal("", "N", []runtime.StructField{{Name: "kids", Value: v}})
 		}
 	}
 	return v
@@ -35,11 +35,11 @@ func nestValue(depth int, leaf interpreter.Value) interpreter.Value {
 // counts with the containers around it; a time.Time leaf is a scalar.
 func TestToNodeBoundsDepth(t *testing.T) {
 	max := limits.MaxNestingDepth
-	tm := interpreter.NamespacedStructVal("time", "Time", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(0)},
-		{Name: "offset", Value: interpreter.IntVal(0)},
+	tm := runtime.NamespacedStructVal("time", "Time", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(0)},
+		{Name: "offset", Value: runtime.IntVal(0)},
 	})
-	for _, leaf := range []interpreter.Value{interpreter.IntVal(1), tm} {
+	for _, leaf := range []runtime.Value{runtime.IntVal(1), tm} {
 		n, err := testLib.ToNode(nestValue(max, leaf), false)
 		if err != nil || n.Height() != max {
 			t.Errorf("depth %d: height %d, %v", max, n.Height(), err)
@@ -49,7 +49,7 @@ func TestToNodeBoundsDepth(t *testing.T) {
 			t.Errorf("depth %d: err = %v, want a nesting error", max+1, err)
 		}
 	}
-	inner, err := testLib.ToNode(nestValue(max-2, interpreter.IntVal(1)), false)
+	inner, err := testLib.ToNode(nestValue(max-2, runtime.IntVal(1)), false)
 	if err != nil {
 		t.Fatal(err)
 	}

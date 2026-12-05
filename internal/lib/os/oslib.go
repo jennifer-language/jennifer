@@ -20,13 +20,13 @@ package oslib
 import (
 	"fmt"
 	stdos "os"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these names,
@@ -56,7 +56,7 @@ func SetUserArgs(args []string) {
 // Install registers the `os` library. Constants describe immutable
 // per-run host facts; functions cover the operations that genuinely
 // take arguments.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "getEnv", getEnvFn)
 	in.RegisterNamespacedOwned(LibraryName, "getEnvBytes", getEnvBytesFn)
 	in.RegisterNamespacedOwned(LibraryName, "argsBytes", argsBytesFn)
@@ -82,12 +82,12 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespaced(LibraryName, "catchSignal", catchSignalFn)
 	in.RegisterNamespaced(LibraryName, "gotSignal", gotSignalFn)
 
-	in.RegisterNamespacedConst(LibraryName, "PLATFORM", interpreter.StringVal(runtime.GOOS))
-	in.RegisterNamespacedConst(LibraryName, "ARCH", interpreter.StringVal(runtime.GOARCH))
-	in.RegisterNamespacedConst(LibraryName, "NCPU", interpreter.IntVal(int64(runtime.NumCPU())))
-	in.RegisterNamespacedConst(LibraryName, "EOL", interpreter.StringVal(platformLineEnding()))
-	in.RegisterNamespacedConst(LibraryName, "DIRSEP", interpreter.StringVal(string(stdos.PathSeparator)))
-	in.RegisterNamespacedConst(LibraryName, "PATHSEP", interpreter.StringVal(string(stdos.PathListSeparator)))
+	in.RegisterNamespacedConst(LibraryName, "PLATFORM", runtime.StringVal(goruntime.GOOS))
+	in.RegisterNamespacedConst(LibraryName, "ARCH", runtime.StringVal(goruntime.GOARCH))
+	in.RegisterNamespacedConst(LibraryName, "NCPU", runtime.IntVal(int64(goruntime.NumCPU())))
+	in.RegisterNamespacedConst(LibraryName, "EOL", runtime.StringVal(platformLineEnding()))
+	in.RegisterNamespacedConst(LibraryName, "DIRSEP", runtime.StringVal(string(stdos.PathSeparator)))
+	in.RegisterNamespacedConst(LibraryName, "PATHSEP", runtime.StringVal(string(stdos.PathListSeparator)))
 	if args, err := argsConstant(); err != nil {
 		in.RegisterNamespacedConstError(LibraryName, "ARGS", err)
 	} else {
@@ -133,87 +133,87 @@ func Install(in *interpreter.Interpreter) {
 // from argvSource. An argument that is not valid UTF-8 makes it an error
 // (kind "os", naming the argument index and byte offset), which every read of
 // `os.ARGS` throws; `os.argsBytes()` returns the raw arguments.
-func argsConstant() (interpreter.Value, error) {
+func argsConstant() (runtime.Value, error) {
 	src := argvSource()
-	data := make([]interpreter.Value, len(src))
+	data := make([]runtime.Value, len(src))
 	for i, a := range src {
 		if off := limits.InvalidUTF8At(a); off >= 0 {
-			return interpreter.Null(), dataerr.New(dataKind, "os.ARGS: argument %d: invalid UTF-8 at byte %d; use os.argsBytes()", i, off)
+			return runtime.Null(), dataerr.New(dataKind, "os.ARGS: argument %d: invalid UTF-8 at byte %d; use os.argsBytes()", i, off)
 		}
-		data[i] = interpreter.StringVal(a)
+		data[i] = runtime.StringVal(a)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), data), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), data), nil
 }
 
 // argsBytesFn implements `os.argsBytes() -> list of bytes`: the arguments of
 // os.ARGS as raw bytes, for a program that must take any argument.
-func argsBytesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func argsBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("os.argsBytes expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.argsBytes expects 0 arguments, got %d", len(args))
 	}
 	src := argvSource()
-	data := make([]interpreter.Value, len(src))
+	data := make([]runtime.Value, len(src))
 	for i, a := range src {
-		data[i] = interpreter.BytesVal([]byte(a))
+		data[i] = runtime.BytesVal([]byte(a))
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeBytes), data), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), data), nil
 }
 
 // getEnvFn reads an environment variable. Unset variables produce the
 // empty string (no error) so callers can use `==`/`!=` against `""` to
 // branch. A value that is not valid UTF-8 throws kind "os" naming the
 // variable and the byte offset; os.getEnvBytes returns it raw.
-func getEnvFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func getEnvFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.getEnv expects 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.getEnv expects 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.getEnv: variable name must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("os.getEnv: variable name must be string, got %s", args[0].Kind)
 	}
 	v := stdos.Getenv(args[0].Str())
 	if off := limits.InvalidUTF8At(v); off >= 0 {
-		return interpreter.Null(), dataerr.New(dataKind, "os.getEnv: %s: invalid UTF-8 at byte %d; use os.getEnvBytes", args[0].Str(), off)
+		return runtime.Null(), dataerr.New(dataKind, "os.getEnv: %s: invalid UTF-8 at byte %d; use os.getEnvBytes", args[0].Str(), off)
 	}
-	return interpreter.StringVal(v), nil
+	return runtime.StringVal(v), nil
 }
 
 // getEnvBytesFn implements `os.getEnvBytes(name) -> bytes`: the variable's
 // raw value, empty when it is unset (like os.getEnv; os.hasEnv tells the two
 // apart).
-func getEnvBytesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func getEnvBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.getEnvBytes expects 1 argument, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.getEnvBytes expects 1 argument, got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.getEnvBytes: variable name must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("os.getEnvBytes: variable name must be string, got %s", args[0].Kind)
 	}
-	return interpreter.BytesVal([]byte(stdos.Getenv(args[0].Str()))), nil
+	return runtime.BytesVal([]byte(stdos.Getenv(args[0].Str()))), nil
 }
 
 // setEnvFn sets an environment variable for the current process (and any
 // child process it later spawns via `os.run` / `os.spawn`). Mirrors Go's
 // `os.Setenv`; an invalid name (empty, or containing '=' or a NUL byte) is a
 // positioned error. Returns null.
-func setEnvFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func setEnvFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("os.setEnv expects 2 arguments (name, value), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.setEnv expects 2 arguments (name, value), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.setEnv: variable name must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("os.setEnv: variable name must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.setEnv: value must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("os.setEnv: value must be string, got %s", args[1].Kind)
 	}
 	if err := stdos.Setenv(args[0].Str(), args[1].Str()); err != nil {
-		return interpreter.Null(), fmt.Errorf("os.setEnv: %v", err)
+		return runtime.Null(), fmt.Errorf("os.setEnv: %v", err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // envName checks the name argument of an env builtin: a string that is a legal
 // variable name (non-empty, no '=' or NUL byte), the rule os.setEnv enforces.
-func envName(fn string, v interpreter.Value) (string, error) {
-	if v.Kind != interpreter.KindString {
+func envName(fn string, v runtime.Value) (string, error) {
+	if v.Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: variable name must be string, got %s", fn, v.Kind)
 	}
 	if v.Str() == "" || strings.ContainsAny(v.Str(), "=\x00") {
@@ -226,33 +226,33 @@ func envName(fn string, v interpreter.Value) (string, error) {
 // from any child it later spawns), unlike `os.setEnv(name, "")`, which leaves
 // the variable set to the empty string. Removing a variable that is not set is
 // a no-op. Returns null.
-func unsetEnvFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func unsetEnvFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.unsetEnv expects 1 argument (name), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.unsetEnv expects 1 argument (name), got %d", len(args))
 	}
 	name, err := envName("os.unsetEnv", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := stdos.Unsetenv(name); err != nil {
-		return interpreter.Null(), fmt.Errorf("os.unsetEnv: %v", err)
+		return runtime.Null(), fmt.Errorf("os.unsetEnv: %v", err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // hasEnvFn reports whether an environment variable is set, even to the empty
 // string - the distinction os.getEnv (which returns "" for both) cannot make,
 // so a program can save a variable's state and restore it exactly.
-func hasEnvFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hasEnvFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.hasEnv expects 1 argument (name), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.hasEnv expects 1 argument (name), got %d", len(args))
 	}
 	name, err := envName("os.hasEnv", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	_, ok := stdos.LookupEnv(name)
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }
 
 // isTerminalFn implements `os.isTerminal(stream) -> bool`: is the named
@@ -265,12 +265,12 @@ func hasEnvFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 // a stream that can't be introspected conservatively reports false, since the
 // point of the check is to suppress a prompt or terminal escapes on anything
 // that isn't an interactive terminal.
-func isTerminalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func isTerminalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("os.isTerminal expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.isTerminal expects 1 argument (stream), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("os.isTerminal: stream must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("os.isTerminal: stream must be string, got %s", args[0].Kind)
 	}
 	var f *stdos.File
 	switch args[0].Str() {
@@ -281,37 +281,37 @@ func isTerminalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpret
 	case "stdin":
 		f = stdos.Stdin
 	default:
-		return interpreter.Null(), fmt.Errorf("os.isTerminal: unknown stream %q; known: \"stdout\", \"stderr\", \"stdin\"", args[0].Str())
+		return runtime.Null(), fmt.Errorf("os.isTerminal: unknown stream %q; known: \"stdout\", \"stderr\", \"stdin\"", args[0].Str())
 	}
-	return interpreter.BoolVal(isTerminalFile(f)), nil
+	return runtime.BoolVal(isTerminalFile(f)), nil
 }
 
 // cwdFn implements os.cwd() -> string: the process's current working
 // directory, as an absolute path. Errors only if the directory can't be
 // determined (e.g. it was removed out from under the process).
-func cwdFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func cwdFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("os.cwd expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.cwd expects 0 arguments, got %d", len(args))
 	}
 	dir, err := stdos.Getwd()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("os.cwd: %v", err)
+		return runtime.Null(), fmt.Errorf("os.cwd: %v", err)
 	}
-	return interpreter.StringVal(dir), nil
+	return runtime.StringVal(dir), nil
 }
 
 // homeDirFn implements os.homeDir() -> string: the current user's home
 // directory (`$HOME` on Unix, `%USERPROFILE%` on Windows). Errors if it
 // can't be resolved (the relevant variable is unset).
-func homeDirFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func homeDirFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("os.homeDir expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.homeDir expects 0 arguments, got %d", len(args))
 	}
 	dir, err := stdos.UserHomeDir()
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("os.homeDir: %v", err)
+		return runtime.Null(), fmt.Errorf("os.homeDir: %v", err)
 	}
-	return interpreter.StringVal(dir), nil
+	return runtime.StringVal(dir), nil
 }
 
 // tempDirFn implements os.tempDir() -> string: the directory for temporary
@@ -319,11 +319,11 @@ func homeDirFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 // Windows). Never errors - the host returns a platform default when the
 // environment variables are unset. The directory is not created or
 // checked for existence.
-func tempDirFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func tempDirFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("os.tempDir expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("os.tempDir expects 0 arguments, got %d", len(args))
 	}
-	return interpreter.StringVal(stdos.TempDir()), nil
+	return runtime.StringVal(stdos.TempDir()), nil
 }
 
 // argvSource returns the arguments os.ARGS reads: the user-args set by
@@ -340,7 +340,7 @@ func argvSource() []string {
 // the switch is in place so Windows support (when cross-compile lands)
 // just changes one return value.
 func platformLineEnding() string {
-	if runtime.GOOS == "windows" {
+	if goruntime.GOOS == "windows" {
 		return "\r\n"
 	}
 	return "\n"

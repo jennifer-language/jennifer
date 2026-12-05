@@ -25,8 +25,8 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`yaml.decode`, `yaml.get`, ...).
@@ -54,7 +54,7 @@ func display(n node) (string, error) {
 }
 
 // timeNode stores a time.Time as a timestamp.
-func timeNode(v interpreter.Value) (node, bool, error) {
+func timeNode(v runtime.Value) (node, bool, error) {
 	text, ok, err := doctree.TimeRFC3339(v)
 	if !ok || err != nil {
 		return node{}, ok, err
@@ -77,107 +77,107 @@ func asTime(n node) (stdtime.Time, error) {
 }
 
 // Install registers the yaml library on in.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// The yaml.Value type, its accessors (with isNull, isDatetime /
 	// asDatetime) and its write surface (internal/lib/doctree).
 	lib.Install(in)
 
-	in.RegisterNamespaced(LibraryName, "decode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("yaml.decode expects 1 argument (text), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("yaml.decode expects 1 argument (text), got %d", len(args))
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("yaml.decode: argument must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("yaml.decode: argument must be string, got %s", args[0].Kind)
 		}
 		tree, err := decodeYaml(args[0].Str())
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return lib.Wrap(tree), nil
 	})
 
 	// Caps for decodeWith, each at most yaml.decode's and 0 for that default.
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
-	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeWithFn(args)
 	})
-	in.RegisterNamespacedOwned(LibraryName, "asBytes", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespacedOwned(LibraryName, "asBytes", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return asBytesFn(args)
 	})
 
-	in.RegisterNamespacedOwned(LibraryName, "decodeAll", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespacedOwned(LibraryName, "decodeAll", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("yaml.decodeAll expects 1 argument (text), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("yaml.decodeAll expects 1 argument (text), got %d", len(args))
 		}
-		if args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("yaml.decodeAll: argument must be string, got %s", args[0].Kind)
+		if args[0].Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("yaml.decodeAll: argument must be string, got %s", args[0].Kind)
 		}
 		docs, err := decodeAllYaml(args[0].Str())
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		out := make([]interpreter.Value, len(docs))
+		out := make([]runtime.Value, len(docs))
 		for i, d := range docs {
 			out[i] = lib.Wrap(d)
 		}
-		return interpreter.ListVal(lib.ValueType(), out), nil
+		return runtime.ListVal(lib.ValueType(), out), nil
 	})
 
-	in.RegisterNamespaced(LibraryName, "encode", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encode", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, true)
 	})
-	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+	in.RegisterNamespaced(LibraryName, "encodePretty", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeFn(args, false)
 	})
 }
 
 // encodeFn renders args[0] to YAML text (flow = compact vs block = pretty).
-func encodeFn(args []interpreter.Value, flow bool) (interpreter.Value, error) {
+func encodeFn(args []runtime.Value, flow bool) (runtime.Value, error) {
 	verb := "yaml.encode"
 	if !flow {
 		verb = "yaml.encodePretty"
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", verb, len(args))
 	}
 	s, err := encodeYaml(args[0], flow)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", verb, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", verb, err)
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // asBytesFn implements `yaml.asBytes(v[, ptr]) -> bytes`: the payload of a
 // `!!binary` node (a bytes node; yaml.encode writes one for a `bytes` value).
-func asBytesFn(args []interpreter.Value) (interpreter.Value, error) {
+func asBytesFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "yaml.asBytes"
 	n, err := lib.NodeAt(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if n.Kind() != doctree.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: node is a %s, not bytes (a !!binary node)", fn, lib.NodeType(n))
+		return runtime.Null(), fmt.Errorf("%s: node is a %s, not bytes (a !!binary node)", fn, lib.NodeType(n))
 	}
-	return interpreter.BytesVal([]byte(n.Str())), nil
+	return runtime.BytesVal([]byte(n.Str())), nil
 }
 
 // decodeWithFn implements `yaml.decodeWith(text, yaml.DecodeOptions)`: decode
 // one document under lower caps than yaml.decode's.
-func decodeWithFn(args []interpreter.Value) (interpreter.Value, error) {
+func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
 	const fn = "yaml.decodeWith"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (string, yaml.DecodeOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (string, yaml.DecodeOptions), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("%s: argument 1 must be string, got %s", fn, args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: argument 1 must be string, got %s", fn, args[0].Kind)
 	}
 	caps, err := doctree.ReadDecodeOptions(fn, LibraryName, args[1], defaultCaps())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	tree, err := decodeYamlCaps(fn, args[0].Str(), caps)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return lib.Wrap(tree), nil
 }

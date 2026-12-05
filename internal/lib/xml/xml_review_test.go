@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func encodeString(t *testing.T, n node) string {
@@ -94,8 +94,8 @@ func TestSetAttrResolvesPrefixes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set := func(v interpreter.Value, name, value string) (interpreter.Value, error) {
-		return setAttrFn(interpreter.BuiltinCtx{}, []interpreter.Value{v, sv(name), sv(value)})
+	set := func(v runtime.Value, name, value string) (runtime.Value, error) {
+		return setAttrFn(runtime.BuiltinCtx{}, []runtime.Value{v, sv(name), sv(value)})
 	}
 	if _, err := set(wrap(n), "q:x", "1"); err == nil || !strings.Contains(err.Error(), "setAttrNS") {
 		t.Errorf("undeclared prefix: err = %v", err)

@@ -7,25 +7,25 @@ import (
 	"math"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func sf(x float64) interpreter.Value { return interpreter.FloatVal(x) }
-func si(n int64) interpreter.Value   { return interpreter.IntVal(n) }
-func ss(s string) interpreter.Value  { return interpreter.StringVal(s) }
+func sf(x float64) runtime.Value { return runtime.FloatVal(x) }
+func si(n int64) runtime.Value   { return runtime.IntVal(n) }
+func ss(s string) runtime.Value  { return runtime.StringVal(s) }
 
 // callFail asserts the builtin rejects its arguments.
-func callFail(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) {
+func callFail(t *testing.T, fn runtime.Builtin, args ...runtime.Value) {
 	t.Helper()
-	if _, err := fn(interpreter.BuiltinCtx{}, args); err == nil {
+	if _, err := fn(runtime.BuiltinCtx{}, args); err == nil {
 		t.Fatalf("expected an error, got none")
 	}
 }
 
 // field reads a named field from a struct-kind Value.
-func field(t *testing.T, v interpreter.Value, name string) interpreter.Value {
+func field(t *testing.T, v runtime.Value, name string) runtime.Value {
 	t.Helper()
-	if v.Kind != interpreter.KindStruct {
+	if v.Kind != runtime.KindStruct {
 		t.Fatalf("expected struct, got %s", v.Kind)
 	}
 	for _, f := range v.Fields() {
@@ -34,7 +34,7 @@ func field(t *testing.T, v interpreter.Value, name string) interpreter.Value {
 		}
 	}
 	t.Fatalf("no field %q", name)
-	return interpreter.Null()
+	return runtime.Null()
 }
 
 func near(got, want, tol float64) bool { return math.Abs(got-want) <= tol }
@@ -45,38 +45,38 @@ func near(got, want, tol float64) bool { return math.Abs(got-want) <= tol }
 func TestDistributionsReference(t *testing.T) {
 	cases := []struct {
 		name string
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 		want float64
 		tol  float64
 	}{
 		// Normal(0,1).
-		{"normalPdf", normalPdfFn, []interpreter.Value{sf(0), sf(0), sf(1)}, 0.3989422804014327, 1e-12},
-		{"normalCdf", normalCdfFn, []interpreter.Value{sf(1.96), sf(0), sf(1)}, 0.9750021048517795, 1e-12},
-		{"normalCdf@0", normalCdfFn, []interpreter.Value{sf(0), sf(0), sf(1)}, 0.5, 1e-12},
-		{"normalQuantile", normalQuantileFn, []interpreter.Value{sf(0.975), sf(0), sf(1)}, 1.959963984540054, 1e-9},
+		{"normalPdf", normalPdfFn, []runtime.Value{sf(0), sf(0), sf(1)}, 0.3989422804014327, 1e-12},
+		{"normalCdf", normalCdfFn, []runtime.Value{sf(1.96), sf(0), sf(1)}, 0.9750021048517795, 1e-12},
+		{"normalCdf@0", normalCdfFn, []runtime.Value{sf(0), sf(0), sf(1)}, 0.5, 1e-12},
+		{"normalQuantile", normalQuantileFn, []runtime.Value{sf(0.975), sf(0), sf(1)}, 1.959963984540054, 1e-9},
 		// Student's t.
-		{"tCdf", tCdfFn, []interpreter.Value{sf(2.0), sf(10)}, 0.9633059826146299, 1e-10},
-		{"tCdf@0", tCdfFn, []interpreter.Value{sf(0), sf(5)}, 0.5, 1e-12},
-		{"tQuantile", tQuantileFn, []interpreter.Value{sf(0.975), sf(10)}, 2.2281388519649385, 1e-8},
-		{"tPdf", tPdfFn, []interpreter.Value{sf(0), sf(10)}, 0.3891083839660307, 1e-10},
+		{"tCdf", tCdfFn, []runtime.Value{sf(2.0), sf(10)}, 0.9633059826146299, 1e-10},
+		{"tCdf@0", tCdfFn, []runtime.Value{sf(0), sf(5)}, 0.5, 1e-12},
+		{"tQuantile", tQuantileFn, []runtime.Value{sf(0.975), sf(10)}, 2.2281388519649385, 1e-8},
+		{"tPdf", tPdfFn, []runtime.Value{sf(0), sf(10)}, 0.3891083839660307, 1e-10},
 		// Chi-square.
-		{"chiSquareCdf", chiSquareCdfFn, []interpreter.Value{sf(3.841458820694124), sf(1)}, 0.95, 1e-9},
-		{"chiSquareQuantile", chiSquareQuantileFn, []interpreter.Value{sf(0.95), sf(1)}, 3.841458820694124, 1e-7},
-		{"chiSquareCdf@df4", chiSquareCdfFn, []interpreter.Value{sf(4.0), sf(4)}, 0.5939941502901616, 1e-10},
+		{"chiSquareCdf", chiSquareCdfFn, []runtime.Value{sf(3.841458820694124), sf(1)}, 0.95, 1e-9},
+		{"chiSquareQuantile", chiSquareQuantileFn, []runtime.Value{sf(0.95), sf(1)}, 3.841458820694124, 1e-7},
+		{"chiSquareCdf@df4", chiSquareCdfFn, []runtime.Value{sf(4.0), sf(4)}, 0.5939941502901616, 1e-10},
 		// F.
-		{"fCdf", fCdfFn, []interpreter.Value{sf(1.0), sf(10), sf(10)}, 0.5, 1e-10},
-		{"fQuantile", fQuantileFn, []interpreter.Value{sf(0.95), sf(3), sf(10)}, 3.7082648734963563, 1e-6},
+		{"fCdf", fCdfFn, []runtime.Value{sf(1.0), sf(10), sf(10)}, 0.5, 1e-10},
+		{"fQuantile", fQuantileFn, []runtime.Value{sf(0.95), sf(3), sf(10)}, 3.7082648734963563, 1e-6},
 		// Binomial(10, 0.5).
-		{"binomialPmf", binomialPmfFn, []interpreter.Value{si(5), si(10), sf(0.5)}, 0.24609375, 1e-12},
-		{"binomialCdf", binomialCdfFn, []interpreter.Value{si(5), si(10), sf(0.5)}, 0.623046875, 1e-10},
+		{"binomialPmf", binomialPmfFn, []runtime.Value{si(5), si(10), sf(0.5)}, 0.24609375, 1e-12},
+		{"binomialCdf", binomialCdfFn, []runtime.Value{si(5), si(10), sf(0.5)}, 0.623046875, 1e-10},
 		// Poisson(3).
-		{"poissonPmf", poissonPmfFn, []interpreter.Value{si(2), sf(3.0)}, 0.22404180765538775, 1e-12},
-		{"poissonCdf", poissonCdfFn, []interpreter.Value{si(2), sf(3.0)}, 0.42319008112684353, 1e-10},
+		{"poissonPmf", poissonPmfFn, []runtime.Value{si(2), sf(3.0)}, 0.22404180765538775, 1e-12},
+		{"poissonCdf", poissonCdfFn, []runtime.Value{si(2), sf(3.0)}, 0.42319008112684353, 1e-10},
 	}
 	for _, c := range cases {
 		got := call(t, c.fn, c.args...)
-		if got.Kind != interpreter.KindFloat || !near(got.Float(), c.want, c.tol) {
+		if got.Kind != runtime.KindFloat || !near(got.Float(), c.want, c.tol) {
 			t.Errorf("%s = %v, want %v (tol %g)", c.name, got.Float(), c.want, c.tol)
 		}
 	}
@@ -155,7 +155,7 @@ func TestInferenceReference(t *testing.T) {
 		t.Errorf("chiSquareTest stat=%v p=%v", field(t, cs, "statistic").Float(), field(t, cs, "pValue").Float())
 	}
 	// One-way ANOVA: F=13, p=0.0065918.
-	av := call(t, anovaFn, interpreter.GenericListVal([]interpreter.Value{
+	av := call(t, anovaFn, runtime.GenericListVal([]runtime.Value{
 		floatList(1, 2, 3), floatList(2, 3, 4), floatList(5, 6, 7),
 	}))
 	if !near(field(t, av, "statistic").Float(), 13, 1e-9) || !near(field(t, av, "pValue").Float(), 0.0065918, 1e-6) {
@@ -174,14 +174,14 @@ func TestInferenceStrictness(t *testing.T) {
 	// Magnitude overflow lands on the precise "overflow" error, and no test
 	// embeds a non-finite statistic (F-stats2-1).
 	for _, tc := range []struct {
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 	}{
-		{chiSquareTestFn, []interpreter.Value{floatList(1e308, 1), floatList(1, 1)}},
-		{tTestFn, []interpreter.Value{floatList(1, 2, 1e308), sf(0)}},
-		{tTest2Fn, []interpreter.Value{floatList(1, 2, 1e308), floatList(1, 2, 3)}},
-		{fTestFn, []interpreter.Value{floatList(1, 2, 1e308), floatList(1, 2, 3)}},
-		{anovaFn, []interpreter.Value{interpreter.GenericListVal([]interpreter.Value{
+		{chiSquareTestFn, []runtime.Value{floatList(1e308, 1), floatList(1, 1)}},
+		{tTestFn, []runtime.Value{floatList(1, 2, 1e308), sf(0)}},
+		{tTest2Fn, []runtime.Value{floatList(1, 2, 1e308), floatList(1, 2, 3)}},
+		{fTestFn, []runtime.Value{floatList(1, 2, 1e308), floatList(1, 2, 3)}},
+		{anovaFn, []runtime.Value{runtime.GenericListVal([]runtime.Value{
 			floatList(1, 2, 1e308), floatList(1, 2, 3),
 		})}},
 	} {
@@ -245,7 +245,7 @@ func TestLargeParamAndTailPrecision(t *testing.T) {
 		t.Errorf("chiSquareCdf(4000,4000) = %v, want ~0.5", cdf.Float())
 	}
 	// A Poisson rate of 2000 converges (large-parameter path).
-	call(t, poissonCdfFn, interpreter.IntVal(2000), sf(2000.0))
+	call(t, poissonCdfFn, runtime.IntVal(2000), sf(2000.0))
 
 	// A far-from-expected chi-square test yields a tiny, nonzero p-value
 	// (stat = 100, df = 1); 1 - CDF would have flushed it to exactly 0.

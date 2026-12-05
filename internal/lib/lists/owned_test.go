@@ -9,17 +9,18 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // grabCtx runs a one-line program to obtain a BuiltinCtx bound to an
 // interpreter, which ctx.Invoke needs for the higher-order builtins.
-func grabCtx(t *testing.T) interpreter.BuiltinCtx {
+func grabCtx(t *testing.T) runtime.BuiltinCtx {
 	t.Helper()
 	in := interpreter.New()
-	var got interpreter.BuiltinCtx
-	in.RegisterNamespaced("grabctx", "grab", func(ctx interpreter.BuiltinCtx, _ []interpreter.Value) (interpreter.Value, error) {
+	var got runtime.BuiltinCtx
+	in.RegisterNamespaced("grabctx", "grab", func(ctx runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
 		got = ctx
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	})
 	prog, err := parser.Parse("use grabctx;\ngrabctx.grab();\n")
 	if err != nil {
@@ -37,35 +38,35 @@ func grabCtx(t *testing.T) interpreter.BuiltinCtx {
 // value for every element.
 func TestOwnedResults(t *testing.T) {
 	ctx := grabCtx(t)
-	bv := func(s string) interpreter.Value { return interpreter.BytesVal([]byte(s)) }
+	bv := func(s string) runtime.Value { return runtime.BytesVal([]byte(s)) }
 	bytesT := parser.PrimitiveType(parser.TypeBytes)
-	xs := interpreter.ListVal(bytesT, []interpreter.Value{bv("ab"), bv("cd"), bv("ef")})
-	one := interpreter.ListVal(bytesT, []interpreter.Value{bv("gh")})
-	empty := interpreter.ListVal(bytesT, nil)
-	nested := interpreter.GenericListVal([]interpreter.Value{
-		interpreter.GenericListVal([]interpreter.Value{bv("x"), bv("y")}),
-		interpreter.GenericListVal([]interpreter.Value{bv("z")}),
+	xs := runtime.ListVal(bytesT, []runtime.Value{bv("ab"), bv("cd"), bv("ef")})
+	one := runtime.ListVal(bytesT, []runtime.Value{bv("gh")})
+	empty := runtime.ListVal(bytesT, nil)
+	nested := runtime.GenericListVal([]runtime.Value{
+		runtime.GenericListVal([]runtime.Value{bv("x"), bv("y")}),
+		runtime.GenericListVal([]runtime.Value{bv("z")}),
 	})
 	ints := intList(3, 1, 2)
 	// shared stands for a global a callback returns for every element.
-	shared := interpreter.GenericListVal([]interpreter.Value{bv("shared")})
-	constFn := interpreter.BuiltinFuncVal("t.const", func(_ interpreter.BuiltinCtx, _ []interpreter.Value) (interpreter.Value, error) {
+	shared := runtime.GenericListVal([]runtime.Value{bv("shared")})
+	constFn := runtime.BuiltinFuncVal("t.const", func(_ runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
 		return shared, nil
 	})
-	idFn := interpreter.BuiltinFuncVal("t.id", func(_ interpreter.BuiltinCtx, a []interpreter.Value) (interpreter.Value, error) {
+	idFn := runtime.BuiltinFuncVal("t.id", func(_ runtime.BuiltinCtx, a []runtime.Value) (runtime.Value, error) {
 		return a[0], nil
 	})
-	trueFn := interpreter.BuiltinFuncVal("t.true", func(_ interpreter.BuiltinCtx, _ []interpreter.Value) (interpreter.Value, error) {
-		return interpreter.BoolVal(true), nil
+	trueFn := runtime.BuiltinFuncVal("t.true", func(_ runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
+		return runtime.BoolVal(true), nil
 	})
-	lenFn := interpreter.BuiltinFuncVal("t.len", func(_ interpreter.BuiltinCtx, a []interpreter.Value) (interpreter.Value, error) {
-		return interpreter.IntVal(int64(len(a[0].Bytes()))), nil
+	lenFn := runtime.BuiltinFuncVal("t.len", func(_ runtime.BuiltinCtx, a []runtime.Value) (runtime.Value, error) {
+		return runtime.IntVal(int64(len(a[0].Bytes()))), nil
 	})
-	zeroFn := interpreter.BuiltinFuncVal("t.zero", func(_ interpreter.BuiltinCtx, _ []interpreter.Value) (interpreter.Value, error) {
-		return interpreter.IntVal(0), nil
+	zeroFn := runtime.BuiltinFuncVal("t.zero", func(_ runtime.BuiltinCtx, _ []runtime.Value) (runtime.Value, error) {
+		return runtime.IntVal(0), nil
 	})
-	call := func(fn listFn, args ...interpreter.Value) func() interpreter.Value {
-		return func() interpreter.Value {
+	call := func(fn listFn, args ...runtime.Value) func() runtime.Value {
+		return func() runtime.Value {
 			v, err := fn(ctx, args)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
@@ -76,37 +77,39 @@ func TestOwnedResults(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		fn   listFn
-		args []interpreter.Value
+		args []runtime.Value
 	}{
-		{"push", pushFn, []interpreter.Value{xs, bv("new")}},
-		{"push nested", pushFn, []interpreter.Value{nested, nested}},
-		{"push empty", pushFn, []interpreter.Value{empty, bv("new")}},
-		{"reverse", reverseFn, []interpreter.Value{nested}},
-		{"reverse one", reverseFn, []interpreter.Value{one}},
-		{"sort", sortFn, []interpreter.Value{ints}},
-		{"sort one", sortFn, []interpreter.Value{intList(1)}},
-		{"concat", concatFn, []interpreter.Value{xs, xs}},
-		{"concat empty", concatFn, []interpreter.Value{xs, empty}},
-		{"concat nested", concatFn, []interpreter.Value{empty, nested}},
-		{"replicate", replicateFn, []interpreter.Value{nested, interpreter.IntVal(3)}},
-		{"replicate once", replicateFn, []interpreter.Value{xs, interpreter.IntVal(1)}},
-		{"shuffle", shuffleFn, []interpreter.Value{nested}},
-		{"shuffle one", shuffleFn, []interpreter.Value{one}},
-		{"range", rangeFn, []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(5), interpreter.IntVal(1)}},
-		{"map shared result", mapFn, []interpreter.Value{xs, constFn, shared}},
-		{"map identity", mapFn, []interpreter.Value{nested, idFn}},
-		{"filter", filterFn, []interpreter.Value{nested, trueFn}},
-		{"filter empty", filterFn, []interpreter.Value{empty, trueFn}},
-		{"reduce shared result", reduceFn, []interpreter.Value{xs, constFn, bv("init"), shared}},
-		{"reduce empty", reduceFn, []interpreter.Value{empty, constFn, nested}},
-		{"sortBy", sortByFn, []interpreter.Value{xs, lenFn}},
-		{"sortBy one", sortByFn, []interpreter.Value{one, lenFn}},
-		{"sortBy empty", sortByFn, []interpreter.Value{empty, lenFn}},
-		{"sortWith", sortWithFn, []interpreter.Value{nested, zeroFn}},
-		{"sortWith one", sortWithFn, []interpreter.Value{one, zeroFn}},
-		{"first", firstFn, []interpreter.Value{nested}},
-		{"last", lastFn, []interpreter.Value{nested}},
-		{"find", findFn, []interpreter.Value{nested, trueFn}},
+		{"push", pushFn, []runtime.Value{xs, bv("new")}},
+		{"push nested", pushFn, []runtime.Value{nested, nested}},
+		{"push empty", pushFn, []runtime.Value{empty, bv("new")}},
+		{"reverse", reverseFn, []runtime.Value{nested}},
+		{"reverse one", reverseFn, []runtime.Value{one}},
+		{"sort", sortFn, []runtime.Value{ints}},
+		{"sort one", sortFn, []runtime.Value{intList(1)}},
+		{"concat", concatFn, []runtime.Value{xs, xs}},
+		{"concat empty", concatFn, []runtime.Value{xs, empty}},
+		{"concat nested", concatFn, []runtime.Value{empty, nested}},
+		{"replicate", replicateFn, []runtime.Value{nested, runtime.IntVal(3)}},
+		{"replicate once", replicateFn, []runtime.Value{xs, runtime.IntVal(1)}},
+		{"shuffle", shuffleFn, []runtime.Value{nested}},
+		{"shuffle one", shuffleFn, []runtime.Value{one}},
+		{"unique", uniqueFn, []runtime.Value{nested}},
+		{"unique one", uniqueFn, []runtime.Value{one}},
+		{"range", rangeFn, []runtime.Value{runtime.IntVal(0), runtime.IntVal(5), runtime.IntVal(1)}},
+		{"map shared result", mapFn, []runtime.Value{xs, constFn, shared}},
+		{"map identity", mapFn, []runtime.Value{nested, idFn}},
+		{"filter", filterFn, []runtime.Value{nested, trueFn}},
+		{"filter empty", filterFn, []runtime.Value{empty, trueFn}},
+		{"reduce shared result", reduceFn, []runtime.Value{xs, constFn, bv("init"), shared}},
+		{"reduce empty", reduceFn, []runtime.Value{empty, constFn, nested}},
+		{"sortBy", sortByFn, []runtime.Value{xs, lenFn}},
+		{"sortBy one", sortByFn, []runtime.Value{one, lenFn}},
+		{"sortBy empty", sortByFn, []runtime.Value{empty, lenFn}},
+		{"sortWith", sortWithFn, []runtime.Value{nested, zeroFn}},
+		{"sortWith one", sortWithFn, []runtime.Value{one, zeroFn}},
+		{"first", firstFn, []runtime.Value{nested}},
+		{"last", lastFn, []runtime.Value{nested}},
+		{"find", findFn, []runtime.Value{nested, trueFn}},
 	} {
 		// The builtin takes the leading arguments its arity names; a trailing
 		// extra (shared) is only checked for aliasing.

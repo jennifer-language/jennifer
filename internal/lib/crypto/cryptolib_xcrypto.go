@@ -27,8 +27,8 @@ import (
 	"golang.org/x/crypto/scrypt"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // ----- authenticated encryption ---------------------------------------------
@@ -76,41 +76,41 @@ const sealedBoxOverhead = 32 + box.Overhead
 // libsodium's crypto_box_seal (an ephemeral X25519 key, XSalsa20-Poly1305,
 // the nonce from BLAKE2b of both public keys). Only the recipient's private
 // key opens it; the sender cannot.
-func sealedBoxSeal(plaintext, pub []byte) (interpreter.Value, error) {
+func sealedBoxSeal(plaintext, pub []byte) (runtime.Value, error) {
 	if len(pub) != 32 {
-		return interpreter.Null(), fmt.Errorf("crypto.wrap: a nacl-sealedbox public key is 32 bytes (X25519), got %d", len(pub))
+		return runtime.Null(), fmt.Errorf("crypto.wrap: a nacl-sealedbox public key is 32 bytes (X25519), got %d", len(pub))
 	}
 	if err := checkX25519Public(pub); err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.wrap: %w", err)
+		return runtime.Null(), fmt.Errorf("crypto.wrap: %w", err)
 	}
 	out, err := box.SealAnonymous(nil, plaintext, (*[32]byte)(pub), crand.Reader)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.wrap: %v", err)
+		return runtime.Null(), fmt.Errorf("crypto.wrap: %v", err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // sealedBoxOpen implements unwrap("nacl-sealedbox", box, privateKey). The
 // public key is derived from the private one.
-func sealedBoxOpen(sealed, priv []byte) (interpreter.Value, error) {
+func sealedBoxOpen(sealed, priv []byte) (runtime.Value, error) {
 	if len(priv) != 32 {
-		return interpreter.Null(), fmt.Errorf("crypto.unwrap: a nacl-sealedbox private key is 32 bytes (X25519), got %d", len(priv))
+		return runtime.Null(), fmt.Errorf("crypto.unwrap: a nacl-sealedbox private key is 32 bytes (X25519), got %d", len(priv))
 	}
 	if len(sealed) < sealedBoxOverhead {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.unwrap: a sealed box is at least %d bytes, got %d", sealedBoxOverhead, len(sealed))
+		return runtime.Null(), dataerr.New("crypto", "crypto.unwrap: a sealed box is at least %d bytes, got %d", sealedBoxOverhead, len(sealed))
 	}
 	k, err := ecdh.X25519().NewPrivateKey(priv)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("crypto.unwrap: %v", err)
+		return runtime.Null(), fmt.Errorf("crypto.unwrap: %v", err)
 	}
 	pt, ok := box.OpenAnonymous(nil, sealed, (*[32]byte)(k.PublicKey().Bytes()), (*[32]byte)(priv))
 	if !ok {
-		return interpreter.Null(), dataerr.New("crypto", "crypto.unwrap: authentication failed (wrong key or tampered data)")
+		return runtime.Null(), dataerr.New("crypto", "crypto.unwrap: authentication failed (wrong key or tampered data)")
 	}
 	if pt == nil {
 		pt = []byte{}
 	}
-	return interpreter.BytesVal(pt), nil
+	return runtime.BytesVal(pt), nil
 }
 
 // checkX25519Public refuses a public key whose shared secret is all zeros (a
@@ -190,11 +190,11 @@ var b64 = base64.RawStdEncoding
 
 // passwordBytes is a password argument: bytes, like deriveKey's secret. A
 // string is refused with the call that converts it.
-func passwordBytes(fn string, v interpreter.Value) ([]byte, error) {
+func passwordBytes(fn string, v runtime.Value) ([]byte, error) {
 	switch v.Kind {
-	case interpreter.KindBytes:
+	case runtime.KindBytes:
 		return v.Bytes(), nil
-	case interpreter.KindString:
+	case runtime.KindString:
 		return nil, fmt.Errorf(`crypto.%s: password must be bytes, got string; pass encoding.encode("utf-8", password)`, fn)
 	}
 	return nil, fmt.Errorf("crypto.%s: password must be bytes, got %s", fn, v.Kind)
@@ -203,83 +203,83 @@ func passwordBytes(fn string, v interpreter.Value) ([]byte, error) {
 // hashPasswordFn implements crypto.hashPassword(algo, password) -> string: a
 // self-describing hash with a fresh random salt, `$argon2id$v=19$m=..,t=..,p=..$salt$hash`,
 // `$2a$12$...` or `$scrypt$ln=..,r=..,p=..$salt$hash`.
-func hashPasswordFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 2 || args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("crypto.hashPassword expects (algo as string, password as bytes)")
+func hashPasswordFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 2 || args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("crypto.hashPassword expects (algo as string, password as bytes)")
 	}
 	pw, err := passwordBytes("hashPassword", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	algo := args[0].Str()
 	switch algo {
 	case "argon2id":
 		salt, err := randomBytes("hashPassword", argonSalt)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		key := argon2.IDKey(pw, salt, argonTime, argonMemory, argonThreads, argonKey)
-		return interpreter.StringVal(fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
+		return runtime.StringVal(fmt.Sprintf("$argon2id$v=%d$m=%d,t=%d,p=%d$%s$%s",
 			argon2.Version, argonMemory, argonTime, argonThreads, b64.EncodeToString(salt), b64.EncodeToString(key))), nil
 	case "bcrypt":
 		h, err := bcrypt.GenerateFromPassword(pw, bcryptCost)
 		if err != nil {
-			return interpreter.Null(), bcryptError("hashPassword", err)
+			return runtime.Null(), bcryptError("hashPassword", err)
 		}
-		return interpreter.StringVal(string(h)), nil
+		return runtime.StringVal(string(h)), nil
 	case "scrypt":
 		salt, err := randomBytes("hashPassword", scryptSalt)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		key, err := scrypt.Key(pw, salt, 1<<scryptLogN, scryptR, scryptP, scryptKey)
 		if err != nil {
-			return interpreter.Null(), fmt.Errorf("crypto.hashPassword: %v", err)
+			return runtime.Null(), fmt.Errorf("crypto.hashPassword: %v", err)
 		}
-		return interpreter.StringVal(fmt.Sprintf("$scrypt$ln=%d,r=%d,p=%d$%s$%s",
+		return runtime.StringVal(fmt.Sprintf("$scrypt$ln=%d,r=%d,p=%d$%s$%s",
 			scryptLogN, scryptR, scryptP, b64.EncodeToString(salt), b64.EncodeToString(key))), nil
 	}
-	return interpreter.Null(), unknownAlgo("hashPassword", algo, passwordAlgos)
+	return runtime.Null(), unknownAlgo("hashPassword", algo, passwordAlgos)
 }
 
 // verifyPasswordFn implements crypto.verifyPassword(password, hash) -> bool.
 // The algorithm and its parameters come from the hash; the comparison is
 // constant-time. A wrong password is false; a hash that is malformed, of an
 // unknown kind, or asks for more work than the caps allow is an error.
-func verifyPasswordFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-	if len(args) != 2 || args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("crypto.verifyPassword expects (password as bytes, hash as string)")
+func verifyPasswordFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 2 || args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("crypto.verifyPassword expects (password as bytes, hash as string)")
 	}
 	pw, err := passwordBytes("verifyPassword", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	stored := args[1].Str()
 	switch {
 	case strings.HasPrefix(stored, "$argon2id$"):
 		ok, err := verifyArgon2id(pw, stored)
-		return interpreter.BoolVal(ok), err
+		return runtime.BoolVal(ok), err
 	case strings.HasPrefix(stored, "$scrypt$"):
 		ok, err := verifyScrypt(pw, stored)
-		return interpreter.BoolVal(ok), err
+		return runtime.BoolVal(ok), err
 	case strings.HasPrefix(stored, "$2a$") || strings.HasPrefix(stored, "$2b$") || strings.HasPrefix(stored, "$2y$"):
 		cost, err := bcrypt.Cost([]byte(stored))
 		if err != nil {
-			return interpreter.Null(), dataerr.New("crypto", "crypto.verifyPassword: a malformed bcrypt hash: %v", err)
+			return runtime.Null(), dataerr.New("crypto", "crypto.verifyPassword: a malformed bcrypt hash: %v", err)
 		}
 		if cost > maxBcryptCost {
-			return interpreter.Null(), limits.Capf("crypto.verifyPassword: bcrypt cost %d is over the limit of %d", cost, maxBcryptCost)
+			return runtime.Null(), limits.Capf("crypto.verifyPassword: bcrypt cost %d is over the limit of %d", cost, maxBcryptCost)
 		}
 		err = bcrypt.CompareHashAndPassword([]byte(stored), pw)
 		if err == nil {
-			return interpreter.BoolVal(true), nil
+			return runtime.BoolVal(true), nil
 		}
 		if errors.Is(err, bcrypt.ErrMismatchedHashAndPassword) {
-			return interpreter.BoolVal(false), nil
+			return runtime.BoolVal(false), nil
 		}
-		return interpreter.Null(), dataerr.Wrap("crypto", bcryptError("verifyPassword", err))
+		return runtime.Null(), dataerr.Wrap("crypto", bcryptError("verifyPassword", err))
 	}
-	return interpreter.Null(), dataerr.New("crypto", "crypto.verifyPassword: not a hash hashPassword makes ($argon2id$, $2a$ / $2b$ / $2y$, $scrypt$)")
+	return runtime.Null(), dataerr.New("crypto", "crypto.verifyPassword: not a hash hashPassword makes ($argon2id$, $2a$ / $2b$ / $2y$, $scrypt$)")
 }
 
 func bcryptError(fn string, err error) error {
@@ -403,16 +403,16 @@ func scryptBounds(ln, r, p, maxP int64) error {
 // ----- raw KDFs -------------------------------------------------------------
 
 // kdfInts reads the int arguments of argon2id / scrypt.
-func kdfInts(fn, shape string, args []interpreter.Value) ([]int64, error) {
+func kdfInts(fn, shape string, args []runtime.Value) ([]int64, error) {
 	if len(args) != 6 {
 		return nil, fmt.Errorf("%s expects 6 arguments %s, got %d", fn, shape, len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes || args[1].Kind != interpreter.KindBytes {
+	if args[0].Kind != runtime.KindBytes || args[1].Kind != runtime.KindBytes {
 		return nil, fmt.Errorf("%s: password and salt must be bytes %s", fn, shape)
 	}
 	out := make([]int64, 4)
 	for i := 0; i < 4; i++ {
-		if args[2+i].Kind != interpreter.KindInt {
+		if args[2+i].Kind != runtime.KindInt {
 			return nil, fmt.Errorf("%s: argument %d must be int %s", fn, 3+i, shape)
 		}
 		out[i] = args[2+i].Int()
@@ -430,43 +430,43 @@ func kdfInts(fn, shape string, args []interpreter.Value) ([]int64, error) {
 }
 
 // argon2idCore is argon2id with fn, the name its messages give (crypto.deriveKey reuses it).
-func argon2idCore(fn string, args []interpreter.Value) (interpreter.Value, error) {
+func argon2idCore(fn string, args []runtime.Value) (runtime.Value, error) {
 	n, err := kdfInts(fn, "(password, salt, time, memoryKiB, threads, keyLen)", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	t, m, lanes := n[0], n[1], n[2]
 	if t < 1 || lanes < 1 || m < 8*lanes {
-		return interpreter.Null(), fmt.Errorf("%s: time and threads must be at least 1 and memoryKiB at least 8*threads; got %d, %d, %d", fn,
+		return runtime.Null(), fmt.Errorf("%s: time and threads must be at least 1 and memoryKiB at least 8*threads; got %d, %d, %d", fn,
 			t, lanes, m)
 	}
 	if t > maxArgonTime || lanes > maxArgonThreads || m > maxArgonMemory {
-		return interpreter.Null(), limits.Capf("%s: time up to %d, threads up to %d, memoryKiB up to %d; got %d, %d, %d", fn,
+		return runtime.Null(), limits.Capf("%s: time up to %d, threads up to %d, memoryKiB up to %d; got %d, %d, %d", fn,
 			maxArgonTime, maxArgonThreads, maxArgonMemory, t, lanes, m)
 	}
-	return interpreter.BytesVal(argon2.IDKey(args[0].Bytes(), args[1].Bytes(), uint32(t), uint32(m), uint8(lanes), uint32(n[3]))), nil
+	return runtime.BytesVal(argon2.IDKey(args[0].Bytes(), args[1].Bytes(), uint32(t), uint32(m), uint8(lanes), uint32(n[3]))), nil
 }
 
 // scryptCore is scrypt with fn, the name its messages give (crypto.deriveKey reuses it).
-func scryptCore(fn string, args []interpreter.Value) (interpreter.Value, error) {
+func scryptCore(fn string, args []runtime.Value) (runtime.Value, error) {
 	v, err := kdfInts(fn, "(password, salt, n, r, p, keyLen)", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, r, p := v[0], v[1], v[2]
 	if n < 2 || n&(n-1) != 0 {
-		return interpreter.Null(), fmt.Errorf("%s: n must be a power of two above 1, got %d", fn, n)
+		return runtime.Null(), fmt.Errorf("%s: n must be a power of two above 1, got %d", fn, n)
 	}
 	ln := int64(0)
 	for 1<<ln < n {
 		ln++
 	}
 	if err := scryptBounds(ln, r, p, maxScryptP); err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	key, err := scrypt.Key(args[0].Bytes(), args[1].Bytes(), int(n), int(r), int(p), int(v[3]))
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
-	return interpreter.BytesVal(key), nil
+	return runtime.BytesVal(key), nil
 }

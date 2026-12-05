@@ -16,6 +16,7 @@ mismatch(list of any, list of any, int?) int
 owned concat(list of any, list of any) list of any
 owned replicate(list of any, int) list of any
 owned shuffle(list of any) list of any
+owned unique(list of any) list of any
 owned range(int, int, int) list of int
 owned map(list of any, func) list of any
 owned filter(list of any, func) list of any

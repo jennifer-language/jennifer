@@ -13,27 +13,27 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func num(n int) Value         { return interpreter.IntVal(int64(n)) }
-func str(s string) Value      { return interpreter.StringVal(s) }
-func raw(b []byte) Value      { return interpreter.BytesVal(b) }
+func num(n int) Value         { return runtime.IntVal(int64(n)) }
+func str(s string) Value      { return runtime.StringVal(s) }
+func raw(b []byte) Value      { return runtime.BytesVal(b) }
 func col(c color.NRGBA) Value { return colorVal(c) }
 
 // call runs a builtin the way the interpreter would and fails on an error.
-func call(t *testing.T, fn interpreter.Builtin, args ...Value) Value {
+func call(t *testing.T, fn runtime.Builtin, args ...Value) Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("call%v: %v", args, err)
 	}
 	return v
 }
 
-func fails(t *testing.T, fn interpreter.Builtin, want string, args ...Value) {
+func fails(t *testing.T, fn runtime.Builtin, want string, args ...Value) {
 	t.Helper()
-	_, err := fn(interpreter.BuiltinCtx{}, args)
+	_, err := fn(runtime.BuiltinCtx{}, args)
 	if err == nil {
 		t.Fatalf("call%v: want an error containing %q", args, want)
 	}
@@ -79,7 +79,7 @@ func checker(w, h int) Value {
 
 func errorKind(t *testing.T, err error) string {
 	t.Helper()
-	sig, ok := err.(*interpreter.ErrorSignal)
+	sig, ok := err.(*runtime.ErrorSignal)
 	if !ok {
 		t.Fatalf("want *ErrorSignal, got %T %v", err, err)
 	}
@@ -115,7 +115,7 @@ func TestCreatePixelAndColors(t *testing.T) {
 	}
 	fails(t, pixelFn, "outside the 3x2 image", m, num(3), num(0))
 	fails(t, createFn, "at least 1", num(0), num(5))
-	_, err := createFn(interpreter.BuiltinCtx{}, []Value{num(1 << 14), num(1 << 14)})
+	_, err := createFn(runtime.BuiltinCtx{}, []Value{num(1 << 14), num(1 << 14)})
 	if k := errorKind(t, err); k != "limit" {
 		t.Errorf("oversized create: kind %q", k)
 	}
@@ -133,7 +133,7 @@ func TestCreatePixelAndColors(t *testing.T) {
 		fails(t, hexFn, "is not a", str(bad))
 	}
 	fails(t, rgbFn, "in 0..255", num(256), num(0), num(0))
-	bad := interpreter.NamespacedStructVal(LibraryName, "Color", []interpreter.StructField{{Name: "r", Value: num(300)}})
+	bad := runtime.NamespacedStructVal(LibraryName, "Color", []runtime.StructField{{Name: "r", Value: num(300)}})
 	fails(t, createFn, "0..255", num(1), num(1), bad)
 }
 
@@ -200,7 +200,7 @@ func TestGrayPNG(t *testing.T) {
 // limit holds however small the file is.
 func TestDecodeLimit(t *testing.T) {
 	data := call(t, encodeFn, str("png"), call(t, createFn, num(100), num(100)))
-	_, err := decodeWithFn(interpreter.BuiltinCtx{}, []Value{data, decodeOpts(9999)})
+	_, err := decodeWithFn(runtime.BuiltinCtx{}, []Value{data, decodeOpts(9999)})
 	if k := errorKind(t, err); k != "limit" {
 		t.Errorf("kind = %q", k)
 	}
@@ -211,7 +211,7 @@ func TestDecodeLimit(t *testing.T) {
 }
 
 func errMessage(err error) string {
-	if sig, ok := err.(*interpreter.ErrorSignal); ok {
+	if sig, ok := err.(*runtime.ErrorSignal); ok {
 		for _, f := range sig.Value.Fields() {
 			if f.Name == "message" {
 				return f.Value.Str()
@@ -324,14 +324,14 @@ func TestFit(t *testing.T) {
 	}
 	// A huge bound on one side means "the other side only"; the products of
 	// the ratio comparison must not overflow and pick the wrong side.
-	big := interpreter.IntVal(math.MaxInt64)
+	big := runtime.IntVal(math.MaxInt64)
 	if w, h := size(t, call(t, fitFn, src, num(200), big)); w != 200 || h != 150 {
 		t.Errorf("fit width only: %dx%d", w, h)
 	}
 	if w, h := size(t, call(t, fitFn, src, big, num(150))); w != 200 || h != 150 {
 		t.Errorf("fit height only: %dx%d", w, h)
 	}
-	if w, h := size(t, call(t, fitFn, src, interpreter.IntVal(1<<62), num(150))); w != 200 || h != 150 {
+	if w, h := size(t, call(t, fitFn, src, runtime.IntVal(1<<62), num(150))); w != 200 || h != 150 {
 		t.Errorf("fit 2^62 width: %dx%d", w, h)
 	}
 }

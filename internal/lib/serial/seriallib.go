@@ -18,20 +18,20 @@
 package seriallib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "serial"
 
 // Value keeps builtin signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the serial surface. The port-driving verbs (open / openWith
 // / read / write / flush / close / setReadDeadline / setWriteDeadline) are
 // provided by the build-tag-selected file.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Port", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})

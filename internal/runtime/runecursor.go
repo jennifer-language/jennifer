@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"sync"
@@ -180,10 +180,10 @@ func NoteRuneOffset(s string, r, b int) {
 	runeCursorSetFor(s).note(s, r, b)
 }
 
-// runeSpan returns the byte offsets of runes lo and hi of s (0 <= lo <= hi <=
+// RuneSpan returns the byte offsets of runes lo and hi of s (0 <= lo <= hi <=
 // rune count), for a slice `$s[lo..hi]`. The cursor ends at hi, so the next
 // slice or search starting there resumes without a rescan.
-func runeSpan(s string, lo, hi int) (int, int) {
+func RuneSpan(s string, lo, hi int) (int, int) {
 	blo, _ := RuneOffset(s, lo)
 	bhi, _ := skipRunesFwd(s, blo, hi-lo)
 	NoteRuneOffset(s, hi, bhi)

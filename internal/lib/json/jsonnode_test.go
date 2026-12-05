@@ -9,22 +9,22 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A large map keeps its sorted lookup index in step with its members through
 // every write: keys added (in random order), replaced and removed must all stay
 // findable, and removed ones must not.
 func TestMapIndexMaintainedAcrossWrites(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	d := wrap(doctree.Map(nil, nil))
 	want := map[string]int64{}
 	r := rand.New(rand.NewSource(1))
 	for _, i := range r.Perm(200) {
 		k := "k" + strconv.Itoa(i)
 		var err error
-		d, err = setFn(ctx, []interpreter.Value{d, interpreter.StringVal("/" + k), interpreter.IntVal(int64(i))})
+		d, err = setFn(ctx, []runtime.Value{d, runtime.StringVal("/" + k), runtime.IntVal(int64(i))})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -34,10 +34,10 @@ func TestMapIndexMaintainedAcrossWrites(t *testing.T) {
 		k := "k" + strconv.Itoa(i)
 		var err error
 		if i%2 == 0 {
-			d, err = removeFn(ctx, []interpreter.Value{d, interpreter.StringVal("/" + k)})
+			d, err = removeFn(ctx, []runtime.Value{d, runtime.StringVal("/" + k)})
 			delete(want, k)
 		} else {
-			d, err = setFn(ctx, []interpreter.Value{d, interpreter.StringVal("/" + k), interpreter.IntVal(-1)})
+			d, err = setFn(ctx, []runtime.Value{d, runtime.StringVal("/" + k), runtime.IntVal(-1)})
 			want[k] = -1
 		}
 		if err != nil {
@@ -50,7 +50,7 @@ func TestMapIndexMaintainedAcrossWrites(t *testing.T) {
 	}
 	for i := 0; i < 200; i++ {
 		k := "k" + strconv.Itoa(i)
-		got, err := asIntFn(ctx, []interpreter.Value{d, interpreter.StringVal("/" + k)})
+		got, err := asIntFn(ctx, []runtime.Value{d, runtime.StringVal("/" + k)})
 		w, present := want[k]
 		switch {
 		case present && (err != nil || got.Int() != w):
@@ -65,7 +65,7 @@ func TestMapIndexMaintainedAcrossWrites(t *testing.T) {
 // their own members: the shared key / element stacks must stay aligned.
 func TestDecodeMixedNesting(t *testing.T) {
 	src := `{"a": [1, {"x": [2, 3], "y": {"z": [4, {"w": 5}]}}, 6], "b": {"c": [], "d": {}}, "e": [[{"f": 7}]]}`
-	n, err := decodeFn([]interpreter.Value{interpreter.StringVal(src)})
+	n, err := decodeFn([]runtime.Value{runtime.StringVal(src)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -81,7 +81,7 @@ func TestDecodeMixedNesting(t *testing.T) {
 // Escaped strings decode through the slow path; unescaped ones are slices of
 // the input. Both must read back exactly.
 func TestDecodeStringPaths(t *testing.T) {
-	n, err := decodeFn([]interpreter.Value{interpreter.StringVal(`{"plain": "abc", "esc": "a\"b\\c\ndé", "": ""}`)})
+	n, err := decodeFn([]runtime.Value{runtime.StringVal(`{"plain": "abc", "esc": "a\"b\\c\ndé", "": ""}`)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,11 +96,11 @@ func TestDecodeStringPaths(t *testing.T) {
 // compare exactly across int / float, and lists are ordered.
 func TestNodeEquality(t *testing.T) {
 	eq := func(a, b string) bool {
-		x, err := decodeFn([]interpreter.Value{interpreter.StringVal(a)})
+		x, err := decodeFn([]runtime.Value{runtime.StringVal(a)})
 		if err != nil {
 			t.Fatal(err)
 		}
-		y, err := decodeFn([]interpreter.Value{interpreter.StringVal(b)})
+		y, err := decodeFn([]runtime.Value{runtime.StringVal(b)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -128,7 +128,7 @@ func TestNodeEquality(t *testing.T) {
 // A declared-but-unset json.Value is JSON null and equals a decoded null.
 func TestZeroValueIsNull(t *testing.T) {
 	zero := lib.Zero()
-	decoded, err := decodeFn([]interpreter.Value{interpreter.StringVal("null")})
+	decoded, err := decodeFn([]runtime.Value{runtime.StringVal("null")})
 	if err != nil {
 		t.Fatal(err)
 	}

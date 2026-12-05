@@ -14,7 +14,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A zero-value httpd.Server / httpd.Request (id 0) is refused, not resolved to
@@ -28,7 +28,7 @@ func TestZeroValueHandlesRefused(t *testing.T) {
 	serveOnce(srv, func(req Value) {
 		got <- req
 		<-release
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	done := make(chan struct{})
 	go func() {
@@ -88,7 +88,7 @@ func TestShutdownGraceForAcceptedRequest(t *testing.T) {
 		_, _ = shutdownFn(noCtx, []Value{srv})
 	}()
 	time.Sleep(300 * time.Millisecond)
-	if _, err := respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("late but in grace")}); err != nil {
+	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("late but in grace")}); err != nil {
 		t.Errorf("respond during the grace period: %v", err)
 	}
 	r := <-res
@@ -136,7 +136,7 @@ func TestShutdownGraceExpires(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if _, err := respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("x")}); err == nil {
+	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("x")}); err == nil {
 		t.Error("respond after the grace period succeeded")
 	}
 }
@@ -155,15 +155,15 @@ func TestDirListingHidesDotfiles(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	opts := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "dirListing", Value: interpreter.BoolVal(true)},
+	opts := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "dirListing", Value: runtime.BoolVal(true)},
 	})
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), opts})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
-	serveLoop(srv, func(req Value) { _, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(dir)}) })
+	serveLoop(srv, func(req Value) { _, _ = serveDirFn(noCtx, []Value{req, runtime.StringVal(dir)}) })
 	addrV, _ := addressFn(noCtx, []Value{srv})
 	get := func(p string) (int, string) {
 		t.Helper()

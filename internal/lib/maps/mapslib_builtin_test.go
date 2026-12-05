@@ -6,77 +6,77 @@ package mapslib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // These cover maps.has (previously 0%) and the error branches of the other
 // builtins (wrong arity, non-map argument) that the happy-path tests skip.
 
-func strIntMap(pairs ...[2]interface{}) interpreter.Value {
-	entries := make([]interpreter.MapEntry, len(pairs))
+func strIntMap(pairs ...[2]interface{}) runtime.Value {
+	entries := make([]runtime.MapEntry, len(pairs))
 	for i, p := range pairs {
-		entries[i] = interpreter.MapEntry{
-			Key:   interpreter.StringVal(p[0].(string)),
-			Value: interpreter.IntVal(int64(p[1].(int))),
+		entries[i] = runtime.MapEntry{
+			Key:   runtime.StringVal(p[0].(string)),
+			Value: runtime.IntVal(int64(p[1].(int))),
 		}
 	}
-	return interpreter.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), entries)
+	return runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), entries)
 }
 
 func TestHasFn(t *testing.T) {
 	m := strIntMap([2]interface{}{"a", 1}, [2]interface{}{"b", 2})
-	present, err := hasFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, interpreter.StringVal("a")})
-	if err != nil || present.Kind != interpreter.KindBool || !present.Bool() {
+	present, err := hasFn(runtime.BuiltinCtx{}, []runtime.Value{m, runtime.StringVal("a")})
+	if err != nil || present.Kind != runtime.KindBool || !present.Bool() {
 		t.Errorf("has(m, \"a\") = %+v, err %v; want true", present, err)
 	}
-	absent, _ := hasFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, interpreter.StringVal("z")})
+	absent, _ := hasFn(runtime.BuiltinCtx{}, []runtime.Value{m, runtime.StringVal("z")})
 	if absent.Bool() {
 		t.Error("has(m, \"z\") should be false")
 	}
 	// Errors: arity, non-map first argument.
-	if _, err := hasFn(interpreter.BuiltinCtx{}, []interpreter.Value{m}); err == nil {
+	if _, err := hasFn(runtime.BuiltinCtx{}, []runtime.Value{m}); err == nil {
 		t.Error("has arity error expected")
 	}
-	if _, err := hasFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1), interpreter.StringVal("a")}); err == nil {
+	if _, err := hasFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1), runtime.StringVal("a")}); err == nil {
 		t.Error("has(non-map) should error")
 	}
 }
 
 func TestMapBuiltinArgumentErrors(t *testing.T) {
 	m := strIntMap([2]interface{}{"a", 1})
-	notMap := interpreter.IntVal(5)
+	notMap := runtime.IntVal(5)
 
 	type call struct {
 		name string
-		fn   func(interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)
+		fn   func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)
 	}
 	single := []call{{"keys", keysFn}, {"values", valuesFn}}
 	for _, c := range single {
-		if _, err := c.fn(interpreter.BuiltinCtx{}, nil); err == nil {
+		if _, err := c.fn(runtime.BuiltinCtx{}, nil); err == nil {
 			t.Errorf("%s() with no args should error", c.name)
 		}
-		if _, err := c.fn(interpreter.BuiltinCtx{}, []interpreter.Value{notMap}); err == nil {
+		if _, err := c.fn(runtime.BuiltinCtx{}, []runtime.Value{notMap}); err == nil {
 			t.Errorf("%s(non-map) should error", c.name)
 		}
 	}
 
 	// delete: arity + non-map first arg.
-	if _, err := deleteFn(interpreter.BuiltinCtx{}, []interpreter.Value{m}); err == nil {
+	if _, err := deleteFn(runtime.BuiltinCtx{}, []runtime.Value{m}); err == nil {
 		t.Error("delete arity error expected")
 	}
-	if _, err := deleteFn(interpreter.BuiltinCtx{}, []interpreter.Value{notMap, interpreter.StringVal("a")}); err == nil {
+	if _, err := deleteFn(runtime.BuiltinCtx{}, []runtime.Value{notMap, runtime.StringVal("a")}); err == nil {
 		t.Error("delete(non-map) should error")
 	}
 
 	// merge: arity + a non-map on either side.
-	if _, err := mergeFn(interpreter.BuiltinCtx{}, []interpreter.Value{m}); err == nil {
+	if _, err := mergeFn(runtime.BuiltinCtx{}, []runtime.Value{m}); err == nil {
 		t.Error("merge arity error expected")
 	}
-	if _, err := mergeFn(interpreter.BuiltinCtx{}, []interpreter.Value{notMap, m}); err == nil {
+	if _, err := mergeFn(runtime.BuiltinCtx{}, []runtime.Value{notMap, m}); err == nil {
 		t.Error("merge(non-map, map) should error")
 	}
-	if _, err := mergeFn(interpreter.BuiltinCtx{}, []interpreter.Value{m, notMap}); err == nil {
+	if _, err := mergeFn(runtime.BuiltinCtx{}, []runtime.Value{m, notMap}); err == nil {
 		t.Error("merge(map, non-map) should error")
 	}
 }
@@ -84,7 +84,7 @@ func TestMapBuiltinArgumentErrors(t *testing.T) {
 func TestMergeAndDeleteResults(t *testing.T) {
 	a := strIntMap([2]interface{}{"a", 1}, [2]interface{}{"b", 2})
 	b := strIntMap([2]interface{}{"b", 20}, [2]interface{}{"c", 3})
-	merged, err := mergeFn(interpreter.BuiltinCtx{}, []interpreter.Value{a, b})
+	merged, err := mergeFn(runtime.BuiltinCtx{}, []runtime.Value{a, b})
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestMergeAndDeleteResults(t *testing.T) {
 		t.Error("merge mutated its first argument")
 	}
 
-	del, err := deleteFn(interpreter.BuiltinCtx{}, []interpreter.Value{a, interpreter.StringVal("a")})
+	del, err := deleteFn(runtime.BuiltinCtx{}, []runtime.Value{a, runtime.StringVal("a")})
 	if err != nil {
 		t.Fatalf("delete: %v", err)
 	}

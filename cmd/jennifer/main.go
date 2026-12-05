@@ -24,6 +24,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdlib"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
@@ -539,7 +540,7 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 	// the one message that explains it never printed. An `exit` is not an
 	// error and prints nothing.
 	if runErr != nil {
-		if _, ok := runErr.(*interpreter.ExitSignal); !ok {
+		if _, ok := runErr.(*runtime.ExitSignal); !ok {
 			fmt.Fprintf(os.Stderr, "%s: %s\n", label, runErr.Error())
 			printErrorContext(src, absPath, runErr)
 		}
@@ -551,7 +552,7 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 		// `exit;` / `exit EXPR;` - user-requested clean
 		// termination from the main flow. Propagate the requested exit
 		// code without printing a runtime error trace.
-		if ex, ok := runErr.(*interpreter.ExitSignal); ok {
+		if ex, ok := runErr.(*runtime.ExitSignal); ok {
 			return ex.Code
 		}
 		return 1 // already reported above, before the task scan
@@ -574,17 +575,17 @@ func runFileHook(path string, searchDirs []string, vendorFlag string, afterParse
 // where no cancellation reaches (net.accept, term.readByte) cannot hold it. It
 // returns the `exit` an unwaited task ran (its code becomes the program's) and
 // the number of other errors printed.
-func exitTaskScan(in *interpreter.Interpreter, runErr error, label, src, absPath string) (*interpreter.ExitSignal, int) {
+func exitTaskScan(in *interpreter.Interpreter, runErr error, label, src, absPath string) (*runtime.ExitSignal, int) {
 	var errs []error
 	if runErr != nil {
 		errs = in.FinishedTaskErrors()
 	} else {
 		errs = in.UnwaitedTaskErrors()
 	}
-	var unwaitedExit *interpreter.ExitSignal
+	var unwaitedExit *runtime.ExitSignal
 	n := 0
 	for _, e := range errs {
-		if ex, ok := e.(*interpreter.ExitSignal); ok {
+		if ex, ok := e.(*runtime.ExitSignal); ok {
 			// An unwaited spawn invoked `exit EXPR;` - that exit code
 			// becomes the program's exit code, dominating any other
 			// unwaited error.

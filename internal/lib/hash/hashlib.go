@@ -40,9 +40,9 @@ import (
 	"golang.org/x/crypto/blake2b"
 	"golang.org/x/crypto/blake2s"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -104,7 +104,7 @@ var (
 )
 
 // Install registers the hash surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -119,20 +119,20 @@ func Install(in *interpreter.Interpreter) {
 }
 
 // makeStream builds the Jennifer-side `hash.Stream{id}` value.
-func makeStream(id int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Stream", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+func makeStream(id int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Stream", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 // extractStreamID pulls the id field out of a `hash.Stream`.
-func extractStreamID(fnName string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Stream" {
+func extractStreamID(fnName string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Stream" {
 		return 0, fmt.Errorf("%s: argument must be a hash.Stream, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: hash.Stream.id is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -143,23 +143,23 @@ func extractStreamID(fnName string, v interpreter.Value) (int64, error) {
 
 // computeFn implements `hash.compute(algo, bytes) -> bytes`. One-shot
 // digest of the full input.
-func computeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func computeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("hash.compute expects 2 arguments (algo, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.compute expects 2 arguments (algo, bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("hash.compute: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("hash.compute: algo must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("hash.compute: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("hash.compute: second argument must be bytes, got %s", args[1].Kind)
 	}
 	ctor, ok := algoCtor[args[0].Str()]
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("hash.compute: unknown digest algorithm %q; known: %s", args[0].Str(), algoList)
+		return runtime.Null(), fmt.Errorf("hash.compute: unknown digest algorithm %q; known: %s", args[0].Str(), algoList)
 	}
 	h := ctor()
 	h.Write(args[1].Bytes())
-	return interpreter.BytesVal(h.Sum(nil)), nil
+	return runtime.BytesVal(h.Sum(nil)), nil
 }
 
 // hmacFn implements `hash.hmac(algo, message, key) -> bytes`: the keyed-hash
@@ -169,26 +169,26 @@ func computeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 // (constant time).
 // For security, use a SHA-2 algo (`"sha256"` and up): `"md5"` / `"sha1"` are
 // non-cryptographic here, for legacy-protocol interop only.
-func hmacFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func hmacFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("hash.hmac expects 3 arguments (algo, message, key), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.hmac expects 3 arguments (algo, message, key), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("hash.hmac: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("hash.hmac: algo must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("hash.hmac: message must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("hash.hmac: message must be bytes, got %s", args[1].Kind)
 	}
-	if args[2].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("hash.hmac: key must be bytes, got %s", args[2].Kind)
+	if args[2].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("hash.hmac: key must be bytes, got %s", args[2].Kind)
 	}
 	ctor, ok := algoCtor[args[0].Str()]
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("hash.hmac: unknown digest algorithm %q; known: %s", args[0].Str(), algoList)
+		return runtime.Null(), fmt.Errorf("hash.hmac: unknown digest algorithm %q; known: %s", args[0].Str(), algoList)
 	}
 	mac := hmac.New(ctor, args[2].Bytes())
 	mac.Write(args[1].Bytes())
-	return interpreter.BytesVal(mac.Sum(nil)), nil
+	return runtime.BytesVal(mac.Sum(nil)), nil
 }
 
 // equalFn implements `hash.equal(a, b) -> bool`: a constant-time byte compare,
@@ -197,32 +197,32 @@ func hmacFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 // correct. The one constant-time compare in the standard library.
 // Constant-time in the byte content;
 // like `crypto/subtle.ConstantTimeCompare`, a length mismatch returns false.
-func equalFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func equalFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("hash.equal expects 2 arguments (a, b), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.equal expects 2 arguments (a, b), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes || args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("hash.equal: both arguments must be bytes")
+	if args[0].Kind != runtime.KindBytes || args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("hash.equal: both arguments must be bytes")
 	}
-	return interpreter.BoolVal(subtle.ConstantTimeCompare(args[0].Bytes(), args[1].Bytes()) == 1), nil
+	return runtime.BoolVal(subtle.ConstantTimeCompare(args[0].Bytes(), args[1].Bytes()) == 1), nil
 }
 
 // streamFn implements `hash.stream(algo) -> hash.Stream`.
-func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("hash.stream expects 1 argument (algo), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.stream expects 1 argument (algo), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("hash.stream: algo must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("hash.stream: algo must be string, got %s", args[0].Kind)
 	}
 	ctor, ok := algoCtor[args[0].Str()]
 	if !ok {
-		return interpreter.Null(), fmt.Errorf("hash.stream: unknown digest algorithm %q; known: %s", args[0].Str(), algoList)
+		return runtime.Null(), fmt.Errorf("hash.stream: unknown digest algorithm %q; known: %s", args[0].Str(), algoList)
 	}
 	streamsMu.Lock()
 	if len(streams) >= maxStreams {
 		streamsMu.Unlock()
-		return interpreter.Null(), limits.Capf("hash.stream: too many open streams (limit %d); each needs a matching hash.finalize or discard", maxStreams)
+		return runtime.Null(), limits.Capf("hash.stream: too many open streams (limit %d); each needs a matching hash.finalize or discard", maxStreams)
 	}
 	nextID++
 	id := nextID
@@ -235,40 +235,40 @@ func streamFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 // the stream's state is mutated by side effect, and the Jennifer
 // struct only carries the id so the caller keeps using the same
 // handle.
-func updateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func updateFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("hash.update expects 2 arguments (stream, bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.update expects 2 arguments (stream, bytes), got %d", len(args))
 	}
 	id, err := extractStreamID("hash.update", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("hash.update: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("hash.update: second argument must be bytes, got %s", args[1].Kind)
 	}
 	streamsMu.Lock()
 	st, ok := streams[id]
 	streamsMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("hash.update: stream %d has already been finalized or discarded, or never existed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("hash.update: stream %d has already been finalized or discarded, or never existed", id))
 	}
 	// Hold the per-stream lock across Write: two spawned tasks sharing one
 	// handle would otherwise race on the Go hash.Hash internals.
 	st.mu.Lock()
 	st.h.Write(args[1].Bytes())
 	st.mu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // finalizeFn computes the final digest, removes the handle from the
 // live map, and returns the digest as bytes.
-func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func finalizeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("hash.finalize expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.finalize expects 1 argument (stream), got %d", len(args))
 	}
 	id, err := extractStreamID("hash.finalize", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	streamsMu.Lock()
 	st, ok := streams[id]
@@ -277,31 +277,31 @@ func finalizeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 	}
 	streamsMu.Unlock()
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("hash.finalize: stream %d has already been finalized or discarded, or never existed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("hash.finalize: stream %d has already been finalized or discarded, or never existed", id))
 	}
 	st.mu.Lock()
 	digest := st.h.Sum(nil)
 	st.mu.Unlock()
-	return interpreter.BytesVal(digest), nil
+	return runtime.BytesVal(digest), nil
 }
 
 // discardFn drops a live stream without computing its digest, releasing its
 // state. This is the abort path for a stream opened but abandoned (e.g. an
 // error before finalize) so it doesn't pin its buffer for the run's lifetime.
 // Safe in a `defer`: on a finalized or discarded stream it does nothing.
-func discardFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func discardFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("hash.discard expects 1 argument (stream), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("hash.discard expects 1 argument (stream), got %d", len(args))
 	}
 	id, err := extractStreamID("hash.discard", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Discarding a finalized or discarded stream does nothing (M29.46).
 	streamsMu.Lock()
 	delete(streams, id)
 	streamsMu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // resetForTest clears the live-stream map and id counter so tests

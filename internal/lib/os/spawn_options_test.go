@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestSpawnModeTypoErrors: a stream value that is neither a keyword nor a path
@@ -22,7 +22,7 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer stdos.Chdir(wd)
-	_, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), spawnOpts("inhert", "")})
+	_, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOpts("inhert", "")})
 	if err == nil || !strings.HasPrefix(err.Error(), `os.spawnWith: unknown stdout mode "inhert"`) {
 		t.Fatalf("err %v", err)
 	}
@@ -30,7 +30,7 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 		t.Fatal("the typo created a file")
 	}
 	// A bad stderr mode is reported before stdout's file is created.
-	_, err = spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), spawnOpts("./out.log", "discrad")})
+	_, err = spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), spawnOpts("./out.log", "discrad")})
 	if err == nil || !strings.HasPrefix(err.Error(), `os.spawnWith: unknown stderr mode "discrad"`) {
 		t.Fatalf("err %v", err)
 	}
@@ -38,11 +38,11 @@ func TestSpawnModeTypoErrors(t *testing.T) {
 		t.Fatal("stdout file created despite the stderr error")
 	}
 	// "./name" is the explicit form for a file in the working directory.
-	p, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("echo", "hi"), spawnOpts("./capture", "")})
+	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("echo", "hi"), spawnOpts("./capture", "")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _ = waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p})
+	_, _ = waitFn(runtime.BuiltinCtx{}, []runtime.Value{p})
 	if body, rerr := stdos.ReadFile(filepath.Join(dir, "capture")); rerr != nil || string(body) != "hi\n" {
 		t.Fatalf("./capture: %q, %v", body, rerr)
 	}
@@ -55,13 +55,13 @@ func TestSpawnRefusesOptions(t *testing.T) {
 	dir := t.TempDir()
 	log := filepath.Join(dir, "out.log")
 	const want = "os.spawn expects 1 argument (argv list), got 2; for stream modes, write os.spawnWith(argv, os.SpawnOptions{stdout: ..., stderr: ...})"
-	for _, opts := range []interpreter.Value{
+	for _, opts := range []runtime.Value{
 		optsMap("stdout", log),
 		optsMap(),
-		interpreter.IntVal(1),
+		runtime.IntVal(1),
 		spawnOpts("discard", ""),
 	} {
-		_, err := spawnFn(interpreter.BuiltinCtx{}, []interpreter.Value{stringList("true"), opts})
+		_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{stringList("true"), opts})
 		if err == nil || err.Error() != want {
 			t.Errorf("err %v, want %q", err, want)
 		}
@@ -77,14 +77,14 @@ func TestSpawnSameFileForBothStreams(t *testing.T) {
 	skipIfNotLinux(t)
 	dir := t.TempDir()
 	log := filepath.Join(dir, "x.log")
-	p, err := spawnWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+	p, err := spawnWithFn(runtime.BuiltinCtx{}, []runtime.Value{
 		stringList("sh", "-c", "echo OUT-LINE-ONE; echo ERR >&2; echo OUT-LINE-TWO"),
 		spawnOpts(log, dir+"/./x.log"),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := waitFn(interpreter.BuiltinCtx{}, []interpreter.Value{p}); err != nil {
+	if _, err := waitFn(runtime.BuiltinCtx{}, []runtime.Value{p}); err != nil {
 		t.Fatal(err)
 	}
 	body, err := stdos.ReadFile(log)

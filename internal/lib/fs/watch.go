@@ -11,9 +11,9 @@ import (
 	"sync"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Polling filesystem watch. Deliberately mtime-polling (pure stdlib,
@@ -71,7 +71,7 @@ var (
 	nextWatchID int64
 )
 
-func installWatch(in *interpreter.Interpreter) {
+func installWatch(in runtime.Registry) {
 	// Options of watchWith: intervalMs 0 is the default (300 ms); otherwise
 	// at least 20.
 	in.RegisterNamespacedStruct(LibraryName, "WatchOptions", []parser.StructField{
@@ -98,14 +98,14 @@ func ResetWatchersForTest() {
 
 // makeWatcher builds the Jennifer-side `fs.Watcher{id}` value.
 func makeWatcher(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Watcher", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "Watcher", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 // isWatcher reports whether v is an fs.Watcher value (for polymorphic fs.close).
 func isWatcher(v Value) bool {
-	return v.Kind == interpreter.KindStruct && v.StructNS() == LibraryName && v.StructName() == "Watcher"
+	return v.Kind == runtime.KindStruct && v.StructNS() == LibraryName && v.StructName() == "Watcher"
 }
 
 // extractWatcherID pulls the integer id out of an `fs.Watcher{...}` value.
@@ -115,7 +115,7 @@ func extractWatcherID(fnName string, v Value) (int64, error) {
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: fs.Watcher.id is not int (got %s)", fnName, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -126,26 +126,26 @@ func extractWatcherID(fnName string, v Value) (int64, error) {
 
 // makeEvent builds the Jennifer-side `fs.Event{path, kind, isDir}` value.
 func makeEvent(e watchEvent) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Event", []interpreter.StructField{
-		{Name: "path", Value: interpreter.StringVal(e.path)},
-		{Name: "kind", Value: interpreter.StringVal(e.kind)},
-		{Name: "isDir", Value: interpreter.BoolVal(e.isDir)},
+	return runtime.NamespacedStructVal(LibraryName, "Event", []runtime.StructField{
+		{Name: "path", Value: runtime.StringVal(e.path)},
+		{Name: "kind", Value: runtime.StringVal(e.kind)},
+		{Name: "isDir", Value: runtime.BoolVal(e.isDir)},
 	})
 }
 
 // watchFn implements `fs.watch(path)`, polling at the default interval. A
 // positional interval is refused, naming fs.watchWith, which takes it in an
 // fs.WatchOptions.
-func watchFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func watchFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) == 2 {
-		return interpreter.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got 2; for a poll interval, write fs.watchWith(path, fs.WatchOptions{intervalMs: ...})")
+		return runtime.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got 2; for a poll interval, write fs.watchWith(path, fs.WatchOptions{intervalMs: ...})")
 	}
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.watch expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.watch", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return startWatcher(path, defaultWatchIntervalMs)
 }
@@ -153,31 +153,31 @@ func watchFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // watchWithFn implements `fs.watchWith(path, fs.WatchOptions) -> fs.Watcher`:
 // fs.watch with its poll interval in an options struct; intervalMs 0 is the
 // default.
-func watchWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func watchWithFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "fs.watchWith"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (path, fs.WatchOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (path, fs.WatchOptions), got %d", fn, len(args))
 	}
 	path, err := takeStringArg(fn, args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	o := args[1]
-	if o.Kind != interpreter.KindStruct || o.StructNS() != LibraryName || o.StructName() != "WatchOptions" {
-		return interpreter.Null(), fmt.Errorf("%s: options must be an fs.WatchOptions, got %s", fn, o.Kind)
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "WatchOptions" {
+		return runtime.Null(), fmt.Errorf("%s: options must be an fs.WatchOptions, got %s", fn, o.Kind)
 	}
 	intervalMs := int64(defaultWatchIntervalMs)
 	for _, f := range o.Fields() {
 		if f.Name != "intervalMs" {
 			continue
 		}
-		if f.Value.Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("%s: fs.WatchOptions.intervalMs must be int, got %s", fn, f.Value.Kind)
+		if f.Value.Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("%s: fs.WatchOptions.intervalMs must be int, got %s", fn, f.Value.Kind)
 		}
 		if f.Value.Int() != 0 {
 			intervalMs, err = checkWatchInterval(fn, f.Value.Int())
 			if err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
 		}
 	}
@@ -208,7 +208,7 @@ func startWatcher(path string, intervalMs int64) (Value, error) {
 	watchMu.Lock()
 	if len(watchers) >= maxWatchers {
 		watchMu.Unlock()
-		return interpreter.Null(), limits.Capf("fs.watch: too many open watchers (limit %d) - close some with fs.close", maxWatchers)
+		return runtime.Null(), limits.Capf("fs.watch: too many open watchers (limit %d) - close some with fs.close", maxWatchers)
 	}
 	nextWatchID++
 	id := nextWatchID
@@ -231,22 +231,22 @@ func resolveWatcher(fnName string, id int64) (*watcher, error) {
 	defer watchMu.Unlock()
 	w, ok := watchers[id]
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: fs.Watcher id %d is not open (already closed, or never opened)", fnName, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: fs.Watcher id %d is not open (already closed, or never opened)", fnName, id))
 	}
 	return w, nil
 }
 
-func watchNextFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func watchNextFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.next expects 1 argument (fs.Watcher), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.next expects 1 argument (fs.Watcher), got %d", len(args))
 	}
 	id, err := extractWatcherID("fs.next", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	w, err := resolveWatcher("fs.next", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Block until the next change, or until the watcher is closed (so a `spawn`
 	// pull loop can be released by fs.close from another task).
@@ -255,28 +255,28 @@ func watchNextFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		// A path that is not valid UTF-8 is refused as fs.list refuses the
 		// name (M29.50); the event is consumed.
 		if err := checkName("fs.next", w.root, "path", e.path, ""); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		return makeEvent(e), nil
 	case <-w.done:
-		return interpreter.Null(), interpreter.KindedError("closed", fmt.Sprintf("fs.next: fs.Watcher id %d was closed", id))
+		return runtime.Null(), runtime.KindedError("closed", fmt.Sprintf("fs.next: fs.Watcher id %d was closed", id))
 	}
 }
 
-func watchHasEventFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func watchHasEventFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.hasEvent expects 1 argument (fs.Watcher), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.hasEvent expects 1 argument (fs.Watcher), got %d", len(args))
 	}
 	id, err := extractWatcherID("fs.hasEvent", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	w, err := resolveWatcher("fs.hasEvent", id)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// A non-consuming check: len() of a buffered channel is the queued count.
-	return interpreter.BoolVal(len(w.events) > 0), nil
+	return runtime.BoolVal(len(w.events) > 0), nil
 }
 
 // closeWatcher stops a watcher and removes it from the registry. Called by the

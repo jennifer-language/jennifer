@@ -9,17 +9,17 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // wrap makes a yaml.Value handle over a decoded tree.
-func wrap(n node) interpreter.Value { return lib.Wrap(n) }
+func wrap(n node) runtime.Value { return lib.Wrap(n) }
 
-var noCtx = interpreter.BuiltinCtx{}
+var noCtx = runtime.BuiltinCtx{}
 
-func mustDecode(t *testing.T, src string) interpreter.Value {
+func mustDecode(t *testing.T, src string) runtime.Value {
 	t.Helper()
 	tree, err := decodeYaml(src)
 	if err != nil {
@@ -30,36 +30,36 @@ func mustDecode(t *testing.T, src string) interpreter.Value {
 
 // get resolves a JSON pointer against a wrapped yaml.Value and returns the
 // wrapped sub-node.
-func get(t *testing.T, rv interpreter.Value, ptr string) interpreter.Value {
+func get(t *testing.T, rv runtime.Value, ptr string) runtime.Value {
 	t.Helper()
-	v, err := getFn(noCtx, []interpreter.Value{rv, interpreter.StringVal(ptr)})
+	v, err := getFn(noCtx, []runtime.Value{rv, runtime.StringVal(ptr)})
 	if err != nil {
 		t.Fatalf("get %q: %v", ptr, err)
 	}
 	return v
 }
 
-func strAt(t *testing.T, rv interpreter.Value, ptr string) string {
+func strAt(t *testing.T, rv runtime.Value, ptr string) string {
 	t.Helper()
-	v, err := asStringFn(noCtx, []interpreter.Value{get(t, rv, ptr)})
+	v, err := asStringFn(noCtx, []runtime.Value{get(t, rv, ptr)})
 	if err != nil {
 		t.Fatalf("asString %q: %v", ptr, err)
 	}
 	return v.Str()
 }
 
-func intAt(t *testing.T, rv interpreter.Value, ptr string) int64 {
+func intAt(t *testing.T, rv runtime.Value, ptr string) int64 {
 	t.Helper()
-	v, err := asIntFn(noCtx, []interpreter.Value{get(t, rv, ptr)})
+	v, err := asIntFn(noCtx, []runtime.Value{get(t, rv, ptr)})
 	if err != nil {
 		t.Fatalf("asInt %q: %v", ptr, err)
 	}
 	return v.Int()
 }
 
-func typeAt(t *testing.T, rv interpreter.Value, ptr string) string {
+func typeAt(t *testing.T, rv runtime.Value, ptr string) string {
 	t.Helper()
-	v, err := typeOfFn(noCtx, []interpreter.Value{rv, interpreter.StringVal(ptr)})
+	v, err := typeOfFn(noCtx, []runtime.Value{rv, runtime.StringVal(ptr)})
 	if err != nil {
 		t.Fatalf("typeOf %q: %v", ptr, err)
 	}
@@ -83,18 +83,18 @@ func TestDecodeScalars(t *testing.T) {
 	if got := typeAt(t, rv, "/f"); got != "float" {
 		t.Errorf("f type = %q", got)
 	}
-	fv, _ := asFloatFn(noCtx, []interpreter.Value{get(t, rv, "/f")})
+	fv, _ := asFloatFn(noCtx, []runtime.Value{get(t, rv, "/f")})
 	if fv.Float() != 3.5 {
 		t.Errorf("f = %v", fv.Float())
 	}
-	bv, _ := asBoolFn(noCtx, []interpreter.Value{get(t, rv, "/b")})
+	bv, _ := asBoolFn(noCtx, []runtime.Value{get(t, rv, "/b")})
 	if !bv.Bool() {
 		t.Errorf("b = %v", bv.Bool())
 	}
 	if got := typeAt(t, rv, "/n"); got != "null" {
 		t.Errorf("n type = %q", got)
 	}
-	nv, _ := isNullFn(noCtx, []interpreter.Value{get(t, rv, "/n")})
+	nv, _ := isNullFn(noCtx, []runtime.Value{get(t, rv, "/n")})
 	if !nv.Bool() {
 		t.Error("n should be null")
 	}
@@ -113,7 +113,7 @@ func TestDecodeNesting(t *testing.T) {
 	if got := typeAt(t, rv, "/a/b"); got != "list" {
 		t.Errorf("a/b type = %q", got)
 	}
-	lv, _ := lengthFn(noCtx, []interpreter.Value{get(t, rv, "/a/b")})
+	lv, _ := lengthFn(noCtx, []runtime.Value{get(t, rv, "/a/b")})
 	if lv.Int() != 3 {
 		t.Errorf("a/b length = %d", lv.Int())
 	}
@@ -124,15 +124,15 @@ func TestDecodeNesting(t *testing.T) {
 		t.Errorf("m/k = %q", got)
 	}
 	// keys preserves insertion order.
-	kv, _ := keysFn(noCtx, []interpreter.Value{rv})
+	kv, _ := keysFn(noCtx, []runtime.Value{rv})
 	if len(kv.List()) != 2 || kv.List()[0].Str() != "a" || kv.List()[1].Str() != "m" {
 		t.Errorf("keys = %v, want [a m]", kv.List())
 	}
 	// has.
-	if h, _ := hasFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("/m/k")}); !h.Bool() {
+	if h, _ := hasFn(noCtx, []runtime.Value{rv, runtime.StringVal("/m/k")}); !h.Bool() {
 		t.Error("has /m/k should be true")
 	}
-	if h, _ := hasFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("/m/nope")}); h.Bool() {
+	if h, _ := hasFn(noCtx, []runtime.Value{rv, runtime.StringVal("/m/nope")}); h.Bool() {
 		t.Error("has /m/nope should be false")
 	}
 }
@@ -215,15 +215,15 @@ func TestEncodeFlowBlock(t *testing.T) {
 func TestWriteSurface(t *testing.T) {
 	empty, _ := mapFn(noCtx, nil)
 	// set a scalar
-	step, err := setFn(noCtx, []interpreter.Value{empty, interpreter.StringVal("/host"), interpreter.StringVal("localhost")})
+	step, err := setFn(noCtx, []runtime.Value{empty, runtime.StringVal("/host"), runtime.StringVal("localhost")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	// nested list grown by append
 	lst, _ := listFn(noCtx, nil)
-	step, _ = setFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/ports"), lst})
-	step, _ = appendFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/ports"), interpreter.IntVal(80)})
-	step, err = appendFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/ports"), interpreter.IntVal(443)})
+	step, _ = setFn(noCtx, []runtime.Value{step, runtime.StringVal("/ports"), lst})
+	step, _ = appendFn(noCtx, []runtime.Value{step, runtime.StringVal("/ports"), runtime.IntVal(80)})
+	step, err = appendFn(noCtx, []runtime.Value{step, runtime.StringVal("/ports"), runtime.IntVal(443)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -234,42 +234,42 @@ func TestWriteSurface(t *testing.T) {
 		t.Errorf("ports/1 = %d", got)
 	}
 	// original empty map is untouched (non-mutating).
-	lv, _ := lengthFn(noCtx, []interpreter.Value{empty})
+	lv, _ := lengthFn(noCtx, []runtime.Value{empty})
 	if lv.Int() != 0 {
 		t.Errorf("empty was mutated: %d keys", lv.Int())
 	}
 	// insert at index, remove, move.
-	step, _ = insertFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/ports/0"), interpreter.IntVal(22)})
+	step, _ = insertFn(noCtx, []runtime.Value{step, runtime.StringVal("/ports/0"), runtime.IntVal(22)})
 	if got := intAt(t, step, "/ports/0"); got != 22 {
 		t.Errorf("after insert ports/0 = %d", got)
 	}
-	step, _ = removeFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/ports/0")})
+	step, _ = removeFn(noCtx, []runtime.Value{step, runtime.StringVal("/ports/0")})
 	if got := intAt(t, step, "/ports/0"); got != 80 {
 		t.Errorf("after remove ports/0 = %d", got)
 	}
-	step, err = moveFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/host"), interpreter.StringVal("/hostname")})
+	step, err = moveFn(noCtx, []runtime.Value{step, runtime.StringVal("/host"), runtime.StringVal("/hostname")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := strAt(t, step, "/hostname"); got != "localhost" {
 		t.Errorf("after move hostname = %q", got)
 	}
-	if h, _ := hasFn(noCtx, []interpreter.Value{step, interpreter.StringVal("/host")}); h.Bool() {
+	if h, _ := hasFn(noCtx, []runtime.Value{step, runtime.StringVal("/host")}); h.Bool() {
 		t.Error("host should be gone after move")
 	}
 }
 
 func TestDatetimeAccessor(t *testing.T) {
 	rv := mustDecode(t, "when: 2001-12-15T02:59:43Z\n")
-	dv, err := isDatetimeFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("/when")})
+	dv, err := isDatetimeFn(noCtx, []runtime.Value{rv, runtime.StringVal("/when")})
 	if err != nil || !dv.Bool() {
 		t.Fatalf("isDatetime = (%v, %v)", dv.Bool(), err)
 	}
-	tv, err := asDatetimeFn(noCtx, []interpreter.Value{get(t, rv, "/when")})
+	tv, err := asDatetimeFn(noCtx, []runtime.Value{get(t, rv, "/when")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if tv.Kind != interpreter.KindStruct || tv.StructNS() != "time" || tv.StructName() != "Time" {
+	if tv.Kind != runtime.KindStruct || tv.StructNS() != "time" || tv.StructName() != "Time" {
 		t.Fatalf("asDatetime = %s %s.%s, want a time.Time", tv.Kind, tv.StructNS(), tv.StructName())
 	}
 	var nanos int64
@@ -296,7 +296,7 @@ func TestBytesBinary(t *testing.T) {
 		t.Fatalf("decoded !!binary = %s %q", inner.TypeName(), inner.Str())
 	}
 	// A raw bytes value encodes to a !!binary scalar and round-trips.
-	m := interpreter.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeNull), []interpreter.MapEntry{{Key: interpreter.StringVal("blob"), Value: interpreter.BytesVal([]byte("hi"))}})
+	m := runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeNull), []runtime.MapEntry{{Key: runtime.StringVal("blob"), Value: runtime.BytesVal([]byte("hi"))}})
 	text, err := encodeYaml(m, false)
 	if err != nil {
 		t.Fatal(err)
@@ -481,7 +481,7 @@ func TestDuplicateKeyRejected(t *testing.T) {
 func TestEncodeQuotesTypeAmbiguousStrings(t *testing.T) {
 	for _, s := range []string{"true", "false", "null", "~", "123", "1.5"} {
 		rv := mustDecode(t, "v: \""+s+"\"")
-		enc, err := encodeFn([]interpreter.Value{rv}, false)
+		enc, err := encodeFn([]runtime.Value{rv}, false)
 		if err != nil {
 			t.Fatalf("encode: %v", err)
 		}
@@ -508,16 +508,16 @@ func TestHugeIntKeepsExactDigits(t *testing.T) {
 		if got := typeAt(t, rv, ptr); got != "int" {
 			t.Errorf("%s: type = %s, want int", ptr, got)
 		}
-		d, err := lib.Builtin("asDecimal")(noCtx, []interpreter.Value{get(t, rv, ptr)})
+		d, err := lib.Builtin("asDecimal")(noCtx, []runtime.Value{get(t, rv, ptr)})
 		if err != nil || d.Display() != want {
 			t.Errorf("%s: asDecimal = %v, %v; want %s", ptr, d, err, want)
 		}
 	}
-	if _, err := asIntFn(noCtx, []interpreter.Value{get(t, rv, "/big")}); dataerr.KindOf(err) != "yaml" ||
+	if _, err := asIntFn(noCtx, []runtime.Value{get(t, rv, "/big")}); dataerr.KindOf(err) != "yaml" ||
 		!strings.Contains(err.Error(), "does not fit int64; read it with yaml.asDecimal") {
 		t.Errorf("asInt on a huge int: %v (kind %q)", err, dataerr.KindOf(err))
 	}
-	enc, err := encodeFn([]interpreter.Value{rv}, false)
+	enc, err := encodeFn([]runtime.Value{rv}, false)
 	if err != nil || !strings.Contains(enc.Str(), "big: 99999999999999999999999999\n") {
 		t.Errorf("encode: %q, %v", enc.Str(), err)
 	}
@@ -580,7 +580,7 @@ func TestEncodeMultilineRoundTrip(t *testing.T) {
 		for _, wrapIn := range []string{"%s", "k:\n  - %s", "a:\n  b:\n    c: %s"} {
 			doc := strings.Replace(wrapIn, "%s", strconv.Quote(s), 1)
 			rv := mustDecode(t, doc)
-			enc, err := encodeFn([]interpreter.Value{rv}, false)
+			enc, err := encodeFn([]runtime.Value{rv}, false)
 			if err != nil {
 				t.Fatalf("encode %q: %v", doc, err)
 			}
@@ -588,7 +588,7 @@ func TestEncodeMultilineRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("re-decode %q (from %q): %v", enc.Str(), s, err)
 			}
-			again, err := encodeFn([]interpreter.Value{wrap(back)}, false)
+			again, err := encodeFn([]runtime.Value{wrap(back)}, false)
 			if err != nil || again.Str() != enc.Str() {
 				t.Errorf("%q in %q: %q re-encodes as %q (%v)", s, wrapIn, enc.Str(), again.Str(), err)
 			}

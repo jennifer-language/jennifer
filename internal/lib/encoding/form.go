@@ -23,9 +23,9 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 const (
@@ -57,7 +57,7 @@ func named(fn string, err error) error {
 var stringType = parser.PrimitiveType(parser.TypeString)
 
 // installForm registers the parsers and their result struct.
-func installForm(in *interpreter.Interpreter) {
+func installForm(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "FormPart", []parser.StructField{
 		{Name: "name", Type: stringType},
 		{Name: "filename", Type: stringType},
@@ -72,12 +72,12 @@ func installForm(in *interpreter.Interpreter) {
 // ----- application/x-www-form-urlencoded ----------------------------------
 
 // parseFormFn: parseForm(text) -> map of string to string.
-func parseFormFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func parseFormFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("encoding.parseForm expects 1 argument (text), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.parseForm expects 1 argument (text), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.parseForm: argument must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.parseForm: argument must be string, got %s", args[0].Kind)
 	}
 	v, err := parseForm(args[0].Str())
 	return v, named("encoding.parseForm", err)
@@ -86,8 +86,8 @@ func parseFormFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 // parseForm splits text on `&`, skips empty pairs, splits each pair at its
 // first `=` (no `=`: the value is ""), and form-decodes both halves. A
 // repeated key keeps its first position and its last value.
-func parseForm(text string) (interpreter.Value, error) {
-	out := interpreter.MapVal(stringType, stringType, nil)
+func parseForm(text string) (runtime.Value, error) {
+	out := runtime.MapVal(stringType, stringType, nil)
 	fields := 0
 	for rest := text; ; {
 		amp := strings.IndexByte(rest, '&')
@@ -98,7 +98,7 @@ func parseForm(text string) (interpreter.Value, error) {
 		if pair != "" {
 			fields++
 			if fields > MaxFormFields {
-				return interpreter.Null(), limits.Capf("encoding.parseForm: more than %d fields", MaxFormFields)
+				return runtime.Null(), limits.Capf("encoding.parseForm: more than %d fields", MaxFormFields)
 			}
 			k, v := pair, ""
 			if eq := strings.IndexByte(pair, '='); eq >= 0 {
@@ -106,13 +106,13 @@ func parseForm(text string) (interpreter.Value, error) {
 			}
 			dk, err := formComponent(k)
 			if err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
 			dv, err := formComponent(v)
 			if err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
-			out.UpsertKey(interpreter.StringVal(dk), interpreter.StringVal(dv))
+			out.UpsertKey(runtime.StringVal(dk), runtime.StringVal(dv))
 		}
 		if amp < 0 {
 			return out, nil
@@ -181,18 +181,18 @@ const MaxCookies = 1000
 // decoding). The first of a repeated name wins, as browsers send the most
 // specific cookie first. Pieces without a name are skipped. An absent cookie
 // is an absent key: test with maps.has.
-func parseCookiesFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func parseCookiesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("encoding.parseCookies expects 1 argument (header), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.parseCookies expects 1 argument (header), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.parseCookies: argument must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.parseCookies: argument must be string, got %s", args[0].Kind)
 	}
 	return parseCookies(args[0].Str())
 }
 
-func parseCookies(header string) (interpreter.Value, error) {
-	out := interpreter.MapVal(stringType, stringType, nil)
+func parseCookies(header string) (runtime.Value, error) {
+	out := runtime.MapVal(stringType, stringType, nil)
 	seen := map[string]bool{}
 	for rest := header; ; {
 		semi := strings.IndexByte(rest, ';')
@@ -203,10 +203,10 @@ func parseCookies(header string) (interpreter.Value, error) {
 		kv := strings.TrimSpace(piece)
 		if eq := strings.IndexByte(kv, '='); eq > 0 && !seen[kv[:eq]] {
 			if len(seen) == MaxCookies {
-				return interpreter.Null(), limits.Capf("encoding.parseCookies: more than %d cookies", MaxCookies)
+				return runtime.Null(), limits.Capf("encoding.parseCookies: more than %d cookies", MaxCookies)
 			}
 			seen[kv[:eq]] = true
-			out.UpsertKey(interpreter.StringVal(kv[:eq]), interpreter.StringVal(kv[eq+1:]))
+			out.UpsertKey(runtime.StringVal(kv[:eq]), runtime.StringVal(kv[eq+1:]))
 		}
 		if semi < 0 {
 			return out, nil
@@ -224,30 +224,30 @@ type formPart struct {
 
 // parseMultipartFn: parseMultipart(contentType, body) -> list of
 // encoding.FormPart.
-func parseMultipartFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func parseMultipartFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("encoding.parseMultipart expects 2 arguments (contentType, body), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("encoding.parseMultipart expects 2 arguments (contentType, body), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("encoding.parseMultipart: first argument must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("encoding.parseMultipart: first argument must be string, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("encoding.parseMultipart: second argument must be bytes, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("encoding.parseMultipart: second argument must be bytes, got %s", args[1].Kind)
 	}
 	parts, err := parseMultipart(args[0].Str(), args[1].Bytes())
 	if err != nil {
-		return interpreter.Null(), named("encoding.parseMultipart", err)
+		return runtime.Null(), named("encoding.parseMultipart", err)
 	}
-	out := make([]interpreter.Value, len(parts))
+	out := make([]runtime.Value, len(parts))
 	for i, p := range parts {
-		out[i] = interpreter.NamespacedStructVal(LibraryName, "FormPart", []interpreter.StructField{
-			{Name: "name", Value: interpreter.StringVal(p.name)},
-			{Name: "filename", Value: interpreter.StringVal(p.filename)},
-			{Name: "contentType", Value: interpreter.StringVal(p.contentType)},
-			{Name: "data", Value: interpreter.BytesVal(p.data)},
+		out[i] = runtime.NamespacedStructVal(LibraryName, "FormPart", []runtime.StructField{
+			{Name: "name", Value: runtime.StringVal(p.name)},
+			{Name: "filename", Value: runtime.StringVal(p.filename)},
+			{Name: "contentType", Value: runtime.StringVal(p.contentType)},
+			{Name: "data", Value: runtime.BytesVal(p.data)},
 		})
 	}
-	return interpreter.ListVal(parser.NamespacedStructType(LibraryName, "FormPart"), out), nil
+	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "FormPart"), out), nil
 }
 
 // parseMultipart splits body on "\r\n--boundary" as if body were preceded by

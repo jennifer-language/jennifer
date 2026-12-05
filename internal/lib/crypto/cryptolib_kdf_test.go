@@ -9,55 +9,55 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // kdfParams builds a crypto.KdfParams as a literal does: every field present,
 // the ones not named zero.
-func kdfParams(info []byte, ints map[string]int64) interpreter.Value {
-	var fields []interpreter.StructField
+func kdfParams(info []byte, ints map[string]int64) runtime.Value {
+	var fields []runtime.StructField
 	for _, f := range kdfParamFields {
 		if f.Name == "info" {
-			fields = append(fields, interpreter.StructField{Name: "info", Value: interpreter.BytesVal(info)})
+			fields = append(fields, runtime.StructField{Name: "info", Value: runtime.BytesVal(info)})
 			continue
 		}
-		fields = append(fields, interpreter.StructField{Name: f.Name, Value: interpreter.IntVal(ints[f.Name])})
+		fields = append(fields, runtime.StructField{Name: f.Name, Value: runtime.IntVal(ints[f.Name])})
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "KdfParams", fields)
+	return runtime.NamespacedStructVal(LibraryName, "KdfParams", fields)
 }
 
-func derive(algo string, secret, salt []byte, length int64, p interpreter.Value) (interpreter.Value, error) {
-	return deriveKeyFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal(algo), interpreter.BytesVal(secret), interpreter.BytesVal(salt), interpreter.IntVal(length), p,
+func derive(algo string, secret, salt []byte, length int64, p runtime.Value) (runtime.Value, error) {
+	return deriveKeyFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal(algo), runtime.BytesVal(secret), runtime.BytesVal(salt), runtime.IntVal(length), p,
 	})
 }
 
 // deriveKey runs the same derivation as the function it replaces.
 func TestDeriveKeyMatchesOldFunctions(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{}
-	b := func(s string) interpreter.Value { return interpreter.BytesVal([]byte(s)) }
-	i := interpreter.IntVal
+	ctx := runtime.BuiltinCtx{}
+	b := func(s string) runtime.Value { return runtime.BytesVal([]byte(s)) }
+	i := runtime.IntVal
 	salt := "0123456789abcdef"
 	cases := []struct {
 		algo   string
-		params interpreter.Value
-		old    func() (interpreter.Value, error)
+		params runtime.Value
+		old    func() (runtime.Value, error)
 	}{
-		{"hkdf-sha256", kdfParams([]byte("ctx"), nil), func() (interpreter.Value, error) {
-			return hkdfFn(ctx, []interpreter.Value{interpreter.StringVal("sha256"), b("secret"), b(salt), b("ctx"), i(42)})
+		{"hkdf-sha256", kdfParams([]byte("ctx"), nil), func() (runtime.Value, error) {
+			return hkdfFn(ctx, []runtime.Value{runtime.StringVal("sha256"), b("secret"), b(salt), b("ctx"), i(42)})
 		}},
-		{"hkdf-sha512", kdfParams(nil, nil), func() (interpreter.Value, error) {
-			return hkdfFn(ctx, []interpreter.Value{interpreter.StringVal("sha512"), b("secret"), b(salt), b(""), i(42)})
+		{"hkdf-sha512", kdfParams(nil, nil), func() (runtime.Value, error) {
+			return hkdfFn(ctx, []runtime.Value{runtime.StringVal("sha512"), b("secret"), b(salt), b(""), i(42)})
 		}},
-		{"pbkdf2-sha1", kdfParams(nil, map[string]int64{"iterations": 1000}), func() (interpreter.Value, error) {
-			return pbkdf2Fn(ctx, []interpreter.Value{interpreter.StringVal("sha1"), b("secret"), b(salt), i(1000), i(42)})
+		{"pbkdf2-sha1", kdfParams(nil, map[string]int64{"iterations": 1000}), func() (runtime.Value, error) {
+			return pbkdf2Fn(ctx, []runtime.Value{runtime.StringVal("sha1"), b("secret"), b(salt), i(1000), i(42)})
 		}},
-		{"argon2id", kdfParams(nil, map[string]int64{"time": 1, "memoryKiB": 64, "threads": 1}), func() (interpreter.Value, error) {
-			return argon2idFn(ctx, []interpreter.Value{b("secret"), b(salt), i(1), i(64), i(1), i(42)})
+		{"argon2id", kdfParams(nil, map[string]int64{"time": 1, "memoryKiB": 64, "threads": 1}), func() (runtime.Value, error) {
+			return argon2idFn(ctx, []runtime.Value{b("secret"), b(salt), i(1), i(64), i(1), i(42)})
 		}},
-		{"scrypt", kdfParams(nil, map[string]int64{"n": 16, "r": 1, "p": 1}), func() (interpreter.Value, error) {
-			return scryptFn(ctx, []interpreter.Value{b("secret"), b(salt), i(16), i(1), i(1), i(42)})
+		{"scrypt", kdfParams(nil, map[string]int64{"n": 16, "r": 1, "p": 1}), func() (runtime.Value, error) {
+			return scryptFn(ctx, []runtime.Value{b("secret"), b(salt), i(16), i(1), i(1), i(42)})
 		}},
 	}
 	for _, c := range cases {
@@ -79,7 +79,7 @@ func TestDeriveKeyParamsAreStrict(t *testing.T) {
 	salt := []byte("0123456789abcdef")
 	cases := []struct {
 		algo   string
-		params interpreter.Value
+		params runtime.Value
 		want   string
 	}{
 		{"pbkdf2-sha256", kdfParams(nil, nil), "crypto.deriveKey (pbkdf2-sha256): needs KdfParams.iterations (there is no default)"},
@@ -97,7 +97,7 @@ func TestDeriveKeyParamsAreStrict(t *testing.T) {
 			t.Errorf("%s: err = %v, want %q", c.algo, err, c.want)
 		}
 	}
-	_, err := derive("hkdf-sha256", []byte("pw"), salt, 32, interpreter.IntVal(1))
+	_, err := derive("hkdf-sha256", []byte("pw"), salt, 32, runtime.IntVal(1))
 	if err == nil || !strings.Contains(err.Error(), "params must be a crypto.KdfParams") {
 		t.Errorf("non-struct params: %v", err)
 	}

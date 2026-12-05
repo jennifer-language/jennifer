@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.52: serveDir keeps a symlink's target inside root unless the server set
@@ -51,13 +51,13 @@ func TestServeDirSymlinks(t *testing.T) {
 	link("missing.txt", "dangling.txt")                            // dangling
 
 	serve := func(opts Value) string {
-		srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), opts})
+		srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), opts})
 		if err != nil {
 			t.Fatalf("listenWith: %v", err)
 		}
 		t.Cleanup(func() { shutdownFn(noCtx, []Value{srv}) })
 		serveLoop(srv, func(req Value) {
-			_, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(root)})
+			_, _ = serveDirFn(noCtx, []Value{req, runtime.StringVal(root)})
 		})
 		addrV, _ := addressFn(noCtx, []Value{srv})
 		return addrV.Str()
@@ -99,18 +99,18 @@ func TestServeDirSymlinks(t *testing.T) {
 		"/outdir/":           {200, "outside index"},
 		"/leaky/":            {200, "outside index"},
 	}
-	follow := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "followSymlinks", Value: interpreter.BoolVal(true)},
+	follow := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "followSymlinks", Value: runtime.BoolVal(true)},
 	})
-	etagOn := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "etag", Value: interpreter.BoolVal(true)},
+	etagOn := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "etag", Value: runtime.BoolVal(true)},
 	})
-	followEtag := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "followSymlinks", Value: interpreter.BoolVal(true)},
-		{Name: "etag", Value: interpreter.BoolVal(true)},
+	followEtag := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "followSymlinks", Value: runtime.BoolVal(true)},
+		{Name: "etag", Value: runtime.BoolVal(true)},
 	})
-	listing := interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "dirListing", Value: interpreter.BoolVal(true)},
+	listing := runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "dirListing", Value: runtime.BoolVal(true)},
 	})
 	noRedirect := http.DefaultClient.CheckRedirect
 	http.DefaultClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }

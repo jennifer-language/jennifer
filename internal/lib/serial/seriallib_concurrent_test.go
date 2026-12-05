@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // The port registry (nextID + the map) is shared across goroutines - a spawn may
@@ -37,17 +37,17 @@ func TestSerialRegistryConcurrent(t *testing.T) {
 			if err != nil {
 				return
 			}
-			ctx := interpreter.BuiltinCtx{}
-			pathv := interpreter.StringVal(fmt.Sprintf("/dev/pts/%d", n))
-			port, oerr := openFn(ctx, []interpreter.Value{pathv, interpreter.IntVal(9600)})
+			ctx := runtime.BuiltinCtx{}
+			pathv := runtime.StringVal(fmt.Sprintf("/dev/pts/%d", n))
+			port, oerr := openFn(ctx, []runtime.Value{pathv, runtime.IntVal(9600)})
 			if oerr != nil {
 				return
 			}
 			// A read with a huge n must be a bounded error, never a crash.
-			if _, rerr := readFn(ctx, []interpreter.Value{port, interpreter.IntVal(1 << 60)}); rerr == nil {
+			if _, rerr := readFn(ctx, []runtime.Value{port, runtime.IntVal(1 << 60)}); rerr == nil {
 				t.Error("expected a read-size-cap error")
 			}
-			if _, cerr := closeFn(ctx, []interpreter.Value{port}); cerr != nil {
+			if _, cerr := closeFn(ctx, []runtime.Value{port}); cerr != nil {
 				t.Errorf("close: %v", cerr)
 			}
 		}()

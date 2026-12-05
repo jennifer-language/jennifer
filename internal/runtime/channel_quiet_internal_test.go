@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import "testing"
 
@@ -19,7 +19,7 @@ func TestQuietWakesSelect(t *testing.T) {
 	if _, _, ready := c.TryRecv(); ready || c.HasPendingSend() {
 		t.Fatalf("unexpected: ready=%v pending=%v", ready, c.HasPendingSend())
 	}
-	c.markQuiet() // the sender's deferred second half
+	c.MarkQuiet() // the sender's deferred second half
 	select {
 	case <-w:
 	default:

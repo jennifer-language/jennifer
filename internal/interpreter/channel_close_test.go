@@ -7,7 +7,7 @@ import (
 	"sync"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A send racing a close either fails with ErrChannelClosed or delivers its
@@ -16,14 +16,14 @@ import (
 // already found the closed channel drained, and the value was lost.
 func TestSendRacingCloseNeverLosesAValue(t *testing.T) {
 	for round := 0; round < 6000; round++ {
-		c := interpreter.NewChannelState(4)
+		c := runtime.NewChannelState(4)
 		var wg sync.WaitGroup
 		results := make([]error, 3)
 		for k := range results {
 			wg.Add(1)
 			go func(k int) {
 				defer wg.Done()
-				results[k] = c.Send(interpreter.IntVal(int64(k)), nil)
+				results[k] = c.Send(runtime.IntVal(int64(k)), nil)
 			}(k)
 		}
 		wg.Add(1)
@@ -49,7 +49,7 @@ func TestSendRacingCloseNeverLosesAValue(t *testing.T) {
 		for _, err := range results {
 			if err == nil {
 				sent++
-			} else if err != interpreter.ErrChannelClosed {
+			} else if err != runtime.ErrChannelClosed {
 				t.Fatalf("round %d: send error %v", round, err)
 			}
 		}

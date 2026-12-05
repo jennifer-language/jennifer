@@ -17,9 +17,9 @@ import (
 	"math"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`protobuf.`) and the `use` name.
@@ -28,7 +28,7 @@ const LibraryName = "protobuf"
 // ErrorKind is the kind of every error raised for malformed wire data.
 const ErrorKind = "protobuf"
 
-type Value = interpreter.Value
+type Value = runtime.Value
 
 var (
 	intType   = parser.PrimitiveType(parser.TypeInt)
@@ -38,7 +38,7 @@ var (
 )
 
 // Install registers the protobuf surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// One field occurrence: value holds a varint or a fixed32 / fixed64's raw
 	// bits, data a length-delimited payload; the other is 0 / empty.
 	in.RegisterNamespacedStruct(LibraryName, "Field", []parser.StructField{
@@ -98,18 +98,18 @@ func Install(in *interpreter.Interpreter) {
 // ---- errors and argument helpers ----
 
 // throwErr raises a protobuf.ProtobufError anchored at the call site.
-func throwErr(ctx interpreter.BuiltinCtx, kind, message string, offset int) error {
-	v := interpreter.NamespacedStructVal(LibraryName, "ProtobufError", []interpreter.StructField{
-		{Name: "kind", Value: interpreter.StringVal(kind)},
-		{Name: "message", Value: interpreter.StringVal(message)},
-		{Name: "offset", Value: interpreter.IntVal(int64(offset))},
+func throwErr(ctx runtime.BuiltinCtx, kind, message string, offset int) error {
+	v := runtime.NamespacedStructVal(LibraryName, "ProtobufError", []runtime.StructField{
+		{Name: "kind", Value: runtime.StringVal(kind)},
+		{Name: "message", Value: runtime.StringVal(message)},
+		{Name: "offset", Value: runtime.IntVal(int64(offset))},
 	})
-	return &interpreter.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
+	return &runtime.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
 }
 
 // throwWire raises a codec failure, its message prefixed with the call.
 // A reached cap is a plain Error{kind: "limit"}, as every generic kind is.
-func throwWire(ctx interpreter.BuiltinCtx, fn string, e *wireError) error {
+func throwWire(ctx runtime.BuiltinCtx, fn string, e *wireError) error {
 	if e.kind == "limit" {
 		return limits.Capf("%s: %s", fn, e.msg)
 	}
@@ -124,21 +124,21 @@ func arity(fn string, args []Value, n int, shape string) error {
 }
 
 func takeInt(fn string, args []Value, i int, role string) (int64, error) {
-	if args[i].Kind != interpreter.KindInt {
+	if args[i].Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fn, role, args[i].Kind)
 	}
 	return args[i].Int(), nil
 }
 
 func takeBytes(fn string, args []Value, i int, role string) ([]byte, error) {
-	if args[i].Kind != interpreter.KindBytes {
+	if args[i].Kind != runtime.KindBytes {
 		return nil, fmt.Errorf("%s: %s must be bytes, got %s", fn, role, args[i].Kind)
 	}
 	return args[i].Bytes(), nil
 }
 
 func takeString(fn string, args []Value, i int, role string) (string, error) {
-	if args[i].Kind != interpreter.KindString {
+	if args[i].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fn, role, args[i].Kind)
 	}
 	return args[i].Str(), nil
@@ -172,7 +172,7 @@ func checkFinite(fn, what string, x float64, float32Range bool) error {
 // write as is: a field number in range, a known wire, value 0 for "bytes",
 // empty data for the others and a fixed32 value within 32 bits.
 func takeField(fn string, v Value) (field, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Field" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Field" {
 		return field{}, fmt.Errorf("%s: argument must be a protobuf.Field, got %s", fn, v.Kind)
 	}
 	var f field
@@ -212,7 +212,7 @@ func takeField(fn string, v Value) (field, error) {
 
 // takeFieldList reads a `list of protobuf.Field` argument.
 func takeFieldList(fn string, v Value) ([]field, error) {
-	if v.Kind != interpreter.KindList {
+	if v.Kind != runtime.KindList {
 		return nil, fmt.Errorf("%s: fields must be a list of protobuf.Field, got %s", fn, v.Kind)
 	}
 	items := v.List()
@@ -230,20 +230,18 @@ func takeFieldList(fn string, v Value) ([]field, error) {
 // makeField builds a protobuf.Field value; data is taken by reference (the
 // callers pass a fresh slice or nil).
 func makeField(f field) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Field", []interpreter.StructField{
-		{Name: "number", Value: interpreter.IntVal(f.number)},
-		{Name: "wire", Value: interpreter.StringVal(wireName(f.wire))},
-		{Name: "value", Value: interpreter.IntVal(int64(f.value))},
-		{Name: "data", Value: interpreter.BytesVal(f.data)},
-	})
+	return makeFieldOf(runtime.InternIdentity(LibraryName, "", "Field", ""), f)
 }
 
-func fieldList(fs []field) Value {
-	out := make([]Value, len(fs))
-	for i, f := range fs {
-		out[i] = makeField(f)
-	}
-	return interpreter.ListVal(fieldType, out)
+// makeFieldOf is makeField with the Field type's identity already interned,
+// for a caller that builds many.
+func makeFieldOf(t *runtime.Identity, f field) Value {
+	return runtime.StructValOf(t, []runtime.StructField{
+		{Name: "number", Value: runtime.IntVal(f.number)},
+		{Name: "wire", Value: runtime.StringVal(wireName(f.wire))},
+		{Name: "value", Value: runtime.IntVal(int64(f.value))},
+		{Name: "data", Value: runtime.BytesVal(f.data)},
+	})
 }
 
 func fresh(b []byte) []byte {
@@ -254,32 +252,37 @@ func fresh(b []byte) []byte {
 
 // ---- decode / encode / lookup ----
 
-func decodeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.decode"
 	if err := arity(fn, args, 1, "bytes"); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := takeBytes(fn, args, 0, "argument")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	fs, werr := decodeMessage(b)
+	// Checked and counted first, then built straight into the result list:
+	// no intermediate []field.
+	n, werr := walkMessage(b, nil)
 	if werr != nil {
-		return interpreter.Null(), throwWire(ctx, fn, werr)
+		return runtime.Null(), throwWire(ctx, fn, werr)
 	}
-	return fieldList(fs), nil
+	out := make([]Value, 0, n)
+	t := runtime.InternIdentity(LibraryName, "", "Field", "")
+	walkMessage(b, func(f field) { out = append(out, makeFieldOf(t, f)) })
+	return runtime.ListVal(fieldType, out), nil
 }
 
-func encodeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.encode"
 	if err := arity(fn, args, 1, "list of protobuf.Field"); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	fs, err := takeFieldList(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(encodeMessage(fs)), nil
+	return runtime.BytesVal(encodeMessage(fs)), nil
 }
 
 // matching returns the elements of a field list with the given number,
@@ -288,7 +291,7 @@ func matching(fn string, args []Value) ([]Value, int64, error) {
 	if err := arity(fn, args, 2, "list of protobuf.Field, number"); err != nil {
 		return nil, 0, err
 	}
-	if args[0].Kind != interpreter.KindList {
+	if args[0].Kind != runtime.KindList {
 		return nil, 0, fmt.Errorf("%s: fields must be a list of protobuf.Field, got %s", fn, args[0].Kind)
 	}
 	num, err := takeNumber(fn, args, 1)
@@ -297,7 +300,7 @@ func matching(fn string, args []Value) ([]Value, int64, error) {
 	}
 	var out []Value
 	for i, it := range args[0].List() {
-		if it.Kind != interpreter.KindStruct || it.StructNS() != LibraryName || it.StructName() != "Field" {
+		if it.Kind != runtime.KindStruct || it.StructNS() != LibraryName || it.StructName() != "Field" {
 			return nil, 0, fmt.Errorf("%s: element %d must be a protobuf.Field, got %s", fn, i, it.Kind)
 		}
 		for _, sf := range it.Fields() {
@@ -309,25 +312,25 @@ func matching(fn string, args []Value) ([]Value, int64, error) {
 	return out, num, nil
 }
 
-func findFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func findFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	out, _, err := matching("protobuf.find", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if out == nil {
 		out = []Value{}
 	}
-	return interpreter.ListVal(fieldType, out), nil
+	return runtime.ListVal(fieldType, out), nil
 }
 
-func firstFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func firstFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.first"
 	out, num, err := matching(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(out) == 0 {
-		return interpreter.Null(), fmt.Errorf("%s: no field %d", fn, num)
+		return runtime.Null(), fmt.Errorf("%s: no field %d", fn, num)
 	}
 	return out[0], nil
 }
@@ -350,101 +353,101 @@ func wrongWire(fn string, f field, want string) error {
 
 // asSintFn is the signed reading of a field: sint32 / sint64 for a varint
 // (zigzag), sfixed32 for a fixed32 (sign-extended), sfixed64 for a fixed64.
-func asSintFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asSintFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asSint"
 	f, err := oneField(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	switch f.wire {
 	case wireVarint:
-		return interpreter.IntVal(unzigzag(f.value)), nil
+		return runtime.IntVal(unzigzag(f.value)), nil
 	case wireFixed32:
-		return interpreter.IntVal(int64(int32(uint32(f.value)))), nil
+		return runtime.IntVal(int64(int32(uint32(f.value)))), nil
 	case wireFixed64:
-		return interpreter.IntVal(int64(f.value)), nil
+		return runtime.IntVal(int64(f.value)), nil
 	}
-	return interpreter.Null(), wrongWire(fn, f, `"varint", "fixed32" or "fixed64"`)
+	return runtime.Null(), wrongWire(fn, f, `"varint", "fixed32" or "fixed64"`)
 }
 
 // asUint64Fn reads a uint64 / fixed64 (or uint32 / fixed32): a value above the
 // int64 range is an error, as Jennifer has no unsigned 64-bit int.
-func asUint64Fn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asUint64Fn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asUint64"
 	f, err := oneField(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if f.wire == wireBytes {
-		return interpreter.Null(), wrongWire(fn, f, `"varint", "fixed32" or "fixed64"`)
+		return runtime.Null(), wrongWire(fn, f, `"varint", "fixed32" or "fixed64"`)
 	}
 	if f.value > math.MaxInt64 {
-		return interpreter.Null(), fmt.Errorf("%s: field %d: %d is above the int range", fn, f.number, f.value)
+		return runtime.Null(), fmt.Errorf("%s: field %d: %d is above the int range", fn, f.number, f.value)
 	}
-	return interpreter.IntVal(int64(f.value)), nil
+	return runtime.IntVal(int64(f.value)), nil
 }
 
 // asBoolFn reads a bool: a varint of 0 or 1, anything else an error.
-func asBoolFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asBoolFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asBool"
 	f, err := oneField(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if f.wire != wireVarint {
-		return interpreter.Null(), wrongWire(fn, f, `"varint"`)
+		return runtime.Null(), wrongWire(fn, f, `"varint"`)
 	}
 	if f.value > 1 {
-		return interpreter.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: field %d: a bool is 0 or 1, got %d", fn, f.number, f.value), -1)
+		return runtime.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: field %d: a bool is 0 or 1, got %d", fn, f.number, f.value), -1)
 	}
-	return interpreter.BoolVal(f.value == 1), nil
+	return runtime.BoolVal(f.value == 1), nil
 }
 
-func asFloatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asFloatFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asFloat"
 	f, err := oneField(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if f.wire != wireFixed32 {
-		return interpreter.Null(), wrongWire(fn, f, `"fixed32"`)
+		return runtime.Null(), wrongWire(fn, f, `"fixed32"`)
 	}
 	x := float64(math.Float32frombits(uint32(f.value)))
 	if math.IsNaN(x) || math.IsInf(x, 0) {
-		return interpreter.Null(), fmt.Errorf("%s: field %d is not a finite number (NaN or infinity)", fn, f.number)
+		return runtime.Null(), fmt.Errorf("%s: field %d is not a finite number (NaN or infinity)", fn, f.number)
 	}
-	return interpreter.FloatVal(x), nil
+	return runtime.FloatVal(x), nil
 }
 
-func asDoubleFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asDoubleFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asDouble"
 	f, err := oneField(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if f.wire != wireFixed64 {
-		return interpreter.Null(), wrongWire(fn, f, `"fixed64"`)
+		return runtime.Null(), wrongWire(fn, f, `"fixed64"`)
 	}
 	x := math.Float64frombits(f.value)
 	if math.IsNaN(x) || math.IsInf(x, 0) {
-		return interpreter.Null(), fmt.Errorf("%s: field %d is not a finite number (NaN or infinity)", fn, f.number)
+		return runtime.Null(), fmt.Errorf("%s: field %d is not a finite number (NaN or infinity)", fn, f.number)
 	}
-	return interpreter.FloatVal(x), nil
+	return runtime.FloatVal(x), nil
 }
 
-func asStringFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asStringFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asString"
 	f, err := oneField(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if f.wire != wireBytes {
-		return interpreter.Null(), wrongWire(fn, f, `"bytes"`)
+		return runtime.Null(), wrongWire(fn, f, `"bytes"`)
 	}
 	if !utf8.Valid(f.data) {
-		return interpreter.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: field %d is not valid UTF-8", fn, f.number), -1)
+		return runtime.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: field %d is not valid UTF-8", fn, f.number), -1)
 	}
-	return interpreter.StringVal(string(f.data)), nil
+	return runtime.StringVal(string(f.data)), nil
 }
 
 // ---- packed scalars ----
@@ -498,51 +501,51 @@ func fitsInt32(n int64) bool { return n >= math.MinInt32 && n <= math.MaxInt32 }
 func readScalar(kind string, u uint64) (v Value, msg string, data bool) {
 	switch kind {
 	case "int64", "sfixed64":
-		return interpreter.IntVal(int64(u)), "", false
+		return runtime.IntVal(int64(u)), "", false
 	case "int32", "enum":
 		if !fitsInt32(int64(u)) {
 			return Value{}, fmt.Sprintf("%d is outside the int32 range", int64(u)), true
 		}
-		return interpreter.IntVal(int64(u)), "", false
+		return runtime.IntVal(int64(u)), "", false
 	case "uint32":
 		if u > math.MaxUint32 {
 			return Value{}, fmt.Sprintf("%d is outside the uint32 range", u), true
 		}
-		return interpreter.IntVal(int64(u)), "", false
+		return runtime.IntVal(int64(u)), "", false
 	case "uint64", "fixed64":
 		if u > math.MaxInt64 {
 			return Value{}, fmt.Sprintf("%d is above the int range", u), false
 		}
-		return interpreter.IntVal(int64(u)), "", false
+		return runtime.IntVal(int64(u)), "", false
 	case "sint32":
 		n := unzigzag(u)
 		if !fitsInt32(n) {
 			return Value{}, fmt.Sprintf("%d is outside the int32 range", n), true
 		}
-		return interpreter.IntVal(n), "", false
+		return runtime.IntVal(n), "", false
 	case "sint64":
-		return interpreter.IntVal(unzigzag(u)), "", false
+		return runtime.IntVal(unzigzag(u)), "", false
 	case "bool":
 		if u > 1 {
 			return Value{}, fmt.Sprintf("a bool is 0 or 1, got %d", u), true
 		}
-		return interpreter.BoolVal(u == 1), "", false
+		return runtime.BoolVal(u == 1), "", false
 	case "fixed32":
-		return interpreter.IntVal(int64(u)), "", false
+		return runtime.IntVal(int64(u)), "", false
 	case "sfixed32":
-		return interpreter.IntVal(int64(int32(uint32(u)))), "", false
+		return runtime.IntVal(int64(int32(uint32(u)))), "", false
 	case "float":
 		x := float64(math.Float32frombits(uint32(u)))
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return Value{}, "not a finite number (NaN or infinity)", false
 		}
-		return interpreter.FloatVal(x), "", false
+		return runtime.FloatVal(x), "", false
 	default: // "double"
 		x := math.Float64frombits(u)
 		if math.IsNaN(x) || math.IsInf(x, 0) {
 			return Value{}, "not a finite number (NaN or infinity)", false
 		}
-		return interpreter.FloatVal(x), "", false
+		return runtime.FloatVal(x), "", false
 	}
 }
 
@@ -551,7 +554,7 @@ func readScalar(kind string, u uint64) (v Value, msg string, data bool) {
 func writeScalar(fn, kind string, s scalar, v Value) (uint64, string) {
 	switch s.result {
 	case "bool":
-		if v.Kind != interpreter.KindBool {
+		if v.Kind != runtime.KindBool {
 			return 0, fmt.Sprintf("must be bool, got %s", v.Kind)
 		}
 		if v.Bool() {
@@ -559,7 +562,7 @@ func writeScalar(fn, kind string, s scalar, v Value) (uint64, string) {
 		}
 		return 0, ""
 	case "float":
-		if v.Kind != interpreter.KindFloat {
+		if v.Kind != runtime.KindFloat {
 			return 0, fmt.Sprintf("must be float, got %s", v.Kind)
 		}
 		x := v.Float()
@@ -571,7 +574,7 @@ func writeScalar(fn, kind string, s scalar, v Value) (uint64, string) {
 		}
 		return math.Float64bits(x), ""
 	}
-	if v.Kind != interpreter.KindInt {
+	if v.Kind != runtime.KindInt {
 		return 0, fmt.Sprintf("must be int, got %s", v.Kind)
 	}
 	n := v.Int()
@@ -602,18 +605,18 @@ func writeScalar(fn, kind string, s scalar, v Value) (uint64, string) {
 // field of the scalar's own wire type (the unpacked form, which a parser must
 // also accept) reads as a one-element list. The error offset is the byte
 // offset in the field's data.
-func asPackedFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asPacked"
 	if err := arity(fn, args, 2, "protobuf.Field, kind"); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	f, err := takeField(fn, args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	kind, s, err := takeScalar(fn, args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	elemType := intType
 	switch s.result {
@@ -632,12 +635,12 @@ func asPackedFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if f.wire == s.wire {
 		v, msg, data := readScalar(kind, f.value)
 		if msg != "" {
-			return interpreter.Null(), bad(-1, msg, data)
+			return runtime.Null(), bad(-1, msg, data)
 		}
-		return interpreter.ListVal(elemType, []Value{v}), nil
+		return runtime.ListVal(elemType, []Value{v}), nil
 	}
 	if f.wire != wireBytes {
-		return interpreter.Null(), wrongWire(fn, f, fmt.Sprintf(`"bytes" (packed) or %q`, wireName(s.wire)))
+		return runtime.Null(), wrongWire(fn, f, fmt.Sprintf(`"bytes" (packed) or %q`, wireName(s.wire)))
 	}
 	b := f.data
 	var out []Value
@@ -648,10 +651,10 @@ func asPackedFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			size = 8
 		}
 		if len(b)%size != 0 {
-			return interpreter.Null(), bad(len(b)-len(b)%size, fmt.Sprintf("%d bytes is not a whole number of %d-byte values", len(b), size), true)
+			return runtime.Null(), bad(len(b)-len(b)%size, fmt.Sprintf("%d bytes is not a whole number of %d-byte values", len(b), size), true)
 		}
-		if len(b)/size > maxFields {
-			return interpreter.Null(), limits.Capf("%s: more than %d values", fn, maxFields)
+		if len(b)/size > maxPackedValues {
+			return runtime.Null(), limits.Capf("%s: more than %d values", fn, maxPackedValues)
 		}
 		out = make([]Value, 0, len(b)/size)
 		for off := 0; off < len(b); off += size {
@@ -663,22 +666,31 @@ func asPackedFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 			}
 			v, msg, data := readScalar(kind, u)
 			if msg != "" {
-				return interpreter.Null(), bad(off, fmt.Sprintf("value at offset %d: %s", off, msg), data)
+				return runtime.Null(), bad(off, fmt.Sprintf("value at offset %d: %s", off, msg), data)
 			}
 			out = append(out, v)
 		}
 	default:
+		// Every varint ends in one byte below 0x80, so their count bounds the
+		// values and the list is allocated once.
+		n := 0
+		for _, c := range b {
+			if c < 0x80 {
+				n++
+			}
+		}
+		out = make([]Value, 0, min(n, maxPackedValues))
 		for off := 0; off < len(b); {
-			if len(out) >= maxFields {
-				return interpreter.Null(), limits.Capf("%s: more than %d values", fn, maxFields)
+			if len(out) >= maxPackedValues {
+				return runtime.Null(), limits.Capf("%s: more than %d values", fn, maxPackedValues)
 			}
 			u, next, werr := readVarint(b, off)
 			if werr != nil {
-				return interpreter.Null(), bad(off, werr.msg, true)
+				return runtime.Null(), bad(off, werr.msg, true)
 			}
 			v, msg, data := readScalar(kind, u)
 			if msg != "" {
-				return interpreter.Null(), bad(off, fmt.Sprintf("value at offset %d: %s", off, msg), data)
+				return runtime.Null(), bad(off, fmt.Sprintf("value at offset %d: %s", off, msg), data)
 			}
 			out = append(out, v)
 			off = next
@@ -687,7 +699,7 @@ func asPackedFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if out == nil {
 		out = []Value{}
 	}
-	return interpreter.ListVal(elemType, out), nil
+	return runtime.ListVal(elemType, out), nil
 }
 
 // ---- makers ----
@@ -700,104 +712,104 @@ func numberAnd(fn string, args []Value, shape string) (int64, error) {
 	return takeNumber(fn, args, 0)
 }
 
-func varintFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func varintFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.varintField"
 	n, err := numberAnd(fn, args, "number, int")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, err := takeInt(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireVarint, value: uint64(v)}), nil
 }
 
-func sintFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func sintFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.sintField"
 	n, err := numberAnd(fn, args, "number, int")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, err := takeInt(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireVarint, value: zigzag(v)}), nil
 }
 
 // fixed32FieldFn takes a fixed32 (0 to 2^32 - 1) or an sfixed32 (-2^31 up).
-func fixed32FieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fixed32FieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.fixed32Field"
 	n, err := numberAnd(fn, args, "number, int")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, err := takeInt(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if v < math.MinInt32 || v > math.MaxUint32 {
-		return interpreter.Null(), fmt.Errorf("%s: value %d is outside [%d, %d]", fn, v, math.MinInt32, uint32(math.MaxUint32))
+		return runtime.Null(), fmt.Errorf("%s: value %d is outside [%d, %d]", fn, v, math.MinInt32, uint32(math.MaxUint32))
 	}
 	return makeField(field{number: n, wire: wireFixed32, value: uint64(uint32(v))}), nil
 }
 
-func fixed64FieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fixed64FieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.fixed64Field"
 	n, err := numberAnd(fn, args, "number, int")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, err := takeInt(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireFixed64, value: uint64(v)}), nil
 }
 
 func takeFloatArg(fn string, args []Value, float32Range bool) (float64, error) {
-	if args[1].Kind != interpreter.KindFloat {
+	if args[1].Kind != runtime.KindFloat {
 		return 0, fmt.Errorf("%s: value must be float, got %s", fn, args[1].Kind)
 	}
 	x := args[1].Float()
 	return x, checkFinite(fn, "value", x, float32Range)
 }
 
-func floatFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func floatFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.floatField"
 	n, err := numberAnd(fn, args, "number, float")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, err := takeFloatArg(fn, args, true)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireFixed32, value: uint64(math.Float32bits(float32(x)))}), nil
 }
 
-func doubleFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func doubleFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.doubleField"
 	n, err := numberAnd(fn, args, "number, float")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, err := takeFloatArg(fn, args, false)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireFixed64, value: math.Float64bits(x)}), nil
 }
 
-func boolFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func boolFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.boolField"
 	n, err := numberAnd(fn, args, "number, bool")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindBool {
-		return interpreter.Null(), fmt.Errorf("%s: value must be bool, got %s", fn, args[1].Kind)
+	if args[1].Kind != runtime.KindBool {
+		return runtime.Null(), fmt.Errorf("%s: value must be bool, got %s", fn, args[1].Kind)
 	}
 	var u uint64
 	if args[1].Bool() {
@@ -806,63 +818,63 @@ func boolFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return makeField(field{number: n, wire: wireVarint, value: u}), nil
 }
 
-func stringFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func stringFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.stringField"
 	n, err := numberAnd(fn, args, "number, string")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := takeString(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if !utf8.ValidString(s) {
-		return interpreter.Null(), fmt.Errorf("%s: value is not valid UTF-8", fn)
+		return runtime.Null(), fmt.Errorf("%s: value is not valid UTF-8", fn)
 	}
 	return makeField(field{number: n, wire: wireBytes, data: []byte(s)}), nil
 }
 
-func bytesFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func bytesFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.bytesField"
 	n, err := numberAnd(fn, args, "number, bytes")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := takeBytes(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireBytes, data: fresh(b)}), nil
 }
 
-func messageFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func messageFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.messageField"
 	n, err := numberAnd(fn, args, "number, list of protobuf.Field")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	fs, err := takeFieldList(fn, args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeField(field{number: n, wire: wireBytes, data: encodeMessage(fs)}), nil
 }
 
-func packedFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func packedFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.packedField"
 	if err := arity(fn, args, 3, "number, kind, list"); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := takeNumber(fn, args, 0)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	kind, s, err := takeScalar(fn, args, 1)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[2].Kind != interpreter.KindList {
-		return interpreter.Null(), fmt.Errorf("%s: values must be a list, got %s", fn, args[2].Kind)
+	if args[2].Kind != runtime.KindList {
+		return runtime.Null(), fmt.Errorf("%s: values must be a list, got %s", fn, args[2].Kind)
 	}
 	items := args[2].List()
 	us := make([]uint64, len(items))
@@ -870,7 +882,7 @@ func packedFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	for i, it := range items {
 		u, msg := writeScalar(fn, kind, s, it)
 		if msg != "" {
-			return interpreter.Null(), fmt.Errorf("%s: %s element %d: %s", fn, kind, i, msg)
+			return runtime.Null(), fmt.Errorf("%s: %s element %d: %s", fn, kind, i, msg)
 		}
 		us[i] = u
 		switch s.wire {
@@ -898,16 +910,16 @@ func packedFieldFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 
 // ---- varints and delimited streams ----
 
-func varintBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func varintBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.varintBytes"
 	if err := arity(fn, args, 1, "int"); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, err := takeInt(fn, args, 0, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(appendVarint(make([]byte, 0, varintLen(uint64(v))), uint64(v))), nil
+	return runtime.BytesVal(appendVarint(make([]byte, 0, varintLen(uint64(v))), uint64(v))), nil
 }
 
 // dataOffset reads the (bytes, offset) pair of the stream readers; offset is
@@ -932,54 +944,54 @@ func dataOffset(fn string, args []Value) ([]byte, int, error) {
 
 // readVarintFn reads one varint; its value is the raw 64 bits as an int (a
 // value at or above 2^63 reads negative, as protobuf's int64 does).
-func readVarintFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readVarintFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.readVarint"
 	b, off, err := dataOffset(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	v, next, werr := readVarint(b, off)
 	if werr != nil {
-		return interpreter.Null(), throwWire(ctx, fn, werr)
+		return runtime.Null(), throwWire(ctx, fn, werr)
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "VarintRead", []interpreter.StructField{
-		{Name: "value", Value: interpreter.IntVal(int64(v))},
-		{Name: "next", Value: interpreter.IntVal(int64(next))},
+	return runtime.NamespacedStructVal(LibraryName, "VarintRead", []runtime.StructField{
+		{Name: "value", Value: runtime.IntVal(int64(v))},
+		{Name: "next", Value: runtime.IntVal(int64(next))},
 	}), nil
 }
 
 // readDelimitedFn reads one varint-length-prefixed message.
-func readDelimitedFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readDelimitedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.readDelimited"
 	b, off, err := dataOffset(fn, args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, after, werr := readVarint(b, off)
 	if werr != nil {
-		return interpreter.Null(), throwWire(ctx, fn, &wireError{kind: werr.kind, msg: "length " + werr.msg, offset: off})
+		return runtime.Null(), throwWire(ctx, fn, &wireError{kind: werr.kind, msg: "length " + werr.msg, offset: off})
 	}
 	if n > uint64(len(b)-after) {
-		return interpreter.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: length %d at offset %d is past the end of the input (%d bytes left)", fn, n, off, len(b)-after), off)
+		return runtime.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: length %d at offset %d is past the end of the input (%d bytes left)", fn, n, off, len(b)-after), off)
 	}
 	end := after + int(n)
-	return interpreter.NamespacedStructVal(LibraryName, "DelimitedRead", []interpreter.StructField{
-		{Name: "data", Value: interpreter.BytesVal(fresh(b[after:end]))},
-		{Name: "next", Value: interpreter.IntVal(int64(end))},
+	return runtime.NamespacedStructVal(LibraryName, "DelimitedRead", []runtime.StructField{
+		{Name: "data", Value: runtime.BytesVal(fresh(b[after:end]))},
+		{Name: "next", Value: runtime.IntVal(int64(end))},
 	}), nil
 }
 
 // delimitedFn prefixes a message with its varint length.
-func delimitedFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func delimitedFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.delimited"
 	if err := arity(fn, args, 1, "bytes"); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := takeBytes(fn, args, 0, "message")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]byte, 0, varintLen(uint64(len(b)))+len(b))
 	out = appendVarint(out, uint64(len(b)))
-	return interpreter.BytesVal(append(out, b...)), nil
+	return runtime.BytesVal(append(out, b...)), nil
 }

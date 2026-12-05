@@ -14,7 +14,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // ptyPair opens a pseudo-terminal (no hardware) and returns its master and the
@@ -40,8 +40,8 @@ func ptyPair(t *testing.T) (*os.File, string) {
 	return m, fmt.Sprintf("/dev/pts/%d", n)
 }
 
-func options(fields ...interpreter.StructField) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Options", fields)
+func options(fields ...runtime.StructField) Value {
+	return runtime.NamespacedStructVal(LibraryName, "Options", fields)
 }
 
 // TestOpenWithDefaults: fields left out of a serial.Options literal arrive as
@@ -51,16 +51,16 @@ func TestOpenWithDefaults(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)
 	opts := options(
-		interpreter.StructField{Name: "baud", Value: interpreter.IntVal(19200)},
-		interpreter.StructField{Name: "dataBits", Value: interpreter.IntVal(0)},
-		interpreter.StructField{Name: "parity", Value: interpreter.StringVal("")},
-		interpreter.StructField{Name: "stopBits", Value: interpreter.IntVal(0)},
+		runtime.StructField{Name: "baud", Value: runtime.IntVal(19200)},
+		runtime.StructField{Name: "dataBits", Value: runtime.IntVal(0)},
+		runtime.StructField{Name: "parity", Value: runtime.StringVal("")},
+		runtime.StructField{Name: "stopBits", Value: runtime.IntVal(0)},
 	)
-	p, err := openWithFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(slave), opts})
+	p, err := openWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), opts})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := closeFn(interpreter.BuiltinCtx{}, []Value{p}); err != nil {
+	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{p}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -71,17 +71,17 @@ func TestOpenWithDefaults(t *testing.T) {
 func TestCloseWakesRead(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)
-	p, err := openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(slave), interpreter.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := readFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.IntVal(16)})
+		_, err := readFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(16)})
 		done <- err
 	}()
 	time.Sleep(50 * time.Millisecond) // let the read block
-	if _, err := closeFn(interpreter.BuiltinCtx{}, []Value{p}); err != nil {
+	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{p}); err != nil {
 		t.Fatal(err)
 	}
 	select {
@@ -100,18 +100,18 @@ func TestCloseWakesRead(t *testing.T) {
 func TestPortStaysNonBlocking(t *testing.T) {
 	ResetForTest()
 	master, slave := ptyPair(t)
-	p, err := openFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(slave), interpreter.IntVal(9600)})
+	p, err := openFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(slave), runtime.IntVal(9600)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer closeFn(interpreter.BuiltinCtx{}, []Value{p})
+	defer closeFn(runtime.BuiltinCtx{}, []Value{p})
 	if _, err := master.Write([]byte("x")); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := readFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.IntVal(1)}); err != nil {
+	if _, err := readFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(1)}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := writeFn(interpreter.BuiltinCtx{}, []Value{p, interpreter.BytesVal([]byte("y"))}); err != nil {
+	if _, err := writeFn(runtime.BuiltinCtx{}, []Value{p, runtime.BytesVal([]byte("y"))}); err != nil {
 		t.Fatal(err)
 	}
 	ps, err := resolvePort("t", []Value{p})

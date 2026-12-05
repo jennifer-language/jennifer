@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/convert"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
@@ -35,13 +37,13 @@ func newNSInterp() (*interpreter.Interpreter, *bytes.Buffer) {
 	listslib.Install(in)
 	mapslib.Install(in)
 	oslib.Install(in)
-	in.RegisterNamespaced("bio", "translate", func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-		if len(args) != 1 || args[0].Kind != interpreter.KindString {
-			return interpreter.Null(), nil
+	in.RegisterNamespaced("bio", "translate", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+		if len(args) != 1 || args[0].Kind != runtime.KindString {
+			return runtime.Null(), nil
 		}
-		return interpreter.StringVal("AA-" + args[0].Str()), nil
+		return runtime.StringVal("AA-" + args[0].Str()), nil
 	})
-	in.RegisterNamespacedConst("bio", "STOPS", interpreter.IntVal(3))
+	in.RegisterNamespacedConst("bio", "STOPS", runtime.IntVal(3))
 	return in, &buf
 }
 
@@ -248,9 +250,9 @@ io.printf("%s", os.EOL);
 // rules without shipping bogus libraries in the standard set.
 func twoGlobalsInterp() *interpreter.Interpreter {
 	in, _ := newNSInterp()
-	in.RegisterGlobalConst("alfa", "VER", interpreter.StringVal("alfa-1"))
-	in.RegisterGlobalConst("beta", "VER", interpreter.StringVal("beta-2"))
-	in.RegisterGlobalConst("solo", "ONLY", interpreter.StringVal("solo-only"))
+	in.RegisterGlobalConst("alfa", "VER", runtime.StringVal("alfa-1"))
+	in.RegisterGlobalConst("beta", "VER", runtime.StringVal("beta-2"))
+	in.RegisterGlobalConst("solo", "ONLY", runtime.StringVal("solo-only"))
 	return in
 }
 

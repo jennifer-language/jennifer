@@ -6,8 +6,8 @@ package timelib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every builtin Install registers with
@@ -15,32 +15,32 @@ import (
 // are the no-op cases where returning the argument would be tempting; the
 // time.UTC constant is passed along wherever a zone result could be it.
 func TestOwnedResults(t *testing.T) {
-	iv := interpreter.IntVal
-	sv := interpreter.StringVal
+	iv := runtime.IntVal
+	sv := runtime.StringVal
 	t0 := makeTimeUnchecked(nowFunc())
 	zero := makeDuration(0)
 	cases := []struct {
 		name string
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 	}{
 		{"now", nowFn, nil},
 		{"utc", utcFn, nil},
-		{"fromUnix", fromUnixFn, []interpreter.Value{iv(1_700_000_000)}},
-		{"fromUnixMilliseconds", fromUnixMillisecondsFn("time.fromUnixMilliseconds"), []interpreter.Value{iv(1_700_000_000_000)}},
-		{"fromUnixNanos", fromUnixNanosFn, []interpreter.Value{iv(1_700_000_000_000_000_000)}},
-		{"fromSeconds", fromSecondsFn, []interpreter.Value{iv(0)}},
-		{"fromMilliseconds", fromMillisecondsFn, []interpreter.Value{iv(5)}},
-		{"fromMinutes", fromMinutesFn, []interpreter.Value{iv(5)}},
-		{"fromHours", fromHoursFn, []interpreter.Value{iv(5)}},
-		{"add zero", addFn, []interpreter.Value{t0, zero}},
-		{"add", addFn, []interpreter.Value{t0, makeDuration(1)}},
-		{"sub", subFn, []interpreter.Value{t0, t0}},
-		{"zone", zoneFn, []interpreter.Value{iv(0), sv("UTC"), utcConst}},
-		{"inZone same zone", inZoneFn, []interpreter.Value{ownedtest.Call(t, utcFn), utcConst}},
-		{"local", localFn, []interpreter.Value{utcConst}},
-		{"parse", parseFn, []interpreter.Value{sv("2026-12-02"), sv("%Y-%m-%d")}},
-		{"fromIso", fromIsoFn, []interpreter.Value{sv("2026-12-02T10:00:00Z")}},
+		{"fromUnix", fromUnixFn, []runtime.Value{iv(1_700_000_000)}},
+		{"fromUnixMilliseconds", fromUnixMillisecondsFn("time.fromUnixMilliseconds"), []runtime.Value{iv(1_700_000_000_000)}},
+		{"fromUnixNanos", fromUnixNanosFn, []runtime.Value{iv(1_700_000_000_000_000_000)}},
+		{"fromSeconds", fromSecondsFn, []runtime.Value{iv(0)}},
+		{"fromMilliseconds", fromMillisecondsFn, []runtime.Value{iv(5)}},
+		{"fromMinutes", fromMinutesFn, []runtime.Value{iv(5)}},
+		{"fromHours", fromHoursFn, []runtime.Value{iv(5)}},
+		{"add zero", addFn, []runtime.Value{t0, zero}},
+		{"add", addFn, []runtime.Value{t0, makeDuration(1)}},
+		{"sub", subFn, []runtime.Value{t0, t0}},
+		{"zone", zoneFn, []runtime.Value{iv(0), sv("UTC"), utcConst}},
+		{"inZone same zone", inZoneFn, []runtime.Value{ownedtest.Call(t, utcFn), utcConst}},
+		{"local", localFn, []runtime.Value{utcConst}},
+		{"parse", parseFn, []runtime.Value{sv("2026-12-02"), sv("%Y-%m-%d")}},
+		{"fromIso", fromIsoFn, []runtime.Value{sv("2026-12-02T10:00:00Z")}},
 	}
 	for _, c := range cases {
 		args := c.args

@@ -26,15 +26,15 @@ package netlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "net"
 
 // Value type alias keeps signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the net surface with the interpreter.
 // The actual implementations of connect / connectWith / listen / accept / read /
@@ -42,7 +42,7 @@ type Value = interpreter.Value
 // reverseLookup are provided by the build-tag-selected file
 // (netlib_std.go or netlib_tinygo.go); this file registers them
 // and installs the shared verbs (close, struct definitions).
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// The resolver configuration (JENNIFER_RESOLV_CONF / JENNIFER_HOSTS, the
 	// prefix's etc, /etc) is picked once per process; see internal/dnsconf.
 	setupDNS()
@@ -172,50 +172,50 @@ func Install(in *interpreter.Interpreter) {
 // struct values wrapping a registry id. Defined here so both build
 // tags can produce them.
 func makeConn(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Conn", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "Conn", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 func makeListener(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Listener", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "Listener", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 func makeUDPSocket(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "UDPSocket", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "UDPSocket", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 func makeFd(id int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Fd", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+	return runtime.NamespacedStructVal(LibraryName, "Fd", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 func makeFdRead(data []byte, fds []Value) Value {
 	fdType := parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"}
-	return interpreter.NamespacedStructVal(LibraryName, "FdRead", []interpreter.StructField{
-		{Name: "data", Value: interpreter.BytesVal(data)},
-		{Name: "fds", Value: interpreter.ListVal(fdType, fds)},
+	return runtime.NamespacedStructVal(LibraryName, "FdRead", []runtime.StructField{
+		{Name: "data", Value: runtime.BytesVal(data)},
+		{Name: "fds", Value: runtime.ListVal(fdType, fds)},
 	})
 }
 
 func makeCred(pid, uid, gid int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Cred", []interpreter.StructField{
-		{Name: "pid", Value: interpreter.IntVal(pid)},
-		{Name: "uid", Value: interpreter.IntVal(uid)},
-		{Name: "gid", Value: interpreter.IntVal(gid)},
+	return runtime.NamespacedStructVal(LibraryName, "Cred", []runtime.StructField{
+		{Name: "pid", Value: runtime.IntVal(pid)},
+		{Name: "uid", Value: runtime.IntVal(uid)},
+		{Name: "gid", Value: runtime.IntVal(gid)},
 	})
 }
 
 func makeDatagram(data []byte, peer string, truncated bool) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Datagram", []interpreter.StructField{
-		{Name: "data", Value: interpreter.BytesVal(data)},
-		{Name: "peer", Value: interpreter.StringVal(peer)},
-		{Name: "truncated", Value: interpreter.BoolVal(truncated)},
+	return runtime.NamespacedStructVal(LibraryName, "Datagram", []runtime.StructField{
+		{Name: "data", Value: runtime.BytesVal(data)},
+		{Name: "peer", Value: runtime.StringVal(peer)},
+		{Name: "truncated", Value: runtime.BoolVal(truncated)},
 	})
 }
 
@@ -227,28 +227,28 @@ const NetErrorKind = "net"
 // socket call that failed ("connect", "handshake", "read", "write", "accept",
 // "listen", "lookup"), `reason` one of refused / reset / unreachable / dns /
 // tls / other. The message is the text the error had as a runtime error.
-func newNetError(ctx interpreter.BuiltinCtx, op, reason, message string) error {
-	v := interpreter.NamespacedStructVal(LibraryName, "NetError", []interpreter.StructField{
-		{Name: "kind", Value: interpreter.StringVal(NetErrorKind)},
-		{Name: "message", Value: interpreter.StringVal(message)},
-		{Name: "op", Value: interpreter.StringVal(op)},
-		{Name: "reason", Value: interpreter.StringVal(reason)},
-		{Name: "sent", Value: interpreter.BoolVal(false)},
-		{Name: "replied", Value: interpreter.BoolVal(false)},
+func newNetError(ctx runtime.BuiltinCtx, op, reason, message string) error {
+	v := runtime.NamespacedStructVal(LibraryName, "NetError", []runtime.StructField{
+		{Name: "kind", Value: runtime.StringVal(NetErrorKind)},
+		{Name: "message", Value: runtime.StringVal(message)},
+		{Name: "op", Value: runtime.StringVal(op)},
+		{Name: "reason", Value: runtime.StringVal(reason)},
+		{Name: "sent", Value: runtime.BoolVal(false)},
+		{Name: "replied", Value: runtime.BoolVal(false)},
 	})
-	return &interpreter.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
+	return &runtime.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
 }
 
 // extractID pulls the integer id out of a struct value of the given
 // namespaced-struct name. Returns a boundary error mentioning what
 // the caller passed in so mis-typed arguments surface cleanly.
 func extractID(fnName, wantStruct string, v Value) (int64, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != wantStruct {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != wantStruct {
 		return 0, fmt.Errorf("%s: argument must be a net.%s, got %s", fnName, wantStruct, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, fmt.Errorf("%s: net.%s.id is not int (got %s)", fnName, wantStruct, f.Value.Kind)
 			}
 			return f.Value.Int(), nil
@@ -260,7 +260,7 @@ func extractID(fnName, wantStruct string, v Value) (int64, error) {
 // takeStringArg pulls out a positional string argument or errors
 // with the role name for context.
 func takeStringArg(fnName string, args []Value, idx int, role string) (string, error) {
-	if args[idx].Kind != interpreter.KindString {
+	if args[idx].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Str(), nil
@@ -268,7 +268,7 @@ func takeStringArg(fnName string, args []Value, idx int, role string) (string, e
 
 // takeBytesArg pulls out a positional bytes argument.
 func takeBytesArg(fnName string, args []Value, idx int, role string) ([]byte, error) {
-	if args[idx].Kind != interpreter.KindBytes {
+	if args[idx].Kind != runtime.KindBytes {
 		return nil, fmt.Errorf("%s: %s must be bytes, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Bytes(), nil
@@ -276,7 +276,7 @@ func takeBytesArg(fnName string, args []Value, idx int, role string) ([]byte, er
 
 // takeIntArg pulls out a positional non-negative int argument.
 func takeIntArg(fnName string, args []Value, idx int, role string) (int64, error) {
-	if args[idx].Kind != interpreter.KindInt {
+	if args[idx].Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fnName, role, args[idx].Kind)
 	}
 	if args[idx].Int() < 0 {
@@ -290,42 +290,42 @@ func takeIntArg(fnName string, args []Value, idx int, role string) (int64, error
 func stringSlice(ss []string) Value {
 	out := make([]Value, len(ss))
 	for i, s := range ss {
-		out[i] = interpreter.StringVal(s)
+		out[i] = runtime.StringVal(s)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out)
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out)
 }
 
 // closeFn dispatches on the argument's struct tag. Three struct
 // kinds (Conn, Listener, UDPSocket) share this verb - the caller
 // doesn't have to remember three different closer names.
-func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.close expects 1 argument (net.Conn, net.Listener, or net.UDPSocket), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.close expects 1 argument (net.Conn, net.Listener, or net.UDPSocket), got %d", len(args))
 	}
 	v := args[0]
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName {
-		return interpreter.Null(), fmt.Errorf("net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got %s", v.Kind)
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName {
+		return runtime.Null(), fmt.Errorf("net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got %s", v.Kind)
 	}
 	switch v.StructName() {
 	case "Conn":
 		id, err := extractID("net.close", "Conn", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.Null(), closeConn(id)
+		return runtime.Null(), closeConn(id)
 	case "Listener":
 		id, err := extractID("net.close", "Listener", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.Null(), closeListener(id)
+		return runtime.Null(), closeListener(id)
 	case "UDPSocket":
 		id, err := extractID("net.close", "UDPSocket", v)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		return interpreter.Null(), closeUDP(id)
+		return runtime.Null(), closeUDP(id)
 	default:
-		return interpreter.Null(), fmt.Errorf("net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.%s", v.StructName())
+		return runtime.Null(), fmt.Errorf("net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.%s", v.StructName())
 	}
 }

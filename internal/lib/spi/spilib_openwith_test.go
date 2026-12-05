@@ -12,8 +12,8 @@ import (
 	"testing"
 	"unsafe"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOpenWith (M29.49): spi.openWith applies mode, speed and word size at
@@ -43,35 +43,35 @@ func TestOpenWith(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	ctx := interpreter.BuiltinCtx{}
-	opts := func(fields ...interpreter.StructField) Value {
-		return interpreter.NamespacedStructVal(LibraryName, "Options", fields)
+	ctx := runtime.BuiltinCtx{}
+	opts := func(fields ...runtime.StructField) Value {
+		return runtime.NamespacedStructVal(LibraryName, "Options", fields)
 	}
-	iv := interpreter.IntVal
-	dflt, err := openWithFn(ctx, []Value{interpreter.StringVal(path), opts()})
+	iv := runtime.IntVal
+	dflt, err := openWithFn(ctx, []Value{runtime.StringVal(path), opts()})
 	if err != nil {
 		t.Fatal(err)
 	}
-	d16, err := openWithFn(ctx, []Value{interpreter.StringVal(path), opts(
-		interpreter.StructField{Name: "mode", Value: iv(3)},
-		interpreter.StructField{Name: "speedHz", Value: iv(8000000)},
-		interpreter.StructField{Name: "bitsPerWord", Value: iv(16)})})
+	d16, err := openWithFn(ctx, []Value{runtime.StringVal(path), opts(
+		runtime.StructField{Name: "mode", Value: iv(3)},
+		runtime.StructField{Name: "speedHz", Value: iv(8000000)},
+		runtime.StructField{Name: "bitsPerWord", Value: iv(16)})})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if string(modes) != "\x00\x03" || string(bitss) != "\x08\x10" || len(speeds) != 2 || speeds[0] != 500000 || speeds[1] != 8000000 {
 		t.Fatalf("configured modes %v bits %v speeds %v", modes, bitss, speeds)
 	}
-	if _, err := transferFn(ctx, []Value{d16, interpreter.BytesVal([]byte{1, 2})}); err != nil {
+	if _, err := transferFn(ctx, []Value{d16, runtime.BytesVal([]byte{1, 2})}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := transferFn(ctx, []Value{dflt, interpreter.BytesVal([]byte{1})}); err != nil {
+	if _, err := transferFn(ctx, []Value{dflt, runtime.BytesVal([]byte{1})}); err != nil {
 		t.Fatal(err)
 	}
 	if string(xferBits) != "\x10\x08" {
 		t.Errorf("transfer bits per word %v, want [16 8]", xferBits)
 	}
-	if _, err := transferFn(ctx, []Value{d16, interpreter.BytesVal([]byte{1, 2, 3})}); err == nil || !strings.Contains(err.Error(), "whole number of words") {
+	if _, err := transferFn(ctx, []Value{d16, runtime.BytesVal([]byte{1, 2, 3})}); err == nil || !strings.Contains(err.Error(), "whole number of words") {
 		t.Errorf("3 bytes at 16 bits per word: %v", err)
 	}
 	for _, c := range []struct {
@@ -83,7 +83,7 @@ func TestOpenWith(t *testing.T) {
 		{"speedHz", -1, "speedHz must be in"},
 		{"bitsPerWord", 33, "bitsPerWord must be 1..32"},
 	} {
-		_, err := openWithFn(ctx, []Value{interpreter.StringVal(path), opts(interpreter.StructField{Name: c.field, Value: iv(c.v)})})
+		_, err := openWithFn(ctx, []Value{runtime.StringVal(path), opts(runtime.StructField{Name: c.field, Value: iv(c.v)})})
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s %d: %v", c.field, c.v, err)
 		}
@@ -104,14 +104,14 @@ func TestClosedDevice(t *testing.T) {
 	devs[id] = &devState{f: f, speedHz: 500000, bufsiz: 4096}
 	devsMu.Unlock()
 	h := devio.Handle(LibraryName, "Device", id)
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	for i := 0; i < 2; i++ {
 		if _, err := closeFn(ctx, []Value{h}); err != nil {
 			t.Fatalf("close %d: %v", i+1, err)
 		}
 	}
-	_, err = transferFn(ctx, []Value{h, interpreter.BytesVal([]byte{1})})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = transferFn(ctx, []Value{h, runtime.BytesVal([]byte{1})})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Errorf("transfer after close: kind %q (%v)", kind, err)
 	}
 }

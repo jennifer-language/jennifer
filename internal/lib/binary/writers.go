@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"math"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Fixed-width number writers, the inverse of the readers in numbers.go:
@@ -81,7 +81,7 @@ func putFloat(b []byte, x float64, size int, order binary.ByteOrder) {
 
 // takeFloat reads a positional float argument.
 func takeFloat(fn string, args []Value, idx int, role string) (float64, error) {
-	if args[idx].Kind != interpreter.KindFloat {
+	if args[idx].Kind != runtime.KindFloat {
 		return 0, fmt.Errorf("%s: %s must be float, got %s", fn, role, args[idx].Kind)
 	}
 	return args[idx].Float(), nil
@@ -104,42 +104,42 @@ func fromArgs(fn string, args []Value, allowed []int64) (binary.ByteOrder, int, 
 }
 
 // fromIntegerFn builds binary.fromInt / binary.fromUint.
-func fromIntegerFn(fn string, unsigned bool) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fromIntegerFn(fn string, unsigned bool) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		order, size, err := fromArgs(fn, args, intSizes)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		n, err := takeInt(fn, args, 1, "value")
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if err := checkIntFits(fn, "value", n, size, unsigned); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		out := make([]byte, size)
 		putUint(out, uint64(n), size, order)
-		return interpreter.BytesVal(out), nil
+		return runtime.BytesVal(out), nil
 	}
 }
 
 // fromFloatFn: binary.fromFloat(order, x, size), size 4 or 8.
-func fromFloatFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fromFloatFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "binary.fromFloat"
 	order, size, err := fromArgs(fn, args, floatSizes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, err := takeFloat(fn, args, 1, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := checkFloatFits(fn, "value", x, size); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]byte, size)
 	putFloat(out, x, size, order)
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // bulkResultSize checks that count values of size bytes fit under maxBytes
@@ -158,7 +158,7 @@ func fromListArgs(fn string, args []Value, allowed []int64, maxBytes int64) (bin
 	if err != nil {
 		return nil, nil, 0, nil, err
 	}
-	if args[1].Kind != interpreter.KindList {
+	if args[1].Kind != runtime.KindList {
 		return nil, nil, 0, nil, fmt.Errorf("%s: second argument must be a list, got %s", fn, args[1].Kind)
 	}
 	xs := args[1].List()
@@ -171,7 +171,7 @@ func fromListArgs(fn string, args []Value, allowed []int64, maxBytes int64) (bin
 
 // fromIntsFn: binary.fromInts(order, xs, size), every element in size
 // bytes, back to back, two's complement.
-func fromIntsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fromIntsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return fromIntsCapped(args, maxMakeBytes)
 }
 
@@ -179,23 +179,23 @@ func fromIntsCapped(args []Value, maxBytes int64) (Value, error) {
 	const fn = "binary.fromInts"
 	order, xs, size, out, err := fromListArgs(fn, args, intSizes, maxBytes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	for i, e := range xs {
-		if e.Kind != interpreter.KindInt {
-			return interpreter.Null(), fmt.Errorf("%s: element %d is %s, expected int", fn, i, e.Kind)
+		if e.Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("%s: element %d is %s, expected int", fn, i, e.Kind)
 		}
 		if err := checkIntFits(fn, fmt.Sprintf("element %d", i), e.Int(), size, false); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		putUint(out[i*size:], uint64(e.Int()), size, order)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // fromFloatsFn: binary.fromFloats(order, xs, size), every element as a
 // size-byte IEEE 754 value, back to back.
-func fromFloatsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func fromFloatsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	return fromFloatsCapped(args, maxMakeBytes)
 }
 
@@ -203,18 +203,18 @@ func fromFloatsCapped(args []Value, maxBytes int64) (Value, error) {
 	const fn = "binary.fromFloats"
 	order, xs, size, out, err := fromListArgs(fn, args, floatSizes, maxBytes)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	for i, e := range xs {
-		if e.Kind != interpreter.KindFloat {
-			return interpreter.Null(), fmt.Errorf("%s: element %d is %s, expected float", fn, i, e.Kind)
+		if e.Kind != runtime.KindFloat {
+			return runtime.Null(), fmt.Errorf("%s: element %d is %s, expected float", fn, i, e.Kind)
 		}
 		if err := checkFloatFits(fn, fmt.Sprintf("element %d", i), e.Float(), size); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		putFloat(out[i*size:], e.Float(), size, order)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 // setArgs reads (order, b, offset, value, size), checks the span and returns
@@ -252,40 +252,40 @@ func setArgs(fn string, args []Value, allowed []int64, moved bool) (binary.ByteO
 }
 
 // setIntegerFn builds binary.setInt / binary.setUint.
-func setIntegerFn(fn string, unsigned bool) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setIntegerFn(fn string, unsigned bool) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		order, out, off, size, err := setArgs(fn, args, intSizes, ctx.Moved(1))
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		n, err := takeInt(fn, args, 3, "value")
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if err := checkIntFits(fn, "value", n, size, unsigned); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		putUint(out[off:], uint64(n), size, order)
-		return interpreter.BytesVal(out), nil
+		return runtime.BytesVal(out), nil
 	}
 }
 
 // setFloatFn: binary.setFloat(order, b, offset, x, size).
-func setFloatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func setFloatFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "binary.setFloat"
 	order, out, off, size, err := setArgs(fn, args, floatSizes, ctx.Moved(1))
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	x, err := takeFloat(fn, args, 3, "value")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := checkFloatFits(fn, "value", x, size); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	putFloat(out[off:], x, size, order)
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }
 
 var (

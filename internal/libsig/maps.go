@@ -11,5 +11,6 @@ has(map of any to any, any) bool
 owned delete(map of any to any, any) map of any to any
 owned without(map of any to any, list of any) map of any to any
 owned merge(map of any to any, map of any to any) map of any to any
+owned intersect(map of any to any, map of any to any) map of any to any
 `)
 }

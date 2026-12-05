@@ -26,6 +26,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/profile"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Exit codes mirror `jennifer lint`: 0 all pass, 1 one or more failed, 2 the
@@ -328,7 +329,7 @@ func runSingleTest(in *interpreter.Interpreter, name string) int {
 func runInProcessTest(in *interpreter.Interpreter, name string, hasSetUp, hasTearDown bool) testinglib.Record {
 	if hasSetUp {
 		if _, err := in.CallByName("setUp"); err != nil {
-			k, m, f, l, c := interpreter.ClassifyError(err)
+			k, m, f, l, c := runtime.ClassifyError(err)
 			return testinglib.Record{Name: name, Passed: false, ErrorKind: k, ErrorMessage: "setUp: " + m, File: f, Line: l, Col: c}
 		}
 	}
@@ -337,7 +338,7 @@ func runInProcessTest(in *interpreter.Interpreter, name string, hasSetUp, hasTea
 		// A tearDown error doesn't override a passing test result but is
 		// surfaced so it isn't silently swallowed.
 		if _, err := in.CallByName("tearDown"); err != nil && rec.Passed {
-			k, m, f, l, c := interpreter.ClassifyError(err)
+			k, m, f, l, c := runtime.ClassifyError(err)
 			rec.Passed = false
 			rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = k, "tearDown: "+m, f, l, c
 		}
@@ -361,7 +362,7 @@ func failOnTaskErrors(in *interpreter.Interpreter, rec *testinglib.Record) {
 	if len(errs) == 0 || !rec.Passed {
 		return
 	}
-	k, m, f, l, c := interpreter.ClassifyError(errs[0])
+	k, m, f, l, c := runtime.ClassifyError(errs[0])
 	rec.Passed = false
 	rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = k, "unwaited spawn error: "+m, f, l, c
 }
@@ -407,7 +408,7 @@ func timeCall(in *interpreter.Interpreter, name string) testinglib.Record {
 	if err == nil {
 		rec.Passed = true
 	} else {
-		rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = interpreter.ClassifyError(err)
+		rec.ErrorKind, rec.ErrorMessage, rec.File, rec.Line, rec.Col = runtime.ClassifyError(err)
 	}
 	return rec
 }

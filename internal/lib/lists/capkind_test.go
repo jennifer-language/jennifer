@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestCapsAreKindLimit: push / concat / range past their caps are kind
@@ -16,15 +16,15 @@ import (
 func TestCapsAreKindLimit(t *testing.T) {
 	defer func(n int) { maxListElements = n }(maxListElements)
 	maxListElements = 10
-	full := interpreter.GenericListVal(make([]interpreter.Value, 10))
+	full := runtime.GenericListVal(make([]runtime.Value, 10))
 	var ce *limits.CapError
-	if _, err := pushFn(interpreter.BuiltinCtx{}, []interpreter.Value{full, interpreter.IntVal(1)}); !errors.As(err, &ce) {
+	if _, err := pushFn(runtime.BuiltinCtx{}, []runtime.Value{full, runtime.IntVal(1)}); !errors.As(err, &ce) {
 		t.Errorf("push: %T %v", err, err)
 	}
-	if _, err := concatFn(interpreter.BuiltinCtx{}, []interpreter.Value{full, full}); !errors.As(err, &ce) {
+	if _, err := concatFn(runtime.BuiltinCtx{}, []runtime.Value{full, full}); !errors.As(err, &ce) {
 		t.Errorf("concat: %T %v", err, err)
 	}
-	if _, err := rangeFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(0), interpreter.IntVal(1 << 40), interpreter.IntVal(1)}); !errors.As(err, &ce) {
+	if _, err := rangeFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(0), runtime.IntVal(1 << 40), runtime.IntVal(1)}); !errors.As(err, &ce) {
 		t.Errorf("range: %T %v", err, err)
 	}
 }

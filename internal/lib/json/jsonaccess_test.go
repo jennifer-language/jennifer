@@ -9,12 +9,13 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // doc decodes s and wraps it as a json.Value the accessors accept.
-func doc(t *testing.T, s string) interpreter.Value {
+func doc(t *testing.T, s string) runtime.Value {
 	t.Helper()
-	n, err := decodeFn([]interpreter.Value{interpreter.StringVal(s)})
+	n, err := decodeFn([]runtime.Value{runtime.StringVal(s)})
 	if err != nil {
 		t.Fatalf("decode(%q): %v", s, err)
 	}
@@ -22,12 +23,12 @@ func doc(t *testing.T, s string) interpreter.Value {
 }
 
 // ptr is a JSON Pointer string argument.
-func ptr(s string) interpreter.Value { return interpreter.StringVal(s) }
+func ptr(s string) runtime.Value { return runtime.StringVal(s) }
 
 // call invokes an accessor and fails on error.
-func call(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func call(t *testing.T, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	out, err := fn(interpreter.BuiltinCtx{}, args)
+	out, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("accessor error: %v", err)
 	}
@@ -74,7 +75,7 @@ func TestTypeOfMissing(t *testing.T) {
 	if got := call(t, typeOfFn, doc, ptr("/m/k")); got.Str() != "null" {
 		t.Errorf("typeOf(/m/k) = %q, want null (present, not missing)", got.Str())
 	}
-	if _, err := typeOfFn(interpreter.BuiltinCtx{}, []interpreter.Value{doc, ptr("no-slash")}); err == nil {
+	if _, err := typeOfFn(runtime.BuiltinCtx{}, []runtime.Value{doc, ptr("no-slash")}); err == nil {
 		t.Error("typeOf with a malformed pointer: want an error")
 	}
 }
@@ -160,24 +161,24 @@ func TestPointerEscaping(t *testing.T) {
 func TestAccessorErrors(t *testing.T) {
 	cases := []struct {
 		name string
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 		want string
 	}{
-		{"missing key", asIntFn, []interpreter.Value{doc(t, `{"a":1}`), ptr("/z")}, "no key"},
-		{"index out of range", asIntFn, []interpreter.Value{doc(t, `[1]`), ptr("/5")}, "out of range"},
-		{"dash index on read", asIntFn, []interpreter.Value{doc(t, `[1,2,3]`), ptr("/-")}, "not a valid list index"},
-		{"leading-zero index", asIntFn, []interpreter.Value{doc(t, `[1,2,3]`), ptr("/01")}, "not a valid list index"},
-		{"descend into scalar", asIntFn, []interpreter.Value{doc(t, `{"a":1}`), ptr("/a/b")}, "cannot descend into int"},
-		{"pointer without slash", asIntFn, []interpreter.Value{doc(t, `{"a":1}`), ptr("a")}, "must be empty or start with '/'"},
-		{"asInt on float", asIntFn, []interpreter.Value{doc(t, `4.2`)}, "not an int"},
-		{"asString on int", asStringFn, []interpreter.Value{doc(t, `1`)}, "not a string"},
-		{"keys on non-map", keysFn, []interpreter.Value{doc(t, `[1]`)}, "expected a map"},
-		{"length on scalar", lengthFn, []interpreter.Value{doc(t, `1`)}, "expected a list or map"},
-		{"non-json.Value arg", asIntFn, []interpreter.Value{interpreter.IntVal(1)}, "must be a json.Value"},
+		{"missing key", asIntFn, []runtime.Value{doc(t, `{"a":1}`), ptr("/z")}, "no key"},
+		{"index out of range", asIntFn, []runtime.Value{doc(t, `[1]`), ptr("/5")}, "out of range"},
+		{"dash index on read", asIntFn, []runtime.Value{doc(t, `[1,2,3]`), ptr("/-")}, "not a valid list index"},
+		{"leading-zero index", asIntFn, []runtime.Value{doc(t, `[1,2,3]`), ptr("/01")}, "not a valid list index"},
+		{"descend into scalar", asIntFn, []runtime.Value{doc(t, `{"a":1}`), ptr("/a/b")}, "cannot descend into int"},
+		{"pointer without slash", asIntFn, []runtime.Value{doc(t, `{"a":1}`), ptr("a")}, "must be empty or start with '/'"},
+		{"asInt on float", asIntFn, []runtime.Value{doc(t, `4.2`)}, "not an int"},
+		{"asString on int", asStringFn, []runtime.Value{doc(t, `1`)}, "not a string"},
+		{"keys on non-map", keysFn, []runtime.Value{doc(t, `[1]`)}, "expected a map"},
+		{"length on scalar", lengthFn, []runtime.Value{doc(t, `1`)}, "expected a list or map"},
+		{"non-json.Value arg", asIntFn, []runtime.Value{runtime.IntVal(1)}, "must be a json.Value"},
 	}
 	for _, c := range cases {
-		_, err := c.fn(interpreter.BuiltinCtx{}, c.args)
+		_, err := c.fn(runtime.BuiltinCtx{}, c.args)
 		if err == nil {
 			t.Errorf("%s: expected an error", c.name)
 			continue
@@ -200,9 +201,9 @@ func TestDisplayRendersJSON(t *testing.T) {
 	}
 	// an empty (uninitialized) json.Value is a null node, in both the
 	// registered native zero and a bare wrapped-null handle.
-	for _, empty := range []interpreter.Value{
+	for _, empty := range []runtime.Value{
 		wrap(doctree.Null()),
-		interpreter.ObjectVal(LibraryName, "Value", interpreter.Null()),
+		runtime.ObjectVal(LibraryName, "Value", runtime.Null()),
 	} {
 		if got := empty.Display(); got != "null" {
 			t.Errorf("empty Display = %q, want null", got)
@@ -217,7 +218,7 @@ func TestDisplayRendersJSON(t *testing.T) {
 // reproduces the source document (a decode/encode round-trip).
 func TestRoundTripThroughObject(t *testing.T) {
 	src := `{"name":"ada","nums":[1,2,3],"ok":true,"z":null}`
-	out, err := encodeFn([]interpreter.Value{doc(t, src)}, false)
+	out, err := encodeFn([]runtime.Value{doc(t, src)}, false)
 	if err != nil {
 		t.Fatalf("encode(json.Value): %v", err)
 	}

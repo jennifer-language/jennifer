@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"math"
@@ -35,23 +35,23 @@ func TestEqualFuncAndObject(t *testing.T) {
 }
 
 func TestMapKeyEncodeFloat(t *testing.T) {
-	ki, _ := mapKeyEncode(IntVal(1))
-	kf, ok := mapKeyEncode(FloatVal(1.0))
+	ki, _ := MapKeyEncode(IntVal(1))
+	kf, ok := MapKeyEncode(FloatVal(1.0))
 	if !ok || ki != kf {
 		t.Errorf("1 and 1.0 must encode alike (exact cross-kind ==): %q vs %q", ki, kf)
 	}
-	z, _ := mapKeyEncode(FloatVal(0.0))
-	nz, _ := mapKeyEncode(FloatVal(math.Copysign(0, -1)))
+	z, _ := MapKeyEncode(FloatVal(0.0))
+	nz, _ := MapKeyEncode(FloatVal(math.Copysign(0, -1)))
 	if z != nz {
 		t.Errorf("-0.0 and 0.0 must encode alike: %q vs %q", nz, z)
 	}
-	a, oka := mapKeyEncode(FloatVal(1.5))
-	b, _ := mapKeyEncode(FloatVal(1.5))
+	a, oka := MapKeyEncode(FloatVal(1.5))
+	b, _ := MapKeyEncode(FloatVal(1.5))
 	if !oka || a != b {
 		t.Error("a non-integer float must encode stably")
 	}
 	// A non-integer float must not collide with the int of its truncation.
-	if i1, _ := mapKeyEncode(IntVal(1)); a == i1 {
+	if i1, _ := MapKeyEncode(IntVal(1)); a == i1 {
 		t.Error("1.5 must not encode the same as 1")
 	}
 }

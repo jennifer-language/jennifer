@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestTomlBuiltinSurface exercises the (node, pointer) accessors and the
@@ -15,28 +16,28 @@ import (
 func TestTomlBuiltinSurface(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
-	fn := func(name string) interpreter.Builtin {
+	fn := func(name string) runtime.Builtin {
 		b := in.LookupNamespacedBuiltin("toml", name)
 		if b == nil {
 			t.Fatalf("toml.%s is not registered", name)
 		}
 		return b
 	}
-	call := func(name string, args ...interpreter.Value) interpreter.Value {
+	call := func(name string, args ...runtime.Value) runtime.Value {
 		t.Helper()
-		v, err := fn(name)(interpreter.BuiltinCtx{}, args)
+		v, err := fn(name)(runtime.BuiltinCtx{}, args)
 		if err != nil {
 			t.Fatalf("toml.%s: %v", name, err)
 		}
 		return v
 	}
-	callErr := func(name string, args ...interpreter.Value) {
+	callErr := func(name string, args ...runtime.Value) {
 		t.Helper()
-		if _, err := fn(name)(interpreter.BuiltinCtx{}, args); err == nil {
+		if _, err := fn(name)(runtime.BuiltinCtx{}, args); err == nil {
 			t.Errorf("toml.%s should error", name)
 		}
 	}
-	s := interpreter.StringVal
+	s := runtime.StringVal
 
 	// --- read side: decode + accessors ---
 	src := "" +
@@ -50,11 +51,11 @@ func TestTomlBuiltinSurface(t *testing.T) {
 		"tags = [\"a\", \"b\", \"c\"]\n"
 
 	node := call("decode", s(src))
-	if node.Kind != interpreter.KindObject {
+	if node.Kind != runtime.KindObject {
 		t.Fatalf("decode returned %s, want object", node.Kind)
 	}
 
-	if v := call("typeOf", node); v.Kind != interpreter.KindString || v.Str() == "" {
+	if v := call("typeOf", node); v.Kind != runtime.KindString || v.Str() == "" {
 		t.Errorf("typeOf(root) = %+v", v)
 	}
 	if v := call("asString", node, s("/title")); v.Str() != "Jennifer" {
@@ -72,7 +73,7 @@ func TestTomlBuiltinSurface(t *testing.T) {
 	if v := call("isDatetime", node, s("/when")); !v.Bool() {
 		t.Error("isDatetime(/when) should be true")
 	}
-	if v := call("asDatetime", node, s("/when")); v.Kind == interpreter.KindNull {
+	if v := call("asDatetime", node, s("/when")); v.Kind == runtime.KindNull {
 		t.Error("asDatetime(/when) should return a datetime value")
 	}
 	if v := call("has", node, s("/owner/name")); !v.Bool() {
@@ -81,13 +82,13 @@ func TestTomlBuiltinSurface(t *testing.T) {
 	if v := call("has", node, s("/missing")); v.Bool() {
 		t.Error("has(/missing) should be false")
 	}
-	if v := call("keys", node); v.Kind != interpreter.KindList || len(v.List()) == 0 {
+	if v := call("keys", node); v.Kind != runtime.KindList || len(v.List()) == 0 {
 		t.Errorf("keys(root) = %+v, want a non-empty list", v)
 	}
 	if v := call("length", node, s("/owner/tags")); v.Int() != 3 {
 		t.Errorf("length(/owner/tags) = %d, want 3", v.Int())
 	}
-	if v := call("get", node, s("/owner")); v.Kind != interpreter.KindObject {
+	if v := call("get", node, s("/owner")); v.Kind != runtime.KindObject {
 		t.Errorf("get(/owner) = %s, want object", v.Kind)
 	}
 	// accessor errors: a missing pointer, and a type mismatch.
@@ -97,7 +98,7 @@ func TestTomlBuiltinSurface(t *testing.T) {
 	// --- write side: build a document with the non-mutating edit surface ---
 	m := call("map")
 	m = call("set", m, s("/name"), s("widget"))
-	m = call("set", m, s("/count"), interpreter.IntVal(3))
+	m = call("set", m, s("/count"), runtime.IntVal(3))
 	m = call("set", m, s("/tags"), call("list")) // an empty array
 	m = call("append", m, s("/tags"), s("b"))
 	m = call("append", m, s("/tags"), s("c"))
@@ -125,10 +126,10 @@ func TestTomlBuiltinSurface(t *testing.T) {
 
 	// --- encode + encodePretty round-trip back through decode ---
 	enc := call("encode", m)
-	if enc.Kind != interpreter.KindString || enc.Str() == "" {
+	if enc.Kind != runtime.KindString || enc.Str() == "" {
 		t.Fatalf("encode = %+v, want a non-empty string", enc)
 	}
-	if v := call("encodePretty", m); v.Kind != interpreter.KindString || v.Str() == "" {
+	if v := call("encodePretty", m); v.Kind != runtime.KindString || v.Str() == "" {
 		t.Errorf("encodePretty = %+v", v)
 	}
 	reparsed := call("decode", enc)

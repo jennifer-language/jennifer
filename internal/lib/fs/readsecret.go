@@ -9,8 +9,8 @@ import (
 	"io"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // maxSecretBytes caps fs.readSecretBytes / readSecretString: a key, token or password file is small,
@@ -28,30 +28,30 @@ type secretRefusal struct{ msg string }
 
 func (e *secretRefusal) Error() string { return e.msg }
 
-func readSecretFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readSecretFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	data, err := readSecret(ctx, "fs.readSecretBytes", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BytesVal(data), nil
+	return runtime.BytesVal(data), nil
 }
 
-func readSecretStringFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readSecretStringFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	data, err := readSecret(ctx, "fs.readSecretString", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s := string(data)
 	if err := dataerr.Wrap(dataKind, limits.CheckUTF8("fs.readSecretString", s)); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // readSecret opens the file and checks the open handle, not the path, so the
 // file read is the file checked: owner-only permissions, owned by the
 // effective user (or root), a regular file once links are followed.
-func readSecret(ctx interpreter.BuiltinCtx, fn string, args []Value) ([]byte, error) {
+func readSecret(ctx runtime.BuiltinCtx, fn string, args []Value) ([]byte, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects 1 argument (path), got %d", fn, len(args))
 	}
@@ -62,7 +62,7 @@ func readSecret(ctx interpreter.BuiltinCtx, fn string, args []Value) ([]byte, er
 	f, err := openSecret(fn, path)
 	if err != nil {
 		if r, ok := err.(*secretRefusal); ok {
-			return nil, interpreter.RaiseError(secretKind, r.msg, ctx.File, ctx.Line, ctx.Col)
+			return nil, runtime.RaiseError(secretKind, r.msg, ctx.File, ctx.Line, ctx.Col)
 		}
 		return nil, err
 	}

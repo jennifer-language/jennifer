@@ -8,13 +8,13 @@ import (
 	"math"
 	"sort"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // twoVectors reads two equal-length numeric-list arguments (yTrue, yPred) from a
 // call taking 2 to max arguments; the caller reads any optional ones past them.
-func twoVectors(name string, args []interpreter.Value, max int) ([]float64, []float64, error) {
+func twoVectors(name string, args []runtime.Value, max int) ([]float64, []float64, error) {
 	if len(args) < 2 || len(args) > max {
 		if max == 2 {
 			return nil, nil, fmt.Errorf("ml.%s expects 2 arguments (yTrue, yPred), got %d", name, len(args))
@@ -38,19 +38,19 @@ func twoVectors(name string, args []interpreter.Value, max int) ([]float64, []fl
 	return a, b, nil
 }
 
-func floatResult(name string, r float64) (interpreter.Value, error) {
+func floatResult(name string, r float64) (runtime.Value, error) {
 	if !isFinite(r) {
-		return interpreter.Null(), fmt.Errorf("ml.%s: result is undefined or infinite", name)
+		return runtime.Null(), fmt.Errorf("ml.%s: result is undefined or infinite", name)
 	}
-	return interpreter.FloatVal(r), nil
+	return runtime.FloatVal(r), nil
 }
 
 // --- classification metrics ---
 
-func accuracyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func accuracyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("accuracy", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	correct := 0
 	for i := range yt {
@@ -58,7 +58,7 @@ func accuracyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter
 			correct++
 		}
 	}
-	return interpreter.FloatVal(float64(correct) / float64(len(yt))), nil
+	return runtime.FloatVal(float64(correct) / float64(len(yt))), nil
 }
 
 // binaryCounts tallies TP / FP / FN for a given positive label.
@@ -80,7 +80,7 @@ func binaryCounts(yt, yp []float64, pos float64) (tp, fp, fn int) {
 
 // posLabelArg reads an optional third argument as the positive class label
 // (default 1).
-func posLabelArg(args []interpreter.Value) (float64, error) {
+func posLabelArg(args []runtime.Value) (float64, error) {
 	if len(args) < 3 {
 		return 1, nil
 	}
@@ -91,71 +91,71 @@ func posLabelArg(args []interpreter.Value) (float64, error) {
 	return p, nil
 }
 
-func precisionFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func precisionFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("precision", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pos, err := posLabelArg(args)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("ml.precision: %v", err)
+		return runtime.Null(), fmt.Errorf("ml.precision: %v", err)
 	}
 	tp, fp, _ := binaryCounts(yt, yp, pos)
 	if tp+fp == 0 {
-		return interpreter.FloatVal(0), nil // no positive predictions
+		return runtime.FloatVal(0), nil // no positive predictions
 	}
-	return interpreter.FloatVal(float64(tp) / float64(tp+fp)), nil
+	return runtime.FloatVal(float64(tp) / float64(tp+fp)), nil
 }
 
-func recallFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func recallFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("recall", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pos, err := posLabelArg(args)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("ml.recall: %v", err)
+		return runtime.Null(), fmt.Errorf("ml.recall: %v", err)
 	}
 	tp, _, fn := binaryCounts(yt, yp, pos)
 	if tp+fn == 0 {
-		return interpreter.FloatVal(0), nil // no actual positives
+		return runtime.FloatVal(0), nil // no actual positives
 	}
-	return interpreter.FloatVal(float64(tp) / float64(tp+fn)), nil
+	return runtime.FloatVal(float64(tp) / float64(tp+fn)), nil
 }
 
-func f1Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func f1Fn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("f1", args, 3)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	pos, err := posLabelArg(args)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("ml.f1: %v", err)
+		return runtime.Null(), fmt.Errorf("ml.f1: %v", err)
 	}
 	tp, fp, fn := binaryCounts(yt, yp, pos)
 	if 2*tp+fp+fn == 0 {
-		return interpreter.FloatVal(0), nil
+		return runtime.FloatVal(0), nil
 	}
-	return interpreter.FloatVal(2 * float64(tp) / float64(2*tp+fp+fn)), nil
+	return runtime.FloatVal(2 * float64(tp) / float64(2*tp+fp+fn)), nil
 }
 
-func confusionMatrixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func confusionMatrixFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("confusionMatrix", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := classLabels("confusionMatrix", yt); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := classLabels("confusionMatrix", yp); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Labels = sorted union of true and predicted.
 	all := append(append([]float64{}, yt...), yp...)
 	labels := uniqueSorted(all)
 	// The matrix is labels x labels: cap it before allocating.
 	if cells, ok := limits.MulInt64(int64(len(labels)), int64(len(labels))); !ok || cells > limits.MaxMatrixElements {
-		return interpreter.Null(), limits.Capf("ml.confusionMatrix: %d distinct labels need a %dx%d matrix, over the %d-element limit", len(labels), len(labels), len(labels), limits.MaxMatrixElements)
+		return runtime.Null(), limits.Capf("ml.confusionMatrix: %d distinct labels need a %dx%d matrix, over the %d-element limit", len(labels), len(labels), len(labels), limits.MaxMatrixElements)
 	}
 	idx := map[float64]int{}
 	for i, l := range labels {
@@ -172,11 +172,11 @@ func confusionMatrixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (inte
 	for i, l := range labels {
 		v, err := labelToInt("ml.confusionMatrix", l)
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		li[i] = v
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Confusion", []interpreter.StructField{
+	return runtime.NamespacedStructVal(LibraryName, "Confusion", []runtime.StructField{
 		{Name: "labels", Value: intVec(li)},
 		{Name: "matrix", Value: intMat(m)},
 	}), nil
@@ -184,10 +184,10 @@ func confusionMatrixFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (inte
 
 // rocAucFn computes the binary ROC-AUC from true 0/1 labels and predicted
 // scores via the rank (Mann-Whitney U) statistic, with tie-aware average ranks.
-func rocAucFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func rocAucFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, scores, err := twoVectors("rocAuc", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var nPos, nNeg int
 	for _, v := range yt {
@@ -197,11 +197,11 @@ func rocAucFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 		case 0:
 			nNeg++
 		default:
-			return interpreter.Null(), fmt.Errorf("ml.rocAuc: true labels must be 0 or 1, got %s", interpreter.DisplayFloat(v))
+			return runtime.Null(), fmt.Errorf("ml.rocAuc: true labels must be 0 or 1, got %s", runtime.DisplayFloat(v))
 		}
 	}
 	if nPos == 0 || nNeg == 0 {
-		return interpreter.Null(), fmt.Errorf("ml.rocAuc: need both positive and negative examples")
+		return runtime.Null(), fmt.Errorf("ml.rocAuc: need both positive and negative examples")
 	}
 	// Average ranks (1-based) of the scores, ties shared.
 	order := make([]int, len(scores))
@@ -233,10 +233,10 @@ func rocAucFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 
 // --- regression metrics ---
 
-func rmseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func rmseFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("rmse", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s := 0.0
 	for i := range yt {
@@ -246,10 +246,10 @@ func rmseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	return floatResult("rmse", math.Sqrt(s/float64(len(yt))))
 }
 
-func mseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func mseFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("mse", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s := 0.0
 	for i := range yt {
@@ -262,20 +262,20 @@ func mseFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Valu
 // logLossFn is the binary cross-entropy between 0/1 labels and predicted
 // probabilities, with the probabilities clipped away from 0 and 1 so the log
 // stays finite.
-func logLossFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func logLossFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, p, err := twoVectors("logLoss", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	const eps = 1e-15
 	s := 0.0
 	for i := range yt {
 		if yt[i] != 0 && yt[i] != 1 {
-			return interpreter.Null(), fmt.Errorf("ml.logLoss: true labels must be 0 or 1, got %s", interpreter.DisplayFloat(yt[i]))
+			return runtime.Null(), fmt.Errorf("ml.logLoss: true labels must be 0 or 1, got %s", runtime.DisplayFloat(yt[i]))
 		}
 		pi := p[i]
 		if pi < 0 || pi > 1 {
-			return interpreter.Null(), fmt.Errorf("ml.logLoss: probability %d must be in [0, 1], got %s", i, interpreter.DisplayFloat(pi))
+			return runtime.Null(), fmt.Errorf("ml.logLoss: probability %d must be in [0, 1], got %s", i, runtime.DisplayFloat(pi))
 		}
 		// Clip away from the exact endpoints so log(0) / log(1) stay finite.
 		if pi < eps {
@@ -288,10 +288,10 @@ func logLossFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 	return floatResult("logLoss", -s/float64(len(yt)))
 }
 
-func maeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func maeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("mae", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s := 0.0
 	for i := range yt {
@@ -300,10 +300,10 @@ func maeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Valu
 	return floatResult("mae", s/float64(len(yt)))
 }
 
-func r2Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func r2Fn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	yt, yp, err := twoVectors("r2", args, 2)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	m := mean(yt)
 	var ssRes, ssTot float64
@@ -314,7 +314,7 @@ func r2Fn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value
 		ssTot += dt * dt
 	}
 	if ssTot == 0 {
-		return interpreter.Null(), fmt.Errorf("ml.r2: true values have zero variance (R^2 is undefined)")
+		return runtime.Null(), fmt.Errorf("ml.r2: true values have zero variance (R^2 is undefined)")
 	}
 	return floatResult("r2", 1-ssRes/ssTot)
 }

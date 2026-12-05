@@ -17,16 +17,16 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // encodeYaml renders v as a YAML document. A plain value converts as it would
 // be stored (a struct as a mapping over its fields, a time.Time as a
 // timestamp), except that `bytes` stays binary and becomes a `!!binary`
 // scalar. flow selects compact flow style over block style.
-func encodeYaml(v interpreter.Value, flow bool) (string, error) {
+func encodeYaml(v runtime.Value, flow bool) (string, error) {
 	n, err := lib.ToNode(v, true)
 	if err != nil {
 		return "", err

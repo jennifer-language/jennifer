@@ -23,15 +23,15 @@ import (
 	"math"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "task"
 
 // Install registers the task builtins.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "wait", makeWait(in))
 	in.RegisterNamespaced(LibraryName, "poll", pollFn)
 	in.RegisterNamespaced(LibraryName, "discard", makeDiscard(in))
@@ -56,8 +56,8 @@ const maxTimeoutMillis = int64(math.MaxInt64) / int64(time.Millisecond)
 
 // requireMillis reads a non-negative millisecond duration argument, rejecting a
 // value so large it would overflow the nanosecond time.Duration.
-func requireMillis(fnName string, v interpreter.Value) (time.Duration, error) {
-	if v.Kind != interpreter.KindInt {
+func requireMillis(fnName string, v runtime.Value) (time.Duration, error) {
+	if v.Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: timeout (ms) must be int, got %s", fnName, v.Kind)
 	}
 	if v.Int() < 0 {
@@ -71,8 +71,8 @@ func requireMillis(fnName string, v interpreter.Value) (time.Duration, error) {
 
 // extractTask pulls the *TaskState out of a KindTask Value. Errors
 // out at the call boundary if the argument isn't a task.
-func extractTask(fnName string, v interpreter.Value) (*interpreter.TaskState, error) {
-	if v.Kind != interpreter.KindTask {
+func extractTask(fnName string, v runtime.Value) (*runtime.TaskState, error) {
+	if v.Kind != runtime.KindTask {
 		return nil, fmt.Errorf("%s: argument must be a task, got %s", fnName, v.Kind)
 	}
 	if v.Task() == nil {
@@ -86,7 +86,7 @@ func extractTask(fnName string, v interpreter.Value) (*interpreter.TaskState, er
 // task that is already finished wins over a ready timer or cancel - Go's select
 // picks among ready cases at random, so the done check comes first and is
 // repeated when another case fires.
-func awaitDone(state *interpreter.TaskState, timeout <-chan time.Time, cancel <-chan struct{}) (bool, error) {
+func awaitDone(state *runtime.TaskState, timeout <-chan time.Time, cancel <-chan struct{}) (bool, error) {
 	if state.IsDone() {
 		return true, nil
 	}
@@ -99,7 +99,7 @@ func awaitDone(state *interpreter.TaskState, timeout <-chan time.Time, cancel <-
 		if state.IsDone() {
 			return true, nil
 		}
-		return false, interpreter.ErrTaskCancelled()
+		return false, runtime.ErrTaskCancelled()
 	}
 }
 
@@ -107,24 +107,24 @@ func awaitDone(state *interpreter.TaskState, timeout <-chan time.Time, cancel <-
 // observed bit after a successful wait or before re-raising the
 // task's stored error. The closure pattern parallels what `time`
 // does for its clock hook and `oslib` does for its process state.
-func makeWait(in *interpreter.Interpreter) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func makeWait(in runtime.Registry) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("task.wait expects 1 argument (task), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("task.wait expects 1 argument (task), got %d", len(args))
 		}
 		state, err := extractTask("task.wait", args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if _, err := awaitDone(state, nil, ctx.Cancel.CancelSignal()); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		// Mark observed in both branches - the spec says wait counts
 		// as an observation whether it returns the value or re-raises
 		// the error, because the parent saw the outcome either way.
-		in.MarkObserved(state)
+		state.MarkObserved()
 		if state.Err != nil {
-			return interpreter.Null(), state.Err
+			return runtime.Null(), state.Err
 		}
 		return state.Result, nil
 	}
@@ -132,31 +132,31 @@ func makeWait(in *interpreter.Interpreter) interpreter.Builtin {
 
 // pollFn is the non-blocking completion check. Marks observed only
 // implicitly via wait/discard later; a true poll result is read-only.
-func pollFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func pollFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("task.poll expects 1 argument (task), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.poll expects 1 argument (task), got %d", len(args))
 	}
 	state, err := extractTask("task.poll", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(state.IsDone()), nil
+	return runtime.BoolVal(state.IsDone()), nil
 }
 
 // makeDiscard turns a task into fire-and-forget: marks it observed so
 // the exit-time loud-fail scan skips it. Doesn't block on completion;
 // the spawned goroutine runs to its own end.
-func makeDiscard(in *interpreter.Interpreter) interpreter.Builtin {
-	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func makeDiscard(in runtime.Registry) runtime.Builtin {
+	return func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("task.discard expects 1 argument (task), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("task.discard expects 1 argument (task), got %d", len(args))
 		}
 		state, err := extractTask("task.discard", args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
-		in.MarkObserved(state)
-		return interpreter.Null(), nil
+		state.MarkObserved()
+		return runtime.Null(), nil
 	}
 }
 
@@ -164,11 +164,11 @@ func makeDiscard(in *interpreter.Interpreter) interpreter.Builtin {
 // element is a KindTask. Returns the slice of *TaskState plus the
 // element type carried on the input list (the `T` in `list of task
 // of T`) so waitAll can stamp the right type on its output list.
-func extractTaskList(fnName string, v interpreter.Value) ([]*interpreter.TaskState, *parser.Type, error) {
-	if v.Kind != interpreter.KindList {
+func extractTaskList(fnName string, v runtime.Value) ([]*runtime.TaskState, *parser.Type, error) {
+	if v.Kind != runtime.KindList {
 		return nil, nil, fmt.Errorf("%s: argument must be a list of task, got %s", fnName, v.Kind)
 	}
-	out := make([]*interpreter.TaskState, len(v.List()))
+	out := make([]*runtime.TaskState, len(v.List()))
 	for i, e := range v.List() {
 		state, err := extractTask(fmt.Sprintf("%s: element %d", fnName, i), e)
 		if err != nil {
@@ -189,19 +189,19 @@ func extractTaskList(fnName string, v interpreter.Value) ([]*interpreter.TaskSta
 // and returns a list of results. The first error encountered (in list
 // order) is re-raised after every other task has been drained, so the
 // exit-time loud-fail doesn't fire on the survivors.
-func makeWaitAll(in *interpreter.Interpreter) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func makeWaitAll(in runtime.Registry) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 1 {
-			return interpreter.Null(), fmt.Errorf("task.waitAll expects 1 argument (list of task), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("task.waitAll expects 1 argument (list of task), got %d", len(args))
 		}
 		states, innerT, err := extractTaskList("task.waitAll", args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		cancel := ctx.Cancel.CancelSignal()
 		for _, state := range states {
 			if _, err := awaitDone(state, nil, cancel); err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
 		}
 		return collectAll(in, states, innerT)
@@ -211,11 +211,11 @@ func makeWaitAll(in *interpreter.Interpreter) interpreter.Builtin {
 // collectAll marks every (finished) task observed and returns their results,
 // or re-raises the first error in list order once all are observed, so the
 // exit-time loud-fail doesn't fire on the survivors.
-func collectAll(in *interpreter.Interpreter, states []*interpreter.TaskState, innerT *parser.Type) (interpreter.Value, error) {
-	results := make([]interpreter.Value, 0, len(states))
+func collectAll(in runtime.Registry, states []*runtime.TaskState, innerT *parser.Type) (runtime.Value, error) {
+	results := make([]runtime.Value, 0, len(states))
 	var firstErr error
 	for _, state := range states {
-		in.MarkObserved(state)
+		state.MarkObserved()
 		if state.Err != nil && firstErr == nil {
 			firstErr = state.Err
 		}
@@ -224,7 +224,7 @@ func collectAll(in *interpreter.Interpreter, states []*interpreter.TaskState, in
 		}
 	}
 	if firstErr != nil {
-		return interpreter.Null(), firstErr
+		return runtime.Null(), firstErr
 	}
 	// When the task list carries a recorded element type (`list of
 	// task of T`), stamp the results as `list of T`. When it does not
@@ -233,9 +233,9 @@ func collectAll(in *interpreter.Interpreter, states []*interpreter.TaskState, in
 	// each result against the caller's declared type instead of
 	// relabeling strings (etc.) as ints via the recorded-type fast path.
 	if innerT != nil {
-		return interpreter.ListVal(*innerT, results), nil
+		return runtime.ListVal(*innerT, results), nil
 	}
-	return interpreter.GenericListVal(results), nil
+	return runtime.GenericListVal(results), nil
 }
 
 // makeWaitAllTimeout is task.waitAll bounded by one millisecond deadline for
@@ -244,18 +244,18 @@ func collectAll(in *interpreter.Interpreter, states []*interpreter.TaskState, in
 // otherwise a catchable Error{kind: "timeout"}. On timeout no task is marked
 // observed and every task keeps running - the caller can wait again, or cancel
 // and discard. ms 0 polls: the results if all are already done.
-func makeWaitAllTimeout(in *interpreter.Interpreter) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func makeWaitAllTimeout(in runtime.Registry) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
-			return interpreter.Null(), fmt.Errorf("task.waitAllTimeout expects 2 arguments (list of task, ms), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("task.waitAllTimeout expects 2 arguments (list of task, ms), got %d", len(args))
 		}
 		states, innerT, err := extractTaskList("task.waitAllTimeout", args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		d, err := requireMillis("task.waitAllTimeout", args[1])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		// A closed channel, not timer.C: awaitDone may consume the one timer
 		// tick and still report done (the task finished as it fired), and the
@@ -267,10 +267,10 @@ func makeWaitAllTimeout(in *interpreter.Interpreter) interpreter.Builtin {
 		for _, state := range states {
 			done, err := awaitDone(state, expired, cancel)
 			if err != nil {
-				return interpreter.Null(), err
+				return runtime.Null(), err
 			}
 			if !done {
-				return interpreter.Null(), interpreter.KindedError("timeout", fmt.Sprintf("task.waitAllTimeout: timed out after %d ms", args[1].Int()))
+				return runtime.Null(), runtime.KindedError("timeout", fmt.Sprintf("task.waitAllTimeout: timed out after %d ms", args[1].Int()))
 			}
 		}
 		return collectAll(in, states, innerT)
@@ -283,22 +283,22 @@ func makeWaitAllTimeout(in *interpreter.Interpreter) interpreter.Builtin {
 // itself does NOT mark observed (the user picks which task to
 // observe based on the returned index, the others continue and may
 // also be waited on or hit the exit-time loud-fail).
-func waitAnyFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func waitAnyFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("task.waitAny expects 1 argument (list of task), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.waitAny expects 1 argument (list of task), got %d", len(args))
 	}
 	states, _, err := extractTaskList("task.waitAny", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(states) == 0 {
-		return interpreter.Null(), fmt.Errorf("task.waitAny: list is empty (no tasks to wait on)")
+		return runtime.Null(), fmt.Errorf("task.waitAny: list is empty (no tasks to wait on)")
 	}
 	chosen, _, err := firstDone(states, nil, ctx.Cancel.CancelSignal())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.IntVal(int64(chosen)), nil
+	return runtime.IntVal(int64(chosen)), nil
 }
 
 // firstDone blocks until any task in states has finished and returns its index
@@ -307,8 +307,8 @@ func waitAnyFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 // timeout or cancel never fires). It registers one waker with
 // every task BEFORE polling, so a task that finishes after the poll still wakes
 // it (see interpreter/waitset.go - TinyGo has no reflect.Select).
-func firstDone(states []*interpreter.TaskState, timeout <-chan time.Time, cancel <-chan struct{}) (int, bool, error) {
-	waker := interpreter.NewWaker()
+func firstDone(states []*runtime.TaskState, timeout <-chan time.Time, cancel <-chan struct{}) (int, bool, error) {
+	waker := runtime.NewWaker()
 	for _, s := range states {
 		s.Subscribe(waker)
 	}
@@ -328,7 +328,7 @@ func firstDone(states []*interpreter.TaskState, timeout <-chan time.Time, cancel
 		case <-timeout:
 			return -1, false, nil
 		case <-cancel:
-			return -1, false, interpreter.ErrTaskCancelled()
+			return -1, false, runtime.ErrTaskCancelled()
 		}
 	}
 }
@@ -341,16 +341,16 @@ func firstDone(states []*interpreter.TaskState, timeout <-chan time.Time, cancel
 // not wait, and does not mark the task observed - the idiom to stop and forget is
 // `task.cancel($t); task.discard($t);`. Cancelling an already-finished task is a
 // harmless no-op.
-func cancelFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func cancelFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("task.cancel expects 1 argument (task), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.cancel expects 1 argument (task), got %d", len(args))
 	}
 	state, err := extractTask("task.cancel", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	state.RequestCancel()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // cancelledFn reports whether the CURRENT spawn body has been cancelled, as a
@@ -359,14 +359,14 @@ func cancelFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 // auto-raise - inside a loop the runtime still raises "task cancelled" at the next
 // iteration, so the clean-partial-result idiom is `try { loop } catch (e) { ... }`.
 // Called on the main goroutine (never a spawn body) it is always false.
-func cancelledFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func cancelledFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("task.cancelled expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.cancelled expects 0 arguments, got %d", len(args))
 	}
 	if ctx.Cancel == nil {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
-	return interpreter.BoolVal(ctx.Cancel.Cancelled.Load()), nil
+	return runtime.BoolVal(ctx.Cancel.Cancelled.Load()), nil
 }
 
 // makeWaitTimeout is task.wait bounded by a millisecond deadline: it returns the
@@ -374,18 +374,18 @@ func cancelledFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 // marking observed, exactly like task.wait), and otherwise throws a catchable
 // Error{kind: "timeout"}. On timeout the task stays live and unobserved - the caller
 // can retry, cancel + discard, or wait again.
-func makeWaitTimeout(in *interpreter.Interpreter) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func makeWaitTimeout(in runtime.Registry) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		if len(args) != 2 {
-			return interpreter.Null(), fmt.Errorf("task.waitTimeout expects 2 arguments (task, ms), got %d", len(args))
+			return runtime.Null(), fmt.Errorf("task.waitTimeout expects 2 arguments (task, ms), got %d", len(args))
 		}
 		state, err := extractTask("task.waitTimeout", args[0])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		d, err := requireMillis("task.waitTimeout", args[1])
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		var timeout <-chan time.Time
 		if !state.IsDone() {
@@ -395,14 +395,14 @@ func makeWaitTimeout(in *interpreter.Interpreter) interpreter.Builtin {
 		}
 		done, err := awaitDone(state, timeout, ctx.Cancel.CancelSignal())
 		if err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 		if !done {
-			return interpreter.Null(), interpreter.KindedError("timeout", fmt.Sprintf("task.waitTimeout: timed out after %d ms", args[1].Int()))
+			return runtime.Null(), runtime.KindedError("timeout", fmt.Sprintf("task.waitTimeout: timed out after %d ms", args[1].Int()))
 		}
-		in.MarkObserved(state)
+		state.MarkObserved()
 		if state.Err != nil {
-			return interpreter.Null(), state.Err
+			return runtime.Null(), state.Err
 		}
 		return state.Result, nil
 	}
@@ -412,31 +412,31 @@ func makeWaitTimeout(in *interpreter.Interpreter) interpreter.Builtin {
 // the zero-based index of the first task to complete within the timeout, or
 // throws a catchable Error{kind: "timeout"}. Like task.waitAny it does not mark any
 // task observed (the caller observes the returned index).
-func waitAnyTimeoutFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func waitAnyTimeoutFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("task.waitAnyTimeout expects 2 arguments (list of task, ms), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.waitAnyTimeout expects 2 arguments (list of task, ms), got %d", len(args))
 	}
 	states, _, err := extractTaskList("task.waitAnyTimeout", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(states) == 0 {
-		return interpreter.Null(), fmt.Errorf("task.waitAnyTimeout: list is empty (no tasks to wait on)")
+		return runtime.Null(), fmt.Errorf("task.waitAnyTimeout: list is empty (no tasks to wait on)")
 	}
 	d, err := requireMillis("task.waitAnyTimeout", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	timer := time.NewTimer(d)
 	defer timer.Stop()
 	chosen, ok, err := firstDone(states, timer.C, ctx.Cancel.CancelSignal())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if !ok {
-		return interpreter.Null(), interpreter.KindedError("timeout", fmt.Sprintf("task.waitAnyTimeout: timed out after %d ms", args[1].Int()))
+		return runtime.Null(), runtime.KindedError("timeout", fmt.Sprintf("task.waitAnyTimeout: timed out after %d ms", args[1].Int()))
 	}
-	return interpreter.IntVal(int64(chosen)), nil
+	return runtime.IntVal(int64(chosen)), nil
 }
 
 // setAllocBudgetFn sets the calling task's allocation budget: past `bytes`
@@ -445,32 +445,32 @@ func waitAnyTimeoutFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (int
 // changes the limit and keeps the count. math.MAX_INT lifts the limit (the count
 // goes on). Tasks the caller spawns afterwards share the budget. 0 or a negative
 // value is a caller error.
-func setAllocBudgetFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func setAllocBudgetFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("task.setAllocBudget expects 1 argument (bytes), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.setAllocBudget expects 1 argument (bytes), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("task.setAllocBudget: bytes must be int, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("task.setAllocBudget: bytes must be int, got %s", args[0].Kind)
 	}
 	n := args[0].Int()
 	if n <= 0 {
-		return interpreter.Null(), fmt.Errorf("task.setAllocBudget: bytes must be > 0 (math.MAX_INT for no limit), got %d", n)
+		return runtime.Null(), fmt.Errorf("task.setAllocBudget: bytes must be > 0 (math.MAX_INT for no limit), got %d", n)
 	}
 	if err := ctx.SetAllocBudget(n); err != nil {
-		return interpreter.Null(), fmt.Errorf("task.setAllocBudget: %w", err)
+		return runtime.Null(), fmt.Errorf("task.setAllocBudget: %w", err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // allocatedBytesFn returns the bytes counted so far by the calling task's allocation
 // budget (shared with the tasks spawned under it), or 0 when it has none.
-func allocatedBytesFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func allocatedBytesFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("task.allocatedBytes expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("task.allocatedBytes expects 0 arguments, got %d", len(args))
 	}
 	b := ctx.AllocBudget()
 	if b == nil {
-		return interpreter.IntVal(0), nil
+		return runtime.IntVal(0), nil
 	}
-	return interpreter.IntVal(b.Used()), nil
+	return runtime.IntVal(b.Used()), nil
 }

@@ -6,8 +6,8 @@ package doctree
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // DecodeCaps are the caps of one decode: the nesting depth and the node count.
@@ -30,8 +30,8 @@ func DecodeOptionFields(extra ...parser.StructField) []parser.StructField {
 // the default, a value above it or a negative one is an error ("runtime")
 // naming the allowed range. Fields other than maxDepth / maxNodes are left to
 // the caller.
-func ReadDecodeOptions(fnName, ns string, o interpreter.Value, def DecodeCaps) (DecodeCaps, error) {
-	if o.Kind != interpreter.KindStruct || o.StructNS() != ns || o.StructName() != "DecodeOptions" {
+func ReadDecodeOptions(fnName, ns string, o runtime.Value, def DecodeCaps) (DecodeCaps, error) {
+	if o.Kind != runtime.KindStruct || o.StructNS() != ns || o.StructName() != "DecodeOptions" {
 		return DecodeCaps{}, fmt.Errorf("%s: argument 2 must be a %s.DecodeOptions, got %s", fnName, ns, o.Kind)
 	}
 	caps := def
@@ -45,7 +45,7 @@ func ReadDecodeOptions(fnName, ns string, o interpreter.Value, def DecodeCaps) (
 		default:
 			continue
 		}
-		if f.Value.Kind != interpreter.KindInt {
+		if f.Value.Kind != runtime.KindInt {
 			return DecodeCaps{}, fmt.Errorf("%s: %s must be int, got %s", fnName, f.Name, f.Value.Kind)
 		}
 		v := f.Value.Int()

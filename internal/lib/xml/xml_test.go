@@ -9,12 +9,12 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-var noCtx = interpreter.BuiltinCtx{}
+var noCtx = runtime.BuiltinCtx{}
 
-func mustDecode(t *testing.T, src string) interpreter.Value {
+func mustDecode(t *testing.T, src string) runtime.Value {
 	t.Helper()
 	root, err := decodeXML(src)
 	if err != nil {
@@ -23,13 +23,13 @@ func mustDecode(t *testing.T, src string) interpreter.Value {
 	return wrap(root)
 }
 
-func strGetter(t *testing.T) func(interpreter.Value, error) string {
-	return func(v interpreter.Value, err error) string {
+func strGetter(t *testing.T) func(runtime.Value, error) string {
+	return func(v runtime.Value, err error) string {
 		t.Helper()
 		if err != nil {
 			t.Fatalf("accessor error: %v", err)
 		}
-		if v.Kind != interpreter.KindString {
+		if v.Kind != runtime.KindString {
 			t.Fatalf("expected string, got %s", v.Kind)
 		}
 		return v.Str()
@@ -40,45 +40,45 @@ func TestDecodeAndAccess(t *testing.T) {
 	str := strGetter(t)
 	rv := mustDecode(t, `<library><book id="1" lang="en"><title>Go</title></book><book id="2"><title>XML</title></book></library>`)
 
-	if got := str(tagFn(noCtx, []interpreter.Value{rv})); got != "library" {
+	if got := str(tagFn(noCtx, []runtime.Value{rv})); got != "library" {
 		t.Errorf("root tag = %q", got)
 	}
-	all, err := findAllFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("book")})
+	all, err := findAllFn(noCtx, []runtime.Value{rv, runtime.StringVal("book")})
 	if err != nil || len(all.List()) != 2 {
 		t.Fatalf("findAll book = %d elems, %v", len(all.List()), err)
 	}
 	// book[2] via index path, then its attr and title text.
-	bk, err := getFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("book[2]")})
+	bk, err := getFn(noCtx, []runtime.Value{rv, runtime.StringVal("book[2]")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := str(attrFn(noCtx, []interpreter.Value{bk, interpreter.StringVal("id")})); got != "2" {
+	if got := str(attrFn(noCtx, []runtime.Value{bk, runtime.StringVal("id")})); got != "2" {
 		t.Errorf("book[2] id = %q", got)
 	}
-	title, _ := getFn(noCtx, []interpreter.Value{bk, interpreter.StringVal("title")})
-	if got := str(textFn(noCtx, []interpreter.Value{title})); got != "XML" {
+	title, _ := getFn(noCtx, []runtime.Value{bk, runtime.StringVal("title")})
+	if got := str(textFn(noCtx, []runtime.Value{title})); got != "XML" {
 		t.Errorf("book[2] title = %q", got)
 	}
 	// has / children / attrs.
-	if h, _ := hasFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("book/title")}); !h.Bool() {
+	if h, _ := hasFn(noCtx, []runtime.Value{rv, runtime.StringVal("book/title")}); !h.Bool() {
 		t.Error("has book/title should be true")
 	}
-	if h, _ := hasFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("book/author")}); h.Bool() {
+	if h, _ := hasFn(noCtx, []runtime.Value{rv, runtime.StringVal("book/author")}); h.Bool() {
 		t.Error("has book/author should be false")
 	}
-	kids, _ := childrenFn(noCtx, []interpreter.Value{rv})
+	kids, _ := childrenFn(noCtx, []runtime.Value{rv})
 	if len(kids.List()) != 2 {
 		t.Errorf("children = %d, want 2", len(kids.List()))
 	}
-	attrs, _ := attrsFn(noCtx, []interpreter.Value{mustGet(t, rv, "book[1]")})
+	attrs, _ := attrsFn(noCtx, []runtime.Value{mustGet(t, rv, "book[1]")})
 	if len(attrs.List()) != 2 || attrs.List()[0].Str() != "id" || attrs.List()[1].Str() != "lang" {
 		t.Errorf("book[1] attrs = %v, want [id lang]", attrs.List())
 	}
 }
 
-func mustGet(t *testing.T, rv interpreter.Value, path string) interpreter.Value {
+func mustGet(t *testing.T, rv runtime.Value, path string) runtime.Value {
 	t.Helper()
-	v, err := getFn(noCtx, []interpreter.Value{rv, interpreter.StringVal(path)})
+	v, err := getFn(noCtx, []runtime.Value{rv, runtime.StringVal(path)})
 	if err != nil {
 		t.Fatalf("get %q: %v", path, err)
 	}
@@ -88,13 +88,13 @@ func mustGet(t *testing.T, rv interpreter.Value, path string) interpreter.Value 
 func TestEntitiesAndCDATA(t *testing.T) {
 	str := strGetter(t)
 	rv := mustDecode(t, `<r a="x &lt; y &amp; z"><t>1 &lt; 2 &#65; &#x42;</t><c><![CDATA[raw <&> text]]></c></r>`)
-	if got := str(attrFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("a")})); got != "x < y & z" {
+	if got := str(attrFn(noCtx, []runtime.Value{rv, runtime.StringVal("a")})); got != "x < y & z" {
 		t.Errorf("attr entities = %q", got)
 	}
-	if got := str(textFn(noCtx, []interpreter.Value{mustGet(t, rv, "t")})); got != "1 < 2 A B" {
+	if got := str(textFn(noCtx, []runtime.Value{mustGet(t, rv, "t")})); got != "1 < 2 A B" {
 		t.Errorf("text entities = %q", got)
 	}
-	if got := str(textFn(noCtx, []interpreter.Value{mustGet(t, rv, "c")})); got != "raw <&> text" {
+	if got := str(textFn(noCtx, []runtime.Value{mustGet(t, rv, "c")})); got != "raw <&> text" {
 		t.Errorf("CDATA text = %q", got)
 	}
 	// An unknown entity is a decode error.
@@ -107,15 +107,15 @@ func TestSelfClosingAndMixed(t *testing.T) {
 	str := strGetter(t)
 	rv := mustDecode(t, `<p>Hello <b>world</b><br/>!</p>`)
 	// text() concatenates the direct text children only.
-	if got := str(textFn(noCtx, []interpreter.Value{rv})); got != "Hello !" {
+	if got := str(textFn(noCtx, []runtime.Value{rv})); got != "Hello !" {
 		t.Errorf("mixed text = %q", got)
 	}
-	kids, _ := childrenFn(noCtx, []interpreter.Value{rv})
+	kids, _ := childrenFn(noCtx, []runtime.Value{rv})
 	if len(kids.List()) != 2 { // <b> and <br/>
 		t.Errorf("mixed element children = %d, want 2", len(kids.List()))
 	}
 	// self-closing <br/> has no children.
-	brk, _ := childrenFn(noCtx, []interpreter.Value{kids.List()[1]})
+	brk, _ := childrenFn(noCtx, []runtime.Value{kids.List()[1]})
 	if len(brk.List()) != 0 {
 		t.Errorf("<br/> children = %d, want 0", len(brk.List()))
 	}
@@ -165,13 +165,13 @@ func TestDecodeErrors(t *testing.T) {
 }
 
 func TestBuildSurface(t *testing.T) {
-	e, err := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("note")})
+	e, err := elementFn(noCtx, []runtime.Value{runtime.StringVal("note")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	e, _ = setAttrFn(noCtx, []interpreter.Value{e, interpreter.StringVal("type"), interpreter.StringVal("info")})
-	e, _ = setAttrFn(noCtx, []interpreter.Value{e, interpreter.StringVal("type"), interpreter.StringVal("warn")}) // update
-	e, _ = setTextFn(noCtx, []interpreter.Value{e, interpreter.StringVal("hi <there> & you")})
+	e, _ = setAttrFn(noCtx, []runtime.Value{e, runtime.StringVal("type"), runtime.StringVal("info")})
+	e, _ = setAttrFn(noCtx, []runtime.Value{e, runtime.StringVal("type"), runtime.StringVal("warn")}) // update
+	e, _ = setTextFn(noCtx, []runtime.Value{e, runtime.StringVal("hi <there> & you")})
 	var sb strings.Builder
 	inner, _ := asNode(e)
 	encodeNode(&sb, inner, false, 0, &outScope{})
@@ -179,8 +179,8 @@ func TestBuildSurface(t *testing.T) {
 		t.Errorf("built = %q", got)
 	}
 	// append into a fresh parent; the child tree is not mutated.
-	parent, _ := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("outer")})
-	parent, _ = appendFn(noCtx, []interpreter.Value{parent, e})
+	parent, _ := elementFn(noCtx, []runtime.Value{runtime.StringVal("outer")})
+	parent, _ = appendFn(noCtx, []runtime.Value{parent, e})
 	pinner, _ := asNode(parent)
 	var sb2 strings.Builder
 	encodeNode(&sb2, pinner, false, 0, &outScope{})
@@ -188,10 +188,10 @@ func TestBuildSurface(t *testing.T) {
 		t.Errorf("appended = %q", sb2.String())
 	}
 	// invalid names are rejected.
-	if _, err := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("bad name")}); err == nil {
+	if _, err := elementFn(noCtx, []runtime.Value{runtime.StringVal("bad name")}); err == nil {
 		t.Error("element with a space should error")
 	}
-	if _, err := setAttrFn(noCtx, []interpreter.Value{parent, interpreter.StringVal("a=b"), interpreter.StringVal("x")}); err == nil {
+	if _, err := setAttrFn(noCtx, []runtime.Value{parent, runtime.StringVal("a=b"), runtime.StringVal("x")}); err == nil {
 		t.Error("attr name with '=' should error")
 	}
 }
@@ -200,28 +200,28 @@ func TestPathDialect(t *testing.T) {
 	str := strGetter(t)
 	rv := mustDecode(t, `<r><a><x>1</x><x>2</x></a><a><y>3</y></a></r>`)
 	// wildcard: any child of r.
-	all, _ := findAllFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("*")})
+	all, _ := findAllFn(noCtx, []runtime.Value{rv, runtime.StringVal("*")})
 	if len(all.List()) != 2 {
 		t.Errorf("* = %d, want 2", len(all.List()))
 	}
 	// duplicated element children across siblings: a/x matches both x under the first a.
-	xs, _ := findAllFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("a/x")})
+	xs, _ := findAllFn(noCtx, []runtime.Value{rv, runtime.StringVal("a/x")})
 	if len(xs.List()) != 2 {
 		t.Errorf("a/x = %d, want 2", len(xs.List()))
 	}
-	if got := str(textFn(noCtx, []interpreter.Value{mustGet(t, rv, "a[1]/x[2]")})); got != "2" {
+	if got := str(textFn(noCtx, []runtime.Value{mustGet(t, rv, "a[1]/x[2]")})); got != "2" {
 		t.Errorf("a[1]/x[2] = %q", got)
 	}
 	// empty path returns the node itself.
 	self := mustGet(t, rv, "")
-	if got := str(tagFn(noCtx, []interpreter.Value{self})); got != "r" {
+	if got := str(tagFn(noCtx, []runtime.Value{self})); got != "r" {
 		t.Errorf("empty path self = %q", got)
 	}
 	// malformed path errors; no-match get errors; no-match has is false.
-	if _, err := getFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("a[0]")}); err == nil {
+	if _, err := getFn(noCtx, []runtime.Value{rv, runtime.StringVal("a[0]")}); err == nil {
 		t.Error("index 0 should error (1-based)")
 	}
-	if _, err := getFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("nope")}); err == nil {
+	if _, err := getFn(noCtx, []runtime.Value{rv, runtime.StringVal("nope")}); err == nil {
 		t.Error("no-match get should error")
 	}
 }
@@ -285,17 +285,17 @@ func TestAttrWhitespaceNormalization(t *testing.T) {
 	get := strGetter(t)
 	// Literal tab/newline in the source normalize to spaces.
 	rv := mustDecode(t, "<x a=\"p\nq\tr\"/>")
-	if got := get(attrFn(noCtx, []interpreter.Value{rv, interpreter.StringVal("a")})); got != "p q r" {
+	if got := get(attrFn(noCtx, []runtime.Value{rv, runtime.StringVal("a")})); got != "p q r" {
 		t.Errorf("literal whitespace not normalized: %q", got)
 	}
 	// A built value with whitespace encodes to refs and round-trips exactly.
-	el, _ := setAttrFn(noCtx, []interpreter.Value{wrap(elementNode("x", nil, nil)), interpreter.StringVal("a"), interpreter.StringVal("p\nq")})
-	enc := get(encodeFn([]interpreter.Value{el}, false))
+	el, _ := setAttrFn(noCtx, []runtime.Value{wrap(elementNode("x", nil, nil)), runtime.StringVal("a"), runtime.StringVal("p\nq")})
+	enc := get(encodeFn([]runtime.Value{el}, false))
 	if !strings.Contains(enc, "&#10;") {
 		t.Errorf("newline should encode as a reference, got %q", enc)
 	}
 	back := mustDecode(t, enc)
-	if got := get(attrFn(noCtx, []interpreter.Value{back, interpreter.StringVal("a")})); got != "p\nq" {
+	if got := get(attrFn(noCtx, []runtime.Value{back, runtime.StringVal("a")})); got != "p\nq" {
 		t.Errorf("round-trip lost the newline: %q", got)
 	}
 }
@@ -319,14 +319,14 @@ func TestDecodeFastAndSlowPaths(t *testing.T) {
 	str := strGetter(t)
 	rv := mustDecode(t, "<r a=\"plain\" b=\"x &amp; y\" c=\"p\tq\">one<i/>two &lt;3</r>")
 	for name, want := range map[string]string{"a": "plain", "b": "x & y", "c": "p q"} {
-		if got := str(attrFn(noCtx, []interpreter.Value{rv, interpreter.StringVal(name)})); got != want {
+		if got := str(attrFn(noCtx, []runtime.Value{rv, runtime.StringVal(name)})); got != want {
 			t.Errorf("attr %s = %q, want %q", name, got, want)
 		}
 	}
-	if got := str(textFn(noCtx, []interpreter.Value{rv})); got != "onetwo <3" {
+	if got := str(textFn(noCtx, []runtime.Value{rv})); got != "onetwo <3" {
 		t.Errorf("text = %q", got)
 	}
-	if got := str(encodeFn([]interpreter.Value{rv}, false)); got != `<r a="plain" b="x &amp; y" c="p q">one<i/>two &lt;3</r>` {
+	if got := str(encodeFn([]runtime.Value{rv}, false)); got != `<r a="plain" b="x &amp; y" c="p q">one<i/>two &lt;3</r>` {
 		t.Errorf("re-encode = %q", got)
 	}
 }
@@ -345,8 +345,8 @@ func TestValueEquality(t *testing.T) {
 	if mustDecode(t, `<p><a/><b/></p>`).Equal(mustDecode(t, `<p><b/><a/></p>`)) {
 		t.Error("child order should matter")
 	}
-	built, _ := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("q")})
-	built, _ = setTextFn(noCtx, []interpreter.Value{built, interpreter.StringVal("t")})
+	built, _ := elementFn(noCtx, []runtime.Value{runtime.StringVal("q")})
+	built, _ = setTextFn(noCtx, []runtime.Value{built, runtime.StringVal("t")})
 	if !built.Equal(mustGet(t, a, "q")) {
 		t.Error("built element should equal the decoded one")
 	}
@@ -357,11 +357,11 @@ func TestValueEquality(t *testing.T) {
 func TestBuildSurfaceSharesSafely(t *testing.T) {
 	str := strGetter(t)
 	base := mustDecode(t, `<e k="v"><c/></e>`)
-	_, _ = setAttrFn(noCtx, []interpreter.Value{base, interpreter.StringVal("k"), interpreter.StringVal("w")})
-	extra, _ := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("d")})
-	_, _ = appendFn(noCtx, []interpreter.Value{base, extra})
-	_, _ = setTextFn(noCtx, []interpreter.Value{base, interpreter.StringVal("x")})
-	if got := str(encodeFn([]interpreter.Value{base}, false)); got != `<e k="v"><c/></e>` {
+	_, _ = setAttrFn(noCtx, []runtime.Value{base, runtime.StringVal("k"), runtime.StringVal("w")})
+	extra, _ := elementFn(noCtx, []runtime.Value{runtime.StringVal("d")})
+	_, _ = appendFn(noCtx, []runtime.Value{base, extra})
+	_, _ = setTextFn(noCtx, []runtime.Value{base, runtime.StringVal("x")})
+	if got := str(encodeFn([]runtime.Value{base}, false)); got != `<e k="v"><c/></e>` {
 		t.Errorf("source element changed: %q", got)
 	}
 }
@@ -392,12 +392,12 @@ func TestManyAttributes(t *testing.T) {
 // xml.append refuses to build a tree deeper than the nesting cap, so equality
 // and encoding (one Go frame per level) stay bounded.
 func TestAppendDepthCap(t *testing.T) {
-	v, _ := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("a")})
+	v, _ := elementFn(noCtx, []runtime.Value{runtime.StringVal("a")})
 	var err error
 	for i := 0; i < maxDepth+5 && err == nil; i++ {
-		p, _ := elementFn(noCtx, []interpreter.Value{interpreter.StringVal("a")})
-		var next interpreter.Value
-		next, err = appendFn(noCtx, []interpreter.Value{p, v})
+		p, _ := elementFn(noCtx, []runtime.Value{runtime.StringVal("a")})
+		var next runtime.Value
+		next, err = appendFn(noCtx, []runtime.Value{p, v})
 		if err == nil {
 			v = next
 		}

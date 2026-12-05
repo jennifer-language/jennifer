@@ -9,10 +9,10 @@ import (
 	"image/color"
 	"image/gif"
 	"math/rand"
-	"runtime"
+	goruntime "runtime"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestCanvasProductOverflow: 2^32 x 2^32 wraps to 0 in int64; it must be a
@@ -22,17 +22,17 @@ func TestCanvasProductOverflow(t *testing.T) {
 	if ^uint(0)>>32 == 0 {
 		t.Skip("32-bit int")
 	}
-	big := interpreter.IntVal(1 << 32)
-	_, err := createFn(interpreter.BuiltinCtx{}, []Value{big, big})
+	big := runtime.IntVal(1 << 32)
+	_, err := createFn(runtime.BuiltinCtx{}, []Value{big, big})
 	if err == nil || errorKind(t, err) != "limit" {
 		t.Fatalf("create: %v", err)
 	}
-	_, err = fromPixelsFn(interpreter.BuiltinCtx{}, []Value{big, big, raw(nil)})
+	_, err = fromPixelsFn(runtime.BuiltinCtx{}, []Value{big, big, raw(nil)})
 	if err == nil || errorKind(t, err) != "limit" {
 		t.Fatalf("fromPixels: %v", err)
 	}
 	src := call(t, createFn, num(2), num(2))
-	_, err = resizeFn(interpreter.BuiltinCtx{}, []Value{src, big, big})
+	_, err = resizeFn(runtime.BuiltinCtx{}, []Value{src, big, big})
 	if err == nil || errorKind(t, err) != "limit" {
 		t.Fatalf("resize: %v", err)
 	}
@@ -43,10 +43,10 @@ func TestCanvasProductOverflow(t *testing.T) {
 // 1 GiB) but 1 cell vertical-first; resize must pick the small one.
 func TestResampleBufferBounded(t *testing.T) {
 	src := call(t, createFn, num(1), num(16384), col(red))
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
+	var a, b goruntime.MemStats
+	goruntime.ReadMemStats(&a)
 	out := call(t, resizeFn, src, num(4096), num(1), str("bilinear"))
-	runtime.ReadMemStats(&b)
+	goruntime.ReadMemStats(&b)
 	if got := b.TotalAlloc - a.TotalAlloc; got > 64<<20 {
 		t.Fatalf("resize allocated %d bytes", got)
 	}
@@ -71,10 +71,10 @@ func TestResampleOrderSymmetric(t *testing.T) {
 	}
 	dst := image.NewNRGBA(image.Rect(0, 0, dw, dh))
 	dstT := image.NewNRGBA(image.Rect(0, 0, dh, dw))
-	if err := resample(interpreter.BuiltinCtx{}, "t", src, dst, catmullRom); err != nil {
+	if err := resample(runtime.BuiltinCtx{}, "t", src, dst, catmullRom); err != nil {
 		t.Fatal(err)
 	}
-	if err := resample(interpreter.BuiltinCtx{}, "t", srcT, dstT, catmullRom); err != nil {
+	if err := resample(runtime.BuiltinCtx{}, "t", srcT, dstT, catmullRom); err != nil {
 		t.Fatal(err)
 	}
 	for y := 0; y < dh; y++ {
@@ -91,10 +91,10 @@ func TestResampleOrderSymmetric(t *testing.T) {
 // at 67108864 x 1); the flat plan is 12.
 func TestResamplePlanCompact(t *testing.T) {
 	src := call(t, createFn, num(1), num(1), col(red))
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
+	var a, b goruntime.MemStats
+	goruntime.ReadMemStats(&a)
 	out := call(t, resizeFn, src, num(4194304), num(1), str("bilinear"))
-	runtime.ReadMemStats(&b)
+	goruntime.ReadMemStats(&b)
 	// 16 MiB result + 48 MiB plan.
 	if got := b.TotalAlloc - a.TotalAlloc; got > 72<<20 {
 		t.Fatalf("resize allocated %d bytes", got)
@@ -109,10 +109,10 @@ func TestResamplePlanCompact(t *testing.T) {
 func TestResamplePlanCapped(t *testing.T) {
 	src := image.NewNRGBA(image.Rect(0, 0, 1, 1))
 	dst := &image.NRGBA{Rect: image.Rect(0, 0, 67108864, 1)} // never written
-	var a, b runtime.MemStats
-	runtime.ReadMemStats(&a)
-	err := resample(interpreter.BuiltinCtx{}, "t", src, dst, catmullRom)
-	runtime.ReadMemStats(&b)
+	var a, b goruntime.MemStats
+	goruntime.ReadMemStats(&a)
+	err := resample(runtime.BuiltinCtx{}, "t", src, dst, catmullRom)
+	goruntime.ReadMemStats(&b)
 	if err == nil || errorKind(t, err) != "limit" {
 		t.Fatalf("err = %v", err)
 	}
@@ -125,7 +125,7 @@ func TestResamplePlanCapped(t *testing.T) {
 // then painted / cropped a different rectangle (fill coloured pixel (0,0)).
 func TestRectangleOverflow(t *testing.T) {
 	m := call(t, createFn, num(4), num(4))
-	maxX := interpreter.IntVal(int64(^uint(0) >> 1))
+	maxX := runtime.IntVal(int64(^uint(0) >> 1))
 	fails(t, fillFn, "out of range", m, maxX, num(0), num(2), num(1), col(red))
 	fails(t, cropFn, "out of range", m, maxX, num(0), num(2), num(1))
 	fails(t, fillFn, "out of range", m, num(0), maxX, num(1), num(2), col(red))
@@ -140,11 +140,11 @@ func TestIntArgRange(t *testing.T) {
 	if ^uint(0)>>32 != 0 {
 		t.Skip("64-bit int: every int64 fits")
 	}
-	big := interpreter.IntVal(1<<32 + 1)
+	big := runtime.IntVal(1<<32 + 1)
 	fails(t, createFn, "out of range", big, num(1))
 	m := call(t, createFn, num(2), num(2))
-	fails(t, pixelFn, "out of range", m, interpreter.IntVal(1<<32), num(0))
-	fails(t, rotateFn, "out of range", m, interpreter.IntVal(1<<32+90))
+	fails(t, pixelFn, "out of range", m, runtime.IntVal(1<<32), num(0))
+	fails(t, rotateFn, "out of range", m, runtime.IntVal(1<<32+90))
 }
 
 // TestGIFSubFrame: a first frame smaller than the logical screen decodes at

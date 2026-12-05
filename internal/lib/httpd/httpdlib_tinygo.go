@@ -13,69 +13,69 @@ package httpdlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // unavailable is the shared error every stub returns.
 func unavailable(fnName string) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("%s: `jennifer-tiny` (TinyGo build) does not include a network stack; use the default `jennifer` binary to run an HTTP server", fnName)
+	return runtime.Null(), fmt.Errorf("%s: `jennifer-tiny` (TinyGo build) does not include a network stack; use the default `jennifer` binary to run an HTTP server", fnName)
 }
 
 // ResetForTest is a no-op under TinyGo since no state exists.
 func ResetForTest() {}
 
-func listenFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.listen") }
-func listenWithFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func listenFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.listen") }
+func listenWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.listenWith")
 }
-func setMaxBufferBudgetFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func setMaxBufferBudgetFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setMaxBufferBudget")
 }
-func setMaxBufferBudgetFromRAMFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func setMaxBufferBudgetFromRAMFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setMaxBufferBudgetFromRAM")
 }
-func addressFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func addressFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.address")
 }
-func maxInFlightFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func maxInFlightFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.maxInFlight")
 }
-func shutdownFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func shutdownFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.shutdown")
 }
-func acceptFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.accept") }
-func methodFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.method") }
-func pathFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.path") }
-func queryFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("httpd.query") }
-func rawQueryFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func acceptFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.accept") }
+func methodFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.method") }
+func pathFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.path") }
+func queryFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)  { return unavailable("httpd.query") }
+func rawQueryFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.rawQuery")
 }
-func headerFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.header") }
-func hostFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.host") }
-func bodyFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.body") }
-func remoteAddrFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func headerFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.header") }
+func hostFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.host") }
+func bodyFn(_ runtime.BuiltinCtx, _ []Value) (Value, error)   { return unavailable("httpd.body") }
+func remoteAddrFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.remoteAddr")
 }
-func timedOutFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func timedOutFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.timedOut")
 }
-func isOpenFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.isOpen") }
-func requestValueFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func isOpenFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.isOpen") }
+func requestValueFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.requestValue")
 }
-func setRequestValueFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func setRequestValueFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setRequestValue")
 }
-func setHeaderFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func setHeaderFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.setHeader")
 }
-func etagFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.etag") }
-func respondFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func etagFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) { return unavailable("httpd.etag") }
+func respondFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.respond")
 }
-func serveFileFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func serveFileFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.serveFile")
 }
-func serveDirFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+func serveDirFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("httpd.serveDir")
 }

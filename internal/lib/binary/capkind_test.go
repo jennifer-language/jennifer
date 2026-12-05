@@ -7,15 +7,15 @@ import (
 	"errors"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestCapsAreKindLimit: make / join / split / readInts past their size or
 // count caps are kind "limit", not "runtime".
 func TestCapsAreKindLimit(t *testing.T) {
 	var ce *limits.CapError
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	if _, err := makeFn(ctx, []Value{iv(maxMakeBytes + 1)}); !errors.As(err, &ce) {
 		t.Errorf("make: %T %v", err, err)
 	}

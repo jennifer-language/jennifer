@@ -11,14 +11,14 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // kindOf is the kind a catch sees: an *ErrorSignal's kind field, else the
 // kind the error chain names ("" is "runtime").
 func kindOf(err error) string {
-	if _, ok := err.(*interpreter.ErrorSignal); ok {
-		kind, _, _, _, _ := interpreter.ClassifyError(err)
+	if _, ok := err.(*runtime.ErrorSignal); ok {
+		kind, _, _, _, _ := runtime.ClassifyError(err)
 		return kind
 	}
 	return dataerr.KindOf(err)
@@ -30,7 +30,7 @@ func kindOf(err error) string {
 func TestErrorKinds(t *testing.T) {
 	ok := []entry{{name: "a.txt", data: bytes.Repeat([]byte("jennifer "), 100)}}
 	packed := func(format string) []byte {
-		v, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), entriesVal(ok)})
+		v, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal(ok)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -39,19 +39,19 @@ func TestErrorKinds(t *testing.T) {
 	tarB, zipB, tgzB := packed("tar"), packed("zip"), packed("tar.gz")
 	unpack := func(format string, b []byte) func() error {
 		return func() error {
-			_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), interpreter.BytesVal(b)})
+			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), runtime.BytesVal(b)})
 			return err
 		}
 	}
-	unpackWith := func(format string, b []byte, opts interpreter.Value) func() error {
+	unpackWith := func(format string, b []byte, opts runtime.Value) func() error {
 		return func() error {
-			_, err := unpackWithFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), interpreter.BytesVal(b), opts})
+			_, err := unpackWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), runtime.BytesVal(b), opts})
 			return err
 		}
 	}
 	pack := func(format string, es []entry) func() error {
 		return func() error {
-			_, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{str(format), entriesVal(es)})
+			_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str(format), entriesVal(es)})
 			return err
 		}
 	}
@@ -74,11 +74,11 @@ func TestErrorKinds(t *testing.T) {
 	// The member's deflate data starts at byte 44 (30-byte header, "a.txt",
 	// a 9-byte extended timestamp).
 	corrupt, crc := flip(44), flip(48)
-	opts := interpreter.NamespacedStructVal(LibraryName, "UnpackOptions", []interpreter.StructField{
-		{Name: "maxEntries", Value: interpreter.IntVal(0)},
-		{Name: "maxEntryBytes", Value: interpreter.IntVal(10)},
-		{Name: "maxTotalBytes", Value: interpreter.IntVal(0)},
-		{Name: "skipSpecial", Value: interpreter.BoolVal(false)},
+	opts := runtime.NamespacedStructVal(LibraryName, "UnpackOptions", []runtime.StructField{
+		{Name: "maxEntries", Value: runtime.IntVal(0)},
+		{Name: "maxEntryBytes", Value: runtime.IntVal(10)},
+		{Name: "maxTotalBytes", Value: runtime.IntVal(0)},
+		{Name: "skipSpecial", Value: runtime.BoolVal(false)},
 	})
 
 	cases := []struct {
@@ -102,7 +102,7 @@ func TestErrorKinds(t *testing.T) {
 		{"unpackWith entry cap", unpackWith("tar", tarB, opts), "limit"},
 		{"unknown format", unpack("rar", tarB), ""},
 		{"unpack not bytes", func() error {
-			_, err := unpackFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("tar"), str("x")})
+			_, err := unpackFn(runtime.BuiltinCtx{}, []runtime.Value{str("tar"), str("x")})
 			return err
 		}, ""},
 		{"pack unsafe name", pack("tar", []entry{{name: "../x"}}), ""},

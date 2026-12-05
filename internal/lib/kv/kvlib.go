@@ -33,9 +33,9 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -46,7 +46,7 @@ const LibraryName = "kv"
 // unused); such an entry is read with getValue, never with get / incr.
 type entry struct {
 	value   string
-	obj     *interpreter.Value
+	obj     *runtime.Value
 	expires time.Time
 }
 
@@ -315,7 +315,7 @@ const stateKey = "kv.registry"
 // It is resolved through the host interpreter at call time (not closed over in
 // Install), so the entry program and every module sub-interpreter share one
 // registry and a kv.Store handle is valid wherever it is passed within the run.
-func hostRegistry(ctx interpreter.BuiltinCtx) *registry {
+func hostRegistry(ctx runtime.BuiltinCtx) *registry {
 	return ctx.HostSharedState(stateKey, func() any {
 		return &registry{stores: map[int64]*store{}}
 	}).(*registry)
@@ -323,8 +323,8 @@ func hostRegistry(ctx interpreter.BuiltinCtx) *registry {
 
 // bind adapts a registry method into a Builtin that resolves the shared registry
 // from the call context, so the handle-registry crosses module boundaries.
-func bind(fn func(*registry, interpreter.BuiltinCtx, []interpreter.Value) (interpreter.Value, error)) interpreter.Builtin {
-	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func bind(fn func(*registry, runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error)) runtime.Builtin {
+	return func(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return fn(hostRegistry(ctx), ctx, args)
 	}
 }
@@ -332,7 +332,7 @@ func bind(fn func(*registry, interpreter.BuiltinCtx, []interpreter.Value) (inter
 // Install registers the kv surface. Every call resolves the run-shared registry
 // via the host interpreter, so a kv.Store handle is valid across module
 // boundaries for the whole run (see hostRegistry).
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Store", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -352,22 +352,22 @@ func Install(in *interpreter.Interpreter) {
 }
 
 // makeStore builds the Jennifer-side `kv.Store{id}` value.
-func makeStore(id int64) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Store", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(id)},
+func makeStore(id int64) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Store", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(id)},
 	})
 }
 
 // resolve pulls the store out of a `kv.Store` argument.
-func (r *registry) resolve(fnName string, v interpreter.Value) (*store, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Store" {
+func (r *registry) resolve(fnName string, v runtime.Value) (*store, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Store" {
 		return nil, fmt.Errorf("%s: argument must be a kv.Store, got %s", fnName, v.Kind)
 	}
 	var id int64
 	found := false
 	for _, f := range v.Fields() {
 		if f.Name == "id" {
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return nil, fmt.Errorf("%s: kv.Store.id is not int", fnName)
 			}
 			id = f.Value.Int()
@@ -381,7 +381,7 @@ func (r *registry) resolve(fnName string, v interpreter.Value) (*store, error) {
 	s, ok := r.stores[id]
 	r.mu.Unlock()
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: kv.Store is closed or invalid", fnName))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: kv.Store is closed or invalid", fnName))
 	}
 	return s, nil
 }
@@ -402,7 +402,7 @@ func live(s *store, key string, now time.Time) (entry, bool) {
 
 // ttlArg reads a ttl argument in seconds: 0 means no expiry, and a negative ttl
 // is an error rather than a silent "never expires".
-func ttlArg(fnName string, v interpreter.Value) (int64, error) {
+func ttlArg(fnName string, v runtime.Value) (int64, error) {
 	ttl, err := intArg(fnName, "ttl", v)
 	if err != nil {
 		return 0, err
@@ -428,24 +428,24 @@ func expiryFor(ttl int64, now time.Time) time.Time {
 	return now.Add(time.Duration(ttl) * time.Second)
 }
 
-func stringArg(fnName, what string, v interpreter.Value) (string, error) {
-	if v.Kind != interpreter.KindString {
+func stringArg(fnName, what string, v runtime.Value) (string, error) {
+	if v.Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fnName, what, v.Kind)
 	}
 	return v.Str(), nil
 }
 
-func intArg(fnName, what string, v interpreter.Value) (int64, error) {
-	if v.Kind != interpreter.KindInt {
+func intArg(fnName, what string, v runtime.Value) (int64, error) {
+	if v.Kind != runtime.KindInt {
 		return 0, fmt.Errorf("%s: %s must be int, got %s", fnName, what, v.Kind)
 	}
 	return v.Int(), nil
 }
 
 // openFn implements `kv.open() -> kv.Store`: a fresh, empty store.
-func (r *registry) openFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) openFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("kv.open expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.open expects 0 arguments, got %d", len(args))
 	}
 	r.mu.Lock()
 	r.nextID++
@@ -470,13 +470,13 @@ func (r *registry) openFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 // to the same store (each openFile needs its own close), so two openers in one
 // process - the entry program and an imported module - never overwrite each
 // other's writes from separate snapshots.
-func (r *registry) openFileFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) openFileFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("kv.openFile expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.openFile expects 1 argument (path), got %d", len(args))
 	}
 	path, err := stringArg("kv.openFile", "path", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key := canonicalPath(path)
 	// Hold r.mu across the load so two concurrent first opens of one path
@@ -491,7 +491,7 @@ func (r *registry) openFileFn(_ interpreter.BuiltinCtx, args []interpreter.Value
 	}
 	data, version, lerr := loadFile(path)
 	if lerr != nil {
-		return interpreter.Null(), fmt.Errorf("kv.openFile: %w", lerr)
+		return runtime.Null(), fmt.Errorf("kv.openFile: %w", lerr)
 	}
 	if r.paths == nil {
 		r.paths = map[string]*store{}
@@ -506,25 +506,25 @@ func (r *registry) openFileFn(_ interpreter.BuiltinCtx, args []interpreter.Value
 
 // setFn implements `kv.set(store, key, value, ttl)`: store value with a ttl-second
 // expiry (0 = never expires), replacing any existing value.
-func (r *registry) setFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) setFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("kv.set expects 4 arguments (store, key, value, ttl), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.set expects 4 arguments (store, key, value, ttl), got %d", len(args))
 	}
 	s, err := r.resolve("kv.set", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.set", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	value, err := stringArg("kv.set", "value", args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ttl, err := ttlArg("kv.set", args[3])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	now := time.Now()
 	s.mu.Lock()
@@ -532,73 +532,73 @@ func (r *registry) setFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (in
 	ferr := s.putLocked(key, entry{value: value, expires: expiryFor(ttl, now)})
 	s.mu.Unlock()
 	if ferr != nil {
-		return interpreter.Null(), fmt.Errorf("kv.set: %w", ferr)
+		return runtime.Null(), fmt.Errorf("kv.set: %w", ferr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // addFn implements `kv.add(store, key, value, ttl) -> bool`: store only if the
 // key is absent (or expired); returns whether it stored.
-func (r *registry) addFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) addFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("kv.add expects 4 arguments (store, key, value, ttl), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.add expects 4 arguments (store, key, value, ttl), got %d", len(args))
 	}
 	s, err := r.resolve("kv.add", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.add", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	value, err := stringArg("kv.add", "value", args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ttl, err := ttlArg("kv.add", args[3])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, ok := live(s, key, now); ok {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	s.maybeSweepLocked(now)
 	if err := s.putLocked(key, entry{value: value, expires: expiryFor(ttl, now)}); err != nil {
-		return interpreter.Null(), fmt.Errorf("kv.add: %w", err)
+		return runtime.Null(), fmt.Errorf("kv.add: %w", err)
 	}
-	return interpreter.BoolVal(true), nil
+	return runtime.BoolVal(true), nil
 }
 
 // getFn implements `kv.get(store, key) -> string`: the value, or "" when absent
 // or expired.
-func (r *registry) getFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) getFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("kv.get expects 2 arguments (store, key), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.get expects 2 arguments (store, key), got %d", len(args))
 	}
 	s, err := r.resolve("kv.get", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.get", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e, ok := live(s, key, time.Now()); ok {
 		if e.obj != nil {
-			return interpreter.Null(), fmt.Errorf("kv.get: %q holds a %s value, not a string; read it with kv.getValue", key, objectType(*e.obj))
+			return runtime.Null(), fmt.Errorf("kv.get: %q holds a %s value, not a string; read it with kv.getValue", key, objectType(*e.obj))
 		}
-		return interpreter.StringVal(e.value), nil
+		return runtime.StringVal(e.value), nil
 	}
-	return interpreter.StringVal(""), nil
+	return runtime.StringVal(""), nil
 }
 
 // objectType names an opaque value's type for messages ("json.Value").
-func objectType(v interpreter.Value) string {
+func objectType(v runtime.Value) string {
 	return v.StructNS() + "." + v.StructName()
 }
 
@@ -611,27 +611,27 @@ func objectType(v interpreter.Value) string {
 // struct a cross-boundary identity), which is exactly the cost this avoids; text
 // goes through kv.set. In-memory stores only: an openFile store persists strings,
 // and an opaque value has no faithful text form in general.
-func (r *registry) setValueFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) setValueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 4 {
-		return interpreter.Null(), fmt.Errorf("kv.setValue expects 4 arguments (store, key, value, ttl), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.setValue expects 4 arguments (store, key, value, ttl), got %d", len(args))
 	}
 	s, err := r.resolve("kv.setValue", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.setValue", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[2].Kind != interpreter.KindObject {
-		return interpreter.Null(), fmt.Errorf("kv.setValue: value must be an opaque library value (json.Value, toml.Value, yaml.Value, xml.Value, ...), got %s; store text with kv.set", args[2].Kind)
+	if args[2].Kind != runtime.KindObject {
+		return runtime.Null(), fmt.Errorf("kv.setValue: value must be an opaque library value (json.Value, toml.Value, yaml.Value, xml.Value, ...), got %s; store text with kv.set", args[2].Kind)
 	}
 	ttl, err := ttlArg("kv.setValue", args[3])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if s.path != "" {
-		return interpreter.Null(), fmt.Errorf("kv.setValue: values live in memory only, and this store is file-backed (kv.openFile); use a kv.open store")
+		return runtime.Null(), fmt.Errorf("kv.setValue: values live in memory only, and this store is file-backed (kv.openFile); use a kv.open store")
 	}
 	v := args[2]
 	now := time.Now()
@@ -639,72 +639,72 @@ func (r *registry) setValueFn(_ interpreter.BuiltinCtx, args []interpreter.Value
 	s.data[key] = entry{obj: &v, expires: expiryFor(ttl, now)}
 	s.maybeSweepLocked(now)
 	s.mu.Unlock()
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // getValueFn implements `kv.getValue(store, key) -> value`: the opaque value
 // stored by setValue, shared rather than copied. An absent or expired key is an
 // error (there is no empty value of an unknown type to return); check kv.has
 // first when absence is expected.
-func (r *registry) getValueFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) getValueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("kv.getValue expects 2 arguments (store, key), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.getValue expects 2 arguments (store, key), got %d", len(args))
 	}
 	s, err := r.resolve("kv.getValue", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.getValue", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	e, ok := live(s, key, time.Now())
 	s.mu.Unlock()
 	switch {
 	case !ok:
-		return interpreter.Null(), fmt.Errorf("kv.getValue: no value at %q (absent or expired); check with kv.has", key)
+		return runtime.Null(), fmt.Errorf("kv.getValue: no value at %q (absent or expired); check with kv.has", key)
 	case e.obj == nil:
-		return interpreter.Null(), fmt.Errorf("kv.getValue: %q holds a string; read it with kv.get", key)
+		return runtime.Null(), fmt.Errorf("kv.getValue: %q holds a string; read it with kv.get", key)
 	}
 	return *e.obj, nil
 }
 
 // hasFn implements `kv.has(store, key) -> bool`: whether the key is present and
 // unexpired (so "" stored is distinguishable from absent).
-func (r *registry) hasFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) hasFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("kv.has expects 2 arguments (store, key), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.has expects 2 arguments (store, key), got %d", len(args))
 	}
 	s, err := r.resolve("kv.has", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.has", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := live(s, key, time.Now())
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }
 
 // keysFn implements `kv.keys(store[, prefix]) -> list of string`: the unexpired
 // keys (those starting with prefix, when given), sorted, so a program can sweep
 // keys whose owner it no longer knows. A snapshot taken under the store's lock.
-func (r *registry) keysFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) keysFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 && len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("kv.keys expects 1 or 2 arguments (store[, prefix]), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.keys expects 1 or 2 arguments (store[, prefix]), got %d", len(args))
 	}
 	s, err := r.resolve("kv.keys", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	prefix := ""
 	if len(args) == 2 {
 		if prefix, err = stringArg("kv.keys", "prefix", args[1]); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	}
 	now := time.Now()
@@ -717,69 +717,69 @@ func (r *registry) keysFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 	}
 	s.mu.Unlock()
 	sort.Strings(keys)
-	out := make([]interpreter.Value, len(keys))
+	out := make([]runtime.Value, len(keys))
 	for i, k := range keys {
-		out[i] = interpreter.StringVal(k)
+		out[i] = runtime.StringVal(k)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // deleteFn implements `kv.delete(store, key) -> bool`: remove the key; returns
 // whether it existed (and was unexpired).
-func (r *registry) deleteFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) deleteFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("kv.delete expects 2 arguments (store, key), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.delete expects 2 arguments (store, key), got %d", len(args))
 	}
 	s, err := r.resolve("kv.delete", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.delete", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	_, ok := live(s, key, time.Now())
 	if ok {
 		if err := s.deleteLocked(key); err != nil {
-			return interpreter.Null(), fmt.Errorf("kv.delete: %w", err)
+			return runtime.Null(), fmt.Errorf("kv.delete: %w", err)
 		}
 	}
-	return interpreter.BoolVal(ok), nil
+	return runtime.BoolVal(ok), nil
 }
 
 // touchFn implements `kv.touch(store, key, ttl) -> bool`: re-arm the key's expiry
 // without changing its value; returns whether it existed.
-func (r *registry) touchFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) touchFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("kv.touch expects 3 arguments (store, key, ttl), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.touch expects 3 arguments (store, key, ttl), got %d", len(args))
 	}
 	s, err := r.resolve("kv.touch", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.touch", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ttl, err := ttlArg("kv.touch", args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	now := time.Now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	e, ok := live(s, key, now)
 	if !ok {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	e.expires = expiryFor(ttl, now)
 	s.maybeSweepLocked(now)
 	if err := s.putLocked(key, e); err != nil {
-		return interpreter.Null(), fmt.Errorf("kv.touch: %w", err)
+		return runtime.Null(), fmt.Errorf("kv.touch: %w", err)
 	}
-	return interpreter.BoolVal(true), nil
+	return runtime.BoolVal(true), nil
 }
 
 // incrFn implements `kv.incr(store, key, delta) -> int`: atomically add delta to
@@ -790,21 +790,21 @@ func (r *registry) touchFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (
 // delta decrements (there is no separate `decr` - one signed verb). Unlike
 // memcached's DECR it does NOT floor at 0; a counter may go negative. A
 // non-numeric stored value errors.
-func (r *registry) incrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) incrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("kv.incr expects 3 arguments (store, key, delta), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.incr expects 3 arguments (store, key, delta), got %d", len(args))
 	}
 	s, err := r.resolve("kv.incr", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	key, err := stringArg("kv.incr", "key", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	delta, err := intArg("kv.incr", "delta", args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	now := time.Now()
 	s.mu.Lock()
@@ -814,37 +814,37 @@ func (r *registry) incrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 		e = entry{value: "0"}
 	}
 	if e.obj != nil {
-		return interpreter.Null(), fmt.Errorf("kv.incr: value at %q is a %s, not a number", key, objectType(*e.obj))
+		return runtime.Null(), fmt.Errorf("kv.incr: value at %q is a %s, not a number", key, objectType(*e.obj))
 	}
 	cur, perr := strconv.ParseInt(e.value, 10, 64)
 	if perr != nil {
-		return interpreter.Null(), fmt.Errorf("kv.incr: value at %q is not a number", key)
+		return runtime.Null(), fmt.Errorf("kv.incr: value at %q is not a number", key)
 	}
 	// Reject int64 overflow rather than wrapping silently - Jennifer's integer
 	// arithmetic errors on overflow, and kv.incr must match that stance.
 	if (delta > 0 && cur > math.MaxInt64-delta) || (delta < 0 && cur < math.MinInt64-delta) {
-		return interpreter.Null(), fmt.Errorf("kv.incr: %q overflows int64", key)
+		return runtime.Null(), fmt.Errorf("kv.incr: %q overflows int64", key)
 	}
 	cur += delta
 	e.value = strconv.FormatInt(cur, 10)
 	s.maybeSweepLocked(now)
 	if err := s.putLocked(key, e); err != nil {
-		return interpreter.Null(), fmt.Errorf("kv.incr: %w", err)
+		return runtime.Null(), fmt.Errorf("kv.incr: %w", err)
 	}
-	return interpreter.IntVal(cur), nil
+	return runtime.IntVal(cur), nil
 }
 
 // closeFn implements `kv.close(store)`: drop the store and free its handle.
 // Idempotent (closing an already-closed handle is a no-op, M29.46).
-func (r *registry) closeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (r *registry) closeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("kv.close expects 1 argument (store), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("kv.close expects 1 argument (store), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindStruct || args[0].StructNS() != LibraryName || args[0].StructName() != "Store" {
-		return interpreter.Null(), fmt.Errorf("kv.close: argument must be a kv.Store, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindStruct || args[0].StructNS() != LibraryName || args[0].StructName() != "Store" {
+		return runtime.Null(), fmt.Errorf("kv.close: argument must be a kv.Store, got %s", args[0].Kind)
 	}
 	for _, f := range args[0].Fields() {
-		if f.Name == "id" && f.Value.Kind == interpreter.KindInt {
+		if f.Name == "id" && f.Value.Kind == runtime.KindInt {
 			r.mu.Lock()
 			if s, ok := r.stores[f.Value.Int()]; ok {
 				delete(r.stores, f.Value.Int())
@@ -856,5 +856,5 @@ func (r *registry) closeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (
 			r.mu.Unlock()
 		}
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

@@ -7,14 +7,14 @@ import (
 	"math"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // call invokes a registered math builtin by name with float/int arguments,
 // returning the value or failing the test on error.
-func callOK(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) interpreter.Value {
+func callOK(t *testing.T, fn runtime.Builtin, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -22,15 +22,15 @@ func callOK(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) int
 }
 
 // callErr asserts that a builtin rejects its arguments.
-func callErr(t *testing.T, fn interpreter.Builtin, args ...interpreter.Value) {
+func callErr(t *testing.T, fn runtime.Builtin, args ...runtime.Value) {
 	t.Helper()
-	if _, err := fn(interpreter.BuiltinCtx{}, args); err == nil {
+	if _, err := fn(runtime.BuiltinCtx{}, args); err == nil {
 		t.Fatalf("expected an error, got none")
 	}
 }
 
-func f(x float64) interpreter.Value { return interpreter.FloatVal(x) }
-func i(n int64) interpreter.Value   { return interpreter.IntVal(n) }
+func f(x float64) runtime.Value { return runtime.FloatVal(x) }
+func i(n int64) runtime.Value   { return runtime.IntVal(n) }
 
 func closeTo(got, want, tol float64) bool { return math.Abs(got-want) <= tol }
 
@@ -74,16 +74,16 @@ func TestElementaryValues(t *testing.T) {
 
 // TestSignTrunc checks type-preserving sign and toward-zero trunc.
 func TestSignTrunc(t *testing.T) {
-	if v := callOK(t, signFn, i(-5)); v.Kind != interpreter.KindInt || v.Int() != -1 {
+	if v := callOK(t, signFn, i(-5)); v.Kind != runtime.KindInt || v.Int() != -1 {
 		t.Errorf("sign(-5) = %v, want int -1", v)
 	}
-	if v := callOK(t, signFn, f(3.2)); v.Kind != interpreter.KindFloat || v.Float() != 1 {
+	if v := callOK(t, signFn, f(3.2)); v.Kind != runtime.KindFloat || v.Float() != 1 {
 		t.Errorf("sign(3.2) = %v, want float 1", v)
 	}
-	if v := callOK(t, signFn, f(0)); v.Kind != interpreter.KindFloat || v.Float() != 0 {
+	if v := callOK(t, signFn, f(0)); v.Kind != runtime.KindFloat || v.Float() != 0 {
 		t.Errorf("sign(0.0) = %v, want float 0", v)
 	}
-	if v := callOK(t, truncFn, f(-2.7)); v.Kind != interpreter.KindInt || v.Int() != -2 {
+	if v := callOK(t, truncFn, f(-2.7)); v.Kind != runtime.KindInt || v.Int() != -2 {
 		t.Errorf("trunc(-2.7) = %v, want int -2", v)
 	}
 	if v := callOK(t, truncFn, f(2.7)); v.Int() != 2 {

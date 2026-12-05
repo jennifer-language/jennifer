@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LGPL-3.0-only
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
-package interpreter
+package runtime
 
 import (
 	"math"
@@ -15,28 +15,28 @@ import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// valueCellBytes is the in-memory size of one Value cell. A compound's backing
+// ValueCellBytes is the in-memory size of one Value cell. A compound's backing
 // is a slice of these (a list's elements, a map's entries, a struct's fields),
 // so the cell size dominates the heap cost of a copied collection - a `list of
-// int` is len*valueCellBytes of slice, not len*8. Used by shallowValueBytes for
+// int` is len*ValueCellBytes of slice, not len*8. Used by ShallowValueBytes for
 // the recursion memory guard.
-const valueCellBytes = int64(unsafe.Sizeof(Value{}))
+const ValueCellBytes = int64(unsafe.Sizeof(Value{}))
 
-// shallowValueBytes estimates the heap a copy of v holds in its own immediate
+// ShallowValueBytes estimates the heap a copy of v holds in its own immediate
 // backing, without recursing into nested containers. Deliberately crude and
 // O(1): it captures the dominant cost (a big flat list / map / struct, or a long
 // string / bytes) and undercounts nested backing, which only ever makes the
 // recursion memory guard more conservative (it never over-reports, so a legal
 // program is never falsely stopped). Scalars hold no separate backing and report
 // zero.
-func shallowValueBytes(v Value) int64 {
+func ShallowValueBytes(v Value) int64 {
 	switch v.Kind {
 	case KindList:
-		return valueCellBytes * int64(len(v.List()))
+		return ValueCellBytes * int64(len(v.List()))
 	case KindMap:
-		return valueCellBytes * 2 * int64(len(v.Map()))
+		return ValueCellBytes * 2 * int64(len(v.Map()))
 	case KindStruct, KindEnum:
-		return valueCellBytes * int64(len(v.Fields()))
+		return ValueCellBytes * int64(len(v.Fields()))
 	case KindString:
 		return int64(len(v.Str()))
 	case KindBytes:
@@ -182,6 +182,14 @@ type TaskState struct {
 	waiters waitSet
 }
 
+// MarkObserved flips the Observed flag, so the exit-time loud-fail scan skips
+// the task (task.wait, task.discard). A nil state is a no-op.
+func (s *TaskState) MarkObserved() {
+	if s != nil {
+		s.Observed.Store(true)
+	}
+}
+
 // RequestCancel sets Cancelled and wakes every builtin waiting on CancelSignal.
 // Idempotent; safe from any goroutine.
 func (s *TaskState) RequestCancel() {
@@ -220,7 +228,7 @@ func (s *TaskState) CancelSignal() <-chan struct{} {
 // ErrTaskCancelled returns the catchable "task cancelled" error a blocking
 // builtin raises when its task is cancelled - the same message the loop
 // checkpoint raises.
-func ErrTaskCancelled() error { return &runtimeError{Kind: "cancelled", Msg: "task cancelled"} }
+func ErrTaskCancelled() error { return &RuntimeError{Kind: "cancelled", Msg: "task cancelled"} }
 
 // ChannelState is the payload of a Value of kind KindChannel: a CSP channel
 // carrying copies of values between goroutines. The pointer is shared by every
@@ -280,16 +288,16 @@ func (c *ChannelState) CloseOnce() bool {
 	}
 	close(c.done)
 	if c.pending.Load() == 0 {
-		c.markQuiet()
+		c.MarkQuiet()
 	}
 	c.waiters.notify()
 	return true
 }
 
-// markQuiet closes quiet, once, and wakes the channel.select callers: a
+// MarkQuiet closes quiet, once, and wakes the channel.select callers: a
 // closed channel reads as ready only once it is quiet, so a select that polled
 // it before (closed, a send still in flight) must poll again.
-func (c *ChannelState) markQuiet() {
+func (c *ChannelState) MarkQuiet() {
 	c.quietOnce.Do(func() {
 		close(c.quiet)
 		c.waiters.notify()
@@ -346,14 +354,15 @@ type Value struct {
 	// rewritten never exposes one payload as another.
 	tag uint8
 
-	// nest is an unexported cache for a list, map, struct or enum: its exact
-	// nesting height (nesting.go), stored by the literal that built it so the
+	// Nest is the evaluator's cache for a list, map, struct or enum: its exact
+	// nesting height (interpreter/nesting.go), stored by the literal that built it so the
 	// next literal or write that embeds it checks the nesting cap in O(1)
 	// instead of walking it. 0 means "not known": a write into the value
 	// clears it on every container along the path, and so does a builtin's
 	// result (a library may derive it from an argument), so the cache is never
-	// stale.
-	nest uint16
+	// stale. Exported only because the evaluator sits in another package; a
+	// library leaves it alone.
+	Nest uint16
 
 	// strRunes is an unexported acceleration cache for KindString: the number
 	// of runes (code points) in the string. A string is immutable, so the count
@@ -408,9 +417,9 @@ func CompareNumeric(a, b Value) int {
 		}
 		return 0
 	case a.Kind == KindInt && b.Kind == KindFloat:
-		return compareIntFloat(a.Int(), b.Float())
+		return CompareIntFloat(a.Int(), b.Float())
 	case a.Kind == KindFloat && b.Kind == KindInt:
-		return -compareIntFloat(b.Int(), a.Float())
+		return -CompareIntFloat(b.Int(), a.Float())
 	}
 	af, _ := a.AsFloat()
 	bf, _ := b.AsFloat()
@@ -423,13 +432,13 @@ func CompareNumeric(a, b Value) int {
 	return 0
 }
 
-// mapKeyEncode returns a canonical string encoding for a hashable map key, plus
+// MapKeyEncode returns a canonical string encoding for a hashable map key, plus
 // ok. It mirrors Value.Equal exactly, so distinct keys never collide and two
 // keys that compare == encode alike (including an int and an integer-valued
 // float). Encodes string / int / bool / null / float; every compound kind, and
 // a func / task / channel handle, returns ok=false and falls back to the linear
 // scan Value.Equal drives.
-func mapKeyEncode(v Value) (string, bool) {
+func MapKeyEncode(v Value) (string, bool) {
 	switch v.Kind {
 	case KindString:
 		return "s" + v.Str(), true
@@ -443,7 +452,7 @@ func mapKeyEncode(v Value) (string, bool) {
 		// Encode an integer-valued, in-int64-range float like the equal int, so a
 		// float key hashes the same as an int key it compares == to (1.0 and 1) -
 		// keeping the index consistent with Value.Equal's exact cross-kind numeric
-		// equality (compareIntFloat). This also normalises -0.0 to 0. Any other
+		// equality (CompareIntFloat). This also normalises -0.0 to 0. Any other
 		// float encodes its bit pattern.
 		if f >= -9223372036854775808.0 && f < 9223372036854775808.0 {
 			if tf := int64(f); float64(tf) == f {
@@ -462,12 +471,12 @@ func mapKeyEncode(v Value) (string, bool) {
 	return "", false
 }
 
-// mapIndexUsable reports whether the key index is a complete, position-accurate index
+// MapIndexUsable reports whether the key index is a complete, position-accurate index
 // of Map. A length mismatch (stale after a slice-only mutation, a duplicate-key
 // literal, or a non-hashable key that was never indexed) means "do not trust
 // it" - the caller linear-scans instead, which is always correct.
-func (v Value) mapIndexUsable() bool {
-	idx := v.mapIndex()
+func (v Value) MapIndexUsable() bool {
+	idx := v.MapIndex()
 	return idx != nil && len(idx) == v.sn && v.sliceTag() == sliceMap
 }
 
@@ -475,7 +484,7 @@ func (v Value) mapIndexUsable() bool {
 // when any key is non-hashable or two keys collide (a duplicate-key literal) -
 // either way the map keeps linear-scanning. O(n).
 func (v *Value) buildMapIndex() {
-	v.setMapIndex(computeMapIndex(v.Map()))
+	v.SetMapIndex(computeMapIndex(v.Map()))
 }
 
 // computeMapIndex returns the key index of entries, or nil when a key is
@@ -483,7 +492,7 @@ func (v *Value) buildMapIndex() {
 func computeMapIndex(entries []MapEntry) map[string]int {
 	idx := make(map[string]int, len(entries))
 	for i := range entries {
-		enc, ok := mapKeyEncode(entries[i].Key)
+		enc, ok := MapKeyEncode(entries[i].Key)
 		if !ok {
 			return nil
 		}
@@ -503,8 +512,8 @@ func (v Value) LookupKey(key Value) int {
 	if v.Kind != KindMap {
 		return -1
 	}
-	if enc, hashable := mapKeyEncode(key); hashable && v.mapIndexUsable() {
-		if pos, ok := v.mapIndex()[enc]; ok {
+	if enc, hashable := MapKeyEncode(key); hashable && v.MapIndexUsable() {
+		if pos, ok := v.MapIndex()[enc]; ok {
 			return pos
 		}
 		return -1
@@ -526,13 +535,13 @@ func (v *Value) UpsertKey(key, val Value) {
 	if v.Kind != KindMap {
 		return
 	}
-	v.nest = 0
-	if enc, hashable := mapKeyEncode(key); hashable {
-		if !v.mapIndexUsable() {
+	v.Nest = 0
+	if enc, hashable := MapKeyEncode(key); hashable {
+		if !v.MapIndexUsable() {
 			v.buildMapIndex()
 		}
-		if v.mapIndexUsable() {
-			idx := v.mapIndex()
+		if v.MapIndexUsable() {
+			idx := v.MapIndex()
 			if pos, ok := idx[enc]; ok {
 				v.Map()[pos].Value = val
 				return
@@ -550,13 +559,13 @@ func (v *Value) UpsertKey(key, val Value) {
 		}
 	}
 	v.SetMap(append(v.Map(), MapEntry{Key: key, Value: val}))
-	v.setMapIndex(nil)
+	v.SetMapIndex(nil)
 }
 
 // DropMapIndex clears the hash index of a KindMap Value: positions became
 // stale (e.g. after an entry was removed), so the next indexed op rebuilds it
 // or falls back to the linear scan.
-func (v *Value) DropMapIndex() { v.setMapIndex(nil) }
+func (v *Value) DropMapIndex() { v.SetMapIndex(nil) }
 
 // BuildMapIndex builds the hash index of a KindMap Value so later LookupKey
 // calls are O(1). Exported for a library that constructs a map once and then
@@ -587,13 +596,13 @@ func IntVal(n int64) Value { return Value{Kind: KindInt, word: uint64(n)} }
 func FloatVal(f float64) Value { return Value{Kind: KindFloat, word: math.Float64bits(f)} }
 
 func StringVal(s string) Value {
-	return stringValRunes(s, utf8.RuneCountInString(s))
+	return StringValRunes(s, utf8.RuneCountInString(s))
 }
 
-// stringValRunes is StringVal for a string whose rune count n the caller
+// StringValRunes is StringVal for a string whose rune count n the caller
 // already knows (a slice of a counted string, a concatenation of two), so
 // building it costs no O(len) recount.
-func stringValRunes(s string, n int) Value {
+func StringValRunes(s string, n int) Value {
 	if n > math.MaxInt32 {
 		n = 0 // beyond the cache's range: runeLen counts on use
 	}
@@ -617,6 +626,10 @@ func (v Value) runeLen() int {
 // byte (ASCII, or an invalid byte counted as one rune), so rune offsets equal
 // byte offsets.
 func (v Value) RuneLen() int { return v.runeLen() }
+
+// RuneCountCached reports whether a string value carries its rune count (set
+// by StringVal), so len and slicing are O(1). For tests.
+func (v Value) RuneCountCached() bool { return v.strRunes != 0 }
 
 func BoolVal(b bool) Value {
 	v := Value{Kind: KindBool}
@@ -659,7 +672,7 @@ func FuncVal(m *parser.MethodDef) Value {
 
 // FuncValIn is FuncVal with the interpreter that defined m (its home context:
 // a func value called from another interpreter dispatches back there).
-func FuncValIn(m *parser.MethodDef, home *Interpreter) Value {
+func FuncValIn(m *parser.MethodDef, home Host) Value {
 	v := Value{Kind: KindFunc, tag: refFunc << 4}
 	if m != nil || home != nil {
 		v.ref = unsafe.Pointer(&funcRef{fn: m, home: home})
@@ -778,8 +791,8 @@ type ObjectDisplayer func(inner Value) string
 // lookup (possibly from spawn goroutines) race-free.
 var objectDisplayers sync.Map
 
-// registerObjectDisplayer records the renderer for an opaque object type.
-func registerObjectDisplayer(ns, name string, d ObjectDisplayer) {
+// RegisterObjectDisplayer records the renderer for an opaque object type.
+func RegisterObjectDisplayer(ns, name string, d ObjectDisplayer) {
 	if d != nil {
 		objectDisplayers.Store(ns+"."+name, d)
 	}
@@ -827,7 +840,7 @@ func GenericMapVal(entries []MapEntry) Value {
 func TaskVal(elemT parser.Type, state *TaskState) Value {
 	t := elemT
 	state.ElemTyp.Store(&t)
-	return wrapTask(state)
+	return TaskHandleVal(state)
 }
 
 // ChannelVal wraps a ChannelState in a Value of kind KindChannel. The state
@@ -893,7 +906,7 @@ func deepCopyInto(dst, src *Value) {
 		dst.SetList(out)
 		dst.ref = src.ref // the element type is shared
 		dst.setRefTag(src.refTag())
-		dst.nest = src.nest
+		dst.Nest = src.Nest
 	case KindMap:
 		in := src.Map()
 		out := make([]MapEntry, len(in))
@@ -903,7 +916,7 @@ func deepCopyInto(dst, src *Value) {
 		}
 		dst.Kind = KindMap
 		dst.SetMap(out)
-		dst.nest = src.nest
+		dst.Nest = src.Nest
 		// A deep copy owns a fresh backing, so give it a fresh index rather
 		// than sharing the source's (which the length stamp would reject
 		// anyway once the copies diverge). One descriptor carries it and the
@@ -944,7 +957,7 @@ func deepCopyInto(dst, src *Value) {
 			deepCopyInto(&out[i].Value, &src.Fields()[i].Value)
 		}
 		dst.Kind = src.Kind
-		dst.nest = src.nest
+		dst.Nest = src.Nest
 		dst.ref = src.ref // the interned identity is shared
 		dst.setRefTag(src.refTag())
 		dst.SetFields(out)
@@ -1013,16 +1026,16 @@ func ZeroFor(t parser.Type) Value {
 // Display formats the value the way `printf` should render it.
 func (v Value) Display() string {
 	var b strings.Builder
-	v.display(&b, false)
+	v.DisplayTo(&b, false)
 	return b.String()
 }
 
-// display writes v's representation into b. One shared builder is threaded
+// DisplayTo writes v's representation into b. One shared builder is threaded
 // through the whole tree, so a leaf is written once - not re-materialised and
 // re-copied at every enclosing level (the old Display-returns-a-string-per-child
 // shape was O(depth x size)). `quoted` quotes a string value (the element form,
 // so `[1, "2", 3]` is unambiguous); container children always recurse quoted.
-func (v Value) display(b *strings.Builder, quoted bool) {
+func (v Value) DisplayTo(b *strings.Builder, quoted bool) {
 	switch v.Kind {
 	case KindNull:
 		b.WriteString("null")
@@ -1048,7 +1061,7 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			v.List()[i].display(b, true)
+			v.List()[i].DisplayTo(b, true)
 		}
 		b.WriteByte(']')
 	case KindMap:
@@ -1057,9 +1070,9 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 			if i > 0 {
 				b.WriteString(", ")
 			}
-			v.Map()[i].Key.display(b, true)
+			v.Map()[i].Key.DisplayTo(b, true)
 			b.WriteString(": ")
-			v.Map()[i].Value.display(b, true)
+			v.Map()[i].Value.DisplayTo(b, true)
 		}
 		b.WriteByte('}')
 	case KindBytes:
@@ -1082,9 +1095,9 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 		// printed value reads as the source code the user would write
 		// to reproduce it. `Name{field: value, ...}` for non-empty
 		// fields; `Name{}` for empty.
-		// matchPayloadNS is an internal tag on a match-bound variant payload; it
+		// MatchPayloadNS is an internal tag on a match-bound variant payload; it
 		// is not a user-visible namespace, so render just `Variant{...}`.
-		if v.StructNS() != "" && v.StructNS() != matchPayloadNS {
+		if v.StructNS() != "" && v.StructNS() != MatchPayloadNS {
 			b.WriteString(v.StructNS())
 			b.WriteByte('.')
 		}
@@ -1096,7 +1109,7 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 			}
 			b.WriteString(v.Fields()[i].Name)
 			b.WriteString(": ")
-			v.Fields()[i].Value.display(b, true)
+			v.Fields()[i].Value.DisplayTo(b, true)
 		}
 		b.WriteByte('}')
 	case KindEnum:
@@ -1118,7 +1131,7 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 				}
 				b.WriteString(v.Fields()[i].Name)
 				b.WriteString(": ")
-				v.Fields()[i].Value.display(b, true)
+				v.Fields()[i].Value.DisplayTo(b, true)
 			}
 			b.WriteByte('}')
 		}
@@ -1186,12 +1199,12 @@ func (v Value) display(b *strings.Builder, quoted bool) {
 // parser.Type. For lists and maps the inner types are compared too -
 // `list of int` does not accept a value built as `list of string`. Empty
 // containers with the right shape pass.
-// shallowType is the type of v as far as v itself records it: the kind, a
+// ShallowType is the type of v as far as v itself records it: the kind, a
 // struct's or enum's identity, and the element / key / value types a
 // collection carries (nil, which matches any, when it carries none). It types a
 // binding that has no declared type of its own: the variable of a for-each over
 // an untyped collection, the catch variable of a value that is not an Error.
-func shallowType(v Value) parser.Type {
+func ShallowType(v Value) parser.Type {
 	switch v.Kind {
 	case KindInt:
 		return parser.PrimitiveType(parser.TypeInt)
@@ -1337,8 +1350,8 @@ func (v Value) AsFloat() (float64, bool) {
 	return 0, false
 }
 
-// isNumeric reports whether v is an int or float.
-func (v Value) isNumeric() bool {
+// IsNumeric reports whether v is an int or float.
+func (v Value) IsNumeric() bool {
 	return v.Kind == KindInt || v.Kind == KindFloat
 }
 
@@ -1471,7 +1484,7 @@ func (v Value) Equal(o Value) bool {
 			oIdx := make(map[string]int, len(o.Map()))
 			indexable := true
 			for i := range o.Map() {
-				enc, ok := mapKeyEncode(o.Map()[i].Key)
+				enc, ok := MapKeyEncode(o.Map()[i].Key)
 				if !ok {
 					indexable = false
 					break
@@ -1485,7 +1498,7 @@ func (v Value) Equal(o Value) bool {
 			if indexable {
 				seen := make([]bool, len(o.Map()))
 				for _, a := range v.Map() {
-					enc, ok := mapKeyEncode(a.Key)
+					enc, ok := MapKeyEncode(a.Key)
 					if !ok {
 						// A non-hashable (compound) key cannot equal any of
 						// o's hashable scalar keys.
@@ -1519,10 +1532,10 @@ func (v Value) Equal(o Value) bool {
 	// (the old path) loses precision above 2^53, so e.g.
 	// 9007199254740993 == 9007199254740992.0 wrongly reported true.
 	if v.Kind == KindInt && o.Kind == KindFloat {
-		return compareIntFloat(v.Int(), o.Float()) == 0
+		return CompareIntFloat(v.Int(), o.Float()) == 0
 	}
 	if v.Kind == KindFloat && o.Kind == KindInt {
-		return compareIntFloat(o.Int(), v.Float()) == 0
+		return CompareIntFloat(o.Int(), v.Float()) == 0
 	}
 	return false
 }
@@ -1530,7 +1543,7 @@ func (v Value) Equal(o Value) bool {
 // isNaN reports whether f is a NaN, without importing "math" (kept out of this
 // file for TinyGo binary size, like the overflow helpers). NaN is the only value
 // that is not equal to itself.
-func isNaN(f float64) bool { return f != f }
+func IsNaN(f float64) bool { return f != f }
 
 // mapContainsEntry reports whether m holds an entry with an equal key AND an
 // equal value. Linear; only used by Equal's degenerate-map fallback.
@@ -1543,7 +1556,7 @@ func mapContainsEntry(m Value, e MapEntry) bool {
 	return false
 }
 
-// compareIntFloat returns the sign of (n - f) exactly: -1 if n < f, 0 if equal,
+// CompareIntFloat returns the sign of (n - f) exactly: -1 if n < f, 0 if equal,
 // +1 if n > f. It avoids converting n to float64 (lossy above 2^53).
 //
 // NaN is unordered: it is never equal to, less than, or greater than any integer.
@@ -1552,8 +1565,8 @@ func mapContainsEntry(m Value, e MapEntry) bool {
 // NaN), and evalComparison pre-checks NaN before the ordering path. The guard here
 // is what makes that safe - without it, `int64(NaN)` truncates (to MinInt64 on
 // amd64) and a NaN would compare as an ordinary integer.
-func compareIntFloat(n int64, f float64) int {
-	if isNaN(f) {
+func CompareIntFloat(n int64, f float64) int {
+	if IsNaN(f) {
 		return 1 // "not equal / unordered"; ordering callers pre-check NaN
 	}
 	// f beyond the int64 range decides by magnitude alone.
@@ -1584,12 +1597,12 @@ func compareIntFloat(n int64, f float64) int {
 	return 0
 }
 
-// valueTypeLabel names v's type the way a declaration would spell it: the
+// TypeLabel names v's type the way a declaration would spell it: the
 // struct, enum or opaque-object name (namespaced when it comes from a library or
 // module), `list of T` / `map of K to V` when the element types are recorded,
 // else the bare kind. Used by the allocation report and by type-mismatch
 // messages, where the kind alone (`got enum`) does not say which enum.
-func valueTypeLabel(v Value) string {
+func TypeLabel(v Value) string {
 	switch v.Kind {
 	case KindStruct, KindEnum, KindObject:
 		if v.StructNS() != "" {

@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // getNode walks a decoded tree by JSON Pointer, failing the test on any error.
@@ -24,35 +24,35 @@ func getNode(t *testing.T, tree node, ptr string) node {
 
 // get is getNode rendered as an interpreter Value (scalars as themselves,
 // containers as a list / map), so assertions read like language-level shapes.
-func get(t *testing.T, tree node, ptr string) interpreter.Value {
+func get(t *testing.T, tree node, ptr string) runtime.Value {
 	t.Helper()
 	return toValue(getNode(t, tree, ptr))
 }
 
-func toValue(n node) interpreter.Value {
+func toValue(n node) runtime.Value {
 	switch n.Kind() {
 	case doctree.KindList:
-		out := make([]interpreter.Value, n.Len())
+		out := make([]runtime.Value, n.Len())
 		for i, e := range n.Elems() {
 			out[i] = toValue(e)
 		}
 		return listVal(out)
 	case doctree.KindMap:
-		entries := make([]interpreter.MapEntry, n.Len())
+		entries := make([]runtime.MapEntry, n.Len())
 		for i, e := range n.Elems() {
-			entries[i] = interpreter.MapEntry{Key: interpreter.StringVal(n.Key(i)), Value: toValue(e)}
+			entries[i] = runtime.MapEntry{Key: runtime.StringVal(n.Key(i)), Value: toValue(e)}
 		}
 		return mapVal(entries)
 	}
 	return n.ScalarValue()
 }
 
-func listVal(elems []interpreter.Value) interpreter.Value {
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeNull), elems)
+func listVal(elems []runtime.Value) runtime.Value {
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeNull), elems)
 }
 
-func mapVal(entries []interpreter.MapEntry) interpreter.Value {
-	return interpreter.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeNull), entries)
+func mapVal(entries []runtime.MapEntry) runtime.Value {
+	return runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeNull), entries)
 }
 
 func TestDecodeScalars(t *testing.T) {
@@ -76,13 +76,13 @@ no = false
 	if err != nil {
 		t.Fatalf("decode: %v", err)
 	}
-	if v := get(t, tree, "/title"); v.Kind != interpreter.KindString || v.Str() != "Jennifer" {
+	if v := get(t, tree, "/title"); v.Kind != runtime.KindString || v.Str() != "Jennifer" {
 		t.Errorf("title = %+v", v)
 	}
 	if v := get(t, tree, "/literal"); v.Str() != `C:\temp` {
 		t.Errorf("literal = %q", v.Str())
 	}
-	if v := get(t, tree, "/count"); v.Kind != interpreter.KindInt || v.Int() != 42 {
+	if v := get(t, tree, "/count"); v.Kind != runtime.KindInt || v.Int() != 42 {
 		t.Errorf("count = %+v", v)
 	}
 	if v := get(t, tree, "/hex"); v.Int() != 255 {
@@ -100,13 +100,13 @@ no = false
 	if v := get(t, tree, "/big"); v.Int() != 1000000 {
 		t.Errorf("big = %+v", v)
 	}
-	if v := get(t, tree, "/ratio"); v.Kind != interpreter.KindFloat || v.Float() != 3.14 {
+	if v := get(t, tree, "/ratio"); v.Kind != runtime.KindFloat || v.Float() != 3.14 {
 		t.Errorf("ratio = %+v", v)
 	}
-	if v := get(t, tree, "/sci"); v.Kind != interpreter.KindFloat || v.Float() != 1000 {
+	if v := get(t, tree, "/sci"); v.Kind != runtime.KindFloat || v.Float() != 1000 {
 		t.Errorf("sci = %+v", v)
 	}
-	if v := get(t, tree, "/yes"); v.Kind != interpreter.KindBool || !v.Bool() {
+	if v := get(t, tree, "/yes"); v.Kind != runtime.KindBool || !v.Bool() {
 		t.Errorf("yes = %+v", v)
 	}
 }
@@ -279,11 +279,11 @@ name = "banana"
 }
 
 func TestEncodeFloatSpecials(t *testing.T) {
-	tree := mapVal([]interpreter.MapEntry{
-		{Key: interpreter.StringVal("whole"), Value: interpreter.FloatVal(2)},
-		{Key: interpreter.StringVal("pinf"), Value: interpreter.FloatVal(inf(false))},
-		{Key: interpreter.StringVal("ninf"), Value: interpreter.FloatVal(inf(true))},
-		{Key: interpreter.StringVal("bad"), Value: interpreter.FloatVal(nan())},
+	tree := mapVal([]runtime.MapEntry{
+		{Key: runtime.StringVal("whole"), Value: runtime.FloatVal(2)},
+		{Key: runtime.StringVal("pinf"), Value: runtime.FloatVal(inf(false))},
+		{Key: runtime.StringVal("ninf"), Value: runtime.FloatVal(inf(true))},
+		{Key: runtime.StringVal("bad"), Value: runtime.FloatVal(nan())},
 	})
 	out, err := encodeToml(tree, false)
 	if err != nil {
@@ -297,14 +297,14 @@ func TestEncodeFloatSpecials(t *testing.T) {
 }
 
 func TestEncodeRejectsNullAndNonTableRoot(t *testing.T) {
-	if _, err := encodeToml(interpreter.Null(), false); err == nil {
+	if _, err := encodeToml(runtime.Null(), false); err == nil {
 		t.Error("expected error encoding a null root")
 	}
 	if _, err := encodeToml(listVal(nil), false); err == nil {
 		t.Error("expected error encoding a list root")
 	}
-	withNull := mapVal([]interpreter.MapEntry{
-		{Key: interpreter.StringVal("x"), Value: interpreter.Null()},
+	withNull := mapVal([]runtime.MapEntry{
+		{Key: runtime.StringVal("x"), Value: runtime.Null()},
 	})
 	if _, err := encodeToml(withNull, false); err == nil {
 		t.Error("expected error encoding a null value")
@@ -449,6 +449,39 @@ net = { ip = "2.2.2.2" }
 	}
 }
 
+// An element index in a state key must end before the next segment's length
+// digits: `x[3]."c8:abcdefgh"` and `x[31].c.abcdefgh` once encoded alike, and
+// these valid documents were refused.
+func TestDecodeArrayOfTablesIndexKeysDistinct(t *testing.T) {
+	aot := func(under3, under31 string) string {
+		var sb strings.Builder
+		for i := 0; i < 32; i++ {
+			sb.WriteString("[[x]]\n")
+			switch i {
+			case 3:
+				sb.WriteString(under3)
+			case 31:
+				sb.WriteString(under31)
+			}
+		}
+		return sb.String()
+	}
+	docs := map[string]string{
+		"dotted key past an inline table": aot("\"c8:abcdefgh\" = {}\n", "c.abcdefgh.k = 1\n"),
+		"sub-table headers":               aot("[x.\"c8:abcdefgh\"]\n", "[x.c.abcdefgh]\nk = 1\n"),
+	}
+	for name, src := range docs {
+		tree, err := decodeToml(src)
+		if err != nil {
+			t.Errorf("%s: valid document refused: %v", name, err)
+			continue
+		}
+		if v := get(t, tree, "/x/31/c/abcdefgh/k"); v.Int() != 1 {
+			t.Errorf("%s: x[31].c.abcdefgh.k = %v", name, v)
+		}
+	}
+}
+
 // A [header] or [[header]] may not reach THROUGH a closed inline table
 // either - not just name one exactly.
 func TestDecodeHeaderThroughInlineTable(t *testing.T) {
@@ -515,11 +548,11 @@ func TestDecodeNodeBudget(t *testing.T) {
 // A plain time.Time encodes as an offset date-time (as a stored one does), not
 // as a table of its nanos / offset fields.
 func TestEncodePlainTimeAsDatetime(t *testing.T) {
-	tm := interpreter.NamespacedStructVal("time", "Time", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(0)},
-		{Name: "offset", Value: interpreter.IntVal(-28800)},
+	tm := runtime.NamespacedStructVal("time", "Time", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(0)},
+		{Name: "offset", Value: runtime.IntVal(-28800)},
 	})
-	out, err := encodeToml(mapVal([]interpreter.MapEntry{{Key: interpreter.StringVal("t"), Value: tm}}), false)
+	out, err := encodeToml(mapVal([]runtime.MapEntry{{Key: runtime.StringVal("t"), Value: tm}}), false)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,19 +22,19 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	fslib "jennifer-lang.dev/jennifer/internal/lib/fs"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-var noCtx = interpreter.BuiltinCtx{}
+var noCtx = runtime.BuiltinCtx{}
 
-func sv(s string) Value { return interpreter.StringVal(s) }
-func bv(b string) Value { return interpreter.BytesVal([]byte(b)) }
+func sv(s string) Value { return runtime.StringVal(s) }
+func bv(b string) Value { return runtime.BytesVal([]byte(b)) }
 
-func call(t *testing.T, fn func(interpreter.BuiltinCtx, []Value) (Value, error), args ...Value) Value {
+func call(t *testing.T, fn func(runtime.BuiltinCtx, []Value) (Value, error), args ...Value) Value {
 	t.Helper()
 	v, err := fn(noCtx, args)
 	if err != nil {
@@ -49,7 +49,7 @@ func field(v Value, name string) Value {
 			return f.Value
 		}
 	}
-	return interpreter.Null()
+	return runtime.Null()
 }
 
 // openFds counts this process's open descriptors.
@@ -93,15 +93,15 @@ func TestUnixStreamRoundTrip(t *testing.T) {
 		t.Errorf("address(accepted) = %q, want \"\" (an unnamed peer)", got)
 	}
 	call(t, writeBytesFn, client, bv("ping"))
-	if got := string(call(t, readNFn, server, interpreter.IntVal(4)).Bytes()); got != "ping" {
+	if got := string(call(t, readNFn, server, runtime.IntVal(4)).Bytes()); got != "ping" {
 		t.Errorf("server read %q", got)
 	}
 	call(t, writeBytesFn, server, bv("pong"))
-	if got := string(call(t, readBytesFn, client, interpreter.IntVal(10)).Bytes()); got != "pong" {
+	if got := string(call(t, readBytesFn, client, runtime.IntVal(10)).Bytes()); got != "pong" {
 		t.Errorf("client read %q", got)
 	}
 	call(t, closeFn, client)
-	if got := call(t, readBytesFn, server, interpreter.IntVal(10)).Bytes(); len(got) != 0 {
+	if got := call(t, readBytesFn, server, runtime.IntVal(10)).Bytes(); len(got) != 0 {
 		t.Errorf("read after the peer closed = %q, want empty (EOF)", got)
 	}
 	cred := call(t, peerCredFn, server)
@@ -130,7 +130,7 @@ func TestUnixAbstract(t *testing.T) {
 	c := call(t, connectFn, sv("unix:"+name))
 	s := call(t, acceptFn, l)
 	call(t, writeBytesFn, c, bv("abstract"))
-	if got := string(call(t, readNFn, s, interpreter.IntVal(8)).Bytes()); got != "abstract" {
+	if got := string(call(t, readNFn, s, runtime.IntVal(8)).Bytes()); got != "abstract" {
 		t.Errorf("read %q", got)
 	}
 	// A second listen on a live abstract name fails.
@@ -148,7 +148,7 @@ func TestUnixBadAddresses(t *testing.T) {
 	t.Cleanup(ResetForTest)
 	long := "/tmp/" + strings.Repeat("x", 103) // 108 bytes
 	cases := []struct {
-		fn   func(interpreter.BuiltinCtx, []Value) (Value, error)
+		fn   func(runtime.BuiltinCtx, []Value) (Value, error)
 		addr string
 		want string
 	}{
@@ -170,7 +170,7 @@ func TestUnixBadAddresses(t *testing.T) {
 			t.Errorf("%q: err = %v, want one containing %q", c.addr, err, c.want)
 			continue
 		}
-		var sig *interpreter.ErrorSignal
+		var sig *runtime.ErrorSignal
 		if errors.As(err, &sig) {
 			t.Errorf("%q: a bad address is a runtime error, got a thrown %v", c.addr, sig.Value)
 		}
@@ -185,7 +185,7 @@ func TestUnixBadAddresses(t *testing.T) {
 	call(t, closeFn, l)
 	// A missing socket is a NetError, not a runtime error.
 	_, err := connectFn(noCtx, []Value{sv("unix:" + filepath.Join(dir, "none"))})
-	var sig *interpreter.ErrorSignal
+	var sig *runtime.ErrorSignal
 	if !errors.As(err, &sig) || sig.Value.StructName() != "NetError" {
 		t.Errorf("connect to a missing socket: %v, want a net.NetError", err)
 	}
@@ -206,7 +206,7 @@ func TestUnixStaleSocket(t *testing.T) {
 	l := call(t, listenFn, sv("unix:"+path))
 	// A live socket is never taken over.
 	_, err = listenFn(noCtx, []Value{sv("unix:" + path)})
-	var sig *interpreter.ErrorSignal
+	var sig *runtime.ErrorSignal
 	if !errors.As(err, &sig) || !strings.Contains(err.Error(), "address already in use") {
 		t.Errorf("listen on a live socket: %v, want a NetError (address already in use)", err)
 	}
@@ -225,12 +225,12 @@ func TestUnixStaleSocket(t *testing.T) {
 
 func TestUnixDeadline(t *testing.T) {
 	_, client, _, _ := unixPair(t)
-	call(t, setReadDeadlineFn, client, interpreter.IntVal(50))
-	_, err := readBytesFn(noCtx, []Value{client, interpreter.IntVal(10)})
+	call(t, setReadDeadlineFn, client, runtime.IntVal(50))
+	_, err := readBytesFn(noCtx, []Value{client, runtime.IntVal(10)})
 	if !errHas(err, "timed out") {
 		t.Errorf("read past the deadline: %v, want a timeout", err)
 	}
-	_, err = readWithFdsFn(noCtx, []Value{client, interpreter.IntVal(10)})
+	_, err = readWithFdsFn(noCtx, []Value{client, runtime.IntVal(10)})
 	if !errHas(err, "timed out") {
 		t.Errorf("readWithFds past the deadline: %v, want a timeout", err)
 	}
@@ -313,7 +313,7 @@ func TestFdPassingRoundTrip(t *testing.T) {
 	lisFd := call(t, fdOfFn, l)
 
 	call(t, writeWithFdsFn, client, bv("three"), fdListOf(fileFd, pipeFd, lisFd))
-	got := call(t, readWithFdsFn, server, interpreter.IntVal(100))
+	got := call(t, readWithFdsFn, server, runtime.IntVal(100))
 	if string(field(got, "data").Bytes()) != "three" {
 		t.Fatalf("data = %q", field(got, "data").Bytes())
 	}
@@ -377,7 +377,7 @@ func TestFdPassedListenerAccepts(t *testing.T) {
 	l, client, server, path := unixPair(t)
 	lisFd := call(t, fdOfFn, l)
 	call(t, writeWithFdsFn, client, bv("L"), fdListOf(lisFd))
-	recv := field(call(t, readWithFdsFn, server, interpreter.IntVal(1)), "fds").List()
+	recv := field(call(t, readWithFdsFn, server, runtime.IntVal(1)), "fds").List()
 	l2 := call(t, fdToListenerFn, recv[0])
 	go func() {
 		c, err := stdnet.Dial("unix", path)
@@ -388,7 +388,7 @@ func TestFdPassedListenerAccepts(t *testing.T) {
 	}()
 	// Both handles share one socket; accept on the passed one.
 	c := call(t, acceptFn, l2)
-	if got := string(call(t, readNFn, c, interpreter.IntVal(5)).Bytes()); got != "hello" {
+	if got := string(call(t, readNFn, c, runtime.IntVal(5)).Bytes()); got != "hello" {
 		t.Errorf("read %q", got)
 	}
 	call(t, closeFn, l2)
@@ -399,7 +399,7 @@ func TestFdPassedListenerAccepts(t *testing.T) {
 }
 
 func fdListOf(vs ...Value) Value {
-	return interpreter.ListVal(parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"}, vs)
+	return runtime.ListVal(parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"}, vs)
 }
 
 func errHas(err error, sub string) bool { return err != nil && strings.Contains(err.Error(), sub) }
@@ -428,7 +428,7 @@ func TestFdsUnclaimedAreClosed(t *testing.T) {
 	base := openFds(t)
 	for range 20 {
 		call(t, writeWithFdsFn, client, bv("x"), fdListOf(vals...))
-		if got := call(t, readBytesFn, server, interpreter.IntVal(1)).Bytes(); string(got) != "x" {
+		if got := call(t, readBytesFn, server, runtime.IntVal(1)).Bytes(); string(got) != "x" {
 			t.Fatalf("read %q", got)
 		}
 	}
@@ -448,8 +448,8 @@ func TestFdsUnclaimedAreClosed(t *testing.T) {
 	if _, err := writeWithFdsFn(noCtx, []Value{client, bv(""), fdListOf(vals[0])}); err == nil {
 		t.Error("descriptors with no data were accepted")
 	}
-	call(t, setReadDeadlineFn, server, interpreter.IntVal(50))
-	if _, err := readBytesFn(noCtx, []Value{server, interpreter.IntVal(1)}); !errHas(err, "timed out") {
+	call(t, setReadDeadlineFn, server, runtime.IntVal(50))
+	if _, err := readBytesFn(noCtx, []Value{server, runtime.IntVal(1)}); !errHas(err, "timed out") {
 		t.Errorf("a refused send delivered something: %v", err)
 	}
 	if n := openFds(t); n != base {
@@ -474,7 +474,7 @@ func TestReadWithFdsTruncatedControl(t *testing.T) {
 	}
 	base := openFds(t)
 	call(t, writeWithFdsFn, client, bv("x"), fdListOf(many...))
-	_, err := readWithFdsFn(noCtx, []Value{server, interpreter.IntVal(1)})
+	_, err := readWithFdsFn(noCtx, []Value{server, runtime.IntVal(1)})
 	if err == nil || !strings.Contains(err.Error(), "descriptors it carried are closed") {
 		t.Errorf("err = %v, want a truncated / unexpected control message error", err)
 	}
@@ -484,7 +484,7 @@ func TestReadWithFdsTruncatedControl(t *testing.T) {
 	// With room for both: the credentials message is not SCM_RIGHTS, so it
 	// is refused the same way.
 	call(t, writeWithFdsFn, client, bv("y"), fdListOf(vals[0]))
-	_, err = readWithFdsFn(noCtx, []Value{server, interpreter.IntVal(1)})
+	_, err = readWithFdsFn(noCtx, []Value{server, runtime.IntVal(1)})
 	if err == nil || !strings.Contains(err.Error(), "unexpected control message") {
 		t.Errorf("err = %v, want unexpected control message", err)
 	}
@@ -558,7 +558,7 @@ func TestReadWithFdsAtCap(t *testing.T) {
 	}
 	fdsMu.Unlock()
 	base := openFds(t)
-	_, err := readWithFdsFn(noCtx, []Value{server, interpreter.IntVal(1)})
+	_, err := readWithFdsFn(noCtx, []Value{server, runtime.IntVal(1)})
 	var ce *limits.CapError
 	if !errors.As(err, &ce) {
 		t.Errorf("readWithFds at the cap: %v, want kind limit", err)
@@ -616,25 +616,31 @@ func TestUnixgram(t *testing.T) {
 		t.Errorf("address(unbound) = %q", got)
 	}
 	call(t, sendToFn, a, sv("unixgram:"+pb), bv("from a"))
-	dg := call(t, recvFromFn, b, interpreter.IntVal(100))
+	dg := call(t, recvFromFn, b, runtime.IntVal(100))
 	if string(field(dg, "data").Bytes()) != "from a" || field(dg, "peer").Str() != "unixgram:"+pa {
 		t.Errorf("datagram = %v", dg)
 	}
 	// The peer is an address sendTo takes back.
 	call(t, sendToFn, b, field(dg, "peer"), bv("reply"))
-	if got := string(field(call(t, recvFromFn, a, interpreter.IntVal(100)), "data").Bytes()); got != "reply" {
+	if got := string(field(call(t, recvFromFn, a, runtime.IntVal(100)), "data").Bytes()); got != "reply" {
 		t.Errorf("reply = %q", got)
 	}
 	call(t, sendToFn, u, sv("unixgram:"+pb), bv("anon"))
-	dg = call(t, recvFromFn, b, interpreter.IntVal(2))
+	dg = call(t, recvFromFn, b, runtime.IntVal(2))
 	if string(field(dg, "data").Bytes()) != "an" || !field(dg, "truncated").Bool() || field(dg, "peer").Str() != "" {
 		t.Errorf("unbound datagram = %v", dg)
 	}
-	// Longer than a UDP datagram: truncation still reported.
-	call(t, sendToFn, a, sv("unixgram:"+pb), interpreter.BytesVal(bytes.Repeat([]byte{'z'}, 70000)))
-	dg = call(t, recvFromFn, b, interpreter.IntVal(1<<20))
-	if !field(dg, "truncated").Bool() || len(field(dg, "data").Bytes()) != maxDatagram {
-		t.Errorf("70000-byte datagram: %d bytes, truncated %v", len(field(dg, "data").Bytes()), field(dg, "truncated").Bool())
+	// Longer than a UDP datagram: n sizes the buffer, and a cut to n is
+	// reported, also above maxDatagram.
+	for _, tc := range []struct {
+		n, want int
+		trunc   bool
+	}{{1 << 20, 70000, false}, {70000, 70000, false}, {69999, 69999, true}, {66000, 66000, true}, {1000, 1000, true}} {
+		call(t, sendToFn, a, sv("unixgram:"+pb), runtime.BytesVal(bytes.Repeat([]byte{'z'}, 70000)))
+		dg = call(t, recvFromFn, b, runtime.IntVal(int64(tc.n)))
+		if got := len(field(dg, "data").Bytes()); got != tc.want || field(dg, "truncated").Bool() != tc.trunc {
+			t.Errorf("70000-byte datagram, n %d: %d bytes, truncated %v", tc.n, got, field(dg, "truncated").Bool())
+		}
 	}
 	// Mixing the families is refused.
 	if _, err := sendToFn(noCtx, []Value{a, sv("127.0.0.1:9"), bv("x")}); err == nil {
@@ -644,7 +650,7 @@ func TestUnixgram(t *testing.T) {
 	if _, err := sendToFn(noCtx, []Value{udp, sv("unixgram:" + pb), bv("x")}); err == nil {
 		t.Error("UDP socket sent to unixgram:")
 	}
-	if _, err := setBroadcastFn(noCtx, []Value{a, interpreter.BoolVal(true)}); err == nil {
+	if _, err := setBroadcastFn(noCtx, []Value{a, runtime.BoolVal(true)}); err == nil {
 		t.Error("setBroadcast on unixgram accepted")
 	}
 	// A second bind on a live path fails; a stale one is cleared.
@@ -658,8 +664,8 @@ func TestUnixgram(t *testing.T) {
 	}
 	// A deadline applies.
 	c := call(t, listenUDPFn, sv("unixgram:"+pa))
-	call(t, setReadDeadlineFn, c, interpreter.IntVal(30))
-	if _, err := recvFromFn(noCtx, []Value{c, interpreter.IntVal(10)}); !errHas(err, "timed out") {
+	call(t, setReadDeadlineFn, c, runtime.IntVal(30))
+	if _, err := recvFromFn(noCtx, []Value{c, runtime.IntVal(10)}); !errHas(err, "timed out") {
 		t.Errorf("recvFrom past the deadline: %v", err)
 	}
 }
@@ -669,16 +675,16 @@ func TestInheritedFdRefusals(t *testing.T) {
 	t.Cleanup(ResetForTest)
 	t.Setenv("LISTEN_PID", "")
 	t.Setenv("LISTEN_FDS", "")
-	if _, err := inheritedFdFn(noCtx, []Value{interpreter.IntVal(0)}); err == nil || !strings.Contains(err.Error(), "not set") {
+	if _, err := inheritedFdFn(noCtx, []Value{runtime.IntVal(0)}); err == nil || !strings.Contains(err.Error(), "not set") {
 		t.Errorf("no environment: %v", err)
 	}
 	t.Setenv("LISTEN_PID", fmt.Sprint(os.Getpid()+1))
 	t.Setenv("LISTEN_FDS", "1")
-	if _, err := inheritedFdFn(noCtx, []Value{interpreter.IntVal(0)}); err == nil || !strings.Contains(err.Error(), "not this process") {
+	if _, err := inheritedFdFn(noCtx, []Value{runtime.IntVal(0)}); err == nil || !strings.Contains(err.Error(), "not this process") {
 		t.Errorf("another pid: %v", err)
 	}
 	t.Setenv("LISTEN_PID", fmt.Sprint(os.Getpid()))
-	if _, err := inheritedFdFn(noCtx, []Value{interpreter.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "out of range") {
+	if _, err := inheritedFdFn(noCtx, []Value{runtime.IntVal(1)}); err == nil || !strings.Contains(err.Error(), "out of range") {
 		t.Errorf("n out of range: %v", err)
 	}
 }
@@ -688,12 +694,12 @@ func TestInheritedFdRefusals(t *testing.T) {
 // it and accepts on it.
 func TestInheritedFdChild(t *testing.T) {
 	if os.Getenv("JENNIFER_TEST_INHERITED") == "1" {
-		v, err := inheritedFdFn(noCtx, []Value{interpreter.IntVal(0)})
+		v, err := inheritedFdFn(noCtx, []Value{runtime.IntVal(0)})
 		if err != nil {
 			fmt.Println("ERR", err)
 			os.Exit(1)
 		}
-		if _, err := inheritedFdFn(noCtx, []Value{interpreter.IntVal(0)}); err == nil {
+		if _, err := inheritedFdFn(noCtx, []Value{runtime.IntVal(0)}); err == nil {
 			fmt.Println("ERR second adoption succeeded")
 			os.Exit(1)
 		}
@@ -707,7 +713,7 @@ func TestInheritedFdChild(t *testing.T) {
 			fmt.Println("ERR", err)
 			os.Exit(1)
 		}
-		b, _ := readNFn(noCtx, []Value{c, interpreter.IntVal(2)})
+		b, _ := readNFn(noCtx, []Value{c, runtime.IntVal(2)})
 		fmt.Println("GOT", string(b.Bytes()))
 		os.Exit(0)
 	}
@@ -756,7 +762,7 @@ func TestDockerPing(t *testing.T) {
 	ResetForTest()
 	t.Cleanup(ResetForTest)
 	c := call(t, connectFn, sv("unix:"+sock))
-	call(t, setReadDeadlineFn, c, interpreter.IntVal(5000))
+	call(t, setReadDeadlineFn, c, runtime.IntVal(5000))
 	call(t, writeBytesFn, c, bv("GET /_ping HTTP/1.0\r\nHost: docker\r\n\r\n"))
 	resp := string(call(t, readAllFn, c).Bytes())
 	if !strings.HasPrefix(resp, "HTTP/1.") || !strings.HasSuffix(resp, "OK") {
@@ -770,7 +776,7 @@ func TestOwnedReadWithFds(t *testing.T) {
 	_, client, server, _ := unixPair(t)
 	call(t, writeBytesFn, client, bv("hello"))
 	call(t, writeBytesFn, client, bv("world"))
-	ownedtest.Check(t, "readWithFds", ownedtest.Func(t, readWithFdsFn, server, interpreter.IntVal(5)), server)
+	ownedtest.Check(t, "readWithFds", ownedtest.Func(t, readWithFdsFn, server, runtime.IntVal(5)), server)
 }
 
 // net.abort refuses a unix connection and leaves it open.
@@ -780,7 +786,7 @@ func TestUnixAbortRefused(t *testing.T) {
 		t.Fatal("abort of a unix connection succeeded")
 	}
 	call(t, writeBytesFn, client, bv("still open"))
-	if got := string(call(t, readNFn, server, interpreter.IntVal(10)).Bytes()); got != "still open" {
+	if got := string(call(t, readNFn, server, runtime.IntVal(10)).Bytes()); got != "still open" {
 		t.Errorf("read %q", got)
 	}
 }
@@ -791,7 +797,7 @@ func TestReadWithFdsEOF(t *testing.T) {
 	_, client, server, _ := unixPair(t)
 	call(t, closeFn, client)
 	for i := 0; i < 2; i++ {
-		r := call(t, readWithFdsFn, server, interpreter.IntVal(16))
+		r := call(t, readWithFdsFn, server, runtime.IntVal(16))
 		if d := field(r, "data").Bytes(); len(d) != 0 {
 			t.Errorf("read %d after the peer closed: data %q, want empty", i, d)
 		}

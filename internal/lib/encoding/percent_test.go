@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestPercentCodec(t *testing.T) {
@@ -16,8 +17,8 @@ func TestPercentCodec(t *testing.T) {
 	fromText := in.LookupNamespacedBuiltin("encoding", "fromText")
 
 	enc := func(s string) string {
-		v, err := toText(interpreter.BuiltinCtx{}, []interpreter.Value{
-			interpreter.StringVal("uri-percent"), interpreter.BytesVal([]byte(s)),
+		v, err := toText(runtime.BuiltinCtx{}, []runtime.Value{
+			runtime.StringVal("uri-percent"), runtime.BytesVal([]byte(s)),
 		})
 		if err != nil {
 			t.Fatalf("toText(%q): %v", s, err)
@@ -25,8 +26,8 @@ func TestPercentCodec(t *testing.T) {
 		return v.Str()
 	}
 	dec := func(s string) (string, error) {
-		v, err := fromText(interpreter.BuiltinCtx{}, []interpreter.Value{
-			interpreter.StringVal("uri-percent"), interpreter.StringVal(s),
+		v, err := fromText(runtime.BuiltinCtx{}, []runtime.Value{
+			runtime.StringVal("uri-percent"), runtime.StringVal(s),
 		})
 		if err != nil {
 			return "", err
@@ -70,11 +71,11 @@ func TestFormCodec(t *testing.T) {
 	fromText := in.LookupNamespacedBuiltin("encoding", "fromText")
 
 	enc := func(s string) string {
-		v, _ := toText(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("uri-form"), interpreter.BytesVal([]byte(s))})
+		v, _ := toText(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("uri-form"), runtime.BytesVal([]byte(s))})
 		return v.Str()
 	}
 	dec := func(s string) (string, error) {
-		v, err := fromText(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("uri-form"), interpreter.StringVal(s)})
+		v, err := fromText(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("uri-form"), runtime.StringVal(s)})
 		if err != nil {
 			return "", err
 		}

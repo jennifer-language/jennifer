@@ -6,8 +6,8 @@ package imageslib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every builtin Install registers with
@@ -16,24 +16,24 @@ import (
 // result that handed it out would share that backing.
 func TestOwnedResults(t *testing.T) {
 	img := checker(3, 2)
-	pix := interpreter.BytesVal(payload(t, img).img.Pix)
+	pix := runtime.BytesVal(payload(t, img).img.Pix)
 	png := ownedtest.Call(t, encodeFn, str("png"), img)
 	cases := []struct {
 		name  string
-		fn    interpreter.Builtin
-		args  []interpreter.Value
-		extra []interpreter.Value
+		fn    runtime.Builtin
+		args  []runtime.Value
+		extra []runtime.Value
 	}{
-		{"info", infoFn, []interpreter.Value{png}, nil},
-		{"encode png", encodeFn, []interpreter.Value{str("png"), img}, []interpreter.Value{pix}},
-		{"encode jpeg", encodeFn, []interpreter.Value{str("jpeg"), img, num(80)}, []interpreter.Value{pix}},
-		{"encode gif", encodeFn, []interpreter.Value{str("gif"), img}, []interpreter.Value{pix}},
-		{"pixels", pixelsFn, []interpreter.Value{img}, []interpreter.Value{pix}},
-		{"colorPixels", colorPixelsFn, []interpreter.Value{img}, []interpreter.Value{pix}},
-		{"alphaPixels", alphaPixelsFn, []interpreter.Value{img}, []interpreter.Value{pix}},
-		{"pixel", pixelFn, []interpreter.Value{img, num(1), num(1)}, nil},
-		{"rgb", rgbFn, []interpreter.Value{num(1), num(2), num(3)}, nil},
-		{"hex", hexFn, []interpreter.Value{str("#102030")}, nil},
+		{"info", infoFn, []runtime.Value{png}, nil},
+		{"encode png", encodeFn, []runtime.Value{str("png"), img}, []runtime.Value{pix}},
+		{"encode jpeg", encodeFn, []runtime.Value{str("jpeg"), img, num(80)}, []runtime.Value{pix}},
+		{"encode gif", encodeFn, []runtime.Value{str("gif"), img}, []runtime.Value{pix}},
+		{"pixels", pixelsFn, []runtime.Value{img}, []runtime.Value{pix}},
+		{"colorPixels", colorPixelsFn, []runtime.Value{img}, []runtime.Value{pix}},
+		{"alphaPixels", alphaPixelsFn, []runtime.Value{img}, []runtime.Value{pix}},
+		{"pixel", pixelFn, []runtime.Value{img, num(1), num(1)}, nil},
+		{"rgb", rgbFn, []runtime.Value{num(1), num(2), num(3)}, nil},
+		{"hex", hexFn, []runtime.Value{str("#102030")}, nil},
 	}
 	for _, c := range cases {
 		ownedtest.Check(t, c.name, ownedtest.Func(t, c.fn, c.args...), append(c.args, c.extra...)...)

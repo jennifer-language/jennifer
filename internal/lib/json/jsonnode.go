@@ -13,8 +13,8 @@ package jsonlib
 import (
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // node is a json.Value tree node.
@@ -35,7 +35,7 @@ func display(n node) (string, error) {
 }
 
 // wrap makes a json.Value handle over n.
-func wrap(n node) interpreter.Value { return lib.Wrap(n) }
+func wrap(n node) runtime.Value { return lib.Wrap(n) }
 
 // asNode returns the node a json.Value handle holds.
-func asNode(v interpreter.Value) (node, bool) { return lib.AsNode(v) }
+func asNode(v runtime.Value) (node, bool) { return lib.AsNode(v) }

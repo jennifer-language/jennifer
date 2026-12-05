@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // rawExchange sends a raw request and returns the status and body.
@@ -45,11 +45,11 @@ func TestHeaderHostAndRepeatedLines(t *testing.T) {
 	srv, addr := startServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 	serveOnce(srv, func(req Value) {
-		h, _ := headerFn(noCtx, []Value{req, interpreter.StringVal("host")})
-		x, _ := headerFn(noCtx, []Value{req, interpreter.StringVal("X-A")})
-		ck, _ := headerFn(noCtx, []Value{req, interpreter.StringVal("cookie")})
+		h, _ := headerFn(noCtx, []Value{req, runtime.StringVal("host")})
+		x, _ := headerFn(noCtx, []Value{req, runtime.StringVal("X-A")})
+		ck, _ := headerFn(noCtx, []Value{req, runtime.StringVal("cookie")})
 		host, _ := hostFn(noCtx, []Value{req})
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal(h.Str() + "|" + x.Str() + "|" + ck.Str() + "|" + host.Str())})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal(h.Str() + "|" + x.Str() + "|" + ck.Str() + "|" + host.Str())})
 	})
 	code, body := rawExchange(t, addr, "GET /h HTTP/1.1\r\nHost: example.test:8080\r\nX-A: 1\r\nX-A: 2\r\nCookie: a=1\r\nCookie: b=2\r\nConnection: close\r\n\r\n")
 	if code != 200 || body != "example.test:8080|1, 2|a=1; b=2|example.test:8080" {
@@ -64,7 +64,7 @@ func TestMalformedQueryIs400(t *testing.T) {
 	srv, addr := startServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 	serveLoop(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
 	for _, q := range []string{"a=%zz&a=2", "a=1;b=2"} {
 		code, body := rawExchange(t, addr, "GET /x?"+q+" HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
@@ -88,7 +88,7 @@ func TestServeFileIgnoresIndexHTMLURL(t *testing.T) {
 	srv, addr := startServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 	serveOnce(srv, func(req Value) {
-		_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(fpath)})
+		_, _ = serveFileFn(noCtx, []Value{req, runtime.StringVal(fpath)})
 	})
 	code, body := rawExchange(t, addr, "GET /docs/index.html HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
 	if code != 200 || body != "<p>a</p>" {

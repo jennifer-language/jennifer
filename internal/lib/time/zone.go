@@ -13,7 +13,7 @@ package timelib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // maxOffsetSeconds caps |offset| at 23:59, what RFC 3339 and ISO 8601 can
@@ -36,16 +36,16 @@ func checkOffset(fnName string, offset int64) error {
 }
 
 // makeZone constructs a `time.Zone{offset, name}` Value.
-func makeZone(offset int64, name string) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Zone", []interpreter.StructField{
-		{Name: "offset", Value: interpreter.IntVal(offset)},
-		{Name: "name", Value: interpreter.StringVal(name)},
+func makeZone(offset int64, name string) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "Zone", []runtime.StructField{
+		{Name: "offset", Value: runtime.IntVal(offset)},
+		{Name: "name", Value: runtime.StringVal(name)},
 	})
 }
 
 // extractZone unpacks a `time.Zone` argument into (offset, name).
-func extractZone(fnName string, v interpreter.Value) (int64, string, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Zone" {
+func extractZone(fnName string, v runtime.Value) (int64, string, error) {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Zone" {
 		return 0, "", fmt.Errorf("%s: argument must be a time.Zone, got %s", fnName, v.Kind)
 	}
 	var offset int64
@@ -54,13 +54,13 @@ func extractZone(fnName string, v interpreter.Value) (int64, string, error) {
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "offset":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return 0, "", fmt.Errorf("%s: time.Zone.offset is not int (got %s)", fnName, f.Value.Kind)
 			}
 			offset = f.Value.Int()
 			sawOffset = true
 		case "name":
-			if f.Value.Kind != interpreter.KindString {
+			if f.Value.Kind != runtime.KindString {
 				return 0, "", fmt.Errorf("%s: time.Zone.name is not string (got %s)", fnName, f.Value.Kind)
 			}
 			name = f.Value.Str()
@@ -80,19 +80,19 @@ func extractZone(fnName string, v interpreter.Value) (int64, string, error) {
 // against the soft maxOffsetSeconds cap; name is free-form (empty
 // string is allowed and triggers a synthesized "+HHMM" / "Z" display
 // in formatters).
-func zoneFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func zoneFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("time.zone expects 2 arguments (offset, name), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.zone expects 2 arguments (offset, name), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("time.zone: offset must be int, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("time.zone: offset must be int, got %s", args[0].Kind)
 	}
-	if args[1].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("time.zone: name must be string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("time.zone: name must be string, got %s", args[1].Kind)
 	}
 	offset := args[0].Int()
 	if err := checkOffset("time.zone", offset); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return makeZone(offset, args[1].Str()), nil
 }
@@ -100,21 +100,21 @@ func zoneFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 // inZoneFn implements `time.inZone($t, $z)`. The UTC instant is
 // preserved; the stored offset is replaced so calendar accessors and
 // formatters render the same moment in `$z`'s wall-clock.
-func inZoneFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func inZoneFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("time.inZone expects 2 arguments (time, zone), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.inZone expects 2 arguments (time, zone), got %d", len(args))
 	}
 	nanos, _, err := extractTime("time.inZone", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	offset, _, err := extractZone("time.inZone", args[1])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Time", []interpreter.StructField{
-		{Name: "nanos", Value: interpreter.IntVal(nanos)},
-		{Name: "offset", Value: interpreter.IntVal(offset)},
+	return runtime.NamespacedStructVal(LibraryName, "Time", []runtime.StructField{
+		{Name: "nanos", Value: runtime.IntVal(nanos)},
+		{Name: "offset", Value: runtime.IntVal(offset)},
 	}), nil
 }
 
@@ -122,9 +122,9 @@ func inZoneFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 // (its name + offset) and returns a `time.Zone`. The name comes from
 // the OS-supplied zone abbreviation (e.g. "CET", "EDT", "UTC"); when
 // the OS gives an empty name we fall back to the numeric offset.
-func localFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func localFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("time.local expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("time.local expects 0 arguments, got %d", len(args))
 	}
 	name, off := nowFunc().Zone()
 	if name == "" {

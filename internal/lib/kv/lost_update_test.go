@@ -12,7 +12,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.52: two stores on one file (two processes: two registries) - the second
@@ -26,7 +26,7 @@ func TestLostUpdateRefused(t *testing.T) {
 	b := call(t, r2.openFileFn, str(path))
 	call(t, r1.setFn, a, str("x"), str("1"), iv(0))
 	written, _ := os.ReadFile(path)
-	_, err := r2.setFn(ctx, []interpreter.Value{b, str("y"), str("2"), iv(0)})
+	_, err := r2.setFn(ctx, []runtime.Value{b, str("y"), str("2"), iv(0)})
 	if err == nil {
 		t.Fatal("second store's flush over a changed file: no error")
 	}
@@ -68,7 +68,7 @@ func TestLostUpdateDeletedOrCreated(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.setFn(ctx, []interpreter.Value{s, str("y"), str("2"), iv(0)})
+	_, err := r.setFn(ctx, []runtime.Value{s, str("y"), str("2"), iv(0)})
 	if dataerr.KindOf(err) != "kv" || !strings.Contains(err.Error(), "was deleted") {
 		t.Errorf("flush after delete: %v, want a kv error", err)
 	}
@@ -82,7 +82,7 @@ func TestLostUpdateDeletedOrCreated(t *testing.T) {
 	if err := os.WriteFile(created, []byte(""), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err = r2.setFn(ctx, []interpreter.Value{c, str("y"), str("2"), iv(0)})
+	_, err = r2.setFn(ctx, []runtime.Value{c, str("y"), str("2"), iv(0)})
 	if dataerr.KindOf(err) != "kv" || !strings.Contains(err.Error(), "was created") {
 		t.Errorf("flush after another writer created the file: %v, want a kv error", err)
 	}
@@ -104,7 +104,7 @@ func TestWriteLock(t *testing.T) {
 	if err := os.WriteFile(path+".lock", []byte("other "+itoa(time.Now().Unix())), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	_, err := r.setFn(ctx, []interpreter.Value{s, str("y"), str("2"), iv(0)})
+	_, err := r.setFn(ctx, []runtime.Value{s, str("y"), str("2"), iv(0)})
 	if dataerr.KindOf(err) != "timeout" {
 		t.Errorf("flush under a live lock: %v, want kind timeout", err)
 	}
@@ -133,7 +133,7 @@ func TestBrokenLockHolderStepsBack(t *testing.T) {
 		}
 	}
 	defer func() { testHookLocked = nil }()
-	_, err = r.setFn(ctx, []interpreter.Value{s, str("y"), str("2"), iv(0)})
+	_, err = r.setFn(ctx, []runtime.Value{s, str("y"), str("2"), iv(0)})
 	if dataerr.KindOf(err) != "kv" || !strings.Contains(err.Error(), "write lock was broken") {
 		t.Errorf("flush after the lock was taken over: %v, want a kv error", err)
 	}

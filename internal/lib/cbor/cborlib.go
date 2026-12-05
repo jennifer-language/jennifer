@@ -20,10 +20,10 @@ import (
 	"fmt"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`cbor.`) and the `use` name.
@@ -52,7 +52,7 @@ func display(n node) (string, error) {
 
 // timeNode stores a time.Time as a tag 0 datetime: RFC 3339 text in its own
 // offset.
-func timeNode(v interpreter.Value) (node, bool, error) {
+func timeNode(v runtime.Value) (node, bool, error) {
 	text, ok, err := doctree.TimeRFC3339(v)
 	if !ok || err != nil {
 		return node{}, ok, err
@@ -66,7 +66,7 @@ func defaultCaps() doctree.DecodeCaps {
 }
 
 // Install registers the cbor surface.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	lib.Install(in)
 	// Malformed CBOR, kind "cbor" (a reached cap is a plain Error{kind:
 	// "limit"}); offset is the byte offset of the failing data item, -1 where
@@ -83,17 +83,17 @@ func Install(in *interpreter.Interpreter) {
 }
 
 // throwErr raises a cbor.CborError anchored at the call site.
-func throwErr(ctx interpreter.BuiltinCtx, message string, offset int) error {
-	v := interpreter.NamespacedStructVal(LibraryName, "CborError", []interpreter.StructField{
-		{Name: "kind", Value: interpreter.StringVal(ErrorKind)},
-		{Name: "message", Value: interpreter.StringVal(message)},
-		{Name: "offset", Value: interpreter.IntVal(int64(offset))},
+func throwErr(ctx runtime.BuiltinCtx, message string, offset int) error {
+	v := runtime.NamespacedStructVal(LibraryName, "CborError", []runtime.StructField{
+		{Name: "kind", Value: runtime.StringVal(ErrorKind)},
+		{Name: "message", Value: runtime.StringVal(message)},
+		{Name: "offset", Value: runtime.IntVal(int64(offset))},
 	})
-	return &interpreter.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
+	return &runtime.ErrorSignal{Value: v, File: ctx.File, Line: ctx.Line, Col: ctx.Col}
 }
 
 // throwCodec raises a decode failure, its message prefixed with the call.
-func throwCodec(ctx interpreter.BuiltinCtx, fn string, e *codecError) error {
+func throwCodec(ctx runtime.BuiltinCtx, fn string, e *codecError) error {
 	if e.limit {
 		return limits.Capf("%s: %s", fn, e.msg)
 	}
@@ -102,45 +102,45 @@ func throwCodec(ctx interpreter.BuiltinCtx, fn string, e *codecError) error {
 
 // throwShared turns a shared accessor's data error of kind "cbor" (an integer
 // asFloat cannot hold exactly) into a CborError, so every "cbor" error is one.
-func throwShared(ctx interpreter.BuiltinCtx, err error) error {
+func throwShared(ctx runtime.BuiltinCtx, err error) error {
 	if dataerr.KindOf(err) == ErrorKind {
 		return throwErr(ctx, err.Error(), -1)
 	}
 	return err
 }
 
-func decodeFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func decodeFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "cbor.decode"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (bytes), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (bytes), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: argument must be bytes, got %s", fn, args[0].Kind)
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: argument must be bytes, got %s", fn, args[0].Kind)
 	}
 	return decodeBytes(ctx, fn, args[0].Bytes(), defaultCaps())
 }
 
 // decodeWithFn is `cbor.decodeWith(bytes, cbor.DecodeOptions)`: decode under
 // lower caps than decode's.
-func decodeWithFn(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func decodeWithFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "cbor.decodeWith"
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("%s expects 2 arguments (bytes, cbor.DecodeOptions), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (bytes, cbor.DecodeOptions), got %d", fn, len(args))
 	}
-	if args[0].Kind != interpreter.KindBytes {
-		return interpreter.Null(), fmt.Errorf("%s: argument 1 must be bytes, got %s", fn, args[0].Kind)
+	if args[0].Kind != runtime.KindBytes {
+		return runtime.Null(), fmt.Errorf("%s: argument 1 must be bytes, got %s", fn, args[0].Kind)
 	}
 	caps, err := doctree.ReadDecodeOptions(fn, LibraryName, args[1], defaultCaps())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return decodeBytes(ctx, fn, args[0].Bytes(), caps)
 }
 
-func decodeBytes(ctx interpreter.BuiltinCtx, fn string, b []byte, caps doctree.DecodeCaps) (interpreter.Value, error) {
+func decodeBytes(ctx runtime.BuiltinCtx, fn string, b []byte, caps doctree.DecodeCaps) (runtime.Value, error) {
 	n, cerr := decodeAll(b, caps)
 	if cerr != nil {
-		return interpreter.Null(), throwCodec(ctx, fn, cerr)
+		return runtime.Null(), throwCodec(ctx, fn, cerr)
 	}
 	return lib.Wrap(n), nil
 }
@@ -148,18 +148,18 @@ func decodeBytes(ctx interpreter.BuiltinCtx, fn string, b []byte, caps doctree.D
 // encodeFn is `cbor.encode(value) -> bytes`: a cbor.Value, or any value that
 // converts to one (bytes stay a byte string, a time.Time becomes tag 0, a
 // map with int keys keeps them).
-func encodeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func encodeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "cbor.encode"
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (value), got %d", fn, len(args))
 	}
 	n, err := lib.ToNode(args[0], true)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	out, err := encodeNode(n)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
-	return interpreter.BytesVal(out), nil
+	return runtime.BytesVal(out), nil
 }

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // syncDirFn implements fs.syncDir(path): flush a directory's entries to the
@@ -16,23 +16,23 @@ import (
 // directory, so a write-temp-then-rename save is durable only once the
 // directory is synced too. path must be a directory. The flush itself is in the
 // platform-split syncDirAt (a no-op where the OS has no directory fsync).
-func syncDirFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func syncDirFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("fs.syncDir expects 1 argument (path), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("fs.syncDir expects 1 argument (path), got %d", len(args))
 	}
 	path, err := takeStringArg("fs.syncDir", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	info, serr := os.Stat(path)
 	if serr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.syncDir: %s: %s", path, osErr(serr, path))
+		return runtime.Null(), fmt.Errorf("fs.syncDir: %s: %s", path, osErr(serr, path))
 	}
 	if !info.IsDir() {
-		return interpreter.Null(), fmt.Errorf("fs.syncDir: %s: not a directory", path)
+		return runtime.Null(), fmt.Errorf("fs.syncDir: %s: not a directory", path)
 	}
 	if ferr := syncDirAt(path); ferr != nil {
-		return interpreter.Null(), fmt.Errorf("fs.syncDir: %s: %s", path, osErr(ferr, path))
+		return runtime.Null(), fmt.Errorf("fs.syncDir: %s: %s", path, osErr(ferr, path))
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

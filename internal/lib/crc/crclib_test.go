@@ -9,19 +9,19 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func compute(t *testing.T, in []byte, algo string) []byte {
 	t.Helper()
-	v, err := computeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal(algo),
-		interpreter.BytesVal(in),
+	v, err := computeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal(algo),
+		runtime.BytesVal(in),
 	})
 	if err != nil {
 		t.Fatalf("compute(%q): %v", algo, err)
 	}
-	if v.Kind != interpreter.KindBytes {
+	if v.Kind != runtime.KindBytes {
 		t.Fatalf("compute(%q): expected KindBytes, got %s", algo, v.Kind)
 	}
 	return v.Bytes()
@@ -67,9 +67,9 @@ func TestEmptyInput(t *testing.T) {
 
 // TestUnknownAlgo: rejects with a positioned message.
 func TestUnknownAlgo(t *testing.T) {
-	_, err := computeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal("adler32"),
-		interpreter.BytesVal(nil),
+	_, err := computeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal("adler32"),
+		runtime.BytesVal(nil),
 	})
 	if err == nil {
 		t.Fatal("expected unknown-algo error")
@@ -81,9 +81,9 @@ func TestUnknownAlgo(t *testing.T) {
 
 // TestRejectsNonBytes covers the bytes-only second argument.
 func TestRejectsNonBytes(t *testing.T) {
-	_, err := computeFn(interpreter.BuiltinCtx{}, []interpreter.Value{
-		interpreter.StringVal("crc32"),
-		interpreter.StringVal("abc"),
+	_, err := computeFn(runtime.BuiltinCtx{}, []runtime.Value{
+		runtime.StringVal("crc32"),
+		runtime.StringVal("abc"),
 	})
 	if err == nil {
 		t.Fatal("expected bytes-required error")
@@ -101,16 +101,16 @@ func TestStreamMatchesOneShot(t *testing.T) {
 
 	input := []byte("the quick brown fox jumps over the lazy dog")
 	for _, algo := range []string{"crc32", "crc64"} {
-		s, err := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal(algo)})
+		s, err := streamFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(algo)})
 		if err != nil {
 			t.Fatalf("%s: stream: %v", algo, err)
 		}
 		for _, slice := range [][]byte{input[:15], input[15:]} {
-			if _, err := updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, interpreter.BytesVal(slice)}); err != nil {
+			if _, err := updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, runtime.BytesVal(slice)}); err != nil {
 				t.Fatalf("%s: update: %v", algo, err)
 			}
 		}
-		got, err := finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
+		got, err := finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
 		if err != nil {
 			t.Fatalf("%s: finalize: %v", algo, err)
 		}
@@ -126,10 +126,10 @@ func TestFinalizeConsumes(t *testing.T) {
 	resetForTest()
 	t.Cleanup(resetForTest)
 
-	s, _ := streamFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.StringVal("crc32")})
-	_, _ = finalizeFn(interpreter.BuiltinCtx{}, []interpreter.Value{s})
+	s, _ := streamFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal("crc32")})
+	_, _ = finalizeFn(runtime.BuiltinCtx{}, []runtime.Value{s})
 
-	if _, err := updateFn(interpreter.BuiltinCtx{}, []interpreter.Value{s, interpreter.BytesVal([]byte("x"))}); err == nil {
+	if _, err := updateFn(runtime.BuiltinCtx{}, []runtime.Value{s, runtime.BytesVal([]byte("x"))}); err == nil {
 		t.Fatal("expected error updating finalized stream")
 	}
 }
@@ -139,22 +139,22 @@ func TestFinalizeConsumes(t *testing.T) {
 func TestStreamCap(t *testing.T) {
 	resetForTest()
 	defer resetForTest()
-	arg := []interpreter.Value{interpreter.StringVal("crc32")}
-	var last interpreter.Value
+	arg := []runtime.Value{runtime.StringVal("crc32")}
+	var last runtime.Value
 	for i := 0; i < maxStreams; i++ {
-		s, err := streamFn(interpreter.BuiltinCtx{}, arg)
+		s, err := streamFn(runtime.BuiltinCtx{}, arg)
 		if err != nil {
 			t.Fatalf("stream %d: %v", i, err)
 		}
 		last = s
 	}
-	if _, err := streamFn(interpreter.BuiltinCtx{}, arg); err == nil || !strings.Contains(err.Error(), "too many open streams") {
+	if _, err := streamFn(runtime.BuiltinCtx{}, arg); err == nil || !strings.Contains(err.Error(), "too many open streams") {
 		t.Fatalf("stream over the cap: err = %v, want too-many-streams error", err)
 	}
-	if _, err := discardFn(interpreter.BuiltinCtx{}, []interpreter.Value{last}); err != nil {
+	if _, err := discardFn(runtime.BuiltinCtx{}, []runtime.Value{last}); err != nil {
 		t.Fatalf("discard: %v", err)
 	}
-	if _, err := streamFn(interpreter.BuiltinCtx{}, arg); err != nil {
+	if _, err := streamFn(runtime.BuiltinCtx{}, arg); err != nil {
 		t.Fatalf("stream after discard: %v", err)
 	}
 }

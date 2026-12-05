@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestFieldValueWidthIndependent: a field integer beyond int64 is "exceeds",
@@ -24,7 +25,7 @@ func TestFieldValueWidthIndependent(t *testing.T) {
 		{"%s|pad=1x", `io.sprintf: "1x" is not an integer`},
 	}
 	for _, c := range cases {
-		_, err := callSprintf(in, []interpreter.Value{interpreter.StringVal(c.format), interpreter.StringVal("x")})
+		_, err := callSprintf(in, []runtime.Value{runtime.StringVal(c.format), runtime.StringVal("x")})
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("sprintf(%q): err %v, want prefix %q", c.format, err, c.want)
 		}
@@ -39,10 +40,10 @@ func TestFormatErrorsNameFunction(t *testing.T) {
 	if _, err := callPrintf(in, &sink, nil); err == nil || err.Error() != "io.printf: expects at least 1 argument" {
 		t.Errorf("printf(): %v", err)
 	}
-	if _, err := callEprintf(in, &sink, []interpreter.Value{interpreter.StringVal("%q"), interpreter.IntVal(1)}); err == nil || err.Error() != "io.eprintf: unknown format verb `%q`" {
+	if _, err := callEprintf(in, &sink, []runtime.Value{runtime.StringVal("%q"), runtime.IntVal(1)}); err == nil || err.Error() != "io.eprintf: unknown format verb `%q`" {
 		t.Errorf("eprintf: %v", err)
 	}
-	if _, err := callSprintf(in, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(2)}); err == nil || !strings.HasPrefix(err.Error(), "io.sprintf: the first argument is the format") {
+	if _, err := callSprintf(in, []runtime.Value{runtime.IntVal(1), runtime.IntVal(2)}); err == nil || !strings.HasPrefix(err.Error(), "io.sprintf: the first argument is the format") {
 		t.Errorf("sprintf: %v", err)
 	}
 }
@@ -53,13 +54,13 @@ func TestInputErrorsNameFunction(t *testing.T) {
 	Install(in)
 	resetInputForTest()
 	ctx := stdinCtx(strings.NewReader(""))
-	if _, err := in.LookupNamespacedBuiltin("io", "readBytes")(ctx, []interpreter.Value{interpreter.StringVal("x")}); err == nil || err.Error() != "io.readBytes: count must be int, got string" {
+	if _, err := in.LookupNamespacedBuiltin("io", "readBytes")(ctx, []runtime.Value{runtime.StringVal("x")}); err == nil || err.Error() != "io.readBytes: count must be int, got string" {
 		t.Errorf("readBytes: %v", err)
 	}
 	if _, err := callReadLine(in, ctx, nil); err == nil || err.Error() != "io.readLine: end of input" {
 		t.Errorf("readLine: %v", err)
 	}
-	if _, err := callEof(in, interpreter.BuiltinCtx{InREPL: true}); err == nil || err.Error() != "io.eof: stdin is owned by the REPL editor" {
+	if _, err := callEof(in, runtime.BuiltinCtx{InREPL: true}); err == nil || err.Error() != "io.eof: stdin is owned by the REPL editor" {
 		t.Errorf("eof: %v", err)
 	}
 }
@@ -72,11 +73,11 @@ func TestReadBytesCountCap(t *testing.T) {
 	resetInputForTest()
 	ctx := stdinCtx(strings.NewReader("abc"))
 	readBytes := in.LookupNamespacedBuiltin("io", "readBytes")
-	_, err := readBytes(ctx, []interpreter.Value{interpreter.IntVal(maxReadBytes + 1)})
+	_, err := readBytes(ctx, []runtime.Value{runtime.IntVal(maxReadBytes + 1)})
 	if err == nil || !strings.HasPrefix(err.Error(), "io.readBytes: count ") || !strings.Contains(err.Error(), "per-call limit") {
 		t.Fatalf("err %v", err)
 	}
-	v, err := readBytes(ctx, []interpreter.Value{interpreter.IntVal(maxReadBytes)})
+	v, err := readBytes(ctx, []runtime.Value{runtime.IntVal(maxReadBytes)})
 	if err != nil || string(v.Bytes()) != "abc" {
 		t.Fatalf("readBytes(max) = %q, %v", v.Bytes(), err)
 	}

@@ -6,15 +6,15 @@ package pathlib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestOwnedResults covers every builtin Install registers with
 // RegisterNamespacedOwned.
 func TestOwnedResults(t *testing.T) {
 	for _, p := range []string{"/a/b/c.txt", "c.txt", "", "/"} {
-		v := interpreter.StringVal(p)
+		v := runtime.StringVal(p)
 		ownedtest.Check(t, "split "+p, ownedtest.Func(t, splitFn, v), v)
 	}
 }

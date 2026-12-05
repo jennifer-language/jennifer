@@ -11,14 +11,15 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
+	goruntime "runtime"
 	"sync"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // i2cSlave is the I2C_SLAVE ioctl request: select the 7-bit slave address this
@@ -68,8 +69,8 @@ var rdwr = func(fd int, d *i2cRdwrData) (int, error) {
 const maxRead = 8192
 
 // overMessage is the "limit" error for a message longer than maxRead.
-func overMessage(ctx interpreter.BuiltinCtx, fn, what string, n int64) error {
-	return interpreter.RaiseError("limit", fmt.Sprintf("%s: a message is at most %d bytes (i2c-dev), got %d %s", fn, maxRead, n, what), ctx.File, ctx.Line, ctx.Col)
+func overMessage(ctx runtime.BuiltinCtx, fn, what string, n int64) error {
+	return runtime.RaiseError("limit", fmt.Sprintf("%s: a message is at most %d bytes (i2c-dev), got %d %s", fn, maxRead, n, what), ctx.File, ctx.Line, ctx.Col)
 }
 
 // busState is one open bus. mu serialises the transfers on it, so readReg's
@@ -104,9 +105,9 @@ func ResetForTest() {
 // failure turns a transfer error into what a program sees: an adapter
 // timeout is Error{kind: "timeout"}; anything else a runtime error with the
 // OS text and a hint for the errno values a bus commonly returns.
-func failure(ctx interpreter.BuiltinCtx, fn string, addr int64, err error) error {
+func failure(ctx runtime.BuiltinCtx, fn string, addr int64, err error) error {
 	if errors.Is(err, unix.ETIMEDOUT) {
-		return interpreter.RaiseError("timeout", fmt.Sprintf("%s: address 0x%02x: bus timed out", fn, addr), ctx.File, ctx.Line, ctx.Col)
+		return runtime.RaiseError("timeout", fmt.Sprintf("%s: address 0x%02x: bus timed out", fn, addr), ctx.File, ctx.Line, ctx.Col)
 	}
 	return fmt.Errorf("%s: address 0x%02x: %s", fn, addr, explain(err))
 }
@@ -144,37 +145,51 @@ func resolveBus(fn string, args []Value) (*busState, error) {
 	defer busesMu.Unlock()
 	b, ok := buses[id]
 	if !ok {
-		return nil, interpreter.KindedError("closed", fmt.Sprintf("%s: i2c.Bus id %d is not open (already closed, or never opened)", fn, id))
+		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: i2c.Bus id %d is not open (already closed, or never opened)", fn, id))
 	}
 	return b, nil
 }
 
+// maxBuses bounds the open-bus registry.
+const maxBuses = 256
+
+// setSlave selects the slave address on an i2c-dev fd (I2C_SLAVE); a variable
+// so tests can open a regular file.
+var setSlave = func(fd, addr int) error { return unix.IoctlSetInt(fd, i2cSlave, addr) }
+
 // i2c.open(path, addr) -> i2c.Bus. addr is a 7-bit slave address (0x08..0x77 is
 // the usable range; 0..0x7f is accepted).
-func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.open", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	path, err := devio.StringArg("i2c.open", args, 0, "path")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	addr, err := devio.IntArg("i2c.open", args, 1, "addr")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if addr < 0 || addr > 0x7f {
-		return interpreter.Null(), fmt.Errorf("i2c.open: slave address %d out of 7-bit range (0..127)", addr)
+		return runtime.Null(), fmt.Errorf("i2c.open: slave address %d out of 7-bit range (0..127)", addr)
 	}
 	f, oerr := os.OpenFile(path, os.O_RDWR, 0)
 	if oerr != nil {
-		return interpreter.Null(), fmt.Errorf("i2c.open: %s: %s", path, explain(oerr))
+		return runtime.Null(), fmt.Errorf("i2c.open: %s: %s", path, explain(oerr))
 	}
-	if serr := unix.IoctlSetInt(int(f.Fd()), i2cSlave, int(addr)); serr != nil {
+	if serr := setSlave(int(f.Fd()), int(addr)); serr != nil {
 		_ = f.Close()
-		return interpreter.Null(), fmt.Errorf("i2c.open: %s: selecting address 0x%02x: %s", path, addr, explain(serr))
+		return runtime.Null(), fmt.Errorf("i2c.open: %s: selecting address 0x%02x: %s", path, addr, explain(serr))
 	}
 	busesMu.Lock()
+	// The registry is capped like serial's, so a program that leaks buses
+	// gets a catchable "limit", not the OS descriptor ceiling.
+	if len(buses) >= maxBuses {
+		busesMu.Unlock()
+		_ = f.Close()
+		return runtime.Null(), limits.Capf("i2c.open: too many open i2c.Bus (limit %d); close some with i2c.close", maxBuses)
+	}
 	nextID++
 	id := nextID
 	buses[id] = &busState{f: f, addr: addr}
@@ -183,133 +198,133 @@ func openFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 }
 
 // i2c.read(bus, n) -> bytes.
-func readFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.read", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := resolveBus("i2c.read", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := devio.IntArg("i2c.read", args, 1, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	sz, err := devio.ReadSize("i2c.read", n)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if sz > maxRead {
-		return interpreter.Null(), overMessage(ctx, "i2c.read", "to read", n)
+		return runtime.Null(), overMessage(ctx, "i2c.read", "to read", n)
 	}
 	buf := make([]byte, sz)
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	got, rerr := unix.Read(int(b.f.Fd()), buf)
 	if rerr != nil {
-		return interpreter.Null(), failure(ctx, "i2c.read", b.addr, rerr)
+		return runtime.Null(), failure(ctx, "i2c.read", b.addr, rerr)
 	}
 	if got < 0 {
 		got = 0
 	}
-	return interpreter.BytesVal(buf[:got]), nil
+	return runtime.BytesVal(buf[:got]), nil
 }
 
 // i2c.write(bus, data) -> int (bytes written).
-func writeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.write", args, 2); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := resolveBus("i2c.write", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := devio.BytesArg("i2c.write", args, 1, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(data) > maxRead {
-		return interpreter.Null(), overMessage(ctx, "i2c.write", "to write", int64(len(data)))
+		return runtime.Null(), overMessage(ctx, "i2c.write", "to write", int64(len(data)))
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	wrote, werr := unix.Write(int(b.f.Fd()), data)
 	if werr != nil {
-		return interpreter.Null(), failure(ctx, "i2c.write", b.addr, werr)
+		return runtime.Null(), failure(ctx, "i2c.write", b.addr, werr)
 	}
-	return interpreter.IntVal(int64(wrote)), nil
+	return runtime.IntVal(int64(wrote)), nil
 }
 
 // i2c.readReg(bus, reg, n) -> bytes. Writes the 1-byte register pointer, then
 // reads n bytes as a separate transfer (a STOP between them, no repeated
 // start); no other transfer on this bus runs in between.
-func readRegFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readRegFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.readReg", args, 3); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := resolveBus("i2c.readReg", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	reg, err := devio.IntArg("i2c.readReg", args, 1, "reg")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := devio.IntArg("i2c.readReg", args, 2, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if reg < 0 || reg > 0xff {
-		return interpreter.Null(), fmt.Errorf("i2c.readReg: register %d out of byte range (0..255)", reg)
+		return runtime.Null(), fmt.Errorf("i2c.readReg: register %d out of byte range (0..255)", reg)
 	}
 	sz, err := devio.ReadSize("i2c.readReg", n)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if sz > maxRead {
-		return interpreter.Null(), overMessage(ctx, "i2c.readReg", "to read", n)
+		return runtime.Null(), overMessage(ctx, "i2c.readReg", "to read", n)
 	}
 	// Two transfers (a STOP between them), held as one unit against other
 	// tasks on this bus.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if _, werr := unix.Write(int(b.f.Fd()), []byte{byte(reg)}); werr != nil {
-		return interpreter.Null(), failure(ctx, fmt.Sprintf("i2c.readReg: selecting register 0x%02x", reg), b.addr, werr)
+		return runtime.Null(), failure(ctx, fmt.Sprintf("i2c.readReg: selecting register 0x%02x", reg), b.addr, werr)
 	}
 	buf := make([]byte, sz)
 	got, rerr := unix.Read(int(b.f.Fd()), buf)
 	if rerr != nil {
-		return interpreter.Null(), failure(ctx, "i2c.readReg", b.addr, rerr)
+		return runtime.Null(), failure(ctx, "i2c.readReg", b.addr, rerr)
 	}
 	if got < 0 {
 		got = 0
 	}
-	return interpreter.BytesVal(buf[:got]), nil
+	return runtime.BytesVal(buf[:got]), nil
 }
 
 // i2c.writeReg(bus, reg, data) -> int (data bytes written, not counting the
 // register pointer). Writes the register pointer and data in one transaction.
-func writeRegFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeRegFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.writeReg", args, 3); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := resolveBus("i2c.writeReg", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	reg, err := devio.IntArg("i2c.writeReg", args, 1, "reg")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := devio.BytesArg("i2c.writeReg", args, 2, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if reg < 0 || reg > 0xff {
-		return interpreter.Null(), fmt.Errorf("i2c.writeReg: register %d out of byte range (0..255)", reg)
+		return runtime.Null(), fmt.Errorf("i2c.writeReg: register %d out of byte range (0..255)", reg)
 	}
 	if len(data)+1 > maxRead {
-		return interpreter.Null(), overMessage(ctx, "i2c.writeReg", "to write (the register pointer and the data)", int64(len(data)+1))
+		return runtime.Null(), overMessage(ctx, "i2c.writeReg", "to write (the register pointer and the data)", int64(len(data)+1))
 	}
 	frame := make([]byte, 0, len(data)+1)
 	frame = append(frame, byte(reg))
@@ -318,43 +333,43 @@ func writeRegFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	defer b.mu.Unlock()
 	wrote, werr := unix.Write(int(b.f.Fd()), frame)
 	if werr != nil {
-		return interpreter.Null(), failure(ctx, "i2c.writeReg", b.addr, werr)
+		return runtime.Null(), failure(ctx, "i2c.writeReg", b.addr, werr)
 	}
 	// Report data bytes written, excluding the register pointer.
 	if wrote > 0 {
 		wrote--
 	}
-	return interpreter.IntVal(int64(wrote)), nil
+	return runtime.IntVal(int64(wrote)), nil
 }
 
 // i2c.writeRead(bus, data, n) -> bytes. Writes data, then reads exactly n
 // bytes, as one combined transfer (I2C_RDWR): a repeated START between the two
 // messages, no STOP, which is what a device that loses its register pointer at
 // a STOP needs. Each message is at most 8192 bytes (i2c-dev's limit).
-func writeReadFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func writeReadFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.writeRead", args, 3); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	b, err := resolveBus("i2c.writeRead", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	data, err := devio.BytesArg("i2c.writeRead", args, 1, "data")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	n, err := devio.IntArg("i2c.writeRead", args, 2, "n")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if len(data) == 0 {
-		return interpreter.Null(), fmt.Errorf("i2c.writeRead: data must not be empty (use i2c.read for a plain read)")
+		return runtime.Null(), fmt.Errorf("i2c.writeRead: data must not be empty (use i2c.read for a plain read)")
 	}
 	if n < 1 {
-		return interpreter.Null(), fmt.Errorf("i2c.writeRead: n must be at least 1, got %d", n)
+		return runtime.Null(), fmt.Errorf("i2c.writeRead: n must be at least 1, got %d", n)
 	}
 	if len(data) > maxRead || n > maxRead {
-		return interpreter.Null(), interpreter.RaiseError("limit", fmt.Sprintf("i2c.writeRead: a message is at most %d bytes (i2c-dev), got %d to write and %d to read", maxRead, len(data), n), ctx.File, ctx.Line, ctx.Col)
+		return runtime.Null(), runtime.RaiseError("limit", fmt.Sprintf("i2c.writeRead: a message is at most %d bytes (i2c-dev), got %d to write and %d to read", maxRead, len(data), n), ctx.File, ctx.Line, ctx.Col)
 	}
 	rx := make([]byte, n)
 	b.mu.Lock()
@@ -365,39 +380,39 @@ func writeReadFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	req := i2cRdwrData{msgs: &msgs[0], nmsgs: uint32(len(msgs))}
 	ran, ierr := rdwr(int(b.f.Fd()), &req)
-	runtime.KeepAlive(msgs)
-	runtime.KeepAlive(data)
-	runtime.KeepAlive(rx)
+	goruntime.KeepAlive(msgs)
+	goruntime.KeepAlive(data)
+	goruntime.KeepAlive(rx)
 	if ierr != nil {
-		return interpreter.Null(), failure(ctx, "i2c.writeRead", b.addr, ierr)
+		return runtime.Null(), failure(ctx, "i2c.writeRead", b.addr, ierr)
 	}
 	if ran != len(msgs) {
-		return interpreter.Null(), fmt.Errorf("i2c.writeRead: address 0x%02x: the adapter ran %d of %d messages", b.addr, ran, len(msgs))
+		return runtime.Null(), fmt.Errorf("i2c.writeRead: address 0x%02x: the adapter ran %d of %d messages", b.addr, ran, len(msgs))
 	}
-	return interpreter.BytesVal(rx), nil
+	return runtime.BytesVal(rx), nil
 }
 
 // i2c.close(bus) -> null. A second close of the same bus does nothing.
-func closeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err := devio.WantArgs("i2c.close", args, 1); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	id, err := devio.HandleID("i2c.close", args[0], LibraryName, "Bus")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	busesMu.Lock()
 	b, ok := buses[id]
 	if !ok {
 		busesMu.Unlock()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(buses, id)
 	busesMu.Unlock()
 	b.mu.Lock() // wait for a transfer in flight
 	defer b.mu.Unlock()
 	if cerr := b.f.Close(); cerr != nil {
-		return interpreter.Null(), fmt.Errorf("i2c.close: %v", cerr)
+		return runtime.Null(), fmt.Errorf("i2c.close: %v", cerr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

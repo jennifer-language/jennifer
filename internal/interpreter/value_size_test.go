@@ -6,6 +6,8 @@ package interpreter
 import (
 	"testing"
 	"unsafe"
+
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // Every evaluation step copies a Value and every collection element is one, so
@@ -16,7 +18,7 @@ func TestValueSizeBound(t *testing.T) {
 	if unsafe.Sizeof(uintptr(0)) != 8 {
 		t.Skip("size bound is for 64-bit targets")
 	}
-	if got := unsafe.Sizeof(Value{}); got > 48 {
+	if got := unsafe.Sizeof(runtime.Value{}); got > 48 {
 		t.Errorf("Value is %d bytes, bound is 48", got)
 	}
 }

@@ -7,13 +7,13 @@ package netlib
 
 import (
 	"fmt"
-	"runtime"
+	goruntime "runtime"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // peerCredFn: SO_PEERCRED is Linux's; elsewhere net.peerCred is a catchable
 // error.
-func peerCredFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
-	return interpreter.Null(), fmt.Errorf("net.peerCred: peer credentials are not supported on %s", runtime.GOOS)
+func peerCredFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return runtime.Null(), fmt.Errorf("net.peerCred: peer credentials are not supported on %s", goruntime.GOOS)
 }

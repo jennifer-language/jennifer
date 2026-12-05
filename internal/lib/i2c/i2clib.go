@@ -14,18 +14,18 @@
 package i2clib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "i2c"
 
 // Value keeps builtin signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the i2c surface. The bus verbs are build-tag-selected.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Bus", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})

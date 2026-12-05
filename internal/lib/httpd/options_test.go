@@ -17,14 +17,15 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func optsVal(fields ...interpreter.StructField) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Options", fields)
+func optsVal(fields ...runtime.StructField) Value {
+	return runtime.NamespacedStructVal(LibraryName, "Options", fields)
 }
 
-func field(name string, v Value) interpreter.StructField {
-	return interpreter.StructField{Name: name, Value: v}
+func field(name string, v Value) runtime.StructField {
+	return runtime.StructField{Name: name, Value: v}
 }
 
 // TestListenWithTLS (M29.48): httpd.Options.certPem / keyPem make listenWith
@@ -32,16 +33,16 @@ func field(name string, v Value) interpreter.StructField {
 func TestListenWithTLS(t *testing.T) {
 	ResetForTest()
 	certPEM, keyPEM := selfSignedPEM(t)
-	srv, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(
-		field("certPem", interpreter.BytesVal(certPEM)),
-		field("keyPem", interpreter.BytesVal(keyPEM)))})
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(
+		field("certPem", runtime.BytesVal(certPEM)),
+		field("keyPem", runtime.BytesVal(keyPEM)))})
 	if err != nil {
 		t.Fatalf("listenWith TLS: %v", err)
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addr, _ := addressFn(noCtx, []Value{srv})
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("tls")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("tls")})
 	})
 	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
@@ -56,7 +57,7 @@ func TestListenWithTLS(t *testing.T) {
 		t.Errorf("body = %q, TLS = %v", b, resp.TLS != nil)
 	}
 
-	_, err = listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(field("certPem", interpreter.BytesVal(certPEM)))})
+	_, err = listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field("certPem", runtime.BytesVal(certPEM)))})
 	if err == nil || !strings.Contains(err.Error(), "set both httpd.Options.certPem and keyPem") {
 		t.Errorf("cert without key: %v", err)
 	}
@@ -77,7 +78,7 @@ func TestEtagOption(t *testing.T) {
 	wantTag := sha256Tag(content)
 	plain, plainAddr := startServer(t)
 	defer shutdownFn(noCtx, []Value{plain})
-	tagged, err := listenWithFn(noCtx, []Value{interpreter.StringVal("127.0.0.1:0"), optsVal(field("etag", interpreter.BoolVal(true)))})
+	tagged, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optsVal(field("etag", runtime.BoolVal(true)))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,13 +93,13 @@ func TestEtagOption(t *testing.T) {
 		path    string
 	}{
 		{"serveFile plain", plain, plainAddr, func(req Value) {
-			_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(filepath.Join(dir, "index.html"))})
+			_, _ = serveFileFn(noCtx, []Value{req, runtime.StringVal(filepath.Join(dir, "index.html"))})
 		}, "", "/"},
 		{"serveFile etag", tagged, taggedAddr.Str(), func(req Value) {
-			_, _ = serveFileFn(noCtx, []Value{req, interpreter.StringVal(filepath.Join(dir, "index.html"))})
+			_, _ = serveFileFn(noCtx, []Value{req, runtime.StringVal(filepath.Join(dir, "index.html"))})
 		}, wantTag, "/"},
 		{"serveDir etag", tagged, taggedAddr.Str(), func(req Value) {
-			_, _ = serveDirFn(noCtx, []Value{req, interpreter.StringVal(dir)})
+			_, _ = serveDirFn(noCtx, []Value{req, runtime.StringVal(dir)})
 		}, wantTag, "/a.txt"},
 	} {
 		serveOnce(c.srv, c.serve)
@@ -127,7 +128,7 @@ func TestClosedServerAndRequest(t *testing.T) {
 	srv, addr := startServer(t)
 	got := make(chan Value, 1)
 	serveOnce(srv, func(req Value) {
-		_, _ = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("ok")})
+		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 		got <- req
 	})
 	resp, err := http.Get("http://" + addr + "/")
@@ -137,10 +138,10 @@ func TestClosedServerAndRequest(t *testing.T) {
 	resp.Body.Close()
 	req := <-got
 	kindOf := func(err error) string {
-		kind, _, _, _, _ := interpreter.ClassifyError(err)
+		kind, _, _, _, _ := runtime.ClassifyError(err)
 		return kind
 	}
-	_, err = respondFn(noCtx, []Value{req, interpreter.IntVal(200), interpreter.StringVal("again")})
+	_, err = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("again")})
 	if k := kindOf(err); k != "closed" {
 		t.Errorf("respond to an answered request: kind %q (%v)", k, err)
 	}
@@ -164,7 +165,7 @@ func TestClosedServerAndRequest(t *testing.T) {
 	if _, err := shutdownFn(noCtx, []Value{srv}); err != nil {
 		t.Errorf("second shutdown: %v", err)
 	}
-	for name, fn := range map[string]interpreter.Builtin{"accept": acceptFn, "address": addressFn, "maxInFlight": maxInFlightFn} {
+	for name, fn := range map[string]runtime.Builtin{"accept": acceptFn, "address": addressFn, "maxInFlight": maxInFlightFn} {
 		_, err := fn(noCtx, []Value{srv})
 		if k := kindOf(err); k != "closed" {
 			t.Errorf("%s after shutdown: kind %q (%v)", name, k, err)

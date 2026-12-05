@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestStdinInvalidUTF8: readLine, readLines and readChars refuse input that
@@ -38,7 +39,7 @@ func TestStdinInvalidUTF8(t *testing.T) {
 
 	resetInputForTest()
 	readChars := in.LookupNamespacedBuiltin("io", "readChars")
-	if _, err := readChars(stdinCtx(strings.NewReader("hé\xffx")), []interpreter.Value{interpreter.IntVal(4)}); err == nil ||
+	if _, err := readChars(stdinCtx(strings.NewReader("hé\xffx")), []runtime.Value{runtime.IntVal(4)}); err == nil ||
 		err.Error() != "io.readChars: invalid UTF-8 at byte 3" {
 		t.Fatalf("readChars: %v", err)
 	}

@@ -5,7 +5,7 @@ package metalib_test
 
 import (
 	"bytes"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 
@@ -48,11 +48,11 @@ func TestVersionConstantMatchesPackage(t *testing.T) {
 func TestBuildConstantReportsCompiler(t *testing.T) {
 	got := runOne(t, `use io; use meta; io.printf("%s", meta.BUILD);`)
 	var want string
-	switch runtime.Compiler {
+	switch goruntime.Compiler {
 	case "gc":
 		want = "go"
 	default:
-		want = runtime.Compiler
+		want = goruntime.Compiler
 	}
 	if got != want {
 		t.Errorf("meta.BUILD = %q, want %q", got, want)

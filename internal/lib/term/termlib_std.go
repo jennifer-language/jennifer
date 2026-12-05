@@ -22,8 +22,8 @@ import (
 
 	"golang.org/x/term"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdinbuf"
 )
 
@@ -109,7 +109,7 @@ func streamArg(fnName string, args []Value) (*os.File, error) {
 	if len(args) != 1 {
 		return nil, fmt.Errorf("%s expects 1 argument (stream), got %d", fnName, len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
+	if args[0].Kind != runtime.KindString {
 		return nil, fmt.Errorf("%s: stream must be string, got %s", fnName, args[0].Kind)
 	}
 	return streamFile(fnName, args[0].Str())
@@ -118,19 +118,19 @@ func streamArg(fnName string, args []Value) (*os.File, error) {
 // makeRawFn implements term.makeRaw(stream) -> term.State. Raw mode disables line
 // buffering and echo, so each keypress is delivered to term.readByte immediately.
 // Refused inside the REPL, which owns the terminal for its own line editor.
-func makeRawFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func makeRawFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("term.makeRaw: not available inside the REPL (it owns the terminal)")
+		return runtime.Null(), fmt.Errorf("term.makeRaw: not available inside the REPL (it owns the terminal)")
 	}
 	f, err := streamArg("term.makeRaw", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Raw mode governs input processing (echo, line buffering), so it is a
 	// stdin concept. Refuse stdout / stderr rather than silently reconfiguring
 	// the shared terminal device through the wrong fd.
 	if args[0].Str() != "stdin" {
-		return interpreter.Null(), fmt.Errorf("term.makeRaw: raw mode applies to input; use \"stdin\" (got %q)", args[0].Str())
+		return runtime.Null(), fmt.Errorf("term.makeRaw: raw mode applies to input; use \"stdin\" (got %q)", args[0].Str())
 	}
 	fd := int(f.Fd())
 	// Hold the lock across MakeRaw so the cap check and the insert are atomic and
@@ -138,30 +138,30 @@ func makeRawFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	statesMu.Lock()
 	defer statesMu.Unlock()
 	if len(states) >= maxRawStates {
-		return interpreter.Null(), limits.Capf("term.makeRaw: too many active raw-mode states (limit %d); each makeRaw needs a matching term.restore", maxRawStates)
+		return runtime.Null(), limits.Capf("term.makeRaw: too many active raw-mode states (limit %d); each makeRaw needs a matching term.restore", maxRawStates)
 	}
 	prev, rerr := term.MakeRaw(fd)
 	if rerr != nil {
-		return interpreter.Null(), fmt.Errorf("term.makeRaw: %s is not a terminal or cannot enter raw mode: %v", args[0].Str(), rerr)
+		return runtime.Null(), fmt.Errorf("term.makeRaw: %s is not a terminal or cannot enter raw mode: %v", args[0].Str(), rerr)
 	}
 	id := nextID
 	nextID++
 	states[id] = &rawEntry{fd: fd, prev: prev}
-	return interpreter.NamespacedStructVal(LibraryName, "State", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(int64(id))},
+	return runtime.NamespacedStructVal(LibraryName, "State", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(int64(id))},
 	}), nil
 }
 
 // restoreFn implements term.restore(state) -> null. The handle is consumed: a
 // second restore of the same state does nothing (M29.46: kind to `defer`), so
 // a stale handle never clobbers the terminal. Ids are never reused.
-func restoreFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func restoreFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("term.restore expects 1 argument (state), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("term.restore expects 1 argument (state), got %d", len(args))
 	}
 	id, err := stateID("term.restore", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	statesMu.Lock()
 	entry, ok := states[id]
@@ -170,34 +170,34 @@ func restoreFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	statesMu.Unlock()
 	if !ok {
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	if rerr := term.Restore(entry.fd, entry.prev); rerr != nil {
-		return interpreter.Null(), fmt.Errorf("term.restore: %v", rerr)
+		return runtime.Null(), fmt.Errorf("term.restore: %v", rerr)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // sizeFn implements term.size(stream) -> term.Size{rows, cols}.
-func sizeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func sizeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	f, err := streamArg("term.size", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	cols, rows, gerr := term.GetSize(int(f.Fd()))
 	if gerr != nil {
-		return interpreter.Null(), fmt.Errorf("term.size: %s is not a terminal: %v", args[0].Str(), gerr)
+		return runtime.Null(), fmt.Errorf("term.size: %s is not a terminal: %v", args[0].Str(), gerr)
 	}
 	// A pty whose window size was never set (a `script` / CI / test-harness
 	// pty) reports 0 x 0 without an error. That is no more an answer than the
 	// pipe case above, so it fails the same way rather than handing back a
 	// zero-sized screen.
 	if rows <= 0 || cols <= 0 {
-		return interpreter.Null(), fmt.Errorf("term.size: %s is a terminal with no window size set (%d x %d)", args[0].Str(), rows, cols)
+		return runtime.Null(), fmt.Errorf("term.size: %s is a terminal with no window size set (%d x %d)", args[0].Str(), rows, cols)
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Size", []interpreter.StructField{
-		{Name: "rows", Value: interpreter.IntVal(int64(rows))},
-		{Name: "cols", Value: interpreter.IntVal(int64(cols))},
+	return runtime.NamespacedStructVal(LibraryName, "Size", []runtime.StructField{
+		{Name: "rows", Value: runtime.IntVal(int64(rows))},
+		{Name: "cols", Value: runtime.IntVal(int64(cols))},
 	}), nil
 }
 
@@ -209,7 +209,7 @@ func sizeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 // second reader touches stdin.
 func readKey(fn string, in io.Reader, wait time.Duration, ms int64) (Value, error) {
 	if in == nil {
-		return interpreter.Null(), endOfInput(fn)
+		return runtime.Null(), endOfInput(fn)
 	}
 	r := stdinbuf.For(in)
 	var (
@@ -224,30 +224,30 @@ func readKey(fn string, in io.Reader, wait time.Duration, ms int64) (Value, erro
 	}
 	switch {
 	case !ok:
-		return interpreter.Null(), interpreter.KindedError("timeout", fmt.Sprintf("%s: no byte within %d ms", fn, ms))
+		return runtime.Null(), runtime.KindedError("timeout", fmt.Sprintf("%s: no byte within %d ms", fn, ms))
 	case err == io.EOF:
-		return interpreter.Null(), endOfInput(fn)
+		return runtime.Null(), endOfInput(fn)
 	case err != nil:
-		return interpreter.Null(), fmt.Errorf("%s: %v", fn, err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
-	return interpreter.IntVal(int64(b)), nil
+	return runtime.IntVal(int64(b)), nil
 }
 
 // endOfInput is the error of a read at the end of input: kind "closed", the
 // generic kind of a closed peer.
 func endOfInput(fn string) error {
-	return interpreter.KindedError("closed", fn+": end of input")
+	return runtime.KindedError("closed", fn+": end of input")
 }
 
 // readByteFn implements term.readByte() -> int: the next raw byte from stdin
 // (0-255); kind "closed" at end of input. In raw mode this returns as soon as a
 // key is pressed. Refused inside the REPL.
-func readByteFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readByteFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("term.readByte: not available inside the REPL")
+		return runtime.Null(), fmt.Errorf("term.readByte: not available inside the REPL")
 	}
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("term.readByte expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("term.readByte expects 0 arguments, got %d", len(args))
 	}
 	return readKey("term.readByte", ctx.In, -1, 0)
 }
@@ -256,16 +256,16 @@ func readByteFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // but throws kind "timeout" when no byte arrives within ms milliseconds; ms 0
 // polls. A read that times out stays in flight, so the byte it eventually
 // yields is the next one any read of stdin (`term` or `io`) returns.
-func readByteTimeoutFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func readByteTimeoutFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if ctx.InREPL {
-		return interpreter.Null(), fmt.Errorf("term.readByteTimeout: not available inside the REPL")
+		return runtime.Null(), fmt.Errorf("term.readByteTimeout: not available inside the REPL")
 	}
-	if len(args) != 1 || args[0].Kind != interpreter.KindInt {
-		return interpreter.Null(), fmt.Errorf("term.readByteTimeout expects 1 int argument (ms)")
+	if len(args) != 1 || args[0].Kind != runtime.KindInt {
+		return runtime.Null(), fmt.Errorf("term.readByteTimeout expects 1 int argument (ms)")
 	}
 	ms := args[0].Int()
 	if ms < 0 || ms > maxTimeoutMs {
-		return interpreter.Null(), fmt.Errorf("term.readByteTimeout: ms must be 0 to %d, got %d", maxTimeoutMs, ms)
+		return runtime.Null(), fmt.Errorf("term.readByteTimeout: ms must be 0 to %d, got %d", maxTimeoutMs, ms)
 	}
 	return readKey("term.readByteTimeout", ctx.In, time.Duration(ms)*time.Millisecond, ms)
 }
@@ -276,7 +276,7 @@ const maxTimeoutMs = int64(math.MaxInt64) / int64(time.Millisecond)
 
 // stateID extracts the registry id from a term.State handle.
 func stateID(fnName string, v Value) (int, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "State" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "State" {
 		return 0, fmt.Errorf("%s: argument must be a term.State, got %s", fnName, v.Kind)
 	}
 	for _, f := range v.Fields() {

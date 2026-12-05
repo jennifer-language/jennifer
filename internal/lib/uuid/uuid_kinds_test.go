@@ -7,32 +7,32 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: a malformed UUID string is kind "uuid"; misuse stays "runtime" ("").
 func TestErrorKinds(t *testing.T) {
-	str := interpreter.StringVal
+	str := runtime.StringVal
 	cases := []struct {
 		name string
 		call func() error
 		kind string
 	}{
 		{"parse malformed", func() error {
-			_, err := parseFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("not-a-uuid")})
+			_, err := parseFn(runtime.BuiltinCtx{}, []runtime.Value{str("not-a-uuid")})
 			return err
 		}, "uuid"},
 		{"parse bad hex", func() error {
-			_, err := parseFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("zzzzzzzz-0000-0000-0000-000000000000")})
+			_, err := parseFn(runtime.BuiltinCtx{}, []runtime.Value{str("zzzzzzzz-0000-0000-0000-000000000000")})
 			return err
 		}, "uuid"},
-		{"version malformed", func() error { _, err := versionFn(interpreter.BuiltinCtx{}, []interpreter.Value{str("")}); return err }, "uuid"},
+		{"version malformed", func() error { _, err := versionFn(runtime.BuiltinCtx{}, []runtime.Value{str("")}); return err }, "uuid"},
 		{"parse not a string", func() error {
-			_, err := parseFn(interpreter.BuiltinCtx{}, []interpreter.Value{interpreter.IntVal(1)})
+			_, err := parseFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.IntVal(1)})
 			return err
 		}, ""},
-		{"isValid no args", func() error { _, err := isValidFn(interpreter.BuiltinCtx{}, nil); return err }, ""},
-		{"v4 with args", func() error { _, err := v4Fn(interpreter.BuiltinCtx{}, []interpreter.Value{str("x")}); return err }, ""},
+		{"isValid no args", func() error { _, err := isValidFn(runtime.BuiltinCtx{}, nil); return err }, ""},
+		{"v4 with args", func() error { _, err := v4Fn(runtime.BuiltinCtx{}, []runtime.Value{str("x")}); return err }, ""},
 	}
 	for _, c := range cases {
 		err := c.call()

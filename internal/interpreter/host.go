@@ -1,0 +1,202 @@
+// SPDX-License-Identifier: LGPL-3.0-only
+// SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+
+package interpreter
+
+import (
+	"fmt"
+	"sort"
+
+	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
+)
+
+// The evaluator's side of runtime.Host: the calls a builtin makes back into
+// the engine through its BuiltinCtx. BuiltinCtx.Depth and BuiltinCtx.Frame are
+// opaque in the runtime; here they are the caller's *CallChain and its
+// effective global *Environment.
+
+var _ runtime.Host = (*Interpreter)(nil)
+var _ runtime.Registry = (*Interpreter)(nil)
+
+// ctxChain returns the caller's call chain a BuiltinCtx carries (nil if none).
+func ctxChain(c runtime.BuiltinCtx) *CallChain {
+	ch, _ := c.Depth.(*CallChain)
+	return ch
+}
+
+// ctxFrame returns the caller's effective global frame (nil if none).
+func ctxFrame(c runtime.BuiltinCtx) *Environment {
+	f, _ := c.Frame.(*Environment)
+	return f
+}
+
+// fnHome returns the interpreter that defined a func value's method, nil when
+// unknown.
+func fnHome(v runtime.Value) *Interpreter {
+	h, _ := v.FnHome().(*Interpreter)
+	return h
+}
+
+// InvokeFunc runs a user function value for a builtin (BuiltinCtx.Invoke). A
+// func value defined in another interpreter (a module function handed out as a
+// value) runs in that home context, as a direct `$f(...)` call does
+// (evalCallValue): its body resolves the module's own structs and imports.
+// Struct identities are the same on both sides, so the arguments, result and a
+// thrown value cross as they are.
+func (i *Interpreter) InvokeFunc(c runtime.BuiltinCtx, fn runtime.Value, move int, args []runtime.Value) (runtime.Value, error) {
+	chain := ctxChain(c)
+	if home := fnHome(fn); home != nil && home != i {
+		return home.callFromModule(fn.Fn(), chain, move, args)
+	}
+	return i.callMethodWithDepthRoot(fn.Fn(), chain, ctxFrame(c), move, args...)
+}
+
+// CallNamed invokes a top-level method by name for a builtin
+// (BuiltinCtx.CallByName), threading the caller's depth counter and global
+// frame. Called from another interpreter's code (meta.call installed here,
+// handed to a module as a value), the method runs in this interpreter's
+// context, as a func value of it would.
+func (i *Interpreter) CallNamed(c runtime.BuiltinCtx, name string, args []runtime.Value) (runtime.Value, error) {
+	if caller, _ := c.Host.(*Interpreter); caller != nil && caller != i {
+		m, ok := i.methods[name]
+		if !ok {
+			return runtime.Value{}, fmt.Errorf("function %q is not defined", name)
+		}
+		return i.callFromModule(m, ctxChain(c), 0, args)
+	}
+	return i.CallByNameWithRoot(name, ctxChain(c), ctxFrame(c), args...)
+}
+
+// CallInHost invokes an entry-program method by name for a builtin
+// (BuiltinCtx.CallHost), threading the caller's depth counter.
+func (i *Interpreter) CallInHost(c runtime.BuiltinCtx, name string, args []runtime.Value) (runtime.Value, error) {
+	return i.CallHostWithDepth(name, ctxChain(c), args...)
+}
+
+// MethodParams returns the parameters of the top-level method CallByName would
+// dispatch to, ok=false when none is defined.
+func (i *Interpreter) MethodParams(name string) ([]parser.Param, bool) {
+	m, ok := i.methods[name]
+	if !ok {
+		return nil, false
+	}
+	return m.Params, true
+}
+
+// HostHasMethod reports whether the entry program defines a top-level method.
+func (i *Interpreter) HostHasMethod(name string) bool { return i.Host().HasMethod(name) }
+
+// SetAllocBudget sets the calling task's allocation budget (see
+// runtime.BuiltinCtx.SetAllocBudget).
+func (i *Interpreter) SetAllocBudget(c runtime.BuiltinCtx, limit int64) error {
+	chain := ctxChain(c)
+	if chain == nil {
+		return fmt.Errorf("no task context to set a budget on")
+	}
+	cur := chain.budget
+	if cur != nil && cur.Owner() == any(chain) {
+		cur.SetLimit(limit)
+		return nil
+	}
+	b := runtime.NewAllocBudget(cur, chain)
+	b.SetLimit(limit)
+	chain.budget = b
+	return nil
+}
+
+// AllocBudget returns the calling task's allocation budget, or nil if it has
+// none.
+func (i *Interpreter) AllocBudget(c runtime.BuiltinCtx) *runtime.AllocBudget {
+	chain := ctxChain(c)
+	if chain == nil {
+		return nil
+	}
+	return chain.budget
+}
+
+// LoadPlugin loads the module at path (resolved like an `import` written in
+// the calling file) and runs its constant initialisers once, returning its
+// canonical path and namespace (file stem). A second load of the same file
+// returns the cached module, also when it was imported statically. Any failure
+// to load is kind "plugin" (generic kinds and `exit` pass through).
+func (i *Interpreter) LoadPlugin(c runtime.BuiltinCtx, path string) (canonical, ns string, err error) {
+	if i.modReg == nil {
+		return "", "", runtime.KindedError("plugin", "plugin.load: module loading is not enabled in this context (run a program file)")
+	}
+	// A module constant's initialiser, or a task it started, loading while
+	// that load runs would wait for loadMu, which the load holds until the
+	// initialiser returns: refused rather than deadlocked.
+	if chain := ctxChain(c); chain != nil && chain.initOf.running() {
+		return "", "", runtime.KindedError("plugin", "plugin.load: cannot load a module while a module initialises (called from a module constant or a task it started)")
+	}
+	reg := i.modReg
+	defer reg.beginLoad()()
+	m, err := i.loadModuleLocked(path, pluginNode{})
+	if err != nil {
+		return "", "", pluginLoadError(err)
+	}
+	return m.path, m.ns, nil
+}
+
+// pluginModule returns the loaded module with canonical path and namespace ns.
+func (i *Interpreter) pluginModule(fn, canonical, ns string) (*loadedModule, error) {
+	if i.modReg == nil {
+		return nil, fmt.Errorf("%s: module loading is not enabled in this context", fn)
+	}
+	reg := i.modReg
+	reg.cacheMu.RLock()
+	m, ok := reg.cache[canonical]
+	reg.cacheMu.RUnlock()
+	if !ok || m.ns != ns {
+		return nil, fmt.Errorf("%s: no module is loaded from %q (a plugin.Module comes from plugin.load)", fn, canonical)
+	}
+	return m, nil
+}
+
+// PluginExports lists the names the module exports (functions, constants,
+// structs, enums), sorted.
+func (i *Interpreter) PluginExports(_ runtime.BuiltinCtx, fn, canonical, ns string) ([]string, error) {
+	m, err := i.pluginModule(fn, canonical, ns)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(m.exports))
+	for name := range m.exports {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out, nil
+}
+
+// PluginFunction returns the module's exported function name as a func value
+// that runs in the module, as `alias.name` without `(` does (M30.20).
+func (i *Interpreter) PluginFunction(_ runtime.BuiltinCtx, fn, canonical, ns, name string) (runtime.Value, error) {
+	m, err := i.pluginModule(fn, canonical, ns)
+	if err != nil {
+		return runtime.Value{}, err
+	}
+	md, ok := m.interp.methods[name]
+	if !ok || !m.exports[name] {
+		if m.exports[name] {
+			return runtime.Value{}, fmt.Errorf("%s: %q in module %q is not a function", fn, name, m.ns)
+		}
+		return runtime.Value{}, fmt.Errorf("%s: module %q exports no function %q", fn, m.ns, name)
+	}
+	return runtime.FuncValIn(md, m.interp), nil
+}
+
+// PluginConstant reads the module's exported constant name.
+func (i *Interpreter) PluginConstant(_ runtime.BuiltinCtx, fn, canonical, ns, name string) (runtime.Value, error) {
+	m, err := i.pluginModule(fn, canonical, ns)
+	if err != nil {
+		return runtime.Value{}, err
+	}
+	if m.exports[name] {
+		if b, gerr := m.interp.global.GetBinding(name); gerr == nil && b.IsConst {
+			return b.Value, nil
+		}
+		return runtime.Value{}, fmt.Errorf("%s: %q in module %q is not a constant", fn, name, m.ns)
+	}
+	return runtime.Value{}, fmt.Errorf("%s: module %q exports no constant %q", fn, m.ns, name)
+}

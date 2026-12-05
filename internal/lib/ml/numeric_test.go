@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // noPanic fails the test instead of crashing the binary when f panics.
@@ -135,10 +135,10 @@ func TestPCAScaleInvariantComponents(t *testing.T) {
 func TestLinearRegressionFloatCollinear(t *testing.T) {
 	X := mat([]float64{0.1, 0.3}, []float64{0.2, 0.6}, []float64{0.3, 0.9}, []float64{0.7, 2.1}, []float64{0.5, 1.5})
 	y := vec(1, 2, 3, 7, 5.5)
-	for _, fn := range []interpreter.Builtin{linearRegressionFn, func(c interpreter.BuiltinCtx, a []interpreter.Value) (interpreter.Value, error) {
-		return ridgeFn(c, append(a, interpreter.FloatVal(0)))
+	for _, fn := range []runtime.Builtin{linearRegressionFn, func(c runtime.BuiltinCtx, a []runtime.Value) (runtime.Value, error) {
+		return ridgeFn(c, append(a, runtime.FloatVal(0)))
 	}} {
-		_, err := fn(interpreter.BuiltinCtx{}, []interpreter.Value{X, y})
+		_, err := fn(runtime.BuiltinCtx{}, []runtime.Value{X, y})
 		if err == nil || !strings.Contains(err.Error(), "singular") {
 			t.Errorf("collinear design: got %v, want a singular error", err)
 		}
@@ -166,7 +166,7 @@ func TestPolynomialFeaturesCellCap(t *testing.T) {
 	}
 	X := mat(rows...)
 	refuses(t, "output-cell limit", 64<<20, func() error {
-		_, err := polynomialFeaturesFn(interpreter.BuiltinCtx{}, []interpreter.Value{X, iv(3)})
+		_, err := polynomialFeaturesFn(runtime.BuiltinCtx{}, []runtime.Value{X, iv(3)})
 		return err
 	})
 }

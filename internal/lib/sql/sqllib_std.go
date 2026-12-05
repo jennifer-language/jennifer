@@ -25,10 +25,10 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // A driver's connect / ping error can echo back the DSN, which for
@@ -293,23 +293,23 @@ func toDriverArgs(fn string, params []Value) ([]interface{}, error) {
 	// unambiguous and lets a caller pass a dynamic-length parameter list (which
 	// the orm module needs) where the variadic call site has a fixed arity. The
 	// plain variadic form `sql.exec(conn, sql, a, b, c)` is unaffected.
-	if len(params) == 1 && params[0].Kind == interpreter.KindList {
+	if len(params) == 1 && params[0].Kind == runtime.KindList {
 		params = params[0].List()
 	}
 	out := make([]interface{}, len(params))
 	for i, p := range params {
 		switch p.Kind {
-		case interpreter.KindNull:
+		case runtime.KindNull:
 			out[i] = nil
-		case interpreter.KindInt:
+		case runtime.KindInt:
 			out[i] = p.Int()
-		case interpreter.KindFloat:
+		case runtime.KindFloat:
 			out[i] = p.Float()
-		case interpreter.KindString:
+		case runtime.KindString:
 			out[i] = p.Str()
-		case interpreter.KindBool:
+		case runtime.KindBool:
 			out[i] = p.Bool()
-		case interpreter.KindBytes:
+		case runtime.KindBytes:
 			out[i] = p.Bytes()
 		default:
 			return nil, fmt.Errorf("%s: parameter %d has type %s, which cannot bind to a placeholder (use int/float/string/bool/bytes/null)", fn, i+1, p.Kind)
@@ -329,13 +329,13 @@ type querier interface {
 // handle (M29.46); kept apart from the driver's kinds ("sql", "net",
 // "timeout").
 func closedError(format string, a ...any) error {
-	return interpreter.KindedError("closed", fmt.Sprintf(format, a...))
+	return runtime.KindedError("closed", fmt.Sprintf(format, a...))
 }
 
 // resolveQuerier returns the Connection's pool or the Tx, and the connection
 // whose query timeout applies.
 func resolveQuerier(fn string, v Value) (querier, *connState, error) {
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName {
 		return nil, nil, fmt.Errorf("%s: first argument must be a sql.Connection or sql.Tx, got %s", fn, v.Kind)
 	}
 	mu.Lock()
@@ -389,18 +389,18 @@ type openOptions struct {
 // readOptions reads a sql.Options argument.
 func readOptions(fn string, v Value) (openOptions, error) {
 	var o openOptions
-	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Options" {
+	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Options" {
 		return o, fmt.Errorf("%s: options must be a sql.Options, got %s", fn, v.Kind)
 	}
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "allowInsecure":
-			if f.Value.Kind != interpreter.KindBool {
+			if f.Value.Kind != runtime.KindBool {
 				return o, fmt.Errorf("%s: sql.Options.allowInsecure must be bool, got %s", fn, f.Value.Kind)
 			}
 			o.allowInsecure = f.Value.Bool()
 		case "queryTimeoutMs":
-			if f.Value.Kind != interpreter.KindInt {
+			if f.Value.Kind != runtime.KindInt {
 				return o, fmt.Errorf("%s: sql.Options.queryTimeoutMs must be int, got %s", fn, f.Value.Kind)
 			}
 			o.queryTimeoutMs = f.Value.Int()
@@ -410,21 +410,21 @@ func readOptions(fn string, v Value) (openOptions, error) {
 }
 
 // sql.open(driver, dsn) -> sql.Connection: sql.openWith with zero options.
-func openFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("sql.open expects 2 arguments (driver, dsn), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.open expects 2 arguments (driver, dsn), got %d", len(args))
 	}
 	return openConn(ctx, "sql.open", args, openOptions{})
 }
 
 // sql.openWith(driver, dsn, sql.Options) -> sql.Connection.
-func openWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func openWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("sql.openWith expects 3 arguments (driver, dsn, sql.Options), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.openWith expects 3 arguments (driver, dsn, sql.Options), got %d", len(args))
 	}
 	o, err := readOptions("sql.openWith", args[2])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return openConn(ctx, "sql.openWith", args, o)
 }
@@ -475,22 +475,22 @@ func postgresConnConfig(dsn string) (*pgx.ConnConfig, error) {
 
 // openConn opens a pool and pings it, so a bad DSN / unreachable server
 // fails here; the ping is bounded by the connection's query timeout.
-func openConn(ctx interpreter.BuiltinCtx, fn string, args []Value, o openOptions) (Value, error) {
+func openConn(ctx runtime.BuiltinCtx, fn string, args []Value, o openOptions) (Value, error) {
 	driver, err := devio.StringArg(fn, args, 0, "driver")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	dsn, err := devio.StringArg(fn, args, 1, "dsn")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	ns, err := resolveQueryTimeout(fn, o.queryTimeoutMs)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	db, err := openDB(fn, driver, dsn, o.allowInsecure)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	c := &connState{db: db, timeoutNs: ns}
 	pctx, pcancel := c.queryContext()
@@ -498,13 +498,13 @@ func openConn(ctx interpreter.BuiltinCtx, fn string, args []Value, o openOptions
 	pcancel()
 	if perr != nil {
 		_ = db.Close()
-		return interpreter.Null(), dbFailure(ctx, fn, "connect", perr, c.limit())
+		return runtime.Null(), dbFailure(ctx, fn, "connect", perr, c.limit())
 	}
 	mu.Lock()
 	if len(conns) >= maxHandles {
 		mu.Unlock()
 		_ = db.Close()
-		return interpreter.Null(), limits.Capf("%s: too many open sql.Connection (limit %d); each needs a matching sql.close", fn, maxHandles)
+		return runtime.Null(), limits.Capf("%s: too many open sql.Connection (limit %d); each needs a matching sql.close", fn, maxHandles)
 	}
 	nid++
 	id := nid
@@ -515,39 +515,39 @@ func openConn(ctx interpreter.BuiltinCtx, fn string, args []Value, o openOptions
 
 // sql.close(conn) -> null. A second close does nothing (M29.46), so
 // `defer sql.close($db);` is safe next to an explicit close.
-func closeFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.close expects 1 argument (sql.Connection), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.close expects 1 argument (sql.Connection), got %d", len(args))
 	}
 	id, err := handleID("sql.close", args[0], "Connection")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mu.Lock()
 	c, ok := conns[id]
 	if !ok {
 		mu.Unlock()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(conns, id)
 	c.closed = true
 	mu.Unlock()
 	if cerr := c.db.Close(); cerr != nil {
-		return interpreter.Null(), dbFailure(ctx, "sql.close", "write", cerr, 0)
+		return runtime.Null(), dbFailure(ctx, "sql.close", "write", cerr, 0)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // -------- query / exec --------
 
-func runQuery(ctx interpreter.BuiltinCtx, fn string, q querier, owner *connState, args []Value) (Value, error) {
+func runQuery(ctx runtime.BuiltinCtx, fn string, q querier, owner *connState, args []Value) (Value, error) {
 	sqlText, err := devio.StringArg(fn, args, 1, "sql")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	params, err := toDriverArgs(fn, args[2:])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// The context governs the whole cursor lifetime; cancel is stored in the
 	// rowState and fired at close, not here (a defer would kill the cursor before
@@ -556,40 +556,40 @@ func runQuery(ctx interpreter.BuiltinCtx, fn string, q querier, owner *connState
 	rs, qerr := q.QueryContext(qctx, sqlText, params...)
 	if qerr != nil {
 		cancel()
-		return interpreter.Null(), dbFailure(ctx, fn, "read", qerr, owner.limit())
+		return runtime.Null(), dbFailure(ctx, fn, "read", qerr, owner.limit())
 	}
 	return registerCursor(ctx, fn, rs, cancel, owner)
 }
 
 // registerCursor reads a fresh cursor's columns and registers it.
-func registerCursor(ctx interpreter.BuiltinCtx, fn string, rs *sql.Rows, cancel context.CancelFunc, owner *connState) (Value, error) {
+func registerCursor(ctx runtime.BuiltinCtx, fn string, rs *sql.Rows, cancel context.CancelFunc, owner *connState) (Value, error) {
 	cols, cerr := rs.Columns()
 	if cerr != nil {
 		_ = rs.Close()
 		cancel()
-		return interpreter.Null(), dbFailure(ctx, fn, "read", cerr, owner.limit())
+		return runtime.Null(), dbFailure(ctx, fn, "read", cerr, owner.limit())
 	}
 	id, rerr := registerRows(rs, cols, cancel, owner)
 	if rerr != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %w", fn, rerr)
+		return runtime.Null(), fmt.Errorf("%s: %w", fn, rerr)
 	}
 	return handle("Rows", id), nil
 }
 
-func runExec(ctx interpreter.BuiltinCtx, fn string, q querier, owner *connState, args []Value) (Value, error) {
+func runExec(ctx runtime.BuiltinCtx, fn string, q querier, owner *connState, args []Value) (Value, error) {
 	sqlText, err := devio.StringArg(fn, args, 1, "sql")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	params, err := toDriverArgs(fn, args[2:])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	qctx, cancel := owner.queryContext()
 	defer cancel()
 	res, eerr := q.ExecContext(qctx, sqlText, params...)
 	if eerr != nil {
-		return interpreter.Null(), dbFailure(ctx, fn, "read", eerr, owner.limit())
+		return runtime.Null(), dbFailure(ctx, fn, "read", eerr, owner.limit())
 	}
 	return resultValue(res), nil
 }
@@ -606,32 +606,32 @@ func resultValue(res sql.Result) Value {
 	if l, err := res.LastInsertId(); err == nil {
 		lastID = l
 	}
-	return interpreter.NamespacedStructVal(LibraryName, "Result", []interpreter.StructField{
-		{Name: "affected", Value: interpreter.IntVal(affected)},
-		{Name: "lastId", Value: interpreter.IntVal(lastID)},
+	return runtime.NamespacedStructVal(LibraryName, "Result", []runtime.StructField{
+		{Name: "affected", Value: runtime.IntVal(affected)},
+		{Name: "lastId", Value: runtime.IntVal(lastID)},
 	})
 }
 
 // sql.query(target, sql, params...) -> sql.Rows. target is a Connection or Tx.
-func queryFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func queryFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) < 2 {
-		return interpreter.Null(), fmt.Errorf("sql.query expects at least (target, sql), got %d args", len(args))
+		return runtime.Null(), fmt.Errorf("sql.query expects at least (target, sql), got %d args", len(args))
 	}
 	q, owner, err := resolveQuerier("sql.query", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return runQuery(ctx, "sql.query", q, owner, args)
 }
 
 // sql.exec(target, sql, params...) -> sql.Result. target is a Connection or Tx.
-func execFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func execFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) < 2 {
-		return interpreter.Null(), fmt.Errorf("sql.exec expects at least (target, sql), got %d args", len(args))
+		return runtime.Null(), fmt.Errorf("sql.exec expects at least (target, sql), got %d args", len(args))
 	}
 	q, owner, err := resolveQuerier("sql.exec", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	return runExec(ctx, "sql.exec", q, owner, args)
 }
@@ -663,18 +663,18 @@ func releaseRow(id int64) {
 // sql.next(rows) -> bool. Advances to the next row and scans it; returns false at
 // the end (closing the cursor and releasing the handle - a spent cursor does not
 // linger in the registry).
-func nextFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func nextFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.next expects 1 argument (sql.Rows), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.next expects 1 argument (sql.Rows), got %d", len(args))
 	}
 	r, err := resolveRows("sql.next", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	r.rmu.Lock()
 	defer r.rmu.Unlock()
 	if r.done {
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	if !r.rows.Next() {
 		rerr := r.rows.Err()
@@ -692,9 +692,9 @@ func nextFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		if rerr != nil {
 			// A deadline here is the client's own query timeout expiring
 			// mid-read, not a database failure: kind "timeout", naming the knob.
-			return interpreter.Null(), dbFailure(ctx, "sql.next", "read", rerr, r.owner.limit())
+			return runtime.Null(), dbFailure(ctx, "sql.next", "read", rerr, r.owner.limit())
 		}
-		return interpreter.BoolVal(false), nil
+		return runtime.BoolVal(false), nil
 	}
 	dest := make([]interface{}, len(r.cols))
 	holders := make([]interface{}, len(r.cols))
@@ -705,27 +705,27 @@ func nextFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		// A failed scan must not leave the previous row readable.
 		r.cur = nil
 		r.scanned = false
-		return interpreter.Null(), dbFailure(ctx, "sql.next", "read", serr, r.owner.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.next", "read", serr, r.owner.limit())
 	}
 	r.cur = dest
 	r.scanned = true
-	return interpreter.BoolVal(true), nil
+	return runtime.BoolVal(true), nil
 }
 
 // sql.columns(rows) -> list of string.
-func columnsFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func columnsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.columns expects 1 argument (sql.Rows), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.columns expects 1 argument (sql.Rows), got %d", len(args))
 	}
 	r, err := resolveRows("sql.columns", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	out := make([]Value, len(r.cols))
 	for i, c := range r.cols {
-		out[i] = interpreter.StringVal(c)
+		out[i] = runtime.StringVal(c)
 	}
-	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
 }
 
 // column returns the current row's raw value for a column named or indexed by
@@ -738,7 +738,7 @@ func (r *rowState) column(fn string, col Value) (interface{}, string, error) {
 		return nil, "", fmt.Errorf("%s: no current row - call sql.next first", fn)
 	}
 	switch col.Kind {
-	case interpreter.KindInt:
+	case runtime.KindInt:
 		// int64 compare before narrowing: on a 32-bit int, 1<<32 would
 		// truncate to column 0.
 		if i := col.Int(); i < 0 || i >= int64(len(r.cur)) {
@@ -746,7 +746,7 @@ func (r *rowState) column(fn string, col Value) (interface{}, string, error) {
 		}
 		i := int(col.Int())
 		return r.cur[i], r.cols[i], nil
-	case interpreter.KindString:
+	case runtime.KindString:
 		for i, c := range r.cols {
 			if c == col.Str() {
 				return r.cur[i], c, nil
@@ -772,65 +772,65 @@ func accessor(fn string, args []Value) (interface{}, string, error) {
 
 // dataError throws the sql.SqlError for a column value that cannot be read
 // as the accessor's type: kind "sql", code 0, no SQLSTATE.
-func dataError(ctx interpreter.BuiltinCtx, format string, a ...any) error {
+func dataError(ctx runtime.BuiltinCtx, format string, a ...any) error {
 	return newSqlError(ctx, fmt.Sprintf(format, a...), 0, "")
 }
 
-func asIntFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asIntFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	v, _, err := accessor("sql.asInt", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	switch x := v.(type) {
 	case int64:
-		return interpreter.IntVal(x), nil
+		return runtime.IntVal(x), nil
 	case uint64: // MySQL BIGINT UNSIGNED over the text protocol
 		if x > math.MaxInt64 {
-			return interpreter.Null(), fmt.Errorf("sql.asInt: %d is out of int range", x)
+			return runtime.Null(), fmt.Errorf("sql.asInt: %d is out of int range", x)
 		}
-		return interpreter.IntVal(int64(x)), nil
+		return runtime.IntVal(int64(x)), nil
 	case float64:
 		return floatToInt(x)
 	case float32: // MySQL FLOAT
 		return floatToInt(float64(x))
 	case bool:
 		if x {
-			return interpreter.IntVal(1), nil
+			return runtime.IntVal(1), nil
 		}
-		return interpreter.IntVal(0), nil
+		return runtime.IntVal(0), nil
 	case []byte:
 		return parseInt("sql.asInt", string(x))
 	case string:
 		return parseInt("sql.asInt", x)
 	case nil:
-		return interpreter.Null(), fmt.Errorf("sql.asInt: column is NULL (check sql.isNull first)")
+		return runtime.Null(), fmt.Errorf("sql.asInt: column is NULL (check sql.isNull first)")
 	}
-	return interpreter.Null(), fmt.Errorf("sql.asInt: column is not an integer (%T)", v)
+	return runtime.Null(), fmt.Errorf("sql.asInt: column is not an integer (%T)", v)
 }
 
 // floatToInt converts a whole float in int64 range; a fraction, NaN or an
 // out-of-range value is an error, as the string path rejects "3.7".
 func floatToInt(x float64) (Value, error) {
 	if x != math.Trunc(x) || x < -(1<<63) || x >= 1<<63 {
-		return interpreter.Null(), fmt.Errorf("sql.asInt: %v is not an integer", x)
+		return runtime.Null(), fmt.Errorf("sql.asInt: %v is not an integer", x)
 	}
-	return interpreter.IntVal(int64(x)), nil
+	return runtime.IntVal(int64(x)), nil
 }
 
 func parseInt(fn, s string) (Value, error) {
 	n, err := strconv.ParseInt(s, 10, 64)
 	if err != nil {
-		return interpreter.Null(), fmt.Errorf("%s: %q is not an integer", fn, s)
+		return runtime.Null(), fmt.Errorf("%s: %q is not an integer", fn, s)
 	}
-	return interpreter.IntVal(n), nil
+	return runtime.IntVal(n), nil
 }
 
 // asFloatFn reads a column as a float. NaN and an infinity (Postgres
 // `double precision` holds both) are refused: a Jennifer float is finite.
-func asFloatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asFloatFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	v, name, err := accessor("sql.asFloat", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var f float64
 	switch x := v.(type) {
@@ -848,21 +848,21 @@ func asFloatFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		}
 	case []byte:
 		if f, err = parseFloat(string(x)); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	case string:
 		if f, err = parseFloat(x); err != nil {
-			return interpreter.Null(), err
+			return runtime.Null(), err
 		}
 	case nil:
-		return interpreter.Null(), fmt.Errorf("sql.asFloat: column is NULL (check sql.isNull first)")
+		return runtime.Null(), fmt.Errorf("sql.asFloat: column is NULL (check sql.isNull first)")
 	default:
-		return interpreter.Null(), fmt.Errorf("sql.asFloat: column is not a number (%T)", v)
+		return runtime.Null(), fmt.Errorf("sql.asFloat: column is not a number (%T)", v)
 	}
 	if math.IsNaN(f) || math.IsInf(f, 0) {
-		return interpreter.Null(), dataError(ctx, "sql.asFloat: column %q holds %v, which is not a finite number", name, f)
+		return runtime.Null(), dataError(ctx, "sql.asFloat: column %q holds %v, which is not a finite number", name, f)
 	}
-	return interpreter.FloatVal(f), nil
+	return runtime.FloatVal(f), nil
 }
 
 func parseFloat(s string) (float64, error) {
@@ -888,10 +888,10 @@ func invalidUTF8At(s string) int {
 
 // sql.asString succeeds for a non-NULL column (like convert.toString) whose
 // text is valid UTF-8; other bytes are read with sql.asBytes.
-func asStringFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asStringFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	v, name, err := accessor("sql.asString", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var s string
 	switch x := v.(type) {
@@ -900,44 +900,44 @@ func asStringFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	case []byte:
 		s = string(x)
 	case int64:
-		return interpreter.StringVal(strconv.FormatInt(x, 10)), nil
+		return runtime.StringVal(strconv.FormatInt(x, 10)), nil
 	case uint64:
-		return interpreter.StringVal(strconv.FormatUint(x, 10)), nil
+		return runtime.StringVal(strconv.FormatUint(x, 10)), nil
 	case float64:
-		return interpreter.StringVal(strconv.FormatFloat(x, 'g', -1, 64)), nil
+		return runtime.StringVal(strconv.FormatFloat(x, 'g', -1, 64)), nil
 	case float32:
-		return interpreter.StringVal(strconv.FormatFloat(float64(x), 'g', -1, 32)), nil
+		return runtime.StringVal(strconv.FormatFloat(float64(x), 'g', -1, 32)), nil
 	case bool:
-		return interpreter.StringVal(strconv.FormatBool(x)), nil
+		return runtime.StringVal(strconv.FormatBool(x)), nil
 	case time.Time:
-		return interpreter.StringVal(x.Format(time.RFC3339)), nil
+		return runtime.StringVal(x.Format(time.RFC3339)), nil
 	case nil:
-		return interpreter.Null(), fmt.Errorf("sql.asString: column is NULL (check sql.isNull first)")
+		return runtime.Null(), fmt.Errorf("sql.asString: column is NULL (check sql.isNull first)")
 	default:
 		s = fmt.Sprintf("%v", v)
 	}
 	if at := invalidUTF8At(s); at >= 0 {
-		return interpreter.Null(), dataError(ctx, "sql.asString: column %q is not valid UTF-8 (byte offset %d); read it with sql.asBytes", name, at)
+		return runtime.Null(), dataError(ctx, "sql.asString: column %q is not valid UTF-8 (byte offset %d); read it with sql.asBytes", name, at)
 	}
-	return interpreter.StringVal(s), nil
+	return runtime.StringVal(s), nil
 }
 
 // asBoolFn reads a bool column, or an integer one holding 0 or 1 (MySQL's
 // BOOL is TINYINT(1); over the text protocol it arrives as the digits).
-func asBoolFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asBoolFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	v, name, err := accessor("sql.asBool", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	var n int64
 	switch x := v.(type) {
 	case bool:
-		return interpreter.BoolVal(x), nil
+		return runtime.BoolVal(x), nil
 	case int64:
 		n = x
 	case uint64:
 		if x > 1 {
-			return interpreter.Null(), dataError(ctx, "sql.asBool: column %q holds %d; a bool is 0 or 1", name, x)
+			return runtime.Null(), dataError(ctx, "sql.asBool: column %q holds %d; a bool is 0 or 1", name, x)
 		}
 		n = int64(x)
 	case []byte, string:
@@ -949,63 +949,63 @@ func asBoolFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		}
 		i, perr := strconv.ParseInt(text, 10, 64)
 		if perr != nil {
-			return interpreter.Null(), fmt.Errorf("sql.asBool: column %q is not a bool (text)", name)
+			return runtime.Null(), fmt.Errorf("sql.asBool: column %q is not a bool (text)", name)
 		}
 		n = i
 	case nil:
-		return interpreter.Null(), fmt.Errorf("sql.asBool: column is NULL (check sql.isNull first)")
+		return runtime.Null(), fmt.Errorf("sql.asBool: column is NULL (check sql.isNull first)")
 	default:
-		return interpreter.Null(), fmt.Errorf("sql.asBool: column is not a bool (%T)", v)
+		return runtime.Null(), fmt.Errorf("sql.asBool: column is not a bool (%T)", v)
 	}
 	if n != 0 && n != 1 {
-		return interpreter.Null(), dataError(ctx, "sql.asBool: column %q holds %d; a bool is 0 or 1", name, n)
+		return runtime.Null(), dataError(ctx, "sql.asBool: column %q holds %d; a bool is 0 or 1", name, n)
 	}
-	return interpreter.BoolVal(n == 1), nil
+	return runtime.BoolVal(n == 1), nil
 }
 
-func asBytesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func asBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	v, _, err := accessor("sql.asBytes", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	switch x := v.(type) {
 	case []byte:
 		b := make([]byte, len(x))
 		copy(b, x)
-		return interpreter.BytesVal(b), nil
+		return runtime.BytesVal(b), nil
 	case string:
-		return interpreter.BytesVal([]byte(x)), nil
+		return runtime.BytesVal([]byte(x)), nil
 	case nil:
-		return interpreter.Null(), fmt.Errorf("sql.asBytes: column is NULL (check sql.isNull first)")
+		return runtime.Null(), fmt.Errorf("sql.asBytes: column is NULL (check sql.isNull first)")
 	}
-	return interpreter.Null(), fmt.Errorf("sql.asBytes: column is not bytes (%T)", v)
+	return runtime.Null(), fmt.Errorf("sql.asBytes: column is not bytes (%T)", v)
 }
 
 // sql.isNull(rows, column) -> bool.
-func isNullFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func isNullFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	v, _, err := accessor("sql.isNull", args)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(v == nil), nil
+	return runtime.BoolVal(v == nil), nil
 }
 
 // sql.closeRows(rows) -> null. Closes a cursor early (before exhaustion).
 // Always a no-op on a cursor that is already gone - exhaustion auto-releases
 // the handle, so `defer sql.closeRows($rows)` must stay safe either way.
-func closeRowsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeRowsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.closeRows expects 1 argument (sql.Rows), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.closeRows expects 1 argument (sql.Rows), got %d", len(args))
 	}
 	id, err := handleID("sql.closeRows", args[0], "Rows")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mu.Lock()
 	r, ok := rows[id]
 	if !ok {
 		mu.Unlock()
-		return interpreter.Null(), nil // exhausted or already closed
+		return runtime.Null(), nil // exhausted or already closed
 	}
 	delete(rows, id)
 	mu.Unlock()
@@ -1014,28 +1014,28 @@ func closeRowsFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	r.rmu.Lock()
 	defer r.rmu.Unlock()
 	if r.done {
-		return interpreter.Null(), nil // already closed on exhaustion
+		return runtime.Null(), nil // already closed on exhaustion
 	}
 	cerr := r.rows.Close()
 	if r.cancel != nil {
 		r.cancel()
 	}
 	if cerr != nil {
-		return interpreter.Null(), dbFailure(ctx, "sql.closeRows", "read", cerr, r.owner.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.closeRows", "read", cerr, r.owner.limit())
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // -------- transactions --------
 
 // sql.begin(conn) -> sql.Tx.
-func beginFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func beginFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.begin expects 1 argument (sql.Connection), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.begin expects 1 argument (sql.Connection), got %d", len(args))
 	}
 	c, err := resolveConn("sql.begin", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Acquire the pool connection under the query timeout, so a cursor that pins
 	// the last connection cannot hang begin. The transaction itself runs on a
@@ -1044,19 +1044,19 @@ func beginFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	conn, cerr := c.db.Conn(actx)
 	acancel()
 	if cerr != nil {
-		return interpreter.Null(), dbFailure(ctx, "sql.begin", "connect", cerr, c.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.begin", "connect", cerr, c.limit())
 	}
 	tx, berr := conn.BeginTx(context.Background(), nil)
 	if berr != nil {
 		_ = conn.Close()
-		return interpreter.Null(), dbFailure(ctx, "sql.begin", "read", berr, c.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.begin", "read", berr, c.limit())
 	}
 	ts := &txState{tx: tx, conn: conn, owner: c}
 	mu.Lock()
 	if len(txs) >= maxHandles {
 		mu.Unlock()
 		_ = ts.end(false)
-		return interpreter.Null(), limits.Capf("sql.begin: too many open sql.Tx (limit %d); each needs a matching sql.commit or sql.rollback", maxHandles)
+		return runtime.Null(), limits.Capf("sql.begin: too many open sql.Tx (limit %d); each needs a matching sql.commit or sql.rollback", maxHandles)
 	}
 	nid++
 	tid := nid
@@ -1065,13 +1065,13 @@ func beginFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	return handle("Tx", tid), nil
 }
 
-func endTx(ctx interpreter.BuiltinCtx, fn string, args []Value, commit bool) (Value, error) {
+func endTx(ctx runtime.BuiltinCtx, fn string, args []Value, commit bool) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("%s expects 1 argument (sql.Tx), got %d", fn, len(args))
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (sql.Tx), got %d", fn, len(args))
 	}
 	id, err := handleID(fn, args[0], "Tx")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mu.Lock()
 	tx, ok := txs[id]
@@ -1081,39 +1081,39 @@ func endTx(ctx interpreter.BuiltinCtx, fn string, args []Value, commit bool) (Va
 		// so `defer sql.rollback($tx);` is safe after a commit. A commit of an
 		// ended transaction is an error: its changes were not committed.
 		if !commit {
-			return interpreter.Null(), nil
+			return runtime.Null(), nil
 		}
-		return interpreter.Null(), closedError("%s: sql.Tx id %d has already been committed or rolled back", fn, id)
+		return runtime.Null(), closedError("%s: sql.Tx id %d has already been committed or rolled back", fn, id)
 	}
 	delete(txs, id)
 	mu.Unlock()
 	if terr := tx.end(commit); terr != nil {
-		return interpreter.Null(), dbFailure(ctx, fn, "read", terr, 0)
+		return runtime.Null(), dbFailure(ctx, fn, "read", terr, 0)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
-func commitFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func commitFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return endTx(ctx, "sql.commit", args, true)
 }
-func rollbackFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func rollbackFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return endTx(ctx, "sql.rollback", args, false)
 }
 
 // -------- prepared statements --------
 
 // sql.prepare(conn, sql) -> sql.Statement.
-func prepareFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func prepareFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("sql.prepare expects 2 arguments (sql.Connection, sql), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.prepare expects 2 arguments (sql.Connection, sql), got %d", len(args))
 	}
 	c, err := resolveConn("sql.prepare", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	sqlText, err := devio.StringArg("sql.prepare", args, 1, "sql")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// The context bounds the pool-connection acquisition and the prepare round
 	// trip only; the statement outlives it.
@@ -1121,13 +1121,13 @@ func prepareFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	st, perr := c.db.PrepareContext(pctx, sqlText)
 	pcancel()
 	if perr != nil {
-		return interpreter.Null(), dbFailure(ctx, "sql.prepare", "read", perr, c.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.prepare", "read", perr, c.limit())
 	}
 	mu.Lock()
 	if len(stmts) >= maxHandles {
 		mu.Unlock()
 		_ = st.Close()
-		return interpreter.Null(), limits.Capf("sql.prepare: too many open sql.Statement (limit %d); each needs a matching sql.closeStmt", maxHandles)
+		return runtime.Null(), limits.Capf("sql.prepare: too many open sql.Statement (limit %d); each needs a matching sql.closeStmt", maxHandles)
 	}
 	nid++
 	sid := nid
@@ -1154,68 +1154,68 @@ func resolveStmt(fn string, v Value) (*stmtState, error) {
 }
 
 // sql.queryStmt(stmt, params...) -> sql.Rows.
-func queryStmtFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func queryStmtFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) < 1 {
-		return interpreter.Null(), fmt.Errorf("sql.queryStmt expects at least (sql.Statement), got %d args", len(args))
+		return runtime.Null(), fmt.Errorf("sql.queryStmt expects at least (sql.Statement), got %d args", len(args))
 	}
 	st, err := resolveStmt("sql.queryStmt", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	params, err := toDriverArgs("sql.queryStmt", args[1:])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	qctx, cancel := st.owner.queryContext()
 	rs, qerr := st.st.QueryContext(qctx, params...)
 	if qerr != nil {
 		cancel()
-		return interpreter.Null(), dbFailure(ctx, "sql.queryStmt", "read", qerr, st.owner.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.queryStmt", "read", qerr, st.owner.limit())
 	}
 	return registerCursor(ctx, "sql.queryStmt", rs, cancel, st.owner)
 }
 
 // sql.execStmt(stmt, params...) -> sql.Result.
-func execStmtFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func execStmtFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) < 1 {
-		return interpreter.Null(), fmt.Errorf("sql.execStmt expects at least (sql.Statement), got %d args", len(args))
+		return runtime.Null(), fmt.Errorf("sql.execStmt expects at least (sql.Statement), got %d args", len(args))
 	}
 	st, err := resolveStmt("sql.execStmt", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	params, err := toDriverArgs("sql.execStmt", args[1:])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	qctx, cancel := st.owner.queryContext()
 	defer cancel()
 	res, eerr := st.st.ExecContext(qctx, params...)
 	if eerr != nil {
-		return interpreter.Null(), dbFailure(ctx, "sql.execStmt", "read", eerr, st.owner.limit())
+		return runtime.Null(), dbFailure(ctx, "sql.execStmt", "read", eerr, st.owner.limit())
 	}
 	return resultValue(res), nil
 }
 
 // sql.closeStmt(stmt) -> null. A second closeStmt does nothing (M29.46).
-func closeStmtFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeStmtFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("sql.closeStmt expects 1 argument (sql.Statement), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("sql.closeStmt expects 1 argument (sql.Statement), got %d", len(args))
 	}
 	id, err := handleID("sql.closeStmt", args[0], "Statement")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	mu.Lock()
 	st, ok := stmts[id]
 	if !ok {
 		mu.Unlock()
-		return interpreter.Null(), nil
+		return runtime.Null(), nil
 	}
 	delete(stmts, id)
 	mu.Unlock()
 	if cerr := st.st.Close(); cerr != nil {
-		return interpreter.Null(), dbFailure(ctx, "sql.closeStmt", "write", cerr, 0)
+		return runtime.Null(), dbFailure(ctx, "sql.closeStmt", "write", cerr, 0)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }

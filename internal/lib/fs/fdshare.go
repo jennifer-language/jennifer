@@ -8,8 +8,8 @@ import (
 	"fmt"
 	"os"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // The two hooks below let the net library pass an fs.File's descriptor over a
@@ -28,7 +28,7 @@ func WithFile(fnName string, v Value, fn func(*os.File) error) error {
 	defer handlesMu.Unlock()
 	h, ok := handles[id]
 	if !ok || h == nil || h.f == nil {
-		return interpreter.KindedError("closed", fmt.Sprintf("%s: fs.File id %d is not open (already closed, or never opened)", fnName, id))
+		return runtime.KindedError("closed", fmt.Sprintf("%s: fs.File id %d is not open (already closed, or never opened)", fnName, id))
 	}
 	return fn(h.f)
 }
@@ -43,12 +43,12 @@ func AdoptFile(fnName string, f *os.File, mode, name string) (Value, error) {
 		state.reader = bufio.NewReader(f)
 	case "write", "append":
 	default:
-		return interpreter.Null(), fmt.Errorf(`%s: unknown mode %q; known: "read", "write", "append"`, fnName, mode)
+		return runtime.Null(), fmt.Errorf(`%s: unknown mode %q; known: "read", "write", "append"`, fnName, mode)
 	}
 	handlesMu.Lock()
 	defer handlesMu.Unlock()
 	if len(handles) >= maxOpenHandles {
-		return interpreter.Null(), limits.Capf("%s: too many open file handles (limit %d); each fs.File needs a matching fs.close", fnName, maxOpenHandles)
+		return runtime.Null(), limits.Capf("%s: too many open file handles (limit %d); each fs.File needs a matching fs.close", fnName, maxOpenHandles)
 	}
 	nextID++
 	handles[nextID] = state

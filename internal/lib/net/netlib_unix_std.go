@@ -21,8 +21,8 @@ import (
 	"sync"
 	"syscall"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/unixsock"
 )
 
@@ -69,36 +69,36 @@ func addrString(a stdnet.Addr) string {
 
 // dialUnix is dial for a unix: address: a stream connection within
 // o.timeout. TLS needs a host name and is refused.
-func dialUnix(ctx interpreter.BuiltinCtx, fnName, addr, network, path string, o dialOptions) (Value, error) {
+func dialUnix(ctx runtime.BuiltinCtx, fnName, addr, network, path string, o dialOptions) (Value, error) {
 	if network != "unix" {
-		return interpreter.Null(), fmt.Errorf("%s: %s: a unixgram: address is a datagram socket; open one with net.listenUDP", fnName, addr)
+		return runtime.Null(), fmt.Errorf("%s: %s: a unixgram: address is a datagram socket; open one with net.listenUDP", fnName, addr)
 	}
 	if o.tls {
-		return interpreter.Null(), fmt.Errorf("%s: %s: TLS runs over TCP only, not over a unix: socket", fnName, addr)
+		return runtime.Null(), fmt.Errorf("%s: %s: TLS runs over TCP only, not over a unix: socket", fnName, addr)
 	}
 	if err := checkUnixPath(fnName, addr, path); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	dialer := &stdnet.Dialer{Timeout: o.timeout}
 	c, err := dialer.Dial("unix", path)
 	if err != nil {
-		return interpreter.Null(), failure(ctx, fnName+": "+addr, "connect", err)
+		return runtime.Null(), failure(ctx, fnName+": "+addr, "connect", err)
 	}
 	return registerConn(fnName, c, path)
 }
 
 // listenUnix is net.listen for a unix: address (unixsock.Listen: mode 0660,
 // a stale socket file cleared, the file removed by net.close).
-func listenUnix(ctx interpreter.BuiltinCtx, addr, network, path string) (Value, error) {
+func listenUnix(ctx runtime.BuiltinCtx, addr, network, path string) (Value, error) {
 	if network != "unix" {
-		return interpreter.Null(), fmt.Errorf("net.listen: %s: a unixgram: address is a datagram socket; open one with net.listenUDP", addr)
+		return runtime.Null(), fmt.Errorf("net.listen: %s: a unixgram: address is a datagram socket; open one with net.listenUDP", addr)
 	}
 	if err := checkUnixPath("net.listen", addr, path); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	l, err := unixsock.Listen(path)
 	if err != nil {
-		return interpreter.Null(), listenFailure(ctx, fmt.Sprintf("net.listen: %s: %v", addr, err), err)
+		return runtime.Null(), listenFailure(ctx, fmt.Sprintf("net.listen: %s: %v", addr, err), err)
 	}
 	return registerListener("net.listen", l)
 }
@@ -106,9 +106,9 @@ func listenUnix(ctx interpreter.BuiltinCtx, addr, network, path string) (Value, 
 // listenUnixgram is net.listenUDP for a unixgram: address: bound at the path
 // (as listenUnix binds), or unbound for "unixgram:" alone, a socket that only
 // sends.
-func listenUnixgram(ctx interpreter.BuiltinCtx, addr, network, path string) (Value, error) {
+func listenUnixgram(ctx runtime.BuiltinCtx, addr, network, path string) (Value, error) {
 	if network != "unixgram" {
-		return interpreter.Null(), fmt.Errorf("net.listenUDP: %s: a unix: address is a stream socket; open one with net.listen, or use unixgram: for datagrams", addr)
+		return runtime.Null(), fmt.Errorf("net.listenUDP: %s: a unix: address is a stream socket; open one with net.listen, or use unixgram: for datagrams", addr)
 	}
 	var c stdnet.PacketConn
 	var err error
@@ -116,18 +116,18 @@ func listenUnixgram(ctx interpreter.BuiltinCtx, addr, network, path string) (Val
 		c, err = unboundGram()
 	} else {
 		if cerr := checkUnixPath("net.listenUDP", addr, path); cerr != nil {
-			return interpreter.Null(), cerr
+			return runtime.Null(), cerr
 		}
 		c, err = unixsock.ListenPacket(path)
 	}
 	if err != nil {
-		return interpreter.Null(), listenFailure(ctx, fmt.Sprintf("net.listenUDP: %s: %v", addr, err), err)
+		return runtime.Null(), listenFailure(ctx, fmt.Sprintf("net.listenUDP: %s: %v", addr, err), err)
 	}
 	udpsMu.Lock()
 	if len(udps) >= maxNetHandles {
 		udpsMu.Unlock()
 		_ = c.Close()
-		return interpreter.Null(), limits.Capf("net.listenUDP: too many open UDP sockets (limit %d); each needs a matching net.close", maxNetHandles)
+		return runtime.Null(), limits.Capf("net.listenUDP: too many open UDP sockets (limit %d); each needs a matching net.close", maxNetHandles)
 	}
 	nextUDPID++
 	id := nextUDPID
@@ -138,20 +138,20 @@ func listenUnixgram(ctx interpreter.BuiltinCtx, addr, network, path string) (Val
 
 // sendToUnix is net.sendTo on a unixgram: socket, or with a unix peer: the
 // socket and the peer must both be unixgram.
-func sendToUnix(ctx interpreter.BuiltinCtx, s *udpState, peer, network, path string, data []byte) (Value, error) {
+func sendToUnix(ctx runtime.BuiltinCtx, s *udpState, peer, network, path string, data []byte) (Value, error) {
 	switch {
 	case !s.unix:
-		return interpreter.Null(), fmt.Errorf("net.sendTo: %s: a UDP socket sends to host:port; open a unixgram: socket with net.listenUDP(\"unixgram:\")", peer)
+		return runtime.Null(), fmt.Errorf("net.sendTo: %s: a UDP socket sends to host:port; open a unixgram: socket with net.listenUDP(\"unixgram:\")", peer)
 	case network != "unixgram":
-		return interpreter.Null(), fmt.Errorf("net.sendTo: %s: a unixgram: socket sends to a unixgram: address", peer)
+		return runtime.Null(), fmt.Errorf("net.sendTo: %s: a unixgram: socket sends to a unixgram: address", peer)
 	}
 	if err := checkUnixPath("net.sendTo", peer, path); err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if _, err := s.c.WriteTo(data, &stdnet.UnixAddr{Name: path, Net: "unixgram"}); err != nil {
-		return interpreter.Null(), failure(ctx, "net.sendTo: "+peer, "write", err)
+		return runtime.Null(), failure(ctx, "net.sendTo: "+peer, "write", err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // unixMsgReader is the receive call of a unixgram socket (a *net.UnixConn, or
@@ -164,21 +164,21 @@ type unixMsgReader interface {
 // longer than a UDP one; the kernel's MSG_TRUNC says whether it was cut. The
 // peer is "unixgram:<path>", which sendTo takes back, or "" for an unbound
 // sender.
-func recvFromUnix(ctx interpreter.BuiltinCtx, s *udpState, w *cancelWatch, buf []byte, n int64) (Value, error) {
+func recvFromUnix(ctx runtime.BuiltinCtx, s *udpState, w *cancelWatch, buf []byte, n int64) (Value, error) {
 	mr, ok := s.c.(unixMsgReader)
 	if !ok {
 		w.stop()
-		return interpreter.Null(), errors.New("net.recvFrom: not a unixgram socket")
+		return runtime.Null(), errors.New("net.recvFrom: not a unixgram socket")
 	}
 	read, _, flags, from, rerr := mr.ReadMsgUnix(buf, nil)
 	if w.stop() {
 		s.mu.Lock()
 		_ = s.c.SetReadDeadline(s.deadline)
 		s.mu.Unlock()
-		return interpreter.Null(), interpreter.ErrTaskCancelled()
+		return runtime.Null(), runtime.ErrTaskCancelled()
 	}
 	if rerr != nil {
-		return interpreter.Null(), failure(ctx, "net.recvFrom", "read", rerr)
+		return runtime.Null(), failure(ctx, "net.recvFrom", "read", rerr)
 	}
 	truncated := flags&msgTrunc != 0 || int64(read) > n
 	if int64(read) > n {
@@ -287,18 +287,18 @@ func fdArg(fnName string, v Value) (int64, error) {
 
 // closeFdFn implements `net.closeFd(fd)`: close the descriptor and retire the
 // handle. A second close does nothing, as for net.close.
-func closeFdFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func closeFdFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("net.closeFd expects 1 argument (net.Fd), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.closeFd expects 1 argument (net.Fd), got %d", len(args))
 	}
 	id, err := fdArg("net.closeFd", args[0])
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	if err := releaseFd(id); err != nil {
-		return interpreter.Null(), fmt.Errorf("net.closeFd: %v", err)
+		return runtime.Null(), fmt.Errorf("net.closeFd: %v", err)
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // rawConnOf is the descriptor access of a socket handle: Go's sockets and

@@ -16,8 +16,8 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // fakeDriver stands in for spidev: it answers SPI_IOC_MESSAGE(1) by echoing
@@ -76,7 +76,7 @@ func withFake(t *testing.T, d *fakeDriver, bufsiz int) Value {
 }
 
 func errKind(err error) (string, string) {
-	sig, ok := err.(*interpreter.ErrorSignal)
+	sig, ok := err.(*runtime.ErrorSignal)
 	if !ok {
 		return "runtime", err.Error()
 	}
@@ -99,14 +99,14 @@ func errKind(err error) (string, string) {
 func TestTransferOverBufsiz(t *testing.T) {
 	d := &fakeDriver{bufsiz: 4096}
 	h := withFake(t, d, 4096)
-	v, err := transferFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.BytesVal(make([]byte, 4096))})
+	v, err := transferFn(runtime.BuiltinCtx{}, []Value{h, runtime.BytesVal(make([]byte, 4096))})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(v.Bytes()) != 4096 || v.Bytes()[0] != 0xff {
 		t.Fatalf("rx: %d bytes, first %#x", len(v.Bytes()), v.Bytes()[0])
 	}
-	_, err = transferFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.BytesVal(make([]byte, 4097))})
+	_, err = transferFn(runtime.BuiltinCtx{}, []Value{h, runtime.BytesVal(make([]byte, 4097))})
 	if err == nil {
 		t.Fatal("4097 bytes: no error")
 	}
@@ -124,7 +124,7 @@ func TestTransferOverBufsiz(t *testing.T) {
 // parameter unreadable, a different driver) still surfaces as kind "limit".
 func TestTransferEMSGSIZE(t *testing.T) {
 	h := withFake(t, &fakeDriver{bufsiz: 16}, 4096)
-	_, err := transferFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.BytesVal(make([]byte, 17))})
+	_, err := transferFn(runtime.BuiltinCtx{}, []Value{h, runtime.BytesVal(make([]byte, 17))})
 	if kind, _ := errKind(err); kind != "limit" {
 		t.Errorf("got %v", err)
 	}
@@ -156,11 +156,11 @@ func TestCloseWaitsForTransfer(t *testing.T) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_, _ = transferFn(interpreter.BuiltinCtx{}, []Value{h, interpreter.BytesVal([]byte{1, 2})})
+		_, _ = transferFn(runtime.BuiltinCtx{}, []Value{h, runtime.BytesVal([]byte{1, 2})})
 	}()
 	time.Sleep(20 * time.Millisecond)
 	start := time.Now()
-	if _, err := closeFn(interpreter.BuiltinCtx{}, []Value{h}); err != nil {
+	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{h}); err != nil {
 		t.Fatal(err)
 	}
 	took := time.Since(start)

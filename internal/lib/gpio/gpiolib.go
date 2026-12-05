@@ -16,20 +16,20 @@ package gpiolib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "gpio"
 
 // Value keeps builtin signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the gpio surface. The line verbs are build-tag-selected.
-func Install(in *interpreter.Interpreter) {
-	in.RegisterNamespacedConst(LibraryName, "IN", interpreter.StringVal("in"))
-	in.RegisterNamespacedConst(LibraryName, "OUT", interpreter.StringVal("out"))
+func Install(in runtime.Registry) {
+	in.RegisterNamespacedConst(LibraryName, "IN", runtime.StringVal("in"))
+	in.RegisterNamespacedConst(LibraryName, "OUT", runtime.StringVal("out"))
 	in.RegisterNamespacedStruct(LibraryName, "Chip", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
 	})
@@ -62,7 +62,7 @@ func checkArity(fn string, args []Value, arity string) error {
 	if len(args) == want {
 		return nil
 	}
-	if len(args) == want-1 && len(args) > 0 && args[0].Kind == interpreter.KindInt {
+	if len(args) == want-1 && len(args) > 0 && args[0].Kind == runtime.KindInt {
 		return fmt.Errorf("%s expects %d arguments (%s), got %d; there is no process-wide chip: "+
 			"open one with gpio.open(path) and pass the gpio.Chip first", fn, want, arity, len(args))
 	}

@@ -18,6 +18,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/preproc"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdlib"
 )
 
@@ -246,7 +247,7 @@ func runRepl(searchDirs []string) int {
 		evaluating.Store(false)
 		if interrupted.Swap(false) {
 			in.RequestExit(0)
-			if _, ok := rerr.(*interpreter.ExitSignal); ok {
+			if _, ok := rerr.(*runtime.ExitSignal); ok {
 				fmt.Fprintln(stderrW, "interrupted")
 				continue
 			}
@@ -254,7 +255,7 @@ func runRepl(searchDirs []string) int {
 		if rerr != nil {
 			// `exit;` / `exit EXPR;` terminates the REPL with the
 			// requested code, the same way it terminates a batch run.
-			if ex, ok := rerr.(*interpreter.ExitSignal); ok {
+			if ex, ok := rerr.(*runtime.ExitSignal); ok {
 				return ex.Code
 			}
 			fmt.Fprintf(stderrW, "%s\n", rerr.Error())
@@ -315,11 +316,11 @@ func inputComplete(tokens []lexer.Token) bool {
 // (so void calls like `printf(...)` don't append `null` to their own output).
 // Strings are shown with surrounding double quotes so the user can tell
 // them apart from numbers.
-func printReplValue(w io.Writer, v interpreter.Value) {
-	if v.Kind == interpreter.KindNull {
+func printReplValue(w io.Writer, v runtime.Value) {
+	if v.Kind == runtime.KindNull {
 		return
 	}
-	if v.Kind == interpreter.KindString {
+	if v.Kind == runtime.KindString {
 		fmt.Fprintf(w, "%q\n", v.Str())
 		return
 	}

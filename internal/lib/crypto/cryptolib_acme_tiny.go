@@ -12,21 +12,21 @@ package cryptolib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func x509Unavailable(fn string) (interpreter.Value, error) {
-	return interpreter.Null(), fmt.Errorf("crypto.%s is not available on jennifer-tiny (it needs crypto/x509, which is off the TinyGo build); use the default jennifer binary", fn)
+func x509Unavailable(fn string) (runtime.Value, error) {
+	return runtime.Null(), fmt.Errorf("crypto.%s is not available on jennifer-tiny (it needs crypto/x509, which is off the TinyGo build); use the default jennifer binary", fn)
 }
 
-func jwkPublicFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func jwkPublicFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return x509Unavailable("jwkPublic")
 }
 
-func jwkToPemFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return x509Unavailable("jwkToPem")
 }
 
-func csrFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func csrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return x509Unavailable("csr")
 }

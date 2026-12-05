@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.21: a store file found damaged on kv.openFile is kind "kv"; an
@@ -31,18 +31,18 @@ func TestErrorKinds(t *testing.T) {
 	s := call(t, r.openFn)
 	cases := []struct {
 		name string
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 		kind string
 	}{
-		{"unterminated", r.openFileFn, []interpreter.Value{str(unterminated)}, "kv"},
-		{"field count", r.openFileFn, []interpreter.Value{str(fields)}, "kv"},
-		{"base64", r.openFileFn, []interpreter.Value{str(base64)}, "kv"},
-		{"negative expiry", r.openFileFn, []interpreter.Value{str(expiry)}, "kv"},
-		{"a directory", r.openFileFn, []interpreter.Value{str(dir)}, ""},
-		{"path type", r.openFileFn, []interpreter.Value{iv(1)}, ""},
-		{"negative ttl", r.setFn, []interpreter.Value{s, str("k"), str("v"), iv(-1)}, ""},
-		{"incr text", r.incrFn, []interpreter.Value{s, str("k"), iv(1)}, ""},
+		{"unterminated", r.openFileFn, []runtime.Value{str(unterminated)}, "kv"},
+		{"field count", r.openFileFn, []runtime.Value{str(fields)}, "kv"},
+		{"base64", r.openFileFn, []runtime.Value{str(base64)}, "kv"},
+		{"negative expiry", r.openFileFn, []runtime.Value{str(expiry)}, "kv"},
+		{"a directory", r.openFileFn, []runtime.Value{str(dir)}, ""},
+		{"path type", r.openFileFn, []runtime.Value{iv(1)}, ""},
+		{"negative ttl", r.setFn, []runtime.Value{s, str("k"), str("v"), iv(-1)}, ""},
+		{"incr text", r.incrFn, []runtime.Value{s, str("k"), iv(1)}, ""},
 	}
 	call(t, r.setFn, s, str("k"), str("text"), iv(0))
 	for _, c := range cases {

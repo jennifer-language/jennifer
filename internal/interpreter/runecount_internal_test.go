@@ -7,6 +7,8 @@ import (
 	"testing"
 	"unicode/utf8"
 
+	"jennifer-lang.dev/jennifer/internal/runtime"
+
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
@@ -24,11 +26,11 @@ func TestDerivedStringsKeepExactRuneCounts(t *testing.T) {
 		{"ü", ""},
 	}
 	for _, p := range pairs {
-		v, err := in.evalArithmetic(parser.OpAdd, StringVal(p[0]), StringVal(p[1]), "", 0, 0)
+		v, err := in.evalArithmetic(parser.OpAdd, runtime.StringVal(p[0]), runtime.StringVal(p[1]), "", 0, 0)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, want := v.runeLen(), utf8.RuneCountInString(p[0]+p[1]); got != want || v.strRunes == 0 && want != 0 {
+		if got, want := v.RuneLen(), utf8.RuneCountInString(p[0]+p[1]); got != want || !v.RuneCountCached() && want != 0 {
 			t.Errorf("%q + %q: rune count %d, want %d", p[0], p[1], got, want)
 		}
 	}
@@ -46,7 +48,7 @@ func TestDerivedStringsKeepExactRuneCounts(t *testing.T) {
 					t.Fatal(err)
 				}
 				b, _ := in.global.Get("t")
-				if got, want := b.runeLen(), utf8.RuneCountInString(b.Str()); got != want {
+				if got, want := b.RuneLen(), utf8.RuneCountInString(b.Str()); got != want {
 					t.Errorf("%q[%d..%d]: rune count %d, want %d", s, lo, hi, got, want)
 				}
 			}
@@ -70,7 +72,7 @@ func TestLiteralPairingAndFieldHints(t *testing.T) {
 	if unknown == nil || unknown.Name != "z" {
 		t.Fatalf("unknown field = %v, want z", unknown)
 	}
-	fields := []StructField{{Name: "x"}, {Name: "y"}}
+	fields := []runtime.StructField{{Name: "x"}, {Name: "y"}}
 	hint := int32(7) // out of range, from a wider struct
 	if k := fieldIndex(fields, "y", &hint); k != 1 || hint != 1 {
 		t.Fatalf("fieldIndex = %d, hint %d", k, hint)

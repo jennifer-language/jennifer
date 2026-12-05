@@ -4,10 +4,10 @@
 package archivelib
 
 import (
-	"runtime"
+	goruntime "runtime"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // TestUnpackAllocatesAboutTheMemberSize: a large member is read into a buffer
@@ -17,18 +17,18 @@ import (
 func TestUnpackAllocatesAboutTheMemberSize(t *testing.T) {
 	const size = 16 << 20
 	for _, format := range []string{"tar", "tar.gz", "zip"} {
-		packed, err := packFn(interpreter.BuiltinCtx{}, []interpreter.Value{
+		packed, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{
 			str(format),
 			entriesVal([]entry{{name: "big", data: make([]byte, size), mode: 0o644, mtime: 1700000000}}),
 		})
 		if err != nil {
 			t.Fatalf("%s pack: %v", format, err)
 		}
-		var before, after runtime.MemStats
-		runtime.GC()
-		runtime.ReadMemStats(&before)
+		var before, after goruntime.MemStats
+		goruntime.GC()
+		goruntime.ReadMemStats(&before)
 		es, err := unpackBytes(packed.Bytes(), format, defaultUnpackCaps())
-		runtime.ReadMemStats(&after)
+		goruntime.ReadMemStats(&after)
 		if err != nil || len(es) != 1 || len(es[0].data) != size {
 			t.Fatalf("%s unpack: %v", format, err)
 		}

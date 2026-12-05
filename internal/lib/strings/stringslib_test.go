@@ -11,6 +11,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func newLib(t *testing.T) *interpreter.Interpreter {
@@ -21,9 +22,9 @@ func newLib(t *testing.T) *interpreter.Interpreter {
 }
 
 // callFn invokes a strings builtin and fails the test on error.
-func callFn(t *testing.T, in *interpreter.Interpreter, name string, args ...interpreter.Value) interpreter.Value {
+func callFn(t *testing.T, in *interpreter.Interpreter, name string, args ...runtime.Value) runtime.Value {
 	t.Helper()
-	v, err := in.LookupNamespacedBuiltin("strings", name)(interpreter.BuiltinCtx{}, args)
+	v, err := in.LookupNamespacedBuiltin("strings", name)(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("strings.%s: unexpected error: %v", name, err)
 	}
@@ -31,14 +32,14 @@ func callFn(t *testing.T, in *interpreter.Interpreter, name string, args ...inte
 }
 
 // rawFn invokes a strings builtin and returns its error (for error-path tests).
-func rawFn(in *interpreter.Interpreter, name string, args ...interpreter.Value) (interpreter.Value, error) {
-	return in.LookupNamespacedBuiltin("strings", name)(interpreter.BuiltinCtx{}, args)
+func rawFn(in *interpreter.Interpreter, name string, args ...runtime.Value) (runtime.Value, error) {
+	return in.LookupNamespacedBuiltin("strings", name)(runtime.BuiltinCtx{}, args)
 }
 
-func sv(s string) interpreter.Value { return interpreter.StringVal(s) }
-func iv(n int64) interpreter.Value  { return interpreter.IntVal(n) }
+func sv(s string) runtime.Value { return runtime.StringVal(s) }
+func iv(n int64) runtime.Value  { return runtime.IntVal(n) }
 
-func listStrs(v interpreter.Value) []string {
+func listStrs(v runtime.Value) []string {
 	out := make([]string, len(v.List()))
 	for i, e := range v.List() {
 		out[i] = e.Str()
@@ -231,17 +232,17 @@ func TestMessagePrefix(t *testing.T) {
 	in := newLib(t)
 	cases := []struct {
 		fn   string
-		args []interpreter.Value
+		args []runtime.Value
 	}{
 		{"upper", nil},
-		{"upper", []interpreter.Value{iv(1)}},
-		{"indexOf", []interpreter.Value{sv("a")}},
-		{"indexOf", []interpreter.Value{sv("a"), sv("a"), iv(-1)}},
-		{"count", []interpreter.Value{sv("a"), sv("")}},
-		{"replicate", []interpreter.Value{sv("a"), iv(-1)}},
-		{"split", []interpreter.Value{sv("a"), sv("")}},
+		{"upper", []runtime.Value{iv(1)}},
+		{"indexOf", []runtime.Value{sv("a")}},
+		{"indexOf", []runtime.Value{sv("a"), sv("a"), iv(-1)}},
+		{"count", []runtime.Value{sv("a"), sv("")}},
+		{"replicate", []runtime.Value{sv("a"), iv(-1)}},
+		{"split", []runtime.Value{sv("a"), sv("")}},
 		{"join", nil},
-		{"join", []interpreter.Value{sv("a")}},
+		{"join", []runtime.Value{sv("a")}},
 	}
 	for _, c := range cases {
 		_, err := rawFn(in, c.fn, c.args...)

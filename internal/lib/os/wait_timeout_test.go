@@ -8,7 +8,7 @@ import (
 	stdos "os"
 	"path/filepath"
 	"reflect"
-	"runtime"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -18,6 +18,7 @@ import (
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // M29.45: os.waitTimeout / waitBytesTimeout bound os.wait; os.spawnWith takes
@@ -41,10 +42,10 @@ func kindOf(err error) string {
 	return ""
 }
 
-func spawnOpts(stdout, stderr string) interpreter.Value {
-	return interpreter.NamespacedStructVal(LibraryName, "SpawnOptions", []interpreter.StructField{
-		{Name: "stdout", Value: interpreter.StringVal(stdout)},
-		{Name: "stderr", Value: interpreter.StringVal(stderr)},
+func spawnOpts(stdout, stderr string) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "SpawnOptions", []runtime.StructField{
+		{Name: "stdout", Value: runtime.StringVal(stdout)},
+		{Name: "stderr", Value: runtime.StringVal(stderr)},
 	})
 }
 
@@ -53,26 +54,26 @@ func spawnOpts(stdout, stderr string) interpreter.Value {
 // result, and ms 0 on an exited process returns it every time.
 func TestWaitTimeoutLeavesProcessRunning(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
-	p, err := spawnFn(ctx, []interpreter.Value{stringList("sh", "-c", "sleep 0.3; echo done")})
+	ctx := runtime.BuiltinCtx{}
+	p, err := spawnFn(ctx, []runtime.Value{stringList("sh", "-c", "sleep 0.3; echo done")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	start := time.Now()
-	_, err = waitTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(50)})
+	_, err = waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(50)})
 	if kindOf(err) != "timeout" || !strings.Contains(err.Error(), "os.waitTimeout: the process did not exit within 50 ms") {
 		t.Fatalf("err = %v (kind %q), want a timeout", err, kindOf(err))
 	}
 	if took := time.Since(start); took < 40*time.Millisecond || took > 250*time.Millisecond {
 		t.Errorf("took %v, want about 50 ms", took)
 	}
-	if _, err := waitBytesTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(0)}); kindOf(err) != "timeout" {
+	if _, err := waitBytesTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(0)}); kindOf(err) != "timeout" {
 		t.Errorf("poll of a running process: err = %v, want a timeout", err)
 	}
-	if polled, _ := pollFn(ctx, []interpreter.Value{p}); polled.Bool() {
+	if polled, _ := pollFn(ctx, []runtime.Value{p}); polled.Bool() {
 		t.Error("process finished early; the test needs it running")
 	}
-	r, err := waitTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(10000)})
+	r, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(10000)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,12 +81,12 @@ func TestWaitTimeoutLeavesProcessRunning(t *testing.T) {
 		t.Errorf("stdout = %q", out)
 	}
 	for i := 0; i < 50; i++ {
-		b, err := waitBytesTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(0)})
+		b, err := waitBytesTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(0)})
 		if err != nil || string(b.Fields()[1].Value.Bytes()) != "done\n" {
 			t.Fatalf("waitBytesTimeout(p, 0) after exit: %v, %v", b, err)
 		}
 	}
-	if r, err := waitFn(ctx, []interpreter.Value{p}); err != nil || r.Fields()[1].Value.Str() != "done\n" {
+	if r, err := waitFn(ctx, []runtime.Value{p}); err != nil || r.Fields()[1].Value.Str() != "done\n" {
 		t.Errorf("os.wait after: %v, %v", r, err)
 	}
 }
@@ -93,22 +94,22 @@ func TestWaitTimeoutLeavesProcessRunning(t *testing.T) {
 // TestWaitTimeoutArguments: ms outside 0..max and wrong shapes are "runtime".
 func TestWaitTimeoutArguments(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
-	p, err := spawnFn(ctx, []interpreter.Value{stringList("true")})
+	ctx := runtime.BuiltinCtx{}
+	p, err := spawnFn(ctx, []runtime.Value{stringList("true")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer waitFn(ctx, []interpreter.Value{p})
+	defer waitFn(ctx, []runtime.Value{p})
 	for _, c := range []struct {
-		args []interpreter.Value
+		args []runtime.Value
 		frag string
 	}{
-		{[]interpreter.Value{p, interpreter.IntVal(-1)}, "ms must be 0 to"},
-		{[]interpreter.Value{p, interpreter.IntVal(maxTimeoutMillis + 1)}, "ms must be 0 to"},
-		{[]interpreter.Value{p, interpreter.StringVal("1")}, "ms must be int"},
-		{[]interpreter.Value{p}, "expects 2 arguments"},
+		{[]runtime.Value{p, runtime.IntVal(-1)}, "ms must be 0 to"},
+		{[]runtime.Value{p, runtime.IntVal(maxTimeoutMillis + 1)}, "ms must be 0 to"},
+		{[]runtime.Value{p, runtime.StringVal("1")}, "ms must be int"},
+		{[]runtime.Value{p}, "expects 2 arguments"},
 	} {
-		for _, fn := range []interpreter.Builtin{waitTimeoutFn, waitBytesTimeoutFn} {
+		for _, fn := range []runtime.Builtin{waitTimeoutFn, waitBytesTimeoutFn} {
 			_, err := fn(ctx, c.args)
 			if err == nil || !strings.Contains(err.Error(), c.frag) || kindOf(err) != "" {
 				t.Errorf("err = %v, want runtime %q", err, c.frag)
@@ -160,23 +161,23 @@ def r as os.Result init os.wait($p);`)
 // TestWaitTimeoutNoLeak: timed-out waits leave no goroutine behind.
 func TestWaitTimeoutNoLeak(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
-	p, err := spawnFn(ctx, []interpreter.Value{stringList("sleep", "30")})
+	ctx := runtime.BuiltinCtx{}
+	p, err := spawnFn(ctx, []runtime.Value{stringList("sleep", "30")})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() {
-		_, _ = killFn(ctx, []interpreter.Value{p})
-		_, _ = waitFn(ctx, []interpreter.Value{p})
+		_, _ = killFn(ctx, []runtime.Value{p})
+		_, _ = waitFn(ctx, []runtime.Value{p})
 	}()
-	runtime.GC()
-	before := runtime.NumGoroutine()
+	goruntime.GC()
+	before := goruntime.NumGoroutine()
 	for i := 0; i < 30; i++ {
-		if _, err := waitTimeoutFn(ctx, []interpreter.Value{p, interpreter.IntVal(1)}); kindOf(err) != "timeout" {
+		if _, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(1)}); kindOf(err) != "timeout" {
 			t.Fatalf("err = %v", err)
 		}
 	}
-	if n := runtime.NumGoroutine(); n > before {
+	if n := goruntime.NumGoroutine(); n > before {
 		t.Errorf("goroutines: %d before, %d after", before, n)
 	}
 }
@@ -185,24 +186,24 @@ func TestWaitTimeoutNoLeak(t *testing.T) {
 // os.spawn's; a bad mode or field type is refused.
 func TestSpawnWith(t *testing.T) {
 	skipIfNotLinux(t)
-	ctx := interpreter.BuiltinCtx{}
-	p, err := spawnWithFn(ctx, []interpreter.Value{
+	ctx := runtime.BuiltinCtx{}
+	p, err := spawnWithFn(ctx, []runtime.Value{
 		stringList("sh", "-c", "echo out; echo err >&2"),
-		interpreter.NamespacedStructVal(LibraryName, "SpawnOptions", nil),
+		runtime.NamespacedStructVal(LibraryName, "SpawnOptions", nil),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err := waitFn(ctx, []interpreter.Value{p})
+	r, err := waitFn(ctx, []runtime.Value{p})
 	if err != nil || r.Fields()[1].Value.Str() != "out\n" || r.Fields()[2].Value.Str() != "err\n" {
 		t.Fatalf("zero options: %v, %v", r, err)
 	}
 	log := filepath.Join(t.TempDir(), "x.log")
-	p, err = spawnWithFn(ctx, []interpreter.Value{stringList("sh", "-c", "echo out; echo err >&2"), spawnOpts(log, "discard")})
+	p, err = spawnWithFn(ctx, []runtime.Value{stringList("sh", "-c", "echo out; echo err >&2"), spawnOpts(log, "discard")})
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, err = waitFn(ctx, []interpreter.Value{p})
+	r, err = waitFn(ctx, []runtime.Value{p})
 	if err != nil || r.Fields()[1].Value.Str() != "" || r.Fields()[2].Value.Str() != "" {
 		t.Fatalf("file + discard: %v, %v", r, err)
 	}
@@ -210,19 +211,19 @@ func TestSpawnWith(t *testing.T) {
 		t.Errorf("log = %q, %v", body, err)
 	}
 	for _, c := range []struct {
-		opts interpreter.Value
+		opts runtime.Value
 		want string
 	}{
 		{spawnOpts("inhert", ""), `os.spawnWith: unknown stdout mode "inhert"`},
 		{spawnOpts("", "discrad"), `os.spawnWith: unknown stderr mode "discrad"`},
 		{optsMap("stdout", "discard"), "os.spawnWith: options must be an os.SpawnOptions"},
 	} {
-		_, err := spawnWithFn(ctx, []interpreter.Value{stringList("true"), c.opts})
+		_, err := spawnWithFn(ctx, []runtime.Value{stringList("true"), c.opts})
 		if err == nil || !strings.HasPrefix(err.Error(), c.want) {
 			t.Errorf("err %v, want prefix %q", err, c.want)
 		}
 	}
-	if _, err := spawnWithFn(ctx, []interpreter.Value{stringList("true")}); err == nil || !strings.Contains(err.Error(), "expects 2 arguments") {
+	if _, err := spawnWithFn(ctx, []runtime.Value{stringList("true")}); err == nil || !strings.Contains(err.Error(), "expects 2 arguments") {
 		t.Errorf("one argument: %v", err)
 	}
 }

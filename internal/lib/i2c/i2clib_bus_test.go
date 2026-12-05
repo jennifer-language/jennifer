@@ -8,14 +8,14 @@ package i2clib
 import (
 	"os"
 	"path/filepath"
-	"runtime"
+	goruntime "runtime"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // addBus registers f as an open bus without the I2C_SLAVE ioctl.
@@ -42,8 +42,8 @@ func TestMessageLimit(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := addBus(f)
-	ctx := interpreter.BuiltinCtx{}
-	iv, bv := interpreter.IntVal, interpreter.BytesVal
+	ctx := runtime.BuiltinCtx{}
+	iv, bv := runtime.IntVal, runtime.BytesVal
 	v, err := readFn(ctx, []Value{b, iv(8192)})
 	if err != nil || len(v.Bytes()) != 8192 {
 		t.Fatalf("read 8192: %d bytes, %v", len(v.Bytes()), err)
@@ -51,8 +51,8 @@ func TestMessageLimit(t *testing.T) {
 	if _, err := writeRegFn(ctx, []Value{b, iv(1), bv(make([]byte, 8191))}); err != nil {
 		t.Fatalf("writeReg of 8191 data bytes: %v", err)
 	}
-	var m0, m1 runtime.MemStats
-	runtime.ReadMemStats(&m0)
+	var m0, m1 goruntime.MemStats
+	goruntime.ReadMemStats(&m0)
 	for name, call := range map[string]func() error{
 		"read":     func() error { _, err := readFn(ctx, []Value{b, iv(8193)}); return err },
 		"read big": func() error { _, err := readFn(ctx, []Value{b, iv(1 << 28)}); return err },
@@ -60,11 +60,11 @@ func TestMessageLimit(t *testing.T) {
 		"write":    func() error { _, err := writeFn(ctx, []Value{b, bv(make([]byte, 8193))}); return err },
 		"writeReg": func() error { _, err := writeRegFn(ctx, []Value{b, iv(1), bv(make([]byte, 8192))}); return err },
 	} {
-		if kind, _, _, _, _ := interpreter.ClassifyError(call()); kind != "limit" {
+		if kind, _, _, _, _ := runtime.ClassifyError(call()); kind != "limit" {
 			t.Errorf("%s: kind %q, want limit", name, kind)
 		}
 	}
-	runtime.ReadMemStats(&m1)
+	goruntime.ReadMemStats(&m1)
 	if got := m1.TotalAlloc - m0.TotalAlloc; got > 1<<20 {
 		t.Errorf("refused reads allocated %d bytes", got)
 	}
@@ -79,14 +79,14 @@ func TestClosedBus(t *testing.T) {
 		t.Fatal(err)
 	}
 	b := addBus(f)
-	ctx := interpreter.BuiltinCtx{}
+	ctx := runtime.BuiltinCtx{}
 	for i := 0; i < 2; i++ {
 		if _, err := closeFn(ctx, []Value{b}); err != nil {
 			t.Fatalf("close %d: %v", i+1, err)
 		}
 	}
-	_, err = readFn(ctx, []Value{b, interpreter.IntVal(1)})
-	if kind, _, _, _, _ := interpreter.ClassifyError(err); kind != "closed" {
+	_, err = readFn(ctx, []Value{b, runtime.IntVal(1)})
+	if kind, _, _, _, _ := runtime.ClassifyError(err); kind != "closed" {
 		t.Errorf("read after close: kind %q (%v)", kind, err)
 	}
 }
@@ -112,7 +112,7 @@ func TestReadRegIsOneUnit(t *testing.T) {
 	done := make(chan error, 2)
 	for _, reg := range []int64{1, 2} {
 		go func() {
-			_, err := readRegFn(interpreter.BuiltinCtx{}, []Value{b, interpreter.IntVal(reg), interpreter.IntVal(1)})
+			_, err := readRegFn(runtime.BuiltinCtx{}, []Value{b, runtime.IntVal(reg), runtime.IntVal(1)})
 			done <- err
 		}()
 	}

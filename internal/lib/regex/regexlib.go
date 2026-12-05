@@ -25,16 +25,16 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "regex"
 
 // Value alias keeps signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // -------- Pattern cache --------
 
@@ -234,7 +234,7 @@ func quoted(pattern string) string {
 
 // -------- Install --------
 
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Match", []parser.StructField{
 		{Name: "text", Type: parser.PrimitiveType(parser.TypeString)},
 		{Name: "start", Type: parser.PrimitiveType(parser.TypeInt)},
@@ -256,7 +256,7 @@ func Install(in *interpreter.Interpreter) {
 
 // takeStringArg is the boundary check for a positional string.
 func takeStringArg(fnName string, args []Value, idx int, role string) (string, error) {
-	if args[idx].Kind != interpreter.KindString {
+	if args[idx].Kind != runtime.KindString {
 		return "", fmt.Errorf("%s: %s must be string, got %s", fnName, role, args[idx].Kind)
 	}
 	return args[idx].Str(), nil
@@ -316,31 +316,31 @@ func buildMatch(re *regexp.Regexp, s string, submatch []string, indices []int, t
 	// callers see groups 1..N, so skip index 0.
 	positional := make([]Value, 0, len(submatch)-1)
 	for i := 1; i < len(submatch); i++ {
-		positional = append(positional, interpreter.StringVal(submatch[i]))
+		positional = append(positional, runtime.StringVal(submatch[i]))
 	}
 
 	// Named groups. SubexpNames() returns "" for unnamed slots
 	// and the group name for named ones; slot 0 is always "".
-	named := make([]interpreter.MapEntry, 0)
+	named := make([]runtime.MapEntry, 0)
 	names := re.SubexpNames()
 	for i := 1; i < len(names); i++ {
 		if names[i] == "" {
 			continue
 		}
-		named = append(named, interpreter.MapEntry{
-			Key:   interpreter.StringVal(names[i]),
-			Value: interpreter.StringVal(submatch[i]),
+		named = append(named, runtime.MapEntry{
+			Key:   runtime.StringVal(names[i]),
+			Value: runtime.StringVal(submatch[i]),
 		})
 	}
 
-	return interpreter.NamespacedStructVal(LibraryName, "Match", []interpreter.StructField{
-		{Name: "text", Value: interpreter.StringVal(submatch[0])},
-		{Name: "start", Value: interpreter.IntVal(int64(startRune))},
-		{Name: "end", Value: interpreter.IntVal(int64(endRune))},
-		{Name: "groups", Value: interpreter.ListVal(
+	return runtime.NamespacedStructVal(LibraryName, "Match", []runtime.StructField{
+		{Name: "text", Value: runtime.StringVal(submatch[0])},
+		{Name: "start", Value: runtime.IntVal(int64(startRune))},
+		{Name: "end", Value: runtime.IntVal(int64(endRune))},
+		{Name: "groups", Value: runtime.ListVal(
 			parser.PrimitiveType(parser.TypeString), positional,
 		)},
-		{Name: "groupsNamed", Value: interpreter.MapVal(
+		{Name: "groupsNamed", Value: runtime.MapVal(
 			parser.PrimitiveType(parser.TypeString),
 			parser.PrimitiveType(parser.TypeString),
 			named,
@@ -352,14 +352,14 @@ func buildMatch(re *regexp.Regexp, s string, submatch []string, indices []int, t
 // from a real match with text="" (an empty capture) because the
 // sentinel has start=-1 / end=-1.
 func sentinelMatch() Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Match", []interpreter.StructField{
-		{Name: "text", Value: interpreter.StringVal("")},
-		{Name: "start", Value: interpreter.IntVal(-1)},
-		{Name: "end", Value: interpreter.IntVal(-1)},
-		{Name: "groups", Value: interpreter.ListVal(
+	return runtime.NamespacedStructVal(LibraryName, "Match", []runtime.StructField{
+		{Name: "text", Value: runtime.StringVal("")},
+		{Name: "start", Value: runtime.IntVal(-1)},
+		{Name: "end", Value: runtime.IntVal(-1)},
+		{Name: "groups", Value: runtime.ListVal(
 			parser.PrimitiveType(parser.TypeString), nil,
 		)},
-		{Name: "groupsNamed", Value: interpreter.MapVal(
+		{Name: "groupsNamed", Value: runtime.MapVal(
 			parser.PrimitiveType(parser.TypeString),
 			parser.PrimitiveType(parser.TypeString),
 			nil,
@@ -369,40 +369,40 @@ func sentinelMatch() Value {
 
 // -------- Verbs --------
 
-func matchesFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func matchesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("regex.matches expects 2 arguments (pattern, s), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("regex.matches expects 2 arguments (pattern, s), got %d", len(args))
 	}
 	pattern, err := takeStringArg("regex.matches", args, 0, "pattern")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := takeStringArg("regex.matches", args, 1, "s")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	re, err := compilePattern("regex.matches", pattern)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.BoolVal(re.MatchString(s)), nil
+	return runtime.BoolVal(re.MatchString(s)), nil
 }
 
-func findFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func findFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("regex.find expects 2 arguments (pattern, s), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("regex.find expects 2 arguments (pattern, s), got %d", len(args))
 	}
 	pattern, err := takeStringArg("regex.find", args, 0, "pattern")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := takeStringArg("regex.find", args, 1, "s")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	re, err := compilePattern("regex.find", pattern)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// One execution: the submatch strings are slices of s at the returned
 	// indices, so there is no need for a second FindStringSubmatch pass.
@@ -426,21 +426,21 @@ func submatchFromIndex(s string, idx []int) []string {
 	return out
 }
 
-func findAllFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func findAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("regex.findAll expects 2 arguments (pattern, s), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("regex.findAll expects 2 arguments (pattern, s), got %d", len(args))
 	}
 	pattern, err := takeStringArg("regex.findAll", args, 0, "pattern")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := takeStringArg("regex.findAll", args, 1, "s")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	re, err := compilePattern("regex.findAll", pattern)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Bound the match count so an empty-matching pattern on a long input is a
 	// catchable error, not a fatal OOM. Asking for one match past the cap also
@@ -448,7 +448,7 @@ func findAllFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	maxMatches := matchBudget(re)
 	allIdx := re.FindAllStringSubmatchIndex(s, int(maxMatches)+1)
 	if int64(len(allIdx)) > maxMatches {
-		return interpreter.Null(), limits.Capf("regex.findAll: more than %d matches (the limit for a pattern with %d groups)", maxMatches, re.NumSubexp())
+		return runtime.Null(), limits.Capf("regex.findAll: more than %d matches (the limit for a pattern with %d groups)", maxMatches, re.NumSubexp())
 	}
 	results := make([]Value, len(allIdx))
 	// One tracker for the whole scan: match offsets are ascending, so byte->
@@ -457,31 +457,31 @@ func findAllFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	for i := range allIdx {
 		results[i] = buildMatch(re, s, submatchFromIndex(s, allIdx[i]), allIdx[i], tr)
 	}
-	return interpreter.ListVal(
+	return runtime.ListVal(
 		parser.NamespacedStructType(LibraryName, "Match"),
 		results,
 	), nil
 }
 
-func replaceFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func replaceFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 3 {
-		return interpreter.Null(), fmt.Errorf("regex.replace expects 3 arguments (pattern, s, replacement), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("regex.replace expects 3 arguments (pattern, s, replacement), got %d", len(args))
 	}
 	pattern, err := takeStringArg("regex.replace", args, 0, "pattern")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := takeStringArg("regex.replace", args, 1, "s")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	replacement, err := takeStringArg("regex.replace", args, 2, "replacement")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	re, err := compilePattern("regex.replace", pattern)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// Bound the result before building it. A capture lies inside its match,
 	// so each `$` in the replacement adds at most the match length, giving
@@ -507,51 +507,51 @@ func replaceFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		bound, ok = limits.AddInt64(bound, int64(len(s))-matched)
 	}
 	if !ok || bound > limits.MaxStringBytes {
-		return interpreter.Null(), limits.Capf("regex.replace: result could exceed the %d-byte limit", int64(limits.MaxStringBytes))
+		return runtime.Null(), limits.Capf("regex.replace: result could exceed the %d-byte limit", int64(limits.MaxStringBytes))
 	}
-	return interpreter.StringVal(re.ReplaceAllString(s, replacement)), nil
+	return runtime.StringVal(re.ReplaceAllString(s, replacement)), nil
 }
 
-func splitFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("regex.split expects 2 arguments (pattern, s), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("regex.split expects 2 arguments (pattern, s), got %d", len(args))
 	}
 	pattern, err := takeStringArg("regex.split", args, 0, "pattern")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	s, err := takeStringArg("regex.split", args, 1, "s")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	re, err := compilePattern("regex.split", pattern)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	// One Value per part: cap the count like strings.split. Split(n) stops
 	// after n parts, so the index slice is bounded too.
 	parts := re.Split(s, limits.MaxSplitParts+1)
 	if len(parts) > limits.MaxSplitParts {
-		return interpreter.Null(), limits.Capf("regex.split: more than %d parts", limits.MaxSplitParts)
+		return runtime.Null(), limits.Capf("regex.split: more than %d parts", limits.MaxSplitParts)
 	}
 	out := make([]Value, len(parts))
 	for i, p := range parts {
-		out[i] = interpreter.StringVal(p)
+		out[i] = runtime.StringVal(p)
 	}
-	return interpreter.ListVal(
+	return runtime.ListVal(
 		parser.PrimitiveType(parser.TypeString), out,
 	), nil
 }
 
-func escapeFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
+func escapeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("regex.escape expects 1 argument (s), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("regex.escape expects 1 argument (s), got %d", len(args))
 	}
 	s, err := takeStringArg("regex.escape", args, 0, "s")
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(regexp.QuoteMeta(s)), nil
+	return runtime.StringVal(regexp.QuoteMeta(s)), nil
 }
 
 // ResetForTest wipes the LRU cache. Exported so the _test package

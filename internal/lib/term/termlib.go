@@ -26,20 +26,20 @@
 package termlib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix and `use` name.
 const LibraryName = "term"
 
 // Value type alias keeps signatures short.
-type Value = interpreter.Value
+type Value = runtime.Value
 
 // Install registers the term surface. The four verbs are implemented by the
 // build-tag-selected file (termlib_std.go or termlib_tinygo.go); this file
 // registers the shared struct types and wires the verbs.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	// term.State is the raw-mode handle passed back to term.restore.
 	in.RegisterNamespacedStruct(LibraryName, "State", []parser.StructField{
 		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},

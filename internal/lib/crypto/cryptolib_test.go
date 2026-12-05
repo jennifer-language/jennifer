@@ -11,42 +11,42 @@ import (
 	"sync"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-var noCtx = interpreter.BuiltinCtx{}
+var noCtx = runtime.BuiltinCtx{}
 
-func bytesArg(b []byte) interpreter.Value { return interpreter.BytesVal(b) }
+func bytesArg(b []byte) runtime.Value { return runtime.BytesVal(b) }
 
 func TestRandBytesLengthAndBounds(t *testing.T) {
 	for _, n := range []int64{0, 1, 16, 512, 513} {
-		v, err := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(n)})
+		v, err := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(n)})
 		if err != nil {
 			t.Fatalf("randBytes(%d): %v", n, err)
 		}
-		if v.Kind != interpreter.KindBytes || int64(len(v.Bytes())) != n {
+		if v.Kind != runtime.KindBytes || int64(len(v.Bytes())) != n {
 			t.Errorf("randBytes(%d): got %d bytes", n, len(v.Bytes()))
 		}
 	}
 	// Two draws of a decent width almost never collide.
-	a, _ := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(32)})
-	b, _ := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(32)})
+	a, _ := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(32)})
+	b, _ := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(32)})
 	if string(a.Bytes()) == string(b.Bytes()) {
 		t.Error("two 32-byte draws were identical")
 	}
-	if _, err := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(-1)}); err == nil {
+	if _, err := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(-1)}); err == nil {
 		t.Error("negative n should error")
 	}
-	if _, err := randBytesFn(noCtx, []interpreter.Value{interpreter.StringVal("x")}); err == nil {
+	if _, err := randBytesFn(noCtx, []runtime.Value{runtime.StringVal("x")}); err == nil {
 		t.Error("non-int n should error")
 	}
 	// An over-limit n must be a catchable error, never an unbounded make (the
 	// interpreter has no recover(), so make([]byte, huge) is a fatal crash).
-	if _, err := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(maxRandBytes + 1)}); err == nil {
+	if _, err := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(maxRandBytes + 1)}); err == nil {
 		t.Error("over-limit n should error, not allocate")
 	}
 	// The cap itself is still allowed.
-	if _, err := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(maxRandBytes)}); err != nil {
+	if _, err := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(maxRandBytes)}); err != nil {
 		t.Errorf("n == maxRandBytes should be allowed: %v", err)
 	}
 }
@@ -55,11 +55,11 @@ func TestRandBytesLengthAndBounds(t *testing.T) {
 // hostile SCRAM server's i=) cannot allocate gigabytes or spin a core forever;
 // both should surface as a catchable error, and sane values still derive a key.
 func TestPBKDFBounds(t *testing.T) {
-	pw := interpreter.BytesVal([]byte("password"))
-	salt := interpreter.BytesVal([]byte("saltsalt"))
-	algo := interpreter.StringVal("sha256")
+	pw := runtime.BytesVal([]byte("password"))
+	salt := runtime.BytesVal([]byte("saltsalt"))
+	algo := runtime.StringVal("sha256")
 	call := func(iter, keyLen int64) error {
-		_, err := pbkdf2Fn(noCtx, []interpreter.Value{algo, pw, salt, interpreter.IntVal(iter), interpreter.IntVal(keyLen)})
+		_, err := pbkdf2Fn(noCtx, []runtime.Value{algo, pw, salt, runtime.IntVal(iter), runtime.IntVal(keyLen)})
 		return err
 	}
 	if call(1000, maxKeyLen+1) == nil {
@@ -87,21 +87,21 @@ func TestPBKDFBounds(t *testing.T) {
 // 32-bit target cannot truncate a huge length to a small accepted value and
 // return a shorter-than-requested key.
 func TestHKDFLengthBound(t *testing.T) {
-	secret := interpreter.BytesVal([]byte("secret"))
-	empty := interpreter.BytesVal(nil)
-	algo := interpreter.StringVal("sha256")
-	if _, err := hkdfFn(noCtx, []interpreter.Value{algo, secret, empty, empty, interpreter.IntVal(1 << 40)}); err == nil {
+	secret := runtime.BytesVal([]byte("secret"))
+	empty := runtime.BytesVal(nil)
+	algo := runtime.StringVal("sha256")
+	if _, err := hkdfFn(noCtx, []runtime.Value{algo, secret, empty, empty, runtime.IntVal(1 << 40)}); err == nil {
 		t.Error("over-limit hkdf length should error")
 	}
 	// 255 hash lengths is the RFC 5869 maximum: 8160 bytes for sha256.
-	if _, err := hkdfFn(noCtx, []interpreter.Value{algo, secret, empty, empty, interpreter.IntVal(8160)}); err != nil {
+	if _, err := hkdfFn(noCtx, []runtime.Value{algo, secret, empty, empty, runtime.IntVal(8160)}); err != nil {
 		t.Errorf("hkdf at the RFC maximum should derive a key: %v", err)
 	}
-	if _, err := hkdfFn(noCtx, []interpreter.Value{algo, secret, empty, empty, interpreter.IntVal(8161)}); err == nil ||
+	if _, err := hkdfFn(noCtx, []runtime.Value{algo, secret, empty, empty, runtime.IntVal(8161)}); err == nil ||
 		!strings.Contains(err.Error(), "over HKDF's maximum of 8160 bytes") {
 		t.Errorf("hkdf past the RFC maximum: %v", err)
 	}
-	if _, err := hkdfFn(noCtx, []interpreter.Value{algo, secret, empty, empty, interpreter.IntVal(32)}); err != nil {
+	if _, err := hkdfFn(noCtx, []runtime.Value{algo, secret, empty, empty, runtime.IntVal(32)}); err != nil {
 		t.Errorf("sane hkdf length should derive a key: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func TestRandIntUniformAndBounds(t *testing.T) {
 	// none falls outside it.
 	seen := map[int64]bool{}
 	for i := 0; i < 4000; i++ {
-		v, err := randIntFn(noCtx, []interpreter.Value{interpreter.IntVal(3), interpreter.IntVal(9)})
+		v, err := randIntFn(noCtx, []runtime.Value{runtime.IntVal(3), runtime.IntVal(9)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -150,11 +150,11 @@ func TestRandIntUniformAndBounds(t *testing.T) {
 		}
 	}
 	// lo == hi is a fixed point; lo > hi errors.
-	v, _ := randIntFn(noCtx, []interpreter.Value{interpreter.IntVal(5), interpreter.IntVal(5)})
+	v, _ := randIntFn(noCtx, []runtime.Value{runtime.IntVal(5), runtime.IntVal(5)})
 	if v.Int() != 5 {
 		t.Errorf("randInt(5,5) = %d, want 5", v.Int())
 	}
-	if _, err := randIntFn(noCtx, []interpreter.Value{interpreter.IntVal(9), interpreter.IntVal(3)}); err == nil {
+	if _, err := randIntFn(noCtx, []runtime.Value{runtime.IntVal(9), runtime.IntVal(3)}); err == nil {
 		t.Error("lo > hi should error")
 	}
 }
@@ -163,7 +163,7 @@ func TestRandIntUniformAndBounds(t *testing.T) {
 // fast path).
 func TestRandIntFullRangeDoesNotHang(t *testing.T) {
 	for i := 0; i < 100; i++ {
-		if _, err := randIntFn(noCtx, []interpreter.Value{interpreter.IntVal(-9223372036854775808), interpreter.IntVal(9223372036854775807)}); err != nil {
+		if _, err := randIntFn(noCtx, []runtime.Value{runtime.IntVal(-9223372036854775808), runtime.IntVal(9223372036854775807)}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -175,23 +175,23 @@ func TestHkdfKnownAnswer(t *testing.T) {
 	salt, _ := hex.DecodeString("000102030405060708090a0b0c")
 	info, _ := hex.DecodeString("f0f1f2f3f4f5f6f7f8f9")
 	wantHex := "3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865"
-	v, err := hkdfFn(noCtx, []interpreter.Value{interpreter.StringVal("sha256"), bytesArg(ikm), bytesArg(salt), bytesArg(info), interpreter.IntVal(42)})
+	v, err := hkdfFn(noCtx, []runtime.Value{runtime.StringVal("sha256"), bytesArg(ikm), bytesArg(salt), bytesArg(info), runtime.IntVal(42)})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if got := hex.EncodeToString(v.Bytes()); got != wantHex {
 		t.Errorf("hkdf =\n %s\nwant\n %s", got, wantHex)
 	}
-	if _, err := hkdfFn(noCtx, []interpreter.Value{interpreter.StringVal("sha256"), bytesArg(ikm), bytesArg(salt), bytesArg(info), interpreter.IntVal(0)}); err == nil {
+	if _, err := hkdfFn(noCtx, []runtime.Value{runtime.StringVal("sha256"), bytesArg(ikm), bytesArg(salt), bytesArg(info), runtime.IntVal(0)}); err == nil {
 		t.Error("length 0 should error")
 	}
-	if _, err := hkdfFn(noCtx, []interpreter.Value{interpreter.StringVal("md5"), bytesArg(ikm), bytesArg(salt), bytesArg(info), interpreter.IntVal(42)}); err == nil {
+	if _, err := hkdfFn(noCtx, []runtime.Value{runtime.StringVal("md5"), bytesArg(ikm), bytesArg(salt), bytesArg(info), runtime.IntVal(42)}); err == nil {
 		t.Error("md5 is not a KDF algorithm and should error")
 	}
 	// RFC 5869 Appendix A.4 (HKDF-SHA1, Test Case 4) - pins the sha1 PRF path.
 	ikm1 := bytesRepeat(0x0b, 11)
 	want1 := "085a01ea1b10f36933068b56efa5ad81a4f14b822f5b091568a9cdd4f155fda2c22e422478d305f3f896"
-	v1, err := hkdfFn(noCtx, []interpreter.Value{interpreter.StringVal("sha1"), bytesArg(ikm1), bytesArg(salt), bytesArg(info), interpreter.IntVal(42)})
+	v1, err := hkdfFn(noCtx, []runtime.Value{runtime.StringVal("sha1"), bytesArg(ikm1), bytesArg(salt), bytesArg(info), runtime.IntVal(42)})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +213,7 @@ func TestPbkdf2KnownAnswer(t *testing.T) {
 		{"sha512", 1, 64, "867f70cf1ade02cff3752599a3a53dc4af34c7a669815ae5d513554e1c8cf252c02d470a285a0501bad999bfe943c08f050235d7d68b1da55e63f73b60a57fce"},
 	}
 	for _, c := range cases {
-		v, err := pbkdf2Fn(noCtx, []interpreter.Value{interpreter.StringVal(c.algo), bytesArg([]byte("password")), bytesArg([]byte("salt")), interpreter.IntVal(c.iter), interpreter.IntVal(c.keyLen)})
+		v, err := pbkdf2Fn(noCtx, []runtime.Value{runtime.StringVal(c.algo), bytesArg([]byte("password")), bytesArg([]byte("salt")), runtime.IntVal(c.iter), runtime.IntVal(c.keyLen)})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -221,7 +221,7 @@ func TestPbkdf2KnownAnswer(t *testing.T) {
 			t.Errorf("pbkdf(%s) =\n %s\nwant\n %s", c.algo, got, c.wantHex)
 		}
 	}
-	if _, err := pbkdf2Fn(noCtx, []interpreter.Value{interpreter.StringVal("sha256"), bytesArg([]byte("p")), bytesArg([]byte("s")), interpreter.IntVal(0), interpreter.IntVal(32)}); err == nil {
+	if _, err := pbkdf2Fn(noCtx, []runtime.Value{runtime.StringVal("sha256"), bytesArg([]byte("p")), bytesArg([]byte("s")), runtime.IntVal(0), runtime.IntVal(32)}); err == nil {
 		t.Error("iterations 0 should error")
 	}
 }
@@ -260,13 +260,13 @@ func bytesRepeat(b byte, n int) []byte {
 	return out
 }
 
-func strArg(s string) interpreter.Value { return interpreter.StringVal(s) }
+func strArg(s string) runtime.Value { return runtime.StringVal(s) }
 
 // genKeypair calls crypto.keypair(algo) and returns the public and private
 // halves, failing the test on an error or a struct of the wrong shape.
 func genKeypair(t *testing.T, algo string) (pub, priv []byte) {
 	t.Helper()
-	v, err := keypairFn(noCtx, []interpreter.Value{strArg(algo)})
+	v, err := keypairFn(noCtx, []runtime.Value{strArg(algo)})
 	if err != nil {
 		t.Fatalf("keypair(%q): %v", algo, err)
 	}
@@ -300,12 +300,12 @@ func wantErr(t *testing.T, what string, err error, want ...string) {
 
 // ----- AES-GCM: encrypt / decrypt -----
 
-func gcmSeal(key, pt, nonce, aad []byte) (interpreter.Value, error) {
-	return encryptFn(noCtx, []interpreter.Value{strArg("aes-gcm"), bytesArg(pt), bytesArg(key), bytesArg(nonce), bytesArg(aad)})
+func gcmSeal(key, pt, nonce, aad []byte) (runtime.Value, error) {
+	return encryptFn(noCtx, []runtime.Value{strArg("aes-gcm"), bytesArg(pt), bytesArg(key), bytesArg(nonce), bytesArg(aad)})
 }
 
-func gcmOpen(key, box, nonce, aad []byte) (interpreter.Value, error) {
-	return decryptFn(noCtx, []interpreter.Value{strArg("aes-gcm"), bytesArg(box), bytesArg(key), bytesArg(nonce), bytesArg(aad)})
+func gcmOpen(key, box, nonce, aad []byte) (runtime.Value, error) {
+	return decryptFn(noCtx, []runtime.Value{strArg("aes-gcm"), bytesArg(box), bytesArg(key), bytesArg(nonce), bytesArg(aad)})
 }
 
 func mustGCMSeal(t *testing.T, key, pt, nonce, aad []byte) []byte {
@@ -416,7 +416,7 @@ func TestDecryptRejectsTamperAndWrongKey(t *testing.T) {
 	for _, c := range cases {
 		v, err := gcmOpen(c.key, c.box, c.nonce, c.aad)
 		wantErr(t, c.name, err, "crypto.decrypt: authentication failed")
-		if v.Kind == interpreter.KindBytes {
+		if v.Kind == runtime.KindBytes {
 			t.Errorf("%s: returned bytes alongside the error", c.name)
 		}
 	}
@@ -439,15 +439,15 @@ func TestEncryptKeyAndNonceLength(t *testing.T) {
 	}
 	// Argument kinds and arity.
 	key := bytesArg(make([]byte, 32))
-	for name, args := range map[string][]interpreter.Value{
+	for name, args := range map[string][]runtime.Value{
 		"string key":    {strArg("aes-gcm"), bytesArg(pt), strArg("k"), bytesArg(nonce), bytesArg(nil)},
-		"null aad":      {strArg("aes-gcm"), bytesArg(pt), key, bytesArg(nonce), interpreter.Null()},
+		"null aad":      {strArg("aes-gcm"), bytesArg(pt), key, bytesArg(nonce), runtime.Null()},
 		"bytes algo":    {bytesArg([]byte("aes-gcm")), bytesArg(pt), key, bytesArg(nonce), bytesArg(nil)},
 		"old two-arg":   {key, bytesArg(pt)},
 		"missing aad":   {strArg("aes-gcm"), bytesArg(pt), key, bytesArg(nonce)},
 		"one too many":  {strArg("aes-gcm"), bytesArg(pt), key, bytesArg(nonce), bytesArg(nil), bytesArg(nil)},
 		"no arguments":  nil,
-		"int plaintext": {strArg("aes-gcm"), interpreter.IntVal(1), key, bytesArg(nonce), bytesArg(nil)},
+		"int plaintext": {strArg("aes-gcm"), runtime.IntVal(1), key, bytesArg(nonce), bytesArg(nil)},
 	} {
 		if _, err := encryptFn(noCtx, args); err == nil {
 			t.Errorf("encrypt %s: no error", name)
@@ -463,7 +463,7 @@ func TestEncryptKeyAndNonceLength(t *testing.T) {
 func TestEncryptUnknownAlgorithm(t *testing.T) {
 	key, nonce := make([]byte, 32), make([]byte, 12)
 	for _, algo := range []string{"aes-256-gcm", "AES-GCM", "xsalsa20-poly1305", ""} {
-		args := []interpreter.Value{strArg(algo), bytesArg([]byte("x")), bytesArg(key), bytesArg(nonce), bytesArg(nil)}
+		args := []runtime.Value{strArg(algo), bytesArg([]byte("x")), bytesArg(key), bytesArg(nonce), bytesArg(nil)}
 		_, err := encryptFn(noCtx, args)
 		wantErr(t, "encrypt "+algo, err, "crypto.encrypt: unknown algorithm", `known: "aes-gcm", "chacha20-poly1305", "xchacha20-poly1305"`)
 		_, err = decryptFn(noCtx, args)
@@ -473,12 +473,12 @@ func TestEncryptUnknownAlgorithm(t *testing.T) {
 
 // ----- Ed25519 -----
 
-func edSign(priv, msg []byte) (interpreter.Value, error) {
-	return signFn(noCtx, []interpreter.Value{strArg("ed25519"), bytesArg(msg), bytesArg(priv)})
+func edSign(priv, msg []byte) (runtime.Value, error) {
+	return signFn(noCtx, []runtime.Value{strArg("ed25519"), bytesArg(msg), bytesArg(priv)})
 }
 
-func edVerify(pub, msg, sig []byte) (interpreter.Value, error) {
-	return verifyFn(noCtx, []interpreter.Value{strArg("ed25519"), bytesArg(msg), bytesArg(sig), bytesArg(pub)})
+func edVerify(pub, msg, sig []byte) (runtime.Value, error) {
+	return verifyFn(noCtx, []runtime.Value{strArg("ed25519"), bytesArg(msg), bytesArg(sig), bytesArg(pub)})
 }
 
 // RFC 8032 section 7.1, TEST 2: a fixed keypair and one-byte message with a
@@ -500,7 +500,7 @@ func TestEd25519KnownAnswer(t *testing.T) {
 	if v, err := edVerify(pub, msg, wantSig); err != nil || !v.Bool() {
 		t.Errorf("RFC 8032 signature should verify true (err %v)", err)
 	}
-	pv, err := publicKeyFn(noCtx, []interpreter.Value{strArg("ed25519"), bytesArg(priv)})
+	pv, err := publicKeyFn(noCtx, []runtime.Value{strArg("ed25519"), bytesArg(priv)})
 	if err != nil || !bytes.Equal(pv.Bytes(), pub) {
 		t.Errorf("publicKey = %x, %v; want %x", pv.Bytes(), err, pub)
 	}
@@ -511,7 +511,7 @@ func TestSignVerifyRoundTrip(t *testing.T) {
 	if len(pub) != 32 || len(priv) != 64 {
 		t.Fatalf("key sizes: pub=%d priv=%d", len(pub), len(priv))
 	}
-	pv, err := publicKeyFn(noCtx, []interpreter.Value{strArg("ed25519"), bytesArg(priv)})
+	pv, err := publicKeyFn(noCtx, []runtime.Value{strArg("ed25519"), bytesArg(priv)})
 	if err != nil || !bytes.Equal(pv.Bytes(), pub) {
 		t.Errorf("publicKey does not match the keypair's public key (err %v)", err)
 	}
@@ -539,7 +539,7 @@ func TestEd25519LengthErrors(t *testing.T) {
 	msg := []byte("m")
 	_, err := edSign(make([]byte, 32), msg)
 	wantErr(t, "sign with a 32-byte private key", err, "ed25519 private key is 64 raw bytes")
-	_, err = publicKeyFn(noCtx, []interpreter.Value{strArg("ed25519"), bytesArg(make([]byte, 32))})
+	_, err = publicKeyFn(noCtx, []runtime.Value{strArg("ed25519"), bytesArg(make([]byte, 32))})
 	wantErr(t, "publicKey with a 32-byte private key", err, "ed25519 private key is 64 raw bytes")
 	// verify: a malformed public key is an error, not a panic
 	_, err = edVerify(make([]byte, 10), msg, make([]byte, 64))
@@ -548,7 +548,7 @@ func TestEd25519LengthErrors(t *testing.T) {
 	// error (and not a panic).
 	for _, n := range []int{0, 10, 63, 65} {
 		v, err := edVerify(make([]byte, 32), msg, make([]byte, n))
-		if err != nil || v.Kind != interpreter.KindBool || v.Bool() {
+		if err != nil || v.Kind != runtime.KindBool || v.Bool() {
 			t.Errorf("verify with a %d-byte signature = %v (err %v), want false", n, v.Display(), err)
 		}
 	}
@@ -567,7 +567,7 @@ func TestConcurrentRandBytesDistinctNonces(t *testing.T) {
 		wg.Add(1)
 		go func(i int) {
 			defer wg.Done()
-			v, err := randBytesFn(noCtx, []interpreter.Value{interpreter.IntVal(12)})
+			v, err := randBytesFn(noCtx, []runtime.Value{runtime.IntVal(12)})
 			if err != nil {
 				t.Errorf("randBytes: %v", err)
 				return
@@ -605,14 +605,14 @@ func TestRandomSourceUnavailableIsCatchable(t *testing.T) {
 
 	for _, c := range []struct {
 		name string
-		fn   interpreter.Builtin
-		args []interpreter.Value
+		fn   runtime.Builtin
+		args []runtime.Value
 	}{
-		{"randBytes", randBytesFn, []interpreter.Value{interpreter.IntVal(16)}},
-		{"randInt", randIntFn, []interpreter.Value{interpreter.IntVal(1), interpreter.IntVal(6)}},
+		{"randBytes", randBytesFn, []runtime.Value{runtime.IntVal(16)}},
+		{"randInt", randIntFn, []runtime.Value{runtime.IntVal(1), runtime.IntVal(6)}},
 		{"mtweiKeygen", mtweiKeygenFn, nil},
 	} {
-		_, err := c.fn(interpreter.BuiltinCtx{}, c.args)
+		_, err := c.fn(runtime.BuiltinCtx{}, c.args)
 		if err == nil || !strings.Contains(err.Error(), "secure random source unavailable") {
 			t.Errorf("crypto.%s: got error %v, want a secure-random-source error", c.name, err)
 		}
@@ -641,7 +641,7 @@ func TestSignRejectsMismatchedPublicHalf(t *testing.T) {
 	mixed := append(append([]byte{}, a[:32]...), b[32:]...)
 	_, err := edSign(mixed, []byte("m"))
 	wantErr(t, "sign", err, "does not match its seed")
-	_, err = publicKeyFn(noCtx, []interpreter.Value{strArg("ed25519"), bytesArg(mixed)})
+	_, err = publicKeyFn(noCtx, []runtime.Value{strArg("ed25519"), bytesArg(mixed)})
 	wantErr(t, "publicKey", err, "does not match its seed")
 }
 
@@ -650,21 +650,21 @@ func TestEveryOperationRejectsUnknownAlgorithm(t *testing.T) {
 	b := bytesArg([]byte("x"))
 	cases := []struct {
 		fn    string
-		call  interpreter.Builtin
-		args  []interpreter.Value
+		call  runtime.Builtin
+		args  []runtime.Value
 		known string
 	}{
-		{"blockEncrypt", blockEncryptFn, []interpreter.Value{strArg("aes-xts"), b, b, interpreter.Null()}, `"aes-ecb-nopad" (weak), "aes-ecb-pkcs7" (weak), "aes-cbc-nopad", "aes-cbc-pkcs7", "aes-ctr", "aes-cfb"`},
-		{"blockDecrypt", blockDecryptFn, []interpreter.Value{strArg("aes-xts"), b, b, interpreter.Null()}, `"aes-ctr", "aes-cfb"`},
-		{"sign", signFn, []interpreter.Value{strArg("rsa-md5"), b, b}, `"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"`},
-		{"verify", verifyFn, []interpreter.Value{strArg("ed448"), b, b, b}, `"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256"`},
-		{"keypair", keypairFn, []interpreter.Value{strArg("rsa1024")}, `"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"`},
-		{"publicKey", publicKeyFn, []interpreter.Value{strArg("secp256k1"), b}, `"p521"`},
-		{"agree", agreeFn, []interpreter.Value{strArg("x448"), b, b}, `known: "x25519"`},
-		{"encapsulate", encapsulateFn, []interpreter.Value{strArg("mlkem512"), b}, `known: "mlkem768", "mlkem1024"`},
-		{"decapsulate", decapsulateFn, []interpreter.Value{strArg("mlkem512"), b, b}, `known: "mlkem768", "mlkem1024"`},
-		{"wrap", wrapFn, []interpreter.Value{strArg("rsa-pkcs1"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"`},
-		{"unwrap", unwrapFn, []interpreter.Value{strArg("rsa-oaep-sha512"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"`},
+		{"blockEncrypt", blockEncryptFn, []runtime.Value{strArg("aes-xts"), b, b, runtime.Null()}, `"aes-ecb-nopad" (weak), "aes-ecb-pkcs7" (weak), "aes-cbc-nopad", "aes-cbc-pkcs7", "aes-ctr", "aes-cfb"`},
+		{"blockDecrypt", blockDecryptFn, []runtime.Value{strArg("aes-xts"), b, b, runtime.Null()}, `"aes-ctr", "aes-cfb"`},
+		{"sign", signFn, []runtime.Value{strArg("rsa-md5"), b, b}, `"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"`},
+		{"verify", verifyFn, []runtime.Value{strArg("ed448"), b, b, b}, `"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256"`},
+		{"keypair", keypairFn, []runtime.Value{strArg("rsa1024")}, `"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"`},
+		{"publicKey", publicKeyFn, []runtime.Value{strArg("secp256k1"), b}, `"p521"`},
+		{"agree", agreeFn, []runtime.Value{strArg("x448"), b, b}, `known: "x25519"`},
+		{"encapsulate", encapsulateFn, []runtime.Value{strArg("mlkem512"), b}, `known: "mlkem768", "mlkem1024"`},
+		{"decapsulate", decapsulateFn, []runtime.Value{strArg("mlkem512"), b, b}, `known: "mlkem768", "mlkem1024"`},
+		{"wrap", wrapFn, []runtime.Value{strArg("rsa-pkcs1"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"`},
+		{"unwrap", unwrapFn, []runtime.Value{strArg("rsa-oaep-sha512"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"`},
 	}
 	for _, c := range cases {
 		_, err := c.call(noCtx, c.args)

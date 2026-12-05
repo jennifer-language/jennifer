@@ -32,13 +32,13 @@ import (
 	"github.com/go-sql-driver/mysql"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // errKind is the kind Jennifer raises for err: a thrown struct's kind field,
 // else "runtime".
 func errKind(err error) string {
-	var es *interpreter.ErrorSignal
+	var es *runtime.ErrorSignal
 	if errors.As(err, &es) {
 		return field(es.Value, "kind").Str()
 	}
@@ -54,12 +54,12 @@ func field(v Value, name string) Value {
 			return f.Value
 		}
 	}
-	return interpreter.Null()
+	return runtime.Null()
 }
 
 func thrown(t *testing.T, err error) Value {
 	t.Helper()
-	var es *interpreter.ErrorSignal
+	var es *runtime.ErrorSignal
 	if !errors.As(err, &es) {
 		t.Fatalf("want a thrown struct, got %T %v", err, err)
 	}
@@ -67,9 +67,9 @@ func thrown(t *testing.T, err error) Value {
 }
 
 func options(allowInsecure bool, ms int64) Value {
-	return interpreter.NamespacedStructVal(LibraryName, "Options", []interpreter.StructField{
-		{Name: "allowInsecure", Value: interpreter.BoolVal(allowInsecure)},
-		{Name: "queryTimeoutMs", Value: interpreter.IntVal(ms)},
+	return runtime.NamespacedStructVal(LibraryName, "Options", []runtime.StructField{
+		{Name: "allowInsecure", Value: runtime.BoolVal(allowInsecure)},
+		{Name: "queryTimeoutMs", Value: runtime.IntVal(ms)},
 	})
 }
 
@@ -565,7 +565,7 @@ func TestAccessorDataErrors(t *testing.T) {
 	}
 	_, err = asStringFn(ctx(), []Value{rowsV, sv("bad")})
 	sqlErr("asString bad", err, `column "bad" is not valid UTF-8 (byte offset 2)`)
-	_, err = asStringFn(ctx(), []Value{rowsV, interpreter.IntVal(1)})
+	_, err = asStringFn(ctx(), []Value{rowsV, runtime.IntVal(1)})
 	sqlErr("asString badstr", err, `column "badstr" is not valid UTF-8 (byte offset 1)`)
 	assertStr(t, rowsV, sv("ok"), "hé�")
 	if b, err := asBytesFn(ctx(), []Value{rowsV, sv("bad")}); err != nil || len(b.Bytes()) != 4 {

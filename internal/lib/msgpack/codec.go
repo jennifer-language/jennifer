@@ -34,6 +34,7 @@ type decoder struct {
 	nodes    int
 	maxDepth int
 	maxNodes int
+	reserve  int // slots left to preallocate; see room
 }
 
 func (d *decoder) errAt(at int, format string, a ...any) *codecError {
@@ -48,7 +49,7 @@ func (d *decoder) capAt(at int, format string, a ...any) *codecError {
 
 // decodeAll decodes b as exactly one object.
 func decodeAll(b []byte, caps doctree.DecodeCaps) (node, *codecError) {
-	d := &decoder{b: b, maxDepth: caps.Depth, maxNodes: caps.Nodes}
+	d := &decoder{b: b, maxDepth: caps.Depth, maxNodes: caps.Nodes, reserve: len(b)}
 	if len(b) == 0 {
 		return node{}, d.errAt(0, "empty input")
 	}
@@ -60,6 +61,20 @@ func decodeAll(b []byte, caps doctree.DecodeCaps) (node, *codecError) {
 		return node{}, d.errAt(d.pos, "%d trailing bytes after the object", len(b)-d.pos)
 	}
 	return n, nil
+}
+
+// room is the capacity to preallocate for a container declaring n items or
+// members. Each one takes at least one input byte, so the declared counts of
+// a valid document add up to less than its length: every container shares one
+// budget of len(input) slots. Nested headers that each claim the rest of the
+// input pass the per-level checks, but only the first gets its reservation;
+// the others grow as their items are read.
+func (d *decoder) room(n uint64) int {
+	if n > uint64(d.reserve) {
+		n = uint64(d.reserve)
+	}
+	d.reserve -= int(n)
+	return int(n)
 }
 
 // take returns the next n bytes, checking they are there before anything is
@@ -311,13 +326,13 @@ func (d *decoder) array(at int, n uint64) (node, *codecError) {
 	if n > uint64(d.maxNodes-d.nodes) {
 		return node{}, d.capAt(at, "document exceeds the %d-node limit", d.maxNodes)
 	}
-	elems := make([]node, n)
-	for i := range elems {
+	elems := make([]node, 0, d.room(n))
+	for i := uint64(0); i < n; i++ {
 		e, err := d.item()
 		if err != nil {
 			return node{}, err
 		}
-		elems[i] = e
+		elems = append(elems, e)
 	}
 	return doctree.List(elems), nil
 }
@@ -368,9 +383,10 @@ func (d *decoder) mapItem(at int, n uint64) (node, *codecError) {
 	if n > uint64(d.maxNodes-d.nodes) {
 		return node{}, d.capAt(at, "document exceeds the %d-node limit", d.maxNodes)
 	}
-	ks := keySet{keys: make([]string, 0, n), ikeys: make([]bool, 0, n)}
-	elems := make([]node, n)
-	for i := range elems {
+	c := d.room(n)
+	ks := keySet{keys: make([]string, 0, c), ikeys: make([]bool, 0, c)}
+	elems := make([]node, 0, c)
+	for i := uint64(0); i < n; i++ {
 		kat := d.pos
 		key, intKey, err := d.key()
 		if err != nil {
@@ -389,7 +405,7 @@ func (d *decoder) mapItem(at int, n uint64) (node, *codecError) {
 		if err != nil {
 			return node{}, err
 		}
-		elems[i] = v
+		elems = append(elems, v)
 	}
 	return doctree.MapIntKeys(ks.keys, ks.ikeys, elems), nil
 }

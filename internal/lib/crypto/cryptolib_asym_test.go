@@ -17,7 +17,7 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // rsaKeyPEMs generates a fresh RSA key and returns its private (PKCS#8) and
@@ -60,23 +60,23 @@ func ecKeyPEMs(t *testing.T) ([]byte, []byte) {
 		pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pub})
 }
 
-func mustBytes(t *testing.T, v interpreter.Value, err error) []byte {
+func mustBytes(t *testing.T, v runtime.Value, err error) []byte {
 	t.Helper()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if v.Kind != interpreter.KindBytes {
+	if v.Kind != runtime.KindBytes {
 		t.Fatalf("expected bytes, got kind %v", v.Kind)
 	}
 	return v.Bytes()
 }
 
-func pemSign(algo string, msg, priv []byte) (interpreter.Value, error) {
-	return signFn(noCtx, []interpreter.Value{strArg(algo), bytesArg(msg), bytesArg(priv)})
+func pemSign(algo string, msg, priv []byte) (runtime.Value, error) {
+	return signFn(noCtx, []runtime.Value{strArg(algo), bytesArg(msg), bytesArg(priv)})
 }
 
-func pemVerify(algo string, msg, sig, pub []byte) (interpreter.Value, error) {
-	return verifyFn(noCtx, []interpreter.Value{strArg(algo), bytesArg(msg), bytesArg(sig), bytesArg(pub)})
+func pemVerify(algo string, msg, sig, pub []byte) (runtime.Value, error) {
+	return verifyFn(noCtx, []runtime.Value{strArg(algo), bytesArg(msg), bytesArg(sig), bytesArg(pub)})
 }
 
 func TestRSASignVerifyRoundTrip(t *testing.T) {
@@ -166,7 +166,7 @@ func TestECDSAAllCurves(t *testing.T) {
 		if !bytes.Equal(pubPEM, want) {
 			t.Errorf("%s: keypair public = %s, want the PKIX PEM of the private key %s", c.curve, pubPEM, want)
 		}
-		pv, err := publicKeyFn(noCtx, []interpreter.Value{strArg(c.curve), bytesArg(privPEM)})
+		pv, err := publicKeyFn(noCtx, []runtime.Value{strArg(c.curve), bytesArg(privPEM)})
 		if err != nil || !bytes.Equal(pv.Bytes(), want) {
 			t.Errorf("%s: publicKey = %s (err %v), want %s", c.curve, pv.Bytes(), err, want)
 		}
@@ -214,7 +214,7 @@ func TestRSAKeypairAndPublicKey(t *testing.T) {
 	if !strings.HasPrefix(string(pub), "-----BEGIN PUBLIC KEY-----") {
 		t.Errorf("public key is not a PKIX PEM: %s", pub)
 	}
-	pv, err := publicKeyFn(noCtx, []interpreter.Value{strArg("rsa2048"), bytesArg(priv)})
+	pv, err := publicKeyFn(noCtx, []runtime.Value{strArg("rsa2048"), bytesArg(priv)})
 	if err != nil || !bytes.Equal(pv.Bytes(), pub) {
 		t.Errorf("publicKey = %s (err %v), want the keypair's %s", pv.Bytes(), err, pub)
 	}
@@ -224,14 +224,14 @@ func TestRSAKeypairAndPublicKey(t *testing.T) {
 		t.Errorf("keypair's halves do not sign / verify together (err %v)", err)
 	}
 	// A key of the wrong size or type for the name is an error.
-	_, err = publicKeyFn(noCtx, []interpreter.Value{strArg("rsa3072"), bytesArg(priv)})
+	_, err = publicKeyFn(noCtx, []runtime.Value{strArg("rsa3072"), bytesArg(priv)})
 	wantErr(t, "publicKey rsa3072 of a 2048-bit key", err, "needs a 3072-bit RSA key")
 	ecPriv, _ := ecKeyPEMs(t)
-	_, err = publicKeyFn(noCtx, []interpreter.Value{strArg("rsa2048"), bytesArg(ecPriv)})
+	_, err = publicKeyFn(noCtx, []runtime.Value{strArg("rsa2048"), bytesArg(ecPriv)})
 	wantErr(t, "publicKey rsa2048 of an EC key", err, "crypto.publicKey")
-	_, err = publicKeyFn(noCtx, []interpreter.Value{strArg("p384"), bytesArg(ecPriv)})
+	_, err = publicKeyFn(noCtx, []runtime.Value{strArg("p384"), bytesArg(ecPriv)})
 	wantErr(t, "publicKey p384 of a P-256 key", err, `"p384" needs a key on that curve`)
-	_, err = publicKeyFn(noCtx, []interpreter.Value{strArg("p256"), bytesArg(priv)})
+	_, err = publicKeyFn(noCtx, []runtime.Value{strArg("p256"), bytesArg(priv)})
 	wantErr(t, "publicKey p256 of an RSA key", err, "non-ECDSA private key")
 }
 
@@ -285,7 +285,7 @@ func TestRSAVerifyRejectsOversizedModulus(t *testing.T) {
 			t.Errorf("%s: err = %v, want modulus-too-large error", name, err)
 		}
 		// wrap parses public keys the same way.
-		_, err = wrapFn(noCtx, []interpreter.Value{strArg("rsa-oaep-sha256"), bytesArg([]byte("k")), bytesArg(pem.EncodeToMemory(block))})
+		_, err = wrapFn(noCtx, []runtime.Value{strArg("rsa-oaep-sha256"), bytesArg([]byte("k")), bytesArg(pem.EncodeToMemory(block))})
 		if err == nil || !strings.Contains(err.Error(), "RSA modulus too large") {
 			t.Errorf("wrap %s: err = %v, want modulus-too-large error", name, err)
 		}

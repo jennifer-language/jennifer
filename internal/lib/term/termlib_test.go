@@ -15,21 +15,21 @@ import (
 
 	"golang.org/x/term"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 func TestReadByte(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{In: strings.NewReader("AB")}
+	ctx := runtime.BuiltinCtx{In: strings.NewReader("AB")}
 	for _, want := range []int64{'A', 'B', gotClosed, gotClosed} {
 		if got := readOne(t, ctx); got != want {
 			t.Errorf("readByte = %d, want %d", got, want)
 		}
 	}
 	// No input reader at all is the end of input too.
-	if got := readOne(t, interpreter.BuiltinCtx{}); got != gotClosed {
+	if got := readOne(t, runtime.BuiltinCtx{}); got != gotClosed {
 		t.Errorf("readByte without input = %d, want closed", got)
 	}
-	if got := readTimeout(t, interpreter.BuiltinCtx{}, 0); got != gotClosed {
+	if got := readTimeout(t, runtime.BuiltinCtx{}, 0); got != gotClosed {
 		t.Errorf("readByteTimeout without input = %d, want closed", got)
 	}
 }
@@ -44,7 +44,7 @@ func TestReadByteBulk(t *testing.T) {
 	for i := range buf {
 		buf[i] = byte(i * 7)
 	}
-	ctx := interpreter.BuiltinCtx{In: strings.NewReader(string(buf))}
+	ctx := runtime.BuiltinCtx{In: strings.NewReader(string(buf))}
 	for i := 0; i < n; i++ {
 		v, err := readByteFn(ctx, nil)
 		if err != nil {
@@ -63,29 +63,29 @@ func TestReadByteBulk(t *testing.T) {
 }
 
 func TestReadByteRefusedInREPL(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{In: strings.NewReader("A"), InREPL: true}
+	ctx := runtime.BuiltinCtx{In: strings.NewReader("A"), InREPL: true}
 	if _, err := readByteFn(ctx, nil); err == nil {
 		t.Error("readByte in the REPL should error")
 	}
 }
 
 func TestReadByteArity(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{In: strings.NewReader("A")}
-	if _, err := readByteFn(ctx, []Value{interpreter.StringVal("x")}); err == nil {
+	ctx := runtime.BuiltinCtx{In: strings.NewReader("A")}
+	if _, err := readByteFn(ctx, []Value{runtime.StringVal("x")}); err == nil {
 		t.Error("readByte with an argument should error")
 	}
 }
 
 func TestMakeRawRefusedInREPL(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{InREPL: true}
-	if _, err := makeRawFn(ctx, []Value{interpreter.StringVal("stdin")}); err == nil {
+	ctx := runtime.BuiltinCtx{InREPL: true}
+	if _, err := makeRawFn(ctx, []Value{runtime.StringVal("stdin")}); err == nil {
 		t.Error("makeRaw in the REPL should error")
 	}
 }
 
 func TestUnknownStream(t *testing.T) {
-	for _, fn := range []func(interpreter.BuiltinCtx, []Value) (Value, error){makeRawFn, sizeFn} {
-		_, err := fn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("nope")})
+	for _, fn := range []func(runtime.BuiltinCtx, []Value) (Value, error){makeRawFn, sizeFn} {
+		_, err := fn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("nope")})
 		if err == nil || !strings.Contains(err.Error(), "unknown stream") {
 			t.Errorf("expected an unknown-stream error, got %v", err)
 		}
@@ -93,10 +93,10 @@ func TestUnknownStream(t *testing.T) {
 }
 
 func TestStreamArity(t *testing.T) {
-	if _, err := sizeFn(interpreter.BuiltinCtx{}, nil); err == nil {
+	if _, err := sizeFn(runtime.BuiltinCtx{}, nil); err == nil {
 		t.Error("size with no arguments should error")
 	}
-	if _, err := makeRawFn(interpreter.BuiltinCtx{}, []Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := makeRawFn(runtime.BuiltinCtx{}, []Value{runtime.IntVal(1)}); err == nil {
 		t.Error("makeRaw with a non-string stream should error")
 	}
 }
@@ -104,15 +104,15 @@ func TestStreamArity(t *testing.T) {
 func TestRestoreInvalid(t *testing.T) {
 	ResetForTest()
 	// A non-State value is rejected.
-	if _, err := restoreFn(interpreter.BuiltinCtx{}, []Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := restoreFn(runtime.BuiltinCtx{}, []Value{runtime.IntVal(1)}); err == nil {
 		t.Error("restore of a non-State value should error")
 	}
 	// A State already restored (or never live): a second restore does
 	// nothing (M29.46).
-	stale := interpreter.NamespacedStructVal(LibraryName, "State", []interpreter.StructField{
-		{Name: "id", Value: interpreter.IntVal(999)},
+	stale := runtime.NamespacedStructVal(LibraryName, "State", []runtime.StructField{
+		{Name: "id", Value: runtime.IntVal(999)},
 	})
-	if _, err := restoreFn(interpreter.BuiltinCtx{}, []Value{stale}); err != nil {
+	if _, err := restoreFn(runtime.BuiltinCtx{}, []Value{stale}); err != nil {
 		t.Errorf("restore of a restored State: %v, want no error", err)
 	}
 }
@@ -124,7 +124,7 @@ func TestMakeRawNonTTY(t *testing.T) {
 	if term.IsTerminal(int(os.Stdin.Fd())) {
 		t.Skip("stdin is an interactive terminal; skipping to avoid disrupting it")
 	}
-	if _, err := makeRawFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("stdin")}); err == nil {
+	if _, err := makeRawFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("stdin")}); err == nil {
 		t.Error("makeRaw on a non-terminal stdin should error")
 	}
 }
@@ -132,14 +132,14 @@ func TestMakeRawNonTTY(t *testing.T) {
 // TestSize accepts either outcome: on a real terminal it returns a well-formed
 // term.Size (querying size does not change terminal state); off one it errors.
 func TestSize(t *testing.T) {
-	v, err := sizeFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("stdout")})
+	v, err := sizeFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("stdout")})
 	if err != nil {
 		if !strings.Contains(err.Error(), "not a terminal") {
 			t.Errorf("size error = %v, want a not-a-terminal message", err)
 		}
 		return
 	}
-	if v.Kind != interpreter.KindStruct || v.StructName() != "Size" {
+	if v.Kind != runtime.KindStruct || v.StructName() != "Size" {
 		t.Fatalf("size = %v, want a term.Size struct", v)
 	}
 	var haveRows, haveCols bool
@@ -160,7 +160,7 @@ func TestSize(t *testing.T) {
 // refused so the terminal is not reconfigured through the wrong fd.
 func TestMakeRawStdinOnly(t *testing.T) {
 	for _, s := range []string{"stdout", "stderr"} {
-		_, err := makeRawFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal(s)})
+		_, err := makeRawFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(s)})
 		if err == nil || !strings.Contains(err.Error(), "stdin") {
 			t.Errorf("makeRaw(%q) should be refused with a stdin hint, got %v", s, err)
 		}
@@ -178,7 +178,7 @@ func TestMakeRawRegistryCap(t *testing.T) {
 		states[i] = &rawEntry{}
 	}
 	statesMu.Unlock()
-	_, err := makeRawFn(interpreter.BuiltinCtx{}, []Value{interpreter.StringVal("stdin")})
+	_, err := makeRawFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal("stdin")})
 	if err == nil || !strings.Contains(err.Error(), "too many active raw-mode states") {
 		t.Errorf("makeRaw past the cap should error, got %v", err)
 	}
@@ -222,7 +222,7 @@ func (r *stutterReader) Read(p []byte) (int, error) {
 }
 
 func TestReadByteRetriesEmptyRead(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{In: &stutterReader{steps: []string{"", "", "A"}}}
+	ctx := runtime.BuiltinCtx{In: &stutterReader{steps: []string{"", "", "A"}}}
 	v, err := readByteFn(ctx, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -260,14 +260,14 @@ func outcome(t *testing.T, what string, v Value, err error) int64 {
 }
 
 // readTimeout calls term.readByteTimeout(ms).
-func readTimeout(t *testing.T, ctx interpreter.BuiltinCtx, ms int64) int64 {
+func readTimeout(t *testing.T, ctx runtime.BuiltinCtx, ms int64) int64 {
 	t.Helper()
-	v, err := readByteTimeoutFn(ctx, []Value{interpreter.IntVal(ms)})
+	v, err := readByteTimeoutFn(ctx, []Value{runtime.IntVal(ms)})
 	return outcome(t, fmt.Sprintf("readByteTimeout(%d)", ms), v, err)
 }
 
 // readOne calls term.readByte().
-func readOne(t *testing.T, ctx interpreter.BuiltinCtx) int64 {
+func readOne(t *testing.T, ctx runtime.BuiltinCtx) int64 {
 	t.Helper()
 	v, err := readByteFn(ctx, nil)
 	return outcome(t, "readByte", v, err)
@@ -296,7 +296,7 @@ func TestReadByteTimeout(t *testing.T) {
 	ResetForTest()
 	r, w := io.Pipe()
 	defer w.Close()
-	ctx := interpreter.BuiltinCtx{In: r}
+	ctx := runtime.BuiltinCtx{In: r}
 	if got := readTimeout(t, ctx, 0); got != gotTimeout {
 		t.Errorf("poll with nothing to read = %d, want timeout", got)
 	}
@@ -323,13 +323,13 @@ func TestReadByteTimeout(t *testing.T) {
 }
 
 func TestReadByteTimeoutArgs(t *testing.T) {
-	ctx := interpreter.BuiltinCtx{In: strings.NewReader("")}
-	for _, args := range [][]Value{nil, {interpreter.IntVal(-1)}, {interpreter.IntVal(maxTimeoutMs + 1)}, {interpreter.StringVal("5")}} {
+	ctx := runtime.BuiltinCtx{In: strings.NewReader("")}
+	for _, args := range [][]Value{nil, {runtime.IntVal(-1)}, {runtime.IntVal(maxTimeoutMs + 1)}, {runtime.StringVal("5")}} {
 		if _, err := readByteTimeoutFn(ctx, args); err == nil || errKind(err) != "" {
 			t.Errorf("readByteTimeout(%v): %v, want a runtime error", args, err)
 		}
 	}
-	if _, err := readByteTimeoutFn(interpreter.BuiltinCtx{InREPL: true}, []Value{interpreter.IntVal(1)}); err == nil {
+	if _, err := readByteTimeoutFn(runtime.BuiltinCtx{InREPL: true}, []Value{runtime.IntVal(1)}); err == nil {
 		t.Error("readByteTimeout in the REPL should error")
 	}
 }

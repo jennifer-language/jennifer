@@ -23,8 +23,8 @@ import (
 	"strings"
 	"sync"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
 // LibraryName is the namespace prefix (`intl.load`, `intl.tr`, ...).
@@ -53,7 +53,7 @@ type catalogs struct {
 
 // Install registers the intl library on in. Each interpreter gets its own
 // catalog state (closed over by the builtins), so nothing leaks between runs.
-func Install(in *interpreter.Interpreter) {
+func Install(in runtime.Registry) {
 	c := &catalogs{byLang: map[string]map[string]string{}}
 	in.RegisterNamespaced(LibraryName, "load", c.loadFn)
 	in.RegisterNamespaced(LibraryName, "setLocale", c.setLocaleFn)
@@ -64,29 +64,29 @@ func Install(in *interpreter.Interpreter) {
 
 // loadFn implements intl.load(lang, catalog): merge a `map of string to string`
 // into the catalog for lang. The first language loaded becomes the default.
-func (c *catalogs) loadFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (c *catalogs) loadFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
-		return interpreter.Null(), fmt.Errorf("intl.load expects 2 arguments (lang, catalog), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("intl.load expects 2 arguments (lang, catalog), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("intl.load: lang must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("intl.load: lang must be string, got %s", args[0].Kind)
 	}
 	lang, err := normalizeLocale("intl.load", args[0].Str())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	if args[1].Kind != interpreter.KindMap {
-		return interpreter.Null(), fmt.Errorf("intl.load: catalog must be a map of string to string, got %s", args[1].Kind)
+	if args[1].Kind != runtime.KindMap {
+		return runtime.Null(), fmt.Errorf("intl.load: catalog must be a map of string to string, got %s", args[1].Kind)
 	}
 	// Validate every entry up front (no allocation) so a bad catalog fails
 	// before it touches shared state; the copy into the stored map then runs
 	// straight from args, without a redundant intermediate map.
 	for _, e := range args[1].Map() {
-		if e.Key.Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("intl.load: catalog key must be string, got %s", e.Key.Kind)
+		if e.Key.Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("intl.load: catalog key must be string, got %s", e.Key.Kind)
 		}
-		if e.Value.Kind != interpreter.KindString {
-			return interpreter.Null(), fmt.Errorf("intl.load: catalog value for %q must be string, got %s", e.Key.Str(), e.Value.Kind)
+		if e.Value.Kind != runtime.KindString {
+			return runtime.Null(), fmt.Errorf("intl.load: catalog value for %q must be string, got %s", e.Key.Str(), e.Value.Kind)
 		}
 	}
 
@@ -103,60 +103,60 @@ func (c *catalogs) loadFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (i
 	if c.deflang == "" {
 		c.deflang = lang
 	}
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // setLocaleFn implements intl.setLocale(lang). The locale must have a catalog,
 // itself or through its language: "de-AT" needs "de-AT" or "de" loaded.
-func (c *catalogs) setLocaleFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (c *catalogs) setLocaleFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 1 {
-		return interpreter.Null(), fmt.Errorf("intl.setLocale expects 1 argument (lang), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("intl.setLocale expects 1 argument (lang), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("intl.setLocale: lang must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("intl.setLocale: lang must be string, got %s", args[0].Kind)
 	}
 	loc, err := normalizeLocale("intl.setLocale", args[0].Str())
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.byLang[loc] == nil && c.byLang[baseLang(loc)] == nil {
-		return interpreter.Null(), fmt.Errorf("intl.setLocale: unknown locale %q (no catalog loaded for it or its language)", args[0].Str())
+		return runtime.Null(), fmt.Errorf("intl.setLocale: unknown locale %q (no catalog loaded for it or its language)", args[0].Str())
 	}
 	c.locale = loc
-	return interpreter.Null(), nil
+	return runtime.Null(), nil
 }
 
 // localeFn implements intl.locale() -> string (the current locale, "" if unset).
-func (c *catalogs) localeFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (c *catalogs) localeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 0 {
-		return interpreter.Null(), fmt.Errorf("intl.locale expects 0 arguments, got %d", len(args))
+		return runtime.Null(), fmt.Errorf("intl.locale expects 0 arguments, got %d", len(args))
 	}
 	c.mu.RLock()
 	loc := c.locale
 	c.mu.RUnlock()
-	return interpreter.StringVal(loc), nil
+	return runtime.StringVal(loc), nil
 }
 
 // trFn implements intl.tr(key[, params]).
-func (c *catalogs) trFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+func (c *catalogs) trFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) < 1 || len(args) > 2 {
-		return interpreter.Null(), fmt.Errorf("intl.tr expects 1 or 2 arguments (key[, params]), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("intl.tr expects 1 or 2 arguments (key[, params]), got %d", len(args))
 	}
-	if args[0].Kind != interpreter.KindString {
-		return interpreter.Null(), fmt.Errorf("intl.tr: key must be string, got %s", args[0].Kind)
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("intl.tr: key must be string, got %s", args[0].Kind)
 	}
 
 	var params map[string]string
 	if len(args) == 2 {
-		if args[1].Kind != interpreter.KindMap {
-			return interpreter.Null(), fmt.Errorf("intl.tr: params must be a map, got %s", args[1].Kind)
+		if args[1].Kind != runtime.KindMap {
+			return runtime.Null(), fmt.Errorf("intl.tr: params must be a map, got %s", args[1].Kind)
 		}
 		params = make(map[string]string, len(args[1].Map()))
 		for _, e := range args[1].Map() {
-			if e.Key.Kind != interpreter.KindString {
-				return interpreter.Null(), fmt.Errorf("intl.tr: param key must be string, got %s", e.Key.Kind)
+			if e.Key.Kind != runtime.KindString {
+				return runtime.Null(), fmt.Errorf("intl.tr: param key must be string, got %s", e.Key.Kind)
 			}
 			// A non-string value is rendered to its display form, so a caller can
 			// interpolate numbers without a manual convert.toString.
@@ -166,9 +166,9 @@ func (c *catalogs) trFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (int
 
 	out, err := interpolate(c.lookup(args[0].Str()), params)
 	if err != nil {
-		return interpreter.Null(), err
+		return runtime.Null(), err
 	}
-	return interpreter.StringVal(out), nil
+	return runtime.StringVal(out), nil
 }
 
 // lookup resolves key through the fallback chain: current locale, its base

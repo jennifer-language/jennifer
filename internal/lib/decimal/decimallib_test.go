@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-func str(s string) Value { return interpreter.StringVal(s) }
-func num(n int64) Value  { return interpreter.IntVal(n) }
+func str(s string) Value { return runtime.StringVal(s) }
+func num(n int64) Value  { return runtime.IntVal(n) }
 
-func call(t *testing.T, fn interpreter.Builtin, args ...Value) Value {
+func call(t *testing.T, fn runtime.Builtin, args ...Value) Value {
 	t.Helper()
-	v, err := fn(interpreter.BuiltinCtx{}, args)
+	v, err := fn(runtime.BuiltinCtx{}, args)
 	if err != nil {
 		t.Fatalf("call%v: %v", args, err)
 	}
@@ -25,7 +25,7 @@ func call(t *testing.T, fn interpreter.Builtin, args ...Value) Value {
 
 // kindOf returns the error kind (an *ErrorSignal's kind, or "runtime").
 func kindOf(err error) string {
-	if sig, ok := err.(*interpreter.ErrorSignal); ok {
+	if sig, ok := err.(*runtime.ErrorSignal); ok {
 		for _, f := range sig.Value.Fields() {
 			if f.Name == "kind" {
 				return f.Value.Str()
@@ -35,14 +35,14 @@ func kindOf(err error) string {
 	return "runtime"
 }
 
-func fails(t *testing.T, kind, want string, fn interpreter.Builtin, args ...Value) {
+func fails(t *testing.T, kind, want string, fn runtime.Builtin, args ...Value) {
 	t.Helper()
-	_, err := fn(interpreter.BuiltinCtx{}, args)
+	_, err := fn(runtime.BuiltinCtx{}, args)
 	if err == nil {
 		t.Fatalf("call%v: want a %s error", args, kind)
 	}
 	msg := err.Error()
-	if sig, ok := err.(*interpreter.ErrorSignal); ok {
+	if sig, ok := err.(*runtime.ErrorSignal); ok {
 		for _, f := range sig.Value.Fields() {
 			if f.Name == "message" {
 				msg = f.Value.Str()
@@ -87,7 +87,7 @@ func TestParseAndDisplay(t *testing.T) {
 	}
 	// a float goes in by its shortest form, not its binary expansion
 	for f, want := range map[float64]string{0.1: "0.1", 2.5: "2.5", 1e21: "1000000000000000000000", -3.0: "-3"} {
-		if got := s(call(t, fromFn, interpreter.FloatVal(f))); got != want {
+		if got := s(call(t, fromFn, runtime.FloatVal(f))); got != want {
 			t.Errorf("from(%v) = %s, want %s", f, got, want)
 		}
 	}
@@ -95,7 +95,7 @@ func TestParseAndDisplay(t *testing.T) {
 
 func TestExactArithmetic(t *testing.T) {
 	cases := []struct {
-		fn   interpreter.Builtin
+		fn   runtime.Builtin
 		a, b string
 		want string
 	}{
@@ -116,8 +116,8 @@ func TestExactArithmetic(t *testing.T) {
 	if got := s(call(t, binary("mul", mul), d, num(4))); got != "10.0" {
 		t.Errorf("2.5 * 4 = %s", got)
 	}
-	fails(t, "runtime", "through decimal.from", binary("add", add), d, interpreter.FloatVal(1.5))
-	fails(t, "runtime", "operand must be", binary("add", add), d, interpreter.BoolVal(true))
+	fails(t, "runtime", "through decimal.from", binary("add", add), d, runtime.FloatVal(1.5))
+	fails(t, "runtime", "operand must be", binary("add", add), d, runtime.BoolVal(true))
 }
 
 func TestDivision(t *testing.T) {
@@ -221,14 +221,14 @@ func TestHelpers(t *testing.T) {
 	}
 	fails(t, "limit", "more than", powFn, str("10"), num(2*maxDigits))
 	fails(t, "limit", "more than", powFn, str("1.5"), num(maxDigits))
-	list := interpreter.ListVal(parser.Type{}, []Value{str("19.99"), num(5), call(t, fromFn, str("0.01"))})
+	list := runtime.ListVal(parser.Type{}, []Value{str("19.99"), num(5), call(t, fromFn, str("0.01"))})
 	if got := s(call(t, sumFn, list)); got != "25.00" {
 		t.Errorf("sum = %s", got)
 	}
-	if got := s(call(t, sumFn, interpreter.ListVal(parser.Type{}, nil))); got != "0" {
+	if got := s(call(t, sumFn, runtime.ListVal(parser.Type{}, nil))); got != "0" {
 		t.Errorf("empty sum = %s", got)
 	}
-	if got := call(t, info("isInteger", func(d dec) Value { return interpreter.BoolVal(isInteger(d)) }), str("3.000")); !got.Bool() {
+	if got := call(t, info("isInteger", func(d dec) Value { return runtime.BoolVal(isInteger(d)) }), str("3.000")); !got.Bool() {
 		t.Error("3.000 is an integer")
 	}
 	if got := call(t, toIntFn, str("42.00")).Int(); got != 42 {
