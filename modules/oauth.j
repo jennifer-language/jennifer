@@ -1043,7 +1043,11 @@ func metadataEndpoint(node as json.Value, name as string, required as bool) {
  * @return {Config} the client settings
  * @throws {OAuthError} kind "oauth" if the issuer is not https, no metadata is found, or it is malformed or names another issuer
  */
-export func discover(issuer as string, clientId as string, clientSecret as string, scope as string) as Config {
+export func discover(
+    issuer as string,
+    clientId as string,
+    clientSecret as string,
+    scope as string) as Config {
     def tls as net.TLSOptions;
     return discoverMetadataTls($issuer, $clientId, $clientSecret, $scope, $tls).config;
 }
@@ -1369,7 +1373,10 @@ export func authorizeParams(
  * @throws {OAuthError} kind "oauth" as `authorizeParams`
  * @deprecated use `oauth.authorizeParams`; removed in 0.30.0
  */
-export func authorizeWith(config as Config, redirectUri as string, extra as map of string to string) as AuthRequest {
+export func authorizeWith(
+    config as Config,
+    redirectUri as string,
+    extra as map of string to string) as AuthRequest {
     return authorizeParams($config, $redirectUri, $extra);
 }
 
@@ -1629,13 +1636,14 @@ func codeParams(config as Config, code as string, verifier as string, redirectUr
  * @param path {string} the file path to write
  * @param token {Token} the token to persist
  */
-export func save(path as string, token as Token) {
-    # The new file is made owner-only *before* the token is written into it,
-    # and created exclusively, so nothing else can be at that name.
-    def tmp as string init $path + ".tmp-" + base64url(crypto.randBytes(9));
-    fs.writeNew($tmp, "");
+export func save(path as string, token as Token) as null {
+    # fs.makeTempFile creates the file owner-only (0600) and exclusively under
+    # a fresh random name, so it is never readable by others, not even between
+    # its creation and a chmod, and nothing else can be at that name.
+    # The prefix is fixed: a `*` in the token's file name would be refused as a
+    # prefix.
+    def tmp as string init fs.makeTempFile(paths.dir($path), ".oauth-token-", ".tmp");
     try {
-        fs.chmod($tmp, 0o600);
         writeSynced($tmp, json.encode($token));
         fs.rename($tmp, $path);
         fs.syncDir(paths.dir($path));
@@ -1645,6 +1653,7 @@ export func save(path as string, token as Token) {
         }
         throw $e;
     }
+    return;
 }
 
 # writeSynced writes text to a file and flushes it to the disk before the

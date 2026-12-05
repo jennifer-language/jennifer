@@ -37,6 +37,7 @@ use strings;
 use convert;
 use binary;
 use regex;
+use math;
 import "./sasl.j" as sasl;
 import "./idna.j" as idna;
 import "./transport.j" as transport;
@@ -132,11 +133,15 @@ def struct Reply {
 
 # parseCode reads the leading 3-digit status of a reply line, or 0.
 func parseCode(line as string) {
-    if (len($line) < 3) {
+    if (not regex.matches('^[0-9]{3}', $line)) {
         return 0;
     }
     return convert.toInt($line[..3]);
 }
+
+# REPLY_LINE is one line of a reply (RFC 5321 4.2): a 3-digit code, then a
+# space or `-` and text, or nothing.
+def const REPLY_LINE as string init '^[0-9]{3}([ -].*)?$';
 
 # stripCR drops a single trailing CR.
 func stripCR(line as string) {
@@ -155,6 +160,11 @@ func replyFinalCode(text as string) {
     def i as int init 0;
     while ($i < $n - 1) {
         def line as string init stripCR($lines[$i]);
+        # A line that is no reply line (`abc hello`, `-50 hi`) is refused, not
+        # read as a code of 0 or waited past as incomplete.
+        if (not regex.matches(REPLY_LINE, $line)) {
+            throw localError("smtp: malformed reply line from the server: " + $line);
+        }
         def spaced as bool init len($line) >= 4 and $line[3..4] == " ";
         def final as bool init len($line) == 3 or $spaced;
         if ($final) {
@@ -310,7 +320,20 @@ def const CONNECT_TIMEOUT_MS as int init 30000;
 func completeLines(raw as bytes) {
     def parts as list of bytes init binary.split($raw, LF);
     def n as int init len($raw) - len($parts[len($parts) - 1]);
-    return encoding.decode("utf-8", $raw[0..$n]);
+    return decodeReply($raw[0..$n]);
+}
+
+# decodeReply decodes reply bytes as UTF-8; bytes that are not valid UTF-8 are
+# a malformed reply (an SmtpError), not an encoding error.
+func decodeReply(raw as bytes) {
+    try {
+        return encoding.decode("utf-8", $raw);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+    }
+    throw localError("smtp: the server sent a reply that is not valid UTF-8");
 }
 
 def const LF as bytes init encoding.encode("utf-8", "\n");
@@ -328,12 +351,9 @@ func readReply(conn as net.Conn) {
     # full text is decoded once from the joined bytes when the reply completes.
     def pieces as list of bytes init [];
     def tail as bytes init binary.make(0);
+    def midLine as bool init false;
     def total as int init 0;
     while (true) {
-        def code as int init replyFinalCode(completeLines($tail));
-        if ($code >= 0) {
-            return Reply{code: $code, text: encoding.decode("utf-8", binary.join($pieces))};
-        }
         net.setReadDeadline($conn, TIMEOUT_MS);
         def chunk as bytes init net.readBytes($conn, 512);
         if (len($chunk) == 0) {
@@ -341,16 +361,35 @@ func readReply(conn as net.Conn) {
         }
         $pieces[] = $chunk;
         $tail = binary.concat($tail, $chunk);
+        # Every line is checked once complete, before a trim can drop it. A
+        # tail that starts mid-line (the rest of a line longer than the tail)
+        # is read from its first line start: the fragment is neither a reply
+        # line nor, cut anywhere, valid UTF-8 on its own.
+        def view as bytes init $tail;
+        if ($midLine) {
+            def start as int init binary.indexOf($tail, LF);
+            $view = binary.make(0);
+            if ($start >= 0) {
+                $view = $tail[$start + 1..];
+            }
+        }
+        def code as int init replyFinalCode(completeLines($view));
+        if ($code >= 0) {
+            return Reply{code: $code, text: decodeReply(binary.join($pieces))};
+        }
         if (len($tail) > 2048) {
             # Trim from the front, through the first newline, so the tail still
             # starts on a complete line (a mid-line fragment could otherwise
             # read as a premature "final" code). The last, final reply line is
-            # at the end, so it always survives a front-trim.
+            # at the end, so it always survives a front-trim. A line longer
+            # than the tail leaves it mid-line, which midLine records.
             def cut as int init binary.indexOf($tail, LF);
             if ($cut >= 0) {
                 $tail = $tail[$cut + 1..];
+                $midLine = false;
             } else {
                 $tail = binary.make(0);
+                $midLine = true;
             }
         }
         $total = $total + len($chunk);
@@ -361,9 +400,45 @@ func readReply(conn as net.Conn) {
     return Reply{code: -1, text: ""};
 }
 
+# WRITE_CHUNK is the most bytes one write sends under one deadline.
+def const WRITE_CHUNK as int init 65536;
+
+# writeAll sends `data` in WRITE_CHUNK pieces, each under a write deadline of
+# `timeoutMs`, so a server that stops reading (a full socket buffer during
+# DATA) throws kind "timeout" instead of blocking forever, while a slow but
+# moving transfer runs to the end. A write cut off by the deadline leaves the
+# stream out of step, so the connection is closed before the error goes on.
+func writeAll(conn as net.Conn, data as bytes, timeoutMs as int) {
+    def n as int init len($data);
+    def i as int init 0;
+    try {
+        while ($i < $n) {
+            def end as int init math.min($i + WRITE_CHUNK, $n);
+            net.setWriteDeadline($conn, $timeoutMs);
+            if ($i == 0 and $end == $n) {
+                net.writeBytes($conn, $data);
+            } else {
+                net.writeBytes($conn, $data[$i..$end]);
+            }
+            $i = $end;
+        }
+    } catch (e) {
+        if ($e.kind == "timeout") {
+            net.close($conn);
+            throw Error{
+                kind: "timeout",
+                message: "smtp: the server stopped reading: " + $e.message
+            };
+        }
+        throw $e;
+    }
+    net.setWriteDeadline($conn, 0);
+    return;
+}
+
 # command sends one line and returns the server's reply.
 func command(conn as net.Conn, line as string) {
-    net.writeBytes($conn, encoding.encode("utf-8", $line + "\r\n"));
+    writeAll($conn, encoding.encode("utf-8", $line + "\r\n"), TIMEOUT_MS);
     return readReply($conn);
 }
 
@@ -605,13 +680,26 @@ export func open(opts as Options) as Session {
  * @throws {SmtpError} kind "smtp" when the server rejects a command or an address is not a
  *   valid ASCII RFC 5321 address (or `open` is false)
  * @throws {Error} kind "closed" when the session was closed or the server closed the
- *   connection before a complete reply
+ *   connection before a complete reply; kind "timeout" when the server sends no reply,
+ *   or stops reading the message, for 30 s (a stalled write closes the connection)
  */
 export func sendOn(
     session as Session,
     from as string,
     recipients as list of string,
-    message as string) {
+    message as string) as null {
+    sendWithin($session, $from, $recipients, $message, TIMEOUT_MS);
+    return;
+}
+
+# sendWithin is sendOn with the write timeout of the message data as a
+# parameter (the white-box tests use a short one).
+func sendWithin(
+    session as Session,
+    from as string,
+    recipients as list of string,
+    message as string,
+    timeoutMs as int) {
     if (not $session.open) {
         throw localError("smtp: session is closed");
     }
@@ -633,7 +721,7 @@ export func sendOn(
     }
     expect(command($conn, "DATA"), 354, 354, "DATA");
     def payload as string init dotStuff(crlf($message)) + "\r\n.\r\n";
-    net.writeBytes($conn, encoding.encode("utf-8", $payload));
+    writeAll($conn, encoding.encode("utf-8", $payload), $timeoutMs);
     expect(readReply($conn), 250, 259, "end of DATA");
     return;
 }
@@ -644,7 +732,7 @@ export func sendOn(
  * `sendOn` on it throws kind `"closed"`.
  * @param session {Session} the session to close
  */
-export func close(session as Session) {
+export func close(session as Session) as null {
     if ($session.open) {
         # QUIT is courtesy: a dead connection must not turn cleanup into a throw,
         # so swallow its failure and close the socket regardless.
@@ -670,9 +758,14 @@ export func close(session as Session) {
  * @param message {string} the full RFC 5322 message body
  * @throws {SmtpError} kind "smtp" when the server rejects a command or an address is not a
  *   valid ASCII RFC 5321 address
- * @throws {Error} kind "closed" when the server closes the connection before a complete reply
+ * @throws {Error} kind "closed" when the server closes the connection before a complete reply;
+ *   kind "timeout" when the server sends no reply, or stops reading the message, for 30 s
  */
-export func send(opts as Options, from as string, recipients as list of string, message as string) {
+export func send(
+    opts as Options,
+    from as string,
+    recipients as list of string,
+    message as string) as null {
     def s as Session init open($opts);
     # Closed (QUIT + socket) however send exits, so a rejected command mid-DATA
     # does not leak the connection.

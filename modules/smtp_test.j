@@ -15,6 +15,8 @@ use task;
 use encoding;
 use time;
 use binary;
+use channel;
+use strings;
 
 func testParseCode() {
     testing.assertEqual(parseCode("250 OK"), 250);
@@ -358,4 +360,84 @@ func testTruncatedReplyIsClosed() {
         $kind = $e.kind;
     }
     testing.assertEqual($kind, "closed");
+}
+
+# serverLine reads one line the client sent, CRLF stripped ("" at EOF).
+func serverLine(conn as net.Conn) {
+    def parts as list of bytes init [];
+    while (true) {
+        def c as bytes init net.readBytes($conn, 1);
+        if (len($c) == 0 or $c == encoding.encode("utf-8", "\n")) {
+            break;
+        }
+        $parts[] = $c;
+    }
+    return strings.trim(encoding.decode("utf-8", binary.join($parts)));
+}
+
+# A server that answers DATA with 354 and then stops reading: the message write
+# fills the socket buffers and throws kind "timeout" instead of blocking forever,
+# and the connection is closed (MA-3).
+func testStalledDataWriteTimesOut() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        def conn as net.Conn init net.accept($listener);
+        for (def reply in ["250 ok", "250 ok", "250 ok", "354 go"]) {
+            serverLine($conn);
+            net.writeBytes($conn, encoding.encode("utf-8", $reply + "\r\n"));
+        }
+        channel.recv($release);
+        net.close($conn);
+        return null;
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), open: true};
+    def kind as string init "none";
+    def start as time.Time init time.now();
+    try {
+        sendWithin($s, "a@example.com", ["b@example.com"], strings.replicate("x", 33554432), 500);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "timeout");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 20000);
+    # The stalled connection was closed.
+    $kind = "none";
+    try {
+        net.writeBytes($s.conn, encoding.encode("utf-8", "QUIT\r\n"));
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "closed");
+    channel.send($release, true);
+    task.wait($server);
+    net.close($listener);
+}
+
+# replyKind runs readReply over the chunks and returns the thrown kind, or "ok".
+func replyKind(chunks as list of bytes) {
+    try {
+        readReplyFrom($chunks);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "ok";
+}
+
+# A hostile reply is an SmtpError: a non-numeric code was kind "convert", bytes
+# that are not UTF-8 kind "encoding", and `-50 hi` was taken for an incomplete
+# reply and waited out the 30 s timeout (MA-4).
+func testMalformedReplyIsSmtpError() {
+    testing.assertEqual(replyKind([encoding.encode("utf-8", "abc hello\r\n")]), "smtp");
+    testing.assertEqual(replyKind([encoding.fromText("hex", "fffe0d0a")]), "smtp");
+    testing.assertEqual(replyKind([encoding.fromText("hex", "3235302066ff0d0a")]), "smtp");
+    def start as time.Time init time.now();
+    testing.assertEqual(replyKind([encoding.encode("utf-8", "-50 hi\r\n")]), "smtp");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 5000);
+    testing.assertEqual(replyKind([encoding.encode("utf-8", "25 x\r\n")]), "smtp");
+    # A continuation line longer than the 2048-byte tail, with multi-byte
+    # characters, is still read whole.
+    def long as string init "250-" + strings.replicate("é", 3000) + "\r\n250 ok\r\n";
+    def r as Reply init readReplyFrom([encoding.encode("utf-8", $long)]);
+    testing.assertEqual($r.code, 250);
 }

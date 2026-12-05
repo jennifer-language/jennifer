@@ -980,3 +980,41 @@ func testLeewayRange() {
         json.asString(verifyLeeway("HS256", notYetBy(100), secret(), MAX_LEEWAY), "/sub"),
         "y");
 }
+
+# A token segment that is not JSON or not UTF-8 is rejected with kind "value",
+# as every other rejection; it was kind "json" / "encoding". A JSON nesting cap
+# stays kind "limit" (MA-5).
+func textSeg(s as string) {
+    return encodeSegment(encoding.encode("utf-8", $s));
+}
+func verifyBadJson() {
+    verify("HS256", textSeg('{"alg":"HS256"') + "." + textSeg('{}') + ".AAAA", hs256Key());
+}
+func verifyBadUtf8() {
+    verify(
+        "HS256",
+        encodeSegment(encoding.fromText("hex", "fffe")) + "." + textSeg('{}') + ".AAAA",
+        hs256Key());
+}
+func decodeBadJson() {
+    decode(textSeg('{}') + "." + textSeg('{"a":') + ".x");
+}
+func headerBadJson() {
+    header(textSeg('{"a"') + "." + textSeg('{}') + ".x");
+}
+func verifyDeepJson() {
+    verify(
+        "HS256",
+        textSeg(strings.replicate("[", 100000)) + "." + textSeg('{}') + ".AAAA",
+        hs256Key());
+}
+func hs256Key() {
+    return encoding.encode("utf-8", "0123456789abcdef0123456789abcdef");
+}
+func testMalformedSegmentIsValueError() {
+    testing.assertThrows("verifyBadJson", "value");
+    testing.assertThrows("verifyBadUtf8", "value");
+    testing.assertThrows("decodeBadJson", "value");
+    testing.assertThrows("headerBadJson", "value");
+    testing.assertThrows("verifyDeepJson", "limit");
+}

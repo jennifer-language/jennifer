@@ -6,8 +6,8 @@
 #     jennifer test modules/pop_test.j
 #
 # The overlay splices pop.j in front of this file, so the tests reach its
-# private helpers (statusOK, parseStat, parseDotBody, parseList, parseUidl,
-# dotTerminated, ...) by bare identifier. The networked session is not covered here
+# private helpers (statusOK, parseStat, parseDotBytes, parseList, parseUidl,
+# ...) by bare identifier. The networked session is not covered here
 # (it needs a live server); it is verified end to end against an in-process
 # POP3 server in the Go suite (TestPop3Receive).
 use encoding;
@@ -25,6 +25,11 @@ func testParseStat() {
     testing.assertEqual($st.size, 320);
 }
 
+# parseDotBody runs parseDotBytes over a text body.
+func parseDotBody(rest as string) {
+    return encoding.decode("utf-8", parseDotBytes(encoding.encode("utf-8", $rest)));
+}
+
 func testParseDotBodyBasic() {
     testing.assertEqual(parseDotBody("line1\r\nline2\r\n.\r\n"), "line1\r\nline2");
 }
@@ -36,20 +41,6 @@ func testParseDotBodyEmpty() {
 func testParseDotBodyUnstuffs() {
     # A body line sent as "..dotted" un-stuffs to ".dotted".
     testing.assertEqual(parseDotBody("..dotted\r\n.\r\n"), ".dotted");
-}
-
-func testDotTerminated() {
-    testing.assertTrue(dotTerminated(".\r\n")); # empty body
-    testing.assertTrue(dotTerminated("body\r\n.\r\n"));
-    testing.assertFalse(dotTerminated("body\r\nmore")); # not yet complete
-}
-
-func testParseSizes() {
-    def szs as list of int init parseSizes("1 20\r\n2 14\r\n10 300");
-    testing.assertEqual(len($szs), 3);
-    testing.assertEqual($szs[0], 20);
-    testing.assertEqual($szs[1], 14);
-    testing.assertEqual($szs[2], 300);
 }
 
 func testParseUidl() {

@@ -627,16 +627,35 @@ func encodeHeaderValue(name as string, value as string) {
 
 # --- building (exported) -------------------------------------------
 
+# MAX_LINE is RFC 5322 2.1.1's limit on a line, without its CRLF.
+def const MAX_LINE as int init 998;
+
+# hasLongLine reports whether a line of `s` is longer than MAX_LINE characters
+# (a CR before the LF does not count).
+func hasLongLine(s as string) {
+    if (len($s) <= MAX_LINE) {
+        return false;
+    }
+    for (def line in strings.split($s, "\n")) {
+        if (len(stripCR($line)) > MAX_LINE) {
+            return true;
+        }
+    }
+    return false;
+}
+
 /**
- * Build a leaf text part; the body is sent 7bit when ASCII, else
- * quoted-printable. `charset=utf-8` is appended to the content type.
+ * Build a leaf text part; the body is sent 7bit when ASCII with no line over
+ * 998 characters (RFC 5322 2.1.1), else quoted-printable, whose soft line
+ * breaks keep every line short. `charset=utf-8` is appended to the content
+ * type.
  * @param contentType {string} the media type (e.g. "text/plain")
  * @param body {string} the decoded text body
  * @return {Part} the leaf text part
  */
 export func text(contentType as string, body as string) as Part {
     def enc as string init "7bit";
-    if (not encoding.isAscii(encoding.encode("utf-8", $body))) {
+    if (not encoding.isAscii(encoding.encode("utf-8", $body)) or hasLongLine($body)) {
         $enc = "quoted-printable";
     }
     def hs as list of Header init [];
@@ -732,15 +751,29 @@ export func withHeader(part as Part, name as string, value as string) as Part {
 
 # --- encoding (exported) -------------------------------------------
 
+# encodeMultipart renders a container. A child whose encoded form has a line
+# starting with `--<boundary>` (a 7bit or quoted-printable body, a header, or
+# a nested container whose boundary has this one as a prefix) would end its
+# part early and inject parts of its own (RFC 2046 5.1.1), so it is refused:
+# the caller chose the boundary, and only a different one makes the message
+# readable as built.
 func encodeMultipart(p as Part) {
     # Each child is rendered into the list and the list joined once, so the
     # growing message is never re-copied per attachment - O(N^2) in the total
     # message size for a multi-attachment message otherwise.
+    def delim as string init "--" + $p.boundary;
     def chunks as list of string init [];
     for (def sub in $p.parts) {
-        $chunks[] = "--" + $p.boundary + "\r\n" + encode($sub) + "\r\n";
+        def child as string init encode($sub);
+        # A bare CR counts as a line break too: smtp turns it into CRLF.
+        if (strings.startsWith($child, $delim) or strings.contains($child, "\n" + $delim) or
+            strings.contains($child, "\r" + $delim)) {
+            fail("a child part contains a line starting with the boundary delimiter " + $delim +
+                "; choose another boundary");
+        }
+        $chunks[] = $delim + "\r\n" + $child + "\r\n";
     }
-    return strings.join($chunks, "") + "--" + $p.boundary + "--\r\n";
+    return strings.join($chunks, "") + $delim + "--\r\n";
 }
 
 /**
@@ -748,6 +781,9 @@ func encodeMultipart(p as Part) {
  * endings and the declared transfer encodings applied.
  * @param part {Part} the part to serialize
  * @return {string} the encoded MIME message
+ * @throws {Error} kind "mime" when a child of a multipart container has a line
+ *   starting with `--` and the container's boundary (it would split the part;
+ *   choose another boundary)
  */
 export func encode(part as Part) as string {
     # Header lines are rendered into a list and joined once, so a part with many
@@ -1263,15 +1299,21 @@ func needsQuoting(s as string) {
 
 /**
  * Format an RFC 5322 mailbox: `email` alone, or `Name <email>` with the name
- * quoted when it carries a special character.
+ * quoted when it carries a special character (`\` and `"` are escaped inside
+ * the quotes).
  * @param name {string} the display name (empty for a bare address)
  * @param email {string} the email address
  * @return {string} the formatted mailbox
+ * @throws {Error} kind "mime" when the display name holds a CR, LF or NUL
  */
 export func address(name as string, email as string) as string {
-    # CR/LF stripped from both fields so a crafted display name or address cannot
-    # inject a header line when the mailbox is used as a To / From / Cc value.
-    def nm as string init stripNL($name);
+    # A CR / LF in the display name would inject a header line, and a NUL has
+    # no place in a header: refused, not stripped. CR / LF are stripped from the
+    # address.
+    if (regex.matches('[\r\n\x00]', $name)) {
+        fail("address: the display name contains a CR, LF or NUL");
+    }
+    def nm as string init $name;
     def em as string init stripNL($email);
     if (len($nm) == 0) {
         return $em;
@@ -1281,7 +1323,11 @@ export func address(name as string, email as string) as string {
     }
     def display as string init $nm;
     if (needsQuoting($nm)) {
-        $display = "\"" + strings.replace($nm, "\"", "\\\"") + "\"";
+        # `\` first, so the backslash escaping a `"` is not doubled; a lone
+        # trailing `\` would otherwise escape the closing quote and let the
+        # name run into the address.
+        def esc as string init strings.replace($nm, "\\", "\\\\");
+        $display = "\"" + strings.replace($esc, "\"", "\\\"") + "\"";
     }
     return $display + " <" + $em + ">";
 }

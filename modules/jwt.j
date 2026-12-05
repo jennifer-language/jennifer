@@ -214,7 +214,22 @@ func requireHmacKey(alg as string, key as bytes) {
 # both the header and the claims set to be objects; any other JSON value is a
 # malformed token, not something to hand back.
 func decodeObject(fnName as string, segment as string, what as string) {
-    def v as json.Value init json.decode(encoding.decode("utf-8", decodeSegment($segment)));
+    def raw as bytes init decodeSegment($segment);
+    def v as json.Value;
+    # Every rejection is kind "value": a segment that is not UTF-8 or not JSON
+    # was kind "encoding" / "json". A cap ("limit", a JSON document nested too
+    # deep or too large) keeps its generic kind.
+    try {
+        $v = json.decode(encoding.decode("utf-8", $raw));
+    } catch (e) {
+        if ($e.kind != "encoding" and $e.kind != "json") {
+            throw $e;
+        }
+        throw Error{
+            kind: "value",
+            message: $fnName + ": the token " + $what + " is not valid UTF-8 JSON"
+        };
+    }
     if (json.typeOf($v) != "map") {
         throw Error{
             kind: "value",
@@ -483,7 +498,11 @@ export func sign(alg as string, claims as json.Value, key as bytes) as string {
  * @return {string} the signed `header.payload.signature` token
  * @throws {Error} on an unsupported algorithm or a key the algorithm rejects
  */
-export func signWithKid(alg as string, claims as json.Value, key as bytes, kid as string) as string {
+export func signWithKid(
+    alg as string,
+    claims as json.Value,
+    key as bytes,
+    kid as string) as string {
     requireAlg($alg);
     if ($kid == "") {
         return sign($alg, $claims, $key);
@@ -541,7 +560,11 @@ export func verify(alg as string, token as string, key as bytes) as json.Value {
  * @throws {Error} kind "value" on a malformed token, an algorithm mismatch, a bad signature, an
  *   out-of-window token, or a leeway outside 0..86400
  */
-export func verifyLeeway(alg as string, token as string, key as bytes, leeway as int) as json.Value {
+export func verifyLeeway(
+    alg as string,
+    token as string,
+    key as bytes,
+    leeway as int) as json.Value {
     if ($leeway < 0 or $leeway > MAX_LEEWAY) {
         throw Error{
             kind: "value",
@@ -631,7 +654,11 @@ func audienceMatches(claims as json.Value, want as string) {
  * @throws {Error} on any `verify` failure, a mismatched issuer / audience, or a
  *   missing `exp` the policy requires
  */
-export func verifyWith(alg as string, token as string, key as bytes, policy as Policy) as json.Value {
+export func verifyWith(
+    alg as string,
+    token as string,
+    key as bytes,
+    policy as Policy) as json.Value {
     def claims as json.Value init verifyLeeway($alg, $token, $key, $policy.leeway);
     return applyPolicy("jwt.verifyWith", $claims, $policy);
 }
@@ -698,7 +725,10 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * @return {json.Value} the verified claims
  * @throws {Error} on a missing / unknown `kid`, an unusable JWK, or any `verify` failure
  */
-export func verifyWithKeys(alg as string, token as string, keysByKid as map of string to string) as json.Value {
+export func verifyWithKeys(
+    alg as string,
+    token as string,
+    keysByKid as map of string to string) as json.Value {
     return keysVerify("jwt.verifyWithKeys", $token, $keysByKid, $alg, 0);
 }
 
@@ -898,7 +928,11 @@ func jwkUsable(fnName as string, jwk as json.Value, alg as string) {
  * @throws {Error} on anything `verifyJwks` rejects, a mismatched issuer /
  *   audience, or a missing `exp` the policy requires
  */
-export func verifyJwksWith(alg as string, token as string, jwksJson as string, policy as Policy) as json.Value {
+export func verifyJwksWith(
+    alg as string,
+    token as string,
+    jwksJson as string,
+    policy as Policy) as json.Value {
     def fnName as string init "jwt.verifyJwksWith";
     def claims as json.Value init jwksVerify($fnName, $token, $jwksJson, $alg, $policy.leeway);
     return applyPolicy($fnName, $claims, $policy);

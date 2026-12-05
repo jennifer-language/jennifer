@@ -47,6 +47,7 @@ use net;
 use io;
 use convert;
 use strings;
+use regex;
 use math;
 use encoding;
 use hash;
@@ -414,21 +415,41 @@ export func present(attr as string) as asn1.Value {
  * @param anyParts {list of string} interior substrings in order, or empty for none
  * @param final {string} the required trailing substring, or "" for none
  * @return {asn1.Value} the encoded filter, for search
+ * @throws {LdapError} when initial, anyParts and final are all empty
  */
 export func substrings(
     attr as string,
     initial as string,
     anyParts as list of string,
     final as string) as asn1.Value {
+    def anyBytes as list of bytes;
+    for (def a in $anyParts) {
+        $anyBytes[] = encoding.encode("utf-8", $a);
+    }
+    return substringsBytes(
+        $attr,
+        encoding.encode("utf-8", $initial),
+        $anyBytes,
+        encoding.encode("utf-8", $final));
+}
+
+# substringsBytes builds a substring filter from bytes parts; an empty initial
+# or final is absent.
+func substringsBytes(attr as string, initial as bytes, anyParts as list of bytes, final as bytes) {
+    # RFC 4511 4.5.1.7.2: a SubstringFilter holds at least one part (`(cn=**)`
+    # sent an empty SEQUENCE).
+    if (len($initial) == 0 and len($anyParts) == 0 and len($final) == 0) {
+        fail("a substring filter needs an initial, any or final part");
+    }
     def subs as list of asn1.Value;
-    if ($initial != "") {
-        $subs[] = asn1.retag("context", 0, oct($initial));
+    if (len($initial) > 0) {
+        $subs[] = asn1.retag("context", 0, asn1.octetString($initial));
     }
     for (def a in $anyParts) {
-        $subs[] = asn1.retag("context", 1, oct($a));
+        $subs[] = asn1.retag("context", 1, asn1.octetString($a));
     }
-    if ($final != "") {
-        $subs[] = asn1.retag("context", 2, oct($final));
+    if (len($final) > 0) {
+        $subs[] = asn1.retag("context", 2, asn1.octetString($final));
     }
     return asn1.retag("context", 4, asn1.sequence([oct($attr), asn1.sequence($subs)]));
 }
@@ -462,6 +483,10 @@ export func negate(f as asn1.Value) as asn1.Value {
 
 # --- RFC 4515 string filter parser ---
 
+# ATTR_DESC is an RFC 4512 attribute description: a descriptor (letter, then
+# letters, digits and hyphens) or a numeric OID, then any `;option`s.
+def const ATTR_DESC as string init '^([A-Za-z][A-Za-z0-9-]*|[0-9]+(\.[0-9]+)*)(;[A-Za-z0-9-]+)*$';
+
 # MAX_FILTER_DEPTH bounds the nesting of `&` / `|` / `!` groups, so a hostile
 # "(&(&(&..." string fails cleanly instead of recursing without limit.
 def const MAX_FILTER_DEPTH as int init 64;
@@ -482,12 +507,14 @@ export func escapeFilterValue(value as string) as string {
     return strings.replace($out, "\u0000", "\\00");
 }
 
-# unescapeFilterValue decodes RFC 4515 `\XX` hex escapes in a filter value.
+# unescapeFilterValue decodes RFC 4515 `\XX` hex escapes in a filter value to
+# the value's bytes. An assertion value is an OCTET STRING, so an escaped
+# binary value (`(objectGUID=\a1\b2)`) is kept as bytes, not decoded as UTF-8.
 func unescapeFilterValue(value as string) {
-    if (not strings.contains($value, "\\")) {
-        return $value;
-    }
     def raw as bytes init encoding.encode("utf-8", $value);
+    if (not strings.contains($value, "\\")) {
+        return $raw;
+    }
     def out as bytes;
     def i as int init 0;
     def n as int init len($raw);
@@ -510,13 +537,20 @@ func unescapeFilterValue(value as string) {
             $i = $i + 1;
         }
     }
-    return encoding.decode("utf-8", $out);
+    return $out;
+}
+
+# assertion builds an attribute-value-assertion filter (equality 3, >= 5,
+# <= 6, ~= 8) with a bytes value.
+func assertion(tag as int, attr as string, value as bytes) {
+    return asn1.retag("context", $tag, asn1.sequence([oct($attr), asn1.octetString($value)]));
 }
 
 /**
  * parseFilter compiles an RFC 4515 filter string (e.g. "(&(a=1)(b=2))") into a filter value.
- * `\XX` hex escapes in values are decoded (`\2a` is a literal `*`, not a
- * wildcard); groups nest at most 64 deep. The whole string must be one filter:
+ * `\XX` hex escapes in values are decoded to the value's bytes (`\2a` is a
+ * literal `*`, not a wildcard; `\a1\b2` is a binary value); groups nest at most
+ * 64 deep. Extensible matches (`:=`) are not supported. The whole string must be one filter:
  * text after it, or an unescaped `(` inside a value, is an error.
  * @param s {string} the RFC 4515 filter text
  * @return {asn1.Value} the compiled filter, for search
@@ -605,16 +639,24 @@ func parseItem(item as string) {
     if ($attr == "") {
         fail("filter item missing an attribute: " + $item);
     }
+    # An extensible match (`attr:dn:rule:=value`, RFC 4515) is not supported;
+    # without this check `cn:dn:` was sent as an equality on that attribute name.
+    if (strings.contains($attr, ":")) {
+        fail("extensible match filters (:=) are not supported: " + $item);
+    }
+    if (not regex.matches(ATTR_DESC, $attr)) {
+        fail("filter item has a malformed attribute description: " + $item);
+    }
     # Wildcards are found in the raw value, escapes decoded afterwards: `\2a` is
     # a literal star.
     if ($op == ">") {
-        return greaterOrEqual($attr, unescapeFilterValue($value));
+        return assertion(5, $attr, unescapeFilterValue($value));
     }
     if ($op == "<") {
-        return lessOrEqual($attr, unescapeFilterValue($value));
+        return assertion(6, $attr, unescapeFilterValue($value));
     }
     if ($op == "~") {
-        return approx($attr, unescapeFilterValue($value));
+        return assertion(8, $attr, unescapeFilterValue($value));
     }
     if ($value == "*") {
         return present($attr);
@@ -622,15 +664,13 @@ func parseItem(item as string) {
     if (strings.contains($value, "*")) {
         return parseSubstrings($attr, $value);
     }
-    return equals($attr, unescapeFilterValue($value));
+    return assertion(3, $attr, unescapeFilterValue($value));
 }
 
 func parseSubstrings(attr as string, value as string) {
     def parts as list of string init strings.split($value, "*");
     def n as int init len($parts);
-    def initial as string init unescapeFilterValue($parts[0]);
-    def final as string init unescapeFilterValue($parts[$n - 1]);
-    def anyParts as list of string;
+    def anyParts as list of bytes;
     def k as int init 1;
     while ($k < $n - 1) {
         if ($parts[$k] != "") {
@@ -638,7 +678,11 @@ func parseSubstrings(attr as string, value as string) {
         }
         $k = $k + 1;
     }
-    return substrings($attr, $initial, $anyParts, $final);
+    return substringsBytes(
+        $attr,
+        unescapeFilterValue($parts[0]),
+        $anyParts,
+        unescapeFilterValue($parts[$n - 1]));
 }
 
 # --- message framing (shared by client and server) ---
@@ -752,7 +796,10 @@ export func connect(address as string, security as transport.Security) as Conn {
  * @throws {LdapError} on a refused StartTLS; a connection or TLS handshake
  * failure (an untrusted certificate, an invalid `caCert`) throws net's error
  */
-export func connectWith(address as string, security as transport.Security, tls as net.TLSOptions) as Conn {
+export func connectWith(
+    address as string,
+    security as transport.Security,
+    tls as net.TLSOptions) as Conn {
     if ($security == transport.Security.Tls) {
         return Conn{
             handle: net.connectTLS(ensurePort($address, DEFAULT_TLS_PORT), $tls),
@@ -768,7 +815,13 @@ export func connectWith(address as string, security as transport.Security, tls a
         allowInsecureAuth: false
     };
     if ($security == transport.Security.Starttls) {
-        return startTlsWith($c, $tls);
+        # A refused or failed upgrade must not leak the plaintext socket.
+        try {
+            return startTlsWith($c, $tls);
+        } catch (e) {
+            net.close($c.handle);
+            throw $e;
+        }
     }
     return $c;
 }
@@ -829,7 +882,7 @@ export func startTlsWith(conn as Conn, tls as net.TLSOptions) as Conn {
  * close closes the connection without sending an unbind.
  * @param conn {Conn} the connection to close
  */
-export func close(conn as Conn) {
+export func close(conn as Conn) as null {
     net.close($conn.handle);
 }
 
@@ -837,7 +890,7 @@ export func close(conn as Conn) {
  * unbind sends an unbind request and closes the connection.
  * @param conn {Conn} the connection to unbind and close
  */
-export func unbind(conn as Conn) {
+export func unbind(conn as Conn) as null {
     def id as int init nextId();
     net.setWriteDeadline($conn.handle, $conn.timeoutMs);
     net.writeBytes(
@@ -941,12 +994,19 @@ func encodeBindRequest(dn as string, password as string) {
  * @param user {string} the SCRAM authentication username
  * @param password {string} the user's password
  * @return {Result} the bind result on success
- * @throws {LdapError} on a protocol or server-signature-verification failure
+ * @throws {LdapError} on another `algo` (before anything is sent), or a
+ *   protocol or server-signature-verification failure
  */
 export func bindSasl(conn as Conn, algo as string, user as string, password as string) as Result {
-    def mech as string init "SCRAM-SHA-256";
-    if (strings.lower($algo) == "sha1") {
+    # Each algo names exactly one mechanism and its hash: "sha512" went out as
+    # SCRAM-SHA-256 while hashing with SHA-512.
+    def mech as string init "";
+    if ($algo == "sha1") {
         $mech = "SCRAM-SHA-1";
+    } elseif ($algo == "sha256") {
+        $mech = "SCRAM-SHA-256";
+    } else {
+        fail("bindSasl: unknown SCRAM algorithm (want \"sha1\" or \"sha256\")");
     }
     def s as sasl.Scram init sasl.scramStart($algo, $user);
     try {
@@ -1562,7 +1622,7 @@ export func hasEntry(dir as Directory, dn as string) as bool {
  * @param dir {Directory} the directory to modify
  * @param e {Entry} the entry to insert (or replace a same-DN entry with)
  */
-export func addEntry(dir as Directory, e as Entry) {
+export func addEntry(dir as Directory, e as Entry) as null {
     channel.recv($dir.lock);
     defer channel.send($dir.lock, true);
     putEntry($dir, $e);
@@ -1593,7 +1653,7 @@ func putEntry(dir as Directory, e as Entry) {
  * @param dir {Directory} the directory to modify
  * @param e {Entry} the replacement entry, keyed by its DN
  */
-export func modifyEntry(dir as Directory, e as Entry) {
+export func modifyEntry(dir as Directory, e as Entry) as null {
     addEntry($dir, $e);
 }
 
@@ -1602,7 +1662,7 @@ export func modifyEntry(dir as Directory, e as Entry) {
  * @param dir {Directory} the directory to modify
  * @param dn {string} the DN of the entry to remove (matched case-insensitively)
  */
-export func deleteEntry(dir as Directory, dn as string) {
+export func deleteEntry(dir as Directory, dn as string) as null {
     channel.recv($dir.lock);
     defer channel.send($dir.lock, true);
     def entries as list of Entry init loadEntries($dir);
@@ -1624,7 +1684,11 @@ export func deleteEntry(dir as Directory, dn as string) {
  * @param vals {list of string} the new values for the attribute
  * @throws {LdapError} if no entry with dn exists
  */
-export func setAttribute(dir as Directory, dn as string, name as string, vals as list of string) {
+export func setAttribute(
+    dir as Directory,
+    dn as string,
+    name as string,
+    vals as list of string) as null {
     channel.recv($dir.lock);
     defer channel.send($dir.lock, true);
     def e as Entry init findEntry($dir, $dn);
@@ -1837,7 +1901,7 @@ export func listen(address as string) as net.Listener {
  * @param address {string} the listen address "host:port" (port defaults to 389)
  * @throws {LdapError} if the socket cannot be opened
  */
-export func serve(dir as Directory, address as string) {
+export func serve(dir as Directory, address as string) as null {
     serveOn($dir, listen($address));
 }
 
@@ -1848,7 +1912,7 @@ export func serve(dir as Directory, address as string) {
  * @param dir {Directory} the directory to answer queries from
  * @param listener {net.Listener} an open listener from listen
  */
-export func serveOn(dir as Directory, listener as net.Listener) {
+export func serveOn(dir as Directory, listener as net.Listener) as null {
     def running as bool init true;
     while ($running) {
         try {

@@ -166,13 +166,6 @@ func parseStat(line as string) {
     return Stat{count: convert.toInt($m.groups[0]), size: convert.toInt($m.groups[1])};
 }
 
-# dotTerminated reports whether a multi-line body buffer already holds the
-# terminating "." line (an empty body starts with it; otherwise it follows a
-# CRLF).
-func dotTerminated(s as string) {
-    return strings.startsWith($s, ".\r\n") or strings.contains($s, "\r\n.\r\n");
-}
-
 # parseDotBytes extracts a multi-line body up to its "." terminator line,
 # undoing the byte-stuffing (a body line that began with "." was sent doubled).
 # Lines end in CRLF only, so the body comes back byte for byte: a bare LF or CR
@@ -200,11 +193,6 @@ func parseDotBytes(rest as bytes) {
     }
 }
 
-# parseDotBody is parseDotBytes for text.
-func parseDotBody(rest as string) {
-    return encoding.decode("utf-8", parseDotBytes(encoding.encode("utf-8", $rest)));
-}
-
 # parseList reads a LIST body ("<number> <size>" per line) into MessageSize
 # pairs, in the order listed. A malformed line throws a PopError.
 func parseList(body as string) {
@@ -218,15 +206,6 @@ func parseList(body as string) {
             number: convert.toInt($m.groups[0]),
             size: convert.toInt($m.groups[1])
         };
-    }
-    return $out;
-}
-
-# parseSizes reads a LIST body into the sizes alone, in the order listed.
-func parseSizes(body as string) {
-    def out as list of int init [];
-    for (def e in parseList($body)) {
-        $out[] = $e.size;
     }
     return $out;
 }
@@ -318,10 +297,14 @@ func capResponse(n as int) {
     return;
 }
 
+# READ_CHUNK is the most bytes one socket read asks for (512 took 42k reads
+# for a 21.9 MB message).
+def const READ_CHUNK as int init 4096;
+
 # --- byte-buffer helpers -------------------------------------------
 # POP3 message bodies carry arbitrary 8-bit / UTF-8 content framed by a "."
 # terminator line, so the readers accumulate raw bytes and decode to a string
-# only once the whole response is in hand. Decoding each 512-byte chunk
+# only once the whole response is in hand. Decoding each chunk
 # separately would split a multi-byte sequence across a chunk boundary and
 # corrupt the body.
 
@@ -340,7 +323,7 @@ func readHead(conn as net.Conn) {
     def total as int init 0;
     while (true) {
         net.setReadDeadline($conn, TIMEOUT_MS);
-        def chunk as bytes init net.readBytes($conn, 512);
+        def chunk as bytes init net.readBytes($conn, READ_CHUNK);
         if (len($chunk) == 0) {
             break;
         }
@@ -446,7 +429,7 @@ func readMultilineBytes(conn as net.Conn, ctx as string) {
     def tail as bytes init tail4($body);
     while (not $found) {
         net.setReadDeadline($conn, TIMEOUT_MS);
-        def chunk as bytes init net.readBytes($conn, 512);
+        def chunk as bytes init net.readBytes($conn, READ_CHUNK);
         if (len($chunk) == 0) {
             # Closed before the terminator: the body is cut off, and must not
             # be returned as a whole message.
@@ -817,7 +800,7 @@ export func topBytes(session as Session, n as int, lines as int) as bytes {
  * @param session {Session} the live session
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
-export func reset(session as Session) {
+export func reset(session as Session) as null {
     expectOK(command($session.conn, "RSET"), "RSET");
     return;
 }
@@ -828,7 +811,7 @@ export func reset(session as Session) {
  * @param session {Session} the live session
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
-export func noop(session as Session) {
+export func noop(session as Session) as null {
     expectOK(command($session.conn, "NOOP"), "NOOP");
     return;
 }
@@ -839,7 +822,7 @@ export func noop(session as Session) {
  * @param n {int} the 1-based message number
  * @throws {PopError} kind "pop3" on a server "-ERR" reply
  */
-export func deleteMessage(session as Session, n as int) {
+export func deleteMessage(session as Session, n as int) as null {
     expectOK(command($session.conn, "DELE {$n}"), "DELE");
 }
 
@@ -847,7 +830,7 @@ export func deleteMessage(session as Session, n as int) {
  * End the session (committing any deletions) and close the connection.
  * @param session {Session} the live session
  */
-export func quit(session as Session) {
+export func quit(session as Session) as null {
     # The socket is shut even when the QUIT dialogue throws (a dead server
     # must not leak the fd).
     defer net.close($session.conn);

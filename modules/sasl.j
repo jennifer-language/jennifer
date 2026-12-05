@@ -129,9 +129,10 @@ export func negotiate(advertised as list of string) as string {
  * @param pass {string} the login password
  * @param challenge {string} the server's base64-encoded challenge
  * @return {string} the base64-encoded CRAM-MD5 response
+ * @throws {Error} kind "sasl" when the challenge is not base64
  */
 export func cram(user as string, pass as string, challenge as string) as string {
-    def raw as bytes init encoding.fromText("base64", $challenge);
+    def raw as bytes init serverBytes($challenge);
     def mac as bytes init hash.hmac("md5", $raw, encoding.encode("utf-8", $pass));
     return baseEncode($user + " " + encoding.toText("hex", $mac));
 }
@@ -164,9 +165,31 @@ def const MAX_ITERATIONS as int init 1000000;
 # downgrade that makes a captured exchange cheap to brute-force.
 def const MIN_ITERATIONS as int init 4096;
 
-# baseDecode decodes a base64 wire token back to its text.
+# baseDecode decodes a server's base64 wire token back to its text. A token
+# that is not base64, or not UTF-8 once decoded, is a malformed server message:
+# kind "sasl", like every other fault in one (it was kind "encoding").
 func baseDecode(s as string) {
-    return encoding.decode("utf-8", encoding.fromText("base64", $s));
+    def raw as bytes init serverBytes($s);
+    try {
+        return encoding.decode("utf-8", $raw);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+    }
+    throw Error{kind: "sasl", message: "sasl: the server sent a token that is not UTF-8"};
+}
+
+# serverBytes decodes a server's base64 token; bad base64 is kind "sasl".
+func serverBytes(s as string) {
+    try {
+        return encoding.fromText("base64", $s);
+    } catch (e) {
+        if ($e.kind != "encoding") {
+            throw $e;
+        }
+    }
+    throw Error{kind: "sasl", message: "sasl: the server sent a token that is not base64"};
 }
 
 # scramEscape encodes the two characters SCRAM reserves in a username: `=` and
@@ -255,7 +278,7 @@ export func scramClientFirst(s as Scram) as string {
  * @param serverFirst {string} the base64 server-first message
  * @param password {string} the login password
  * @return {Scram} the updated state; pass it to scramFinalToken and scramVerify
- * @throws {Error} kind "sasl" if the server-first carries a mandatory
+ * @throws {Error} kind "sasl" if the server-first is not base64 of UTF-8 text, carries a mandatory
  *   extension (`m=`, which RFC 5802 says the client must fail on), the server
  *   nonce does not extend the client nonce, the salt is empty, or the iteration
  *   count is not 4096..1000000 (RFC 7677's floor; the cap stops a hostile server
@@ -277,7 +300,7 @@ export func scramClientFinal(s as Scram, serverFirst as string, password as stri
     if (len($rnonce) <= len($s.clientNonce) or not strings.startsWith($rnonce, $s.clientNonce)) {
         throw Error{kind: "sasl", message: "sasl: server nonce does not extend the client nonce"};
     }
-    def salt as bytes init encoding.fromText("base64", scramAttr($sf, "s"));
+    def salt as bytes init serverBytes(scramAttr($sf, "s"));
     if (len($salt) == 0) {
         throw Error{kind: "sasl", message: "sasl: server-first has no salt"};
     }
@@ -332,6 +355,7 @@ export func scramFinalToken(s as Scram) as string {
  * @param s {Scram} the state returned by scramClientFinal
  * @param serverFinal {string} the base64 server-final message
  * @return {bool} true if the server signature verifies
+ * @throws {Error} kind "sasl" when the server-final is not base64 of UTF-8 text
  */
 export func scramVerify(s as Scram, serverFinal as string) as bool {
     if ($s.serverSig == "") {

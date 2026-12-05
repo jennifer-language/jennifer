@@ -16,6 +16,7 @@ use encoding;
 use lists;
 use binary;
 use time;
+use channel;
 
 func testLiteralLength() {
     testing.assertEqual(literalLength('* 1 FETCH (BODY[] {1234}'), 1234);
@@ -871,4 +872,211 @@ func testAppendWithDeprecatedStillWorks() {
     appendWith($d.session, "Sent", "\\Seen", "hi");
     def got as list of string init finish($d);
     testing.assertEqual($got[1], "JEN APPEND \"Sent\" (\\Seen) " + '{2}');
+}
+
+# fetchAll closes the socket when a step after connect fails (a NO to SELECT):
+# the server sees the client hang up instead of waiting for its timeout (MA-9).
+func testFetchAllClosesOnFailure() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of string init spawn {
+        def conn as net.Conn init net.accept($listener);
+        net.writeBytes($conn, encoding.encode("utf-8", "* OK hi\r\n"));
+        clientLine($conn);
+        net.writeBytes($conn, encoding.encode("utf-8", "JEN OK done\r\n"));
+        clientLine($conn);
+        net.writeBytes($conn, encoding.encode("utf-8", "JEN NO [NONEXISTENT] no such folder\r\n"));
+        net.setReadDeadline($conn, 3000);
+        def seen as string init "closed";
+        try {
+            net.readAll($conn);
+        } catch (e) {
+            $seen = $e.kind;
+        }
+        net.close($conn);
+        return $seen;
+    };
+    def port as int init convert.toInt(strings.split(net.address($listener), ":")[1]);
+    def kind as string init "";
+    try {
+        fetchAll(
+            Options{
+                host: "127.0.0.1",
+                port: $port,
+                security: transport.Security.None,
+                user: "me",
+                pass: "secret",
+                auth: "",
+                allowInsecureAuth: true
+            },
+            "Nope");
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "imap");
+    testing.assertEqual(task.wait($server), "closed");
+    net.close($listener);
+}
+
+# A server that sends the APPEND continuation and then stops reading: the
+# literal write fills the socket buffers and throws kind "timeout" instead of
+# blocking forever, and the connection is closed (MA-3).
+func testStalledAppendTimesOut() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        def conn as net.Conn init net.accept($listener);
+        clientLine($conn);
+        net.writeBytes($conn, encoding.encode("utf-8", "+ go ahead\r\n"));
+        channel.recv($release);
+        net.close($conn);
+        return null;
+    };
+    def s as Session init newSession(net.connect(net.address($listener)));
+    def kind as string init "none";
+    try {
+        appendLiteral($s, "Sent", "", strings.replicate("x", 33554432), 500);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "timeout");
+    $kind = "none";
+    try {
+        net.writeBytes($s.conn, CRLF);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "closed");
+    channel.send($release, true);
+    task.wait($server);
+    net.close($listener);
+}
+
+# Numbers past int64 in a response are an ImapError (a literal count past the
+# response cap is kind "limit"); they were kind "convert" (MA-4).
+func hugeExists() {
+    parseExists("* 99999999999999999999 EXISTS\r\nJEN OK\r\n");
+}
+func hugeSearch() {
+    parseSearch("* SEARCH 1 99999999999999999999\r\nJEN OK\r\n");
+}
+func hugeStatus() {
+    parseStatus("* STATUS INBOX (MESSAGES 99999999999999999999)\r\nJEN OK\r\n");
+}
+func hugePush() {
+    parseNotification("* 99999999999999999999 EXISTS");
+}
+func hugeLiteral() {
+    literalLength('* 1 FETCH (BODY[] {99999999999999999999}');
+}
+func testHugeNumbersAreImapErrors() {
+    testing.assertThrows("hugeExists", "imap");
+    testing.assertThrows("hugeSearch", "imap");
+    testing.assertThrows("hugeStatus", "imap");
+    testing.assertThrows("hugePush", "imap");
+    testing.assertThrows("hugeLiteral", "limit");
+    testing.assertEqual(parseExists("* 999999999999999999 EXISTS\r\n"), 999999999999999999);
+}
+
+# Mailbox names go out in modified UTF-7 (RFC 3501 5.1.3) and LIST names are
+# decoded from it; they went out as raw UTF-8 in a quoted string, which RFC
+# 3501 does not allow (MA-6). The RFC's own example round-trips.
+func testModifiedUtf7() {
+    testing.assertEqual(encodeMailbox("Entwürfe"), "Entw&APw-rfe");
+    testing.assertEqual(encodeMailbox("A & B"), "A &- B");
+    testing.assertEqual(encodeMailbox("INBOX"), "INBOX");
+    def jp as string init "~peter/mail/台北/日本語";
+    testing.assertEqual(encodeMailbox($jp), "~peter/mail/&U,BTFw-/&ZeVnLIqe-");
+    testing.assertEqual(decodeMailbox("~peter/mail/&U,BTFw-/&ZeVnLIqe-"), $jp);
+    testing.assertEqual(decodeMailbox("A &- B"), "A & B");
+    testing.assertEqual(decodeMailbox(encodeMailbox("\U0001F600 x")), "\U0001F600 x");
+    testing.assertThrows("mutf7Unterminated", "imap");
+    testing.assertThrows("mutf7Ascii", "imap");
+    testing.assertThrows("mutf7Raw8bit", "imap");
+}
+func mutf7Unterminated() {
+    decodeMailbox("&Jjo");
+}
+func mutf7Ascii() {
+    decodeMailbox("&AGE-");
+}
+func mutf7Raw8bit() {
+    decodeMailbox("Entwürfe");
+}
+
+# SELECT / CREATE send the encoded name; LIST hands back the decoded one.
+func testMailboxNamesOnTheWire() {
+    def d as Dialogue init dialogue([
+        "<",
+        "* 0 EXISTS\r\nJEN OK\r\n",
+        "<",
+        "JEN OK\r\n",
+        "<",
+        "* LIST () \"/\" \"Entw&APw-rfe\"\r\nJEN OK\r\n"
+    ]);
+    selectFolder($d.session, "Entwürfe");
+    createFolder($d.session, "A & B");
+    testing.assertEqual(folders($d.session, "*")[0].name, "Entwürfe");
+    def got as list of string init finish($d);
+    testing.assertEqual($got[1], "JEN SELECT \"Entw&APw-rfe\"");
+    testing.assertEqual($got[2], "JEN CREATE \"A &- B\"");
+}
+
+# A non-ASCII search value is sent as a UTF-8 literal under CHARSET UTF-8,
+# after the server's continuation.
+func testSearchNonAsciiIsLiteral() {
+    def d as Dialogue init dialogue(["<", "+ go ahead\r\n", "<", "* SEARCH 3\r\nJEN OK\r\n"]);
+    def c as Criteria init criteria();
+    $c.subject = "Grüße";
+    $c.from = "bob";
+    testing.assertEqual(search($d.session, $c), [3]);
+    def got as list of string init finish($d);
+    testing.assertEqual($got[1], "JEN UID SEARCH CHARSET UTF-8 SUBJECT \{7\}");
+    testing.assertEqual($got[2], "Grüße FROM \"bob\"");
+    testing.assertEqual(buildSearchCommand(criteria()), "SEARCH ALL");
+}
+
+# LOGIN with a non-ASCII password is refused before anything is sent: a quoted
+# string cannot carry it.
+func loginNonAscii() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of string init spawn {
+        return serveScript($listener, ["* OK hi\r\n"]);
+    };
+    def port as int init convert.toInt(strings.split(net.address($listener), ":")[1]);
+    try {
+        connect(Options{
+            host: "127.0.0.1",
+            port: $port,
+            security: transport.Security.None,
+            user: "me",
+            pass: "geheïm",
+            auth: "",
+            allowInsecureAuth: true
+        });
+    } catch (e) {
+        testing.assertEqual(len(task.wait($server)), 0);
+        net.close($listener);
+        throw $e;
+    }
+}
+func testLoginNonAsciiRefused() {
+    testing.assertThrows("loginNonAscii", "imap");
+}
+
+# A 4 MB response reads in linear time: each chunk was appended to the read
+# buffer one byte per interpreter step (4.7 s of 6 s on a 2.7 MB response)
+# (MA-8).
+func testLargeResponseIsLinear() {
+    def line as string init "* OK [ALERT] " + strings.replicate("x", 3986) + "\r\n";
+    def big as string init strings.replicate($line, 1000) + "JEN OK\r\n";
+    def d as Dialogue init dialogue(["<", $big, "* SEARCH 1 2\r\n", $big]);
+    def start as time.Time init time.now();
+    testing.assertEqual(len(commandRaw($d.session, "NOOP")), len($big));
+    testing.assertEqual(readLineFrom($d.session, false).line, "* SEARCH 1 2");
+    for (def i in 0..1000) {
+        readLineFrom($d.session, false);
+    }
+    def ms as int init time.milliseconds(time.sub(time.now(), $start));
+    finish($d);
+    testing.assertTrue($ms < 2500);
 }

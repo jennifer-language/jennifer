@@ -431,7 +431,10 @@ func actionParam(contentType as string) {
  * @return {string} the document, with an XML declaration
  * @throws {SoapError} kind `"soap"` on an unknown version
  */
-export func envelope(version as string, headers as list of xml.Value, body as list of xml.Value) as string {
+export func envelope(
+    version as string,
+    headers as list of xml.Value,
+    body as list of xml.Value) as string {
     def ns as string init namespaceOf($version);
     def env as xml.Value init xml.elementNS($ns, "soap:Envelope");
     if (len($headers) > 0) {
@@ -1320,7 +1323,7 @@ export func call(c as Client, action as string, body as xml.Value) as xml.Value 
  *
  * @param reason {string} the fault reason
  */
-export func senderFault(reason as string) {
+export func senderFault(reason as string) as null {
     throw Error{kind: FAULT_KIND, message: $reason};
 }
 

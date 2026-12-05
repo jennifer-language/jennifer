@@ -308,7 +308,11 @@ export func verifyWindow(secret as string, code as string, window as int, opts a
  * @param opts {Options} digits / periodSec / algorithm (zero-value = defaults)
  * @return {bool} true if the code matches this step or an adjacent one
  */
-export func verifyAt(secret as string, code as string, unixSeconds as int, opts as Options) as bool {
+export func verifyAt(
+    secret as string,
+    code as string,
+    unixSeconds as int,
+    opts as Options) as bool {
     return verifyWindowAt($secret, $code, $unixSeconds, 1, $opts);
 }
 

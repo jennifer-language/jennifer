@@ -754,3 +754,127 @@ func testStartTlsWithPassesCaCert() {
     }
     testing.assertTrue(tlsSetupFailed($err));
 }
+
+# A refused StartTLS in connectWith closes the plaintext socket: the server
+# sees the client hang up instead of waiting for its read timeout (MA-9).
+func testStartTlsRefusedClosesConn() {
+    def listener as net.Listener init listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of string init spawn {
+        def h as net.Conn init net.accept($listener);
+        def c as Conn init Conn{
+            handle: $h,
+            timeoutMs: 5000,
+            security: transport.Security.None,
+            allowInsecureAuth: false
+        };
+        def req as asn1.Value init readMessage($c);
+        net.writeBytes($h, encodeExtResponse(asn1.asInt($req, "/0"), R_PROTOCOL_ERROR));
+        net.setReadDeadline($h, 3000);
+        def seen as string init "closed";
+        try {
+            net.readAll($h);
+        } catch (e) {
+            $seen = $e.kind;
+        }
+        net.close($h);
+        return $seen;
+    };
+    def kind as string init "";
+    try {
+        connectWith($addr, transport.Security.Starttls, badCaOptions());
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "ldap");
+    testing.assertEqual(task.wait($server), "closed");
+    net.close($listener);
+}
+
+# `(cn=**)` has no substring part and `(cn:dn:=x)` is an extensible match: both
+# are refused instead of sending an empty SEQUENCE or an equality on the
+# attribute `cn:dn:` (MA-10).
+func filterOnlyStars() {
+    parseFilter("(cn=**)");
+}
+func filterExtensible() {
+    parseFilter("(cn:dn:=x)");
+}
+func filterExtensibleRule() {
+    parseFilter("(cn:caseExactMatch:=x)");
+}
+func filterBadAttribute() {
+    parseFilter("(c n=x)");
+}
+func emptySubstrings() {
+    substrings("cn", "", [], "");
+}
+func testFilterEmptySubstringsAndExtensibleRefused() {
+    testing.assertThrows("filterOnlyStars", "ldap");
+    testing.assertThrows("filterExtensible", "ldap");
+    testing.assertThrows("filterExtensibleRule", "ldap");
+    testing.assertThrows("filterBadAttribute", "ldap");
+    testing.assertThrows("emptySubstrings", "ldap");
+    # Attribute options and numeric OIDs stay accepted.
+    testing.assertEqual(asn1.tagNumber(parseFilter("(cn;lang-de=x)")), 3);
+    testing.assertEqual(asn1.tagNumber(parseFilter("(2.5.4.3=x)")), 3);
+    testing.assertEqual(asn1.tagNumber(parseFilter("(cn=a**b)")), 4);
+}
+
+# bindSasl maps each algo to one mechanism and hash and refuses any other
+# before sending: "sha512" went out as SCRAM-SHA-256 hashed with SHA-512, and
+# "SHA1" failed only after the exchange started (MA-13).
+func saslAlgoSent(algo as string) {
+    def listener as net.Listener init listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        def h as net.Conn init net.accept($listener);
+        net.setReadDeadline($h, 300);
+        def got as int init 0;
+        try {
+            $got = len(net.readBytes($h, 4096));
+        } catch (e) {
+            testing.assertEqual($e.kind, "timeout");
+        }
+        net.close($h);
+        return $got;
+    };
+    def c as Conn init Conn{
+        handle: net.connect(net.address($listener)),
+        timeoutMs: 5000,
+        security: transport.Security.Tls,
+        allowInsecureAuth: false
+    };
+    def kind as string init "";
+    try {
+        bindSasl($c, $algo, "u", "p");
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "ldap");
+    testing.assertEqual(task.wait($server), 0);
+    net.close($c.handle);
+    net.close($listener);
+}
+func testBindSaslRefusesUnknownAlgo() {
+    saslAlgoSent("sha512");
+    saslAlgoSent("SHA1");
+    saslAlgoSent("md5");
+}
+
+# An escaped binary value is kept as bytes: `(objectGUID=\a1\b2)` threw kind
+# "encoding" decoding the value as UTF-8 (MA-7).
+func testFilterBinaryValueIsBytes() {
+    def f as asn1.Value init parseFilter("(objectGUID=\\a1\\b2\\00)");
+    testing.assertEqual(asn1.tagNumber($f), 3);
+    testing.assertEqual(encoding.toText("hex", asn1.asBytes(asn1.get($f, "/1"))), "a1b200");
+    def g as asn1.Value init parseFilter("(objectGUID=\\a1*\\ff)");
+    testing.assertEqual(asn1.tagNumber($g), 4);
+    testing.assertEqual(encoding.toText("hex", asn1.asBytes(asn1.get($g, "/1/0"))), "a1");
+    testing.assertEqual(encoding.toText("hex", asn1.asBytes(asn1.get($g, "/1/1"))), "ff");
+    testing.assertEqual(asn1.tagNumber(parseFilter("(n>=\\ff)")), 5);
+    # A text value encodes as before.
+    testing.assertEqual(asn1.encode(parseFilter("(cn=Jörg)")), asn1.encode(equals("cn", "Jörg")));
+    testing.assertEqual(
+        asn1.encode(parseFilter("(cn=a*b*c)")),
+        asn1.encode(substrings("cn", "a", ["b"], "c")));
+}

@@ -168,3 +168,33 @@ func testScramStartRejectsUnknownAlgo() {
     testing.assertThrows("scramSwapped", "sasl");
     testing.assertEqual(scramStart("sha512", "u").algo, "sha512");
 }
+
+# A server token that is not base64, or not UTF-8 once decoded, is kind
+# "sasl" like every other malformed server message (it was "encoding", which
+# the mail clients passed on as is) (MA-4).
+func firstNotBase64() {
+    scramClientFinal(scramStartNonce("sha256", "u", "abc"), "!!!", "p");
+}
+func firstNotUtf8() {
+    scramClientFinal(scramStartNonce("sha256", "u", "abc"), "//4=", "p");
+}
+func saltNotBase64() {
+    scramClientFinal(scramStartNonce("sha256", "u", "abc"), sf("r=abcdef,s=!!,i=4096"), "p");
+}
+func cramNotBase64() {
+    cram("u", "p", "not base64!");
+}
+func finalNotBase64() {
+    def st as Scram init scramClientFinal(
+        scramStartNonce("sha256", "u", "abc"),
+        sf("r=abcdef,s=c2FsdA==,i=4096"),
+        "p");
+    scramVerify($st, "***");
+}
+func testServerTokenNotBase64IsSasl() {
+    testing.assertThrows("firstNotBase64", "sasl");
+    testing.assertThrows("firstNotUtf8", "sasl");
+    testing.assertThrows("saltNotBase64", "sasl");
+    testing.assertThrows("cramNotBase64", "sasl");
+    testing.assertThrows("finalNotBase64", "sasl");
+}

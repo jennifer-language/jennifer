@@ -604,8 +604,8 @@ func testHeaderInjectionStripped() {
     testing.assertContains($out, "Subject: aBcc: evil@x");
     testing.assertTrue(not strings.contains($out, "\r\nBcc:"));
 
-    # address: both the display-name side and the address side.
-    testing.assertEqual(address("Bob\r\nBcc: x", "b@x"), "\"BobBcc: x\" <b@x>");
+    # address: a CR/LF in the display name is refused (testAddressEscapes), one
+    # in the address is stripped.
     testing.assertTrue(not strings.contains(address("Bob", "b@x\r\nBcc: x"), "\r\n"));
 
     # multipart boundary: CR/LF and the quote that would close the param are gone,
@@ -619,4 +619,79 @@ func testHeaderInjectionStripped() {
     # attachment filename.
     def a as Part init attachment("a\r\nX-Inj: 1.txt", "text/plain", "x");
     testing.assertTrue(not strings.contains(encode($a), "\r\nX-Inj:"));
+}
+
+# An ASCII body with a line over RFC 5322's 998 characters goes out
+# quoted-printable, whose soft breaks keep every encoded line short; it was sent
+# 7bit and unwrapped (MA-11). A body of short lines stays 7bit.
+func testLongLineIsQuotedPrintable() {
+    def long as string init strings.replicate("a", 5000);
+    def p as Part init text("text/plain", "short\n" + $long + "\nend");
+    testing.assertEqual($p.encoding, "quoted-printable");
+    def out as string init encode($p);
+    for (def line in strings.split($out, "\r\n")) {
+        testing.assertTrue(len($line) <= 998);
+    }
+    testing.assertTrue(parse($out).body == "short\n" + $long + "\nend");
+    testing.assertEqual(text("text/plain", strings.replicate("b", 998)).encoding, "7bit");
+    testing.assertEqual(text("text/plain", strings.replicate("b", 998) + "\r\nx").encoding, "7bit");
+    testing.assertEqual(
+        text("text/plain", strings.replicate("b", 999)).encoding,
+        "quoted-printable");
+}
+
+# A child whose encoded form has a line starting with the boundary delimiter is
+# refused: untrusted 7bit text could end its part and inject an attachment
+# (MA-1). Quoted-printable keeps `-`, so it is checked too; base64 cannot hold
+# `-`, and a nested boundary that has the outer one as a prefix is refused.
+func injectedBoundary7bit() {
+    def body as string init "hello\n--b1\nContent-Type: text/html\n" +
+        "Content-Disposition: attachment; filename=\"evil.html\"\n\n<script>x</script>";
+    encode(multipart("mixed", "b1", [text("text/plain", $body)]));
+}
+func injectedBoundaryQp() {
+    encode(multipart("mixed", "b1", [text("text/plain", "café\n--b1--\n")]));
+}
+func injectedBoundaryBareCr() {
+    encode(multipart("mixed", "b1", [text("text/plain", "x\r--b1\rContent-Type: text/html")]));
+}
+func nestedBoundaryPrefix() {
+    def inner as Part init multipart("alternative", "b1x", [text("text/plain", "a")]);
+    encode(multipart("mixed", "b1", [$inner]));
+}
+func testBoundaryInChildRefused() {
+    testing.assertThrows("injectedBoundary7bit", "mime");
+    testing.assertThrows("injectedBoundaryQp", "mime");
+    testing.assertThrows("injectedBoundaryBareCr", "mime");
+    testing.assertThrows("nestedBoundaryPrefix", "mime");
+    # A boundary text in the middle of a line, a base64 body and a nested
+    # container with an unrelated boundary are fine.
+    def ok as Part init multipart(
+        "mixed",
+        "b1",
+        [
+            text("text/plain", "see --b1 here"),
+            attachment("a.txt", "text/plain", "--b1\n"),
+            multipart("alternative", "c2", [text("text/plain", "inner")])
+        ]);
+    def back as Part init parse(encode($ok));
+    testing.assertEqual(len(parts($back)), 3);
+    testing.assertEqual(body(parts($back)[0]), "see --b1 here");
+}
+
+# address escapes `\` before `"` in a quoted display name: a trailing `\`
+# escaped the closing quote, so `x\" <evil@attacker.example>, "y` added a
+# recipient. A CR, LF or NUL in the name is refused, not stripped (MA-2).
+func addressCrLf() {
+    address("Bob\r\nBcc: x", "b@x");
+}
+func addressNul() {
+    address("Bob\u0000", "b@x");
+}
+func testAddressEscapes() {
+    def a as string init address("x\\\" <evil@attacker.example>, \"y", "victim@example.com");
+    testing.assertEqual($a, "\"x\\\\\\\" <evil@attacker.example>, \\\"y\" <victim@example.com>");
+    testing.assertEqual(address("Smith\\", "a@b.example"), "\"Smith\\\\\" <a@b.example>");
+    testing.assertThrows("addressCrLf", "mime");
+    testing.assertThrows("addressNul", "mime");
 }

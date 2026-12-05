@@ -16,6 +16,8 @@ use encoding;
 use testing;
 use net;
 use os;
+use channel;
+use task;
 
 func testFormBody() {
     def p as map of string to string init {"grant_type": "client_credentials", "scope": "a b"};
@@ -1239,4 +1241,60 @@ func testAReplyCutShortIsClosed() {
     }
     task.wait($t);
     net.close($l);
+}
+
+# looseTempFiles counts the files in dir other than token.json that have a
+# group or other permission bit.
+func looseTempFiles(dir as string) {
+    def loose as int init 0;
+    for (def name in fs.list($dir)) {
+        if ($name == "token.json") {
+            continue;
+        }
+        try {
+            if ((fs.stat($dir + "/" + $name).mode & 0o077) != 0) {
+                $loose = $loose + 1;
+            }
+        } catch (e) { # lint-disable: L103
+            # renamed away between the list and the stat
+        }
+    }
+    return $loose;
+}
+
+# save's temporary file is owner-only from the moment it exists: a watcher
+# that stats every temporary file it sees never finds group or other bits.
+# It was created 0644 and only then chmodded to 0600, so another process could
+# open it in between (MA-12).
+func testSaveTempFileIsNeverWorldReadable() {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def tok as Token init Token{
+        accessToken: "A",
+        tokenType: "Bearer",
+        refreshToken: "",
+        scope: "",
+        expiresAt: 0,
+        idToken: "",
+        extra: {}
+    };
+    def stop as channel of bool init channel.make(1);
+    def watcher as task of int init spawn {
+        def loose as int init 0;
+        def running as bool init true;
+        while ($running) {
+            try {
+                $running = not channel.recvTimeout($stop, 0);
+            } catch (e) {
+                testing.assertEqual($e.kind, "timeout");
+            }
+            $loose = $loose + looseTempFiles($dir);
+        }
+        return $loose;
+    };
+    for (def i in 0..300) {
+        save($dir + "/token.json", $tok);
+    }
+    channel.send($stop, true);
+    testing.assertEqual(task.wait($watcher), 0);
 }
