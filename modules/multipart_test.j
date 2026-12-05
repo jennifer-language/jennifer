@@ -95,36 +95,60 @@ func testRoundTripBinaryFile() {
     testing.assertEqual($back[0].data[3], 10);
 }
 
+# The boundary and part-header rules of `encoding.parseMultipart`, through
+# parse: a quoted boundary, one followed by another parameter, and a
+# Content-Type without one.
+func oneField(contentType as string, boundary as string) {
+    return parse(
+        $contentType,
+        encoding.encode(
+            "utf-8",
+            "--" + $boundary + "\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nv\r\n--" +
+                $boundary + "--\r\n"));
+}
+func noBoundary() {
+    return oneField("text/plain", "B");
+}
 func testBoundaryExtraction() {
-    testing.assertEqual(boundaryOf("multipart/form-data; boundary=abc"), "abc");
-    testing.assertEqual(boundaryOf("multipart/form-data; boundary=\"a b c\""), "a b c");
-    testing.assertEqual(boundaryOf("multipart/form-data; boundary=xyz; charset=utf-8"), "xyz");
-    testing.assertEqual(boundaryOf("text/plain"), "");
+    testing.assertEqual(text(oneField("multipart/form-data; boundary=abc", "abc")[0]), "v");
+    testing.assertEqual(text(oneField("multipart/form-data; boundary=\"a b c\"", "a b c")[0]), "v");
+    testing.assertEqual(
+        text(oneField("multipart/form-data; boundary=xyz; charset=utf-8", "xyz")[0]),
+        "v");
+    testing.assertThrows("noBoundary", "multipart");
 }
 
-func testExtractHelpers() {
-    def h as string init "Content-Disposition: form-data; name=\"field\"; filename=\"up.png\"\r\nContent-Type: image/png";
-    testing.assertEqual(extractParam($h, "name"), "field");
-    testing.assertEqual(extractParam($h, "filename"), "up.png");
-    testing.assertEqual(extractHeader($h, "content-type"), "image/png");
-    testing.assertEqual(extractParam($h, "missing"), "");
+# partWith parses one part whose header block is `headers`.
+func partWith(headers as string) {
+    def ps as list of Part init parse(
+        "multipart/form-data; boundary=B",
+        encoding.encode("utf-8", "--B\r\n" + $headers + "\r\n\r\nx\r\n--B--\r\n"));
+    return $ps[0];
 }
 
-# extractParam("name") must not match inside "filename" even when filename
-# comes first, and must honor \" escapes.
-func testExtractParamKeyBoundary() {
-    def h as string init "form-data; filename=\"a.png\"; name=\"real\"";
-    testing.assertEqual(extractParam($h, "name"), "real");
-    testing.assertEqual(extractParam($h, "filename"), "a.png");
-    # An escaped quote inside the value is unescaped, and a ';' inside quotes
-    # is not a separator.
-    def q as string init "form-data; name=\"a\\\"b;c\"";
-    testing.assertEqual(extractParam($q, "name"), "a\"b;c");
+func testPartHeaderParams() {
+    def p as Part init partWith(
+        "Content-Disposition: form-data; name=\"field\"; filename=\"up.png\"\r\n" +
+            "Content-Type: image/png");
+    testing.assertEqual($p.name, "field");
+    testing.assertEqual($p.filename, "up.png");
+    testing.assertEqual($p.contentType, "image/png");
+}
+
+# name must not match inside filename even when filename comes first, an
+# escaped quote is unescaped, and a ';' inside quotes is not a separator.
+func testPartParamKeyBoundary() {
+    def p as Part init partWith(
+        "Content-Disposition: form-data; filename=\"a.png\"; name=\"real\"");
+    testing.assertEqual($p.name, "real");
+    testing.assertEqual($p.filename, "a.png");
+    def q as Part init partWith("Content-Disposition: form-data; name=\"a\\\"b;c\"");
+    testing.assertEqual($q.name, "a\"b;c");
 }
 
 # buildBoundary must escape (and neutralize CRLF in) name / filename so a crafted
 # value cannot inject headers or a premature body separator; the escaped value
-# round-trips through extractParam.
+# round-trips through parse.
 func testBuildEscapesParams() {
     def parts as list of Part init [
         Part{
@@ -192,6 +216,9 @@ func testBuildWithQuotesNonTokenBoundary() {
     def back as list of Part init parse($b.contentType, $b.body);
     testing.assertEqual(text($back[0]), "b");
 }
+
+# MAX_PARTS is the part cap `encoding.parseMultipart` enforces (kind "limit").
+def const MAX_PARTS as int init 1000;
 
 # A body of more than MAX_PARTS parts is refused as a limit before it is all
 # parsed; MAX_PARTS itself is fine.
@@ -274,7 +301,6 @@ func testPartWithoutFormDataNameRejected() {
 # BOUNDARY: `boundary` is matched as a whole parameter name, so an earlier
 # `xboundary=` parameter is not taken for it.
 func testBoundaryIsWholeParam() {
-    testing.assertEqual(boundaryOf("multipart/form-data; xboundary=fake; boundary=real"), "real");
     def ps as list of Part init parse(
         "multipart/form-data; xboundary=fake; boundary=real",
         encoding.encode(

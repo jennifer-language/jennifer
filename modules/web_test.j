@@ -12,6 +12,7 @@
 # needs a live listener. web.j already `use`s httpd / json / lists /
 # maps / strings / convert / uuid, so the overlay only adds testing.
 use testing;
+use net;
 
 # Dummy handler func values to register as routes / middleware.
 func hHome(ctx as Context) {
@@ -459,4 +460,54 @@ func testAllocBudget() {
         return false;
     };
     testing.assertTrue(task.wait($t));
+}
+
+# --- empty path segments ---
+
+func hAdmin(ctx as Context) {
+    text($ctx, 200, "admin " + path($ctx));
+}
+
+func gateAdmin(ctx as Context) {
+    if (strings.startsWith(path($ctx), "/admin")) {
+        text($ctx, 403, "denied");
+        return false;
+    }
+    return true;
+}
+
+# statusFor sends `GET target` through handleOne and returns the status code.
+func statusFor(app as App, target as string) {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def addr as string init httpd.address($srv);
+    def client as task of string init spawn {
+        def c as net.Conn init net.connect($addr);
+        net.writeBytes(
+            $c,
+            encoding.encode(
+                "utf-8",
+                "GET " + $target + " HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+        def head as bytes init net.readBytes($c, 4096);
+        net.close($c);
+        return encoding.decode("utf-8", $head);
+    };
+    def req as httpd.Request init httpd.accept($srv);
+    handleOne($app, $req);
+    def reply as string init task.wait($client);
+    httpd.shutdown($srv);
+    return strings.split($reply, " ")[1];
+}
+
+# Routing would read "//admin" as "/admin" while web.path and the middleware
+# see "//admin": a prefix gate would let it through. It is refused with a 400
+# before either runs.
+func testEmptySegmentRefused() {
+    def app as App init new();
+    $app = before($app, gateAdmin);
+    $app = get($app, "/admin", hAdmin);
+    $app = get($app, "/open/*rest", hAdmin);
+    testing.assertEqual(statusFor($app, "/admin"), "403");
+    testing.assertEqual(statusFor($app, "//admin"), "400");
+    testing.assertEqual(statusFor($app, "/open//x"), "400");
+    testing.assertEqual(statusFor($app, "/open/x/"), "200");
 }

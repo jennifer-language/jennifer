@@ -350,22 +350,28 @@ export func resolve(base as string, ref as string) as string {
         query: "",
         fragment: ""
     };
+    # Whether the result has an authority, which may be empty ("http:///x"):
+    # the Uri fields cannot tell an empty authority from none.
+    def withAuth as bool init false;
 
     if ($r.scheme != "") {
         $out = $r;
         $out.path = removeDotSegments($r.path);
+        $withAuth = hasAuthority($ref, $r);
     } else {
         $out.scheme = $b.scheme;
-        if ($r.host != "" or $r.user != "") {
+        if (hasAuthority($ref, $r)) {
             $out.user = $r.user;
             $out.host = $r.host;
             $out.port = $r.port;
             $out.path = removeDotSegments($r.path);
             $out.query = $r.query;
+            $withAuth = true;
         } else {
             $out.user = $b.user;
             $out.host = $b.host;
             $out.port = $b.port;
+            $withAuth = hasAuthority($base, $b);
             if ($r.path == "") {
                 $out.path = $b.path;
                 if ($r.query != "") {
@@ -377,21 +383,44 @@ export func resolve(base as string, ref as string) as string {
                 if (strings.startsWith($r.path, "/")) {
                     $out.path = removeDotSegments($r.path);
                 } else {
-                    $out.path = removeDotSegments(mergePath($b, $r.path));
+                    $out.path = removeDotSegments(mergePath($b, $withAuth, $r.path));
                 }
                 $out.query = $r.query;
             }
         }
     }
     $out.fragment = $r.fragment;
+    if ($withAuth and $out.host == "" and $out.user == "") {
+        # build writes "//" only for a host or userinfo: keep an empty one.
+        def s as string init "";
+        if ($out.scheme != "") {
+            $s = $out.scheme + ":";
+        }
+        $s = $s + "//";
+        if ($out.port != "") {
+            $s = $s + ":" + $out.port;
+        }
+        $out.scheme = "";
+        $out.port = "";
+        return $s + build($out);
+    }
     return build($out);
+}
+
+# hasAuthority reports whether the URL text `raw`, parsed as `u`, has a "//"
+# authority, even an empty one.
+func hasAuthority(raw as string, u as Uri) as bool {
+    if ($u.scheme != "") {
+        return strings.startsWith($raw[len($u.scheme) + 1..], "//");
+    }
+    return strings.startsWith($raw, "//");
 }
 
 # mergePath joins a relative reference path onto the base path: keep everything
 # up to (and including) the base's last "/", then append the reference. If the
 # base has an authority but an empty path, the merged path is "/" + ref.
-func mergePath(b as Uri, refPath as string) {
-    if (($b.host != "" or $b.user != "") and $b.path == "") {
+func mergePath(b as Uri, withAuth as bool, refPath as string) as string {
+    if ($withAuth and $b.path == "") {
         return "/" + $refPath;
     }
     def slash as int init strings.lastIndexOf($b.path, "/");

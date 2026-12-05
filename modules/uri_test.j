@@ -178,6 +178,17 @@ func testResolveEdgeCases() {
     testing.assertEqual(resolve($base, "//other/z"), "http://other/z");
 }
 
+# An empty authority ("///x") is still an authority (RFC 3986 section 5.2.2):
+# it replaces the base's, not just its path.
+func testResolveEmptyAuthority() {
+    testing.assertEqual(resolve("http://a/b", "///x"), "http:///x");
+    testing.assertEqual(resolve("http://a/b", "//:8080/x"), "http://:8080/x");
+    testing.assertEqual(resolve("http:///b/c", "g"), "http:///b/g");
+    testing.assertEqual(resolve("http://a/b", "http:///x/../y"), "http:///y");
+    testing.assertEqual(resolve("file:///etc/hosts", "passwd"), "file:///etc/passwd");
+    testing.assertEqual(resolve("http://a/b", "//h/x"), "http://h/x");
+}
+
 func testDotSegmentHelpers() {
     testing.assertEqual(removeDotSegments("/a/b/c/./../../g"), "/a/g");
     testing.assertEqual(removeDotSegments("mid/content=5/../6"), "mid/6");
@@ -201,7 +212,7 @@ func testDotSegmentHelpers() {
         query: "",
         fragment: ""
     };
-    testing.assertEqual(mergePath($noSlash, "x"), "x");
+    testing.assertEqual(mergePath($noSlash, false, "x"), "x");
 }
 
 # The examples of RFC 3986 section 5.4 (normal and abnormal), base "http://a/b/c/d;p?q".

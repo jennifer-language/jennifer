@@ -420,6 +420,81 @@ func messageInsideMessage() {
     scenario(UPGRADE, $two, defaultOptions(), true);
 }
 
+# RFC 6455 section 5.5.1: a close body is empty or a 2-byte code first.
+func oneByteClose() {
+    def one as bytes;
+    $one[] = 3;
+    scenario(UPGRADE, serverFrame(0x88, $one), defaultOptions(), true);
+}
+
+func testTwoByteCloseAccepted() {
+    def code as bytes;
+    $code[] = 3;
+    $code[] = 232;
+    testing.assertEqual(scenario(UPGRADE, serverFrame(0x88, $code), defaultOptions(), true), "");
+}
+
+# rawHandshakeServer reads one request head and answers it with `resp` as is.
+func rawHandshakeServer(listener as net.Listener, resp as bytes) {
+    try {
+        def srv as net.Conn init net.accept($listener);
+        def got as bytes;
+        while (not binary.contains($got, encoding.encode("utf-8", "\r\n\r\n"))) {
+            def more as bytes init net.readBytes($srv, 4096);
+            if (len($more) == 0) {
+                net.close($srv);
+                return;
+            }
+            $got = binary.concat($got, $more);
+        }
+        net.writeBytes($srv, $resp);
+        net.readBytes($srv, 1);
+        net.close($srv);
+    } catch (e) { # lint-disable: L103
+        # the client hung up first
+    }
+}
+
+# A handshake response that is not UTF-8 is a failed handshake, not an
+# "encoding" error.
+func nonUtf8Handshake() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def resp as bytes init binary.join([
+        encoding.encode("utf-8", "HTTP/1.1 101 Sw"),
+        encoding.fromText("hex", "ff"),
+        encoding.encode("utf-8", "itching\r\n" + UPGRADE + "\r\n")
+    ]);
+    def server as task of null init spawn {
+        rawHandshakeServer($listener, $resp);
+    };
+    defer task.wait($server);
+    defer net.close($listener);
+    def c as Conn init connectWith("ws://" + net.address($listener) + "/", defaultOptions());
+    net.close($c.socket);
+}
+
+# A message in more than MAX_FRAGMENTS frames is refused with "limit" (each
+# frame costs a read, so tiny fragments would hold receive far past its cap).
+func tooManyFragments() {
+    def one as bytes init binary.make(1, 0x61);
+    def cont as bytes init serverFrame(0x00, $one);
+    def parts as list of bytes init [serverFrame(0x01, $one)];
+    # 65536 is MAX_FRAGMENTS: with the first and last frames, one too many.
+    for (def i in 0..65536) {
+        $parts[] = $cont;
+    }
+    $parts[] = serverFrame(0x80, $one);
+    scenario(UPGRADE, binary.join($parts), defaultOptions(), true);
+}
+
+func testNonUtf8HandshakeRefused() {
+    testing.assertThrows("nonUtf8Handshake", "websocket");
+}
+
+func testFragmentCountCapped() {
+    testing.assertThrows("tooManyFragments", "limit");
+}
+
 # a ping between two fragments is answered and the message still assembles
 func testFragmentsAroundPing() {
     def frames as bytes init binary.join([
@@ -442,7 +517,8 @@ func testHandshakeAndFramesRefused() {
         "fragmentedPing",
         "longPing",
         "strayContinuation",
-        "messageInsideMessage"
+        "messageInsideMessage",
+        "oneByteClose"
     ]) {
         testing.assertThrows($f, "websocket");
     }

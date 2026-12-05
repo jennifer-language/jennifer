@@ -409,6 +409,23 @@ func normalizeDots(s as string) {
     return strings.replace($out, convert.fromCodepoint(0xFF61), ".");
 }
 
+# splitLabels splits a domain on its dots, dropping a single trailing root dot.
+# An empty label (an empty domain, a leading dot, two dots in a row, a lone
+# ".") names nothing and is an error.
+func splitLabels(domain as string) as list of string {
+    def body as string init $domain;
+    if (strings.endsWith($body, ".")) {
+        $body = $body[..len($body) - 1];
+    }
+    def labels as list of string init strings.split($body, ".");
+    for (def label in $labels) {
+        if ($label == "") {
+            throw Error{kind: "idna", message: "idna: empty label in domain"};
+        }
+    }
+    return $labels;
+}
+
 # labelToUnicode reverses labelToAscii: an `xn--` label is Punycode-decoded,
 # anything else is returned unchanged.
 func labelToUnicode(label as string) {
@@ -428,40 +445,45 @@ func labelToUnicode(label as string) {
  * Convert a domain to its ASCII-compatible form, label by label.
  * @param domain {string} the (possibly Unicode) domain name
  * @return {string} the ASCII-compatible domain (Unicode labels get an `xn--` prefix)
- * @throws {Error} kind "idna" when a label exceeds 63 octets or the domain 253,
+ * @throws {Error} kind "idna" when a label is empty (only a single trailing root
+ * dot is allowed) or exceeds 63 octets or the domain 253,
  * carries a control, space or invisible character, a Unicode label breaks the
  * U-label rules, or an `xn--` label is not a valid A-label
  */
 export func toAscii(domain as string) as string {
+    def name as string init normalizeDots($domain);
     def out as list of string init [];
-    for (def label in strings.split(normalizeDots($domain), ".")) {
+    for (def label in splitLabels($name)) {
         $out[] = labelToAscii($label);
     }
-    def ascii as string init strings.join($out, ".");
     # A DNS name is at most 253 octets (255 on the wire, less the root and the
     # first length byte), not counting a trailing dot.
-    def body as string init $ascii;
-    if (strings.endsWith($body, ".")) {
-        $body = $body[..len($body) - 1];
-    }
+    def body as string init strings.join($out, ".");
     if (len($body) > 253) {
         throw Error{kind: "idna", message: "idna: domain exceeds 253 octets"};
     }
-    return $ascii;
+    if (strings.endsWith($name, ".")) {
+        return $body + ".";
+    }
+    return $body;
 }
 
 /**
  * Convert an ASCII-compatible domain back to Unicode, label by label.
  * @param domain {string} the ASCII-compatible domain name
  * @return {string} the Unicode domain (`xn--` labels get Punycode-decoded)
- * @throws {Error} kind "idna" on a malformed, non-canonical or over-long (> 63
+ * @throws {Error} kind "idna" on an empty label (only a single trailing root dot
+ * is allowed), a malformed, non-canonical or over-long (> 63
  * octets) `xn--` label, one decoding to pure ASCII or nothing, or a label with
  * a control, space or invisible character
  */
 export func toUnicode(domain as string) as string {
     def out as list of string init [];
-    for (def label in strings.split($domain, ".")) {
+    for (def label in splitLabels($domain)) {
         $out[] = labelToUnicode($label);
+    }
+    if (strings.endsWith($domain, ".")) {
+        return strings.join($out, ".") + ".";
     }
     return strings.join($out, ".");
 }

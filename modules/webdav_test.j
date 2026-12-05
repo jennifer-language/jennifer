@@ -385,6 +385,50 @@ func testReadDirRefusesDotMembers() {
     }
 }
 
+# davBody is a multistatus of a collection `/dav/` and one member `href`.
+func davBody(href as string) {
+    return '<?xml version="1.0"?><d:multistatus xmlns:d="DAV:">' +
+        '<d:response><d:href>/dav/</d:href><d:propstat><d:prop><d:resourcetype>' +
+        '<d:collection/></d:resourcetype></d:prop><d:status>HTTP/1.1 200 OK</d:status>' +
+        '</d:propstat></d:response><d:response><d:href>' + $href + '</d:href>' +
+        '<d:propstat><d:prop><d:getcontentlength>3</d:getcontentlength></d:prop>' +
+        '<d:status>HTTP/1.1 200 OK</d:status></d:propstat></d:response></d:multistatus>';
+}
+
+# For "/", every href is below the collection by prefix, so a path outside the
+# client's base path or a URL on another server must be refused on its own.
+func testReadDirOfRootRefusesForeignHrefs() {
+    def cases as map of string to string init {
+        "/etc": "outside",
+        "http://evil.example/dav/secret": "another server",
+        "https://127.0.0.1/dav/x": "another server",
+        "ftp://h/dav/x": "http(s)://host/path"
+    };
+    for (def href in $cases) {
+        def f as Fake init fake([reply(207, davBody($href))]);
+        try {
+            readDir(connect($f.url + "/dav"), "/");
+            missed();
+        } catch (e) {
+            testing.assertContains(messageOf($e), $cases[$href]);
+        }
+        finish($f);
+    }
+    # The client's own origin, its scheme and host in capitals and the default
+    # port spelled out or not, is fine.
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def url as string init "http://" + httpd.address($srv);
+    def own as string init "HTTP://" + httpd.address($srv) + "/dav/a.txt";
+    def t as task of list of Seen init spawn {
+        return serve($srv, [reply(207, davBody($own))]);
+    };
+    def got as list of Resource init readDir(connect($url + "/dav"), "/");
+    finish(Fake{srv: $srv, url: $url, t: $t});
+    testing.assertEqual(len($got), 1);
+    testing.assertEqual($got[0].path, "/a.txt");
+    testing.assertEqual(originOf("https", "H:443"), originOf("HTTPS", "h"));
+}
+
 # A server that never answers is the generic kind "timeout", passed on as it
 # is, not a WebdavError.
 func testATimeoutStaysATimeout() {
@@ -750,7 +794,12 @@ func testValidationFixes() {
     def c as Client init connect("https://h/dav");
     testing.assertEqual(relative($c, "/dav"), "/");
     testing.assertEqual(relative($c, "/dav/x"), "/x");
-    testing.assertEqual(relative($c, "/davfoo/x"), "/davfoo/x");
+    try {
+        relative($c, "/davfoo/x");
+        missed();
+    } catch (e) {
+        testing.assertContains(messageOf($e), "outside");
+    }
     # A bad escape from a server is a webdav error, not a uri one.
     try {
         decodeHref("/a%zzb");

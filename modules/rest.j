@@ -113,8 +113,8 @@ func joinUrl(baseUrl as string, path as string) {
     return $base + "/" + $path;
 }
 
-# queryString builds a "?k=v&..." query from a param map (percent-encoded via
-# the url module), or "" when the map is empty.
+# queryString builds a "?k=v&..." query from a param map (form-encoded by
+# uri.buildQuery, a space as "+"), or "" when the map is empty.
 func queryString(params as map of string to string) {
     if (len($params) == 0) {
         return "";
@@ -495,7 +495,11 @@ func decodeOk(fn as string, r as Response) {
  * @return {list of json.Value} the decoded body of each page, in order
  * @throws {HttpError} kind "rest" on a non-2xx page, a malformed Link header, or a next link to another origin (or not http(s))
  */
-export func paginate(c as Client, path as string, query as map of string to string, maxPages as int) as list of json.Value {
+export func paginate(
+    c as Client,
+    path as string,
+    query as map of string to string,
+    maxPages as int) as list of json.Value {
     def pages as list of json.Value init [];
     def nextPath as string init $path;
     def nextQuery as map of string to string init $query;

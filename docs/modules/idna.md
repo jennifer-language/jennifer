@@ -46,6 +46,8 @@ Malformed labels are errors too (`kind "idna"`), on both sides:
   to nothing) and a truncated or non-canonical encoding are rejected instead of
   aliasing another name. `toAscii` checks an `xn--` label it is handed the same
   way.
+- No label may be empty: `""`, `.x`, `a..b` and `a.b..` are rejected. A
+  single trailing dot (the DNS root, `example.com.`) is allowed and kept.
 - No label may carry a control character, DEL, a space, or an invisible format
   character: zero-width space / joiners (U+200B-U+200D), soft hyphen, bidi
   controls, variation selectors, U+FEFF and the like. ZWNJ / ZWJ are allowed by

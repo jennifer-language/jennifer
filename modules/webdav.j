@@ -351,17 +351,62 @@ export func encodeHref(path as string, isDir as bool) as string {
 
 /**
  * The decoded server path of an href, which a server may send as a path or as
- * a full URL.
+ * a full `http(s)://` URL.
  *
  * @param href {string} e.g. `/a%20b/` or `https://host/a%20b/`
  * @return {string} the decoded path, e.g. `/a b/`
+ * @throws {WebdavError} kind `"webdav"` on an href that is neither a path nor
+ *   an `http(s)://` URL with a host, or that has a bad % escape
  */
 export func decodeHref(href as string) as string {
+    return hrefPath($href, "");
+}
+
+# originOf is the comparable origin of an http(s) URL's scheme and authority:
+# lowercased, with the scheme's default port dropped.
+func originOf(scheme as string, authority as string) as string {
+    def s as string init strings.lower($scheme);
+    def a as string init strings.lower($authority);
+    if ($s == "http" and strings.endsWith($a, ":80")) {
+        $a = $a[..len($a) - 3];
+    } elseif ($s == "https" and strings.endsWith($a, ":443")) {
+        $a = $a[..len($a) - 4];
+    }
+    return $s + "://" + $a;
+}
+
+# clientOrigin is the origin of the client's URL.
+func clientOrigin(c as Client) as string {
+    def at as int init strings.indexOf($c.url, "://");
+    def rest as string init $c.url[$at + 3..];
+    def slash as int init strings.indexOf($rest, "/");
+    if ($slash >= 0) {
+        $rest = $rest[..$slash];
+    }
+    return originOf($c.url[..$at], $rest);
+}
+
+# hrefPath decodes an href as decodeHref does. A full URL must be http(s) with
+# a host and no userinfo, and, when `origin` is not "", name that origin: a
+# reply listing a resource on another server names nothing below the client.
+func hrefPath(href as string, origin as string) as string {
     def h as string init strings.trim($href);
     def scheme as int init strings.indexOf($h, "://");
     if ($scheme >= 0) {
+        def name as string init strings.lower($h[..$scheme]);
         def rest as string init $h[$scheme + 3..];
         def slash as int init strings.indexOf($rest, "/");
+        def authority as string init $rest;
+        if ($slash >= 0) {
+            $authority = $rest[..$slash];
+        }
+        if (($name != "http" and $name != "https") or $authority == "" or
+            strings.contains($authority, "@")) {
+            fail("an href URL is http(s)://host/path, got " + shown($href));
+        }
+        if ($origin != "" and originOf($name, $authority) != $origin) {
+            fail("an href names another server: " + shown($href));
+        }
         if ($slash < 0) {
             return "/";
         }
@@ -529,6 +574,12 @@ func withProp(r as Resource, p as xml.Value) {
  * @throws {Error} kind `"limit"` for a body past `xml`'s decoding caps
  */
 export func parseMultistatus(body as string) as list of Resource {
+    return multistatusFrom($body, "");
+}
+
+# multistatusFrom is parseMultistatus with every href checked against
+# `origin` ("" for none), as hrefPath does.
+func multistatusFrom(body as string, origin as string) as list of Resource {
     def doc as xml.Value;
     try {
         $doc = xml.decode($body);
@@ -549,7 +600,7 @@ export func parseMultistatus(body as string) as list of Resource {
             fail("a DAV:response has no DAV:href");
         }
         def href as string init xml.text(xml.get($response, "d:href", $ns));
-        def r as Resource init emptyResource(decodeHref($href));
+        def r as Resource init emptyResource(hrefPath($href, $origin));
         def stats as list of xml.Value init xml.findAll($response, "d:propstat", $ns);
         if (len($stats) == 0) {
             # a status-only response (a member that vanished): its line must
@@ -1021,11 +1072,16 @@ func statusText(status as int, reason as string) {
  *
  * @param c {Client} the client
  * @param href {string} the decoded server path
- * @return {string} the path; the href itself when it is not below the URL
+ * @return {string} the path
+ * @throws {WebdavError} kind `"webdav"` when the href is not below the URL
  */
-func relative(c as Client, href as string) {
+func relative(c as Client, href as string) as string {
     def p as string init $href;
-    if ($c.basePath != "" and ($p == $c.basePath or strings.startsWith($p, $c.basePath + "/"))) {
+    if ($c.basePath != "") {
+        if ($p != $c.basePath and not strings.startsWith($p, $c.basePath + "/")) {
+            fail("the server listed " + shown($href) + ", which is outside " +
+                shown($c.basePath));
+        }
         $p = $p[len($c.basePath)..];
     }
     while (len($p) > 1 and strings.endsWith($p, "/")) {
@@ -1057,7 +1113,7 @@ func find(c as Client, path as string, depth as int, props as list of string, is
         propfindBody($props));
     expect($r, "PROPFIND", $path, [207]);
     def out as list of Resource init [];
-    for (def one in parseMultistatus($r.body)) {
+    for (def one in multistatusFrom($r.body, clientOrigin($c))) {
         $one.path = relative($c, $one.href);
         $out[] = $one;
     }
@@ -1076,7 +1132,11 @@ func find(c as Client, path as string, depth as int, props as list of string, is
  * @throws {WebdavError} kind `"webdav"` on a bad path, depth or name, or when the
  *   server refuses
  */
-export func propfind(c as Client, path as string, depth as int, props as list of string) as list of Resource {
+export func propfind(
+    c as Client,
+    path as string,
+    depth as int,
+    props as list of string) as list of Resource {
     if ($depth != 0 and $depth != 1) {
         fail("a depth is 0 or 1; walk goes deeper");
     }
@@ -1328,7 +1388,7 @@ export func putWith(c as Client, path as string, data as bytes, options as PutOp
  * @throws {WebdavError} kind `"webdav"` when it exists (HTTP 405), the parent does
  *   not (HTTP 409), or the server refuses
  */
-export func mkdir(c as Client, path as string) {
+export func mkdir(c as Client, path as string) as null {
     def p as string init cleanPath($path);
     expect(exchange($c, "MKCOL", $p, false, {}, ""), "MKCOL", $p, [201]);
 }
@@ -1341,7 +1401,7 @@ export func mkdir(c as Client, path as string) {
  * @throws {WebdavError} kind `"webdav"` when a part of the path is a file, or the
  *   server refuses
  */
-export func mkdirAll(c as Client, path as string) {
+export func mkdirAll(c as Client, path as string) as null {
     def p as string init cleanPath($path);
     if ($p == "/") {
         return;
@@ -1369,7 +1429,7 @@ export func mkdirAll(c as Client, path as string) {
  *   404), or when the server cannot delete all of it (HTTP 207, naming the
  *   first member it kept)
  */
-export func delete(c as Client, path as string) {
+export func delete(c as Client, path as string) as null {
     def p as string init cleanPath($path);
     if ($p == "/") {
         fail("DELETE /: refusing to delete the client's root");
@@ -1494,7 +1554,7 @@ func transfer(
  *   is false (HTTP 412), its parent does not (HTTP 409), or the server
  *   refuses
  */
-export func move(c as Client, source as string, target as string, overwrite as bool) {
+export func move(c as Client, source as string, target as string, overwrite as bool) as null {
     transfer($c, "MOVE", $source, $target, $overwrite);
 }
 
@@ -1507,7 +1567,7 @@ export func move(c as Client, source as string, target as string, overwrite as b
  * @param overwrite {bool} replace an existing destination
  * @throws {WebdavError} kind `"webdav"` as `move`
  */
-export func copy(c as Client, source as string, target as string, overwrite as bool) {
+export func copy(c as Client, source as string, target as string, overwrite as bool) as null {
     transfer($c, "COPY", $source, $target, $overwrite);
 }
 
@@ -1526,7 +1586,7 @@ export func proppatch(
     c as Client,
     path as string,
     set as map of string to string,
-    remove as list of string) {
+    remove as list of string) as null {
     def p as string init cleanPath($path);
     if (len($set) == 0 and len($remove) == 0) {
         return;

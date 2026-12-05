@@ -225,7 +225,7 @@ export func call(client as Client, method as string, params as json.Value) as js
  * @param method {string} the method name
  * @param params {json.Value} the params (see `call`)
  */
-export func notify(client as Client, method as string, params as json.Value) {
+export func notify(client as Client, method as string, params as json.Value) as null {
     def resp as http.Response init httpPost($client, buildNotification($method, $params));
     if ($resp.status < 200 or $resp.status >= 300) {
         # A server that refuses the notification may still say why in a

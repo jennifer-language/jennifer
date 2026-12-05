@@ -88,10 +88,6 @@ func fail(msg as string) {
 def const BOUNDARY_RE as string init "^[0-9A-Za-z" + "'" + '()+_,./:=? -]{0,69}[0-9A-Za-z' + "'" +
     '()+_,./:=?-]$';
 
-# MAX_PARTS is the part cap `encoding.parseMultipart` enforces (kind "limit"):
-# a body of many tiny parts costs far more time and memory than its size.
-def const MAX_PARTS as int init 1000;
-
 # --- part constructors (exported) -------------------------------------------
 
 /**
@@ -323,95 +319,8 @@ export func buildParts(parts as list of Part) as Streamed {
 # --- parse (exported) -------------------------------------------------------
 
 # parse runs in Go (`encoding.parseMultipart`): scanning a part header here as
-# a list of characters made a 1 MiB header cost 1.6 GB. boundaryOf, paramOf,
-# extractParam and extractHeader below are the .j reference of its rules, which
-# the overlay pins.
-
-# boundaryOf extracts the boundary token from a Content-Type header: the
-# `boundary` parameter after the media type, matched as a whole parameter name
-# (an `xboundary=` parameter is not it), or "" when absent.
-func boundaryOf(contentType as string) {
-    def semi as int init strings.indexOf($contentType, ";");
-    if ($semi < 0) {
-        return "";
-    }
-    return extractParam($contentType[$semi + 1..], "boundary");
-}
-
-# paramOf finds a `key="value"` (or bare `key=value`) parameter in a
-# `;`-separated parameter list, matching the key only at a parameter boundary so
-# `name` does not match inside `filename`, honoring quotes (a `;` inside a
-# quoted value is not a separator) and `\"` / `\\` escapes. Returns [] when the
-# key is absent, else [value]. An unterminated quoted value is malformed.
-func paramOf(headers as string, key as string) {
-    def target as string init strings.lower($key);
-    def cs as list of string init strings.chars($headers);
-    def n as int init len($cs);
-    def i as int init 0;
-    while ($i < $n) {
-        while ($i < $n and ($cs[$i] == ";" or $cs[$i] == " " or $cs[$i] == "\t")) {
-            $i = $i + 1;
-        }
-        def k as list of string init [];
-        while ($i < $n and not ($cs[$i] == "=" or $cs[$i] == ";")) {
-            $k[] = $cs[$i];
-            $i = $i + 1;
-        }
-        if ($i < $n and $cs[$i] == "=") {
-            $i = $i + 1;
-            def v as list of string init [];
-            if ($i < $n and $cs[$i] == "\"") {
-                $i = $i + 1;
-                while ($i < $n and not ($cs[$i] == "\"")) {
-                    if ($cs[$i] == "\\" and $i + 1 < $n) {
-                        $i = $i + 1;
-                    }
-                    $v[] = $cs[$i];
-                    $i = $i + 1;
-                }
-                if ($i >= $n) {
-                    fail("unterminated quoted parameter value");
-                }
-                $i = $i + 1;
-            } else {
-                while ($i < $n and not ($cs[$i] == ";")) {
-                    $v[] = $cs[$i];
-                    $i = $i + 1;
-                }
-            }
-            if (strings.lower(strings.trim(strings.join($k, ""))) == $target) {
-                return [strings.trim(strings.join($v, ""))];
-            }
-        }
-    }
-    return [];
-}
-
-# extractParam is paramOf's value, or "" when the key is absent.
-func extractParam(headers as string, key as string) {
-    def found as list of string init paramOf($headers, $key);
-    if (len($found) == 0) {
-        return "";
-    }
-    return $found[0];
-}
-
-# extractHeader pulls a `Name: value` header line's value (case-insensitive
-# name), or "" when absent. A line without a colon is not a header field.
-func extractHeader(headers as string, name as string) {
-    def lines as list of string init strings.split($headers, "\r\n");
-    for (def line in $lines) {
-        def colon as int init strings.indexOf($line, ":");
-        if ($colon < 0) {
-            fail("malformed part header line (no colon)");
-        }
-        def k as string init strings.lower(strings.trim($line[..$colon]));
-        if ($k == $name) {
-            return strings.trim($line[$colon + 1..]);
-        }
-    }
-    return "";
-}
+# a list of characters made a 1 MiB header cost 1.6 GB. It caps a body at 1000
+# parts (kind "limit"): many tiny parts cost far more than their size.
 
 /**
  * Parse a `multipart/form-data` body into its parts.

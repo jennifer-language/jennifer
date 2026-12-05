@@ -931,7 +931,10 @@ func identityFromJson(doc as json.Value) {
  * @param data {map of string to string} the request data to validate
  * @return {Decision} proceed, or a status + message to answer
  */
-export func evaluate(spec as Spec, identity as Identity, data as map of string to string) as Decision {
+export func evaluate(
+    spec as Spec,
+    identity as Identity,
+    data as map of string to string) as Decision {
     def none as list of validate.Failure init [];
     match ($spec.auth) {
         when Bearer {
@@ -1141,7 +1144,7 @@ func addressKey(host as string) {
  * @param status {int} the HTTP status
  * @param message {string} the error message
  */
-export func fail(ctx as web.Context, status as int, message as string) {
+export func fail(ctx as web.Context, status as int, message as string) as null {
     def env as json.Value init json.set(json.map(), "/error", $message);
     web.sendJson($ctx, $status, $env);
     return;
@@ -1162,7 +1165,7 @@ export func failFields(
     ctx as web.Context,
     status as int,
     message as string,
-    failures as list of validate.Failure) {
+    failures as list of validate.Failure) as null {
     def env as json.Value init json.set(json.map(), "/error", $message);
     $env = json.set($env, "/failures", json.list());
     for (def f in $failures) {
@@ -1187,7 +1190,7 @@ export func failWith(
     ctx as web.Context,
     status as int,
     message as string,
-    failures as list of validate.Failure) {
+    failures as list of validate.Failure) as null {
     failFields($ctx, $status, $message, $failures);
     return;
 }
@@ -1197,7 +1200,7 @@ export func failWith(
  * @param ctx {web.Context} the request context
  * @param message {string} the error message
  */
-export func notFound(ctx as web.Context, message as string) {
+export func notFound(ctx as web.Context, message as string) as null {
     fail($ctx, 404, $message);
     return;
 }
@@ -1207,7 +1210,7 @@ export func notFound(ctx as web.Context, message as string) {
  * @param ctx {web.Context} the request context
  * @param message {string} the error message
  */
-export func denied(ctx as web.Context, message as string) {
+export func denied(ctx as web.Context, message as string) as null {
     fail($ctx, 403, $message);
     return;
 }
@@ -1217,7 +1220,7 @@ export func denied(ctx as web.Context, message as string) {
  * @param ctx {web.Context} the request context
  * @param message {string} the error message
  */
-export func unauthorized(ctx as web.Context, message as string) {
+export func unauthorized(ctx as web.Context, message as string) as null {
     web.setHeader($ctx, "WWW-Authenticate", "Bearer");
     fail($ctx, 401, $message);
     return;
@@ -1422,7 +1425,7 @@ func acceptQuality(ranges as list of AcceptRange, mediaType as string) {
  * @param status {int} the HTTP status
  * @param value {json.Value} the response body
  */
-export func sendJson(ctx as web.Context, status as int, value as json.Value) {
+export func sendJson(ctx as web.Context, status as int, value as json.Value) as null {
     web.sendJson($ctx, $status, $value);
     return;
 }
@@ -1511,7 +1514,7 @@ func isDigits(s as string) {
  * @param p {Page} the page window
  * @param total {int} the total item count across all pages
  */
-export func sendPage(ctx as web.Context, items as json.Value, p as Page, total as int) {
+export func sendPage(ctx as web.Context, items as json.Value, p as Page, total as int) as null {
     def env as json.Value init json.set(json.map(), "/items", $items);
     $env = json.set($env, "/offset", $p.offset);
     $env = json.set($env, "/limit", $p.limit);

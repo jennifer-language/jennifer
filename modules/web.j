@@ -666,7 +666,7 @@ export func param(ctx as Context, name as string) as string {
  * @param name {string} the header name
  * @param value {string} the header value
  */
-export func setHeader(ctx as Context, name as string, value as string) {
+export func setHeader(ctx as Context, name as string, value as string) as null {
     httpd.setHeader($ctx.req, $name, $value);
 }
 
@@ -689,7 +689,7 @@ export func isOpen(ctx as Context) as bool {
  * @param status {int} the HTTP status code
  * @param body {string} the response body
  */
-export func respond(ctx as Context, status as int, body as string) {
+export func respond(ctx as Context, status as int, body as string) as null {
     httpd.respond($ctx.req, $status, $body);
 }
 
@@ -699,7 +699,7 @@ export func respond(ctx as Context, status as int, body as string) {
  * @param status {int} the HTTP status code
  * @param body {string} the response body
  */
-export func text(ctx as Context, status as int, body as string) {
+export func text(ctx as Context, status as int, body as string) as null {
     httpd.setHeader($ctx.req, "Content-Type", "text/plain; charset=utf-8");
     httpd.respond($ctx.req, $status, $body);
 }
@@ -712,7 +712,7 @@ export func text(ctx as Context, status as int, body as string) {
  * @param status {int} the HTTP status code
  * @param doc {json.Value} the JSON document to encode
  */
-export func sendJson(ctx as Context, status as int, doc as json.Value) {
+export func sendJson(ctx as Context, status as int, doc as json.Value) as null {
     httpd.setHeader($ctx.req, "Content-Type", "application/json");
     httpd.respond($ctx.req, $status, json.encode($doc));
 }
@@ -723,7 +723,7 @@ export func sendJson(ctx as Context, status as int, doc as json.Value) {
  * @param status {int} the HTTP status code
  * @param body {string} the HTML body
  */
-export func html(ctx as Context, status as int, body as string) {
+export func html(ctx as Context, status as int, body as string) as null {
     httpd.setHeader($ctx.req, "Content-Type", "text/html; charset=utf-8");
     httpd.respond($ctx.req, $status, $body);
 }
@@ -734,10 +734,9 @@ export func html(ctx as Context, status as int, body as string) {
  * @param status {int} the redirect status code
  * @param location {string} the target URL for the Location header
  */
-export func redirect(ctx as Context, status as int, location as string) {
+export func redirect(ctx as Context, status as int, location as string) as null {
     httpd.setHeader($ctx.req, "Location", $location);
     httpd.respond($ctx.req, $status, "");
-    return null;
 }
 
 /**
@@ -745,7 +744,7 @@ export func redirect(ctx as Context, status as int, location as string) {
  * @param ctx {Context} the request context
  * @param path {string} the filesystem path to serve
  */
-export func serveFile(ctx as Context, path as string) {
+export func serveFile(ctx as Context, path as string) as null {
     httpd.serveFile($ctx.req, $path);
 }
 
@@ -755,9 +754,8 @@ export func serveFile(ctx as Context, path as string) {
  * @param ctx {Context} the request context
  * @param root {string} the directory to serve from
  */
-export func serveDir(ctx as Context, root as string) {
+export func serveDir(ctx as Context, root as string) as null {
     httpd.serveDir($ctx.req, $root);
-    return null;
 }
 
 # acceptsGzip reports whether an Accept-Encoding header names gzip. A simple
@@ -777,15 +775,14 @@ func acceptsGzip(accept as string) {
  * @param status {int} the HTTP status code
  * @param body {string} the response body
  */
-export func sendGzip(ctx as Context, status as int, body as string) {
+export func sendGzip(ctx as Context, status as int, body as string) as null {
     httpd.setHeader($ctx.req, "Vary", "Accept-Encoding");
     if (acceptsGzip(httpd.header($ctx.req, "Accept-Encoding"))) {
         httpd.setHeader($ctx.req, "Content-Encoding", "gzip");
         httpd.respond($ctx.req, $status, compress.pack("gzip", encoding.encode("utf-8", $body)));
-        return null;
+        return;
     }
     httpd.respond($ctx.req, $status, $body);
-    return null;
 }
 
 # --- cookies ----------------------------------------------------------------
@@ -911,9 +908,12 @@ export func cookie(ctx as Context, name as string) as string {
  * @param value {string} the cookie value
  * @param opts {CookieOptions} the cookie attributes (zero-value = a session cookie)
  */
-export func setCookie(ctx as Context, name as string, value as string, opts as CookieOptions) {
+export func setCookie(
+    ctx as Context,
+    name as string,
+    value as string,
+    opts as CookieOptions) as null {
     httpd.setHeader($ctx.req, "Set-Cookie", formatSetCookie($name, $value, $opts));
-    return null;
 }
 
 # --- sessions ---------------------------------------------------------------
@@ -1505,6 +1505,15 @@ func applyCors(ctx as Context, opts as CorsOptions) {
 func handleOne(app as App, req as httpd.Request) {
     def m as string init httpd.method($req);
     def p as string init httpd.path($req);
+    # An empty segment ("//admin", "/a//b") never comes from a link, and
+    # routing would read it as the path without it while `web.path` and every
+    # middleware see it as sent: a gate on the "/admin" prefix would pass
+    # "//admin" through to the admin route. Refused like `.` and `..`.
+    if (strings.contains($p, "//")) {
+        httpd.setHeader($req, "Connection", "close");
+        httpd.respond($req, 400, "bad request: path contains an empty segment\n");
+        return;
+    }
     def matched as Match init matchRoute($app, $m, $p);
     def ctx as Context init Context{req: $req, params: $matched.params};
     if (corsEnabled($app)) {
@@ -1536,7 +1545,7 @@ func handleOne(app as App, req as httpd.Request) {
  * @param app {App} the router
  * @param srv {httpd.Server} the already-listening server handle
  */
-export func serveOn(app as App, srv as httpd.Server) {
+export func serveOn(app as App, srv as httpd.Server) as null {
     # At most maxInFlight workers run at once. The engine frees a request's
     # in-flight slot when it answers 503 after the respond timeout, but the
     # worker handling it keeps running; without this bound, slow handlers under
@@ -1579,7 +1588,7 @@ export func serveOn(app as App, srv as httpd.Server) {
  * @param app {App} the router
  * @param addr {string} the listen address (e.g. ":8080")
  */
-export func run(app as App, addr as string) {
+export func run(app as App, addr as string) as null {
     def srv as httpd.Server init httpd.listen($addr);
     serveOn($app, $srv);
 }

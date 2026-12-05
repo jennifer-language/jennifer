@@ -176,3 +176,41 @@ func testRejectsInvisibleCharacters() {
     testing.assertEqual(toAscii("_dmarc.Example.com"), "_dmarc.example.com");
     testing.assertEqual(toUnicode("_dmarc.xn--mnchen-3ya.de"), "_dmarc.münchen.de");
 }
+
+# An empty label names nothing: only a single trailing root dot is allowed.
+func emptyDomain() {
+    return toAscii("");
+}
+func leadingDot() {
+    return toAscii(".x");
+}
+func doubleDot() {
+    return toAscii("a..b");
+}
+func twoTrailingDots() {
+    return toAscii("a.b..");
+}
+func loneDot() {
+    return toAscii(".");
+}
+func fullwidthDoubleDot() {
+    return toAscii("a" + convert.fromCodepoint(0xFF0E) + ".b");
+}
+func doubleDotUnicode() {
+    return toUnicode("a..xn--mnchen-3ya.de");
+}
+func emptyUnicode() {
+    return toUnicode("");
+}
+func testRejectsEmptyLabels() {
+    testing.assertThrows("emptyDomain", "idna");
+    testing.assertThrows("leadingDot", "idna");
+    testing.assertThrows("doubleDot", "idna");
+    testing.assertThrows("twoTrailingDots", "idna");
+    testing.assertThrows("loneDot", "idna");
+    testing.assertThrows("fullwidthDoubleDot", "idna");
+    testing.assertThrows("doubleDotUnicode", "idna");
+    testing.assertThrows("emptyUnicode", "idna");
+    testing.assertEqual(toAscii("münchen.de."), "xn--mnchen-3ya.de.");
+    testing.assertEqual(toUnicode("xn--mnchen-3ya.de."), "münchen.de.");
+}

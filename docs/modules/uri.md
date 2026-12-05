@@ -97,7 +97,8 @@ uri.resolve($base, "https://x/y"); # "https://x/y"     (absolute ref, returned a
 
 It applies the RFC 3986 §5.2.4 `remove_dot_segments` algorithm, so `.` and `..`
 segments collapse (`/a/b/../c` -> `/a/c`), in time linear in the path length,
-and passes every example of RFC 3986 §5.4.
+and passes every example of RFC 3986 §5.4. An empty authority is still one:
+`resolve("http://a/b", "///x")` is `http:///x`, not `http://a/x`.
 
 ## Notes and scope
 

@@ -54,6 +54,10 @@ def const DEFAULT_TIMEOUT_MS as int init 30000;
 def const MAX_MESSAGE_BYTES as int init 67108864;
 # How many fragments of a message `receive` holds before joining them.
 def const FRAGMENT_BATCH as int init 1024;
+# MAX_FRAGMENTS caps the data frames of one message: each costs a frame read,
+# so a peer streaming 1-byte (or empty) continuations would hold `receive`
+# far longer than its size cap suggests, and the read timeout never fires.
+def const MAX_FRAGMENTS as int init 65536;
 
 # Frame opcodes.
 def const OP_CONT as int init 0;
@@ -296,7 +300,7 @@ func acceptFor(key as string) {
 # It reads a byte at a time (the terminator must not be over-read into the first
 # frame, and readN blocks for exactly its count), but accumulates into a byte
 # buffer and decodes once - a growing `string +` per byte would be O(N^2).
-func readHandshakeResponse(socket as net.Conn) {
+func readHandshakeResponse(socket as net.Conn) as string {
     def buf as bytes;
     def done as bool init false;
     repeat {
@@ -312,7 +316,13 @@ func readHandshakeResponse(socket as net.Conn) {
             throw Error{kind: "limit", message: "websocket: handshake response too large"};
         }
     } until ($done);
-    return encoding.decode("utf-8", $buf);
+    def text as string;
+    try {
+        $text = encoding.decode("utf-8", $buf);
+    } catch (e) {
+        fail("handshake response is not valid UTF-8");
+    }
+    return $text;
 }
 
 # statusCodeOf extracts the numeric status code (the token after the first
@@ -617,7 +627,7 @@ func sendFrame(c as Conn, opcode as int, payload as bytes) {
  * @param c {Conn} the connection
  * @param text {string} the message text
  */
-export func send(c as Conn, text as string) {
+export func send(c as Conn, text as string) as null {
     sendFrame($c, OP_TEXT, encoding.encode("utf-8", $text));
 }
 
@@ -626,7 +636,7 @@ export func send(c as Conn, text as string) {
  * @param c {Conn} the connection
  * @param data {bytes} the message payload
  */
-export func sendBytes(c as Conn, data as bytes) {
+export func sendBytes(c as Conn, data as bytes) as null {
     sendFrame($c, OP_BINARY, $data);
 }
 
@@ -634,9 +644,25 @@ export func sendBytes(c as Conn, data as bytes) {
  * Send a ping (empty payload).
  * @param c {Conn} the connection
  */
-export func ping(c as Conn) {
+export func ping(c as Conn) as null {
     def empty as bytes;
     sendFrame($c, OP_PING, $empty);
+}
+
+# fragmentGuard refuses a message's `frames`-th data frame past MAX_FRAGMENTS
+# with a 1009 (message too big) close and kind "limit".
+func fragmentGuard(c as Conn, frames as int) as null {
+    if ($frames <= MAX_FRAGMENTS) {
+        return;
+    }
+    def code as bytes;
+    $code[] = 3;
+    $code[] = 241;
+    sendFrame($c, OP_CLOSE, $code);
+    throw Error{
+        kind: "limit",
+        message: "websocket: message has more than {MAX_FRAGMENTS} fragments"
+    };
 }
 
 /**
@@ -658,6 +684,7 @@ export func receive(c as Conn) as Message {
     def fragments as list of bytes init [];
     def pending as list of bytes init [];
     def accLen as int init 0;
+    def frames as int init 0;
     def dataOpcode as int init OP_TEXT;
     # `started` marks that a data message is being reassembled, so a control
     # frame (ping / pong) interleaved between fragments does not abandon the
@@ -680,6 +707,11 @@ export func receive(c as Conn) as Message {
                 $done = true;
             }
         } elseif ($f.opcode == OP_CLOSE) {
+            # RFC 6455 section 5.5.1: a close body is empty or starts with a
+            # 2-byte status code.
+            if (len($f.payload) == 1) {
+                fail("close frame has a 1-byte payload");
+            }
             $control = Message{kind: "close", text: "", data: $f.payload};
             $isControl = true;
             $done = true;
@@ -693,6 +725,8 @@ export func receive(c as Conn) as Message {
                 fail("new message started inside a fragmented one");
             }
             $started = true;
+            $frames = $frames + 1;
+            fragmentGuard($c, $frames);
             if (not ($f.opcode == OP_CONT)) {
                 $dataOpcode = $f.opcode;
             }
@@ -744,7 +778,7 @@ export func receive(c as Conn) as Message {
  * Send a close frame and shut the connection.
  * @param c {Conn} the connection
  */
-export func close(c as Conn) {
+export func close(c as Conn) as null {
     # The socket is shut even when the close-frame write throws (a dead peer
     # must not leak the fd).
     defer net.close($c.socket);

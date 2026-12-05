@@ -77,7 +77,7 @@ export def const MAX_RECEIVED_BYTES as int init 67108864;
  * @param what {string} a short label for the message (e.g. "amqp message body")
  * @throws {Error} kind "transport" for a negative size, "limit" above `MAX_RECEIVED_BYTES`
  */
-export func checkReceiveSize(n as int, what as string) {
+export func checkReceiveSize(n as int, what as string) as null {
     if ($n < 0) {
         throw Error{kind: "transport", message: "{$what} declares a negative size ({$n})"};
     }
