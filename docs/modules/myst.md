@@ -87,8 +87,8 @@ followed by a digit (`$5 and $10` is not math).
 | `admonition` `Title` | an admonition with that title (class `admonition-<slug>`) |
 | `code`, `code-block`, `sourcecode`, `code-cell` `[lang]` | a `code` block; Sphinx's options (`linenos`, `emphasize-lines`, `caption`, ...) are accepted and ignored |
 | `math` | each blank-line-separated block a `code` block with class `math`; `:label:` makes it a target for `{eq}` |
-| `image` `uri` | a paragraph holding the image (`alt`, `width`, `height`, `align`, `target`) |
-| `figure` `uri` | a `figure`: the image, the first paragraph as `caption`, the rest as `legend` (`figclass`, `figwidth`, `align`) |
+| `image` `uri` | a paragraph holding the image (`alt`, `width`, `height`, `scale`, `align`, `target`); `width`, `height`, `scale` and `align` are checked as in [rst](rst.md#supported-restructuredtext) (`align`: left, center or right), and an invalid value keeps the directive as code and is reported |
+| `figure` `uri` | a `figure`: the image, the first paragraph as `caption`, the rest as `legend` (the image options, `figclass`, `figwidth`) |
 | `topic` / `sidebar` `Title` | a `topic` |
 | `rubric` `text` | a `rubric` |
 | `epigraph`, `highlights`, `pull-quote` | a quote classed by the name |
@@ -115,7 +115,7 @@ literal block of their source and reported.
 | `kbd`, `math` | a code span with class `kbd` / `math` |
 | `abbr` | `` `CSS (Cascading Style Sheets)` `` -> `<abbr title>` |
 | `guilabel`, `menuselection` | a `span` with that class |
-| `pep`, `rfc` | a link to the PEP / RFC |
+| `pep`, `rfc` | a link to the PEP / RFC, checked as rST's `:pep:` / `:rfc:` (`rst.roleLink`); an invalid number is an error and the role stays as text |
 | `ref`, `numref`, `eq`, `doc`, `download`, `term` | a cross-reference (see Syntax) |
 
 An unknown role is kept as its source text and reported.

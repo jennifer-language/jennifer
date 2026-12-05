@@ -1071,7 +1071,10 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
             def atx as AtxScan init scanAtx($t);
             if ($atx.ok) {
                 $st = prepare($st, $container, "heading");
-                $st = addNode($st, headingNode($atx.level, $atx.text, $st.line));
+                # Bind the node first: a `$st` read in an argument of the
+                # call assigned back to `$st` copies the whole parse state.
+                def hn as doctree.Node init headingNode($atx.level, $atx.text, $st.line);
+                $st = addNode($st, $hn);
                 return $st;
             }
         }
@@ -1112,7 +1115,8 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 if ($c0 == "=") {
                     $lvl = 1;
                 }
-                $st = addNode($st, headingNode($lvl, $text, $st.open[$leaf].line));
+                def sn as doctree.Node init headingNode($lvl, $text, $st.open[$leaf].line);
+                $st = addNode($st, $sn);
                 return $st;
             }
         }
@@ -1214,7 +1218,8 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 if ($st.open[$st.depth - 1].kind != "deflist") {
                     $st = pushBlock($st, newOB("deflist"));
                 }
-                $st = addNode($st, withInline("def_term", $term, $st.line - 1));
+                def tn as doctree.Node init withInline("def_term", $term, $st.line - 1);
+                $st = addNode($st, $tn);
                 $inList = true;
             } elseif ($inList) {
                 $st = closeTo($st, $container);

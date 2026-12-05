@@ -577,8 +577,8 @@ func roleNode(role as string, raw as list of string) {
             return gotScan(withChildren("superscript", [textOf($content)]), 0);
         }
         when "abbreviation", "ab", "abbr", "acronym", "ac" { return gotScan(abbrOf($content), 0); }
-        when "pep-reference", "pep" { return numberedLink("PEP", $content, 9999); }
-        when "rfc-reference", "rfc" { return numberedLink("RFC", $content, 99999); }
+        when "pep-reference", "pep" { return numberedLink("PEP", $content); }
+        when "rfc-reference", "rfc" { return numberedLink("RFC", $content); }
     }
     return badScan(0, "error", "Unknown interpreted text role \"" + $role + "\".");
 }
@@ -605,24 +605,55 @@ func abbrOf(content as string) {
 }
 
 # numberedLink is the :pep: / :rfc: role: a link to the numbered document.
-func numberedLink(kind as string, content as string, max as int) {
-    if (not regex.matches('^[0-9]{1,5}$', $content) or convert.toInt($content) > $max) {
-        return badScan(
-            0,
-            "error",
-            $kind + " number must be a number from 0 to {$max}; \"" + $content + "\" is invalid.");
+func numberedLink(kind as string, content as string) {
+    def problem as string init numberedProblem($kind, $content);
+    if ($problem != "") {
+        return badScan(0, "error", $problem);
     }
-    def num as int init convert.toInt($content);
-    def url as string init "https://datatracker.ietf.org/doc/html/rfc{$num}";
+    return gotScan(numberedTarget($kind, $content), 0);
+}
+
+# numberedProblem is why content is not a valid :pep: / :rfc: reference, in
+# docutils' words, or "" when it is. A PEP is 0 to 9999; an RFC is 1 to 99999
+# (docutils has no upper bound) and may name a section after a `#`
+# (`2822#section-3`), which must be non-empty and hold no whitespace.
+func numberedProblem(kind as string, content as string) {
     if ($kind == "PEP") {
-        def digits as string init "{$num}";
+        if (not regex.matches('^[0-9]{1,4}$', $content)) {
+            return "PEP number must be a number from 0 to 9999; \"" + $content + "\" is invalid.";
+        }
+        return "";
+    }
+    def m as regex.Match init regex.find('^([0-9]{1,5})(#\S+)?$', $content);
+    if ($m.start < 0 or convert.toInt($m.groups[0]) < 1) {
+        return "RFC number must be a number from 1 to 99999; \"" + $content + "\" is invalid.";
+    }
+    return "";
+}
+
+# numberedTarget is the link a valid :pep: / :rfc: reference makes: the text
+# "PEP 8" / "RFC 2822", an RFC's section kept as the URL's fragment.
+func numberedTarget(kind as string, content as string) {
+    if ($kind == "PEP") {
+        def pep as int init convert.toInt($content);
+        def digits as string init "{$pep}";
         def padded as string init $digits;
         if (len($digits) < 4) {
             $padded = strings.replicate("0", 4 - len($digits)) + $digits;
         }
-        $url = "https://peps.python.org/pep-" + $padded + "/";
+        return linkNode("https://peps.python.org/pep-" + $padded + "/", [textOf("PEP {$pep}")]);
     }
-    return gotScan(linkNode($url, [textOf($kind + " {$num}")]), 0);
+    def hash as int init strings.indexOf($content, "#");
+    def section as string init "";
+    def numText as string init $content;
+    if ($hash >= 0) {
+        $section = $content[$hash..];
+        $numText = $content[..$hash];
+    }
+    def num as int init convert.toInt($numText);
+    return linkNode(
+        "https://datatracker.ietf.org/doc/html/rfc{$num}" + $section,
+        [textOf("RFC {$num}")]);
 }
 
 # scanNameRef reads a `name_` / `name__` reference whose underscore is at p;

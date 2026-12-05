@@ -593,9 +593,48 @@ func rawDirective(lines as list of string, i as int, d as Directive) {
 
 # --- images and figures -------------------------------------------------
 
+# IMAGE_LENGTH is a docutils length: a decimal number and an optional unit
+# (`length_or_unitless`); IMAGE_WIDTH also takes a percentage.
+def const IMAGE_LENGTH as string init '^([0-9]+(\.[0-9]*)?|\.[0-9]+) *(em|ex|px|in|cm|mm|pt|pc)?$';
+def const IMAGE_WIDTH as string init '^([0-9]+(\.[0-9]*)?|\.[0-9]+) *(em|ex|px|in|cm|mm|pt|pc|%)?$';
+def const ALIGN_H as list of string init ["left", "center", "right"];
+def const ALIGN_V as list of string init ["top", "middle", "bottom"];
+
+# imageOptionProblem is what is wrong with an image's `width`, `height`,
+# `scale` or `align` option, checked as docutils checks them, or "" when
+# nothing is. `aligns` are the values `align` takes: left / center / right for
+# an image or figure, top / middle / bottom in a substitution definition.
+func imageOptionProblem(
+    directive as string,
+    options as map of string to string,
+    aligns as list of string) {
+    def prefix as string init "The \"" + $directive + "\" directive's ";
+    if (maps.has($options, "width") and not regex.matches(IMAGE_WIDTH, $options["width"])) {
+        return $prefix + ":width: must be a length or a percentage; \"" + $options["width"] +
+            "\" is invalid.";
+    }
+    if (maps.has($options, "height") and not regex.matches(IMAGE_LENGTH, $options["height"])) {
+        return $prefix + ":height: must be a length; \"" + $options["height"] + "\" is invalid.";
+    }
+    if (maps.has($options, "scale") and not regex.matches('^[0-9]{1,9} *%?$', $options["scale"])) {
+        return $prefix + ":scale: must be a non-negative whole percentage; \"" + $options["scale"] +
+            "\" is invalid.";
+    }
+    if (maps.has($options, "align") and
+        not lists.contains($aligns, strings.lower(strings.trim($options["align"])))) {
+        return $prefix + ":align: must be \"" + $aligns[0] + "\", \"" + $aligns[1] + "\" or \"" +
+            $aligns[2] + "\"; \"" + $options["align"] + "\" is invalid.";
+    }
+    return "";
+}
+
 func imageDirective(lines as list of string, i as int, d as Directive) {
     if ($d.arg == "") {
         return directiveError($lines, $i, $d, "The \"image\" directive needs a URI.");
+    }
+    def problem as string init imageOptionProblem("image", $d.options, ALIGN_H);
+    if ($problem != "") {
+        return directiveError($lines, $i, $d, $problem);
     }
     def img as doctree.Node init substImage(
         regex.replace('\s+', $d.arg, ""),
@@ -636,6 +675,10 @@ func imageOptions(d as Directive) {
 func figureDirective(lines as list of string, i as int, d as Directive, depth as int) {
     if ($d.arg == "") {
         return directiveError($lines, $i, $d, "The \"figure\" directive needs a URI.");
+    }
+    def problem as string init imageOptionProblem("figure", $d.options, ALIGN_H);
+    if ($problem != "") {
+        return directiveError($lines, $i, $d, $problem);
     }
     def img as doctree.Node init substImage(
         regex.replace('\s+', $d.arg, ""),

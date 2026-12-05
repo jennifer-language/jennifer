@@ -231,26 +231,19 @@ func scanGrid(g as Grid) {
     for (def c in 0..$right + 1) {
         $done[] = -1;
     }
-    def tops as list of int init [0];
-    def lefts as list of int init [0];
+    # Pending corners, smallest (top, left) first, in a binary min-heap of
+    # top * stride + left. A corner on the bottom border or the right edge
+    # starts no cell and is never queued, so a wide one-row table keeps one
+    # pending corner, not one per column.
+    def stride as int init $right + 1;
+    def pq as CornerHeap init CornerHeap{keys: [0], size: 1};
     def cells as list of GridCell init [];
-    while (len($tops) > 0) {
-        # Take the smallest corner; a table has few pending corners at a time.
-        def best as int init 0;
-        for (def k in 1..len($tops)) {
-            if ($tops[$k] < $tops[$best] or
-                ($tops[$k] == $tops[$best] and $lefts[$k] < $lefts[$best])) {
-                $best = $k;
-            }
-        }
-        def top as int init $tops[$best];
-        def left as int init $lefts[$best];
-        def lastK as int init len($tops) - 1;
-        $tops[$best] = $tops[$lastK];
-        $lefts[$best] = $lefts[$lastK];
-        $tops = $tops[..$lastK];
-        $lefts = $lefts[..$lastK];
-        if ($top == $bottom or $left == $right or $top <= $done[$left]) {
+    while ($pq.size > 0) {
+        def key as int init $pq.keys[0];
+        $pq = popCorner($pq);
+        def top as int init $key // $stride;
+        def left as int init $key % $stride;
+        if ($top <= $done[$left]) {
             continue;
         }
         def cs as CellScan init scanRight($g, $top, $left, $bottom, $right);
@@ -267,10 +260,12 @@ func scanGrid(g as Grid) {
         if (len($cells) > MAX_TABLE_CELLS) {
             rstLimit("table too large (over {MAX_TABLE_CELLS} cells)");
         }
-        $tops[] = $top;
-        $lefts[] = $cs.right;
-        $tops[] = $cs.bottom;
-        $lefts[] = $left;
+        if ($cs.right < $right) {
+            $pq = pushCorner($pq, $top * $stride + $cs.right);
+        }
+        if ($cs.bottom < $bottom) {
+            $pq = pushCorner($pq, $cs.bottom * $stride + $left);
+        }
     }
     for (def c in 0..$right) {
         if ($done[$c] != $bottom - 1) {
@@ -278,6 +273,62 @@ func scanGrid(g as Grid) {
         }
     }
     return $cells;
+}
+
+# CornerHeap is a binary min-heap of corner keys; `keys` past `size` are spare.
+def struct CornerHeap {
+    keys as list of int,
+    size as int
+};
+
+# pushCorner adds a key; call it as `$h = pushCorner($h, key);`.
+func pushCorner(h as CornerHeap, key as int) { # lint-disable: L205
+    if ($h.size < len($h.keys)) {
+        $h.keys[$h.size] = $key;
+    } else {
+        $h.keys[] = $key;
+    }
+    def k as int init $h.size;
+    $h.size = $h.size + 1;
+    while ($k > 0) {
+        def up as int init ($k - 1) // 2;
+        if ($h.keys[$up] <= $h.keys[$k]) {
+            break;
+        }
+        def t as int init $h.keys[$up];
+        $h.keys[$up] = $h.keys[$k];
+        $h.keys[$k] = $t;
+        $k = $up;
+    }
+    return $h;
+}
+
+# popCorner drops the smallest key (read it from keys[0] first); call it as
+# `$h = popCorner($h);`.
+func popCorner(h as CornerHeap) { # lint-disable: L205
+    $h.size = $h.size - 1;
+    $h.keys[0] = $h.keys[$h.size];
+    def k as int init 0;
+    def sinking as bool init true;
+    while ($sinking) {
+        def small as int init $k;
+        def a as int init 2 * $k + 1;
+        if ($a < $h.size and $h.keys[$a] < $h.keys[$small]) {
+            $small = $a;
+        }
+        if ($a + 1 < $h.size and $h.keys[$a + 1] < $h.keys[$small]) {
+            $small = $a + 1;
+        }
+        if ($small == $k) {
+            $sinking = false;
+        } else {
+            def t as int init $h.keys[$small];
+            $h.keys[$small] = $h.keys[$k];
+            $h.keys[$k] = $t;
+            $k = $small;
+        }
+    }
+    return $h;
 }
 
 func noCell() {

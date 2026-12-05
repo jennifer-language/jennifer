@@ -60,7 +60,9 @@ def struct IS {
     cs as list of string,
     toks as list of Tok,
     ds as list of int,
-    alive as list of bool,
+    nxt as list of int,
+    prv as list of int,
+    at as int,
     brackets as list of Bracket,
     nbr as int,
     line as int
@@ -398,20 +400,83 @@ func emphasisNode(ch as string, count as int) {
     }
 }
 
+# The delimiter stack keeps its retired entries in place and skips them with
+# two find links per entry, like a union-find: `nxt[k]` is k while entry k is
+# alive, else a lower bound of the next alive entry above it (len(ds) when
+# there is none yet); `prv[k]` likewise points down (-1 below the first).
+# Following a link halves the path behind it, so no retired entry is walked
+# more than a few times and processEmphasis stays near-linear where rewalking
+# and reclearing retired entries was quadratic in nested runs.
+
+# nextAliveIn is the first alive delimiter at or after k (len(ds) if none),
+# left in `$sc.at`; it shortens the links it follows, so call it as
+# `$sc = nextAliveIn($sc, k);`.
+func nextAliveIn(sc as IS, k as int) { # lint-disable: L205
+    def n as int init len($sc.ds);
+    def r as int init $k;
+    while ($r < $n and $sc.nxt[$r] != $r) {
+        def up as int init $sc.nxt[$r];
+        if ($up < $n) {
+            $sc.nxt[$r] = $sc.nxt[$up];
+            $r = $sc.nxt[$r];
+        } else {
+            $r = $up;
+        }
+    }
+    $sc.at = $r;
+    return $sc;
+}
+
+# prevAliveIn is the last alive delimiter at or before k (-1 if none), left in
+# `$sc.at`; call it as `$sc = prevAliveIn($sc, k);`.
+func prevAliveIn(sc as IS, k as int) { # lint-disable: L205
+    def r as int init $k;
+    while ($r >= 0 and $sc.prv[$r] != $r) {
+        def down as int init $sc.prv[$r];
+        if ($down >= 0) {
+            $sc.prv[$r] = $sc.prv[$down];
+            $r = $sc.prv[$r];
+        } else {
+            $r = $down;
+        }
+    }
+    $sc.at = $r;
+    return $sc;
+}
+
+# retire takes delimiter k off the stack; call it as `$sc = retire($sc, k);`.
+func retire(sc as IS, k as int) { # lint-disable: L205
+    $sc.nxt[$k] = $k + 1;
+    $sc.prv[$k] = $k - 1;
+    return $sc;
+}
+
+# retireFrom takes every alive delimiter from k up off the stack, visiting
+# only the alive ones.
+func retireFrom(sc as IS, k as int) { # lint-disable: L205
+    $sc = nextAliveIn($sc, $k);
+    while ($sc.at < len($sc.ds)) {
+        def m as int init $sc.at;
+        $sc = retire($sc, $m);
+        $sc = nextAliveIn($sc, $m + 1);
+    }
+    return $sc;
+}
+
 # processEmphasis pairs the delimiter runs above `bottom` on the delimiter
 # stack (CommonMark's process_emphasis), recording each pair as an open tag on
-# the opener and a close on the closer, then retires them all.
+# the opener and a close on the closer, then retires them all. Only alive
+# entries are visited (see nextAliveIn), so a run of nested pairs costs time
+# linear in its length.
 func processEmphasis(sc as IS, bottom as int) { # lint-disable: L205
     def floors as map of string to int init {};
-    def cur as int init $bottom;
+    $sc = nextAliveIn($sc, $bottom);
+    def cur as int init $sc.at;
     while ($cur < len($sc.ds)) {
-        if (not $sc.alive[$cur]) {
-            $cur = $cur + 1;
-            continue;
-        }
         def ct as int init $sc.ds[$cur];
         if (not $sc.toks[$ct].canClose) {
-            $cur = $cur + 1;
+            $sc = nextAliveIn($sc, $cur + 1);
+            $cur = $sc.at;
             continue;
         }
         def ch as string init $sc.toks[$ct].ch;
@@ -421,27 +486,28 @@ func processEmphasis(sc as IS, bottom as int) { # lint-disable: L205
             $floor = $floors[$key];
         }
         def found as int init -1;
-        def j as int init $cur - 1;
+        $sc = prevAliveIn($sc, $cur - 1);
+        def j as int init $sc.at;
         while ($j >= $floor) {
-            if ($sc.alive[$j]) {
-                def ot as int init $sc.ds[$j];
-                if ($sc.toks[$ot].ch == $ch and $sc.toks[$ot].canOpen and
-                    compatible($sc.toks[$ot], $sc.toks[$ct])) {
-                    if (($ch != "^" and $ch != "~") or $sc.toks[$ot].len0 == 2 or
-                        not spanHasSpace($sc.toks, $ot, $ct)) {
-                        $found = $j;
-                        break;
-                    }
+            def ot as int init $sc.ds[$j];
+            if ($sc.toks[$ot].ch == $ch and $sc.toks[$ot].canOpen and
+                compatible($sc.toks[$ot], $sc.toks[$ct])) {
+                if (($ch != "^" and $ch != "~") or $sc.toks[$ot].len0 == 2 or
+                    not spanHasSpace($sc.toks, $ot, $ct)) {
+                    $found = $j;
+                    break;
                 }
             }
-            $j = $j - 1;
+            $sc = prevAliveIn($sc, $j - 1);
+            $j = $sc.at;
         }
         if ($found < 0) {
             $floors[$key] = $cur;
             if (not $sc.toks[$ct].canOpen) {
-                $sc.alive[$cur] = false;
+                $sc = retire($sc, $cur);
             }
-            $cur = $cur + 1;
+            $sc = nextAliveIn($sc, $cur + 1);
+            $cur = $sc.at;
             continue;
         }
         def ot2 as int init $sc.ds[$found];
@@ -458,23 +524,25 @@ func processEmphasis(sc as IS, bottom as int) { # lint-disable: L205
         # each in front would copy the list per match, quadratic in a long run.
         $sc.toks[$ot2].opens[] = $tag;
         $sc.toks[$ct].closes = $sc.toks[$ct].closes + 1;
-        for (def m in $found + 1..$cur) {
-            $sc.alive[$m] = false;
+        # Retire the alive delimiters between the pair (each dies once).
+        $sc = nextAliveIn($sc, $found + 1);
+        while ($sc.at < $cur) {
+            def m as int init $sc.at;
+            $sc = retire($sc, $m);
+            $sc = nextAliveIn($sc, $m + 1);
         }
         $sc.toks[$ot2].remain = $sc.toks[$ot2].remain - $count;
         $sc.toks[$ct].remain = $sc.toks[$ct].remain - $count;
         if ($sc.toks[$ot2].remain == 0) {
-            $sc.alive[$found] = false;
+            $sc = retire($sc, $found);
         }
         if ($sc.toks[$ct].remain == 0) {
-            $sc.alive[$cur] = false;
-            $cur = $cur + 1;
+            $sc = retire($sc, $cur);
+            $sc = nextAliveIn($sc, $cur + 1);
+            $cur = $sc.at;
         }
     }
-    for (def m in $bottom..len($sc.ds)) {
-        $sc.alive[$m] = false;
-    }
-    return $sc;
+    return retireFrom($sc, $bottom);
 }
 
 # --- the scan -----------------------------------------------------------
@@ -640,8 +708,9 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             def dt as Tok init delimTok($c, $e - $i, $before, $after);
             $sc.toks[] = $dt;
             if ($dt.canOpen or $dt.canClose) {
+                $sc.nxt[] = len($sc.ds);
+                $sc.prv[] = len($sc.ds);
                 $sc.ds[] = len($sc.toks) - 1;
-                $sc.alive[] = true;
             } else {
                 $sc.toks[len($sc.toks) - 1] = textTok(strings.join($cs[$i..$e], ""));
             }
@@ -701,9 +770,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
                     for (def q in $br.tok + 1..len($sc.toks)) {
                         $sc.toks[$q] = textTok("");
                     }
-                    for (def q in $br.dsLen..len($sc.ds)) {
-                        $sc.alive[$q] = false;
-                    }
+                    $sc = retireFrom($sc, $br.dsLen);
                     $i = $i + 1;
                     $buf = $i;
                     continue;
@@ -922,19 +989,19 @@ func rawHtmlEnd(s as string, win as string, i as int) {
 func buildInline(toks as list of Tok) {
     def stk as list of doctree.Node init [nodeOf("root")];
     def d as int init 1;
+    # Adjacent text for the stack top collects in `pend` and becomes one text
+    # node when anything else comes: joined once, not grown with `+` per piece.
+    def pend as list of string init [];
     for (def t in $toks) {
         if ($t.kind == "text") {
-            # Appended in place on the stack top; adjacent text merges.
-            if ($t.text == "") {
-                continue;
-            }
-            def lt as int init len($stk[$d - 1].children) - 1;
-            if ($lt >= 0 and $stk[$d - 1].children[$lt].kind == "text") {
-                $stk[$d - 1].children[$lt].text = $stk[$d - 1].children[$lt].text + $t.text;
-            } else {
-                $stk[$d - 1].children[] = textNode($t.text);
+            if ($t.text != "") {
+                $pend[] = $t.text;
             }
             continue;
+        }
+        if (len($pend) > 0) {
+            $stk = flushText($stk, $d, $pend);
+            $pend = [];
         }
         if ($t.kind == "node") {
             $stk[$d - 1].children[] = $t.node;
@@ -957,18 +1024,16 @@ func buildInline(toks as list of Tok) {
             $stk[$d - 1].children[] = $done;
         }
         if ($t.kind == "delim" and $t.remain > 0) {
-            def rt as string init strings.replicate($t.ch, $t.remain);
-            def lr as int init len($stk[$d - 1].children) - 1;
-            if ($lr >= 0 and $stk[$d - 1].children[$lr].kind == "text") {
-                $stk[$d - 1].children[$lr].text = $stk[$d - 1].children[$lr].text + $rt;
-            } else {
-                $stk[$d - 1].children[] = textNode($rt);
-            }
+            $pend[] = strings.replicate($t.ch, $t.remain);
         }
         # A delimiter's opens are innermost first, so the outermost is pushed first.
         def pushes as list of doctree.Node init $t.opens;
         if ($t.kind == "open") {
             $pushes = [$t.node];
+        }
+        if (len($pushes) > 0 and len($pend) > 0) {
+            $stk = flushText($stk, $d, $pend);
+            $pend = [];
         }
         for (def pq in 0..len($pushes)) {
             def o as doctree.Node init $pushes[len($pushes) - 1 - $pq];
@@ -983,5 +1048,22 @@ func buildInline(toks as list of Tok) {
             $d = $d + 1;
         }
     }
+    if (len($pend) > 0) {
+        $stk = flushText($stk, $d, $pend);
+    }
     return $stk[0].children;
+}
+
+# flushText appends the pending text pieces to the children of stack level
+# d - 1 as one text node, merged into a text node already last there. Call it
+# as `$stk = flushText($stk, d, pend);`.
+func flushText(stk as list of doctree.Node, d as int, pend as list of string) { # lint-disable: L205
+    def joined as string init strings.join($pend, "");
+    def lt as int init len($stk[$d - 1].children) - 1;
+    if ($lt >= 0 and $stk[$d - 1].children[$lt].kind == "text") {
+        $stk[$d - 1].children[$lt].text = $stk[$d - 1].children[$lt].text + $joined;
+    } else {
+        $stk[$d - 1].children[] = textNode($joined);
+    }
+    return $stk;
 }

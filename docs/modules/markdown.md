@@ -45,11 +45,11 @@ Authoring (build Markdown text - the inverse):
 | Call                         | Returns  | Notes                                                     |
 | ---------------------------- | -------- | --------------------------------------------------------- |
 | `markdown.header(level, s)`  | `string` | ATX heading; `level` is `"h1"`..`"h6"` (throws otherwise). |
-| `markdown.style(kind, s)`    | `string` | Inline emphasis; `kind` is `"bold"` / `"italic"` / `"code"`. |
-| `markdown.link(text, url)`   | `string` | `[text](url)`.                                            |
-| `markdown.bullets(items)`    | `string` | Unordered list, one `- item` per line.                    |
-| `markdown.numbered(items)`   | `string` | Ordered list, `1. item` upward.                           |
-| `markdown.codeBlock(text)`   | `string` | Fenced code block around verbatim text.                   |
+| `markdown.style(kind, s)`    | `string` | Inline emphasis; `kind` is `"bold"` / `"italic"` / `"code"`. A code span's backtick run is longer than any in `s` (padded with a space where needed), a line break in it becomes a space, and an empty one throws. |
+| `markdown.link(text, url)`   | `string` | `[text](<url>)`: `\`, `[` and `]` in the text are escaped and a line break becomes a space; `\`, `<` and `>` in the URL are escaped, and a line break in it throws. |
+| `markdown.bullets(items)`    | `string` | Unordered list, one `- item` per item; an item's later lines are indented under it. |
+| `markdown.numbered(items)`   | `string` | Ordered list, `1. item` upward; an item's later lines are indented under it. |
+| `markdown.codeBlock(text)`   | `string` | Fenced code block around verbatim text; the fence is a backtick run longer than any in the text (at least three). |
 | `markdown.table(headings, aligns, rows)` | `string` | GFM table from column headings, per-column alignment, and rows. |
 | `markdown.tablePretty(md)`   | `string` | Reformat every table's source columns to line up; other lines untouched. |
 
@@ -240,10 +240,15 @@ io.printf("%s\n", $doc);                  # Markdown source
 io.printf("%s\n", markdown.toHtml($doc)); # ... or rendered
 ```
 
-The text is inserted literally: a caller passing Markdown metacharacters
-(a `*` or `` ` `` inside a heading, say) is responsible for escaping them.
+Text is inserted as Markdown, so a `*` in a heading or a list item still
+emphasises; escape such characters yourself when they are data. Each helper
+keeps its own structure whole whatever the text holds, so its output reads back
+through `toHtml` as written: a code fence or span is longer than any backtick run
+inside it, a link's text cannot close the link early and its URL may hold spaces
+and parentheses, and a list item's later lines stay in the item.
 `header` throws a catchable `value` error on a level outside `"h1"`..`"h6"`,
-and `style` on a `kind` other than `"bold"` / `"italic"` / `"code"`.
+`style` on a `kind` other than `"bold"` / `"italic"` / `"code"` or an empty code
+span, and `link` on a URL holding a line break.
 
 ### Tables
 

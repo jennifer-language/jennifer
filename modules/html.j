@@ -26,6 +26,7 @@ use lists;
 use convert;
 use regex;
 use encoding;
+use maps;
 
 /**
  * The kind of an HTML node: `Element` (a tag with attributes and children),
@@ -200,6 +201,10 @@ func validName(s as string) {
 # validName; this is the backstop for a Node / Attr built as a struct literal or
 # read by `parse` (which keeps names such as Vue's `@click`).
 def const RENDER_NAME as string init "^[^\\s\"'<>/=\\x00-\\x1f\\x7f]+$";
+
+# NAME_CHAR_BAD is one character RENDER_NAME refuses; parse turns each into
+# U+FFFD in a tag name, so every tree it returns renders.
+def const NAME_CHAR_BAD as string init "[\\s\"'<>/=\\x00-\\x1f\\x7f]";
 
 # SHOWN_NAME caps how much of a refused name an error message repeats.
 def const SHOWN_NAME as int init 64;
@@ -511,6 +516,8 @@ func charAt(src as string, i as int) {
 # of the document). `lit` starts with "<"; each "<" from `from` on is a
 # candidate, and the text there is lowercased to compare (a character that
 # lowercases to more than one is never a match, as when compared one by one).
+# The match must be followed by a space, `/` or `>`, so `</scripts>` is body
+# text, as is a `</script` at the very end of input.
 # Returns the rune index of the match, or len(src) if there is none.
 func findLitCI(src as string, from as int, lit as string) {
     def ls as string init strings.lower($lit);
@@ -522,12 +529,18 @@ func findLitCI(src as string, from as int, lit as string) {
         if ($at < 0 or $at + $m > $n) {
             return $n;
         }
-        if (strings.lower($src[$at..$at + $m]) == $ls) {
+        if ($at + $m < $n and strings.lower($src[$at..$at + $m]) == $ls and
+            endsRawTag(charAt($src, $at + $m))) {
             return $at;
         }
         $i = $at + 1;
     }
     return $n;
+}
+
+# endsRawTag reports whether ch may follow `</script` / `</style` in an end tag.
+func endsRawTag(ch as string) {
+    return isSpace($ch) or $ch == "\u000C" or $ch == "/" or $ch == ">";
 }
 
 func isVoidTag(tag as string) {
@@ -562,8 +575,353 @@ export func unescape(s as string) as string {
     return $out;
 }
 
-func failParse(msg as string) {
-    throw Error{kind: "html", message: "html: " + $msg};
+# ENTITIES are the named character references parse decodes: the markup ones,
+# all of Latin-1, and the common typographic, Greek and maths names of HTML 4.
+# Code points rather than characters, so the table reads the same in any font.
+def const ENTITIES as map of string to int init {
+    "amp": 38,
+    "lt": 60,
+    "gt": 62,
+    "quot": 34,
+    "apos": 39,
+    "nbsp": 160,
+    "iexcl": 161,
+    "cent": 162,
+    "pound": 163,
+    "curren": 164,
+    "yen": 165,
+    "brvbar": 166,
+    "sect": 167,
+    "uml": 168,
+    "copy": 169,
+    "ordf": 170,
+    "laquo": 171,
+    "not": 172,
+    "shy": 173,
+    "reg": 174,
+    "macr": 175,
+    "deg": 176,
+    "plusmn": 177,
+    "sup2": 178,
+    "sup3": 179,
+    "acute": 180,
+    "micro": 181,
+    "para": 182,
+    "middot": 183,
+    "cedil": 184,
+    "sup1": 185,
+    "ordm": 186,
+    "raquo": 187,
+    "frac14": 188,
+    "frac12": 189,
+    "frac34": 190,
+    "iquest": 191,
+    "Agrave": 192,
+    "Aacute": 193,
+    "Acirc": 194,
+    "Atilde": 195,
+    "Auml": 196,
+    "Aring": 197,
+    "AElig": 198,
+    "Ccedil": 199,
+    "Egrave": 200,
+    "Eacute": 201,
+    "Ecirc": 202,
+    "Euml": 203,
+    "Igrave": 204,
+    "Iacute": 205,
+    "Icirc": 206,
+    "Iuml": 207,
+    "ETH": 208,
+    "Ntilde": 209,
+    "Ograve": 210,
+    "Oacute": 211,
+    "Ocirc": 212,
+    "Otilde": 213,
+    "Ouml": 214,
+    "times": 215,
+    "Oslash": 216,
+    "Ugrave": 217,
+    "Uacute": 218,
+    "Ucirc": 219,
+    "Uuml": 220,
+    "Yacute": 221,
+    "THORN": 222,
+    "szlig": 223,
+    "agrave": 224,
+    "aacute": 225,
+    "acirc": 226,
+    "atilde": 227,
+    "auml": 228,
+    "aring": 229,
+    "aelig": 230,
+    "ccedil": 231,
+    "egrave": 232,
+    "eacute": 233,
+    "ecirc": 234,
+    "euml": 235,
+    "igrave": 236,
+    "iacute": 237,
+    "icirc": 238,
+    "iuml": 239,
+    "eth": 240,
+    "ntilde": 241,
+    "ograve": 242,
+    "oacute": 243,
+    "ocirc": 244,
+    "otilde": 245,
+    "ouml": 246,
+    "divide": 247,
+    "oslash": 248,
+    "ugrave": 249,
+    "uacute": 250,
+    "ucirc": 251,
+    "uuml": 252,
+    "yacute": 253,
+    "thorn": 254,
+    "yuml": 255,
+    "OElig": 338,
+    "oelig": 339,
+    "Scaron": 352,
+    "scaron": 353,
+    "Yuml": 376,
+    "fnof": 402,
+    "circ": 710,
+    "tilde": 732,
+    "Alpha": 913,
+    "Beta": 914,
+    "Gamma": 915,
+    "Delta": 916,
+    "Epsilon": 917,
+    "Zeta": 918,
+    "Eta": 919,
+    "Theta": 920,
+    "Iota": 921,
+    "Kappa": 922,
+    "Lambda": 923,
+    "Mu": 924,
+    "Nu": 925,
+    "Xi": 926,
+    "Omicron": 927,
+    "Pi": 928,
+    "Rho": 929,
+    "Sigma": 931,
+    "Tau": 932,
+    "Upsilon": 933,
+    "Phi": 934,
+    "Chi": 935,
+    "Psi": 936,
+    "Omega": 937,
+    "alpha": 945,
+    "beta": 946,
+    "gamma": 947,
+    "delta": 948,
+    "epsilon": 949,
+    "zeta": 950,
+    "eta": 951,
+    "theta": 952,
+    "iota": 953,
+    "kappa": 954,
+    "lambda": 955,
+    "mu": 956,
+    "nu": 957,
+    "xi": 958,
+    "omicron": 959,
+    "pi": 960,
+    "rho": 961,
+    "sigmaf": 962,
+    "sigma": 963,
+    "tau": 964,
+    "upsilon": 965,
+    "phi": 966,
+    "chi": 967,
+    "psi": 968,
+    "omega": 969,
+    "ensp": 8194,
+    "emsp": 8195,
+    "thinsp": 8201,
+    "zwnj": 8204,
+    "zwj": 8205,
+    "lrm": 8206,
+    "rlm": 8207,
+    "ndash": 8211,
+    "mdash": 8212,
+    "lsquo": 8216,
+    "rsquo": 8217,
+    "sbquo": 8218,
+    "ldquo": 8220,
+    "rdquo": 8221,
+    "bdquo": 8222,
+    "dagger": 8224,
+    "Dagger": 8225,
+    "bull": 8226,
+    "hellip": 8230,
+    "permil": 8240,
+    "prime": 8242,
+    "Prime": 8243,
+    "lsaquo": 8249,
+    "rsaquo": 8250,
+    "oline": 8254,
+    "frasl": 8260,
+    "euro": 8364,
+    "trade": 8482,
+    "larr": 8592,
+    "uarr": 8593,
+    "rarr": 8594,
+    "darr": 8595,
+    "harr": 8596,
+    "part": 8706,
+    "nabla": 8711,
+    "isin": 8712,
+    "prod": 8719,
+    "sum": 8721,
+    "minus": 8722,
+    "radic": 8730,
+    "infin": 8734,
+    "cap": 8745,
+    "cup": 8746,
+    "int": 8747,
+    "asymp": 8776,
+    "ne": 8800,
+    "equiv": 8801,
+    "le": 8804,
+    "ge": 8805
+};
+
+# C1_REMAP is how the HTML tokenizer reads a numeric reference in 0x80 to 0x9F:
+# as the windows-1252 character of that byte (`&#150;` is U+2013).
+def const C1_REMAP as map of int to int init {
+    128: 8364,
+    130: 8218,
+    131: 402,
+    132: 8222,
+    133: 8230,
+    134: 8224,
+    135: 8225,
+    136: 710,
+    137: 8240,
+    138: 352,
+    139: 8249,
+    140: 338,
+    142: 381,
+    145: 8216,
+    146: 8217,
+    147: 8220,
+    148: 8221,
+    149: 8226,
+    150: 8211,
+    151: 8212,
+    152: 732,
+    153: 8482,
+    154: 353,
+    155: 8250,
+    156: 339,
+    158: 382,
+    159: 376
+};
+
+# REF_WINDOW is how far past an `&` decodeRefs looks for a reference: longer
+# than any ENTITIES name; a longer digit run is followed by hand.
+def const REF_WINDOW as int init 40;
+def const CHAR_REF as string init '^&(?:#([0-9]+);?|#[xX]([0-9A-Fa-f]+);?|([A-Za-z][A-Za-z0-9]*);)';
+
+# decodeRefs decodes the character references in parsed text or an attribute
+# value the way the HTML tokenizer reads the common ones. A numeric reference
+# (`&#233;`, `&#xE9;`, the `;` optional) becomes its character: 0, a surrogate
+# or a value past U+10FFFF becomes U+FFFD, and 0x80 to 0x9F map through
+# C1_REMAP. A named reference is decoded when ENTITIES has the name and the `;`
+# is written. Anything else, an unknown name included, stays as written:
+# nothing is refused. One left-to-right pass, so `&amp;lt;` yields `&lt;`.
+func decodeRefs(s as string) {
+    def at as int init strings.indexOf($s, "&");
+    if ($at < 0) {
+        return $s;
+    }
+    def n as int init len($s);
+    def parts as list of string init [];
+    def pos as int init 0;
+    while ($at >= 0) {
+        $parts[] = $s[$pos..$at];
+        def stop as int init $at + REF_WINDOW;
+        if ($stop > $n) {
+            $stop = $n;
+        }
+        def m as regex.Match init regex.find(CHAR_REF, $s[$at..$stop]);
+        $pos = $at + 1;
+        if ($m.start < 0) {
+            $parts[] = "&";
+        } elseif (len($m.groups[2]) > 0) {
+            if (maps.has(ENTITIES, $m.groups[2])) {
+                $parts[] = convert.fromCodepoint(ENTITIES[$m.groups[2]]);
+                $pos = $at + $m.end;
+            } else {
+                $parts[] = "&";
+            }
+        } else {
+            def digits as string init $m.groups[0];
+            def radix as int init 10;
+            if (len($digits) == 0) {
+                $digits = $m.groups[1];
+                $radix = 16;
+            }
+            $pos = $at + $m.end;
+            if ($at + $m.end == $stop and $stop < $n) {
+                # The digit run fills the window: read the rest of it.
+                def more as int init $stop;
+                while ($more < $n and isRefDigit(charAt($s, $more), $radix)) {
+                    $more = $more + 1;
+                }
+                $digits = $digits + $s[$stop..$more];
+                $pos = $more;
+                if ($more < $n and charAt($s, $more) == ";") {
+                    $pos = $more + 1;
+                }
+            }
+            $parts[] = convert.fromCodepoint(refCodepoint($digits, $radix));
+        }
+        $at = strings.indexOf($s, "&", $pos);
+    }
+    $parts[] = $s[$pos..];
+    return strings.join($parts, "");
+}
+
+# isRefDigit reports whether ch is a digit of a numeric reference in radix.
+func isRefDigit(ch as string, radix as int) {
+    if ($radix == 16) {
+        return regex.matches('^[0-9A-Fa-f]$', $ch);
+    }
+    return regex.matches('^[0-9]$', $ch);
+}
+
+# refCodepoint is the character a numeric reference's digits stand for, with
+# the tokenizer's replacements (see decodeRefs).
+func refCodepoint(digits as string, radix as int) {
+    def sig as string init regex.replace('^0+', $digits, "");
+    if (len($sig) == 0) {
+        return 65533;
+    }
+    if (len($sig) > 8) {
+        return 65533;
+    }
+    def cp as int init convert.toInt($sig, $radix);
+    if ($cp > 1114111 or ($cp >= 55296 and $cp <= 57343)) {
+        return 65533;
+    }
+    if (maps.has(C1_REMAP, $cp)) {
+        return C1_REMAP[$cp];
+    }
+    return $cp;
+}
+
+# parsedTag is a tag name as parse keeps it: lowercased, and every character
+# render would refuse (a quote, `<`, `=`, a control character) replaced by
+# U+FFFD, as the HTML tokenizer does with a NUL there.
+func parsedTag(name as string) {
+    def low as string init strings.lower($name);
+    if (regex.matches(RENDER_NAME, $low)) {
+        return $low;
+    }
+    return regex.replace(NAME_CHAR_BAD, $low, "\uFFFD");
 }
 
 # readStartTag reads a start tag of src from i (the char after "<"; n is
@@ -576,7 +934,7 @@ func readStartTag(src as string, i as int, n as int) {
         charAt($src, $j) == "/")) {
         $j = $j + 1;
     }
-    def tag as string init strings.lower($src[$i..$j]);
+    def tag as string init parsedTag($src[$i..$j]);
     def attrs as list of Attr init [];
     def selfClose as bool init false;
     def done as bool init false;
@@ -622,7 +980,7 @@ func readStartTag(src as string, i as int, n as int) {
                     while ($j < $n and charAt($src, $j) != $q) {
                         $j = $j + 1;
                     }
-                    $avalue = unescape($src[$vs..$j]);
+                    $avalue = decodeRefs($src[$vs..$j]);
                     if ($j < $n) {
                         $j = $j + 1;
                     }
@@ -631,13 +989,13 @@ func readStartTag(src as string, i as int, n as int) {
                     while ($j < $n and not (isSpace(charAt($src, $j)) or charAt($src, $j) == ">")) {
                         $j = $j + 1;
                     }
-                    $avalue = unescape($src[$vs2..$j]);
+                    $avalue = decodeRefs($src[$vs2..$j]);
                 }
             }
-            # A quote or `<` in a name is always a parse error (HTML), and render
-            # would refuse the name, so such an attribute is dropped.
-            if (len($aname) > 0 and not strings.contains($aname, '"') and
-                not strings.contains($aname, "'") and not strings.contains($aname, "<")) {
+            # A name render would refuse (a quote, `<`, a control character) is
+            # dropped with its value: a quote or `<` there is always an HTML
+            # parse error.
+            if (len($aname) > 0 and regex.matches(RENDER_NAME, $aname)) {
                 $attrs[] = Attr{name: $aname, value: $avalue, boolean: $isBool};
             }
         }
@@ -666,11 +1024,14 @@ func quickStartTag(seg as string, next as int) {
             $selfClose = true;
         }
         def g as list of string init $m.groups;
-        $attrs[] = Attr{
-            name: strings.lower($g[0]),
-            value: unescape($g[2] + $g[3] + $g[4]),
-            boolean: len($g[1]) == 0
-        };
+        def aname as string init strings.lower($g[0]);
+        if (regex.matches(RENDER_NAME, $aname)) {
+            $attrs[] = Attr{
+                name: $aname,
+                value: decodeRefs($g[2] + $g[3] + $g[4]),
+                boolean: len($g[1]) == 0
+            };
+        }
         $pos = $m.end;
     }
     def tailGap as string init $rest[$pos..];
@@ -680,7 +1041,7 @@ func quickStartTag(seg as string, next as int) {
     if (strings.contains($tailGap, "/")) {
         $selfClose = true;
     }
-    return ScanTag{tag: strings.lower($head.text), attrs: $attrs, selfClose: $selfClose, i: $next};
+    return ScanTag{tag: parsedTag($head.text), attrs: $attrs, selfClose: $selfClose, i: $next};
 }
 
 /**
@@ -689,6 +1050,13 @@ func quickStartTag(seg as string, next as int) {
  * `.children` / `get` / `findAll`, and re-serialize any node with `render`.
  * Tolerant of real-world HTML (void / self-closing tags, unquoted attributes,
  * mismatched nesting, comments, DOCTYPE, `script` / `style` raw text).
+ * Character references in text and attribute values are decoded: numeric ones,
+ * and the named ones of Latin-1, the markup set and the common typographic,
+ * Greek and maths names (with their `;`); an unknown one stays as written. So
+ * `render(parse(x))` keeps the document's text but writes a character such as
+ * U+00A0 itself, not as `&nbsp;`. A tag name character render would refuse
+ * becomes U+FFFD and an attribute with such a name is dropped, so the tree
+ * always renders.
  * @param src {string} the HTML source
  * @return {Node} the `#root` element containing the parsed top-level nodes
  * @throws {Error} kind "limit" if the document exceeds the depth or node budget
@@ -732,22 +1100,38 @@ export func parse(src as string) as Node {
             $c2 = charAt($src, $i + 1);
         }
         if ($c2 == "!" and $i + 3 < $n and $src[$i + 2..$i + 4] == "--") {
-            $i = findLit($src, $n, $i + 4, "-->");
-            if ($i < $n) {
-                $i = $i + 3;
+            # `<!-->` and `<!--->` are empty comments; any other runs to `-->`
+            # or `--!>`, whichever comes first, or to the end of input.
+            if ($i + 4 < $n and charAt($src, $i + 4) == ">") {
+                $i = $i + 5;
+            } elseif ($i + 5 < $n and $src[$i + 4..$i + 6] == "->") {
+                $i = $i + 6;
+            } else {
+                def endA as int init findLit($src, $n, $i + 4, "-->");
+                def endB as int init findLit($src, $n, $i + 4, "--!>");
+                if ($endA <= $endB) {
+                    $i = $endA + 3;
+                } else {
+                    $i = $endB + 4;
+                }
+                if ($i > $n) {
+                    $i = $n;
+                }
             }
         } elseif ($c2 == "!") {
             $i = findLit($src, $n, $i + 2, ">");
             if ($i < $n) {
                 $i = $i + 1;
             }
-        } elseif ($c2 == "/") {
-            # An end tag runs to the next ">" (or the end of input).
+        } elseif ($c2 == "/" and $i + 2 < $n) {
+            # `</` then a letter is an end tag: its name runs to a space, `/`
+            # or `>`, and the tag to the next ">" (or the end of input). `</>`
+            # and `</` then anything else (a bogus comment) close nothing.
             def gEnd as int init findLit($src, $n, $i + 2, ">");
-            def et as ScanEnd init ScanEnd{
-                tag: strings.lower(strings.trim($src[$i + 2..$gEnd])),
-                i: $gEnd
-            };
+            def et as ScanEnd init ScanEnd{tag: "", i: $gEnd};
+            if (regex.matches('^[A-Za-z]$', charAt($src, $i + 2))) {
+                $et.tag = parsedTag(regex.find('^[^ \t\n\r\x0c/]*', $src[$i + 2..$gEnd]).text);
+            }
             if ($gEnd < $n) {
                 $et.i = $gEnd + 1;
             }
@@ -757,11 +1141,7 @@ export func parse(src as string) as Node {
             # closed too, and an end tag with no open match is ignored. #root
             # (index 0) is never closed by a name.
             def target as int init -1;
-            if ($et.tag == "") {
-                if ($sp > 1) {
-                    $target = $sp - 1;
-                }
-            } else {
+            if ($et.tag != "") {
                 def k as int init $sp - 1;
                 while ($k >= 1) {
                     if ($tagStack[$k] == $et.tag) {
@@ -888,7 +1268,7 @@ export func parse(src as string) as Node {
                     tag: "",
                     attrs: [],
                     children: [],
-                    text: unescape($content)
+                    text: decodeRefs($content)
                 };
                 if ($outLen < len($output)) {
                     $output[$outLen] = $tnode;
@@ -957,7 +1337,11 @@ export func hasAttr(node as Node, name as string) as bool {
     return false;
 }
 
-# parseSteps splits an XPath-ish selector ("body/ul/li[2]") into steps.
+# parseSteps splits an XPath-ish selector ("body/ul/li[2]") into steps. Spaces
+# around a step are ignored; an index must be written `[k]` with k a decimal
+# integer of 1 or more and nothing else between the brackets (no sign, no
+# spaces), and any other `[` / `]` in a step is an error, so a typo cannot widen
+# the match to every child.
 func parseSteps(selector as string) {
     def steps as list of Step init [];
     for (def raw in strings.split($selector, "/")) {
@@ -965,15 +1349,17 @@ func parseSteps(selector as string) {
         if (len($s) > 0) {
             def name as string init $s;
             def idx as int init 0;
-            def lb as int init strings.indexOf($s, "[");
-            if ($lb >= 0 and strings.endsWith($s, "]")) {
-                $name = $s[..$lb];
-                def inner as string init $s[$lb + 1..len($s) - 1];
-                try {
-                    $idx = convert.toInt($inner);
-                } catch (e) {
-                    $idx = 0;
+            if (strings.contains($s, "[") or strings.contains($s, "]")) {
+                def m as regex.Match init regex.find('^([^\[\]]+)\[([1-9][0-9]{0,17})\]$', $s);
+                if ($m.start < 0) {
+                    throw Error{
+                        kind: "html",
+                        message: "html: bad selector step " + quotedName($s) +
+                            " (an index is [k] with k an integer of 1 or more)"
+                    };
                 }
+                $name = $m.groups[0];
+                $idx = convert.toInt($m.groups[1]);
             }
             $steps[] = Step{name: strings.lower($name), index: $idx};
         }
@@ -985,9 +1371,12 @@ func parseSteps(selector as string) {
  * Every element matching an XPath-ish `selector` relative to `node`: `/`-separated
  * steps, each a tag name, `*` (any element), or `name[k]` (the k-th such child,
  * 1-based). Steps match **direct element children**; text nodes are skipped.
+ * Spaces around a step are ignored; `k` is a decimal integer of 1 or more with
+ * nothing else inside the brackets.
  * @param node {Node} the node to search under
  * @param selector {string} the selector path (e.g. "body/ul/li")
  * @return {list of Node} the matching element nodes (empty if none)
+ * @throws {Error} kind "html" for a step with a malformed index (`li[0]`, `li[x]`, `li[ 2 ]`)
  */
 export func findAll(node as Node, selector as string) as list of Node {
     def frontier as list of Node init [$node];
@@ -1016,6 +1405,7 @@ export func findAll(node as Node, selector as string) as list of Node {
  * @param node {Node} the node to search under
  * @param selector {string} the selector path
  * @return {Node} the first match, or an empty element node
+ * @throws {Error} kind "html" for a step with a malformed index (see `findAll`)
  */
 export func get(node as Node, selector as string) as Node {
     def all as list of Node init findAll($node, $selector);
@@ -1030,6 +1420,7 @@ export func get(node as Node, selector as string) as Node {
  * @param node {Node} the node to search under
  * @param selector {string} the selector path
  * @return {bool} true if at least one element matches
+ * @throws {Error} kind "html" for a step with a malformed index (see `findAll`)
  */
 export func has(node as Node, selector as string) as bool {
     return len(findAll($node, $selector)) > 0;

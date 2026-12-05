@@ -11,6 +11,7 @@
 # cases compare the rendered HTML, which pins both the tree and its lowering.
 use testing;
 use meta;
+use time;
 
 func h(src as string) {
     return toHtml($src);
@@ -832,6 +833,33 @@ func testPepRfcAndAbbr() {
         ["error 1: PEP number must be a number from 0 to 9999; \"eight\" is invalid."]);
 }
 
+# :rfc: takes a section after `#` as docutils does (kept as the URL fragment),
+# and its numbers start at 1; roleLink is the same check for other readers.
+func testRfcSectionAndRange() {
+    testing.assertEqual(
+        h(":rfc:`2822#section-3`\n"),
+        "<p><a href=\"https://datatracker.ietf.org/doc/html/rfc2822#section-3\">RFC 2822</a></p>");
+    testing.assertEqual(
+        diagsOf(":rfc:`0`\n"),
+        ["error 1: RFC number must be a number from 1 to 99999; \"0\" is invalid."]);
+    testing.assertEqual(
+        diagsOf(":rfc:`2822#`\n"),
+        ["error 1: RFC number must be a number from 1 to 99999; \"2822#\" is invalid."]);
+    testing.assertEqual(diagsOf(":pep:`0` :rfc:`1`\n"), []);
+    testing.assertEqual(roleLink("RFC", "1#a").url, "https://datatracker.ietf.org/doc/html/rfc1#a");
+    testing.assertEqual(roleLink("pep-reference", "8").url, "https://peps.python.org/pep-0008/");
+    testing.assertThrows("roleLinkBadNumber", "rst");
+    testing.assertThrows("roleLinkBadRole", "rst");
+}
+
+func roleLinkBadNumber() {
+    roleLink("pep", "10000");
+}
+
+func roleLinkBadRole() {
+    roleLink("abbr", "x");
+}
+
 func testUnknownRoleIsKeptAsText() {
     def src as string init "a :nope:`x` b\n";
     testing.assertEqual(h($src), "<p>a :nope:`x` b</p>");
@@ -1111,6 +1139,43 @@ func testFigureDirective() {
         ["error 1: A figure's caption must be a paragraph or an empty comment."]);
 }
 
+# An image or figure's width, height, scale and align are checked as docutils
+# checks them; a bad value is an error and the directive is kept as a literal
+# block. In a substitution definition `align` takes top / middle / bottom.
+func testImageOptionValues() {
+    testing.assertEqual(
+        diagsOf(".. image:: a.png\n   :width: 50%\n   :height: 2.5em\n   :scale: 50 %\n   :align: Right\n"),
+        []);
+    testing.assertEqual(
+        diagsOf(".. image:: a.png\n   :width: wide\n"),
+        [
+            "error 1: The \"image\" directive's :width: must be a length or a percentage; \"wide\" is invalid."
+        ]);
+    testing.assertEqual(
+        diagsOf(".. image:: a.png\n   :height: 50%\n"),
+        ["error 1: The \"image\" directive's :height: must be a length; \"50%\" is invalid."]);
+    testing.assertEqual(
+        diagsOf(".. figure:: a.png\n   :scale: -5\n"),
+        [
+            "error 1: The \"figure\" directive's :scale: must be a non-negative whole percentage; \"-5\" is invalid."
+        ]);
+    testing.assertEqual(
+        diagsOf(".. figure:: a.png\n   :align: top\n"),
+        [
+            "error 1: The \"figure\" directive's :align: must be \"left\", \"center\" or \"right\"; \"top\" is invalid."
+        ]);
+    testing.assertEqual(
+        h(".. image:: a.png\n   :width: 1.2.3\n"),
+        "<pre class=\"literal-block\"><code>.. image:: a.png\n   :width: 1.2.3</code></pre>");
+    testing.assertEqual(diagsOf("|x|\n\n.. |x| image:: a.png\n   :align: middle\n"), []);
+    testing.assertEqual(
+        diagsOf("|x|\n\n.. |x| image:: a.png\n   :align: left\n"),
+        [
+            "error 1: Undefined substitution referenced: \"x\".",
+            "error 3: The \"image\" directive's :align: must be \"top\", \"middle\" or \"bottom\"; \"left\" is invalid."
+        ]);
+}
+
 # --- directives: contents ---
 
 func testContentsDirective() {
@@ -1323,4 +1388,29 @@ func testNodeBudgetCountedWhileParsing() {
     testing.assertEqual(MAX_NODES, 100000);
     testing.assertThrows("overBudgetParagraphs", "limit");
     testing.assertThrows("overBudgetList", "limit");
+}
+
+# wideGrid is a one-row grid table of n columns.
+func wideGrid(n as int) {
+    return "+" + strings.replicate("-+", $n) + "\n|" + strings.replicate("a|", $n) + "\n+" +
+        strings.replicate("-+", $n) + "\n";
+}
+
+func parseMillis(src as string) {
+    def t0 as time.Time init time.now();
+    parse($src);
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# A grid table's cell scan keeps its pending corners in a heap and never queues
+# one on the bottom border, so 8 times the columns take about 8 times as long
+# (the pending list made it quadratic: 4000 columns took 6.9 s).
+func testWideGridTableLinearTime() {
+    def small as int init parseMillis(wideGrid(250));
+    def big as int init parseMillis(wideGrid(2000));
+    testing.assertTrue($big < 16 * $small + 500);
+    testing.assertEqual(
+        h("+---+---+\n| a | b |\n+---+   +\n| c |   |\n+---+---+\n"),
+        "<table><tbody><tr><td>a</td><td rowspan=\"2\">b</td></tr>" +
+            "<tr><td>c</td></tr></tbody></table>");
 }

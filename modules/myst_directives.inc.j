@@ -445,9 +445,45 @@ func imageOf(d as Directive) {
     return $l;
 }
 
+# IMAGE_LENGTH is a docutils length: a decimal number and an optional unit;
+# IMAGE_WIDTH also takes a percentage. The same checks as rst's image options.
+def const IMAGE_LENGTH as string init '^([0-9]+(\.[0-9]*)?|\.[0-9]+) *(em|ex|px|in|cm|mm|pt|pc)?$';
+def const IMAGE_WIDTH as string init '^([0-9]+(\.[0-9]*)?|\.[0-9]+) *(em|ex|px|in|cm|mm|pt|pc|%)?$';
+
+# imageOptionProblem is what is wrong with an image or figure's `width`,
+# `height`, `scale` or `align` option, checked as docutils checks them, or ""
+# when nothing is.
+func imageOptionProblem(d as Directive) {
+    def prefix as string init "The \"" + $d.name + "\" directive's ";
+    def width as string init opt($d, "width");
+    def height as string init opt($d, "height");
+    def scale as string init opt($d, "scale");
+    def align as string init opt($d, "align");
+    if (maps.has($d.options, "width") and not regex.matches(IMAGE_WIDTH, $width)) {
+        return $prefix + ":width: must be a length or a percentage; \"" + $width + "\" is invalid.";
+    }
+    if (maps.has($d.options, "height") and not regex.matches(IMAGE_LENGTH, $height)) {
+        return $prefix + ":height: must be a length; \"" + $height + "\" is invalid.";
+    }
+    if (maps.has($d.options, "scale") and not regex.matches('^[0-9]{1,9} *%?$', $scale)) {
+        return $prefix + ":scale: must be a non-negative whole percentage; \"" + $scale +
+            "\" is invalid.";
+    }
+    if (maps.has($d.options, "align") and
+        not lists.contains(["left", "center", "right"], strings.lower(strings.trim($align)))) {
+        return $prefix + ":align: must be \"left\", \"center\" or \"right\"; \"" + $align +
+            "\" is invalid.";
+    }
+    return "";
+}
+
 func imageNodes(d as Directive) {
     if ($d.arg == "") {
         return directiveError($d, "The \"image\" directive needs a URI.");
+    }
+    def problem as string init imageOptionProblem($d);
+    if ($problem != "") {
+        return directiveError($d, $problem);
     }
     return finish(
         withoutOption($d, "class"),
@@ -460,6 +496,10 @@ func imageNodes(d as Directive) {
 func figureNodes(d as Directive, opts as Options, depth as int) {
     if ($d.arg == "") {
         return directiveError($d, "The \"figure\" directive needs a URI.");
+    }
+    def problem as string init imageOptionProblem($d);
+    if ($problem != "") {
+        return directiveError($d, $problem);
     }
     def fig as doctree.Node init withChildren("figure", [imageOf(withoutOption($d, "class"))]);
     def body as list of doctree.Node init contentBlocks($d, $opts, $depth);
@@ -635,7 +675,7 @@ func csvTableNodes(d as Directive, opts as Options, depth as int) {
         }
     }
     if (len($all) * $width > MAX_TABLE_CELLS) {
-        throw Error{kind: "limit", message: "table too large (over {MAX_TABLE_CELLS} cells)"};
+        throw Error{kind: "limit", message: "myst: table too large (over {MAX_TABLE_CELLS} cells)"};
     }
     def rows as list of doctree.Node init [];
     for (def r in $all) {
@@ -676,11 +716,12 @@ func evalRst(d as Directive, opts as Options) {
     def ro as rst.Options;
     $ro.allowRawHtml = $opts.allowRawHtml;
     $ro.noTitlePromotion = true;
+    def res as rst.Result init rst.parseChecked($src, $ro);
     def out as list of doctree.Node init [];
-    for (def pd in rst.check($src)) {
+    for (def pd in $res.diags) {
         $out[] = diagNode($pd.severity, $d.contentLine + $pd.line - 1, "eval-rst: " + $pd.message);
     }
-    for (def c in rst.parseWith($src, $ro).children) {
+    for (def c in $res.doc.children) {
         $out[] = $c;
     }
     return $out;

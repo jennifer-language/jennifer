@@ -198,8 +198,13 @@ def struct DirectiveBody {
     content as list of string
 };
 
-# The parsed document and the problems found on the way.
-def struct Result {
+/**
+ * A parsed document and the problems found on the way, as `parseChecked`
+ * returns them.
+ * @field doc {doctree.Node} the document root node, as `parseWith` returns it
+ * @field diags {list of Diagnostic} the problems, as `check` lists them
+ */
+export def struct Result {
     doc as doctree.Node,
     diags as list of Diagnostic
 };
@@ -1602,6 +1607,10 @@ func substBlock(
         }
         when "unicode" { $kids = [textOf(unicodeText(joinNonBlank($first, $body.content)))]; }
         when "image" {
+            def problem as string init imageOptionProblem("image", $body.options, ALIGN_V);
+            if ($problem != "") {
+                return oneStep(diagNode("error", $line, $problem), $blk.next);
+            }
             $kids = [substImage($name, joinNonBlank($first, $body.content), $body.options, $line)];
         }
         else {
@@ -2052,6 +2061,19 @@ export func parseWith(src as string, opts as Options) as doctree.Node {
 }
 
 /**
+ * Parse reStructuredText with explicit options and keep its problems: the
+ * document `parseWith` returns and the diagnostics `check` would list for the
+ * same options, from one parse.
+ * @param src {string} the rST source
+ * @param opts {Options} the parse options
+ * @return {Result} the document and its diagnostics
+ * @throws {Error} kind `"rst"` on the first problem when `opts.strict` is set
+ */
+export func parseChecked(src as string, opts as Options) as Result {
+    return run($src, $opts);
+}
+
+/**
  * The problems in a document, in source order: markup that was read some other
  * way than it looks (`"warning"`) or could not be read as written (`"error"`).
  * An empty list means the document is clean.
@@ -2092,6 +2114,31 @@ export func toHtmlWith(src as string, opts as Options) as string {
     def html as doctree.HtmlOptions;
     $html.allowRawHtml = $opts.allowRawHtml;
     return doctree.renderHtml(parseWith($src, $opts), $html);
+}
+
+/**
+ * The link a `:pep:` or `:rfc:` role makes of its content, for another markup
+ * reader that offers the same roles (MyST's `{pep}` / `{rfc}`). A PEP number is
+ * 0 to 9999; an RFC number is 1 to 99999 and may carry a section
+ * (`2822#section-3`, kept as the URL's fragment).
+ * @param role {string} `pep` or `rfc` (also `pep-reference` / `rfc-reference`, any case)
+ * @param content {string} the role's content, as written
+ * @return {doctree.Node} a `link` node: text `PEP 8` / `RFC 2822`
+ * @throws {Error} kind "rst" for another role or an invalid number; the message is the
+ *   diagnostic `check` reports for it
+ */
+export func roleLink(role as string, content as string) as doctree.Node {
+    def kind as string init "";
+    match (strings.lower($role)) {
+        when "pep", "pep-reference" { $kind = "PEP"; }
+        when "rfc", "rfc-reference" { $kind = "RFC"; }
+        else { rstFail("roleLink takes the pep or rfc role, not \"" + $role + "\"."); }
+    }
+    def problem as string init numberedProblem($kind, $content);
+    if ($problem != "") {
+        rstFail($problem);
+    }
+    return numberedTarget($kind, $content);
 }
 
 /**

@@ -471,7 +471,7 @@ func badStyle() {
     return style("underline", "x");
 }
 func testAuthorLink() {
-    testing.assertEqual(link("site", "http://x"), "[site](http://x)");
+    testing.assertEqual(link("site", "http://x"), "[site](<http://x>)");
 }
 func testAuthorLists() {
     def items as list of string init ["a", "b", "c"];
@@ -1805,4 +1805,115 @@ func testLinkAttrsLinearTime() {
     testing.assertEqual(
         $msg,
         "markdown: line 3: align must be left, right, center or justify, got \"up\"");
+}
+
+# ATX headings, setext headings and definition terms add their node without
+# copying the parse state: 8 times the blocks take about 8 times as long (the
+# state copy made it 64 times).
+func testHeadingsAndTermsLinearTime() {
+    for (def unit in ["# h\n\n", "h\n=\n\n", "Term\n: def\n"]) {
+        def small as int init parseMillis(strings.replicate($unit, 200));
+        def big as int init parseMillis(strings.replicate($unit, 1600));
+        testing.assertTrue($big < 16 * $small + 500);
+    }
+}
+
+# parseMillisAny is parseMillis for a source that may throw (any kind).
+func parseMillisAny(src as string) {
+    def t0 as time.Time init time.now();
+    try {
+        parse($src);
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+    }
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# Nested emphasis runs pair in linear time: the delimiter stack skips retired
+# entries instead of rewalking and reclearing them (60 KB took 108 s).
+func testNestedEmphasisLinearTime() {
+    def small as int init parseMillisAny(
+        strings.replicate("*a **a ", 200) + "b" + strings.replicate(" a** a*", 200));
+    def big as int init parseMillisAny(
+        strings.replicate("*a **a ", 1600) + "b" + strings.replicate(" a** a*", 1600));
+    testing.assertTrue($big < 16 * $small + 500);
+    testing.assertEqual(
+        toHtml(strings.replicate("*a **a ", 3) + "b" + strings.replicate(" a** a*", 3)),
+        "<p><em>a <strong>a <em>a <strong>a <em>a <strong>a b a</strong> a</em> a</strong> a</em> a</strong> a</em></p>");
+}
+
+# footnoteDoc is n footnote references, each to a note of its own.
+func footnoteDoc(n as int) {
+    def refs as list of string init [];
+    def notes as list of string init [];
+    for (def k in 0..$n) {
+        $refs[] = "x[^{$k}]";
+        $notes[] = "[^{$k}]: n\n";
+    }
+    return strings.join($refs, "") + "\n\n" + strings.join($notes, "");
+}
+
+# Linking footnote references carries an index, not the Notes maps, so 8 times
+# the notes take about 8 times as long (the per-node map copy made it about 40).
+func testFootnotesLinearTime() {
+    def small as int init parseMillis(footnoteDoc(150));
+    def big as int init parseMillis(footnoteDoc(1200));
+    testing.assertTrue($big < 16 * $small + 500);
+    testing.assertEqual(
+        toHtml("a[^x] b[^y] c[^x]\n\n[^x]: X[^y]\n[^y]: Y\n"),
+        toHtml("a[^x] b[^y] c[^x]\n\n[^y]: Y\n[^x]: X[^y]\n"));
+}
+
+# Adjacent text pieces (here a long run after each backslash escape) are
+# joined once per text node, not grown with `+`: 3200 pieces of 1000
+# characters cost little more than the same text in one piece (the growing
+# concatenation copied 5 GB). jennifer-tiny splits at most 262144 characters
+# into a list, so there the pieces are 60 characters long.
+func testTextMergeLinearTime() {
+    def run as int init 1000;
+    if (meta.BUILD == "tinygo") {
+        $run = 60;
+    }
+    def tail as string init strings.replicate("a", $run);
+    def plain as int init parseMillis(strings.replicate("!" + $tail, 3200));
+    def pieces as int init parseMillis(strings.replicate("\\!" + $tail, 3200));
+    testing.assertTrue($pieces < 2 * $plain + 300);
+    testing.assertEqual(toHtml("a\\*b\\_c **d** e\\!"), "<p>a*b_c <strong>d</strong> e!</p>");
+}
+
+func emptyCodeSpan() {
+    return style("code", "");
+}
+func linkUrlWithBreak() {
+    return link("a", "/x\ny");
+}
+
+# Each authoring helper keeps its structure whatever the text holds, and reads
+# back as that text: a fence or code span longer than any backtick run in it,
+# a `<...>` destination and escaped brackets in a link, list items whose later
+# lines are indented under them.
+func testAuthorHelpersEscape() {
+    testing.assertEqual(
+        toHtml(codeBlock("a\n```\n# not code")),
+        "<pre><code>a\n```\n# not code</code></pre>");
+    testing.assertEqual(codeBlock("x = 1"), "```\nx = 1\n```");
+    testing.assertEqual(toHtml(style("code", "a`b")), "<p><code>a`b</code></p>");
+    testing.assertEqual(toHtml(style("code", "`x``")), "<p><code>`x``</code></p>");
+    testing.assertEqual(toHtml(style("code", " a ")), "<p><code> a </code></p>");
+    testing.assertEqual(toHtml(style("code", "a\n# b")), "<p><code>a # b</code></p>");
+    testing.assertThrows("emptyCodeSpan", "value");
+    testing.assertEqual(
+        toHtml(link("x [y] \\", "/a b(c)<d>")),
+        "<p><a href=\"/a b(c)&lt;d&gt;\">x [y] \\</a></p>");
+    testing.assertEqual(toHtml(link("a\n# b", "u")), "<p><a href=\"u\">a # b</a></p>");
+    testing.assertThrows("linkUrlWithBreak", "value");
+    testing.assertEqual(
+        toHtml(bullets(["one\n# two", "b\n\nc"])),
+        "<ul><li><p>one</p><h1>two</h1></li><li><p>b</p><p>c</p></li></ul>");
+    testing.assertEqual(
+        toHtml(numbered(["x", "y\n```\nz\n```"])),
+        "<ol><li>x</li><li>y<pre><code>z</code></pre></li></ol>");
+    testing.assertEqual(
+        toHtml(numbered(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j\n- k"])),
+        toHtml("1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n10. j\n    - k"));
 }

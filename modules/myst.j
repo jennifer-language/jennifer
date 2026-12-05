@@ -677,19 +677,19 @@ func roleNodes(name as string, content as string) {
             }
             return [$a];
         }
-        when "pep" {
-            def pl as doctree.Node init withChildren(
-                "link",
-                [textOf("PEP " + strings.trim($content))]);
-            $pl.url = "https://peps.python.org/pep-" + padNumber(strings.trim($content), 4) + "/";
-            return [$pl];
-        }
-        when "rfc" {
-            def rl as doctree.Node init withChildren(
-                "link",
-                [textOf("RFC " + strings.trim($content))]);
-            $rl.url = "https://datatracker.ietf.org/doc/html/rfc" + strings.trim($content);
-            return [$rl];
+        when "pep", "rfc" {
+            # rST's roles, checked the way docutils checks them.
+            try {
+                return [rst.roleLink($name, $content)];
+            } catch (e) {
+                if ($e.kind != "rst") {
+                    throw $e;
+                }
+                return [
+                    diagNode("error", 0, $e.message),
+                    textOf('{' + $name + '}' + tickWrap($content))
+                ];
+            }
         }
         when "ref", "numref", "eq", "doc", "download", "term" {
             def rt as RoleTarget init explicitTarget($content);
@@ -706,13 +706,6 @@ func roleNodes(name as string, content as string) {
             ];
         }
     }
-}
-
-func padNumber(s as string, width as int) {
-    if (not regex.matches('^[0-9]+$', $s) or len($s) >= $width) {
-        return $s;
-    }
-    return strings.replicate("0", $width - len($s)) + $s;
 }
 
 func slugOf(title as string) {

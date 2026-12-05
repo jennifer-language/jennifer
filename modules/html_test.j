@@ -472,3 +472,89 @@ func testRenderParseRoot() {
     testing.assertEqual(render($doc), "<p>a<br>b</p><hr>");
     testing.assertEqual(renderXhtml($doc), "<p>a<br />b</p><hr />");
 }
+
+# Every tree parse returns renders: a tag name with a character render refuses
+# keeps its place with U+FFFD there (its end tag matches it), and an attribute
+# with such a name is dropped, on both the quick and the slow start-tag path.
+func testParseOutputAlwaysRenders() {
+    testing.assertEqual(render(parse("<p>x<b\"y>z</b\"y></p>")), "<p>x<b\uFFFDy>z</b\uFFFDy></p>");
+    testing.assertEqual(render(parse("<p a\u0001b=1 c=2>t</p>")), "<p c=\"2\">t</p>");
+    testing.assertEqual(render(parse("<p a\u0001b=\"1>\" c=2>t</p>")), "<p c=\"2\">t</p>");
+    testing.assertEqual(render(parse("<a<b>t")), "<a\uFFFDb>t</a\uFFFDb>");
+}
+
+func selectorIndexX() {
+    findAll(parse("<ul><li>a</li></ul>"), "ul/li[x]");
+}
+func selectorIndexZero() {
+    findAll(parse("<ul><li>a</li></ul>"), "ul/li[0]");
+}
+func selectorIndexSpaced() {
+    findAll(parse("<ul><li>a</li></ul>"), "ul/li[ 1 ]");
+}
+func selectorIndexUnclosed() {
+    get(parse("<ul><li>a</li></ul>"), "ul/li[1");
+}
+func selectorIndexSigned() {
+    has(parse("<ul><li>a</li></ul>"), "ul/li[+1]");
+}
+
+# A malformed selector index is an "html" error, not a match on every child;
+# spaces around a whole step are still ignored.
+func testSelectorIndexIsStrict() {
+    def doc as Node init parse("<ul><li>a</li><li>b</li></ul>");
+    testing.assertEqual(len(findAll($doc, " ul / li[2] ")), 1);
+    testing.assertEqual(get($doc, "ul/li[2]").children[0].text, "b");
+    testing.assertEqual(len(findAll($doc, "ul/li[3]")), 0);
+    testing.assertThrows("selectorIndexX", "html");
+    testing.assertThrows("selectorIndexZero", "html");
+    testing.assertThrows("selectorIndexSpaced", "html");
+    testing.assertThrows("selectorIndexUnclosed", "html");
+    testing.assertThrows("selectorIndexSigned", "html");
+}
+
+# Tokenizer details: `<!-->` and `<!--->` are empty comments, `--!>` also ends
+# one, `</>` and `</ p>` close nothing, and only `</script` followed by a
+# space, `/` or `>` ends a script.
+func testParseTokenizerEdges() {
+    testing.assertEqual(render(parse("a<!-->b<p>c</p>")), "ab<p>c</p>");
+    testing.assertEqual(render(parse("a<!--->b")), "ab");
+    testing.assertEqual(render(parse("a<!-- x --!>b")), "ab");
+    testing.assertEqual(render(parse("<p>x</>y</p>")), "<p>xy</p>");
+    testing.assertEqual(render(parse("<p>x</ p>y</p>")), "<p>xy</p>");
+    testing.assertEqual(render(parse("<b>x</b class=z>y")), "<b>x</b>y");
+    def doc as Node init parse("<script>a</scripts>b</script >c");
+    testing.assertEqual($doc.children[0].children[0].text, "a</scripts>b");
+    testing.assertEqual($doc.children[1].text, "c");
+    testing.assertEqual(parse("<script>a</script/>c").children[1].text, "c");
+    testing.assertEqual(parse("<style>a</style").children[0].children[0].text, "a</style");
+}
+
+# parse decodes character references: named ones from the table (with their
+# `;`), decimal and hex numeric ones (`;` optional) with the tokenizer's
+# replacements; anything else stays as written. render then writes the
+# characters, re-escaping only the markup ones.
+func testParseDecodesCharacterReferences() {
+    testing.assertEqual(parse("a&nbsp;b").children[0].text, "a\u00A0b");
+    testing.assertEqual(
+        render(parse("<p>&nbsp;&copy;&eacute;&mdash;</p>")),
+        "<p>\u00A0\u00A9\u00E9\u2014</p>");
+    testing.assertEqual(parse("&#233;&#xE9;&#XE9&#65x").children[0].text, "\u00E9\u00E9\u00E9Ax");
+    testing.assertEqual(
+        parse("&#0;&#xD800;&#x110000;&#150;").children[0].text,
+        "\uFFFD\uFFFD\uFFFD\u2013");
+    testing.assertEqual(
+        parse("&amp;lt; &bogus; &nbsp &; &#; &#x;").children[0].text,
+        "&lt; &bogus; &nbsp &; &#; &#x;");
+    testing.assertEqual(parse("&#" + strings.replicate("0", 60) + "65;!").children[0].text, "A!");
+    testing.assertEqual(
+        parse("&#" + strings.replicate("9", 60) + ";!").children[0].text,
+        "\uFFFD!");
+    testing.assertEqual(
+        attrOf(parse("<a title=\"&lt;&nbsp;&#x41;\" b=&amp;c>").children[0], "title"),
+        "<\u00A0A");
+    testing.assertEqual(attrOf(parse("<a b=&amp;c>").children[0], "b"), "&c");
+    testing.assertEqual(
+        render(parse("<p title=\"&quot;&amp;\">&lt;&amp;</p>")),
+        "<p title=\"&quot;&amp;\">&lt;&amp;</p>");
+}

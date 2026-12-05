@@ -803,12 +803,15 @@ func resolveInline(
 def struct Notes {
     order as list of string,
     num as map of string to int,
-    seen as map of string to int
+    seen as map of string to int,
+    refNums as list of int,
+    refIds as list of string
 };
 
 # numberRefs gives each footnote reference under a node its number, link and
 # id: footnotes are numbered by first reference, a second reference to the same
-# note gets an id of its own (`fnref-1-2`).
+# note gets an id of its own (`fnref-1-2`). Each reference's number and id are
+# appended to `refNums` / `refIds` in the order linkPass meets them.
 func numberRefs(n as doctree.Node, nt as Notes) { # lint-disable: L205
     if (len($n.children) == 0) {
         return $nt;
@@ -822,6 +825,8 @@ func numberRefs(n as doctree.Node, nt as Notes) { # lint-disable: L205
                 $nt.seen[$key] = 0;
             }
             $nt.seen[$key] = $nt.seen[$key] + 1;
+            $nt.refNums[] = $nt.num[$key];
+            $nt.refIds[] = refId($nt.num[$key], $nt.seen[$key]);
         } else {
             $nt = numberRefs($c, $nt);
         }
@@ -874,20 +879,15 @@ func placeFootnotes(
         $bodies[] = $body;
         $k = $k + 1;
     }
-    # Second pass: ids per reference, counted again in document order.
-    def counts as Notes init $nt;
-    $counts.seen = {};
-    for (def key in $nt.order) {
-        $counts.seen[$key] = 0;
-    }
+    # Second pass: link each reference, in the order numberRefs met them.
     def out as list of doctree.Node init [];
-    def linked as LinkPass init linkPass($doc, $counts);
+    def linked as LinkPass init linkPass($doc, $nt, 0);
     $out = $linked.node.children;
-    $counts = $linked.nt;
+    def at as int init $linked.at;
     for (def j in 0..len($bodies)) {
         def num as int init $j + 1;
-        def lp as LinkPass init linkPass($bodies[$j], $counts);
-        $counts = $lp.nt;
+        def lp as LinkPass init linkPass($bodies[$j], $nt, $at);
+        $at = $lp.at;
         def note as doctree.Node init withKidsOf($lp.node, $lp.node.children);
         $note.attrs = {"label": "{$num}", "id": "fn-{$num}", "backref": "fnref-{$num}"};
         $out[] = $note;
@@ -895,37 +895,38 @@ func placeFootnotes(
     return withKidsOf($doc, $out);
 }
 
-# A node with its footnote references linked, and the counts after it.
+# A node with its footnote references linked, and the index of the next
+# reference after it.
 def struct LinkPass {
     node as doctree.Node,
-    nt as Notes
+    at as int
 };
 
-# linkPass is linkRefs with the per-label reference counts carried through, so
-# the second reference to a note gets the id `fnref-1-2`.
-func linkPass(n as doctree.Node, nt as Notes) {
+# linkPass links the footnote references under a node: the k-th reference met
+# takes number nt.refNums[k] and id nt.refIds[k] (numberRefs walked the same
+# order), so only an index is carried through, never the Notes maps.
+func linkPass(n as doctree.Node, nt as Notes, at as int) {
     if (len($n.children) == 0) {
-        return LinkPass{node: $n, nt: $nt};
+        return LinkPass{node: $n, at: $at};
     }
-    def cur as Notes init $nt;
+    def cur as int init $at;
     def kids as list of doctree.Node init [];
     for (def c in $n.children) {
         if ($c.kind == "footnote_ref") {
-            def key as string init normLabel($c.attrs["md-label"]);
-            def num as int init $cur.num[$key];
-            $cur.seen[$key] = $cur.seen[$key] + 1;
+            def num as int init $nt.refNums[$cur];
             def r as doctree.Node init nodeOf("footnote_ref");
             $r.text = "{$num}";
             $r.url = "#fn-{$num}";
-            $r.attrs = {"id": refId($num, $cur.seen[$key])};
+            $r.attrs = {"id": $nt.refIds[$cur]};
+            $cur = $cur + 1;
             $kids[] = $r;
         } else {
-            def sub as LinkPass init linkPass($c, $cur);
-            $cur = $sub.nt;
+            def sub as LinkPass init linkPass($c, $nt, $cur);
+            $cur = $sub.at;
             $kids[] = $sub.node;
         }
     }
-    return LinkPass{node: withKidsOf($n, $kids), nt: $cur};
+    return LinkPass{node: withKidsOf($n, $kids), at: $cur};
 }
 
 # countNodes sums the nodes in a subtree. The depth cap already bounds recursion
@@ -1070,9 +1071,11 @@ export func toPdf(md as string) as bytes {
 # --- authoring: build Markdown source (exported) -------------------
 #
 # These produce Markdown *text*, the inverse of toHtml / toAnsi, so a program
-# can assemble a document and (round-trip) render it. The text is inserted
-# literally: a caller passing Markdown metacharacters is responsible for
-# escaping them.
+# can assemble a document and (round-trip) render it. Text is inserted as
+# Markdown (a caller's `*` still emphasises), but each helper keeps its own
+# structure whole: a code fence or span is longer than any backtick run inside
+# it, a link destination is `<...>` with its text's brackets escaped, and a
+# list item's later lines are indented under it.
 
 # headerLevel maps an "h1".."h6" tag to its heading depth, or throws.
 func headerLevel(level as string) {
@@ -1117,43 +1120,102 @@ export func header(level as string, text as string) as string {
  * Wrap text in an inline emphasis span.
  * @param kind {string} the emphasis, "bold" / "italic" / "code"
  * @param text {string} the text to wrap
- * @return {string} the emphasised Markdown span
- * @throws {Error} when kind is not "bold" / "italic" / "code"
+ * @return {string} the emphasised Markdown span; a code span uses a backtick run
+ *   longer than any in the text and reads back as the text (a line break as a space)
+ * @throws {Error} kind "value" when kind is not "bold" / "italic" / "code", or the code text is empty
  */
 export func style(kind as string, text as string) as string {
     match ($kind) {
         when "bold" { return "**" + $text + "**"; }
         when "italic" { return "*" + $text + "*"; }
-        when "code" { return "`" + $text + "`"; }
+        when "code" { return codeSpan($text); }
         else { fail("markdown.style: kind must be bold|italic|code, got " + $kind); }
     }
 }
 
-/**
- * Render an inline link `[text](url)`.
- * @param text {string} the link text
- * @param url {string} the link target
- * @return {string} the Markdown link
- */
-export func link(text as string, url as string) as string {
-    return "[" + $text + "](" + $url + ")";
+# longestTicks is the length of the longest run of backticks in s.
+func longestTicks(s as string) {
+    def most as int init 0;
+    for (def m in regex.findAll('`+', $s)) {
+        if ($m.end - $m.start > $most) {
+            $most = $m.end - $m.start;
+        }
+    }
+    return $most;
+}
+
+# codeSpan is a code span whose content reads back as text: its backtick run
+# is longer than any inside, a line break becomes the space it would read as,
+# and a space pads the content when it starts or ends with a backtick or both
+# ends are spaces (one is stripped from each end on reading).
+func codeSpan(text as string) {
+    def t as string init strings.replace(strings.replace($text, "\r\n", " "), "\n", " ");
+    $t = strings.replace($t, "\r", " ");
+    if ($t == "") {
+        fail("markdown.style: a code span cannot be empty");
+    }
+    def ticks as string init strings.replicate("`", longestTicks($t) + 1);
+    if (strings.startsWith($t, "`") or strings.endsWith($t, "`") or
+        (strings.startsWith($t, " ") and strings.endsWith($t, " ") and strings.trim($t) != "")) {
+        $t = " " + $t + " ";
+    }
+    return $ticks + $t + $ticks;
 }
 
 /**
- * Render an unordered list, one `- item` per line.
+ * Render an inline link `[text](<url>)`. The text's `\`, `[` and `]` are
+ * backslash-escaped and a line break in it becomes a space, so the text cannot
+ * end the link early; the URL goes in `<...>` with `\`, `<` and `>` escaped, so
+ * spaces and parentheses in it are kept as written.
+ * @param text {string} the link text
+ * @param url {string} the link target
+ * @return {string} the Markdown link
+ * @throws {Error} kind "value" when the URL holds a line break
+ */
+export func link(text as string, url as string) as string {
+    if (strings.contains($url, "\n") or strings.contains($url, "\r")) {
+        fail("markdown.link: a URL cannot hold a line break");
+    }
+    def t as string init regex.replace('([\\\[\]])', $text, "\\$1");
+    $t = regex.replace('\r\n|\r|\n', $t, " ");
+    def u as string init regex.replace('([\\<>])', $url, "\\$1");
+    return "[" + $t + "](<" + $u + ">)";
+}
+
+# listItem is one list item: the marker, then the item's lines, each line
+# after the first indented to the item's content column (blank lines stay
+# empty) so it stays inside the item.
+func listItem(marker as string, item as string) {
+    def pad as string init strings.replicate(" ", len($marker));
+    def lines as list of string init strings.split(regex.replace('\r\n|\r', $item, "\n"), "\n");
+    def out as list of string init [$marker + $lines[0]];
+    for (def k in 1..len($lines)) {
+        if (strings.trim($lines[$k]) == "") {
+            $out[] = "";
+        } else {
+            $out[] = $pad + $lines[$k];
+        }
+    }
+    return strings.join($out, "\n");
+}
+
+/**
+ * Render an unordered list, one `- item` per item; an item's later lines are
+ * indented under it, so they stay in the item.
  * @param items {list of string} the list items
  * @return {string} the Markdown bullet list
  */
 export func bullets(items as list of string) as string {
     def out as list of string init [];
     for (def item in $items) {
-        $out[] = "- " + $item;
+        $out[] = listItem("- ", $item);
     }
     return strings.join($out, "\n");
 }
 
 /**
- * Render an ordered list, `1. item` upward.
+ * Render an ordered list, `1. item` upward; an item's later lines are
+ * indented under it, so they stay in the item.
  * @param items {list of string} the list items
  * @return {string} the Markdown numbered list
  */
@@ -1161,19 +1223,26 @@ export func numbered(items as list of string) as string {
     def out as list of string init [];
     def i as int init 1;
     for (def item in $items) {
-        $out[] = "{$i}. {$item}";
+        $out[] = listItem("{$i}. ", $item);
         $i = $i + 1;
     }
     return strings.join($out, "\n");
 }
 
 /**
- * Render a fenced code block around verbatim text.
+ * Render a fenced code block around verbatim text. The fence is a backtick run
+ * longer than any in the text (at least three), so no line of it can close the
+ * block early.
  * @param text {string} the verbatim code
  * @return {string} the fenced Markdown code block
  */
 export func codeBlock(text as string) as string {
-    return "```\n" + $text + "\n```";
+    def n as int init longestTicks($text) + 1;
+    if ($n < 3) {
+        $n = 3;
+    }
+    def fence as string init strings.replicate("`", $n);
+    return $fence + "\n" + $text + "\n" + $fence;
 }
 
 # cellText makes a string safe inside a table cell: a pipe is escaped and a

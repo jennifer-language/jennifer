@@ -526,3 +526,85 @@ func mystBadAlign() {
 func testAttributeAlignChecked() {
     testing.assertThrows("mystBadAlign", "markdown");
 }
+
+# {pep} and {rfc} check their number as rST's roles do: an invalid one is an
+# error diagnostic and the role is kept as text.
+func testPepRfcAreValidated() {
+    testing.assertEqual(
+        diagsOf('See {pep}`eight` and {rfc}`0`.'),
+        [
+            "error 1: PEP number must be a number from 0 to 9999; \"eight\" is invalid.",
+            "error 1: RFC number must be a number from 1 to 99999; \"0\" is invalid."
+        ]);
+    testing.assertEqual(h('{pep}`x`'), '<p>{pep}`x`</p>');
+    testing.assertEqual(
+        h('{rfc}`2822#section-3`'),
+        "<p><a href=\"https://datatracker.ietf.org/doc/html/rfc2822#section-3\">RFC 2822</a></p>");
+}
+
+# An image or figure's width, height, scale and align are checked as docutils
+# checks them; a bad value is an error and the directive is kept as code.
+func testImageOptionValues() {
+    testing.assertEqual(
+        diagsOf('```{image} a.png
+:width: 50%
+:height: 3em
+:scale: 50
+:align: left
+```'),
+        []);
+    testing.assertEqual(
+        diagsOf('```{image} a.png
+:width: big
+```'),
+        [
+            "error 1: The \"image\" directive's :width: must be a length or a percentage; \"big\" is invalid."
+        ]);
+    testing.assertEqual(
+        diagsOf('```{figure} a.png
+:align: bottom
+```'),
+        [
+            "error 1: The \"figure\" directive's :align: must be \"left\", \"center\" or \"right\"; \"bottom\" is invalid."
+        ]);
+    testing.assertEqual(
+        diagsOf('```{figure} a.png
+:height: 10%
+:scale: x
+```'),
+        ["error 1: The \"figure\" directive's :height: must be a length; \"10%\" is invalid."]);
+    testing.assertEqual(
+        diagsOf('```{image} a.png
+:scale: 1.5
+```'),
+        [
+            "error 1: The \"image\" directive's :scale: must be a non-negative whole percentage; \"1.5\" is invalid."
+        ]);
+}
+
+# The csv-table cap names the module, like every other myst limit.
+func testCsvTableCapMessage() {
+    try {
+        csvTableOverCap();
+        throw Error{kind: "missed", message: "a table over the cap"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+        testing.assertEqual($e.message, "myst: table too large (over 20000 cells)");
+    }
+}
+
+# eval-rst reports the problems of the parse it renders: with no title
+# promotion, seven section levels clamp at six, which a promoted title and
+# subtitle would have absorbed.
+func testEvalRstDiagnosticsMatchItsParse() {
+    def body as string init "";
+    def marks as list of string init ["=", "-", "~", "^", "\"", "+", "*"];
+    for (def k in 0..7) {
+        $body = $body + "S{$k}\n" + strings.replicate($marks[$k], 2) + "\n\n";
+    }
+    testing.assertEqual(
+        diagsOf('```{eval-rst}' + "\n" + $body + "```\n"),
+        [
+            "warning 1: eval-rst: Sections nest deeper than 6 heading levels; deeper ones render at level 6."
+        ]);
+}
