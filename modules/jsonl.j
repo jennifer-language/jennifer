@@ -26,7 +26,6 @@
  */
 use channel;
 use json;
-use regex;
 use strings;
 use fs;
 
@@ -34,7 +33,7 @@ use fs;
 # tab, CR, LF) and nothing else: strings.trim would also take U+00A0 or U+3000,
 # which json.decode rejects inside a line.
 func trimJson(s as string) {
-    return regex.replace('\A[ \t\r\n]+|[ \t\r\n]+\z', $s, "");
+    return strings.trimSet($s, " \t\r\n");
 }
 
 # decodeLine decodes one non-blank line, naming it in the error: in a large log
@@ -108,9 +107,8 @@ export func readFile(path as string) as list of json.Value {
  * @param path {string} the file path
  * @param records {list of json.Value} the records to write
  */
-export func writeFile(path as string, records as list of json.Value) {
+export func writeFile(path as string, records as list of json.Value) as null {
     fs.writeString($path, encode($records));
-    return null;
 }
 
 /**
@@ -119,9 +117,8 @@ export func writeFile(path as string, records as list of json.Value) {
  * @param path {string} the file path
  * @param records {list of json.Value} the records to append
  */
-export func appendFile(path as string, records as list of json.Value) {
+export func appendFile(path as string, records as list of json.Value) as null {
     fs.appendString($path, encode($records));
-    return null;
 }
 
 # --- streaming reader (exported) --------------------------------------------
@@ -206,9 +203,8 @@ export func readRecord(reader as Reader) as Record {
  * Close a streaming reader.
  * @param reader {Reader} the reader
  */
-export func closeReader(reader as Reader) {
+export func closeReader(reader as Reader) as null {
     fs.close($reader.file);
-    return null;
 }
 
 # --- file-handle streaming (exported) ---------------------------------------
@@ -263,16 +259,14 @@ export func writer(file as fs.File) as Writer {
  * @param writer {Writer} the writer
  * @param value {json.Value} the record to append
  */
-export func writeValue(writer as Writer, value as json.Value) {
+export func writeValue(writer as Writer, value as json.Value) as null {
     fs.writeString($writer.file, json.encode($value) + "\n");
-    return null;
 }
 
 /**
  * Close a streaming writer (closes the underlying file handle).
  * @param writer {Writer} the writer
  */
-export func closeWriter(writer as Writer) {
+export func closeWriter(writer as Writer) as null {
     fs.close($writer.file);
-    return null;
 }

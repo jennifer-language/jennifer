@@ -19,7 +19,7 @@ import "feed.j" as feed;
 def f as feed.Feed init feed.add(
     feed.feed("My Blog", "https://example.org"),
     feed.entry("Hello", "https://example.org/1"));
-def rss as string init feed.build("rss", $f); # or "atom"
+def rss as string init feed.build("rss", $f); # Atom also needs an author and a date
 def back as feed.Feed init feed.parse($rss);  # format auto-detected
 ```
 
@@ -42,8 +42,8 @@ carries the one description, kept in `summary`). `author` is RSS `<author>` /
 `categories` are RSS `<category>` / Atom `<category term>`; `enclosure` is the
 attached media file (RSS `<enclosure>` / Atom `<link rel="enclosure">`), the
 podcast episode's audio. An **unset date is the Unix epoch** and is omitted when
-building; an **empty enclosure `url`** means no enclosure and is likewise
-omitted.
+building (except Atom's required `<updated>`, see [Valid output](#valid-output));
+an **empty enclosure `url`** means no enclosure and is likewise omitted.
 
 ## Building
 
@@ -65,7 +65,7 @@ omitted.
 | `feed.feedAuthor(f, author)` | `Feed`    | A copy with the feed author set.                         |
 | `feed.feedCategory(f, category)` | `Feed` | A copy with `category` appended to the feed's tags.      |
 | `feed.hasEnclosure(e)`       | `bool`    | Whether the entry has a media enclosure (non-empty url). |
-| `feed.build(format, f)`      | `string`  | Render to `"rss"` (RSS 2.0) or `"atom"` (Atom 1.0). An unknown format is kind `"value"`. |
+| `feed.build(format, f)`      | `string`  | Render to `"rss"` (RSS 2.0) or `"atom"` (Atom 1.0). An unknown format, a character XML does not allow, or a feed Atom cannot carry is kind `"value"`. |
 
 RSS uses RFC 822 dates (`pubDate` / `lastBuildDate`); Atom uses RFC 3339
 (`published` / `updated`). All text is XML-escaped, so `&`, `<`, and `>` in
@@ -91,9 +91,25 @@ for (def row in $rows) {
 def out as feed.Feed init feed.addAll(feed.feed("My Blog", "https://example.org"), $entries);
 ```
 
-An Atom feed and each of its entries should carry an `id` and an `updated`
-date (RFC 4287); `build` omits whichever is unset, and `Feed` has no `id`. Set
-`link` and dates if the output must validate.
+### Valid output
+
+`build` writes documents that validate, and refuses (kind `"value"`) a feed it
+cannot write validly:
+
+| Format | Required element | Where `build` takes it from |
+|---|---|---|
+| RSS 2.0 | channel `<description>` | always written empty (`Feed` has no description) |
+| RSS 2.0 | `<guid isPermaLink="false">` | an `id` that is not an `http://` / `https://` URL |
+| Atom | feed `<id>` | the feed `link`; none is an error |
+| Atom | feed `<updated>` | the feed's `updated`, else the latest entry date; none is an error |
+| Atom | entry `<id>` | the entry `id`, else its `link`; neither is an error |
+| Atom | entry `<updated>` | its `updated`, else `published`, else the feed's |
+| Atom | `<author>` | the feed author, or every entry's; one missing is an error |
+| Atom | entry link or content | an entry with neither is an error |
+
+A value holding a character XML 1.0 does not allow (a C0 control other than
+tab, LF and CR, U+FFFE, U+FFFF) is refused with kind `"value"` naming the
+element and code point.
 
 ### Podcasts and metadata
 

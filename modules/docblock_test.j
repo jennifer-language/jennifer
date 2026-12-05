@@ -10,6 +10,7 @@
 # identifier. docblock.j already `use`s regex / strings / lists, so the overlay
 # adds testing.
 use testing;
+use time;
 
 # --- private helpers --------------------------------------------------------
 
@@ -254,4 +255,108 @@ export func add() {
     def doc as FileDoc init parse($src);
     testing.assertEqual(len($doc.funcs), 1);
     testing.assertEqual($doc.funcs[0].name, "add");
+}
+
+# An escaped quote in a string inside an interpolation slot does not end the
+# outer string, so the doc comments after it are still found.
+func testInterpolationSlotWithEscapedQuote() {
+    def src as string init 'def s as string init "n={strings.count("a\"b", "\"")}";
+
+/**
+ * Adds.
+ * @param a {int} first
+ * @return {int} sum
+ */
+func add(a as int) as int {
+    return $a;
+}
+
+/**
+ * Says.
+ */
+func say() as string {
+    return "{"}" + "x"}{len("\\")}";
+}
+
+/**
+ * Last.
+ */
+func last() as int {
+    return 1;
+}
+';
+    def doc as FileDoc init parse($src);
+    testing.assertEqual(len($doc.funcs), 3);
+    testing.assertEqual($doc.funcs[0].name, "add");
+    testing.assertEqual($doc.funcs[2].name, "last");
+    testing.assertEqual(len($doc.diagnostics), 0);
+}
+
+# A `#` comment in a struct's field list (or a parameter list) is not a field:
+# no false diagnostic, and the field after it is still seen.
+func testCommentsInFieldListSkipped() {
+    def src as string init '/**
+ * A point.
+ * @field x {int} the x
+ * @field y {int} the y
+ */
+def struct Point {
+    x as int, # the x, see y
+    /* the y, see x */ y as int
+};
+
+/**
+ * Adds.
+ * @param a {int} first
+ * @param b {int} second
+ */
+func add(
+    a as int, # first, then b
+    b as int) as int {
+    return $a + $b;
+}
+';
+    def doc as FileDoc init parse($src);
+    testing.assertEqual(len($doc.structs), 1);
+    testing.assertEqual(len($doc.funcs), 1);
+    testing.assertEqual(len($doc.diagnostics), 0);
+}
+
+# scanBestOf is the fastest of three scans of `src`, in milliseconds; with
+# `own` false it walks the source's lines instead (the yardstick).
+func scanBestOf(src as string, own as bool) as int {
+    def best as int init -1;
+    for (def r in 0..3) {
+        def t0 as time.Time init time.now();
+        if ($own) {
+            scanDocs($src);
+        } else {
+            def k as int init 0;
+            for (def line in strings.split($src, "\n")) {
+                if (len($line) > 0) {
+                    $k = $k + 1;
+                }
+            }
+        }
+        def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+        if ($best < 0 or $ms < $best) {
+            $best = $ms;
+        }
+    }
+    return $best;
+}
+
+# scanDocs jumps between delimiters rather than visiting every byte: on long
+# lines of plain code it costs less than a walk over the lines.
+func testScanDocsSkipsPlainCode() {
+    def lines as list of string init ["/**\n * A.\n */\nfunc a() as int \{\n    return 1;\n\}"];
+    def code as string init "def x as int init " + strings.replicate("1 + ", 50) + "1;";
+    for (def i in 0..3000) {
+        $lines[] = $code;
+    }
+    def src as string init strings.join($lines, "\n");
+    testing.assertEqual(len(scanDocs($src)), 1);
+    def own as int init scanBestOf($src, true);
+    def walk as int init scanBestOf($src, false);
+    testing.assertTrue($own < 10 * ($walk + 2));
 }

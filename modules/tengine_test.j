@@ -11,6 +11,7 @@
 # overlay only adds testing.
 use testing;
 use fs;
+use time;
 
 # oneSet wraps a single template source under the name "main".
 func oneSet(src as string) {
@@ -315,8 +316,10 @@ func testPrintfLiteralPercent() {
 }
 
 func testSprintfHelper() {
-    testing.assertEqual(sprintfValues("%03d", [numVal(5)]), "005");
-    testing.assertEqual(sprintfValues("%.1f", [strVal("2")]), "2.0");
+    def budget as kv.Store init kv.open();
+    defer kv.close($budget);
+    testing.assertEqual(sprintfValues("%03d", [numVal(5)], $budget), "005");
+    testing.assertEqual(sprintfValues("%.1f", [strVal("2")], $budget), "2.0");
 }
 
 func testNumberAndBoolLiterals() {
@@ -529,4 +532,205 @@ func testBadEscapesThrow() {
     testing.assertThrows("throwsSurrogateEscape", "tengine");
     testing.assertThrows("throwsShortEscape", "tengine");
     testing.assertThrows("throwsUnterminatedString", "tengine");
+}
+
+# --- DF-18: keywords end at any whitespace; stray end / else throw ----------
+
+func testKeywordAfterTab() {
+    def d as json.Value init json.decode('{"x":true}');
+    testing.assertEqual(render(oneSet("\{\{if\t.x\}\}Y\{\{end\}\}"), "main", $d), "Y");
+    testing.assertEqual(
+        render(oneSet("\{\{ if\n.x \}\}Y\{\{ else\tif .x \}\}N\{\{ end \}\}"), "main", $d),
+        "Y");
+}
+
+func throwsStrayEnd() {
+    render(oneSet('a{{ end }}b'), "main", json.decode("null"));
+}
+
+func throwsStrayElse() {
+    render(oneSet('a{{ else }}b'), "main", json.decode("null"));
+}
+
+func throwsSecondElse() {
+    render(oneSet('{{ if .x }}a{{ else }}b{{ else }}c{{ end }}'), "main", json.decode("null"));
+}
+
+func throwsEndWithWords() {
+    render(oneSet('{{ if .x }}a{{ end x }}'), "main", json.decode("null"));
+}
+
+func testStrayEndElseThrow() {
+    testing.assertThrows("throwsStrayEnd", "tengine");
+    testing.assertThrows("throwsStrayElse", "tengine");
+    testing.assertThrows("throwsSecondElse", "tengine");
+    testing.assertThrows("throwsEndWithWords", "tengine");
+}
+
+# --- DF-1: a work budget beside the output and nesting caps -----------------
+
+# Four doublings of a 9 MB value build 144 MB while rendering 9 bytes: the
+# output cap never sees it, the build budget does.
+func doublingAssignments() {
+    def src as string init '{{ $a := printf "%9000000s" "" }}' +
+        '{{ $b := printf "%s%s" $a $a }}{{ $c := printf "%s%s" $b $b }}' +
+        '{{ $d := printf "%s%s" $c $c }}{{ $e := printf "%s%s" $d $d }}{{ $e | len }}';
+    return render(oneSet($src), "main", json.decode('{}'));
+}
+
+# Nested ranges with empty bodies produce no output at all.
+func nestedEmptyRanges() {
+    def xs as list of string init [];
+    for (def i in 0..100) {
+        $xs[] = "{$i}";
+    }
+    def d as json.Value init json.decode('{"a":[' + strings.join($xs, ",") + ']}');
+    return render(
+        oneSet('{{ range $.a }}{{ range $.a }}{{ range $.a }}{{ end }}{{ end }}{{ end }}'),
+        "main",
+        $d);
+}
+
+func testWorkBudgetTrips() {
+    testing.assertThrows("doublingAssignments", "limit");
+    testing.assertThrows("nestedEmptyRanges", "limit");
+    # a large but ordinary page stays inside both budgets
+    def xs as list of string init [];
+    for (def i in 0..2000) {
+        $xs[] = '{"n":' + "{$i}" + '}';
+    }
+    def d as json.Value init json.decode('{"a":[' + strings.join($xs, ",") + ']}');
+    def out as string init render(
+        oneSet('{{ range .a }}<td>{{ printf "%05d" .n }}</td>{{ end }}'),
+        "main",
+        $d);
+    testing.assertEqual(len($out), 2000 * 14);
+}
+
+# --- DF-8: malformed templates throw "tengine", not runtime / json / convert -
+
+func malformed(src as string, data as string) {
+    render(oneSet($src), "main", json.decode($data));
+}
+
+func throwsBadNumber() {
+    malformed('{{ 1.2.3 }}', '{}');
+}
+func throwsBadNumberInEq() {
+    malformed('{{ if eq .x 1-2 }}y{{ end }}', '{"x":1}');
+}
+func throwsTemplateNoName() {
+    malformed('{{ template }}', '{}');
+}
+func throwsDefineNoName() {
+    malformed('{{ define }}x{{ end }}', '{}');
+}
+func throwsBlockBareName() {
+    malformed('{{ block body . }}d{{ end }}', '{}');
+}
+func throwsEqOneArg() {
+    malformed('{{ eq .x }}', '{"x":1}');
+}
+func throwsOpenParen() {
+    malformed('{{ ( }}', '{}');
+}
+func throwsNotAlone() {
+    malformed('{{ not }}', '{}');
+}
+func throwsEmptyStage() {
+    malformed('{{ .x | }}', '{"x":1}');
+}
+func throwsTrailingToken() {
+    malformed('{{ .x .y }}', '{"x":1}');
+}
+func throwsPrintfDNotNumber() {
+    malformed('{{ printf "%d" .s }}', '{"s":"1-2"}');
+}
+func throwsPrintfDOutOfRange() {
+    malformed('{{ printf "%d" .s }}', '{"s":"99999999999999999999"}');
+}
+func throwsPrintfPrecision() {
+    malformed('{{ printf "%.30f" 1.5 }}', '{}');
+}
+func throwsPrintfBadVerb() {
+    malformed('{{ printf "100%" }}', '{}');
+}
+func throwsTruncateString() {
+    malformed('{{ .x | truncate "a" }}', '{"x":"hello"}');
+}
+func throwsTruncateNoArg() {
+    malformed('{{ .x | truncate }}', '{"x":"hello"}');
+}
+func throwsBadVariable() {
+    malformed('{{ $ := 1 }}', '{}');
+}
+
+func testMalformedThrowsTengine() {
+    testing.assertThrows("throwsBadNumber", "tengine");
+    testing.assertThrows("throwsBadNumberInEq", "tengine");
+    testing.assertThrows("throwsTemplateNoName", "tengine");
+    testing.assertThrows("throwsDefineNoName", "tengine");
+    testing.assertThrows("throwsBlockBareName", "tengine");
+    testing.assertThrows("throwsEqOneArg", "tengine");
+    testing.assertThrows("throwsOpenParen", "tengine");
+    testing.assertThrows("throwsNotAlone", "tengine");
+    testing.assertThrows("throwsEmptyStage", "tengine");
+    testing.assertThrows("throwsTrailingToken", "tengine");
+    testing.assertThrows("throwsPrintfDNotNumber", "tengine");
+    testing.assertThrows("throwsPrintfDOutOfRange", "tengine");
+    testing.assertThrows("throwsPrintfPrecision", "tengine");
+    testing.assertThrows("throwsPrintfBadVerb", "tengine");
+    testing.assertThrows("throwsTruncateString", "tengine");
+    testing.assertThrows("throwsTruncateNoArg", "tengine");
+    testing.assertThrows("throwsBadVariable", "tengine");
+}
+
+# %f of a value too large for the fixed-point rounding renders, no int overflow.
+func testPrintfLargeFloat() {
+    def out as string init render(
+        oneSet('{{ printf "%.2f" .f }}'),
+        "main",
+        json.decode('{"f":1e20}'));
+    testing.assertEqual($out, "100000000000000000000.00");
+    testing.assertEqual(
+        render(oneSet('{{ printf "%.18f" 1.5 }}'), "main", json.decode('{}')),
+        "1.500000000000000000");
+}
+
+# --- DF-9: map keys and path segments are keys, not JSON Pointer paths ------
+
+func testRangeMapKeysEscaped() {
+    def d as json.Value init json.decode('{"m":{"a/b":"FLAT","a":{"b":"NESTED"},"x~0":"T"}}');
+    testing.assertEqual(
+        render(oneSet('{{ range $k, $v := .m }}{{ $k }}={{ $v }};{{ end }}'), "main", $d),
+        'a/b=FLAT;a={"b":"NESTED"};x~0=T;');
+    def e as json.Value init json.decode('{"a":{"b":"nested"},"a/b":"flat","t~1":"x"}');
+    testing.assertEqual(
+        render(oneSet('{{ .a/b }}|{{ .a.b }}|{{ .t~1 }}'), "main", $e),
+        "flat|nested|x");
+}
+
+# --- PERF: a range body is parsed once, not re-scanned per element ----------
+
+# Before, each iteration re-scanned the body and re-tokenised its actions
+# character by character, so an action's length cost per element. Now the
+# body is parsed once: an action holding a 1000-character literal renders
+# about as fast per element as one holding a 1-character literal.
+func testRangeBodyParsedOnce() {
+    def xs as list of string init [];
+    for (def i in 0..1000) {
+        $xs[] = "{$i}";
+    }
+    def d as json.Value init json.decode('{"a":[' + strings.join($xs, ",") + ']}');
+    def small as Set init oneSet('{{ range .a }}{{ "x" | len }}{{ end }}');
+    def big as Set init oneSet('{{ range .a }}{{ "' + strings.replicate("x", 1000) +
+        '" | len }}{{ end }}');
+    def t0 as int init time.unixMilliseconds(time.now());
+    def a as string init render($small, "main", $d);
+    def t1 as int init time.unixMilliseconds(time.now());
+    def b as string init render($big, "main", $d);
+    def t2 as int init time.unixMilliseconds(time.now());
+    testing.assertEqual($a, strings.replicate("1", 1000));
+    testing.assertEqual($b, strings.replicate("1000", 1000));
+    testing.assertTrue($t2 - $t1 < 4 * ($t1 - $t0) + 300);
 }

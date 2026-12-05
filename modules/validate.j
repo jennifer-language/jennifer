@@ -571,7 +571,9 @@ func raise(errs as list of Failure) {
  * @param rules {map of string to list of Rule} rules per field
  * @return {list of Failure} the failures (empty when valid)
  */
-export func check(data as map of string to string, rules as map of string to list of Rule) as list of Failure {
+export func check(
+    data as map of string to string,
+    rules as map of string to list of Rule) as list of Failure {
     def errs as list of Failure init [];
     for (def field in $rules) {
         def present as bool init maps.has($data, $field);
@@ -616,7 +618,9 @@ export func checkValue(field as string, value as string, rules as list of Rule) 
  * @throws {Error} kind `"validation"`, every failure in the message as
  *   `field: message`, joined with `"; "`
  */
-export func ensure(data as map of string to string, rules as map of string to list of Rule) {
+export func ensure(
+    data as map of string to string,
+    rules as map of string to list of Rule) as null {
     def errs as list of Failure init check($data, $rules);
     if (len($errs) > 0) {
         raise($errs);
@@ -630,7 +634,7 @@ export func ensure(data as map of string to string, rules as map of string to li
  * @param rules {list of Rule} its rules, in order
  * @throws {Error} kind `"validation"`, every failure in the message
  */
-export func ensureValue(field as string, value as string, rules as list of Rule) {
+export func ensureValue(field as string, value as string, rules as list of Rule) as null {
     def errs as list of Failure init checkValue($field, $value, $rules);
     if (len($errs) > 0) {
         raise($errs);
@@ -725,7 +729,9 @@ func applyTemplate(tmpl as string, param as string, field as string) {
  * @param templates {map of string to string} rule id -> message template
  * @return {list of Failure} the failures with localized messages
  */
-export func localize(failures as list of Failure, templates as map of string to string) as list of Failure {
+export func localize(
+    failures as list of Failure,
+    templates as map of string to string) as list of Failure {
     def out as list of Failure init [];
     for (def f in $failures) {
         def nf as Failure init $f;

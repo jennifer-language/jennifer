@@ -7,7 +7,7 @@
 # vCard): TEXT escaping (`\` `;` `,` and newline), 75-character line folding, and
 # the name / value split. This file is spliced into ical.j and vcard.j via
 # `include` and is not a standalone module: it declares no `use` of its own and
-# relies on the including module's `use strings;` and `use convert;`.
+# relies on the including module's `use strings;` and `use encoding;`.
 
 # --- text escaping ----------------------------------------------------------
 
@@ -24,63 +24,68 @@ func escapeText(v as string) {
 }
 
 # unescapeText reverses escapeText with a single left-to-right scan, so an
-# escaped backslash never re-triggers on the following character.
+# escaped backslash never re-triggers on the following character. A value with
+# no backslash (the usual one) comes back as is; otherwise it is split on the
+# backslashes, so the work is per escape, not per character.
 func unescapeText(v as string) {
-    # Characters accumulate in a list and join once, so unescaping a long value
-    # is linear - a growing `+` would re-copy the whole result per character.
-    def out as list of string init [];
-    def chars as list of string init strings.chars($v);
-    def n as int init len($chars);
-    def i as int init 0;
+    if (not strings.contains($v, "\\")) {
+        return $v;
+    }
+    def parts as list of string init strings.split($v, "\\");
+    def n as int init len($parts);
+    def out as list of string init [$parts[0]];
+    def i as int init 1;
     while ($i < $n) {
-        def c as string init $chars[$i];
-        if ($c == "\\" and $i + 1 < $n) {
-            def nx as string init $chars[$i + 1];
-            if ($nx == "n" or $nx == "N") {
-                $out[] = "\n";
-            } elseif ($nx == "\\") {
-                $out[] = "\\";
-            } elseif ($nx == ";") {
-                $out[] = ";";
-            } elseif ($nx == ",") {
-                $out[] = ",";
-            } else {
-                $out[] = $nx;
+        def p as string init $parts[$i];
+        if ($p == "") {
+            # `\\` (an escaped backslash: the next part is plain text), or a
+            # trailing backslash, which stays as it is.
+            $out[] = "\\";
+            if ($i + 1 < $n) {
+                $out[] = $parts[$i + 1];
             }
             $i = $i + 2;
             continue;
         }
-        $out[] = $c;
+        def nx as string init $p[..1];
+        if ($nx == "n" or $nx == "N") {
+            $out[] = "\n";
+        } else {
+            $out[] = $nx;
+        }
+        $out[] = $p[1..];
         $i = $i + 1;
     }
     return strings.join($out, "");
 }
 
-# badEscape returns the index of the first backslash in a TEXT value that does
-# not start one of the escapes RFC 5545 3.3.11 allows (`\\` `\;` `\,` `\n`
-# `\N`), a trailing backslash included, or -1 when every escape is valid.
+# badEscape returns the first backslash escape in a TEXT value that is not one
+# of those RFC 5545 3.3.11 / RFC 6350 3.4 allow (`\\` `\;` `\,` `\n` `\N`):
+# the backslash and the character after it, or a lone trailing backslash. ""
+# when every escape is valid.
 func badEscape(v as string) {
     if (not strings.contains($v, "\\")) {
-        return -1;
+        return "";
     }
-    def chars as list of string init strings.chars($v);
-    def n as int init len($chars);
-    def i as int init 0;
+    def parts as list of string init strings.split($v, "\\");
+    def n as int init len($parts);
+    def i as int init 1;
     while ($i < $n) {
-        if ($chars[$i] == "\\") {
+        def p as string init $parts[$i];
+        if ($p == "") {
             if ($i + 1 >= $n) {
-                return $i;
-            }
-            def nx as string init $chars[$i + 1];
-            if (not ($nx == "\\" or $nx == ";" or $nx == "," or $nx == "n" or $nx == "N")) {
-                return $i;
+                return "\\";
             }
             $i = $i + 2;
             continue;
         }
+        def nx as string init $p[..1];
+        if (not ($nx == ";" or $nx == "," or $nx == "n" or $nx == "N")) {
+            return "\\" + $nx;
+        }
         $i = $i + 1;
     }
-    return -1;
+    return "";
 }
 
 # --- line folding -----------------------------------------------------------
@@ -90,38 +95,31 @@ func badEscape(v as string) {
 # a rune-counted fold produces physical lines up to ~4x the octet limit that
 # strict validators reject - and folds only on rune boundaries so a multi-byte
 # character is never split. A continuation line's leading space counts toward
-# its 75 octets, so it carries 74 content octets.
+# its 75 octets, so it carries 74 content octets. The line is cut as UTF-8
+# bytes, one step per physical line: a cut that lands on a continuation byte
+# (0x80..0xBF) backs off to the start of its character.
 func fold(line as string) {
-    if (len(encoding.encode("utf-8", $line)) <= 75) {
+    def b as bytes init encoding.encode("utf-8", $line);
+    def n as int init len($b);
+    if ($n <= 75) {
         return $line;
     }
-    # Each physical line's characters collect in a list joined once (a growing
-    # `+` is quadratic on a long line - a vCard PHOTO is hundreds of KB), and a
-    # character's UTF-8 length comes from its codepoint.
     def parts as list of string init [];
-    def cur as list of string init [];
-    def curBytes as int init 0;
+    def pos as int init 0;
     def limit as int init 75;
-    for (def ch in strings.chars($line)) {
-        def cp as int init convert.toCodepoint($ch);
-        def chBytes as int init 4;
-        if ($cp < 0x80) {
-            $chBytes = 1;
-        } elseif ($cp < 0x800) {
-            $chBytes = 2;
-        } elseif ($cp < 0x10000) {
-            $chBytes = 3;
+    while ($pos < $n) {
+        def end as int init $pos + $limit;
+        if ($end >= $n) {
+            $end = $n;
+        } else {
+            while ($b[$end] >= 0x80 and $b[$end] < 0xC0) {
+                $end = $end - 1;
+            }
         }
-        if ($curBytes + $chBytes > $limit) {
-            $parts[] = strings.join($cur, "");
-            $cur = [];
-            $curBytes = 0;
-            $limit = 74; # continuation lines: 1 octet is the leading space
-        }
-        $cur[] = $ch;
-        $curBytes = $curBytes + $chBytes;
+        $parts[] = encoding.decode("utf-8", $b[$pos..$end]);
+        $pos = $end;
+        $limit = 74; # continuation lines: 1 octet is the leading space
     }
-    $parts[] = strings.join($cur, "");
     return strings.join($parts, "\r\n ");
 }
 
@@ -252,6 +250,12 @@ func caretDecode(v as string) {
 # part before the value colon.
 func paramValue(nameSection as string, param as string) {
     def want as string init strings.upper($param);
+    # Fast path: a name section that cannot hold the parameter (no `;`, or no
+    # mention of its name) skips the character walk.
+    if (not strings.contains($nameSection, ";") or
+        not strings.contains(strings.upper($nameSection), $want)) {
+        return "";
+    }
     def cs as list of string init strings.chars($nameSection);
     def n as int init len($cs);
     # Skip the property name (up to the first ';').

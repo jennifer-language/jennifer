@@ -585,3 +585,236 @@ func testOccurrencesRdatesSortedWithStart() {
     testing.assertTrue(time.equal($occ[2], at("2024-01-11T10:00:00Z")));
     testing.assertEqual(len(occurrences($ev, 2)), 2);
 }
+
+# --- strict cardinality (RFC 5545 3.6) --------------------------------------
+
+# wrapEvent puts property lines into one VEVENT of one VCALENDAR.
+func wrapEvent(body as string) {
+    return "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\n" + $body + "END:VEVENT\r\nEND:VCALENDAR\r\n";
+}
+
+# A property allowed once per component is refused when repeated, not read
+# last-wins; the count restarts in each component.
+func testParseRejectsRepeatedProperty() {
+    testing.assertEqual(
+        parseFault(wrapEvent("UID:x\r\nUID:y\r\nDTSTART:20240101T090000Z\r\n")),
+        "ical@4");
+    testing.assertEqual(
+        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nDTSTART:20250101T090000Z\r\n")),
+        "ical@5");
+    testing.assertEqual(
+        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY\r\nRRULE:FREQ=WEEKLY\r\n")),
+        "ical@6");
+    testing.assertEqual(
+        parseFault("BEGIN:VCALENDAR\r\nPRODID:a\r\nPRODID:b\r\nEND:VCALENDAR\r\n"),
+        "ical@3");
+    testing.assertEqual(
+        parseFault("BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:t\r\nDUE:20240101T090000Z\r\n" +
+            "DUE:20240102T090000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"),
+        "ical@5");
+    testing.assertEqual(
+        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n" +
+            "ACTION:AUDIO\r\nEND:VALARM\r\n")),
+        "ical@7");
+    # Two events, two alarms and two calendars each hold their own UID / ACTION / PRODID.
+    def two as string init "BEGIN:VCALENDAR\r\nPRODID:a\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240101T090000Z\r\n" +
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nEND:VALARM\r\n" +
+        "END:VEVENT\r\nBEGIN:VEVENT\r\nUID:y\r\nDTSTART:20240101T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n" +
+        "BEGIN:VCALENDAR\r\nPRODID:b\r\nEND:VCALENDAR\r\n";
+    testing.assertEqual(parseFault($two), "ok");
+    testing.assertEqual(len(parse($two).events), 2);
+}
+
+# --- unescape / fold edge cases (the split-based scan) ----------------------
+
+func testUnescapeTextEdgeCases() {
+    testing.assertEqual(unescapeText("plain"), "plain");
+    testing.assertEqual(unescapeText("a\\\\nb"), "a\\nb"); # escaped backslash, then a plain n
+    testing.assertEqual(unescapeText("a\\\\\\nb"), "a\\\nb"); # escaped backslash, then a newline
+    testing.assertEqual(unescapeText("a\\"), "a\\"); # a trailing backslash stays
+    testing.assertEqual(unescapeText("\\\\\\\\"), "\\\\");
+    testing.assertEqual(unescapeText("\\Nü\\,é"), "\nü,é");
+    testing.assertEqual(badEscape("a\\,b\\\\c\\n"), "");
+    testing.assertEqual(badEscape("a\\qb"), "\\q");
+    testing.assertEqual(badEscape("a\\\\\\"), "\\");
+}
+
+# Folding cuts by UTF-8 bytes on character boundaries, whatever the mix.
+func testFoldMixedWidthBoundaries() {
+    def line as string init "X:" + strings.replicate("aé€😀", 60);
+    def folded as string init fold($line);
+    for (def p in strings.split($folded, "\r\n")) {
+        testing.assertTrue(len(encoding.encode("utf-8", $p)) <= 75);
+    }
+    testing.assertEqual(unfold($folded), $line);
+}
+
+# --- time bases: TZID / DATE / UTC (RFC 5545 3.3.5, 3.8.5) -------------------
+
+# A zoned event's RDATE / EXDATE are wall-clock values in its zone and an
+# all-day event's are dates, so they are written that way, not as UTC `...Z`.
+func testEncodeDatesInEventBasis() {
+    def ev as Event init withZone(
+        event("z", at("2024-01-01T09:00:00Z"), at("2024-01-01T10:00:00Z"), "Z"),
+        "America/New_York");
+    $ev = recur($ev, "FREQ=DAILY;COUNT=3");
+    $ev = addExdate($ev, at("2024-01-02T09:00:00Z"));
+    $ev = addRdate($ev, at("2024-01-10T09:00:00Z"));
+    def text as string init encode(add(calendar(), $ev));
+    testing.assertContains($text, "EXDATE;TZID=America/New_York:20240102T090000\r\n");
+    testing.assertContains($text, "RDATE;TZID=America/New_York:20240110T090000\r\n");
+    def back as Event init parse($text).events[0];
+    def occ as list of time.Time init occurrences($back, 10);
+    testing.assertEqual(len($occ), 3);
+    testing.assertTrue(time.equal($occ[1], at("2024-01-03T09:00:00Z")));
+    def day as Event init withAllDay(
+        event("d", at("2024-01-01T00:00:00Z"), at("2024-01-02T00:00:00Z"), "D"),
+        true);
+    $day = addExdate(recur($day, "FREQ=DAILY;COUNT=3"), at("2024-01-02T00:00:00Z"));
+    def dtext as string init encode(add(calendar(), $day));
+    testing.assertContains($dtext, "EXDATE;VALUE=DATE:20240102\r\n");
+    testing.assertEqual(len(occurrences(parse($dtext).events[0], 10)), 2);
+}
+
+# A DTEND / EXDATE in another basis than DTSTART cannot be converted (`time`
+# has no IANA zones): it is refused as unsupported, never compared as if both
+# were UTC (a valid Berlin event used to fail "DTEND is before DTSTART").
+func testParseMixedBasisIsUnsupported() {
+    def berlin as string init "UID:x\r\nDTSTART;TZID=Europe/Berlin:20240101T090000\r\n";
+    def msg as string init "";
+    try {
+        parse(wrapEvent($berlin + "DTEND:20240101T083000Z\r\n"));
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains(
+        $msg,
+        "DTEND: a UTC value with a DTSTART in TZID=Europe/Berlin is not supported");
+    testing.assertEqual(parseFault(wrapEvent($berlin + "EXDATE:20240102T080000Z\r\n")), "ical@5");
+    testing.assertEqual(
+        parseFault(wrapEvent($berlin + "RDATE;TZID=America/New_York:20240102T090000\r\n")),
+        "ical@5");
+    testing.assertEqual(
+        parseFault(wrapEvent($berlin + "EXDATE;VALUE=DATE:20240102\r\n")),
+        "ical@5");
+    # A UTC value cannot carry a TZID.
+    testing.assertEqual(
+        parseFault(wrapEvent("UID:x\r\nDTSTART;TZID=Europe/Berlin:20240101T090000Z\r\n")),
+        "ical@4");
+    # The same zone, and a floating value (the event's wall clock), are fine.
+    testing.assertEqual(
+        parseFault(wrapEvent($berlin + "DTEND;TZID=Europe/Berlin:20240101T100000\r\n" +
+            "EXDATE;TZID=Europe/Berlin:20240102T090000\r\nRDATE:20240105T090000\r\n")),
+        "ok");
+}
+
+# zonedDaily is a daily 09:00 New York event with the given RRULE tail.
+func zonedDaily(tail as string) {
+    def ev as Event init withZone(
+        event("u", at("2024-01-01T09:00:00Z"), at("2024-01-01T09:00:00Z"), "U"),
+        "America/New_York");
+    return recur($ev, "FREQ=DAILY;" + $tail);
+}
+
+# A UTC UNTIL on a zoned event is not compared with the wall clock as if it
+# were UTC: instances whatever the zone's offset are decided, and one the
+# offset decides is an error rather than a guess.
+func testOccurrencesUtcUntilOnZonedEvent() {
+    def weekly as Event init withZone(
+        event("w", at("2024-01-01T09:00:00Z"), at("2024-01-01T09:00:00Z"), "W"),
+        "America/New_York");
+    $weekly = recur($weekly, "FREQ=WEEKLY;UNTIL=20240110T000000Z");
+    testing.assertEqual(len(occurrences($weekly, 10)), 2);
+    # 09:00 New York on Jan 3 is 14:00Z, past UNTIL; read as UTC it was not.
+    def ev as Event init zonedDaily("UNTIL=20240103T135959Z");
+    def kind as string init "ok";
+    try {
+        occurrences($ev, 10);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "ical");
+    # A floating UNTIL is the event's own wall clock and compares directly.
+    testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240102T090000"), 10)), 2);
+}
+
+# --- linear RDATE / EXDATE handling -----------------------------------------
+
+# rdateParseMillis parses an event with n RDATE lines and returns the time taken.
+func rdateParseMillis(n as int) {
+    def parts as list of string init [
+        "BEGIN:VCALENDAR",
+        "BEGIN:VEVENT",
+        "UID:x",
+        "DTSTART:20240101T000000Z"
+    ];
+    for (def i in 0..$n) {
+        $parts[] = "RDATE:20240101T000000Z";
+        $parts[] = "EXDATE:20240102T000000Z";
+    }
+    $parts[] = "END:VEVENT";
+    $parts[] = "END:VCALENDAR";
+    def text as string init strings.join($parts, "\r\n");
+    def t0 as int init time.unixMilliseconds(time.now());
+    def c as Calendar init parse($text);
+    def ms as int init time.unixMilliseconds(time.now()) - $t0;
+    testing.assertEqual(len($c.events[0].rdates), $n);
+    return $ms;
+}
+
+# Each RDATE / EXDATE line is appended in place (a concat per line was
+# quadratic: 20000 lines took 50 s).
+func testParseRdatesLinear() {
+    def small as int init rdateParseMillis(1500);
+    def big as int init rdateParseMillis(6000);
+    testing.assertTrue($big < 8 * $small + 300);
+}
+
+# exdateMillis expands n daily occurrences with n EXDATEs that never match.
+func exdateMillis(n as int) {
+    def ev as Event init recur(
+        event("x", at("2024-01-01T09:00:00Z"), at("2024-01-01T09:00:00Z"), "s"),
+        "FREQ=DAILY");
+    for (def i in 0..$n) {
+        $ev.exdates[] = time.add(at("2024-01-01T10:00:00Z"), time.fromSeconds(86400 * $i));
+    }
+    def t0 as int init time.unixMilliseconds(time.now());
+    def occ as list of time.Time init occurrences($ev, $n);
+    def ms as int init time.unixMilliseconds(time.now()) - $t0;
+    testing.assertEqual(len($occ), $n);
+    return $ms;
+}
+
+# The EXDATEs are a set built once, not scanned per step (steps x EXDATEs).
+func testOccurrencesExdatesLinear() {
+    def small as int init exdateMillis(500);
+    def big as int init exdateMillis(2000);
+    testing.assertTrue($big < 8 * $small + 300);
+}
+
+# charsMillis is the time strings.chars takes over `v`: a native linear pass,
+# the yardstick the per-character scans used to be many times slower than.
+func charsMillis(v as string) {
+    def t0 as int init time.unixMilliseconds(time.now());
+    def cs as list of string init strings.chars($v);
+    testing.assertTrue(len($cs) > 0);
+    return time.unixMilliseconds(time.now()) - $t0;
+}
+
+# fold cuts by bytes once per physical line, and unescapeText returns a value
+# with no backslash as is, instead of walking each character in the
+# interpreter (a 3.1 MB calendar took 14 s to fold and 12.9 s to unescape).
+func testFoldAndUnescapeAvoidPerCharacterScan() {
+    def v as string init "X:" + strings.replicate("abc def ghi é ", 40000);
+    def base as int init charsMillis($v);
+    def t0 as int init time.unixMilliseconds(time.now());
+    def folded as string init fold($v);
+    def foldMs as int init time.unixMilliseconds(time.now()) - $t0;
+    $t0 = time.unixMilliseconds(time.now());
+    def plain as string init unescapeText($v);
+    def unescMs as int init time.unixMilliseconds(time.now()) - $t0;
+    testing.assertEqual(unfold($folded), $v);
+    testing.assertEqual($plain, $v);
+    testing.assertTrue($foldMs < 5 * $base + 100);
+    testing.assertTrue($unescMs < 5 * $base + 100);
+}

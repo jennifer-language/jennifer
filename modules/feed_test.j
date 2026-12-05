@@ -28,7 +28,9 @@ func sample() {
                 nowStamp()),
             "A summary & <tag>"),
         "Full body");
-    return add(feedUpdated(feed("My Blog", "https://example.org"), nowStamp()), $e);
+    return add(
+        feedAuthor(feedUpdated(feed("My Blog", "https://example.org"), nowStamp()), "Ann"),
+        $e);
 }
 
 func testFeedConstructorDefaults() {
@@ -83,7 +85,8 @@ func testBuildRssStructure() {
     testing.assertContains($out, "<rss");
     testing.assertContains($out, "<channel>");
     testing.assertContains($out, "<item>");
-    testing.assertContains($out, "<guid>id-1</guid>");
+    # A guid that is not a URL says so (RSS 2.0 reads it as a permalink otherwise).
+    testing.assertContains($out, "<guid isPermaLink=\"false\">id-1</guid>");
     testing.assertContains($out, "<pubDate>");
 }
 
@@ -125,7 +128,7 @@ func testAtomRoundTrip() {
 
 func testEscapingRoundTrip() {
     def e as Entry init entrySummary(entry("Tom & Jerry <fun>", "l"), "a < b && c > d");
-    def f as Feed init add(feed("F", "L"), $e);
+    def f as Feed init add(feedUpdated(feedAuthor(feed("F", "L"), "A"), nowStamp()), $e);
     def rss as Entry init parse(build("rss", $f)).entries[0];
     testing.assertEqual($rss.title, "Tom & Jerry <fun>");
     testing.assertEqual($rss.summary, "a < b && c > d");
@@ -138,9 +141,11 @@ func testUnsetDatesOmitted() {
     def rss as string init build("rss", $f);
     testing.assertFalse(containsStr($rss, "<pubDate>"));
     testing.assertFalse(containsStr($rss, "<lastBuildDate>"));
-    def atom as string init build("atom", $f);
-    testing.assertFalse(containsStr($atom, "<updated>"));
+    # Atom requires <updated> on the feed and on each entry: an entry with no
+    # date of its own takes the feed's, and no <published> is written.
+    def atom as string init build("atom", feedAuthor(feedUpdated($f, nowStamp()), "A"));
     testing.assertFalse(containsStr($atom, "<published>"));
+    testing.assertEqual(len(strings.split($atom, "<updated>2026-07-20T14:30:00Z</updated>")), 3);
     # And round-trip leaves them unset.
     testing.assertFalse(isSet(parse($rss).entries[0].published));
 }
@@ -316,7 +321,7 @@ func testAtomLink() {
 }
 
 func testEmptyFeedRoundTrips() {
-    def f as Feed init feed("Empty", "https://x");
+    def f as Feed init feedAuthor(feedUpdated(feed("Empty", "https://x"), nowStamp()), "A");
     testing.assertEqual(len(parse(build("rss", $f)).entries), 0);
     testing.assertEqual(len(parse(build("atom", $f)).entries), 0);
 }
@@ -358,7 +363,7 @@ func testPodcastRssRoundTrip() {
 }
 
 func testPodcastAtomRoundTrip() {
-    def out as string init build("atom", podcast());
+    def out as string init build("atom", feedUpdated(podcast(), nowStamp()));
     testing.assertContains($out, "<name>Jane Host</name>");
     testing.assertContains($out, "term=\"Technology\"");
     testing.assertContains($out, "rel=\"enclosure\"");
@@ -452,4 +457,73 @@ func testNamespacesByUri() {
     testing.assertEqual(
         parseKind("<feed xmlns=\"http://example.org/x\"><title>F</title></feed>"),
         "value");
+}
+
+# ---- valid output (RSS 2.0 channel description, Atom required elements) ----
+
+# RSS 2.0 requires title, link and description in every channel.
+func testBuildRssHasChannelDescription() {
+    def out as string init build("rss", add(feed("F", "https://x"), entry("e", "https://x/1")));
+    testing.assertTrue(
+        containsStr($out, "<description></description>") or containsStr($out, "<description/>"));
+}
+
+# Atom requires an id, a title and an updated date on the feed and every entry,
+# and an author on the feed or every entry (RFC 4287 4.1.1, 4.1.2).
+func testBuildAtomHasRequiredElements() {
+    def e as Entry init entryPublished(entry("e", "https://x/1"), nowStamp());
+    def f as Feed init add(feedAuthor(feed("F", "https://x"), "A"), $e);
+    def out as string init build("atom", $f);
+    testing.assertContains($out, "<id>https://x</id>");
+    testing.assertContains($out, "<id>https://x/1</id>");
+    # The feed's updated date is the latest entry date when it has none.
+    testing.assertEqual(len(strings.split($out, "<updated>2026-07-20T14:30:00Z</updated>")), 3);
+    def back as Feed init parse($out);
+    testing.assertEqual($back.entries[0].id, "https://x/1");
+}
+
+func atomNoLink() {
+    build("atom", feedAuthor(feedUpdated(feed("F", ""), nowStamp()), "A"));
+}
+func atomNoDate() {
+    build("atom", add(feedAuthor(feed("F", "https://x"), "A"), entry("e", "https://x/1")));
+}
+func atomNoAuthor() {
+    build("atom", add(feedUpdated(feed("F", "https://x"), nowStamp()), entry("e", "https://x/1")));
+}
+func atomEntryNoId() {
+    def e as Entry init entryContent(entry("e", ""), "body");
+    build("atom", add(feedAuthor(feedUpdated(feed("F", "https://x"), nowStamp()), "A"), $e));
+}
+func atomEntryNoLinkNoContent() {
+    def e as Entry init entryId(entry("e", ""), "urn:x:1");
+    build("atom", add(feedAuthor(feedUpdated(feed("F", "https://x"), nowStamp()), "A"), $e));
+}
+
+# A feed Atom cannot carry is refused rather than written invalid.
+func testBuildAtomRefusesIncompleteFeed() {
+    testing.assertThrows("atomNoLink", "value");
+    testing.assertThrows("atomNoDate", "value");
+    testing.assertThrows("atomNoAuthor", "value");
+    testing.assertThrows("atomEntryNoId", "value");
+    testing.assertThrows("atomEntryNoLinkNoContent", "value");
+}
+
+func rssControlTitle() {
+    build("rss", add(feed("F", "https://x"), entry("Hi\u0001", "https://x/1")));
+}
+func atomControlAttr() {
+    def e as Entry init entryEnclosure(
+        entry("e", "https://x/1"),
+        "https://x/\u001f.mp3",
+        1,
+        "audio/mpeg");
+    build("atom", add(feedAuthor(feedUpdated(feed("F", "https://x"), nowStamp()), "A"), $e));
+}
+
+# A control character XML cannot hold is the module's own "value" error, not
+# the xml library's runtime error.
+func testBuildRefusesControlCharacters() {
+    testing.assertThrows("rssControlTitle", "value");
+    testing.assertThrows("atomControlAttr", "value");
 }

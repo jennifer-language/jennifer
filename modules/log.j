@@ -186,10 +186,11 @@ func shouldLog(logger as Logger, level as string) {
 
 # --- record rendering (private) ---------------------------------------------
 
-# hasControl reports whether a string holds a control character (U+0000-U+001F
-# or U+007F), which must never reach a record raw.
+# hasControl reports whether a string holds a control character (C0
+# U+0000-U+001F, DEL U+007F, or C1 U+0080-U+009F, which holds the one-character
+# CSI U+009B), which must never reach a record raw.
 func hasControl(v as string) {
-    return regex.matches('[\x00-\x1f\x7f]', $v);
+    return regex.matches('[\x00-\x1f\x7f-\x{9f}]', $v);
 }
 
 # escapeControl encodes every control character: CR, LF and TAB as `\r` `\n`
@@ -209,7 +210,7 @@ func escapeControl(v as string) {
             $out[] = "\\r";
         } elseif ($c == "\t") {
             $out[] = "\\t";
-        } elseif ($cp < 32 or $cp == 127) {
+        } elseif ($cp < 32 or ($cp >= 127 and $cp < 160)) {
             def hex as string init io.sprintf("%d|base=16|pad=2|fill=0", $cp);
             $out[] = "\\u00" + $hex;
         } else {
@@ -248,19 +249,58 @@ func safeKey(k as string) {
         $out = strings.replace($out, $bad, "_");
     }
     if (hasControl($out)) {
-        $out = regex.replace('[\x00-\x1f\x7f]', $out, "_");
+        $out = regex.replace('[\x00-\x1f\x7f-\x{9f}]', $out, "_");
     }
     return $out;
 }
 
-# fieldKey is the emitted key of a caller field: a field named like one of the
-# record's own keys (time / level / msg) is written as `field.<name>` so it
-# cannot shadow or duplicate them (the same rule as the JSON form).
-func fieldKey(k as string) {
-    if ($k == "time" or $k == "level" or $k == "msg") {
+# prefixedKey is a caller field's key with the record's own keys kept apart:
+# a field named like one of them (time / level / msg) becomes `field.<name>`,
+# and so does a field already starting with `field.`, so that `time` and
+# `field.time` stay two keys (`field.time` and `field.field.time`) in every
+# format. The mapping is one-to-one.
+func prefixedKey(k as string) as string {
+    if ($k == "time" or $k == "level" or $k == "msg" or strings.startsWith($k, "field.")) {
         return "field." + $k;
     }
-    return safeKey($k);
+    return $k;
+}
+
+# fieldKey is the emitted key of a caller field in the text, logfmt and syslog
+# forms: prefixedKey, then made safe to write unquoted.
+func fieldKey(k as string) {
+    return safeKey(prefixedKey($k));
+}
+
+# checkKeys refuses a record two of whose field keys would be written as one
+# (`a b` and `a_b` are both `a_b` once made safe), whatever the format, so
+# no form silently keeps one value and another both.
+func checkKeys(fields as map of string to string) {
+    def seen as map of string to string init {};
+    for (def k in $fields) {
+        def key as string init fieldKey($k);
+        if (maps.has($seen, $key)) {
+            throw Error{
+                kind: "log",
+                message: "log: the fields " + json.encode($seen[$key]) + " and " + json.encode($k) +
+                    " are both written as the key " + json.encode($key)
+            };
+        }
+        $seen[$key] = $k;
+    }
+    return null;
+}
+
+# messageText is the message as the text and syslog forms write it: as it is,
+# with controls escaped, unless it could be read as fields (an `=`) or as a
+# quoted value (a `"`, or a backslash beside an escape), when it is quoted the
+# way a logfmt value is. A message cannot forge a `user=root` field.
+func messageText(message as string) as string {
+    if (strings.contains($message, "=") or strings.contains($message, "\"") or
+        strings.contains($message, "\\")) {
+        return quoteIfNeeded($message);
+    }
+    return escapeControl($message);
 }
 
 # renderText: `<ts> <LEVEL> <message> k=v ...`.
@@ -270,7 +310,7 @@ func renderText(
     fields as map of string to string,
     ts as string) {
     def parts as list of string init [
-        $ts + " " + strings.upper(escapeControl($level)) + " " + escapeControl($message)
+        $ts + " " + strings.upper(escapeControl($level)) + " " + messageText($message)
     ];
     for (def k in $fields) {
         $parts[] = fieldKey($k) + "=" + quoteIfNeeded($fields[$k]);
@@ -307,11 +347,7 @@ func renderJson(
         # A caller field colliding with a reserved key would otherwise overwrite
         # the record's own time/level/msg (defeating level-based alerting);
         # prefix it instead so the value survives without shadowing.
-        if ($k == "time" or $k == "level" or $k == "msg") {
-            $rec["field." + $k] = $fields[$k];
-        } else {
-            $rec[$k] = $fields[$k];
-        }
+        $rec[prefixedKey($k)] = $fields[$k];
     }
     return json.encode($rec);
 }
@@ -352,6 +388,27 @@ func syslogSeverity(level as string) {
     return 6;
 }
 
+# headerField makes a string an RFC 5424 header field: PRINTUSASCII only
+# (U+0021-U+007E, so no space can shift the fields after it), each other
+# character `_`, at most `maxLen` characters, and "-" (NILVALUE) when empty.
+func headerField(v as string, maxLen as int) as string {
+    def out as string init regex.replace('[^\x21-\x7e]', $v, "_");
+    if (len($out) > $maxLen) {
+        $out = $out[0..$maxLen];
+    }
+    if ($out == "") {
+        return "-";
+    }
+    return $out;
+}
+
+# syslogTime is the RFC 5424 TIMESTAMP: TIME-SECFRAC has at most 6 digits, so
+# the time is rounded to the microsecond.
+func syslogTime(t as time.Time) as string {
+    def ns as int init time.unixNanos($t);
+    return time.iso(time.fromUnixNanos((($ns + 500) // 1000) * 1000));
+}
+
 # syslogLine renders an RFC 5424 line: `<PRI>1 <ts> <host> <app> - - - <msg>`
 # (facility 1 = user). Fields ride in the message as logfmt pairs.
 func syslogLine(
@@ -365,20 +422,14 @@ func syslogLine(
     # inject a second, forged RFC 5424 record (receivers split a UDP payload on
     # LF). Field values already go through quoteIfNeeded; the message, the field
     # keys, and the host / app header fields took the raw path before.
-    def host as string init escapeControl(os.getEnv("HOSTNAME"));
-    if ($host == "") {
-        $host = "-";
-    }
-    def app as string init escapeControl($logger.app);
-    if ($app == "") {
-        $app = "-";
-    }
-    def parts as list of string init [escapeControl($message)];
+    def host as string init headerField(os.getEnv("HOSTNAME"), 255);
+    def app as string init headerField($logger.app, 48);
+    def parts as list of string init [messageText($message)];
     for (def k in $fields) {
         $parts[] = fieldKey($k) + "=" + quoteIfNeeded($fields[$k]);
     }
     def msg as string init strings.join($parts, " ");
-    def ts as string init time.iso($t);
+    def ts as string init syslogTime($t);
     return "<{$pri}>1 {$ts} {$host} {$app} - - - {$msg}";
 }
 
@@ -427,9 +478,9 @@ export func at(
     logger as Logger,
     level as string,
     message as string,
-    fields as map of string to string) {
+    fields as map of string to string) as null {
     checkLevel("at", $level);
-    return atLevel($logger, $level, $message, $fields);
+    atLevel($logger, $level, $message, $fields);
 }
 
 # atLevel emits at an already checked level (also "fatal", which `at` refuses).
@@ -440,7 +491,9 @@ func atLevel(
     fields as map of string to string) {
     if (shouldLog($logger, $level)) {
         # Per-call fields win over the persistent ones on a key collision.
-        emit($logger, $level, $message, maps.merge($logger.fields, $fields));
+        def merged as map of string to string init maps.merge($logger.fields, $fields);
+        checkKeys($merged);
+        emit($logger, $level, $message, $merged);
     }
     return null;
 }
@@ -451,8 +504,8 @@ func atLevel(
  * @param message {string} the log message
  * @param fields {map of string to string} structured fields ({} for none)
  */
-export func debug(logger as Logger, message as string, fields as map of string to string) {
-    return at($logger, "debug", $message, $fields);
+export func debug(logger as Logger, message as string, fields as map of string to string) as null {
+    at($logger, "debug", $message, $fields);
 }
 
 /**
@@ -461,8 +514,8 @@ export func debug(logger as Logger, message as string, fields as map of string t
  * @param message {string} the log message
  * @param fields {map of string to string} structured fields ({} for none)
  */
-export func info(logger as Logger, message as string, fields as map of string to string) {
-    return at($logger, "info", $message, $fields);
+export func info(logger as Logger, message as string, fields as map of string to string) as null {
+    at($logger, "info", $message, $fields);
 }
 
 /**
@@ -471,8 +524,8 @@ export func info(logger as Logger, message as string, fields as map of string to
  * @param message {string} the log message
  * @param fields {map of string to string} structured fields ({} for none)
  */
-export func warn(logger as Logger, message as string, fields as map of string to string) {
-    return at($logger, "warn", $message, $fields);
+export func warn(logger as Logger, message as string, fields as map of string to string) as null {
+    at($logger, "warn", $message, $fields);
 }
 
 /**
@@ -481,8 +534,8 @@ export func warn(logger as Logger, message as string, fields as map of string to
  * @param message {string} the log message
  * @param fields {map of string to string} structured fields ({} for none)
  */
-export func error(logger as Logger, message as string, fields as map of string to string) {
-    return at($logger, "error", $message, $fields);
+export func error(logger as Logger, message as string, fields as map of string to string) as null {
+    at($logger, "error", $message, $fields);
 }
 
 /**
@@ -493,7 +546,7 @@ export func error(logger as Logger, message as string, fields as map of string t
  * @param message {string} the log message
  * @param fields {map of string to string} structured fields ({} for none)
  */
-export func fatal(logger as Logger, message as string, fields as map of string to string) {
+export func fatal(logger as Logger, message as string, fields as map of string to string) as null {
     atLevel($logger, "fatal", $message, $fields);
     exit 1;
 }

@@ -88,8 +88,13 @@ EMPTY=
 - **Unquoted** values are trimmed of surrounding whitespace.
 - The value may contain `=` (only the first `=` splits the line); a later
   duplicate key wins.
+- A **key** is a letter or `_`, then letters, digits, `_` or `.`
+  (`app.port` is a key, `FOO BAR` and `A-B` are errors). `load` and
+  `loadCascade` still refuse a dotted key, which is no environment name.
+- A CRLF line ending counts as a line ending; any other carriage return is part
+  of the value (`K='a\rb'` with a real CR keeps it).
 - **Malformed input is an error**, never skipped: a line with no `=`, an empty
-  key, an unterminated quote, text after a closing quote or an unknown escape
+  or invalid key, an unterminated quote, text after a closing quote or an unknown escape
   throws `Error{kind: "dotenv"}` whose message and `line` field name the line.
 
 ## Interpolation
@@ -108,6 +113,9 @@ forward reference resolves to `""`).
 - A `${...}` whose contents are not a valid variable name is kept **literal**.
 - There is **no** `$(...)` / backtick command substitution: those are plain
   characters, so a `.env` value can never execute a command.
+- The references in one file may insert at most 16777216 characters (16 MiB)
+  in all; past that, `parse` throws `Error{kind: "limit"}`. A few lines of
+  `B=${A}${A}` would otherwise double the text each time.
 
 ## Security
 

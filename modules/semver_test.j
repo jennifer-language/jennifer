@@ -10,6 +10,7 @@
 # as its exported surface.
 use testing;
 use meta;
+use time;
 
 # cmp compares two version strings, for terse ordering assertions.
 func cmp(a as string, b as string) {
@@ -426,7 +427,8 @@ func testGtrLtrOutside() {
 func testMinVersionPrerelease() {
     testing.assertEqual(minVersion(">=1.2.3-rc.1"), "1.2.3-rc.1");
     testing.assertEqual(minVersion(">=1.2.3-rc.1 <2.0.0"), "1.2.3-rc.1");
-    testing.assertEqual(minVersion(">1.2.3-rc.1"), "1.2.3"); # excluded prerelease -> its release
+    # the version right after an excluded prerelease is that prerelease + ".0" (npm)
+    testing.assertEqual(minVersion(">1.2.3-rc.1"), "1.2.3-rc.1.0");
 }
 
 func testIntersectsPrerelease() {
@@ -530,4 +532,131 @@ func testIncrementPastTheLargestPartThrows() {
 }
 func incMajorAtMax() {
     return incMajor(parse("9223372036854775806.0.0"));
+}
+
+# --- fixes from the 2026-12-05 review ---------------------------------
+
+# A strict `>` above a part at its largest value carries into the next part
+# instead of throwing, and a range with nothing above it is empty.
+func testMinVersionAtTheLargestPart() {
+    testing.assertEqual(minVersion(">1.0.9223372036854775806"), "1.1.0");
+    testing.assertEqual(minVersion(">1.9223372036854775806"), "2.0.0");
+    testing.assertEqual(minVersion(">9223372036854775806"), "");
+    testing.assertTrue(intersects(">1.0.9223372036854775806", "*"));
+}
+
+# The version right after an excluded prerelease is that prerelease + ".0".
+func testMinVersionAfterExcludedPrerelease() {
+    testing.assertEqual(minVersion(">1.3.2-beta.2"), "1.3.2-beta.2.0");
+    testing.assertTrue(satisfies(minVersion(">1.3.2-beta.2"), ">1.3.2-beta.2"));
+}
+
+# coerce never throws: a number no version can hold is no match.
+func testCoerceOversizedNumber() {
+    testing.assertEqual(coerce("v99999999999999999999.1"), "");
+    testing.assertEqual(coerce("9223372036854775807"), "");
+    testing.assertEqual(coerce("1.99999999999999999999"), "");
+    testing.assertEqual(coerce("v9223372036854775806.007"), "9223372036854775806.7.0");
+}
+
+# An all-wildcard operand puts no bound on its side.
+func testAllWildcardOperandIsUnbounded() {
+    testing.assertTrue(satisfies("5.0.0", "^*"));
+    testing.assertTrue(satisfies("5.0.0", "~*"));
+    testing.assertTrue(satisfies("5.0.0", "^x.x.x"));
+    testing.assertTrue(satisfies("5.0.0", "=x.x"));
+    testing.assertTrue(satisfies("5.0.0", "1.2.3 - *"));
+    testing.assertTrue(satisfies("1.5.0", "1.2.3 - x.x"));
+    testing.assertFalse(satisfies("1.0.0", ">*"));
+    testing.assertEqual(minVersion(">*"), "");
+    testing.assertTrue(subset("^2", "=x.x"));
+    testing.assertTrue(intersects("<=*", "^2"));
+}
+
+# A hyphen range keeps the prerelease of its lower bound.
+func testHyphenKeepsLowerPrerelease() {
+    testing.assertTrue(satisfies("1.2.3-rc.1", "1.2.3-rc.1 - 2.0.0"));
+    testing.assertTrue(satisfies("1.2.3-rc.2", "1.2.3-rc.1 - 2.0.0"));
+    testing.assertFalse(satisfies("1.2.3-rc.0", "1.2.3-rc.1 - 2.0.0"));
+    testing.assertEqual(minVersion("1.2.3-rc.1 - 2.0.0"), "1.2.3-rc.1");
+}
+
+# The floor of a range is 0.0.0-0, so 0.0.0 prereleases can be in range.
+func testFloorAdmitsZeroPrereleases() {
+    testing.assertTrue(satisfies("0.0.0-0", "<=0.0.0-1"));
+    testing.assertEqual(minVersion("<=0.0.0-1"), "0.0.0-0");
+    testing.assertEqual(minVersion("0.0.0-1"), "0.0.0-1");
+    testing.assertTrue(intersects("0.0.0-1", "0.0.0-1"));
+    testing.assertTrue(ltr("0.0.0-0", "0.0.0-1"));
+    # npm: `>=0.0.0` is no lower bound, so `<0.0.0-1` alone decides
+    testing.assertTrue(satisfies("0.0.0-0", ">=0 <0.0.0-1"));
+}
+
+# A caret / tilde / partial upper bound excludes the bound's prereleases even
+# when another comparator pins that tuple (npm writes `^1.2` as `<2.0.0-0`).
+func testImpliedUpperBoundExcludesItsPrereleases() {
+    testing.assertFalse(satisfies("1.3.0-rc.1", "<=1.2 >=1.3.0-rc.1"));
+    testing.assertFalse(satisfies("2.0.0-rc.1", "^1.2.3 >=2.0.0-rc.0"));
+    testing.assertFalse(satisfies("1.2.0-rc.1", "<1.2 >=1.2.0-rc.0"));
+}
+
+# maxSatisfying parses the range once, and sort builds one key per version:
+# both cost about what parsing the versions does.
+func testRangeAndSortCostScaleWithParsing() {
+    def strs as list of string init [];
+    for (def i in 0..8000) {
+        $strs[] = "{$i % 7}.{$i % 13}.{$i % 5}-rc.{$i % 11}";
+    }
+    def vs as list of Version init [];
+    def t0 as time.Time init time.now();
+    for (def s in $strs) {
+        $vs[] = parse($s);
+    }
+    def base as int init time.milliseconds(time.sub(time.now(), $t0));
+    $t0 = time.now();
+    maxSatisfying($strs, ">=1.2.3-rc.1 <5.0.0 || ^6.1.0-rc.0 || ~0.3.1 >0.3.2-rc.4");
+    def maxMs as int init time.milliseconds(time.sub(time.now(), $t0));
+    $t0 = time.now();
+    def sorted as list of Version init sort($vs);
+    def sortMs as int init time.milliseconds(time.sub(time.now(), $t0));
+    testing.assertEqual(len($sorted), 8000);
+    testing.assertEqual(
+        "maxSatisfying {$maxMs} ms, parsing {$base} ms: {$maxMs < 4 * $base + 200}",
+        "maxSatisfying {$maxMs} ms, parsing {$base} ms: true");
+    testing.assertEqual(
+        "sort {$sortMs} ms, parsing {$base} ms: {$sortMs < 2 * $base + 200}",
+        "sort {$sortMs} ms, parsing {$base} ms: true");
+}
+
+# sort agrees with compare on identifiers of every kind.
+func testSortMatchesCompare() {
+    def vs as list of Version init [];
+    for (def s in [
+        "1.0.0-alpha.1",
+        "1.0.0",
+        "1.0.0-alpha",
+        "1.0.0-alpha.beta",
+        "1.0.0-beta.11",
+        "1.0.0-beta.2",
+        "1.0.0-rc.1",
+        "1.0.0-99999999999999999999",
+        "1.0.0-1",
+        "1.0.0-alpha.-",
+        "10.0.0",
+        "9223372036854775806.0.0",
+        "1.0.0-beta",
+        "0.0.0-0",
+        "1.0.0+b2",
+        "1.0.0-A"
+    ]) {
+        $vs[] = parse($s);
+    }
+    def out as list of Version init sort($vs);
+    def i as int init 1;
+    while ($i < len($out)) {
+        testing.assertNotEqual(compare($out[$i - 1], $out[$i]), 1);
+        $i = $i + 1;
+    }
+    testing.assertEqual(toString($out[0]), "0.0.0-0");
+    testing.assertEqual(toString($out[len($out) - 1]), "9223372036854775806.0.0");
 }

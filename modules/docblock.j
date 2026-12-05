@@ -32,6 +32,12 @@ use binary;
 
 # NEWLINE is the one-byte needle the comment scanner searches for.
 def const NEWLINE as bytes init encoding.encode("utf-8", "\n");
+# The other delimiters it jumps between.
+def const HASH as bytes init encoding.encode("utf-8", "#");
+def const DQUOTE as bytes init encoding.encode("utf-8", "\"");
+def const SQUOTE as bytes init encoding.encode("utf-8", "'");
+def const BLOCK_OPEN as bytes init encoding.encode("utf-8", "/*");
+def const BLOCK_CLOSE as bytes init encoding.encode("utf-8", "*/");
 
 # ===== result types (all exported; a FileDoc is a tree of these) =====
 
@@ -218,13 +224,6 @@ def struct RawDoc {
     line as int
 };
 
-# A block comment's end: the byte offset just past the closing `*/` and the
-# number of newlines inside it.
-def struct BlockEnd {
-    end as int,
-    nls as int
-};
-
 # A tag's gathered body (inline text plus continuation lines) and the line
 # index just past it.
 def struct TagBody {
@@ -337,7 +336,7 @@ export func parse(source as string) as FileDoc {
                     '\(((?:[^()]|\([^()]*\))*)\)\s*(?:as\s+([^{]*?))?\s*\{',
                 $tail);
             def sm as regex.Match init regex.find(
-                '^(export\s+)?def\s+struct\s+([A-Za-z][A-Za-z0-9]*)\s*\{([^}]*)\}',
+                '^(export\s+)?def\s+struct\s+([A-Za-z][A-Za-z0-9]*)\s*\{((?:[^}#]|#[^\n]*)*)\}',
                 $tail);
             def cm as regex.Match init regex.find(
                 "^(export\\s+)?def\\s+const\\s+([A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)*)\\s+as\\s+([A-Za-z][A-Za-z. ]*?)\\s+init",
@@ -492,112 +491,185 @@ func buildModule(p as Parsed) {
 
 # scanDocs walks the source and returns each `/** ... */` doc comment with the
 # byte offset just past its close and the source line of the construct. It skips
-# string literals (escapes in cooked "..." only) and `#` line comments, so a `/**`
-# inside a string is not a doc comment, and nests `/* */` correctly. Byte-indexed (a `string` carries rune
-# positions; the delimiters scanned here are all single ASCII bytes), so one
-# `bytes` conversion replaces building a per-rune list of the whole source.
+# string literals and `#` line comments, so a `/**` inside a string is not a
+# doc comment, and nests `/* */` correctly. A cooked "..." string honours its
+# escapes and its `{...}` interpolation slots, whose code may hold strings of
+# its own (`"n={count("a\"b", "\"")}"`); a raw '...' string is literal.
+# Byte-indexed (the delimiters scanned here are all single ASCII bytes): it jumps
+# from one delimiter to the next with `binary.indexOf`, which scans in native
+# code, rather than looking at every byte.
 func scanDocs(source as string) {
     def b as bytes init encoding.encode("utf-8", $source);
     def n as int init len($b);
     def out as list of RawDoc init [];
     def i as int init 0;
+    # The line of offset `at`, advanced as doc comments are found.
+    def at as int init 0;
     def line as int init 1;
+    # The next `#`, `"`, `'` and `/*` at or after `i` (-1 when there is none),
+    # each searched again only once `i` has passed it.
+    def nextHash as int init -2;
+    def nextCooked as int init -2;
+    def nextRaw as int init -2;
+    def nextBlock as int init -2;
     while ($i < $n) {
-        def c as int init $b[$i];
-        if ($c == 10) {
-            $line = $line + 1;
-            $i = $i + 1;
-        } elseif ($c == 35) {
-            $i = binary.indexOf($b, NEWLINE, $i);
+        if ($nextHash != -1 and $nextHash < $i) {
+            $nextHash = binary.indexOf($b, HASH, $i);
+        }
+        if ($nextCooked != -1 and $nextCooked < $i) {
+            $nextCooked = binary.indexOf($b, DQUOTE, $i);
+        }
+        if ($nextRaw != -1 and $nextRaw < $i) {
+            $nextRaw = binary.indexOf($b, SQUOTE, $i);
+        }
+        if ($nextBlock != -1 and $nextBlock < $i) {
+            $nextBlock = binary.indexOf($b, BLOCK_OPEN, $i);
+        }
+        def p as int init earliest(
+            earliest($nextHash, $nextCooked),
+            earliest($nextRaw, $nextBlock));
+        if ($p < 0) {
+            break;
+        }
+        if ($p == $nextHash) {
+            $i = binary.indexOf($b, NEWLINE, $p);
             if ($i < 0) {
                 $i = $n;
             }
-        } elseif ($c == 34 or $c == 39) {
-            def q as int init $c;
-            $i = $i + 1;
-            while ($i < $n and not ($b[$i] == $q)) {
-                # A backslash escapes only in a cooked "..." string; a raw '...'
-                # is literal, so 'C:\' ends at its second quote.
-                if ($b[$i] == 92 and $q == 34) {
-                    $i = $i + 1;
-                }
-                if ($i < $n and $b[$i] == 10) {
-                    $line = $line + 1;
-                }
-                $i = $i + 1;
-            }
-            $i = $i + 1;
-        } elseif ($c == 47 and $i + 1 < $n and $b[$i + 1] == 42) {
-            def isDoc as bool init ($i + 2 < $n and $b[$i + 2] == 42 and
-                not ($i + 3 < $n and $b[$i + 3] == 47));
+        } elseif ($p == $nextCooked) {
+            $i = cookedEnd($b, $n, $p + 1);
+        } elseif ($p == $nextRaw) {
+            $i = rawEnd($b, $n, $p + 1);
+        } else {
+            def isDoc as bool init ($p + 2 < $n and $b[$p + 2] == 42 and
+                not ($p + 3 < $n and $b[$p + 3] == 47));
             def openLen as int init 2;
             if ($isDoc) {
                 $openLen = 3;
             }
-            def blk as BlockEnd init blockNestEnd($b, $n, $i, $openLen);
+            def end as int init blockNestEnd($b, $n, $p, $openLen);
             if ($isDoc) {
                 # Slice off the trailing `*/` only when the comment is actually
                 # terminated; an unterminated comment ends at EOF, and a blind
                 # `-2` would drop the last two characters of the file.
-                def bodyEnd as int init $blk.end;
-                if ($blk.end >= 2 and $b[$blk.end - 2] == 42 and $b[$blk.end - 1] == 47) {
-                    $bodyEnd = $blk.end - 2;
+                def bodyEnd as int init $end;
+                if ($end - $p >= $openLen + 2 and $b[$end - 2] == 42 and $b[$end - 1] == 47) {
+                    $bodyEnd = $end - 2;
                 }
-                def body as string init encoding.decode("utf-8", $b[$i + $openLen..$bodyEnd]);
-                $out[] = RawDoc{body: $body, after: $blk.end, line: $line + $blk.nls};
+                def body as string init encoding.decode("utf-8", $b[$p + $openLen..$bodyEnd]);
+                $line = $line + countNewlineBytes($b, $at, $end);
+                $at = $end;
+                $out[] = RawDoc{body: $body, after: $end, line: $line};
             }
-            $line = $line + $blk.nls;
-            $i = $blk.end;
-        } else {
-            $i = $i + 1;
+            $i = $end;
         }
     }
     return $out;
 }
 
-# blockNestEnd returns the BlockEnd just past the `*/` that closes the block
-# comment opened at `start` (openLen 2 for `/*`, 3 for `/**`), honouring nested
-# `/* */`, with the newlines counted inside the spanned bytes. Returns end = n
-# on an unterminated comment.
-func blockNestEnd(b as bytes, n as int, start as int, openLen as int) {
-    def i as int init $start + $openLen;
+# earliest is the smaller of two offsets, where -1 means none.
+func earliest(a as int, b as int) as int {
+    if ($a < 0 or ($b >= 0 and $b < $a)) {
+        return $b;
+    }
+    return $a;
+}
+
+# rawEnd returns the offset just past the quote closing a raw '...' string
+# whose content starts at `i` (n when it is unterminated).
+func rawEnd(b as bytes, n as int, i as int) as int {
+    def q as int init binary.indexOf($b, SQUOTE, $i);
+    if ($q < 0) {
+        return $n;
+    }
+    return $q + 1;
+}
+
+# cookedEnd returns the offset just past the quote closing a cooked "..."
+# string whose content starts at `i` (n when it is unterminated). A backslash
+# escapes the next byte; an unescaped `{` opens an interpolation slot.
+func cookedEnd(b as bytes, n as int, i as int) as int {
+    def k as int init $i;
+    while ($k < $n) {
+        def c as int init $b[$k];
+        if ($c == 34) {
+            return $k + 1;
+        }
+        if ($c == 92) {
+            $k = $k + 2;
+        } elseif ($c == 123) {
+            $k = slotEnd($b, $n, $k + 1);
+        } else {
+            $k = $k + 1;
+        }
+    }
+    return $n;
+}
+
+# slotEnd returns the offset just past the `}` closing an interpolation slot
+# whose code starts at `i` (n when it is unterminated). The code's own braces
+# nest, and its strings are skipped whole, so a quote or brace inside one does
+# not end the slot.
+func slotEnd(b as bytes, n as int, i as int) as int {
+    def k as int init $i;
     def depth as int init 1;
-    def nls as int init 0;
-    while ($i + 1 < $n) {
-        if ($b[$i] == 47 and $b[$i + 1] == 42) {
+    while ($k < $n) {
+        def c as int init $b[$k];
+        if ($c == 34) {
+            $k = cookedEnd($b, $n, $k + 1);
+        } elseif ($c == 39) {
+            $k = rawEnd($b, $n, $k + 1);
+        } elseif ($c == 123) {
             $depth = $depth + 1;
-            $i = $i + 2;
-        } elseif ($b[$i] == 42 and $b[$i + 1] == 47) {
+            $k = $k + 1;
+        } elseif ($c == 125) {
             $depth = $depth - 1;
-            $i = $i + 2;
+            $k = $k + 1;
             if ($depth == 0) {
-                return BlockEnd{end: $i, nls: $nls};
+                return $k;
             }
         } else {
-            if ($b[$i] == 10) {
-                $nls = $nls + 1;
-            }
-            $i = $i + 1;
+            $k = $k + 1;
         }
     }
+    return $n;
+}
+
+# blockNestEnd returns the offset just past the `*/` that closes the block
+# comment opened at `start` (openLen 2 for `/*`, 3 for `/**`), honouring nested
+# `/* */`. Returns n on an unterminated comment.
+func blockNestEnd(b as bytes, n as int, start as int, openLen as int) as int {
+    def i as int init $start + $openLen;
+    def depth as int init 1;
     while ($i < $n) {
-        if ($b[$i] == 10) {
-            $nls = $nls + 1;
+        def close as int init binary.indexOf($b, BLOCK_CLOSE, $i);
+        if ($close < 0) {
+            return $n;
         }
-        $i = $i + 1;
+        # An opener starting before the closer comes first, even one whose `*`
+        # is the closer's (`/*/`), as a left-to-right scan meets it.
+        def open as int init binary.indexOf($b, BLOCK_OPEN, $i, $close + 1);
+        if ($open >= 0) {
+            $depth = $depth + 1;
+            $i = $open + 2;
+        } else {
+            $depth = $depth - 1;
+            $i = $close + 2;
+            if ($depth == 0) {
+                return $i;
+            }
+        }
     }
-    return BlockEnd{end: $n, nls: $nls};
+    return $n;
 }
 
 # countNewlineBytes counts the `\n` bytes within `b[lo..hi)`.
 func countNewlineBytes(b as bytes, lo as int, hi as int) {
     def cnt as int init 0;
-    def k as int init $lo;
-    while ($k < $hi) {
-        if ($b[$k] == 10) {
-            $cnt = $cnt + 1;
-        }
-        $k = $k + 1;
+    def k as int init binary.indexOf($b, NEWLINE, $lo, $hi);
+    while ($k >= 0) {
+        $cnt = $cnt + 1;
+        $k = binary.indexOf($b, NEWLINE, $k + 1, $hi);
     }
     return $cnt;
 }
@@ -835,12 +907,22 @@ func firstWord(s as string) {
     return strings.split($t, " ")[0];
 }
 
+# stripComments drops the `#` line comments and `/* */` block comments a
+# multi-line field or parameter list may carry, so their words are not taken
+# for names.
+func stripComments(sig as string) as string {
+    if (not strings.contains($sig, "#") and not strings.contains($sig, "/*")) {
+        return $sig;
+    }
+    return regex.replace('#[^\n]*|/\*(?s:.)*?\*/', $sig, " ");
+}
+
 # declNames splits a parameter / field signature ("a as int, b as string") into
 # the declared names (["a", "b"]). Only commas outside parentheses separate:
 # a `func(int, string)` signature type carries its own.
 func declNames(sig as string) {
     def out as list of string init [];
-    def trimmed as string init strings.trim($sig);
+    def trimmed as string init strings.trim(stripComments($sig));
     if ($trimmed == "") {
         return $out;
     }

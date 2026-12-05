@@ -176,51 +176,79 @@ func resolveVar(name as string, acc as map of string to string) {
     return os.getEnv($name);
 }
 
-# interpolate expands `${VAR}` references in a value. VAR must be a valid env name
+# MAX_EXPANSION caps the characters `${VAR}` references insert into the values
+# of one parse (one file): 16 MiB. Each reference can copy a value that itself
+# holds earlier references, so a few lines of `B=${A}${A}` double the text each
+# time; past the cap the parse throws kind "limit" instead.
+def const MAX_EXPANSION as int init 16777216;
+
+# Expansion is an interpolated value and how many characters its references
+# inserted, which the caller charges against MAX_EXPANSION.
+def struct Expansion {
+    text as string,
+    inserted as int
+};
+
+# interpolate expands `${VAR}` references in a value, with the whole
+# MAX_EXPANSION budget (see expand).
+func interpolate(value as string, acc as map of string to string) {
+    return expand($value, $acc, MAX_EXPANSION, 0).text;
+}
+
+# expand expands `${VAR}` references in a value. VAR must be a valid env name
 # (a malformed `${...}` is kept literal). Backward-reference only - it resolves
 # against `acc` (the keys parsed so far, this file plus earlier cascade files) and
 # the real OS env, so a reference to a not-yet-defined key yields "" and cycles are
 # impossible. A lone `$` (or `$(` / backtick) is a plain character: there is no
-# command substitution, by design.
-func interpolate(value as string, acc as map of string to string) {
+# command substitution, by design. The references may insert at most `budget`
+# characters, else kind "limit". The text is cut at each `${` with one native
+# search per piece, so a value is scanned once (an unclosed `${` ends the
+# references: no `}` follows it, so none follows a later one either).
+func expand(value as string, acc as map of string to string, budget as int, lineNo as int) {
     if (not strings.contains($value, "$\{")) {
-        return $value;
+        return Expansion{text: $value, inserted: 0};
     }
     def out as list of string init [];
-    def cs as list of string init strings.chars($value);
-    def i as int init 0;
-    def n as int init len($cs);
-    while ($i < $n) {
-        def ch as string init $cs[$i];
-        if ($ch == "$" and $i + 1 < $n and $cs[$i + 1] == '{') {
-            def close as int init strings.indexOf($value, '}', $i + 2);
-            if ($close < 0) {
-                $out[] = $ch;
-                $i = $i + 1;
-                continue;
-            }
-            def name as string init $value[$i + 2..$close];
-            if (validEnvName($name)) {
-                $out[] = resolveVar($name, $acc);
-            } else {
-                # Not a valid reference - keep the whole `${...}` literal.
-                $out[] = $value[$i..$close + 1];
-            }
-            $i = $close + 1;
-            continue;
+    def inserted as int init 0;
+    def pieces as list of string init strings.split($value, "$\{");
+    $out[] = $pieces[0];
+    def k as int init 1;
+    while ($k < len($pieces)) {
+        def piece as string init $pieces[$k];
+        def close as int init strings.indexOf($piece, '}');
+        if ($close < 0) {
+            # no `}` after this `${`: the rest of the value is literal
+            $out[] = "$\{" + strings.join($pieces[$k..], "$\{");
+            break;
         }
-        $out[] = $ch;
-        $i = $i + 1;
+        def name as string init $piece[..$close];
+        if (validEnvName($name)) {
+            def val as string init resolveVar($name, $acc);
+            $inserted = $inserted + len($val);
+            if ($inserted > $budget) {
+                throw Error{
+                    kind: "limit",
+                    message: "dotenv: line {$lineNo}: `$\{VAR\}` expansion exceeds " +
+                        "{MAX_EXPANSION} characters"
+                };
+            }
+            $out[] = $val;
+        } else {
+            # Not a valid reference - keep the whole `${...}` literal.
+            $out[] = "$\{" + $piece[..$close + 1];
+        }
+        $out[] = $piece[$close + 1..];
+        $k = $k + 1;
     }
-    return strings.join($out, "");
+    return Expansion{text: strings.join($out, ""), inserted: $inserted};
 }
 
 # parseValueInterp turns the (already-trimmed) text after `=` into the value:
 # double-quoted (escapes + interpolation), single-quoted (fully literal), or a
 # bare token (inline comment stripped, then interpolation).
-func parseValueInterp(v as string, acc as map of string to string, lineNo as int) {
+func parseValueInterp(v as string, acc as map of string to string, lineNo as int, budget as int) {
     if (len($v) == 0) {
-        return "";
+        return Expansion{text: "", inserted: 0};
     }
     def first as string init $v[..1];
     if ($first == "\"") {
@@ -229,19 +257,19 @@ func parseValueInterp(v as string, acc as map of string to string, lineNo as int
             fail($lineNo, "unterminated double-quoted value");
         }
         checkAfterQuote($v[$close + 1..], $lineNo);
-        return interpolate(unquoteDouble($v, $lineNo), $acc);
+        return expand(unquoteDouble($v, $lineNo), $acc, $budget, $lineNo);
     }
     if ($first == "'") {
-        return unquoteSingle($v, $lineNo);
+        return Expansion{text: unquoteSingle($v, $lineNo), inserted: 0};
     }
-    return interpolate(stripInlineComment($v), $acc);
+    return expand(stripInlineComment($v), $acc, $budget, $lineNo);
 }
 
 # parseValue is the back-compatible single-value parser: trim, then parse with no
 # interpolation base (a `${VAR}` still consults the real OS env).
 func parseValue(raw as string) {
     def empty as map of string to string init {};
-    return parseValueInterp(strings.trim($raw), $empty, 0);
+    return parseValueInterp(strings.trim($raw), $empty, 0, MAX_EXPANSION).text;
 }
 
 # validEnvName reports whether name is a POSIX-shaped environment variable name:
@@ -249,6 +277,13 @@ func parseValue(raw as string) {
 # os.setEnv could set the process environment in surprising ways (OM-021).
 func validEnvName(name as string) {
     return regex.matches('^[A-Za-z_][A-Za-z0-9_]*$', $name);
+}
+
+# validKey reports whether a parsed key has the shape parse accepts: a letter or
+# `_`, then letters, digits, `_` or `.` (a dotted name such as `app.port` is a
+# key, `FOO BAR` or `A-B` is not). load / loadCascade still need validEnvName.
+func validKey(name as string) {
+    return regex.matches('^[A-Za-z_][A-Za-z0-9_.]*$', $name);
 }
 
 # validProfile reports whether a profile label is safe to splice into a
@@ -270,8 +305,10 @@ func validProfile(name as string) {
  * @param text {string} the `.env` file contents
  * @return {map of string to string} the parsed variables
  * @throws {Error} kind "dotenv" (positioned at the line) on a malformed line: no
- *   `=`, an empty key, an unterminated quote, text after a closing quote, or an
- *   unknown escape in a double-quoted value
+ *   `=`, an empty key or one that is not `[A-Za-z_][A-Za-z0-9_.]*`, an
+ *   unterminated quote, text after a closing quote, or an unknown escape in a
+ *   double-quoted value; kind "limit" when `${VAR}` references insert more than
+ *   16777216 characters
  */
 export func parse(text as string) as map of string to string {
     def empty as map of string to string init {};
@@ -297,10 +334,17 @@ func closingLine(lines as list of string, i as int, key as string) {
 # backward-reference: each value sees only the keys parsed before it.
 func parseWithBase(text as string, base as map of string to string) {
     def out as map of string to string init $base;
-    def clean as string init strings.replace($text, "\r", "");
-    def lines as list of string init strings.split($clean, "\n");
+    def lines as list of string init strings.split($text, "\n");
+    def budget as int init MAX_EXPANSION;
     def i as int init 0;
     def n as int init len($lines);
+    # A CRLF line ending is a line ending: drop the one `\r` before each `\n`
+    # (and at the end of the text). A `\r` anywhere else is part of the line.
+    while ($i < $n) {
+        $lines[$i] = strings.trimSuffix($lines[$i], "\r");
+        $i = $i + 1;
+    }
+    $i = 0;
     while ($i < $n) {
         def line as string init strings.trim($lines[$i]);
         if (len($line) == 0 or strings.startsWith($line, "#")) {
@@ -319,6 +363,12 @@ func parseWithBase(text as string, base as map of string to string) {
         if (len($key) == 0) {
             fail($lineNo, "empty key before `=`");
         }
+        if (not validKey($key)) {
+            fail(
+                $lineNo,
+                "invalid key `" + $key +
+                    "` (letters, digits, `_` or `.`, not starting with a digit or `.`)");
+        }
         def tv as string init strings.trim($line[$eq + 1..]);
         # A double-quoted value with no closing quote on this line spans further
         # physical lines: collect them (real newlines and all) until the close.
@@ -331,11 +381,19 @@ func parseWithBase(text as string, base as map of string to string) {
                 $parts[] = $lines[$k];
             }
             checkAfterQuote($lines[$j][$closeAt + 1..], $j + 1);
-            $out[$key] = interpolate(unquoteDouble(strings.join($parts, "\n"), $lineNo), $out);
+            def ex as Expansion init expand(
+                unquoteDouble(strings.join($parts, "\n"), $lineNo),
+                $out,
+                $budget,
+                $lineNo);
+            $budget = $budget - $ex.inserted;
+            $out[$key] = $ex.text;
             $i = $j + 1;
             continue;
         }
-        $out[$key] = parseValueInterp($tv, $out, $lineNo);
+        def ex as Expansion init parseValueInterp($tv, $out, $lineNo, $budget);
+        $budget = $budget - $ex.inserted;
+        $out[$key] = $ex.text;
         $i = $i + 1;
     }
     return $out;

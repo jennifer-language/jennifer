@@ -351,3 +351,47 @@ func testEmptyRealEnvIsSet() {
     os.unsetEnv("DOTENV_UNSET");
     fs.removeAll($dir);
 }
+
+# A carriage return inside a value is kept; only a CRLF line ending goes.
+func testCarriageReturnInValueKept() {
+    def m as map of string to string init parse("K='a\rb'\r\nL=\"c\rd\"\r\nM=x\r\n");
+    testing.assertEqual($m["K"], "a\rb");
+    testing.assertEqual($m["L"], "c\rd");
+    testing.assertEqual($m["M"], "x");
+}
+
+# A key is a letter or `_`, then letters, digits, `_` or `.`.
+func testInvalidKeyRefused() {
+    testing.assertThrowsArgs("parse", ["FOO BAR=1"], "dotenv");
+    testing.assertThrowsArgs("parse", ["A-B=1"], "dotenv");
+    testing.assertThrowsArgs("parse", ["1A=1"], "dotenv");
+    testing.assertEqual(parse("app.port=1")["app.port"], "1");
+}
+
+# `${VAR}` expansion that doubles a value line by line stops at the cap.
+func testExpansionCapped() {
+    def lines as list of string init ["A=xxxxxxxx"];
+    def prev as string init "A";
+    for (def i in 0..23) {
+        $lines[] = "K{$i}=" + '${' + $prev + '}${' + $prev + "\}";
+        $prev = "K{$i}";
+    }
+    testing.assertThrowsArgs("parse", [strings.join($lines, "\n")], "limit");
+    # below the cap the same shape still expands
+    testing.assertEqual(len(parse(strings.join($lines[..10], "\n"))["K8"]), 8 * 512);
+}
+
+# Many unclosed `${` scan the value once (each one rescanned the rest of the
+# value, 320k took seconds): they cost less than the same count of references.
+func testUnclosedReferencesLinear() {
+    def t0 as int init time.unixMilliseconds(time.now());
+    def a as map of string to string init parse("A=1\nK=" + strings.replicate('${A}', 160000));
+    def t1 as int init time.unixMilliseconds(time.now());
+    def b as map of string to string init parse("K=" + strings.replicate('${', 320000));
+    def t2 as int init time.unixMilliseconds(time.now());
+    testing.assertEqual(len($a["K"]), 160000);
+    testing.assertEqual(len($b["K"]), 640000);
+    testing.assertEqual(
+        "closed {$t1 - $t0} ms, unclosed {$t2 - $t1} ms: {$t2 - $t1 < 2 * ($t1 - $t0) + 100}",
+        "closed {$t1 - $t0} ms, unclosed {$t2 - $t1} ms: true");
+}

@@ -16,7 +16,10 @@
  * Parsing rides the `xml` library (entities, CDATA, Atom's namespaces);
  * building emits escaped XML through the same. Dates go through `time` (RFC 822
  * `pubDate` for RSS, RFC 3339 `updated` for Atom); an unset date is the Unix
- * epoch and is omitted on build. To read a feed off the web, `http.get` it and
+ * epoch and is omitted on build where the format allows. `build` writes valid
+ * documents: RSS 2.0 gets its required (empty) channel `<description>`, and Atom
+ * its feed and entry `<id>` (from the link) and `<updated>`; a feed Atom cannot
+ * carry is refused. To read a feed off the web, `http.get` it and
  * `parse` the body; the module itself needs no network, so it loads on both
  * binaries.
  *
@@ -28,8 +31,10 @@
  * @module feed
  * @example
  * import "feed.j" as feed;
+ * use time;
  *
- * def f as feed.Feed init feed.add(feed.feed("News", "https://example.org"),
+ * def site as feed.Feed init feed.feedAuthor(feed.feed("News", "https://example.org"), "Ann");
+ * def f as feed.Feed init feed.add(feed.feedUpdated($site, time.utc()),
  *     feed.entry("Hello", "https://example.org/1"));
  * def xml as string init feed.build("atom", $f);
  * def back as feed.Feed init feed.parse($xml);
@@ -421,9 +426,33 @@ func shownValue(s as string) {
 
 # ---- xml build / read helpers ----
 
+# XML_FORBIDDEN matches a character XML 1.0 does not allow in a document (2.2):
+# a C0 control other than tab, LF and CR, or U+FFFE / U+FFFF.
+def const XML_FORBIDDEN as string init '[\x00-\x08\x0B\x0C\x0E-\x1F\x{FFFE}\x{FFFF}]';
+
+# buildError is the Error `build` throws for a feed it cannot render.
+func buildError(message as string) {
+    return Error{kind: "value", message: "feed.build: " + $message};
+}
+
+# xmlSafe returns `s` when XML can carry it, else throws naming `what` and the
+# first character it cannot.
+func xmlSafe(s as string, what as string) {
+    if (regex.matches(XML_FORBIDDEN, $s)) {
+        def cp as int init convert.toCodepoint(regex.find(XML_FORBIDDEN, $s).text);
+        throw buildError("{$what} holds code point {$cp}, which XML does not allow");
+    }
+    return $s;
+}
+
 # el builds an element with a single text child.
 func el(tag as string, content as string) {
-    return xml.setText(xml.element($tag), $content);
+    return xml.setText(xml.element($tag), xmlSafe($content, "<" + $tag + ">"));
+}
+
+# withAttr sets an attribute on an element being built.
+func withAttr(node as xml.Value, name as string, value as string) {
+    return xml.setAttr($node, $name, xmlSafe($value, "attribute " + $name));
 }
 # textOf returns the text of the first child element at `path`, or "" if absent.
 func textOf(node as xml.Value, path as string, ns as map of string to string) {
@@ -593,11 +622,18 @@ func readEnclosureAtom(item as xml.Value, ns as map of string to string) {
 
 /**
  * Render `f` to feed XML in the named format: `"rss"` (RSS 2.0) or `"atom"`
- * (Atom 1.0). Values are XML-escaped; unset dates are omitted.
+ * (Atom 1.0). Values are XML-escaped; unset dates are omitted, except that Atom
+ * requires `<updated>`: the feed's is its own date or else its latest entry
+ * date, an entry's its updated or else published date or else the feed's. An
+ * Atom feed's `<id>` is its link, an entry's its id or else its link.
  * @param format {string} `"rss"` or `"atom"`
  * @param f {Feed} the feed to render
  * @return {string} the feed document as XML text
- * @throws {Error} when `format` is not `"rss"` or `"atom"`
+ * @throws {Error} kind "value" when `format` is not `"rss"` or `"atom"`, when
+ *     a value holds a character XML does not allow (a C0 control other than tab
+ *     / LF / CR, U+FFFE, U+FFFF), and for an Atom feed with no link, no date on
+ *     it or any entry, an entry with neither id nor link or with neither link nor
+ *     content, or no author on the feed and on some entry
  */
 export func build(format as string, f as Feed) as string {
     if ($format == "rss") {
@@ -616,6 +652,9 @@ func buildRss(f as Feed) {
     def channel as xml.Value init xml.element("channel");
     $channel = xml.append($channel, el("title", $f.title));
     $channel = xml.append($channel, el("link", $f.link));
+    # RSS 2.0 requires a channel <description>; the Feed has none to give, and
+    # an empty one is valid.
+    $channel = xml.append($channel, el("description", ""));
     if (len($f.author) > 0) {
         $channel = xml.append($channel, el("managingEditor", $f.author));
     }
@@ -634,7 +673,14 @@ func buildRss(f as Feed) {
             $item = xml.append($item, el("link", $e.link));
         }
         if (len($e.id) > 0) {
-            $item = xml.append($item, el("guid", $e.id));
+            def guid as xml.Value init el("guid", $e.id);
+            # A guid is a permalink unless it says otherwise (RSS 2.0).
+            def url as bool init strings.startsWith($e.id, "http://") or
+                strings.startsWith($e.id, "https://");
+            if (not $url) {
+                $guid = xml.setAttr($guid, "isPermaLink", "false");
+            }
+            $item = xml.append($item, $guid);
         }
         if (len($e.author) > 0) {
             $item = xml.append($item, el("author", $e.author));
@@ -655,12 +701,9 @@ func buildRss(f as Feed) {
             $item = xml.append($item, el("description", $body));
         }
         if (hasEnclosure($e)) {
-            def enc as xml.Value init xml.setAttr(
-                xml.element("enclosure"),
-                "url",
-                $e.enclosure.url);
+            def enc as xml.Value init withAttr(xml.element("enclosure"), "url", $e.enclosure.url);
             $enc = xml.setAttr($enc, "length", convert.toString($e.enclosure.length));
-            $enc = xml.setAttr($enc, "type", $e.enclosure.type);
+            $enc = withAttr($enc, "type", $e.enclosure.type);
             $item = xml.append($item, $enc);
         }
         $channel = xml.append($channel, $item);
@@ -670,47 +713,101 @@ func buildRss(f as Feed) {
     return xml.encode($rss);
 }
 
+# atomUpdated is an Atom feed's <updated>: the feed's own date, else the latest
+# date among its entries; a feed with no date at all cannot be Atom.
+func atomUpdated(f as Feed) {
+    if (isSet($f.updated)) {
+        return $f.updated;
+    }
+    def best as time.Time init epoch();
+    for (def e in $f.entries) {
+        for (def t in [$e.updated, $e.published]) {
+            if (isSet($t) and (not isSet($best) or time.after($t, $best))) {
+                $best = $t;
+            }
+        }
+    }
+    if (not isSet($best)) {
+        throw buildError("an Atom feed needs an updated date: " +
+            "set the feed's (feedUpdated) or an entry's");
+    }
+    return $best;
+}
+
+# checkAtom refuses a feed Atom (RFC 4287 4.1.1, 4.1.2) cannot carry: the feed
+# id comes from its link, each entry id from its id or link, and an author is
+# needed on the feed or on every entry, as is a link or content on each entry.
+func checkAtom(f as Feed) {
+    if (len($f.link) == 0) {
+        throw buildError("an Atom feed needs an id: set the feed link, which becomes it");
+    }
+    def i as int init 0;
+    for (def e in $f.entries) {
+        $i = $i + 1;
+        if (len($e.id) == 0 and len($e.link) == 0) {
+            throw buildError("Atom entry {$i} needs an id: set its id or link");
+        }
+        if (len($e.link) == 0 and len($e.content) == 0) {
+            throw buildError("Atom entry {$i} needs a link or content");
+        }
+        if (len($f.author) == 0 and len($e.author) == 0) {
+            throw buildError("Atom entry {$i} has no author and neither has the feed");
+        }
+    }
+    return null;
+}
+
 func buildAtom(f as Feed) {
+    checkAtom($f);
+    def updated as time.Time init atomUpdated($f);
     def root as xml.Value init xml.setAttr(
         xml.element("feed"),
         "xmlns",
         "http://www.w3.org/2005/Atom");
+    $root = xml.append($root, el("id", $f.link));
     $root = xml.append($root, el("title", $f.title));
-    $root = xml.append($root, xml.setAttr(xml.element("link"), "href", $f.link));
+    $root = xml.append($root, withAttr(xml.element("link"), "href", $f.link));
     if (len($f.author) > 0) {
         $root = xml.append($root, atomAuthor($f.author));
     }
     for (def cat in $f.categories) {
         if (len($cat) > 0) {
-            $root = xml.append($root, xml.setAttr(xml.element("category"), "term", $cat));
+            $root = xml.append($root, withAttr(xml.element("category"), "term", $cat));
         }
     }
-    if (isSet($f.updated)) {
-        $root = xml.append($root, el("updated", time.iso($f.updated)));
-    }
+    $root = xml.append($root, el("updated", time.iso($updated)));
     for (def e in $f.entries) {
         def item as xml.Value init xml.element("entry");
+        def id as string init $e.id;
+        if (len($id) == 0) {
+            $id = $e.link;
+        }
+        $item = xml.append($item, el("id", $id));
         $item = xml.append($item, el("title", $e.title));
         if (len($e.link) > 0) {
-            $item = xml.append($item, xml.setAttr(xml.element("link"), "href", $e.link));
-        }
-        if (len($e.id) > 0) {
-            $item = xml.append($item, el("id", $e.id));
+            $item = xml.append($item, withAttr(xml.element("link"), "href", $e.link));
         }
         if (len($e.author) > 0) {
             $item = xml.append($item, atomAuthor($e.author));
         }
         for (def cat in $e.categories) {
             if (len($cat) > 0) {
-                $item = xml.append($item, xml.setAttr(xml.element("category"), "term", $cat));
+                $item = xml.append($item, withAttr(xml.element("category"), "term", $cat));
             }
         }
         if (isSet($e.published)) {
             $item = xml.append($item, el("published", time.iso($e.published)));
         }
-        if (isSet($e.updated)) {
-            $item = xml.append($item, el("updated", time.iso($e.updated)));
+        # <updated> is required: the entry's own, else its published date, else
+        # the feed's.
+        def eu as time.Time init $e.updated;
+        if (not isSet($eu)) {
+            $eu = $e.published;
         }
+        if (not isSet($eu)) {
+            $eu = $updated;
+        }
+        $item = xml.append($item, el("updated", time.iso($eu)));
         if (len($e.summary) > 0) {
             $item = xml.append($item, el("summary", $e.summary));
         }
@@ -719,9 +816,9 @@ func buildAtom(f as Feed) {
         }
         if (hasEnclosure($e)) {
             def enc as xml.Value init xml.setAttr(xml.element("link"), "rel", "enclosure");
-            $enc = xml.setAttr($enc, "href", $e.enclosure.url);
+            $enc = withAttr($enc, "href", $e.enclosure.url);
             $enc = xml.setAttr($enc, "length", convert.toString($e.enclosure.length));
-            $enc = xml.setAttr($enc, "type", $e.enclosure.type);
+            $enc = withAttr($enc, "type", $e.enclosure.type);
             $item = xml.append($item, $enc);
         }
         $root = xml.append($root, $item);

@@ -5,11 +5,12 @@
 /**
  * A small text template engine for lightweight CMS-style rendering - a subset of
  * Go's `text/template` (the Go / Hugo style), evaluated directly over a
- * `json.Value` data tree. There is no compile step and no AST: the engine
- * re-scans block bodies as it renders, which is fine at page / CMS scale. Dotted
- * paths resolve as JSON Pointers against the current node (`.a.b` -> `/a/b`; `.`
- * is the current node); `$` is the root node, `$var` a variable; a missing key
- * renders as empty.
+ * `json.Value` data tree. `render` parses each template it reaches once, into a
+ * flat node table, and then walks it, so a malformed template throws before any
+ * output and a `range` body is not re-scanned per element. Dotted paths resolve
+ * against the current node one key per segment (`.a.b` reads key `a`, then key
+ * `b`; `.` is the current node); `$` is the root node, `$var` a variable; a
+ * missing key renders as empty.
  *
  * SECURITY: output is **not** auto-escaped (this is `text/template`, not
  * `html/template`). Rendering untrusted data into an HTML page is an XSS hole
@@ -45,6 +46,7 @@ use math;
 use convert;
 use kv;
 use regex;
+use io;
 
 /**
  * A value-semantic set of named template sources (kept as two parallel lists).
@@ -94,6 +96,55 @@ def struct ElseState {
     elsePart as string
 };
 
+# One parsed action or text run. `kind` is "text", "output", "assign", "if",
+# "with", "range", "template", "block" or "define"; `text` holds the literal
+# text, the assigned variable or the template name; `pipe` the pipeline, one
+# token list per stage; `body` / `elseBody` index Prog.bodies (-1 for none).
+def struct Node {
+    kind as string,
+    text as string,
+    pipe as list of list of string,
+    indexVar as string,
+    elemVar as string,
+    body as int,
+    elseBody as int
+};
+
+# A parsed template: a flat node table, the bodies as lists of node indices
+# (body 0 is the top level), and the template names it includes.
+def struct Prog {
+    nodes as list of Node,
+    bodies as list of list of int,
+    refs as list of string
+};
+
+# The lexed actions and text runs of one template, in source order.
+def struct Lexed {
+    items as list of string,
+    isText as list of bool
+};
+
+# The recursive-descent parser state, threaded through its helpers. `stop` is
+# how the last body ended ("eof", "end" or "else"), `stopRest` the tail of that
+# else (`if C` in `{{ else if C }}`), `body` the index of the body just parsed.
+def struct Parser {
+    items as list of string,
+    isText as list of bool,
+    pos as int,
+    prog as Prog,
+    stop as string,
+    stopRest as string,
+    body as int
+};
+
+# Everything a render shares: the set, one Prog per set entry (parsed when the
+# render reaches it), and the render-wide budget counters.
+def struct Ctx {
+    set as Set,
+    progs as list of Prog,
+    budget as kv.Store
+};
+
 # A parsed printf verb spec (`%[-][0][width][.prec]verb`) and the format position
 # just past it.
 def struct Verb {
@@ -121,8 +172,21 @@ def const MAX_NESTING as int init 256;
 # arithmetic. Generous (10 MiB) so no legitimate page is affected.
 def const MAX_OUTPUT_BYTES as int init 10485760;
 
+# The output budget does not bound work that produces no output: a value built
+# by printf or a pipe and kept in a variable (`{{ $b := printf "%s%s" $a $a }}`
+# doubles per action, 9 bytes rendered), or nested ranges with empty bodies.
+# MAX_BUILD_BYTES bounds the characters built by printf and the string pipes
+# plus the string values assigned to variables; MAX_STEPS bounds the actions
+# evaluated plus the range iterations. Both are per render.
+def const MAX_BUILD_BYTES as int init 67108864;
+def const MAX_STEPS as int init 250000;
+
+# MAX_FLOAT_PREC caps a `%f` precision: past 18 digits a float64 carries no
+# more information, and the fixed-point rounding below needs 10^prec in an int.
+def const MAX_FLOAT_PREC as int init 18;
+
 # countOut adds a produced output fragment to the render-wide shared counter and
-# throws when the running total crosses MAX_OUTPUT_BYTES. The counter lives in a
+# throws when the running total crosses MAX_OUTPUT_BYTES. The counters live in a
 # kv.Store whose handle is threaded through exec (a value-semantic copy of the
 # handle still shares one backing map), so the total aggregates across every
 # expansion - a per-call integer would reset on each sibling branch.
@@ -130,7 +194,7 @@ func countOut(budget as kv.Store, frag as string) {
     if (len($frag) == 0) {
         return;
     }
-    def total as int init kv.incr($budget, "n", len($frag));
+    def total as int init kv.incr($budget, "out", len($frag));
     if ($total > MAX_OUTPUT_BYTES) {
         throw Error{
             kind: "limit",
@@ -139,6 +203,36 @@ func countOut(budget as kv.Store, frag as string) {
         };
     }
     return;
+}
+
+# countBuilt charges `n` built characters against MAX_BUILD_BYTES.
+func countBuilt(budget as kv.Store, n as int) {
+    if ($n == 0) {
+        return;
+    }
+    if (kv.incr($budget, "built", $n) > MAX_BUILD_BYTES) {
+        throw Error{
+            kind: "limit",
+            message: "tengine: values built in one render exceed {MAX_BUILD_BYTES} characters"
+        };
+    }
+    return;
+}
+
+# countStep charges one evaluated action or range iteration against MAX_STEPS.
+func countStep(budget as kv.Store) {
+    if (kv.incr($budget, "steps", 1) > MAX_STEPS) {
+        throw Error{
+            kind: "limit",
+            message: "tengine: render exceeds {MAX_STEPS} actions and range iterations"
+        };
+    }
+    return;
+}
+
+# fail throws a malformed-template error.
+func fail(msg as string) {
+    throw Error{kind: "tengine", message: "tengine: " + $msg};
 }
 
 # --- set construction (exported) --------------------------------------------
@@ -224,9 +318,9 @@ export func add(set as Set, name as string, src as string) as Set {
         }
         def action as string init strings.trim(tSlice($cs, $actionStart, $j));
         def tailStart as int init $j + 2;
-        if (actionKind($action) == "define") {
+        if (firstWord($action) == "define") {
             $residual[] = $pre;
-            def na as NameArg init parseNameArg($action);
+            def na as NameArg init parseNameArg("define", strings.trim(afterFirstWord($action)));
             def bp as BlockParts init takeBlock($ops, $oc, $cs, $tailStart);
             $s = addRaw($s, $na.name, $bp.thenPart);
             $pos = $bp.remainderStart;
@@ -241,37 +335,444 @@ export func add(set as Set, name as string, src as string) as Set {
 # --- rendering (exported) ---------------------------------------------------
 
 /**
- * Render the named template against a `json.Value` data tree.
+ * Render the named template against a `json.Value` data tree. The entry and
+ * every template it includes are parsed first, so a malformed one throws
+ * before any output is produced.
  * @param set {Set} the template set
  * @param entry {string} the name of the template to render
  * @param data {json.Value} the root data node
  * @return {string} the rendered output
  * @throws {Error} kind "tengine" if `entry` (or a referenced template) is absent
+ *   or a template is malformed; kind "limit" when a render cap is reached
  */
 export func render(set as Set, entry as string, data as json.Value) as string {
     if (not setHas($set, $entry)) {
         throw Error{kind: "tengine", message: "tengine: no such template: " + $entry};
     }
-    # A fresh render-wide output counter, shared (by handle) through every
-    # expansion so MAX_OUTPUT_BYTES bounds the total work, not just depth.
+    def progs as list of Prog init [];
+    def done as list of bool init [];
+    for (def k in 0..len($set.names)) {
+        $progs[] = emptyProg();
+        $done[] = false;
+    }
+    def queue as list of string init [$entry];
+    def qi as int init 0;
+    while ($qi < len($queue)) {
+        def ti as int init lists.indexOf($set.names, $queue[$qi]);
+        $qi = $qi + 1;
+        if ($ti >= 0 and not $done[$ti]) {
+            $done[$ti] = true;
+            $progs[$ti] = compile($set.sources[$ti]);
+            for (def r in $progs[$ti].refs) {
+                $queue[] = $r;
+            }
+        }
+    }
+    # A fresh render-wide budget, shared (by handle) through every expansion so
+    # the caps bound the total work, not just depth.
     def budget as kv.Store init kv.open();
     defer kv.close($budget);
-    kv.set($budget, "n", "0", 0);
-    return exec($set, setGet($set, $entry), $data, $data, emptyVars(), 0, $budget);
+    kv.set($budget, "out", "0", 0);
+    kv.set($budget, "built", "0", 0);
+    kv.set($budget, "steps", "0", 0);
+    def ctx as Ctx init Ctx{set: $set, progs: $progs, budget: $budget};
+    return exec($ctx, lists.indexOf($set.names, $entry), 0, $data, $data, emptyVars(), 0);
 }
 
-# exec renders a template source against the current node (`.`), the root (`$`),
-# and the variable environment, returning the output. `depth` counts nesting
-# levels (control blocks, template / block includes, range bodies) and trips
-# MAX_NESTING so an include cycle throws instead of overflowing the stack.
+# --- parsing (private) -------------------------------------------------------
+
+func emptyProg() {
+    def nodes as list of Node init [];
+    def bodies as list of list of int init [];
+    def refs as list of string init [];
+    return Prog{nodes: $nodes, bodies: $bodies, refs: $refs};
+}
+
+func emptyPipe() {
+    def p as list of list of string init [];
+    return $p;
+}
+
+func newNode(kind as string) {
+    return Node{
+        kind: $kind,
+        text: "",
+        pipe: emptyPipe(),
+        indexVar: "",
+        elemVar: "",
+        body: -1,
+        elseBody: -1
+    };
+}
+
+# lex splits a template source into its text runs and (trimmed) actions.
+func lex(src as string) {
+    def items as list of string init [];
+    def isText as list of bool init [];
+    def ops as list of int init openPositions($src);
+    if (len($ops) == 0) {
+        if (len($src) > 0) {
+            $items[] = $src;
+            $isText[] = true;
+        }
+        return Lexed{items: $items, isText: $isText};
+    }
+    def cs as list of string init strings.chars($src);
+    def n as int init len($cs);
+    def pos as int init 0;
+    def oc as int init 0;
+    while (true) {
+        $oc = seekOpen($ops, $oc, $pos);
+        def i as int init openAt($ops, $oc);
+        if ($i < 0) {
+            if ($pos < $n) {
+                $items[] = tSlice($cs, $pos, $n);
+                $isText[] = true;
+            }
+            break;
+        }
+        if ($i > $pos) {
+            $items[] = tSlice($cs, $pos, $i);
+            $isText[] = true;
+        }
+        def j as int init closeActionAt($cs, $i + 2);
+        if ($j < 0) {
+            fail("unterminated action");
+        }
+        $items[] = strings.trim(tSlice($cs, $i + 2, $j));
+        $isText[] = false;
+        $pos = $j + 2;
+    }
+    return Lexed{items: $items, isText: $isText};
+}
+
+# compile parses one template source into a Prog.
+func compile(src as string) {
+    def lx as Lexed init lex($src);
+    def p as Parser init Parser{
+        items: $lx.items,
+        isText: $lx.isText,
+        pos: 0,
+        prog: emptyProg(),
+        stop: "",
+        stopRest: "",
+        body: -1
+    };
+    $p = parseBody($p, true);
+    return $p.prog;
+}
+
+# newBody appends an empty body to the parser's Prog; its index is
+# len(bodies) - 1.
+func newBody(p as Parser) {
+    def ints as list of int init [];
+    $p.prog.bodies[] = $ints;
+    return $p;
+}
+
+func addNode(p as Parser, b as int, n as Node) {
+    $p.prog.nodes[] = $n;
+    $p.prog.bodies[$b][] = len($p.prog.nodes) - 1;
+    return $p;
+}
+
+# parseBody parses actions into a new body until EOF (top level only), an
+# `{{ end }}` or an `{{ else ... }}`, recording which in `stop`.
+func parseBody(p as Parser, top as bool) {
+    $p = newBody($p);
+    def b as int init len($p.prog.bodies) - 1;
+    while (true) {
+        if ($p.pos >= len($p.items)) {
+            if (not $top) {
+                fail('missing {{ end }}');
+            }
+            $p.stop = "eof";
+            $p.body = $b;
+            return $p;
+        }
+        def item as string init $p.items[$p.pos];
+        def text as bool init $p.isText[$p.pos];
+        $p.pos = $p.pos + 1;
+        def kw as string init "";
+        if (not $text) {
+            $kw = firstWord($item);
+        }
+        if ($kw == "end" or $kw == "else") {
+            checkStop($top, $kw, $item);
+            $p.stop = $kw;
+            $p.stopRest = strings.trim(afterFirstWord($item));
+            $p.body = $b;
+            return $p;
+        }
+        if ($kw == "if" or $kw == "with" or $kw == "range" or $kw == "block" or $kw == "define") {
+            $p = parseControl($p, $b, $kw, strings.trim(afterFirstWord($item)));
+        } elseif ($text or not strings.startsWith($item, "/*")) {
+            def sn as Node init simpleNode($item, $text, $kw);
+            if ($kw == "template") {
+                $p.prog.refs[] = $sn.text;
+            }
+            $p = addNode($p, $b, $sn);
+        }
+    }
+    return $p;
+}
+
+# checkStop rejects an `{{ end }}` / `{{ else }}` with nothing open, and an
+# `{{ end }}` with trailing words.
+func checkStop(top as bool, kw as string, item as string) {
+    if ($kw == "else" and $top) {
+        fail('{{ else }} outside if / with / range');
+    }
+    if ($kw == "end" and ($top or not ($item == "end"))) {
+        fail('unexpected {{ ' + $item + ' }}');
+    }
+    return;
+}
+
+# simpleNode parses a text run or a template / assignment / output action.
+func simpleNode(item as string, text as bool, kw as string) {
+    if ($text) {
+        def tn as Node init newNode("text");
+        $tn.text = $item;
+        return $tn;
+    }
+    if ($kw == "template") {
+        def na as NameArg init parseNameArg($kw, strings.trim(afterFirstWord($item)));
+        def n as Node init newNode("template");
+        $n.text = $na.name;
+        if (len($na.arg) > 0) {
+            $n.pipe = parsePipeline($na.arg);
+        }
+        return $n;
+    }
+    if (regex.matches('^\$[^\s|()"\x27`]*\s*:=', $item)) {
+        return parseAssign($item);
+    }
+    def on as Node init newNode("output");
+    $on.pipe = parsePipeline($item);
+    return $on;
+}
+
+# parseAssign parses `$name := PIPELINE`.
+func parseAssign(action as string) {
+    if (not regex.matches('^\$[A-Za-z_][A-Za-z0-9_]*\s*:=', $action)) {
+        fail('bad variable name in {{ ' + $action + ' }}');
+    }
+    def eq as int init strings.indexOf($action, ":=");
+    def n as Node init newNode("assign");
+    $n.text = strings.trim($action[1..$eq]);
+    $n.pipe = parsePipeline($action[$eq + 2..]);
+    return $n;
+}
+
+# parseControl parses an if / with / range / block / define action, its body,
+# and its else chain (`{{ else }}`, or `{{ else if C }}` / `else with` /
+# `else range`, which nest one control node as the whole else body and share
+# the closing `{{ end }}`), adding the node to body `b`.
+func parseControl(p as Parser, b as int, kw as string, rest as string) {
+    def n as Node init newNode($kw);
+    if ($kw == "if" or $kw == "with") {
+        $n.pipe = parsePipeline($rest);
+    } elseif ($kw == "range") {
+        def rv as RangeVars init parseRange($rest);
+        $n.indexVar = $rv.indexVar;
+        $n.elemVar = $rv.elemVar;
+        $n.pipe = parsePipeline($rv.source);
+    } else {
+        def na as NameArg init parseNameArg($kw, $rest);
+        $n.text = $na.name;
+        if (len($na.arg) > 0) {
+            $n.pipe = parsePipeline($na.arg);
+        }
+        if ($kw == "block") {
+            $p.prog.refs[] = $na.name;
+        }
+    }
+    $p = parseBody($p, false);
+    $n.body = $p.body;
+    if ($p.stop == "else") {
+        if ($kw == "block" or $kw == "define") {
+            fail('{{ else }} inside {{ ' + $kw + ' }}');
+        }
+        def tail as string init $p.stopRest;
+        if (len($tail) == 0) {
+            $p = parseBody($p, false);
+            if ($p.stop == "else") {
+                fail('a second {{ else }} in one block');
+            }
+            $n.elseBody = $p.body;
+        } else {
+            def kw2 as string init firstWord($tail);
+            if (not ($kw2 == "if" or $kw2 == "with" or $kw2 == "range")) {
+                fail('bad {{ else ' + $tail + ' }}');
+            }
+            $p = newBody($p);
+            def eb as int init len($p.prog.bodies) - 1;
+            $p = parseControl($p, $eb, $kw2, strings.trim(afterFirstWord($tail)));
+            $n.elseBody = $eb;
+        }
+    }
+    $p = addNode($p, $b, $n);
+    return $p;
+}
+
+# parseRange parses a range pipeline into its optional `$i, $e :=` binding and
+# the source expression.
+func parseRange(pipeline as string) {
+    def ident as string init '\$[A-Za-z_][A-Za-z0-9_]*';
+    if (not regex.matches('^' + $ident + '(\s*,\s*' + $ident + ')?\s*:=', $pipeline)) {
+        return RangeVars{indexVar: "", elemVar: "", source: $pipeline};
+    }
+    def assign as int init strings.indexOf($pipeline, ":=");
+    def lhs as string init strings.trim($pipeline[..$assign]);
+    def source as string init strings.trim($pipeline[$assign + 2..]);
+    def comma as int init strings.indexOf($lhs, ",");
+    if ($comma < 0) {
+        return RangeVars{indexVar: "", elemVar: $lhs[1..], source: $source};
+    }
+    def idx as string init strings.trim($lhs[..$comma]);
+    def elem as string init strings.trim($lhs[$comma + 1..]);
+    return RangeVars{indexVar: $idx[1..], elemVar: $elem[1..], source: $source};
+}
+
+# parsePipeline splits and tokenises a pipeline and checks its shape: the first
+# stage is one expression, each later stage a known pipe with the right number
+# of arguments.
+func parsePipeline(src as string) {
+    if (len(strings.trim($src)) == 0) {
+        fail("missing value in action");
+    }
+    def out as list of list of string init [];
+    for (def seg in splitPipes($src)) {
+        def toks as list of string init tokenize($seg);
+        if (len($toks) == 0) {
+            fail("empty pipeline stage in " + $src);
+        }
+        if (len($out) == 0) {
+            if (checkExpr($toks, 0) < len($toks)) {
+                fail("unexpected " + $toks[checkExpr($toks, 0)] + " in " + $src);
+            }
+        } else {
+            checkStage($toks);
+        }
+        $out[] = decodeLiterals($toks);
+    }
+    return $out;
+}
+
+# decodeLiterals replaces each quoted literal (checked by checkTerm) with its
+# decoded text in raw `'...'` form, so a render does not decode it per use.
+func decodeLiterals(toks as list of string) {
+    def out as list of string init [];
+    for (def t in $toks) {
+        if (isQuote($t[..1])) {
+            $out[] = "'" + unquote($t) + "'";
+        } else {
+            $out[] = $t;
+        }
+    }
+    return $out;
+}
+
+# checkStage checks one pipe stage: its name and argument count.
+func checkStage(toks as list of string) {
+    def name as string init $toks[0];
+    def n as int init len($toks);
+    if ($name == "upper" or $name == "lower" or $name == "title" or $name == "trim" or
+        $name == "html" or $name == "urlize" or $name == "len") {
+        if ($n > 1) {
+            fail("pipe " + $name + " takes no argument");
+        }
+        return;
+    }
+    if ($name == "default" or $name == "truncate" or $name == "join") {
+        if ($n < 2 or checkExpr($toks, 1) < $n) {
+            fail("pipe " + $name + " takes one argument");
+        }
+        return;
+    }
+    if ($name == "printf") {
+        if ($n < 2) {
+            fail("pipe printf needs a format");
+        }
+        def p as int init 1;
+        while ($p < $n) {
+            $p = checkExpr($toks, $p);
+        }
+        return;
+    }
+    fail("unknown pipe function: " + $name);
+}
+
+# checkExpr checks the expression starting at token `pos` (the shape evalExpr
+# walks) and returns the position just past it.
+func checkExpr(toks as list of string, pos as int) as int {
+    if ($pos >= len($toks)) {
+        fail("missing operand in " + strings.join($toks, " "));
+    }
+    def tok as string init $toks[$pos];
+    if ($tok == "(") {
+        def q as int init checkExpr($toks, $pos + 1);
+        if ($q >= len($toks) or not ($toks[$q] == ")")) {
+            fail("missing ) in " + strings.join($toks, " "));
+        }
+        return $q + 1;
+    }
+    if ($tok == ")" or $tok == ":=") {
+        fail("unexpected " + $tok + " in " + strings.join($toks, " "));
+    }
+    if ($tok == "not") {
+        return checkExpr($toks, $pos + 1);
+    }
+    if ($tok == "and" or $tok == "or" or $tok == "printf") {
+        def p as int init checkExpr($toks, $pos + 1);
+        while ($p < len($toks) and not ($toks[$p] == ")")) {
+            $p = checkExpr($toks, $p);
+        }
+        return $p;
+    }
+    if (isFunc($tok)) {
+        return checkExpr($toks, checkExpr($toks, $pos + 1));
+    }
+    checkTerm($tok);
+    return $pos + 1;
+}
+
+# checkTerm rejects a malformed literal: a bad string, or a token that starts
+# like a number but is not one.
+func checkTerm(tok as string) {
+    def c as string init $tok[..1];
+    if (isQuote($c)) {
+        unquote($tok);
+        return;
+    }
+    if (isDigit($c) or $c == "-" or $c == "+") {
+        if (not isNumber($tok)) {
+            fail("bad number " + $tok);
+        }
+        try {
+            json.decode($tok);
+        } catch (e) {
+            fail("number out of range " + $tok);
+        }
+    }
+    return;
+}
+
+# --- rendering (private) -----------------------------------------------------
+
+# exec renders body `b` of template `ti` against the current node (`.`), the
+# root (`$`), and the variable environment, returning the output. `depth` counts
+# nesting levels (control blocks, template / block includes, range bodies) and
+# trips MAX_NESTING so an include cycle throws instead of overflowing the stack.
 func exec(
-    set as Set,
-    src as string,
+    ctx as Ctx,
+    ti as int,
+    b as int,
     node as json.Value,
     root as json.Value,
     vars as map of string to json.Value,
-    depth as int,
-    budget as kv.Store) {
+    depth as int) {
     if ($depth > MAX_NESTING) {
         throw Error{
             kind: "limit",
@@ -280,198 +781,157 @@ func exec(
     }
     # Collect output fragments and join once: an accumulating `+` over a large
     # template (or a big rendered sub-block) is O(N^2) in the output size.
-    def ops as list of int init openPositions($src);
-    if (len($ops) == 0) {
-        countOut($budget, $src);
-        return $src;
-    }
     def parts as list of string init [];
-    def cs as list of string init strings.chars($src);
-    def n as int init len($cs);
-    def pos as int init 0;
-    def oc as int init 0;
     def env as map of string to json.Value init $vars;
-    while (true) {
-        $oc = seekOpen($ops, $oc, $pos);
-        def i as int init openAt($ops, $oc);
-        if ($i < 0) {
-            def tail as string init tSlice($cs, $pos, $n);
-            countOut($budget, $tail);
-            $parts[] = $tail;
-            break;
-        }
-        def lead as string init tSlice($cs, $pos, $i);
-        countOut($budget, $lead);
-        $parts[] = $lead;
-        def actionStart as int init $i + 2;
-        def j as int init closeActionAt($cs, $actionStart);
-        if ($j < 0) {
-            throw Error{kind: "tengine", message: "tengine: unterminated action"};
-        }
-        def action as string init strings.trim(tSlice($cs, $actionStart, $j));
-        def tailStart as int init $j + 2;
-        def kind as string init actionKind($action);
-        if ($kind == "if" or $kind == "range" or $kind == "with" or $kind == "block") {
-            def bp as BlockParts init takeBlock($ops, $oc, $cs, $tailStart);
-            $parts[] = execControl($set, $kind, $action, $bp, $node, $root, $env, $depth, $budget);
-            $pos = $bp.remainderStart;
+    for (def ni in $ctx.progs[$ti].bodies[$b]) {
+        def kind as string init $ctx.progs[$ti].nodes[$ni].kind;
+        if ($kind == "text") {
+            def t as string init $ctx.progs[$ti].nodes[$ni].text;
+            countOut($ctx.budget, $t);
+            $parts[] = $t;
+        } elseif ($kind == "output") {
+            countStep($ctx.budget);
+            def s as string init nodeToString(
+                evalPipe($ctx.progs[$ti].nodes[$ni].pipe, $node, $root, $env, $ctx.budget));
+            countOut($ctx.budget, $s);
+            $parts[] = $s;
         } elseif ($kind == "assign") {
-            $env = execAssign($action, $node, $root, $env);
-            $pos = $tailStart;
-        } elseif ($kind == "define") {
-            $pos = takeBlock($ops, $oc, $cs, $tailStart).remainderStart;
-        } elseif ($kind == "template") {
-            def na as NameArg init parseNameArg($action);
-            def argNode as json.Value init $node;
-            if (len($na.arg) > 0) {
-                $argNode = resolveTerm($na.arg, $node, $root, $env);
+            countStep($ctx.budget);
+            def v as json.Value init evalPipe(
+                $ctx.progs[$ti].nodes[$ni].pipe,
+                $node,
+                $root,
+                $env,
+                $ctx.budget);
+            if (json.typeOf($v) == "string") {
+                countBuilt($ctx.budget, len(json.asString($v)));
             }
-            if (not setHas($set, $na.name)) {
-                throw Error{kind: "tengine", message: "tengine: no such template: " + $na.name};
-            }
-            $parts[] = exec(
-                $set,
-                setGet($set, $na.name),
-                $argNode,
-                $argNode,
-                emptyVars(),
-                $depth + 1,
-                $budget);
-            $pos = $tailStart;
-        } elseif ($kind == "comment" or $kind == "end" or $kind == "else") {
-            $pos = $tailStart;
-        } else {
-            def outFrag as string init evalOutput($action, $node, $root, $env);
-            countOut($budget, $outFrag);
-            $parts[] = $outFrag;
-            $pos = $tailStart;
+            $env[$ctx.progs[$ti].nodes[$ni].text] = $v;
+        } elseif (not ($kind == "define")) {
+            countStep($ctx.budget);
+            $parts[] = execControl(
+                $ctx,
+                $ti,
+                $ctx.progs[$ti].nodes[$ni],
+                $node,
+                $root,
+                $env,
+                $depth);
         }
     }
     return strings.join($parts, "");
 }
 
-# execAssign handles `{{ $x := PIPELINE }}`, returning the updated environment.
-func execAssign(
-    action as string,
-    node as json.Value,
-    root as json.Value,
-    vars as map of string to json.Value) {
-    def eq as int init strings.indexOf($action, ":=");
-    def name as string init stripDollar(strings.trim($action[..$eq]));
-    def rhs as string init strings.trim($action[$eq + 2..]);
-    def env as map of string to json.Value init $vars;
-    $env[$name] = evalPipeline($rhs, $node, $root, $env);
-    return $env;
-}
-
-# execControl renders one control action (if / with / range / block), returning
-# the produced output.
+# execControl renders one control or include node, returning the produced
+# output.
 func execControl(
-    set as Set,
-    kind as string,
-    action as string,
-    bp as BlockParts,
+    ctx as Ctx,
+    ti as int,
+    n as Node,
     node as json.Value,
     root as json.Value,
     vars as map of string to json.Value,
-    depth as int,
-    budget as kv.Store) {
-    if ($kind == "if") {
-        if (isTruthy(evalExprString(pipelineOf($action), $node, $root, $vars))) {
-            return exec($set, $bp.thenPart, $node, $root, $vars, $depth + 1, $budget);
-        }
-        return exec($set, $bp.elsePart, $node, $root, $vars, $depth + 1, $budget);
-    }
-    if ($kind == "with") {
-        def val as json.Value init evalExprString(pipelineOf($action), $node, $root, $vars);
+    depth as int) {
+    if ($n.kind == "if" or $n.kind == "with") {
+        def val as json.Value init evalPipe($n.pipe, $node, $root, $vars, $ctx.budget);
         if (isTruthy($val)) {
-            return exec($set, $bp.thenPart, $val, $root, $vars, $depth + 1, $budget);
+            if ($n.kind == "with") {
+                return exec($ctx, $ti, $n.body, $val, $root, $vars, $depth + 1);
+            }
+            return exec($ctx, $ti, $n.body, $node, $root, $vars, $depth + 1);
         }
-        return exec($set, $bp.elsePart, $node, $root, $vars, $depth + 1, $budget);
+        if ($n.elseBody < 0) {
+            return "";
+        }
+        return exec($ctx, $ti, $n.elseBody, $node, $root, $vars, $depth + 1);
     }
-    if ($kind == "range") {
-        def rv as RangeVars init parseRange(pipelineOf($action));
-        def val as json.Value init evalExprString($rv.source, $node, $root, $vars);
-        return execRange($set, $val, $bp, $node, $root, $vars, $rv, $depth, $budget);
+    if ($n.kind == "range") {
+        def val as json.Value init evalPipe($n.pipe, $node, $root, $vars, $ctx.budget);
+        return execRange($ctx, $ti, $n, $val, $node, $root, $vars, $depth);
     }
-    # block: render the set's named override if present, else the inline default
-    def na as NameArg init parseNameArg($action);
     def argNode as json.Value init $node;
-    if (len($na.arg) > 0) {
-        $argNode = resolveTerm($na.arg, $node, $root, $vars);
+    if (len($n.pipe) > 0) {
+        $argNode = evalPipe($n.pipe, $node, $root, $vars, $ctx.budget);
     }
-    if (setHas($set, $na.name)) {
-        return exec(
-            $set,
-            setGet($set, $na.name),
-            $argNode,
-            $argNode,
-            emptyVars(),
-            $depth + 1,
-            $budget);
+    def target as int init lists.indexOf($ctx.set.names, $n.text);
+    if ($target >= 0) {
+        return exec($ctx, $target, 0, $argNode, $argNode, emptyVars(), $depth + 1);
     }
-    return exec($set, $bp.thenPart, $argNode, $argNode, emptyVars(), $depth + 1, $budget);
+    if ($n.kind == "template") {
+        throw Error{kind: "tengine", message: "tengine: no such template: " + $n.text};
+    }
+    # block: no override in the set, so the inline default renders
+    return exec($ctx, $ti, $n.body, $argNode, $argNode, emptyVars(), $depth + 1);
 }
 
 # execRange renders a range body once per element (list) or value (map, insertion
 # order), rebinding `.` and any `$i, $e` bindings; an empty collection renders the
-# else part.
+# else part. Each iteration counts against MAX_STEPS.
 func execRange(
-    set as Set,
+    ctx as Ctx,
+    ti as int,
+    n as Node,
     val as json.Value,
-    bp as BlockParts,
     node as json.Value,
     root as json.Value,
     vars as map of string to json.Value,
-    rv as RangeVars,
-    depth as int,
-    budget as kv.Store) {
+    depth as int) {
     def t as string init json.typeOf($val);
     # Collect per-iteration fragments and join once: an accumulating `+` over a
     # large range is O(N^2) in the rendered output size.
     def parts as list of string init [];
-    if ($t == "list") {
-        def n as int init json.length($val);
-        if ($n == 0) {
-            return exec($set, $bp.elsePart, $node, $root, $vars, $depth + 1, $budget);
-        }
-        for (def i in 0..$n) {
-            def elem as json.Value init json.get($val, "/{$i}");
-            def env as map of string to json.Value init bindLoop($vars, $rv, numVal($i), $elem);
-            $parts[] = exec($set, $bp.thenPart, $elem, $root, $env, $depth + 1, $budget);
-        }
-        return strings.join($parts, "");
+    def count as int init 0;
+    if ($t == "list" or $t == "map") {
+        $count = json.length($val);
     }
+    if ($count == 0) {
+        if ($n.elseBody < 0) {
+            return "";
+        }
+        return exec($ctx, $ti, $n.elseBody, $node, $root, $vars, $depth + 1);
+    }
+    def keys as list of string init [];
     if ($t == "map") {
-        def keys as list of string init json.keys($val);
-        if (len($keys) == 0) {
-            return exec($set, $bp.elsePart, $node, $root, $vars, $depth + 1, $budget);
-        }
-        for (def k in $keys) {
-            def elem as json.Value init json.get($val, "/" + $k);
-            def env as map of string to json.Value init bindLoop($vars, $rv, strVal($k), $elem);
-            $parts[] = exec($set, $bp.thenPart, $elem, $root, $env, $depth + 1, $budget);
-        }
-        return strings.join($parts, "");
+        $keys = json.keys($val);
     }
-    return exec($set, $bp.elsePart, $node, $root, $vars, $depth + 1, $budget);
+    def env as map of string to json.Value init $vars;
+    def empty as bool init len($ctx.progs[$ti].bodies[$n.body]) == 0;
+    for (def i in 0..$count) {
+        countStep($ctx.budget);
+        if (not $empty) {
+            def ptr as string init "/{$i}";
+            if ($t == "map") {
+                $ptr = "/" + pointerKey($keys[$i]);
+            }
+            def elem as json.Value init json.get($val, $ptr);
+            if (len($n.indexVar) > 0) {
+                $env[$n.indexVar] = rangeKey($t, $keys, $i);
+            }
+            if (len($n.elemVar) > 0) {
+                $env[$n.elemVar] = $elem;
+            }
+            $parts[] = exec($ctx, $ti, $n.body, $elem, $root, $env, $depth + 1);
+        }
+    }
+    return strings.join($parts, "");
 }
 
-# bindLoop returns a copy of the environment with the range's index / element
-# variables bound (each optional).
-func bindLoop(
-    vars as map of string to json.Value,
-    rv as RangeVars,
-    key as json.Value,
-    elem as json.Value) {
-    def env as map of string to json.Value init $vars;
-    if (len($rv.indexVar) > 0) {
-        $env[$rv.indexVar] = $key;
+# rangeKey is the `$i` of a range iteration: the index of a list element, the
+# key of a map entry.
+func rangeKey(t as string, keys as list of string, i as int) {
+    if ($t == "map") {
+        return strVal($keys[$i]);
     }
-    if (len($rv.elemVar) > 0) {
-        $env[$rv.elemVar] = $elem;
+    return numVal($i);
+}
+
+# pointerKey escapes one key for a JSON Pointer (RFC 6901): `~` as `~0`, then
+# `/` as `~1`, so a key holding either names itself, not a nested path.
+func pointerKey(k as string) {
+    if (not strings.contains($k, "~") and not strings.contains($k, "/")) {
+        return $k;
     }
-    return $env;
+    return strings.replace(strings.replace($k, "~", "~0"), "/", "~1");
 }
 
 # takeBlock scans forward from just after an opening keyword to its matching
@@ -623,8 +1083,9 @@ func resolveTerm(
     if (strings.startsWith($term, ".")) {
         return lookup($node, $term);
     }
-    if (isQuote($term[..1])) {
-        return strVal(unquote($term));
+    if ($term[..1] == "'") {
+        # a literal decodeLiterals already decoded: strip the quotes
+        return strVal($term[1..len($term) - 1]);
     }
     if ($term == "true") {
         return boolVal(true);
@@ -638,9 +1099,20 @@ func resolveTerm(
     return strVal($term);
 }
 
-# lookup resolves a dotted path (".a.b") against a base value as a JSON Pointer.
+# lookup resolves a dotted path (".a.b") against a base value, one key per
+# segment: each is escaped into a JSON Pointer token, so a `/` or `~` in a
+# segment is part of the key name, not a path step.
 func lookup(base as json.Value, dotted as string) {
-    def ptr as string init strings.replace($dotted, ".", "/");
+    def ptr as string init "";
+    if (strings.contains($dotted, "/") or strings.contains($dotted, "~")) {
+        def segs as list of string init [];
+        for (def seg in strings.split($dotted, ".")[1..]) {
+            $segs[] = "/" + pointerKey($seg);
+        }
+        $ptr = strings.join($segs, "");
+    } else {
+        $ptr = strings.replace($dotted, ".", "/");
+    }
     if (json.has($base, $ptr)) {
         return json.get($base, $ptr);
     }
@@ -887,7 +1359,7 @@ func tokenize(expr as string) {
     def n as int init len($cs);
     while ($i < $n) {
         def c as string init $cs[$i];
-        if ($c == " " or $c == "\t") {
+        if ($c == " " or $c == "\t" or $c == "\r" or $c == "\n") {
             if (len($cur) > 0) {
                 $toks[] = $cur;
                 $cur = "";
@@ -928,54 +1400,58 @@ func isFunc(name as string) {
 }
 
 # evalExpr evaluates a prefix expression starting at token `pos`, returning the
-# value and the position just past it.
+# value and the position just past it. The shape was checked by checkExpr when
+# the template was parsed.
 func evalExpr(
     toks as list of string,
     pos as int,
     node as json.Value,
     root as json.Value,
-    vars as map of string to json.Value) {
+    vars as map of string to json.Value,
+    budget as kv.Store) {
     def tok as string init $toks[$pos];
     if ($tok == "(") {
-        def inner as Eval init evalExpr($toks, $pos + 1, $node, $root, $vars);
+        def inner as Eval init evalExpr($toks, $pos + 1, $node, $root, $vars, $budget);
         return Eval{value: $inner.value, pos: $inner.pos + 1};
     }
     if (isFunc($tok)) {
-        return evalFunc($tok, $toks, $pos + 1, $node, $root, $vars);
+        return evalFunc($tok, $toks, $pos + 1, $node, $root, $vars, $budget);
     }
     return Eval{value: resolveTerm($tok, $node, $root, $vars), pos: $pos + 1};
 }
 
-# evalFunc applies a condition / boolean function to its argument expressions.
+# evalFunc applies a condition / boolean function or printf to its argument
+# expressions.
 func evalFunc(
     name as string,
     toks as list of string,
     pos as int,
     node as json.Value,
     root as json.Value,
-    vars as map of string to json.Value) {
+    vars as map of string to json.Value,
+    budget as kv.Store) {
     if ($name == "printf") {
         def parts as list of json.Value init [];
         def p as int init $pos;
         while ($p < len($toks) and not ($toks[$p] == ")")) {
-            def a as Eval init evalExpr($toks, $p, $node, $root, $vars);
+            def a as Eval init evalExpr($toks, $p, $node, $root, $vars, $budget);
             $p = $a.pos;
             $parts[] = $a.value;
         }
-        if (len($parts) == 0) {
-            return Eval{value: strVal(""), pos: $p};
-        }
-        return Eval{value: strVal(sprintfValues(nodeToString($parts[0]), $parts[1..])), pos: $p};
+        return Eval{
+            value: strVal(sprintfValues(nodeToString($parts[0]), $parts[1..], $budget)),
+            pos: $p
+        };
     }
     if ($name == "not") {
-        def a as Eval init evalExpr($toks, $pos, $node, $root, $vars);
+        def a as Eval init evalExpr($toks, $pos, $node, $root, $vars, $budget);
         return Eval{value: boolVal(not isTruthy($a.value)), pos: $a.pos};
     }
     if ($name == "and" or $name == "or") {
         def acc as bool init ($name == "and");
         def p as int init $pos;
         while ($p < len($toks) and not ($toks[$p] == ")")) {
-            def a as Eval init evalExpr($toks, $p, $node, $root, $vars);
+            def a as Eval init evalExpr($toks, $p, $node, $root, $vars, $budget);
             $p = $a.pos;
             if ($name == "and") {
                 $acc = $acc and isTruthy($a.value);
@@ -985,22 +1461,9 @@ func evalFunc(
         }
         return Eval{value: boolVal($acc), pos: $p};
     }
-    def a as Eval init evalExpr($toks, $pos, $node, $root, $vars);
-    def b as Eval init evalExpr($toks, $a.pos, $node, $root, $vars);
+    def a as Eval init evalExpr($toks, $pos, $node, $root, $vars, $budget);
+    def b as Eval init evalExpr($toks, $a.pos, $node, $root, $vars, $budget);
     return Eval{value: boolVal(compareValues($name, $a.value, $b.value)), pos: $b.pos};
-}
-
-# evalExprString evaluates a whole expression string to a value.
-func evalExprString(
-    expr as string,
-    node as json.Value,
-    root as json.Value,
-    vars as map of string to json.Value) {
-    def toks as list of string init tokenize($expr);
-    if (len($toks) == 0) {
-        return nullVal();
-    }
-    return evalExpr($toks, 0, $node, $root, $vars).value;
 }
 
 # compareValues applies a comparison function to two values.
@@ -1071,89 +1534,86 @@ func compareOrder(a as json.Value, b as json.Value) {
 
 # --- output pipelines (private) ---------------------------------------------
 
-# evalPipeline evaluates a `term | func | func` pipeline to a value.
-func evalPipeline(
-    pipeline as string,
+# evalPipe evaluates a parsed `term | func | func` pipeline to a value.
+func evalPipe(
+    pipe as list of list of string,
     node as json.Value,
     root as json.Value,
-    vars as map of string to json.Value) {
-    def segs as list of string init splitPipes($pipeline);
-    def val as json.Value init evalExprString(strings.trim($segs[0]), $node, $root, $vars);
+    vars as map of string to json.Value,
+    budget as kv.Store) {
+    def val as json.Value init evalExpr($pipe[0], 0, $node, $root, $vars, $budget).value;
     def k as int init 1;
-    while ($k < len($segs)) {
-        $val = applyPipe(strings.trim($segs[$k]), $val, $node, $root, $vars);
+    while ($k < len($pipe)) {
+        $val = applyPipe($pipe[$k], $val, $node, $root, $vars, $budget);
         $k = $k + 1;
     }
     return $val;
 }
 
-# evalOutput evaluates a pipeline and renders it as output text.
-func evalOutput(
-    pipeline as string,
-    node as json.Value,
-    root as json.Value,
-    vars as map of string to json.Value) {
-    return nodeToString(evalPipeline($pipeline, $node, $root, $vars));
+# built charges a string a pipe built against MAX_BUILD_BYTES and wraps it.
+func built(budget as kv.Store, s as string) {
+    countBuilt($budget, len($s));
+    return strVal($s);
 }
 
-# applyPipe applies one pipe stage (a function name and optional argument terms)
-# to a value, returning the transformed value.
+# applyPipe applies one parsed pipe stage (a function name and its argument
+# tokens, checked by checkStage) to a value, returning the transformed value.
 func applyPipe(
-    seg as string,
+    toks as list of string,
     val as json.Value,
     node as json.Value,
     root as json.Value,
-    vars as map of string to json.Value) {
-    def toks as list of string init tokenize($seg);
+    vars as map of string to json.Value,
+    budget as kv.Store) {
     def name as string init $toks[0];
     if ($name == "upper") {
-        return strVal(strings.upper(nodeToString($val)));
+        return built($budget, strings.upper(nodeToString($val)));
     }
     if ($name == "lower") {
-        return strVal(strings.lower(nodeToString($val)));
+        return built($budget, strings.lower(nodeToString($val)));
     }
     if ($name == "title") {
-        return strVal(titleCase(nodeToString($val)));
+        return built($budget, titleCase(nodeToString($val)));
     }
     if ($name == "trim") {
-        return strVal(strings.trim(nodeToString($val)));
+        return built($budget, strings.trim(nodeToString($val)));
     }
     if ($name == "html") {
-        return strVal(escapeHtml(nodeToString($val)));
+        return built($budget, escapeHtml(nodeToString($val)));
     }
     if ($name == "urlize") {
-        return strVal(urlize(nodeToString($val)));
-    }
-    if ($name == "default") {
-        if (isTruthy($val)) {
-            return $val;
-        }
-        return evalExpr($toks, 1, $node, $root, $vars).value;
-    }
-    if ($name == "truncate") {
-        def limit as int init json.asInt(evalExpr($toks, 1, $node, $root, $vars).value);
-        return strVal(truncateStr(nodeToString($val), $limit));
-    }
-    if ($name == "join") {
-        def sep as string init nodeToString(evalExpr($toks, 1, $node, $root, $vars).value);
-        return strVal(joinList($val, $sep));
+        return built($budget, urlize(nodeToString($val)));
     }
     if ($name == "len") {
         return numVal(lengthOf($val));
     }
     if ($name == "printf") {
-        def fmtEval as Eval init evalExpr($toks, 1, $node, $root, $vars);
+        def fmtEval as Eval init evalExpr($toks, 1, $node, $root, $vars, $budget);
         def args as list of json.Value init [];
         def p as int init $fmtEval.pos;
         while ($p < len($toks)) {
-            def a as Eval init evalExpr($toks, $p, $node, $root, $vars);
+            def a as Eval init evalExpr($toks, $p, $node, $root, $vars, $budget);
             $p = $a.pos;
             $args[] = $a.value;
         }
         $args[] = $val;
-        return strVal(sprintfValues(nodeToString($fmtEval.value), $args));
+        return strVal(sprintfValues(nodeToString($fmtEval.value), $args, $budget));
     }
-    throw Error{kind: "tengine", message: "tengine: unknown pipe function: " + $name};
+    def arg as json.Value init evalExpr($toks, 1, $node, $root, $vars, $budget).value;
+    if ($name == "default") {
+        if (isTruthy($val)) {
+            return $val;
+        }
+        return $arg;
+    }
+    if ($name == "truncate") {
+        if (not (json.typeOf($arg) == "int")) {
+            fail("truncate needs an integer, got " + json.typeOf($arg));
+        }
+        return built($budget, truncateStr(nodeToString($val), json.asInt($arg)));
+    }
+    # join (checkStage admits no other name)
+    return built($budget, joinList($val, nodeToString($arg)));
 }
 
 # --- printf (private) -------------------------------------------------------
@@ -1161,18 +1621,23 @@ func applyPipe(
 # sprintfValues formats `args` per a printf format string. Verbs: %s %v (string),
 # %d (integer), %f (float), %t (bool), %% (literal). Flags `-` (left-align) and
 # `0` (zero-pad), a width, and `.prec` (float decimals, or a string's max length).
-func sprintfValues(format as string, args as list of json.Value) {
-    def out as string init "";
+# Each formatted piece is charged against MAX_BUILD_BYTES before the pieces are
+# joined; a lone `%` or another verb throws.
+func sprintfValues(format as string, args as list of json.Value, budget as kv.Store) {
+    def pieces as list of string init [];
     def cs as list of string init strings.chars($format);
     def i as int init 0;
     def n as int init len($cs);
     def ai as int init 0;
+    def lit as int init 0;
     while ($i < $n) {
         if (not ($cs[$i] == "%")) {
-            $out = $out + $cs[$i];
+            $pieces[] = $cs[$i];
+            $lit = $lit + 1;
             $i = $i + 1;
         } elseif ($i + 1 < $n and $cs[$i + 1] == "%") {
-            $out = $out + "%";
+            $pieces[] = "%";
+            $lit = $lit + 1;
             $i = $i + 2;
         } else {
             def spec as Verb init parseVerb($cs, $i + 1);
@@ -1182,10 +1647,13 @@ func sprintfValues(format as string, args as list of json.Value) {
                 $arg = $args[$ai];
                 $ai = $ai + 1;
             }
-            $out = $out + formatVerb($spec, $arg);
+            def piece as string init formatVerb($spec, $arg);
+            countBuilt($budget, len($piece));
+            $pieces[] = $piece;
         }
     }
-    return $out;
+    countBuilt($budget, $lit);
+    return strings.join($pieces, "");
 }
 
 # parseVerb reads a verb spec from `cs` starting just after the `%`.
@@ -1246,6 +1714,9 @@ func verbNumber(acc as int, digit as string) {
 
 # formatVerb renders one argument per a parsed verb spec.
 func formatVerb(spec as Verb, arg as json.Value) {
+    if (not strings.contains("sdftv", $spec.verb) or len($spec.verb) == 0) {
+        fail("printf: bad verb %" + $spec.verb);
+    }
     if ($spec.verb == "d") {
         return padNumber(
             convert.toString(intValueOf($arg)),
@@ -1258,8 +1729,11 @@ func formatVerb(spec as Verb, arg as json.Value) {
         if ($spec.prec >= 0) {
             $p = $spec.prec;
         }
+        if ($p > MAX_FLOAT_PREC) {
+            fail("printf: %f precision above {MAX_FLOAT_PREC}");
+        }
         return padNumber(
-            formatFloatStr(numOf($arg), $p),
+            formatFloatStr(floatValueOf($arg), $p),
             $spec.width,
             $spec.leftAlign,
             $spec.zeroPad);
@@ -1304,7 +1778,9 @@ func padNumber(s as string, width as int, leftAlign as bool, zeroPad as bool) {
     return strings.replicate(" ", $count) + $s;
 }
 
-# formatFloatStr renders a float with exactly `prec` decimal places.
+# formatFloatStr renders a float with exactly `prec` decimal places (prec <=
+# MAX_FLOAT_PREC). It rounds in fixed point; a value too large for that (its
+# fraction is gone at that size anyway) is left to io.sprintf.
 func formatFloatStr(f as float, prec as int) {
     def neg as bool init $f < 0.0;
     def a as float init $f;
@@ -1316,6 +1792,9 @@ func formatFloatStr(f as float, prec as int) {
     while ($k < $prec) {
         $scale = $scale * 10;
         $k = $k + 1;
+    }
+    if ($a * convert.toFloat($scale) >= 9.0e18) {
+        return io.sprintf("%f|prec={$prec}", $f);
     }
     def scaled as int init math.round($a * convert.toFloat($scale));
     def s as string init convert.toString($scaled // $scale);
@@ -1332,19 +1811,53 @@ func formatFloatStr(f as float, prec as int) {
     return $s;
 }
 
-# intValueOf coerces a value to an int for %d (numbers convert; else 0).
+# intValueOf coerces a value to an int for %d: an int as is, a float or a
+# numeric string truncated, anything else 0. A string that is not a number, or
+# a value outside the int range, throws.
 func intValueOf(v as json.Value) {
     def t as string init json.typeOf($v);
     if ($t == "int") {
         return json.asInt($v);
     }
-    if ($t == "float") {
-        return math.trunc(json.asFloat($v));
-    }
-    if ($t == "string" and isNumber(json.asString($v))) {
-        return convert.toInt(json.asString($v));
+    if ($t == "float" or $t == "string") {
+        def f as float init floatValueOf($v);
+        if ($t == "string" and regex.matches('^-?[0-9]+$', json.asString($v))) {
+            try {
+                return convert.toInt(json.asString($v));
+            } catch (e) {
+                fail("printf %d: " + json.asString($v) + " is out of the int range");
+            }
+        }
+        if (math.abs($f) >= 9.2e18) {
+            fail("printf %d: {$f} is out of the int range");
+        }
+        return math.trunc($f);
     }
     return 0;
+}
+
+# floatValueOf coerces a value to a float for %f: a number as is, a numeric
+# string parsed, anything else 0. A string that is not a number throws.
+func floatValueOf(v as json.Value) {
+    def t as string init json.typeOf($v);
+    if ($t == "int") {
+        return convert.toFloat(json.asInt($v));
+    }
+    if ($t == "float") {
+        return json.asFloat($v);
+    }
+    if ($t == "string") {
+        def s as string init json.asString($v);
+        if (not isNumber($s)) {
+            fail("printf: " + json.encode($v) + " is not a number");
+        }
+        try {
+            return convert.toFloat($s);
+        } catch (e) {
+            fail("printf: " + $s + " is out of the float range");
+        }
+    }
+    return 0.0;
 }
 
 func boolStr(b as bool) {
@@ -1421,9 +1934,6 @@ func numOf(v as json.Value) {
     if ($t == "float") {
         return json.asFloat($v);
     }
-    if ($t == "string" and isNumber(json.asString($v))) {
-        return convert.toFloat(json.asString($v));
-    }
     return 0.0;
 }
 
@@ -1460,30 +1970,22 @@ func joinList(v as json.Value, sep as string) {
 
 # --- small helpers (private) ------------------------------------------------
 
-# actionKind classifies an action by its leading token.
-func actionKind(action as string) {
-    if (strings.startsWith($action, "/*")) {
-        return "comment";
+# wordEnd returns the index of the first whitespace character in s (space,
+# tab, CR or LF), or -1: an action's keyword ends there, so `{{if\t.x}}` is an
+# if, not an output of `if\t.x`.
+func wordEnd(s as string) {
+    def best as int init -1;
+    for (def w in [" ", "\t", "\r", "\n"]) {
+        def i as int init strings.indexOf($s, $w);
+        if ($i >= 0 and ($best < 0 or $i < $best)) {
+            $best = $i;
+        }
     }
-    if (strings.startsWith($action, "$") and strings.contains($action, ":=")) {
-        return "assign";
-    }
-    def w as string init firstWord($action);
-    if ($w == "if" or $w == "range" or $w == "with" or $w == "block" or $w == "define" or
-        $w == "template") {
-        return $w;
-    }
-    if ($action == "end") {
-        return "end";
-    }
-    if ($w == "else") {
-        return "else";
-    }
-    return "output";
+    return $best;
 }
 
 func firstWord(s as string) {
-    def i as int init strings.indexOf($s, " ");
+    def i as int init wordEnd($s);
     if ($i < 0) {
         return $s;
     }
@@ -1491,51 +1993,26 @@ func firstWord(s as string) {
 }
 
 func afterFirstWord(s as string) {
-    def i as int init strings.indexOf($s, " ");
+    def i as int init wordEnd($s);
     if ($i < 0) {
         return "";
     }
     return $s[$i + 1..];
 }
 
-func pipelineOf(action as string) {
-    return strings.trim(afterFirstWord($action));
-}
-
-func stripDollar(s as string) {
-    if (strings.startsWith($s, "$")) {
-        return $s[1..];
+# parseNameArg parses the `"name" arg` tail of a template / block / define
+# action: a quoted, non-empty name, then an optional argument pipeline.
+func parseNameArg(kw as string, rest as string) {
+    if (len($rest) == 0 or not isQuote($rest[..1])) {
+        fail("{$kw} needs a quoted template name");
     }
-    return $s;
-}
-
-# parseRange parses a range pipeline into its optional `$i, $e :=` binding and
-# the source expression.
-func parseRange(pipeline as string) {
-    def assign as int init strings.indexOf($pipeline, ":=");
-    if ($assign < 0) {
-        return RangeVars{indexVar: "", elemVar: "", source: $pipeline};
+    def cs as list of string init strings.chars($rest);
+    def e as int init quoteEnd($cs, 0);
+    def name as string init unquote(tSlice($cs, 0, $e));
+    if (len($name) == 0) {
+        fail("{$kw} needs a template name");
     }
-    def lhs as string init strings.trim($pipeline[..$assign]);
-    def source as string init strings.trim($pipeline[$assign + 2..]);
-    def comma as int init strings.indexOf($lhs, ",");
-    if ($comma < 0) {
-        return RangeVars{indexVar: "", elemVar: stripDollar($lhs), source: $source};
-    }
-    def idx as string init stripDollar(strings.trim($lhs[..$comma]));
-    def elem as string init stripDollar(strings.trim($lhs[$comma + 1..]));
-    return RangeVars{indexVar: $idx, elemVar: $elem, source: $source};
-}
-
-# parseNameArg parses a `"name" arg` tail off an action like `template "body" .`.
-func parseNameArg(action as string) {
-    def rest as string init strings.trim(afterFirstWord($action));
-    def q as string init $rest[..1];
-    def afterQ as string init $rest[1..];
-    def close as int init strings.indexOf($afterQ, $q);
-    def name as string init $afterQ[..$close];
-    def arg as string init strings.trim($afterQ[$close + 1..]);
-    return NameArg{name: $name, arg: $arg};
+    return NameArg{name: $name, arg: strings.trim(tSlice($cs, $e, len($cs)))};
 }
 
 # trimMarkers normalizes `{{-` / `-}}` whitespace-trim markers: `{{-` drops the
@@ -1646,9 +2123,9 @@ func isDigit(c as string) {
     return strings.contains("0123456789", $c);
 }
 
-# isNumber reports whether a term is an integer / float literal.
+# isNumber reports whether a term is a JSON-style integer / float literal.
 func isNumber(s as string) {
-    return regex.matches('^[0-9-][0-9.-]*$', $s);
+    return regex.matches('^-?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?$', $s);
 }
 
 # strVal / numVal / boolVal / nullVal build json.Values for literals.

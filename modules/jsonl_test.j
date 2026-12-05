@@ -9,6 +9,7 @@
 # helpers are driven against a temp file in the Go suite, cmd/jennifer/jsonl_test.go).
 # jsonl.j already `use`s json / strings / fs, so the overlay only adds testing.
 use testing;
+use time;
 
 func rec(s as string) {
     return json.decode($s);
@@ -207,4 +208,45 @@ func testReadRecordErrorNamesLine() {
     testing.assertContains($msg, "jsonl: line 3:");
     def copy as Reader init $r; # copies share the count with the file
     testing.assertEqual(json.asInt(readRecord($copy).value), 3);
+}
+
+# decodeBestOf is the fastest of five runs of decode (own) or of the same loop
+# with the trim inlined (the floor decode cannot beat), in milliseconds.
+func decodeBestOf(text as string, own as bool) as int {
+    def best as int init -1;
+    for (def r in 0..5) {
+        def t0 as time.Time init time.now();
+        if ($own) {
+            decode($text);
+        } else {
+            def out as list of json.Value init [];
+            def n as int init 0;
+            for (def raw in strings.split($text, "\n")) {
+                $n = $n + 1;
+                def line as string init strings.trimSet($raw, " \t\r\n");
+                if (not ($line == "")) {
+                    $out[] = decodeLine($line, $n);
+                }
+            }
+        }
+        def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+        if ($best < 0 or $ms < $best) {
+            $best = $ms;
+        }
+    }
+    return $best;
+}
+
+# Trimming a line is a plain cut, not a regex, whose end-anchored scan cost
+# many times json.decode's own on a long record.
+func testDecodeTrimIsCheap() {
+    def lines as list of string init [];
+    def line as string init " \"" + strings.replicate("abcdefgh", 50) + "\" ";
+    for (def i in 0..5000) {
+        $lines[] = $line;
+    }
+    def text as string init strings.join($lines, "\n");
+    def own as int init decodeBestOf($text, true);
+    def floor as int init decodeBestOf($text, false);
+    testing.assertTrue($own < 3 * ($floor + 5));
 }

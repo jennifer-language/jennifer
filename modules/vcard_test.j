@@ -326,3 +326,41 @@ func testParseQuotedPrintable21() {
             crlf("BEGIN:VCARD\nVERSION:2.1\nFN;QUOTED-PRINTABLE;CHARSET=X-NONE:a\nEND:VCARD\n")),
         "vcard@3");
 }
+
+# A property a card holds at most once (VERSION, N, BDAY) is refused when
+# repeated, not read last-wins; the count restarts in each card.
+func testParseRejectsRepeatedProperty() {
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nVERSION:3.0\r\nEND:VCARD\r\n"),
+        "vcard@4");
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nN:a;b;;;\r\nN:c;d;;;\r\nEND:VCARD\r\n"),
+        "vcard@5");
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nBDAY:1990\r\nBDAY:1991\r\nEND:VCARD\r\n"),
+        "vcard@5");
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:B\r\nEND:VCARD\r\n"),
+        "ok");
+}
+
+# A backslash in a 3.0 / 4.0 text value must start `\\` `\;` `\,` `\n` `\N`
+# (RFC 6350 3.4); `\q` is refused rather than read as `q`. vCard 2.1 has no such
+# escapes, so its backslashes are left alone.
+func testParseRejectsInvalidEscape() {
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\\qB\r\nEND:VCARD\r\n"),
+        "vcard@3");
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:3.0\r\nFN:A\r\nN:a\\x;b;;;\r\nEND:VCARD\r\n"),
+        "vcard@4");
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nNOTE:end\\\r\nEND:VCARD\r\n"),
+        "vcard@4");
+    testing.assertEqual(
+        parse("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\\, B\\\\C\\nD\r\nEND:VCARD\r\n")[0].formattedName,
+        "A, B\\C\nD");
+    testing.assertEqual(
+        parseFault("BEGIN:VCARD\r\nVERSION:2.1\r\nNOTE:C:\\temp\r\nEND:VCARD\r\n"),
+        "ok");
+}

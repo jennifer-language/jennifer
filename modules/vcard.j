@@ -26,10 +26,10 @@
  * $c = vcard.addEmail($c, "ada@example.com");
  * def text as string init vcard.encode($c);
  */
-use convert;
 use strings;
 use encoding;
 use lists;
+use maps;
 
 # The vCard / iCalendar content-line codec (TEXT escaping, 75-char folding, the
 # name / value split, `emit`) is shared with ical.j via this include.
@@ -716,6 +716,27 @@ func joinSoftBreaks(lines as list of ContentLine) {
     return $out;
 }
 
+# The properties a card holds at most once (RFC 6350 6.1.3, 6.2.2, 6.2.5,
+# 6.7.9: cardinality *1), among those the module reads; a repeat is an error
+# rather than last-wins.
+def const CARD_ONCE as list of string init ["VERSION", "N", "BDAY"];
+
+# The properties whose value the module unescapes as TEXT (structured ones
+# included), so a backslash in them must start a valid escape.
+def const TEXT_PROPS as list of string init [
+    "FN",
+    "N",
+    "NICKNAME",
+    "ORG",
+    "TITLE",
+    "EMAIL",
+    "TEL",
+    "ADR",
+    "URL",
+    "CATEGORIES",
+    "NOTE"
+];
+
 # applyProperty stores one property of a card being parsed into it; a
 # property the Card does not model is ignored.
 func applyProperty(c as Card, name as string, nameSection as string, value as string) {
@@ -778,8 +799,9 @@ func applyProperty(c as Card, name as string, nameSection as string, value as st
  * @return {list of Card} the parsed cards (empty when the text is blank)
  * @throws {VcardError} kind "vcard" for malformed input: text outside a
  *     `BEGIN:VCARD` ... `END:VCARD`, a card without `END:VCARD`, a nested
- *     `BEGIN`, a line without a `:`, an unknown `VERSION`, a 3.0 / 4.0 card
- *     without `FN`, or a bad quoted-printable value
+ *     `BEGIN`, a line without a `:`, an unknown `VERSION`, a repeated
+ *     `VERSION` / `N` / `BDAY`, an invalid backslash escape in a 3.0 / 4.0 text
+ *     value, a 3.0 / 4.0 card without `FN`, or a bad quoted-printable value
  */
 export func parse(text as string) as list of Card {
     def cards as list of Card init [];
@@ -788,6 +810,7 @@ export func parse(text as string) as list of Card {
     def hasFn as bool init false;
     def version as string init "";
     def cur as Card init card("");
+    def seen as map of string to bool init {};
     for (def cl in joinSoftBreaks(contentLines($text))) {
         def line as string init $cl.text;
         def ln as int init $cl.line;
@@ -812,6 +835,7 @@ export func parse(text as string) as list of Card {
             $beginLine = $ln;
             $hasFn = false;
             $version = "";
+            $seen = {};
             $cur = card("");
             continue;
         }
@@ -829,6 +853,12 @@ export func parse(text as string) as list of Card {
             $inCard = false;
             continue;
         }
+        if (lists.contains(CARD_ONCE, $name)) {
+            if (maps.has($seen, $name)) {
+                throw vcardError($ln, "{$name} appears more than once in the card");
+            }
+            $seen[$name] = true;
+        }
         if ($name == "VERSION") {
             if (not lists.contains(["2.1", "3.0", "4.0"], $value)) {
                 throw vcardError($ln, "VERSION {$value} is not 2.1, 3.0 or 4.0");
@@ -837,6 +867,14 @@ export func parse(text as string) as list of Card {
         }
         if ($name == "FN") {
             $hasFn = true;
+        }
+        # vCard 2.1 has no backslash escapes but `\;`; 3.0 and 4.0 allow only
+        # `\\` `\;` `\,` `\n` `\N` in a text value.
+        if (lists.contains(TEXT_PROPS, $name) and not ($version == "2.1")) {
+            def esc as string init badEscape($value);
+            if (not ($esc == "")) {
+                throw vcardError($ln, "{$name}: invalid escape \"{$esc}\"");
+            }
         }
         $cur = applyProperty($cur, $name, $nameSection, $value);
     }

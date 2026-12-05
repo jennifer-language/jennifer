@@ -109,7 +109,7 @@ func testSyslogLineInjectionEscaped() {
     testing.assertTrue(not strings.contains($line, "\r"));
     testing.assertContains($line, "hi\\r\\n<11>1 FORGED"); # message CR/LF escaped
     testing.assertContains($line, "k__inj=v"); # field key separators replaced
-    testing.assertContains($line, "app\\r\\nX"); # app CR/LF escaped
+    testing.assertContains($line, " app__X "); # app: each non-PRINTUSASCII is `_`
 }
 
 # with overlays the new fields over the carried ones; the new key wins on collision.
@@ -286,4 +286,71 @@ func atUnknownLevel() {
 # log.at refuses an unknown level instead of ranking it as info.
 func testAtRejectsUnknownLevel() {
     testing.assertThrows("atUnknownLevel", "log");
+}
+
+# C1 controls (U+0080-U+009F) are escaped like C0: U+009B is a one-character
+# CSI that a terminal acts on.
+func testC1ControlsEscaped() {
+    def csi as string init convert.fromCodepoint(155);
+    def nel as string init convert.fromCodepoint(133);
+    def lg as Logger init new("text", "info");
+    def line as string init render($lg, "info", $csi + "31mRED" + $nel, none(), fixed());
+    testing.assertContains($line, "\\u009b31mRED\\u0085");
+    testing.assertFalse(strings.contains($line, $csi));
+    def f as map of string to string init {"k": "a" + $csi};
+    $line = render(new("logfmt", "info"), "info", "m", $f, fixed());
+    testing.assertContains($line, "k=\"a\\u009b\"");
+}
+
+# A message that reads as fields is quoted in the text and syslog forms, so
+# "hi user=root" cannot forge a user field.
+func testMessageCannotForgeFields() {
+    def line as string init render(new("text", "info"), "info", "hi user=root", none(), fixed());
+    testing.assertEqual($line, "2026-01-02T03:04:05Z INFO \"hi user=root\"");
+    $line = syslogLine(toSyslog("info", "localhost:514", "app"), "info", "a=b", none(), fixed());
+    testing.assertContains($line, " - - - \"a=b\"");
+    # A plain message is still written as it is.
+    $line = render(new("text", "info"), "info", "user logged in", none(), fixed());
+    testing.assertEqual($line, "2026-01-02T03:04:05Z INFO user logged in");
+}
+
+# `time` and `field.time` stay two keys, the same in logfmt and JSON.
+func testPrefixedKeysDistinct() {
+    def f as map of string to string init {"time": "a", "field.time": "b"};
+    def lf as string init render(new("logfmt", "info"), "info", "m", $f, fixed());
+    testing.assertContains($lf, "field.time=a field.field.time=b");
+    def js as json.Value init json.decode(render(new("json", "info"), "info", "m", $f, fixed()));
+    testing.assertEqual(json.asString(json.get($js, "/field.time")), "a");
+    testing.assertEqual(json.asString(json.get($js, "/field.field.time")), "b");
+}
+
+# Two keys written as one are refused, in every format.
+func logCollidingKeys() {
+    def f as map of string to string init {"a b": "1", "a_b": "2"};
+    at(new("json", "info"), "info", "m", $f);
+}
+func testCollidingKeysRefused() {
+    testing.assertThrows("logCollidingKeys", "log");
+}
+
+# RFC 5424 header fields are PRINTUSASCII, cut to 48 (APP-NAME) and 255
+# (HOSTNAME) characters; a space would shift every field after it.
+func testSyslogHeaderFields() {
+    def line as string init syslogLine(
+        toSyslog("info", "localhost:514", "my app" + strings.replicate("x", 60)),
+        "info",
+        "m",
+        none(),
+        fixed());
+    testing.assertContains($line, " my_app" + strings.replicate("x", 42) + " - - - m");
+    testing.assertEqual(headerField(strings.replicate("h", 300), 255), strings.replicate("h", 255));
+    testing.assertEqual(headerField("", 48), "-");
+    testing.assertEqual(headerField("\u00e9", 48), "_");
+}
+
+# TIME-SECFRAC has at most 6 digits: the time is rounded to the microsecond.
+func testSyslogTimeMicroseconds() {
+    def t as time.Time init time.fromIso("2026-01-02T03:04:05.123456789Z");
+    def line as string init syslogLine(toSyslog("info", "h:514", "a"), "info", "m", none(), $t);
+    testing.assertContains($line, " 2026-01-02T03:04:05.123457Z ");
 }

@@ -17,8 +17,10 @@
  * (`VALUE=DATE`) and a named-zone **`TZID`**, an `ORGANIZER` and `ATTENDEE`s, and
  * `VALARM` alarms. Times go through `time`: UTC values write as
  * `20240615T130000Z`; a TZID event stores its wall clock as a floating value
- * paired with the zone name (because `time` models fixed-offset zones only, add a
- * matching `VTIMEZONE` for a strict consumer). Text values are RFC 5545-escaped
+ * paired with the zone name, and writes its `RDATE` / `EXDATE` in that zone too
+ * (because `time` models fixed-offset zones only, add a matching `VTIMEZONE`
+ * for a strict consumer; a value in another zone or in UTC cannot be
+ * converted). Text values are RFC 5545-escaped
  * and content lines folded at 75 octets, so `parse(encode(cal))` round-trips;
  * `parse` throws an `IcalError` for malformed input.
  * @module ical
@@ -515,14 +517,28 @@ func emitDt(name as string, t as time.Time, ev as Event) {
     return emitLine($name, formatDateTime($t));
 }
 
-# joinDates renders a list of instants as a comma-separated UTC DATE-TIME value
-# (for RDATE / EXDATE).
-func joinDates(ts as list of time.Time) {
+# emitDates renders an RDATE / EXDATE line in the event's own form, as emitDt
+# does DTSTART: `VALUE=DATE` dates for an all-day event, `TZID` wall-clock
+# values for a zoned one, else UTC `...Z` values.
+func emitDates(name as string, ts as list of time.Time, ev as Event) {
     def parts as list of string init [];
-    for (def t in $ts) {
-        $parts[] = formatDateTime($t);
+    def section as string init $name;
+    if ($ev.allDay) {
+        $section = $name + ";VALUE=DATE";
+        for (def t in $ts) {
+            $parts[] = formatDate($t);
+        }
+    } elseif (not ($ev.tzid == "")) {
+        $section = $name + ";TZID=" + quoteParam($ev.tzid);
+        for (def t in $ts) {
+            $parts[] = formatFloating($t);
+        }
+    } else {
+        for (def t in $ts) {
+            $parts[] = formatDateTime($t);
+        }
     }
-    return strings.join($parts, ",");
+    return emitLine($section, strings.join($parts, ","));
 }
 
 # --- encode (exported) ------------------------------------------------------
@@ -560,10 +576,10 @@ func encodeEvent(ev as Event) {
         $lines[] = emitLine("RRULE", $ev.rrule);
     }
     if (len($ev.rdates) > 0) {
-        $lines[] = emitLine("RDATE", joinDates($ev.rdates));
+        $lines[] = emitDates("RDATE", $ev.rdates, $ev);
     }
     if (len($ev.exdates) > 0) {
-        $lines[] = emitLine("EXDATE", joinDates($ev.exdates));
+        $lines[] = emitDates("EXDATE", $ev.exdates, $ev);
     }
     if (not ($ev.organizer == "")) {
         $lines[] = emitLine("ORGANIZER", $ev.organizer);
@@ -711,15 +727,86 @@ func splitCommaDates(nameSection as string, value as string, line as int, prop a
     return $out;
 }
 
+# valueBasis names the time basis a DATE / DATE-TIME value is in: "DATE" for
+# `VALUE=DATE`, "TZID=<name>" for a wall clock in a named zone, "UTC" for a
+# `...Z` value and "" for a floating one. A `...Z` value with a TZID is an
+# error (RFC 5545 3.3.5: TZID does not apply to a UTC time).
+func valueBasis(nameSection as string, value as string, line as int, prop as string) {
+    if (isDateValue($nameSection)) {
+        return "DATE";
+    }
+    def tz as string init paramValue($nameSection, "TZID");
+    if (not ($tz == "")) {
+        if (strings.endsWith($value, "Z")) {
+            throw icalError($line, "{$prop}: a UTC value cannot carry TZID={$tz}");
+        }
+        return "TZID=" + $tz;
+    }
+    if (strings.endsWith($value, "Z")) {
+        return "UTC";
+    }
+    return "";
+}
+
+# eventBasis is the basis an event's instants are stored in: its DTSTART's,
+# with a floating start read as UTC.
+func eventBasis(allDay as bool, tzid as string) {
+    if ($allDay) {
+        return "DATE";
+    }
+    if (not ($tzid == "")) {
+        return "TZID=" + $tzid;
+    }
+    return "UTC";
+}
+
+# checkBasis throws unless a DTEND / RDATE / EXDATE value of basis `vb` can be
+# stored and compared as the event's (`eb`): the same basis, or a floating
+# DATE-TIME (read as the event's wall clock). `time` has fixed-offset zones
+# only, so a UTC value cannot be turned into a TZID wall clock or back.
+func checkBasis(vb as string, eb as string, line as int, prop as string) {
+    if ($vb == $eb or ($vb == "" and not ($eb == "DATE"))) {
+        return null;
+    }
+    if ($vb == "DATE" or $eb == "DATE") {
+        throw icalError($line, "{$prop}: value type differs from DTSTART's");
+    }
+    def shown as string init $vb;
+    if ($shown == "") {
+        $shown = "floating";
+    }
+    throw icalError(
+        $line,
+        "{$prop}: a {$shown} value with a DTSTART in {$eb} is not supported " +
+            "(no time-zone data to convert between them)");
+}
+
+# addDates appends an RDATE / EXDATE line's instants to the event being read,
+# with the basis of each for finishEvent to check. The accumulator is updated
+# in place (`$ev = addDates($ev, ...)`): a concat per line re-copied the list,
+# quadratic in the number of lines.
+func addDates(a as EventAcc, nameSection as string, value as string, line as int, prop as string) {
+    def ts as list of time.Time init splitCommaDates($nameSection, $value, $line, $prop);
+    for (def t in $ts) {
+        if ($prop == "RDATE") {
+            $a.rdates[] = $t;
+        } else {
+            $a.exdates[] = $t;
+        }
+    }
+    for (def v in strings.split($value, ",")) {
+        $a.dateBases[] = valueBasis($nameSection, $v, $line, $prop);
+        $a.dateLines[] = $line;
+        $a.dateProps[] = $prop;
+    }
+    return $a;
+}
+
 # checkedText unescapes a TEXT value, throwing on a backslash that does not start
 # a valid RFC 5545 escape.
 func checkedText(value as string, line as int, prop as string) {
-    def bad as int init badEscape($value);
-    if ($bad >= 0) {
-        def esc as string init $value[$bad..];
-        if (len($esc) > 2) {
-            $esc = $esc[..2];
-        }
+    def esc as string init badEscape($value);
+    if (not ($esc == "")) {
         throw icalError($line, "{$prop}: invalid escape \"{$esc}\"");
     }
     return unescapeText($value);
@@ -824,6 +911,7 @@ def struct EventAcc {
     endStr as string,
     endLine as int,
     endIsDate as bool,
+    endBasis as string,
     durStr as string,
     durLine as int,
     stampStr as string,
@@ -832,6 +920,9 @@ def struct EventAcc {
     rruleLine as int,
     rdates as list of time.Time,
     exdates as list of time.Time,
+    dateBases as list of string,
+    dateLines as list of int,
+    dateProps as list of string,
     organizer as string,
     attendees as list of Attendee,
     alarms as list of Alarm,
@@ -857,6 +948,8 @@ func newEventAcc() {
     def ts as list of time.Time init [];
     def at as list of Attendee init [];
     def am as list of Alarm init [];
+    def ss as list of string init [];
+    def ns as list of int init [];
     return EventAcc{
         uid: "",
         summary: "",
@@ -869,6 +962,7 @@ func newEventAcc() {
         endStr: "",
         endLine: 0,
         endIsDate: false,
+        endBasis: "",
         durStr: "",
         durLine: 0,
         stampStr: "",
@@ -877,6 +971,9 @@ func newEventAcc() {
         rruleLine: 0,
         rdates: $ts,
         exdates: $ts,
+        dateBases: $ss,
+        dateLines: $ns,
+        dateProps: $ss,
         organizer: "",
         attendees: $at,
         alarms: $am,
@@ -913,9 +1010,7 @@ func eventEnd(a as EventAcc, start as time.Time) {
         throw icalError($ln, "DTEND and DURATION are both set");
     }
     if (not ($a.endStr == "")) {
-        if (not ($a.endIsDate == $a.allDay)) {
-            throw icalError($a.endLine, "DTEND: value type differs from DTSTART's");
-        }
+        checkBasis($a.endBasis, eventBasis($a.allDay, $a.tzid), $a.endLine, "DTEND");
         def end as time.Time init parseDt($a.endStr, $a.endIsDate, $a.endLine, "DTEND");
         if (time.before($end, $start)) {
             throw icalError($a.endLine, "DTEND is before DTSTART");
@@ -944,6 +1039,12 @@ func eventEnd(a as EventAcc, start as time.Time) {
 # finishEvent builds the Event of a closed VEVENT.
 func finishEvent(a as EventAcc) {
     def start as time.Time init parseDt($a.startStr, $a.allDay, $a.startLine, "DTSTART");
+    def eb as string init eventBasis($a.allDay, $a.tzid);
+    def i as int init 0;
+    while ($i < len($a.dateBases)) {
+        checkBasis($a.dateBases[$i], $eb, $a.dateLines[$i], $a.dateProps[$i]);
+        $i = $i + 1;
+    }
     def ev as Event init event($a.uid, $start, eventEnd($a, $start), $a.summary);
     $ev.description = $a.description;
     $ev.location = $a.location;
@@ -980,6 +1081,45 @@ func finishTodo(a as TodoAcc) {
     return $td;
 }
 
+# The properties RFC 5545 allows at most once in their component (3.6, 3.6.1,
+# 3.6.2, 3.6.6), among those the module reads. A repeat is an error rather
+# than last-wins.
+def const CALENDAR_ONCE as list of string init ["PRODID", "VERSION"];
+def const EVENT_ONCE as list of string init [
+    "UID",
+    "DTSTAMP",
+    "DTSTART",
+    "DTEND",
+    "DURATION",
+    "SUMMARY",
+    "DESCRIPTION",
+    "LOCATION",
+    "ORGANIZER",
+    "RRULE"
+];
+def const TODO_ONCE as list of string init [
+    "UID",
+    "DTSTAMP",
+    "SUMMARY",
+    "DESCRIPTION",
+    "STATUS",
+    "DUE"
+];
+def const ALARM_ONCE as list of string init ["ACTION", "TRIGGER", "DESCRIPTION"];
+
+# once records a property of the component being read in `seen`, throwing when
+# it is one of `single` and already there.
+func once(seen as map of string to bool, single as list of string, name as string, line as int) {
+    if (not lists.contains($single, $name)) {
+        return $seen;
+    }
+    if (maps.has($seen, $name)) {
+        throw icalError($line, "{$name} appears more than once in its component");
+    }
+    $seen[$name] = true;
+    return $seen;
+}
+
 # checkBegin validates a BEGIN against the open components: the outermost must
 # be a VCALENDAR, which never nests, and a VEVENT / VTODO sits directly in it.
 func checkBegin(stack as list of string, comp as string, line as int) {
@@ -1012,8 +1152,12 @@ func checkBegin(stack as list of string, comp as string, line as int) {
  * @return {Calendar} the parsed calendar
  * @throws {IcalError} kind "ical" for malformed input: no `VCALENDAR`, a line
  *     without a `:`, a property outside a component, a missing or mismatched
- *     `END`, an invalid TEXT escape, a malformed or impossible date, a malformed
- *     `DURATION`, `DTEND` together with `DURATION`, or an end before the start
+ *     `END`, a property allowed once repeated in its component, an invalid TEXT
+ *     escape, a malformed or impossible date, a UTC value with a `TZID`, a
+ *     malformed `DURATION`, `DTEND` together with `DURATION`, or an end before
+ *     the start; and for input it cannot convert: a `DTEND` / `RDATE` /
+ *     `EXDATE` in another zone than `DTSTART` (UTC against a `TZID`, or two
+ *     `TZID`s)
  */
 export func parse(text as string) as Calendar {
     def cal as Calendar init calendar();
@@ -1025,6 +1169,11 @@ export func parse(text as string) as Calendar {
     def sawCalendar as bool init false;
     def ev as EventAcc init newEventAcc();
     def td as TodoAcc init newTodoAcc();
+    # The single-occurrence properties already read in the open VCALENDAR, in
+    # the VEVENT / VTODO, and in the VALARM.
+    def calSeen as map of string to bool init {};
+    def compSeen as map of string to bool init {};
+    def alarmSeen as map of string to bool init {};
 
     for (def cl in contentLines($text)) {
         def line as string init $cl.text;
@@ -1048,11 +1197,16 @@ export func parse(text as string) as Calendar {
             def comp as string init strings.upper($value);
             checkBegin($stack, $comp, $ln);
             $sawCalendar = true;
-            if ($depth == 1 and $comp == "VEVENT") {
+            if ($depth == 0) {
+                $calSeen = {};
+            } elseif ($depth == 1 and $comp == "VEVENT") {
                 $ev = newEventAcc();
+                $compSeen = {};
             } elseif ($depth == 1 and $comp == "VTODO") {
                 $td = newTodoAcc();
+                $compSeen = {};
             } elseif ($depth == 2 and $stack[1] == "VEVENT" and $comp == "VALARM") {
+                $alarmSeen = {};
                 $ev.alAction = "";
                 $ev.alTrigger = "";
                 $ev.alDesc = "";
@@ -1093,15 +1247,20 @@ export func parse(text as string) as Calendar {
             throw icalError($ln, "property {$name} outside BEGIN:VCALENDAR");
         }
         def top as string init $stack[$depth - 1];
+        if ($depth == 1) {
+            $calSeen = once($calSeen, CALENDAR_ONCE, $name, $ln);
+        }
         if ($depth == 1 and $name == "PRODID") {
             $cal.prodid = checkedText($value, $ln, $name);
         } elseif ($depth == 3 and $top == "VALARM" and $stack[1] == "VEVENT") {
+            $alarmSeen = once($alarmSeen, ALARM_ONCE, $name, $ln);
             match ($name) {
                 when "ACTION" { $ev.alAction = $value; }
                 when "TRIGGER" { $ev.alTrigger = $value; }
                 when "DESCRIPTION" { $ev.alDesc = checkedText($value, $ln, $name); }
             }
         } elseif ($depth == 2 and $top == "VEVENT") {
+            $compSeen = once($compSeen, EVENT_ONCE, $name, $ln);
             match ($name) {
                 when "UID" { $ev.uid = checkedText($value, $ln, $name); }
                 when "SUMMARY" { $ev.summary = checkedText($value, $ln, $name); }
@@ -1110,6 +1269,7 @@ export func parse(text as string) as Calendar {
                 when "DTSTART" {
                     $ev.startStr = $value;
                     $ev.startLine = $ln;
+                    valueBasis($nameSection, $value, $ln, $name);
                     $ev.allDay = isDateValue($nameSection);
                     $ev.tzid = paramValue($nameSection, "TZID");
                 }
@@ -1117,6 +1277,7 @@ export func parse(text as string) as Calendar {
                     $ev.endStr = $value;
                     $ev.endLine = $ln;
                     $ev.endIsDate = isDateValue($nameSection);
+                    $ev.endBasis = valueBasis($nameSection, $value, $ln, $name);
                 }
                 when "DURATION" {
                     $ev.durStr = $value;
@@ -1130,16 +1291,7 @@ export func parse(text as string) as Calendar {
                     $ev.rrule = $value;
                     $ev.rruleLine = $ln;
                 }
-                when "RDATE" {
-                    $ev.rdates = lists.concat(
-                        $ev.rdates,
-                        splitCommaDates($nameSection, $value, $ln, $name));
-                }
-                when "EXDATE" {
-                    $ev.exdates = lists.concat(
-                        $ev.exdates,
-                        splitCommaDates($nameSection, $value, $ln, $name));
-                }
+                when "RDATE", "EXDATE" { $ev = addDates($ev, $nameSection, $value, $ln, $name); }
                 when "ORGANIZER" { $ev.organizer = $value; }
                 when "ATTENDEE" {
                     $ev.attendees[] = Attendee{
@@ -1150,6 +1302,7 @@ export func parse(text as string) as Calendar {
                 }
             }
         } elseif ($depth == 2 and $top == "VTODO") {
+            $compSeen = once($compSeen, TODO_ONCE, $name, $ln);
             match ($name) {
                 when "UID" { $td.uid = checkedText($value, $ln, $name); }
                 when "SUMMARY" { $td.summary = checkedText($value, $ln, $name); }
@@ -1190,7 +1343,8 @@ def struct Rule {
     interval as int,
     count as int,
     hasUntil as bool,
-    until as time.Time
+    until as time.Time,
+    untilUtcZoned as bool
 };
 
 # positiveRulePart parses an INTERVAL / COUNT value: 1 to 9 digits, at least 1.
@@ -1208,7 +1362,14 @@ func positiveRulePart(key as string, v as string, line as int) {
 # wrong instants); `parse` (`expand` false) accepts them for the round trip.
 # `line` is the RRULE's input line (0 outside `parse`).
 func parseRule(ev as Event, expand as bool, line as int) {
-    def r as Rule init Rule{freq: "", interval: 1, count: 0, hasUntil: false, until: $ev.start};
+    def r as Rule init Rule{
+        freq: "",
+        interval: 1,
+        count: 0,
+        hasUntil: false,
+        until: $ev.start,
+        untilUtcZoned: false
+    };
     def seen as map of string to bool init {};
     for (def part in strings.split($ev.rrule, ";")) {
         def eq as int init strings.indexOf($part, "=");
@@ -1243,6 +1404,9 @@ func parseRule(ev as Event, expand as bool, line as int) {
             when "UNTIL" {
                 $r.hasUntil = true;
                 $r.until = parseDt($v, $ev.allDay, $line, "RRULE UNTIL");
+                # RFC 5545 3.3.10: with a TZID start, UNTIL is a UTC time, not
+                # the wall clock the event's instants are stored in.
+                $r.untilUtcZoned = not ($ev.tzid == "") and strings.endsWith($v, "Z");
             }
             when "WKST" {
                 # The week start matters only to BYDAY / BYWEEKNO, which are rejected.
@@ -1356,14 +1520,46 @@ func occurrenceAt(start as time.Time, freq as string, interval as int, n as int)
     }
 }
 
-# isExcluded reports whether an instant matches any EXDATE of the event.
-func isExcluded(ev as Event, t as time.Time) {
+# timeKey is an instant's key in an exclusion set: equal instants, whatever
+# their zone, share it.
+func timeKey(t as time.Time) {
+    def secs as int init time.unix($t);
+    def nanos as int init time.nanosecond($t);
+    return "{$secs}.{$nanos}";
+}
+
+# exclusionSet keys an event's EXDATEs by timeKey, built once per expansion so
+# each instant is checked in O(1) rather than against every EXDATE.
+func exclusionSet(ev as Event) {
+    def out as map of string to bool init {};
     for (def x in $ev.exdates) {
-        if (time.equal($t, $x)) {
-            return true;
-        }
+        $out[timeKey($x)] = true;
     }
-    return false;
+    return $out;
+}
+
+# pastUntil reports whether a series instant lies after the rule's UNTIL. A UTC
+# UNTIL on a TZID event is compared without knowing the zone's offset (`time`
+# has no IANA zones): the instant's UTC time lies within 14 hours before or 12
+# hours after its wall clock, so it is past UNTIL when even the earliest
+# reading is, and before it when even the latest is. Between, the answer
+# depends on the offset, and the expansion throws rather than guess.
+func pastUntil(r as Rule, t as time.Time, tzid as string) {
+    if (not $r.untilUtcZoned) {
+        return time.after($t, $r.until);
+    }
+    if (time.after(time.add($t, time.fromSeconds(-50400)), $r.until)) {
+        return true;
+    }
+    if (not time.after(time.add($t, time.fromSeconds(43200)), $r.until)) {
+        return false;
+    }
+    def wall as string init formatFloating($t);
+    def limit as string init formatDateTime($r.until);
+    throw icalError(
+        0,
+        "RRULE: whether the instance at {$wall} TZID={$tzid} falls before " +
+            "UNTIL={$limit} depends on the zone's UTC offset, which the module cannot resolve");
 }
 
 # sortTimes sorts instants ascending (a bottom-up merge sort over time.before).
@@ -1413,8 +1609,10 @@ func sortTimes(ts as list of time.Time) {
  * @param ev {Event} the event
  * @param max {int} the maximum number of occurrences to return
  * @return {list of time.Time} the occurrence instants (at most `max`)
- * @throws {IcalError} kind "ical" for a malformed or unsupported `RRULE`, or a
- *     series that runs past the representable time range
+ * @throws {IcalError} kind "ical" for a malformed or unsupported `RRULE`, a
+ *     series that runs past the representable time range, or a UTC `UNTIL` on a
+ *     `TZID` event when whether an instance falls before it depends on the
+ *     zone's UTC offset
  * @throws {Error} kind "limit" when reaching `max` takes more than 100000
  *     recurrence steps
  */
@@ -1424,8 +1622,9 @@ export func occurrences(ev as Event, max as int) as list of time.Time {
         return $out;
     }
     def series as list of time.Time init [];
+    def excluded as map of string to bool init exclusionSet($ev);
     if ($ev.rrule == "") {
-        if (not isExcluded($ev, $ev.start)) {
+        if (not maps.has($excluded, timeKey($ev.start))) {
             $series[] = $ev.start;
         }
     } else {
@@ -1449,11 +1648,11 @@ export func occurrences(ev as Event, max as int) as list of time.Time {
                 continue;
             }
             # DTSTART is always the first instance, even past UNTIL.
-            if ($r.hasUntil and $n > 1 and time.after($cs[0], $r.until)) {
+            if ($r.hasUntil and $n > 1 and pastUntil($r, $cs[0], $ev.tzid)) {
                 break;
             }
             $produced = $produced + 1;
-            if (not isExcluded($ev, $cs[0])) {
+            if (not maps.has($excluded, timeKey($cs[0]))) {
                 $series[] = $cs[0];
             }
         }
@@ -1464,7 +1663,7 @@ export func occurrences(ev as Event, max as int) as list of time.Time {
     # The series is ascending; merge in the RDATEs, sorted, dropping duplicates.
     def all as list of time.Time init $series;
     for (def t in $ev.rdates) {
-        if (not isExcluded($ev, $t)) {
+        if (not maps.has($excluded, timeKey($t))) {
             $all[] = $t;
         }
     }
