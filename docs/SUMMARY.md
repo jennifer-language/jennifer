@@ -78,6 +78,7 @@
 - [`encoding`](libraries/encoding.md)
 - [`fs`](libraries/fs.md)
 - [`hash`](libraries/hash.md)
+- [`heap`](libraries/heap.md)
 - [`httpd`](libraries/httpd.md)
 - [`images`](libraries/images.md)
 - [`intl`](libraries/intl.md)

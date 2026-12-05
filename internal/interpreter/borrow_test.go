@@ -112,6 +112,12 @@ func TestBorrowM252UnsafeFunctionsKeepCopy(t *testing.T) {
 			func bump(x as int) { $g[0] = 99; return $x; }
 			func f(p as list of int, k as func) { def z as list of int init lists.map([1], $k); return $p[0]; }
 			io.printf("%d", f($g, bump));`},
+		// heap.push runs the key function heap.new was given.
+		{"heap.push key writing a global", `
+			use io; use heap; def g as list of int init [1,2,3];
+			func key(x as int) { $g[0] = 99; return $x; }
+			func f(p as list of int) { def h as heap.Heap init heap.new(key); heap.push($h, 1); return $p[0]; }
+			io.printf("%d", f($g));`},
 		// The by-name testing dispatchers; their pre-0.27 names stood in the
 		// callback table long after the rename.
 		{"by-name dispatch (testing.runArgs)", `

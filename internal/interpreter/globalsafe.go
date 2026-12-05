@@ -21,7 +21,8 @@ import "jennifer-lang.dev/jennifer/internal/parser"
 
 // jCallbackBuiltins is the (canonical namespace, callee) of every builtin that
 // can re-enter and run *arbitrary .j code* - the higher-order `lists` layer
-// (each invokes its func-value argument via BuiltinCtx.Invoke) and the by-name
+// (each invokes its func-value argument via BuiltinCtx.Invoke), `heap.push`
+// (the heap's key function, held since heap.new) and the by-name
 // dispatchers (meta.call / meta.callMain via CallByName* / CallHostWith*;
 // testing.run / runArgs / assertThrows / assertThrowsArgs via CallByName*). A method calling one of
 // these can reach code that mutates a global, so it is not GlobalSafe.
@@ -48,6 +49,7 @@ var jCallbackBuiltins = map[[2]string]bool{
 	{"lists", "all"}:                true,
 	{"lists", "sortBy"}:             true,
 	{"lists", "sortWith"}:           true,
+	{"heap", "push"}:                true, // runs the key function heap.new was given
 }
 
 // namedCallbackBuiltins are the callback builtins whose only code to run is

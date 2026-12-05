@@ -1,0 +1,9 @@
+6 jobs, next: Solve RC tasks
+  1 Solve RC tasks
+  1 Reply to mail
+  2 Tax return
+  3 Clear drains
+  4 Feed cat
+  5 Make tea
+best score: 99
+after the workers: 30 jobs

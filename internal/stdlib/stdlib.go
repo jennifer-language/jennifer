@@ -27,6 +27,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lib/fs"
 	gpiolib "jennifer-lang.dev/jennifer/internal/lib/gpio"
 	"jennifer-lang.dev/jennifer/internal/lib/hash"
+	heaplib "jennifer-lang.dev/jennifer/internal/lib/heap"
 	"jennifer-lang.dev/jennifer/internal/lib/httpd"
 	i2clib "jennifer-lang.dev/jennifer/internal/lib/i2c"
 	imageslib "jennifer-lang.dev/jennifer/internal/lib/images"
@@ -74,6 +75,7 @@ func InstallAll(in *interpreter.Interpreter) {
 	mllib.Install(in)
 	stringslib.Install(in)
 	listslib.Install(in)
+	heaplib.Install(in)
 	binarylib.Install(in)
 	mapslib.Install(in)
 	oslib.Install(in)

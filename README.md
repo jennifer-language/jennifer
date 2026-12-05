@@ -33,7 +33,7 @@ what has shipped is in the [milestones](docs/milestones.md) and the
 [changelog](CHANGELOG.md). Security reports: [SECURITY.md](SECURITY.md).
 
 Jennifer is **batteries-included**:
-**[43 built-in libraries](docs/libraries/index.md) and
+**[48 built-in libraries](docs/libraries/index.md) and
 [72 distributable modules](docs/modules/index.md) - nearly 2,300 functions,
 constants, and types** cover what real tools need. Talk to a database with the
 [SQL](docs/libraries/sql.md) library (MySQL/MariaDB/Galera and PostgreSQL,
