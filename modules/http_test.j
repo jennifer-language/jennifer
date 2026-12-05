@@ -1239,6 +1239,23 @@ func testParseRawRejectsTransferCodings() {
         "http");
 }
 
+# A chunked trailer line follows the head's field-line rule: a line that is not
+# `name: value` is kind "http" through send and stream alike, not a 200.
+func testTrailerLinesAreFieldLines() {
+    def good as string init CHUNKED_HEAD + "5\r\nhello\r\n0\r\nX-Sum: 1\r\n\r\n";
+    testing.assertEqual(parseStrict($good), "ok");
+    testing.assertEqual(failureOf($good, false), "no error");
+    testing.assertEqual(joined(streamRun("GET", [$good], defaultOptions())), "hello");
+    for (def bad in ["not a header line", "X-Sum : 1", " folded", "X-Sum: a\rb", ": empty name"]) {
+        def raw as string init CHUNKED_HEAD + "5\r\nhello\r\n0\r\n" + $bad + "\r\n\r\n";
+        testing.assertEqual(parseStrict($raw), "http");
+        testing.assertEqual(failureOf($raw, false), "http");
+        testing.assertEqual(streamRun("GET", [$raw], defaultOptions()).kind, "http");
+    }
+    # The trailer section must end in CRLF.
+    testing.assertEqual(parseStrict(CHUNKED_HEAD + "5\r\nhello\r\n0\r\nX-Sum: 1\r\n"), "http");
+}
+
 func nonUtf8Head() {
     def raw as bytes init encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nX-Bin: ");
     $raw[] = 255;
@@ -1761,15 +1778,20 @@ func testStreamCutAndMalformed() {
         "http");
 }
 
-# The body cap bounds the whole stream: a Content-Length over it fails at
-# open, a chunk size as it arrives, a close-delimited body as it passes it.
-# A chunk size line past 8 KiB is a cap too.
+# The body cap bounds the whole stream: a Content-Length over it fails on the
+# first read (the status is already there, no body byte delivered), a chunk
+# size as it arrives, a close-delimited body as it passes it. A chunk size
+# line past 8 KiB is a cap too.
 func testStreamCaps() {
     def o as Options;
     $o.maxBytes = 10;
-    testing.assertEqual(
-        streamRun("GET", ["HTTP/1.1 200 OK\r\nContent-Length: 11\r\n\r\n"], $o).kind,
-        "limit");
+    def over as StreamRun init streamRun(
+        "GET",
+        ["HTTP/1.1 503 Busy\r\nContent-Length: 11\r\n\r\n01234567890"],
+        $o);
+    testing.assertEqual($over.kind, "limit");
+    testing.assertEqual($over.status, 503);
+    testing.assertEqual($over.pieces, []);
     def a as StreamRun init streamRun(
         "GET",
         [CHUNKED_HEAD + "8\r\n12345678\r\n", "8\r\n12345678\r\n0\r\n\r\n"],

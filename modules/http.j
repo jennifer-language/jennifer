@@ -156,6 +156,24 @@ func chunkSize(line as string) {
     return hexToInt($digits);
 }
 
+# checkTrailers checks the trailer lines of a chunked body from `at`: each a
+# field line as in the head (checkFieldLine), up to the empty line that ends
+# the body.
+func checkTrailers(body as bytes, at as int) {
+    def pos as int init $at;
+    while (true) {
+        def end as int init binary.indexOf($body, CRLF, $pos);
+        if ($end < 0) {
+            throw Error{kind: "http", message: "truncated body: trailer line has no CRLF"};
+        }
+        if ($end == $pos) {
+            return;
+        }
+        checkFieldLine(bytesToStr($body, $pos, $end), "trailer");
+        $pos = $end + 2;
+    }
+}
+
 # dechunk decodes a chunked transfer-encoded body (all bytes already read).
 func dechunk(body as bytes) {
     def parts as list of bytes init [];
@@ -170,7 +188,9 @@ func dechunk(body as bytes) {
         }
         def size as int init chunkSize(bytesToStr($body, $pos, $lineEnd));
         if ($size == 0) {
-            return binary.join($parts); # terminal 0-length chunk: complete
+            # The terminal 0-length chunk; the trailers complete the body.
+            checkTrailers($body, $lineEnd + 2);
+            return binary.join($parts);
         }
         def dataStart as int init $lineEnd + 2;
         def dataEnd as int init $dataStart + $size;
@@ -452,32 +472,39 @@ func headerFail(what as string) {
     throw Error{kind: "http", message: "http: malformed response: " + $what};
 }
 
+# checkFieldLine refuses a header or trailer field line that is not `name:
+# value` with a token name and the colon right after it (RFC 9112 5.1): a line
+# without a colon, a space before the colon, a folded continuation line
+# (obs-fold, RFC 9112 5.2) or a control character in the value. `field` is
+# "header" or "trailer", for the message.
+func checkFieldLine(line as string, field as string) {
+    if (strings.startsWith($line, " ") or strings.startsWith($line, "\t")) {
+        headerFail("folded " + $field + " line (obs-fold)");
+    }
+    def colon as int init strings.indexOf($line, ":");
+    if ($colon < 0) {
+        headerFail($field + " line without a colon");
+    }
+    if (not regex.matches(TOKEN, $line[..$colon])) {
+        headerFail($field + " name is not a token");
+    }
+    if (regex.matches('[\x00-\x08\x0a-\x1f\x7f]', strings.trim($line[$colon + 1..]))) {
+        headerFail("control character in a " + $field + " value");
+    }
+}
+
 # parseHeaders parses the header lines (after the status line) into a lowercased
-# map. Every line must be `name: value` with a token name and the colon right
-# after it (RFC 9112 5.1); a line without a colon, a space before the colon, a
-# folded continuation line (obs-fold, RFC 9112 5.2) or a control character in a
-# value is a malformed response, kind "http", never a dropped line.
+# map. A line checkFieldLine refuses is a malformed response, kind "http", never
+# a dropped line.
 func parseHeaders(lines as list of string) {
     def headers as map of string to string init {};
     def i as int init 1;
     while ($i < len($lines)) {
         def line as string init $lines[$i];
-        if (strings.startsWith($line, " ") or strings.startsWith($line, "\t")) {
-            headerFail("folded header line (obs-fold)");
-        }
+        checkFieldLine($line, "header");
         def colon as int init strings.indexOf($line, ":");
-        if ($colon < 0) {
-            headerFail("header line without a colon");
-        }
-        def raw as string init $line[..$colon];
-        if (not regex.matches(TOKEN, $raw)) {
-            headerFail("header name is not a token");
-        }
-        def name as string init strings.lower($raw);
+        def name as string init strings.lower($line[..$colon]);
         def value as string init strings.trim($line[$colon + 1..]);
-        if (regex.matches('[\x00-\x08\x0a-\x1f\x7f]', $value)) {
-            headerFail("control character in a header value");
-        }
         # Repeated headers (e.g. two Set-Cookie lines) would otherwise
         # last-wins-collapse, silently dropping all but one. Join them with
         # ", " so no value is lost (RFC 7230 comma-folding; a caller that
@@ -2559,7 +2586,6 @@ func startStream(conn as net.Conn, h as Head, method as string, lim as Limits) {
     } elseif (maps.has($s.headers, "content-length")) {
         $s.framing = FRAME_LENGTH;
         $s.remaining = contentLength($s.headers);
-        capGuard($s.remaining, $s.limit);
     }
     if ($s.framing == FRAME_NONE or ($s.framing == FRAME_LENGTH and $s.remaining == 0)) {
         return finishStream($s).stream;
@@ -2660,6 +2686,9 @@ func streamStep(stream as Stream) {
         if ($s.remaining == 0) {
             return finishStream($s);
         }
+        # A Content-Length over the cap fails on the first read, before any
+        # byte of the body; the status and headers stay readable on the Stream.
+        capGuard($s.received + $s.remaining, $s.limit);
         def piece as bytes init takeBody($s, lowerOf($s.remaining, pieceOf($s)));
         $s = consumed($s, len($piece));
         $s.remaining = $s.remaining - len($piece);
@@ -2707,6 +2736,8 @@ func streamStep(stream as Stream) {
             $s.phase = PHASE_SIZE;
         } elseif ($lr.line == "") {
             return finishStream($s);
+        } else {
+            checkFieldLine($lr.line, "trailer");
         }
     }
     return finishStream($s);
