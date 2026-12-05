@@ -135,6 +135,18 @@ func checkAlign(attrs as map of string to string, line as int) {
     return;
 }
 
+# checkAlignAt is checkAlign for an inline attribute list closing a link that
+# ends at cs[end], in a paragraph starting on line `line`. Counting the lines
+# before it costs O(n), so that is done only for the message of a refusal.
+func checkAlignAt(attrs as map of string to string, cs as list of string, end as int, line as int) {
+    for (def k in maps.keys($attrs)) {
+        if (strings.lower($k) == "align" and not lists.contains(ATTR_ALIGNS, $attrs[$k])) {
+            checkAlign($attrs, $line + strings.count(strings.join($cs[..$end], ""), "\n"));
+        }
+    }
+    return;
+}
+
 # attrBraceEnd: when cs[j] opens an inline attribute list ("{"), the index of its
 # closing "}" (no nesting - a stray inner "{" voids it), else -1.
 func attrBraceEnd(cs as list of string, j as int, n as int) {

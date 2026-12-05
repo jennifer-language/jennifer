@@ -753,9 +753,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             def ae as int init attrBraceEnd($cs, $end, $n);
             if ($ae >= 0) {
                 $tmpl.attrs = parseAttrList(strings.join($cs[$end + 1..$ae], ""));
-                checkAlign(
-                    $tmpl.attrs,
-                    $sc.line + strings.count(strings.join($cs[..$end], ""), "\n"));
+                checkAlignAt($tmpl.attrs, $cs, $end, $sc.line);
                 $end = $ae + 1;
             }
             $sc.toks[$br.tok].kind = "open";

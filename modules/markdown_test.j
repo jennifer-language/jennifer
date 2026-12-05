@@ -18,6 +18,8 @@ use hash;
 use os;
 use compress;
 use regex;
+use time;
+use meta;
 import "./ansi.j" as ansi;
 import "./pdf.j" as pdf;
 
@@ -764,11 +766,27 @@ func deepInline() {
     toHtml("x " + strings.replicate("*", 70) + "a" + strings.replicate("*", 70) + " y");
 }
 # Inline nesting past the cap throws rather than dropping the outer formatting.
+# On jennifer-tiny the interpreter's value nesting cap (64, two levels per
+# doctree node) stops the tree near 29 inline levels, before the module's cap
+# of 32: there the error is the interpreter's (kind "limit" too) and the depth
+# that must still nest fully is 24.
 func testInlineDepthCapThrows() {
     testing.assertThrows("deepInline", "limit");
-    # 32 levels, the cap, still nest fully.
-    def h as string init toHtml(strings.replicate("*", 64) + "a" + strings.replicate("*", 64));
-    testing.assertEqual(strings.count($h, "<strong>"), 32);
+    def levels as int init INLINE_MAX_DEPTH;
+    if (meta.BUILD == "tinygo") {
+        $levels = 24;
+    } else {
+        def msg as string init "";
+        try {
+            deepInline();
+        } catch (e) {
+            $msg = $e.message;
+        }
+        testing.assertEqual($msg, "markdown: inline nesting too deep (over 32 levels)");
+    }
+    def h as string init toHtml(
+        strings.replicate("**", $levels) + "a" + strings.replicate("**", $levels));
+    testing.assertEqual(strings.count($h, "<strong>"), $levels);
     testing.assertFalse(strings.contains($h, "*"));
 }
 # Code spans bind tighter than link brackets (CommonMark 6.3 / 6.6).
@@ -1761,4 +1779,30 @@ func testAttributeAlignChecked() {
         def h as doctree.Node init doctree.children(parse("## T \{align=" + $a + "\}\n"))[0];
         testing.assertEqual($h.attrs["align"], $a);
     }
+}
+
+func parseMillis(src as string) {
+    def t0 as time.Time init time.now();
+    parse($src);
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# Links carrying attribute lists parse in linear time: the align check counts
+# the newlines before a link only when it refuses one. Before, every `{...}`
+# rescanned the paragraph so far (4000 links: about 8x the plain-link time).
+func testLinkAttrsLinearTime() {
+    def plain as int init parseMillis(strings.replicate("[a](u) ", 4000));
+    def attrs as int init parseMillis(strings.replicate('[a](u){.c} ', 4000));
+    testing.assertTrue($attrs < 3 * $plain + 500);
+    # The refusal still names the right line, many links into a paragraph.
+    def msg as string init "";
+    try {
+        parse(strings.replicate('[a](u){.c} ', 200) + "\n" + strings.replicate('[a](u){.c} ', 200) +
+            "\n" + '[b](v){align=up}' + "\n");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "markdown: line 3: align must be left, right, center or justify, got \"up\"");
 }
