@@ -12,6 +12,7 @@
 use encoding;
 use testing;
 use time;
+use meta;
 
 # --- private text helpers (white-box) ---
 
@@ -455,9 +456,18 @@ func parseTooDeep() {
     parse(nested(MAX_MIME_DEPTH + 1));
 }
 # LIMIT: nesting past MAX_MIME_DEPTH throws kind "limit"; it used to keep the
-# level at the cap as an opaque leaf, silently hiding every part below it.
+# level at the cap as an opaque leaf, silently hiding every part below it. On
+# jennifer-tiny the interpreter's caps (64 value levels, two per Part; a call
+# depth of 400) stop the parse before the module's cap, so there the deepest
+# message it holds, TINY_DEPTH levels, parses and the over-cap message is
+# still kind "limit".
+def const TINY_DEPTH as int init 30;
 func testDepthCapThrowsLimit() {
-    testing.assertEqual(mimeDepth(parse(nested(MAX_MIME_DEPTH))), MAX_MIME_DEPTH);
+    def deep as int init MAX_MIME_DEPTH;
+    if (meta.BUILD == "tinygo") {
+        $deep = TINY_DEPTH;
+    }
+    testing.assertEqual(mimeDepth(parse(nested($deep))), $deep);
     testing.assertThrows("parseTooDeep", "limit");
 }
 

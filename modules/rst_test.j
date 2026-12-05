@@ -10,6 +10,7 @@
 # inlineNodes, ...) by bare identifier, next to the exported surface. Most
 # cases compare the rendered HTML, which pins both the tree and its lowering.
 use testing;
+use meta;
 
 func h(src as string) {
     return toHtml($src);
@@ -494,10 +495,27 @@ func deepLists() {
 }
 
 # The module's own limit message reaches the caller once, not wrapped in itself.
+# On jennifer-tiny the interpreter's call-depth limit (400) fires before
+# MAX_DEPTH levels are reached, so there its message must arrive unwrapped
+# (no "nests too deep" at all), and the module's own message is checked where
+# parseBlocks starts past MAX_DEPTH.
 func testDeepNestingMessageIsNotDoubled() {
+    def expected as int init 1;
+    if (meta.BUILD == "tinygo") {
+        $expected = 0;
+    }
     def message as string init "";
     try {
         deepQuotes();
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+        $message = $e.message;
+    }
+    testing.assertTrue($message != "");
+    testing.assertEqual(strings.count($message, "nests too deep"), $expected);
+    $message = "";
+    try {
+        parseBlocks(["x"], 1, MAX_DEPTH + 1, true);
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
         $message = $e.message;

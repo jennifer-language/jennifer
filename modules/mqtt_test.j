@@ -602,10 +602,13 @@ func testAFullQueueIsALimit() {
     testing.assertThrows("overfullQueue", "limit");
 }
 
-# Two 40 MB payloads are over MAX_PENDING_BYTES: the second throws kind
-# "limit", and taking the first frees its bytes again.
+# Three 30 MB payloads are over MAX_PENDING_BYTES (two fit): the third throws
+# kind "limit", and taking a queued one frees its bytes again. 30 MB stays
+# under jennifer-tiny's 32 MiB binary.make cap, so the module's own cap fires
+# on both builds.
 func overByteBudget(c as Client) {
-    def body as bytes init binary.concat(bytesOf([0, 1, 97]), binary.make(40000000, 0));
+    def body as bytes init binary.concat(bytesOf([0, 1, 97]), binary.make(30000000, 0));
+    queuePublish($c, Packet{typ: 3, flags: 0, body: $body});
     queuePublish($c, Packet{typ: 3, flags: 0, body: $body});
     queuePublish($c, Packet{typ: 3, flags: 0, body: $body});
 }
@@ -621,7 +624,12 @@ func testQueuedBytesAreCapped() {
         $kind = $e.kind;
     }
     testing.assertEqual($kind, "limit");
-    testing.assertEqual(len(takePending($c)[0].payload), 40000000);
+    testing.assertEqual(channel.len($c.pending), 2);
+    testing.assertEqual(len(takePending($c)[0].payload), 30000000);
+    def left as int init channel.recv($c.pendingBytes);
+    testing.assertEqual($left, 30000000);
+    channel.send($c.pendingBytes, $left);
+    testing.assertEqual(len(takePending($c)[0].payload), 30000000);
     testing.assertEqual(channel.recv($c.pendingBytes), 0);
 }
 

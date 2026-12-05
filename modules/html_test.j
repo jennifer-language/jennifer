@@ -9,6 +9,7 @@
 # its private helpers (escapeAttr, isVoid, renderAttrs) and the private VOID
 # table by bare identifier, alongside its exported surface.
 use testing;
+use meta;
 
 func testEscapeText() {
     testing.assertEqual(escape("a < b & c > d"), "a &lt; b &amp; c &gt; d");
@@ -440,10 +441,17 @@ func overDepthCap() {
 
 # The module's depth cap fires below the interpreter's 1000-level value cap
 # (two levels per element): the root and 255 elements parse, one more is
-# kind "limit".
+# kind "limit". On jennifer-tiny the interpreter's 64-level cap fires first
+# (see MAX_PARSE_DEPTH), so there the deepest tree it holds, TINY_DEPTH
+# elements, parses and the over-cap document is still kind "limit".
+def const TINY_DEPTH as int init 29;
 func testDepthCapIsExact() {
     testing.assertEqual(MAX_PARSE_DEPTH, 256);
-    def doc as Node init parse(nestedDivs(MAX_PARSE_DEPTH - 1));
+    def deep as int init MAX_PARSE_DEPTH - 1;
+    if (meta.BUILD == "tinygo") {
+        $deep = TINY_DEPTH;
+    }
+    def doc as Node init parse(nestedDivs($deep));
     testing.assertEqual(len($doc.children), 1);
     testing.assertThrows("overDepthCap", "limit");
 }

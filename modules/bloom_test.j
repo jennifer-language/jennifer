@@ -245,10 +245,12 @@ func testOptimalCapsHashes() {
     testing.assertEqual(optimal(1000, 0.01).hashes, 7); # an ordinary k is unchanged
 }
 
-# A well-formed blob whose size is past MAX_SIZE (2^30 bits, 128 MiB of bits) is
-# refused as new refuses that size; it used to deserialize.
+# A well-formed blob whose size is one bit past MAX_SIZE (2^29 bits, 64 MiB of
+# bits) is refused as new refuses that size; it used to deserialize. The 64 MiB
+# payload is joined from 16 MiB pieces: jennifer-tiny caps one binary.make at
+# 32 MiB.
 func deserializeOversized() {
-    def size as int init MAX_SIZE * 2;
+    def size as int init MAX_SIZE + 1;
     def hdr as bytes;
     for (def v in [
         ($size >> 24) & 255,
@@ -262,7 +264,14 @@ func deserializeOversized() {
     ]) {
         $hdr[] = $v;
     }
-    return deserialize(binary.concat($hdr, binary.make(($size + 7) // 8)));
+    def piece as bytes init binary.make(16777216);
+    def blob as bytes init $hdr;
+    for (def i in 0..4) {
+        $blob = binary.concat($blob, $piece);
+    }
+    $blob[] = 0;
+    testing.assertEqual(len($blob), 8 + ($size + 7) // 8);
+    return deserialize($blob);
 }
 func testDeserializeRejectsOversizedFilter() {
     testing.assertThrows("deserializeOversized", "bloom");

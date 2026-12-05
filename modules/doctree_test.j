@@ -15,6 +15,7 @@
 use encoding;
 use testing;
 use binary;
+use meta;
 
 # An 8x6 PNG, the image fixture shared with markdown_test.j.
 def const MDIMGPNG as string init "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNk" +
@@ -876,18 +877,30 @@ func testDeepQuoteFillIsLinear() {
     def out as Layout init renderBlock($st, tQuotes(24), 0);
     testing.assertEqual(strings.count($out.page.content, " re\nf\n"), 48);
 }
+# narrowPage is a 288pt page: its 180pt column reaches MIN_PDF_COLUMN after a
+# few levels, shallow enough for jennifer-tiny's 64-level value cap.
+# tQuotes(QUOTE_FIT) and tList(LIST_FIT) are the deepest that still fit on it.
+def const QUOTE_FIT as int init 6;
+def const LIST_FIT as int init 5;
+func narrowPage() {
+    def o as PdfOptions init pdfDefaults();
+    $o.pageWidth = 288;
+    return $o;
+}
 func renderTooDeepQuote() {
-    renderPdf(tDoc([tQuotes(40)]), pdfDefaults());
+    renderPdf(tDoc([tQuotes(QUOTE_FIT + 1)]), narrowPage());
 }
 func renderTooDeepList() {
-    renderPdf(tDoc([tList(40)]), pdfDefaults());
+    renderPdf(tDoc([tList(LIST_FIT + 1)]), narrowPage());
 }
 # Nesting that would leave no room for text is a "limit" error, not text drawn
-# past the page's right edge.
+# past the page's right edge. The levels that still fit render, so the error is
+# the module's column check, not an interpreter cap.
 func testTooDeepNestingThrowsLimit() {
     testing.assertThrows("renderTooDeepQuote", "limit");
     testing.assertThrows("renderTooDeepList", "limit");
-    testing.assertTrue(len(renderPdf(tDoc([tQuotes(20), tList(20)]), pdfDefaults())) > 500);
+    testing.assertTrue(len(renderPdf(tDoc([tQuotes(QUOTE_FIT), tList(LIST_FIT)]), narrowPage())) >
+        500);
 }
 # tWideTable is a header row of n long headings over a row of empty cells.
 func tWideTable(n as int) {
@@ -1481,8 +1494,26 @@ func fromJsonTooMany() {
         1,
         10);
 }
+# A node one past MAX_JSON_DEPTH, checked by starting the walk at that depth.
+func checkTreePastDepth() {
+    checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH + 1, 10);
+}
+func countJsonPastDepth() {
+    countJson(json.get(json.decode(toJson(tText("x"))), "/root"), MAX_JSON_DEPTH + 1, 10);
+}
+# A tree MAX_JSON_DEPTH nodes deep round-trips. jennifer-tiny's 64-level value
+# cap (two levels per node) fires past 32 nodes, before the module's cap, so
+# there the round trip is checked at 32, and the cap itself through the depth
+# the walks start at, which both builds check.
 func testJsonCaps() {
-    testing.assertEqual(fromJson(toJson(tNested(MAX_JSON_DEPTH))) == tNested(MAX_JSON_DEPTH), true);
+    def deep as int init MAX_JSON_DEPTH;
+    if (meta.BUILD == "tinygo") {
+        $deep = 32;
+    }
+    testing.assertEqual(fromJson(toJson(tNested($deep))) == tNested($deep), true);
+    testing.assertEqual(checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH, 10), 1);
+    testing.assertThrows("checkTreePastDepth", "limit");
+    testing.assertThrows("countJsonPastDepth", "limit");
     testing.assertThrows("toJsonTooDeep", "limit");
     testing.assertThrows("fromJsonTooDeep", "limit");
     testing.assertThrows("toJsonTooMany", "limit");
