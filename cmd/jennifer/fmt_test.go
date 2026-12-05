@@ -1202,3 +1202,23 @@ func TestFmtKeepsCommentAfterBlockClose(t *testing.T) {
 		t.Errorf("got %q\nwant %q", got, src)
 	}
 }
+
+// TestFmtSignatureReturnTypeCountsInWidth: a signature whose parameters fit
+// only without its ` as T {` tail is wrapped, so the return type cannot push
+// the line past maxLineLength (a long `export func ... as null {` was joined
+// onto one 106-column line).
+func TestFmtSignatureReturnTypeCountsInWidth(t *testing.T) {
+	for _, ret := range []string{"null", "list of string", "http.Response"} {
+		src := "export func setCookie(ctx as Context, name as string, value as string, options as CookieOptions) as " +
+			ret + " {\n    return;\n}\n"
+		got := fmtSource(t, src)
+		for _, line := range strings.Split(got, "\n") {
+			if w := len([]rune(line)); w > maxLineLength {
+				t.Errorf("as %s: line is %d columns:\n%s", ret, w, got)
+			}
+		}
+		if again := fmtSource(t, got); again != got {
+			t.Errorf("as %s: not stable:\n%s\nthen\n%s", ret, got, again)
+		}
+	}
+}

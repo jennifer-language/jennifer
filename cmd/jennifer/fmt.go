@@ -1582,6 +1582,36 @@ func trailingWidth(tokens []lexer.Token, end int) int {
 		return 1
 	case lexer.TOKEN_LBRACE:
 		return 2
+	case lexer.TOKEN_AS:
+		return returnTypeWidth(tokens, end+1)
+	}
+	return 0
+}
+
+// returnTypeWidth is the width of a signature's ` as T {` tail, starting at the
+// `as` token: the type's words are single-spaced, a `.` hugs both neighbours.
+// A tail that does not reach a `{` on the same declaration counts 0.
+func returnTypeWidth(tokens []lexer.Token, as int) int {
+	w := len(" as")
+	prevDot := true // no space between `as` and the first word is counted below
+	for i := as + 1; i < len(tokens); i++ {
+		t := tokens[i]
+		switch t.Type {
+		case lexer.TOKEN_LBRACE:
+			return w + len(" {")
+		case lexer.TOKEN_SEMI, lexer.TOKEN_RBRACE, lexer.TOKEN_EOF,
+			lexer.TOKEN_COMMENT_LINE, lexer.TOKEN_COMMENT_BLOCK, lexer.TOKEN_BLANK_LINE:
+			return 0
+		case lexer.TOKEN_DOT:
+			w++
+			prevDot = true
+			continue
+		}
+		if !prevDot || i == as+1 {
+			w++ // the space before this word
+		}
+		w += len([]rune(t.Lexeme))
+		prevDot = false
 	}
 	return 0
 }
