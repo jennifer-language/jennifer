@@ -85,13 +85,16 @@ export def struct Conn {
  * @field protocols {list of string} the subprotocols to offer, in order of preference (`Sec-WebSocket-Protocol`)
  * @field caCert {bytes} a PEM certificate to trust besides the system roots, for a private CA or a self-signed `wss://` server
  * @field skipVerify {bool} accept any certificate; for a trusted LAN endpoint only, it exposes the connection to a man-in-the-middle
+ * @field tlsOptions {net.TLSOptions} the whole TLS configuration for `wss://` (`minVersion`,
+ *   `keyExchange`, ...); set together with `caCert` or `skipVerify`, it throws "websocket"
  */
 export def struct Options {
     timeoutMs as int,
     headers as map of string to string,
     protocols as list of string,
     caCert as bytes,
-    skipVerify as bool
+    skipVerify as bool,
+    tlsOptions as net.TLSOptions
 };
 
 # TOKEN is an RFC 9110 token: a header name, or a subprotocol name.
@@ -366,6 +369,23 @@ func checkOptions(o as Options) {
     }
 }
 
+# tlsFor is the net.TLSOptions a wss:// connection dials with: tlsOptions, or
+# one built from caCert and skipVerify. Both at once is refused rather than
+# merged, so no setting is silently dropped.
+func tlsFor(o as Options) as net.TLSOptions {
+    def zero as net.TLSOptions;
+    if ($o.tlsOptions == $zero) {
+        def tls as net.TLSOptions;
+        $tls.skipVerify = $o.skipVerify;
+        $tls.caCert = $o.caCert;
+        return $tls;
+    }
+    if (len($o.caCert) > 0 or $o.skipVerify) {
+        fail("set Options.tlsOptions or Options.caCert / skipVerify, not both");
+    }
+    return $o.tlsOptions;
+}
+
 # hasToken reports whether a comma-separated header value holds token
 # (case-insensitive), as "Connection: keep-alive, Upgrade" holds "upgrade".
 func hasToken(value as string, token as string) {
@@ -543,6 +563,7 @@ export func connectWith(url as string, options as Options) as Conn {
     }
     def t as Target init parseUrl($url);
     checkOptions($options);
+    def tls as net.TLSOptions init tlsFor($options);
     # Conn.timeoutMs 0 is no deadline (net's 0).
     def timeoutMs as int init $options.timeoutMs;
     if ($timeoutMs == 0) {
@@ -553,9 +574,6 @@ export func connectWith(url as string, options as Options) as Conn {
     def addr as string init "{$t.host}:{$t.port}";
     def socket as net.Conn;
     if ($t.secure) {
-        def tls as net.TLSOptions;
-        $tls.skipVerify = $options.skipVerify;
-        $tls.caCert = $options.caCert;
         $socket = net.connectWith(
             $addr,
             net.ConnectOptions{timeoutMs: HANDSHAKE_TIMEOUT_MS, tls: true, tlsOptions: $tls});
