@@ -275,6 +275,13 @@ type callChainState struct {
 	// its outermost activation (nested ones are already inside that time).
 	// Allocated on first use, only while profiling statements.
 	active map[parser.Stmt]int32
+	// samp is this chain's statement stack under `jennifer profile --sample`
+	// (sampling.go), set up by the first sampled statement. Held inline, not
+	// behind a pointer, as the sampled path reads it per statement.
+	samp sampleState
+	// dbg is this chain's statement stack and step state under `jennifer
+	// debug` (debug.go), set up by the chain's first statement there.
+	dbg *dbgChain
 	// cancel is the spawned task this chain runs in (nil on the main
 	// goroutine). It travels with the chain into another module's functions,
 	// whose frames root at that module's globals rather than the spawn
@@ -305,6 +312,9 @@ type callChainState struct {
 	// gateHeld marks a write statement holding the host gate, so the binding
 	// write it ends with does not take the gate again.
 	gateHeld bool
+	// moduleInit marks the chain running a module's constant initialisers
+	// while it loads; plugin.load refuses on it (see BuiltinCtx.LoadPlugin).
+	moduleInit bool
 }
 
 type chainCell struct {

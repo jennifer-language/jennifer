@@ -8,10 +8,12 @@
 //
 // It attributes work back to Jennifer source positions (file:line:col) - the
 // gap left by `go tool pprof`, which profiles the interpreter binary, not the
-// .j program running inside it. Two modes: the default statement/call profile
-// (hit counts + wall-clock time per position) and an allocation profile
-// (--allocs) that surfaces the eager deep copies and spawn-frame deep copies
-// that value semantics turn into real work.
+// .j program running inside it. Three modes: the default statement/call
+// profile (hit counts + wall-clock time per position), a sampling profile
+// (--sample, each position's share of periodic samples of every task's
+// statement stack) and an allocation profile (--allocs) that surfaces the
+// eager deep copies and spawn-frame deep copies that value semantics turn
+// into real work.
 package profile
 
 import (
@@ -41,6 +43,9 @@ const (
 	// ModeAllocs records value-semantics work: eager deep copies and
 	// spawn-frame deep copies, per position.
 	ModeAllocs
+	// ModeSample records the statement stack of every task at a fixed
+	// interval (`jennifer profile --sample`), with no per-statement timing.
+	ModeSample
 )
 
 // posKey identifies a source position for aggregation.
@@ -119,6 +124,12 @@ type Collector struct {
 	wallStart, wallEnd time.Time // the run's wall-clock span (SetWall); zero end = now
 	view               View
 	sources            map[string][]string // source lines per file, read on first render
+
+	// Sampling profile (ModeSample, sample.go): the clock's tick counter, its
+	// interval, and the samples per distinct stack.
+	tick     atomic.Int64
+	interval time.Duration
+	samples  map[string]*stackSample
 }
 
 // View selects how Table renders: statement rows or one row per function, how
@@ -183,6 +194,7 @@ func NewCollector(mode Mode, maxCallEvents int) *Collector {
 		maxCall:  maxCallEvents,
 		regions:  map[string][]funcRegion{},
 		declared: map[posKey]bool{},
+		samples:  map[string]*stackSample{},
 	}
 }
 
@@ -196,7 +208,7 @@ func (c *Collector) Mode() Mode { return c.mode }
 func (c *Collector) Empty() bool {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	return len(c.stmts) == 0 && len(c.eager) == 0 && len(c.spawn) == 0 && len(c.calls) == 0
+	return len(c.stmts) == 0 && len(c.eager) == 0 && len(c.spawn) == 0 && len(c.calls) == 0 && len(c.samples) == 0
 }
 
 // Position is a source location where a statement executed. Exposed so a

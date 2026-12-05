@@ -108,13 +108,19 @@ func label(keyIdx, strIdx int64) []byte {
 // under the `alloc_objects` / `alloc_space` sample types (the names
 // `go tool pprof -sample_index=alloc_objects|alloc_space` reads), with a `kind`
 // label distinguishing eager copies and spawn copies and a `type` label naming
-// the copied value's type. Each location is one source position; its function
+// the copied value's type; for --sample see pprofSamples. Each location is
+// one source position; its function
 // is the Jennifer function the table names (`<top level>` outside one), so
 // `-top` groups by function and `-lines` by statement.
 func (c *Collector) Pprof(w io.Writer) error {
 	st := newStringTable()
 	var prof pbuf
 	fi := c.funcIndex()
+
+	if c.mode == ModeSample {
+		c.pprofSamples(&prof, st, fi)
+		return writeGzipProfile(w, &prof, st)
+	}
 
 	// Sample types (field 1).
 	if c.mode == ModeAllocs {
@@ -193,11 +199,15 @@ func (c *Collector) Pprof(w io.Writer) error {
 		prof.int64Field(14, st.intern("self")) // default_sample_type
 	}
 
-	// String table (field 6) - emitted last, after all interning.
+	return writeGzipProfile(w, &prof, st)
+}
+
+// writeGzipProfile appends the string table (field 6, last, after all
+// interning) to prof and writes it gzipped to w.
+func writeGzipProfile(w io.Writer, prof *pbuf, st *stringTable) error {
 	for _, s := range st.list {
 		prof.stringField(6, s)
 	}
-
 	gz := gzip.NewWriter(w)
 	if _, err := gz.Write(prof.buf); err != nil {
 		return err

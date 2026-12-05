@@ -111,6 +111,8 @@ func main() {
 		os.Exit(exitChecked("lint", runLint(os.Args[2:])))
 	case "profile":
 		os.Exit(exitChecked("profile", runProfile(os.Args[2:])))
+	case "debug":
+		os.Exit(exitChecked("debug", runDebug(os.Args[2:])))
 	case "test":
 		os.Exit(exitChecked("test", runTest(os.Args[2:])))
 	case "serve":

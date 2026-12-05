@@ -16,11 +16,14 @@ import (
 // the View set with SetView asks (rows per statement or per function, --top,
 // --focus, path display).
 func (c *Collector) Table(w io.Writer) {
-	if c.mode == ModeAllocs {
+	switch c.mode {
+	case ModeAllocs:
 		c.tableAllocs(w)
-		return
+	case ModeSample:
+		c.tableSamples(w)
+	default:
+		c.tableStatements(w)
 	}
-	c.tableStatements(w)
 }
 
 // viewSnapshot returns the current View under the lock.

@@ -240,6 +240,10 @@ type Interpreter struct {
 	// module (via loadModule), false for a top-level script (CLI Run) or the
 	// REPL. It gates `export`: a module publishes names, a script may not.
 	isModule bool
+	// loading is set while loadModule runs this module's Run: its own imports
+	// load under the lock its loader holds, and its top-level chain is marked
+	// moduleInit, so plugin.load refuses there rather than deadlock.
+	loading bool
 
 	// entryGlobalsImmutable is set by Run for a non-module entry program when
 	// the program declares no mutable top-level global (only `def const` /
@@ -338,6 +342,14 @@ type Interpreter struct {
 	// reuses the profiler for the entry program only); `jennifer profile`
 	// turns it on.
 	profModules bool
+	// sampler and sampleTick drive `jennifer profile --sample` (sampling.go):
+	// nil unless SetSampler installed them, and consulted only behind the
+	// prof nil check, so a run without a profiler pays nothing for them.
+	sampler    Sampler
+	sampleTick *atomic.Int64
+	// dbg is the `jennifer debug` engine (debug.go): nil unless SetDebugger
+	// installed one, and then every statement goes through debugStmt.
+	dbg *Debugger
 }
 
 func New() *Interpreter {
@@ -1462,6 +1474,7 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 		i.methods[m.Name] = m
 	}
 	i.global = NewEnvironment(nil)
+	i.global.depth.moduleInit = i.loading
 	// Pre-size the global slot slice so top-level `def`s fill fixed slots
 	// instead of growing the slice one entry at a time (O(n^2) for n globals).
 	if prog.NumGlobals > 0 {
@@ -1524,6 +1537,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	if i.prof != nil {
 		i.declareProfileFuncs(prog)
 		i.prof.Start(time.Now())
+	}
+	if i.dbg != nil {
+		i.registerDebug(prog)
 	}
 	res, err := i.execStmts(prog.TopLevel, i.global)
 	// Top-level `defer`s run at program end, on every exit path (including an
@@ -1960,9 +1976,40 @@ func (i *Interpreter) execStmts(stmts []parser.Stmt, env *Environment) (blockRes
 // times the execution, splitting self time (this statement) from cumulative
 // time (this statement plus everything it called) via the call chain's prof
 // accumulator; otherwise it delegates straight to execStmtRaw with only a nil
-// check of overhead.
+// check of overhead, and a second for the debugger (debug.go), which takes the
+// statement when one is installed.
 func (i *Interpreter) execStmt(s parser.Stmt, env *Environment) (blockResult, error) {
-	if i.prof == nil || !i.profStmts {
+	if i.prof == nil {
+		if i.dbg != nil {
+			return i.debugStmt(s, env)
+		}
+		return i.execStmtRaw(s, env)
+	}
+	if i.sampler != nil {
+		// `profile --sample` (sampling.go): keep s on the chain's statement
+		// stack while it runs, and charge the ticks that passed since the
+		// chain last looked to the statements that ran meanwhile. Inline here,
+		// not a call: the cost (two loads and a compare, a push and a pop) is
+		// paid per statement.
+		ss := i.chainSamples(env)
+		if ss == nil {
+			return i.execStmtRaw(s, env)
+		}
+		if ss.tick.Load() != ss.last {
+			i.recordSamples(ss, false)
+		}
+		if ss.n < len(ss.stack) {
+			ss.stack[ss.n] = s
+		} else {
+			ss.grow(s)
+		}
+		ss.n++
+		ss.hw = ss.n
+		res, err := i.execStmtRaw(s, env)
+		ss.n--
+		return res, err
+	}
+	if !i.profStmts {
 		return i.execStmtRaw(s, env)
 	}
 	// The accumulator lives on the goroutine-local CallChain, which follows the
@@ -6024,6 +6071,9 @@ func (i *Interpreter) evalSpawn(ex *parser.SpawnExpr, env *Environment) (Value, 
 	}
 	state := &TaskState{Done: make(chan struct{})}
 	i.registerTask(state)
+	if i.dbg != nil {
+		i.dbg.spawned(state, ex)
+	}
 
 	// Point the spawn root's cancel flag at this task's Cancelled bit. Every
 	// frame in the spawned goroutine reaches it via env.root, so a loop
@@ -6849,9 +6899,14 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	}
 	var v Value
 	var err error
-	if i.prof != nil && i.profStmts && i.blockingCall(c) {
+	switch {
+	case i.prof == nil:
+		v, err = fn(ctx, args)
+	case i.sampler != nil:
+		v, err = i.sampledCall(c, fn, ctx, args, env)
+	case i.profStmts && i.blockingCall(c):
 		v, err = i.waitCall(fn, ctx, args, env)
-	} else {
+	default:
 		v, err = fn(ctx, args)
 	}
 	env.hostWriteDone(gate)

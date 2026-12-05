@@ -59,3 +59,37 @@ func watchReplSignals(in *interpreter.Interpreter, evaluating, interrupted *atom
 		close(done)
 	}, true
 }
+
+// watchDebugSignals turns a Ctrl-C (SIGINT) while the program runs under
+// `jennifer debug` into a pause: the next task to reach a statement stops. A
+// second one before any task stopped (every task blocked in a builtin) ends
+// the process as the default disposition would; one at the prompt is
+// ignored, and one the program caught with os.catchSignal is the program's.
+func watchDebugSignals(d *interpreter.Debugger, running *atomic.Bool, note func(string)) (stop func()) {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, syscall.SIGINT)
+	done := make(chan struct{})
+	go func() {
+		for {
+			select {
+			case <-ch:
+				if oslib.SignalCaught("int") || !running.Load() {
+					continue
+				}
+				if d.PausePending() {
+					signal.Reset(syscall.SIGINT)
+					_ = syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+					return
+				}
+				d.RequestPause()
+				note("interrupt: the program stops at the next statement a task reaches (Ctrl-C again ends it)")
+			case <-done:
+				return
+			}
+		}
+	}()
+	return func() {
+		signal.Stop(ch)
+		close(done)
+	}
+}

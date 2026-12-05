@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/module"
@@ -29,6 +30,14 @@ type moduleReg struct {
 	vendorRoot string                                              // root for `@scope/package` deck imports ("" = none)
 	load       func(canonicalPath string) (*parser.Program, error) // lex/preproc/parse a module file
 	setup      func(*Interpreter)                                  // install the standard library into a module interpreter
+	// loadMu serialises loads: an outermost loadModule (the entry program's
+	// imports, a REPL import, plugin.load from any task) holds it across the
+	// whole recursion, so stack and resolved need no lock of their own. A
+	// module's own imports run inside its holder's load (Interpreter.loading).
+	loadMu sync.Mutex
+	// cacheMu guards cache against moduleByPath and the plugin library, which
+	// read it from any task while a plugin.load may be adding to it.
+	cacheMu sync.RWMutex
 }
 
 // resolveResult caches one module.Resolve outcome (a canonical path or the raw
@@ -847,7 +856,10 @@ func (i *Interpreter) moduleByPath(path string) *loadedModule {
 	// program inside the other module's values (`outer.Wrap` holding an
 	// `inner.Thing`). The run's registry holds every loaded module.
 	if i.modReg != nil {
-		if m, ok := i.modReg.cache[path]; ok {
+		i.modReg.cacheMu.RLock()
+		m, ok := i.modReg.cache[path]
+		i.modReg.cacheMu.RUnlock()
+		if ok {
 			return m
 		}
 	}
@@ -1000,6 +1012,18 @@ func rejectExportInScript(prog *parser.Program) error {
 // resolution / cycle error at the import statement.
 func (i *Interpreter) loadModule(importPath string, at parser.Node) (*loadedModule, error) {
 	reg := i.modReg
+	// A module's own imports load inside the load of that module, whose
+	// outermost caller holds loadMu already.
+	if !i.loading {
+		reg.loadMu.Lock()
+		defer reg.loadMu.Unlock()
+	}
+	return i.loadModuleLocked(importPath, at)
+}
+
+// loadModuleLocked is loadModule for a caller holding reg.loadMu.
+func (i *Interpreter) loadModuleLocked(importPath string, at parser.Node) (*loadedModule, error) {
+	reg := i.modReg
 	// Resolution depends on the import string and the importing file's dir (for a
 	// local `./` import); the search path and vendor root are fixed per registry.
 	// Cache by (baseDir, importPath) so the same import - the common diamond where
@@ -1065,11 +1089,17 @@ func (i *Interpreter) loadModule(importPath string, at parser.Node) (*loadedModu
 	// (dispatchModuleMethod), so a module call's time is not double-counted.
 	if i.prof != nil && i.profModules {
 		sub.SetProfiler(i.prof, i.profStmts, i.profCalls, i.profAllocs)
+		sub.sampler, sub.sampleTick = i.sampler, i.sampleTick
 		sub.profModules = true
 	}
+	// Under `jennifer debug`, the module's statements stop at breakpoints and
+	// steps like the entry program's.
+	sub.dbg = i.dbg
 
 	reg.stack = append(reg.stack, canonical)
+	sub.loading = true
 	runErr := sub.Run(modProg) // loads sub's imports (post-order), then runs its body
+	sub.loading = false
 	reg.stack = reg.stack[:len(reg.stack)-1]
 	if runErr != nil {
 		return nil, runErr
@@ -1077,6 +1107,8 @@ func (i *Interpreter) loadModule(importPath string, at parser.Node) (*loadedModu
 
 	m := &loadedModule{interp: sub, path: canonical, ns: moduleStem(canonical), exports: exports,
 		bundled: module.InDir(canonical, reg.sysmodDir)}
+	reg.cacheMu.Lock()
 	reg.cache[canonical] = m
+	reg.cacheMu.Unlock()
 	return m, nil
 }

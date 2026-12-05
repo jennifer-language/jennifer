@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -105,11 +106,23 @@ func runProfile(args []string) int {
 	in.SetVendorRoot(module.FindVendorRoot(opts.vendor, baseDir))
 
 	mode := profile.ModeStatement
-	if opts.allocs {
+	switch {
+	case opts.allocs:
 		mode = profile.ModeAllocs
+	case opts.sample:
+		mode = profile.ModeSample
 	}
 	col := profile.NewCollector(mode, profileMaxCallEvents)
+	stopSampling := func() {}
 	switch {
+	case opts.sample:
+		// No statement timing: the profiler only declares functions, and the
+		// sampling clock's ticks drive the samples (interpreter.SetSampler).
+		in.SetProfiler(col, false, false, false)
+		var tick *atomic.Int64
+		tick, stopSampling = col.StartSampling(opts.rate)
+		in.SetSampler(col, tick)
+		defer stopSampling()
 	case opts.allocs:
 		in.SetProfiler(col, false, false, true)
 	case opts.format == "trace":
@@ -151,6 +164,7 @@ func runProfile(args []string) int {
 	// The tasks the program left running finish inside the profile, as they
 	// would under `run`, and their errors are reported the same way.
 	unwaitedExit, unwaited := exitTaskScan(in, runErr, label, src, absPath)
+	stopSampling()
 	col.SetWall(start, time.Now())
 	close(runDone)
 	if runErr == nil {
@@ -276,6 +290,8 @@ func (r *profileReport) writeFile(path string) bool {
 
 type profileOptions struct {
 	allocs    bool
+	sample    bool
+	rate      time.Duration // --rate, the sampling interval (--sample)
 	format    string
 	out       string
 	by        string
@@ -295,7 +311,7 @@ type profileOptions struct {
 // with another format are rejected here, at argv parse, not deferred to output
 // time.
 func parseProfileArgs(args []string) (profileOptions, bool) {
-	opts := profileOptions{format: "table", by: "statement"}
+	opts := profileOptions{format: "table", by: "statement", rate: profile.DefaultSampleInterval}
 	// value reads a flag's argument, given as --flag=V or --flag V.
 	i := 0
 	value := func(a, name string) (string, bool) {
@@ -310,7 +326,8 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		return args[i], true
 	}
 	isFlag := func(a, name string) bool { return a == name || strings.HasPrefix(a, name+"=") }
-	focus, top := "", ""
+	focus, top, rate := "", "", ""
+	rateSet := false
 	for i < len(args) {
 		a := args[i]
 		if a == "-h" || a == "--help" {
@@ -324,6 +341,11 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		switch {
 		case a == "--allocs":
 			opts.allocs, ok = true, true
+		case a == "--sample":
+			opts.sample, ok = true, true
+		case isFlag(a, "--rate"):
+			rate, ok = value(a, "--rate")
+			rateSet = true
 		case strings.HasPrefix(a, "--format="):
 			opts.format, ok = strings.TrimPrefix(a, "--format="), true
 		case isFlag(a, "--out"):
@@ -370,6 +392,33 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 		fmt.Fprintln(os.Stderr, "jennifer profile: --allocs --format=trace is not supported (allocation events have no timeline); use table or pprof")
 		return opts, false
 	}
+	if opts.sample {
+		if !profileSampleSupported {
+			fmt.Fprintln(os.Stderr, "jennifer profile: --sample needs the default jennifer binary (jennifer-tiny-dev's cooperative scheduler runs the sampling clock only while the program blocks)")
+			return opts, false
+		}
+		if opts.allocs {
+			fmt.Fprintln(os.Stderr, "jennifer profile: --sample and --allocs are separate profiles; choose one")
+			return opts, false
+		}
+		if opts.format == "trace" {
+			fmt.Fprintln(os.Stderr, "jennifer profile: --sample --format=trace is not supported (samples have no call timeline); use table or pprof")
+			return opts, false
+		}
+	}
+	if rateSet {
+		if !opts.sample {
+			fmt.Fprintln(os.Stderr, "jennifer profile: --rate sets the sampling interval; it needs --sample")
+			return opts, false
+		}
+		ms, err := strconv.Atoi(rate)
+		lo, hi := int(profile.MinSampleInterval/time.Millisecond), int(profile.MaxSampleInterval/time.Millisecond)
+		if err != nil || ms < lo || ms > hi {
+			fmt.Fprintf(os.Stderr, "jennifer profile: --rate wants milliseconds from %d to %d, got %q\n", lo, hi, rate)
+			return opts, false
+		}
+		opts.rate = time.Duration(ms) * time.Millisecond
+	}
 	switch opts.by {
 	case "statement", "function":
 	default:
@@ -404,19 +453,23 @@ func parseProfileArgs(args []string) (profileOptions, bool) {
 }
 
 func profileUsage(w *os.File) {
-	fmt.Fprintln(w, "usage: jennifer profile [--allocs] [--format=table|pprof|trace] [--out FILE]")
+	fmt.Fprintln(w, "usage: jennifer profile [--sample [--rate MS] | --allocs] [--format=table|pprof|trace] [--out FILE]")
 	fmt.Fprintln(w, "                        [--by=statement|function] [--top N] [--focus RE] <file.j> [args...]")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run the program with the evaluator instrumented and write a profile to stdout")
 	fmt.Fprintln(w, "(the program's own output goes to stderr), or to FILE with --out.")
 	fmt.Fprintln(w, "  default        statement profile: hits, self, wait and cumulative time per source position")
+	fmt.Fprintln(w, "  --sample       sampling profile: no per-statement timing; every task's statement stack is")
+	fmt.Fprintln(w, "                 sampled at a fixed interval, and each position gets its share of the samples")
+	fmt.Fprintln(w, "                 (closer to the unprofiled run; table or pprof)")
+	fmt.Fprintln(w, "  --rate MS      sampling interval in milliseconds, 1 to 1000 (default 10; with --sample)")
 	fmt.Fprintln(w, "  --allocs       value-semantics profile: eager copies (stores, literal elements, writes,")
 	fmt.Fprintln(w, "                 slices, throw / catch / defer) and spawn-frame copies (excludes read-only")
 	fmt.Fprintln(w, "                 params that were borrowed, not copied, so counts compare only within")
 	fmt.Fprintln(w, "                 builds with the same borrow gating)")
 	fmt.Fprintln(w, "  --format=table human-readable (default)")
 	fmt.Fprintln(w, "  --format=pprof gzipped pprof, for `go tool pprof` / speedscope.app")
-	fmt.Fprintln(w, "  --format=trace Chrome-trace JSON of the call timeline (not valid with --allocs)")
+	fmt.Fprintln(w, "  --format=trace Chrome-trace JSON of the call timeline (not with --allocs or --sample)")
 	fmt.Fprintln(w, "  --out FILE     write the report to FILE; the program keeps its stdout. SIGUSR1 also")
 	fmt.Fprintln(w, "                 writes the profile so far to FILE.1, FILE.2, ...")
 	fmt.Fprintln(w, "  --by=function  one row per function instead of per statement (table only)")

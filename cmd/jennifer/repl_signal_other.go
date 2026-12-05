@@ -20,3 +20,9 @@ import (
 func watchReplSignals(*interpreter.Interpreter, *atomic.Bool, *atomic.Bool, func()) (stop func(), ok bool) {
 	return func() {}, false
 }
+
+// watchDebugSignals is a no-op here, as watchReplSignals is: Ctrl-C keeps its
+// default disposition under `jennifer debug`, ending the session.
+func watchDebugSignals(*interpreter.Debugger, *atomic.Bool, func(string)) (stop func()) {
+	return func() {}
+}

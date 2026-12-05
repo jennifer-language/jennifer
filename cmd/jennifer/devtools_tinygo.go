@@ -15,7 +15,7 @@ import (
 // with the real listing in dump.go; the run-only TinyGo build points at the
 // default binary rather than advertising commands it only rejects.
 func printDevUsage(w io.Writer) {
-	fmt.Fprintln(w, "  (tokens, ast, fmt, lint, profile, test, serve: use the default `jennifer` binary)")
+	fmt.Fprintln(w, "  (tokens, ast, fmt, lint, profile, debug, test, serve: use the default `jennifer` binary)")
 }
 
 // The constrained TinyGo build is a run-only interpreter: it executes
@@ -45,4 +45,5 @@ func dumpAST(string) int           { return devToolUnavailable("ast") }
 func runFmt(args []string) int     { return devToolUnavailable("fmt") }
 func runLint(args []string) int    { return devToolUnavailable("lint") }
 func runProfile(args []string) int { return devToolUnavailable("profile") }
+func runDebug(args []string) int   { return devToolUnavailable("debug") }
 func runTest(args []string) int    { return devToolUnavailable("test") }
