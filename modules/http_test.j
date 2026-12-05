@@ -17,6 +17,77 @@ use io;
 use os;
 use fs;
 
+# --- test helpers: the parsing pieces of http.j put together over a whole
+# response held in memory, as the tests below feed them ---
+
+# headerEnd is the index of the CRLFCRLF ending a response head, -1 if none.
+func headerEnd(buf as bytes) {
+    return binary.indexOf($buf, CRLF2);
+}
+
+# buildRequest is a whole request: buildHead and the body.
+func buildRequest(method as string, u as Url, headers as map of string to string, body as string) {
+    def blen as int init 0;
+    if (len($body) > 0) {
+        $blen = len(encoding.encode("utf-8", $body));
+    }
+    return buildHead($method, $u, $headers, $blen) + $body;
+}
+
+# dechunk decodes a whole chunked body with the reader's ChunkScan.
+func dechunk(body as bytes) {
+    def st as ChunkScan init newChunkScan(0);
+    $st = scanChunks($st, $body, 0);
+    if ($st.mode != CHUNK_DONE) {
+        throw chunkEnd($st);
+    }
+    return binary.join($st.parts);
+}
+
+# bodyOf cuts the body out of a raw response whose body starts at `start`, as
+# readBody frames it.
+func bodyOf(raw as bytes, start as int, headers as map of string to string) {
+    def end as int init len($raw);
+    if ($end > $start and isChunked($headers)) {
+        return dechunk($raw[$start..$end]);
+    }
+    if (maps.has($headers, "content-length")) {
+        def cl as int init contentLength($headers);
+        if ($end - $start > $cl) {
+            $end = $start + $cl;
+        }
+    }
+    return $raw[$start..$end];
+}
+
+# parseRaw parses a complete raw response into a BytesResponse.
+func parseRaw(raw as bytes) {
+    def hend as int init headerEnd($raw);
+    if ($hend < 0) {
+        throw Error{kind: "http", message: "malformed response (no header terminator)"};
+    }
+    def lines as list of string init strings.split(bytesToStr($raw, 0, $hend), "\r\n");
+    def sl as StatusLine init parseStatusLine($lines[0]);
+    def headers as map of string to string init parseHeaders($lines);
+    return BytesResponse{
+        status: $sl.status,
+        statusText: $sl.text,
+        headers: $headers,
+        body: bodyOf($raw, $hend + 4, $headers)
+    };
+}
+
+# parseResponse is parseRaw with the body decoded as UTF-8.
+func parseResponse(raw as bytes) {
+    return textOf(parseRaw($raw));
+}
+
+# setCookiesFromRaw is each Set-Cookie line's value of a raw response's head.
+func setCookiesFromRaw(raw as bytes) {
+    def hend as int init headerEnd($raw);
+    return headFields(strings.split(bytesToStr($raw, 0, $hend), "\r\n")).setCookies;
+}
+
 func testParseUrlHttp() {
     def u as Url init parseUrl("http://example.com/path?q=1");
     testing.assertEqual($u.scheme, "http");
@@ -435,7 +506,7 @@ func testRetryDelayClamped() {
 
 func scanAll(text as string, step as int) {
     def b as bytes init encoding.encode("utf-8", $text);
-    def st as ChunkScan init ChunkScan{mode: 0, remaining: 0, line: $b[0..0], data: 0};
+    def st as ChunkScan init newChunkScan(0);
     def i as int init 0;
     while ($i < len($b)) {
         def end as int init $i + $step;
@@ -2117,4 +2188,172 @@ func testStreamPieceBytes() {
     task.wait($server);
     net.close($listener);
     testing.assertEqual($pieces, ["0123", "4567", "89"]);
+}
+
+# ---- W-1: a failed write retires the session socket ----
+
+# serveStalled answers the first request on its first connection, then stops
+# reading it, so a large upload stalls; it returns the request line read on
+# the next connection ("" when there is none).
+func serveStalled(listener as net.Listener) {
+    def first as net.Conn init net.accept($listener);
+    readRequest($first);
+    net.writeBytes(
+        $first,
+        encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+    try {
+        def second as net.Conn init net.accept($listener);
+        def raw as bytes init readRequest($second);
+        net.writeBytes(
+            $second,
+            encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok"));
+        net.close($second);
+        net.close($first);
+        return strings.split(bytesToStr($raw, 0, headerEnd($raw)), "\r\n")[0];
+    } catch (e) { # lint-disable: L103
+        # the client never came back: the listener was closed
+    }
+    net.close($first);
+    return "";
+}
+
+# A write that times out halfway through a body leaves the rest of the request
+# unsent: the next exchange must not reuse that socket (its request would land
+# in the middle of the body, credentials and all), but dial a new one.
+func testFailedWriteClosesSessionSocket() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of string init spawn {
+        return serveStalled($listener);
+    };
+    def o as Options init defaultOptions();
+    $o.timeoutMs = 300;
+    def s as Session init connect("http://" + $addr + "/", $o);
+    def x as Exchange init exchange($s, "GET", "/a", {}, "");
+    $s = $x.session;
+    def kind as string init "none";
+    try {
+        exchange($s, "PUT", "/b", {}, strings.replicate("A", 64000000));
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "timeout");
+    def status as int init 0;
+    try {
+        $x = exchange($s, "GET", "/c", {"Authorization": "Bearer t"}, "");
+        $status = $x.response.status;
+    } catch (e) {
+        $status = -1;
+    }
+    net.close($listener);
+    testing.assertEqual(task.wait($server), "GET /c HTTP/1.1");
+    testing.assertEqual($status, 200);
+    close($x.session);
+}
+
+# ---- W-3: repeated headers are joined once ----
+
+# 40,000 repeated lines took about 5 s here (15 s in a whole response) when
+# each was appended to the joined string; collected in a list and joined once
+# they take well under a second.
+func testRepeatedHeadersLinear() {
+    def lines as list of string init ["HTTP/1.1 200 OK"];
+    for (def i in 0..40000) {
+        $lines[] = "Set-Cookie: c{$i}=v";
+    }
+    $lines[] = "X-One: 1";
+    def t0 as time.Time init time.now();
+    def headers as map of string to string init parseHeaders($lines);
+    def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+    testing.assertTrue($ms < 2000);
+    testing.assertTrue(strings.startsWith($headers["set-cookie"], "c0=v, c1=v, c2=v"));
+    testing.assertTrue(strings.endsWith($headers["set-cookie"], "c39999=v"));
+    testing.assertEqual($headers["x-one"], "1");
+}
+
+# The cookie header of a redirect chain is joined once too.
+func testJarHeaderLinear() {
+    def jar as map of string to string init {};
+    for (def i in 0..40000) {
+        $jar = jarAdd($jar, "c{$i}=v; Path=/");
+    }
+    def t0 as time.Time init time.now();
+    def h as string init jarHeader($jar);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 2000);
+    testing.assertTrue(strings.startsWith($h, "c0=v; c1=v"));
+    testing.assertEqual(len(strings.split($h, "; ")), 40000);
+}
+
+# ---- W-4: the chunks of a chunked body are capped ----
+
+# chunkyServer answers one request with `n` 1-byte chunks.
+func chunkyServer(listener as net.Listener, n as int) {
+    def c as net.Conn init net.accept($listener);
+    readRequest($c);
+    def head as string init "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n";
+    try {
+        net.writeBytes(
+            $c,
+            encoding.encode("utf-8", $head + strings.replicate("1\r\nx\r\n", $n) + "0\r\n\r\n"));
+    } catch (e) { # lint-disable: L103
+        # the client gave up first
+    }
+    net.close($c);
+}
+
+func chunkyGet(n as int, maxBytes as int) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of null init spawn {
+        chunkyServer($listener, $n);
+    };
+    defer task.wait($server);
+    defer net.close($listener);
+    def o as Options init defaultOptions();
+    $o.maxBytes = $maxBytes;
+    return send("GET", "http://" + $addr + "/", {}, "", $o);
+}
+
+# A body capped at 16 KiB takes 1024 chunks (one per 16 bytes of the cap, at
+# least 1024); one more is a reached limit, however small the data.
+func tooManyChunks() {
+    chunkyGet(1025, 16384);
+}
+
+func testChunkCountCapped() {
+    testing.assertThrows("tooManyChunks", "limit");
+    testing.assertEqual(len(chunkyGet(1024, 16384).body), 1024);
+}
+
+# ---- digest challenges and response heads are read in linear time ----
+
+# A 320 KB quoted nonce took 1.2 s read a character at a time.
+func testLongDigestParamLinear() {
+    def nonce as string init strings.replicate("a", 320000);
+    def t0 as time.Time init time.now();
+    def got as ParamValue init paramValue("\"" + $nonce + "\\\"x\", qop=auth", 0);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertEqual($got.value, $nonce + "\"x");
+    testing.assertEqual(paramValue("tok, x", 0).value, "tok");
+    testing.assertEqual(paramValue("\"a\\", 0).value, "a\\");
+    testing.assertEqual(paramValue("\"open", 0).value, "open");
+}
+
+# readHead resumes its terminator search near the end of what it had, so a
+# CRLFCRLF split across reads at any point is still found.
+func testHeadTerminatorSplitAcrossReads() {
+    def head as string init "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok";
+    def at as int init strings.indexOf($head, "\r\n\r\n");
+    for (def cut in [$at, $at + 1, $at + 2, $at + 3]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def addr as string init net.address($listener);
+        def frames as list of string init [$head[..$cut], $head[$cut..]];
+        def server as task of bytes init spawn {
+            return serveFrames($listener, $frames, 30);
+        };
+        def r as Response init request("GET", "http://" + $addr + "/", {}, "");
+        task.wait($server);
+        net.close($listener);
+        testing.assertEqual($r.body, "ok");
+    }
 }

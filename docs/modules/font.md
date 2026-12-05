@@ -137,7 +137,9 @@ Malformed input is an error, never a best guess. `parse` checks the table
 directory (every table inside the file, none twice), the lengths of the tables
 it reads, `indexToLocFormat`, the chosen `cmap` subtable, the `kern` subtables
 and the family name record. The accessors check what they reach: a glyph id
-outside the font, a `loca` range outside `glyf`, a component past the last
+outside the font, a `loca` range outside `glyf`, a simple glyph whose outline
+runs past its own `loca` range or whose contour end points do not increase, a
+component past the last
 glyph or a matched point that does not exist, and in a charstring an operator
 with the wrong number of arguments, drawing before the first moveto, a call to
 a missing subroutine, a reserved operator or a missing `endchar`. Each fails

@@ -221,7 +221,9 @@ export func toRecords(rows as list of list of string) as list of map of string t
  * @throws {Error} kind `"csv"` when the header names a column twice, or a
  *   record lacks a header key or has a key the header does not name
  */
-export func fromRecords(header as list of string, records as list of map of string to string) as list of list of string { # lint-disable: L203
+export func fromRecords(
+    header as list of string,
+    records as list of map of string to string) as list of list of string { # lint-disable: L203
     def known as map of string to bool init checkHeader($header);
     def rows as list of list of string init [];
     $rows[] = $header;

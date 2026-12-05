@@ -120,30 +120,14 @@ func bodyText(body as bytes) {
 def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
 def const CRLF2 as bytes init encoding.encode("utf-8", "\r\n\r\n");
 
-# headerEnd returns the index of the CRLFCRLF separating headers from body, -1
-# if not present.
-func headerEnd(buf as bytes) {
-    return binary.indexOf($buf, CRLF2);
-}
-
-# hexToInt parses a hex string (a chunk-size line), stopping at the first
-# non-hex character (a chunk extension after ";").
-func hexToInt(s as string) {
-    def result as int init 0;
-    for (def c in strings.chars(strings.lower($s))) {
-        def d as int init strings.indexOf("0123456789abcdef", $c);
-        if ($d < 0) {
-            return $result;
-        }
-        $result = $result * 16 + $d;
-    }
-    return $result;
-}
-
 # chunkSize reads a chunk-size line: hex digits, then an optional ";"
 # extension. Anything else is an error: read leniently, a garbled line would
 # count as the terminal 0 chunk and cut the body short without a word.
-func chunkSize(line as string) {
+func chunkSize(line as string) as int {
+    # The common line is the bare size.
+    if (regex.matches('^[0-9A-Fa-f]{1,15}$', $line)) {
+        return convert.toInt($line, 16);
+    }
     def digits as string init $line;
     def semi as int init strings.indexOf($line, ";");
     if ($semi >= 0) {
@@ -153,61 +137,7 @@ func chunkSize(line as string) {
     if (not regex.matches('^[0-9A-Fa-f]{1,15}$', $digits)) {
         throw Error{kind: "http", message: "malformed chunk size line"};
     }
-    return hexToInt($digits);
-}
-
-# checkTrailers checks the trailer lines of a chunked body from `at`: each a
-# field line as in the head (checkFieldLine), up to the empty line that ends
-# the body.
-func checkTrailers(body as bytes, at as int) {
-    def pos as int init $at;
-    while (true) {
-        def end as int init binary.indexOf($body, CRLF, $pos);
-        if ($end < 0) {
-            throw Error{kind: "http", message: "truncated body: trailer line has no CRLF"};
-        }
-        if ($end == $pos) {
-            return;
-        }
-        checkFieldLine(bytesToStr($body, $pos, $end), "trailer");
-        $pos = $end + 2;
-    }
-}
-
-# dechunk decodes a chunked transfer-encoded body (all bytes already read).
-func dechunk(body as bytes) {
-    def parts as list of bytes init [];
-    def pos as int init 0;
-    def n as int init len($body);
-    while ($pos < $n) {
-        def lineEnd as int init binary.indexOf($body, CRLF, $pos);
-        if ($lineEnd < 0) {
-            # A chunk-size line with no CRLF means the connection dropped
-            # mid-stream: fail loudly rather than return a silent partial body.
-            throw Error{kind: "http", message: "truncated body: chunk size line has no CRLF"};
-        }
-        def size as int init chunkSize(bytesToStr($body, $pos, $lineEnd));
-        if ($size == 0) {
-            # The terminal 0-length chunk; the trailers complete the body.
-            checkTrailers($body, $lineEnd + 2);
-            return binary.join($parts);
-        }
-        def dataStart as int init $lineEnd + 2;
-        def dataEnd as int init $dataStart + $size;
-        if ($dataEnd + 2 > $n) {
-            throw Error{
-                kind: "http",
-                message: "truncated body: chunk declares more bytes than received"
-            };
-        }
-        if ($body[$dataEnd..$dataEnd + 2] != CRLF) {
-            throw Error{kind: "http", message: "malformed chunk: data not followed by CRLF"};
-        }
-        $parts[] = $body[$dataStart..$dataEnd];
-        $pos = $dataEnd + 2;
-    }
-    # Ran out of input without ever seeing the terminal 0-length chunk.
-    throw Error{kind: "http", message: "truncated body: missing terminal chunk"};
+    return convert.toInt($digits, 16);
 }
 
 # --- request / response (private) ----------------------------------
@@ -459,14 +389,6 @@ func buildHeadConn(
     return $out + "\r\n";
 }
 
-func buildRequest(method as string, u as Url, headers as map of string to string, body as string) {
-    def blen as int init 0;
-    if (len($body) > 0) {
-        $blen = len(encoding.encode("utf-8", $body));
-    }
-    return buildHead($method, $u, $headers, $blen) + $body;
-}
-
 # headerFail throws the error for a malformed response head.
 func headerFail(what as string) {
     throw Error{kind: "http", message: "http: malformed response: " + $what};
@@ -493,13 +415,25 @@ func checkFieldLine(line as string, field as string) {
     }
 }
 
-# parseHeaders parses the header lines (after the status line) into a lowercased
-# map. A line checkFieldLine refuses is a malformed response, kind "http", never
-# a dropped line.
-func parseHeaders(lines as list of string) {
-    def headers as map of string to string init {};
+# HeadFields are the header lines of a response head, parsed once: `headers`
+# by lowercased name, a repeated header's values joined with ", ", and every
+# Set-Cookie line's value on its own (an Expires date holds a comma, so the
+# joined value cannot be split back).
+def struct HeadFields {
+    headers as map of string to string,
+    setCookies as list of string
+};
+
+# headFields parses the header lines (after the status line). A line
+# checkFieldLine refuses is a malformed response, kind "http", never a dropped
+# line. The values of each name are collected in a list and joined once: a
+# string grown per repeated line is quadratic in their count.
+func headFields(lines as list of string) as HeadFields {
+    def values as map of string to list of string init {};
+    def cookies as list of string init [];
     def i as int init 1;
-    while ($i < len($lines)) {
+    def n as int init len($lines);
+    while ($i < $n) {
         def line as string init $lines[$i];
         checkFieldLine($line, "header");
         def colon as int init strings.indexOf($line, ":");
@@ -507,16 +441,27 @@ func parseHeaders(lines as list of string) {
         def value as string init strings.trim($line[$colon + 1..]);
         # Repeated headers (e.g. two Set-Cookie lines) would otherwise
         # last-wins-collapse, silently dropping all but one. Join them with
-        # ", " so no value is lost (RFC 7230 comma-folding; a caller that
-        # needs individual Set-Cookie values must re-split).
-        if (maps.has($headers, $name)) {
-            $headers[$name] = $headers[$name] + ", " + $value;
+        # ", " so no value is lost (RFC 9110 5.3 comma-folding).
+        if (maps.has($values, $name)) {
+            $values[$name][] = $value;
         } else {
-            $headers[$name] = $value;
+            $values[$name] = [$value];
+        }
+        if ($name == "set-cookie") {
+            $cookies[] = $value;
         }
         $i = $i + 1;
     }
-    return $headers;
+    def headers as map of string to string init {};
+    for (def name in $values) {
+        $headers[$name] = strings.join($values[$name], ", ");
+    }
+    return HeadFields{headers: $headers, setCookies: $cookies};
+}
+
+# parseHeaders is the header map of headFields.
+func parseHeaders(lines as list of string) as map of string to string {
+    return headFields($lines).headers;
 }
 
 # A parsed status line.
@@ -535,54 +480,6 @@ func parseStatusLine(line as string) {
         headerFail("status line");
     }
     return StatusLine{status: convert.toInt($m.groups[0]), text: $m.groups[1]};
-}
-
-# parseRaw parses a complete raw response (headers + body bytes) into a
-# BytesResponse, de-chunking or trimming the body to its framed length. The body
-# stays raw bytes - this is the byte-exact core both the text and binary paths
-# build on; `parseResponse` decodes it to a string, the byte verbs keep it.
-func parseRaw(raw as bytes) {
-    def hend as int init headerEnd($raw);
-    if ($hend < 0) {
-        throw Error{kind: "http", message: "malformed response (no header terminator)"};
-    }
-    def headerText as string init bytesToStr($raw, 0, $hend);
-    def lines as list of string init strings.split($headerText, "\r\n");
-    def sl as StatusLine init parseStatusLine($lines[0]);
-    def headers as map of string to string init parseHeaders($lines);
-    return BytesResponse{
-        status: $sl.status,
-        statusText: $sl.text,
-        headers: $headers,
-        body: bodyOf($raw, $hend + 4, $headers)
-    };
-}
-
-# bodyOf cuts the body out of a raw response whose body starts at `start`,
-# decoding chunked framing and stopping at the Content-Length. Each branch
-# returns its one copy directly: assigning a large body to a variable copies it.
-func bodyOf(raw as bytes, start as int, headers as map of string to string) {
-    def end as int init len($raw);
-    # An empty body is a bodiless response (HEAD / 204 / 304): a HEAD answer
-    # may still advertise Transfer-Encoding: chunked for the GET it describes,
-    # while a real chunked body always holds at least its terminating 0 chunk.
-    if ($end > $start and isChunked($headers)) {
-        return dechunk(sliceBytes($raw, $start, $end));
-    }
-    if (maps.has($headers, "content-length")) {
-        def cl as int init contentLength($headers);
-        if ($end - $start > $cl) {
-            $end = $start + $cl;
-        }
-    }
-    return sliceBytes($raw, $start, $end);
-}
-
-# parseResponse parses a raw response into a text Response, decoding the body as
-# UTF-8. Throws (strict, no replacement) on a non-UTF-8 body - use the byte verbs
-# (`sendBytes` / `getBytes`) for binary payloads.
-func parseResponse(raw as bytes) {
-    return textOf(parseRaw($raw));
 }
 
 # contentLength reads a response's Content-Length: digits, or a list of equal
@@ -702,7 +599,7 @@ func dial(u as Url, tls as net.TLSOptions, timeoutMs as int) {
 # --- API (exported) ------------------------------------------------
 
 # sendCore is the single wire implementation - dial, send, read - returning the
-# **raw response bytes** (head + framed body). A text body is UTF-8-encoded by
+# response as a Reply (head parsed once, body as framed). A text body is UTF-8-encoded by
 # its caller; a bytes body reaches the wire byte-for-byte. An `http://` URL
 # ignores `lim.tls`.
 func sendCore(
@@ -710,7 +607,7 @@ func sendCore(
     url as string,
     headers as map of string to string,
     body as bytes,
-    lim as Limits) {
+    lim as Limits) as Reply {
     def u as Url init parseUrl($url);
     # Build (and validate) the request before opening a socket, so an injected
     # header / path throws without dialing and nothing malformed hits the wire.
@@ -734,7 +631,7 @@ func sendCore(
     # ignores our Connection: close and holds the socket open (Cisco appliances,
     # some proxies) still terminates here as soon as the framing says the body is
     # complete, instead of blocking until the idle timeout.
-    return readOneRaw($conn, $lim.timeoutMs, $lim.limit, $method);
+    return readReply($conn, $lim.timeoutMs, $lim.limit, $method);
 }
 
 # textOf turns a BytesResponse into a text Response, decoding the body as
@@ -1063,25 +960,46 @@ def struct ParamValue {
     next as int
 };
 
+# nextOf is the first position at or after `from` of `sub` in `text`, or
+# len(text) when there is none.
+func nextOf(text as string, sub as string, from as int) as int {
+    def at as int init strings.indexOf($text, $sub, $from);
+    if ($at < 0) {
+        return len($text);
+    }
+    return $at;
+}
+
 # paramValue reads a quoted-string (backslash escapes undone) or a token from
-# position i of a challenge header.
-func paramValue(header as string, i as int) {
+# position i of a challenge header. It jumps from delimiter to delimiter with
+# strings.indexOf, so a long value costs one scan, not a step per character.
+func paramValue(header as string, i as int) as ParamValue {
     def n as int init len($header);
     def k as int init $i;
     if ($k >= $n or charAt($header, $k) != "\"") {
-        while ($k < $n and charAt($header, $k) != "," and charAt($header, $k) != " ") {
-            $k = $k + 1;
-        }
+        $k = lowerOf(nextOf($header, ",", $k), nextOf($header, " ", $k));
         return ParamValue{value: $header[$i..$k], next: $k};
     }
     $k = $k + 1;
     def parts as list of string init [];
-    while ($k < $n and charAt($header, $k) != "\"") {
-        if (charAt($header, $k) == "\\" and $k + 1 < $n) {
-            $k = $k + 1;
+    while ($k < $n) {
+        def quote as int init nextOf($header, "\"", $k);
+        def slash as int init nextOf($header, "\\", $k);
+        if ($slash >= $quote) {
+            $parts[] = $header[$k..$quote];
+            $k = $quote;
+            break;
         }
-        $parts[] = charAt($header, $k);
-        $k = $k + 1;
+        $parts[] = $header[$k..$slash];
+        if ($slash + 1 < $n) {
+            # an escaped character, taken as it is
+            $parts[] = $header[$slash + 1..$slash + 2];
+            $k = $slash + 2;
+        } else {
+            # a lone backslash at the end stays
+            $parts[] = "\\";
+            $k = $n;
+        }
     }
     return ParamValue{value: strings.join($parts, ""), next: $k + 1};
 }
@@ -1107,7 +1025,11 @@ func authChallenges(header as string) {
             break;
         }
         def start as int init $i;
-        while ($i < $n and not lists.contains([" ", ",", "=", "\t"], charAt($header, $i))) {
+        while ($i < $n) {
+            def c as string init charAt($header, $i);
+            if ($c == " " or $c == "," or $c == "=" or $c == "\t") {
+                break;
+            }
             $i = $i + 1;
         }
         def word as string init $header[$start..$i];
@@ -1392,27 +1314,6 @@ func isAllDigits(s as string) {
 # and replays them as one `Cookie` header. A full RFC 6265 store (attribute
 # scoping, expiry) is a documented follow-up.
 
-# setCookiesFromRaw returns each Set-Cookie line's value from a raw response's
-# header block, un-folded (one entry per header line).
-func setCookiesFromRaw(raw as bytes) {
-    def out as list of string init [];
-    def hend as int init headerEnd($raw);
-    if ($hend < 0) {
-        return $out;
-    }
-    def lines as list of string init strings.split(bytesToStr($raw, 0, $hend), "\r\n");
-    for (def line in $lines) {
-        def colon as int init strings.indexOf($line, ":");
-        if ($colon > 0) {
-            def name as string init strings.lower(strings.trim($line[..$colon]));
-            if ($name == "set-cookie") {
-                $out[] = strings.trim($line[$colon + 1..]);
-            }
-        }
-    }
-    return $out;
-}
-
 # jarAdd stores one Set-Cookie line's name=value (attributes after the first ";"
 # are ignored), returning the updated jar.
 func jarAdd(jar as map of string to string, setCookie as string) {
@@ -1435,17 +1336,13 @@ func jarAdd(jar as map of string to string, setCookie as string) {
 }
 
 # jarHeader renders the jar as a "Cookie: a=1; b=2" value ("" when empty).
-func jarHeader(jar as map of string to string) {
-    def out as string init "";
-    def first as bool init true;
+func jarHeader(jar as map of string to string) as string {
+    # Joined once: a string grown per cookie is quadratic in their count.
+    def pairs as list of string init [];
     for (def k in $jar) {
-        if (not $first) {
-            $out = $out + "; ";
-        }
-        $out = $out + $k + "=" + $jar[$k];
-        $first = false;
+        $pairs[] = $k + "=" + $jar[$k];
     }
-    return $out;
+    return strings.join($pairs, "; ");
 }
 
 # withCookies returns a copy of headers with a Cookie header set from the jar,
@@ -1662,22 +1559,20 @@ func sendOnce(
     headers as map of string to string,
     body as bytes,
     opts as Options,
-    lim as Limits) {
+    lim as Limits) as Reply {
     def attempt as int init 0;
-    def raw as bytes;
     while (true) {
-        $raw = sendCore($method, $url, $headers, $body, $lim);
-        if ($attempt >= $opts.maxRetries) {
-            return $raw;
+        def reply as Reply init sendCore($method, $url, $headers, $body, $lim);
+        if ($attempt >= $opts.maxRetries or not isRetryable($reply.status)) {
+            return $reply;
         }
-        def r as BytesResponse init parseRaw($raw);
-        if (not isRetryable($r.status)) {
-            return $raw;
-        }
-        time.sleep(time.fromMilliseconds(retryDelayMs($r, $attempt, $opts.backoffMs)));
+        time.sleep(time.fromMilliseconds(retryDelayMs(
+            responseOf($reply),
+            $attempt,
+            $opts.backoffMs)));
         $attempt = $attempt + 1;
     }
-    return $raw;
+    return sendCore($method, $url, $headers, $body, $lim);
 }
 
 # sendPolicy is send / sendBytes: the request policy over a bytes body,
@@ -1691,7 +1586,7 @@ func sendPolicy(
     options as Options) {
     def lim as Limits init limitsOf($options);
     if ($options.maxRedirects == 0 and $options.maxRetries == 0) {
-        return parseRaw(sendCore($method, $url, $headers, $body, $lim));
+        return responseOf(sendCore($method, $url, $headers, $body, $lim));
     }
     def curMethod as string init $method;
     def curUrl as string init $url;
@@ -1701,15 +1596,15 @@ func sendPolicy(
     def redirectsLeft as int init $options.maxRedirects;
     def jar as map of string to string init {};
     while (true) {
-        def raw as bytes init sendOnce(
+        def reply as Reply init sendOnce(
             $curMethod,
             $curUrl,
             withCookies($curHeaders, $jar),
             $curBody,
             $options,
             $lim);
-        def r as BytesResponse init parseRaw($raw);
-        for (def sc in setCookiesFromRaw($raw)) {
+        def r as BytesResponse init responseOf($reply);
+        for (def sc in $reply.fields.setCookies) {
             $jar = jarAdd($jar, $sc);
         }
         def follow as bool init isRedirect($r.status) and $redirectsLeft > 0 and
@@ -1864,69 +1759,185 @@ def const MAX_CHUNK_LINE as int init 8192;
 # MAX_INTERIM caps the 1xx responses skipped before the final one.
 def const MAX_INTERIM as int init 32;
 
-# ChunkScan follows a chunked body as it arrives, so the reader knows when the
-# terminal chunk and its trailers are complete without re-reading what came
-# before. `mode` is 0 while reading a size line, 1 inside chunk data (plus its
-# CRLF), 2 in the trailers and 3 when done. `data` sums the chunk sizes declared
-# so far: the decoded body length the cap is checked against, known as soon as
-# a size line arrives, before its data is read.
+# MAX_CHUNKS caps the chunks of a chunked body. Each chunk costs a size line,
+# its data and its CRLF in the interpreter, so a peer streaming 1-byte chunks
+# would hold a read for minutes while every byte arrives in time. A body
+# capped below 16 MiB gets one chunk per 16 bytes of its cap (at least 1024).
+def const MAX_CHUNKS as int init 1048576;
+def const MIN_CHUNKS as int init 1024;
+
+# chunkCap is the chunk cap of a body capped at `limit` (<= 0: unlimited).
+func chunkCap(limit as int) as int {
+    if ($limit <= 0 or $limit // 16 >= MAX_CHUNKS) {
+        return MAX_CHUNKS;
+    }
+    if ($limit // 16 < MIN_CHUNKS) {
+        return MIN_CHUNKS;
+    }
+    return $limit // 16;
+}
+
+# The states of a ChunkScan.
+def const CHUNK_SIZE as int init 0;
+def const CHUNK_DATA as int init 1;
+def const CHUNK_TRAILER as int init 2;
+def const CHUNK_DONE as int init 3;
+def const CHUNK_CRLF as int init 4;
+
+# ChunkScan decodes a chunked body as it arrives, read by read, so the reader
+# knows when the terminal chunk and its trailers are complete and holds the
+# decoded data without a second pass. `mode` is CHUNK_SIZE while reading a size
+# line, CHUNK_DATA inside chunk data, CHUNK_CRLF in the CRLF after it,
+# CHUNK_TRAILER in the trailers and CHUNK_DONE when done; `remaining` counts
+# the data or CRLF bytes still to come. `line` holds a size or trailer line
+# split across reads. `data` sums the chunk sizes declared so far: the decoded
+# body length the cap is checked against, known as soon as a size line arrives,
+# before its data is read. `parts` holds the decoded data.
 def struct ChunkScan {
     mode as int,
     remaining as int,
     line as bytes,
-    data as int
+    data as int,
+    chunks as int,
+    maxChunks as int,
+    parts as list of bytes
 };
 
-# scanChunks advances a ChunkScan over `b` from offset `from`. Data is skipped
-# by arithmetic, and only size and trailer lines are looked at, so a read costs
-# its own length. The final `dechunk` checks the framing again in full.
-func scanChunks(st as ChunkScan, b as bytes, from as int) {
-    def s as ChunkScan init $st;
+# newChunkScan starts a ChunkScan allowing `maxChunks` chunks.
+func newChunkScan(maxChunks as int) as ChunkScan {
+    def empty as bytes;
+    return ChunkScan{
+        mode: CHUNK_SIZE,
+        remaining: 0,
+        line: $empty,
+        data: 0,
+        chunks: 0,
+        maxChunks: $maxChunks,
+        parts: []
+    };
+}
+
+# chunkLine is a complete size or trailer line: the bytes held over from
+# earlier reads plus b[from:lf], which must end in CR (a bare LF is malformed),
+# without the CR.
+func chunkLine(held as bytes, b as bytes, from as int, lf as int) as string {
+    if (len($held) + $lf - $from > MAX_CHUNK_LINE) {
+        throw Error{kind: "limit", message: "chunk size or trailer line too long"};
+    }
+    def text as string;
+    if (len($held) == 0) {
+        $text = bytesToStr($b, $from, $lf);
+    } else {
+        def whole as bytes init binary.concat($held, $b[$from..$lf]);
+        $text = bytesToStr($whole, 0, len($whole));
+    }
+    if (not strings.endsWith($text, "\r")) {
+        throw Error{kind: "http", message: "malformed chunk: line not ended by CRLF"};
+    }
+    return $text[..len($text) - 1];
+}
+
+# scanChunks advances a ChunkScan over `b` from offset `from` and returns it.
+# Data is cut out by arithmetic, and only size and trailer lines are looked
+# at, so a read costs its own length. It updates `st` in place: call it as
+# `$scan = scanChunks($scan, ...)`, which hands the scan over without a copy.
+func scanChunks(st as ChunkScan, b as bytes, from as int) as ChunkScan {
+    # The hot fields live in locals while the loop runs (a local costs less
+    # than a field of a parameter), and go back into `st` at the end.
+    def mode as int init $st.mode;
+    def remaining as int init $st.remaining;
+    def data as int init $st.data;
+    def chunks as int init $st.chunks;
     def i as int init $from;
     def n as int init len($b);
-    while ($i < $n and $s.mode != 3) {
-        if ($s.mode == 1) {
+    while ($i < $n and $mode != CHUNK_DONE) {
+        if ($mode == CHUNK_DATA) {
             def take as int init $n - $i;
-            if ($take > $s.remaining) {
-                $take = $s.remaining;
+            if ($take > $remaining) {
+                $take = $remaining;
             }
-            $s.remaining = $s.remaining - $take;
+            $st.parts[] = $b[$i..$i + $take];
+            $remaining = $remaining - $take;
             $i = $i + $take;
-            if ($s.remaining == 0) {
-                $s.mode = 0;
+            if ($remaining == 0) {
+                $mode = CHUNK_CRLF;
+                $remaining = 2;
+            }
+        } elseif ($mode == CHUNK_CRLF) {
+            # CR then LF, both at once when this read holds them; the two may
+            # arrive in different reads.
+            if ($remaining == 2 and $i + 2 <= $n and $b[$i] == 13 and $b[$i + 1] == 10) {
+                $i = $i + 2;
+                $remaining = 0;
+            } elseif (($remaining == 2 and $b[$i] == 13) or ($remaining == 1 and $b[$i] == 10)) {
+                $i = $i + 1;
+                $remaining = $remaining - 1;
+            } else {
+                throw Error{kind: "http", message: "malformed chunk: data not followed by CRLF"};
+            }
+            if ($remaining == 0) {
+                $mode = CHUNK_SIZE;
             }
         } else {
             def lf as int init binary.indexOf($b, LF, $i);
             if ($lf < 0) {
-                $s.line = binary.concat($s.line, $b[$i..$n]);
-                if (len($s.line) > MAX_CHUNK_LINE) {
+                $st.line = binary.concat($st.line, $b[$i..$n]);
+                if (len($st.line) > MAX_CHUNK_LINE) {
                     throw Error{kind: "limit", message: "chunk size or trailer line too long"};
                 }
                 $i = $n;
             } else {
-                def lineBytes as bytes init binary.concat($s.line, $b[$i..$lf]);
-                def text as string init bytesToStr($lineBytes, 0, len($lineBytes));
-                $s.line = $b[0..0];
-                $i = $lf + 1;
-                if (strings.endsWith($text, "\r")) {
-                    $text = $text[..len($text) - 1];
+                def text as string init chunkLine($st.line, $b, $i, $lf);
+                if (len($st.line) > 0) {
+                    $st.line = $b[0..0];
                 }
-                if ($s.mode == 0) {
-                    def size as int init chunkSize($text);
-                    if ($size == 0) {
-                        $s.mode = 2;
+                $i = $lf + 1;
+                if ($mode == CHUNK_SIZE) {
+                    $remaining = chunkSize($text);
+                    if ($remaining == 0) {
+                        $mode = CHUNK_TRAILER;
                     } else {
-                        $s.mode = 1;
-                        $s.remaining = $size + 2;
-                        $s.data = $s.data + $size;
+                        $chunks = $chunks + 1;
+                        if ($chunks > $st.maxChunks and $st.maxChunks > 0) {
+                            throw Error{
+                                kind: "limit",
+                                message: "http: chunked body has more than {$st.maxChunks} chunks"
+                            };
+                        }
+                        $mode = CHUNK_DATA;
+                        $data = $data + $remaining;
                     }
                 } elseif ($text == "") {
-                    $s.mode = 3;
+                    $mode = CHUNK_DONE;
+                } else {
+                    checkFieldLine($text, "trailer");
                 }
             }
         }
     }
-    return $s;
+    $st.mode = $mode;
+    $st.remaining = $remaining;
+    $st.data = $data;
+    $st.chunks = $chunks;
+    return $st;
+}
+
+# chunkEnd is the error for a chunked body that ended in the middle: what the
+# scan was waiting for says what is missing.
+func chunkEnd(st as ChunkScan) as Error {
+    if ($st.mode == CHUNK_DATA or $st.mode == CHUNK_CRLF) {
+        return Error{
+            kind: "http",
+            message: "truncated body: chunk declares more bytes than received"
+        };
+    }
+    if ($st.mode == CHUNK_TRAILER) {
+        return Error{kind: "http", message: "truncated body: trailer line has no CRLF"};
+    }
+    if (len($st.line) > 0) {
+        return Error{kind: "http", message: "truncated body: chunk size line has no CRLF"};
+    }
+    return Error{kind: "http", message: "truncated body: missing terminal chunk"};
 }
 
 # statusOf reads the status code from a response head ("HTTP/1.1 304 Not
@@ -1945,22 +1956,49 @@ func hasNoBody(method as string, status as int) {
         $status == 204 or $status == 304;
 }
 
-# readOneRaw reads exactly one response off a (possibly reused) connection and
-# returns its raw bytes (status line + headers + body as framed), suitable for
-# parseRaw. Frames by Content-Length or chunked encoding; a response with
-# neither is read to EOF (and the caller must not reuse the socket). `method` is
-# the request's: the answer to HEAD - like a 204 / 304 - has no body, so only its
-# head is read. An interim 1xx response (100 Continue, 103 Early Hints) is
-# skipped and the final response read in its place; 101 Switching Protocols is
-# final, returned as-is.
-func readOneRaw(conn as net.Conn, timeoutMs as int, maxBytes as int, method as string) {
+# Reply is one response read off a connection, its head parsed once: the
+# status line, the header fields, the body as framed (de-chunked, cut at the
+# Content-Length) and whether it is HTTP/1.0.
+def struct Reply {
+    status as int,
+    statusText as string,
+    fields as HeadFields,
+    body as bytes,
+    http10 as bool
+};
+
+# readReply reads exactly one response off a (possibly reused) connection.
+# Frames by Content-Length or chunked encoding; a response with neither is read
+# to EOF (and the caller must not reuse the socket). `method` is the request's:
+# the answer to HEAD - like a 204 / 304 - has no body, so only its head is read.
+# An interim 1xx response (100 Continue, 103 Early Hints) is skipped and the
+# final response read in its place; 101 Switching Protocols is final, returned
+# as-is.
+func readReply(conn as net.Conn, timeoutMs as int, maxBytes as int, method as string) as Reply {
     def limit as int init $maxBytes;
     if ($limit == 0) {
         $limit = MAX_BODY_BYTES;
     }
     def h as Head init readHead($conn, $timeoutMs);
+    def lines as list of string init strings.split($h.text, "\r\n");
+    def sl as StatusLine init parseStatusLine($lines[0]);
+    def fields as HeadFields init headFields($lines);
     try {
-        return readBody($conn, $h.buf, $h.hend, $h.status, $timeoutMs, $limit, $method);
+        return Reply{
+            status: $sl.status,
+            statusText: $sl.text,
+            fields: $fields,
+            body: readBody(
+                $conn,
+                $h.buf,
+                $h.hend,
+                $fields.headers,
+                $h.status,
+                $timeoutMs,
+                $limit,
+                $method),
+            http10: strings.startsWith($lines[0], "HTTP/1.0")
+        };
     } catch (e) {
         if ($e.kind == "net") {
             throw withFacts($e, true, true);
@@ -1969,12 +2007,23 @@ func readOneRaw(conn as net.Conn, timeoutMs as int, maxBytes as int, method as s
     }
 }
 
+# responseOf is the BytesResponse of a Reply.
+func responseOf(r as Reply) as BytesResponse {
+    return BytesResponse{
+        status: $r.status,
+        statusText: $r.statusText,
+        headers: $r.fields.headers,
+        body: $r.body
+    };
+}
+
 # Head is a final response head read off a connection: `buf` holds it and any
 # body bytes read with it, the head ending at `hend` (its CRLFCRLF).
 def struct Head {
     buf as bytes,
     hend as int,
-    status as int
+    status as int,
+    text as string
 };
 
 # readHead reads the final response head (skipping interim 1xx responses, 101
@@ -1985,11 +2034,17 @@ func readHead(conn as net.Conn, timeoutMs as int) {
     def hend as int init -1;
     def status as int init 0;
     def interim as int init 0;
+    def text as string init "";
+    # Where the terminator search resumes: a read only adds to the end, so the
+    # bytes before it were searched already (less 3, for a CRLFCRLF split
+    # across reads).
+    def from as int init 0;
     while (true) {
-        $hend = headerEnd($buf);
+        $hend = binary.indexOf($buf, CRLF2, $from);
         if ($hend >= 0) {
             headGuard($hend + 4);
-            $status = statusOf(bytesToStr($buf, 0, $hend));
+            $text = bytesToStr($buf, 0, $hend);
+            $status = statusOf($text);
             if ($status >= 100 and $status < 200 and $status != 101) {
                 # Interim response: drop its head (keeping any bytes of the
                 # final response already read) and look for the next head.
@@ -1998,10 +2053,15 @@ func readHead(conn as net.Conn, timeoutMs as int) {
                     throw Error{kind: "limit", message: "too many interim (1xx) responses"};
                 }
                 $buf = sliceBytes($buf, $hend + 4, len($buf));
+                $from = 0;
                 continue;
             }
             break;
         }
+        # No head end yet: everything read is head (or the start of one), so a
+        # buffer past the cap holds a head past it. A head that does end within
+        # the cap is checked above, once its end is known.
+        headGuard(len($buf));
         # Any byte read so far, an interim response's too, is part of the reply.
         def replied as bool init len($buf) > 0 or $interim > 0;
         def chunk as bytes;
@@ -2028,15 +2088,13 @@ func readHead(conn as net.Conn, timeoutMs as int) {
             }
             throw Error{kind: "closed", message: "connection closed before response headers"};
         }
-        $buf = binary.concat($buf, $chunk);
-        # No head end yet: everything read is head (or the start of one), so a
-        # buffer past the cap holds a head past it. A head that does end within
-        # the cap is checked above, once its end is known.
-        if (headerEnd($buf) < 0) {
-            headGuard(len($buf));
+        $from = len($buf) - 3;
+        if ($from < 0) {
+            $from = 0;
         }
+        $buf = binary.concat($buf, $chunk);
     }
-    return Head{buf: $buf, hend: $hend, status: $status};
+    return Head{buf: $buf, hend: $hend, status: $status, text: $text};
 }
 
 # withFacts returns a NetError with the exchange facts set: whether the whole
@@ -2049,23 +2107,22 @@ func withFacts(e as net.NetError, sent as bool, replied as bool) {
     return $out;
 }
 
-# readBody reads the body of the response whose head ends at `hend` in `buf`
-# and returns the raw response (head and framed body), as readOneRaw does.
+# readBody reads the body of the response whose head ends at `hend` in `buf`,
+# its header fields `headers`, and returns it as framed: de-chunked, cut at the
+# Content-Length, or read to the server's close.
 func readBody(
     conn as net.Conn,
     buf as bytes,
     hend as int,
+    headers as map of string to string,
     status as int,
     timeoutMs as int,
     limit as int,
-    method as string) {
+    method as string) as bytes {
     def bodyStart as int init $hend + 4;
     if (hasNoBody($method, $status)) {
-        return sliceBytes($buf, 0, $bodyStart);
+        return $buf[0..0];
     }
-    def headers as map of string to string init parseHeaders(strings.split(
-        bytesToStr($buf, 0, $hend),
-        "\r\n"));
     if (isChunked($headers)) {
         return readChunked($conn, $buf, $bodyStart, $limit, $timeoutMs);
     }
@@ -2078,16 +2135,16 @@ func readBody(
         # per-chunk re-copy of the whole accumulating buffer (O(N^2)).
         if (len($buf) < $need) {
             # The idle timeout re-arms the read deadline per internal read (as
-            # the readSock loop does). Returned as it is, with no store or cut: the concat is exactly the
-            # response, and a body is copied once here instead of three times.
+            # the readSock loop does). Returned as it is, with no store: the
+            # concat is exactly the body, copied once.
             def remaining as int init $need - len($buf);
             armIdle($conn, $timeoutMs);
             if ($remaining <= READ_PIECE_BYTES) {
-                return binary.concat($buf, net.readN($conn, $remaining));
+                return binary.concat($buf[$bodyStart..], net.readN($conn, $remaining));
             }
             # net.readN refuses more than 256 MiB a call, so a larger body (an
             # uncapped download) is read in pieces and joined once.
-            def pieces as list of bytes init [$buf];
+            def pieces as list of bytes init [$buf[$bodyStart..]];
             while ($remaining > 0) {
                 def n as int init lowerOf($remaining, READ_PIECE_BYTES);
                 $pieces[] = net.readN($conn, $n);
@@ -2095,45 +2152,41 @@ func readBody(
             }
             return binary.join($pieces);
         }
-        if (len($buf) == $need) {
-            return $buf;
-        }
-        return sliceBytes($buf, 0, $need);
+        return $buf[$bodyStart..$need];
     }
     # No Content-Length, no chunked: the body runs to the server's close.
     return readToClose($conn, $buf, $bodyStart, $limit, $timeoutMs);
 }
 
 # readChunked reads the rest of a chunked response whose head (and whatever
-# followed it in the same reads) is `buf`, the body starting at `bodyStart`.
+# followed it in the same reads) is `buf`, the body starting at `bodyStart`,
+# and returns the decoded body.
 func readChunked(conn as net.Conn, buf as bytes, bodyStart as int, limit as int, timeoutMs as int) {
-    # Collect the wire chunks in a list and join once (binary.join, O(n)): a
-    # per-read re-copy of the accumulating body is O(N^2) over a large chunked
-    # body. A ChunkScan follows the framing read by read, so the end is known
-    # exactly, trailers included. The cap counts the decoded data (the declared
-    # chunk sizes), checked as each size line arrives; the framing around it is
-    # bounded separately (chunkGuard), so the wire total stays within a constant
-    # factor of the cap.
-    def pieces as list of bytes init [$buf];
+    # A ChunkScan decodes the framing read by read, so the end is known
+    # exactly, trailers included, and the data pieces are joined once. The cap
+    # counts the decoded data (the declared chunk sizes), checked as each size
+    # line arrives; the framing around it is bounded separately (chunkGuard),
+    # so the wire total stays within a constant factor of the cap, and so is
+    # the number of chunks (chunkCap).
     def wire as int init len($buf) - $bodyStart;
-    def scan as ChunkScan init ChunkScan{mode: 0, remaining: 0, line: $buf[0..0], data: 0};
+    def scan as ChunkScan init newChunkScan(chunkCap($limit));
     $scan = scanChunks($scan, $buf, $bodyStart);
     chunkGuard($scan, $wire, $limit);
-    while ($scan.mode != 3) {
+    while ($scan.mode != CHUNK_DONE) {
         def chunk as bytes init readSock($conn, $timeoutMs);
         if (len($chunk) == 0) {
             throw Error{kind: "closed", message: "connection closed mid chunked body"};
         }
-        $pieces[] = $chunk;
         $wire = $wire + len($chunk);
         $scan = scanChunks($scan, $chunk, 0);
         chunkGuard($scan, $wire, $limit);
     }
-    return binary.join($pieces);
+    return binary.join($scan.parts);
 }
 
 # readToClose reads the rest of a response framed by the server closing the
-# connection, whose head (and any body bytes read with it) is `buf`.
+# connection, whose head (and any body bytes read with it) is `buf`, and
+# returns the body.
 func readToClose(conn as net.Conn, buf as bytes, bodyStart as int, limit as int, timeoutMs as int) {
     # The body is framed by the server closing the connection (RFC 9112 6.3
     # rule 7), so the caller retires the socket after. Read the remainder in one
@@ -2160,7 +2213,7 @@ func readToClose(conn as net.Conn, buf as bytes, bodyStart as int, limit as int,
         if ($rest >= 0 and len($tail) > $rest) {
             throw Error{kind: "limit", message: "http: response body exceeds {$limit} bytes"};
         }
-        return binary.concat($buf, $tail);
+        return binary.concat($buf[$bodyStart..], $tail);
     } catch (e) {
         # net.readAll's cap (kind "limit") is reported as this body's cap, like
         # the other framing paths; anything else (timeout, I/O) is re-raised
@@ -2350,17 +2403,25 @@ export func exchange(
         # "closed": a socket an earlier failed exchange closed (see below), so
         # nothing was sent; "net" on a reused socket: the server dropped it while
         # idle, and the request is resent only when replaying it is safe.
+        # A failed write may have sent part of the request: close the socket
+        # before any rethrow, so the next exchange dials a new one instead of
+        # sending its request into the middle of this one's body.
+        closeQuietly($s.conn);
         if ($e.kind != "closed" and not ($e.kind == "net" and $reused and $replayable)) {
             throw $e;
         }
-        closeQuietly($s.conn);
         $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
         $reused = false;
-        writeIdle($s.conn, $wire, $timeoutMs);
+        try {
+            writeIdle($s.conn, $wire, $timeoutMs);
+        } catch (e2) {
+            closeQuietly($s.conn);
+            throw $e2;
+        }
     }
-    def raw as bytes;
+    def reply as Reply;
     try {
-        $raw = readOneRaw($s.conn, $timeoutMs, $lim.limit, $method);
+        $reply = readReply($s.conn, $timeoutMs, $lim.limit, $method);
     } catch (e) {
         # A timeout or bad framing leaves the rest of this response on the
         # socket, where the next exchange would read it as its own answer.
@@ -2380,20 +2441,17 @@ export func exchange(
         $s.conn = dial($u, $lim.tls, $lim.timeoutMs);
         try {
             writeIdle($s.conn, $wire, $timeoutMs);
-            $raw = readOneRaw($s.conn, $timeoutMs, $lim.limit, $method);
+            $reply = readReply($s.conn, $timeoutMs, $lim.limit, $method);
         } catch (e2) {
             closeQuietly($s.conn);
             throw $e2;
         }
     }
-    def r as BytesResponse init parseRaw($raw);
-    for (def sc in setCookiesFromRaw($raw)) {
+    def r as BytesResponse init responseOf($reply);
+    for (def sc in $reply.fields.setCookies) {
         $s.jar = jarAdd($s.jar, $sc);
     }
-    def http10 as bool init strings.startsWith(
-        bytesToStr($raw, 0, lowerOf(len($raw), 8)),
-        "HTTP/1.0");
-    if (responseClosesConn($r.headers, $http10)) {
+    if (responseClosesConn($r.headers, $reply.http10)) {
         net.close($s.conn);
         $s.open = false;
     }
@@ -2413,7 +2471,7 @@ export func exchange(
  * session afterwards.
  * @param session {Session} the session to close
  */
-export func close(session as Session) {
+export func close(session as Session) as null {
     if ($session.open) {
         try {
             net.close($session.conn);
@@ -2567,7 +2625,7 @@ export func openStream(
 
 # startStream parses a response head and sets up the body framing.
 func startStream(conn as net.Conn, h as Head, method as string, lim as Limits) {
-    def lines as list of string init strings.split(bytesToStr($h.buf, 0, $h.hend), "\r\n");
+    def lines as list of string init strings.split($h.text, "\r\n");
     def sl as StatusLine init parseStatusLine($lines[0]);
     def s as Stream;
     $s.status = $sl.status;
@@ -2906,5 +2964,5 @@ export func requestFromParts(
             sendFile($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
         }
     }
-    return textOf(parseRaw(readOneRaw($conn, $lim.timeoutMs, $lim.limit, $method)));
+    return textOf(responseOf(readReply($conn, $lim.timeoutMs, $lim.limit, $method)));
 }

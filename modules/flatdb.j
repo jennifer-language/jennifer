@@ -217,7 +217,24 @@ export func openWith(path as string, o as Options) as DB {
             message: "flatdb.openWith: " + $path + " is larger than {$maxBytes} bytes"
         };
     }
-    return loaded($path, true, encoding.decode("utf-8", $data));
+    return loaded($path, true, decodeUtf8($path, $data));
+}
+
+# decodeUtf8 decodes a bounded read the way `fs.readString` reads a whole file:
+# invalid UTF-8 is kind "fs" on both paths, whatever `maxBytes` is.
+func decodeUtf8(path as string, data as bytes) as string {
+    try {
+        return encoding.decode("utf-8", $data);
+    } catch (e) {
+        throw Error{kind: "fs", message: "flatdb.openWith: " + $path + ": " + $e.message};
+    }
+}
+
+# isBlank reports whether a document's text is empty or JSON whitespace only
+# (RFC 8259: space, tab, CR, LF). Another space (U+00A0) is not JSON whitespace,
+# so such a file fails to decode instead of opening as an empty store.
+func isBlank(text as string) as bool {
+    return len(strings.trimSet($text, " \t\r\n")) == 0;
 }
 
 # loaded builds the DB for a file's text (`found` false: no file, an empty store
@@ -233,7 +250,7 @@ func loaded(path as string, found as bool, text as string) {
         # A whitespace-only (or zero-byte) file - e.g. `touch state.json` before
         # the first save - is treated like a missing file, so open never fails
         # on a first run.
-        if (len(strings.trim($text)) > 0) {
+        if (not isBlank($text)) {
             $doc = json.decode($text);
         }
     }
@@ -254,7 +271,7 @@ func loaded(path as string, found as bool, text as string) {
  */
 export func openString(text as string) as DB {
     def doc as json.Value init json.map();
-    if (len(strings.trim($text)) > 0) {
+    if (not isBlank($text)) {
         $doc = json.decode($text);
     }
     return DB{path: "", data: $doc, version: ""};
@@ -484,6 +501,24 @@ export func save(db as DB) as DB {
  * @throws {Error} kind "flatdb" as `save`
  */
 export func saveWith(db as DB, opts as SaveOptions) as DB {
+    try {
+        return saveChecked($db, $opts);
+    } catch (e) {
+        throw asFlatdb("flatdb.save", $e);
+    }
+}
+
+# asFlatdb turns a filesystem failure (kind "fs", or "runtime" from a write)
+# into the documented kind "flatdb"; every other kind ("flatdb", the generic
+# "limit" / "timeout" / ...) passes through as it is.
+func asFlatdb(fn as string, e as Error) as Error {
+    if ($e.kind == "fs" or $e.kind == "runtime") {
+        return Error{kind: "flatdb", message: $fn + ": " + $e.message};
+    }
+    return $e;
+}
+
+func saveChecked(db as DB, opts as SaveOptions) as DB {
     if (len($db.path) == 0) {
         throw Error{
             kind: "flatdb",
@@ -598,7 +633,11 @@ export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
         throw Error{kind: "flatdb", message: "flatdb.saveAs: path must not be empty"};
     }
     def text as string init encodeFor($db.data, $opts);
-    writeAtomic($path, $text, modeFor($path), $opts.skipDirSync);
+    try {
+        writeAtomic($path, $text, modeFor($path), $opts.skipDirSync);
+    } catch (e) {
+        throw asFlatdb("flatdb.saveAs", $e);
+    }
     return DB{path: $path, data: $db.data, version: tokenOf($text)};
 }
 
@@ -1106,18 +1145,20 @@ def struct SqlCols {
     names as list of string,
     index as map of string to int,
     types as list of map of string to bool,
-    filled as list of int
+    filled as list of int,
+    folded as map of string to string
 };
 
 func sqlAddColumn(c as SqlCols, name as string, table as string, dialect as string) as SqlCols {
+    # One map lookup per column, not a scan of the columns seen so far: a
+    # table of thousands of columns stays linear.
     def folded as string init strings.lower($name);
-    for (def other in $c.names) {
-        if (strings.lower($other) == $folded) {
-            sqlFail("table \"" + $table + "\": columns \"" + $other + "\" and \"" + $name +
-                "\" differ only in case (MySQL takes them for one)");
-        }
+    if (maps.has($c.folded, $folded)) {
+        sqlFail("table \"" + $table + "\": columns \"" + $c.folded[$folded] + "\" and \"" + $name +
+            "\" differ only in case (MySQL takes them for one)");
     }
     sqlName($name, "a column of \"" + $table + "\"", $dialect);
+    $c.folded[$folded] = $name;
     $c.index[$name] = len($c.names);
     $c.names[] = $name;
     $c.types[] = {};

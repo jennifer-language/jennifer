@@ -48,6 +48,7 @@ use time;
 use encoding;
 use regex;
 use images;
+use meta;
 import "./font.j" as font;
 include "./pdf_afm.inc.j";
 
@@ -445,7 +446,7 @@ export func setFooter(doc as Document, label as PageLabel) as Document {
 }
 
 /**
- * The total number of pages added to the document (the value `{pages}` expands to).
+ * The total number of pages added to the document (the value `%pages%` expands to).
  * @param doc {Document} the document
  * @return {int} the page count
  */
@@ -480,7 +481,12 @@ export func getCurrentPageNr(doc as Document) as int {
  * @throws {Error} kind "pdf" for a level below 1 or a negative page; `render`
  *   throws "pdf" for a page index past the document's last page
  */
-export func bookmark(doc as Document, page as int, y as int, title as string, level as int) as Document {
+export func bookmark(
+    doc as Document,
+    page as int,
+    y as int,
+    title as string,
+    level as int) as Document {
     if ($level < 1) {
         fail("bookmark: level must be >= 1");
     }
@@ -581,10 +587,18 @@ export func page(width as int, height as int) as Page {
  * @param y {int} lower-left y of the clickable rectangle
  * @param width {int} rectangle width in points
  * @param height {int} rectangle height in points
- * @param uri {string} the URI the link opens
+ * @param uri {string} the URI the link opens; `render` percent-encodes the UTF-8
+ *   bytes of a character outside printable ASCII (a space, `é`, `例`), as a PDF
+ *   URI is 7-bit ASCII
  * @return {Page} the page with the link recorded
  */
-export func link(pg as Page, x as int, y as int, width as int, height as int, uri as string) as Page {
+export func link(
+    pg as Page,
+    x as int,
+    y as int,
+    width as int,
+    height as int,
+    uri as string) as Page {
     $pg.annots[] = LinkAnnot{x: $x, y: $y, width: $width, height: $height, uri: $uri};
     return $pg;
 }
@@ -750,40 +764,41 @@ func octalTriple(b as int) {
 }
 
 # escapeString transcodes text to WinAnsi (windows-1252) bytes to match the
-# font's /WinAnsiEncoding, then PDF-escapes it: high / control bytes become
-# octal `\ddd` runs (a raw UTF-8 emission would render as mojibake). A character
-# outside WinAnsi throws kind "pdf" (from winAnsi).
+# font's /WinAnsiEncoding, then PDF-escapes it: `\`, `(` and `)` take a
+# backslash, and high / control bytes become octal `\ddd` runs (a raw UTF-8
+# emission would render as mojibake). A character outside WinAnsi throws kind
+# "pdf" (from winAnsi). The work is whole-string replaces: one per escaped
+# ASCII character, and one per distinct character outside printable ASCII.
 func escapeString(s as string) {
-    # Fast path: pure printable ASCII that contains none of the escaped
-    # characters (the overwhelmingly common case) needs no escaping, so return
-    # it as-is and skip the per-byte loop and the encode.
-    if (regex.matches("^[ -~]*$", $s) and not strings.contains($s, "\\") and
-        not strings.contains($s, "(") and not strings.contains($s, ")")) {
-        return $s;
+    def out as string init $s;
+    if (strings.contains($out, "\\")) {
+        $out = strings.replace($out, "\\", "\\\\");
     }
-    def raw as bytes init winAnsi($s);
-    def out as list of string init [];
-    def i as int init 0;
-    while ($i < len($raw)) {
-        def b as int init $raw[$i];
-        if ($b == 92) {
-            $out[] = "\\\\";
-        } elseif ($b == 40) {
-            $out[] = "\\(";
-        } elseif ($b == 41) {
-            $out[] = "\\)";
-        } elseif ($b == 13) {
-            $out[] = "\\r";
+    if (strings.contains($out, "(")) {
+        $out = strings.replace($out, "(", "\\(");
+    }
+    if (strings.contains($out, ")")) {
+        $out = strings.replace($out, ")", "\\)");
+    }
+    if (regex.matches("^[ -~]*$", $out)) {
+        return $out;
+    }
+    winAnsi($s);
+    # Each pass replaces every occurrence of the first character left outside
+    # printable ASCII, so the passes are as many as the distinct characters.
+    def m as regex.Match init regex.find("[^ -~]", $out);
+    while ($m.start >= 0) {
+        def b as int init encoding.encode("windows-1252", $m.text)[0];
+        def esc as string init "\\" + octalTriple($b);
+        if ($b == 13) {
+            $esc = "\\r";
         } elseif ($b == 10) {
-            $out[] = "\\n";
-        } elseif ($b < 32 or $b >= 127) {
-            $out[] = "\\" + octalTriple($b);
-        } else {
-            $out[] = convert.fromCodepoint($b);
+            $esc = "\\n";
         }
-        $i = $i + 1;
+        $out = strings.replace($out, $m.text, $esc);
+        $m = regex.find("[^ -~]", $out);
     }
-    return strings.join($out, "");
+    return $out;
 }
 
 /**
@@ -798,7 +813,13 @@ func escapeString(s as string) {
  * @throws {Error} kind "pdf" if the font is not a standard-14 name
  * @throws {Error} kind "pdf" for a character outside WinAnsi
  */
-export func text(pg as Page, x as int, y as int, font as string, size as int, str as string) as Page {
+export func text(
+    pg as Page,
+    x as int,
+    y as int,
+    font as string,
+    size as int,
+    str as string) as Page {
     if (not isStandardFont($font)) {
         fail("unknown font '" + $font + "' (use a standard-14 base font)");
     }
@@ -825,9 +846,15 @@ func textChunk(x as int, y as int, font as string, size as int, str as string) {
  * @param name {string} the resource name (e.g. "Body"; letters / digits)
  * @param data {bytes} the TrueType (.ttf) font file
  * @return {LoadedFont} the loaded font
+ * @throws {Error} kind "pdf" for a malformed name, a standard-14 font name or a
+ *   CFF font
  */
 export func loadFont(name as string, data as bytes) as LoadedFont {
     checkName($name, "font");
+    if (isStandardFont($name)) {
+        fail("loadFont: '" + $name + "' is a standard-14 font name; give the embedded font " +
+            "a name of its own");
+    }
     def parsed as font.Font init font.parse($data);
     if (font.isCff($parsed)) {
         fail("loadFont: only a TrueType (glyf) font can be embedded; '" + $name +
@@ -1021,7 +1048,13 @@ func lineChunk(fromX as int, fromY as int, toX as int, toY as int) {
  * @param filled {bool} true to fill, false to stroke
  * @return {Page} a fresh page with the rectangle added
  */
-export func rect(pg as Page, x as int, y as int, width as int, height as int, filled as bool) as Page {
+export func rect(
+    pg as Page,
+    x as int,
+    y as int,
+    width as int,
+    height as int,
+    filled as bool) as Page {
     $pg.content = $pg.content + rectChunk($x, $y, $width, $height, $filled);
     return $pg;
 }
@@ -1156,7 +1189,7 @@ func parseJpeg(name as string, data as bytes) {
     } elseif ($comps == 4) {
         $cs = "/DeviceCMYK";
         if ($adobe) {
-            $dec = " /Decode [1 0 1 0 1 0 1 0]";
+            $dec = CMYK_INVERT_DECODE;
         }
     } else {
         fail("loadImage: '" + $name + "' JPEG has unsupported component count " +
@@ -1252,14 +1285,40 @@ func parsePng(name as string, data as bytes) {
     if (not $haveIhdr) {
         fail("loadImage: '" + $name + "' has no PNG IHDR chunk");
     }
+    checkPngHeader($name, $width, $height, $bitDepth, $colorType);
     if ($colorType == 4 or $colorType == 6 or $interlace != 0 or $haveTrns) {
-        if ($width == 0 or $height == 0) {
-            fail("loadImage: '" + $name + "' is a PNG with no pixels (zero width or height)");
-        }
         return decodedImage($name, $data);
     }
     if (len($idat) == 0) {
         fail("loadImage: '" + $name + "' has no PNG image data");
+    }
+    # The IDAT goes into the PDF as it is, so check here what a viewer would
+    # find: a zlib stream holding exactly the filtered rows the header implies.
+    def channels as int init 1;
+    if ($colorType == 2) {
+        $channels = 3;
+    }
+    def expected as int init (($width * $channels * $bitDepth + 7) // 8 + 1) * $height;
+    def inflated as int init 0;
+    try {
+        $inflated = len(compress.unpackWith(
+            "zlib",
+            $idat,
+            compress.UnpackOptions{maxBytes: $expected + 1}));
+    } catch (e) {
+        if ($e.kind == "limit") {
+            $inflated = $expected + 1;
+        } elseif ($e.kind == "compress") {
+            fail("loadImage: '" + $name + "' has PNG image data that is not a zlib stream: " +
+                $e.message);
+        } else {
+            throw $e;
+        }
+    }
+    if ($inflated != $expected) {
+        fail("loadImage: '" + $name + "' has PNG image data of the wrong size for " +
+            "{$width}x{$height} pixels (" + convert.toString($inflated) +
+            " bytes where {$expected} are needed)");
     }
     def none as bytes;
     if ($colorType == 0) {
@@ -1298,6 +1357,9 @@ func parsePng(name as string, data as bytes) {
         if (len($plte) < 3) {
             fail("loadImage: '" + $name + "' is a palette PNG with no usable PLTE chunk");
         }
+        if (len($plte) % 3 != 0 or len($plte) > 768) {
+            fail("loadImage: '" + $name + "' has a malformed PNG PLTE chunk");
+        }
         def hival as int init (len($plte) // 3) - 1;
         def cs as string init "[/Indexed /DeviceRGB {$hival} <" +
             encoding.toText("hex", $plte) + ">]";
@@ -1318,6 +1380,53 @@ func parsePng(name as string, data as bytes) {
     }
     fail("loadImage: '" + $name + "' has an unsupported PNG colour type " +
         convert.toString($colorType));
+}
+
+# The largest PNG loadImage takes, in pixels: images.decode's default cap, so a
+# PNG embedded without decoding is held to the same size as one decoded.
+def const MAX_PNG_PIXELS as int init 67108864;
+def const MAX_PNG_PIXELS_TINY as int init 8388608;
+
+# checkPngHeader validates an IHDR: a width and height of 1 to 2^31 - 1, at most
+# the pixel cap in all (kind "limit"), and a bit depth the colour type allows
+# (PNG 11.2.2).
+func checkPngHeader(
+    name as string,
+    width as int,
+    height as int,
+    bitDepth as int,
+    colorType as int) {
+    if ($width <= 0 or $height <= 0) {
+        fail("loadImage: '" + $name + "' is a PNG with no pixels (zero width or height)");
+    }
+    if ($width > 0x7FFFFFFF or $height > 0x7FFFFFFF) {
+        fail("loadImage: '" + $name + "' has a PNG width or height past 2^31 - 1");
+    }
+    def cap as int init MAX_PNG_PIXELS;
+    if (meta.BUILD == "tinygo") {
+        $cap = MAX_PNG_PIXELS_TINY;
+    }
+    if ($width > $cap or $height > $cap or $width * $height > $cap) {
+        throw Error{
+            kind: "limit",
+            message: "loadImage: '" + $name + "' is {$width}x{$height} pixels, over the " +
+                "{$cap}-pixel cap"
+        };
+    }
+    def depths as list of int init [];
+    match ($colorType) {
+        when 0 { $depths = [1, 2, 4, 8, 16]; }
+        when 3 { $depths = [1, 2, 4, 8]; }
+        when 2, 4, 6 { $depths = [8, 16]; }
+        else {
+            fail("loadImage: '" + $name + "' has an unsupported PNG colour type " +
+                convert.toString($colorType));
+        }
+    }
+    if (not lists.contains($depths, $bitDepth)) {
+        fail("loadImage: '" + $name + "' has bit depth {$bitDepth}, which PNG colour type " +
+            "{$colorType} does not allow");
+    }
 }
 
 # decodedImage embeds a file the direct paths cannot carry by decoding it with the
@@ -1454,7 +1563,13 @@ export func addImages(doc as Document, imgs as list of Image) as Document {
  * @param height {int} the drawn height in points
  * @return {Page} a fresh page with the image drawn
  */
-export func drawImage(pg as Page, img as Image, x as int, y as int, width as int, height as int) as Page {
+export func drawImage(
+    pg as Page,
+    img as Image,
+    x as int,
+    y as int,
+    width as int,
+    height as int) as Page {
     $pg.content = $pg.content + imageChunk($img, $x, $y, $width, $height);
     return $pg;
 }
@@ -1585,41 +1700,40 @@ func nonEmptySplit(seg as string) {
     return $out;
 }
 
-# countWords counts space-separated non-empty tokens in a line.
-func countWords(line as string) {
-    return len(nonEmptySplit($line));
+# packStarts greedily packs words (by their point widths and the space width)
+# into lines no wider than maxWidth and returns the index of each line's first
+# word. A word wider than maxWidth lands alone on its line (overflow). `wordW`
+# holds at least one width.
+func packStarts(wordW as list of float, spaceW as float, maxWidth as int) {
+    def starts as list of int init [0];
+    def curW as float init $wordW[0];
+    def i as int init 1;
+    while ($i < len($wordW)) {
+        def withSpace as float init $curW + $spaceW + $wordW[$i];
+        if ($withSpace <= $maxWidth) {
+            $curW = $withSpace;
+        } else {
+            $starts[] = $i;
+            $curW = $wordW[$i];
+        }
+        $i = $i + 1;
+    }
+    return $starts;
 }
 
-# packSegment greedily packs words (with their point widths and the space width)
-# into lines no wider than maxWidth, returning the lines (single-spaced). A word
-# wider than maxWidth lands alone on its line (overflow).
+# packSegment packs words into lines (see packStarts), returning the lines
+# single-spaced.
 func packSegment(
     words as list of string,
     wordW as list of float,
     spaceW as float,
     maxWidth as int) {
+    def starts as list of int init packStarts($wordW, $spaceW, $maxWidth);
+    $starts[] = len($words);
     def lines as list of string init [];
-    def cur as string init "";
-    def curW as float init 0.0;
-    def i as int init 0;
-    while ($i < len($words)) {
-        if ($cur == "") {
-            $cur = $words[$i];
-            $curW = $wordW[$i];
-        } else {
-            def withSpace as float init $curW + $spaceW + $wordW[$i];
-            if ($withSpace <= $maxWidth) {
-                $cur = $cur + " " + $words[$i];
-                $curW = $withSpace;
-            } else {
-                $lines[] = $cur;
-                $cur = $words[$i];
-                $curW = $wordW[$i];
-            }
-        }
-        $i = $i + 1;
+    for (def li in 0..len($starts) - 1) {
+        $lines[] = strings.join($words[$starts[$li]..$starts[$li + 1]], " ");
     }
-    $lines[] = $cur;
     return $lines;
 }
 
@@ -1637,17 +1751,77 @@ func wrapSegment(font as string, size as int, seg as string, maxWidth as int) {
     return packSegment($words, $wordW, measureText($font, $size, " "), $maxWidth);
 }
 
+# UniWords is a paragraph's words mapped through an embedded font in one batch:
+# each word's code points, glyph ids and advance (font units), and the space's.
+def struct UniWords {
+    words as list of string,
+    cps as list of list of int,
+    gids as list of list of int,
+    adv as list of int,
+    spaceGid as int,
+    spaceAdv as int
+};
+
+# uniWords maps a paragraph's words through `lf` with one glyphIds and one
+# advances call for the whole paragraph, rather than two whole-font copies per
+# word.
+func uniWords(lf as LoadedFont, seg as string) {
+    def words as list of string init nonEmptySplit($seg);
+    def all as list of int init [];
+    def wcps as list of list of int init [];
+    for (def w in $words) {
+        def cps as list of int init [];
+        for (def ch in strings.chars($w)) {
+            $cps[] = convert.toCodepoint($ch);
+        }
+        $wcps[] = $cps;
+        for (def c in $cps) {
+            $all[] = $c;
+        }
+    }
+    $all[] = 32;
+    def gids as list of int init font.glyphIds($lf.f, $all);
+    def advs as list of int init font.advances($lf.f, $gids);
+    def out as UniWords init UniWords{
+        words: $words,
+        cps: $wcps,
+        gids: [],
+        adv: [],
+        spaceGid: $gids[len($gids) - 1],
+        spaceAdv: $advs[len($advs) - 1]
+    };
+    def at as int init 0;
+    for (def cps in $wcps) {
+        def n as int init len($cps);
+        $out.gids[] = $gids[$at..$at + $n];
+        def total as int init 0;
+        for (def a in $advs[$at..$at + $n]) {
+            $total = $total + $a;
+        }
+        $out.adv[] = $total;
+        $at = $at + $n;
+    }
+    return $out;
+}
+
+# uniWidth is the width in points of `units` font units at `size`, computed as
+# measureTextUnicode does.
+func uniWidth(units as int, size as int, upem as int) {
+    return ($units * $size) / $upem;
+}
+
 # wrapSegmentUnicode is wrapSegment for an embedded font.
 func wrapSegmentUnicode(lf as LoadedFont, size as int, seg as string, maxWidth as int) {
-    def words as list of string init nonEmptySplit($seg);
-    if (len($words) == 0) {
+    def uw as UniWords init uniWords($lf, $seg);
+    if (len($uw.words) == 0) {
         return [""];
     }
+    def upem as int init font.unitsPerEm($lf.f);
     def wordW as list of float init [];
-    for (def w in $words) {
-        $wordW[] = measureTextUnicode($lf, $size, $w);
+    for (def a in $uw.adv) {
+        $wordW[] = uniWidth($a, $size, $upem);
     }
-    return packSegment($words, $wordW, measureTextUnicode($lf, $size, " "), $maxWidth);
+    return packSegment($uw.words, $wordW, uniWidth($uw.spaceAdv, $size, $upem), $maxWidth);
 }
 
 # isBreakChar reports whether a hard fold may break right after this character:
@@ -1670,7 +1844,11 @@ func isBreakChar(c as string) {
  * @return {list of string} the fitted pieces (at least one)
  * @throws {Error} kind "pdf" for a width that is not positive
  */
-export func foldLine(font as string, size as int, text as string, maxWidth as int) as list of string {
+export func foldLine(
+    font as string,
+    size as int,
+    text as string,
+    maxWidth as int) as list of string {
     checkWidth("foldLine", $maxWidth);
     def chars as list of string init strings.chars($text);
     def n as int init len($chars);
@@ -1770,7 +1948,11 @@ export func toWinAnsi(s as string, replacement as string) as string {
  * @throws {Error} kind "pdf" for a character outside WinAnsi
  * @throws {Error} kind "pdf" for a width that is not positive
  */
-export func wrapText(font as string, size as int, str as string, maxWidth as int) as list of string {
+export func wrapText(
+    font as string,
+    size as int,
+    str as string,
+    maxWidth as int) as list of string {
     checkWidth("wrapText", $maxWidth);
     def out as list of string init [];
     for (def seg in strings.split($str, "\n")) {
@@ -1799,7 +1981,11 @@ export func wrapText(font as string, size as int, str as string, maxWidth as int
  * @return {list of string} the wrapped lines
  * @throws {Error} kind "pdf" for a width that is not positive
  */
-export func wrapTextUnicode(lf as LoadedFont, size as int, str as string, maxWidth as int) as list of string {
+export func wrapTextUnicode(
+    lf as LoadedFont,
+    size as int,
+    str as string,
+    maxWidth as int) as list of string {
     checkWidth("wrapTextUnicode", $maxWidth);
     def out as list of string init [];
     for (def seg in strings.split($str, "\n")) {
@@ -1823,55 +2009,6 @@ func alignStart(x as int, width as int, lineW as float, align as string) {
         return $x + math.round(($width - $lineW) / 2);
     }
     return $x;
-}
-
-# drawJustifiedStd draws one standard-14 line justified across `width` by padding
-# the inter-word gaps evenly (word positions computed, each word placed by `text`).
-func drawJustifiedStd(
-    pg as Page,
-    x as int,
-    baseline as int,
-    width as int,
-    font as string,
-    size as int,
-    line as string) {
-    def words as list of string init nonEmptySplit($line);
-    def n as int init len($words);
-    def natural as float init measureText($font, $size, $line);
-    def gap as float init ($width - $natural) / (0 + $n - 1);
-    def spaceW as float init measureText($font, $size, " ");
-    def cx as float init convert.toFloat($x);
-    def k as int init 0;
-    while ($k < $n) {
-        $pg = text($pg, math.round($cx), $baseline, $font, $size, $words[$k]);
-        $cx = $cx + measureText($font, $size, $words[$k]) + $spaceW + $gap;
-        $k = $k + 1;
-    }
-    return $pg;
-}
-
-# drawJustifiedUni is drawJustifiedStd for an embedded font.
-func drawJustifiedUni(
-    pg as Page,
-    x as int,
-    baseline as int,
-    width as int,
-    lf as LoadedFont,
-    size as int,
-    line as string) {
-    def words as list of string init nonEmptySplit($line);
-    def n as int init len($words);
-    def natural as float init measureTextUnicode($lf, $size, $line);
-    def gap as float init ($width - $natural) / (0 + $n - 1);
-    def spaceW as float init measureTextUnicode($lf, $size, " ");
-    def cx as float init convert.toFloat($x);
-    def k as int init 0;
-    while ($k < $n) {
-        $pg = textUnicode($pg, math.round($cx), $baseline, $lf, $size, $words[$k]);
-        $cx = $cx + measureTextUnicode($lf, $size, $words[$k]) + $spaceW + $gap;
-        $k = $k + 1;
-    }
-    return $pg;
 }
 
 /**
@@ -1908,29 +2045,110 @@ export func textBlock(
         fail("textBlock: unknown alignment '" + $align + "' (left / right / center / justify)");
     }
     checkWidth("textBlock", $width);
+    # Each word is measured once; the lines are drawn as one batch of ops.
+    def ops as list of DrawOp init [];
     def lineIdx as int init 0;
     for (def seg in strings.split($str, "\n")) {
-        def plines as list of string init wrapSegment($font, $size, $seg, $width);
-        def j as int init 0;
-        while ($j < len($plines)) {
-            def line as string init $plines[$j];
-            def baseline as int init $y - $lineIdx * $leading;
-            if ($align == "justify" and $j < len($plines) - 1 and countWords($line) > 1) {
-                $pg = drawJustifiedStd($pg, $x, $baseline, $width, $font, $size, $line);
-            } elseif ($line != "") {
-                $pg = text(
-                    $pg,
-                    alignStart($x, $width, measureText($font, $size, $line), $align),
-                    $baseline,
-                    $font,
-                    $size,
-                    $line);
+        def part as BlockOps init stdParagraph(
+            $x,
+            $y - $lineIdx * $leading,
+            $width,
+            $font,
+            $size,
+            $leading,
+            $seg,
+            $align);
+        for (def op in $part.ops) {
+            $ops[] = $op;
+        }
+        $lineIdx = $lineIdx + $part.lines;
+    }
+    return draw($pg, $ops);
+}
+
+# BlockOps is one paragraph of a text block: the ops that draw it and the
+# number of lines it takes (an empty paragraph takes one).
+def struct BlockOps {
+    ops as list of DrawOp,
+    lines as int
+};
+
+# stdParagraph lays out one paragraph of textBlock, its first baseline at `y`.
+# A justified line places each word by the widths the packing measured; a word
+# wider than the column is hard-folded, as wrapText does.
+func stdParagraph(
+    x as int,
+    y as int,
+    width as int,
+    font as string,
+    size as int,
+    leading as int,
+    seg as string,
+    align as string) {
+    def out as BlockOps init BlockOps{ops: [], lines: 0};
+    def words as list of string init nonEmptySplit($seg);
+    if (len($words) == 0) {
+        $out.lines = 1;
+        return $out;
+    }
+    def spaceEm as int init measureEm($font, " ");
+    def spaceW as float init ($spaceEm * $size) / 1000;
+    def wordEm as list of int init [];
+    def wordW as list of float init [];
+    for (def w in $words) {
+        def em as int init measureEm($font, $w);
+        $wordEm[] = $em;
+        $wordW[] = ($em * $size) / 1000;
+    }
+    def starts as list of int init packStarts($wordW, $spaceW, $width);
+    $starts[] = len($words);
+    for (def li in 0..len($starts) - 1) {
+        def first as int init $starts[$li];
+        def end as int init $starts[$li + 1];
+        def em as int init ($end - $first - 1) * $spaceEm;
+        for (def k in $first..$end) {
+            $em = $em + $wordEm[$k];
+        }
+        def natural as float init ($em * $size) / 1000;
+        def baseline as int init $y - $out.lines * $leading;
+        if ($align == "justify" and $end < len($words) and $end - $first > 1) {
+            # pad the inter-word gaps evenly
+            def gap as float init ($width - $natural) / (0 + $end - $first - 1);
+            def cx as float init convert.toFloat($x);
+            for (def k in $first..$end) {
+                $out.ops[] = DrawOp.Text{
+                    x: math.round($cx),
+                    y: $baseline,
+                    font: $font,
+                    size: $size,
+                    str: $words[$k]
+                };
+                $cx = $cx + $wordW[$k] + $spaceW + $gap;
             }
-            $lineIdx = $lineIdx + 1;
-            $j = $j + 1;
+            $out.lines = $out.lines + 1;
+        } elseif ($natural > convert.toFloat($width)) {
+            for (def piece in foldLine($font, $size, $words[$first], $width)) {
+                $out.ops[] = DrawOp.Text{
+                    x: alignStart($x, $width, measureText($font, $size, $piece), $align),
+                    y: $y - $out.lines * $leading,
+                    font: $font,
+                    size: $size,
+                    str: $piece
+                };
+                $out.lines = $out.lines + 1;
+            }
+        } else {
+            $out.ops[] = DrawOp.Text{
+                x: alignStart($x, $width, $natural, $align),
+                y: $baseline,
+                font: $font,
+                size: $size,
+                str: strings.join($words[$first..$end], " ")
+            };
+            $out.lines = $out.lines + 1;
         }
     }
-    return $pg;
+    return $out;
 }
 
 /**
@@ -1964,29 +2182,132 @@ export func textBlockUnicode(
             "' (left / right / center / justify)");
     }
     checkWidth("textBlockUnicode", $width);
+    # The words are mapped and measured once per paragraph; the lines are drawn
+    # as one batch of glyph ops.
+    def upem as int init font.unitsPerEm($lf.f);
+    def ops as list of DrawOp init [];
     def lineIdx as int init 0;
     for (def seg in strings.split($str, "\n")) {
-        def plines as list of string init wrapSegmentUnicode($lf, $size, $seg, $width);
-        def j as int init 0;
-        while ($j < len($plines)) {
-            def line as string init $plines[$j];
-            def baseline as int init $y - $lineIdx * $leading;
-            if ($align == "justify" and $j < len($plines) - 1 and countWords($line) > 1) {
-                $pg = drawJustifiedUni($pg, $x, $baseline, $width, $lf, $size, $line);
-            } elseif ($line != "") {
-                $pg = textUnicode(
-                    $pg,
-                    alignStart($x, $width, measureTextUnicode($lf, $size, $line), $align),
-                    $baseline,
-                    $lf,
-                    $size,
-                    $line);
+        def part as BlockOps init uniParagraph(
+            $x,
+            $y - $lineIdx * $leading,
+            $width,
+            uniWords($lf, $seg),
+            $lf.name,
+            $upem,
+            $size,
+            $leading,
+            $align);
+        for (def op in $part.ops) {
+            $ops[] = $op;
+        }
+        $lineIdx = $lineIdx + $part.lines;
+    }
+    return draw($pg, $ops);
+}
+
+# uniParagraph lays out one paragraph of textBlockUnicode (its words mapped by
+# uniWords), its first baseline at `y`.
+func uniParagraph(
+    x as int,
+    y as int,
+    width as int,
+    uw as UniWords,
+    name as string,
+    upem as int,
+    size as int,
+    leading as int,
+    align as string) {
+    def out as BlockOps init BlockOps{ops: [], lines: 0};
+    def n as int init len($uw.words);
+    if ($n == 0) {
+        $out.lines = 1;
+        return $out;
+    }
+    def spaceW as float init uniWidth($uw.spaceAdv, $size, $upem);
+    def wordW as list of float init [];
+    for (def a in $uw.adv) {
+        $wordW[] = uniWidth($a, $size, $upem);
+    }
+    def starts as list of int init packStarts($wordW, $spaceW, $width);
+    $starts[] = $n;
+    for (def li in 0..len($starts) - 1) {
+        def first as int init $starts[$li];
+        def end as int init $starts[$li + 1];
+        def baseline as int init $y - $out.lines * $leading;
+        def units as int init ($end - $first - 1) * $uw.spaceAdv;
+        for (def k in $first..$end) {
+            $units = $units + $uw.adv[$k];
+        }
+        def natural as float init uniWidth($units, $size, $upem);
+        if ($align == "justify" and $end < $n and $end - $first > 1) {
+            # pad the inter-word gaps evenly
+            def gap as float init ($width - $natural) / (0 + $end - $first - 1);
+            def cx as float init convert.toFloat($x);
+            for (def k in $first..$end) {
+                $out.ops[] = DrawOp.Glyphs{
+                    x: math.round($cx),
+                    y: $baseline,
+                    font: $name,
+                    size: $size,
+                    gids: $uw.gids[$k],
+                    cps: $uw.cps[$k]
+                };
+                $cx = $cx + $wordW[$k] + $spaceW + $gap;
             }
-            $lineIdx = $lineIdx + 1;
-            $j = $j + 1;
+        } else {
+            $out.ops[] = uniLine(
+                $x,
+                $baseline,
+                $width,
+                $uw,
+                $first,
+                $end,
+                $name,
+                $size,
+                $natural,
+                $align);
+        }
+        $out.lines = $out.lines + 1;
+    }
+    return $out;
+}
+
+# uniLine is the glyph op drawing words first..end-1 of a paragraph as one
+# single-spaced, aligned line.
+func uniLine(
+    x as int,
+    baseline as int,
+    width as int,
+    uw as UniWords,
+    first as int,
+    end as int,
+    name as string,
+    size as int,
+    natural as float,
+    align as string) {
+    def gids as list of int init [];
+    def cps as list of int init [];
+    for (def k in $first..$end) {
+        if ($k > $first) {
+            $gids[] = $uw.spaceGid;
+            $cps[] = 32;
+        }
+        for (def g in $uw.gids[$k]) {
+            $gids[] = $g;
+        }
+        for (def c in $uw.cps[$k]) {
+            $cps[] = $c;
         }
     }
-    return $pg;
+    return DrawOp.Glyphs{
+        x: alignStart($x, $width, $natural, $align),
+        y: $baseline,
+        font: $name,
+        size: $size,
+        gids: $gids,
+        cps: $cps
+    };
 }
 
 # --- render (exported) ------------------------------------------------------
@@ -2245,6 +2566,26 @@ func itemNum(itemNums as list of int, idx as int) {
 # annotsArray builds the ` /Annots [ ... ]` fragment for a page's link
 # annotations (inline annotation dictionaries), or "" when the page has none.
 # Each is a /Link with a URI action and an invisible border.
+# uriAscii percent-encodes the UTF-8 bytes of every character of a URI outside
+# printable ASCII (spaces and controls too): a PDF URI action holds 7-bit ASCII,
+# and the WinAnsi string escape would refuse a non-Latin character or write a
+# Latin-1 byte the viewer does not read as UTF-8. Text that is already ASCII,
+# percent escapes included, is unchanged.
+func uriAscii(uri as string) {
+    if (regex.matches("^[!-~]*$", $uri)) {
+        return $uri;
+    }
+    def out as list of string init [];
+    for (def b in encoding.encode("utf-8", $uri)) {
+        if ($b > 32 and $b < 127) {
+            $out[] = convert.fromCodepoint($b);
+        } else {
+            $out[] = "%" + strings.upper(encoding.toText("hex", binary.make(1, $b)));
+        }
+    }
+    return strings.join($out, "");
+}
+
 func annotsArray(pg as Page) {
     if (len($pg.annots) == 0) {
         return "";
@@ -2254,7 +2595,7 @@ func annotsArray(pg as Page) {
         $parts[] = "<< /Type /Annot /Subtype /Link /Rect [{$a.x} {$a.y} " +
             "{$a.x + $a.width} {$a.y + $a.height}" +
             "] /Border [0 0 0] /A << /Type /Action /S /URI /URI (" +
-            escapeString($a.uri) + ") >> >>";
+            escapeString(uriAscii($a.uri)) + ") >> >>";
     }
     return " /Annots [" + strings.join($parts, " ") + "]";
 }
@@ -2348,6 +2689,64 @@ func applyHeadersFooters(doc as Document) {
     return $doc;
 }
 
+# checkResources vets every value render writes into a PDF dictionary from a
+# caller-reachable field, since Page, LoadedFont and Image are plain structs a
+# caller can edit after the builders checked them: the standard-14 fonts the
+# pages drew with, each embedded font's and image's resource name (unique, a
+# letter then letters / digits, a font's not a standard-14 name), and each
+# image's colour space, filter and decode array, which must be ones loadImage /
+# imageFrom produce.
+func checkResources(doc as Document) {
+    for (def pg in $doc.pages) {
+        for (def fn in $pg.fonts) {
+            if (not isStandardFont($fn)) {
+                fail("render: page font '" + $fn + "' is not a standard-14 font");
+            }
+        }
+    }
+    def seen as map of string to bool init {};
+    for (def lf in $doc.embedded) {
+        checkName($lf.name, "render: embedded font");
+        if (isStandardFont($lf.name)) {
+            fail("render: embedded font '" + $lf.name + "' is named like a standard-14 font");
+        }
+        if (maps.has($seen, $lf.name)) {
+            fail("render: two embedded fonts are named '" + $lf.name + "'");
+        }
+        $seen[$lf.name] = true;
+    }
+    def seenImg as map of string to bool init {};
+    for (def img in $doc.images) {
+        checkName($img.name, "render: image");
+        if (maps.has($seenImg, $img.name)) {
+            fail("render: two images are named '" + $img.name + "'");
+        }
+        $seenImg[$img.name] = true;
+        if (not validColorSpace($img.colorSpace)) {
+            fail("render: image '" + $img.name + "' has an unknown colour space");
+        }
+        if ($img.filter != "FlateDecode" and $img.filter != "DCTDecode") {
+            fail("render: image '" + $img.name + "' has an unknown filter");
+        }
+        if ($img.decode != "" and $img.decode != CMYK_INVERT_DECODE) {
+            fail("render: image '" + $img.name + "' has an unknown decode array");
+        }
+    }
+}
+
+# The decode array of an inverted (Adobe) CMYK JPEG.
+def const CMYK_INVERT_DECODE as string init " /Decode [1 0 1 0 1 0 1 0]";
+
+# validColorSpace reports whether `cs` is a colour space loadImage / imageFrom
+# write: a device space, or an RGB palette of 1-256 entries as hex.
+func validColorSpace(cs as string) {
+    if ($cs == "/DeviceGray" or $cs == "/DeviceRGB" or $cs == "/DeviceCMYK") {
+        return true;
+    }
+    return len($cs) <= 1600 and
+        regex.matches('^\[/Indexed /DeviceRGB [0-9]{1,3} <([0-9a-f]{6})+>\]$', $cs);
+}
+
 /**
  * Render the document to PDF bytes (PDF 1.7). Any running header / footer is drawn
  * onto every page first. Content streams are FlateDecode-compressed; standard-14
@@ -2362,6 +2761,10 @@ func applyHeadersFooters(doc as Document) {
  * @throws {Error} kind "pdf" for a header / footer character outside WinAnsi
  * @throws {Error} kind "pdf" for a document with no pages, or a bookmark whose page
  *   index is past the last page
+ * @throws {Error} kind "pdf" for a page font that is not standard-14, an embedded
+ *   font or image name that is malformed or repeated, an embedded font named like
+ *   a standard-14 font, or an image colour space, filter or decode array that
+ *   loadImage / imageFrom do not write
  */
 export func render(doc as Document) as bytes {
     if (len($doc.pages) == 0) {
@@ -2374,6 +2777,7 @@ export func render(doc as Document) as bytes {
         }
     }
     $doc = applyHeadersFooters($doc);
+    checkResources($doc);
     def numPages as int init len($doc.pages);
     def fontNames as list of string init collectFonts($doc);
     def numFonts as int init len($fontNames);

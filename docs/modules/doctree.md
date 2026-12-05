@@ -182,6 +182,7 @@ stack or memory:
 | a table with more columns than the text column fits at 12 pt each (plus `tablePad`), checked before any cell is measured | the PDF entry points | `"limit"` |
 | a table row taller than a page (a row is never split across pages) | the PDF entry points | `"limit"` |
 | nesting that leaves the text column under 72 pt | the PDF entry points | `"limit"` |
+| `PdfOptions` with a `bodySize` under 1, a negative `margin` or `tablePad`, or a page whose area inside the margins is under 72 pt wide or high or lower than one body line | the PDF entry points | `"doctree"` |
 
 ## HTML output and safety
 

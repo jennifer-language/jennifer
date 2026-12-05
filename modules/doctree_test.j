@@ -1181,7 +1181,9 @@ func faceUnnamedTwice() {
 
 func faceNamedHelvetica() {
     def o as PdfOptions init pdfDefaults();
-    $o.bodyFace = faceFixture("Helvetica");
+    # pdf.loadFont refuses the name, so rename a loaded face
+    $o.bodyFace = faceFixture("Face");
+    $o.bodyFace.name = "Helvetica";
     layoutPdf(tDoc([tPara("a")]), $o);
 }
 
@@ -1791,4 +1793,43 @@ func testJsonRefusesMalformedKnownAttrs() {
     }
     # The same names on a kind that does not read them are plain attributes.
     testing.assertEqual(jsonError(wrap('{"kind":"paragraph","attrs":{"start":"x"}}')), "");
+}
+
+# layoutWith lays a short document out with one PdfOptions field changed.
+func layoutWith(field as string, v as int) {
+    def o as PdfOptions init pdfDefaults();
+    if ($field == "bodySize") {
+        $o.bodySize = $v;
+    }
+    if ($field == "margin") {
+        $o.margin = $v;
+    }
+    if ($field == "tablePad") {
+        $o.tablePad = $v;
+    }
+    if ($field == "pageWidth") {
+        $o.pageWidth = $v;
+    }
+    if ($field == "pageHeight") {
+        $o.pageHeight = $v;
+    }
+    layoutPdf(tDoc([tPara("some words")]), $o);
+}
+# A zero or negative body size, negative spacing and a tiny page laid out
+# without complaint (or failed deep in pdf with kind "pdf").
+func testLayoutPdfChecksOptions() {
+    for (def c in [
+        ["bodySize", 0],
+        ["bodySize", -5],
+        ["margin", -10],
+        ["margin", 400],
+        ["tablePad", -3],
+        ["pageWidth", 100],
+        ["pageHeight", 50],
+        ["pageHeight", 10]
+    ]) {
+        testing.assertThrowsArgs("layoutWith", $c, "doctree");
+    }
+    # The narrow page the column tests use still lays out.
+    testing.assertEqual(len(layoutPdf(tDoc([tPara("a b")]), narrowPage()).doc.pages), 1);
 }

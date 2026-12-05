@@ -1261,14 +1261,61 @@ func testHeaderFloodsAreRefused() {
         $tinies[] = $tiny;
     }
     testing.assertContains(loadError(pngWith($tinies)), "too many small chunks");
-    # many image-data chunks of a real size are fine (embedded, never inflated)
-    def part as bytes init pngChunk("IDAT", binary.make(300, 7));
+    # many image-data chunks of a real size are fine: 1024 x 512 black pixels
+    # as stored deflate blocks, in 5000 chunks of about 315 bytes
+    def z as bytes init storedZlibZeros(512 * (1024 * 3 + 1));
     def parts as list of bytes init [];
-    for (def i in 0..5000) {
-        $parts[] = $part;
+    def at as int init 0;
+    def step as int init len($z) // 5000 + 1;
+    while ($at < len($z)) {
+        def end as int init math.min($at + $step, len($z));
+        $parts[] = pngChunk("IDAT", $z[$at..$end]);
+        $at = $end;
     }
-    def img as Image init loadImage("Split", pngWith($parts));
-    testing.assertEqual(len($img.data), 1500000);
+    testing.assertTrue(len($parts) > 4096);
+    def img as Image init loadImage("Split", pngOf(1024, 512, 2, 8, $parts));
+    testing.assertEqual($img.data, $z);
+}
+
+# storedZlibZeros is a zlib stream of `n` zero bytes in stored (uncompressed)
+# deflate blocks. Its Adler-32 is n << 16 | 1 (mod 65521): the zeros leave the
+# low sum at 1 and add 1 to the high sum per byte.
+func storedZlibZeros(n as int) {
+    def parts as list of bytes init [binary.fromUint("be", 0x7801, 2)];
+    def left as int init $n;
+    while ($left > 0 or len($parts) == 1) {
+        def k as int init math.min($left, 65535);
+        def hdr as bytes init binary.make(5, 0);
+        if ($k == $left) {
+            $hdr[0] = 1;
+        }
+        $hdr = binary.setUint("le", $hdr, 1, $k, 2);
+        $hdr = binary.setUint("le", $hdr, 3, $k ^ 0xffff, 2);
+        $parts[] = $hdr;
+        $parts[] = binary.make($k, 0);
+        $left = $left - $k;
+    }
+    $parts[] = binary.fromUint("be", (($n % 65521) << 16) | 1, 4);
+    return binary.join($parts);
+}
+
+# pngOf builds a PNG of the given header fields whose body is these chunks.
+func pngOf(w as int, h as int, colorType as int, bitDepth as int, chunks as list of bytes) {
+    def sig as bytes;
+    for (def b in [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
+        $sig[] = $b;
+    }
+    def ihdr as bytes init binary.make(13, 0);
+    $ihdr = binary.setUint("be", $ihdr, 0, $w, 4);
+    $ihdr = binary.setUint("be", $ihdr, 4, $h, 4);
+    $ihdr[8] = $bitDepth;
+    $ihdr[9] = $colorType;
+    def parts as list of bytes init [$sig, pngChunk("IHDR", $ihdr)];
+    for (def c in $chunks) {
+        $parts[] = $c;
+    }
+    $parts[] = pngChunk("IEND", binary.make(0, 0));
+    return binary.join($parts);
 }
 
 # --- batch forms and pre-mapped glyphs ---
@@ -1404,4 +1451,159 @@ func testPageKeepsItsGlyphSet() {
     testing.assertEqual(len($pg.glyphUses), 3);
     testing.assertEqual($pg.glyphUses[2].gid, 3);
     testing.assertEqual(len($pg.glyphSeen), 3);
+}
+
+# An embedded font named like a standard-14 font, or two embedded fonts under
+# one name, wrote two entries under one key in the page's /Font dictionary.
+func renderTwoBodies() {
+    def lf as LoadedFont init loadFont("Body", ttfBytes());
+    render(addFonts(
+        addPage(document(), textUnicode(page(100, 100), 1, 1, $lf, 9, "A")),
+        [$lf, $lf]));
+}
+func renderEmbeddedCourier() {
+    def lf as LoadedFont init loadFont("Body", ttfBytes());
+    $lf.name = "Courier";
+    def pg as Page init text(page(100, 100), 1, 1, "Courier", 9, "a");
+    render(addFont(addPage(document(), $pg), $lf));
+}
+func testEmbeddedFontNamesAreUnique() {
+    testing.assertThrowsArgs("loadFont", ["Courier", ttfBytes()], "pdf");
+    testing.assertThrows("renderTwoBodies", "pdf");
+    testing.assertThrows("renderEmbeddedCourier", "pdf");
+}
+
+# A non-Latin URI threw at render (the WinAnsi text escape), and "é" went out
+# as one Latin-1 byte; a URI is written as percent-encoded UTF-8.
+func testLinkUriIsPercentEncoded() {
+    def pg as Page init link(page(100, 100), 0, 0, 10, 10, "https://例え.jp/é x?(a)");
+    def out as string init encoding.decode("iso-8859-1", render(addPage(document(), $pg)));
+    testing.assertContains($out, "/URI (https://%E4%BE%8B%E3%81%88.jp/%C3%A9%20x?\\(a\\))");
+    # an ASCII URI, percent escapes included, is written as it is
+    $pg = link(page(100, 100), 0, 0, 10, 10, "https://a.example/%C3%A9");
+    $out = encoding.decode("iso-8859-1", render(addPage(document(), $pg)));
+    testing.assertContains($out, "/URI (https://a.example/%C3%A9)");
+}
+
+# textBlock left a word wider than the column whole (running off the page), so
+# the block was shorter than the len(wrapText(...)) * leading its docs promise.
+func testTextBlockFoldsLongWord() {
+    def s as string init "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxx yy";
+    testing.assertEqual(len(wrapText("Helvetica", 10, $s, 40)), 5);
+    def pg as Page init textBlock(page(200, 200), 0, 100, 40, "Helvetica", 10, 12, $s, "left");
+    testing.assertContains($pg.content, "0 100 Td\n(xxxxxxxx) Tj");
+    testing.assertContains($pg.content, "0 52 Td\n(yy) Tj");
+}
+
+# A justified textBlock drew each word with its own text() call, copying the
+# growing content stream per word (quadratic: 2 s for 8000 words), and
+# textBlockUnicode measured each word with two whole-font copies.
+func testJustifiedTextBlockIsLinear() {
+    def s as string init strings.replicate("lorem ipsum dolor sit amet ", 1600);
+    def t0 as time.Time init time.now();
+    def pg as Page init textBlock(page(612, 792), 50, 750, 500, "Helvetica", 10, 12, $s, "justify");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertContains($pg.content, "(amet) Tj");
+    def lf as LoadedFont init loadFont("Body", ttfBytes());
+    def u as string init strings.replicate("ABC CBA AB BA ", 1000);
+    $t0 = time.now();
+    $pg = textBlockUnicode(page(612, 792), 50, 750, 500, $lf, 10, 12, $u, "justify");
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    # each distinct glyph is recorded once: A, B, C and the space
+    testing.assertEqual(len($pg.glyphUses), 4);
+}
+
+# renderImageWith renders a page drawing a 2x2 image whose `field` was set to
+# `v` after imageFrom built it.
+func renderImageWith(field as string, v as string) {
+    def img as Image init imageFrom("Logo", images.create(2, 2, images.rgb(1, 2, 3)));
+    if ($field == "name") {
+        $img.name = $v;
+    }
+    if ($field == "colorSpace") {
+        $img.colorSpace = $v;
+    }
+    if ($field == "filter") {
+        $img.filter = $v;
+    }
+    if ($field == "decode") {
+        $img.decode = $v;
+    }
+    def pg as Page init drawImage(page(100, 100), $img, 0, 0, 10, 10);
+    render(addImage(addPage(document(), $pg), $img));
+}
+func renderPageFont(name as string) {
+    def pg as Page init page(100, 100);
+    $pg.fonts = [$name];
+    render(addPage(document(), $pg));
+}
+func renderEmbeddedNamed(name as string) {
+    def lf as LoadedFont init loadFont("Body", ttfBytes());
+    $lf.name = $name;
+    render(addFont(addPage(document(), page(100, 100)), $lf));
+}
+func renderTwoLogos() {
+    def img as Image init imageFrom("Logo", images.create(2, 2, images.rgb(1, 2, 3)));
+    render(addImages(addPage(document(), page(100, 100)), [$img, $img]));
+}
+# Fields loadImage / loadFont checked could be edited afterwards and were
+# written into the PDF's dictionaries as they were: a name could close the
+# /XObject dictionary and add an /OpenAction running JavaScript.
+func testRenderChecksResourceFields() {
+    def evil as string init "X 1 0 R >> >> /OpenAction << /S /JavaScript /JS (app.alert(1)) >>" +
+        " /Y << /Z";
+    testing.assertThrowsArgs("renderImageWith", ["name", $evil], "pdf");
+    testing.assertThrowsArgs(
+        "renderImageWith",
+        ["colorSpace", "/DeviceRGB /OpenAction 9 0 R"],
+        "pdf");
+    testing.assertThrowsArgs(
+        "renderImageWith",
+        ["colorSpace", "[/Indexed /DeviceRGB 0 <00>]"],
+        "pdf");
+    testing.assertThrowsArgs("renderImageWith", ["filter", "FlateDecode /OpenAction 9 0 R"], "pdf");
+    testing.assertThrowsArgs("renderImageWith", ["decode", " /OpenAction 9 0 R"], "pdf");
+    testing.assertThrowsArgs("renderPageFont", ["Helvetica /OpenAction 9 0 R"], "pdf");
+    testing.assertThrowsArgs("renderEmbeddedNamed", ["B >> /OpenAction 9 0 R"], "pdf");
+    testing.assertThrows("renderTwoLogos", "pdf");
+    # the values the builders write still render
+    renderImageWith("colorSpace", "[/Indexed /DeviceRGB 1 <000000ffffff>]");
+    renderImageWith("decode", " /Decode [1 0 1 0 1 0 1 0]");
+    renderImageWith("filter", "DCTDecode");
+}
+
+func loadPngOf(w as int, h as int, colorType as int, bitDepth as int, idat as bytes) {
+    loadImage("P", pngOf($w, $h, $colorType, $bitDepth, [pngChunk("IDAT", $idat)]));
+}
+# A PNG whose image data is embedded without decoding was taken with any bit
+# depth, IDAT bytes that are not zlib or hold the wrong number of rows, and any
+# size, past the pixel cap images.decode holds every other image to.
+func testPngPassthroughIsChecked() {
+    def rows as bytes init compress.pack("zlib", binary.make(4 * (4 * 3 + 1), 0));
+    def img as Image init loadImage("P", pngOf(4, 4, 2, 8, [pngChunk("IDAT", $rows)]));
+    testing.assertEqual($img.width, 4);
+    testing.assertThrowsArgs("loadPngOf", [4, 4, 2, 3, $rows], "pdf");
+    testing.assertThrowsArgs("loadPngOf", [4, 4, 3, 16, $rows], "pdf");
+    testing.assertThrowsArgs(
+        "loadPngOf",
+        [4, 4, 2, 8, encoding.encode("utf-8", "not zlib")],
+        "pdf");
+    testing.assertThrowsArgs(
+        "loadPngOf",
+        [4, 4, 2, 8, compress.pack("zlib", binary.make(10, 0))],
+        "pdf");
+    testing.assertThrowsArgs("loadPngOf", [4, 5, 2, 8, $rows], "pdf");
+    testing.assertThrowsArgs("loadPngOf", [40000, 40000, 2, 8, $rows], "limit");
+}
+
+# Text holding `(`, `)`, `\` or a character outside ASCII was escaped one byte
+# at a time in the interpreter (0.9 s for this 500 KB line); it is escaped with
+# whole-string replaces, to the same bytes.
+func testEscapeStringIsFast() {
+    testing.assertEqual(escapeString("a(b)\\c é\r\n\t€"), "a\\(b\\)\\\\c \\351\\r\\n\\011\\200");
+    def s as string init strings.replicate("Row (1) on page \\2 café ", 20000);
+    def t0 as time.Time init time.now();
+    def pg as Page init text(page(10, 10), 1, 1, "Helvetica", 9, $s);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 300);
+    testing.assertContains($pg.content, "(Row \\(1\\) on page \\\\2 caf\\351 Row");
 }

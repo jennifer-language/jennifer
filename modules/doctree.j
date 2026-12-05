@@ -890,13 +890,6 @@ export func fromJson(s as string) as Node {
 
 # --- HTML helpers shared by the node renderer ----------------------
 
-# wrapEl wraps text in a simple element (`html.text` escapes the content).
-func wrapEl(tag as string, text as string) {
-    def kids as list of html.Node init [];
-    $kids[] = html.text($text);
-    return html.element($tag, [], $kids);
-}
-
 # safeHref returns url when it is safe in an href or src - http / https / mailto
 # or a scheme-less reference - and "#" otherwise (javascript:, data:, ...). The
 # allowlist is html.safeUrl's, so the policy has one home.
@@ -1002,14 +995,6 @@ func imageNode(alt as string, url as string, title as string, extra as list of h
     }
     def noKids as list of html.Node init [];
     return html.element("img", $attrs, $noKids);
-}
-
-# alignOf returns the alignment for column `i`, or "none" past the list end.
-func alignOf(aligns as list of string, i as int) {
-    if ($i < len($aligns)) {
-        return $aligns[$i];
-    }
-    return "none";
 }
 
 # --- shared tree helpers (block kinds, attributes, lists, tables) ----
@@ -3556,6 +3541,33 @@ func lineH(size as int) {
     return ($size * 7) // 5;
 }
 
+# checkPdfOptions rejects page geometry no layout can use: a non-positive body
+# size, negative spacing, or a text area (inside the margins) narrower or lower
+# than MIN_PDF_COLUMN or lower than one body line.
+func checkPdfOptions(opts as PdfOptions) {
+    if ($opts.bodySize < 1) {
+        treeFail("doctree: PdfOptions.bodySize must be at least 1, got " +
+            convert.toString($opts.bodySize));
+    }
+    if ($opts.margin < 0) {
+        treeFail("doctree: PdfOptions.margin must not be negative, got " +
+            convert.toString($opts.margin));
+    }
+    if ($opts.tablePad < 0) {
+        treeFail("doctree: PdfOptions.tablePad must not be negative, got " +
+            convert.toString($opts.tablePad));
+    }
+    def w as int init $opts.pageWidth - 2 * $opts.margin;
+    def h as int init usableHeight($opts);
+    if ($w < MIN_PDF_COLUMN or $h < MIN_PDF_COLUMN or $h < lineH($opts.bodySize)) {
+        treeFail("doctree: PdfOptions page " + convert.toString($opts.pageWidth) + "x" +
+            convert.toString($opts.pageHeight) + " with margin " +
+            convert.toString($opts.margin) + " leaves a " + convert.toString($w) + "x" +
+            convert.toString($h) + "pt text area; it needs at least " +
+            convert.toString(MIN_PDF_COLUMN) + "pt each way and one body line");
+    }
+}
+
 # blockGap is the vertical space left after each block.
 func blockGap(opts as PdfOptions) {
     return ($opts.bodySize * 3) // 5;
@@ -5002,15 +5014,18 @@ func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
  * @param doc {Node} the document root node from `parse` (or any block)
  * @param opts {PdfOptions} the page geometry and fonts
  * @return {PdfResult} the laid-out document and the characters it could not draw
- * @throws {Error} kind "doctree": two images or two different faces under one
- *   resource name, a face without a name or named like a standard-14 font, a
- *   heading whose level is not 1-6
+ * @throws {Error} kind "doctree": a `bodySize` under 1, a negative `margin` or
+ *   `tablePad`, a page whose area inside the margins is under 72pt in width or
+ *   height or lower than one body line, two images or two different faces
+ *   under one resource name, a face without a name or named like a standard-14
+ *   font, a heading whose level is not 1-6
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000, nesting that leaves the text column under 72pt, a table too wide
  *   for the page, a table row taller than a page, a table whose grid needs
  *   more than 50,000 empty cells
  */
 export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
+    checkPdfOptions($opts);
     checkRender($doc, 1, MAX_JSON_NODES);
     # A light placement lookup (each image with its byte fields stripped) is
     # threaded through the layout: `drawImage` needs only the resource name, and

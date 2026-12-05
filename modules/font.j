@@ -1126,6 +1126,12 @@ func decodeGlyphB(f as Font, gid as int, depth as int, budget as int) {
             budget: $budget
         };
     }
+    if ($rng[1] - $rng[0] < 10) {
+        throw Error{
+            kind: "font",
+            message: "font.glyph: glyph " + convert.toString($gid) + " is shorter than its header"
+        };
+    }
     def g as int init $f.glyf + $rng[0];
     def numContours as int init sshort($f.data, $g);
     def xMin as int init sshort($f.data, $g + 2);
@@ -1149,7 +1155,7 @@ func decodeGlyphB(f as Font, gid as int, depth as int, budget as int) {
             budget: $cr.budget
         };
     }
-    def cs as list of Contour init simpleGlyph($f.data, $g + 10, $numContours);
+    def cs as list of Contour init simpleGlyph($f.data, $g + 10, $numContours, $f.glyf + $rng[1]);
     return DecodeResult{
         glyph: Glyph{
             advance: $adv,
@@ -1164,12 +1170,20 @@ func decodeGlyphB(f as Font, gid as int, depth as int, budget as int) {
 }
 
 # simpleGlyph decodes a simple glyph's contours starting at `p` (just past the
-# 10-byte glyph header).
-func simpleGlyph(b as bytes, p as int, numContours as int) {
+# 10-byte glyph header). `end` is the glyph's end offset from loca: no read may
+# pass it (the bytes after it belong to the next glyph).
+func simpleGlyph(b as bytes, p as int, numContours as int, end as int) {
+    if ($p + $numContours * 2 + 2 > $end) {
+        throwOverrun();
+    }
     def ends as list of int init [];
     def pos as int init $p;
     for (def i in 0..$numContours) {
-        $ends[] = ushort($b, $pos);
+        def e as int init ushort($b, $pos);
+        if ($i > 0 and $e <= $ends[$i - 1]) {
+            throw Error{kind: "font", message: "font.glyph: contour end points do not increase"};
+        }
+        $ends[] = $e;
         $pos = $pos + 2;
     }
     def numPoints as int init 0;
@@ -1185,10 +1199,16 @@ func simpleGlyph(b as bytes, p as int, numContours as int) {
         if (len($flags) >= $numPoints) {
             break;
         }
+        if ($pos >= $end) {
+            throwOverrun();
+        }
         def fl as int init $b[$pos];
         $pos = $pos + 1;
         $flags[] = $fl;
         if (($fl & 8) != 0) {
+            if ($pos >= $end) {
+                throwOverrun();
+            }
             def rep as int init $b[$pos];
             $pos = $pos + 1;
             for (def r in 0..$rep) {
@@ -1198,6 +1218,23 @@ func simpleGlyph(b as bytes, p as int, numContours as int) {
             }
         }
     } until (false);
+    # The coordinate bytes the flags call for must fit before `end`.
+    def need as int init 0;
+    for (def fl in $flags) {
+        if (($fl & 2) != 0) {
+            $need = $need + 1;
+        } elseif (($fl & 16) == 0) {
+            $need = $need + 2;
+        }
+        if (($fl & 4) != 0) {
+            $need = $need + 1;
+        } elseif (($fl & 32) == 0) {
+            $need = $need + 2;
+        }
+    }
+    if ($pos + $need > $end) {
+        throwOverrun();
+    }
     # x coordinates (delta-encoded)
     def xs as list of int init [];
     def x as int init 0;
@@ -1246,6 +1283,10 @@ func simpleGlyph(b as bytes, p as int, numContours as int) {
         $startPt = $ends[$c] + 1;
     }
     return $out;
+}
+
+func throwOverrun() {
+    throw Error{kind: "font", message: "font.glyph: a simple glyph runs past its loca range"};
 }
 
 # Composite component flags.

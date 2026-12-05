@@ -1080,3 +1080,66 @@ func testToSqlQuotesNames() {
         $sql,
         "CREATE TABLE \"x\"\"; DROP TABLE y; --\" (\n  \"a\"\"b\" BIGINT NOT NULL\n);");
 }
+
+# A failed write is kind "flatdb", as documented, not the "runtime" of the
+# underlying fs call.
+func saveAsMissingDir() {
+    saveAs(openString('{}'), "/no/such/flatdb/dir/x.json");
+}
+func saveMissingDir() {
+    save(DB{path: "/no/such/flatdb/dir/y.json", data: json.map(), version: ""});
+}
+func testWriteFailureIsFlatdb() {
+    testing.assertThrows("saveAsMissingDir", "flatdb");
+    testing.assertThrows("saveMissingDir", "flatdb");
+}
+
+# Invalid UTF-8 is kind "fs" whether or not a size cap bounds the read.
+func openBadUtf8Capped() {
+    def o as Options;
+    $o.maxBytes = 100;
+    openWith(os.tempDir() + "/flatdb_badutf8_overlay.json", $o);
+}
+func openBadUtf8Whole() {
+    open(os.tempDir() + "/flatdb_badutf8_overlay.json");
+}
+func testInvalidUtf8KindIndependentOfCap() {
+    def p as string init os.tempDir() + "/flatdb_badutf8_overlay.json";
+    def b as bytes init encoding.encode("utf-8", "\{\"a\": \"x\"\}");
+    $b[7] = 255;
+    def f as fs.File init fs.open($p, "write");
+    fs.writeBytes($f, $b);
+    fs.close($f);
+    testing.assertThrows("openBadUtf8Capped", "fs");
+    testing.assertThrows("openBadUtf8Whole", "fs");
+    fs.remove($p);
+}
+
+# Only JSON whitespace counts as an empty store: a text of U+00A0 is not JSON.
+func openNbsp() {
+    openString("  ");
+}
+func testNonJsonWhitespaceIsNotEmpty() {
+    testing.assertThrows("openNbsp", "json");
+    testing.assertEqual(length(openString(" \t\r\n"), ""), 0);
+}
+
+# toSqlCols times a dump of one row of n columns, in milliseconds.
+func toSqlCols(n as int) as int {
+    def parts as list of string init [];
+    for (def i in 0..$n) {
+        $parts[] = "\"c{$i}\": {$i}";
+    }
+    def db as DB init openString("\{\"t\": [\{" + strings.join($parts, ",") + "\}]\}");
+    def t0 as time.Time init time.now();
+    toSql($db, [SqlTable{pointer: "/t", name: "t", key: ""}], "ansi");
+    return time.milliseconds(time.sub(time.now(), $t0));
+}
+
+# The column case-collision check is one lookup per column: ten times the
+# columns cost about ten times the time, not a hundred.
+func testToSqlManyColumnsLinear() {
+    def small as int init toSqlCols(500);
+    def big as int init toSqlCols(5000);
+    testing.assertTrue($big < 40 * ($small + 5));
+}

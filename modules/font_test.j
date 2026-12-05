@@ -655,3 +655,28 @@ func testStrictCharstrings() {
     testing.assertThrowsArgs("pathOf", [FIXTURE_CS_NO_ENDCHAR, 66], "font");
     testing.assertThrowsArgs("pathOf", [FIXTURE_CS_SEAC, 66], "font");
 }
+
+# locaShortened returns the fixture with glyph A's (gid 1) loca end pulled in
+# by two bytes: A's 23 bytes of outline no longer fit its 22-byte range.
+func locaShortened() {
+    def b as bytes init encoding.fromText("base64", FIXTURE);
+    for (def i in 0..ushort($b, 4)) {
+        def rec as int init 12 + $i * 16;
+        if (tag($b, $rec) == "loca") {
+            def at as int init ulong($b, $rec + 8) + 4;
+            $b = binary.setUint("be", $b, $at, ushort($b, $at) - 1, 2);
+        }
+    }
+    return $b;
+}
+func glyphOfShortened() {
+    glyph(parse(locaShortened()), 65);
+}
+# A simple glyph read its coordinates from the bytes of the next glyph when its
+# loca range was too short, and accepted contour end points that went back.
+func testSimpleGlyphStaysInLocaRange() {
+    testing.assertThrows("glyphOfShortened", "font");
+    # contour ends 3 then 3: the second contour would be empty
+    def g as bytes init encoding.fromText("hex", "00030003000011111111");
+    testing.assertThrowsArgs("simpleGlyph", [$g, 0, 2, len($g)], "font");
+}
