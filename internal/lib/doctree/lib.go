@@ -48,6 +48,18 @@ type Lib struct {
 	// "datetime" is the form `asDatetime` reads; nil names every datetime node
 	// "datetime".
 	DatetimeType func(n Node) string
+	// IntKeys enables integer map keys (cbor, msgpack): `keyKinds` and
+	// `setIntKey` are registered, and a Jennifer map with int keys converts
+	// to a map with integer keys.
+	IntKeys bool
+	// KeepBytes stores a `bytes` value written with set / insert / append /
+	// list / map as a bytes node (a format with a binary type) instead of a
+	// base64 string, and registers `asBytes`.
+	KeepBytes bool
+	// Throw, when set, rewrites an error a shared builtin returns before it is
+	// raised: a library whose data errors are a struct (cbor.CborError) turns
+	// its own kind into that struct.
+	Throw func(ctx interpreter.BuiltinCtx, err error) error
 }
 
 // nodeType is n's type name as `typeOf` reports it.
@@ -190,15 +202,36 @@ func (l *Lib) toNode(v interpreter.Value, keepBytes bool, depth int) (Node, erro
 		}
 		keys := make([]string, len(v.Map()))
 		elems := make([]Node, len(v.Map()))
+		var ikeys []bool
 		for i, e := range v.Map() {
-			if e.Key.Kind != interpreter.KindString {
+			switch {
+			case e.Key.Kind == interpreter.KindString:
+				keys[i] = e.Key.Str()
+			case e.Key.Kind == interpreter.KindInt && l.IntKeys:
+				if ikeys == nil {
+					ikeys = make([]bool, len(v.Map()))
+				}
+				keys[i], ikeys[i] = strconv.FormatInt(e.Key.Int(), 10), true
+			case l.IntKeys:
+				return Node{}, fmt.Errorf("map key must be string or int, got %s", e.Key.Kind)
+			default:
 				return Node{}, fmt.Errorf("map key must be string, got %s", e.Key.Kind)
 			}
 			n, err := l.toNode(e.Value, keepBytes, depth+1)
 			if err != nil {
 				return Node{}, err
 			}
-			keys[i], elems[i] = e.Key.Str(), n
+			elems[i] = n
+		}
+		if ikeys != nil {
+			seen := make(map[string]bool, len(keys))
+			for _, k := range keys {
+				if seen[k] {
+					return Node{}, fmt.Errorf("map holds both the integer key %s and the string key %q", k, k)
+				}
+				seen[k] = true
+			}
+			return MapIntKeys(keys, ikeys, elems), nil
 		}
 		return Map(keys, elems), nil
 	case interpreter.KindStruct:
@@ -315,7 +348,7 @@ func (l *Lib) Install(in *interpreter.Interpreter) {
 // scalars and strings, sharing nothing with the document (M30.6): a binding
 // site stores it without a copy. TestOwnedResults covers each.
 var ownedResults = map[string]bool{
-	"keys": true, "asInts": true, "asFloats": true, "asStrings": true, "asDatetime": true,
+	"keys": true, "keyKinds": true, "asBytes": true, "asInts": true, "asFloats": true, "asStrings": true, "asDatetime": true,
 }
 
 // accessor is one shared builtin before it is bound to its qualified name.
@@ -338,6 +371,12 @@ func (l *Lib) surface() []accessor {
 	if l.TimeNode != nil {
 		out = append(out, accessor{"isDatetime", l.isDatetime}, accessor{"asDatetime", l.asDatetime})
 	}
+	if l.KeepBytes {
+		out = append(out, accessor{"asBytes", l.asBytes})
+	}
+	if l.IntKeys {
+		out = append(out, accessor{"keyKinds", l.keyKinds}, accessor{"setIntKey", l.setIntKey})
+	}
 	return append(out,
 		accessor{"list", l.list}, accessor{"map", l.mapFn}, accessor{"set", l.set},
 		accessor{"insert", l.insert}, accessor{"append", l.appendFn},
@@ -346,8 +385,12 @@ func (l *Lib) surface() []accessor {
 
 func (l *Lib) builtin(name string, fn func(string, []interpreter.Value) (interpreter.Value, error)) interpreter.Builtin {
 	fnName := l.Name + "." + name
-	return func(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
-		return fn(fnName, args)
+	return func(ctx interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
+		v, err := fn(fnName, args)
+		if err != nil && l.Throw != nil {
+			return v, l.Throw(ctx, err)
+		}
+		return v, err
 	}
 }
 
@@ -664,6 +707,11 @@ func (l *Lib) asKind(fnName string, args []interpreter.Value, k Kind, what strin
 	return n.ScalarValue(), nil
 }
 
+// asBytes reads a bytes node (a format's binary string) as `bytes`.
+func (l *Lib) asBytes(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+	return l.asKind(fnName, args, KindBytes, "bytes")
+}
+
 func (l *Lib) isNull(fnName string, args []interpreter.Value) (interpreter.Value, error) {
 	n, err := l.nodeAt(fnName, args)
 	if err != nil {
@@ -742,7 +790,7 @@ func (l *Lib) construct(fnName string, args []interpreter.Value, kind interprete
 	if args[0].Kind != kind {
 		return interpreter.Null(), fmt.Errorf("%s: initial value must be a %s, got %s", fnName, what, args[0].Kind)
 	}
-	n, err := l.ToNode(args[0], false)
+	n, err := l.ToNode(args[0], l.KeepBytes)
 	if err != nil {
 		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
 	}
@@ -898,11 +946,66 @@ func (l *Lib) writeArgs(fnName string, args []interpreter.Value) (Node, []string
 	if err != nil {
 		return Node{}, nil, Node{}, err
 	}
-	raw, err := l.ToNode(args[2], false)
+	raw, err := l.ToNode(args[2], l.KeepBytes)
 	if err != nil {
 		return Node{}, nil, Node{}, fmt.Errorf("%s: %w", fnName, err)
 	}
 	return n, tokens, raw, nil
+}
+
+// keyKinds lists the addressed map's key kinds, in document order: "int" for
+// an integer key, "string" for a text key.
+func (l *Lib) keyKinds(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+	n, err := l.nodeAt(fnName, args)
+	if err != nil {
+		return interpreter.Null(), err
+	}
+	if n.k != KindMap {
+		return interpreter.Null(), fmt.Errorf("%s: expected a map, got a %s", fnName, l.nodeType(n))
+	}
+	out := make([]interpreter.Value, n.Len())
+	for i := range out {
+		kind := "string"
+		if n.IntKey(i) {
+			kind = "int"
+		}
+		out[i] = interpreter.StringVal(kind)
+	}
+	return interpreter.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+}
+
+// setIntKey upserts an integer-keyed member of the map the pointer addresses:
+// setIntKey(v, ptr, key, value).
+func (l *Lib) setIntKey(fnName string, args []interpreter.Value) (interpreter.Value, error) {
+	if len(args) != 4 {
+		return interpreter.Null(), fmt.Errorf("%s expects 4 arguments (%s, pointer, key, value), got %d", fnName, l.TypeName(), len(args))
+	}
+	n, err := l.Take(fnName, args[0])
+	if err != nil {
+		return interpreter.Null(), err
+	}
+	tokens, err := pointerArg(fnName, args[1])
+	if err != nil {
+		return interpreter.Null(), err
+	}
+	if args[2].Kind != interpreter.KindInt {
+		return interpreter.Null(), fmt.Errorf("%s: key must be int, got %s", fnName, args[2].Kind)
+	}
+	raw, err := l.ToNode(args[3], l.KeepBytes)
+	if err != nil {
+		return interpreter.Null(), fmt.Errorf("%s: %w", fnName, err)
+	}
+	if err := CheckDepth(fnName, len(tokens)+1, raw); err != nil {
+		return interpreter.Null(), err
+	}
+	out, err := SetIntKey(fnName, n, tokens, args[2].Int(), raw)
+	if err != nil {
+		return interpreter.Null(), err
+	}
+	if err := CheckSize(fnName, out); err != nil {
+		return interpreter.Null(), err
+	}
+	return l.Wrap(out), nil
 }
 
 // pointerArg validates a string pointer argument and parses it to tokens.

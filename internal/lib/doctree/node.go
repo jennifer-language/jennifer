@@ -73,8 +73,13 @@ type Node struct {
 // Containers are never mutated once their node is handed out (see Builder);
 // the one exception is growth past the end, described at tail.
 type container struct {
-	elems  []Node
-	keys   []string
+	elems []Node
+	keys  []string
+	// ikeys, when set, is parallel to keys: true where the member's key is an
+	// integer (kept as its decimal text in keys). Only the cbor and msgpack
+	// decoders and their setIntKey allocate it; nil means every key is a
+	// string, so json / toml / yaml trees never carry one.
+	ikeys  []bool
 	order  []uint32
 	height uint32
 	// size is the node count of the expanded tree (this container, every
@@ -257,6 +262,25 @@ func Map(keys []string, elems []Node) Node {
 	return Node{k: KindMap, c: newContainer(elems, keys, buildOrder(keys))}
 }
 
+// MapIntKeys builds a map like Map whose members' key kinds are given by
+// intKey (parallel to keys, true for an integer key held as its decimal text;
+// nil when every key is a string). The keys must be distinct as text: a map
+// cannot hold both the integer 1 and the string "1".
+func MapIntKeys(keys []string, intKey []bool, elems []Node) Node {
+	c := newContainer(elems, keys, buildOrder(keys))
+	for _, ik := range intKey {
+		if ik {
+			c.ikeys = intKey
+			break
+		}
+	}
+	return Node{k: KindMap, c: c}
+}
+
+// IntKey reports whether a map's i-th key is an integer (its text is the
+// decimal digits).
+func (n Node) IntKey(i int) bool { return n.c.ikeys != nil && n.c.ikeys[i] }
+
 // buildOrder returns the sorted-by-key index for a large key set, or nil.
 func buildOrder(keys []string) []uint32 {
 	if len(keys) <= indexThreshold {
@@ -415,7 +439,7 @@ func (n Node) Equal(o Node) bool {
 		}
 		for i, k := range n.c.keys {
 			j := o.Find(k)
-			if j < 0 || !n.c.elems[i].Equal(o.c.elems[j]) {
+			if j < 0 || n.IntKey(i) != o.IntKey(j) || !n.c.elems[i].Equal(o.c.elems[j]) {
 				return false
 			}
 		}

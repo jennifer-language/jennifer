@@ -1,0 +1,8 @@
+request:  940001a96e76696d5f6576616c91a531202b2032
+response: [1, 1, null, 3]
+error:    true, result 3
+record:   {"name": "sensor", "raw": h'01ff', 1: 300, "at": timestamp("2013-03-21T20:04:00Z"), "scale": 0.5}
+wire:     85a46e616d65a673656e736f72a3726177c40201ff01cd012ca26174d6ff514b67b0a57363616c65ca3f000000
+kinds:    ["string", "string", "int", "string", "string"]
+same:     true
+error:    msgpack at offset 2

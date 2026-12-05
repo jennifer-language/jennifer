@@ -17,19 +17,22 @@ import (
 func TestOwnedResults(t *testing.T) {
 	lib := &Lib{Name: "t", TimeNode: testLib.TimeNode, AsTime: func(n Node) (stdtime.Time, error) {
 		return stdtime.Parse(stdtime.RFC3339Nano, n.Str())
-	}}
-	doc := lib.Wrap(Map(
-		[]string{"names", "nums", "when"},
+	}, IntKeys: true, KeepBytes: true}
+	doc := lib.Wrap(MapIntKeys(
+		[]string{"names", "nums", "when", "1"},
+		[]bool{false, false, false, true},
 		[]Node{
 			List([]Node{String("a"), String("b")}),
 			List([]Node{Int(1), Int(2)}),
 			Datetime("2026-12-02T10:00:00Z", 7),
+			Bytes([]byte{1, 2}),
 		}))
 	cases := []struct {
 		name, ptr string
 	}{
 		{"keys", ""}, {"asStrings", "/names"}, {"asInts", "/nums"},
 		{"asFloats", "/nums"}, {"asDatetime", "/when"},
+		{"keyKinds", ""}, {"asBytes", "/1"},
 	}
 	for _, c := range cases {
 		if !ownedResults[c.name] {
@@ -53,6 +56,10 @@ func TestOwnedResults(t *testing.T) {
 		case interpreter.KindStruct:
 			for k := range first.Fields() {
 				first.Fields()[k].Value = interpreter.IntVal(-1)
+			}
+		case interpreter.KindBytes:
+			for k := range first.Bytes() {
+				first.Bytes()[k] = 0xff
 			}
 		default:
 			t.Fatalf("%s: unexpected result kind %v", c.name, first.Kind)

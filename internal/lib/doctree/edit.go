@@ -16,6 +16,7 @@ package doctree
 import (
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 	"sync/atomic"
 
@@ -162,14 +163,26 @@ func mapReplaceAt(m Node, i int, val Node) Node {
 	copy(elems, m.c.elems)
 	elems[i] = val
 	h, size := measureReplace(m.c, elems, &m.c.elems[i], &val)
-	return Node{k: KindMap, c: &container{elems: elems, keys: m.c.keys, order: m.c.order, height: h, size: size}}
+	return Node{k: KindMap, c: &container{elems: elems, keys: m.c.keys, ikeys: m.c.ikeys, order: m.c.order, height: h, size: size}}
 }
 
 // mapAdd returns m with a new member key: val appended (key must be absent).
 // The sorted index gains the new member by insertion (O(n)) rather than a
 // re-sort.
 func mapAdd(m Node, key string, val Node) Node {
+	return mapAddKind(m, key, false, val)
+}
+
+// mapAddKind is mapAdd with the new key's kind: intKey for an integer key
+// held as its decimal text.
+func mapAddKind(m Node, key string, intKey bool, val Node) Node {
 	n := m.Len()
+	var ikeys []bool
+	if m.c.ikeys != nil || intKey {
+		ikeys = make([]bool, n+1)
+		copy(ikeys, m.c.ikeys)
+		ikeys[n] = intKey
+	}
 	keys := make([]string, n+1)
 	copy(keys, m.c.keys)
 	keys[n] = key
@@ -189,7 +202,7 @@ func mapAdd(m Node, key string, val Node) Node {
 		order = append(order, m.c.order[at:]...)
 	}
 	h, size := measureReplace(m.c, elems, nil, &val)
-	return Node{k: KindMap, c: &container{elems: elems, keys: keys, order: order, height: h, size: size}}
+	return Node{k: KindMap, c: &container{elems: elems, keys: keys, ikeys: ikeys, order: order, height: h, size: size}}
 }
 
 // mapSet upserts key: val.
@@ -209,6 +222,12 @@ func mapRemoveAt(m Node, i int) Node {
 	elems := make([]Node, 0, n-1)
 	elems = append(elems, m.c.elems[:i]...)
 	elems = append(elems, m.c.elems[i+1:]...)
+	var ikeys []bool
+	if m.c.ikeys != nil {
+		ikeys = make([]bool, 0, n-1)
+		ikeys = append(ikeys, m.c.ikeys[:i]...)
+		ikeys = append(ikeys, m.c.ikeys[i+1:]...)
+	}
 	var order []uint32
 	if m.c.order != nil && n-1 > indexThreshold {
 		order = make([]uint32, 0, n-1)
@@ -223,7 +242,7 @@ func mapRemoveAt(m Node, i int) Node {
 		}
 	}
 	h, size := measureReplace(m.c, elems, &m.c.elems[i], nil)
-	return Node{k: KindMap, c: &container{elems: elems, keys: keys, order: order, height: h, size: size}}
+	return Node{k: KindMap, c: &container{elems: elems, keys: keys, ikeys: ikeys, order: order, height: h, size: size}}
 }
 
 func listReplace(l Node, idx int, val Node) Node {
@@ -391,4 +410,59 @@ func Remove(fnName string, n Node, tokens []string) (Node, error) {
 			return Node{}, fmt.Errorf("%s: cannot remove a member of %s", fnName, c.TypeName())
 		}
 	})
+}
+
+// SetIntKey upserts the integer key key: raw in the map tokens addresses
+// (cbor / msgpack). An existing integer key is replaced; a string key with the
+// same text is an error, as a decoded map holding both would be.
+func SetIntKey(fnName string, n Node, tokens []string, key int64, raw Node) (Node, error) {
+	text := strconv.FormatInt(key, 10)
+	return editNode(fnName, n, tokens, func(m Node) (Node, error) {
+		if m.k != KindMap {
+			return Node{}, fmt.Errorf("%s: expected a map, got a %s", fnName, m.TypeName())
+		}
+		if i := m.Find(text); i >= 0 {
+			if !m.IntKey(i) {
+				return Node{}, fmt.Errorf("%s: the map has a string key %q; it cannot also hold the integer key %d", fnName, text, key)
+			}
+			return mapReplaceAt(m, i, raw), nil
+		}
+		return mapAddKind(m, text, true, raw), nil
+	})
+}
+
+// editNode rebuilds the spine from n down to the node tokens addresses and
+// replaces that node with op's result.
+func editNode(fnName string, n Node, tokens []string, op func(Node) (Node, error)) (Node, error) {
+	if len(tokens) == 0 {
+		return op(n)
+	}
+	seg := tokens[0]
+	switch n.k {
+	case KindMap:
+		pos := n.Find(seg)
+		if pos < 0 {
+			return Node{}, fmt.Errorf("%s: no key %q", fnName, seg)
+		}
+		nc, err := editNode(fnName, n.c.elems[pos], tokens[1:], op)
+		if err != nil {
+			return Node{}, err
+		}
+		return mapReplaceAt(n, pos, nc), nil
+	case KindList:
+		idx, ok := ArrayIndex(seg)
+		if !ok {
+			return Node{}, fmt.Errorf("%s: %q is not a valid list index", fnName, seg)
+		}
+		if idx >= n.Len() {
+			return Node{}, fmt.Errorf("%s: list index %d out of range [0, %d)", fnName, idx, n.Len())
+		}
+		nc, err := editNode(fnName, n.c.elems[idx], tokens[1:], op)
+		if err != nil {
+			return Node{}, err
+		}
+		return listReplace(n, idx, nc), nil
+	default:
+		return Node{}, fmt.Errorf("%s: cannot descend into %s at %q", fnName, n.TypeName(), seg)
+	}
 }

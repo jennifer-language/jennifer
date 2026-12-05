@@ -1,0 +1,10 @@
+labels: ["1", "3", "-1", "-2", "-3"] ["int", "int", "int", "int", "int"]
+kty 2, alg -7, crv 1
+x:      65eda5a12577c2bae829437fe338701a10aaa375e1bb5b5de108de439c08551d
+d:      missing
+built:  {3: -7, 1: 2, -1: 1, "kid": h'0a0b'}
+wire:   a4010203262001636b6964420a0b
+same:   true
+floats: 83f93e00fa47c35000fb3ff199999999999a
+time:   0("2013-03-21T20:04:00Z") true
+error:  cbor at offset 4
