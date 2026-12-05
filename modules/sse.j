@@ -46,6 +46,10 @@ def const MAX_EVENT_BYTES as int init 16777216;
 # PIECE_BYTES is the most the stream reads at a time (http.Stream.pieceBytes).
 def const PIECE_BYTES as int init 4096;
 
+# ERROR_BODY_BYTES is the most of a refused response's body read and kept in
+# SseError.body; the rest is left unread, so an endless body cannot fill memory.
+def const ERROR_BODY_BYTES as int init 65536;
+
 def const BOM as bytes init encoding.encode("utf-8", "\uFEFF");
 def const CR as bytes init encoding.encode("utf-8", "\r");
 def const LF as bytes init encoding.encode("utf-8", "\n");
@@ -59,7 +63,7 @@ def const LF as bytes init encoding.encode("utf-8", "\n");
  * @field message {string} what went wrong
  * @field status {int} the response status for a refused response, else 0
  * @field headers {map of string to string} a refused response's headers (lowercased), else {}
- * @field body {string} the body of a non-200 response (read under the `Options` body cap), else ""
+ * @field body {string} the body of a non-200 response, at most its first 64 KiB, else ""
  */
 export def struct SseError {
     kind as string,
@@ -93,6 +97,8 @@ export def struct Event {
  * @field status {int} the response status (200)
  * @field headers {map of string to string} the response headers, keys lowercased
  * @field buffer {bytes} bytes read, parsed up to `offset` (internal)
+ * @field pending {list of bytes} the start of a line not yet ended, in the pieces read (internal)
+ * @field pendingBytes {int} the size of `pending` (internal)
  * @field offset {int} where the unparsed bytes in `buffer` start (internal)
  * @field nextCR {int} the next CR in `buffer` at or after `offset`, `len(buffer)` for none, -1 unknown (internal)
  * @field nextLF {int} the same for LF (internal)
@@ -112,6 +118,8 @@ export def struct Stream {
     status as int,
     headers as map of string to string,
     buffer as bytes,
+    pending as list of bytes,
+    pendingBytes as int,
     offset as int,
     nextCR as int,
     nextLF as int,
@@ -169,6 +177,19 @@ func lineText(b as bytes, start as int, end as int) {
     return "";
 }
 
+# lineOf decodes the line ending at b[end]: its start in `pending` (the
+# pieces read before, `pendingBytes` long) and b[pos..end].
+func lineOf(pending as list of bytes, pendingBytes as int, b as bytes, pos as int, end as int) {
+    if ($pendingBytes + $end - $pos > MAX_EVENT_BYTES) {
+        limitFail("line");
+    }
+    if (len($pending) == 0) {
+        return lineText($b, $pos, $end);
+    }
+    def whole as bytes init binary.concat(binary.join($pending), $b[$pos..$end]);
+    return lineText($whole, 0, len($whole));
+}
+
 # Field is one field line: its name and value.
 def struct Field {
     name as string,
@@ -201,7 +222,9 @@ func eventOf(s as Stream) {
 # scan parses the complete lines in the stream's buffer from `offset` into
 # `ready`, stopping once it holds `max` events (0 = no limit), and moves
 # `offset` past what it parsed. Each byte is looked at once: the next CR and
-# LF positions are kept until passed, and the buffer is not cut per event.
+# LF positions are kept until passed, and the buffer is not cut per event. The
+# start of a line not yet ended moves to `pending`, so a long line is neither
+# copied nor searched again on each read; it is joined once when it ends.
 func scan(stream as Stream, max as int) {
     def s as Stream init $stream;
     def n as int init len($s.buffer);
@@ -241,12 +264,14 @@ func scan(stream as Stream, max as int) {
         }
         if ($end == $n) {
             $s.skipLF = false;
+            $s.pending[] = $s.buffer[$pos..$n];
+            $s.pendingBytes = $s.pendingBytes + $n - $pos;
+            $pos = $n;
             break;
         }
-        if ($end - $pos > MAX_EVENT_BYTES) {
-            limitFail("line");
-        }
-        def line as string init lineText($s.buffer, $pos, $end);
+        def line as string init lineOf($s.pending, $s.pendingBytes, $s.buffer, $pos, $end);
+        $s.pending = [];
+        $s.pendingBytes = 0;
         $pos = $end + 1;
         if ($line == "") {
             # Dispatch (WHATWG "dispatch the event"): the last event ID is set
@@ -278,7 +303,7 @@ func scan(stream as Stream, max as int) {
             limitFail("event data");
         }
     }
-    if ($n - $pos > MAX_EVENT_BYTES) {
+    if ($s.pendingBytes + $n - $pos > MAX_EVENT_BYTES) {
         limitFail("line");
     }
     $s.offset = $pos;
@@ -295,6 +320,8 @@ func feed(stream as Stream) {
     if ($r.done) {
         $s.done = true;
         $s.buffer = $r.data;
+        $s.pending = [];
+        $s.pendingBytes = 0;
         $s.data = [];
         $s.dataBytes = 0;
         $s.eventType = "";
@@ -316,30 +343,67 @@ func isEventStream(headers as map of string to string) {
     return strings.lower(strings.trim($media)) == "text/event-stream";
 }
 
-# errorBody reads the rest of a refused response's body under its cap.
+# ErrorBody is the start of a refused response's body and why the read
+# stopped short ("" when the body ended within ERROR_BODY_BYTES).
+def struct ErrorBody {
+    data as bytes,
+    cut as string
+};
+
+# errorBody reads at most ERROR_BODY_BYTES of a refused response's body. A body
+# longer than that is cut at a UTF-8 character boundary; an error reading it
+# (the body cap, the idle timeout, a cut connection) ends the read too, so the
+# caller still reports the status. Only a cancelled task passes through.
 func errorBody(source as http.Stream) {
     def s as http.Stream init $source;
     def pieces as list of bytes init [];
-    while (true) {
-        def r as http.StreamRead init http.readStream($s);
-        $s = $r.stream;
-        if ($r.done) {
+    def got as int init 0;
+    def cut as string init "";
+    while ($got <= ERROR_BODY_BYTES) {
+        try {
+            def r as http.StreamRead init http.readStream($s);
+            $s = $r.stream;
+            if ($r.done) {
+                break;
+            }
+            $pieces[] = $r.data;
+            $got = $got + len($r.data);
+        } catch (e) {
+            if ($e.kind == "cancelled") {
+                throw $e;
+            }
+            $cut = $e.kind;
             break;
         }
-        $pieces[] = $r.data;
     }
-    return binary.join($pieces);
+    def data as bytes init binary.join($pieces);
+    if (len($data) > ERROR_BODY_BYTES) {
+        def end as int init ERROR_BODY_BYTES;
+        # Back off to the start of a character split by the cut.
+        while ($end > 0 and ($data[$end] & 0xC0) == 0x80) {
+            $end = $end - 1;
+        }
+        $data = $data[..$end];
+        $cut = "truncated";
+    }
+    return ErrorBody{data: $data, cut: $cut};
 }
 
 # refuse closes a response that is not an event stream and throws SseError
-# with its status, headers and (for a non-200) body.
+# with its status, headers and (for a non-200) the start of its body.
 func refuse(source as http.Stream) {
     def body as string init "";
     def message as string init "sse: response is not text/event-stream";
     if ($source.status != 200) {
         $message = "sse: server answered {$source.status}";
+        def eb as ErrorBody init errorBody($source);
+        if ($eb.cut == "truncated") {
+            $message = $message + " (body truncated to {ERROR_BODY_BYTES} bytes)";
+        } elseif ($eb.cut != "") {
+            $message = $message + " (body cut short: {$eb.cut})";
+        }
         try {
-            $body = encoding.decode("utf-8", errorBody($source));
+            $body = encoding.decode("utf-8", $eb.data);
         } catch (e) {
             if ($e.kind != "encoding") {
                 throw $e;
@@ -371,7 +435,9 @@ func refuse(source as http.Stream) {
  * @param body {string} the request body ("" for none)
  * @param options {http.Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
  * @return {Stream} the open stream
- * @throws {SseError} kind "sse" for a status other than 200 (with its status, headers and body) or another Content-Type; errors of `http.openStream` pass through
+ * @throws {SseError} kind "sse" for a status other than 200 (with its status, headers and
+ *   at most the first 64 KiB of its body) or another Content-Type; errors of
+ *   `http.openStream` pass through
  */
 export func open(
     method as string,

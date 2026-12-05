@@ -287,19 +287,19 @@ func testStreamCutAndCaps() {
 
 # refused opens a stream to a server answering `reply` and returns its SseError.
 func refused(reply as string) {
+    return refusedWith([$reply], http.defaultOptions());
+}
+
+# refusedWith is `refused` for a reply written in `frames`, with options `o`.
+func refusedWith(frames as list of string, o as http.Options) {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
     def server as task of string init spawn {
-        return serve($listener, [$reply], 0);
+        return serve($listener, $frames, 0);
     };
     def got as SseError init SseError{kind: "", message: "", status: 0, headers: {}, body: ""};
     try {
-        open(
-            "POST",
-            "http://" + $addr + "/v1/messages",
-            {},
-            '{"stream":true}',
-            http.defaultOptions());
+        open("POST", "http://" + $addr + "/v1/messages", {}, '{"stream":true}', $o);
     } catch (e) {
         $got = $e;
     }
@@ -326,6 +326,69 @@ func testOpenRefusals() {
     testing.assertEqual($b.body, "");
     def c as SseError init refused("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nhi");
     testing.assertEqual($c.kind, "sse");
+}
+
+# A refused response's body is read only up to its first 64 KiB (cut at a
+# character boundary), whatever the body cap, so an endless error body cannot
+# fill memory; the error stays SseError with the status even when reading the
+# body fails.
+func testOpenRefusalBodyBounded() {
+    # Claims 1 GiB, sends 1 MiB of "x" + "é"..., then closes.
+    def head as string init "HTTP/1.1 503 Service Unavailable\r\nContent-Type: text/plain\r\n" +
+        "Content-Length: 1073741824\r\n\r\nx";
+    def frames as list of string init [$head];
+    for (def i in 0..16) {
+        $frames[] = strings.replicate("é", 32768);
+    }
+    def o as http.Options;
+    $o.maxBytes = math.MAX_INT;
+    def a as SseError init refusedWith($frames, $o);
+    testing.assertEqual($a.kind, "sse");
+    testing.assertEqual($a.status, 503);
+    testing.assertEqual($a.message, "sse: server answered 503 (body truncated to 65536 bytes)");
+    # Byte 65536 is the second byte of an "é": the cut backs off before it.
+    testing.assertEqual(len(encoding.encode("utf-8", $a.body)), 65535);
+    testing.assertEqual($a.body, "x" + strings.replicate("é", 32767));
+    testing.assertEqual($a.headers["content-type"], "text/plain");
+    # Past a small body cap, whether the body is ended by closing or declares a
+    # Content-Length over the cap: still SseError, the status kept.
+    $frames[0] = "HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\n\r\nx";
+    def small as http.Options;
+    $small.maxBytes = 1000;
+    def b as SseError init refusedWith($frames, $small);
+    testing.assertEqual($b.kind, "sse");
+    testing.assertEqual($b.status, 503);
+    testing.assertEqual($b.message, "sse: server answered 503 (body cut short: limit)");
+    $frames[0] = "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 5000\r\n\r\nx";
+    def c as SseError init refusedWith($frames, $small);
+    testing.assertEqual($c.kind, "sse");
+    testing.assertEqual($c.status, 503);
+    testing.assertEqual($c.message, "sse: server answered 503 (body cut short: limit)");
+}
+
+# timedRun is how long `run` takes, in milliseconds; it must read `want` events.
+func timedRun(frames as list of string, want as int) {
+    def o as http.Options;
+    $o.maxBytes = math.MAX_INT;
+    def t0 as time.Time init time.now();
+    def r as Run init run($frames, 0, $o);
+    def took as int init time.milliseconds(time.sub(time.now(), $t0));
+    testing.assertEqual($r.kind, "");
+    testing.assertEqual(len($r.events), $want);
+    return $took;
+}
+
+# A long line costs what the same bytes in short lines do: the unfinished line
+# is neither copied nor searched again on each read (an 8 MiB line took about
+# 25 times as long before).
+func testStreamLongLineLinear() {
+    def size as int init 8388608;
+    def longText as string init "data: " + strings.replicate("x", $size) + "\n\n";
+    def line as string init "data: " + strings.replicate("x", 1016) + "\n";
+    def shortText as string init strings.replicate($line, $size // 1024) + "\n";
+    def long as int init timedRun([SSE_HEAD + chunk($longText) + "0\r\n\r\n"], 1);
+    def short as int init timedRun([SSE_HEAD + chunk($shortText) + "0\r\n\r\n"], 1);
+    testing.assertTrue($long < 4 * $short + 1500);
 }
 
 # Closing a stream from another task ends a `next` blocked on it ("closed").
