@@ -9,16 +9,17 @@ package cryptolib
 //
 //	encrypt / decrypt          authenticated encryption   "aes-gcm", "chacha20-poly1305", "xchacha20-poly1305"
 //	blockEncrypt / Decrypt     block modes, no MAC        "aes-ecb-nopad" ...
-//	sign / verify              signatures                 "ed25519", "rsa-pkcs1-sha256", "rsa-pss-sha256", "ecdsa-sha256" ...
-//	keypair / publicKey        keys                       "ed25519", "x25519", "mlkem768", "rsa2048", "p256" ...
+//	sign / verify              signatures                 "ed25519", "mldsa65", "rsa-pkcs1-sha256", "rsa-pss-sha256", "ecdsa-sha256" ...
+//	keypair / publicKey        keys                       "ed25519", "x25519", "mlkem768", "mlkem768x25519", "mldsa65", "rsa2048", "p256" ...
 //	agree                      key agreement              "x25519"
-//	encapsulate / decapsulate  KEM                        "mlkem768"
-//	wrap / unwrap              encrypt to a public key    "rsa-oaep-sha1", "rsa-oaep-sha256", "nacl-sealedbox"
+//	encapsulate / decapsulate  KEM                        "mlkem768", "mlkem1024"
+//	wrap / unwrap              encrypt to a public key    "rsa-oaep-sha1", "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"
 //
 // AES, Ed25519 and X25519 run on both binaries and live here. RSA, ECDSA and
-// RSA-OAEP (crypto/x509) and ML-KEM (crypto/mlkem) are off the TinyGo build: the
-// helpers they call are in the *_std.go files, and the *_tiny.go files stub them
-// with an error naming the algorithm.
+// RSA-OAEP (crypto/x509) and the post-quantum algorithms (crypto/mlkem,
+// crypto/hpke, crypto/mldsa) are off the TinyGo build: the helpers they call
+// are in the *_std.go files, and the *_tiny.go files stub them with an error
+// naming the algorithm.
 
 import (
 	"bytes"
@@ -40,11 +41,11 @@ import (
 var (
 	aeadAlgos    = []string{"aes-gcm", "chacha20-poly1305", "xchacha20-poly1305"}
 	blockAlgos   = []string{"aes-ecb-nopad", "aes-ecb-pkcs7", "aes-cbc-nopad", "aes-cbc-pkcs7", "aes-ctr", "aes-cfb", "rc4"}
-	signAlgos    = []string{"ed25519", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"}
-	keypairAlgos = []string{"ed25519", "x25519", "mlkem768", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"}
+	signAlgos    = []string{"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"}
+	keypairAlgos = []string{"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"}
 	agreeAlgos   = []string{"x25519"}
-	kemAlgos     = []string{"mlkem768"}
-	wrapAlgos    = []string{"rsa-oaep-sha1", "rsa-oaep-sha256", "nacl-sealedbox"}
+	kemAlgos     = []string{"mlkem768", "mlkem1024"}
+	wrapAlgos    = []string{"rsa-oaep-sha1", "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"}
 )
 
 // weakAlgos are the names offered only for interop with a protocol or format
@@ -383,6 +384,8 @@ func signFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 			return interpreter.Null(), perr
 		}
 		sig = ed25519.Sign(priv, msg)
+	case "mldsa44", "mldsa65", "mldsa87":
+		sig, err = mldsaSign("sign", algo, msg, key)
 	case "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512":
 		sig, err = ecdsaSign("sign", algo, strings.TrimPrefix(algo, "ecdsa-"), msg, key)
 	default:
@@ -413,6 +416,8 @@ func verifyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 			return interpreter.Null(), fmt.Errorf("crypto.verify: an ed25519 public key is %d raw bytes, got %d", ed25519.PublicKeySize, len(key))
 		}
 		ok = len(sig) == ed25519.SignatureSize && ed25519.Verify(ed25519.PublicKey(key), msg, sig)
+	case "mldsa44", "mldsa65", "mldsa87":
+		ok, err = mldsaVerify("verify", algo, msg, sig, key)
 	case "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512":
 		ok, err = ecdsaVerify("verify", algo, strings.TrimPrefix(algo, "ecdsa-"), msg, sig, key)
 	default:
@@ -452,8 +457,8 @@ func keypairVal(pub, priv []byte) interpreter.Value {
 }
 
 // keypairFn implements crypto.keypair(algo) -> crypto.Keypair{public, private}.
-// Raw bytes for ed25519 / x25519 / mlkem768; PEM for RSA and EC (private
-// PKCS#8 / SEC1, public PKIX).
+// Raw bytes for ed25519 / x25519 and the post-quantum algorithms; PEM for RSA
+// and EC (private PKCS#8 / SEC1, public PKIX).
 func keypairFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	algo, err := opArgs("keypair", "(algo)", args, 1, -1)
 	if err != nil {
@@ -473,8 +478,12 @@ func keypairFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.
 			return interpreter.Null(), fmt.Errorf("crypto.keypair: %v", gerr)
 		}
 		pub, priv = k.PublicKey().Bytes(), k.Bytes()
-	case "mlkem768":
-		pub, priv, err = mlkemKeypair("keypair")
+	case "mlkem768", "mlkem1024":
+		pub, priv, err = mlkemKeypair("keypair", algo)
+	case "mlkem768x25519":
+		pub, priv, err = hybridKeypair("keypair")
+	case "mldsa44", "mldsa65", "mldsa87":
+		pub, priv, err = mldsaKeypair("keypair", algo)
 	case "rsa2048", "rsa3072", "rsa4096":
 		pub, priv, err = rsaKeypair("keypair", algo, rsaBits(algo))
 	case "p256", "p384", "p521":
@@ -520,8 +529,12 @@ func publicKeyFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interprete
 			return interpreter.Null(), perr
 		}
 		pub = priv.PublicKey().Bytes()
-	case "mlkem768":
-		pub, err = mlkemPublic("publicKey", key)
+	case "mlkem768", "mlkem1024":
+		pub, err = mlkemPublic("publicKey", algo, key)
+	case "mlkem768x25519":
+		pub, err = hybridPublic("publicKey", key)
+	case "mldsa44", "mldsa65", "mldsa87":
+		pub, err = mldsaPublic("publicKey", algo, key)
 	case "rsa2048", "rsa3072", "rsa4096":
 		pub, err = rsaPublicPEM("publicKey", algo, rsaBits(algo), key)
 	case "p256", "p384", "p521":
@@ -588,10 +601,10 @@ func encapsulateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	if algo != "mlkem768" {
+	if algo != "mlkem768" && algo != "mlkem1024" {
 		return interpreter.Null(), unknownAlgo("encapsulate", algo, kemAlgos)
 	}
-	ct, secret, err := mlkemEncapsulate("encapsulate", args[1].Bytes())
+	ct, secret, err := mlkemEncapsulate("encapsulate", algo, args[1].Bytes())
 	if err != nil {
 		return interpreter.Null(), err
 	}
@@ -609,19 +622,20 @@ func decapsulateFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpre
 	if err != nil {
 		return interpreter.Null(), err
 	}
-	if algo != "mlkem768" {
+	if algo != "mlkem768" && algo != "mlkem1024" {
 		return interpreter.Null(), unknownAlgo("decapsulate", algo, kemAlgos)
 	}
-	secret, err := mlkemDecapsulate("decapsulate", args[1].Bytes(), args[2].Bytes())
+	secret, err := mlkemDecapsulate("decapsulate", algo, args[1].Bytes(), args[2].Bytes())
 	if err != nil {
 		return interpreter.Null(), err
 	}
 	return interpreter.BytesVal(secret), nil
 }
 
-// ----- RSA key wrapping: wrap / unwrap ------------------------------------
+// ----- key wrapping: wrap / unwrap -----------------------------------------
 
-// wrapFn implements crypto.wrap(algo, plaintext, publicKey) -> bytes (RSAES-OAEP).
+// wrapFn implements crypto.wrap(algo, plaintext, publicKey) -> bytes
+// (RSAES-OAEP, sealed box, HPKE).
 func wrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Value, error) {
 	algo, err := opArgs("wrap", "(algo, plaintext, publicKey)", args, 3, -1)
 	if err != nil {
@@ -629,6 +643,9 @@ func wrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.Val
 	}
 	if algo == "nacl-sealedbox" {
 		return sealedBoxSeal(args[1].Bytes(), args[2].Bytes())
+	}
+	if algo == "hpke-mlkem768x25519" {
+		return hpkeSeal(args[1].Bytes(), args[2].Bytes())
 	}
 	if algo != "rsa-oaep-sha1" && algo != "rsa-oaep-sha256" {
 		return interpreter.Null(), unknownAlgo("wrap", algo, wrapAlgos)
@@ -648,6 +665,9 @@ func unwrapFn(_ interpreter.BuiltinCtx, args []interpreter.Value) (interpreter.V
 	}
 	if algo == "nacl-sealedbox" {
 		return sealedBoxOpen(args[1].Bytes(), args[2].Bytes())
+	}
+	if algo == "hpke-mlkem768x25519" {
+		return hpkeOpen(args[1].Bytes(), args[2].Bytes())
 	}
 	if algo != "rsa-oaep-sha1" && algo != "rsa-oaep-sha256" {
 		return interpreter.Null(), unknownAlgo("unwrap", algo, wrapAlgos)

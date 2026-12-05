@@ -396,7 +396,7 @@ func TestMLKEMRoundTrip(t *testing.T) {
 	if !bytes.Equal(got, secret) {
 		t.Error("decapsulated secret differs")
 	}
-	opErr(t, `unknown algorithm "mlkem1024"`, encapsulateFn, opStr("mlkem1024"), opBytes(nil))
+	opErr(t, `unknown algorithm "mlkem512"`, encapsulateFn, opStr("mlkem512"), opBytes(nil))
 	opErr(t, "invalid mlkem768 public key", encapsulateFn, opStr("mlkem768"), opBytes(make([]byte, 10)))
 }
 

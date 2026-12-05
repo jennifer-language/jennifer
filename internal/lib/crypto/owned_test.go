@@ -65,15 +65,15 @@ func TestOwnedResults(t *testing.T) {
 		ownedtest.Check(t, "blockDecrypt "+algo, ownedtest.Func(t, blockDecryptFn, s(algo), ct, k, v), ct, k, v)
 	}
 	keys := map[string]interpreter.Value{}
-	for _, algo := range []string{"ed25519", "x25519", "mlkem768", "rsa2048", "p256"} {
+	for _, algo := range []string{"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mldsa65", "rsa2048", "p256"} {
 		ownedtest.Check(t, "keypair "+algo, ownedtest.Func(t, keypairFn, s(algo)))
 		kp := must(keypairFn(noCtx, []interpreter.Value{s(algo)}))
 		keys[algo] = kp
 		priv := fld(kp, "private")
 		ownedtest.Check(t, "publicKey "+algo, ownedtest.Func(t, publicKeyFn, s(algo), priv), priv)
 	}
-	for _, algo := range []string{"ed25519", "ecdsa-sha256", "rsa-pss-sha256"} {
-		kp := keys[map[string]string{"ed25519": "ed25519", "ecdsa-sha256": "p256", "rsa-pss-sha256": "rsa2048"}[algo]]
+	for _, algo := range []string{"ed25519", "mldsa65", "ecdsa-sha256", "rsa-pss-sha256"} {
+		kp := keys[map[string]string{"ed25519": "ed25519", "mldsa65": "mldsa65", "ecdsa-sha256": "p256", "rsa-pss-sha256": "rsa2048"}[algo]]
 		priv := fld(kp, "private")
 		ownedtest.Check(t, "sign "+algo, ownedtest.Func(t, signFn, s(algo), msg, priv), msg, priv)
 	}
@@ -86,8 +86,9 @@ func TestOwnedResults(t *testing.T) {
 	ownedtest.Check(t, "decapsulate", ownedtest.Func(t, decapsulateFn, s("mlkem768"), ct, mlPriv), ct, mlPriv)
 	rsaPub, rsaPriv := fld(keys["rsa2048"], "public"), fld(keys["rsa2048"], "private")
 	for algo, kp := range map[string][2]interpreter.Value{
-		"rsa-oaep-sha256": {rsaPub, rsaPriv},
-		"nacl-sealedbox":  {fld(xa, "public"), xPriv},
+		"rsa-oaep-sha256":     {rsaPub, rsaPriv},
+		"nacl-sealedbox":      {fld(xa, "public"), xPriv},
+		"hpke-mlkem768x25519": {fld(keys["mlkem768x25519"], "public"), fld(keys["mlkem768x25519"], "private")},
 	} {
 		for _, pt := range []interpreter.Value{msg, empty} {
 			wrapped := must(wrapFn(noCtx, []interpreter.Value{s(algo), pt, kp[0]}))
