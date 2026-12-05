@@ -14,7 +14,7 @@
 // "net" to its file and every check and query updates with no special-casing.
 //
 // Capability names:
-//   - "net"  - TCP / UDP / TLS / DNS sockets and the network-backed libraries.
+//   - "net"  - TCP / UDP / Unix / TLS / DNS sockets and the network-backed libraries.
 //   - "exec" - os/exec: launching and managing external processes.
 //   - "sql"  - the `sql` library's database drivers (MySQL / MariaDB / PostgreSQL).
 package capabilities

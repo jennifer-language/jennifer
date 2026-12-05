@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 // Package netlib implements Jennifer's `net` library:
-// blocking TCP and UDP sockets plus DNS lookups. The
+// blocking TCP, UDP and Unix domain sockets (with descriptor passing) plus
+// DNS lookups. The
 // design mirrors `fs`: blocking on purpose, with non-blocking
 // use composed through `spawn` rather than a duplicated
 // `*Async` surface.
@@ -66,9 +67,13 @@ func Install(in *interpreter.Interpreter) {
 	// TLS handshake options; the zero value verifies against the system
 	// roots. `skipVerify: true` accepts any certificate (insecure); a
 	// non-empty `caCert` (PEM) trusts a specific / self-signed certificate.
+	// `minVersion` ("1.2" / "1.3") and `keyExchange` ("default" / "hybrid" /
+	// "classical"), empty = the default (internal/tlsconf).
 	in.RegisterNamespacedStruct(LibraryName, "TLSOptions", []parser.StructField{
 		{Name: "skipVerify", Type: parser.PrimitiveType(parser.TypeBool)},
 		{Name: "caCert", Type: parser.PrimitiveType(parser.TypeBytes)},
+		{Name: "minVersion", Type: parser.PrimitiveType(parser.TypeString)},
+		{Name: "keyExchange", Type: parser.PrimitiveType(parser.TypeString)},
 	})
 	// Options of connectWith / startTLSWith / lookupWith / reverseLookupWith;
 	// the zero value is a plaintext connect within the default deadline.
@@ -99,6 +104,21 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "replied", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
 
+	// Unix domain sockets: the peer's credentials, and open descriptors
+	// passed over a unix: stream connection (SCM_RIGHTS).
+	in.RegisterNamespacedStruct(LibraryName, "Cred", []parser.StructField{
+		{Name: "pid", Type: parser.PrimitiveType(parser.TypeInt)},
+		{Name: "uid", Type: parser.PrimitiveType(parser.TypeInt)},
+		{Name: "gid", Type: parser.PrimitiveType(parser.TypeInt)},
+	})
+	in.RegisterNamespacedStruct(LibraryName, "Fd", []parser.StructField{
+		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	})
+	in.RegisterNamespacedStruct(LibraryName, "FdRead", []parser.StructField{
+		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
+		{Name: "fds", Type: parser.ListType(parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"})},
+	})
+
 	// TCP.
 	in.RegisterNamespaced(LibraryName, "connect", connectFn)
 	in.RegisterNamespaced(LibraryName, "connectWith", connectWithFn)
@@ -123,6 +143,17 @@ func Install(in *interpreter.Interpreter) {
 	in.RegisterNamespacedOwned(LibraryName, "recvFrom", recvFromFn)
 	in.RegisterNamespaced(LibraryName, "setBroadcast", setBroadcastFn)
 	in.RegisterNamespaced(LibraryName, "bindToDevice", bindToDeviceFn)
+
+	// Unix domain sockets.
+	in.RegisterNamespaced(LibraryName, "peerCred", peerCredFn)
+	in.RegisterNamespaced(LibraryName, "fdOf", fdOfFn)
+	in.RegisterNamespaced(LibraryName, "writeWithFds", writeWithFdsFn)
+	in.RegisterNamespacedOwned(LibraryName, "readWithFds", readWithFdsFn)
+	in.RegisterNamespaced(LibraryName, "fdToFile", fdToFileFn)
+	in.RegisterNamespaced(LibraryName, "fdToConn", fdToConnFn)
+	in.RegisterNamespaced(LibraryName, "fdToListener", fdToListenerFn)
+	in.RegisterNamespaced(LibraryName, "closeFd", closeFdFn)
+	in.RegisterNamespaced(LibraryName, "inheritedFd", inheritedFdFn)
 
 	// DNS.
 	in.RegisterNamespacedOwned(LibraryName, "lookup", lookupFn)
@@ -155,6 +186,28 @@ func makeListener(id int64) Value {
 func makeUDPSocket(id int64) Value {
 	return interpreter.NamespacedStructVal(LibraryName, "UDPSocket", []interpreter.StructField{
 		{Name: "id", Value: interpreter.IntVal(id)},
+	})
+}
+
+func makeFd(id int64) Value {
+	return interpreter.NamespacedStructVal(LibraryName, "Fd", []interpreter.StructField{
+		{Name: "id", Value: interpreter.IntVal(id)},
+	})
+}
+
+func makeFdRead(data []byte, fds []Value) Value {
+	fdType := parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"}
+	return interpreter.NamespacedStructVal(LibraryName, "FdRead", []interpreter.StructField{
+		{Name: "data", Value: interpreter.BytesVal(data)},
+		{Name: "fds", Value: interpreter.ListVal(fdType, fds)},
+	})
+}
+
+func makeCred(pid, uid, gid int64) Value {
+	return interpreter.NamespacedStructVal(LibraryName, "Cred", []interpreter.StructField{
+		{Name: "pid", Value: interpreter.IntVal(pid)},
+		{Name: "uid", Value: interpreter.IntVal(uid)},
+		{Name: "gid", Value: interpreter.IntVal(gid)},
 	})
 }
 

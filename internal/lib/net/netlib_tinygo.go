@@ -131,3 +131,33 @@ func closeListener(_ int64) error {
 func closeUDP(_ int64) error {
 	return fmt.Errorf("net.close: `jennifer-tiny` (TinyGo build) does not include a network stack; use the default `jennifer` binary for network I/O")
 }
+
+// Unix domain sockets and descriptor passing.
+
+func peerCredFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.peerCred")
+}
+func fdOfFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.fdOf")
+}
+func writeWithFdsFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.writeWithFds")
+}
+func readWithFdsFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.readWithFds")
+}
+func fdToFileFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.fdToFile")
+}
+func fdToConnFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.fdToConn")
+}
+func fdToListenerFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.fdToListener")
+}
+func closeFdFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.closeFd")
+}
+func inheritedFdFn(_ interpreter.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.inheritedFd")
+}

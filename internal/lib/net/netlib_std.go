@@ -29,6 +29,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/tlsconf"
 )
 
 // clampMillis converts a non-negative millisecond count to a time.Duration,
@@ -59,6 +60,8 @@ type connState struct {
 	r      *bufio.Reader
 	sticky bool
 	host   string // bare hostname dialled (for a later startTLS); empty for accepted conns
+	unix   bool   // a unix: stream socket (descriptor passing, peerCred)
+	peer   string // the socket path a unix: connect dialled, which net.address reports
 
 	// readMu serializes the blocking reads on r (readBytes, readAll, readN)
 	// and the startTLS handshake-and-swap.
@@ -73,6 +76,9 @@ type connState struct {
 	// idle is the idle timeout set via net.setIdleTimeout (0 = none): every
 	// read re-arms the read deadline to now+idle before each underlying read.
 	idle time.Duration
+	// pending holds the bytes pushBack put in front of the stream, which r
+	// reads before the socket (readWithFds serves them first). Under readMu.
+	pending *bytes.Reader
 }
 
 // cancelWatch lets task.cancel interrupt a blocking read, as it does
@@ -160,7 +166,8 @@ type listenerState struct {
 }
 
 type udpState struct {
-	c stdnet.PacketConn
+	c    stdnet.PacketConn
+	unix bool // a unixgram: socket: peers are unixgram: addresses
 	// mu guards deadline, the read deadline last armed by net.setReadDeadline
 	// (zero when cleared), which a recvFrom woken by task.cancel restores.
 	mu       sync.Mutex
@@ -224,6 +231,8 @@ func ResetForTest() {
 	udps = map[int64]*udpState{}
 	nextUDPID = 0
 	udpsMu.Unlock()
+
+	resetFds()
 }
 
 func resolveConn(fnName string, id int64) (*connState, error) {
@@ -387,11 +396,17 @@ func resolveTimeout(fnName string, ms int64) (time.Duration, error) {
 // dialOptions is a net.ConnectOptions read into Go: the resolved deadline (0 =
 // none), the tls flag and the TLSOptions fields.
 type dialOptions struct {
-	timeout    time.Duration
-	tls        bool
+	timeout time.Duration
+	tls     bool
+	tlsSettings
+	dnsServers []string // host:port, from a LookupOptions
+}
+
+// tlsSettings is a net.TLSOptions read into Go.
+type tlsSettings struct {
 	skipVerify bool
 	caCert     []byte
-	dnsServers []string // host:port, from a LookupOptions
+	policy     tlsconf.Policy // minVersion / keyExchange
 }
 
 // maxDNSServers bounds LookupOptions.dnsServers: each is tried in turn, so a
@@ -421,11 +436,11 @@ func connectOptions(fnName string, v Value) (dialOptions, error) {
 			if f.Value.Kind == interpreter.KindNull {
 				continue
 			}
-			skip, caCert, err := tlsOptions(fnName, []Value{f.Value}, 0)
+			t, err := tlsOptions(fnName, []Value{f.Value}, 0)
 			if err != nil {
 				return o, err
 			}
-			o.skipVerify, o.caCert = skip, caCert
+			o.tlsSettings = t
 		}
 	}
 	timeout, err := resolveTimeout(fnName, ms)
@@ -542,6 +557,9 @@ func connectWithFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 // o.timeout (0 = no deadline). The deadline ends with the handshake; later
 // reads and writes are bounded only by setReadDeadline / setWriteDeadline.
 func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value, error) {
+	if network, path := splitUnix(addr); network != "" {
+		return dialUnix(ctx, fnName, addr, network, path, o)
+	}
 	host, _, splitErr := stdnet.SplitHostPort(addr) // recorded so a later startTLS can reuse it
 	dialer := &stdnet.Dialer{Timeout: o.timeout}
 	var c stdnet.Conn
@@ -549,7 +567,7 @@ func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value
 		if splitErr != nil {
 			return interpreter.Null(), fmt.Errorf("%s: address must be host:port: %v", fnName, splitErr)
 		}
-		cfg, err := clientTLSConfig(fnName, host, o.skipVerify, o.caCert)
+		cfg, err := clientTLSConfig(fnName, host, o.tlsSettings)
 		if err != nil {
 			return interpreter.Null(), err
 		}
@@ -594,6 +612,39 @@ func dial(ctx interpreter.BuiltinCtx, fnName, addr string, o dialOptions) (Value
 	return makeConn(id), nil
 }
 
+// registerConn adds a connection to the registry under the handle cap, and
+// closes it when the cap is reached.
+func registerConn(fnName string, c stdnet.Conn, peer string) (Value, error) {
+	_, isUnix := c.(*stdnet.UnixConn)
+	connsMu.Lock()
+	if len(conns) >= maxNetHandles {
+		connsMu.Unlock()
+		_ = c.Close()
+		return interpreter.Null(), limits.Capf("%s: too many open connections (limit %d); each needs a matching net.close", fnName, maxNetHandles)
+	}
+	nextConnID++
+	id := nextConnID
+	conns[id] = &connState{c: c, r: bufio.NewReader(c), unix: isUnix, peer: peer}
+	connsMu.Unlock()
+	return makeConn(id), nil
+}
+
+// registerListener adds a listener to the registry under the handle cap, and
+// closes it when the cap is reached.
+func registerListener(fnName string, l stdnet.Listener) (Value, error) {
+	listenersMu.Lock()
+	if len(listeners) >= maxNetHandles {
+		listenersMu.Unlock()
+		_ = l.Close()
+		return interpreter.Null(), limits.Capf("%s: too many open listeners (limit %d); each needs a matching net.close", fnName, maxNetHandles)
+	}
+	nextListenerID++
+	id := nextListenerID
+	listeners[id] = &listenerState{l: l}
+	listenersMu.Unlock()
+	return makeListener(id), nil
+}
+
 // -------- TLS --------
 
 // testRootCAs, when non-nil, is added to the client config's trusted
@@ -603,13 +654,15 @@ var testRootCAs *x509.CertPool
 // clientTLSConfig builds the client config for host (used for SNI and
 // certificate-hostname checks). Verification is on unless the caller's
 // net.TLSOptions set skipVerify; a non-empty caCert (PEM) is trusted in
-// place of the system roots.
-func clientTLSConfig(fnName, host string, skipVerify bool, caCert []byte) (*tls.Config, error) {
-	cfg := &tls.Config{ServerName: host, InsecureSkipVerify: skipVerify}
+// place of the system roots. minVersion / keyExchange set the floor and
+// the offered key exchanges; the cipher suites stay Go's.
+func clientTLSConfig(fnName, host string, t tlsSettings) (*tls.Config, error) {
+	cfg := &tls.Config{ServerName: host, InsecureSkipVerify: t.skipVerify}
+	t.policy.Apply(cfg)
 	switch {
-	case len(caCert) > 0:
+	case len(t.caCert) > 0:
 		pool := x509.NewCertPool()
-		if !pool.AppendCertsFromPEM(caCert) {
+		if !pool.AppendCertsFromPEM(t.caCert) {
 			return nil, fmt.Errorf("%s: caCert is not a valid PEM certificate", fnName)
 		}
 		cfg.RootCAs = pool
@@ -620,31 +673,48 @@ func clientTLSConfig(fnName, host string, skipVerify bool, caCert []byte) (*tls.
 }
 
 // tlsOptions reads the optional net.TLSOptions argument at args[idx]:
-// skipVerify (opt out of verification) and caCert (a PEM certificate to
-// trust). Absent -> verify against the system roots.
-func tlsOptions(fnName string, args []Value, idx int) (skipVerify bool, caCert []byte, err error) {
+// skipVerify (opt out of verification), caCert (a PEM certificate to
+// trust), minVersion and keyExchange (validated here, before any dial).
+// Absent -> verify against the system roots, Go's defaults.
+func tlsOptions(fnName string, args []Value, idx int) (tlsSettings, error) {
+	var t tlsSettings
 	if len(args) <= idx {
-		return false, nil, nil
+		return t, nil
 	}
 	v := args[idx]
 	if v.Kind != interpreter.KindStruct || v.StructNS() != LibraryName || v.StructName() != "TLSOptions" {
-		return false, nil, fmt.Errorf("%s: options must be a net.TLSOptions, got %s", fnName, v.Kind)
+		return t, fmt.Errorf("%s: options must be a net.TLSOptions, got %s", fnName, v.Kind)
 	}
+	var minVersion, keyExchange string
 	for _, f := range v.Fields() {
 		switch f.Name {
 		case "skipVerify":
 			if f.Value.Kind != interpreter.KindBool {
-				return false, nil, fmt.Errorf("%s: net.TLSOptions.skipVerify must be bool, got %s", fnName, f.Value.Kind)
+				return t, fmt.Errorf("%s: net.TLSOptions.skipVerify must be bool, got %s", fnName, f.Value.Kind)
 			}
-			skipVerify = f.Value.Bool()
+			t.skipVerify = f.Value.Bool()
 		case "caCert":
 			if f.Value.Kind != interpreter.KindBytes {
-				return false, nil, fmt.Errorf("%s: net.TLSOptions.caCert must be bytes, got %s", fnName, f.Value.Kind)
+				return t, fmt.Errorf("%s: net.TLSOptions.caCert must be bytes, got %s", fnName, f.Value.Kind)
 			}
-			caCert = f.Value.Bytes()
+			t.caCert = f.Value.Bytes()
+		case "minVersion", "keyExchange":
+			if f.Value.Kind != interpreter.KindString {
+				return t, fmt.Errorf("%s: net.TLSOptions.%s must be string, got %s", fnName, f.Name, f.Value.Kind)
+			}
+			if f.Name == "minVersion" {
+				minVersion = f.Value.Str()
+			} else {
+				keyExchange = f.Value.Str()
+			}
 		}
 	}
-	return skipVerify, caCert, nil
+	pol, err := tlsconf.Parse(minVersion, keyExchange)
+	if err != nil {
+		return t, fmt.Errorf("%s: net.TLSOptions.%v", fnName, err)
+	}
+	t.policy = pol
+	return t, nil
 }
 
 // tlsArity checks the arguments of connectTLS / startTLS, which share the
@@ -684,7 +754,7 @@ func connectTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	o := dialOptions{timeout: defaultTimeout, tls: true}
-	if o.skipVerify, o.caCert, err = tlsOptions("net.connectTLS", args, 1); err != nil {
+	if o.tlsSettings, err = tlsOptions("net.connectTLS", args, 1); err != nil {
 		return interpreter.Null(), err
 	}
 	return dial(ctx, "net.connectTLS", addr, o)
@@ -900,7 +970,7 @@ func startTLSFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 		return interpreter.Null(), err
 	}
 	o := dialOptions{timeout: defaultTimeout, tls: true}
-	if o.skipVerify, o.caCert, err = tlsOptions("net.startTLS", args, 1); err != nil {
+	if o.tlsSettings, err = tlsOptions("net.startTLS", args, 1); err != nil {
 		return interpreter.Null(), err
 	}
 	return upgradeTLS(ctx, "net.startTLS", id, o)
@@ -933,10 +1003,13 @@ func upgradeTLS(ctx interpreter.BuiltinCtx, fnName string, id int64, o dialOptio
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	if s.unix {
+		return interpreter.Null(), fmt.Errorf("%s: a unix: connection has no host name to verify; TLS runs over TCP only", fnName)
+	}
 	if s.host == "" {
 		return interpreter.Null(), fmt.Errorf("%s: this connection has no recorded hostname to verify against; startTLS upgrades a connection opened with net.connect", fnName)
 	}
-	cfg, err := clientTLSConfig(fnName, s.host, o.skipVerify, o.caCert)
+	cfg, err := clientTLSConfig(fnName, s.host, o.tlsSettings)
 	if err != nil {
 		return interpreter.Null(), err
 	}
@@ -987,6 +1060,9 @@ func listenFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	if network, path := splitUnix(addr); network != "" {
+		return listenUnix(ctx, addr, network, path)
+	}
 	l, lErr := stdnet.Listen("tcp", addr)
 	if lErr != nil {
 		return interpreter.Null(), listenFailure(ctx, fmt.Sprintf("net.listen: %s: %v", addr, lErr), lErr)
@@ -1028,7 +1104,8 @@ func acceptFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	}
 	nextConnID++
 	newID := nextConnID
-	conns[newID] = &connState{c: c, r: bufio.NewReader(c)}
+	_, isUnix := c.(*stdnet.UnixConn)
+	conns[newID] = &connState{c: c, r: bufio.NewReader(c), unix: isUnix}
 	connsMu.Unlock()
 	return makeConn(newID), nil
 }
@@ -1250,8 +1327,9 @@ func (s *connState) pushBack(r *bufio.Reader, taken []byte) {
 	}
 	buffered, _ := r.Peek(r.Buffered())
 	data := append(append([]byte(nil), taken...), buffered...)
+	s.pending = bytes.NewReader(data)
 	s.mu.Lock()
-	s.r = bufio.NewReader(io.MultiReader(bytes.NewReader(data), s.c))
+	s.r = bufio.NewReader(io.MultiReader(s.pending, s.c))
 	s.mu.Unlock()
 }
 
@@ -1351,7 +1429,13 @@ func addressFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		if err != nil {
 			return interpreter.Null(), err
 		}
-		return interpreter.StringVal(s.c.RemoteAddr().String()), nil
+		s.mu.Lock()
+		c := s.c
+		s.mu.Unlock()
+		if s.peer != "" {
+			return interpreter.StringVal(s.peer), nil
+		}
+		return interpreter.StringVal(addrString(c.RemoteAddr())), nil
 	case "Listener":
 		id, err := extractID("net.address", "Listener", v)
 		if err != nil {
@@ -1361,7 +1445,7 @@ func addressFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		if err != nil {
 			return interpreter.Null(), err
 		}
-		return interpreter.StringVal(s.l.Addr().String()), nil
+		return interpreter.StringVal(addrString(s.l.Addr())), nil
 	case "UDPSocket":
 		id, err := extractID("net.address", "UDPSocket", v)
 		if err != nil {
@@ -1371,7 +1455,7 @@ func addressFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 		if err != nil {
 			return interpreter.Null(), err
 		}
-		return interpreter.StringVal(s.c.LocalAddr().String()), nil
+		return interpreter.StringVal(addrString(s.c.LocalAddr())), nil
 	default:
 		return interpreter.Null(), fmt.Errorf("net.address: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.%s", v.StructName())
 	}
@@ -1414,6 +1498,10 @@ func abortFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if !ok {
 		connsMu.Unlock()
 		return interpreter.Null(), nil // already closed or aborted: nothing to do (M29.46)
+	}
+	if s.unix {
+		connsMu.Unlock()
+		return interpreter.Null(), errors.New("net.abort: a unix: connection has no reset; close it with net.close")
 	}
 	delete(conns, id)
 	connsMu.Unlock()
@@ -1480,6 +1568,9 @@ func listenUDPFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return interpreter.Null(), err
 	}
+	if network, path := splitUnix(addr); network != "" {
+		return listenUnixgram(ctx, addr, network, path)
+	}
 	c, lErr := stdnet.ListenPacket("udp", addr)
 	if lErr != nil {
 		return interpreter.Null(), listenFailure(ctx, fmt.Sprintf("net.listenUDP: %s: %v", addr, lErr), lErr)
@@ -1516,6 +1607,9 @@ func sendToFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	s, err := resolveUDP("net.sendTo", id)
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if network, path := splitUnix(peer); s.unix || network != "" {
+		return sendToUnix(ctx, s, peer, network, path, data)
 	}
 	peerAddr, resolveErr := stdnet.ResolveUDPAddr("udp", dialTargets(peer)[0])
 	if resolveErr != nil {
@@ -1563,6 +1657,9 @@ func recvFromFn(ctx interpreter.BuiltinCtx, args []Value) (Value, error) {
 	// task.cancel wakes the read, as it does a TCP read; the deadline it moved
 	// is then restored.
 	w := watchCancel(ctx, s.c)
+	if s.unix {
+		return recvFromUnix(ctx, s, w, buf, n)
+	}
 	read, peer, rerr := s.c.ReadFrom(buf)
 	if w.stop() {
 		s.mu.Lock()
@@ -1605,6 +1702,9 @@ func setBroadcastFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	s, err := resolveUDP("net.setBroadcast", id)
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if s.unix {
+		return interpreter.Null(), errors.New("net.setBroadcast: a unixgram: socket has no broadcast")
 	}
 	sc, ok := s.c.(interface {
 		SyscallConn() (syscall.RawConn, error)
@@ -1654,6 +1754,9 @@ func bindToDeviceFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	s, err := resolveUDP("net.bindToDevice", id)
 	if err != nil {
 		return interpreter.Null(), err
+	}
+	if s.unix {
+		return interpreter.Null(), errors.New("net.bindToDevice: a unixgram: socket has no network interface")
 	}
 	sc, ok := s.c.(interface {
 		SyscallConn() (syscall.RawConn, error)

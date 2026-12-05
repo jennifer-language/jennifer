@@ -42,14 +42,16 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/memlimit"
+	"jennifer-lang.dev/jennifer/internal/tlsconf"
+	"jennifer-lang.dev/jennifer/internal/unixsock"
 )
 
 // parseListenAddr splits a listen address into a net.Listen network + address.
 // A `unix:` prefix selects a Unix domain socket (`httpd.listen("unix:/run/app.sock")`),
 // which reverse proxies like nginx can `proxy_pass` to; anything else is TCP.
 func parseListenAddr(addr string) (string, string) {
-	if strings.HasPrefix(addr, "unix:") {
-		return "unix", strings.TrimPrefix(addr, "unix:")
+	if path, ok := strings.CutPrefix(addr, unixsock.Prefix); ok {
+		return "unix", path
 	}
 	return "tcp", addr
 }
@@ -959,101 +961,26 @@ func setMaxBufferBudgetFromRAMFn(_ interpreter.BuiltinCtx, args []Value) (Value,
 	return interpreter.IntVal(budget), nil
 }
 
-// doListen opens the listener for addr (TCP, or a unix: socket) with the shared
-// stale-socket recovery and permission tightening, returning a friendly,
-// fnName-prefixed error on failure.
+// doListen opens the listener for addr: TCP, or a unix: socket through
+// internal/unixsock (mode 0660, stale-socket recovery, removed on close; the
+// rules net.listen follows too). Errors are fnName-prefixed.
 func doListen(fnName, addr string) (net.Listener, error) {
 	network, address := parseListenAddr(addr)
 	if network == "unix" {
-		if ln, err := listenUnixPrivate(fnName, address); ln != nil || err != nil {
-			return ln, err
+		if err := unixsock.Check(address); err != nil {
+			return nil, fmt.Errorf("%s: %s: %v", fnName, addr, err)
 		}
-	}
-	ln, err := net.Listen(network, address)
-	if err != nil {
-		// A unix socket path from a prior crash lingers and makes Listen fail
-		// with EADDRINUSE. Only clear it when it is provably stale: the path is
-		// a socket AND nothing is listening (a probe dial is refused). This
-		// avoids deleting a live server's socket (which would silently break it).
-		if network == "unix" && isStaleUnixSocket(address) {
-			_ = os.Remove(address)
-			ln, err = net.Listen(network, address)
-		}
+		ln, err := unixsock.Listen(address)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %v", fnName, err)
 		}
+		return ln, nil
 	}
-	if network == "unix" {
-		// Fallback when the private-directory bind is unavailable (see
-		// listenUnixPrivate): tighten after the fact, leaving a short window.
-		_ = os.Chmod(address, 0o660)
+	ln, err := net.Listen(network, address)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %v", fnName, err)
 	}
 	return ln, nil
-}
-
-// listenUnixPrivate binds a unix socket at address with mode 0660 and no window
-// in which it is connectable under a looser mode. net.Listen creates the socket
-// as 0777 &^ umask, so a process with a permissive umask (0, or a container
-// entrypoint that cleared it) would publish a world-connectable socket -
-// bypassing the reverse proxy the unix: prefix exists to sit behind - until a
-// later chmod. Instead the socket is bound inside a fresh 0700 directory beside
-// address (unreachable to anyone else), tightened to 0660 there, then hard-linked
-// into place; a link never replaces an existing file, so a live server's socket
-// is not clobbered.
-//
-// It returns (nil, nil) when that route is unavailable (the private path is too
-// long for a socket address, or the filesystem cannot link a socket) so the
-// caller falls back to a direct bind plus chmod.
-func listenUnixPrivate(fnName, address string) (net.Listener, error) {
-	if _, err := os.Lstat(address); err == nil {
-		// Same rule as the direct bind: only a provably stale socket is cleared.
-		if !isStaleUnixSocket(address) {
-			return nil, fmt.Errorf("%s: listen unix %s: bind: address already in use", fnName, address)
-		}
-		_ = os.Remove(address)
-	}
-	dir, err := os.MkdirTemp(filepath.Dir(address), ".httpd")
-	if err != nil {
-		return nil, nil
-	}
-	defer os.RemoveAll(dir)
-	tmp := filepath.Join(dir, "s")
-	ln, err := net.Listen("unix", tmp)
-	if err != nil {
-		return nil, nil
-	}
-	ul := ln.(*net.UnixListener)
-	// Closing must remove the published path, not the private one.
-	ul.SetUnlinkOnClose(false)
-	if err := os.Chmod(tmp, 0o660); err != nil {
-		_ = ul.Close()
-		return nil, nil
-	}
-	if err := os.Link(tmp, address); err != nil {
-		_ = ul.Close()
-		if errors.Is(err, os.ErrExist) {
-			return nil, fmt.Errorf("%s: listen unix %s: bind: address already in use", fnName, address)
-		}
-		return nil, nil
-	}
-	return &unixListener{UnixListener: ul, path: address}, nil
-}
-
-// unixListener is a unix socket bound under a private name and published at
-// path: Addr reports path, and Close removes it (once, as net.UnixListener
-// would its own path).
-type unixListener struct {
-	*net.UnixListener
-	path string
-	once sync.Once
-}
-
-func (l *unixListener) Addr() net.Addr { return &net.UnixAddr{Name: l.path, Net: "unix"} }
-
-func (l *unixListener) Close() error {
-	err := l.UnixListener.Close()
-	l.once.Do(func() { _ = os.Remove(l.path) })
-	return err
 }
 
 // openServer opens a plaintext server on addr with the given resolved limits.
@@ -1102,32 +1029,22 @@ func listenWithFn(_ interpreter.BuiltinCtx, args []Value) (Value, error) {
 	if (len(o.certPem) > 0) != (len(o.keyPem) > 0) {
 		return interpreter.Null(), fmt.Errorf("httpd.listenWith: set both httpd.Options.certPem and keyPem for TLS, or neither")
 	}
+	pol, err := tlsconf.Parse(o.minVersion, o.keyExchange)
+	if err != nil {
+		return interpreter.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.%v", err)
+	}
 	if len(o.certPem) > 0 {
-		return openServerTLS("httpd.listenWith", addr, o.certPem, o.keyPem, lim)
+		return openServerTLS("httpd.listenWith", addr, o.certPem, o.keyPem, lim, pol)
+	}
+	if o.minVersion != "" || o.keyExchange != "" {
+		return interpreter.Null(), fmt.Errorf("httpd.listenWith: httpd.Options.minVersion and keyExchange apply to TLS; set certPem and keyPem, or leave them empty")
 	}
 	return openServer("httpd.listenWith", addr, lim)
 }
 
-// isStaleUnixSocket reports whether path is a leftover unix socket with no live
-// server behind it: the path is a socket file and a probe dial is refused. A
-// path that isn't a socket, or one that accepts a connection, is left untouched
-// so a second instance never deletes a running server's socket.
-func isStaleUnixSocket(path string) bool {
-	fi, err := os.Lstat(path)
-	if err != nil || fi.Mode()&os.ModeSocket == 0 {
-		return false
-	}
-	c, err := net.DialTimeout("unix", path, 100*time.Millisecond)
-	if err != nil {
-		return true // nobody is listening: the socket is stale
-	}
-	_ = c.Close()
-	return false // a live server owns this socket
-}
-
 // openServerTLS opens a TLS server on addr with the given cert/key and resolved
-// limits.
-func openServerTLS(fnName, addr string, certPEM, keyPEM []byte, lim serverLimits) (Value, error) {
+// limits, under the minVersion / keyExchange policy pol.
+func openServerTLS(fnName, addr string, certPEM, keyPEM []byte, lim serverLimits, pol tlsconf.Policy) (Value, error) {
 	if serverCount() >= maxServers {
 		return interpreter.Null(), limits.Capf("%s: too many open servers (limit %d); each httpd.listen needs a matching httpd.shutdown", fnName, maxServers)
 	}
@@ -1140,12 +1057,14 @@ func openServerTLS(fnName, addr string, certPEM, keyPEM []byte, lim serverLimits
 		return interpreter.Null(), err
 	}
 	st := newServer(ln, lim)
-	// Floor at TLS 1.2: 1.0/1.1 are deprecated (RFC 8996) and fail compliance
-	// scans.
+	// Floor at TLS 1.2 (pol may raise it to 1.3): 1.0/1.1 are deprecated
+	// (RFC 8996) and fail compliance scans. TLS 1.2 is AEAD-only: Go's
+	// default list also has the ECDHE AES-CBC-SHA1 suites.
 	st.srv.TLSConfig = &tls.Config{
 		Certificates: []tls.Certificate{cert},
-		MinVersion:   tls.VersionTLS12,
+		CipherSuites: tlsconf.ServerCipherSuites,
 	}
+	pol.Apply(st.srv.TLSConfig)
 	go func() { _ = st.srv.ServeTLS(ln, "", "") }()
 	return makeServer(registerServer(st)), nil
 }

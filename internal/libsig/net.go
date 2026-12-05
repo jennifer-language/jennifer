@@ -32,5 +32,14 @@ owned lookupWith(string, net.LookupOptions) list of string
 owned reverseLookup(string) list of string
 owned reverseLookupWith(string, net.LookupOptions) list of string
 close(net.Conn|net.Listener|net.UDPSocket) null
+peerCred(net.Conn) net.Cred
+fdOf(fs.File|net.Conn|net.Listener|net.UDPSocket) net.Fd
+writeWithFds(net.Conn, bytes, list of net.Fd) null
+owned readWithFds(net.Conn, int) net.FdRead
+fdToFile(net.Fd, string) fs.File
+fdToConn(net.Fd) net.Conn
+fdToListener(net.Fd) net.Listener
+closeFd(net.Fd) null
+inheritedFd(int) net.Fd
 `)
 }

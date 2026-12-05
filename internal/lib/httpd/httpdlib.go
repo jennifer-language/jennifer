@@ -63,6 +63,10 @@ func Install(in *interpreter.Interpreter) {
 		{Name: "certPem", Type: parser.PrimitiveType(parser.TypeBytes)},
 		{Name: "keyPem", Type: parser.PrimitiveType(parser.TypeBytes)},
 		{Name: "etag", Type: parser.PrimitiveType(parser.TypeBool)},
+		// TLS only: "" / "1.2" / "1.3", and "" / "default" / "hybrid" /
+		// "classical" (internal/tlsconf).
+		{Name: "minVersion", Type: parser.PrimitiveType(parser.TypeString)},
+		{Name: "keyExchange", Type: parser.PrimitiveType(parser.TypeString)},
 	})
 
 	// Lifecycle.
@@ -164,6 +168,8 @@ type serverOpts struct {
 	dirListing, followSymlinks, etag                         bool
 	// certPem / keyPem make listenWith serve TLS (both or neither).
 	certPem, keyPem []byte
+	// minVersion / keyExchange as written; listenWith validates them.
+	minVersion, keyExchange string
 }
 
 // takeOptionsArg reads an httpd.Options struct value into serverOpts.
@@ -198,6 +204,16 @@ func takeOptionsArg(fnName string, v Value) (serverOpts, error) {
 				o.certPem = f.Value.Bytes()
 			} else {
 				o.keyPem = f.Value.Bytes()
+			}
+			continue
+		case "minVersion", "keyExchange":
+			if f.Value.Kind != interpreter.KindString {
+				return o, fmt.Errorf("%s: httpd.Options.%s must be string, got %s", fnName, f.Name, f.Value.Kind)
+			}
+			if f.Name == "minVersion" {
+				o.minVersion = f.Value.Str()
+			} else {
+				o.keyExchange = f.Value.Str()
 			}
 			continue
 		}
