@@ -12,7 +12,9 @@
 # raw) and afmCum(font, raw), at the end, pick a font's table and total or
 # accumulate its advances. Private to the module; it declares no `use` of its own.
 #
-# The tables are generated data; do not edit them by hand.
+# The widths are the Adobe Core 14 AFM metrics (as reportlab's `_fontdata`
+# carries them) mapped through WinAnsiEncoding. They are frozen: do not edit
+# them by hand.
 
 def const AFM_HELVETICA as list of int init [
     0,
