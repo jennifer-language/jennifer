@@ -1328,6 +1328,18 @@ func formatRecord(row as list of string, d as Dialect, want as int, n as int) {
     if (len($row) == 1 and $row[0] == "") {
         return $d.quote + $d.quote;
     }
+    # Fast path: a joined row with no quote or line break and exactly one
+    # delimiter between each pair of fields has none in any field, so only
+    # trimming or the comment prefix could still make one need quoting.
+    def joined as string init strings.join($row, $d.delimiter);
+    if (not $d.trim and
+        ($d.comment == "" or not strings.startsWith($row[0], $d.comment)) and
+        not strings.contains($joined, $d.quote) and
+        not strings.contains($joined, "\n") and
+        not strings.contains($joined, "\r") and
+        strings.count($joined, $d.delimiter) == $got - 1) {
+        return $joined;
+    }
     def fields as list of string init [];
     def first as bool init true;
     for (def field in $row) {

@@ -467,6 +467,46 @@ func testFormatLoneEmptyFieldRoundTrips() {
     testing.assertEqual(parse(format([[""]])), [[""]]);
 }
 
+# formatRecord writes a row that needs no quoting as one join: each case is a
+# row such a shortcut could get wrong (a delimiter, quote or line break inside
+# a field, padding under trim, a comment prefix in the first field) next to
+# rows it may take. Cases: delimiter, quote, comment, trim, the fields
+# (joined with "|"), the record.
+func testFormatRecordQuotesWhatTheJoinHides() {
+    def cases as list of list of string init [
+        [",", "\"", "", "", "a|b|c", "a,b,c"],
+        [",", "\"", "", "", "a,b|c", "\"a,b\",c"],
+        [",", "\"", "", "", "a|b,|c", "a,\"b,\",c"],
+        [",", "\"", "", "", ",||", "\",\",,"],
+        [",", "\"", "", "", "a\"b|c", "\"a\"\"b\",c"],
+        [",", "\"", "", "", "a|b\nc", "a,\"b\nc\""],
+        [",", "\"", "", "", "a\r|b", "\"a\r\",b"],
+        [",", "\"", "", "", " a | b ", " a , b "],
+        [",", "\"", "", "t", " a |b", "\" a \",b"],
+        [",", "\"", "", "t", "a|b\t", "a,\"b\t\""],
+        [",", "\"", "", "t", "a|b", "a,b"],
+        [",", "\"", "#", "", "#a|b", "\"#a\",b"],
+        [",", "\"", "#", "", "a|#b", "a,#b"],
+        [",", "\"", "//", "", "/a|b", "/a,b"],
+        [";", "'", "", "", "a,b|c'd|e;f", "a,b;'c''d';'e;f'"],
+        [";", "'", "", "", "a\"b|c", "a\"b;c"],
+        ["\t", "\"", "", "", "a b|\t", "a b\t\"\t\""],
+        [",", "\"", "", "", "|", ","],
+        [",", "\"", "", "", "||", ",,"],
+        [",", "\"", "", "", "é|\U0001F600", "é,\U0001F600"]
+    ];
+    for (def c in $cases) {
+        def d as Dialect init dialect($c[0]);
+        $d.quote = $c[1];
+        $d.comment = $c[2];
+        $d.trim = $c[3] == "t";
+        $d.width = -1;
+        def row as list of string init strings.split($c[4], "|");
+        testing.assertEqual(formatDialect([$row], $d), $c[5]);
+        testing.assertEqual(parseDialect($c[5], $d), [$row]);
+    }
+}
+
 func formatEmptyRow() {
     return format([["a"], []]);
 }
