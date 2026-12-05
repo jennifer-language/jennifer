@@ -9,6 +9,7 @@
 # identifier.
 
 use testing;
+use time;
 
 # A parser exercising most argument kinds, reused across tests.
 func demo() {
@@ -529,4 +530,86 @@ func testOptionLookingValueRefused() {
     testing.assertEqual(asString(parse(demo(), ["prog", "-n--loud"]), "name"), "--loud");
     testing.assertEqual(asInt(parse(demo(), ["prog", "--count", "-5"]), "count"), -5);
     testing.assertEqual(asString(parse(demo(), ["prog", "--name", "-"]), "name"), "-");
+}
+
+# A required list or count flag must be given; required() on a positional that
+# is optional by definition is refused when the parser is built.
+func requiredListMissing() {
+    def p as Parser init required(listFlag(parser("t", ""), "inc", "I", "include dir"));
+    parse($p, ["t"]);
+}
+func requiredCountMissing() {
+    def p as Parser init required(countFlag(parser("t", ""), "verbose", "v", "verbosity"));
+    parse($p, ["t"]);
+}
+func requiredOptPositional() {
+    required(positionalOpt(parser("t", ""), "out", "-", "output"));
+}
+func requiredListPositional() {
+    required(positionalList(parser("t", ""), "files", "inputs"));
+}
+func testRequiredOnListCountAndOptionalPositionals() {
+    testing.assertThrows("requiredListMissing", "args");
+    testing.assertThrows("requiredCountMissing", "args");
+    testing.assertThrows("requiredOptPositional", "args");
+    testing.assertThrows("requiredListPositional", "args");
+    def p as Parser init required(listFlag(parser("t", ""), "inc", "I", "include dir"));
+    $p = required(countFlag($p, "verbose", "v", "verbosity"));
+    def r as Result init parse($p, ["t", "-I", "a", "-v", "-I", "b"]);
+    testing.assertEqual(asList($r, "inc"), ["a", "b"]);
+    testing.assertEqual(count($r, "verbose"), 1);
+}
+
+# Definitions that could never match are refused when they are made: a digit
+# short flag ("-1" reads as a negative number), positionalN with a count below
+# 1, and a flag named "version" next to the built-in --version.
+func digitShortFlag() {
+    boolFlag(parser("t", ""), "one", "1", "digit short");
+}
+func positionalNZero() {
+    positionalN(parser("t", ""), "pair", 0, "n");
+}
+func positionalNNegative() {
+    positionalN(parser("t", ""), "pair", -1, "n");
+}
+func versionFlagThenVersion() {
+    version(flag(parser("t", ""), "version", "", "x", "my version flag"), "1.0");
+}
+func versionThenVersionFlag() {
+    flag(version(parser("t", ""), "1.0"), "version", "", "x", "my version flag");
+}
+func testUnmatchableDefinitionsRejected() {
+    testing.assertThrows("digitShortFlag", "args");
+    testing.assertThrows("positionalNZero", "args");
+    testing.assertThrows("positionalNNegative", "args");
+    testing.assertThrows("versionFlagThenVersion", "args");
+    testing.assertThrows("versionThenVersionFlag", "args");
+    # A flag named version is fine without version(), and the reverse.
+    def r as Result init parse(
+        flag(parser("t", ""), "version", "", "x", "v"),
+        ["t", "--version=2"]);
+    testing.assertEqual(asString($r, "version"), "2");
+    testing.assertTrue(parse(version(parser("t", ""), "1.0"), ["t", "--version"]).done);
+}
+
+func parseMillis(n as int) {
+    def p as Parser init listFlag(parser("t", ""), "inc", "I", "include dir");
+    def argv as list of string init ["t"];
+    for (def i in 0..$n) {
+        $argv[] = "-I";
+        $argv[] = "dir{$i}";
+    }
+    def t0 as time.Time init time.now();
+    def r as Result init parse($p, $argv);
+    def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+    testing.assertEqual(len(asList($r, "inc")), $n);
+    return $ms;
+}
+
+# A parse is linear in the number of tokens: the Result is updated in place, not
+# copied per token. Before, 8000 repeated -I took about 20 times as long as 1000.
+func testParseLinearTime() {
+    def small as int init parseMillis(1000);
+    def big as int init parseMillis(8000);
+    testing.assertTrue($big < 12 * $small + 300);
 }

@@ -206,15 +206,16 @@ func testUnionMismatchThrows() {
 }
 
 # A size past MAX_SIZE is rejected before the bitvector is allocated (memory-DoS
-# guard).
+# guard), as the generic "limit" kind; optimal's derived size hits the same cap.
+func newOversized() {
+    return new(MAX_SIZE + 1, 5);
+}
+func optimalOversized() {
+    return optimal(1000000000, 0.0001);
+}
 func testSizeClamped() {
-    def threw as bool init false;
-    try {
-        new(MAX_SIZE + 1, 5);
-    } catch (e) {
-        $threw = true;
-    }
-    testing.assertTrue($threw);
+    testing.assertThrows("newOversized", "limit");
+    testing.assertThrows("optimalOversized", "limit");
 }
 
 # The hash count is capped: a crafted blob with a huge k is rejected rather than
@@ -230,8 +231,8 @@ func deserializeHugeK() {
     return deserialize($b);
 }
 func testHashCountCapped() {
-    testing.assertThrows("newTooManyHashes", "bloom");
-    testing.assertThrows("deserializeHugeK", "bloom");
+    testing.assertThrows("newTooManyHashes", "limit");
+    testing.assertThrows("deserializeHugeK", "limit");
     testing.assertEqual(new(64, 255).hashes, 255);
 }
 
@@ -274,5 +275,30 @@ func deserializeOversized() {
     return deserialize($blob);
 }
 func testDeserializeRejectsOversizedFilter() {
-    testing.assertThrows("deserializeOversized", "bloom");
+    testing.assertThrows("deserializeOversized", "limit");
+}
+
+# The bits past `size` in the last byte are padding that add never sets: a blob
+# with one of them set is refused, while the same blob with clear padding loads.
+func paddedBlob(last as int) {
+    def b as bytes;
+    for (def v in [0, 0, 0, 12, 0, 0, 0, 3, 0, $last]) {
+        $b[] = $v;
+    }
+    return $b;
+}
+func deserializeSetPadding() {
+    return deserialize(paddedBlob(0x10));
+}
+func deserializeTopPadding() {
+    return deserialize(paddedBlob(0x80));
+}
+func testDeserializeRejectsSetPadding() {
+    testing.assertThrows("deserializeSetPadding", "bloom");
+    testing.assertThrows("deserializeTopPadding", "bloom");
+    # Bits 8..11 (the low nibble of the last byte) are inside the 12-bit filter.
+    testing.assertEqual(deserialize(paddedBlob(0x0f)).size, 12);
+    # A filled 12-bit filter round-trips: add never touches the padding.
+    def f as Filter init addAll(new(12, 3), ["a", "b", "c", "d", "e", "f", "g"]);
+    testing.assertEqual(serialize(deserialize(serialize($f))), serialize($f));
 }

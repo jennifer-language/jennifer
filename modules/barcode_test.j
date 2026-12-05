@@ -109,6 +109,37 @@ func testQrStructure() {
     testing.assertTrue($m[3][3]);
 }
 
+# A version-2 symbol's alignment pattern, centred at (18, 18), is the 5x5
+# dark ring, light ring and dark centre of ISO/IEC 18004 module by module: its
+# centre row and column used to be drawn all dark.
+func testQrAlignmentPattern() {
+    def o as Options init defaults();
+    def qr as Symbol init encode("qr", "HELLO WORLD 1234567890 ABCDE", $o);
+    testing.assertEqual($qr.size, 25); # version 2
+    def m as list of list of bool init matrix($qr);
+    def want as list of string init ["11111", "10001", "10101", "10001", "11111"];
+    for (def r in 0..5) {
+        def got as string init "";
+        for (def c in 0..5) {
+            if ($m[16 + $r][16 + $c]) {
+                $got = $got + "1";
+            } else {
+                $got = $got + "0";
+            }
+        }
+        testing.assertEqual($got, $want[$r]);
+    }
+    # The helper alone, on a blank 5x5 canvas.
+    def reserved as list of list of bool init [];
+    for (def r in 0..5) {
+        $reserved[] = [false, false, false, false, false];
+    }
+    def cv as Canvas init placeAlignment(Canvas{mods: newGrid(5, 0), reserved: $reserved}, 2, 2);
+    testing.assertEqual(
+        $cv.mods,
+        [[1, 1, 1, 1, 1], [1, 0, 0, 0, 1], [1, 0, 1, 0, 1], [1, 0, 0, 0, 1], [1, 1, 1, 1, 1]]);
+}
+
 func testLinearSymbol() {
     def o as Options init defaults();
     def sym as Symbol init encode("code128", "ABC", $o);
@@ -355,6 +386,21 @@ func testDmEncodeAscii() {
     testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "42")), [172]); # 42+130
     testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "A")), [66]); # 65+1
     testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "123")), [142, 52]); # "12"->142, "3"->51+1
+}
+
+# Non-ASCII (UTF-8) data starts with the UTF-8 ECI (codeword 241, then ECI 26
+# as 27) before the upper-shifted bytes, so a reader does not take them as ISO
+# 8859-1; ASCII data carries no ECI.
+func testDmUtf8Eci() {
+    # "é" is C3 A9: upper shift 235, then 0xC3 - 128 + 1 = 68 and 0xA9 - 128 + 1 = 42.
+    testing.assertEqual(
+        dmEncodeAscii(encoding.encode("utf-8", "Aé")),
+        [241, 27, 66, 235, 68, 235, 42]);
+    testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "AB")), [66, 67]);
+    # The symbol is sized for the ECI too: six codewords need 14x14, not 12x12.
+    def o as Options init defaults();
+    testing.assertEqual(encode("datamatrix", "é", $o).size, 14);
+    testing.assertEqual(encode("datamatrix", "AB", $o).size, 10);
 }
 
 func testDmSymbolSelection() {

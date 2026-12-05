@@ -278,16 +278,24 @@ def const ESCAPE_SEQ as string init '(?:\x1b\[|\x{9b})[0-?]*[ -/]*[@-~]' +
     '|(?:\x1b[\]PX^_]|[\x{90}\x{98}\x{9d}-\x{9f}])[^\x07\x1b\x{9c}]*(?:\x07|\x1b\\|\x{9c})?' +
     '|\x1b[ -/]*[0-~]';
 
+# ESCAPE_INTRODUCER matches an ESC or C1 control (U+0080 to U+009F) left over
+# once the sequences are gone: a stray one, or one whose removal joined text
+# into a new sequence (`ESC ESC[31m[2J` leaves `ESC[2J`).
+def const ESCAPE_INTRODUCER as string init '[\x1b\x{80}-\x{9f}]';
+
 /**
  * Remove every terminal escape sequence - the inverse of the wrappers,
  * regardless of whether colour is currently enabled - and any other CSI
  * (cursor, erase), OSC (title, clipboard, hyperlink), DCS / SOS / PM / APC
- * string or two-byte `ESC` sequence, so the result prints as plain text.
+ * string or two-byte `ESC` sequence, so the result prints as plain text. An
+ * `ESC` or C1 control that is not part of a sequence is removed too, so no
+ * sequence can survive (or be formed by) the removal.
  * @param s {string} the text to strip
  * @return {string} the text with all escape sequences removed
  */
 export func strip(s as string) as string {
-    return regex.replace(ESCAPE_SEQ, $s, "");
+    def out as string init regex.replace(ESCAPE_SEQ, $s, "");
+    return regex.replace(ESCAPE_INTRODUCER, $out, "");
 }
 
 /**

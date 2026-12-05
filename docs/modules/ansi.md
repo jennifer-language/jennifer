@@ -33,7 +33,7 @@ Runnable: [`examples/modules/ansi_demo.j`](https://github.com/jennifer-language/
 | `ansi.bgColor256(s, n)`    | `string` | 256-colour palette background (`48;5;n`); `n` must be `0`-`255`.               |
 | `ansi.rgbToColor256(r, g, b)` | `int`  | Nearest palette index for an RGB triple, for a 256-colour terminal.            |
 | `ansi.rgb(s, r, g, b)`     | `string` | 24-bit truecolor foreground; each channel `0`-`255`.                           |
-| `ansi.strip(s)`            | `string` | Remove every escape sequence (SGR and other CSI, OSC, DCS / SOS / PM / APC, two-byte `ESC`, 7- and 8-bit forms) - the inverse of the wrappers. |
+| `ansi.strip(s)`            | `string` | Remove every escape sequence (SGR and other CSI, OSC, DCS / SOS / PM / APC, two-byte `ESC`, 7- and 8-bit forms), then any `ESC` or C1 control left over, so no sequence survives - the inverse of the wrappers. |
 
 Wrappers nest: each ends with the reset for its own attribute only (`39`
 foreground, `49` background, `22` bold and dim, `23` italic, `24` underline,

@@ -179,7 +179,7 @@ func testBarcodeOptionsZpl() {
     def lb as Label init barcode(new(40.0, 20.0), "itf", 5.0, 5.0, $b, "123456");
     testing.assertEqual(
         render($lb, zpl(203)),
-        "^XA\n^CI28\n^PW320\n^LL160\n^FO40,40^BY2^B2N,120,Y,N,Y^FD123456^FS\n^PQ1\n^XZ\n");
+        "^XA\n^CI28\n^PW320\n^LL160\n^FO40,40^BY2^B2N,120,Y,N,Y^FH^FD123456^FS\n^PQ1\n^XZ\n");
     # QR error level -> ^FD prefix.
     def c as BarcodeOptions;
     $c.errorLevel = "H";
@@ -228,7 +228,7 @@ func testEanEightZpl() {
     def l as Label init barcode(new(20.0, 15.0), "ean8", 3.7, 2.0, $o, "93125192");
     testing.assertEqual(
         render($l, zpl(203)),
-        "^XA\n^CI28\n^PW160\n^LL120\n^FO30,16^BY2^B8N,48,Y,N^FD93125192^FS\n^PQ1\n^XZ\n");
+        "^XA\n^CI28\n^PW160\n^LL120\n^FO30,16^BY2^B8N,48,Y,N^FH^FD93125192^FS\n^PQ1\n^XZ\n");
 }
 
 func testTextRotationBoldPointsCab() {
@@ -490,4 +490,115 @@ func testEanLengthsAccepted() {
     $l = barcode($l, "ean8", 0.0, 0.0, noopts(), "9638507");
     $l = barcode($l, "ean8", 0.0, 0.0, noopts(), "96385074");
     testing.assertEqual(len($l.fields), 4);
+}
+
+# render re-runs the builder checks on every field: a field edited on the struct
+# past the builder cannot inject ZPL (`^IDR:*.*` deletes printer files) or a cab
+# command, and an unknown kind is refused too.
+func editedEanData() {
+    def l as Label init barcode(new(50.0, 30.0), "ean13", 1.0, 1.0, noopts(), "400638133393");
+    $l.fields[0].data = "1^FS^XA^IDR:*.*^FS^XZ";
+    render($l, zpl(203));
+}
+func editedItfDataCab() {
+    def l as Label init barcode(new(50.0, 30.0), "itf", 1.0, 1.0, noopts(), "1234");
+    $l.fields[0].data = "12;34";
+    render($l, cab());
+}
+func editedCheckDigit() {
+    def l as Label init barcode(new(50.0, 30.0), "code128", 1.0, 1.0, noopts(), "AB");
+    $l.fields[0].checkDigit = "MOD10;x";
+    render($l, cab());
+}
+func editedRotation() {
+    def t as TextOptions;
+    $t.height = 3.0;
+    def l as Label init text(new(50.0, 30.0), 1.0, 1.0, $t, "hi");
+    $l.fields[0].rotation = 45;
+    render($l, zpl(203));
+}
+func editedBarcodeType() {
+    def l as Label init barcode(new(50.0, 30.0), "code128", 1.0, 1.0, noopts(), "AB");
+    $l.fields[0].barcodeType = "pdf417";
+    render($l, zpl(203));
+}
+func editedKind() {
+    def l as Label init box(new(50.0, 30.0), 1.0, 1.0, 5.0, 5.0, 0.5);
+    $l.fields[0].kind = "circle";
+    render($l, cab());
+}
+func editedOrigin() {
+    def l as Label init box(new(50.0, 30.0), 1.0, 1.0, 5.0, 5.0, 0.5);
+    $l.fields[0].x = -1.0;
+    render($l, zpl(203));
+}
+func testRenderRechecksEditedFields() {
+    for (def name in [
+        "editedEanData",
+        "editedItfDataCab",
+        "editedCheckDigit",
+        "editedRotation",
+        "editedBarcodeType",
+        "editedKind",
+        "editedOrigin"
+    ]) {
+        testing.assertThrows($name, "label");
+    }
+}
+
+# Every ZPL ^FD, the numeric symbologies' included, goes through ^FH and
+# zplEscape, so no symbology writes raw field data into the stream.
+func testZplEveryFieldDataIsEscaped() {
+    def l as Label init barcode(new(50.0, 30.0), "ean13", 1.0, 1.0, noopts(), "400638133393");
+    $l = barcode($l, "itf", 1.0, 10.0, noopts(), "1234");
+    def out as string init render($l, zpl(203));
+    testing.assertEqual(occurrences($out, "^FD"), 2);
+    testing.assertEqual(occurrences($out, "^FH^FD"), 2);
+    # zplField escapes whatever reaches it, metacharacters included.
+    def f as Field init $l.fields[0];
+    $f.data = "1^XA~_";
+    testing.assertTrue(strings.contains(zplField($f, 203), "^FH^FD1_5EXA_7E_5F^FS"));
+}
+
+# ZPL's ^BY takes 1 to 10 dots: a moduleWidth that rounds outside that at the
+# device's dpi is refused instead of written as ^BY0 or ^BY16.
+func moduleWidthTooThin() {
+    def o as BarcodeOptions;
+    $o.moduleWidth = 0.05;
+    render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "ABC"), zpl(203));
+}
+func moduleWidthTooWide() {
+    def o as BarcodeOptions;
+    $o.moduleWidth = 2.0;
+    render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "ABC"), zpl(203));
+}
+func testZplModuleWidthRange() {
+    testing.assertThrows("moduleWidthTooThin", "label");
+    testing.assertThrows("moduleWidthTooWide", "label");
+    def o as BarcodeOptions;
+    $o.moduleWidth = 0.125; # 1 dot at 203 dpi
+    def lo as string init render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "A"), zpl(203));
+    testing.assertTrue(strings.contains($lo, "^BY1^"));
+    $o.moduleWidth = 1.25; # 10 dots at 203 dpi
+    def hi as string init render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "A"), zpl(203));
+    testing.assertTrue(strings.contains($hi, "^BY10^"));
+    # cab takes the width in millimetres and is not bound by ZPL's dot range.
+    $o.moduleWidth = 2.0;
+    def c as string init render(barcode(new(50.0, 30.0), "code128", 1.0, 1.0, $o, "A"), cab());
+    testing.assertTrue(strings.contains($c, ",2.0;A"));
+}
+
+# send dials host:port; a bare IPv6 address is bracketed so its colons are not
+# read as the port separator.
+func testPrinterAddress() {
+    testing.assertEqual(printerAddress("192.168.1.50", 9100), "192.168.1.50:9100");
+    testing.assertEqual(printerAddress("printer.lan", 9100), "printer.lan:9100");
+    testing.assertEqual(printerAddress("::1", 9100), "[::1]:9100");
+    testing.assertEqual(printerAddress("fe80::1%eth0", 9100), "[fe80::1%eth0]:9100");
+    testing.assertEqual(printerAddress("[::1]", 9100), "[::1]:9100");
+}
+
+# occurrences counts how many times needle appears in haystack.
+func occurrences(haystack as string, needle as string) {
+    return len(strings.split($haystack, $needle)) - 1;
 }

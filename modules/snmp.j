@@ -141,11 +141,26 @@ def struct Message {
     varbinds as list of Varbind
 };
 
+# The agent's MIB, indexed once when serving starts: the bindings sorted by
+# OID, each with its sort key (`oidKey`) at the same position, so GET and
+# GETNEXT are a binary search instead of a scan that re-parses every OID.
+def struct Mib {
+    bindings as list of Varbind,
+    keys as list of string
+};
+
+# One binding a SET replaces: its position in Mib.bindings and the new value.
+def struct Update {
+    index as int,
+    binding as Varbind
+};
+
 # The result of handling one request: the reply bytes (empty = drop, send
-# nothing) and the MIB after any SET mutation.
+# nothing) and the bindings a successful SET replaces. The caller applies them
+# in place, so a request never copies the MIB.
 def struct ServeResult {
     reply as bytes,
-    mib as list of Varbind
+    updates as list of Update
 };
 
 # --- errors (private) ---
@@ -409,21 +424,19 @@ export func walk(c as Client, rootOid as string) as list of Varbind {
             }
             $atEnd = true;
         }
-        if ($atEnd or len($vbs) == 0) {
+        if ($atEnd) {
             break;
         }
+        # getNext has checked the reply: one binding, strictly past $current
+        # (an agent that does not advance would loop forever, and stopping
+        # quietly would hand back a truncated walk as complete) unless it is
+        # endOfMibView.
         def vb as Varbind init $vbs[0];
         if ($vb.type == "endOfMibView") {
             break;
         }
         if (not inSubtree($vb.oid, $rootOid)) {
             break;
-        }
-        # A well-behaved agent returns a strictly greater OID each step. One
-        # that does not advance (a buggy or hostile agent) would loop forever,
-        # and stopping quietly would hand back a truncated walk as complete.
-        if (compareOid($vb.oid, $current) <= 0) {
-            fail("snmp.walk: agent did not advance past " + $current + " (returned " + $vb.oid + ")");
         }
         if (len($results) >= $maxRows) {
             throw Error{
@@ -454,8 +467,8 @@ func isEndOfMib(e as SnmpError) {
  * @param version {int} snmp.VERSION1 or snmp.VERSION2C
  * @param bindings {list of Varbind} the MIB
  * @return {Agent} the configured agent
- * @throws {SnmpError} kind "snmp" for an unknown version, or a binding of an unsigned type whose
- *   number is out of range
+ * @throws {SnmpError} kind "snmp" for an unknown version, a binding of an unsigned type whose
+ *   number is out of range, a malformed OID, or two bindings with the same OID
  */
 export func agent(community as string, version as int, bindings as list of Varbind) as Agent {
     if ($version != VERSION1 and $version != VERSION2C) {
@@ -464,6 +477,7 @@ export func agent(community as string, version as int, bindings as list of Varbi
     for (def vb in $bindings) {
         checkUnsigned($vb.oid, $vb.type, $vb.number);
     }
+    indexMib($bindings);
     return Agent{community: $community, version: $version, bindings: $bindings};
 }
 
@@ -475,8 +489,10 @@ export func agent(community as string, version as int, bindings as list of Varbi
  * @param a {Agent} the agent to serve
  * @param address {string} the UDP bind address
  * @throws {net.NetError} kind "net" if the address cannot be bound
+ * @throws {SnmpError} kind "snmp" for a binding with a malformed OID, or two
+ *   bindings with the same OID
  */
-export func serve(a as Agent, address as string) {
+export func serve(a as Agent, address as string) as null {
     def socket as net.UDPSocket init net.listenUDP($address);
     defer net.close($socket);
     def never as channel of bool init channel.make(1);
@@ -494,9 +510,11 @@ export func serve(a as Agent, address as string) {
  * @param a {Agent} the agent to serve
  * @param socket {net.UDPSocket} a bound UDP socket
  * @param stop {channel of bool} a value on this channel stops the loop
+ * @throws {SnmpError} kind "snmp" for a binding with a malformed OID, or two
+ *   bindings with the same OID
  */
-export func serveOn(a as Agent, socket as net.UDPSocket, stop as channel of bool) {
-    def mib as list of Varbind init $a.bindings;
+export func serveOn(a as Agent, socket as net.UDPSocket, stop as channel of bool) as null {
+    def mib as Mib init indexMib($a.bindings);
     while (true) {
         if (channel.len($stop) > 0) {
             return;
@@ -517,15 +535,25 @@ export func serveOn(a as Agent, socket as net.UDPSocket, stop as channel of bool
             }
             continue;
         }
+        def r as ServeResult;
         try {
-            def r as ServeResult init handleRequest($mib, $a, $dg.data);
-            $mib = $r.mib;
-            if (len($r.reply) > 0) {
-                net.sendTo($socket, $dg.peer, $r.reply);
-            }
+            $r = handleRequest($mib, $a, $dg.data);
         } catch (e) { # lint-disable: L103
-            # A malformed request (or a transient send error) is intentionally
-            # dropped, like a real agent - keep serving the next datagram.
+            # A malformed request is intentionally dropped, like a real agent -
+            # keep serving the next datagram.
+            continue;
+        }
+        # A SET's new values go into the MIB in place (outside the try, so the
+        # MIB is not copied); a SET keeps every OID, so the index stays sorted.
+        for (def u in $r.updates) {
+            $mib.bindings[$u.index] = $u.binding;
+        }
+        if (len($r.reply) > 0) {
+            try {
+                net.sendTo($socket, $dg.peer, $r.reply);
+            } catch (e) { # lint-disable: L103
+                # A transient send error drops this reply; keep serving.
+            }
         }
     }
 }
@@ -539,26 +567,31 @@ func emptyReply() {
 
 # handleRequest decodes one request and produces the reply bytes plus the MIB
 # after any SET. A wrong community or an unsupported PDU yields an empty reply.
-func handleRequest(mib as list of Varbind, a as Agent, data as bytes) {
+func handleRequest(mib as Mib, a as Agent, data as bytes) {
     def req as Message init decodeMessage($data);
     if ($req.community != $a.community) {
-        return ServeResult{reply: emptyReply(), mib: $mib};
+        return dropRequest();
     }
     # Serve only versions up to the one configured: a v2c agent answers v1 and
     # v2c, a v1 agent answers only v1. A higher-version request is dropped (the
     # agent does not speak it), the response echoes the request's version.
     if ($req.version > $a.version) {
-        return ServeResult{reply: emptyReply(), mib: $mib};
+        return dropRequest();
     }
     match ($req.pduTag) {
         when PDU_GET { return respondGet($mib, $req); }
         when PDU_GETNEXT { return respondGetNext($mib, $req); }
         when PDU_SET { return respondSet($mib, $req); }
-        else { return ServeResult{reply: emptyReply(), mib: $mib}; }
+        else { return dropRequest(); }
     }
 }
 
-func respondGet(mib as list of Varbind, req as Message) {
+# dropRequest is the result for a request the agent does not answer.
+func dropRequest() as ServeResult {
+    return ServeResult{reply: emptyReply(), updates: []};
+}
+
+func respondGet(mib as Mib, req as Message) {
     def out as list of Varbind;
     def i as int init 0;
     while ($i < len($req.varbinds)) {
@@ -566,25 +599,25 @@ func respondGet(mib as list of Varbind, req as Message) {
         def found as int init findEntry($mib, $oid);
         if ($found < 0) {
             if ($req.version == VERSION1) {
-                return buildResult($mib, $req, 2, $i + 1, $req.varbinds);
+                return buildResult($req, 2, $i + 1, $req.varbinds);
             }
             $out[] = Varbind{oid: $oid, type: "noSuchObject", value: "", number: 0};
         } else {
-            $out[] = $mib[$found];
+            $out[] = $mib.bindings[$found];
         }
         $i = $i + 1;
     }
-    return buildResult($mib, $req, 0, 0, $out);
+    return buildResult($req, 0, 0, $out);
 }
 
-func respondGetNext(mib as list of Varbind, req as Message) {
+func respondGetNext(mib as Mib, req as Message) {
     def out as list of Varbind;
     def i as int init 0;
     while ($i < len($req.varbinds)) {
         def nxt as int init nextEntry($mib, $req.varbinds[$i].oid);
         if ($nxt < 0) {
             if ($req.version == VERSION1) {
-                return buildResult($mib, $req, 2, $i + 1, $req.varbinds);
+                return buildResult($req, 2, $i + 1, $req.varbinds);
             }
             $out[] = Varbind{
                 oid: $req.varbinds[$i].oid,
@@ -593,37 +626,36 @@ func respondGetNext(mib as list of Varbind, req as Message) {
                 number: 0
             };
         } else {
-            $out[] = $mib[$nxt];
+            $out[] = $mib.bindings[$nxt];
         }
         $i = $i + 1;
     }
-    return buildResult($mib, $req, 0, 0, $out);
+    return buildResult($req, 0, 0, $out);
 }
 
-func respondSet(mib as list of Varbind, req as Message) {
-    def updated as list of Varbind init $mib;
+func respondSet(mib as Mib, req as Message) {
+    def updates as list of Update;
     def i as int init 0;
     while ($i < len($req.varbinds)) {
         def rvb as Varbind init $req.varbinds[$i];
-        def found as int init findEntry($updated, $rvb.oid);
+        def found as int init findEntry($mib, $rvb.oid);
         if ($found < 0) {
             # Unknown / non-writable OID: error, leave the MIB unchanged.
-            return buildResult($mib, $req, 2, $i + 1, $req.varbinds);
+            return buildResult($req, 2, $i + 1, $req.varbinds);
         }
-        $updated[$found] = $rvb;
+        # The stored OID spelling stays, so the index keys still match.
+        $rvb.oid = $mib.bindings[$found].oid;
+        $updates[] = Update{index: $found, binding: $rvb};
         $i = $i + 1;
     }
-    return buildResult($updated, $req, 0, 0, $req.varbinds);
+    def r as ServeResult init buildResult($req, 0, 0, $req.varbinds);
+    $r.updates = $updates;
+    return $r;
 }
 
-# buildResult encodes a Response PDU echoing the request-id and pairs it with the
-# resulting MIB.
-func buildResult(
-    mib as list of Varbind,
-    req as Message,
-    errStatus as int,
-    errIndex as int,
-    out as list of Varbind) {
+# buildResult encodes a Response PDU echoing the request-id; it changes no
+# binding (respondSet adds its updates).
+func buildResult(req as Message, errStatus as int, errIndex as int, out as list of Varbind) {
     def reply as bytes init encodeMessage(
         $req.version,
         $req.community,
@@ -633,35 +665,101 @@ func buildResult(
         $errIndex,
         $out,
         false);
-    return ServeResult{reply: $reply, mib: $mib};
+    return ServeResult{reply: $reply, updates: []};
 }
 
-# findEntry returns the index of the exact-OID binding, or -1.
-func findEntry(mib as list of Varbind, oid as string) {
-    def i as int init 0;
-    while ($i < len($mib)) {
-        if ($mib[$i].oid == $oid) {
-            return $i;
+# KEY_WIDTH is the digits an OID component is padded to in its sort key: an
+# int64 has at most 19.
+def const KEY_WIDTH as int init 20;
+def const KEY_ZEROS as string init "00000000000000000000";
+
+# oidKey is an OID's sort key: each component as KEY_WIDTH zero-padded digits,
+# joined by "." (which sorts before every digit), so string order is numeric
+# OID order and a prefix sorts first. A malformed OID throws "snmp".
+func oidKey(oid as string) as string {
+    def out as list of string;
+    for (def p in strings.split($oid, ".")) {
+        def n as int init -1;
+        try {
+            $n = convert.toInt($p);
+        } catch (e) { # lint-disable: L103
+            # left -1: refused below
         }
+        if ($n < 0) {
+            fail("snmp: malformed OID '" + $oid + "'");
+        }
+        def digits as string init convert.toString($n);
+        $out[] = KEY_ZEROS[..KEY_WIDTH - len($digits)] + $digits;
+    }
+    return strings.join($out, ".");
+}
+
+# indexMib sorts the bindings by OID once and keeps each one's sort key, so the
+# agent answers GET and GETNEXT by binary search. Two bindings with the same OID
+# are refused: a GET could not tell which one to answer.
+func indexMib(bindings as list of Varbind) as Mib {
+    # Sort "key index" strings: " " sorts before ".", so a key still orders
+    # before any key it prefixes.
+    def tagged as list of string;
+    def i as int init 0;
+    while ($i < len($bindings)) {
+        def n as string init convert.toString($i);
+        $tagged[] = oidKey($bindings[$i].oid) + " " + KEY_ZEROS[..KEY_WIDTH - len($n)] + $n;
         $i = $i + 1;
+    }
+    def m as Mib init Mib{bindings: [], keys: []};
+    for (def t in lists.sort($tagged)) {
+        def key as string init $t[..len($t) - KEY_WIDTH - 1];
+        def at as int init convert.toInt($t[len($t) - KEY_WIDTH..]);
+        if (len($m.keys) > 0 and $m.keys[len($m.keys) - 1] == $key) {
+            fail("snmp: two bindings for OID " + $bindings[$at].oid);
+        }
+        $m.keys[] = $key;
+        $m.bindings[] = $bindings[$at];
+    }
+    return $m;
+}
+
+# lowerBound is the first position whose key is >= key (strictly greater when
+# after is true), or len(keys) when there is none.
+func lowerBound(keys as list of string, key as string, after as bool) as int {
+    def lo as int init 0;
+    def hi as int init len($keys);
+    while ($lo < $hi) {
+        def mid as int init ($lo + $hi) // 2;
+        if ($keys[$mid] < $key or ($after and $keys[$mid] == $key)) {
+            $lo = $mid + 1;
+        } else {
+            $hi = $mid;
+        }
+    }
+    return $lo;
+}
+
+# findEntry returns the index of the exact-OID binding, or -1. A malformed OID
+# in a request matches nothing.
+func findEntry(mib as Mib, oid as string) as int {
+    def key as string;
+    try {
+        $key = oidKey($oid);
+    } catch (e) {
+        return -1;
+    }
+    def at as int init lowerBound($mib.keys, $key, false);
+    if ($at < len($mib.keys) and $mib.keys[$at] == $key) {
+        return $at;
     }
     return -1;
 }
 
 # nextEntry returns the index of the binding with the smallest OID strictly
 # greater than target (GETNEXT), or -1 if none (end of MIB).
-func nextEntry(mib as list of Varbind, target as string) {
-    def best as int init -1;
-    def i as int init 0;
-    while ($i < len($mib)) {
-        if (compareOid($mib[$i].oid, $target) > 0) {
-            if ($best < 0 or compareOid($mib[$i].oid, $mib[$best].oid) < 0) {
-                $best = $i;
-            }
-        }
-        $i = $i + 1;
+func nextEntry(mib as Mib, target as string) as int {
+    def at as int init lowerBound($mib.keys, oidKey($target), true);
+    if ($at < len($mib.keys)) {
+        return $at;
     }
-    return $best;
+    return -1;
 }
 
 # compareOid orders two dotted OIDs by numeric component (not string), so
@@ -727,10 +825,42 @@ func request(c as Client, pduTag as int, vbs as list of Varbind) {
         }
         fail("SNMP transport error to " + $c.address + ": " + $e.message);
     }
+    if ($resp.community != $c.community) {
+        fail("snmp: reply from " + $c.address + " carries another community");
+    }
     if ($resp.errorStatus != 0) {
         throw agentError($resp.errorStatus, $resp.errorIndex);
     }
+    checkBindings($pduTag, $vbs, $resp.varbinds);
     return $resp.varbinds;
+}
+
+# checkBindings refuses a successful reply whose bindings do not answer the
+# request: one binding per requested OID, in order; for GET and SET the same
+# OID, for GETNEXT a strictly greater one (or the same OID marked
+# endOfMibView). An empty GETNEXT reply would otherwise end a walk as if the
+# subtree were complete.
+func checkBindings(pduTag as int, sent as list of Varbind, got as list of Varbind) as null {
+    if (len($got) != len($sent)) {
+        fail("snmp: reply has " + convert.toString(len($got)) + " binding(s) for " +
+            convert.toString(len($sent)) + " requested");
+    }
+    def i as int init 0;
+    while ($i < len($sent)) {
+        def want as string init $sent[$i].oid;
+        def oid as string init $got[$i].oid;
+        if ($pduTag == PDU_GETNEXT) {
+            def endOfMib as bool init $got[$i].type == "endOfMibView" and $oid == $want;
+            if (not $endOfMib and compareOid($oid, $want) <= 0) {
+                fail("snmp: GETNEXT reply did not advance past " + $want +
+                    " (returned " + $oid + ")");
+            }
+        } elseif ($oid != $want) {
+            fail("snmp: reply binding " + convert.toString($i + 1) + " is for " + $oid +
+                ", not " + $want);
+        }
+        $i = $i + 1;
+    }
 }
 
 # The kinds request passes on as they are: an snmp error, a socket failure, and

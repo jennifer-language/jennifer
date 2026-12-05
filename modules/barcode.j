@@ -842,14 +842,14 @@ func placeAlignment(cv as Canvas, cr as int, cc as int) {
     while ($dr <= 2) {
         def dc as int init -2;
         while ($dc <= 2) {
-            def ar as int init 2;
+            def ar as int init 0;
             if ($dr < 0) {
                 $ar = -$dr;
             }
             if ($dr > 0) {
                 $ar = $dr;
             }
-            def ac as int init 2;
+            def ac as int init 0;
             if ($dc < 0) {
                 $ac = -$dc;
             }
@@ -1286,12 +1286,26 @@ func dmSymbolFor(nData as int) {
     fail("datamatrix: data too large for a single-region square symbol (max 44 codewords)");
 }
 
+# DM_ECI_UTF8 is the ECI designator for UTF-8 (ECI 000026): the ECI codeword
+# 241, then the value 26 written as one codeword, value + 1.
+def const DM_ECI_UTF8 as list of int init [241, 27];
+
 # dmEncodeAscii encodes bytes in ASCII encodation: a digit pair -> value+130, an
 # ASCII byte -> value+1, an extended byte -> upper-shift (235) then (value-128)+1.
+# Data holding a non-ASCII byte (UTF-8 text) starts with the UTF-8 ECI, as QR's
+# ECI 26 does: without it a reader takes the upper-shifted bytes as ISO 8859-1.
 func dmEncodeAscii(data as bytes) {
     def cw as list of int init [];
     def i as int init 0;
     def n as int init len($data);
+    while ($i < $n) {
+        if ($data[$i] > 127) {
+            $cw = DM_ECI_UTF8;
+            break;
+        }
+        $i = $i + 1;
+    }
+    $i = 0;
     while ($i < $n) {
         def b as int init $data[$i];
         if ($i + 1 < $n and $b >= 48 and $b <= 57 and $data[$i + 1] >= 48 and $data[$i + 1] <= 57) {

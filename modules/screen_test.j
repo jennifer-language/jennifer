@@ -349,6 +349,19 @@ func testCsiParam() {
     testing.assertEqual(csiParam([27, 91, 51, 126]), 3);
     testing.assertEqual(csiParam([27, 91, 50, 52, 126]), 24);
     testing.assertEqual(csiParam([27, 91, 65]), -1); # no digits
+    # A modifier parameter after `;` is not part of the key code.
+    testing.assertEqual(csiParam([27, 91, 50, 59, 51, 126]), 2);
+    testing.assertEqual(csiParam([27, 91, 49, 53, 59, 53, 126]), 15);
+}
+
+# A modified key (ESC[<code>;<modifier>~) decodes by its key code: the
+# modifier is ignored, never joined onto the code as another key.
+func testDecodeModifiedTildeKeys() {
+    testing.assertEqual(decodeKey([27, 91, 50, 59, 51, 126]).name, "insert"); # Alt+Insert
+    testing.assertEqual(decodeKey([27, 91, 49, 59, 53, 126]).name, "home"); # Ctrl+Home
+    testing.assertEqual(decodeKey([27, 91, 51, 59, 50, 126]).name, "delete"); # Shift+Delete
+    testing.assertEqual(decodeKey([27, 91, 49, 53, 59, 53, 126]).name, "f5"); # Ctrl+F5
+    testing.assertEqual(decodeKey([27, 91, 49, 59, 53, 65]).name, "up"); # Ctrl+Up
 }
 
 func testTildeAndFinalHelpers() {
@@ -399,10 +412,55 @@ func testFillClipsAndGlyphsFiltered() {
     $b = fill($b, -5, -5, 1000000000, 1000000000, "#");
     testing.assertEqual(render($b), moveTo(0, 0) + "###" + moveTo(0, 1) + "###");
     $b = set($b, 0, 0, ESC);
-    $b = fill($b, 1, 1, 1, 1, ESC + "]52;c;x\u0007");
-    $b = setMany($b, [Plot{x: 2, y: 0, cell: CSI + "2J"}]);
-    testing.assertFalse(strings.contains(render($b), ESC + "]"));
-    testing.assertEqual(get($b, 0, 0), " ");
+    $b = fill($b, 1, 1, 1, 1, "\u009b");
+    $b = setMany($b, [Plot{x: 2, y: 0, cell: "\u0007"}]);
+    testing.assertEqual(render($b), moveTo(0, 0) + " # " + moveTo(0, 1) + "# #");
+}
+
+# A cell is one grapheme: an empty or multi-character cell would shift the rest
+# of its row on screen, so set / setMany / fill refuse it, even when clipped.
+func setEmptyCell() {
+    set(newScreen(1, 3), 0, 0, "");
+}
+func setTwoChars() {
+    set(newScreen(1, 3), 0, 0, "ab");
+}
+func setClippedTwoChars() {
+    set(newScreen(1, 3), 9, 9, "ab");
+}
+func setManyEscapeSequence() {
+    setMany(newScreen(1, 3), [Plot{x: 0, y: 0, cell: "x"}, Plot{x: 2, y: 0, cell: CSI + "2J"}]);
+}
+func fillOsc() {
+    fill(newScreen(2, 3), 1, 1, 1, 1, ESC + "]52;c;x\u0007");
+}
+func hlineEmpty() {
+    hline(newScreen(2, 3), 0, 0, 3, "");
+}
+func testCellMustBeOneGrapheme() {
+    testing.assertThrows("setEmptyCell", "value");
+    testing.assertThrows("setTwoChars", "value");
+    testing.assertThrows("setClippedTwoChars", "value");
+    testing.assertThrows("setManyEscapeSequence", "value");
+    testing.assertThrows("fillOsc", "value");
+    testing.assertThrows("hlineEmpty", "value");
+    # One grapheme of several runes (a letter plus a combining accent) is one cell.
+    def b as Buffer init set(newScreen(1, 3), 0, 0, "e\u0301");
+    testing.assertEqual(get($b, 0, 0), "e\u0301");
+    $b = fill($b, 1, 0, 2, 1, "\u2500");
+    testing.assertEqual(render($b), moveTo(0, 0) + "e\u0301\u2500\u2500");
+}
+
+# A grid above the cell cap is a reached limit, not a bad value.
+func hugeScreen() {
+    newScreen(70000, 10);
+}
+func tooManyCells() {
+    newScreen(5000, 5000);
+}
+func testNewScreenCapIsLimit() {
+    testing.assertThrows("hugeScreen", "limit");
+    testing.assertThrows("tooManyCells", "limit");
 }
 
 # A rectangle entirely outside the buffer, or empty, leaves it unchanged

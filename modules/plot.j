@@ -31,6 +31,7 @@ use convert;
 use strings;
 use lists;
 use stats;
+use regex;
 
 # --- reference lines -----------------------------------------------
 
@@ -334,7 +335,23 @@ func num(x as float) {
     return io.sprintf("%f|prec=2", $x);
 }
 
+# XML_CONTROL matches the C0 controls XML 1.0 forbids in a document (all but
+# TAB, LF and CR); not even an escaped character reference can carry one.
+def const XML_CONTROL as string init '[\x00-\x08\x0b\x0c\x0e-\x1f]';
+
+# checkXmlText refuses a string holding a control character XML 1.0 forbids:
+# written into the SVG it would leave a document no XML parser accepts.
+func checkXmlText(s as string) {
+    if (regex.matches(XML_CONTROL, $s)) {
+        throw Error{
+            kind: "plot",
+            message: "plot: text contains a control character, which SVG (XML) cannot hold"
+        };
+    }
+}
+
 func svgEsc(s as string) {
+    checkXmlText($s);
     # Fast path: most strings (colours, tooltips) carry no special char, and the
     # three replaces below would otherwise scan and reallocate for each one.
     # indexOf skips the allocation when there is nothing to escape.
@@ -354,6 +371,7 @@ func svgEsc(s as string) {
 # every attribute slot fed a caller-controlled value; a palette / literal colour
 # passes through unchanged.
 func attrEsc(s as string) {
+    checkXmlText($s);
     if (strings.indexOf($s, "&") < 0 and strings.indexOf($s, "<") < 0 and
         strings.indexOf($s, ">") < 0 and strings.indexOf($s, '"') < 0) {
         return $s;
@@ -1444,10 +1462,12 @@ export func histogram(data as list of float, bins as int, opts as Options) as st
         def top as float init sy($g, convert.toFloat($counts[$i]), $ya.lo, $ya.hi, false);
         def tt as string init num($lo + convert.toFloat($i) * $bw) + ".." +
             num($lo + convert.toFloat($i + 1) * $bw) + ": {$counts[$i]}";
+        # A one-unit gap separates adjacent bars; a bin narrower than the gap
+        # gets a zero-width bar, never a negative width (invalid SVG).
         $out[] = barRect(
             $left + 0.5,
             $top,
-            $right - $left - 1.0,
+            math.max($right - $left - 1.0, 0.0),
             convert.toFloat($g.y1) - $top,
             $opts.color,
             titleChild($opts.hover, $tt));

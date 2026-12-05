@@ -516,6 +516,45 @@ func testScopeMatch() {
     testing.assertEqual(scopeName(parseAddress("ff02::1")), "multicast");
 }
 
+# The IANA special-purpose blocks that are not globally reachable are Reserved,
+# benchmarking and the IETF protocol assignments included; the few globally
+# reachable blocks inside those assignments stay Global.
+func testScopeSpecialPurposeBlocks() {
+    for (def a in [
+        "198.18.0.1",
+        "198.19.255.255",
+        "192.0.0.1",
+        "192.0.0.170",
+        "2001::1",
+        "2001:2::1",
+        "2001:10::1",
+        "2001:1::4",
+        "3fff::1",
+        "5f00::1",
+        "2001:db8::1"
+    ]) {
+        testing.assertEqual(scopeName(parseAddress($a)), "reserved");
+        testing.assertFalse(isGlobal(parseAddress($a)));
+    }
+    for (def a in [
+        "198.17.255.255",
+        "198.20.0.0",
+        "192.0.1.1",
+        "192.0.0.9",
+        "192.0.0.10",
+        "2001:1::1",
+        "2001:1::3",
+        "2001:3::1",
+        "2001:4:112::1",
+        "2001:20::1",
+        "2001:30::1",
+        "2001:200::1",
+        "2a00::1"
+    ]) {
+        testing.assertEqual(scopeName(parseAddress($a)), "global");
+    }
+}
+
 # PERFORMANCE: aggregate() must be ~O(n log n), not super-quadratic. A contiguous
 # run of 2048 /32s covers exactly 10.0.0.0/21 and collapses to that one block;
 # this was ~18 s for 2000 entries under the old per-round re-sort + re-cover

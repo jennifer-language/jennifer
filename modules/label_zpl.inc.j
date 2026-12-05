@@ -49,26 +49,33 @@ func zplBarcode(f as Field, h as int, dpi as int) {
     if (not ($f.checkDigit == "")) {
         $chk = "Y";
     }
-    # ^BY sets the narrow-element (module) width in dots; default 2.
+    # ^BY sets the narrow-element (module) width in dots; default 2. ZPL takes
+    # 1 to 10, so a moduleWidth rounding outside that at this dpi is refused, not
+    # sent as a ^BY the printer would reject or misread.
     def by as string init "^BY2";
     if ($f.moduleWidth > 0.0) {
-        $by = "^BY" + convert.toString(mmToDots($f.moduleWidth, $dpi));
+        def mw as int init mmToDots($f.moduleWidth, $dpi);
+        if ($mw < 1 or $mw > 10) {
+            fail("barcode moduleWidth {$f.moduleWidth} mm is {$mw} dots at {$dpi} dpi; " +
+                "zpl takes 1 to 10");
+        }
+        $by = "^BY{$mw}";
     }
-    # Data going onto an alphanumeric symbology's ^FD field may contain ZPL
-    # metacharacters (^ ~ _); emit ^FH so the escaped hex runs are decoded, and
-    # escape the data. Numeric-only symbologies (EAN / ITF) need neither.
+    # Every ^FD goes through ^FH and zplEscape, so no data, whatever its
+    # symbology, can carry a ZPL metacharacter (^ ~ _) or a control into the
+    # stream: the escaped hex runs are decoded by the printer.
     def esc as string init "^FH^FD" + zplEscape($data);
     if ($btype == "code128") {
         return $by + "^BCN," + $hs + "," + $hri + ",N,N" + $esc + "^FS";
     }
     if ($btype == "ean13") {
-        return $by + "^BEN," + $hs + "," + $hri + ",N^FD" + $data + "^FS";
+        return $by + "^BEN," + $hs + "," + $hri + ",N" + $esc + "^FS";
     }
     if ($btype == "ean8") {
-        return $by + "^B8N," + $hs + "," + $hri + ",N^FD" + $data + "^FS";
+        return $by + "^B8N," + $hs + "," + $hri + ",N" + $esc + "^FS";
     }
     if ($btype == "itf") {
-        return $by + "^B2N," + $hs + "," + $hri + ",N," + $chk + "^FD" + $data + "^FS";
+        return $by + "^B2N," + $hs + "," + $hri + ",N," + $chk + $esc + "^FS";
     }
     if ($btype == "code39") {
         return $by + "^B3N," + $chk + "," + $hs + "," + $hri + ",N" + $esc + "^FS";

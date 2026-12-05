@@ -158,6 +158,15 @@ func addArg(p as Parser, a as Arg) {
     if ($a.short == "h") {
         fail("-h is built in (help) and cannot be redefined");
     }
+    # A token "-1" is read as a negative number (a positional), never a short
+    # flag, so a digit short flag could not be given.
+    if ($a.short >= "0" and $a.short <= "9" and $a.short != "") {
+        fail("short flag of --" + $a.name + " cannot be a digit ('-" + $a.short +
+            "' reads as a negative number)");
+    }
+    if ($a.kind == "flag" and $a.name == "version" and $p.version != "") {
+        fail("--version is built in once version() is set and cannot be redefined");
+    }
     for (def b in $p.args) {
         if ($b.name == $a.name) {
             fail("duplicate argument name '" + $a.name + "'");
@@ -202,7 +211,12 @@ func separateValue(toks as list of string, i as int, label as string, inlineForm
  * @param help {string} the flag's help text
  * @return {Parser} the updated parser
  */
-export func flag(p as Parser, long as string, short as string, deflt as string, help as string) as Parser {
+export func flag(
+    p as Parser,
+    long as string,
+    short as string,
+    deflt as string,
+    help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -229,7 +243,12 @@ export func flag(p as Parser, long as string, short as string, deflt as string, 
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func intFlag(p as Parser, long as string, short as string, deflt as int, help as string) as Parser {
+export func intFlag(
+    p as Parser,
+    long as string,
+    short as string,
+    deflt as int,
+    help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -256,7 +275,12 @@ export func intFlag(p as Parser, long as string, short as string, deflt as int, 
  * @param help {string} the help text
  * @return {Parser} the updated parser
  */
-export func floatFlag(p as Parser, long as string, short as string, deflt as float, help as string) as Parser {
+export func floatFlag(
+    p as Parser,
+    long as string,
+    short as string,
+    deflt as float,
+    help as string) as Parser {
     return addArg(
         $p,
         Arg{
@@ -464,8 +488,12 @@ export func positionalList1(p as Parser, name as string, help as string) as Pars
  * @param n {int} the exact number of values
  * @param help {string} the help text
  * @return {Parser} the updated parser
+ * @throws {Error} kind "args" when `n` is below 1
  */
 export func positionalN(p as Parser, name as string, n as int, help as string) as Parser {
+    if ($n < 1) {
+        fail("positional " + $name + " needs a count of at least 1, got {$n}");
+    }
     return addArg(
         $p,
         Arg{
@@ -484,16 +512,28 @@ export func positionalN(p as Parser, name as string, n as int, help as string) a
 }
 
 /**
- * Mark the most-recently-added argument as required.
+ * Mark the most-recently-added argument as required. A required list or count
+ * flag must be given at least once. An optional positional (`positionalOpt`,
+ * `positionalList`) cannot be required: use `positional` or `positionalList1`.
  * @param p {Parser} the parser
  * @return {Parser} the updated parser
- * @throws {Error} kind "args" if no argument has been added yet
+ * @throws {Error} kind "args" if no argument has been added yet, or the last one
+ * is an optional positional
  */
 export func required(p as Parser) as Parser {
     if (len($p.args) == 0) {
         fail("required() called before any argument was added");
     }
     def last as int init len($p.args) - 1;
+    def a as Arg init $p.args[$last];
+    if ($a.kind == "positional" and ($a.nargs == "?" or $a.nargs == "*")) {
+        def instead as string init "positional";
+        if ($a.nargs == "*") {
+            $instead = "positionalList1";
+        }
+        fail("positional " + $a.name + " is optional by definition and cannot be required; use " +
+            $instead);
+    }
     $p.args[$last].required = true;
     return $p;
 }
@@ -532,8 +572,13 @@ export func command(p as Parser, name as string, help as string, sub as Parser) 
  * @param p {Parser} the parser
  * @param ver {string} the version string
  * @return {Parser} the updated parser
+ * @throws {Error} kind "args" when the parser already declares a flag named
+ * `version`, which the built-in `--version` would shadow
  */
 export func version(p as Parser, ver as string) as Parser {
+    if ($ver != "" and findLong($p, "version") >= 0) {
+        fail("version() would shadow the declared flag --version");
+    }
     $p.version = $ver;
     return $p;
 }
@@ -623,28 +668,6 @@ func setValue(r as Result, name as string, v as string) {
     return $r;
 }
 
-func bumpCount(r as Result, name as string) {
-    def c as int init 0;
-    if (maps.has($r.counts, $name)) {
-        $c = $r.counts[$name];
-    }
-    $r.counts[$name] = $c + 1;
-    $r.present[$name] = true;
-    return $r;
-}
-
-# appendList grows a Result list by one.
-func appendList(r as Result, name as string, v as string) {
-    def cur as list of string init [];
-    if (maps.has($r.lists, $name)) {
-        $cur = $r.lists[$name];
-    }
-    $cur[] = $v;
-    $r.lists[$name] = $cur;
-    $r.present[$name] = true;
-    return $r;
-}
-
 # --- parsing -----------------------------------------------------------------
 
 /**
@@ -686,17 +709,57 @@ func isShortFlag(t as string) {
     return $c < "0" or $c > "9";
 }
 
-# Step is a handler's outcome: the updated Result, the next token index, and
-# whether the caller should stop immediately (a -h / --help / --version hit).
+# Step is the token walk's state: the Result being filled, the index of the next
+# token, and whether the walk should stop (a -h / --help / --version hit). Each
+# handler takes the Step and returns it updated; called as `$st = handle(..., $st)`
+# on a local, the Result is updated in place, so a parse stays linear in the
+# number of tokens instead of copying the whole Result for every one.
 def struct Step {
     r as Result,
     next as int,
     stop as bool
 };
 
-# handleLong consumes one --flag / --flag=value token at index i.
-func handleLong(p as Parser, toks as list of string, i as int, r as Result) {
-    def nr as Result init $r;
+# stepValue records a store-action value.
+func stepValue(st as Step, name as string, v as string) {
+    $st.r.values[$name] = $v;
+    $st.r.present[$name] = true;
+    return $st;
+}
+
+# stepCount bumps a count-action tally.
+func stepCount(st as Step, name as string) {
+    if (maps.has($st.r.counts, $name)) {
+        $st.r.counts[$name] = $st.r.counts[$name] + 1;
+    } else {
+        $st.r.counts[$name] = 1;
+    }
+    $st.r.present[$name] = true;
+    return $st;
+}
+
+# stepAppend grows an append-action list by one, in place.
+func stepAppend(st as Step, name as string, v as string) {
+    if (maps.has($st.r.lists, $name)) {
+        $st.r.lists[$name][] = $v;
+    } else {
+        $st.r.lists[$name] = [$v];
+    }
+    $st.r.present[$name] = true;
+    return $st;
+}
+
+# stepHelp stops the walk with text to print (--help / --version).
+func stepHelp(st as Step, text as string) {
+    $st.r.helpText = $text;
+    $st.r.done = true;
+    $st.stop = true;
+    return $st;
+}
+
+# handleLong consumes one --flag / --flag=value token at index st.next.
+func handleLong(p as Parser, toks as list of string, st as Step) {
+    def i as int init $st.next;
     def body as string init $toks[$i][2..];
     def name as string init $body;
     def inlineVal as string init "";
@@ -708,26 +771,24 @@ func handleLong(p as Parser, toks as list of string, i as int, r as Result) {
         $hasInline = true;
     }
     if ($name == "help") {
-        $nr.helpText = usage($p);
-        $nr.done = true;
-        return Step{r: $nr, next: $i, stop: true};
+        $st = stepHelp($st, usage($p));
+        return $st;
     }
     if ($name == "version" and $p.version != "") {
-        $nr.helpText = $p.version;
-        $nr.done = true;
-        return Step{r: $nr, next: $i, stop: true};
+        $st = stepHelp($st, $p.version);
+        return $st;
     }
     def ai as int init findLong($p, $name);
     if ($ai < 0) {
         fail("unknown flag --" + $name);
     }
     def a as Arg init $p.args[$ai];
-    def next as int init $i + 1;
+    $st.next = $i + 1;
     if ($a.action == "count") {
         if ($hasInline) {
             fail("flag --" + $name + " takes no value");
         }
-        $nr = bumpCount($nr, $a.name);
+        $st = stepCount($st, $a.name);
     } elseif ($a.typ == "bool") {
         # --flag sets true; --flag=true / --flag=false set it explicitly.
         def bv as string init "true";
@@ -737,28 +798,29 @@ func handleLong(p as Parser, toks as list of string, i as int, r as Result) {
             }
             $bv = $inlineVal;
         }
-        $nr = setValue($nr, $a.name, $bv);
+        $st = stepValue($st, $a.name, $bv);
     } else {
         def val as string init "";
         if ($hasInline) {
             $val = $inlineVal;
         } else {
             $val = separateValue($toks, $i, "--" + $name, "--" + $name + "=");
-            $next = $i + 2;
+            $st.next = $i + 2;
         }
         $val = validateValue($a, $val);
         if ($a.action == "append") {
-            $nr = appendList($nr, $a.name, $val);
+            $st = stepAppend($st, $a.name, $val);
         } else {
-            $nr = setValue($nr, $a.name, $val);
+            $st = stepValue($st, $a.name, $val);
         }
     }
-    return Step{r: $nr, next: $next, stop: false};
+    return $st;
 }
 
-# handleShort consumes one short-flag cluster (-x, -xvalue, -abc, -x value).
-func handleShort(p as Parser, toks as list of string, i as int, r as Result) {
-    def nr as Result init $r;
+# handleShort consumes one short-flag cluster (-x, -xvalue, -abc, -x value) at
+# index st.next.
+func handleShort(p as Parser, toks as list of string, st as Step) {
+    def i as int init $st.next;
     def cluster as string init $toks[$i][1..];
     def j as int init 0;
     def took as bool init false;
@@ -766,9 +828,8 @@ func handleShort(p as Parser, toks as list of string, i as int, r as Result) {
     while ($j < len($cluster) and not $took) {
         def ch as string init $cluster[$j..$j + 1];
         if ($ch == "h") {
-            $nr.helpText = usage($p);
-            $nr.done = true;
-            return Step{r: $nr, next: $i, stop: true};
+            $st = stepHelp($st, usage($p));
+            return $st;
         }
         def ai as int init findShort($p, $ch);
         if ($ai < 0) {
@@ -776,10 +837,10 @@ func handleShort(p as Parser, toks as list of string, i as int, r as Result) {
         }
         def a as Arg init $p.args[$ai];
         if ($a.action == "count") {
-            $nr = bumpCount($nr, $a.name);
+            $st = stepCount($st, $a.name);
             $j = $j + 1;
         } elseif ($a.typ == "bool") {
-            $nr = setValue($nr, $a.name, "true");
+            $st = stepValue($st, $a.name, "true");
             $j = $j + 1;
         } else {
             def val as string init "";
@@ -791,18 +852,18 @@ func handleShort(p as Parser, toks as list of string, i as int, r as Result) {
             }
             $val = validateValue($a, $val);
             if ($a.action == "append") {
-                $nr = appendList($nr, $a.name, $val);
+                $st = stepAppend($st, $a.name, $val);
             } else {
-                $nr = setValue($nr, $a.name, $val);
+                $st = stepValue($st, $a.name, $val);
             }
             $took = true;
         }
     }
-    def next as int init $i + 1;
+    $st.next = $i + 1;
     if ($extra) {
-        $next = $i + 2;
+        $st.next = $i + 2;
     }
-    return Step{r: $nr, next: $next, stop: false};
+    return $st;
 }
 
 # run walks the token list, filling the Result. It returns early with done=true
@@ -810,41 +871,36 @@ func handleShort(p as Parser, toks as list of string, i as int, r as Result) {
 # positionals / defaults / required-checks at the end.
 func run(p as Parser, toks as list of string, r as Result) {
     def posQueue as list of string init [];
-    def i as int init 0;
     def endFlags as bool init false;
-    def nr as Result init $r;
+    def st as Step init Step{r: $r, next: 0, stop: false};
 
-    while ($i < len($toks)) {
-        def t as string init $toks[$i];
+    while ($st.next < len($toks)) {
+        def t as string init $toks[$st.next];
 
         if (not $endFlags and $t == "--") {
             $endFlags = true;
-            $i = $i + 1;
+            $st.next = $st.next + 1;
         } elseif (not $endFlags and isLongFlag($t)) {
-            def sl as Step init handleLong($p, $toks, $i, $nr);
-            $nr = $sl.r;
-            $i = $sl.next;
-            if ($sl.stop) {
-                return $nr;
+            $st = handleLong($p, $toks, $st);
+            if ($st.stop) {
+                return $st.r;
             }
         } elseif (not $endFlags and isShortFlag($t)) {
-            def ss as Step init handleShort($p, $toks, $i, $nr);
-            $nr = $ss.r;
-            $i = $ss.next;
-            if ($ss.stop) {
-                return $nr;
+            $st = handleShort($p, $toks, $st);
+            if ($st.stop) {
+                return $st.r;
             }
         } else {
             # a positional token, or a subcommand word
             if (len($p.commands) > 0) {
-                return runCommand($p, $toks, $i, $nr);
+                return runCommand($p, $toks, $st.next, $st.r);
             }
             $posQueue[] = $t;
-            $i = $i + 1;
+            $st.next = $st.next + 1;
         }
     }
 
-    return finalize($p, $posQueue, $nr);
+    return finalize($p, $posQueue, $st.r);
 }
 
 # runCommand hands the rest of the tokens after the subcommand word toks[i] to
@@ -931,6 +987,9 @@ func finalizeFlags(p as Parser, r as Result) {
         if ($a.kind != "flag" or (maps.has($nr.present, $a.name) and $nr.present[$a.name])) {
             continue;
         }
+        if ($a.required) {
+            fail("missing required flag: --" + $a.name);
+        }
         if ($a.action == "count") {
             if (not maps.has($nr.counts, $a.name)) {
                 $nr.counts[$a.name] = 0;
@@ -939,8 +998,6 @@ func finalizeFlags(p as Parser, r as Result) {
             if (not maps.has($nr.lists, $a.name)) {
                 $nr.lists[$a.name] = [];
             }
-        } elseif ($a.required) {
-            fail("missing required flag: --" + $a.name);
         } elseif ($a.hasDefault) {
             $nr.values[$a.name] = $a.fallback;
         }
@@ -1052,12 +1109,15 @@ export func has(r as Result, name as string) as bool {
  *
  * The handlers are ordinary `func` values, not names - a func value called here
  * runs in the entry program's own context, so it resolves its own imports.
+ * `dispatch` declares no return type on purpose: it passes on whatever its
+ * handler returns (an exit code, a struct, a string), and `null` for `done`;
+ * the caller's `def x as T init args.dispatch(...)` checks it.
  * @param r {Result} the parse result
  * @param handlers {map of string to func} subcommand name -> its handler
  * @return the handler's return value (`null` when `r.done`)
  * @throws {Error} kind "args" when no subcommand was selected or none matches
  */
-export func dispatch(r as Result, handlers as map of string to func) {
+export func dispatch(r as Result, handlers as map of string to func) { # lint-disable: L118
     if ($r.done) {
         return;
     }

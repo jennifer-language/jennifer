@@ -8,13 +8,16 @@ binaries.
 ```jennifer
 import "ringbuffer.j" as ringbuffer;
 
-def rb as ringbuffer.RingBuffer init ringbuffer.new(3);
-$rb = ringbuffer.push($rb, "a");
-$rb = ringbuffer.push($rb, "b");
-$rb = ringbuffer.push($rb, "c");
-$rb = ringbuffer.push($rb, "d");   # overwrites "a"; buffer is now [b, c, d]
-ringbuffer.first($rb);             # "b" (oldest)
-$rb = ringbuffer.pop($rb);         # buffer is now [c, d]
+func recent() as ringbuffer.RingBuffer {
+    def rb as ringbuffer.RingBuffer init ringbuffer.new(3);
+    $rb = ringbuffer.push($rb, "a");
+    $rb = ringbuffer.push($rb, "b");
+    $rb = ringbuffer.push($rb, "c");
+    $rb = ringbuffer.push($rb, "d");   # overwrites "a"; buffer is now [b, c, d]
+    ringbuffer.first($rb);             # "b" (oldest)
+    $rb = ringbuffer.pop($rb);         # buffer is now [c, d]
+    return $rb;
+}
 ```
 
 Runnable: [`examples/modules/ringbuffer_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/ringbuffer_demo.j).
@@ -47,12 +50,15 @@ item and the new buffer. Read the oldest with `first` *before* you `pop` it:
 use io;
 import "ringbuffer.j" as ringbuffer;
 
-def rb as ringbuffer.RingBuffer init ringbuffer.push(ringbuffer.push(ringbuffer.new(4), "a"), "b");
-while (not ringbuffer.isEmpty($rb)) {
-    def oldest as string init ringbuffer.first($rb);
-    io.printf("%s\n", $oldest);
-    $rb = ringbuffer.pop($rb);
+func drain(rb as ringbuffer.RingBuffer) as null {
+    while (not ringbuffer.isEmpty($rb)) {
+        def oldest as string init ringbuffer.first($rb);
+        io.printf("%s\n", $oldest);
+        $rb = ringbuffer.pop($rb);
+    }
 }
+
+drain(ringbuffer.push(ringbuffer.push(ringbuffer.new(4), "a"), "b"));
 ```
 
 ## Scope
@@ -60,9 +66,13 @@ while (not ringbuffer.isEmpty($rb)) {
 - **Strings only.** Store other values through `convert.toString` or a `json` /
   `encoding` representation.
 - **Value-semantic.** `push` / `pop` return the updated buffer; assign the
-  result back (`$rb = ringbuffer.push($rb, x)`), which updates it in place: a
-  push writes one slot and a pop moves the head, whatever the capacity. Any
-  other use copies the buffer first, as value semantics require.
+  result back (`$rb = ringbuffer.push($rb, x)`). Inside a function, on a local
+  or parameter outside a `try`, that updates it in place: a push writes one slot
+  and a pop moves the head, whatever the capacity. In top-level code (its
+  variables are globals), on a global, or into another variable, every call
+  copies the whole buffer, as value semantics require: 20000 top-level pushes
+  into a 10000-slot buffer take about 12 s, the same loop in a function 0.1 s.
+  Keep a busy buffer in a function.
 - **`items` is storage order.** Once the buffer wraps, the oldest entry sits at
   slot `head`, not at 0. Read the entries with `toList` (oldest to newest).
 - **Overwrite on full is silent.** `push` drops the oldest when at capacity with

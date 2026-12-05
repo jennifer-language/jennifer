@@ -586,3 +586,40 @@ func barMillis(n as int) {
     testing.assertEqual(occurrences($svg, "<rect "), $n + 2);
     return $ms;
 }
+
+# XML 1.0 forbids the C0 controls other than TAB, LF and CR, even escaped: a
+# title, label or attribute holding one is refused instead of producing an SVG no
+# XML parser accepts.
+func controlInTitle() {
+    def o as Options init defaults();
+    $o.title = "a\u0001b";
+    line([1.0, 2.0], [1.0, 2.0], $o);
+}
+func controlInColour() {
+    def o as Options init defaults();
+    $o.color = "red\u001b";
+    line([1.0, 2.0], [1.0, 2.0], $o);
+}
+func controlInBarLabel() {
+    bar(["ok", "x\u0000"], [1.0, 2.0], defaults());
+}
+func testControlCharactersRefused() {
+    testing.assertThrows("controlInTitle", "plot");
+    testing.assertThrows("controlInColour", "plot");
+    testing.assertThrows("controlInBarLabel", "plot");
+    # TAB, LF and CR are legal XML characters and still pass.
+    testing.assertEqual(svgEsc("a\tb\nc\rd"), "a\tb\nc\rd");
+    testing.assertEqual(attrEsc("x\ty"), "x\ty");
+}
+
+# A bin narrower than the one-unit gap between bars gets a zero-width bar, not a
+# negative width (which SVG rejects).
+func testHistogramNarrowBinsHaveNoNegativeWidth() {
+    def data as list of float init [];
+    for (def i in 0..2000) {
+        $data[] = convert.toFloat($i);
+    }
+    def svg as string init histogram($data, 1000, defaults());
+    testing.assertFalse(strings.contains($svg, 'width="-'));
+    testing.assertTrue(strings.contains($svg, 'width="0"'));
+}

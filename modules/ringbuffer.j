@@ -10,21 +10,27 @@
  * events, log lines, or samples.
  *
  * Value-semantic: `push` / `pop` return the updated buffer (chain them,
- * `$rb = ringbuffer.push($rb, x)`, which updates in place - a push writes one
- * slot, whatever the capacity). Since a value-semantic `pop` cannot return both
+ * `$rb = ringbuffer.push($rb, x)`). Written that way on a local in a function,
+ * a call updates in place - a push writes one slot, whatever the capacity;
+ * anywhere else (top-level code, a global, inside a `try`, or keeping the old
+ * buffer too) it copies the whole buffer, so keep a busy buffer in a function.
+ * Since a value-semantic `pop` cannot return both
  * the item and the new buffer, read the oldest with `first` before you `pop`
  * it. Pure `.j`; runs on both binaries. Stores strings - serialize other values
  * with `convert.toString` or `json`.
  * @module ringbuffer
  * @example
  * import "ringbuffer.j" as ringbuffer;
- * def rb as ringbuffer.RingBuffer init ringbuffer.new(3);
- * $rb = ringbuffer.push($rb, "a");
- * $rb = ringbuffer.push($rb, "b");
- * $rb = ringbuffer.push($rb, "c");
- * $rb = ringbuffer.push($rb, "d");   # overwrites "a"; buffer is now [b, c, d]
- * def oldest as string init ringbuffer.first($rb);   # "b"
- * $rb = ringbuffer.pop($rb);         # buffer is now [c, d]
+ * func recent() as ringbuffer.RingBuffer {
+ *     def rb as ringbuffer.RingBuffer init ringbuffer.new(3);
+ *     $rb = ringbuffer.push($rb, "a");
+ *     $rb = ringbuffer.push($rb, "b");
+ *     $rb = ringbuffer.push($rb, "c");
+ *     $rb = ringbuffer.push($rb, "d");   # overwrites "a"; buffer is now [b, c, d]
+ *     def oldest as string init ringbuffer.first($rb);   # "b"
+ *     $rb = ringbuffer.pop($rb);         # buffer is now [c, d]
+ *     return $rb;
+ * }
  */
 
 /**

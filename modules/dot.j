@@ -9,7 +9,10 @@
  * system library, both binaries - it emits the text description only; graph
  * layout is Graphviz's job and is deliberately not reimplemented. Value
  * semantics throughout: every builder returns a fresh Graph, so the graph you
- * pass in is never mutated.
+ * pass in is never mutated. Written as `$g = dot.edge($g, ...);` on a local in
+ * a function, a builder updates the graph in place; anywhere else (top-level
+ * code, a global, inside a `try`, or keeping the old graph too) it copies the
+ * whole graph, so build a large graph in a function.
  * @module dot
  * @example
  * use io;
@@ -191,7 +194,11 @@ export func attributedEdge(
  * @return {Graph} a copy with the edge appended
  * @deprecated use `dot.attributedEdge`; removed in 0.30.0
  */
-export func edgeWith(g as Graph, src as string, dst as string, attrs as map of string to string) as Graph {
+export func edgeWith(
+    g as Graph,
+    src as string,
+    dst as string,
+    attrs as map of string to string) as Graph {
     return attributedEdge($g, $src, $dst, $attrs);
 }
 

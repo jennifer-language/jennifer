@@ -181,3 +181,15 @@ func testStripRemovesControlSequences() {
     testing.assertEqual(strip("a\u001bcb\u001b7c"), "abc");
     testing.assertEqual(strip("tab\tand\nnewline"), "tab\tand\nnewline");
 }
+
+# A sequence formed by removing another (`ESC ESC[31m[2J` leaves `ESC[2J`) and a
+# stray ESC or C1 control never survive strip: the result holds no escape at all.
+func testStripLeavesNoEscape() {
+    testing.assertEqual(strip("\u001b\u001b[31m[2J"), "[2J");
+    testing.assertEqual(strip("a\u001b\u001b]0;t\u0007]0;evil\u0007b"), "a]0;evil\u0007b");
+    testing.assertEqual(strip("\u001b\u001b\u001b[1m[1m[2Jx"), "[1m[2Jx");
+    testing.assertEqual(strip("x\u001b"), "x");
+    testing.assertEqual(strip("x\u0085y\u009b"), "xy");
+    # Ordinary text, multi-byte letters included, is untouched.
+    testing.assertEqual(strip("Grüße [ok]"), "Grüße [ok]");
+}

@@ -958,7 +958,8 @@ export func aggregate(nets as list of Network) as list of Network {
  * `is*` predicates are thin wrappers over it and a caller can `match` on the
  * whole set. `Reserved` covers the special-purpose ranges that are neither a
  * normal global unicast address nor one of the named categories (documentation,
- * benchmarking, shared CGNAT space, and other reserved blocks).
+ * benchmarking, shared CGNAT space, IETF protocol assignments, and other
+ * reserved blocks), per the IANA special-purpose address registries.
  */
 export def enum Scope {
     Global,
@@ -975,6 +976,49 @@ export def enum Scope {
 func inCidr(addr as Address, cidr as string) {
     return contains(parse($cidr), $addr);
 }
+
+# inAnyCidr tests membership in any of a list of constant CIDRs.
+func inAnyCidr(addr as Address, cidrs as list of string) {
+    for (def c in $cidrs) {
+        if (inCidr($addr, $c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# The IANA IPv4 and IPv6 Special-Purpose Address Registries' blocks that are not
+# globally reachable and have no named Scope of their own: classified Reserved.
+# 192.0.0.0/24 and 2001::/23 are IETF protocol assignments; inside them only the
+# GLOBAL_EXCEPTIONS blocks are globally reachable.
+def const RESERVED_V4 as list of string init [
+    "0.0.0.0/8", # "this network"
+    "100.64.0.0/10", # shared address space (CGNAT)
+    "192.0.0.0/24", # IETF protocol assignments
+    "192.0.2.0/24", # documentation (TEST-NET-1)
+    "192.88.99.0/24", # 6to4 relay anycast (deprecated)
+    "198.18.0.0/15", # benchmarking
+    "198.51.100.0/24", # documentation (TEST-NET-2)
+    "203.0.113.0/24", # documentation (TEST-NET-3)
+    "240.0.0.0/4" # reserved, limited broadcast included
+];
+def const RESERVED_V6 as list of string init [
+    "2001::/23", # IETF protocol assignments (Teredo, benchmarking, ORCHID)
+    "2001:db8::/32", # documentation
+    "3fff::/20", # documentation
+    "5f00::/16" # segment routing (SRv6) SIDs
+];
+def const GLOBAL_EXCEPTIONS as list of string init [
+    "192.0.0.9/32", # port control protocol anycast
+    "192.0.0.10/32", # TURN anycast
+    "2001:1::1/128", # port control protocol anycast
+    "2001:1::2/128", # TURN anycast
+    "2001:1::3/128", # DNS-SD service registration protocol anycast
+    "2001:3::/32", # AMT
+    "2001:4:112::/48", # AS112-v6
+    "2001:20::/28", # ORCHIDv2
+    "2001:30::/28" # drone remote ID
+];
 
 # allZero: the unspecified address (0.0.0.0 or ::) has every octet zero.
 func allZero(addr as Address) {
@@ -1012,9 +1056,7 @@ export func scope(addr as Address) as Scope {
         if (inCidr($a, "10.0.0.0/8") or inCidr($a, "172.16.0.0/12") or inCidr($a, "192.168.0.0/16")) {
             return Scope.Private;
         }
-        if (inCidr($a, "0.0.0.0/8") or inCidr($a, "100.64.0.0/10") or inCidr($a, "192.0.2.0/24") or
-            inCidr($a, "198.51.100.0/24") or inCidr($a, "203.0.113.0/24") or
-            inCidr($a, "192.88.99.0/24") or inCidr($a, "240.0.0.0/4")) {
+        if (inAnyCidr($a, RESERVED_V4) and not inAnyCidr($a, GLOBAL_EXCEPTIONS)) {
             return Scope.Reserved;
         }
         return Scope.Global;
@@ -1031,7 +1073,7 @@ export func scope(addr as Address) as Scope {
     if (inCidr($a, "fc00::/7")) {
         return Scope.Private;
     }
-    if (inCidr($a, "2001:db8::/32")) {
+    if (inAnyCidr($a, RESERVED_V6) and not inAnyCidr($a, GLOBAL_EXCEPTIONS)) {
         return Scope.Reserved;
     }
     if (inCidr($a, "2000::/3")) {

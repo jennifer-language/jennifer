@@ -223,7 +223,8 @@ export func exitAlt() as string {
  * @param rows {int} the number of rows (must be positive)
  * @param cols {int} the number of columns (must be positive)
  * @return {Buffer} the blank buffer
- * @throws {Error} when `rows` or `cols` is not positive
+ * @throws {Error} kind "value" when `rows` or `cols` is not positive; kind
+ * "limit" when either is above 65535 or the grid above 16777216 cells
  */
 export func newScreen(rows as int, cols as int) as Buffer {
     if ($rows <= 0 or $cols <= 0) {
@@ -232,7 +233,7 @@ export func newScreen(rows as int, cols as int) as Buffer {
     # Bound the grid so a huge rows*cols cannot overflow the product or allocate a
     # multi-gigabyte cell list (a real terminal is far below this ceiling).
     if ($rows > 65535 or $cols > 65535 or $rows * $cols > 16777216) {
-        throw Error{kind: "value", message: "screen.newScreen: dimensions too large"};
+        throw Error{kind: "limit", message: "screen.newScreen: dimensions too large"};
     }
     # One native repeat + split instead of rows*cols appends from .j.
     def cells as list of string init strings.chars(strings.replicate(" ", $rows * $cols));
@@ -245,14 +246,30 @@ export func newScreen(rows as int, cols as int) as Buffer {
  * @param buf {Buffer} the source buffer
  * @param x {int} the column (0-based)
  * @param y {int} the row (0-based)
- * @param cell {string} the cell contents (one visible column)
+ * @param cell {string} the cell contents: one grapheme (one visible column)
  * @return {Buffer} the updated buffer
+ * @throws {Error} kind "value" when `cell` is not exactly one grapheme
  */
 export func set(buf as Buffer, x as int, y as int, cell as string) as Buffer {
+    def clean as string init cleanCell($cell, "set");
     if ($x >= 0 and $x < $buf.cols and $y >= 0 and $y < $buf.rows) {
-        $buf.cells[$y * $buf.cols + $x] = controlsToSpaces($cell);
+        $buf.cells[$y * $buf.cols + $x] = $clean;
     }
     return $buf;
+}
+
+# cleanCell is a cell glyph with its controls made spaces, refused unless it is
+# exactly one grapheme: an empty or multi-character cell would shift the rest of
+# its row on screen. fn names the caller for the message.
+func cleanCell(cell as string, fn as string) {
+    def clean as string init controlsToSpaces($cell);
+    if (len(strings.graphemes($clean)) != 1) {
+        throw Error{
+            kind: "value",
+            message: "screen.{$fn}: a cell must be exactly one character, got \"{$clean}\""
+        };
+    }
+    return $clean;
 }
 
 /**
@@ -262,17 +279,20 @@ export func set(buf as Buffer, x as int, y as int, cell as string) as Buffer {
  * @param buf {Buffer} the source buffer
  * @param plots {list of Plot} the cells to write
  * @return {Buffer} the updated buffer
+ * @throws {Error} kind "value" when a plot's cell is not exactly one grapheme
  */
 export func setMany(buf as Buffer, plots as list of Plot) as Buffer {
-    # Plots mostly repeat one glyph: filter each distinct run once.
+    # Plots mostly repeat one glyph: check and filter each distinct run once.
     def rawCell as string init "";
     def clean as string init "";
+    def checked as bool init false;
     for (def p in $plots) {
+        if (not $checked or $p.cell != $rawCell) {
+            $rawCell = $p.cell;
+            $clean = cleanCell($rawCell, "setMany");
+            $checked = true;
+        }
         if ($p.x >= 0 and $p.x < $buf.cols and $p.y >= 0 and $p.y < $buf.rows) {
-            if ($p.cell != $rawCell) {
-                $rawCell = $p.cell;
-                $clean = controlsToSpaces($rawCell);
-            }
             $buf.cells[$p.y * $buf.cols + $p.x] = $clean;
         }
     }
@@ -401,10 +421,12 @@ func styledCell(cell as string, code as string) {
  * @param y {int} the top row (0-based)
  * @param w {int} the width in columns
  * @param h {int} the height in rows
- * @param ch {string} the fill glyph (one column)
+ * @param ch {string} the fill glyph: one grapheme (one column)
  * @return {Buffer} the updated buffer
+ * @throws {Error} kind "value" when `ch` is not exactly one grapheme
  */
 export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as string) as Buffer {
+    def glyph as string init cleanCell($ch, "fill");
     # Clip the rectangle first, so the loops cover only visible cells whatever
     # w and h are.
     def x0 as int init math.max($x, 0);
@@ -415,7 +437,6 @@ export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as st
     if ($x0 >= $x1 or $y0 >= $y1) {
         return $buf;
     }
-    def glyph as string init controlsToSpaces($ch);
     for (def row in $y0..$y1) {
         def base as int init $row * $buf.cols;
         for (def col in $x0..$x1) {
@@ -431,8 +452,9 @@ export func fill(buf as Buffer, x as int, y as int, w as int, h as int, ch as st
  * @param x {int} the starting column (0-based)
  * @param y {int} the row (0-based)
  * @param n {int} the length in columns
- * @param ch {string} the line glyph (one column)
+ * @param ch {string} the line glyph: one grapheme (one column)
  * @return {Buffer} the updated buffer
+ * @throws {Error} kind "value" when `ch` is not exactly one grapheme
  */
 export func hline(buf as Buffer, x as int, y as int, n as int, ch as string) as Buffer {
     $buf = fill($buf, $x, $y, $n, 1, $ch);
@@ -445,8 +467,9 @@ export func hline(buf as Buffer, x as int, y as int, n as int, ch as string) as 
  * @param x {int} the column (0-based)
  * @param y {int} the starting row (0-based)
  * @param n {int} the length in rows
- * @param ch {string} the line glyph (one column)
+ * @param ch {string} the line glyph: one grapheme (one column)
  * @return {Buffer} the updated buffer
+ * @throws {Error} kind "value" when `ch` is not exactly one grapheme
  */
 export func vline(buf as Buffer, x as int, y as int, n as int, ch as string) as Buffer {
     $buf = fill($buf, $x, $y, 1, $n, $ch);
@@ -555,13 +578,18 @@ func runEnd(old as Buffer, new as Buffer, row as int, x as int, cols as int) {
 
 # ---- Stage 2: key decoding (pure) + the event loop (over `term`) ----
 
-# csiParam reads the decimal parameter of a CSI sequence: the digits between
-# index 2 and the final byte. Returns -1 when there are no digits.
+# csiParam reads the first decimal parameter of a CSI sequence: the digits from
+# index 2 up to the first `;` or the final byte. A modified key carries its
+# modifier as a second parameter (`ESC[2;3~` is Alt+Insert); the key code is the
+# first one, and the modifier is ignored. Returns -1 when there are no digits.
 func csiParam(seq as list of int) {
     def n as int init 0;
     def seen as bool init false;
     for (def i as int init 2; $i < len($seq) - 1; $i = $i + 1) {
         def b as int init $seq[$i];
+        if ($b == 59) {
+            break;
+        }
         if ($b >= 48 and $b <= 57) {
             $n = $n * 10 + ($b - 48);
             $seen = true;

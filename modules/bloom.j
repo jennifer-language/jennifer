@@ -60,6 +60,11 @@ func fail(msg as string) {
     throw Error{kind: "bloom", message: "bloom: " + $msg};
 }
 
+# failLimit throws the generic "limit" kind: a size or hash count past the cap.
+func failLimit(msg as string) {
+    throw Error{kind: "limit", message: "bloom: " + $msg};
+}
+
 # readLong reads a 32-bit big-endian value from a digest at an offset.
 func readLong(buf as bytes, off as int) {
     return binary.readUint("be", $buf, $off, 4);
@@ -70,17 +75,21 @@ func readLong(buf as bytes, off as int) {
  * @param size {int} the number of bits (must be >= 1)
  * @param hashes {int} the number of hash positions per item (1 to 255)
  * @return {Filter} the empty filter
- * @throws {Error} kind "bloom" if size or hashes is out of range
+ * @throws {Error} kind "bloom" if size or hashes is below 1; kind "limit" if
+ * size is above 2^29 or hashes above 255
  */
 export func new(size as int, hashes as int) as Filter {
     if ($size < 1) {
         fail("size must be >= 1");
     }
     if ($size > MAX_SIZE) {
-        fail("size {$size} exceeds the maximum of {MAX_SIZE}");
+        failLimit("size {$size} exceeds the maximum of {MAX_SIZE}");
     }
-    if ($hashes < 1 or $hashes > MAX_HASHES) {
+    if ($hashes < 1) {
         fail("hashes must be in 1..{MAX_HASHES}");
+    }
+    if ($hashes > MAX_HASHES) {
+        failLimit("hashes {$hashes} exceeds the maximum of {MAX_HASHES}");
     }
     return Filter{bits: binary.make(($size + 7) // 8), size: $size, hashes: $hashes};
 }
@@ -159,7 +168,8 @@ export func mightContain(f as Filter, item as string) as bool {
  * @param n {int} the expected number of elements (must be >= 1)
  * @param fpr {float} the target false-positive rate, in the open interval (0, 1)
  * @return {Filter} an empty filter sized for the requested load
- * @throws {Error} kind "bloom" if n < 1 or fpr is not in (0, 1)
+ * @throws {Error} kind "bloom" if n < 1 or fpr is not in (0, 1); kind "limit"
+ * if the filter would need more than 2^29 bits
  */
 export func optimal(n as int, fpr as float) as Filter {
     if ($n < 1) {
@@ -217,7 +227,9 @@ export func serialize(f as Filter) as bytes {
  * identical (same size, k, and bits), so membership is preserved.
  * @param b {bytes} the encoded filter
  * @return {Filter} the reconstructed filter
- * @throws {Error} kind "bloom" if the byte layout is malformed
+ * @throws {Error} kind "bloom" if the byte layout is malformed (a set padding
+ * bit past `size` included); kind "limit" if the declared size is above 2^29 or
+ * the hash count above 255
  */
 export func deserialize(b as bytes) as Filter {
     if (len($b) < 8) {
@@ -233,10 +245,13 @@ export func deserialize(b as bytes) as Filter {
         fail("serialized filter has an invalid size (must be >= 1)");
     }
     if ($size > MAX_SIZE) {
-        fail("serialized filter size {$size} exceeds the maximum of {MAX_SIZE}");
+        failLimit("serialized filter size {$size} exceeds the maximum of {MAX_SIZE}");
     }
-    if ($hashes < 1 or $hashes > MAX_HASHES) {
+    if ($hashes < 1) {
         fail("serialized filter has an invalid hash count (must be 1..{MAX_HASHES})");
+    }
+    if ($hashes > MAX_HASHES) {
+        failLimit("serialized filter hash count {$hashes} exceeds the maximum of {MAX_HASHES}");
     }
     def expected as int init ($size + 7) // 8;
     if (len($b) != 8 + $expected) {
@@ -245,6 +260,13 @@ export func deserialize(b as bytes) as Filter {
     # One Go-side slice copies the payload out of the blob - bulk, not a
     # per-byte loop.
     def bits as bytes init $b[8..len($b)];
+    # The bits past `size` in the last byte are padding that `add` never sets: a
+    # set one marks a corrupt or crafted blob (and would make two filters with
+    # the same members compare unequal).
+    def used as int init $size % 8;
+    if ($used != 0 and ($bits[$expected - 1] >> $used) != 0) {
+        fail("serialized filter has padding bits set past its size");
+    }
     return Filter{bits: $bits, size: $size, hashes: $hashes};
 }
 

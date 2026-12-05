@@ -287,18 +287,14 @@ export func new(width as float, height as float) as Label {
  * @throws {Error} kind "label" for a negative origin, a rotation other than 0 / 90 /
  * 180 / 270, a negative size, or neither `points` nor `height` set
  */
-export func text(label as Label, x as float, y as float, opts as TextOptions, content as string) as Label {
+export func text(
+    label as Label,
+    x as float,
+    y as float,
+    opts as TextOptions,
+    content as string) as Label {
     checkOrigin($x, $y);
-    if (not ($opts.rotation == 0 or $opts.rotation == 90 or $opts.rotation == 180 or
-        $opts.rotation == 270)) {
-        fail("text rotation must be 0, 90, 180 or 270, got {$opts.rotation}");
-    }
-    if ($opts.points < 0 or $opts.height < 0.0) {
-        fail("text size must not be negative");
-    }
-    if ($opts.points == 0 and $opts.height == 0.0) {
-        fail("text needs a positive height or points");
-    }
+    checkTextShape($opts.rotation, $opts.points, $opts.height);
     def f as Field init Field{
         kind: "text",
         x: $x,
@@ -320,6 +316,67 @@ export func text(label as Label, x as float, y as float, opts as TextOptions, co
     def out as Label init $label;
     $out.fields[] = $f;
     return $out;
+}
+
+# checkTextShape refuses a text rotation other than 0 / 90 / 180 / 270, a
+# negative size, or a field with neither a point size nor a height.
+func checkTextShape(rotation as int, points as int, height as float) {
+    if (not ($rotation == 0 or $rotation == 90 or $rotation == 180 or $rotation == 270)) {
+        fail("text rotation must be 0, 90, 180 or 270, got {$rotation}");
+    }
+    if ($points < 0 or $height < 0.0) {
+        fail("text size must not be negative");
+    }
+    if ($points == 0 and $height == 0.0) {
+        fail("text needs a positive height or points");
+    }
+}
+
+# checkBarcodeType refuses a symbology the dialects do not know.
+func checkBarcodeType(type as string) {
+    if (not ($type == "code128" or $type == "ean13" or $type == "ean8" or $type == "itf" or
+        $type == "code39" or
+        $type == "gs1-128" or $type == "datamatrix" or $type == "qr")) {
+        fail("unknown barcode type: " + $type);
+    }
+}
+
+# checkBoxSize refuses a box whose width, height or line thickness is not positive.
+func checkBoxSize(w as float, h as float, thickness as float) {
+    if ($w <= 0.0 or $h <= 0.0 or $thickness <= 0.0) {
+        fail("box width, height and thickness must be positive");
+    }
+}
+
+# checkField re-runs a builder's checks on a field, so `render` refuses a field
+# edited on the struct (`$l.fields[0].data = ...`) past the builder: such a value
+# would otherwise reach the command stream unchecked.
+func checkField(f as Field) {
+    checkOrigin($f.x, $f.y);
+    if ($f.kind == "text") {
+        checkTextShape($f.rotation, $f.points, $f.h);
+    } elseif ($f.kind == "barcode") {
+        checkBarcodeType($f.barcodeType);
+        checkBarcodeData($f.barcodeType, $f.data);
+        checkBarcodeOptions(
+            $f.barcodeType,
+            BarcodeOptions{
+                height: $f.h,
+                checkDigit: $f.checkDigit,
+                errorLevel: $f.errorLevel,
+                hideText: $f.hideText,
+                moduleWidth: $f.moduleWidth,
+                ratio: $f.ratio
+            });
+    } elseif ($f.kind == "box") {
+        checkBoxSize($f.w, $f.h, $f.thickness);
+    } elseif ($f.kind == "image") {
+        if ($f.data == "") {
+            fail("image name is empty");
+        }
+    } else {
+        fail("unknown field kind: " + $f.kind);
+    }
 }
 
 # isDigits reports whether s is a non-empty run of ASCII digits.
@@ -427,11 +484,7 @@ export func barcode(
     y as float,
     opts as BarcodeOptions,
     data as string) as Label {
-    if (not ($type == "code128" or $type == "ean13" or $type == "ean8" or $type == "itf" or
-        $type == "code39" or
-        $type == "gs1-128" or $type == "datamatrix" or $type == "qr")) {
-        fail("unknown barcode type: " + $type);
-    }
+    checkBarcodeType($type);
     checkOrigin($x, $y);
     checkBarcodeData($type, $data);
     checkBarcodeOptions($type, $opts);
@@ -524,11 +577,15 @@ export func image(label as Label, x as float, y as float, name as string) as Lab
  * @return {Label} a new Label with the box added
  * @throws {Error} kind "label" for a negative origin or a size that is not positive
  */
-export func box(label as Label, x as float, y as float, w as float, h as float, thickness as float) as Label {
+export func box(
+    label as Label,
+    x as float,
+    y as float,
+    w as float,
+    h as float,
+    thickness as float) as Label {
     checkOrigin($x, $y);
-    if ($w <= 0.0 or $h <= 0.0 or $thickness <= 0.0) {
-        fail("box width, height and thickness must be positive");
-    }
+    checkBoxSize($w, $h, $thickness);
     def f as Field init Field{
         kind: "box",
         x: $x,
@@ -569,15 +626,21 @@ export func quantity(label as Label, n as int) as Label {
 # --- render (exported) ------------------------------------------------------
 
 /**
- * Render a label to a dialect command string.
+ * Render a label to a dialect command string. Every field gets the builder's
+ * checks again, so a field or quantity edited directly on the struct is refused
+ * rather than written to the printer unchecked.
  * @param label {Label} the label to render
  * @param device {Device} the target dialect (and dpi for raster dialects)
  * @return {string} the printer command stream
- * @throws {Error} kind "label" for an unknown dialect, or a quantity outside
- * 1..99,999,999 (set directly on the struct)
+ * @throws {Error} kind "label" for an unknown dialect, a quantity outside
+ * 1..99,999,999, a field a builder would refuse (set directly on the struct), or
+ * (ZPL) a barcode module width outside 1 to 10 dots at the device's dpi
  */
 export func render(label as Label, device as Device) as string {
     checkQuantity($label.quantity);
+    for (def f in $label.fields) {
+        checkField($f);
+    }
     if ($device.dialect == "zpl") {
         return renderZpl($label, $device.dpi);
     }
@@ -604,12 +667,21 @@ include "label_cab.inc.j";
  * @param rendered {string} the rendered command stream from `render`
  * @throws {Error} on a network failure (a positioned `net` error)
  */
-export func send(host as string, port as int, rendered as string) {
+export func send(host as string, port as int, rendered as string) as null {
     def conn as net.Conn init net.connectWith(
-        "{$host}:{$port}",
+        printerAddress($host, $port),
         net.ConnectOptions{timeoutMs: CONNECT_TIMEOUT_MS});
     defer net.close($conn); # closed even when the write throws
     net.setWriteDeadline($conn, CONNECT_TIMEOUT_MS); # bound the write
     net.writeBytes($conn, encoding.encode("utf-8", $rendered));
-    return null;
+}
+
+# printerAddress joins a host and port into the `host:port` form `net` dials. A
+# bare IPv6 address (it holds a `:`) is bracketed, `[::1]:9100`; an already
+# bracketed one is kept as given.
+func printerAddress(host as string, port as int) {
+    if (strings.contains($host, ":") and not strings.startsWith($host, "[")) {
+        return "[{$host}]:{$port}";
+    }
+    return "{$host}:{$port}";
 }

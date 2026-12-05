@@ -205,7 +205,7 @@ func testAgentGet() {
         0,
         oidsToVarbinds(["1.3.6.1.2.1.1.1.0"]),
         true);
-    def r as ServeResult init handleRequest($ag.bindings, $ag, $req);
+    def r as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $req);
     def resp as Message init decodeMessage($r.reply);
     testing.assertEqual($resp.requestId, 7);
     testing.assertEqual($resp.varbinds[0].value, "example agent");
@@ -219,7 +219,7 @@ func testAgentGet() {
         0,
         oidsToVarbinds(["1.3.6.1.2.1.99.0"]),
         true);
-    def rm as ServeResult init handleRequest($ag.bindings, $ag, $miss);
+    def rm as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $miss);
     def respm as Message init decodeMessage($rm.reply);
     testing.assertEqual($respm.varbinds[0].type, "noSuchObject");
 }
@@ -243,7 +243,7 @@ func testAgentGetNext() {
         0,
         oidsToVarbinds(["1.3.6.1.2.1.1.2.0"]),
         true);
-    def r as ServeResult init handleRequest($ag.bindings, $ag, $req);
+    def r as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $req);
     def resp as Message init decodeMessage($r.reply);
     testing.assertEqual($resp.varbinds[0].oid, "1.3.6.1.2.1.1.10.0");
     # GETNEXT from the subtree root returns the first entry.
@@ -256,7 +256,7 @@ func testAgentGetNext() {
         0,
         oidsToVarbinds(["1.3.6.1.2.1.1"]),
         true);
-    def rr as ServeResult init handleRequest($ag.bindings, $ag, $root);
+    def rr as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $root);
     def respr as Message init decodeMessage($rr.reply);
     testing.assertEqual($respr.varbinds[0].oid, "1.3.6.1.2.1.1.1.0");
     # GETNEXT past the last entry is endOfMibView.
@@ -269,14 +269,14 @@ func testAgentGetNext() {
         0,
         oidsToVarbinds(["1.3.6.1.2.1.1.10.0"]),
         true);
-    def re as ServeResult init handleRequest($ag.bindings, $ag, $endReq);
+    def re as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $endReq);
     def respe as Message init decodeMessage($re.reply);
     testing.assertEqual($respe.varbinds[0].type, "endOfMibView");
 }
 
 func testAgentSet() {
     def ag as Agent init agent("public", VERSION2C, [intVar("1.3.6.1.2.1.1.7.0", 72)]);
-    # SET updates the MIB; the returned ServeResult carries the new MIB.
+    # SET updates the MIB: the returned ServeResult carries the bindings to replace.
     def setReq as bytes init encodeMessage(
         VERSION2C,
         "public",
@@ -286,8 +286,12 @@ func testAgentSet() {
         0,
         [intVar("1.3.6.1.2.1.1.7.0", 100)],
         false);
-    def r as ServeResult init handleRequest($ag.bindings, $ag, $setReq);
+    def mib as Mib init indexMib($ag.bindings);
+    def r as ServeResult init handleRequest($mib, $ag, $setReq);
     testing.assertEqual(decodeMessage($r.reply).errorStatus, 0);
+    for (def u in $r.updates) {
+        $mib.bindings[$u.index] = $u.binding;
+    }
     # A follow-up GET against the updated MIB reflects the new value.
     def getReq as bytes init encodeMessage(
         VERSION2C,
@@ -298,7 +302,7 @@ func testAgentSet() {
         0,
         oidsToVarbinds(["1.3.6.1.2.1.1.7.0"]),
         true);
-    def r2 as ServeResult init handleRequest($r.mib, $ag, $getReq);
+    def r2 as ServeResult init handleRequest($mib, $ag, $getReq);
     def resp2 as Message init decodeMessage($r2.reply);
     testing.assertEqual($resp2.varbinds[0].number, 100);
     # SET on an unknown OID errors and leaves the MIB unchanged.
@@ -311,7 +315,7 @@ func testAgentSet() {
         0,
         [intVar("1.3.6.1.2.1.99.0", 1)],
         false);
-    def r3 as ServeResult init handleRequest($ag.bindings, $ag, $bad);
+    def r3 as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $bad);
     def resp3 as Message init decodeMessage($r3.reply);
     testing.assertEqual($resp3.errorStatus, 2);
 }
@@ -327,7 +331,7 @@ func testAgentWrongCommunityDropped() {
         0,
         oidsToVarbinds(["1.1"]),
         true);
-    def r as ServeResult init handleRequest($ag.bindings, $ag, $req);
+    def r as ServeResult init handleRequest(indexMib($ag.bindings), $ag, $req);
     testing.assertEqual(len($r.reply), 0);
 }
 
@@ -344,7 +348,7 @@ func testAgentVersionGate() {
         0,
         oidsToVarbinds(["1.1"]),
         true);
-    def dropped as ServeResult init handleRequest($v1agent.bindings, $v1agent, $req2c);
+    def dropped as ServeResult init handleRequest(indexMib($v1agent.bindings), $v1agent, $req2c);
     testing.assertEqual(len($dropped.reply), 0);
 
     def req1 as bytes init encodeMessage(
@@ -356,11 +360,11 @@ func testAgentVersionGate() {
         0,
         oidsToVarbinds(["1.1"]),
         true);
-    def served as ServeResult init handleRequest($v1agent.bindings, $v1agent, $req1);
+    def served as ServeResult init handleRequest(indexMib($v1agent.bindings), $v1agent, $req1);
     testing.assertTrue(len($served.reply) > 0);
 
     def v2agent as Agent init agent("public", VERSION2C, [stringVar("1.1", "x")]);
-    def acceptsV1 as ServeResult init handleRequest($v2agent.bindings, $v2agent, $req1);
+    def acceptsV1 as ServeResult init handleRequest(indexMib($v2agent.bindings), $v2agent, $req1);
     testing.assertTrue(len($acceptsV1.reply) > 0);
 }
 
@@ -774,4 +778,137 @@ func testWalkRefusesNonAdvancingAgent() {
     }
     task.wait($server);
     net.close($socket);
+}
+
+# --- reply checks (MS-10) and the indexed agent (MS-9) ---
+
+# answerOnce answers one request on socket with the given community ("" echoes
+# the request's) and bindings.
+func answerOnce(socket as net.UDPSocket, community as string, vbs as list of Varbind) {
+    def dg as net.Datagram init net.recvFrom($socket, 65535);
+    def req as Message init decodeMessage($dg.data);
+    def comm as string init $community;
+    if ($comm == "") {
+        $comm = $req.community;
+    }
+    net.sendTo(
+        $socket,
+        $dg.peer,
+        encodeMessage($req.version, $comm, PDU_RESPONSE, $req.requestId, 0, 0, $vbs, false));
+    return null;
+}
+
+# replyError runs op against a fake agent that answers once with the given
+# community and bindings, and returns the error it throws ("" when none).
+func replyError(op as string, community as string, vbs as list of Varbind) as string {
+    def socket as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+    def server as task of null init spawn {
+        answerOnce($socket, $community, $vbs);
+        return;
+    };
+    def c as Client init clientWith(
+        net.address($socket),
+        "public",
+        Options{version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
+    def got as string init "";
+    try {
+        match ($op) {
+            when "get" { get($c, ["1.3.6.1.2.1.1.1.0"]); }
+            when "getNext" { getNext($c, ["1.3.6.1.2.1.1.1.0"]); }
+            when "set" { set($c, [stringVar("1.3.6.1.2.1.1.1.0", "x")]); }
+            else { walk($c, "1.3.6.1.2.1.1"); }
+        }
+    } catch (e) {
+        $got = $e.kind + ": " + $e.message;
+    }
+    task.wait($server);
+    net.close($socket);
+    return $got;
+}
+
+# A reply must answer the request: the client's community, one binding per
+# requested OID, the same OID for GET and SET, a greater one for GETNEXT. An
+# empty GETNEXT reply no longer ends a walk as if the subtree were complete.
+func testReplyMustAnswerTheRequest() {
+    def ok as Varbind init stringVar("1.3.6.1.2.1.1.1.0", "a");
+    def other as Varbind init stringVar("1.3.6.1.2.1.1.2.0", "b");
+    testing.assertEqual(replyError("get", "", [$ok]), "");
+    testing.assertContains(
+        replyError("get", "", [$ok, $other]),
+        "snmp: snmp: reply has 2 binding(s)");
+    testing.assertContains(replyError("get", "", []), "snmp: snmp: reply has 0 binding(s)");
+    testing.assertContains(replyError("get", "", [$other]), "is for 1.3.6.1.2.1.1.2.0");
+    testing.assertContains(replyError("set", "", [$other]), "is for 1.3.6.1.2.1.1.2.0");
+    testing.assertContains(replyError("get", "private", [$ok]), "another community");
+    testing.assertEqual(replyError("getNext", "", [$other]), "");
+    testing.assertContains(replyError("getNext", "", [$ok]), "did not advance");
+    testing.assertContains(replyError("getNext", "", []), "reply has 0 binding(s)");
+    testing.assertContains(replyError("walk", "", []), "reply has 0 binding(s)");
+    # endOfMibView names the requested OID itself.
+    def end as Varbind init Varbind{
+        oid: "1.3.6.1.2.1.1.1.0",
+        type: "endOfMibView",
+        value: "",
+        number: 0
+    };
+    testing.assertEqual(replyError("getNext", "", [$end]), "");
+}
+
+func duplicateBindings() {
+    agent("public", VERSION2C, [stringVar("1.3.6.1", "a"), stringVar("1.3.6.1", "b")]);
+}
+func malformedBinding() {
+    agent("public", VERSION2C, [stringVar("1.3.x", "a")]);
+}
+# The agent indexes its MIB once: bindings given in any order are served in OID
+# order, and two bindings for one OID (or a malformed OID) are refused up front.
+func testAgentIndexesItsMib() {
+    testing.assertThrows("duplicateBindings", "snmp");
+    testing.assertThrows("malformedBinding", "snmp");
+    def m as Mib init indexMib([
+        stringVar("1.3.6.1.10", "c"),
+        stringVar("1.3.6.1.2.5", "b2"),
+        stringVar("1.3.6.1.2", "b"),
+        stringVar("1.3.6.1.1", "a")
+    ]);
+    def order as list of string;
+    for (def vb in $m.bindings) {
+        $order[] = $vb.value;
+    }
+    testing.assertEqual($order, ["a", "b", "b2", "c"]);
+    testing.assertEqual(findEntry($m, "1.3.6.1.2"), 1);
+    testing.assertEqual(findEntry($m, "1.3.6.1.3"), -1);
+    testing.assertEqual(nextEntry($m, "1.3.6.1.2"), 2);
+    testing.assertEqual(nextEntry($m, "1.3.6.1.2.5"), 3);
+    testing.assertEqual(nextEntry($m, "1.3.6"), 0);
+    testing.assertEqual(nextEntry($m, "1.3.6.1.10"), -1);
+}
+
+# Walking the built-in agent is linear: GETNEXT is a binary search over the MIB
+# indexed once, not a scan that re-parses every OID (a 1000-row walk took 63 s).
+func testAgentWalkIsLinear() {
+    def rows as int init 800;
+    def b as list of Varbind;
+    for (def i in 0..$rows) {
+        $b[] = intVar("1.3.6.1.4.1.9999.1.{$rows - $i}.0", $i);
+    }
+    def ag as Agent init agent("public", VERSION2C, $b);
+    def socket as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+    def stop as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        serveOn($ag, $socket, $stop);
+    };
+    def c as Client init clientWith(
+        net.address($socket),
+        "public",
+        Options{version1: false, timeoutMs: 5000, attempts: 1, maxWalkRows: 0});
+    def t0 as time.Time init time.now();
+    def all as list of Varbind init walk($c, "1.3.6.1.4.1.9999");
+    def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+    channel.send($stop, true);
+    task.wait($server);
+    net.close($socket);
+    testing.assertEqual(len($all), $rows);
+    testing.assertEqual($all[0].oid, "1.3.6.1.4.1.9999.1.1.0");
+    testing.assertTrue($ms < 10000);
 }
