@@ -528,7 +528,8 @@ func testStdioServerRoundTrip() {
             [
                 'cat >/dev/null',
                 'echo starting >&2',
-                shEcho('{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18"},"id":1}'),
+                shEcho(
+                    '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}'),
                 "printf %s " + shQuote('{"jsonrpc":"2.0","result":{"tools":[{"name":"t"}]},"id":2}')
             ],
             "\n"));
@@ -629,7 +630,7 @@ func testHttpHeadersAndEventStream() {
             $l,
             200,
             "application/json",
-            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18"},"id":1}');
+            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}');
     };
     def n as task of string init spawn {
         task.wait($t);
@@ -693,4 +694,176 @@ func testCredentialsNeedHttps() {
     } catch (e) {
         testing.assertEqual($e.kind, "net");
     }
+}
+
+# --- registration, notifications, argument validation, result shapes ----------
+
+# A name or URI registered twice is refused, not shadowed by the first.
+func testDuplicateRegistrationRefused() {
+    def s as Server init buildServer();
+    for (def what in ["tool", "resource", "prompt"]) {
+        try {
+            if ($what == "tool") {
+                addTool($s, "echo", "again", schema(), echoTool);
+            } elseif ($what == "resource") {
+                addResource($s, "file:///readme", "r", "again", "text/plain", readmeResource);
+            } else {
+                addPrompt($s, "greet", "again", [], greetingPrompt);
+            }
+            throw Error{kind: "missed", message: "a duplicate " + $what};
+        } catch (e) {
+            testing.assertEqual($e.kind, "mcp");
+            def me as McpError init $e;
+            testing.assertEqual($me.reason, "invalid");
+        }
+    }
+    # a fresh name still registers
+    testing.assertEqual(len(addTool($s, "echo2", "d", schema(), echoTool).tools), 4);
+}
+
+# A notifications/ method sent with an id is a request, so it is answered.
+func testNotificationMethodWithIdIsAnswered() {
+    testing.assertEqual(
+        handle(buildServer(), '{"jsonrpc":"2.0","method":"notifications/initialized","id":40}'),
+        '{"jsonrpc":"2.0","error":{"code":-32601,"message":"Method not found"},"id":40}');
+}
+
+# callReply is the reply to a tools/call of `tool` with the arguments JSON
+# `args` against a server with typed tools.
+func callReply(tool as string, args as string) {
+    def sch as json.Value init property(schema(), "text", "string", "t", true);
+    $sch = property($sch, "n", "integer", "n", false);
+    $sch = property($sch, "tags", "array", "tags", false);
+    $sch = json.set($sch, "/properties/tags/items", json.decode('{"type":"string"}'));
+    $sch = json.set($sch, "/properties/opt", json.decode('{"type":["string","null"]}'));
+    $sch = json.set(
+        $sch,
+        "/properties/box",
+        json.decode('{"type":"object","properties":{"w":{"type":"number"}},"required":["w"],"additionalProperties":false}'));
+    def s as Server init addTool(server("t", "1"), "typed", "typed", $sch, echoTool);
+    return handle(
+        $s,
+        '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"' + $tool + '","arguments":' +
+            $args +
+            '},"id":41}');
+}
+
+# tools/call arguments are checked against the tool's inputSchema; a mismatch
+# is -32602 and the handler does not run.
+func testToolsCallValidatesArguments() {
+    def bad as string init '{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params: ';
+    testing.assertEqual(callReply("typed", '5'), $bad + 'arguments must be an object"},"id":41}');
+    testing.assertEqual(callReply("typed", '[]'), $bad + 'arguments must be an object"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{}'),
+        $bad + 'missing required property arguments/text"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{"text":5}'),
+        $bad + 'arguments/text must be of type string"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{"text":"a","n":1.5}'),
+        $bad + 'arguments/n must be of type integer"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{"text":"a","tags":["x",2]}'),
+        $bad + 'arguments/tags/1 must be of type string"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{"text":"a","opt":1}'),
+        $bad + 'arguments/opt must be of type string or null"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{"text":"a","box":{}}'),
+        $bad + 'missing required property arguments/box/w"},"id":41}');
+    testing.assertEqual(
+        callReply("typed", '{"text":"a","box":{"w":1,"h":2}}'),
+        $bad + 'unexpected property arguments/box/h"},"id":41}');
+    # conforming arguments reach the handler: 2.0 is an integer, null an opt,
+    # and a property the schema does not name is allowed at the top level
+    testing.assertEqual(
+        callReply("typed", '{"text":"ok","n":2.0,"tags":["a"],"opt":null,"box":{"w":1.5},"x":1}'),
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"ok"}],"isError":false},"id":41}');
+    # an unknown tool stays a tool error
+    testing.assertContains(callReply("nope", '{}'), '"isError":true');
+}
+
+# shapeFailure runs `op` against a stdio server whose op reply carries
+# `result`, and returns the failure's kind and reason ("ok" when none).
+func shapeFailure(op as string, result as string) {
+    def dir as string init fs.makeTempDir();
+    defer fs.removeAll($dir);
+    def srv as string init writeServer(
+        $dir,
+        strings.join(
+            [
+                'cat >/dev/null',
+                shEcho('{"jsonrpc":"2.0","result":' + $result + ',"id":1}'),
+                shEcho('{"jsonrpc":"2.0","result":' + $result + ',"id":2}')
+            ],
+            "\n"));
+    def c as Client init connectStdio([$srv]);
+    try {
+        match ($op) {
+            when "initialize" { initialize($c); }
+            when "tools/list" { listTools($c); }
+            when "tools/call" { callTool($c, "t", json.map()); }
+            when "resources/list" { listResources($c); }
+            when "resources/read" { readResource($c, "u"); }
+            when "prompts/list" { listPrompts($c); }
+            else { getPrompt($c, "p", json.map()); }
+        }
+    } catch (e) {
+        if ($e.kind != "mcp") {
+            return $e.kind;
+        }
+        def me as McpError init $e;
+        return "mcp/" + $me.reason;
+    }
+    return "ok";
+}
+
+# A result without the members MCP gives it is a protocol McpError over
+# stdio, never a runtime error or a value handed back as it came.
+func testStdioMalformedResultsRefused() {
+    for (def op in [
+        "tools/list",
+        "tools/call",
+        "resources/list",
+        "resources/read",
+        "prompts/list",
+        "prompts/get"
+    ]) {
+        testing.assertEqual(shapeFailure($op, '{}'), "mcp/protocol");
+        testing.assertEqual(shapeFailure($op, '5'), "mcp/protocol");
+    }
+    testing.assertEqual(shapeFailure("tools/list", '{"tools":5}'), "mcp/protocol");
+    testing.assertEqual(shapeFailure("tools/list", '{"tools":[]}'), "ok");
+    testing.assertEqual(
+        shapeFailure("tools/call", '{"content":[],"isError":"no"}'),
+        "mcp/protocol");
+    testing.assertEqual(shapeFailure("tools/call", '{"content":[],"isError":true}'), "ok");
+    testing.assertEqual(
+        shapeFailure("initialize", '{"protocolVersion":"2025-06-18"}'),
+        "mcp/protocol");
+    testing.assertEqual(
+        shapeFailure(
+            "initialize",
+            '{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{}}'),
+        "ok");
+}
+
+# Over HTTP the same malformed result is a jsonrpc.RpcError, reason "protocol".
+func testHttpMalformedResultRefused() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    def t as task of string init spawn {
+        return answerHttp($l, 200, "application/json", '{"jsonrpc":"2.0","result":{},"id":1}');
+    };
+    try {
+        listTools(connect("http://" + net.address($l) + "/mcp"));
+        throw Error{kind: "missed", message: "a malformed result"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "jsonrpc");
+        def re as jsonrpc.RpcError init $e;
+        testing.assertEqual($re.reason, "protocol");
+        testing.assertContains($re.message, "tools is not an array");
+    }
+    task.wait($t);
+    net.close($l);
 }

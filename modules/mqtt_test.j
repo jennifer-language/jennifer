@@ -16,6 +16,7 @@ use encoding;
 use testing;
 use task;
 use channel;
+use time;
 
 # bytesOf builds a bytes value from a list of int byte values (test convenience).
 func bytesOf(xs as list of int) {
@@ -486,9 +487,9 @@ func brokerPublishBeforePuback(listener as net.Listener) {
     def conn as net.Conn init net.accept($listener);
     defer net.close($conn);
     brokerConnack($conn);
-    brokerRead($conn, 3);
+    def pub as Packet init brokerRead($conn, 3);
     net.writeBytes($conn, buildPublish("cmd", encoding.encode("utf-8", "mid"), 1, 9, false, false));
-    net.writeBytes($conn, buildPuback(QOS1_PACKET_ID));
+    net.writeBytes($conn, buildPuback(publishPacketId($pub)));
     def ack as Packet init brokerRead($conn, 4);
     brokerRead($conn, 14);
     return parsePuback($ack);
@@ -746,4 +747,214 @@ func testQueueCapsAreOptions() {
     testing.assertThrows("connectNegativeMaxPending", "mqtt");
     testing.assertThrows("connectMaxPendingAboveDefault", "mqtt");
     testing.assertThrows("connectMaxPendingBytesAboveDefault", "mqtt");
+}
+
+# ---- MS-22 to MS-25 and MS-7: validation, QoS 2, poll(0), packet ids ----
+
+func keepaliveOver16Bits() {
+    def o as Options;
+    $o.keepalive = 70000;
+    buildConnect($o);
+}
+func keepaliveNegative() {
+    def o as Options;
+    $o.keepalive = -1;
+    buildConnect($o);
+}
+func willQosThree() {
+    def o as Options;
+    $o.will = Will{topic: "w", payload: bytesOf([1]), qos: 3, retain: false};
+    buildConnect($o);
+}
+func connectKeepaliveOver16Bits() {
+    def o as Options;
+    $o.keepalive = 65536;
+    connect($o);
+}
+# A keepalive outside 16 bits and a will QoS outside 0-2 are refused before
+# connect dials, instead of a truncated keepalive or a malformed CONNECT.
+func testConnectFieldsAreChecked() {
+    testing.assertThrows("keepaliveOver16Bits", "mqtt");
+    testing.assertThrows("keepaliveNegative", "mqtt");
+    testing.assertThrows("willQosThree", "mqtt");
+    testing.assertThrows("connectKeepaliveOver16Bits", "mqtt");
+    def o as Options;
+    $o.keepalive = 65535;
+    $o.will = Will{topic: "w", payload: bytesOf([1]), qos: 2, retain: false};
+    def p as bytes init buildConnect($o);
+    testing.assertEqual([$p[10], $p[11]], [0xff, 0xff]);
+    testing.assertEqual($p[9] & 0x18, 0x10);
+}
+
+func topicNotUtf8() {
+    parsePublish(Packet{typ: 3, flags: 0, body: bytesOf([0, 2, 0xff, 0xfe, 104])});
+}
+# A PUBLISH topic that is not UTF-8 is the broker's protocol error.
+func testPublishTopicMustBeUtf8() {
+    testing.assertThrows("topicNotUtf8", "mqtt");
+}
+
+func qosTwoPublish() {
+    parsePublish(Packet{typ: 3, flags: 4, body: bytesOf([0, 1, 97, 0, 3, 104])});
+}
+func qosTwoPacketId() {
+    publishPacketId(Packet{typ: 3, flags: 4, body: bytesOf([0, 1, 97, 0, 3, 104])});
+}
+# The client subscribes at QoS 1 at most, so a QoS-2 delivery is refused rather
+# than answered with the PUBACK QoS 2 does not use.
+func testAQos2PublishIsRefused() {
+    testing.assertThrows("qosTwoPublish", "mqtt");
+    testing.assertThrows("qosTwoPacketId", "mqtt");
+}
+
+# A broker that grants QoS 2 to a QoS-1 subscription.
+func brokerGrantsQos2(listener as net.Listener) {
+    def conn as net.Conn init net.accept($listener);
+    defer net.close($conn);
+    brokerConnack($conn);
+    def sub as Packet init brokerRead($conn, 8);
+    net.writeBytes(
+        $conn,
+        binary.concat(bytesOf([0x90, 3]), bytesOf([$sub.body[0], $sub.body[1], 2])));
+    try {
+        brokerRead($conn, 14);
+    } catch (e) { # lint-disable: L103
+        # the client may close without a DISCONNECT
+    }
+    return null;
+}
+func testAGrantAboveTheAskedQosIsRefused() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        return brokerGrantsQos2($listener);
+    };
+    def c as Client init connect(fakeOptions($listener));
+    def kind as string init "";
+    try {
+        $c = subscribeQos1($c, "t");
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "mqtt");
+    disconnect($c);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A broker that never sends anything until the client goes away.
+func brokerSilent(listener as net.Listener) {
+    def conn as net.Conn init net.accept($listener);
+    defer net.close($conn);
+    brokerConnack($conn);
+    try {
+        brokerRead($conn, 14);
+    } catch (e) { # lint-disable: L103
+        # the client may close without a DISCONNECT
+    }
+    return null;
+}
+func pollNegative() {
+    def c as Client;
+    poll($c, -1);
+}
+# poll(c, 0) takes only a packet already there; it used to clear the deadline
+# and block without limit.
+func testPollZeroDoesNotBlock() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        return brokerSilent($listener);
+    };
+    def c as Client init connect(fakeOptions($listener));
+    def poller as task of int init spawn {
+        return len(poll($c, 0));
+    };
+    def got as int init -1;
+    try {
+        $got = task.waitTimeout($poller, 3000);
+    } catch (e) {
+        $got = -2;
+    }
+    disconnect($c);
+    task.wait($server);
+    net.close($listener);
+    testing.assertEqual($got, 0);
+    testing.assertThrows("pollNegative", "mqtt");
+}
+
+# A broker that acknowledges the first QoS-1 publish twice (a DUP re-send's
+# late PUBACK), then answers the second publish only after a QoS-0 PUBLISH.
+# Returns the two packet ids it saw.
+func brokerDoubleAck(listener as net.Listener) {
+    def conn as net.Conn init net.accept($listener);
+    defer net.close($conn);
+    brokerConnack($conn);
+    def first as Packet init brokerRead($conn, 3);
+    net.writeBytes($conn, buildPuback(publishPacketId($first)));
+    net.writeBytes($conn, buildPuback(publishPacketId($first)));
+    def second as Packet init brokerRead($conn, 3);
+    time.sleep(time.fromMilliseconds(200));
+    net.writeBytes(
+        $conn,
+        buildPublish("a", encoding.encode("utf-8", "between"), 0, 0, false, false));
+    net.writeBytes($conn, buildPuback(publishPacketId($second)));
+    brokerRead($conn, 14);
+    return [publishPacketId($first), publishPacketId($second)];
+}
+# Each QoS-1 publish takes its own packet id, so the stale second PUBACK of the
+# first publish does not complete the second one: it waits for its own, and
+# queues the PUBLISH that came before it.
+func testALatePubackDoesNotAckTheNextPublish() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of list of int init spawn {
+        return brokerDoubleAck($listener);
+    };
+    def c as Client init connect(fakeOptions($listener));
+    publishQos1($c, "t", encoding.encode("utf-8", "one"), false);
+    publishQos1($c, "t", encoding.encode("utf-8", "two"), false);
+    testing.assertEqual(channel.len($c.pending), 1);
+    disconnect($c);
+    testing.assertEqual(task.wait($server), [1, 2]);
+    net.close($listener);
+}
+
+# Packet ids run 1 to 65535 and wrap to 1, never 0.
+func testPacketIdsWrap() {
+    def c as Client;
+    $c.packetId = channel.make(1);
+    channel.send($c.packetId, 65534);
+    testing.assertEqual(nextPacketId($c), 65535);
+    testing.assertEqual(nextPacketId($c), 1);
+    testing.assertEqual(nextPacketId($c), 2);
+}
+
+# A broker that starts a PUBACK and stalls: the stream is out of step, so the
+# client closes the connection and the timeout propagates instead of reading
+# as a missing PUBACK (which would re-send and misread the rest as a header).
+func brokerStallsMidPacket(listener as net.Listener) {
+    def conn as net.Conn init net.accept($listener);
+    defer net.close($conn);
+    brokerConnack($conn);
+    net.writeBytes($conn, bytesOf([0x40]));
+    try {
+        net.readN($conn, 1);
+    } catch (e) { # lint-disable: L103
+        # the client closes the connection
+    }
+    return null;
+}
+func testATimeoutMidPacketClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        return brokerStallsMidPacket($listener);
+    };
+    def c as Client init connect(fakeOptions($listener));
+    def kind as string init "";
+    try {
+        awaitPuback($c, 1, 300);
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "timeout");
+    task.waitTimeout($server, 3000);
+    net.close($listener);
 }

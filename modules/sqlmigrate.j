@@ -105,11 +105,13 @@ func fail(message as string) {
     throw Error{kind: "sqlmigrate", message: "sqlmigrate: " + $message};
 }
 
-# validVersion allowlists a migration version ([A-Za-z0-9._-]); the version is
-# interpolated into the tracking-table SQL, so it must be a safe token. One RE2
-# match does the whole check in Go instead of a per-byte loop.
-func validVersion(s as string) {
-    return regex.matches('^[A-Za-z0-9._-]+$', $s);
+# validVersion allowlists a migration version ([A-Za-z0-9._-], 1 to 255
+# characters); the version is interpolated into the tracking-table SQL, so it
+# must be a safe token, and it must fit the table's VARCHAR(255) column: a longer
+# one would fail only at the tracking INSERT, after `up` ran (MySQL keeps DDL
+# even when the transaction rolls back). One RE2 match does the whole check.
+func validVersion(s as string) as bool {
+    return regex.matches('^[A-Za-z0-9._-]{1,255}$', $s);
 }
 
 # escapeLiteral renders s as the body of a single-quoted SQL literal (each `'`
@@ -129,6 +131,13 @@ func escapeLiteral(s as string) {
     return strings.replace($s, "'", "''");
 }
 
+# checkSteps refuses a negative rollback count before anything runs.
+func checkSteps(steps as int) {
+    if ($steps < 0) {
+        fail("rollback steps must be >= 0, got: {$steps}");
+    }
+}
+
 # versionKey extracts a migration's sort key for `lists.sortBy`.
 func versionKey(m as Migration) {
     return $m.version;
@@ -142,7 +151,7 @@ func sortMigrations(migrations as list of Migration) {
     def seen as map of string to bool init {};
     for (def m in $migrations) {
         if (not validVersion($m.version)) {
-            fail("migration version must be [A-Za-z0-9._-], got: " + $m.version);
+            fail("migration version must be 1 to 255 of [A-Za-z0-9._-], got: " + $m.version);
         }
         if (maps.has($seen, $m.version)) {
             fail("duplicate migration version: " + $m.version);
@@ -298,13 +307,15 @@ export func migrate(conn as sql.Connection, migrations as list of Migration) as 
  * and removing its tracking-table row. Holds the migration lock like `migrate`.
  * @param conn {sql.Connection} the open connection
  * @param migrations {list of Migration} the full migration set
- * @param steps {int} how many applied migrations to reverse
+ * @param steps {int} how many applied migrations to reverse (>= 0; a negative count throws
+ *   `"sqlmigrate"`)
  * @return {int} the number of migrations rolled back
  */
 export func rollbackMigrations(
     conn as sql.Connection,
     migrations as list of Migration,
     steps as int) as int {
+    checkSteps($steps);
     def sorted as list of Migration init sortMigrations($migrations);
     def postgres as bool init isPostgres($conn);
     def lock as sql.Tx init acquireLock($conn, $postgres);
@@ -331,7 +342,9 @@ export func rollbackMigrations(
  * @param migrations {list of Migration} the full migration set
  * @return {list of MigrationStatus} one entry per migration, in version order
  */
-export func migrationStatus(conn as sql.Connection, migrations as list of Migration) as list of MigrationStatus {
+export func migrationStatus(
+    conn as sql.Connection,
+    migrations as list of Migration) as list of MigrationStatus {
     ensureTable($conn);
     def applied as map of string to string init appliedVersions($conn);
     def sorted as list of Migration init sortMigrations($migrations);

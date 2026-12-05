@@ -120,7 +120,7 @@ func checkTtl(fnName as string, ttlSec as int) {
  * @param ttlSec {int} the expiry in seconds (0 = no expiry)
  * @throws {Error} kind "kvstore" for a negative ttlSec
  */
-export func set(store as Store, key as string, value as string, ttlSec as int) {
+export func set(store as Store, key as string, value as string, ttlSec as int) as null {
     checkTtl("set", $ttlSec);
     match ($store) {
         when Local(p) { kv.set($p.local, $key, $value, $ttlSec); }

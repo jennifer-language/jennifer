@@ -87,3 +87,25 @@ func testADecodingCapIsALimit() {
         testing.assertEqual($e.kind, "limit");
     }
 }
+
+# A server error reply in a pipelined batch is the RedisError `command` throws,
+# its code kept. It used to be rewrapped as Error{kind: "resque"}, which lost
+# the code.
+func testPipelineErrorKeepsItsCode() {
+    def replies as list of redis.Reply init [
+        redis.Reply{kind: "int", str: "", num: 1, items: []},
+        redis.Reply{
+            kind: "error",
+            str: "WRONGTYPE Operation against a key holding the wrong kind of value",
+            num: 0,
+            items: []
+        }
+    ];
+    try {
+        checkReplies($replies);
+        throw Error{kind: "missed", message: "an error reply"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "redis");
+        testing.assertEqual($e.code, "WRONGTYPE");
+    }
+}

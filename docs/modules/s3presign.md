@@ -27,7 +27,7 @@ io.printf("%s\n", $url);
 | ---- | - |
 | `Client` | `endpoint`, `region`, `accessKey`, `secretKey`, `timeoutMs`, `allowInsecureHttp`: the shape of `s3.Client`; the last two only matter to `s3`'s requests |
 | `connect(endpoint, region, accessKey, secretKey)` | validates the endpoint (`http(s)://host[:port]`, one trailing `/` dropped) and builds a `Client`; contacts nothing |
-| `presign(client, method, bucket, key, expiresSeconds)` | the presigned URL (`X-Amz-*` query, `UNSIGNED-PAYLOAD`), stamped with the current UTC time |
+| `presign(client, method, bucket, key, expiresSeconds)` | the presigned URL (`X-Amz-*` query, `UNSIGNED-PAYLOAD`), stamped with the current UTC time; `method` must be an uppercase token (`"GET"`) |
 | `S3Error` | `kind` (`"s3"`), `message`, `status` (0), `code` (""), `requestId` (""): every error the module throws |
 
 ## Errors

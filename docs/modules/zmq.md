@@ -166,7 +166,7 @@ listener with no password would accept anyone sending empty credentials.
 
 | Failure | Thrown |
 | ------- | ------ |
-| an unknown socket type, bad options, a handshake failure (not ZMTP, ZMTP below 3, a different mechanism, an incompatible socket type, refused credentials), a peer ERROR, or a call the socket type does not allow (`send` on SUB / PULL / REP, `receive` on PUB / PUSH) | `zmq.ZmqError`, kind `"zmq"`; `peerReason` holds a peer ERROR's reason |
+| an unknown socket type, bad options, a handshake failure (not ZMTP, ZMTP below 3, a different mechanism, an incompatible socket type, refused credentials), a peer ERROR, a handshake name or value (command name, metadata name, socket type, mechanism, ERROR reason) that is not UTF-8, or a call the socket type does not allow (`send` on SUB / PULL / REP, `receive` on PUB / PUSH) | `zmq.ZmqError`, kind `"zmq"`; `peerReason` holds a peer ERROR's reason |
 | a message over `maxMessageBytes`, or with more than 65536 frames, so a hostile peer cannot make the program allocate without bound | `Error`, kind `"limit"` |
 | no connection or handshake within `timeoutMs` | kind `"timeout"` |
 | the peer went away | kind `"closed"` |

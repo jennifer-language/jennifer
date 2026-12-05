@@ -10,8 +10,9 @@
  * expiry (`touch`). memcached is a volatile cache - keys expire on their
  * `exptime` and the server evicts under memory pressure - so it suits sessions,
  * rate limits, and derived data, not a system of record. `exptime` is seconds
- * (0 = never expire, until evicted). A protocol error (`ERROR` / `CLIENT_ERROR`
- * / `SERVER_ERROR`) throws a catchable `memcache.MemcacheError` (kind
+ * (0 = never expire, until evicted); memcached reads a value over 30 days as a
+ * Unix time, so a longer TTL is sent as now plus the TTL. A protocol error
+ * (`ERROR` / `CLIENT_ERROR` / `SERVER_ERROR`) throws a catchable `memcache.MemcacheError` (kind
  * "memcache") with the `reply` and the server's `text`. The value
  * block is framed over bytes by the server's byte count, so a value whose byte
  * length differs from its rune length (any non-ASCII UTF-8 text) round-trips
@@ -30,6 +31,7 @@ use net;
 use binary;
 use strings;
 use convert;
+use time;
 import "./kvstore.j" as kvstore;
 
 /**
@@ -54,6 +56,10 @@ def const MAX_VALUE_BYTES as int init 67108864;
 # not counting its CRLF: a server sending no CRLF fails with kind "limit"
 # instead of growing the buffer.
 def const MAX_LINE_BYTES as int init 65536;
+# memcached reads an exptime over 30 days as an absolute Unix time.
+def const MAX_RELATIVE_EXPTIME as int init 2592000;
+# READ_CHUNK is the most one socket read takes.
+def const READ_CHUNK as int init 4096;
 
 /**
  * An open memcached connection.
@@ -91,6 +97,8 @@ def struct Line {
 # One raw value block parsed from a get / gets reply: the key, the value as bytes
 # (decoded to a string only by the string-returning verbs), and the CAS token
 # (0 unless the command was `gets`).
+def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
+
 def struct RawItem {
     key as string,
     value as bytes,
@@ -116,8 +124,22 @@ func closedEarly() {
 }
 
 # recvLine reads one CRLF-terminated line, returning it (without the CRLF, as a
-# string - protocol lines are ASCII) and the raw byte remainder after it.
-func recvLine(session as Session, buf as bytes) {
+# string - protocol lines are ASCII) and the raw byte remainder after it. A
+# failure (a timeout, a peer close, the cap, a line that is no UTF-8) leaves the
+# reply partly unread, so it closes the connection: a later call throws kind
+# "closed" instead of reading the rest as its own reply.
+func recvLine(session as Session, buf as bytes) as Line {
+    try {
+        return readLine($session, $buf);
+    } catch (e) {
+        net.close($session.conn);
+        throw $e;
+    }
+}
+
+# readLine is `recvLine`'s reader. Socket reads take up to READ_CHUNK bytes
+# and append in place; the CRLF scan resumes near the old end.
+func readLine(session as Session, buf as bytes) as Line {
     def b as bytes init $buf;
     def crlf as bytes init encoding.encode("utf-8", "\r\n");
     def scanFrom as int init 0;
@@ -135,20 +157,16 @@ func recvLine(session as Session, buf as bytes) {
             };
         }
         if ($nl >= 0) {
-            return Line{text: encoding.decode("utf-8", $b[..$nl]), rest: $b[$nl + 2..]};
+            return Line{text: decodeLine($b[..$nl]), rest: $b[$nl + 2..]};
         }
         if ($session.timeoutMs > 0) {
             net.setReadDeadline($session.conn, $session.timeoutMs);
         }
-        def chunk as bytes init net.readBytes($session.conn, 1024);
+        def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             closedEarly();
         }
-        def j as int init 0;
-        while ($j < len($chunk)) {
-            $b[] = $chunk[$j];
-            $j = $j + 1;
-        }
+        $b = binary.concat($b, $chunk);
         $scanFrom = $blen - 1;
         if ($scanFrom < 0) {
             $scanFrom = 0;
@@ -157,16 +175,36 @@ func recvLine(session as Session, buf as bytes) {
     return Line{text: "", rest: emptyBytes()};
 }
 
+# decodeLine decodes a reply line; one that is no UTF-8 is a malformed reply.
+func decodeLine(raw as bytes) as string {
+    try {
+        return encoding.decode("utf-8", $raw);
+    } catch (e) {
+        fail("malformed reply: a line is not UTF-8");
+    }
+    return "";
+}
+
 # fillBytes reads until the buffer holds at least `n` bytes, framing over the
-# raw byte stream (`n` is a byte count).
-func fillBytes(session as Session, buf as bytes, n as int) {
+# raw byte stream (`n` is a byte count). A failure closes the connection, as
+# in `recvLine`.
+func fillBytes(session as Session, buf as bytes, n as int) as bytes {
+    try {
+        return readAtLeast($session, $buf, $n);
+    } catch (e) {
+        net.close($session.conn);
+        throw $e;
+    }
+}
+
+func readAtLeast(session as Session, buf as bytes, n as int) as bytes {
     def parts as list of bytes init [$buf];
     def have as int init len($buf);
     while ($have < $n) {
         if ($session.timeoutMs > 0) {
             net.setReadDeadline($session.conn, $session.timeoutMs);
         }
-        def chunk as bytes init net.readBytes($session.conn, 1024);
+        def chunk as bytes init net.readBytes($session.conn, READ_CHUNK);
         if (len($chunk) == 0) {
             closedEarly();
         }
@@ -215,6 +253,50 @@ func replyError(line as string, reply as string) {
         reply: $reply,
         text: strings.trim($line[len($reply)..])
     };
+}
+
+# outOfStep closes a session whose reply could not be parsed (the rest of it is
+# still on the wire) and throws a MemcacheError for it.
+func outOfStep(session as Session, message as string) {
+    net.close($session.conn);
+    fail("malformed reply: " + $message);
+}
+
+# decimal parses an unsigned decimal field of a reply (a length, flags, a CAS
+# token, a counter): 1 to 19 ASCII digits; -1 when it is none.
+func decimal(text as string) as int {
+    def raw as bytes init encoding.encode("utf-8", $text);
+    if (len($raw) == 0 or len($raw) > 19) {
+        return -1;
+    }
+    for (def c in $raw) {
+        if ($c < 48 or $c > 57) {
+            return -1;
+        }
+    }
+    try {
+        return convert.toInt($text);
+    } catch (e) {
+        return -1;
+    }
+}
+
+# wireExptime is the exptime sent for a TTL of `ttl` seconds at Unix time
+# `nowSec`: memcached reads a value over 30 days as an absolute Unix time, so a
+# longer TTL goes out as `nowSec + ttl`.
+func wireExptime(ttl as int, nowSec as int) as int {
+    if ($ttl > MAX_RELATIVE_EXPTIME) {
+        return $nowSec + $ttl;
+    }
+    return $ttl;
+}
+
+# exptimeNow is wireExptime at the current time.
+func exptimeNow(ttl as int) as int {
+    if ($ttl > MAX_RELATIVE_EXPTIME) {
+        return wireExptime($ttl, time.unix(time.now()));
+    }
+    return $ttl;
 }
 
 # checkValueLen rejects a server-declared VALUE length outside [0, MAX_VALUE_BYTES]
@@ -272,7 +354,8 @@ func checkError(line as string) {
 # bytes`); flags are unused (0) and `bytes` is the value's UTF-8 byte length.
 func storeHeader(verb as string, key as string, value as string, exptime as int) {
     def n as int init len(encoding.encode("utf-8", $value));
-    return "{$verb} {$key} 0 {$exptime} {$n}";
+    def sent as int init exptimeNow($exptime);
+    return "{$verb} {$key} 0 {$sent} {$n}";
 }
 
 # store runs a storage command and returns its reply line.
@@ -296,7 +379,8 @@ func storeBytes(
     extra as string) {
     checkKey($key);
     def n as int init len($value);
-    def header as string init "{$verb} {$key} 0 {$exptime} {$n}{$extra}";
+    def sent as int init exptimeNow($exptime);
+    def header as string init "{$verb} {$key} 0 {$sent} {$n}{$extra}";
     def crlf as bytes init encoding.encode("utf-8", "\r\n");
     net.writeBytes(
         $session.conn,
@@ -320,33 +404,71 @@ func fetchValues(session as Session, verb as string, keys as list of string, wit
     }
     writeCmd($session, strings.join($cmdParts, " ") + "\r\n");
     def items as list of RawItem init [];
-    def minParts as int init 4;
+    def fields as int init 4;
     if ($withCas) {
-        $minParts = 5;
+        $fields = 5;
     }
+    # memcached answers in request order, so each VALUE names a requested key
+    # at or after the previous one.
+    def next as int init 0;
     def line as Line init recvLine($session, emptyBytes());
-    while (true) {
+    while ($line.text != "END") {
         checkError($line.text);
-        if (strings.startsWith($line.text, "END")) {
-            return $items;
-        }
         def parts as list of string init strings.split($line.text, " ");
-        if (len($parts) < $minParts) {
-            fail("malformed VALUE reply: " + $line.text);
+        if (len($parts) != $fields or $parts[0] != "VALUE") {
+            outOfStep($session, "expected VALUE or END, got: " + $line.text);
         }
-        def nbytes as int init convert.toInt($parts[3]);
+        def at as int init indexFrom($keys, $parts[1], $next);
+        if ($at < 0) {
+            outOfStep($session, "VALUE for a key not requested: " + $parts[1]);
+        }
+        $next = $at + 1;
+        def nbytes as int init decimal($parts[3]);
+        if (decimal($parts[2]) < 0 or $nbytes < 0) {
+            outOfStep($session, "bad VALUE flags or length: " + $line.text);
+        }
         checkValueLen($nbytes);
         def cas as int init 0;
         if ($withCas) {
-            $cas = convert.toInt($parts[4]);
+            $cas = decimal($parts[4]);
+            if ($cas < 0) {
+                outOfStep($session, "bad VALUE CAS token: " + $line.text);
+            }
         }
         # Read the value plus its trailing CRLF, framed by the byte count.
         def data as bytes init fillBytes($session, $line.rest, $nbytes + 2);
+        if ($data[$nbytes..$nbytes + 2] != CRLF) {
+            outOfStep($session, "a value does not end in CRLF");
+        }
         $items[] = RawItem{key: $parts[1], value: $data[..$nbytes], cas: $cas};
         # The next line (another VALUE or END) starts after the value + CRLF.
         $line = recvLine($session, $data[$nbytes + 2..]);
     }
     return $items;
+}
+
+# indexFrom is the first index at or after `from` where `keys` holds `key`, or
+# -1.
+func indexFrom(keys as list of string, key as string, from as int) as int {
+    def i as int init $from;
+    while ($i < len($keys)) {
+        if ($keys[$i] == $key) {
+            return $i;
+        }
+        $i = $i + 1;
+    }
+    return -1;
+}
+
+# textOf decodes a value read by the string verbs; one that is no UTF-8 is a
+# MemcacheError (the reply was read whole, so the session stays in step).
+func textOf(value as bytes) as string {
+    try {
+        return encoding.decode("utf-8", $value);
+    } catch (e) {
+        fail("the value is not UTF-8 text; read binary values with getBytes");
+    }
+    return "";
 }
 
 # --- commands (exported) -------------------------------------------
@@ -373,7 +495,7 @@ export func connect(opts as Options) as Session {
  * @param exptime {int} the TTL in seconds (0 = never expire, until evicted)
  * @throws {MemcacheError} kind "memcache" on a non-STORED reply
  */
-export func set(session as Session, key as string, value as string, exptime as int) {
+export func set(session as Session, key as string, value as string, exptime as int) as null {
     def r as string init store($session, "set", $key, $value, $exptime);
     if (not ($r == "STORED")) {
         fail($r);
@@ -391,7 +513,7 @@ export func set(session as Session, key as string, value as string, exptime as i
  * @param exptime {int} the TTL in seconds (0 = never expire, until evicted)
  * @throws {MemcacheError} kind "memcache" on a non-STORED reply
  */
-export func setBytes(session as Session, key as string, value as bytes, exptime as int) {
+export func setBytes(session as Session, key as string, value as bytes, exptime as int) as null {
     def r as string init storeBytes($session, "set", $key, $value, $exptime, "");
     if (not ($r == "STORED")) {
         fail($r);
@@ -428,7 +550,7 @@ export func get(session as Session, key as string) as string {
     if (len($items) == 0) {
         return "";
     }
-    return encoding.decode("utf-8", $items[0].value);
+    return textOf($items[0].value);
 }
 
 /**
@@ -458,7 +580,7 @@ export func getBytes(session as Session, key as string) as bytes {
 export func getMulti(session as Session, keys as list of string) as map of string to string {
     def out as map of string to string init {};
     for (def item in fetchValues($session, "get", $keys, false)) {
-        $out[$item.key] = encoding.decode("utf-8", $item.value);
+        $out[$item.key] = textOf($item.value);
     }
     return $out;
 }
@@ -477,7 +599,7 @@ export func gets(session as Session, key as string) as Item {
     if (len($items) == 0) {
         return Item{value: "", cas: 0, found: false};
     }
-    return Item{value: encoding.decode("utf-8", $items[0].value), cas: $items[0].cas, found: true};
+    return Item{value: textOf($items[0].value), cas: $items[0].cas, found: true};
 }
 
 /**
@@ -494,7 +616,12 @@ export func gets(session as Session, key as string) as Item {
  * @return {string} "stored", "exists", or "not_found"
  * @throws {MemcacheError} kind "memcache" on an unexpected reply
  */
-export func cas(session as Session, key as string, value as string, exptime as int, casId as int) as string {
+export func cas(
+    session as Session,
+    key as string,
+    value as string,
+    exptime as int,
+    casId as int) as string {
     def r as string init storeBytes(
         $session,
         "cas",
@@ -539,7 +666,8 @@ export func delete(session as Session, key as string) as bool {
  */
 export func touch(session as Session, key as string, exptime as int) as bool {
     checkKey($key);
-    writeCmd($session, "touch {$key} {$exptime}\r\n");
+    def sent as int init exptimeNow($exptime);
+    writeCmd($session, "touch {$key} {$sent}\r\n");
     def r as Line init recvLine($session, emptyBytes());
     checkError($r.text);
     match ($r.text) {
@@ -556,10 +684,14 @@ func counter(session as Session, verb as string, key as string, delta as int) {
     writeCmd($session, "{$verb} {$key} {$delta}\r\n");
     def r as Line init recvLine($session, emptyBytes());
     checkError($r.text);
-    match ($r.text) {
-        when "NOT_FOUND" { return -1; }
-        else { return convert.toInt($r.text); }
+    if ($r.text == "NOT_FOUND") {
+        return -1;
     }
+    def n as int init decimal($r.text);
+    if ($n < 0) {
+        outOfStep($session, "expected a counter value, got: " + $r.text);
+    }
+    return $n;
 }
 
 /**
@@ -588,7 +720,7 @@ export func decr(session as Session, key as string, delta as int) as int {
  * End the session and close the connection.
  * @param session {Session} the open session
  */
-export func quit(session as Session) {
+export func quit(session as Session) as null {
     # The socket is shut even when the quit write throws (a dead server must
     # not leak the fd).
     defer net.close($session.conn);

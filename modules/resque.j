@@ -136,11 +136,13 @@ func decodeJob(queue as string, raw as string) {
 # checkReplies restores the fail-loud contract for a pipelined write batch:
 # `redis.pipeline` returns each command's outcome instead of throwing on a
 # `-ERR` (unlike `redis.command`), so a WRONGTYPE or other server error would be
-# silently swallowed. Re-raise the first error reply as a resque error.
+# silently swallowed. Re-raise the first error reply as the RedisError
+# `command` throws, so its `code` (WRONGTYPE, ...) stays readable.
 func checkReplies(replies as list of redis.Reply) {
     for (def r in $replies) {
         if ($r.kind == "error") {
-            throw Error{kind: "resque", message: $r.str};
+            def err as redis.RedisError init redis.errorOf($r);
+            throw $err;
         }
     }
 }
@@ -153,12 +155,13 @@ func checkReplies(replies as list of redis.Reply) {
  * @param queue {string} the queue name to push onto
  * @param class {string} the worker class the job names
  * @param args {list of string} the job's positional arguments
+ * @throws {redis.RedisError} kind "redis" on a server error reply
  */
 export func enqueue(
     session as redis.Session,
     queue as string,
     class as string,
-    args as list of string) {
+    args as list of string) as null {
     # Register the queue and push the envelope in one round trip - Ruby-resque
     # pipelines the same SADD + RPUSH, and order is preserved on the single
     # connection (SADD executes before RPUSH). checkReplies keeps the fail-loud
@@ -198,7 +201,10 @@ export func reserve(session as redis.Session, queues as list of string) as Job {
  * @param timeoutSec {int} seconds to block; 0 blocks until a job arrives
  * @return {Job} the reserved job, or an empty `Job` (`class` "") on timeout
  */
-export func reserveBlocking(session as redis.Session, queues as list of string, timeoutSec as int) as Job {
+export func reserveBlocking(
+    session as redis.Session,
+    queues as list of string,
+    timeoutSec as int) as Job {
     # No queues -> nothing to reserve (parity with reserve, and BLPOP with no key
     # is a server error).
     if (len($queues) == 0) {
@@ -234,7 +240,7 @@ export func reserveBlocking(session as redis.Session, queues as list of string, 
  * @param job {Job} the job that failed
  * @param message {string} the failure message
  */
-export func fail(session as redis.Session, job as Job, message as string) {
+export func fail(session as redis.Session, job as Job, message as string) as null {
     # Emit the standard Resque failure record (nested `payload`, plus
     # `failed_at` / `exception` / `error` / `backtrace` / `worker` / `queue`)
     # so a Ruby / PHP Resque failure UI can parse it. Built with the json write

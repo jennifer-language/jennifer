@@ -13,6 +13,9 @@
 use encoding;
 use testing;
 use task;
+use time;
+use strings;
+use convert;
 
 func testStoreHeaderSet() {
     testing.assertEqual(storeHeader("set", "greeting", "hello", 60), "set greeting 0 60 5");
@@ -150,4 +153,152 @@ func serverErrorOf(n as int) {
 func testLineAtTheCapIsRead() {
     testing.assertEqual(replyKind(serverErrorOf(MAX_LINE_BYTES)), "memcache");
     testing.assertEqual(replyKind(serverErrorOf(MAX_LINE_BYTES + 1)), "limit");
+}
+
+# ---- strict replies ----
+
+# A get reply must be `VALUE <requested key> <flags> <bytes>` blocks and an
+# exact `END`: a VALUE line with a CAS field, for another key, with a bad flags
+# or length field, a value not ending in CRLF, an `END` with trailing bytes, or
+# any other line is a MemcacheError. `ENDxx` used to end the reply, any 4-word
+# line to count as VALUE, and a bad number to throw kind "convert".
+func testStrictValueLines() {
+    def bad as list of string init [
+        "VALUE k 0 3 9\r\nabc\r\nEND\r\n",
+        "VALUE other 0 3\r\nabc\r\nEND\r\n",
+        "VALUE k 0 3\r\nabc\r\nENDxx\r\n",
+        "VALUE k x 3\r\nabc\r\nEND\r\n",
+        "VALUE k 0 3x\r\nabc\r\nEND\r\n",
+        "VALUE k 0 -3\r\nabc\r\nEND\r\n",
+        "VALUE k 0 3\r\nabcde\r\nEND\r\n",
+        "VALUES k 0 3\r\nabc\r\nEND\r\n",
+        "STORED\r\n"
+    ];
+    for (def reply in $bad) {
+        testing.assertEqual(replyKind(encoding.encode("utf-8", $reply)), "memcache");
+    }
+    testing.assertEqual(replyKind(encoding.encode("utf-8", "VALUE k 0 3\r\nabc\r\nEND\r\n")), "");
+    testing.assertEqual(replyKind(encoding.encode("utf-8", "END\r\n")), "");
+}
+
+# A reply line or a value that is no UTF-8 is a MemcacheError, not kind
+# "encoding".
+func testNonUtf8IsMemcacheError() {
+    def value as bytes init binary.join([
+        encoding.encode("utf-8", "VALUE k 0 2\r\n"),
+        binary.make(2, 0xff),
+        encoding.encode("utf-8", "\r\nEND\r\n")
+    ]);
+    testing.assertEqual(replyKind($value), "memcache");
+    def line as bytes init binary.join([binary.make(2, 0xff), encoding.encode("utf-8", "\r\n")]);
+    testing.assertEqual(replyKind($line), "memcache");
+}
+
+# serveEach accepts one connection and answers each command it reads with the
+# next of `replies`, after `pauseMs`; a client that closed ends it early.
+func serveEach(listener as net.Listener, replies as list of string, pauseMs as int) {
+    def srv as net.Conn init net.accept($listener);
+    try {
+        for (def r in $replies) {
+            if (len(net.readBytes($srv, 4096)) == 0) {
+                break;
+            }
+            time.sleep(time.fromMilliseconds($pauseMs));
+            net.writeBytes($srv, encoding.encode("utf-8", $r));
+        }
+        net.readBytes($srv, 1);
+    } catch (e) {
+        # the client closed the connection mid-script
+    }
+    net.close($srv);
+}
+
+# A counter reply that is no number is a MemcacheError (it was kind "convert"),
+# and the session is closed after it.
+func testBadCounterReply() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, ["12x\r\n", "5\r\n"], 0);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 2000};
+    try {
+        incr($s, "n", 1);
+        throw Error{kind: "missed", message: "a bad counter"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "memcache");
+    }
+    try {
+        incr($s, "n", 1);
+        throw Error{kind: "missed", message: "an open session after a bad reply"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# ---- a session out of step is closed ----
+
+# A reply that arrives after its command timed out must not answer the next
+# command: get(b) used to return a's value. The timeout closes the session, so
+# the next call throws kind "closed".
+func testATimeoutClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, ["VALUE a 0 1\r\nA\r\nEND\r\n", "VALUE b 0 1\r\nB\r\nEND\r\n"], 500);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 200};
+    try {
+        get($s, "a");
+        throw Error{kind: "missed", message: "a timeout"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "timeout");
+    }
+    time.sleep(time.fromMilliseconds(500));
+    try {
+        def v as string init get($s, "b");
+        throw Error{kind: "missed", message: "a closed session answered " + $v};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A malformed reply closes the session as well: the rest of it is unread.
+func testAMalformedReplyClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, ["VALUE zz 0 1\r\nA\r\nEND\r\n", "END\r\n"], 0);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 2000};
+    try {
+        get($s, "a");
+        throw Error{kind: "missed", message: "a VALUE for another key"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "memcache");
+    }
+    try {
+        get($s, "b");
+        throw Error{kind: "missed", message: "an open session after a malformed reply"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# ---- TTLs over 30 days ----
+
+# memcached reads an exptime over 30 days (2592000 s) as a Unix time, so such a
+# TTL expired at once; it goes out as now + TTL.
+func testLongTtlIsSentAsAUnixTime() {
+    testing.assertEqual(storeHeader("set", "k", "v", 2592000), "set k 0 2592000 1");
+    def fields as list of string init strings.split(storeHeader("set", "k", "v", 2592001), " ");
+    def sent as int init convert.toInt($fields[3]);
+    def now as int init time.unix(time.now());
+    testing.assertTrue($sent >= $now + 2592001 - 5 and $sent <= $now + 2592001 + 5);
 }

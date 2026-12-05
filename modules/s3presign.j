@@ -94,7 +94,11 @@ func s3Error(message as string) {
  * @return {Client} the client value
  * @throws {S3Error} kind "s3" for a malformed endpoint
  */
-export func connect(endpoint as string, region as string, accessKey as string, secretKey as string) as Client {
+export func connect(
+    endpoint as string,
+    region as string,
+    accessKey as string,
+    secretKey as string) as Client {
     def base as string init $endpoint;
     if (strings.endsWith($base, "/")) {
         $base = $base[..len($base) - 1];
@@ -121,7 +125,8 @@ export func connect(endpoint as string, region as string, accessKey as string, s
  * @param key {string} the object key
  * @param expiresSeconds {int} the validity window in seconds (1 to 604800 = 7 days)
  * @return {string} the presigned URL
- * @throws {S3Error} kind "s3" for an expiry outside 1..604800, a bad bucket name or an empty key
+ * @throws {S3Error} kind "s3" for an expiry outside 1..604800, a method that is
+ *   not an uppercase token, a bad bucket name or an empty key
  */
 export func presign(
     client as Client,

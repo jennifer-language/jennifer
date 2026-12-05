@@ -174,6 +174,17 @@ func utf8(s as string) {
     return encoding.encode("utf-8", $s);
 }
 
+# peerText decodes a name or value the peer sent during the handshake; one that
+# is not UTF-8 is the peer's protocol error, a ZmqError.
+func peerText(b as bytes, what as string) as string {
+    try {
+        return encoding.decode("utf-8", $b);
+    } catch (e) {
+        fail("the peer's " + $what + " is not valid UTF-8");
+    }
+    return "";
+}
+
 func emptyBytes() {
     def b as bytes;
     return $b;
@@ -316,7 +327,7 @@ func parseMetadata(data as bytes) {
             fail("malformed handshake metadata");
         }
         def name as string init strings.lower(
-            encoding.decode("utf-8", $data[$i + 1..$i + 1 + $nl]));
+            peerText($data[$i + 1..$i + 1 + $nl], "metadata name"));
         $i = $i + 1 + $nl;
         def vl as int init beInt($data[$i..$i + 4]);
         $i = $i + 4;
@@ -397,14 +408,14 @@ func parseCommand(f as Frame) {
     # libzmq 4.3 writes the ERROR it sends after a failed ZAP check as
     # 0x5e "RROR" <reason>: the name-length byte and the "E" merged into one,
     # one byte short. Read that as the ERROR it is, so the reason gets through.
-    if (len($b) >= 5 and $b[0] == 0x5e and encoding.decode("utf-8", $b[1..5]) == "RROR") {
+    if (len($b) >= 5 and $b[0] == 0x5e and $b[1..5] == utf8("RROR")) {
         return Command{name: "ERROR", data: $b[5..]};
     }
     if (len($b) < 1 or 1 + $b[0] > len($b)) {
         fail("malformed command frame");
     }
     def nl as int init $b[0];
-    return Command{name: encoding.decode("utf-8", $b[1..1 + $nl]), data: $b[1 + $nl..]};
+    return Command{name: peerText($b[1..1 + $nl], "command name"), data: $b[1 + $nl..]};
 }
 
 # expectCommand reads the next command, turning a peer ERROR into a zmq error.
@@ -433,7 +444,7 @@ func errorReason(data as bytes) {
     if (len($data) < 1 or 1 + $data[0] > len($data)) {
         return "(no reason given)";
     }
-    return encoding.decode("utf-8", $data[1..1 + $data[0]]);
+    return peerText($data[1..1 + $data[0]], "error reason");
 }
 
 func sendError(conn as net.Conn, reason as string) {
@@ -456,7 +467,7 @@ func peerFrom(conn as net.Conn, kind as string, data as bytes, minor as int) {
         sendError($conn, "missing Socket-Type");
         fail("the peer sent no socket type");
     }
-    def peerKind as string init encoding.decode("utf-8", $props["socket-type"]);
+    def peerKind as string init peerText($props["socket-type"], "socket type");
     def allowed as bool init false;
     for (def k in PEERS[$kind]) {
         if ($k == $peerKind) {
@@ -499,7 +510,7 @@ func handshake(conn as net.Conn, kind as string, opts as Options, asServer as bo
     while ($mechEnd < 32 and $g[$mechEnd] != 0) {
         $mechEnd = $mechEnd + 1;
     }
-    def peerMech as string init encoding.decode("utf-8", $g[12..$mechEnd]);
+    def peerMech as string init peerText($g[12..$mechEnd], "mechanism name");
     if ($peerMech != $opts.mechanism) {
         fail("the peer uses the " + $peerMech + " mechanism, this socket " + $opts.mechanism);
     }
@@ -682,18 +693,18 @@ export func address(l as Listener) as string {
  * Close a socket's connection.
  * @param s {Socket} the socket
  */
-export func close(s as Socket) {
+export func close(s as Socket) as null {
     net.close($s.conn);
-    return null;
+    return;
 }
 
 /**
  * Stop listening.
  * @param l {Listener} the listener
  */
-export func closeListener(l as Listener) {
+export func closeListener(l as Listener) as null {
     net.close($l.listener);
-    return null;
+    return;
 }
 
 # --- sending ------------------------------------------------------------------
@@ -707,7 +718,7 @@ export func closeListener(l as Listener) {
  * @param frames {list of bytes} the message frames (at least one)
  * @throws {ZmqError} kind "zmq" if the socket type cannot send, the message is empty, or (ROUTER) the routing id is not the peer's
  */
-export func send(s as Socket, frames as list of bytes) {
+export func send(s as Socket, frames as list of bytes) as null {
     if (len($frames) == 0) {
         fail("a message needs at least one frame");
     }
@@ -731,7 +742,7 @@ export func send(s as Socket, frames as list of bytes) {
         }
     }
     net.writeBytes($s.conn, encodeMessage($wire));
-    return null;
+    return;
 }
 
 /**
@@ -739,8 +750,9 @@ export func send(s as Socket, frames as list of bytes) {
  * @param s {Socket} the socket
  * @param text {string} the message
  */
-export func sendText(s as Socket, text as string) {
-    return send($s, [utf8($text)]);
+export func sendText(s as Socket, text as string) as null {
+    send($s, [utf8($text)]);
+    return;
 }
 
 /**
@@ -753,7 +765,7 @@ export func sendText(s as Socket, text as string) {
  * @param request {Message} the request being answered
  * @param frames {list of bytes} the reply frames (at least one)
  */
-export func reply(s as Socket, request as Message, frames as list of bytes) {
+export func reply(s as Socket, request as Message, frames as list of bytes) as null {
     if (len($frames) == 0) {
         fail("a message needs at least one frame");
     }
@@ -774,7 +786,7 @@ export func reply(s as Socket, request as Message, frames as list of bytes) {
         $wire[] = $f;
     }
     net.writeBytes($s.conn, encodeMessage($wire));
-    return null;
+    return;
 }
 
 /**

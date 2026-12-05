@@ -173,6 +173,21 @@ func requestUrl(client as Client, canonicalUri as string, canonicalQuery as stri
     return $url;
 }
 
+# --- request method ---------------------------------------------------------
+
+# METHOD_RE is an HTTP method as S3 knows them: an uppercase token. The method
+# opens the signed canonical request verbatim, so "get" would sign a request no
+# server computes and a newline would forge another canonical-request line.
+def const METHOD_RE as string init '^[A-Z]{1,32}$';
+
+# checkMethod refuses a method that is not an uppercase token.
+func checkMethod(method as string) as null {
+    if (not regex.matches(METHOD_RE, $method)) {
+        # s3Error is the includer's S3Error, which lint cannot see from here.
+        throw s3Error("s3: method must be an uppercase token (GET, PUT)"); # lint-disable: L104
+    }
+}
+
 # --- presigned URL ----------------------------------------------------------
 
 # presignAt is presign with an explicit request timestamp (so the signing is
@@ -189,6 +204,7 @@ func presignAt(
     if ($expiresSeconds < 1 or $expiresSeconds > 604800) {
         throw s3Error("s3: presign expiry must be 1 to 604800 seconds, got {$expiresSeconds}");
     }
+    checkMethod($method);
     def host as string init hostOf($client.endpoint);
     def shortDate as string init $isoDate[..8];
     def canonicalUri as string init objectPath($bucketName, $key);

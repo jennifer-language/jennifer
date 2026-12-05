@@ -60,9 +60,14 @@ def const CONNECT_TIMEOUT_MS as int init 30000;
 # broker that stops mid-reply (or a non-AMQP server) fails instead of hanging.
 def const READ_TIMEOUT_MS as int init 30000;
 
-# How many reported publishMandatory entries the confirm state keeps before it
-# compacts its list.
-def const MANDATORY_COMPACT as int init 1024;
+# The publishMandatory publishes awaiting waitConfirm are kept in chunks of
+# MANDATORY_CHUNK entries, the full ones on a channel of MANDATORY_CHUNKS, so
+# that the confirm state, which every publish and confirm copies, holds only the
+# chunk being filled and the one being consumed. At most MAX_MANDATORY are
+# outstanding; one more is kind "limit".
+def const MANDATORY_CHUNK as int init 64;
+def const MANDATORY_CHUNKS as int init 1024;
+def const MAX_MANDATORY as int init 65536;
 
 # How many body-frame payloads readMessageBody holds before joining them.
 def const BODY_BATCH as int init 1024;
@@ -155,12 +160,11 @@ export def struct Options {
 };
 
 # A publishMandatory publish in confirm mode, kept until waitConfirm reports
-# it, so a Basic.Return can be matched to it (private).
+# it or a Basic.Return matches it (private).
 def struct Sent {
     seq as int,
     exchange as string,
-    routingKey as string,
-    returned as bool
+    routingKey as string
 };
 
 # A Basic.Return matched to its publish, until waitConfirm reports it (private).
@@ -174,16 +178,22 @@ def struct Returned {
 # publish (from 1); waitConfirm has reported every publish up to `waited`;
 # `covered` is the highest tag a `multiple` Basic.Ack / Basic.Nack confirmed;
 # `single` holds other confirmed tags above `waited` (true ack, false nack);
-# `mandatory` the publishMandatory publishes from index `head` on, `returned`
-# their returns until waitConfirm reports them.
+# `returned` the matched Basic.Returns until waitConfirm reports them. The
+# publishMandatory publishes not yet reported or returned form a FIFO in
+# publish order: `front` from index `head` on, then the full chunks on
+# `chunks` (`chunkCount` of them), then `back`; `sentCount` entries in all.
 def struct ConfirmState {
     on as bool,
     next as int,
     waited as int,
     covered as int,
     single as map of int to bool,
-    mandatory as list of Sent,
+    front as list of Sent,
     head as int,
+    chunks as channel of list of Sent,
+    chunkCount as int,
+    back as list of Sent,
+    sentCount as int,
     returned as list of Returned
 };
 
@@ -203,23 +213,74 @@ export def struct Conn {
 
 # newConn wraps an open socket, with confirm mode off.
 func newConn(socket as net.Conn, frameMax as int) {
-    def single as map of int to bool init {};
-    def mandatory as list of Sent init [];
-    def returned as list of Returned init [];
     def confirms as channel of ConfirmState init channel.make(1);
-    channel.send(
-        $confirms,
-        ConfirmState{
-            on: false,
-            next: 1,
-            waited: 0,
-            covered: 0,
-            single: $single,
-            mandatory: $mandatory,
-            head: 0,
-            returned: $returned
-        });
+    channel.send($confirms, newConfirmState());
     return Conn{socket: $socket, channel: CHANNEL, frameMax: $frameMax, confirms: $confirms};
+}
+
+# newConfirmState is the confirm state of a new connection: confirm mode off,
+# nothing published.
+func newConfirmState() as ConfirmState {
+    def single as map of int to bool init {};
+    def front as list of Sent init [];
+    def back as list of Sent init [];
+    def returned as list of Returned init [];
+    def chunks as channel of list of Sent init channel.make(MANDATORY_CHUNKS);
+    return ConfirmState{
+        on: false,
+        next: 1,
+        waited: 0,
+        covered: 0,
+        single: $single,
+        front: $front,
+        head: 0,
+        chunks: $chunks,
+        chunkCount: 0,
+        back: $back,
+        sentCount: 0,
+        returned: $returned
+    };
+}
+
+# mandatoryLimit is the error of one publishMandatory too many.
+func mandatoryLimit() as Error {
+    return Error{
+        kind: "limit",
+        message: "amqp: over {MAX_MANDATORY} publishMandatory messages await waitConfirm"
+    };
+}
+
+# pushSent appends a publishMandatory entry to the FIFO. A full FIFO is kind
+# "limit", thrown before the state changes.
+func pushSent(st as ConfirmState, s as Sent) as ConfirmState { # lint-disable: L205
+    if ($st.sentCount >= MAX_MANDATORY) {
+        throw mandatoryLimit();
+    }
+    $st.sentCount = $st.sentCount + 1;
+    if (len($st.back) >= MANDATORY_CHUNK) {
+        channel.send($st.chunks, $st.back);
+        $st.chunkCount = $st.chunkCount + 1;
+        $st.back = [];
+    }
+    $st.back[] = $s;
+    return $st;
+}
+
+# fillFront makes `front[head]` the oldest entry of the FIFO when there is one,
+# taking the next chunk (or `back`) once `front` is used up.
+func fillFront(st as ConfirmState) as ConfirmState {
+    if ($st.head < len($st.front)) {
+        return $st;
+    }
+    $st.head = 0;
+    if ($st.chunkCount > 0) {
+        $st.front = channel.recv($st.chunks);
+        $st.chunkCount = $st.chunkCount - 1;
+    } else {
+        $st.front = $st.back;
+        $st.back = [];
+    }
+    return $st;
 }
 
 /**
@@ -488,24 +549,50 @@ func putStringTable(b as bytes, entries as map of string to string) {
     return appendBytes($out, $body);
 }
 
-func readShort(buf as bytes, off as int) {
+# need throws AmqpError when buf holds fewer than n bytes at off: a broker
+# method or header cut short must not reach binary.readUint or an index,
+# which would throw a runtime error instead.
+func need(buf as bytes, off as int, n as int) {
+    if ($off < 0 or $off + $n > len($buf)) {
+        fail("short broker frame: {$n} bytes needed at offset {$off}, {len($buf)} present");
+    }
+    return;
+}
+
+func readOctet(buf as bytes, off as int) as int {
+    need($buf, $off, 1);
+    return $buf[$off];
+}
+
+func readShort(buf as bytes, off as int) as int {
+    need($buf, $off, 2);
     return binary.readUint("be", $buf, $off, 2);
 }
 
-func readLong(buf as bytes, off as int) {
+func readLong(buf as bytes, off as int) as int {
+    need($buf, $off, 4);
     return binary.readUint("be", $buf, $off, 4);
 }
 
 # readLongLong reads an unsigned 64-bit field (body size, delivery tag). A
 # value above 2^63 - 1 throws instead of wrapping to a negative int.
-func readLongLong(buf as bytes, off as int) {
+func readLongLong(buf as bytes, off as int) as int {
+    need($buf, $off, 8);
     return binary.readUint("be", $buf, $off, 8);
 }
 
-# readShortStr decodes the short-string (1-byte length prefix) at off.
-func readShortStr(buf as bytes, off as int) {
-    def n as int init $buf[$off];
-    return encoding.decode("utf-8", sliceBytes($buf, $off + 1, $off + 1 + $n));
+# readShortStr decodes the short-string (1-byte length prefix) at off. A string
+# running past the end, or one that is not UTF-8, is an AmqpError.
+func readShortStr(buf as bytes, off as int) as string {
+    def n as int init readOctet($buf, $off);
+    need($buf, $off + 1, $n);
+    def raw as bytes init sliceBytes($buf, $off + 1, $off + 1 + $n);
+    try {
+        return encoding.decode("utf-8", $raw);
+    } catch (e) {
+        fail("short string at offset {$off} is not valid UTF-8");
+    }
+    return "";
 }
 
 # byteLen is the UTF-8 byte length of s (how far a short-string field advances).
@@ -709,7 +796,7 @@ func decodeDeliverMethod(args as bytes) {
     def off as int init 1 + byteLen($consumerTag);
     def deliveryTag as int init readLongLong($args, $off);
     $off = $off + 8;
-    def redelivered as bool init ($args[$off] & 1) == 1;
+    def redelivered as bool init (readOctet($args, $off) & 1) == 1;
     $off = $off + 1;
     def exchange as string init readShortStr($args, $off);
     $off = $off + 1 + byteLen($exchange);
@@ -1113,7 +1200,7 @@ func declareQueueImpl(c as Conn, name as string, flags as int, table as bytes) {
  * @param exType {string} the exchange type ("direct" / "topic" / "fanout")
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func declareExchange(c as Conn, name as string, exType as string) {
+export func declareExchange(c as Conn, name as string, exType as string) as null {
     def args as bytes init encodeExchangeDeclare($name, $exType, true);
     writeMethod($c.socket, $c.channel, CLS_EXCHANGE, EX_DECLARE, $args);
     expectMethod($c.socket, $c.frameMax, CLS_EXCHANGE, EX_DECLAREOK, "Exchange.Declare-Ok");
@@ -1126,11 +1213,11 @@ export func declareExchange(c as Conn, name as string, exType as string) {
  * @param c {Conn} the connection
  * @param queue {string} the queue name
  * @param exchange {string} the exchange name
- * @param routingKey {string} the binding routing key / pattern
+ * @param pattern {string} the binding routing key / pattern
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func bindQueue(c as Conn, queue as string, exchange as string, routingKey as string) {
-    def args as bytes init encodeQueueBind($queue, $exchange, $routingKey);
+export func bindQueue(c as Conn, queue as string, exchange as string, pattern as string) as null {
+    def args as bytes init encodeQueueBind($queue, $exchange, $pattern);
     writeMethod($c.socket, $c.channel, CLS_QUEUE, Q_BIND, $args);
     expectMethod($c.socket, $c.frameMax, CLS_QUEUE, Q_BINDOK, "Queue.Bind-Ok");
 }
@@ -1144,7 +1231,7 @@ export func bindQueue(c as Conn, queue as string, exchange as string, routingKey
  * @param body {bytes} the message body
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func publish(c as Conn, exchange as string, routingKey as string, body as bytes) {
+export func publish(c as Conn, exchange as string, routingKey as string, body as bytes) as null {
     def zero as Properties;
     publishWith($c, $exchange, $routingKey, $body, $zero);
 }
@@ -1166,7 +1253,7 @@ export func publishWith(
     exchange as string,
     routingKey as string,
     body as bytes,
-    props as Properties) {
+    props as Properties) as null {
     publishImpl($c, $exchange, $routingKey, $body, $props, false);
 }
 
@@ -1190,7 +1277,7 @@ export func publishMandatory(
     exchange as string,
     routingKey as string,
     body as bytes,
-    props as Properties) {
+    props as Properties) as null {
     publishImpl($c, $exchange, $routingKey, $body, $props, true);
 }
 
@@ -1208,12 +1295,11 @@ func publishImpl(
     def st as ConfirmState init channel.recv($c.confirms);
     if ($st.on) {
         if ($mandatory) {
-            $st.mandatory[] = Sent{
-                seq: $st.next,
-                exchange: $exchange,
-                routingKey: $routingKey,
-                returned: false
-            };
+            if ($st.sentCount >= MAX_MANDATORY) {
+                channel.send($c.confirms, $st);
+                throw mandatoryLimit();
+            }
+            $st = pushSent($st, Sent{seq: $st.next, exchange: $exchange, routingKey: $routingKey});
         }
         $st.next = $st.next + 1;
     }
@@ -1231,12 +1317,12 @@ func publishImpl(
  * Publish a text message (UTF-8). Convenience over publish.
  * @param c {Conn} the connection
  * @param exchange {string} the exchange name ("" for the default)
- * @param routingKey {string} the routing key
+ * @param key {string} the routing key
  * @param text {string} the message text
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func publishText(c as Conn, exchange as string, routingKey as string, text as string) {
-    publish($c, $exchange, $routingKey, encoding.encode("utf-8", $text));
+export func publishText(c as Conn, exchange as string, key as string, text as string) as null {
+    publish($c, $exchange, $key, encoding.encode("utf-8", $text));
 }
 
 /**
@@ -1250,7 +1336,7 @@ export func publishText(c as Conn, exchange as string, routingKey as string, tex
  * @param c {Conn} the connection
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func confirmSelect(c as Conn) {
+export func confirmSelect(c as Conn) as null {
     def args as bytes init encodeConfirmSelect();
     writeMethod($c.socket, $c.channel, CLS_CONFIRM, CONFIRM_SELECT, $args);
     expectMethod($c.socket, $c.frameMax, CLS_CONFIRM, CONFIRM_SELECTOK, "Confirm.Select-Ok");
@@ -1282,12 +1368,14 @@ export func waitConfirm(c as Conn) as bool {
         if ($target >= $st.next) {
             fail("waitConfirm with no publish awaiting a confirm");
         }
-        while (not confirmed($st, $target)) {
-            $st = confirmStep($c, $st);
-        }
     } catch (e) {
         channel.send($c.confirms, $st);
         throw $e;
+    }
+    # The update shape outside a try: each step changes the state in place.
+    # confirmStep hands the state back to the channel itself when it fails.
+    while (not confirmed($st, $target)) {
+        $st = confirmStep($c, $st);
     }
     def ok as bool init $target <= $st.covered;
     if (maps.has($st.single, $target)) {
@@ -1321,40 +1409,63 @@ func confirmed(st as ConfirmState, tag as int) {
 }
 
 # confirmStep reads one frame waitConfirm waits through - a Basic.Ack /
-# Basic.Nack, or a Basic.Return with its content - and records it.
-func confirmStep(c as Conn, st as ConfirmState) {
-    def m as Method init readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
-    if ($m.classId == CLS_BASIC and $m.methodId == B_RETURN) {
-        def i as int init matchReturn($st, $m.args);
-        readMessageBody($c);
-        $st.returned[] = Returned{seq: $st.mandatory[$i].seq, err: returnedError($m.args)};
-        $st.mandatory[$i].returned = true;
-        return $st;
-    }
-    if ($m.classId == CLS_BASIC and ($m.methodId == B_ACK or $m.methodId == B_NACK)) {
-        if (len($m.args) < 9) {
-            fail("short publisher confirm");
+# Basic.Nack, or a Basic.Return with its content - and records it. On a
+# failure it puts the state back on `c.confirms` before throwing; nothing that
+# can fail runs after the state starts to change.
+func confirmStep(c as Conn, st as ConfirmState) as ConfirmState {
+    def m as Method;
+    def isReturn as bool init false;
+    def err as AmqpError;
+    def exchange as string init "";
+    def routingKey as string init "";
+    def tag as int init 0;
+    try {
+        $m = readMethod($c.socket, READ_TIMEOUT_MS, $c.frameMax);
+        if ($m.classId == CLS_BASIC and $m.methodId == B_RETURN) {
+            $isReturn = true;
+            $err = returnedError($m.args);
+            def off as int init 3 + byteLen($err.replyText);
+            $exchange = readShortStr($m.args, $off);
+            $off = $off + 1 + byteLen($exchange);
+            $routingKey = readShortStr($m.args, $off);
+            readMessageBody($c);
+        } elseif ($m.classId == CLS_BASIC and ($m.methodId == B_ACK or $m.methodId == B_NACK)) {
+            if (len($m.args) < 9) {
+                fail("short publisher confirm");
+            }
+            $tag = readLongLong($m.args, 0);
+            checkConfirm($st, $tag);
+        } else {
+            fail("expected a publisher confirm (Basic.Ack / Basic.Nack), got class " +
+                "{$m.classId} method {$m.methodId}");
         }
-        return noteConfirm(
-            $st,
-            readLongLong($m.args, 0),
-            ($m.args[8] & 1) == 1,
-            $m.methodId == B_ACK);
+    } catch (e) {
+        channel.send($c.confirms, $st);
+        throw $e;
     }
-    fail("expected a publisher confirm (Basic.Ack / Basic.Nack), got class {$m.classId} " +
-        "method {$m.methodId}");
+    if ($isReturn) {
+        return matchReturn($c, $st, $exchange, $routingKey, $err);
+    }
+    return noteConfirm($st, $tag, ($m.args[8] & 1) == 1, $m.methodId == B_ACK);
 }
 
-# noteConfirm records a Basic.Ack (ok) or Basic.Nack for delivery tag `tag`;
-# with `multiple` it confirms every unconfirmed tag up to `tag` as well. A tag
-# never published or confirmed twice is a protocol error.
-func noteConfirm(st as ConfirmState, tag as int, multiple as bool, ok as bool) {
+# checkConfirm throws for a confirm of a tag never published or confirmed
+# twice, a protocol error.
+func checkConfirm(st as ConfirmState, tag as int) {
     if ($tag < 1 or $tag >= $st.next) {
         fail("publisher confirm for delivery tag {$tag}, but {$st.next - 1} publishes were sent");
     }
     if ($tag <= $st.covered or $tag <= $st.waited or maps.has($st.single, $tag)) {
         fail("publisher confirm for delivery tag {$tag} twice");
     }
+    return;
+}
+
+# noteConfirm records a Basic.Ack (ok) or Basic.Nack for delivery tag `tag`;
+# with `multiple` it confirms every unconfirmed tag up to `tag` as well. A tag
+# never published or confirmed twice is a protocol error.
+func noteConfirm(st as ConfirmState, tag as int, multiple as bool, ok as bool) as ConfirmState {
+    checkConfirm($st, $tag);
     if (not $multiple) {
         $st.single[$tag] = $ok;
         return $st;
@@ -1375,42 +1486,43 @@ func noteConfirm(st as ConfirmState, tag as int, multiple as bool, ok as bool) {
     return $st;
 }
 
-# matchReturn finds the publishMandatory entry a Basic.Return is for: the
-# oldest unconfirmed one to the same exchange and routing key (the broker
-# returns a message before it confirms it, and returns in publish order).
-func matchReturn(st as ConfirmState, args as bytes) {
-    def err as AmqpError init returnedError($args);
-    def text as string init $err.replyText;
-    def off as int init 3 + byteLen($text);
-    def exchange as string init readShortStr($args, $off);
-    $off = $off + 1 + byteLen($exchange);
-    def routingKey as string init readShortStr($args, $off);
-    def i as int init $st.head;
-    while ($i < len($st.mandatory)) {
-        def s as Sent init $st.mandatory[$i];
-        if (not $s.returned and not confirmed($st, $s.seq) and $s.exchange == $exchange and
+# matchReturn records a Basic.Return against the publishMandatory entry it is
+# for: the oldest unconfirmed one to the same exchange and routing key. The
+# broker returns a message before it confirms it, and returns in publish
+# order, so the entries ahead of the match can no longer be returned and leave
+# the FIFO with it. A Return that matches no entry is a protocol error; the
+# FIFO it emptied goes back on `c.confirms` before it throws.
+func matchReturn( # lint-disable: L205
+    c as Conn,
+    st as ConfirmState,
+    exchange as string,
+    routingKey as string,
+    err as AmqpError) as ConfirmState {
+    $st = fillFront($st);
+    while ($st.head < len($st.front)) {
+        def s as Sent init $st.front[$st.head];
+        $st.head = $st.head + 1;
+        $st.sentCount = $st.sentCount - 1;
+        if (not confirmed($st, $s.seq) and $s.exchange == $exchange and
             $s.routingKey == $routingKey) {
-            return $i;
+            $st.returned[] = Returned{seq: $s.seq, err: $err};
+            return $st;
         }
-        $i = $i + 1;
+        $st = fillFront($st);
     }
+    channel.send($c.confirms, $st);
     fail("Basic.Return for exchange '{$exchange}' routing key '{$routingKey}' matches no " +
         "unconfirmed publishMandatory");
+    return $st;
 }
 
-# dropMandatory forgets the publishMandatory entries up to `tag` (reported),
-# compacting the list once enough of its front is unused.
-func dropMandatory(st as ConfirmState, tag as int) {
-    while ($st.head < len($st.mandatory) and $st.mandatory[$st.head].seq <= $tag) {
+# dropMandatory forgets the publishMandatory entries up to `tag` (reported).
+func dropMandatory(st as ConfirmState, tag as int) as ConfirmState {
+    $st = fillFront($st);
+    while ($st.head < len($st.front) and $st.front[$st.head].seq <= $tag) {
         $st.head = $st.head + 1;
-    }
-    if ($st.head >= MANDATORY_COMPACT and $st.head * 2 >= len($st.mandatory)) {
-        def rest as list of Sent init [];
-        for (def i in $st.head..len($st.mandatory)) {
-            $rest[] = $st.mandatory[$i];
-        }
-        $st.mandatory = $rest;
-        $st.head = 0;
+        $st.sentCount = $st.sentCount - 1;
+        $st = fillFront($st);
     }
     return $st;
 }
@@ -1471,7 +1583,7 @@ export func get(c as Conn, queue as string, autoAck as bool) as Message {
  * @param c {Conn} the connection
  * @param deliveryTag {int} the delivery tag from a got Message
  */
-export func ack(c as Conn, deliveryTag as int) {
+export func ack(c as Conn, deliveryTag as int) as null {
     def args as bytes;
     $args = putLongLong($args, $deliveryTag);
     $args = putOctet($args, 0); # multiple = false
@@ -1486,7 +1598,7 @@ export func ack(c as Conn, deliveryTag as int) {
  * @param deliveryTag {int} the delivery tag from a Message / Delivery
  * @param requeue {bool} whether the broker should re-queue the message
  */
-export func nack(c as Conn, deliveryTag as int, requeue as bool) {
+export func nack(c as Conn, deliveryTag as int, requeue as bool) as null {
     def args as bytes init encodeBasicNack($deliveryTag, false, $requeue);
     writeMethod($c.socket, $c.channel, CLS_BASIC, B_NACK, $args);
 }
@@ -1501,7 +1613,7 @@ export func nack(c as Conn, deliveryTag as int, requeue as bool) {
  * @param prefetchCount {int} the most unacked deliveries per consumer, 0 to 65535 (0 = no limit)
  * @throws {AmqpError} kind "amqp" on a count out of range or a refusal
  */
-export func qos(c as Conn, prefetchCount as int) {
+export func qos(c as Conn, prefetchCount as int) as null {
     if ($prefetchCount < 0 or $prefetchCount > PREFETCH_MAX) {
         fail("qos: prefetch count {$prefetchCount} outside 0..{PREFETCH_MAX}");
     }
@@ -1557,7 +1669,7 @@ export func receiveDelivery(c as Conn) as Delivery {
  * @param consumerTag {string} the consumer tag returned by consume
  * @throws {AmqpError} kind "amqp" on failure
  */
-export func cancelConsume(c as Conn, consumerTag as string) {
+export func cancelConsume(c as Conn, consumerTag as string) as null {
     def args as bytes init encodeBasicCancel($consumerTag);
     writeMethod($c.socket, $c.channel, CLS_BASIC, B_CANCEL, $args);
     expectMethod($c.socket, $c.frameMax, CLS_BASIC, B_CANCELOK, "Basic.Cancel-Ok");
@@ -1571,7 +1683,7 @@ export func cancelConsume(c as Conn, consumerTag as string) {
  * @param c {Conn} the connection
  * @throws {AmqpError} kind "amqp" on an unexpected reply
  */
-export func close(c as Conn) {
+export func close(c as Conn) as null {
     # The socket is shut even when the polite Connection.Close dialogue throws
     # (a dead broker must not leak the fd).
     defer net.close($c.socket);

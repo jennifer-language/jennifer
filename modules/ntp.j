@@ -30,6 +30,7 @@ use time;
 use binary;
 use convert;
 use math;
+use strings;
 
 # NTP counts seconds from 1900-01-01; Unix time from 1970-01-01.
 def const NTP_UNIX_OFFSET as int init 2208988800;
@@ -132,17 +133,14 @@ func answers(resp as bytes, req as bytes) {
     return len($resp) >= 48 and $resp[24..32] == $req[40..48];
 }
 
-# checkReply applies the RFC 4330 section 5 sanity checks to a server reply: the
-# originate timestamp must echo the request's transmit timestamp (a reply to
-# some other request, or a spoofed one, does not), the mode must be server (4)
-# or broadcast (5), a stratum of 0 is a Kiss-o'-Death whose code is in the
-# reference id, the server must be synchronised (leap indicator not 3), and the
-# transmit timestamp must be set. The Kiss-o'-Death check comes before the leap
-# indicator: ntpd sends a KoD with LI=3, and its code is what the caller needs.
-func checkReply(resp as bytes, req as bytes, address as string) {
-    if (not answers($resp, $req)) {
-        fail("reply from " + $address + " does not answer this request");
-    }
+# checkReply applies the RFC 4330 section 5 sanity checks to a reply that
+# `answers` the request (queryWith discards any other datagram first): the mode
+# must be server (4) or broadcast (5), a stratum of 0 is a Kiss-o'-Death whose
+# code is in the reference id, the server must be synchronised (leap indicator
+# not 3, stratum below 16), and the receive and transmit timestamps must be set.
+# The Kiss-o'-Death check comes before the leap indicator: ntpd sends a KoD with
+# LI=3, and its code is what the caller needs.
+func checkReply(resp as bytes, address as string) {
     def mode as int init $resp[0] & 7;
     if ($mode != 4 and $mode != 5) {
         fail("reply from " + $address + " is not a server reply (mode {$mode})");
@@ -168,6 +166,13 @@ func checkReply(resp as bytes, req as bytes, address as string) {
     if (($resp[0] >> 6) == 3) {
         fail("server " + $address + " is not synchronised");
     }
+    if ($resp[1] >= 16) {
+        fail("server " + $address + " is not synchronised (stratum " +
+            convert.toString($resp[1]) + ")");
+    }
+    if (readUint($resp, 32) == 0 and readUint($resp, 36) == 0) {
+        fail("reply from " + $address + " has no receive timestamp");
+    }
     if (readUint($resp, 40) == 0 and readUint($resp, 44) == 0) {
         fail("reply from " + $address + " has no transmit timestamp");
     }
@@ -186,18 +191,28 @@ export def struct Options {
     timeoutMs as int
 };
 
+# serverAddress is host:123, with an IPv6 literal ("::1") bracketed so its
+# colons are not read as the port.
+func serverAddress(host as string) as string {
+    if (strings.contains($host, ":") and not strings.startsWith($host, "[")) {
+        return "[" + $host + "]:123";
+    }
+    return $host + ":123";
+}
+
 /**
  * Query an NTP server by host name (port 123, a 5-second timeout): `queryWith`
  * on `host:123` with the zero `Options`.
  * @param host {string} the server host (e.g. "pool.ntp.org")
  * @return {Result} the server time, clock offset, and round-trip delay
- * @throws {NtpError} kind "ntp" on a malformed reply or a Kiss-o'-Death; no
- *   reply in time is an `Error` of kind "timeout", a socket failure a
+ * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server
+ *   or a Kiss-o'-Death; no reply in time is an `Error` of kind "timeout", 64
+ *   discarded datagrams one of kind "limit", a socket failure a
  *   `net.NetError` (kind "net")
  */
 export func query(host as string) as Result {
     def o as Options;
-    return queryWith($host + ":123", $o);
+    return queryWith(serverAddress($host), $o);
 }
 
 /**
@@ -205,8 +220,10 @@ export func query(host as string) as Result {
  * @param address {string} the server "host:port"
  * @param o {Options} the settings (the zero value: a 5-second timeout)
  * @return {Result} the server time, clock offset, and round-trip delay
- * @throws {NtpError} kind "ntp" on a malformed reply, a Kiss-o'-Death or a
- *   negative `timeoutMs`; no reply in time is an `Error` of kind "timeout", a
+ * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server
+ *   (leap indicator 3, stratum 16 or above), a zero receive or transmit
+ *   timestamp, a Kiss-o'-Death or a negative `timeoutMs`; no reply in time is
+ *   an `Error` of kind "timeout", 64 discarded datagrams one of kind "limit", a
  *   socket failure a `net.NetError` (kind "net")
  */
 export func queryWith(address as string, o as Options) as Result {
@@ -258,11 +275,14 @@ export func queryWith(address as string, o as Options) as Result {
         }
         $stray = $stray + 1;
         if ($stray >= MAX_STRAY) {
-            fail("no reply from " + $address + " among " + convert.toString(MAX_STRAY) +
-                " datagrams");
+            throw Error{
+                kind: "limit",
+                message: "ntp: no reply from " + $address + " among " +
+                    convert.toString(MAX_STRAY) + " datagrams"
+            };
         }
     }
-    checkReply($resp, $req, $address);
+    checkReply($resp, $address);
     def rec as time.Time init readTimestamp($resp, 32);
     def xmt as time.Time init readTimestamp($resp, 40);
     def nOrig as int init time.unixNanos($orig);

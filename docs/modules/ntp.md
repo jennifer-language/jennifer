@@ -33,7 +33,7 @@ timestamps. A positive `offset` means the local clock is behind the server.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ntp.query(host)` | `Result` | query `host:123` with a 5-second timeout: `queryWith` with the zero `Options` |
+| `ntp.query(host)` | `Result` | query `host:123` with a 5-second timeout: `queryWith` with the zero `Options`; an IPv6 literal (`"::1"`) is bracketed |
 | `ntp.queryWith(address, ntp.Options)` | `Result` | query a full `host:port` |
 
 | `Options` field | Default | |
@@ -46,7 +46,8 @@ instead of hanging.
 | Failure | Thrown |
 | ------- | ------ |
 | no reply within the timeout | `Error`, generic kind `"timeout"` |
-| an unsound reply, a Kiss-o'-Death, or 64 stray datagrams; a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
+| an unsound or unsynchronised reply, a Kiss-o'-Death; a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
+| 64 stray datagrams | `Error`, generic kind `"limit"` |
 | a socket failure (an unresolvable host) | `net.NetError`, kind `"net"` |
 | the task was cancelled | kind `"cancelled"` |
 
@@ -57,11 +58,11 @@ less often; `DENY` or `RSTR` mean stop querying that server.
 A reply is checked as RFC 4330 asks: its originate timestamp must echo the
 request's transmit timestamp, the mode must be server or broadcast, a stratum-0
 Kiss-o'-Death is an error naming its code (checked first, since ntpd sends it
-with leap indicator 3), and the server must be synchronised (leap indicator not
-3). A datagram that does not answer this request (shorter than 48 bytes, or a
+with leap indicator 3), the server must be synchronised (leap indicator not
+3, stratum below 16), and the receive and transmit timestamps must be set. A datagram that does not answer this request (shorter than 48 bytes, or a
 different originate timestamp: a late reply to another query, a blind spoof) is
 discarded and the query keeps waiting until its deadline; after 64 such
-datagrams it fails with kind `"ntp"`. Timestamps past the February 2036 NTP
+datagrams it fails with kind `"limit"`. Timestamps past the February 2036 NTP
 rollover decode correctly.
 
 ## Scope

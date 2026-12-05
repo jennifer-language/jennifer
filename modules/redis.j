@@ -103,6 +103,20 @@ func replyError(text as string) {
     return RedisError{kind: "redis", message: $text, code: $code};
 }
 
+/**
+ * The `RedisError` of an error reply (`kind` "error"), such as one `pipeline`
+ * returned: its message is the reply text, its `code` the reply's first word.
+ * Throw it to fail as `command` does.
+ * @param reply {Reply} an error reply
+ * @return {RedisError} the error, kind "redis"
+ */
+export func errorOf(reply as Reply) as RedisError {
+    if ($reply.kind != "error") {
+        throw redisError("redis.errorOf: the reply is no error reply (kind " + $reply.kind + ")");
+    }
+    return replyError($reply.str);
+}
+
 func capReply(n as int) {
     if ($n > MAX_REPLY_BYTES) {
         throw Error{
@@ -176,24 +190,15 @@ export def struct ScanResult {
     keys as list of string
 };
 
-# One parse step's result: the value, the byte offset in the buffer just past
-# what was consumed, and whether the buffer held a complete value. A cursor
-# (`pos`) rather than a sliced remainder keeps parsing an N-element array O(N)
-# instead of O(N^2) - each step would otherwise copy the whole rest of the
-# buffer. RESP bulk-string lengths are byte counts, so framing is byte-indexed
-# and a payload is decoded to a string only after the full run is in hand.
-def struct ParseResult {
-    reply as Reply,
-    pos as int,
-    complete as bool
-};
-
 # ReadValue carries one decoded reply plus any bytes the socket read past it
 # (overshoot from the last chunk), so a pipelined batch keeps the leftover for the
-# next reply instead of dropping it.
+# next reply instead of dropping it. `bad` is "" or why a bulk string in the
+# reply is no UTF-8 text: the reply is read whole regardless, so the connection
+# stays in step, and the caller throws once it has kept `rest`.
 def struct ReadValue {
     reply as Reply,
-    rest as bytes
+    rest as bytes,
+    bad as string
 };
 
 # --- reply constructors (private) ----------------------------------
@@ -214,16 +219,63 @@ func replyArray(items as list of Reply) {
     return Reply{kind: "array", str: "", num: 0, items: $items};
 }
 
-func done(reply as Reply, pos as int) {
-    return ParseResult{reply: $reply, pos: $pos, complete: true};
-}
-
 # CRLF terminates every RESP header line.
 def const CRLF as bytes init encoding.encode("utf-8", "\r\n");
 def const LF as bytes init encoding.encode("utf-8", "\n");
 
-func incomplete() {
-    return ParseResult{reply: replyNil(), pos: 0, complete: false};
+# malformed is the RedisError of a reply that breaks RESP2 framing.
+func malformed(what as string) {
+    return redisError("redis: malformed reply: " + $what);
+}
+
+# decodeLine decodes a RESP header line or error text; a line that is no UTF-8
+# is a malformed reply.
+func decodeLine(raw as bytes) as string {
+    try {
+        return encoding.decode("utf-8", $raw);
+    } catch (e) {
+        throw malformed("a header line is not UTF-8");
+    }
+}
+
+# respInt parses a RESP integer (an `:` reply, a length or count header):
+# an optional `-` and 1 to 19 ASCII digits, nothing else.
+func respInt(text as string) as int {
+    def raw as bytes init encoding.encode("utf-8", $text);
+    def i as int init 0;
+    if (len($raw) > 0 and $raw[0] == 45) {
+        $i = 1;
+    }
+    if ($i == len($raw) or len($raw) - $i > 19) {
+        throw malformed("bad integer \"{$text}\"");
+    }
+    while ($i < len($raw)) {
+        if ($raw[$i] < 48 or $raw[$i] > 57) {
+            throw malformed("bad integer \"{$text}\"");
+        }
+        $i = $i + 1;
+    }
+    try {
+        return convert.toInt($text);
+    } catch (e) {
+        throw malformed("bad integer \"{$text}\"");
+    }
+}
+
+# respLength parses a bulk length or array count: -1 is nil (returned as -1),
+# any other negative is malformed.
+func respLength(text as string) as int {
+    def n as int init respInt($text);
+    if ($n < -1) {
+        throw malformed("negative length {$n}");
+    }
+    return $n;
+}
+
+# unsupportedType is the RedisError of a reply type byte RESP2 does not have
+# (a RESP3 `_`, `%`, `~`, `>`, ... or garbage).
+func unsupportedType(typ as int) {
+    return malformed("unsupported type byte {$typ}");
 }
 
 # --- RESP encode / decode (private, unit-tested) -------------------
@@ -240,86 +292,6 @@ func encodeCommand(args as list of string) {
         $parts[] = "${$blen}\r\n" + $arg + "\r\n";
     }
     return strings.join($parts, "");
-}
-
-# parseBulkAt parses a `$`-length bulk string in `buf` starting at `pos` (just
-# past its length header), or reports incomplete. The bulk length is a byte
-# count, so framing is byte-indexed and the payload is decoded to a string only
-# after the full run is in hand.
-func parseBulkAt(payload as string, buf as bytes, pos as int) {
-    def n as int init convert.toInt($payload);
-    if ($n < 0) {
-        return done(replyNil(), $pos);
-    }
-    if (len($buf) - $pos < $n + 2) {
-        return incomplete();
-    }
-    def data as bytes init $buf[$pos..$pos + $n];
-    return done(replyStr("string", encoding.decode("utf-8", $data)), $pos + $n + 2);
-}
-
-# parseArrayAt parses a `*`-count array in `buf` starting at `pos`, recursing
-# per element and carrying an integer cursor (never slicing the remainder), so
-# an N-element array parses in O(N), not O(N^2).
-func parseArrayAt(payload as string, buf as bytes, pos as int) {
-    def count as int init convert.toInt($payload);
-    if ($count < 0) {
-        return done(replyNil(), $pos);
-    }
-    def items as list of Reply init [];
-    def cur as int init $pos;
-    def i as int init 0;
-    while ($i < $count) {
-        def pr as ParseResult init parseAt($buf, $cur);
-        if (not $pr.complete) {
-            return incomplete();
-        }
-        $items[] = $pr.reply;
-        $cur = $pr.pos;
-        $i = $i + 1;
-    }
-    return done(replyArray($items), $cur);
-}
-
-# parseAt parses one RESP value in `buf` starting at byte offset `pos`.
-# `complete` is false when the buffer does not yet hold the whole value. The
-# control framing (type byte, `\r\n`, length headers) is ASCII; only the
-# bulk-string payloads carry arbitrary bytes, and those are sliced once.
-func parseAt(buf as bytes, pos as int) {
-    def nl as int init binary.indexOf($buf, CRLF, $pos);
-    if ($nl < 0) {
-        return incomplete();
-    }
-    def typ as int init $buf[$pos];
-    def payload as string init encoding.decode("utf-8", $buf[$pos + 1..$nl]);
-    def after as int init $nl + 2;
-    match ($typ) {
-        when 43 { # '+'
-            return done(replyStr("string", $payload), $after);
-        }
-        when 45 { # '-'
-            return done(replyStr("error", $payload), $after);
-        }
-        when 58 { # ':'
-            return done(replyInt(convert.toInt($payload)), $after);
-        }
-        when 36 { # '$'
-            return parseBulkAt($payload, $buf, $after);
-        }
-        when 42 { # '*'
-            return parseArrayAt($payload, $buf, $after);
-        }
-        else {
-            # Unknown type byte: surface the whole line as a string.
-            def line as string init encoding.decode("utf-8", $buf[$pos..$nl]);
-            return done(replyStr("string", $line), $after);
-        }
-    }
-}
-
-# parseComplete parses one RESP value from the front of `buf` (offset 0).
-func parseComplete(buf as bytes) {
-    return parseAt($buf, 0);
 }
 
 # subscribeArgs builds the argument list for a (P)SUBSCRIBE / (P)UNSUBSCRIBE
@@ -378,8 +350,31 @@ func encodeCommandBytes(args as list of bytes) {
 # string reader, which decodes as UTF-8 and would throw on a binary value. A nil
 # (`$-1`) reply yields empty bytes; an error (`-`) reply throws; the bulk length
 # is a byte count, so the payload (which may itself contain CRLF) is framed by
-# count, not by scanning.
-func readBulkReply(conn as net.Conn, timeoutMs as int) {
+# count, not by scanning. Any other failure (a timeout, a malformed reply, the
+# cap) leaves the reply partly unread, so it closes the connection: a later call
+# throws kind "closed" instead of reading this reply as its own.
+func readBulkReply(conn as net.Conn, timeoutMs as int) as bytes {
+    def r as BulkRead;
+    try {
+        $r = readBulkReplyRaw($conn, $timeoutMs);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
+    if ($r.isError) {
+        throw replyError($r.text);
+    }
+    return $r.data;
+}
+
+# BulkRead is a bulk read's outcome: the payload, or a server error reply's text.
+def struct BulkRead {
+    data as bytes,
+    isError as bool,
+    text as string
+};
+
+func readBulkReplyRaw(conn as net.Conn, timeoutMs as int) as BulkRead {
     # Read until the reply's header line (the first CRLF) is in hand. The header
     # is short, so this settles in the first read; any payload bytes read
     # alongside it are the "overshoot" carried into the framed read below.
@@ -411,21 +406,26 @@ func readBulkReply(conn as net.Conn, timeoutMs as int) {
     }
 
     def typ as int init $head[0];
-    def header as string init encoding.decode("utf-8", $head[1..$nl]);
+    def header as string init decodeLine($head[1..$nl]);
     if ($typ == 45) { # '-' error
-        throw replyError($header);
+        return BulkRead{data: emptyBytes(), isError: true, text: $header};
+    }
+    if ($typ == 43) { # '+' simple string: its payload bytes
+        return BulkRead{data: $head[1..$nl], isError: false, text: ""};
+    }
+    if ($typ == 58) { # ':' integer: checked, returned as its digits
+        respInt($header);
+        return BulkRead{data: $head[1..$nl], isError: false, text: ""};
     }
     if ($typ != 36) {
-        # A '+' simple string or ':' integer reply: return the line's payload
-        # bytes (unusual for a value read, but never decode-throws).
-        return $head[1..$nl];
+        throw unsupportedType($typ);
     }
 
     # '$' bulk string: framed by a byte count, so the payload (which may itself
     # contain CRLF) is read by count, not by scanning.
-    def n as int init convert.toInt($header);
-    if ($n < 0) {
-        return emptyBytes(); # nil
+    def n as int init respLength($header);
+    if ($n == -1) {
+        return BulkRead{data: emptyBytes(), isError: false, text: ""}; # nil
     }
     def start as int init $nl + 2;
     capReply($start + $n + 2);
@@ -438,7 +438,10 @@ func readBulkReply(conn as net.Conn, timeoutMs as int) {
     if ($need > 0) {
         $have = binary.concat($have, readExact($conn, $need, $timeoutMs));
     }
-    return $have[0..$n];
+    if ($have[$n..$n + 2] != CRLF) {
+        throw malformed("a bulk string does not end in CRLF");
+    }
+    return BulkRead{data: $have[0..$n], isError: false, text: ""};
 }
 
 # readExact reads exactly `n` bytes in one native call; `timeoutMs` is the idle
@@ -489,7 +492,7 @@ func scanResultFromReply(reply as Reply) {
         for (def item in $reply.items[1].items) {
             $keys[] = $item.str;
         }
-        return ScanResult{cursor: convert.toInt($reply.items[0].str), keys: $keys};
+        return ScanResult{cursor: respInt($reply.items[0].str), keys: $keys};
     }
     return ScanResult{cursor: 0, keys: $keys};
 }
@@ -515,7 +518,55 @@ func scanResultFromReply(reply as Reply) {
 # with one framed `net.readN` of exactly the missing bytes. So no byte is copied
 # more than a constant number of times and a large reply reads in O(size), not
 # the O(size^2) of appending each socket chunk onto the whole reply.
-func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) {
+#
+# A failure part-way (a malformed reply, the cap, a peer close, or a timeout
+# after some of the reply was read) closes the connection, so no later call can
+# read the rest of this reply as its own: it throws kind "closed". A timeout
+# before any byte of the reply arrived leaves the connection open (a subscribed
+# connection's idle wait); a command-mode caller closes it anyway, since its
+# reply is still on the way. A bulk string that is no UTF-8 is not a framing
+# error: it is read past and reported in `bad`.
+func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValue {
+    try {
+        return readValue($conn, $pending, $timeoutMs);
+    } catch (e) {
+        # A timeout is still "timeout" only when no byte of the reply was read
+        # (the reads close the connection otherwise); anything else is out of
+        # step.
+        if ($e.kind != "timeout") {
+            net.close($conn);
+        }
+        throw $e;
+    }
+}
+
+# decodeBulk is the bulk string at `buf[after..after + n]`, its CRLF checked.
+# A payload that is no UTF-8 comes back as "" with `num` 1, which `readValue`
+# counts into its `bad` report; no other string Reply has a non-zero `num`.
+func decodeBulk(buf as bytes, after as int, n as int) as Reply {
+    if ($buf[$after + $n..$after + $n + 2] != CRLF) {
+        throw malformed("a bulk string does not end in CRLF");
+    }
+    try {
+        return replyStr("string", encoding.decode("utf-8", $buf[$after..$after + $n]));
+    } catch (e) {
+        return Reply{kind: "string", str: "", num: 1, items: []};
+    }
+}
+
+# readExactOrClose is `readExact` closing the connection when it fails: it may
+# have read part of what it asked for.
+func readExactOrClose(conn as net.Conn, n as int, timeoutMs as int) as bytes {
+    try {
+        return readExact($conn, $n, $timeoutMs);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
+}
+
+# readValue is `readOneValue`'s decoder.
+func readValue(conn as net.Conn, pending as bytes, timeoutMs as int) as ReadValue {
     def buf as bytes init $pending;
     def pos as int init 0;
     def used as int init 0;
@@ -526,23 +577,26 @@ func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) {
     def asp as int init 0;
     def result as Reply;
     def haveResult as bool init false;
+    def badCount as int init 0;
+    def fresh as bool init false;
     while (not $haveResult) {
         def nl as int init binary.indexOf($buf, CRLF, $pos);
         if ($nl < 0) {
             $used = $used + $pos;
-            $buf = refillReply($conn, $buf[$pos..], $timeoutMs, $used);
+            $buf = refillReply($conn, $buf[$pos..], $timeoutMs, $used, $fresh);
+            $fresh = true;
             $pos = 0;
             continue;
         }
         def typ as int init $buf[$pos];
-        def payload as string init encoding.decode("utf-8", $buf[$pos + 1..$nl]);
+        def payload as string init decodeLine($buf[$pos + 1..$nl]);
         def after as int init $nl + 2;
         def v as Reply;
         def haveV as bool init false;
         if ($typ == 42) { # '*' array header
-            def count as int init convert.toInt($payload);
+            def count as int init respLength($payload);
             $pos = $after;
-            if ($count < 0) {
+            if ($count == -1) {
                 $v = replyNil();
                 $haveV = true;
             } elseif ($count == 0) {
@@ -559,21 +613,24 @@ func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) {
                 $asp = $asp + 1;
             }
         } elseif ($typ == 36) { # '$' bulk string
-            def n as int init convert.toInt($payload);
-            if ($n < 0) {
+            def n as int init respLength($payload);
+            if ($n == -1) {
                 $pos = $after;
                 $v = replyNil();
                 $haveV = true;
             } elseif (len($buf) - $after < $n + 2) {
                 capReply($used + $after + $n + 2);
-                def more as bytes init readExact($conn, $n + 2 - (len($buf) - $after), $timeoutMs);
+                def more as bytes init readExactOrClose(
+                    $conn,
+                    $n + 2 - (len($buf) - $after),
+                    $timeoutMs);
                 $used = $used + $pos;
                 $buf = binary.concat($buf[$pos..], $more);
                 $pos = 0;
                 # retry this value now that its payload is in hand
             } else {
-                def data as bytes init $buf[$after..$after + $n];
-                $v = replyStr("string", encoding.decode("utf-8", $data));
+                $v = decodeBulk($buf, $after, $n);
+                $badCount = $badCount + $v.num;
                 $pos = $after + $n + 2;
                 $haveV = true;
             }
@@ -586,13 +643,11 @@ func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) {
             $pos = $after;
             $haveV = true;
         } elseif ($typ == 58) { # ':' integer
-            $v = replyInt(convert.toInt($payload));
+            $v = replyInt(respInt($payload));
             $pos = $after;
             $haveV = true;
         } else {
-            $v = replyStr("string", encoding.decode("utf-8", $buf[$pos..$nl]));
-            $pos = $after;
-            $haveV = true;
+            throw unsupportedType($typ);
         }
         if ($haveV) {
             # Produce `v`, folding it into the open array (if any); a completed
@@ -629,7 +684,11 @@ func readOneValue(conn as net.Conn, pending as bytes, timeoutMs as int) {
             }
         }
     }
-    return ReadValue{reply: $result, rest: $buf[$pos..]};
+    def bad as string init "";
+    if ($badCount > 0) {
+        $bad = "redis: a reply value is not UTF-8 text; read binary values with getBytes";
+    }
+    return ReadValue{reply: $result, rest: $buf[$pos..], bad: $bad};
 }
 
 # READ_CHUNK is the most one socket read takes while looking for a header line.
@@ -640,15 +699,26 @@ def const READ_CHUNK as int init 65536;
 # can be complete. The reads collect in a list and join once, so a long line is
 # no quadratic re-copy either. `used` is the number of this reply's bytes
 # already decoded and dropped, so the 64 MiB cap counts the whole reply. Throws
-# kind "closed" on a closed connection.
-func refillReply(conn as net.Conn, buf as bytes, timeoutMs as int, used as int) {
+# kind "closed" on a closed connection; a failed read after part of the reply
+# arrived closes the connection.
+func refillReply(conn as net.Conn, buf as bytes, timeoutMs as int, used as int, fresh as bool) {
     def parts as list of bytes init [$buf];
     def total as int init $used + len($buf);
     while (true) {
         # 0 clears a deadline an earlier timed read left armed (else a blocking
         # read could hit it).
         net.setReadDeadline($conn, $timeoutMs);
-        def chunk as bytes init net.readBytes($conn, READ_CHUNK);
+        def chunk as bytes;
+        try {
+            $chunk = net.readBytes($conn, READ_CHUNK);
+        } catch (e) {
+            # Part of the reply was read (`fresh`: by an earlier refill) and
+            # would be lost with this failure: out of step.
+            if ($fresh or len($parts) > 1) {
+                net.close($conn);
+            }
+            throw $e;
+        }
         if (len($chunk) == 0) {
             throw Error{
                 kind: "closed",
@@ -666,21 +736,46 @@ func refillReply(conn as net.Conn, buf as bytes, timeoutMs as int, used as int) 
 }
 
 # readReply reads one complete RESP reply. Over-read past the reply is discarded
-# (a single-command caller sends one command and reads one reply).
-func readReply(conn as net.Conn, timeoutMs as int) {
-    return readOneValue($conn, emptyBytes(), $timeoutMs).reply;
+# (a single-command caller sends one command and reads one reply). A failed
+# read closes the connection, a timeout included: the reply is still on its
+# way, and the next command would read it as its own.
+func readReply(conn as net.Conn, timeoutMs as int) as Reply {
+    def rv as ReadValue;
+    try {
+        $rv = readOneValue($conn, emptyBytes(), $timeoutMs);
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
+    if ($rv.bad != "") {
+        throw redisError($rv.bad);
+    }
+    return $rv.reply;
 }
 
 # readReplies reads exactly `count` complete replies, threading any bytes read
 # past one reply into the next (a pipelined batch coalesced into one TCP segment),
-# so the leftover is never dropped.
-func readReplies(conn as net.Conn, timeoutMs as int, count as int) {
+# so the leftover is never dropped. A failed read closes the connection, as in
+# `readReply`.
+func readReplies(conn as net.Conn, timeoutMs as int, count as int) as list of Reply {
     def replies as list of Reply init [];
     def pending as bytes init emptyBytes();
-    while (len($replies) < $count) {
-        def rv as ReadValue init readOneValue($conn, $pending, $timeoutMs);
-        $replies[] = $rv.reply;
-        $pending = $rv.rest;
+    def bad as string init "";
+    try {
+        while (len($replies) < $count) {
+            def rv as ReadValue init readOneValue($conn, $pending, $timeoutMs);
+            $replies[] = $rv.reply;
+            $pending = $rv.rest;
+            if ($bad == "") {
+                $bad = $rv.bad;
+            }
+        }
+    } catch (e) {
+        net.close($conn);
+        throw $e;
+    }
+    if ($bad != "") {
+        throw redisError($bad);
     }
     return $replies;
 }
@@ -759,7 +854,7 @@ export func get(session as Session, key as string) as string {
  * @param key {string} the key to write
  * @param value {string} the value to store
  */
-export func set(session as Session, key as string, value as string) {
+export func set(session as Session, key as string, value as string) as null {
     command($session, ["SET", $key, $value]);
 }
 
@@ -774,7 +869,7 @@ export func set(session as Session, key as string, value as string) {
  * @param value {bytes} the raw value to store
  * @throws {RedisError} kind "redis" on a `-ERR` reply
  */
-export func setBytes(session as Session, key as string, value as bytes) {
+export func setBytes(session as Session, key as string, value as bytes) as null {
     def args as list of bytes init [
         encoding.encode("utf-8", "SET"),
         encoding.encode("utf-8", $key),
@@ -1050,7 +1145,7 @@ export func ping(session as Session) as string {
  * End the session and close the connection.
  * @param session {Session} the open session
  */
-export func quit(session as Session) {
+export func quit(session as Session) as null {
     # The socket is shut even when the QUIT dialogue throws (a dead server
     # must not leak the fd).
     defer net.close($session.conn);
@@ -1093,7 +1188,8 @@ func newSession(conn as net.Conn, timeoutMs as int) {
 # readPushed reads the next reply of a subscribed connection, starting with the
 # bytes `st.buf` holds, and returns it with the bytes read past it (the new
 # `st.buf`). The caller holds the state; on a failed read it is handed back
-# before the error propagates, so a timed-out receive leaves the session usable.
+# before the error propagates, so a receive that timed out before any byte of
+# a reply arrived leaves the session usable (any other failure has closed it).
 func readPushed(session as Session, st as PubSub) {
     try {
         return readOneValue($session.conn, $st.buf, $session.timeoutMs);
@@ -1125,6 +1221,10 @@ func subscribeCommand(session as Session, verb as string, names as list of strin
         }
         def rv as ReadValue init readPushed($session, $st);
         $st.buf = $rv.rest;
+        if ($rv.bad != "") {
+            channel.send($session.pubsub, $st);
+            throw redisError($rv.bad);
+        }
         def reply as Reply init $rv.reply;
         if ($reply.kind == "error") {
             if (not $failed) {
@@ -1161,7 +1261,7 @@ func subscribeCommand(session as Session, verb as string, names as list of strin
  * @param channels {list of string} the channels to subscribe to
  * @throws {RedisError} kind "redis" on a server error reply (an empty list is one)
  */
-export func subscribe(session as Session, channels as list of string) {
+export func subscribe(session as Session, channels as list of string) as null {
     subscribeCommand($session, "SUBSCRIBE", $channels);
 }
 
@@ -1172,7 +1272,7 @@ export func subscribe(session as Session, channels as list of string) {
  * @param patterns {list of string} the patterns to subscribe to
  * @throws {RedisError} kind "redis" on a server error reply (an empty list is one)
  */
-export func psubscribe(session as Session, patterns as list of string) {
+export func psubscribe(session as Session, patterns as list of string) as null {
     subscribeCommand($session, "PSUBSCRIBE", $patterns);
 }
 
@@ -1185,7 +1285,7 @@ export func psubscribe(session as Session, patterns as list of string) {
  * @param channels {list of string} the channels to leave ([] means all)
  * @throws {RedisError} kind "redis" on a server error reply
  */
-export func unsubscribe(session as Session, channels as list of string) {
+export func unsubscribe(session as Session, channels as list of string) as null {
     subscribeCommand($session, "UNSUBSCRIBE", $channels);
 }
 
@@ -1196,7 +1296,7 @@ export func unsubscribe(session as Session, channels as list of string) {
  * @param patterns {list of string} the patterns to leave ([] means all)
  * @throws {RedisError} kind "redis" on a server error reply
  */
-export func punsubscribe(session as Session, patterns as list of string) {
+export func punsubscribe(session as Session, patterns as list of string) as null {
     subscribeCommand($session, "PUNSUBSCRIBE", $patterns);
 }
 
@@ -1237,6 +1337,10 @@ export func receiveMessage(session as Session) as Message {
         }
         def rv as ReadValue init readPushed($session, $st);
         $st.buf = $rv.rest;
+        if ($rv.bad != "") {
+            channel.send($session.pubsub, $st);
+            throw redisError($rv.bad);
+        }
         def reply as Reply init $rv.reply;
         if ($reply.kind == "error") {
             channel.send($session.pubsub, $st);
@@ -1280,7 +1384,7 @@ export func pipeline(session as Session, commands as list of list of string) as 
  * replies "+QUEUED") until `exec` runs them atomically or `discard` drops them.
  * @param session {Session} the open session
  */
-export func multi(session as Session) {
+export func multi(session as Session) as null {
     command($session, ["MULTI"]);
 }
 
@@ -1306,7 +1410,7 @@ export func exec(session as Session) as list of Reply {
  * Discard the queued transaction (DISCARD).
  * @param session {Session} the open session
  */
-export func discard(session as Session) {
+export func discard(session as Session) as null {
     command($session, ["DISCARD"]);
 }
 

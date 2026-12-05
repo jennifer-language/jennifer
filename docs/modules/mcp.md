@@ -68,6 +68,9 @@ program's context, so it resolves that program's imports (as with
   `{"type": "text", "text": ...}`; MCP requires the block form, and a host
   rejects a plain string.
 
+A tool name, resource URI or prompt name already registered is refused: the
+`add*` call throws an `mcp.McpError` with reason `"invalid"`.
+
 A prompt's `arguments` (built with `promptArg`) are surfaced by `prompts/list`,
 so a host can collect them before calling `prompts/get`. Pass `[]` for a prompt
 that takes none.
@@ -88,17 +91,33 @@ def sch as json.Value init mcp.property(
     "b", "integer", "second addend", true);
 ```
 
+`tools/call` checks the call's `arguments` against the schema before the
+handler runs, and answers a mismatch with `-32602` (invalid params) naming the
+property. It reads these keywords, following `properties` and `items` down,
+and ignores the rest:
+
+| Keyword | Check |
+| ------- | ----- |
+| `type` | one name or a list of names: `string`, `number`, `integer` (a number with no fractional part, `2.0` too), `boolean`, `object`, `array`, `null` |
+| `required` | each listed property is present |
+| `properties` | each present property matches its schema |
+| `additionalProperties: false` | no property the schema does not list |
+| `items` | each element of an array matches it |
+
+`arguments` that are not an object are `-32602` whatever the schema.
+
 ## Serving
 
 `mcp.handle(server, requestBody)` turns one raw JSON-RPC request into a reply
 body: it routes the whole stateless MCP surface and leaves the transport to
-you. A notification (a request with no `id`, or any `notifications/` method)
-owes no reply and returns `""`.
+you. A notification (a message with no `id`) owes no reply and returns `""`;
+a `notifications/` method sent with an `id` is a request for a method the
+server does not serve and gets `-32601`.
 
 | Call | Returns | |
 | ---- | ------- | - |
 | `mcp.handle(server, requestBody)` | `string` | the reply JSON, or `""` when none is owed |
-| `mcp.serveStdio(server)` | | run the stdio transport: read newline-delimited JSON-RPC from the program's own stdin, dispatch each through `handle`, write each non-empty reply to stdout, until EOF |
+| `mcp.serveStdio(server)` | `null` | run the stdio transport: read newline-delimited JSON-RPC from the program's own stdin, dispatch each through `handle`, write each non-empty reply to stdout, until EOF |
 
 `serveStdio` is the primary MCP transport: an LLM host launches the program and
 speaks JSON-RPC over its stdin/stdout:
@@ -133,7 +152,7 @@ if ($reply == "") {
 | ------ | ------ |
 | `initialize` | `{protocolVersion, capabilities: {tools, resources, prompts}, serverInfo: {name, version}}` |
 | `ping` | `{}` |
-| `notifications/*` | no reply (`""`) |
+| `notifications/*` | no reply (`""`) when sent without an `id`; with one, `-32601` |
 | `tools/list` | `{tools: [{name, description, inputSchema}]}` |
 | `tools/call` | `{content: [{type: "text", text}], isError}` (params `{name, arguments}`) |
 | `resources/list` | `{resources: [{uri, name, description, mimeType}]}` |
@@ -143,7 +162,8 @@ if ($reply == "") {
 
 The protocol version reported is `2025-06-18`. An unknown protocol method is a
 `-32601` (method not found) reply; an unparseable body is `-32700` (parse
-error); an unknown resource / prompt is `-32602` (invalid params). A request
+error); an unknown resource / prompt, or tool `arguments` that do not match
+the tool's `inputSchema`, is `-32602` (invalid params). A request
 that is not a JSON-RPC 2.0 request - not an object, a `jsonrpc` member other
 than `"2.0"` (or none), a `method` that is not a string, or an `id` that is
 not a string or an integer (MCP ids are never `null`) - is `-32600` (invalid
@@ -175,7 +195,9 @@ stream carrying the response (requests and notifications it sends first are
 passed over). Any failure - a JSON-RPC error reply, a transport error, or a
 reply that is not a JSON-RPC 2.0 response - throws a catchable
 [`jsonrpc.RpcError`](jsonrpc.md) (kind `"jsonrpc"`) with the reply's `code`
-and `data`; a socket failure is a `net.NetError` (kind `"net"`).
+and `data`; a socket failure is a `net.NetError` (kind `"net"`). A result
+without the members MCP gives it (below) is a `jsonrpc.RpcError` with reason
+`"protocol"`.
 
 A client whose headers carry `Authorization` or `Proxy-Authorization` refuses
 an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
@@ -192,8 +214,8 @@ Over stdio a failure is an `mcp.McpError` (kind `"mcp"`): `reason` is `"rpc"`
 (an error reply, with its `code` and `data`), `"launch"` (the server could not
 be run), `"exit"` (it exited non-zero; `exitCode` holds the code),
 `"protocol"` (its stdout carried a line that is not a JSON-RPC 2.0 message -
-the stdio transport allows nothing else there, so log to stderr - or a
-malformed reply) or `"noreply"` (no reply for the request). Every error of
+the stdio transport allows nothing else there, so log to stderr - a
+malformed reply, or a result without the members MCP gives it) or `"noreply"` (no reply for the request). Every error of
 kind `"mcp"` is one. A server that has not replied within the client's
 `stdioTimeoutMs` (default 60 s) is stopped and the call throws kind
 `"timeout"`; stdout past 16 MiB, or a reply line past `json`'s decoding caps,
@@ -222,6 +244,16 @@ struct mcp.Client {
 | `mcp.listPrompts(client)` | `json.Value` | the `prompts` array |
 | `mcp.getPrompt(client, name, arguments)` | `json.Value` | get a prompt; returns the whole `prompts/get` result |
 
+Each result is checked before it is returned: it must be an object, and
+
+| Method | Must hold |
+| ------ | --------- |
+| `initialize` | `protocolVersion` a string, `capabilities` and `serverInfo` objects |
+| `tools/list` / `resources/list` / `prompts/list` | `tools` / `resources` / `prompts` an array |
+| `tools/call` | `content` an array; `isError`, when present, a boolean |
+| `resources/read` | `contents` an array |
+| `prompts/get` | `messages` an array |
+
 ```jennifer
 def c as mcp.Client init mcp.connect("http://127.0.0.1:8080/");
 def info as json.Value init mcp.initialize($c);
@@ -237,8 +269,8 @@ io.printf("isError=%t text=%s\n",
 - **Stateless protocol only.** No session lifecycle: the client sends no
   `Mcp-Session-Id`, so a server that requires a session refuses its calls after
   `initialize`. `handle` treats each request independently;
-  `notifications/initialized` (and any other `notifications/` message) is
-  accepted and answered with no reply. The HTTP client reads a POST's event
+  `notifications/initialized` (and any other `notifications/` message without
+  an `id`) is accepted and answered with no reply. The HTTP client reads a POST's event
   stream whole, once the server has closed it after the response; the
   standalone GET stream for server-initiated messages, and reading a POST's
   stream as it arrives, are not implemented; [`http.openStream`](http.md#streaming-responses)

@@ -10,6 +10,7 @@
 # migrationStatus) is a separate, DB-gated integration test
 # (cmd/jennifer/sqlmigrate_test.go), not the unit overlay.
 use testing;
+use strings;
 
 func testValidVersion() {
     testing.assertEqual(validVersion("001"), true);
@@ -19,6 +20,24 @@ func testValidVersion() {
     testing.assertEqual(validVersion("bad;drop"), false);
     testing.assertEqual(validVersion("has space"), false);
     testing.assertEqual(validVersion("quote'd"), false);
+    # the tracking column is VARCHAR(255): a longer version is refused up front,
+    # not at the tracking INSERT after `up` ran.
+    testing.assertEqual(validVersion(strings.replicate("9", 255)), true);
+    testing.assertEqual(validVersion(strings.replicate("9", 256)), false);
+}
+
+func longVersion() {
+    return sortMigrations([
+        Migration{version: strings.replicate("1", 256), description: "a", up: [], down: []}
+    ]);
+}
+func negativeSteps() {
+    checkSteps(-1);
+}
+func testLongVersionAndNegativeSteps() {
+    testing.assertThrows("longVersion", "sqlmigrate");
+    testing.assertThrows("negativeSteps", "sqlmigrate");
+    checkSteps(0);
 }
 
 func testSortMigrations() {

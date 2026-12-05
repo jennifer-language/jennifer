@@ -40,7 +40,9 @@
  * **Client errors.** Over HTTP a failure is the `jsonrpc` module's
  * `jsonrpc.RpcError` (kind `"jsonrpc"`); over stdio it is an `mcp.McpError`
  * (kind `"mcp"`). Both carry the server's JSON-RPC `code` and `data` for an
- * error reply, and a `reason` for the other failures. A socket failure over
+ * error reply, and a `reason` for the other failures; a result that lacks
+ * what MCP gives it (`tools` not an array for `tools/list`, `content` for
+ * `tools/call`, ...) is reason `"protocol"` on both. A socket failure over
  * HTTP is a `net.NetError` (kind `"net"`), a reached cap kind `"limit"`, a
  * stdio server that does not answer within the client's `stdioTimeoutMs` kind
  * `"timeout"`. A client carrying an `Authorization` header refuses an
@@ -67,16 +69,18 @@ use path;
 use time;
 use binary;
 use convert;
+use math;
 import "./http.j" as http;
 import "./jsonrpc.j" as jsonrpc;
 
 /**
- * A failed exchange with a stdio MCP server. Every error of kind `"mcp"` is one,
- * so its fields are safe to read once the kind matches. (Over HTTP the client
+ * A failed exchange with a stdio MCP server, or a registration a `Server`
+ * builder refused. Every error of kind `"mcp"` is one, so its fields are safe
+ * to read once the kind matches. (Over HTTP the client
  * throws `jsonrpc.RpcError`, kind `"jsonrpc"`.)
  * @field kind {string} always `"mcp"`
  * @field message {string} `mcp error <code>: <message>` for an error reply, else what went wrong
- * @field reason {string} `"rpc"` (the server answered with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero), `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, or a malformed reply) or `"noreply"` (no reply for the request)
+ * @field reason {string} `"invalid"` (`addTool` / `addResource` / `addPrompt` refused a name or URI already registered), `"rpc"` (the server answered with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero), `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, a malformed reply, or a result without the members MCP gives it) or `"noreply"` (no reply for the request)
  * @field code {int} the error object's `code` (such as -32602, invalid params); 0 unless `reason` is `"rpc"` or the object had none
  * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or `reason` is not `"rpc"`
  * @field exitCode {int} the server's exit code when `reason` is `"exit"`; 0 otherwise
@@ -220,35 +224,38 @@ export func server(name as string, version as string) as Server {
 }
 
 /**
- * Register a tool, returning a fresh server (value-semantic).
+ * Register a tool, returning a fresh server (value-semantic). A name already
+ * registered is refused. Written `$s = mcp.addTool($s, ...)` in a function,
+ * the call updates the server in place (as `addResource` / `addPrompt` do).
  * @param server {Server} the server to extend
  * @param name {string} the tool's unique name
  * @param description {string} a description of the tool
  * @param inputSchema {json.Value} the JSON Schema for the tool's arguments
  * @param handler {func} the handler func value the call dispatches to
  * @return {Server} a server with the tool added
+ * @throws {McpError} kind "mcp", reason "invalid": a tool of that name is already registered
  */
-export func addTool(
+export func addTool( # lint-disable: L205
     server as Server,
     name as string,
     description as string,
     inputSchema as json.Value,
     handler as func) as Server {
-    def s as Server init $server;
-    def t as Tool init Tool{
+    if (findTool($server, $name) >= 0) {
+        throw mcpError("invalid", "mcp: a tool named {$name} is already registered", 0);
+    }
+    $server.tools[] = Tool{
         name: $name,
         description: $description,
         handler: $handler,
         inputSchema: $inputSchema
     };
-    def ts as list of Tool init $s.tools;
-    $ts[] = $t;
-    $s.tools = $ts;
-    return $s;
+    return $server;
 }
 
 /**
- * Register a resource, returning a fresh server (value-semantic).
+ * Register a resource, returning a fresh server (value-semantic). A URI already
+ * registered is refused.
  * @param server {Server} the server to extend
  * @param uri {string} the resource's unique URI
  * @param name {string} a short display name
@@ -256,56 +263,56 @@ export func addTool(
  * @param mimeType {string} the content type of the resource's text
  * @param handler {func} the handler func value that produces the content
  * @return {Server} a server with the resource added
+ * @throws {McpError} kind "mcp", reason "invalid": a resource with that URI is already registered
  */
-export func addResource(
+export func addResource( # lint-disable: L205
     server as Server,
     uri as string,
     name as string,
     description as string,
     mimeType as string,
     handler as func) as Server {
-    def s as Server init $server;
-    def r as Resource init Resource{
+    if (findResource($server, $uri) >= 0) {
+        throw mcpError("invalid", "mcp: a resource with URI {$uri} is already registered", 0);
+    }
+    $server.resources[] = Resource{
         uri: $uri,
         name: $name,
         description: $description,
         mimeType: $mimeType,
         handler: $handler
     };
-    def rs as list of Resource init $s.resources;
-    $rs[] = $r;
-    $s.resources = $rs;
-    return $s;
+    return $server;
 }
 
 /**
  * Register a prompt, returning a fresh server (value-semantic). `arguments`
  * declares the arguments a host should collect (build each with `promptArg`; pass
- * `[]` for a prompt that takes none).
+ * `[]` for a prompt that takes none). A name already registered is refused.
  * @param server {Server} the server to extend
  * @param name {string} the prompt's unique name
  * @param description {string} a description of the prompt
  * @param arguments {list of PromptArg} the declared arguments (may be empty)
  * @param handler {func} the handler func value that builds the messages
  * @return {Server} a server with the prompt added
+ * @throws {McpError} kind "mcp", reason "invalid": a prompt of that name is already registered
  */
-export func addPrompt(
+export func addPrompt( # lint-disable: L205
     server as Server,
     name as string,
     description as string,
     arguments as list of PromptArg,
     handler as func) as Server {
-    def s as Server init $server;
-    def p as Prompt init Prompt{
+    if (findPrompt($server, $name) >= 0) {
+        throw mcpError("invalid", "mcp: a prompt named {$name} is already registered", 0);
+    }
+    $server.prompts[] = Prompt{
         name: $name,
         description: $description,
         arguments: $arguments,
         handler: $handler
     };
-    def ps as list of Prompt init $s.prompts;
-    $ps[] = $p;
-    $s.prompts = $ps;
-    return $s;
+    return $server;
 }
 
 /**
@@ -363,12 +370,16 @@ export func property(
 /**
  * Dispatch a single JSON-RPC request body against the server and return the
  * reply body (transport-agnostic: wire it to `httpd` / `net` / stdio). A
- * notification (no `id`, or any `notifications/` method) yields `""`. A parse
+ * notification (no `id`) yields `""`; a `notifications/` method sent with an
+ * `id` is a request for an unknown method (`-32601`). A parse
  * failure is a `-32700` reply; a request that is not a JSON-RPC 2.0 request
  * (not an object, a `jsonrpc` other than `"2.0"`, a non-string `method`, an
  * `id` that is not a string or an integer) is `-32600`, with a null id when
  * the id is the problem; `params` that are not an object are `-32602`; an
- * unknown protocol method is `-32601`. A
+ * unknown protocol method is `-32601`. `tools/call` `arguments` that are not
+ * an object, or do not match the tool's `inputSchema` (`type`, `required`,
+ * `properties`, `additionalProperties: false`, `items`), are `-32602` and the
+ * handler does not run. A
  * `tools/call` to an unknown tool, or a tool handler that throws, is a
  * successful reply carrying a tool result with `isError: true` (the thrown
  * message is never put on the wire).
@@ -397,9 +408,10 @@ export func handle(server as Server, requestBody as string) as string {
         return encodeError(idValue($req), INVALID_REQUEST, "Invalid Request");
     }
     def method as string init json.asString($req, "/method");
-    # A notification (any notifications/ method, or a request with no id) owes
-    # no reply.
-    if (strings.startsWith($method, "notifications/") or $idType == "missing") {
+    # A notification (a message with no id) owes no reply. A notifications/
+    # method sent with an id is a request for a method the server does not
+    # serve, so it is answered (-32601), as JSON-RPC requires.
+    if ($idType == "missing") {
         return "";
     }
     # MCP params are an object.
@@ -427,7 +439,7 @@ func route(server as Server, method as string, params as json.Value, id as json.
         when "initialize" { return encodeResult($id, initializeResult($server)); }
         when "ping" { return encodeResult($id, json.map()); }
         when "tools/list" { return encodeResult($id, toolsListResult($server)); }
-        when "tools/call" { return encodeResult($id, toolsCallResult($server, $params)); }
+        when "tools/call" { return toolsCallReply($server, $params, $id); }
         when "resources/list" { return encodeResult($id, resourcesListResult($server)); }
         when "resources/read" { return resourcesReadReply($server, $params, $id); }
         when "prompts/list" { return encodeResult($id, promptsListResult($server)); }
@@ -446,7 +458,7 @@ func route(server as Server, method as string, params as json.Value, id as json.
  * goes on; the rest of an over-cap line is skipped, not read as a request.
  * @param server {Server} the server whose registries route each request
  */
-export func serveStdio(server as Server) {
+export func serveStdio(server as Server) as null {
     while (not io.eof()) {
         def line as string init "";
         try {
@@ -532,20 +544,29 @@ func toolsListResult(server as Server) {
     return $res;
 }
 
-# toolsCallResult runs a registered tool and wraps its return into a tool
-# result. An unknown tool, or a handler that throws, is a tool error (isError
+# toolsCallReply runs a registered tool and returns the encoded reply: its
+# return wrapped into a tool result. `arguments` that are not an object, or do
+# not match the tool's inputSchema, are a -32602 error and the handler does not
+# run. An unknown tool, or a handler that throws, is a tool error (isError
 # true) - never an arbitrary-name dispatch, and never a leaked thrown message.
-func toolsCallResult(server as Server, params as json.Value) {
+func toolsCallReply(server as Server, params as json.Value, id as json.Value) {
     def name as string init stringParam($params, "/name");
     def arguments as json.Value init json.map();
     if (json.has($params, "/arguments")) {
+        if (json.typeOf($params, "/arguments") != "map") {
+            return encodeError($id, INVALID_PARAMS, "Invalid params: arguments must be an object");
+        }
         $arguments = json.get($params, "/arguments");
     }
     def idx as int init findTool($server, $name);
     if ($idx < 0) {
-        return toolResult("Unknown tool: " + $name, true);
+        return encodeResult($id, toolResult("Unknown tool: " + $name, true));
     }
     def tool as Tool init $server.tools[$idx];
+    def wrong as string init schemaViolation($tool.inputSchema, $arguments, "");
+    if (len($wrong) > 0) {
+        return encodeError($id, INVALID_PARAMS, "Invalid params: " + $wrong);
+    }
     def text as string;
     try {
         def ret as json.Value init json.map();
@@ -553,9 +574,137 @@ func toolsCallResult(server as Server, params as json.Value) {
         $ret = json.set($ret, "/v", $h($arguments));
         $text = valueText($ret, "/v");
     } catch (e) {
-        return toolResult("Tool execution failed", true);
+        return encodeResult($id, toolResult("Tool execution failed", true));
     }
-    return toolResult($text, false);
+    return encodeResult($id, toolResult($text, false));
+}
+
+# schemaViolation checks a value against the JSON Schema keywords a tool's
+# inputSchema uses: `type` (a name or a list of names), `required`,
+# `properties`, `additionalProperties: false` and `items`, following
+# `properties` and `items` down. It returns "" when the value conforms, else
+# what is wrong and where (`at`, a JSON Pointer into the arguments). Keywords
+# it does not know, and a schema that is not an object, constrain nothing.
+func schemaViolation(sch as json.Value, value as json.Value, at as string) as string {
+    if (json.typeOf($sch, "") != "map") {
+        return "";
+    }
+    def where as string init "arguments" + $at;
+    if (json.has($sch, "/type") and not typeMatches(json.get($sch, "/type"), $value)) {
+        # typeMatches failed, so `type` is a name or a list of names
+        def names as string init "";
+        if (json.typeOf($sch, "/type") == "string") {
+            $names = json.asString($sch, "/type");
+        } else {
+            $names = strings.join(json.asStrings($sch, "/type"), " or ");
+        }
+        return $where + " must be of type " + $names;
+    }
+    def vt as string init json.typeOf($value, "");
+    if ($vt == "map") {
+        return objectViolation($sch, $value, $at);
+    }
+    if ($vt == "list" and json.typeOf($sch, "/items") == "map") {
+        def items as json.Value init json.get($sch, "/items");
+        for (def i in 0..json.length($value, "")) {
+            def wrong as string init schemaViolation(
+                $items,
+                json.get($value, "/{$i}"),
+                $at + "/{$i}");
+            if (len($wrong) > 0) {
+                return $wrong;
+            }
+        }
+    }
+    return "";
+}
+
+# objectViolation checks an object value against the schema's `required`,
+# `properties` and `additionalProperties: false`, as schemaViolation does.
+func objectViolation(sch as json.Value, value as json.Value, at as string) as string {
+    if (json.typeOf($sch, "/required") == "list") {
+        for (def i in 0..json.length($sch, "/required")) {
+            def rp as string init "/required/{$i}";
+            if (json.typeOf($sch, $rp) == "string" and
+                not json.has($value, ptrKey(json.asString($sch, $rp)))) {
+                return "missing required property arguments" + $at +
+                    ptrKey(json.asString($sch, $rp));
+            }
+        }
+    }
+    def props as json.Value init json.map();
+    if (json.typeOf($sch, "/properties") == "map") {
+        $props = json.get($sch, "/properties");
+    }
+    def closed as bool init json.typeOf($sch, "/additionalProperties") == "bool" and
+        not json.asBool($sch, "/additionalProperties");
+    for (def k in json.keys($value, "")) {
+        def kp as string init ptrKey($k);
+        if (json.has($props, $kp)) {
+            def wrong as string init schemaViolation(
+                json.get($props, $kp),
+                json.get($value, $kp),
+                $at + $kp);
+            if (len($wrong) > 0) {
+                return $wrong;
+            }
+        } elseif ($closed) {
+            return "unexpected property arguments" + $at + $kp;
+        }
+    }
+    return "";
+}
+
+# typeMatches reports whether a value has the JSON Schema type `t`: one type
+# name, or a list of names any of which may match. A `t` of another shape, or
+# a name JSON Schema does not define, constrains nothing.
+func typeMatches(t as json.Value, value as json.Value) as bool {
+    def tt as string init json.typeOf($t, "");
+    if ($tt == "string") {
+        return typeNameMatches(json.asString($t, ""), $value);
+    }
+    if ($tt != "list") {
+        return true;
+    }
+    for (def i in 0..json.length($t, "")) {
+        if (json.typeOf($t, "/{$i}") != "string" or
+            typeNameMatches(json.asString($t, "/{$i}"), $value)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# typeNameMatches reports whether a value has the JSON Schema type `name`.
+# An `integer` is a number with no fractional part, `1.0` included.
+func typeNameMatches(name as string, value as json.Value) as bool {
+    def vt as string init json.typeOf($value, "");
+    match ($name) {
+        when "string" { return $vt == "string"; }
+        when "boolean" { return $vt == "bool"; }
+        when "object" { return $vt == "map"; }
+        when "array" { return $vt == "list"; }
+        when "null" { return $vt == "null"; }
+        when "number" { return $vt == "int" or $vt == "float"; }
+        when "integer" {
+            if ($vt == "int") {
+                return true;
+            }
+            if ($vt != "float") {
+                return false;
+            }
+            # past 2^53 every float is integral (and floor would overflow int)
+            def f as float init json.asFloat($value, "");
+            return math.abs($f) >= 9007199254740992.0 or $f == math.floor($f);
+        }
+        else { return true; }
+    }
+}
+
+# ptrKey is the JSON Pointer segment of a map key: `/` and the key with `~`
+# and `/` escaped (RFC 6901).
+func ptrKey(key as string) as string {
+    return "/" + strings.replace(strings.replace($key, "~", "~0"), "/", "~1");
 }
 
 # resourcesListResult builds the `resources/list` result from the registry.
@@ -697,10 +846,12 @@ func stringParam(params as json.Value, ptr as string) {
 
 # findTool / findResource / findPrompt return a registry index by name/uri, or
 # -1 when absent - the allow-list lookups that keep dispatch to registered items.
+# A for-each reads the elements in place; an indexed `$server.tools[$i].name`
+# costs several times as much per step.
 func findTool(server as Server, name as string) {
     def i as int init 0;
-    while ($i < len($server.tools)) {
-        if ($server.tools[$i].name == $name) {
+    for (def t in $server.tools) {
+        if ($t.name == $name) {
             return $i;
         }
         $i = $i + 1;
@@ -710,8 +861,8 @@ func findTool(server as Server, name as string) {
 
 func findResource(server as Server, uri as string) {
     def i as int init 0;
-    while ($i < len($server.resources)) {
-        if ($server.resources[$i].uri == $uri) {
+    for (def x in $server.resources) {
+        if ($x.uri == $uri) {
             return $i;
         }
         $i = $i + 1;
@@ -721,8 +872,8 @@ func findResource(server as Server, uri as string) {
 
 func findPrompt(server as Server, name as string) {
     def i as int init 0;
-    while ($i < len($server.prompts)) {
-        if ($server.prompts[$i].name == $name) {
+    for (def x in $server.prompts) {
+        if ($x.name == $name) {
             return $i;
         }
         $i = $i + 1;
@@ -868,9 +1019,15 @@ export func initialize(client as Client) as json.Value {
     if ($client.isStdio) {
         # the stdio exchange already carries the handshake (initialize + the
         # initialized notification) in one launch
-        return stdioCall($client.argv, "initialize", $params, $client.stdioTimeoutMs);
+        return checkedResult(
+            $client,
+            "initialize",
+            stdioCall($client.argv, "initialize", $params, $client.stdioTimeoutMs));
     }
-    def result as json.Value init httpCall($client, "initialize", $params);
+    def result as json.Value init checkedResult(
+        $client,
+        "initialize",
+        httpCall($client, "initialize", $params));
     # The notification carries the negotiated headers too; jsonrpc.notify
     # checks its status (MCP answers 202).
     def rpc as jsonrpc.Client init $client.rpc;
@@ -975,9 +1132,70 @@ func initParams() {
 # json.Value), or throws an McpError (stdio) / a jsonrpc.RpcError (HTTP).
 func mcpCall(client as Client, method as string, params as json.Value) {
     if ($client.isStdio) {
-        return stdioCall($client.argv, $method, $params, $client.stdioTimeoutMs);
+        return checkedResult(
+            $client,
+            $method,
+            stdioCall($client.argv, $method, $params, $client.stdioTimeoutMs));
     }
-    return httpCall($client, $method, $params);
+    return checkedResult($client, $method, httpCall($client, $method, $params));
+}
+
+# checkedResult returns a method's result when it has the shape the MCP
+# schema (2025-06-18) gives it, so the caller can read its members. A
+# malformed one is a protocol failure: an McpError with reason "protocol"
+# over stdio, a jsonrpc.RpcError with reason "protocol" over HTTP.
+func checkedResult(client as Client, method as string, res as json.Value) as json.Value {
+    def problem as string init resultProblem($method, $res);
+    if (len($problem) == 0) {
+        return $res;
+    }
+    def msg as string init "mcp: malformed {$method} result: {$problem}";
+    if ($client.isStdio) {
+        throw mcpError("protocol", $msg, 0);
+    }
+    throw rpcFailure("protocol", $msg, 0);
+}
+
+# resultProblem names what a method's result lacks of its MCP shape, or ""
+# when it has it.
+func resultProblem(method as string, res as json.Value) as string {
+    if (json.typeOf($res, "") != "map") {
+        return "not an object";
+    }
+    match ($method) {
+        when "initialize" {
+            if (json.typeOf($res, "/protocolVersion") != "string") {
+                return "protocolVersion is not a string";
+            }
+            if (json.typeOf($res, "/capabilities") != "map") {
+                return "capabilities is not an object";
+            }
+            if (json.typeOf($res, "/serverInfo") != "map") {
+                return "serverInfo is not an object";
+            }
+            return "";
+        }
+        when "tools/list" { return listMember($res, "tools"); }
+        when "resources/list" { return listMember($res, "resources"); }
+        when "prompts/list" { return listMember($res, "prompts"); }
+        when "resources/read" { return listMember($res, "contents"); }
+        when "prompts/get" { return listMember($res, "messages"); }
+        when "tools/call" {
+            if (json.has($res, "/isError") and json.typeOf($res, "/isError") != "bool") {
+                return "isError is not a boolean";
+            }
+            return listMember($res, "content");
+        }
+        else { return ""; }
+    }
+}
+
+# listMember is "" when the result's member `name` is an array.
+func listMember(res as json.Value, name as string) as string {
+    if (json.typeOf($res, "/" + $name) != "list") {
+        return $name + " is not an array";
+    }
+    return "";
 }
 
 # --- HTTP transport (private) ----------------------------------------

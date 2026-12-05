@@ -32,7 +32,14 @@
  * A record - both the input to `insert` / `update` and the result of `find` /
  * `all` - is a `map of string to string` keyed by column name (the row form that
  * needs no map-to-struct conversion; a typed-struct form waits on that language
- * feature). The database coerces the string values to the column types.
+ * feature). The database coerces the string values to the column types. A record
+ * key that is not a schema column throws `"orm"`, and a NULL column read back is
+ * absent from the row map (`maps.has` tells NULL from ""), so saving a row read
+ * back leaves its NULL columns NULL.
+ *
+ * An identifier that is not all lowercase is quoted for the dialect (`"x"` on
+ * Postgres, backticks on MySQL), so Postgres keeps its case; the DDL builders
+ * that take no dialect refuse such a name.
  *
  * Needs `sql`, so the default `jennifer` binary.
  * @module orm
@@ -43,12 +50,16 @@
  * def q as orm.Query init orm.limit(orm.where(orm.from($s), "name", "=", "ada"), 10);
  * def sql as orm.Rendered init orm.toSql($q);       # SELECT * FROM users WHERE name = $1 LIMIT 10
  */
+# The query builders take a Query, append to it and return it: the update shape
+# (`$q = orm.where($q, ...)`), which the interpreter runs in place.
+# lint-disable-file: L205
 use encoding;
 use sql;
 use strings;
 use convert;
 use maps;
 use regex;
+use lists;
 
 # The per-statement placeholder ceiling. PostgreSQL caps a statement at 65535
 # parameters; 60000 stays safely under it for both dialects. `insertMany` splits a
@@ -366,6 +377,53 @@ func checkIdent(name as string, what as string) {
     }
 }
 
+# checkBare validates a bare (unqualified) identifier: a column name in DDL, a
+# primary key, a relation key, an alias, an index or constraint name. A dot
+# would render `CREATE TABLE users (users.id ...)` or `posts.users.id`.
+func checkBare(name as string, what as string) {
+    if (not regex.matches('^[A-Za-z_][A-Za-z0-9_]*$', $name)) {
+        fail($what + " must be a bare identifier (letters, digits, `_`; no `.`), got: " + $name);
+    }
+}
+
+# checkFolded guards the DDL builders that take no dialect (dropTable,
+# dropColumn, renameColumn, createIndex, addForeignKey): they cannot quote, so
+# a table or column name with an uppercase letter is refused. Postgres folds an
+# unquoted name to lowercase, which would miss the quoted mixed-case name that
+# createTable and the query builder render.
+func checkFolded(name as string, what as string) {
+    if (not regex.matches('^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$', $name)) {
+        fail($what + " must be lowercase here (this builder takes no dialect, so it cannot quote " +
+            "a mixed-case name), got: " + $name);
+    }
+}
+
+# qi renders a checked identifier for the dialect. An all-lowercase name renders
+# bare (Postgres folds an unquoted name to lowercase, so bare and quoted agree);
+# any other is quoted, `"x"` on Postgres and backticks on MySQL, so its case
+# survives: unquoted, Postgres would create and return `authorid` for `authorId`.
+# A `table.col` reference quotes each part. checkIdent has already limited the
+# name to letters, digits, `_` and one dot, so no quote character can occur.
+func qi(name as string, dialect as Dialect) as string {
+    if ($name == "*" or regex.matches('^[a-z_][a-z0-9_]*(\.[a-z_][a-z0-9_]*)?$', $name)) {
+        return $name;
+    }
+    def q as string init "\"";
+    match ($dialect) {
+        when Postgres { $q = "\""; }
+        when Mysql { $q = "`"; }
+    }
+    def parts as list of string init [];
+    for (def part in strings.split($name, ".")) {
+        if (regex.matches('^[a-z_][a-z0-9_]*$', $part)) {
+            $parts[] = $part;
+        } else {
+            $parts[] = $q + $part + $q;
+        }
+    }
+    return strings.join($parts, ".");
+}
+
 # checkOp maps a comparison operator through an allowlist to its canonical form,
 # throwing on anything else - the operator is interpolated raw, so it must be a
 # known operator, not caller-controlled free text. IN / IS are omitted
@@ -458,32 +516,34 @@ func validateQuery(q as Query) {
     checkIdent($q.table, "table");
     for (def si in $q.selects) {
         if (not ($si.func == "")) {
-            checkAggFunc($si.func);
+            checkCanonical(checkAggFunc($si.func), $si.func, "aggregate function");
             checkColRef($si.column, "aggregate column");
-            checkIdent($si.alias, "aggregate alias");
+            checkBare($si.alias, "aggregate alias");
         } else {
             checkIdent($si.column, "select column");
         }
     }
     for (def j in $q.joins) {
-        checkJoinKind($j.kind);
+        checkCanonical(checkJoinKind($j.kind), $j.kind, "join kind");
         checkIdent($j.table, "join table");
         checkIdent($j.leftCol, "join column");
         checkIdent($j.rightCol, "join column");
     }
-    for (def c in $q.wheres) {
-        checkIdent($c.column, "where column");
-        checkRenderedOp($c.op);
-        checkConnector($c.connector);
-    }
+    validateWheres($q);
     for (def g in $q.groups) {
         checkIdent($g, "group-by column");
     }
     for (def h in $q.havings) {
-        checkAggFunc($h.func);
+        checkCanonical(checkAggFunc($h.func), $h.func, "aggregate function");
         checkColRef($h.column, "having column");
-        checkRenderedOp($h.op);
+        # a HAVING condition binds exactly one value, so only the single-value
+        # operators fit (IN / IS NULL / BETWEEN would render broken SQL).
+        checkCanonical(checkOp($h.op), $h.op, "having operator");
         checkConnector($h.connector);
+    }
+    if (len($q.havings) != len($q.havingParams)) {
+        fail("the query has {len($q.havings)} HAVING conditions but " +
+            "{len($q.havingParams)} HAVING values");
     }
     if ($q.hasLimit) {
         checkCount($q.limitN, "limit");
@@ -493,7 +553,49 @@ func validateQuery(q as Query) {
     }
     for (def o in $q.orders) {
         checkIdent($o.column, "order-by column");
-        checkDir($o.dir);
+        checkCanonical(checkDir($o.dir), $o.dir, "order direction");
+    }
+}
+
+# checkCanonical refuses a token a hand-built Query spells differently from the
+# canonical form the builders store (`in` for `IN`): the renderer compares the
+# exact spelling, so a variant would render broken SQL.
+func checkCanonical(canonical as string, given as string, what as string) {
+    if ($canonical != $given) {
+        fail($what + " must be written \"" + $canonical + "\", got: \"" + $given + "\"");
+    }
+}
+
+# validateWheres checks each WHERE condition (identifier, canonical operator,
+# connector) and that its valueCount fits the operator, and that the counts add
+# up to the params list: the renderer numbers placeholders by valueCount, so a
+# mismatch would bind values to the wrong placeholders.
+func validateWheres(q as Query) {
+    def total as int init 0;
+    for (def c in $q.wheres) {
+        checkIdent($c.column, "where column");
+        def op as string init checkRenderedOp($c.op);
+        checkCanonical($op, $c.op, "where operator");
+        checkConnector($c.connector);
+        def want as int init 1;
+        if ($op == "IN" or $op == "NOT IN") {
+            if ($c.valueCount < 1) {
+                fail("an " + $op + " condition on " + $c.column + " needs at least one value");
+            }
+            $want = $c.valueCount;
+        } elseif ($op == "IS NULL" or $op == "IS NOT NULL") {
+            $want = 0;
+        } elseif ($op == "BETWEEN") {
+            $want = 2;
+        }
+        if ($c.valueCount != $want) {
+            fail("a " + $op + " condition on " + $c.column +
+                " takes {$want} values, its valueCount is {$c.valueCount}");
+        }
+        $total = $total + $want;
+    }
+    if ($total != len($q.params)) {
+        fail("the WHERE conditions take {$total} values but the query has {len($q.params)} params");
     }
 }
 
@@ -501,9 +603,9 @@ func validateQuery(q as Query) {
 # cannot inject through createTable / insert / update / find / delete.
 func validateSchema(s as Schema) {
     checkIdent($s.table, "table");
-    checkIdent($s.primaryKey, "primary-key column");
+    checkBare($s.primaryKey, "primary-key column");
     for (def c in $s.columns) {
-        checkIdent($c.name, "column");
+        checkBare($c.name, "column");
     }
 }
 
@@ -517,7 +619,7 @@ func validateSchema(s as Schema) {
  */
 export func schema(table as string, primaryKey as string, dialect as Dialect) as Schema {
     checkIdent($table, "table name");
-    checkIdent($primaryKey, "primary-key column");
+    checkBare($primaryKey, "primary-key column");
     return Schema{
         table: $table,
         columns: [],
@@ -535,7 +637,7 @@ export func schema(table as string, primaryKey as string, dialect as Dialect) as
  * @return {Schema} the extended schema
  */
 export func column(s as Schema, name as string, kind as ColumnKind) as Schema {
-    checkIdent($name, "column name");
+    checkBare($name, "column name");
     def out as Schema init $s;
     def cols as list of Column init $out.columns;
     $cols[] = Column{
@@ -695,14 +797,11 @@ export func from(s as Schema) as Query {
  * @return {Query} the extended query
  */
 export func select(q as Query, cols as list of string) as Query {
-    def out as Query init $q;
-    def ss as list of SelectItem init $out.selects;
     for (def c in $cols) {
         checkIdent($c, "select column");
-        $ss[] = SelectItem{func: "", column: $c, alias: ""};
+        $q.selects[] = SelectItem{func: "", column: $c, alias: ""};
     }
-    $out.selects = $ss;
-    return $out;
+    return $q;
 }
 
 /**
@@ -712,7 +811,8 @@ export func select(q as Query, cols as list of string) as Query {
  * @return {Query} the extended query
  */
 export func count(q as Query, alias as string) as Query {
-    return aggregate($q, "COUNT", "*", $alias);
+    $q.selects[] = aggItem("COUNT", "*", $alias);
+    return $q;
 }
 
 /**
@@ -725,47 +825,37 @@ export func count(q as Query, alias as string) as Query {
  * @return {Query} the extended query
  */
 export func aggregate(q as Query, fn as string, col as string, alias as string) as Query {
+    $q.selects[] = aggItem($fn, $col, $alias);
+    return $q;
+}
+
+# aggItem validates and builds one aggregate projection item.
+func aggItem(fn as string, col as string, alias as string) as SelectItem {
     def f as string init checkAggFunc($fn);
     checkColRef($col, "aggregate column");
-    checkIdent($alias, "aggregate alias");
-    def out as Query init $q;
-    def ss as list of SelectItem init $out.selects;
-    $ss[] = SelectItem{func: $f, column: $col, alias: $alias};
-    $out.selects = $ss;
-    return $out;
+    checkBare($alias, "aggregate alias");
+    return SelectItem{func: $f, column: $col, alias: $alias};
 }
 
 # ---- WHERE (AND / OR / IN) ----
 
-# addWhere appends one single-value condition with the given connector.
-func addWhere(q as Query, col as string, op as string, value as string, connector as string) {
+# whereCond validates and builds one single-value condition. Each exported
+# builder appends to its own parameter's lists and returns it (the update shape),
+# so `$q = orm.where($q, ...)` inside a function changes the query in place and a
+# chain of N conditions costs O(N), not a copy of the params list per step.
+func whereCond(col as string, op as string, connector as string) as Condition {
     checkIdent($col, "column");
-    def out as Query init $q;
-    def ws as list of Condition init $out.wheres;
-    $ws[] = Condition{column: $col, op: checkOp($op), connector: $connector, valueCount: 1};
-    $out.wheres = $ws;
-    def ps as list of string init $out.params;
-    $ps[] = $value;
-    $out.params = $ps;
-    return $out;
+    return Condition{column: $col, op: checkOp($op), connector: $connector, valueCount: 1};
 }
 
-# addIn appends one IN / NOT IN condition binding each value in `values`.
-func addIn(q as Query, col as string, op as string, values as list of string, connector as string) {
+# inCond validates and builds one IN / NOT IN condition over `values`; the
+# caller appends the values to its params.
+func inCond(col as string, op as string, values as list of string, conn as string) as Condition {
     checkIdent($col, "column");
     if (len($values) == 0) {
         fail("an empty value list renders `IN ()`, which is invalid SQL");
     }
-    def out as Query init $q;
-    def ws as list of Condition init $out.wheres;
-    $ws[] = Condition{column: $col, op: $op, connector: $connector, valueCount: len($values)};
-    $out.wheres = $ws;
-    def ps as list of string init $out.params;
-    for (def v in $values) {
-        $ps[] = $v;
-    }
-    $out.params = $ps;
-    return $out;
+    return Condition{column: $col, op: $op, connector: $conn, valueCount: len($values)};
 }
 
 /**
@@ -778,7 +868,9 @@ func addIn(q as Query, col as string, op as string, values as list of string, co
  * @return {Query} the extended query
  */
 export func where(q as Query, col as string, op as string, value as string) as Query {
-    return addWhere($q, $col, $op, $value, "AND");
+    $q.wheres[] = whereCond($col, $op, "AND");
+    $q.params[] = $value;
+    return $q;
 }
 
 /**
@@ -791,7 +883,9 @@ export func where(q as Query, col as string, op as string, value as string) as Q
  * @return {Query} the extended query
  */
 export func orWhere(q as Query, col as string, op as string, value as string) as Query {
-    return addWhere($q, $col, $op, $value, "OR");
+    $q.wheres[] = whereCond($col, $op, "OR");
+    $q.params[] = $value;
+    return $q;
 }
 
 /**
@@ -803,7 +897,11 @@ export func orWhere(q as Query, col as string, op as string, value as string) as
  * @return {Query} the extended query
  */
 export func whereIn(q as Query, col as string, values as list of string) as Query {
-    return addIn($q, $col, "IN", $values, "AND");
+    $q.wheres[] = inCond($col, "IN", $values, "AND");
+    for (def v in $values) {
+        $q.params[] = $v;
+    }
+    return $q;
 }
 
 /**
@@ -814,7 +912,11 @@ export func whereIn(q as Query, col as string, values as list of string) as Quer
  * @return {Query} the extended query
  */
 export func orWhereIn(q as Query, col as string, values as list of string) as Query {
-    return addIn($q, $col, "IN", $values, "OR");
+    $q.wheres[] = inCond($col, "IN", $values, "OR");
+    for (def v in $values) {
+        $q.params[] = $v;
+    }
+    return $q;
 }
 
 /**
@@ -825,17 +927,18 @@ export func orWhereIn(q as Query, col as string, values as list of string) as Qu
  * @return {Query} the extended query
  */
 export func whereNotIn(q as Query, col as string, values as list of string) as Query {
-    return addIn($q, $col, "NOT IN", $values, "AND");
+    $q.wheres[] = inCond($col, "NOT IN", $values, "AND");
+    for (def v in $values) {
+        $q.params[] = $v;
+    }
+    return $q;
 }
 
-# addNullCond appends an `IS NULL` / `IS NOT NULL` condition (no bound value).
-func addNullCond(q as Query, col as string, op as string, connector as string) {
+# nullCond validates and builds an `IS NULL` / `IS NOT NULL` condition (no bound
+# value).
+func nullCond(col as string, op as string) as Condition {
     checkIdent($col, "column");
-    def out as Query init $q;
-    def ws as list of Condition init $out.wheres;
-    $ws[] = Condition{column: $col, op: $op, connector: $connector, valueCount: 0};
-    $out.wheres = $ws;
-    return $out;
+    return Condition{column: $col, op: $op, connector: "AND", valueCount: 0};
 }
 
 /**
@@ -845,7 +948,8 @@ func addNullCond(q as Query, col as string, op as string, connector as string) {
  * @return {Query} the extended query
  */
 export func whereNull(q as Query, col as string) as Query {
-    return addNullCond($q, $col, "IS NULL", "AND");
+    $q.wheres[] = nullCond($col, "IS NULL");
+    return $q;
 }
 
 /**
@@ -855,7 +959,8 @@ export func whereNull(q as Query, col as string) as Query {
  * @return {Query} the extended query
  */
 export func whereNotNull(q as Query, col as string) as Query {
-    return addNullCond($q, $col, "IS NOT NULL", "AND");
+    $q.wheres[] = nullCond($col, "IS NOT NULL");
+    return $q;
 }
 
 /**
@@ -869,15 +974,10 @@ export func whereNotNull(q as Query, col as string) as Query {
  */
 export func whereBetween(q as Query, col as string, lo as string, hi as string) as Query {
     checkIdent($col, "column");
-    def out as Query init $q;
-    def ws as list of Condition init $out.wheres;
-    $ws[] = Condition{column: $col, op: "BETWEEN", connector: "AND", valueCount: 2};
-    $out.wheres = $ws;
-    def ps as list of string init $out.params;
-    $ps[] = $lo;
-    $ps[] = $hi;
-    $out.params = $ps;
-    return $out;
+    $q.wheres[] = Condition{column: $col, op: "BETWEEN", connector: "AND", valueCount: 2};
+    $q.params[] = $lo;
+    $q.params[] = $hi;
+    return $q;
 }
 
 # ---- GROUP BY / HAVING ----
@@ -889,34 +989,18 @@ export func whereBetween(q as Query, col as string, lo as string, hi as string) 
  * @return {Query} the extended query
  */
 export func groupBy(q as Query, cols as list of string) as Query {
-    def out as Query init $q;
-    def gs as list of string init $out.groups;
     for (def c in $cols) {
         checkIdent($c, "group-by column");
-        $gs[] = $c;
+        $q.groups[] = $c;
     }
-    $out.groups = $gs;
-    return $out;
+    return $q;
 }
 
-# addHaving appends one HAVING condition over an aggregate.
-func addHaving(
-    q as Query,
-    fn as string,
-    col as string,
-    op as string,
-    value as string,
-    connector as string) {
+# havingCond validates and builds one HAVING condition over an aggregate.
+func havingCond(fn as string, col as string, op as string, connector as string) as Having {
     def f as string init checkAggFunc($fn);
     checkColRef($col, "having column");
-    def out as Query init $q;
-    def hs as list of Having init $out.havings;
-    $hs[] = Having{func: $f, column: $col, op: checkOp($op), connector: $connector};
-    $out.havings = $hs;
-    def ps as list of string init $out.havingParams;
-    $ps[] = $value;
-    $out.havingParams = $ps;
-    return $out;
+    return Having{func: $f, column: $col, op: checkOp($op), connector: $connector};
 }
 
 /**
@@ -929,8 +1013,15 @@ func addHaving(
  * @param value {string} the value to bind
  * @return {Query} the extended query
  */
-export func having(q as Query, fn as string, col as string, op as string, value as string) as Query {
-    return addHaving($q, $fn, $col, $op, $value, "AND");
+export func having(
+    q as Query,
+    fn as string,
+    col as string,
+    op as string,
+    value as string) as Query {
+    $q.havings[] = havingCond($fn, $col, $op, "AND");
+    $q.havingParams[] = $value;
+    return $q;
 }
 
 /**
@@ -942,8 +1033,15 @@ export func having(q as Query, fn as string, col as string, op as string, value 
  * @param value {string} the value to bind
  * @return {Query} the extended query
  */
-export func orHaving(q as Query, fn as string, col as string, op as string, value as string) as Query {
-    return addHaving($q, $fn, $col, $op, $value, "OR");
+export func orHaving(
+    q as Query,
+    fn as string,
+    col as string,
+    op as string,
+    value as string) as Query {
+    $q.havings[] = havingCond($fn, $col, $op, "OR");
+    $q.havingParams[] = $value;
+    return $q;
 }
 
 # ---- ORDER / LIMIT / OFFSET ----
@@ -957,11 +1055,8 @@ export func orHaving(q as Query, fn as string, col as string, op as string, valu
  */
 export func orderBy(q as Query, col as string, dir as string) as Query {
     checkIdent($col, "order-by column");
-    def out as Query init $q;
-    def os as list of Order init $out.orders;
-    $os[] = Order{column: $col, dir: checkDir($dir)};
-    $out.orders = $os;
-    return $out;
+    $q.orders[] = Order{column: $col, dir: checkDir($dir)};
+    return $q;
 }
 
 /**
@@ -1026,16 +1121,12 @@ export func page(q as Query, pageNum as int, pageSize as int) as Query {
 
 # ---- JOIN ----
 
-# addJoin appends a typed join clause.
-func addJoin(q as Query, kind as string, table as string, leftCol as string, rightCol as string) {
+# joinItem validates and builds a typed join clause.
+func joinItem(kind as string, table as string, leftCol as string, rightCol as string) as Join {
     checkIdent($table, "join table");
     checkIdent($leftCol, "join column");
     checkIdent($rightCol, "join column");
-    def out as Query init $q;
-    def js as list of Join init $out.joins;
-    $js[] = Join{kind: $kind, table: $table, leftCol: $leftCol, rightCol: $rightCol};
-    $out.joins = $js;
-    return $out;
+    return Join{kind: $kind, table: $table, leftCol: $leftCol, rightCol: $rightCol};
 }
 
 /**
@@ -1047,7 +1138,8 @@ func addJoin(q as Query, kind as string, table as string, leftCol as string, rig
  * @return {Query} the extended query
  */
 export func join(q as Query, table as string, leftCol as string, rightCol as string) as Query {
-    return addJoin($q, "INNER", $table, $leftCol, $rightCol);
+    $q.joins[] = joinItem("INNER", $table, $leftCol, $rightCol);
+    return $q;
 }
 
 /**
@@ -1059,7 +1151,8 @@ export func join(q as Query, table as string, leftCol as string, rightCol as str
  * @return {Query} the extended query
  */
 export func leftJoin(q as Query, table as string, leftCol as string, rightCol as string) as Query {
-    return addJoin($q, "LEFT", $table, $leftCol, $rightCol);
+    $q.joins[] = joinItem("LEFT", $table, $leftCol, $rightCol);
+    return $q;
 }
 
 /**
@@ -1071,7 +1164,8 @@ export func leftJoin(q as Query, table as string, leftCol as string, rightCol as
  * @return {Query} the extended query
  */
 export func rightJoin(q as Query, table as string, leftCol as string, rightCol as string) as Query {
-    return addJoin($q, "RIGHT", $table, $leftCol, $rightCol);
+    $q.joins[] = joinItem("RIGHT", $table, $leftCol, $rightCol);
+    return $q;
 }
 
 # ---- relations (associations) ----
@@ -1081,12 +1175,12 @@ export func rightJoin(q as Query, table as string, leftCol as string, rightCol a
 func addRelation(s as Schema, rel as Relation) {
     checkIdent($rel.name, "relation name");
     checkIdent($rel.target, "relation target table");
-    checkIdent($rel.foreignKey, "relation foreign key");
-    checkIdent($rel.localKey, "relation local key");
+    checkBare($rel.foreignKey, "relation foreign key");
+    checkBare($rel.localKey, "relation local key");
     if (not ($rel.through == "")) {
         checkIdent($rel.through, "relation join table");
-        checkIdent($rel.throughLocalKey, "relation join-table local key");
-        checkIdent($rel.throughTargetKey, "relation join-table target key");
+        checkBare($rel.throughLocalKey, "relation join-table local key");
+        checkBare($rel.throughTargetKey, "relation join-table target key");
     }
     def out as Schema init $s;
     def rels as list of Relation init $out.relations;
@@ -1105,7 +1199,11 @@ func addRelation(s as Schema, rel as Relation) {
  * @param foreignKey {string} the foreign-key column on this table
  * @return {Schema} the schema with the relation added
  */
-export func belongsTo(s as Schema, name as string, target as string, foreignKey as string) as Schema {
+export func belongsTo(
+    s as Schema,
+    name as string,
+    target as string,
+    foreignKey as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1130,7 +1228,11 @@ export func belongsTo(s as Schema, name as string, target as string, foreignKey 
  * @param foreignKey {string} the foreign-key column on the target table
  * @return {Schema} the schema with the relation added
  */
-export func oneToOne(s as Schema, name as string, target as string, foreignKey as string) as Schema {
+export func oneToOne(
+    s as Schema,
+    name as string,
+    target as string,
+    foreignKey as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1155,7 +1257,11 @@ export func oneToOne(s as Schema, name as string, target as string, foreignKey a
  * @param foreignKey {string} the foreign-key column on the target table
  * @return {Schema} the schema with the relation added
  */
-export func oneToMany(s as Schema, name as string, target as string, foreignKey as string) as Schema {
+export func oneToMany(
+    s as Schema,
+    name as string,
+    target as string,
+    foreignKey as string) as Schema {
     return addRelation(
         $s,
         Relation{
@@ -1270,27 +1376,25 @@ func joinChild(q as Query, s as Schema, rel as Relation) {
  * @return {Query} the extended query
  */
 export func with(q as Query, relationName as string) as Query {
-    def out as Query init $q;
-    def ws as list of string init $out.withRelations;
-    $ws[] = $relationName;
-    $out.withRelations = $ws;
-    return $out;
+    $q.withRelations[] = $relationName;
+    return $q;
 }
 
 # ---- render ----
 
 # renderSelects renders the projection list ("*" when the query projects nothing
 # explicitly).
-func renderSelects(q as Query) {
+func renderSelects(q as Query) as string {
     if (len($q.selects) == 0) {
         return "*";
     }
     def items as list of string init [];
     for (def si in $q.selects) {
         if ($si.func == "") {
-            $items[] = $si.column;
+            $items[] = qi($si.column, $q.dialect);
         } else {
-            $items[] = $si.func + "(" + $si.column + ") AS " + $si.alias;
+            $items[] = $si.func + "(" + qi($si.column, $q.dialect) + ") AS " +
+                qi($si.alias, $q.dialect);
         }
     }
     return strings.join($items, ", ");
@@ -1310,15 +1414,21 @@ export func toSql(q as Query) as Rendered {
     if ($q.distinctSelect) {
         $prefix = "SELECT DISTINCT ";
     }
-    def stmt as string init $prefix + renderSelects($q) + " FROM " + $q.table;
+    def d as Dialect init $q.dialect;
+    def stmt as string init $prefix + renderSelects($q) + " FROM " + qi($q.table, $d);
     def jparts as list of string init [];
     for (def j in $q.joins) {
-        $jparts[] = " " + $j.kind + " JOIN " + $j.table + " ON " + $j.leftCol + " = " +
-            $j.rightCol;
+        $jparts[] = " " + $j.kind + " JOIN " + qi($j.table, $d) + " ON " + qi($j.leftCol, $d) +
+            " = " +
+            qi($j.rightCol, $d);
     }
     $stmt = $stmt + strings.join($jparts, "") + renderWhereClause($q, 1);
     if (len($q.groups) > 0) {
-        $stmt = $stmt + " GROUP BY " + strings.join($q.groups, ", ");
+        def gs as list of string init [];
+        for (def g in $q.groups) {
+            $gs[] = qi($g, $d);
+        }
+        $stmt = $stmt + " GROUP BY " + strings.join($gs, ", ");
     }
     if (len($q.havings) > 0) {
         # HAVING placeholders continue after the WHERE ones.
@@ -1329,7 +1439,7 @@ export func toSql(q as Query) as Rendered {
             if ($i > 0) {
                 $hparts[] = " " + $h.connector + " ";
             }
-            $hparts[] = $h.func + "(" + $h.column + ") " + $h.op + " " + ph($q.dialect, $n);
+            $hparts[] = $h.func + "(" + qi($h.column, $d) + ") " + $h.op + " " + ph($d, $n);
             $n = $n + 1;
         }
         $stmt = $stmt + " HAVING " + strings.join($hparts, "");
@@ -1337,7 +1447,7 @@ export func toSql(q as Query) as Rendered {
     if (len($q.orders) > 0) {
         def terms as list of string init [];
         for (def o in $q.orders) {
-            $terms[] = $o.column + " " + $o.dir;
+            $terms[] = qi($o.column, $d) + " " + $o.dir;
         }
         $stmt = $stmt + " ORDER BY " + strings.join($terms, ", ");
     }
@@ -1462,7 +1572,7 @@ func renderDefault(kind as ColumnKind, value as string) {
 # [DEFAULT x] [UNIQUE]`, with auto-increment spelled per dialect (SERIAL replaces
 # the type on Postgres; AUTO_INCREMENT follows it on MySQL).
 func renderColumnDef(c as Column, dialect as Dialect) {
-    def out as string init $c.name;
+    def out as string init qi($c.name, $dialect);
     if ($c.autoIncrement) {
         match ($dialect) {
             when Postgres { $out = $out + " SERIAL"; }
@@ -1506,7 +1616,8 @@ export func createTable(s as Schema) as string {
         fail("createTable: primary key " + $s.primaryKey + " is not a column of " + $s.table);
     }
     def cols as string init strings.join($colDefs, ", ");
-    return "CREATE TABLE " + $s.table + " (" + $cols + ", PRIMARY KEY (" + $s.primaryKey + "))";
+    return "CREATE TABLE " + qi($s.table, $s.dialect) + " (" + $cols + ", PRIMARY KEY (" +
+        qi($s.primaryKey, $s.dialect) + "))";
 }
 
 # ---- standalone DDL builders (for migrations) ----
@@ -1518,6 +1629,7 @@ export func createTable(s as Schema) as string {
  */
 export func dropTable(table as string) as string {
     checkIdent($table, "table name");
+    checkFolded($table, "table name");
     return "DROP TABLE " + $table;
 }
 
@@ -1530,10 +1642,15 @@ export func dropTable(table as string) as string {
  * @param dialect {Dialect} the SQL dialect (for the type spelling)
  * @return {string} the ALTER TABLE ADD COLUMN statement
  */
-export func addColumn(table as string, name as string, kind as ColumnKind, dialect as Dialect) as string {
+export func addColumn(
+    table as string,
+    name as string,
+    kind as ColumnKind,
+    dialect as Dialect) as string {
     checkIdent($table, "table name");
-    checkIdent($name, "column name");
-    return "ALTER TABLE " + $table + " ADD COLUMN " + $name + " " + sqlType($kind, $dialect);
+    checkBare($name, "column name");
+    return "ALTER TABLE " + qi($table, $dialect) + " ADD COLUMN " + qi($name, $dialect) + " " +
+        sqlType($kind, $dialect);
 }
 
 /**
@@ -1544,7 +1661,9 @@ export func addColumn(table as string, name as string, kind as ColumnKind, diale
  */
 export func dropColumn(table as string, name as string) as string {
     checkIdent($table, "table name");
-    checkIdent($name, "column name");
+    checkBare($name, "column name");
+    checkFolded($table, "table name");
+    checkFolded($name, "column name");
     return "ALTER TABLE " + $table + " DROP COLUMN " + $name;
 }
 
@@ -1558,8 +1677,11 @@ export func dropColumn(table as string, name as string) as string {
  */
 export func renameColumn(table as string, fromName as string, toName as string) as string {
     checkIdent($table, "table name");
-    checkIdent($fromName, "column name");
-    checkIdent($toName, "column name");
+    checkBare($fromName, "column name");
+    checkBare($toName, "column name");
+    checkFolded($table, "table name");
+    checkFolded($fromName, "column name");
+    checkFolded($toName, "column name");
     return "ALTER TABLE " + $table + " RENAME COLUMN " + $fromName + " TO " + $toName;
 }
 
@@ -1576,14 +1698,16 @@ export func createIndex(
     table as string,
     columns as list of string,
     isUnique as bool) as string {
-    checkIdent($name, "index name");
+    checkBare($name, "index name");
     checkIdent($table, "table name");
+    checkFolded($table, "table name");
     if (len($columns) == 0) {
         fail("createIndex needs at least one column");
     }
     def cols as list of string init [];
     for (def c in $columns) {
-        checkIdent($c, "index column");
+        checkBare($c, "index column");
+        checkFolded($c, "index column");
         $cols[] = $c;
     }
     def kw as string init "CREATE INDEX ";
@@ -1601,11 +1725,12 @@ export func createIndex(
  * @return {string} the DROP INDEX statement
  */
 export func dropIndex(name as string, table as string, dialect as Dialect) as string {
-    checkIdent($name, "index name");
+    # The index name stays bare, as createIndex renders it, so the two agree.
+    checkBare($name, "index name");
     checkIdent($table, "table name");
     match ($dialect) {
         when Postgres { return "DROP INDEX " + $name; }
-        when Mysql { return "DROP INDEX " + $name + " ON " + $table; }
+        when Mysql { return "DROP INDEX " + $name + " ON " + qi($table, $dialect); }
     }
 }
 
@@ -1625,10 +1750,14 @@ export func addForeignKey(
     refTable as string,
     refColumn as string) as string {
     checkIdent($table, "table name");
-    checkIdent($name, "constraint name");
-    checkIdent($column, "foreign-key column");
+    checkBare($name, "constraint name");
+    checkBare($column, "foreign-key column");
     checkIdent($refTable, "referenced table");
-    checkIdent($refColumn, "referenced column");
+    checkBare($refColumn, "referenced column");
+    checkFolded($table, "table name");
+    checkFolded($column, "foreign-key column");
+    checkFolded($refTable, "referenced table");
+    checkFolded($refColumn, "referenced column");
     return "ALTER TABLE " + $table + " ADD CONSTRAINT " + $name + " FOREIGN KEY (" + $column +
         ") REFERENCES " + $refTable + " (" + $refColumn + ")";
 }
@@ -1643,18 +1772,36 @@ export func addForeignKey(
  */
 export func dropForeignKey(table as string, name as string, dialect as Dialect) as string {
     checkIdent($table, "table name");
-    checkIdent($name, "constraint name");
+    # The constraint name stays bare, as addForeignKey renders it.
+    checkBare($name, "constraint name");
+    def head as string init "ALTER TABLE " + qi($table, $dialect);
     match ($dialect) {
-        when Postgres { return "ALTER TABLE " + $table + " DROP CONSTRAINT " + $name; }
-        when Mysql { return "ALTER TABLE " + $table + " DROP FOREIGN KEY " + $name; }
+        when Postgres { return $head + " DROP CONSTRAINT " + $name; }
+        when Mysql { return $head + " DROP FOREIGN KEY " + $name; }
     }
 }
 
 # ---- statement builders (pure, for CRUD) ----
 
-# buildInsert renders an INSERT for the columns present in the record.
-func buildInsert(s as Schema, record as map of string to string) {
+# checkRecordKeys refuses a record key that names no schema column: the write
+# would otherwise drop it silently (a misspelt column never reaching the table).
+func checkRecordKeys(s as Schema, record as map of string to string, verb as string) {
+    def known as map of string to bool init {};
+    for (def c in $s.columns) {
+        $known[$c.name] = true;
+    }
+    for (def k in maps.keys($record)) {
+        if (not maps.has($known, $k)) {
+            fail($verb + ": \"" + $k + "\" is not a column of " + $s.table);
+        }
+    }
+}
+
+# buildInsert renders an INSERT for the columns present in the record. Every key
+# must be a schema column, and at least one must be present.
+func buildInsert(s as Schema, record as map of string to string) as Rendered {
     validateSchema($s);
+    checkRecordKeys($s, $record, "insert");
     def colNames as list of string init [];
     def phList as list of string init [];
     def params as list of string init [];
@@ -1662,21 +1809,25 @@ func buildInsert(s as Schema, record as map of string to string) {
     for (def i in 0..len($s.columns)) {
         def name as string init $s.columns[$i].name;
         if (maps.has($record, $name)) {
-            $colNames[] = $name;
+            $colNames[] = qi($name, $s.dialect);
             $phList[] = ph($s.dialect, $n);
             $n = $n + 1;
             $params[] = $record[$name];
         }
     }
+    if (len($colNames) == 0) {
+        fail("insert: the record has no columns to insert");
+    }
     return Rendered{
-        sql: "INSERT INTO " + $s.table + " (" + strings.join($colNames, ", ") +
+        sql: "INSERT INTO " + qi($s.table, $s.dialect) + " (" + strings.join($colNames, ", ") +
             ") VALUES (" + strings.join($phList, ", ") + ")",
         params: $params
     };
 }
 
 # buildUpdate renders an UPDATE of every non-key present column, matched by key.
-func buildUpdate(s as Schema, record as map of string to string) {
+# Every key must be a schema column, and at least one besides the key present.
+func buildUpdate(s as Schema, record as map of string to string) as Rendered {
     validateSchema($s);
     if (not maps.has($record, $s.primaryKey)) {
         throw Error{
@@ -1684,38 +1835,40 @@ func buildUpdate(s as Schema, record as map of string to string) {
             message: "orm.update: record has no primary key (" + $s.primaryKey + ")"
         };
     }
-    def sets as string init "";
+    checkRecordKeys($s, $record, "update");
+    def sets as list of string init [];
     def params as list of string init [];
     def n as int init 1;
     for (def i in 0..len($s.columns)) {
         def name as string init $s.columns[$i].name;
         if ($name != $s.primaryKey and maps.has($record, $name)) {
-            if (len($params) > 0) {
-                $sets = $sets + ", ";
-            }
-            $sets = $sets + $name + " = " + ph($s.dialect, $n);
+            $sets[] = qi($name, $s.dialect) + " = " + ph($s.dialect, $n);
             $n = $n + 1;
             $params[] = $record[$name];
         }
     }
-    def stmt as string init "UPDATE " + $s.table + " SET " + $sets + " WHERE " + $s.primaryKey +
-        " = " + ph($s.dialect, $n);
+    if (len($sets) == 0) {
+        fail("update: the record sets no column besides the primary key (" + $s.primaryKey + ")");
+    }
+    def stmt as string init "UPDATE " + qi($s.table, $s.dialect) + " SET " +
+        strings.join($sets, ", ") +
+        " WHERE " + qi($s.primaryKey, $s.dialect) + " = " + ph($s.dialect, $n);
     $params[] = $record[$s.primaryKey];
     return Rendered{sql: $stmt, params: $params};
 }
 
 # buildByKey renders a `verb ... WHERE pk = ph` for find (SELECT) / delete.
-func buildByKey(verb as string, s as Schema, id as string) {
+func buildByKey(verb as string, s as Schema, id as string) as Rendered {
     validateSchema($s);
     def params as list of string init [];
     $params[] = $id;
-    def stmt as string init $verb + " FROM " + $s.table + " WHERE " + $s.primaryKey + " = " +
-        ph($s.dialect, 1);
+    def stmt as string init $verb + " FROM " + qi($s.table, $s.dialect) + " WHERE " +
+        qi($s.primaryKey, $s.dialect) + " = " + ph($s.dialect, 1);
     return Rendered{sql: $stmt, params: $params};
 }
 
 # presentColumns returns the schema columns present in the record, in schema order.
-func presentColumns(s as Schema, record as map of string to string) {
+func presentColumns(s as Schema, record as map of string to string) as list of string {
     def out as list of string init [];
     for (def i in 0..len($s.columns)) {
         def name as string init $s.columns[$i].name;
@@ -1726,59 +1879,59 @@ func presentColumns(s as Schema, record as map of string to string) {
     return $out;
 }
 
-# countPresentColumns is presentColumns' count-only sibling: the number of schema
-# columns the record sets, without building (and throwing away) the name list -
-# for the per-record "same columns" guard in a batch insert.
-func countPresentColumns(s as Schema, record as map of string to string) {
-    def c as int init 0;
-    for (def i in 0..len($s.columns)) {
-        if (maps.has($record, $s.columns[$i].name)) {
-            $c = $c + 1;
-        }
+# quoteAll renders each identifier in names for the dialect.
+func quoteAll(names as list of string, dialect as Dialect) as list of string {
+    def out as list of string init [];
+    for (def n in $names) {
+        $out[] = qi($n, $dialect);
     }
-    return $c;
+    return $out;
 }
 
 # buildUpsert renders an insert-or-update: Postgres `ON CONFLICT (...) DO UPDATE`,
 # MySQL `ON DUPLICATE KEY UPDATE`. The non-conflict present columns are updated
 # (or DO NOTHING / a no-op when every present column is a conflict column).
-func buildUpsert(s as Schema, record as map of string to string, conflictCols as list of string) {
+func buildUpsert(s as Schema, rec as map of string to string, keys as list of string) as Rendered {
     validateSchema($s);
-    if (len($conflictCols) == 0) {
+    if (len($keys) == 0) {
         fail("upsert needs at least one conflict column (the unique / primary key)");
     }
-    def conflictSet as map of string to string init {};
-    for (def c in $conflictCols) {
-        checkIdent($c, "conflict column");
-        $conflictSet[$c] = "1";
+    checkRecordKeys($s, $rec, "upsert");
+    def keysSet as map of string to string init {};
+    for (def c in $keys) {
+        checkBare($c, "conflict column");
+        $keysSet[$c] = "1";
     }
-    def cols as list of string init presentColumns($s, $record);
+    def cols as list of string init presentColumns($s, $rec);
     if (len($cols) == 0) {
         fail("upsert: the record has no columns to insert");
     }
+    def d as Dialect init $s.dialect;
     def phs as list of string init [];
     def params as list of string init [];
     def n as int init 1;
     for (def c in $cols) {
-        $phs[] = ph($s.dialect, $n);
+        $phs[] = ph($d, $n);
         $n = $n + 1;
-        $params[] = $record[$c];
+        $params[] = $rec[$c];
     }
     def sets as list of string init [];
     for (def c in $cols) {
-        if (not maps.has($conflictSet, $c)) {
-            match ($s.dialect) {
-                when Postgres { $sets[] = $c + " = EXCLUDED." + $c; }
-                when Mysql { $sets[] = $c + " = VALUES(" + $c + ")"; }
+        if (not maps.has($keysSet, $c)) {
+            match ($d) {
+                when Postgres { $sets[] = qi($c, $d) + " = EXCLUDED." + qi($c, $d); }
+                when Mysql { $sets[] = qi($c, $d) + " = VALUES(" + qi($c, $d) + ")"; }
             }
         }
     }
-    def head as string init "INSERT INTO " + $s.table + " (" + strings.join($cols, ", ") +
-        ") VALUES (" + strings.join($phs, ", ") + ")";
+    def head as string init "INSERT INTO " + qi($s.table, $d) + " (" +
+        strings.join(quoteAll($cols, $d), ", ") + ") VALUES (" + strings.join($phs, ", ") + ")";
     def stmt as string init "";
-    match ($s.dialect) {
+    match ($d) {
         when Postgres {
-            def onConflict as string init " ON CONFLICT (" + strings.join($conflictCols, ", ") + ")";
+            def onConflict as string init " ON CONFLICT (" +
+                strings.join(quoteAll($keys, $d), ", ") +
+                ")";
             if (len($sets) == 0) {
                 $stmt = $head + $onConflict + " DO NOTHING";
             } else {
@@ -1788,8 +1941,8 @@ func buildUpsert(s as Schema, record as map of string to string, conflictCols as
         when Mysql {
             if (len($sets) == 0) {
                 # every present column is a conflict column: a harmless no-op update.
-                $stmt = $head + " ON DUPLICATE KEY UPDATE " + $conflictCols[0] + " = " +
-                    $conflictCols[0];
+                def first as string init qi($keys[0], $d);
+                $stmt = $head + " ON DUPLICATE KEY UPDATE " + $first + " = " + $first;
             } else {
                 $stmt = $head + " ON DUPLICATE KEY UPDATE " + strings.join($sets, ", ");
             }
@@ -1800,61 +1953,103 @@ func buildUpsert(s as Schema, record as map of string to string, conflictCols as
 
 # renderWhereClause renders a query's WHERE conditions as a ` WHERE ...` fragment,
 # numbering placeholders from startN ("" when there are no conditions). Shared by
-# updateWhere / deleteWhere; the values are the query's own `params`.
-func renderWhereClause(q as Query, startN as int) {
+# toSql and updateWhere / deleteWhere; the values are the query's own `params`.
+func renderWhereClause(q as Query, startN as int) as string {
     if (len($q.wheres) == 0) {
         return "";
     }
-    def stmt as string init " WHERE ";
+    # Collect the fragments into one list and join once: growing a string per
+    # condition (or per IN value) is O(n^2) for a long orWhere chain or a large
+    # whereIn / batch-key set.
+    def d as Dialect init $q.dialect;
+    def parts as list of string init [" WHERE "];
     def n as int init $startN;
     for (def i in 0..len($q.wheres)) {
         def c as Condition init $q.wheres[$i];
         if ($i > 0) {
-            $stmt = $stmt + " " + $c.connector + " ";
+            $parts[] = " " + $c.connector + " ";
         }
+        def col as string init qi($c.column, $d);
         if ($c.op == "IN" or $c.op == "NOT IN") {
-            # Collect placeholders into a list and join once: accumulating the
-            # list into the local string per value is O(values^2) for a large
-            # whereIn / batch-key set.
-            def phs as list of string init [];
-            for (def k in 0..$c.valueCount) {
-                $phs[] = ph($q.dialect, $n);
-                $n = $n + 1;
-            }
-            $stmt = $stmt + $c.column + " " + $c.op + " (" + strings.join($phs, ", ") + ")";
+            $parts[] = $col + " " + $c.op + " (" + placeholders($d, $n, $c.valueCount) + ")";
+            $n = $n + $c.valueCount;
         } elseif ($c.op == "IS NULL" or $c.op == "IS NOT NULL") {
-            $stmt = $stmt + $c.column + " " + $c.op; # no placeholder
+            $parts[] = $col + " " + $c.op; # no placeholder
         } elseif ($c.op == "BETWEEN") {
-            $stmt = $stmt + $c.column + " BETWEEN " + ph($q.dialect, $n) + " AND " +
-                ph($q.dialect, $n + 1);
+            $parts[] = $col + " BETWEEN " + ph($d, $n) + " AND " + ph($d, $n + 1);
             $n = $n + 2;
         } else {
-            $stmt = $stmt + $c.column + " " + $c.op + " " + ph($q.dialect, $n);
+            $parts[] = $col + " " + $c.op + " " + ph($d, $n);
             $n = $n + 1;
         }
     }
-    return $stmt;
+    return strings.join($parts, "");
 }
 
-# validateConditions re-checks a query's table + WHERE identifiers / operators (the
-# subset updateWhere / deleteWhere render), the injection backstop for those verbs.
-func validateConditions(q as Query) {
-    checkIdent($q.table, "table");
-    for (def c in $q.wheres) {
-        checkIdent($c.column, "where column");
-        checkRenderedOp($c.op);
-        checkConnector($c.connector);
+# placeholders renders `count` comma-separated placeholders numbered from n,
+# joined once.
+func placeholders(dialect as Dialect, n as int, count as int) as string {
+    def phs as list of string init [];
+    for (def k in 0..$count) {
+        $phs[] = ph($dialect, $n + $k);
+    }
+    return strings.join($phs, ", ");
+}
+
+# checkWhereOnly guards updateWhere / deleteWhere, which render only the query's
+# WHERE against the schema's table. A query built for another table, or one that
+# also sets a clause these statements cannot honour (a LIMIT, ORDER BY, JOIN,
+# ...), is refused: running it would change rows the query never selected.
+func checkWhereOnly(s as Schema, q as Query, verb as string) {
+    validateSchema($s);
+    validateQuery($q);
+    if ($q.table != $s.table) {
+        fail($verb + ": the query is for table " + $q.table + ", the schema for " + $s.table);
+    }
+    if ($q.dialect != $s.dialect) {
+        fail($verb + ": the query and the schema have different dialects");
+    }
+    def extra as list of string init [];
+    if (len($q.selects) > 0) {
+        $extra[] = "a projection (select / count / aggregate)";
+    }
+    if ($q.distinctSelect) {
+        $extra[] = "distinct";
+    }
+    if (len($q.joins) > 0) {
+        $extra[] = "a join";
+    }
+    if (len($q.groups) > 0) {
+        $extra[] = "groupBy";
+    }
+    if (len($q.havings) > 0) {
+        $extra[] = "having";
+    }
+    if (len($q.orders) > 0) {
+        $extra[] = "orderBy";
+    }
+    if ($q.hasLimit) {
+        $extra[] = "limit";
+    }
+    if ($q.hasOffset) {
+        $extra[] = "offset";
+    }
+    if (len($q.withRelations) > 0) {
+        $extra[] = "with";
+    }
+    if (len($extra) > 0) {
+        fail($verb + " applies only the query's WHERE; refusing a query that also sets " +
+            strings.join($extra, ", "));
+    }
+    if (len($q.wheres) == 0) {
+        fail($verb + " needs a WHERE (refusing to change every row); add a condition to the query");
     }
 }
 
 # buildUpdateWhere renders a bulk `UPDATE t SET ... WHERE ...` from an assignments
 # map and a query's WHERE (SET placeholders first, then WHERE placeholders).
-func buildUpdateWhere(s as Schema, assignments as map of string to string, q as Query) {
-    validateSchema($s);
-    validateConditions($q);
-    if (len($q.wheres) == 0) {
-        fail("updateWhere needs a WHERE (refusing to update every row); add a condition to the query");
-    }
+func buildUpdateWhere(s as Schema, assignments as map of string to string, q as Query) as Rendered {
+    checkWhereOnly($s, $q, "updateWhere");
     def keys as list of string init maps.keys($assignments);
     if (len($keys) == 0) {
         fail("updateWhere: no assignments");
@@ -1863,12 +2058,13 @@ func buildUpdateWhere(s as Schema, assignments as map of string to string, q as 
     def params as list of string init [];
     def n as int init 1;
     for (def k in $keys) {
-        checkIdent($k, "assignment column");
-        $sets[] = $k + " = " + ph($s.dialect, $n);
+        checkBare($k, "assignment column");
+        $sets[] = qi($k, $s.dialect) + " = " + ph($s.dialect, $n);
         $n = $n + 1;
         $params[] = $assignments[$k];
     }
-    def stmt as string init "UPDATE " + $s.table + " SET " + strings.join($sets, ", ") +
+    def stmt as string init "UPDATE " + qi($s.table, $s.dialect) + " SET " +
+        strings.join($sets, ", ") +
         renderWhereClause($q, $n);
     for (def p in $q.params) {
         $params[] = $p;
@@ -1877,26 +2073,18 @@ func buildUpdateWhere(s as Schema, assignments as map of string to string, q as 
 }
 
 # buildDeleteWhere renders a bulk `DELETE FROM t WHERE ...` from a query's WHERE.
-func buildDeleteWhere(s as Schema, q as Query) {
-    validateSchema($s);
-    validateConditions($q);
-    if (len($q.wheres) == 0) {
-        fail("deleteWhere needs a WHERE (refusing to delete every row); add a condition to the query");
-    }
-    def stmt as string init "DELETE FROM " + $s.table + renderWhereClause($q, 1);
-    def params as list of string init [];
-    for (def p in $q.params) {
-        $params[] = $p;
-    }
-    return Rendered{sql: $stmt, params: $params};
+func buildDeleteWhere(s as Schema, q as Query) as Rendered {
+    checkWhereOnly($s, $q, "deleteWhere");
+    def stmt as string init "DELETE FROM " + qi($s.table, $s.dialect) + renderWhereClause($q, 1);
+    return Rendered{sql: $stmt, params: $q.params};
 }
 
 # buildInsertManyChunk renders one multi-row INSERT for a slice of records that all
-# write the same `cols`.
+# write exactly the same `cols`.
 func buildInsertManyChunk(
     s as Schema,
     cols as list of string,
-    records as list of map of string to string) {
+    records as list of map of string to string) as Rendered {
     def rowGroups as list of string init [];
     def params as list of string init [];
     def n as int init 1;
@@ -1910,24 +2098,35 @@ func buildInsertManyChunk(
             $n = $n + 1;
             $params[] = $rec[$c];
         }
-        # Reject a record that sets *extra* schema columns beyond the first record's
-        # set - otherwise those columns would be silently dropped.
-        if (countPresentColumns($s, $rec) != len($cols)) {
+        # Every key is one of cols (checked above), so a longer record carries an
+        # extra key: another schema column or an unknown one, either of which
+        # would otherwise be dropped silently.
+        if (len($rec) != len($cols)) {
+            checkRecordKeys($s, $rec, "insertMany");
             fail("insertMany: every record must set the same columns (a later record sets extra columns)");
         }
         $rowGroups[] = "(" + strings.join($phs, ", ") + ")";
     }
-    def stmt as string init "INSERT INTO " + $s.table + " (" + strings.join($cols, ", ") +
-        ") VALUES " + strings.join($rowGroups, ", ");
+    def stmt as string init "INSERT INTO " + qi($s.table, $s.dialect) + " (" +
+        strings.join(quoteAll($cols, $s.dialect), ", ") + ") VALUES " +
+        strings.join($rowGroups, ", ");
     return Rendered{sql: $stmt, params: $params};
 }
 
 # ---- row mapping ----
 
-# mapRow reads the current cursor row into a map of column name to string value
-# (a NULL column becomes the empty string). The column list is fetched once per
-# call - `sql.columns` is O(ncols) and only valid before the first `sql.next`.
-func mapRow(rows as sql.Rows) {
+# QueryRows is a result set with its column list, so callers can tell a NULL
+# column (absent from the row map) from one the projection does not carry.
+def struct QueryRows {
+    cols as list of string,
+    rows as list of map of string to string
+};
+
+# mapRow reads the current cursor row into a map of column name to string value.
+# A NULL column is left out of the map, so `maps.has` tells NULL from "". The
+# column list is fetched once per call - `sql.columns` is O(ncols) and only valid
+# before the first `sql.next`.
+func mapRow(rows as sql.Rows) as map of string to string {
     return mapRowCols($rows, sql.columns($rows));
 }
 
@@ -1935,14 +2134,12 @@ func mapRow(rows as sql.Rows) {
 # hoist the `sql.columns` call out of the row loop. Accessing columns by 0-based
 # index avoids the per-access name scan the string form does (sql.md: "column of
 # the current row by name (string) or 0-based index (int)").
-func mapRowCols(rows as sql.Rows, cols as list of string) {
+func mapRowCols(rows as sql.Rows, cols as list of string) as map of string to string {
     def out as map of string to string init {};
     def n as int init len($cols);
     def i as int init 0;
     while ($i < $n) {
-        if (sql.isNull($rows, $i)) {
-            $out[$cols[$i]] = "";
-        } else {
+        if (not sql.isNull($rows, $i)) {
             $out[$cols[$i]] = sql.asString($rows, $i);
         }
         $i = $i + 1;
@@ -1960,7 +2157,10 @@ func mapRowCols(rows as sql.Rows, cols as list of string) {
  * @param record {map of string to string} column name -> value
  * @return {sql.Result} the affected-rows / last-insert-id result
  */
-export func insert(session as Session, s as Schema, record as map of string to string) as sql.Result {
+export func insert(
+    session as Session,
+    s as Schema,
+    record as map of string to string) as sql.Result {
     def r as Rendered init buildInsert($s, $record);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -1995,7 +2195,10 @@ export func find(session as Session, s as Schema, id as string) as map of string
  * @return {sql.Result} the affected-rows result
  * @throws {Error} when the record has no primary-key value
  */
-export func update(session as Session, s as Schema, record as map of string to string) as sql.Result {
+export func update(
+    session as Session,
+    s as Schema,
+    record as map of string to string) as sql.Result {
     def r as Rendered init buildUpdate($s, $record);
     return sessExec($session, $r.sql, $r.params);
 }
@@ -2019,6 +2222,11 @@ export func delete(session as Session, s as Schema, id as string) as sql.Result 
  * @return {list of map of string to string} the rows
  */
 export func all(session as Session, q as Query) as list of map of string to string {
+    return runQuery($session, $q).rows;
+}
+
+# runQuery runs a query and returns its rows with the projection's column list.
+func runQuery(session as Session, q as Query) as QueryRows {
     def r as Rendered init toSql($q);
     def rows as sql.Rows init sessQuery($session, $r.sql, $r.params);
     defer sql.closeRows($rows);
@@ -2030,7 +2238,7 @@ export func all(session as Session, q as Query) as list of map of string to stri
         }
         $out[] = mapRowCols($rows, $cols);
     } until (false);
-    return $out;
+    return QueryRows{cols: $cols, rows: $out};
 }
 
 # ---- eager loading (N+1 elimination) ----
@@ -2241,13 +2449,18 @@ func plannedQueryCount(schema as Schema, q as Query, baseRows as list of map of 
  * @return {Result} the base rows plus the eager-loaded relations
  */
 export func load(session as Session, schema as Schema, q as Query) as Result {
-    def baseRows as list of map of string to string init all($session, $q);
+    def base as QueryRows init runQuery($session, $q);
     def rds as list of RelationData init [];
     for (def relName in $q.withRelations) {
         def rel as Relation init findRelation($schema, $relName);
-        $rds[] = loadRelation($session, $schema, $rel, $baseRows);
+        def keyCol as string init baseKeyColumn($rel);
+        if (not lists.contains($base.cols, $keyCol)) {
+            fail("relation \"" + $relName + "\" needs the \"" + $keyCol +
+                "\" column in the projection (eager loading reads the relation key)");
+        }
+        $rds[] = loadRelation($session, $schema, $rel, $base.rows);
     }
-    return Result{rows: $baseRows, relations: $rds};
+    return Result{rows: $base.rows, relations: $rds};
 }
 
 # findRelationData returns the loaded data for a relation, throwing if it was not
@@ -2279,17 +2492,21 @@ export func rows(result as Result) as list of map of string to string {
  * @param name {string} the relation name
  * @return {list of map of string to string} the related child rows
  */
-export func related(result as Result, row as map of string to string, name as string) as list of map of string to string {
+export func related(
+    result as Result,
+    row as map of string to string,
+    name as string) as list of map of string to string {
     def rd as RelationData init findRelationData($result, $name);
+    def empty as list of map of string to string init [];
+    # `load` made sure the projection carries the key column, so a row without
+    # it has a NULL key, which matches no related row.
     if (not maps.has($row, $rd.parentKeyColumn)) {
-        fail("row has no \"" + $rd.parentKeyColumn +
-            "\" column (eager loading needs the relation key in the projection)");
+        return $empty;
     }
     def key as string init $row[$rd.parentKeyColumn];
     if (maps.has($rd.byParentKey, $key)) {
         return $rd.byParentKey[$key];
     }
-    def empty as list of map of string to string init [];
     return $empty;
 }
 
@@ -2301,7 +2518,10 @@ export func related(result as Result, row as map of string to string, name as st
  * @param name {string} the relation name
  * @return {map of string to string} the related row, or `{}` if none
  */
-export func relatedOne(result as Result, row as map of string to string, name as string) as map of string to string {
+export func relatedOne(
+    result as Result,
+    row as map of string to string,
+    name as string) as map of string to string {
     def kids as list of map of string to string init related($result, $row, $name);
     if (len($kids) > 0) {
         return $kids[0];
@@ -2341,11 +2561,15 @@ export func upsert(
  * @param records {list of map of string to string} the rows to insert
  * @return {int} the number of records inserted
  */
-export func insertMany(session as Session, s as Schema, records as list of map of string to string) as int {
+export func insertMany(
+    session as Session,
+    s as Schema,
+    records as list of map of string to string) as int {
     if (len($records) == 0) {
         return 0;
     }
     validateSchema($s);
+    checkRecordKeys($s, $records[0], "insertMany");
     def cols as list of string init presentColumns($s, $records[0]);
     if (len($cols) == 0) {
         fail("insertMany: the first record has no columns to insert");
@@ -2376,11 +2600,14 @@ export func insertMany(session as Session, s as Schema, records as list of map o
  * @param record {map of string to string} the row to insert
  * @return {string} the generated primary-key value
  */
-export func insertReturning(session as Session, s as Schema, record as map of string to string) as string {
+export func insertReturning(
+    session as Session,
+    s as Schema,
+    record as map of string to string) as string {
     def r as Rendered init buildInsert($s, $record);
     match ($s.dialect) {
         when Postgres {
-            def stmt as string init $r.sql + " RETURNING " + $s.primaryKey;
+            def stmt as string init $r.sql + " RETURNING " + qi($s.primaryKey, $s.dialect);
             def rows as sql.Rows init sessQuery($session, $stmt, $r.params);
             defer sql.closeRows($rows);
             if (not sql.next($rows)) {
@@ -2397,7 +2624,10 @@ export func insertReturning(session as Session, s as Schema, record as map of st
 
 /**
  * Bulk-update every row matching a query's `WHERE`, setting `assignments`
- * (column -> value, bound as parameters). Refuses a query with no `WHERE`.
+ * (column -> value, bound as parameters). Refuses (kind `"orm"`) a query with no
+ * `WHERE`, one built for another table or dialect, and one that sets any other
+ * clause (projection, distinct, join, groupBy, having, orderBy, limit, offset,
+ * with), which this statement could not honour.
  * @param session {Session} the session (`orm.session` or `orm.transaction`)
  * @param s {Schema} the schema
  * @param assignments {map of string to string} the columns to set
@@ -2414,8 +2644,10 @@ export func updateWhere(
 }
 
 /**
- * Bulk-delete every row matching a query's `WHERE`. Refuses a query with no
- * `WHERE` (use a raw `sql.exec` to truncate deliberately).
+ * Bulk-delete every row matching a query's `WHERE`. Refuses (kind `"orm"`) a
+ * query with no `WHERE` (use a raw `sql.exec` to truncate deliberately), one
+ * built for another table or dialect, and one that sets any other clause
+ * (projection, distinct, join, groupBy, having, orderBy, limit, offset, with).
  * @param session {Session} the session (`orm.session` or `orm.transaction`)
  * @param s {Schema} the schema
  * @param q {Query} the query whose `WHERE` selects the rows
@@ -2478,7 +2710,11 @@ export func exists(session as Session, q as Query) as bool {
  * @param value {string} the value to match
  * @return {map of string to string} the matching row, or `{}` if none
  */
-export func findBy(session as Session, s as Schema, col as string, value as string) as map of string to string {
+export func findBy(
+    session as Session,
+    s as Schema,
+    col as string,
+    value as string) as map of string to string {
     return first($session, where(from($s), $col, "=", $value));
 }
 
@@ -2489,13 +2725,17 @@ export func findBy(session as Session, s as Schema, col as string, value as stri
  * @param q {Query} the query
  * @param col {string} the column to pluck
  * @return {list of string} the column's value for each matching row
+ * @throws {Error} kind "orm" when the column is not in the projection or is NULL in a row
  */
 export func pluck(session as Session, q as Query, col as string) as list of string {
-    def matched as list of map of string to string init all($session, $q);
+    def res as QueryRows init runQuery($session, $q);
+    if (not lists.contains($res.cols, $col)) {
+        fail("pluck: column \"" + $col + "\" is not in the result (add it to the projection)");
+    }
     def out as list of string init [];
-    for (def r in $matched) {
+    for (def r in $res.rows) {
         if (not maps.has($r, $col)) {
-            fail("pluck: column \"" + $col + "\" is not in the result (add it to the projection)");
+            fail("pluck: column \"" + $col + "\" is NULL in a row (filter with orm.whereNotNull)");
         }
         $out[] = $r[$col];
     }

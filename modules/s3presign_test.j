@@ -84,6 +84,12 @@ func presignBadBucket() {
 func presignEmptyKey() {
     presign(sampleClient(), "GET", "b", "", 60);
 }
+func presignLowerMethod() {
+    presign(sampleClient(), "get", "b", "k", 60);
+}
+func presignNewlineMethod() {
+    presign(sampleClient(), "GET\nx", "b", "k", 60);
+}
 
 func testRefusals() {
     testing.assertThrows("badEndpoint", "s3");
@@ -91,6 +97,8 @@ func testRefusals() {
     testing.assertThrows("presignZero", "s3");
     testing.assertThrows("presignBadBucket", "s3");
     testing.assertThrows("presignEmptyKey", "s3");
+    testing.assertThrows("presignLowerMethod", "s3");
+    testing.assertThrows("presignNewlineMethod", "s3");
 }
 
 # Every refusal is this module's S3Error, a local check (status 0).

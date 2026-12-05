@@ -6,8 +6,8 @@
 #     jennifer test modules/redis_test.j
 #
 # The overlay splices redis.j in front of this file, so the tests reach its
-# private RESP encoder / decoder (encodeCommand, parseComplete) by bare
-# identifier. The networked session is verified end to end against an in-process
+# private RESP encoder / decoder (encodeCommand, readOneValue) by bare
+# identifier; the decoder reads a reply a local listener serves. The networked session is verified end to end against an in-process
 # RESP server in the Go suite (TestRedisCommands).
 use encoding;
 use testing;
@@ -21,11 +21,39 @@ func b(s as string) {
     return encoding.encode("utf-8", $s);
 }
 
-# reststr decodes the unconsumed remainder: the parser now returns a byte
-# cursor (`pos`), so slice the original input from there.
-func reststr(orig as string, pr as ParseResult) {
-    def buf as bytes init b($orig);
-    return encoding.decode("utf-8", $buf[$pr.pos..]);
+# reststr decodes the bytes read past a reply.
+func reststr(rv as ReadValue) {
+    return encoding.decode("utf-8", $rv.rest);
+}
+
+# wireWithin serves `payload` on a fresh connection, then waits for the client
+# to close it, and reads one reply from it with a `timeoutMs` idle timeout.
+func wireWithin(payload as bytes, timeoutMs as int) as ReadValue {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveBytes($listener, $payload);
+    };
+    def conn as net.Conn init net.connectWith(
+        net.address($listener),
+        net.ConnectOptions{timeoutMs: 2000});
+    def rv as ReadValue;
+    try {
+        $rv = readOneValue($conn, emptyBytes(), $timeoutMs);
+    } catch (e) {
+        net.close($conn);
+        task.wait($server);
+        net.close($listener);
+        throw $e;
+    }
+    net.close($conn);
+    task.wait($server);
+    net.close($listener);
+    return $rv;
+}
+
+# wire reads the one reply `payload` holds.
+func wire(payload as string) as ReadValue {
+    return wireWithin(b($payload), 2000);
 }
 
 func testEncodeCommand() {
@@ -36,57 +64,55 @@ func testEncodeCommand() {
 }
 
 func testParseSimpleString() {
-    def pr as ParseResult init parseComplete(b("+OK\r\n"));
-    testing.assertTrue($pr.complete);
+    def pr as ReadValue init wire("+OK\r\n");
     testing.assertEqual($pr.reply.kind, "string");
     testing.assertEqual($pr.reply.str, "OK");
-    testing.assertEqual(reststr("+OK\r\n", $pr), "");
+    testing.assertEqual(reststr($pr), "");
 }
 
 func testParseError() {
-    def pr as ParseResult init parseComplete(b("-ERR unknown command\r\n"));
+    def pr as ReadValue init wire("-ERR unknown command\r\n");
     testing.assertEqual($pr.reply.kind, "error");
     testing.assertEqual($pr.reply.str, "ERR unknown command");
 }
 
 func testParseInteger() {
-    def pr as ParseResult init parseComplete(b(":42\r\n"));
+    def pr as ReadValue init wire(":42\r\n");
     testing.assertEqual($pr.reply.kind, "int");
     testing.assertEqual($pr.reply.num, 42);
 }
 
 func testParseBulkString() {
-    def pr as ParseResult init parseComplete(b("$5\r\nhello\r\n"));
+    def pr as ReadValue init wire("$5\r\nhello\r\n");
     testing.assertEqual($pr.reply.kind, "string");
     testing.assertEqual($pr.reply.str, "hello");
-    testing.assertEqual(reststr("$5\r\nhello\r\n", $pr), "");
+    testing.assertEqual(reststr($pr), "");
 }
 
 # A bulk string whose byte length exceeds its rune count ("café" is 5 bytes,
 # 4 runes) must frame on the byte count. A rune-indexed parser reads the reply
 # as incomplete (hang) or slices the CRLF into the payload.
 func testParseBulkMultibyte() {
-    def pr as ParseResult init parseComplete(b("$5\r\ncafé\r\n"));
-    testing.assertTrue($pr.complete);
+    def pr as ReadValue init wire("$5\r\ncafé\r\n");
     testing.assertEqual($pr.reply.str, "café");
-    testing.assertEqual(reststr("$5\r\ncafé\r\n", $pr), "");
+    testing.assertEqual(reststr($pr), "");
 }
 
 # A trailing reply after a multi-byte bulk still frames cleanly (the byte
 # cursor lands exactly on the next reply's type byte).
 func testParseBulkMultibyteLeavesRest() {
-    def pr as ParseResult init parseComplete(b("$5\r\ncafé\r\n+NEXT\r\n"));
+    def pr as ReadValue init wire("$5\r\ncafé\r\n+NEXT\r\n");
     testing.assertEqual($pr.reply.str, "café");
-    testing.assertEqual(reststr("$5\r\ncafé\r\n+NEXT\r\n", $pr), "+NEXT\r\n");
+    testing.assertEqual(reststr($pr), "+NEXT\r\n");
 }
 
 func testParseNilBulk() {
-    def pr as ParseResult init parseComplete(b("$-1\r\n"));
+    def pr as ReadValue init wire("$-1\r\n");
     testing.assertEqual($pr.reply.kind, "nil");
 }
 
 func testParseArray() {
-    def pr as ParseResult init parseComplete(b("*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n"));
+    def pr as ReadValue init wire("*2\r\n$3\r\nfoo\r\n$3\r\nbar\r\n");
     testing.assertEqual($pr.reply.kind, "array");
     testing.assertEqual(len($pr.reply.items), 2);
     testing.assertEqual($pr.reply.items[0].str, "foo");
@@ -94,23 +120,29 @@ func testParseArray() {
 }
 
 func testParseMixedArray() {
-    def pr as ParseResult init parseComplete(b("*2\r\n:1\r\n$3\r\nfoo\r\n"));
+    def pr as ReadValue init wire("*2\r\n:1\r\n$3\r\nfoo\r\n");
     testing.assertEqual($pr.reply.items[0].kind, "int");
     testing.assertEqual($pr.reply.items[0].num, 1);
     testing.assertEqual($pr.reply.items[1].str, "foo");
 }
 
+# A reply cut short is no reply: the reader waits for the rest and times out.
 func testParseIncomplete() {
-    testing.assertFalse(parseComplete(b("+OK")).complete); # no CRLF yet
-    testing.assertFalse(parseComplete(b("$5\r\nhel")).complete); # short bulk
-    testing.assertFalse(parseComplete(b("*2\r\n$3\r\nfoo\r\n")).complete); # missing element
+    for (def partial in ["+OK", "$5\r\nhel", "*2\r\n$3\r\nfoo\r\n"]) {
+        try {
+            wireWithin(b($partial), 200);
+            throw Error{kind: "missed", message: "an incomplete reply"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "timeout");
+        }
+    }
 }
 
 func testParseLeavesRest() {
     # A reply followed by the start of the next one leaves the remainder.
-    def pr as ParseResult init parseComplete(b(":7\r\n+NEXT\r\n"));
+    def pr as ReadValue init wire(":7\r\n+NEXT\r\n");
     testing.assertEqual($pr.reply.num, 7);
-    testing.assertEqual(reststr(":7\r\n+NEXT\r\n", $pr), "+NEXT\r\n");
+    testing.assertEqual(reststr($pr), "+NEXT\r\n");
 }
 
 # ---- read cap (DoS from an oversized reply) ----
@@ -150,7 +182,7 @@ func testEncodePublish() {
 
 # ---- pushed message parsing ----
 func testMessageFromReply() {
-    def pr as ParseResult init parseComplete(b("*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n"));
+    def pr as ReadValue init wire("*3\r\n$7\r\nmessage\r\n$4\r\nnews\r\n$5\r\nhello\r\n");
     def m as Message init messageFromReply($pr.reply);
     testing.assertEqual($m.kind, "message");
     testing.assertEqual($m.channel, "news");
@@ -159,7 +191,7 @@ func testMessageFromReply() {
 }
 
 func testPmessageFromReply() {
-    def pr as ParseResult init parseComplete(b("*4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.tec\r\n$2\r\nhi\r\n"));
+    def pr as ReadValue init wire("*4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.tec\r\n$2\r\nhi\r\n");
     def m as Message init messageFromReply($pr.reply);
     testing.assertEqual($m.kind, "pmessage");
     testing.assertEqual($m.pattern, "news.*");
@@ -170,7 +202,7 @@ func testPmessageFromReply() {
 func testSubscribeConfirmationNotAMessage() {
     # A subscribe confirmation carries its verb as kind, so receiveMessage skips
     # it (kind is neither "message" nor "pmessage").
-    def pr as ParseResult init parseComplete(b("*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n"));
+    def pr as ReadValue init wire("*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n");
     def m as Message init messageFromReply($pr.reply);
     testing.assertEqual($m.kind, "subscribe");
     testing.assertEqual($m.channel, "news");
@@ -191,7 +223,7 @@ func testEncodePipeline() {
 # ---- SCAN reply parsing ----
 func testScanResultFromReply() {
     # SCAN returns [ nextCursor(bulk), [ keys... ] ].
-    def pr as ParseResult init parseComplete(b("*2\r\n$2\r\n17\r\n*2\r\n$4\r\nkey1\r\n$4\r\nkey2\r\n"));
+    def pr as ReadValue init wire("*2\r\n$2\r\n17\r\n*2\r\n$4\r\nkey1\r\n$4\r\nkey2\r\n");
     def sr as ScanResult init scanResultFromReply($pr.reply);
     testing.assertEqual($sr.cursor, 17);
     testing.assertEqual(len($sr.keys), 2);
@@ -200,7 +232,7 @@ func testScanResultFromReply() {
 }
 
 func testScanResultTerminalCursor() {
-    def pr as ParseResult init parseComplete(b("*2\r\n$1\r\n0\r\n*0\r\n"));
+    def pr as ReadValue init wire("*2\r\n$1\r\n0\r\n*0\r\n");
     def sr as ScanResult init scanResultFromReply($pr.reply);
     testing.assertEqual($sr.cursor, 0);
     testing.assertEqual(len($sr.keys), 0);
@@ -411,7 +443,7 @@ func testTokenFromReply() {
     testing.assertEqual(tokenFromReply($pong), "jennifer-redis-7");
     testing.assertEqual(tokenFromReply(replyStr("string", "jennifer-redis-7")), "jennifer-redis-7");
     testing.assertEqual(tokenFromReply(replyStr("string", "OK")), "");
-    def confirm as ParseResult init parseComplete(b("*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n"));
+    def confirm as ReadValue init wire("*3\r\n$9\r\nsubscribe\r\n$4\r\nnews\r\n:1\r\n");
     testing.assertEqual(tokenFromReply($confirm.reply), "");
 }
 
@@ -527,4 +559,234 @@ func testSubscribeWhileAnotherTaskReceives() {
     net.close($s.conn);
     task.wait($server);
     net.close($listener);
+}
+
+# ---- a session out of step is closed ----
+
+# serveEach accepts one connection and answers each command it reads with the
+# next of `replies`, after `pauseMs`. A client that has closed the connection
+# ends it early.
+func serveEach(listener as net.Listener, replies as list of bytes, pauseMs as int) {
+    def srv as net.Conn init net.accept($listener);
+    try {
+        for (def r in $replies) {
+            if (len(net.readBytes($srv, 4096)) == 0) {
+                break;
+            }
+            time.sleep(time.fromMilliseconds($pauseMs));
+            net.writeBytes($srv, $r);
+        }
+        net.readBytes($srv, 1);
+    } catch (e) {
+        # the client closed the connection mid-script
+    }
+    net.close($srv);
+}
+
+# scripted opens a session to a serveEach server.
+func scripted(listener as net.Listener, timeoutMs as int) as Session {
+    return newSession(
+        net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
+        $timeoutMs);
+}
+
+# A reply that arrives after its command timed out must not answer the next
+# command: get(b) used to return a's value. The timeout closes the session, so
+# the next call throws kind "closed".
+func testATimeoutClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, [b("$1\r\nA\r\n"), b("$1\r\nB\r\n")], 500);
+    };
+    def s as Session init scripted($listener, 200);
+    try {
+        get($s, "a");
+        throw Error{kind: "missed", message: "a timeout"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "timeout");
+    }
+    time.sleep(time.fromMilliseconds(500));
+    try {
+        def v as string init get($s, "b");
+        throw Error{kind: "missed", message: "a closed session answered " + $v};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# The byte reader closes the session on a timeout too.
+func testABytesTimeoutClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, [b("$1\r\nA\r\n"), b("$1\r\nB\r\n")], 500);
+    };
+    def s as Session init scripted($listener, 200);
+    try {
+        getBytes($s, "a");
+        throw Error{kind: "missed", message: "a timeout"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "timeout");
+    }
+    time.sleep(time.fromMilliseconds(500));
+    try {
+        def v as bytes init getBytes($s, "b");
+        throw Error{kind: "missed", message: "a closed session answered {len($v)} bytes"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A subscribed connection's idle wait is no failure: a receive that times out
+# before any byte arrived leaves the session usable.
+func testAnIdleReceiveTimeoutKeepsTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        def srv as net.Conn init net.accept($listener);
+        time.sleep(time.fromMilliseconds(400));
+        net.writeBytes($srv, b(push3("message", "news", "late")));
+        net.readBytes($srv, 1);
+        net.close($srv);
+    };
+    def s as Session init scripted($listener, 200);
+    try {
+        receiveMessage($s);
+        throw Error{kind: "missed", message: "a timeout"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "timeout");
+    }
+    $s.timeoutMs = 2000;
+    testing.assertEqual(receiveMessage($s).payload, "late");
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# ---- strict replies ----
+
+# A reply that breaks RESP2 framing is a RedisError: a bad integer or length,
+# a length below -1 (only -1 is nil), a RESP3 or unknown type byte, a bulk
+# string not ending in CRLF, a header line that is no UTF-8. They used to throw
+# kind "convert" / "encoding", or read as nil or as a string.
+func testMalformedRepliesAreRedisErrors() {
+    def bad as list of bytes init [
+        b(":4x\r\n"),
+        b("*two\r\n"),
+        b("$1a\r\nx\r\n"),
+        b("$-2\r\n"),
+        b("*-3\r\n"),
+        b("_\r\n"),
+        b("%1\r\n+a\r\n+b\r\n"),
+        b(">2\r\n+a\r\n+b\r\n"),
+        b("$1\r\nxyz\r\n"),
+        b(":\r\n"),
+        raw([43, 255, 13, 10])
+    ];
+    for (def w in $bad) {
+        try {
+            def rv as ReadValue init wireWithin($w, 2000);
+            throw Error{kind: "missed", message: "accepted " + $rv.reply.kind};
+        } catch (e) {
+            testing.assertEqual($e.kind, "redis");
+        }
+    }
+    testing.assertEqual(wire("$-1\r\n").reply.kind, "nil");
+    testing.assertEqual(wire("*-1\r\n").reply.kind, "nil");
+    testing.assertEqual(wire(":-12\r\n").reply.num, -12);
+}
+
+# getBytes reads a reply as strictly, and a malformed reply closes the session.
+func testMalformedBytesReplyClosesTheSession() {
+    for (def w in ["$-2\r\n", "_\r\n", "$1\r\nxyz\r\n", ":1x\r\n"]) {
+        def listener as net.Listener init net.listen("127.0.0.1:0");
+        def server as task of null init spawn {
+            serveEach($listener, [b($w), b("+PONG\r\n")], 0);
+        };
+        def s as Session init scripted($listener, 2000);
+        try {
+            getBytes($s, "k");
+            throw Error{kind: "missed", message: "a malformed reply to getBytes: " + $w};
+        } catch (e) {
+            testing.assertEqual($e.kind, "redis");
+        }
+        try {
+            ping($s);
+            throw Error{kind: "missed", message: "an open session after a malformed reply"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "closed");
+        }
+        net.close($s.conn);
+        task.wait($server);
+        net.close($listener);
+    }
+}
+
+# A malformed reply to a command closes the session as well.
+func testMalformedReplyClosesTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, [b("*2\r\n:1\r\n_\r\n:2\r\n"), b("+PONG\r\n")], 0);
+    };
+    def s as Session init scripted($listener, 2000);
+    try {
+        command($s, ["LRANGE", "k", "0", "-1"]);
+        throw Error{kind: "missed", message: "a malformed reply"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "redis");
+    }
+    try {
+        ping($s);
+        throw Error{kind: "missed", message: "an open session after a malformed reply"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A value that is no UTF-8 read with `get` is a RedisError, not kind
+# "encoding", and the reply is read whole, so the session stays in step.
+func testANonUtf8ValueKeepsTheSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach(
+            $listener,
+            [binary.join([b("*2\r\n$2\r\n"), raw([255, 254]), b("\r\n+x\r\n")]), b("+PONG\r\n")],
+            0);
+    };
+    def s as Session init scripted($listener, 2000);
+    try {
+        command($s, ["MGET", "a", "b"]);
+        throw Error{kind: "missed", message: "a non-UTF-8 value"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "redis");
+        testing.assertEqual($e.code, "");
+    }
+    testing.assertEqual(ping($s), "PONG");
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A SCAN cursor that is no integer is a RedisError.
+func testScanResultBadCursor() {
+    testing.assertThrows("scanBadCursor", "redis");
+}
+func scanBadCursor() {
+    scanResultFromReply(replyArray([replyStr("string", "1x"), replyArray([])]));
+}
+
+# raw is the bytes of `xs`.
+func raw(xs as list of int) as bytes {
+    def out as bytes;
+    for (def x in $xs) {
+        $out[] = $x;
+    }
+    return $out;
 }

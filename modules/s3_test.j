@@ -188,6 +188,40 @@ func testMetadataHeaders() {
     testing.assertEqual(metadataHeaders($none), {"Content-Type": "application/octet-stream"});
 }
 
+func metadataCaseCollision() {
+    metadataHeaders(PutOptions{contentType: "", metadata: {"a": "1", "A": "2"}});
+}
+# Metadata keys that differ only in case would collapse into one signed header
+# while both are sent (a signature mismatch at the server): refused.
+func testMetadataCaseCollisionRefused() {
+    testing.assertThrows("metadataCaseCollision", "s3");
+    def extra as map of string to string init metadataHeaders(
+        PutOptions{contentType: "", metadata: {"a": "1", "b": "2"}});
+    testing.assertEqual($extra["x-amz-meta-b"], "2");
+}
+
+func presignLowerMethod() {
+    presign(sampleClient(), "get", "b", "k", 60);
+}
+func presignNewlineMethod() {
+    presign(sampleClient(), "GET\nx", "b", "k", 60);
+}
+func presignEmptyMethod() {
+    presign(sampleClient(), "", "b", "k", 60);
+}
+func signLowerMethod() {
+    prepareHeaders(sampleClient(), "put", "/b/k", "", hexDigest(""), {});
+}
+# The method opens the signed canonical request verbatim: only an uppercase
+# token is accepted, for presigned URLs and signed requests alike.
+func testMethodMustBeUppercaseToken() {
+    testing.assertThrows("presignLowerMethod", "s3");
+    testing.assertThrows("presignNewlineMethod", "s3");
+    testing.assertThrows("presignEmptyMethod", "s3");
+    testing.assertThrows("signLowerMethod", "s3");
+    testing.assertContains(presign(sampleClient(), "DELETE", "b", "k", 60), "X-Amz-Signature=");
+}
+
 # A reply body that is not UTF-8 is bad data from the server: an S3Error of kind
 # "s3" (it was "http"), carrying the status.
 func testTextResponseNotUtf8IsS3Error() {

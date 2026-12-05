@@ -78,6 +78,48 @@ func zeroIdentity() {
     connectWith("DEALER", "127.0.0.1:1", $o);
 }
 
+# MS-25: a handshake name or value that is not UTF-8 is the peer's protocol
+# error, a ZmqError, not an "encoding" error.
+func badUtf8() {
+    def raw as bytes init b("xx");
+    $raw[0] = 0xff;
+    $raw[1] = 0xfe;
+    return $raw;
+}
+func metadataNameNotUtf8() {
+    def data as bytes;
+    $data[] = 2;
+    $data = binary.concat($data, badUtf8());
+    $data = binary.concat($data, beBytes(0, 4));
+    parseMetadata($data);
+}
+func commandNameNotUtf8() {
+    def body as bytes;
+    $body[] = 2;
+    parseCommand(Frame{flags: FLAG_COMMAND, body: binary.concat($body, badUtf8())});
+}
+func socketTypeNotUtf8() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    def c as net.Conn init net.connect(net.address($l));
+    defer net.close($c);
+    defer net.close($l);
+    def props as bytes;
+    $props[] = 11;
+    $props = binary.join([$props, b("Socket-Type"), beBytes(2, 4), badUtf8()]);
+    peerFrom($c, "REP", $props, 1);
+}
+func errorReasonNotUtf8() {
+    def data as bytes;
+    $data[] = 2;
+    errorReason(binary.concat($data, badUtf8()));
+}
+func testPeerTextMustBeUtf8() {
+    testing.assertThrows("metadataNameNotUtf8", "zmq");
+    testing.assertThrows("commandNameNotUtf8", "zmq");
+    testing.assertThrows("socketTypeNotUtf8", "zmq");
+    testing.assertThrows("errorReasonNotUtf8", "zmq");
+}
+
 func testArgumentErrors() {
     testing.assertThrows("badMetadata", "zmq");
     testing.assertThrows("unknownKind", "zmq");

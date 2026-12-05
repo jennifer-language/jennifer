@@ -10,6 +10,10 @@
 # DB-gated integration test (cmd/jennifer/orm_test.go), not the unit overlay.
 use testing;
 use sql;
+use time;
+use strings;
+use os;
+use maps;
 
 # A three-column schema in a chosen dialect.
 func usersSchema(dialect as Dialect) {
@@ -80,7 +84,7 @@ func testJoin() {
         "orders.userId");
     testing.assertEqual(
         toSql($q).sql,
-        "SELECT * FROM users INNER JOIN orders ON users.id = orders.userId");
+        "SELECT * FROM users INNER JOIN orders ON users.id = orders.`userId`");
 }
 
 func testWhereAfterJoinNumbersPlaceholders() {
@@ -92,7 +96,7 @@ func testWhereAfterJoinNumbersPlaceholders() {
         "21");
     testing.assertEqual(
         toSql($q).sql,
-        "SELECT * FROM users INNER JOIN orders ON users.id = orders.userId WHERE age > $1");
+        "SELECT * FROM users INNER JOIN orders ON users.id = orders.\"userId\" WHERE age > $1");
 }
 
 func testBuilderIsNonMutating() {
@@ -283,10 +287,10 @@ func testHavingParamsAfterWhere() {
 func testLeftAndRightJoin() {
     testing.assertEqual(
         toSql(leftJoin(from(usersSchema(Dialect.Mysql)), "orders", "users.id", "orders.userId")).sql,
-        "SELECT * FROM users LEFT JOIN orders ON users.id = orders.userId");
+        "SELECT * FROM users LEFT JOIN orders ON users.id = orders.`userId`");
     testing.assertEqual(
         toSql(rightJoin(from(usersSchema(Dialect.Mysql)), "orders", "users.id", "orders.userId")).sql,
-        "SELECT * FROM users RIGHT JOIN orders ON users.id = orders.userId");
+        "SELECT * FROM users RIGHT JOIN orders ON users.id = orders.`userId`");
 }
 
 # ---- render-time validation: a hand-built literal cannot inject ----
@@ -499,8 +503,8 @@ func testDdlBuilders() {
         "ALTER TABLE users ADD COLUMN age INTEGER");
     testing.assertEqual(dropColumn("users", "age"), "ALTER TABLE users DROP COLUMN age");
     testing.assertEqual(
-        renameColumn("users", "name", "fullName"),
-        "ALTER TABLE users RENAME COLUMN name TO fullName");
+        renameColumn("users", "name", "full_name"),
+        "ALTER TABLE users RENAME COLUMN name TO full_name");
     testing.assertEqual(
         createIndex("idxEmail", "users", ["email"], true),
         "CREATE UNIQUE INDEX idxEmail ON users (email)");
@@ -512,8 +516,8 @@ func testDdlBuilders() {
         dropIndex("idxEmail", "users", Dialect.Mysql),
         "DROP INDEX idxEmail ON users");
     testing.assertEqual(
-        addForeignKey("posts", "fkAuthor", "authorId", "authors", "id"),
-        "ALTER TABLE posts ADD CONSTRAINT fkAuthor FOREIGN KEY (authorId) REFERENCES authors (id)");
+        addForeignKey("posts", "fkAuthor", "author_id", "authors", "id"),
+        "ALTER TABLE posts ADD CONSTRAINT fkAuthor FOREIGN KEY (author_id) REFERENCES authors (id)");
     testing.assertEqual(
         dropForeignKey("posts", "fkAuthor", Dialect.Postgres),
         "ALTER TABLE posts DROP CONSTRAINT fkAuthor");
@@ -579,7 +583,7 @@ func testJoinRelationHasMany() {
     def q as Query init joinRelation(from($authors), $authors, "posts");
     testing.assertEqual(
         toSql($q).sql,
-        "SELECT * FROM authors INNER JOIN posts ON posts.authorId = authors.id");
+        "SELECT * FROM authors INNER JOIN posts ON posts.\"authorId\" = authors.id");
 }
 
 func testJoinRelationBelongsTo() {
@@ -591,7 +595,7 @@ func testJoinRelationBelongsTo() {
     def q as Query init joinRelation(from($posts), $posts, "author");
     testing.assertEqual(
         toSql($q).sql,
-        "SELECT * FROM posts INNER JOIN authors ON posts.authorId = authors.id");
+        "SELECT * FROM posts INNER JOIN authors ON posts.\"authorId\" = authors.id");
 }
 
 func testJoinRelationManyToMany() {
@@ -605,7 +609,8 @@ func testJoinRelationManyToMany() {
     def q as Query init joinRelation(from($posts), $posts, "tags");
     testing.assertEqual(
         toSql($q).sql,
-        "SELECT * FROM posts INNER JOIN postTags ON postTags.postId = posts.id INNER JOIN tags ON postTags.tagId = tags.id");
+        "SELECT * FROM posts INNER JOIN \"postTags\" ON \"postTags\".\"postId\" = posts.id " +
+            "INNER JOIN tags ON \"postTags\".\"tagId\" = tags.id");
 }
 
 func unknownRelation() {
@@ -1012,4 +1017,409 @@ func testNumericLiteralGuards() {
     testing.assertEqual(isFloatLiteral("3.14"), true);
     testing.assertEqual(isFloatLiteral(".5"), true);
     testing.assertEqual(isFloatLiteral("3.1.4"), false);
+}
+
+# ---- quoting (MS-1) ----
+
+# A mixed-case identifier is quoted per dialect, so Postgres keeps its case
+# (unquoted, it creates and returns `authorid` for `authorId`); an all-lowercase
+# one renders bare, as before.
+func mixedSchema(dialect as Dialect) {
+    return column(
+        column(
+            column(schema("posts", "id", $dialect), "id", ColumnKind.Int),
+            "authorId",
+            ColumnKind.Int),
+        "title",
+        ColumnKind.String);
+}
+
+func testQuotesMixedCaseIdentifiers() {
+    def pg as Schema init mixedSchema(Dialect.Postgres);
+    def my as Schema init mixedSchema(Dialect.Mysql);
+    testing.assertEqual(
+        createTable($pg),
+        "CREATE TABLE posts (id INTEGER, \"authorId\" INTEGER, title TEXT, PRIMARY KEY (id))");
+    testing.assertEqual(
+        createTable($my),
+        "CREATE TABLE posts (id INTEGER, `authorId` INTEGER, title TEXT, PRIMARY KEY (id))");
+    def rec as map of string to string init {"id": "1", "authorId": "7", "title": "t"};
+    testing.assertEqual(
+        buildInsert($pg, $rec).sql,
+        "INSERT INTO posts (id, \"authorId\", title) VALUES ($1, $2, $3)");
+    testing.assertEqual(
+        buildUpdate($my, $rec).sql,
+        "UPDATE posts SET `authorId` = ?, title = ? WHERE id = ?");
+    testing.assertEqual(
+        buildUpsert($pg, $rec, ["id"]).sql,
+        "INSERT INTO posts (id, \"authorId\", title) VALUES ($1, $2, $3) ON CONFLICT (id) " +
+            "DO UPDATE SET \"authorId\" = EXCLUDED.\"authorId\", title = EXCLUDED.title");
+    testing.assertEqual(
+        buildInsertManyChunk($my, ["id", "authorId"], [{"id": "1", "authorId": "2"}]).sql,
+        "INSERT INTO posts (id, `authorId`) VALUES (?, ?)");
+    def q as Query init orderBy(
+        having(
+            groupBy(
+                aggregate(
+                    select(whereIn(from($pg), "authorId", ["1", "2"]), ["authorId"]),
+                    "MAX",
+                    "postId",
+                    "lastId"),
+                ["authorId"]),
+            "COUNT",
+            "postId",
+            ">",
+            "1"),
+        "authorId",
+        "desc");
+    testing.assertEqual(
+        toSql($q).sql,
+        "SELECT \"authorId\", MAX(\"postId\") AS \"lastId\" FROM posts " +
+            "WHERE \"authorId\" IN ($1, $2) GROUP BY \"authorId\" " +
+            "HAVING COUNT(\"postId\") > $3 ORDER BY \"authorId\" DESC");
+    testing.assertEqual(
+        toSql(from(schema("userPosts", "id", Dialect.Mysql))).sql,
+        "SELECT * FROM `userPosts`");
+    testing.assertEqual(
+        addColumn("userPosts", "viewCount", ColumnKind.Int, Dialect.Postgres),
+        "ALTER TABLE \"userPosts\" ADD COLUMN \"viewCount\" INTEGER");
+    testing.assertEqual(
+        dropForeignKey("userPosts", "fkAuthor", Dialect.Mysql),
+        "ALTER TABLE `userPosts` DROP FOREIGN KEY fkAuthor");
+}
+
+func foldedDropTable() {
+    dropTable("userPosts");
+}
+func foldedDropColumn() {
+    dropColumn("posts", "authorId");
+}
+func foldedRename() {
+    renameColumn("posts", "title", "subTitle");
+}
+func foldedIndex() {
+    createIndex("idxAuthor", "posts", ["authorId"], false);
+}
+func foldedForeignKey() {
+    addForeignKey("posts", "fkAuthor", "authorId", "authors", "id");
+}
+# The DDL builders that take no dialect cannot quote, so they refuse a
+# mixed-case table or column name instead of rendering one Postgres would fold
+# away from the quoted name createTable made. Index and constraint names are
+# never quoted, so they may keep their case.
+func testDialectlessDdlRefusesMixedCase() {
+    testing.assertThrows("foldedDropTable", "orm");
+    testing.assertThrows("foldedDropColumn", "orm");
+    testing.assertThrows("foldedRename", "orm");
+    testing.assertThrows("foldedIndex", "orm");
+    testing.assertThrows("foldedForeignKey", "orm");
+    testing.assertEqual(
+        createIndex("idxUsersEmail", "users", ["email"], true),
+        "CREATE UNIQUE INDEX idxUsersEmail ON users (email)");
+}
+
+# ---- updateWhere / deleteWhere scope (MS-2) ----
+
+func ordersSchema() {
+    return column(
+        column(schema("orders", "id", Dialect.Postgres), "id", ColumnKind.Int),
+        "total",
+        ColumnKind.Int);
+}
+func scopedBase() {
+    return where(from(usersSchema(Dialect.Postgres)), "age", ">", "21");
+}
+func deleteWithLimit() {
+    buildDeleteWhere(usersSchema(Dialect.Postgres), limit(scopedBase(), 1));
+}
+func deleteWithOrder() {
+    buildDeleteWhere(usersSchema(Dialect.Postgres), orderBy(scopedBase(), "age", "asc"));
+}
+func deleteWithJoin() {
+    buildDeleteWhere(
+        usersSchema(Dialect.Postgres),
+        join(scopedBase(), "orders", "orders.uid", "users.id"));
+}
+func deleteWithOffset() {
+    buildDeleteWhere(usersSchema(Dialect.Postgres), offset(scopedBase(), 5));
+}
+func deleteWithHaving() {
+    buildDeleteWhere(usersSchema(Dialect.Postgres), having(scopedBase(), "COUNT", "*", ">", "1"));
+}
+func deleteWithSelect() {
+    buildDeleteWhere(usersSchema(Dialect.Postgres), select(scopedBase(), ["id"]));
+}
+func deleteOtherTable() {
+    # a query built for `orders` must not delete from `users`
+    buildDeleteWhere(usersSchema(Dialect.Postgres), where(from(ordersSchema()), "total", ">", "0"));
+}
+func updateOtherTable() {
+    buildUpdateWhere(
+        usersSchema(Dialect.Postgres),
+        {"age": "1"},
+        where(from(ordersSchema()), "total", ">", "0"));
+}
+func updateWithLimit() {
+    buildUpdateWhere(usersSchema(Dialect.Postgres), {"age": "1"}, limit(scopedBase(), 1));
+}
+func testWhereOnlyVerbsRefuseOtherClauses() {
+    testing.assertThrows("deleteWithLimit", "orm");
+    testing.assertThrows("deleteWithOrder", "orm");
+    testing.assertThrows("deleteWithJoin", "orm");
+    testing.assertThrows("deleteWithOffset", "orm");
+    testing.assertThrows("deleteWithHaving", "orm");
+    testing.assertThrows("deleteWithSelect", "orm");
+    testing.assertThrows("deleteOtherTable", "orm");
+    testing.assertThrows("updateOtherTable", "orm");
+    testing.assertThrows("updateWithLimit", "orm");
+    testing.assertEqual(
+        buildDeleteWhere(usersSchema(Dialect.Postgres), scopedBase()).sql,
+        "DELETE FROM users WHERE age > $1");
+}
+
+# ---- record keys (MS-5, MS-19) ----
+
+func insertUnknownKey() {
+    buildInsert(usersSchema(Dialect.Postgres), {"id": "1", "nmae": "ada"});
+}
+func insertEmpty() {
+    buildInsert(usersSchema(Dialect.Postgres), {});
+}
+func updateUnknownKey() {
+    buildUpdate(usersSchema(Dialect.Postgres), {"id": "1", "nmae": "ada"});
+}
+func updateKeyOnly() {
+    buildUpdate(usersSchema(Dialect.Postgres), {"id": "1"});
+}
+func upsertUnknownKey() {
+    buildUpsert(usersSchema(Dialect.Postgres), {"id": "1", "nmae": "ada"}, ["id"]);
+}
+func insertManyUnknownFirst() {
+    def sess as Session;
+    insertMany($sess, usersSchema(Dialect.Postgres), [{"id": "1", "nmae": "ada"}]);
+}
+func insertManyUnknownLater() {
+    buildInsertManyChunk(
+        usersSchema(Dialect.Postgres),
+        ["id"],
+        [{"id": "1"}, {"id": "2", "nmae": "x"}]);
+}
+func testRecordKeysMustBeColumns() {
+    testing.assertThrows("insertUnknownKey", "orm");
+    testing.assertThrows("insertEmpty", "orm");
+    testing.assertThrows("updateUnknownKey", "orm");
+    testing.assertThrows("updateKeyOnly", "orm");
+    testing.assertThrows("upsertUnknownKey", "orm");
+    testing.assertThrows("insertManyUnknownFirst", "orm");
+    testing.assertThrows("insertManyUnknownLater", "orm");
+}
+
+# ---- hand-built queries (MS-20) ----
+
+func lowercaseIn() {
+    def q as Query init from(usersSchema(Dialect.Postgres));
+    $q.wheres[] = Condition{column: "id", op: "in", connector: "AND", valueCount: 2};
+    $q.params = ["1", "2"];
+    toSql($q);
+}
+func countMismatch() {
+    def q as Query init from(usersSchema(Dialect.Postgres));
+    $q.wheres[] = Condition{column: "id", op: "=", connector: "AND", valueCount: 1};
+    $q.params = ["1", "2"];
+    toSql($q);
+}
+func betweenOneValue() {
+    def q as Query init from(usersSchema(Dialect.Postgres));
+    $q.wheres[] = Condition{column: "id", op: "BETWEEN", connector: "AND", valueCount: 1};
+    $q.params = ["1"];
+    toSql($q);
+}
+func havingIsNull() {
+    def q as Query init groupBy(from(usersSchema(Dialect.Postgres)), ["name"]);
+    $q.havings[] = Having{func: "COUNT", column: "*", op: "IS NULL", connector: "AND"};
+    $q.havingParams = ["1"];
+    toSql($q);
+}
+func havingParamMismatch() {
+    def q as Query init groupBy(from(usersSchema(Dialect.Postgres)), ["name"]);
+    $q.havings[] = Having{func: "COUNT", column: "*", op: ">", connector: "AND"};
+    toSql($q);
+}
+func deleteLowercaseIn() {
+    def q as Query init from(usersSchema(Dialect.Postgres));
+    $q.wheres[] = Condition{column: "id", op: "in", connector: "AND", valueCount: 1};
+    $q.params = ["1"];
+    buildDeleteWhere(usersSchema(Dialect.Postgres), $q);
+}
+func testHandBuiltQueryChecked() {
+    testing.assertThrows("lowercaseIn", "orm");
+    testing.assertThrows("countMismatch", "orm");
+    testing.assertThrows("betweenOneValue", "orm");
+    testing.assertThrows("havingIsNull", "orm");
+    testing.assertThrows("havingParamMismatch", "orm");
+    testing.assertThrows("deleteLowercaseIn", "orm");
+}
+
+# ---- dotted DDL names (MS-21) ----
+
+func dottedColumn() {
+    column(schema("users", "id", Dialect.Postgres), "users.id", ColumnKind.Int);
+}
+func dottedKey() {
+    schema("users", "users.id", Dialect.Postgres);
+}
+func dottedLiteral() {
+    createTable(Schema{
+        table: "users",
+        columns: [
+            Column{
+                name: "users.id",
+                kind: ColumnKind.Int,
+                nullable: true,
+                unique: false,
+                hasDefault: false,
+                default: "",
+                autoIncrement: false
+            }
+        ],
+        primaryKey: "users.id",
+        dialect: Dialect.Postgres,
+        relations: []
+    });
+}
+func dottedRelationKey() {
+    oneToMany(schema("authors", "id", Dialect.Postgres), "posts", "posts", "posts.authorId");
+}
+func testDottedDdlNamesRefused() {
+    testing.assertThrows("dottedColumn", "orm");
+    testing.assertThrows("dottedKey", "orm");
+    testing.assertThrows("dottedLiteral", "orm");
+    testing.assertThrows("dottedRelationKey", "orm");
+    # a schema-qualified table stays allowed
+    testing.assertEqual(
+        toSql(from(schema("app.users", "id", Dialect.Postgres))).sql,
+        "SELECT * FROM app.users");
+}
+
+# ---- builder cost (MS-17) ----
+
+# A long orWhere chain over a large whereIn: each builder step appends in place
+# and the WHERE clause is joined once, so this is linear. It took about 13 s when
+# every step copied the params list and the clause grew by concatenation.
+func longChain() {
+    def keys as list of string init [];
+    for (def i in 0..20000) {
+        $keys[] = "{$i}";
+    }
+    def q as Query init whereIn(from(usersSchema(Dialect.Postgres)), "id", $keys);
+    for (def i in 0..3000) {
+        $q = orWhere($q, "name", "=", "x{$i}");
+    }
+    return toSql($q);
+}
+func testLongConditionChainIsLinear() {
+    def t0 as int init time.unixMilliseconds(time.now());
+    def r as Rendered init longChain();
+    def ms as int init time.unixMilliseconds(time.now()) - $t0;
+    testing.assertEqual(len($r.params), 23000);
+    testing.assertTrue(strings.endsWith($r.sql, "OR name = $23000"));
+    testing.assertTrue($ms < 5000);
+}
+
+# ---- live checks (skipped unless ORM_TEST_DRIVER and ORM_TEST_DSN are set) ----
+
+func liveDialect(driver as string) {
+    if ($driver == "mysql") {
+        return Dialect.Mysql;
+    }
+    return Dialect.Postgres;
+}
+
+# Mixed-case columns round-trip and eager-load on a live server (MS-1), and a
+# NULL column is absent from the row map, so saving a row read back leaves it
+# NULL instead of writing "" (MS-6).
+func testLiveMixedCaseAndNull() {
+    def driver as string init os.getEnv("ORM_TEST_DRIVER");
+    def dsn as string init os.getEnv("ORM_TEST_DSN");
+    if ($driver == "" or $dsn == "") {
+        return;
+    }
+    def d as Dialect init liveDialect($driver);
+    def conn as sql.Connection init sql.open($driver, $dsn);
+    defer sql.close($conn);
+    def none as list of string init [];
+    sql.exec($conn, "DROP TABLE IF EXISTS ormt_posts", $none);
+    sql.exec($conn, "DROP TABLE IF EXISTS ormt_authors", $none);
+    def authors as Schema init oneToMany(
+        column(
+            column(schema("ormt_authors", "id", $d), "id", ColumnKind.Int),
+            "fullName",
+            ColumnKind.String),
+        "posts",
+        "ormt_posts",
+        "authorId");
+    def posts as Schema init belongsTo(
+        column(
+            column(
+                column(schema("ormt_posts", "id", $d), "id", ColumnKind.Int),
+                "authorId",
+                ColumnKind.Int),
+            "subTitle",
+            ColumnKind.String),
+        "author",
+        "ormt_authors",
+        "authorId");
+    sql.exec($conn, createTable($authors), $none);
+    sql.exec($conn, createTable($posts), $none);
+    def sess as Session init session($conn);
+    insert($sess, $authors, {"id": "1", "fullName": "Ada"});
+    insertMany($sess, $posts, [{"id": "1", "authorId": "1"}, {"id": "2", "authorId": "1"}]);
+    insert($sess, $posts, {"id": "3", "subTitle": "orphan"});
+
+    # eager loading on authorId (crashed with "map has no entry for key authorId")
+    def r as Result init load($sess, $authors, with(from($authors), "posts"));
+    testing.assertEqual(len(rows($r)), 1);
+    testing.assertEqual(rows($r)[0]["fullName"], "Ada");
+    testing.assertEqual(len(related($r, rows($r)[0], "posts")), 2);
+
+    # a NULL foreign key matches nothing; a NULL column is absent, not ""
+    def pr as Result init load($sess, $posts, orderBy(with(from($posts), "author"), "id", "asc"));
+    def orphan as map of string to string init rows($pr)[2];
+    testing.assertFalse(maps.has($orphan, "authorId"));
+    testing.assertEqual(relatedOne($pr, $orphan, "author"), {});
+    testing.assertEqual(relatedOne($pr, rows($pr)[0], "author")["fullName"], "Ada");
+
+    # save(findBy()) keeps NULL as NULL
+    def p1 as map of string to string init findBy($sess, $posts, "id", "1");
+    testing.assertFalse(maps.has($p1, "subTitle"));
+    $p1["authorId"] = "1";
+    save($sess, $posts, $p1);
+    testing.assertEqual(len(all($sess, whereNull(from($posts), "subTitle"))), 2);
+    testing.assertEqual(len(all($sess, where(from($posts), "subTitle", "=", ""))), 0);
+
+    # load refuses a projection without the relation key
+    def bad as Query init with(select(from($authors), ["fullName"]), "posts");
+    def caught as string init "";
+    try {
+        load($sess, $authors, $bad);
+    } catch (e) {
+        $caught = $e.kind;
+    }
+    testing.assertEqual($caught, "orm");
+
+    # pluck refuses a NULL instead of returning ""
+    $caught = "";
+    try {
+        pluck($sess, from($posts), "subTitle");
+    } catch (e) {
+        $caught = $e.kind;
+    }
+    testing.assertEqual($caught, "orm");
+
+    # deleteWhere with the posts query removes posts only
+    deleteWhere($sess, $posts, where(from($posts), "id", "=", "3"));
+    testing.assertEqual(len(all($sess, from($posts))), 2);
+    testing.assertEqual(len(all($sess, from($authors))), 1);
+    sql.exec($conn, "DROP TABLE ormt_posts", $none);
+    sql.exec($conn, "DROP TABLE ormt_authors", $none);
 }

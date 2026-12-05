@@ -62,6 +62,7 @@ A session is stateful: `connect`, issue commands, `quit`.
 | `redis.publish(session, channel, message)` | `PUBLISH` - the number of subscribers that received it (`int`). |
 | `redis.receiveMessage(session)`      | Block for the next `Message` push (pair with `spawn`).                |
 | `redis.pipeline(session, commands)`  | Send `list of list of string`, read one `Reply` each (one round trip). |
+| `redis.errorOf(reply)`               | The `RedisError` of an error `Reply` (one `pipeline` returned), to throw. |
 | `redis.multi(session)`               | `MULTI` - begin a transaction.                                        |
 | `redis.exec(session)`                | `EXEC` - run the queued commands; `list of Reply` (empty if aborted). |
 | `redis.discard(session)`             | `DISCARD` - drop the queued transaction.                              |
@@ -115,9 +116,19 @@ try {
 }
 ```
 
-`command` throws `RedisError` only on an error *reply*; a network failure is
-the underlying `net` error, a reply over 64 MiB kind `"limit"`, and a server
-that closes the connection kind `"closed"`.
+A failure that is no error reply has `code` `""`: a reply that breaks RESP2
+framing (a bad integer or length, a length below `-1`, a bulk string not ending
+in CRLF, a RESP3 or unknown type byte such as `HELLO 3` provokes), and a value
+the string verbs cannot decode as UTF-8. Otherwise a network failure is the
+underlying `net` error, a reply over 64 MiB kind `"limit"`, and a server that
+closes the connection kind `"closed"`.
+
+A failed read leaves the rest of its reply on the wire, where the next command
+would read it as its own. So a timeout, a malformed reply, the cap or a peer
+close **closes the session**: every later call on it (and on its copies and its
+`kvStore`) throws kind `"closed"`; connect again. A non-UTF-8 value is read
+whole first, so it throws without closing. A `receiveMessage` that times out
+before any byte of a push arrived leaves the subscribed session open.
 
 ## Pub/Sub
 
@@ -200,7 +211,8 @@ io.printf("a is now %s\n", $replies[2].str);   # 2
 Unlike `command`, `pipeline` does **not** throw on a `-ERR` reply - a pipeline
 can mix succeeding and failing commands, so each command's outcome is returned
 in order and the caller inspects each `Reply` (an error reply has
-`kind == "error"`).
+`kind == "error"`); `redis.errorOf(reply)` is the `RedisError` `command`
+would have thrown for it.
 
 ## Transactions
 
@@ -262,9 +274,10 @@ byte-encoding the `setBytes` path uses, or store the blob at a plain key.
 
 ## Testing
 
-The pure protocol logic - the RESP command encoder (text and the byte-exact
-`encodeCommandBytes`) and the simple-string / error / integer / bulk / nil /
-array decoder (including the incomplete-buffer and leftover-buffer cases), the
+The protocol logic - the RESP command encoder (text and the byte-exact
+`encodeCommandBytes`), the simple-string / error / integer / bulk / nil /
+array decoder against a local listener (including incomplete, leftover and
+malformed replies), the session closed after a failed read, the
 pub/sub command builders, the `message` / `pmessage` push classifier, the
 pipeline encoder, and the SCAN reply reader - is unit-tested in the overlay
 (`modules/redis_test.j`), as are, against in-process fake servers, a multi-MiB

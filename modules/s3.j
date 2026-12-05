@@ -38,6 +38,7 @@ use time;
 use regex;
 use strings;
 use lists;
+use maps;
 use math;
 import "./http.j" as http;
 
@@ -83,7 +84,11 @@ export def struct Client {
  * @return {Client} a configured client (30 s timeout; set `.timeoutMs` to change it)
  * @throws {S3Error} kind "s3" for a malformed endpoint
  */
-export func connect(endpoint as string, region as string, accessKey as string, secretKey as string) as Client {
+export func connect(
+    endpoint as string,
+    region as string,
+    accessKey as string,
+    secretKey as string) as Client {
     def base as string init $endpoint;
     if (strings.endsWith($base, "/")) {
         $base = $base[..len($base) - 1];
@@ -234,6 +239,7 @@ func signCore(
     shortDate as string,
     canonicalHeaders as string,
     signedHeaders as string) {
+    checkMethod($method);
     def canonicalRequest as string init $method + "\n" + $canonicalUri + "\n" + $canonicalQuery +
         "\n" +
         $canonicalHeaders + "\n" + $signedHeaders + "\n" + $payloadHash;
@@ -467,14 +473,22 @@ func textResponse(r as http.BytesResponse) {
 
 # metadataHeaders builds the extra-signed-header map from PutOptions: the
 # content type ("" is application/octet-stream) and the user metadata (keys get
-# the `x-amz-meta-` prefix S3 stores them under).
+# the `x-amz-meta-` prefix S3 stores them under). Header names are
+# case-insensitive and signed lowercased, so two keys that differ only in case
+# would collapse into one signed header while both are sent: they are refused.
 func metadataHeaders(o as PutOptions) {
     def extra as map of string to string init {};
     $extra["Content-Type"] = $o.contentType;
     if ($o.contentType == "") {
         $extra["Content-Type"] = "application/octet-stream";
     }
+    def seen as map of string to bool init {};
     for (def k in $o.metadata) {
+        def lower as string init strings.lower($k);
+        if (maps.has($seen, $lower)) {
+            throw s3Error("s3: metadata keys differ only in case: \"" + $k + "\"");
+        }
+        $seen[$lower] = true;
         $extra["x-amz-meta-" + $k] = $o.metadata[$k];
     }
     return $extra;
@@ -506,7 +520,11 @@ export func get(client as Client, bucketName as string, key as string) as http.R
  * @param body {string} the object contents
  * @return {http.Response} the response (200 on success)
  */
-export func put(client as Client, bucketName as string, key as string, body as string) as http.Response {
+export func put(
+    client as Client,
+    bucketName as string,
+    key as string,
+    body as string) as http.Response {
     def o as PutOptions;
     return putWith($client, $bucketName, $key, $body, $o);
 }
@@ -559,7 +577,11 @@ export func getBytes(client as Client, bucketName as string, key as string) as h
  * @return {http.Response} the response (200 on success)
  * @throws {S3Error} kind "s3" for a reply body that is not UTF-8
  */
-export func putBytes(client as Client, bucketName as string, key as string, data as bytes) as http.Response {
+export func putBytes(
+    client as Client,
+    bucketName as string,
+    key as string,
+    data as bytes) as http.Response {
     def o as PutOptions;
     return putBytesWith($client, $bucketName, $key, $data, $o);
 }
@@ -574,6 +596,7 @@ export func putBytes(client as Client, bucketName as string, key as string, data
  * @param body {string} the object contents
  * @param o {PutOptions} the content type and user metadata
  * @return {http.Response} the response (200 on success)
+ * @throws {S3Error} kind "s3" for metadata keys that differ only in case
  */
 export func putWith(
     client as Client,
@@ -600,7 +623,8 @@ export func putWith(
  * @param data {bytes} the object contents
  * @param o {PutOptions} the content type and user metadata
  * @return {http.Response} the response (200 on success)
- * @throws {S3Error} kind "s3" for a reply body that is not UTF-8
+ * @throws {S3Error} kind "s3" for metadata keys that differ only in case, or a
+ *   reply body that is not UTF-8
  */
 export func putBytesWith(
     client as Client,
@@ -687,7 +711,10 @@ func tokenEncode(s as string) {
  * @param token {string} the continuation token from the previous page
  * @return {http.Response} the response (body = ListBucketResult XML on 200)
  */
-export func listObjectsFrom(client as Client, bucketName as string, token as string) as http.Response {
+export func listObjectsFrom(
+    client as Client,
+    bucketName as string,
+    token as string) as http.Response {
     # SigV4 requires the canonical query sorted by key: "continuation-token"
     # sorts before "list-type", so build it through canonicalizeQuery rather than
     # hand-ordering (a hand-written "list-type=2&continuation-token=..." signs an
@@ -815,7 +842,8 @@ func escapeXml(s as string) {
  * @param key {string} the object key
  * @param expiresSeconds {int} the validity window in seconds (1 to 604800 = 7 days)
  * @return {string} the presigned URL
- * @throws {S3Error} kind "s3" for an expiry outside 1..604800, a bad bucket name or an empty key
+ * @throws {S3Error} kind "s3" for an expiry outside 1..604800, a method that is
+ *   not an uppercase token, a bad bucket name or an empty key
  */
 export func presign(
     client as Client,

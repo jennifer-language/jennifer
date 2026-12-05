@@ -218,6 +218,55 @@ func testDecodeDeliverMethod() {
     testing.assertEqual(len($d.body), 0);
 }
 
+# MS-16: a broker method cut short is an AmqpError, never a runtime error
+# from binary.readUint or an index past the end.
+func shortDeliver() {
+    def args as bytes;
+    $args = putShortStr($args, "ctag");
+    $args = putLongLong($args, 42); # no redelivered bit, exchange or routing key
+    decodeDeliverMethod($args);
+}
+func shortDeliverTag() {
+    def args as bytes;
+    $args = putShortStr($args, "ctag");
+    $args = putShort($args, 1); # a 2-byte delivery tag
+    decodeDeliverMethod($args);
+}
+func shortDeclareOk() {
+    def args as bytes;
+    $args = putShortStr($args, "q");
+    $args = putLong($args, 0); # no consumer count
+    readLong($args, 2 + 4);
+}
+func shortTune() {
+    def args as bytes;
+    $args = putShort($args, 0); # no frame-max
+    readLong($args, 2);
+}
+func shortStrPastEnd() {
+    readShortStr(fromHex("0561"), 0);
+}
+func shortStrNoLength() {
+    readShortStr(fromHex(""), 0);
+}
+func shortStrNotUtf8() {
+    readShortStr(fromHex("01ff"), 0);
+}
+func shortContentHeader() {
+    decodeContentBodySize(fromHex("003c0000"));
+}
+func testShortBrokerMethodIsAnAmqpError() {
+    testing.assertThrows("shortDeliver", "amqp");
+    testing.assertThrows("shortDeliverTag", "amqp");
+    testing.assertThrows("shortDeclareOk", "amqp");
+    testing.assertThrows("shortTune", "amqp");
+    testing.assertThrows("shortStrPastEnd", "amqp");
+    testing.assertThrows("shortStrNoLength", "amqp");
+    testing.assertThrows("shortStrNotUtf8", "amqp");
+    testing.assertThrows("shortContentHeader", "amqp");
+    testing.assertEqual(readShortStr(fromHex("00"), 0), "");
+}
+
 # A method frame + content header + body frame(s) assemble into one Delivery:
 # decode the body size from the header payload, then attach the collected body.
 func testDeliveryFromContentAndBody() {
@@ -737,19 +786,9 @@ func testMultipleConfirmsCoverSeveralPublishes() {
 # A confirm for a tag never published, or for one already confirmed, is a
 # protocol error.
 func testNoteConfirmIsStrict() {
-    def single as map of int to bool init {};
-    def mandatory as list of Sent init [];
-    def returned as list of Returned init [];
-    def st as ConfirmState init ConfirmState{
-        on: true,
-        next: 4,
-        waited: 0,
-        covered: 0,
-        single: $single,
-        mandatory: $mandatory,
-        head: 0,
-        returned: $returned
-    };
+    def st as ConfirmState init newConfirmState();
+    $st.on = true;
+    $st.next = 4;
     for (def tag in [0, 4]) {
         try {
             noteConfirm($st, $tag, false, true);
@@ -813,4 +852,69 @@ func testFrameOverNegotiatedMaxIsALimit() {
     net.close($listener);
     checkFrameSize(4088, 4096);
     checkFrameSize(5000, 0);
+}
+
+# MS-8: the publishMandatory entries awaiting waitConfirm live in chunks off
+# the confirm state, which therefore stays small however many are outstanding
+# (it is copied on every publish and every confirm step); the FIFO keeps
+# publish order across chunks, a Basic.Return takes the oldest unconfirmed
+# entry for its route, and a confirm report drops the entries up to it.
+func pushMany(st as ConfirmState, n as int) as ConfirmState {
+    for (def i in 0..$n) {
+        def route as string init "a";
+        if ($st.next % 7 == 0) {
+            $route = "b";
+        }
+        $st = pushSent($st, Sent{seq: $st.next, exchange: "x", routingKey: $route});
+        $st.next = $st.next + 1;
+    }
+    return $st;
+}
+func testMandatoryEntriesStayOffTheConfirmState() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    def c as Conn init newConn(net.connect(net.address($l)), 0);
+    def st as ConfirmState init channel.recv($c.confirms);
+    $st.on = true;
+    $st = pushMany($st, 1000);
+    testing.assertEqual($st.sentCount, 1000);
+    testing.assertTrue(len($st.front) + len($st.back) <= 2 * MANDATORY_CHUNK);
+    # a Return for route "b" takes seq 7, the oldest one; the six ahead leave
+    $st = matchReturn(
+        $c,
+        $st,
+        "x",
+        "b",
+        AmqpError{
+            kind: "amqp",
+            message: "r",
+            scope: "return",
+            replyCode: 312,
+            replyText: "NO_ROUTE",
+            classId: 0,
+            methodId: 0
+        });
+    testing.assertEqual($st.returned[0].seq, 7);
+    testing.assertEqual($st.sentCount, 993);
+    # reporting up to 700 drops the entries through 700, across chunks
+    $st = dropMandatory($st, 700);
+    testing.assertEqual($st.sentCount, 300);
+    $st = fillFront($st);
+    testing.assertEqual($st.front[$st.head].seq, 701);
+    testing.assertTrue(len($st.front) + len($st.back) <= 2 * MANDATORY_CHUNK);
+    # the next "b" entry after 700 is 707
+    $st = matchReturn($c, $st, "x", "b", $st.returned[0].err);
+    testing.assertEqual($st.returned[1].seq, 707);
+    $st = dropMandatory($st, 2000);
+    testing.assertEqual($st.sentCount, 0);
+    channel.send($c.confirms, $st);
+    net.close($c.socket);
+    net.close($l);
+}
+
+func tooManyMandatory() {
+    def st as ConfirmState init newConfirmState();
+    $st = pushMany($st, MAX_MANDATORY + 1);
+}
+func testOutstandingMandatoryIsCapped() {
+    testing.assertThrows("tooManyMandatory", "limit");
 }

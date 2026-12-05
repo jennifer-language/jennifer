@@ -83,24 +83,43 @@ func reply(req as bytes, li as int, stratum as int) {
 
 func kissOfDeath() {
     def req as bytes init buildRequest(time.now());
-    checkReply(reply($req, 0, 0), $req, "x");
+    checkReply(reply($req, 0, 0), "x");
 }
 func unsynchronised() {
     def req as bytes init buildRequest(time.now());
-    checkReply(reply($req, 3, 2), $req, "x");
+    checkReply(reply($req, 3, 2), "x");
 }
-func wrongOriginate() {
+func stratum16() {
     def req as bytes init buildRequest(time.now());
-    checkReply(reply(buildRequest(time.fromUnix(1)), 0, 2), $req, "x");
+    checkReply(reply($req, 0, 16), "x");
 }
-# A reply that does not answer this request, a kiss-of-death and an
-# unsynchronised server are refused; a well-formed reply passes.
+func zeroReceive() {
+    def req as bytes init buildRequest(time.now());
+    def r as bytes init reply($req, 0, 2);
+    for (def i in 32..40) {
+        $r[$i] = 0;
+    }
+    checkReply($r, "x");
+}
+# A kiss-of-death and an unsynchronised server (leap indicator 3, or stratum
+# 16) are refused, as is a reply with no receive timestamp; a well-formed reply
+# passes. A reply that does not answer this request never reaches checkReply:
+# queryWith discards it (testStrayDatagramsAreSkipped).
 func testReplyChecks() {
     testing.assertThrows("kissOfDeath", "ntp");
     testing.assertThrows("unsynchronised", "ntp");
-    testing.assertThrows("wrongOriginate", "ntp");
+    testing.assertThrows("stratum16", "ntp");
+    testing.assertThrows("zeroReceive", "ntp");
     def req as bytes init buildRequest(time.now());
-    checkReply(reply($req, 0, 2), $req, "x");
+    checkReply(reply($req, 0, 15), "x");
+}
+
+# query brackets an IPv6 literal before it adds the port.
+func testServerAddressBracketsIpv6() {
+    testing.assertEqual(serverAddress("::1"), "[::1]:123");
+    testing.assertEqual(serverAddress("[::1]"), "[::1]:123");
+    testing.assertEqual(serverAddress("pool.ntp.org"), "pool.ntp.org:123");
+    testing.assertEqual(serverAddress("127.0.0.1"), "127.0.0.1:123");
 }
 
 # Timestamps past the 2036 rollover (era 1) decode forward, not back to 1900.
@@ -132,7 +151,7 @@ func testKissOfDeathCarriesItsCode() {
 
 func kissOfDeathUnsynchronised() {
     def req as bytes init buildRequest(time.now());
-    checkReply(reply($req, 3, 0), $req, "x");
+    checkReply(reply($req, 3, 0), "x");
 }
 # ntpd sends a Kiss-o'-Death with LI=3 (alarm): it is still reported as a KoD
 # with its code, not as an unsynchronised server.
@@ -162,7 +181,8 @@ func fakeServer(srv as net.UDPSocket, stray as int) {
 }
 
 # A stray datagram (short, or answering another request) is discarded and the
-# genuine reply behind it is used; a flood of them is bounded by MAX_STRAY.
+# genuine reply behind it is used; a flood of them is bounded by MAX_STRAY
+# (kind "limit").
 func testStrayDatagramsAreSkipped() {
     def srv as net.UDPSocket init net.listenUDP("127.0.0.1:0");
     def t as task of null init spawn {
@@ -180,7 +200,7 @@ func testStrayDatagramsAreSkipped() {
         queryWith(net.address($srv), Options{timeoutMs: 2000});
         throw Error{kind: "missed", message: "a stray flood"};
     } catch (e) {
-        testing.assertEqual($e.kind, "ntp");
+        testing.assertEqual($e.kind, "limit");
         testing.assertContains($e.message, "among 64 datagrams");
     }
     task.wait($flood);

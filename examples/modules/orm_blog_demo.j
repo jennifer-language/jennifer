@@ -59,8 +59,8 @@ func run(driver as string, dsn as string) {
         "tags",
         "tags",
         "post_tags",
-        "postId",
-        "tagId");
+        "post_id",
+        "tag_id");
     def tags as orm.Schema init orm.column(
         orm.column(orm.schema("tags", "id", $dia), "id", orm.ColumnKind.Int),
         "name",
@@ -75,7 +75,7 @@ func run(driver as string, dsn as string) {
             orm.createTable($authors),
             orm.createTable($posts),
             orm.createTable($tags),
-            "CREATE TABLE post_tags (postId INTEGER, tagId INTEGER, PRIMARY KEY (postId, tagId))"
+            "CREATE TABLE post_tags (post_id INTEGER, tag_id INTEGER, PRIMARY KEY (post_id, tag_id))"
         ],
         down: [
             "DROP TABLE post_tags",
@@ -107,15 +107,15 @@ func run(driver as string, dsn as string) {
         $tags,
         [rec2("id", "100", "name", "go"), rec2("id", "101", "name", "sql")]);
     def pt as list of map of string to string init [
-        rec2("postId", "10", "tagId", "100"),
-        rec2("postId", "10", "tagId", "101"),
-        rec2("postId", "11", "tagId", "100")
+        rec2("post_id", "10", "tag_id", "100"),
+        rec2("post_id", "10", "tag_id", "101"),
+        rec2("post_id", "11", "tag_id", "100")
     ];
     for (def link in $pt) {
         sql.exec(
             $conn,
-            "INSERT INTO post_tags (postId, tagId) VALUES (" + $link["postId"] + ", " +
-                $link["tagId"] + ")");
+            "INSERT INTO post_tags (post_id, tag_id) VALUES (" + $link["post_id"] + ", " +
+                $link["tag_id"] + ")");
     }
 
     # Eager load: authors + their posts in 2 queries (authors, then posts IN ...).
