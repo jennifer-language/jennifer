@@ -27,7 +27,8 @@
  * `<channel>` or an Atom `<feed>` in the Atom namespace, a date that does not
  * parse, an enclosure `length` that is not a non-negative integer, or an Atom
  * `type="xhtml"` construct without its single XHTML `<div>` throws
- * `Error{kind: "value"}` (the `xml` library's own error for malformed XML).
+ * `Error{kind: "feed"}`, and so does text that is not XML at all. A cap of
+ * the `xml` decoder stays kind `"limit"`.
  * @module feed
  * @example
  * import "feed.j" as feed;
@@ -322,7 +323,7 @@ func rssDate(t as time.Time) {
 }
 # malformed is the error of a document that is not a well-formed feed.
 func malformed(message as string) {
-    return Error{kind: "value", message: "feed.parse: " + $message};
+    return Error{kind: "feed", message: "feed.parse: " + $message};
 }
 
 # RFC822_DATE is an RFC 822 date-time (section 5, as RFC 1123 widens it to a
@@ -432,7 +433,7 @@ def const XML_FORBIDDEN as string init '[\x00-\x08\x0B\x0C\x0E-\x1F\x{FFFE}\x{FF
 
 # buildError is the Error `build` throws for a feed it cannot render.
 func buildError(message as string) {
-    return Error{kind: "value", message: "feed.build: " + $message};
+    return Error{kind: "feed", message: "feed.build: " + $message};
 }
 
 # xmlSafe returns `s` when XML can carry it, else throws naming `what` and the
@@ -629,7 +630,7 @@ func readEnclosureAtom(item as xml.Value, ns as map of string to string) {
  * @param format {string} `"rss"` or `"atom"`
  * @param f {Feed} the feed to render
  * @return {string} the feed document as XML text
- * @throws {Error} kind "value" when `format` is not `"rss"` or `"atom"`, when
+ * @throws {Error} kind "feed" when `format` is not `"rss"` or `"atom"`, when
  *     a value holds a character XML does not allow (a C0 control other than tab
  *     / LF / CR, U+FFFE, U+FFFF), and for an Atom feed with no link, no date on
  *     it or any entry, an entry with neither id nor link or with neither link nor
@@ -643,7 +644,7 @@ export func build(format as string, f as Feed) as string {
         return buildAtom($f);
     }
     throw Error{
-        kind: "value",
+        kind: "feed",
         message: "feed.build: unknown format: " + $format + " (want \"rss\" or \"atom\")"
     };
 }
@@ -832,11 +833,26 @@ func buildAtom(f as Feed) {
  * The feed format of `text`, by its root element: `"rss"` or `"atom"`.
  * @param text {string} the feed XML
  * @return {string} `"rss"` or `"atom"`
- * @throws {Error} when the XML is malformed or the root is neither (kind "value")
+ * @throws {Error} kind "feed" when the text is not XML or the root is neither;
+ * kind "limit" when the XML exceeds a cap of the `xml` decoder
  */
 export func kind(text as string) as string {
-    def root as xml.Value init xml.decode($text);
-    return kindOf($root);
+    return kindOf(decodeXml($text));
+}
+
+# decodeXml parses feed text. Malformed XML is the module's own "feed" error;
+# anything else the decoder throws (a cap's "limit") passes on unchanged.
+func decodeXml(text as string) {
+    def root as xml.Value;
+    try {
+        $root = xml.decode($text);
+    } catch (e) {
+        if ($e.kind != "xml") {
+            throw $e;
+        }
+        throw malformed("not XML: " + $e.message);
+    }
+    return $root;
 }
 # kindOf names the format by the root element: an RSS 2.0 <rss> is in no
 # namespace, an Atom <feed> in the Atom one (RFC 4287 2).
@@ -863,11 +879,11 @@ func kindOf(root as xml.Value) {
  * content is the markup inside its XHTML `<div>`.
  * @param text {string} the feed XML (RSS 2.0 or Atom 1.0)
  * @return {Feed} the parsed feed
- * @throws {Error} kind "value" for a document that is not a well-formed feed (see the module doc);
- * the `xml` library's error for malformed XML
+ * @throws {Error} kind "feed" for text that is not XML or not a well-formed feed (see the
+ * module doc); kind "limit" when the XML exceeds a cap of the `xml` decoder
  */
 export func parse(text as string) as Feed {
-    def root as xml.Value init xml.decode($text);
+    def root as xml.Value init decodeXml($text);
     if (kindOf($root) == "rss") {
         return parseRss($root);
     }

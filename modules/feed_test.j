@@ -67,14 +67,14 @@ func testKindDetection() {
 }
 
 func testBuildRejectsUnknownFormat() {
-    testing.assertThrows("buildJson", "value");
+    testing.assertThrows("buildJson", "feed");
 }
 func buildJson() {
     build("json", sample());
 }
 
 func testParseRejectsNonFeed() {
-    testing.assertThrows("parseHtml", "value");
+    testing.assertThrows("parseHtml", "feed");
 }
 func parseHtml() {
     parse("<html><body>nope</body></html>");
@@ -179,8 +179,8 @@ func atomBadDate() {
 }
 func testParseDateStrict() {
     # A malformed date is an error, not a silent epoch.
-    testing.assertThrows("rssBadDate", "value");
-    testing.assertThrows("atomBadDate", "value");
+    testing.assertThrows("rssBadDate", "feed");
+    testing.assertThrows("atomBadDate", "feed");
 }
 
 # The RFC 822 forms RSS feeds use: GMT / UT / Z and North American zone names,
@@ -226,7 +226,7 @@ func testParseRssDateRefusesBadDates() {
         "02 Jan 206 15:04:05 GMT",
         "2006-01-02T15:04:05Z"
     ]) {
-        testing.assertEqual(badRssDate($d), "value");
+        testing.assertEqual(badRssDate($d), "feed");
     }
 }
 
@@ -243,10 +243,10 @@ func parseKind(doc as string) {
 func testABadDateFailsTheParse() {
     def rss as string init "<rss version=\"2.0\"><channel><title>C</title><item><title>i</title>" +
         "<pubDate>yesterday</pubDate></item></channel></rss>";
-    testing.assertEqual(parseKind($rss), "value");
+    testing.assertEqual(parseKind($rss), "feed");
     def atom as string init "<feed xmlns=\"http://www.w3.org/2005/Atom\"><title>F</title>" +
         "<entry><title>E</title><updated>2024-01-02</updated></entry></feed>";
-    testing.assertEqual(parseKind($atom), "value");
+    testing.assertEqual(parseKind($atom), "feed");
     # an absent date is unset, not an error
     def plain as string init "<rss version=\"2.0\"><channel><title>C</title>" +
         "<item><title>i</title>" +
@@ -279,7 +279,7 @@ func testAtomXhtmlContent() {
         testing.assertEqual(
             parseKind("<feed xmlns=\"http://www.w3.org/2005/Atom\"><entry>" + $body +
                 "</entry></feed>"),
-            "value");
+            "feed");
     }
 }
 
@@ -290,14 +290,14 @@ func testBadEnclosureLengthFailsTheParse() {
             "<enclosure url=\"https://x/a.mp3\" length=\"" + $length +
             "\" type=\"audio/mpeg\"/></item>" +
             "</channel></rss>";
-        testing.assertEqual(parseKind($doc), "value");
+        testing.assertEqual(parseKind($doc), "feed");
     }
 }
 
 func testRssNeedsAChannel() {
     testing.assertEqual(
         parseKind("<rss version=\"2.0\"><title>T</title><item><title>i</title></item></rss>"),
-        "value");
+        "feed");
 }
 
 func testParseAtomDate() {
@@ -453,10 +453,10 @@ func testNamespacesByUri() {
     }
     testing.assertEqual(
         parseKind("<feed><title>F</title><entry><title>E</title></entry></feed>"),
-        "value");
+        "feed");
     testing.assertEqual(
         parseKind("<feed xmlns=\"http://example.org/x\"><title>F</title></feed>"),
-        "value");
+        "feed");
 }
 
 # ---- valid output (RSS 2.0 channel description, Atom required elements) ----
@@ -502,11 +502,11 @@ func atomEntryNoLinkNoContent() {
 
 # A feed Atom cannot carry is refused rather than written invalid.
 func testBuildAtomRefusesIncompleteFeed() {
-    testing.assertThrows("atomNoLink", "value");
-    testing.assertThrows("atomNoDate", "value");
-    testing.assertThrows("atomNoAuthor", "value");
-    testing.assertThrows("atomEntryNoId", "value");
-    testing.assertThrows("atomEntryNoLinkNoContent", "value");
+    testing.assertThrows("atomNoLink", "feed");
+    testing.assertThrows("atomNoDate", "feed");
+    testing.assertThrows("atomNoAuthor", "feed");
+    testing.assertThrows("atomEntryNoId", "feed");
+    testing.assertThrows("atomEntryNoLinkNoContent", "feed");
 }
 
 func rssControlTitle() {
@@ -521,9 +521,33 @@ func atomControlAttr() {
     build("atom", add(feedAuthor(feedUpdated(feed("F", "https://x"), nowStamp()), "A"), $e));
 }
 
-# A control character XML cannot hold is the module's own "value" error, not
+# A control character XML cannot hold is the module's own "feed" error, not
 # the xml library's runtime error.
 func testBuildRefusesControlCharacters() {
-    testing.assertThrows("rssControlTitle", "value");
-    testing.assertThrows("atomControlAttr", "value");
+    testing.assertThrows("rssControlTitle", "feed");
+    testing.assertThrows("atomControlAttr", "feed");
+}
+
+# Text that is not XML is the module's own error, as a non-feed document is;
+# parse and kind agree.
+func testNotXmlIsAFeedError() {
+    for (def text in ["", "plain text", "<rss><channel>", "<rss></channel></rss>"]) {
+        testing.assertEqual(parseKind($text), "feed");
+        testing.assertEqual(kindKind($text), "feed");
+    }
+}
+func kindKind(text as string) {
+    try {
+        kind($text);
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
+# A cap of the xml decoder is not rewrapped: it stays kind "limit".
+func testXmlDecoderCapStaysLimit() {
+    def doc as string init strings.replicate("<a>", 2000) + strings.replicate("</a>", 2000);
+    testing.assertEqual(parseKind($doc), "limit");
+    testing.assertEqual(kindKind($doc), "limit");
 }

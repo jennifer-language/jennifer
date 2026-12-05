@@ -65,7 +65,7 @@ an **empty enclosure `url`** means no enclosure and is likewise omitted.
 | `feed.feedAuthor(f, author)` | `Feed`    | A copy with the feed author set.                         |
 | `feed.feedCategory(f, category)` | `Feed` | A copy with `category` appended to the feed's tags.      |
 | `feed.hasEnclosure(e)`       | `bool`    | Whether the entry has a media enclosure (non-empty url). |
-| `feed.build(format, f)`      | `string`  | Render to `"rss"` (RSS 2.0) or `"atom"` (Atom 1.0). An unknown format, a character XML does not allow, or a feed Atom cannot carry is kind `"value"`. |
+| `feed.build(format, f)`      | `string`  | Render to `"rss"` (RSS 2.0) or `"atom"` (Atom 1.0). An unknown format, a character XML does not allow, or a feed Atom cannot carry is kind `"feed"`. |
 
 RSS uses RFC 822 dates (`pubDate` / `lastBuildDate`); Atom uses RFC 3339
 (`published` / `updated`). All text is XML-escaped, so `&`, `<`, and `>` in
@@ -93,7 +93,7 @@ def out as feed.Feed init feed.addAll(feed.feed("My Blog", "https://example.org"
 
 ### Valid output
 
-`build` writes documents that validate, and refuses (kind `"value"`) a feed it
+`build` writes documents that validate, and refuses (kind `"feed"`) a feed it
 cannot write validly:
 
 | Format | Required element | Where `build` takes it from |
@@ -108,7 +108,7 @@ cannot write validly:
 | Atom | entry link or content | an entry with neither is an error |
 
 A value holding a character XML 1.0 does not allow (a C0 control other than
-tab, LF and CR, U+FFFE, U+FFFF) is refused with kind `"value"` naming the
+tab, LF and CR, U+FFFE, U+FFFF) is refused with kind `"feed"` naming the
 element and code point.
 
 ### Podcasts and metadata
@@ -140,11 +140,11 @@ def rss as string init feed.build("rss", feed.add($show, $ep));
 | Call               | Returns  | Notes                                                              |
 | ------------------ | -------- | ----------------------------------------------------------------- |
 | `feed.parse(text)` | `Feed`   | Parse feed XML, detecting RSS vs Atom from the root element.       |
-| `feed.kind(text)`  | `string` | `"rss"` or `"atom"`, the detected format (kind `"value"` if neither). |
+| `feed.kind(text)`  | `string` | `"rss"` or `"atom"`, the detected format (kind `"feed"` if neither or not XML). |
 
-Parsing is **strict**: a document that is not a well-formed feed throws
-`Error{kind: "value"}` (malformed XML throws the [`xml`](../libraries/xml.md)
-library's error), so a broken feed is never read as a plausible one with
+Parsing is **strict**: text that is not XML, or a document that is not a
+well-formed feed, throws `Error{kind: "feed"}` (a cap of the
+[`xml`](../libraries/xml.md) decoder stays kind `"limit"`), so a broken feed is never read as a plausible one with
 empty fields or 1970 dates. That covers:
 
 - a root that is neither an RSS `<rss>` (in no namespace, with exactly one
@@ -200,7 +200,7 @@ Feeds come from URLs you do not control, so the untrusted-input paths are harden
 
 For a hostile source, prefer `feed.parse` on a body you have already
 size-bounded, and wrap the call in `try` / `catch`: a malformed feed throws
-(kind `"value"`, or `xml`'s error for malformed XML).
+(kind `"feed"`, or `"limit"` past a cap of the `xml` decoder).
 
 ## Platforms
 
