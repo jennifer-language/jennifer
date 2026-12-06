@@ -1347,32 +1347,38 @@ func tCitationRef() {
 
 func testJsonRoundTripEveryKind() {
     def doc as Node init tEveryKind();
-    def s as string init toJson($doc);
-    def back as Node init fromJson($s);
+    def s as string init json.encode(toJson($doc));
+    def back as Node init fromJson(json.decode($s));
     testing.assertTrue($back == $doc);
-    testing.assertEqual(toJson($back), $s);
+    testing.assertEqual(json.encode(toJson($back)), $s);
     testing.assertEqual(render("html", $back), render("html", $doc));
 }
 
-# Zero-valued fields are left out, attrs keys come sorted, and the whole is one line.
+# Zero-valued fields are left out, attrs keys come sorted, and the text is one
+# line. toJson returns a json.Value, as csv.toJson does, not text.
 func testJsonFormIsCompact() {
     def h as Node init tHeading(1, "Hi");
     $h.attrs = {"id": "x", "class": "c"};
+    def v as json.Value init toJson(tDoc([$h]));
+    testing.assertEqual(json.typeOf($v, "/root/children/0/attrs"), "map");
+    testing.assertEqual(json.asInt($v, "/doctree"), 1);
     testing.assertEqual(
-        toJson(tDoc([$h])),
+        json.encode($v),
         '{"doctree":1,"root":{"kind":"document","children":[{"kind":"heading","level":1,' +
             '"attrs":{"class":"c","id":"x"},"children":[{"kind":"text","text":"Hi"}]}]}}');
     # A member at its zero value may be written out; a fragment may be the root.
-    def p as Node init fromJson(
+    def p as Node init fromJson(json.decode(
         '{"doctree":1,"root":{"kind":"paragraph","level":0,"text":"","ordered":false,' +
-            '"attrs":{},"children":[]}}');
+            '"attrs":{},"children":[]}}'));
     testing.assertTrue($p == nodeOf("paragraph"));
 }
 
-# jsonError returns the kind and message fromJson throws for `s`, "" if none.
+# jsonError returns the kind and message fromJson throws for the decoded `s`,
+# "" if none.
 func jsonError(s as string) as string {
+    def v as json.Value init json.decode($s);
     try {
-        fromJson($s);
+        fromJson($v);
     } catch (e) {
         return $e.kind + ": " + $e.message;
     }
@@ -1385,7 +1391,6 @@ func wrap(root as string) as string {
 
 func testJsonRefusesMalformed() {
     def cases as list of list of string init [
-        ['{"doctree":1,"root":', "doctree: doctree JSON: "],
         ['[]', "must be an object, got list"],
         ['{"doctree":1,"root":{"kind":"text"},"x":1}', "unknown member \"x\""],
         ['{"doctree":2,"root":{"kind":"text"}}', "/doctree: format version must be 1"],
@@ -1481,8 +1486,8 @@ func toJsonTooDeep() {
     toJson(tNested(MAX_JSON_DEPTH + 1));
 }
 func fromJsonTooDeep() {
-    fromJson(wrap(strings.replicate('{"kind":"quote","children":[', MAX_JSON_DEPTH) +
-        '{"kind":"quote"}' + strings.replicate(']}', MAX_JSON_DEPTH)));
+    fromJson(json.decode(wrap(strings.replicate('{"kind":"quote","children":[', MAX_JSON_DEPTH) +
+        '{"kind":"quote"}' + strings.replicate(']}', MAX_JSON_DEPTH))));
 }
 # The node budget is the same code at any size: checked here with a budget of
 # 10 rather than by building MAX_JSON_NODES nodes.
@@ -1501,7 +1506,7 @@ func checkTreePastDepth() {
     checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH + 1, 10);
 }
 func countJsonPastDepth() {
-    countJson(json.get(json.decode(toJson(tText("x"))), "/root"), MAX_JSON_DEPTH + 1, 10);
+    countJson(json.get(toJson(tText("x")), "/root"), MAX_JSON_DEPTH + 1, 10);
 }
 # A tree MAX_JSON_DEPTH nodes deep round-trips. jennifer-tiny's 64-level value
 # cap (two levels per node) fires past 32 nodes, before the module's cap, so
@@ -1513,6 +1518,8 @@ func testJsonCaps() {
         $deep = 32;
     }
     testing.assertEqual(fromJson(toJson(tNested($deep))) == tNested($deep), true);
+    def text as string init json.encode(toJson(tNested($deep)));
+    testing.assertEqual(fromJson(json.decode($text)) == tNested($deep), true);
     testing.assertEqual(checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH, 10), 1);
     testing.assertThrows("checkTreePastDepth", "limit");
     testing.assertThrows("countJsonPastDepth", "limit");
@@ -1522,7 +1529,7 @@ func testJsonCaps() {
     testing.assertThrows("fromJsonTooMany", "limit");
     def nine as Node init tNode("paragraph", lists.replicate([tText("x")], 9));
     testing.assertEqual(checkTree($nine, "", "/root", 1, 10), 10);
-    testing.assertEqual(countJson(json.get(json.decode(toJson($nine)), "/root"), 1, 10), 10);
+    testing.assertEqual(countJson(json.get(toJson($nine), "/root"), 1, 10), 10);
 }
 
 # --- validation-run fixes ---------------------------------------------
@@ -1721,13 +1728,13 @@ func decodeUnderCost() {
     def doc as Node init tEveryKind();
     def o as json.DecodeOptions;
     $o.maxNodes = 2 + jsonCost($doc, 1, 1000) - 1;
-    json.decodeWith(toJson($doc), $o);
+    json.decodeWith(json.encode(toJson($doc)), $o);
 }
 func testJsonCostMatchesDecode() {
     def doc as Node init tEveryKind();
     def o as json.DecodeOptions;
     $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
-    testing.assertEqual(json.typeOf(json.decodeWith(toJson($doc), $o)), "map");
+    testing.assertEqual(json.typeOf(json.decodeWith(json.encode(toJson($doc)), $o)), "map");
     testing.assertThrows("decodeUnderCost", "limit");
 }
 func costTooDeep() {

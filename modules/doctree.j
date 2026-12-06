@@ -669,56 +669,59 @@ func checkJsonCaps(doc as Node) {
     }
 }
 
-func nodeJson(n as Node) as string {
-    def parts as list of string init ['"kind":' + json.encode($n.kind)];
+# nodeJson builds the JSON object of `n` and its subtree. A node's members are
+# few, so each is a `json.set`; a container is built in one step from its
+# members (`json.map`, `json.list`), sharing the subtrees rather than copying.
+func nodeJson(n as Node) as json.Value {
+    def v as json.Value init json.set(json.map(), "/kind", $n.kind);
     if ($n.level != 0) {
-        $parts[] = '"level":' + "{$n.level}";
+        $v = json.set($v, "/level", $n.level);
     }
     if ($n.text != "") {
-        $parts[] = '"text":' + json.encode($n.text);
+        $v = json.set($v, "/text", $n.text);
     }
     if ($n.lang != "") {
-        $parts[] = '"lang":' + json.encode($n.lang);
+        $v = json.set($v, "/lang", $n.lang);
     }
     if ($n.ordered) {
-        $parts[] = '"ordered":true';
+        $v = json.set($v, "/ordered", true);
     }
     if ($n.url != "") {
-        $parts[] = '"url":' + json.encode($n.url);
+        $v = json.set($v, "/url", $n.url);
     }
     if ($n.title != "") {
-        $parts[] = '"title":' + json.encode($n.title);
+        $v = json.set($v, "/title", $n.title);
     }
     if ($n.align != "") {
-        $parts[] = '"align":' + json.encode($n.align);
+        $v = json.set($v, "/align", $n.align);
     }
     if (len($n.attrs) > 0) {
-        def kv as list of string init [];
+        def kv as map of string to string init {};
         for (def k in lists.sort(maps.keys($n.attrs))) {
-            $kv[] = json.encode($k) + ":" + json.encode($n.attrs[$k]);
+            $kv[$k] = $n.attrs[$k];
         }
-        $parts[] = '"attrs":{' + strings.join($kv, ",") + '}';
+        $v = json.set($v, "/attrs", json.map($kv));
     }
     if (len($n.children) > 0) {
-        def kids as list of string init [];
+        def kids as list of json.Value init [];
         for (def c in $n.children) {
             $kids[] = nodeJson($c);
         }
-        $parts[] = '"children":[' + strings.join($kids, ",") + "]";
+        $v = json.set($v, "/children", json.list($kids));
     }
-    return '{' + strings.join($parts, ",") + '}';
+    return $v;
 }
 
 /**
- * The tree as JSON text, one line: `{"doctree": 1, "root": NODE}`, each node
- * an object with its `kind` and the fields it sets (a field at its zero value
- * is left out; `attrs` keys sorted), its children under `"children"`.
- * `fromJson` reads it back to an equal tree. The tree is checked first by the
- * rules `fromJson` applies, and the output is held to the `json.decode` caps
- * `fromJson` reads through, so what this writes always reads back on the same
- * binary.
+ * The tree as a JSON value: `{"doctree": 1, "root": NODE}`, each node an
+ * object with its `kind` and the fields it sets (a field at its zero value is
+ * left out; `attrs` keys sorted), its children under `"children"`.
+ * `json.encode` gives its text (one line), and `fromJson` reads it back to an
+ * equal tree. The tree is checked first by the rules `fromJson` applies, and
+ * the value is held to the `json.decode` caps, so its text always decodes on
+ * the same binary.
  * @param doc {Node} the tree (usually a `document`)
- * @return {string} the JSON form
+ * @return {json.Value} the JSON form
  * @throws {Error} kind "doctree": an unknown kind, a child its parent cannot
  *   hold, a kind that cannot be the root, a bad `level` or `align`, a malformed
  *   attribute a renderer reads (`start`, `enumtype`, `headerRows`, `colspan`,
@@ -726,12 +729,15 @@ func nodeJson(n as Node) as string {
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000, or one whose JSON form passes a `json.decode` cap (2,097,152 values
  *   and 1000 levels; 262,144 and 64 on `jennifer-tiny`)
+ * @example
+ * fs.writeString("doc.json", json.encode(doctree.toJson($doc)));
  */
-export func toJson(doc as Node) as string {
+export func toJson(doc as Node) as json.Value {
     checkRootKind($doc.kind);
     checkTree($doc, "", "/root", 1, MAX_JSON_NODES);
     checkJsonCaps($doc);
-    return '{"doctree":' + "{JSON_VERSION}" + ',"root":' + nodeJson($doc) + '}';
+    def out as json.Value init json.set(json.map(), "/doctree", JSON_VERSION);
+    return json.set($out, "/root", nodeJson($doc));
 }
 
 # readAttrs reads a node's `attrs` object, whose every value must be a string.
@@ -828,42 +834,30 @@ func readNode(v as json.Value, parent as string, at as string, depth as int) as 
     return $out;
 }
 
-# The fewest bytes a node's JSON takes (`{"kind":""}`). A text shorter than
-# MAX_JSON_NODES of them cannot hold more nodes than the cap, so fromJson
-# counts the nodes up front (countJson) only for a longer one.
-def const MIN_NODE_JSON as int init 11;
-
 # jsonPointerToken escapes a key for a JSON Pointer (RFC 6901): `~` and `/`.
 func jsonPointerToken(key as string) as string {
     return strings.replace(strings.replace($key, "~", "~0"), "/", "~1");
 }
 
 /**
- * Read a tree back from the JSON form `toJson` writes. The reading is strict:
+ * Read a tree back from the JSON form `toJson` returns (text from
+ * `json.decode`, whose errors are kind "json"). The reading is strict:
  * an unknown member or kind, a member of the wrong type, a child its parent
  * cannot hold (a `list` holds `item`s, a `paragraph` inline nodes, a `document`
  * blocks, ...), a `level` other than a heading's 1-6, an `align` or an
  * attribute a renderer reads with a value it does not take, or a format
  * version other than 1 is an error. Members at their zero value may be
  * written or left out.
- * @param s {string} the JSON text
+ * @param doc {json.Value} the JSON form
  * @return {Node} the tree
- * @throws {Error} kind "doctree": malformed JSON, an integer past 64 bits, or a
- *   tree that breaks the rules above (the message names the node by its JSON
- *   Pointer)
+ * @throws {Error} kind "doctree": an integer past 64 bits, or a tree that
+ *   breaks the rules above (the message names the node by its JSON Pointer)
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
- *   500,000, or a `json.decode` cap
+ *   500,000, counted before any node is built
+ * @example
+ * def back as doctree.Node init doctree.fromJson(json.decode(fs.readString("doc.json")));
  */
-export func fromJson(s as string) as Node {
-    def doc as json.Value;
-    try {
-        $doc = json.decode($s);
-    } catch (e) {
-        if ($e.kind == "json") {
-            treeFail("doctree JSON: " + $e.message);
-        }
-        throw $e;
-    }
+export func fromJson(doc as json.Value) as Node {
     if (json.typeOf($doc) != "map") {
         jsonFail("", "must be an object, got " + json.typeOf($doc));
     }
@@ -880,9 +874,7 @@ export func fromJson(s as string) as Node {
         jsonFail("", "no root");
     }
     def root as json.Value init json.get($doc, "/root");
-    if (len($s) > MIN_NODE_JSON * MAX_JSON_NODES) {
-        countJson($root, 1, MAX_JSON_NODES);
-    }
+    countJson($root, 1, MAX_JSON_NODES);
     def got as Node init readNode($root, "", "/root", 1);
     checkRootKind($got.kind);
     return $got;
