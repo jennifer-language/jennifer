@@ -20,8 +20,8 @@ use io;
 func testParseFieldsAndDefaults() {
     def evs as list of Event init parse("data: hello\n\nevent: add\ndata: 2\nid: 7\n\n");
     testing.assertEqual(len($evs), 2);
-    testing.assertEqual($evs[0], Event{event: "message", data: "hello", id: "", retry: 0});
-    testing.assertEqual($evs[1], Event{event: "add", data: "2", id: "7", retry: 0});
+    testing.assertEqual($evs[0], Event{event: "message", data: "hello", id: "", retryMs: 0});
+    testing.assertEqual($evs[1], Event{event: "add", data: "2", id: "7", retryMs: 0});
 }
 
 # CR, LF and CRLF all end a line, mixed in one stream.
@@ -65,8 +65,8 @@ func testParseIdAndRetry() {
     testing.assertEqual($evs[1].id, "1");
     testing.assertEqual($evs[2].id, "");
     testing.assertEqual($evs[3].id, "");
-    testing.assertEqual($evs[3].retry, 0);
-    testing.assertEqual($evs[4].retry, 3000);
+    testing.assertEqual($evs[3].retryMs, 0);
+    testing.assertEqual($evs[4].retryMs, 3000);
 }
 
 # An event not finished by a blank line is dropped, a half line too.
@@ -78,32 +78,32 @@ func testParseDropsUnfinished() {
 
 func testFormatRoundTrips() {
     testing.assertEqual(
-        format(Event{event: "update", data: "a\nb", id: "7", retry: 0}),
+        format(Event{event: "update", data: "a\nb", id: "7", retryMs: 0}),
         "event: update\nid: 7\ndata: a\ndata: b\n\n");
-    testing.assertEqual(format(Event{event: "", data: "", id: "", retry: 0}), "data: \n\n");
+    testing.assertEqual(format(Event{event: "", data: "", id: "", retryMs: 0}), "data: \n\n");
     def cases as list of Event init [
-        Event{event: "message", data: "x", id: "", retry: 0},
-        Event{event: "e", data: "one\ntwo\n", id: "id-1", retry: 2500},
-        Event{event: "message", data: " lead", id: "", retry: 0}
+        Event{event: "message", data: "x", id: "", retryMs: 0},
+        Event{event: "e", data: "one\ntwo\n", id: "id-1", retryMs: 2500},
+        Event{event: "message", data: " lead", id: "", retryMs: 0}
     ];
     for (def e in $cases) {
         testing.assertEqual(parse(format($e)), [$e]);
     }
     testing.assertEqual(
-        parse(format(Event{event: "", data: "a\r\nb\rc", id: "", retry: 0}))[0].data,
+        parse(format(Event{event: "", data: "a\r\nb\rc", id: "", retryMs: 0}))[0].data,
         "a\nb\nc");
 }
 
 func formatBadEvent() {
-    format(Event{event: "a\nb", data: "", id: "", retry: 0});
+    format(Event{event: "a\nb", data: "", id: "", retryMs: 0});
 }
 
 func formatBadId() {
-    format(Event{event: "", data: "", id: "a\0", retry: 0});
+    format(Event{event: "", data: "", id: "a\0", retryMs: 0});
 }
 
 func formatBadRetry() {
-    format(Event{event: "", data: "", id: "", retry: -1});
+    format(Event{event: "", data: "", id: "", retryMs: -1});
 }
 
 func testFormatRefusals() {
@@ -206,7 +206,7 @@ func run(frames as list of string, pauseMs as int, o as http.Options) {
             }
             $out.events[] = $r.event;
         }
-        $out.lastId = lastEventId($s);
+        $out.lastId = $s.lastId;
     } catch (e) {
         $out.kind = $e.kind;
     }
@@ -237,8 +237,8 @@ func testStreamEvents() {
     testing.assertEqual(len($r.events), 2);
     testing.assertEqual(
         $r.events[0],
-        Event{event: "message", data: "part one\ntwo", id: "1", retry: 0});
-    testing.assertEqual($r.events[1], Event{event: "done", data: "end", id: "1", retry: 0});
+        Event{event: "message", data: "part one\ntwo", id: "1", retryMs: 0});
+    testing.assertEqual($r.events[1], Event{event: "done", data: "end", id: "1", retryMs: 0});
     testing.assertEqual($r.lastId, "1");
     testing.assertContains($r.request, "\r\nAccept: text/event-stream\r\n");
     testing.assertFalse(strings.contains($r.request, "*/*"));

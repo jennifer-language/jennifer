@@ -13,7 +13,7 @@
  * ends, a leading BOM dropped, `:` comment lines skipped, multi-line `data`
  * joined with `\n`, an event dispatched on a blank line, `event` defaulting to
  * `"message"`, `retry` taken only when all digits, and the last `id` kept.
- * Reconnecting stays with the caller: `lastEventId` gives the value for a
+ * Reconnecting stays with the caller: `Stream.lastId` holds the value for a
  * `Last-Event-ID` header. Needs the default `jennifer` binary, like `http`.
  * @module sse
  * @example
@@ -74,19 +74,19 @@ export def struct SseError {
 };
 
 /**
- * One event. `id` and `retry` are the stream's values when it was dispatched:
- * the last `id` field seen (it carries over to later events) and the last
- * valid `retry` field in milliseconds (0 when none).
+ * One event. `id` and `retryMs` are the stream's values when it was
+ * dispatched: the last `id` field seen (it carries over to later events) and
+ * the last valid `retry` field in milliseconds (0 when none).
  * @field event {string} the event type ("message" when the event set none)
  * @field data {string} the data lines joined with "\n"
  * @field id {string} the last event ID ("" for none)
- * @field retry {int} the reconnection time in milliseconds (0 for none)
+ * @field retryMs {int} the reconnection time in milliseconds, from the `retry` field (0 for none)
  */
 export def struct Event {
     event as string,
     data as string,
     id as string,
-    retry as int
+    retryMs as int
 };
 
 /**
@@ -109,8 +109,9 @@ export def struct Event {
  * @field dataBytes {int} the size of `data` (internal)
  * @field eventType {string} the event type of the event being built (internal)
  * @field idBuffer {string} the last `id` field seen (internal)
- * @field lastId {string} the last event ID as of the last blank line
- * @field retry {int} the last valid `retry` field, in milliseconds (0 for none)
+ * @field lastId {string} the last event ID as of the last blank line, for the
+ *   `Last-Event-ID` header of a reconnect ("" when the server sent none)
+ * @field retryMs {int} the last valid `retry` field, in milliseconds (0 for none)
  * @field done {bool} whether the stream has ended
  */
 export def struct Stream {
@@ -131,7 +132,7 @@ export def struct Stream {
     eventType as string,
     idBuffer as string,
     lastId as string,
-    retry as int,
+    retryMs as int,
     done as bool
 };
 
@@ -216,7 +217,12 @@ func eventOf(s as Stream) {
     if ($kind == "") {
         $kind = "message";
     }
-    return Event{event: $kind, data: strings.join($s.data, "\n"), id: $s.lastId, retry: $s.retry};
+    return Event{
+        event: $kind,
+        data: strings.join($s.data, "\n"),
+        id: $s.lastId,
+        retryMs: $s.retryMs
+    };
 }
 
 # scan parses the complete lines in the stream's buffer from `offset` into
@@ -297,7 +303,7 @@ func scan(stream as Stream, max as int) {
         } elseif ($f.name == "id" and not strings.contains($f.value, "\0")) {
             $s.idBuffer = $f.value;
         } elseif ($f.name == "retry" and regex.matches('^[0-9]{1,15}$', $f.value)) {
-            $s.retry = convert.toInt($f.value);
+            $s.retryMs = convert.toInt($f.value);
         }
         if ($s.dataBytes > MAX_EVENT_BYTES) {
             limitFail("event data");
@@ -493,7 +499,7 @@ export func next(stream as Stream) as Read {
         }
         $s = feed($s);
     }
-    return Read{event: Event{event: "", data: "", id: "", retry: 0}, done: true, stream: $s};
+    return Read{event: Event{event: "", data: "", id: "", retryMs: 0}, done: true, stream: $s};
 }
 
 /**
@@ -504,16 +510,6 @@ export func next(stream as Stream) as Read {
 export func close(stream as Stream) as null {
     http.closeStream($stream.source);
     return;
-}
-
-/**
- * The last event ID of a stream, for the `Last-Event-ID` header of a
- * reconnect ("" when the server sent none).
- * @param stream {Stream} the stream
- * @return {string} the last event ID
- */
-export func lastEventId(stream as Stream) as string {
-    return $stream.lastId;
 }
 
 /**
@@ -534,13 +530,15 @@ export func parse(text as string) as list of Event {
 
 /**
  * Write one event in the event-stream format, ending with the blank line that
- * dispatches it: `event:` when set, `id:` when set, `retry:` when positive,
- * then one `data:` line per line of `data` (split at CR, LF and CRLF).
+ * dispatches it: `event:` when set, `id:` when set, `retry:` when `retryMs` is
+ * positive, then one `data:` line per line of `data` (split at CR, LF and
+ * CRLF).
  * @param event {Event} the event
  * @return {string} the event's lines
- * @throws {SseError} kind "sse" for CR or LF in the type or id, NUL in the id, or a negative retry
+ * @throws {SseError} kind "sse" for CR or LF in the type or id, NUL in the id, or a
+ *   negative retryMs
  * @example
- * sse.format(sse.Event{event: "update", data: "a\nb", id: "7", retry: 0});
+ * sse.format(sse.Event{event: "update", data: "a\nb", id: "7", retryMs: 0});
  * # "event: update\nid: 7\ndata: a\ndata: b\n\n"
  */
 export func format(event as Event) as string {
@@ -550,8 +548,8 @@ export func format(event as Event) as string {
     if (regex.matches('[\r\n\x00]', $event.id)) {
         fail("event id holds a line break or NUL");
     }
-    if ($event.retry < 0) {
-        fail("retry must be >= 0, got {$event.retry}");
+    if ($event.retryMs < 0) {
+        fail("retryMs must be >= 0, got {$event.retryMs}");
     }
     def out as list of string init [];
     if ($event.event != "") {
@@ -560,8 +558,8 @@ export func format(event as Event) as string {
     if ($event.id != "") {
         $out[] = "id: " + $event.id + "\n";
     }
-    if ($event.retry > 0) {
-        $out[] = "retry: {$event.retry}\n";
+    if ($event.retryMs > 0) {
+        $out[] = "retry: {$event.retryMs}\n";
     }
     def data as string init strings.replace(strings.replace($event.data, "\r\n", "\n"), "\r", "\n");
     for (def line in strings.split($data, "\n")) {

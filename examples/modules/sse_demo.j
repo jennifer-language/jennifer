@@ -64,7 +64,7 @@ while (true) {
     }
     io.printf("event %s, id %s, data %s\n", $r.event.event, $r.event.id, $r.event.data);
 }
-io.printf("last event id: %s (send it as Last-Event-ID to resume)\n", sse.lastEventId($s));
+io.printf("last event id: %s (send it as Last-Event-ID to resume)\n", $s.lastId);
 task.wait($server);
 net.close($listener);
 
@@ -73,7 +73,7 @@ def text as string init sse.format(sse.Event{
     event: "update",
     data: "line 1\nline 2",
     id: "9",
-    retry: 0
+    retryMs: 0
 });
 io.printf("%s", $text);
 for (def e in sse.parse($text + "data: plain\n\n")) {
