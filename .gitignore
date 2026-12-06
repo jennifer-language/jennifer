@@ -13,3 +13,6 @@
 /docs/api/
 /docs/technical/coverage.md
 /book-output/
+
+# Python bytecode from the editor tooling (editors/pygments/check.py, golden.py).
+__pycache__/
