@@ -38,13 +38,15 @@ const maxVarintLen = 10
 const fieldNodes = 2
 
 // maxFields is the per-decode field-count budget (1M on the default build,
-// 128K on jennifer-tiny): the node budget over fieldNodes. Every field costs
+// 128K on jennifer-tiny): the node budget over fieldNodes. decodeWith's
+// maxFields lowers it for one call. Every field costs
 // at least two input bytes, so the input size bounds the work too, and the
 // budget bounds the Field list it builds.
 var maxFields = limits.MaxDecodedNodes / fieldNodes
 
 // maxPackedValues caps the values one asPacked returns: each is a single
-// list element, one node.
+// list element, one node. It has no option: every value takes at least one
+// byte of the field's data, so a caller bounds the count by len(field.data).
 var maxPackedValues = limits.MaxDecodedNodes
 
 // field is one decoded or to-be-encoded record: value holds a varint or the
@@ -160,20 +162,20 @@ func unzigzag(u uint64) int64 { return int64(u>>1) ^ -int64(u&1) }
 // allocated once at its final size: growing it by append would allocate
 // several times the list's own size on a large input.
 func decodeMessage(b []byte) ([]field, *wireError) {
-	n, err := walkMessage(b, nil)
+	n, err := walkMessage(b, maxFields, nil)
 	if err != nil {
 		return nil, err
 	}
 	out := make([]field, 0, n)
-	walkMessage(b, func(f field) { out = append(out, f) })
+	walkMessage(b, maxFields, func(f field) { out = append(out, f) })
 	return out, nil
 }
 
-// walkMessage checks every field of b and returns how many there are. With a
-// non-nil emit it also hands each field to emit, its payload copied out; a
-// second walk of input a first one accepted cannot fail. With a nil emit it
-// allocates nothing.
-func walkMessage(b []byte, emit func(field)) (int, *wireError) {
+// walkMessage checks every field of b and returns how many there are; more
+// than budget fields is a "limit" error. With a non-nil emit it also hands
+// each field to emit, its payload copied out; a second walk of input a first
+// one accepted cannot fail. With a nil emit it allocates nothing.
+func walkMessage(b []byte, budget int, emit func(field)) (int, *wireError) {
 	count := 0
 	off := 0
 	for off < len(b) {
@@ -190,8 +192,8 @@ func walkMessage(b []byte, emit func(field)) (int, *wireError) {
 		if num > maxFieldNumber {
 			return 0, malformed(start, "field number %d at offset %d is above %d", num, start, maxFieldNumber)
 		}
-		if count >= maxFields {
-			return 0, &wireError{kind: "limit", msg: fmt.Sprintf("more than %d fields (offset %d)", maxFields, start), offset: start}
+		if count >= budget {
+			return 0, &wireError{kind: "limit", msg: fmt.Sprintf("more than %d fields (offset %d)", budget, start), offset: start}
 		}
 		f := field{number: int64(num), wire: wt}
 		off = next

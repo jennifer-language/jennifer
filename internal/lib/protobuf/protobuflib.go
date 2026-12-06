@@ -64,7 +64,13 @@ func Install(in runtime.Registry) {
 		{Name: "offset", Type: intType},
 	})
 
+	// decodeWith's options: maxFields lowers the field budget (0 keeps it).
+	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []parser.StructField{
+		{Name: "maxFields", Type: intType},
+	})
+
 	in.RegisterNamespacedOwned(LibraryName, "decode", decodeFn)
+	in.RegisterNamespacedOwned(LibraryName, "decodeWith", decodeWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "encode", encodeFn)
 	in.RegisterNamespaced(LibraryName, "find", findFn)
 	in.RegisterNamespaced(LibraryName, "first", firstFn)
@@ -261,15 +267,64 @@ func decodeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	// Checked and counted first, then built straight into the result list:
-	// no intermediate []field.
-	n, werr := walkMessage(b, nil)
+	return decodeFields(ctx, fn, b, maxFields)
+}
+
+// decodeWithFn is `protobuf.decodeWith(bytes, protobuf.DecodeOptions)`:
+// decode under a lower field budget than decode's.
+func decodeWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "protobuf.decodeWith"
+	if err := arity(fn, args, 2, "bytes, protobuf.DecodeOptions"); err != nil {
+		return runtime.Null(), err
+	}
+	b, err := takeBytes(fn, args, 0, "argument 1")
+	if err != nil {
+		return runtime.Null(), err
+	}
+	budget, err := readDecodeOptions(fn, args[1])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return decodeFields(ctx, fn, b, budget)
+}
+
+// readDecodeOptions reads a protobuf.DecodeOptions over the default field
+// budget. It only lowers the budget: 0 keeps the default, a value above it or
+// a negative one is an error ("runtime") naming the allowed range.
+func readDecodeOptions(fn string, o Value) (int, error) {
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "DecodeOptions" {
+		return 0, fmt.Errorf("%s: argument 2 must be a protobuf.DecodeOptions, got %s", fn, o.Kind)
+	}
+	budget := maxFields
+	for _, f := range o.Fields() {
+		if f.Name != "maxFields" {
+			continue
+		}
+		if f.Value.Kind != runtime.KindInt {
+			return 0, fmt.Errorf("%s: maxFields must be int, got %s", fn, f.Value.Kind)
+		}
+		v := f.Value.Int()
+		if v < 0 || v > int64(maxFields) {
+			return 0, fmt.Errorf("%s: maxFields must be 0 (the default) to %d, got %d", fn, maxFields, v)
+		}
+		if v > 0 {
+			budget = int(v)
+		}
+	}
+	return budget, nil
+}
+
+// decodeFields decodes one message level under a field budget. The input is
+// checked and counted first, then built straight into the result list: no
+// intermediate []field.
+func decodeFields(ctx runtime.BuiltinCtx, fn string, b []byte, budget int) (Value, error) {
+	n, werr := walkMessage(b, budget, nil)
 	if werr != nil {
 		return runtime.Null(), throwWire(ctx, fn, werr)
 	}
 	out := make([]Value, 0, n)
 	t := runtime.InternIdentity(LibraryName, "", "Field", "")
-	walkMessage(b, func(f field) { out = append(out, makeFieldOf(t, f)) })
+	walkMessage(b, budget, func(f field) { out = append(out, makeFieldOf(t, f)) })
 	return runtime.ListVal(fieldType, out), nil
 }
 
@@ -607,14 +662,14 @@ func writeScalar(fn, kind string, s scalar, v Value) (uint64, string) {
 // offset in the field's data.
 func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.asPacked"
-	if err := arity(fn, args, 2, "protobuf.Field, kind"); err != nil {
+	if err := arity(fn, args, 2, "kind, protobuf.Field"); err != nil {
 		return runtime.Null(), err
 	}
-	f, err := takeField(fn, args[0])
+	kind, s, err := takeScalar(fn, args, 0)
 	if err != nil {
 		return runtime.Null(), err
 	}
-	kind, s, err := takeScalar(fn, args, 1)
+	f, err := takeField(fn, args[1])
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -862,14 +917,14 @@ func messageFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 
 func packedFieldFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "protobuf.packedField"
-	if err := arity(fn, args, 3, "number, kind, list"); err != nil {
+	if err := arity(fn, args, 3, "kind, number, list"); err != nil {
 		return runtime.Null(), err
 	}
-	n, err := takeNumber(fn, args, 0)
+	kind, s, err := takeScalar(fn, args, 0)
 	if err != nil {
 		return runtime.Null(), err
 	}
-	kind, s, err := takeScalar(fn, args, 1)
+	n, err := takeNumber(fn, args, 1)
 	if err != nil {
 		return runtime.Null(), err
 	}

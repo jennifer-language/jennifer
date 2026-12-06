@@ -57,10 +57,10 @@ io.printf("%s\n", hex(protobuf.encode([protobuf.fixed32Field(12, -2), protobuf.f
 io.printf("%s\n", hex(protobuf.encode([protobuf.floatField(8, 1.5), protobuf.doubleField(9, -2.25)])));
 io.printf("%s\n", hex(protobuf.encode([protobuf.boolField(7, true), protobuf.stringField(14, "héllo")])));
 io.printf("%s\n", hex(protobuf.encode([protobuf.messageField(16, [protobuf.stringField(1, "x"), protobuf.varintField(2, 7)])])));
-io.printf("%s\n", hex(protobuf.encode([protobuf.packedField(17, "int32", [3, 270, 86942, -1])])));
-io.printf("%s\n", hex(protobuf.encode([protobuf.packedField(19, "sint64", [-1, 1, -64])])));
-io.printf("%s\n", hex(protobuf.encode([protobuf.packedField(20, "double", [1.0, -0.5])])));
-io.printf("%s\n", hex(protobuf.encode([protobuf.packedField(22, "bool", [true, false, true])])));
+io.printf("%s\n", hex(protobuf.encode([protobuf.packedField("int32", 17, [3, 270, 86942, -1])])));
+io.printf("%s\n", hex(protobuf.encode([protobuf.packedField("sint64", 19, [-1, 1, -64])])));
+io.printf("%s\n", hex(protobuf.encode([protobuf.packedField("double", 20, [1.0, -0.5])])));
+io.printf("%s\n", hex(protobuf.encode([protobuf.packedField("bool", 22, [true, false, true])])));
 
 def fs as list of protobuf.Field init protobuf.decode(unhex("28ffffffff0f" + "3801" + "450000c03f" + "4900000000000002c0" + "65feffffff" + "69fdffffffffffffff" + "720668c3a96c6c6f" + "20ffffffffffffffff7f"));
 io.printf("%d %t %v %v %d %d %s %d\n",
@@ -69,10 +69,10 @@ io.printf("%d %t %v %v %d %d %s %d\n",
 io.printf("%s %d %d\n", $fs[0].wire, $fs[0].number, $fs[0].value);
 
 def p as protobuf.Field init protobuf.first(protobuf.decode(unhex("8a0110038e029ea705ffffffffffffffffff01")), 17);
-io.printf("%v\n", protobuf.asPacked($p, "int32"));
-io.printf("%v\n", protobuf.asPacked(protobuf.varintField(18, 5), "int32"));
-io.printf("%v\n", protobuf.asPacked(protobuf.decode(unhex("b20103010001"))[0], "bool"));
-io.printf("%v\n", protobuf.asPacked(protobuf.decode(unhex("aa010801000000ffffffff"))[0], "fixed32"));
+io.printf("%v\n", protobuf.asPacked("int32", $p));
+io.printf("%v\n", protobuf.asPacked("int32", protobuf.varintField(18, 5)));
+io.printf("%v\n", protobuf.asPacked("bool", protobuf.decode(unhex("b20103010001"))[0]));
+io.printf("%v\n", protobuf.asPacked("fixed32", protobuf.decode(unhex("aa010801000000ffffffff"))[0]));
 
 def inner as list of protobuf.Field init protobuf.decode(protobuf.first(protobuf.decode(unhex("8201050a01781007")), 16).data);
 io.printf("%s %d\n", protobuf.asString($inner[0]), $inner[1].value);
@@ -171,19 +171,19 @@ try {
     io.printf("first: %s %s\n", $e.kind, $e.message);
 }
 try {
-    protobuf.asPacked(protobuf.bytesField(1, unhex("0000c0")), "float");
+    protobuf.asPacked("float", protobuf.bytesField(1, unhex("0000c0")));
 } catch (e) {
     def pe as protobuf.ProtobufError init $e;
     io.printf("packed: %s %d %s\n", $pe.kind, $pe.offset, $pe.message);
 }
 try {
-    protobuf.asPacked(protobuf.bytesField(1, unhex("8080808010")), "int32");
+    protobuf.asPacked("int32", protobuf.bytesField(1, unhex("8080808010")));
 } catch (e) {
     def pe as protobuf.ProtobufError init $e;
     io.printf("int32: %s %d %s\n", $pe.kind, $pe.offset, $pe.message);
 }
 try {
-    protobuf.asPacked(protobuf.bytesField(1, unhex("ffffffffffffffffff01")), "uint64");
+    protobuf.asPacked("uint64", protobuf.bytesField(1, unhex("ffffffffffffffffff01")));
 } catch (e) {
     io.printf("uint64: %s\n", $e.kind);
 }
@@ -204,7 +204,7 @@ try {
     io.printf("misuse: %s %s\n", $e.kind, $e.message);
 }
 try {
-    protobuf.packedField(1, "uint32", [-1]);
+    protobuf.packedField("uint32", 1, [-1]);
 } catch (e) {
     io.printf("misuse: %s %s\n", $e.kind, $e.message);
 }
@@ -245,7 +245,7 @@ try {
     io.printf("%s %s\n", $err.kind, $err.message);
 }
 try {
-    protobuf.asPacked(protobuf.bytesField(1, unhex("010203")), "int32");
+    protobuf.asPacked("int32", protobuf.bytesField(1, unhex("010203")));
 } catch (e) {
     io.printf("%s\n", $e.kind);
 }
@@ -325,10 +325,12 @@ func TestFieldCostsTwoNodes(t *testing.T) {
 func TestOwnedResults(t *testing.T) {
 	msg := runtime.BytesVal(unhexMust("0a0361626308960112020102"))
 	ownedtest.Check(t, "decode", ownedtest.Func(t, decodeFn, msg), msg)
+	opts := runtime.NamespacedStructVal(LibraryName, "DecodeOptions", []runtime.StructField{{Name: "maxFields", Value: runtime.IntVal(0)}})
+	ownedtest.Check(t, "decodeWith", ownedtest.Func(t, decodeWithFn, msg, opts), msg)
 	fields := ownedtest.Call(t, decodeFn, msg)
 	ownedtest.Check(t, "encode", ownedtest.Func(t, encodeFn, fields), fields)
 	packed := fields.List()[2]
-	ownedtest.Check(t, "asPacked", ownedtest.Func(t, asPackedFn, packed, runtime.StringVal("int32")), packed)
+	ownedtest.Check(t, "asPacked", ownedtest.Func(t, asPackedFn, runtime.StringVal("int32"), packed), packed)
 	n := runtime.IntVal(3)
 	s := runtime.StringVal("hello")
 	ownedtest.Check(t, "stringField", ownedtest.Func(t, stringFieldFn, n, s), s)
@@ -336,9 +338,42 @@ func TestOwnedResults(t *testing.T) {
 	ownedtest.Check(t, "bytesField", ownedtest.Func(t, bytesFieldFn, n, b), b)
 	ownedtest.Check(t, "messageField", ownedtest.Func(t, messageFieldFn, n, fields), fields)
 	ints := runtime.ListVal(intType, []runtime.Value{runtime.IntVal(1), runtime.IntVal(-2)})
-	ownedtest.Check(t, "packedField", ownedtest.Func(t, packedFieldFn, n, runtime.StringVal("sint32"), ints), ints)
+	ownedtest.Check(t, "packedField", ownedtest.Func(t, packedFieldFn, runtime.StringVal("sint32"), n, ints), ints)
 	ownedtest.Check(t, "varintBytes", ownedtest.Func(t, varintBytesFn, runtime.IntVal(300)))
 	stream := runtime.BytesVal(unhexMust("03616263"))
 	ownedtest.Check(t, "readDelimited", ownedtest.Func(t, readDelimitedFn, stream, runtime.IntVal(0)), stream)
 	ownedtest.Check(t, "delimited", ownedtest.Func(t, delimitedFn, b), b)
+}
+
+// TestDecodeWith: maxFields lowers the field budget for one call ("limit"
+// when reached); 0 keeps the default; a negative value or one above the
+// default is misuse ("runtime"). decode is decodeWith with zero options.
+func TestDecodeWith(t *testing.T) {
+	out := runProg(t, prelude+`
+def msg as bytes init unhex("080108020803");
+io.printf("%d\n", len(protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 3})));
+io.printf("%d\n", len(protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 0})));
+try {
+    protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: 2});
+} catch (e) {
+    def err as Error init $e;
+    io.printf("%s %s\n", $err.kind, $err.message);
+}
+for (def n in [-1, 2000000000]) {
+    try {
+        protobuf.decodeWith($msg, protobuf.DecodeOptions{maxFields: $n});
+    } catch (e) {
+        def err as Error init $e;
+        io.printf("%s %s\n", $err.kind, $err.message);
+    }
+}
+`)
+	max := strconv.Itoa(maxFields)
+	want := "3\n3\n" +
+		"limit protobuf.decodeWith: more than 2 fields (offset 4)\n" +
+		"runtime protobuf.decodeWith: maxFields must be 0 (the default) to " + max + ", got -1\n" +
+		"runtime protobuf.decodeWith: maxFields must be 0 (the default) to " + max + ", got 2000000000\n"
+	if out != want {
+		t.Errorf("got:\n%s\nwant:\n%s", out, want)
+	}
 }

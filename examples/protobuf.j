@@ -21,7 +21,7 @@ def wire as bytes init protobuf.encode([
     protobuf.stringField(1, "triangle"),
     protobuf.messageField(2, [protobuf.sintField(1, 0), protobuf.sintField(2, 0)]),
     protobuf.messageField(2, [protobuf.sintField(1, 4), protobuf.sintField(2, -3)]),
-    protobuf.packedField(3, "int32", [7, -1]),
+    protobuf.packedField("int32", 3, [7, -1]),
     protobuf.boolField(4, true)
 ]);
 io.printf("wire:   %s\n", encoding.toText("hex", $wire));
@@ -33,7 +33,7 @@ for (def p in protobuf.find($shape, 2)) {
     def point as list of protobuf.Field init protobuf.decode($p.data);
     io.printf("point:  %d, %d\n", protobuf.asSint($point[0]), protobuf.asSint($point[1]));
 }
-io.printf("tags:   %v\n", protobuf.asPacked(protobuf.first($shape, 3), "int32"));
+io.printf("tags:   %v\n", protobuf.asPacked("int32", protobuf.first($shape, 3)));
 io.printf("closed: %t\n", protobuf.asBool(protobuf.first($shape, 4)));
 io.printf("same:   %t\n", protobuf.decode(protobuf.encode($shape)) == $shape);
 
