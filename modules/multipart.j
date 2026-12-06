@@ -9,7 +9,7 @@
  * `parse` takes a `Content-Type` header and a body and returns the parts.
  * Bodies are `bytes`, so binary file content round-trips intact. For a large
  * upload, `buildParts` returns the body as pieces with `fileFrom` files left
- * on disk, for `http.requestFromParts` to send a piece at a time.
+ * on disk, for `http.sendParts` to send a piece at a time.
  *
  * Pairs with `web` / `httpd` for handling uploads and with `http` for sending
  * them. `parse` runs in Go (`encoding.parseMultipart`); runs on both binaries.
@@ -58,7 +58,7 @@ export def struct Built {
 };
 
 /**
- * One piece of a request body for `http.requestFromParts`: in-memory `data`,
+ * One piece of a request body for `http.sendParts`: in-memory `data`,
  * or the file at `path`, which `http` reads and sends a piece at a time.
  * @field data {bytes} the bytes to send (empty for a file piece)
  * @field path {string} the file to send ("" for a data piece)
@@ -71,7 +71,7 @@ export def struct BodyPart {
 /**
  * A form body as pieces (`buildParts`), plus the matching Content-Type.
  * @field contentType {string} the `multipart/form-data; boundary=...` value
- * @field parts {list of BodyPart} the body pieces, for `http.requestFromParts`
+ * @field parts {list of BodyPart} the body pieces, for `http.sendParts`
  */
 export def struct Streamed {
     contentType as string,
@@ -120,7 +120,7 @@ export func file(name as string, filename as string, contentType as string, data
 
 /**
  * A file part whose content stays on disk: `buildParts` lists it as a file
- * piece, which `http.requestFromParts` sends a piece at a time. `build` and
+ * piece, which `http.sendParts` sends a piece at a time. `build` and
  * `buildBoundary` refuse it.
  * @param name {string} the field name
  * @param filename {string} the file name sent in the part header
@@ -272,7 +272,7 @@ export func build(parts as list of Part) as Built {
 }
 
 /**
- * Build a form body as pieces for `http.requestFromParts`, with a fresh random
+ * Build a form body as pieces for `http.sendParts`, with a fresh random
  * boundary: the part headers and in-memory data become data pieces (adjacent
  * ones merged), and each `fileFrom` part a file piece, so a file is never read
  * into memory. A file's content is not searched for the boundary; the random
@@ -285,7 +285,7 @@ export func build(parts as list of Part) as Built {
  *     multipart.field("purpose", "upload"),
  *     multipart.fileFrom("file", "big.bin", "application/octet-stream", "/data/big.bin")
  * ]);
- * # http.requestFromParts("POST", $url, {"Content-Type": $form.contentType}, $form.parts, $o)
+ * # http.sendParts("POST", $url, {"Content-Type": $form.contentType}, $form.parts, $o)
  */
 export func buildParts(parts as list of Part) as Streamed {
     def boundary as string init generateBoundary();

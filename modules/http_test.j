@@ -2005,7 +2005,7 @@ func echoed(parts as list of multipart.BodyPart, headers as map of string to str
         net.close($c);
         return [bytesToStr($raw, 0, $hend)];
     };
-    def r as Response init requestFromParts(
+    def r as Response init sendParts(
         "PUT",
         "http://" + $addr + "/u",
         $headers,
@@ -2017,7 +2017,7 @@ func echoed(parts as list of multipart.BodyPart, headers as map of string to str
 }
 
 # A file goes out whole with its size as Content-Length, no chunked encoding.
-func testRequestFromFile() {
+func testSendFile() {
     def text as string init strings.replicate("0123456789abcdef", 200000) + "end";
     def p as string init scratchFile(encoding.encode("utf-8", $text));
     defer fs.remove($p);
@@ -2026,12 +2026,7 @@ func testRequestFromFile() {
     def server as task of list of string init spawn {
         return serveSeq($listener, [""]);
     };
-    def r as Response init requestFromFile(
-        "PUT",
-        "http://" + $addr + "/f",
-        {},
-        $p,
-        defaultOptions());
+    def r as Response init sendFile("PUT", "http://" + $addr + "/f", {}, $p, defaultOptions());
     task.wait($server);
     net.close($listener);
     testing.assertEqual($r.status, 200);
@@ -2039,7 +2034,7 @@ func testRequestFromFile() {
 }
 
 # Data and file pieces go out in order; Content-Length is their sum.
-func testRequestFromParts() {
+func testSendParts() {
     def p as string init scratchFile(encoding.encode("utf-8", "FILE"));
     defer fs.remove($p);
     def none as bytes;
@@ -2055,7 +2050,7 @@ func testRequestFromParts() {
 }
 
 # multipart.buildParts' pieces make a form body multipart.parse reads back.
-func testRequestFromPartsMultipart() {
+func testSendPartsMultipart() {
     def p as string init scratchFile(encoding.encode("utf-8", "file body\r\nline 2"));
     defer fs.remove($p);
     def form as multipart.Streamed init multipart.buildParts([
@@ -2075,11 +2070,11 @@ func testRequestFromPartsMultipart() {
 }
 
 func fromDirectory() {
-    requestFromFile("PUT", "http://127.0.0.1:1/", {}, os.tempDir(), defaultOptions());
+    sendFile("PUT", "http://127.0.0.1:1/", {}, os.tempDir(), defaultOptions());
 }
 
 func fromMissing() {
-    requestFromFile(
+    sendFile(
         "PUT",
         "http://127.0.0.1:1/",
         {},
@@ -2091,18 +2086,18 @@ func fromBoth() {
     def parts as list of multipart.BodyPart init [
         multipart.BodyPart{data: encoding.encode("utf-8", "x"), path: os.tempDir()}
     ];
-    requestFromParts("PUT", "http://127.0.0.1:1/", {}, $parts, defaultOptions());
+    sendParts("PUT", "http://127.0.0.1:1/", {}, $parts, defaultOptions());
 }
 
 func fromFileWithRetries() {
     def o as Options;
     $o.maxRetries = 2;
-    requestFromFile("PUT", "http://127.0.0.1:1/", {}, "/dev/null", $o);
+    sendFile("PUT", "http://127.0.0.1:1/", {}, "/dev/null", $o);
 }
 
 # Only a regular file is sent (checked before connecting: port 1 is never
 # dialled); a part sets data or path, not both; no retries.
-func testRequestFromFileRefusals() {
+func testSendFileRefusals() {
     testing.assertThrows("fromDirectory", "http");
     testing.assertThrows("fromMissing", "http");
     testing.assertThrows("fromBoth", "http");
@@ -2113,7 +2108,7 @@ func testRequestFromFileRefusals() {
     defer fs.remove($fifo);
     def kind as string init "";
     try {
-        requestFromFile("PUT", "http://127.0.0.1:1/", {}, $fifo, defaultOptions());
+        sendFile("PUT", "http://127.0.0.1:1/", {}, $fifo, defaultOptions());
     } catch (e) {
         $kind = $e.kind;
     }
@@ -2152,7 +2147,7 @@ func changedRun(grow as bool) {
     };
     def got as string init "no error";
     try {
-        requestFromFile("PUT", "http://" + $addr + "/", {}, $p, defaultOptions());
+        sendFile("PUT", "http://" + $addr + "/", {}, $p, defaultOptions());
     } catch (e) {
         $got = $e.kind + ": " + $e.message;
     }
@@ -2162,7 +2157,7 @@ func changedRun(grow as bool) {
 }
 
 # A file that grows or shrinks while it is sent is an error.
-func testRequestFromFileChangedSize() {
+func testSendFileChangedSize() {
     testing.assertTrue(strings.startsWith(changedRun(true), "http: http: file changed size"));
     testing.assertTrue(strings.startsWith(changedRun(false), "http: http: file changed size"));
 }
@@ -2188,6 +2183,40 @@ func testStreamPieceBytes() {
     task.wait($server);
     net.close($listener);
     testing.assertEqual($pieces, ["0123", "4567", "89"]);
+}
+
+# A pieceBytes outside 0 to 65536 is refused, not clamped to 64 KiB, before
+# anything is read: the stream is still usable once it is fixed.
+func testStreamPieceBytesOutOfRange() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    def server as task of bytes init spawn {
+        return serveFrames($listener, [CHUNKED_HEAD + "2\r\nok\r\n0\r\n\r\n"], 0);
+    };
+    def o as Options init defaultOptions();
+    $o.timeoutMs = 2000; # a read that should not happen fails, not hangs
+    def s as Stream init openStream("GET", "http://" + $addr + "/", {}, "", $o);
+    for (def bad in [-1, 65537]) {
+        $s.pieceBytes = $bad;
+        def kind as string init "";
+        try {
+            readStream($s);
+        } catch (e) {
+            $kind = $e.kind;
+            testing.assertContains($e.message, "pieceBytes must be 0 to 65536");
+        }
+        testing.assertEqual($kind, "http");
+    }
+    $s.pieceBytes = 65536;
+    def r as StreamRead init readStream($s);
+    testing.assertEqual(encoding.decode("utf-8", $r.data), "ok");
+    $s = $r.stream;
+    while (not $r.done) {
+        $r = readStream($s);
+        $s = $r.stream;
+    }
+    task.wait($server);
+    net.close($listener);
 }
 
 # ---- W-1: a failed write retires the session socket ----

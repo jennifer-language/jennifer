@@ -17,7 +17,7 @@
  * decoded as UTF-8 (a binary body raises an error; use `sendBytes` /
  * `getBytes` for that). Chunked and Content-Length framing are both handled.
  * `openStream` / `readStream` read a body as it arrives (the `sse` module
- * builds on them); `requestFromFile` / `requestFromParts` send a body from
+ * builds on them); `sendFile` / `sendParts` send a body from
  * disk a piece at a time.
  * @module http
  * @example
@@ -2526,7 +2526,7 @@ def const CR as bytes init encoding.encode("utf-8", "\r");
  * @field limit {int} the body cap in bytes, -1 for none (internal)
  * @field timeoutMs {int} the idle timeout per read, 0 for none (internal)
  * @field done {bool} whether the body is complete and the connection closed
- * @field pieceBytes {int} the most one `readStream` returns, capped at 64 KiB (0 = 64 KiB); a caller may set it
+ * @field pieceBytes {int} the most one `readStream` returns, 1 to 65536 (0 = 64 KiB; outside, `readStream` throws "http"); a caller may set it
  */
 export def struct Stream {
     status as int,
@@ -2661,10 +2661,10 @@ func finishStream(stream as Stream) {
     return StreamRead{data: $s.pending, done: true, stream: $s};
 }
 
-# pieceOf is the most one readStream returns: the stream's pieceBytes within
-# 1 to STREAM_PIECE_BYTES, 0 (or anything outside) meaning STREAM_PIECE_BYTES.
+# pieceOf is the most one readStream returns: the stream's pieceBytes (1 to
+# STREAM_PIECE_BYTES, which readStream has checked), 0 meaning STREAM_PIECE_BYTES.
 func pieceOf(s as Stream) {
-    if ($s.pieceBytes > 0 and $s.pieceBytes < STREAM_PIECE_BYTES) {
+    if ($s.pieceBytes > 0) {
         return $s.pieceBytes;
     }
     return STREAM_PIECE_BYTES;
@@ -2815,14 +2815,23 @@ func consumed(stream as Stream, n as int) {
 /**
  * Read the next piece of a stream's body: one chunk under chunked framing (a
  * chunk over 64 KiB in pieces of at most 64 KiB), otherwise what has arrived,
- * up to 64 KiB. Returns `done` (and empty `data`) once the body is complete,
- * and closes the connection then. Reassign the stream: `$s = $r.stream;`.
- * After an error the connection is closed and the stream is unusable.
+ * up to 64 KiB (`Stream.pieceBytes` lowers that bound). Returns `done` (and
+ * empty `data`) once the body is complete, and closes the connection then.
+ * Reassign the stream: `$s = $r.stream;`. After an error the connection is
+ * closed and the stream is unusable, except for a `pieceBytes` outside 0 to
+ * 65536: refused before reading, kind "http", the stream left as it was.
  * @param stream {Stream} the stream (from `openStream` or the last `StreamRead`)
  * @return {StreamRead} the data, whether the body is done, and the stream to read on from
- * @throws {Error} kind "timeout" past the idle timeout, "closed" when the server closes mid body or the stream was closed, "limit" past the body cap or a chunk line cap, "http" for malformed chunked framing, or a `net.NetError` (kind "net")
+ * @throws {Error} kind "timeout" past the idle timeout, "closed" when the server closes mid body or the stream was closed, "limit" past the body cap or a chunk line cap, "http" for malformed chunked framing or a `pieceBytes` outside 0 to 65536, or a `net.NetError` (kind "net")
  */
 export func readStream(stream as Stream) as StreamRead {
+    if ($stream.pieceBytes < 0 or $stream.pieceBytes > STREAM_PIECE_BYTES) {
+        throw Error{
+            kind: "http",
+            message: "http: readStream: Stream.pieceBytes must be 0 to 65536 " +
+                "(0 = 64 KiB), got {$stream.pieceBytes}"
+        };
+    }
     try {
         return streamStep($stream);
     } catch (e) {
@@ -2874,10 +2883,10 @@ func partSizes(parts as list of multipart.BodyPart) {
     return $sizes;
 }
 
-# sendFile writes the `size` bytes of the file at `path` to conn, a piece at a
+# writeFileBody writes the `size` bytes of the file at `path` to conn, a piece at a
 # time. A file that ends early, or holds more than `size` bytes at the end,
 # changed size while sent: an error, the request incomplete or not trusted.
-func sendFile(conn as net.Conn, path as string, size as int, timeoutMs as int) {
+func writeFileBody(conn as net.Conn, path as string, size as int, timeoutMs as int) {
     def f as fs.File init fs.open($path, "read");
     defer fs.close($f);
     def sent as int init 0;
@@ -2908,7 +2917,7 @@ func sendFile(conn as net.Conn, path as string, size as int, timeoutMs as int) {
  * @return {Response} the response
  * @throws {Error} as `send`; kind "http" also for a path that is not a regular file, a file that changed size while sent, or a positive maxRedirects or maxRetries
  */
-export func requestFromFile(
+export func sendFile(
     method as string,
     url as string,
     headers as map of string to string,
@@ -2916,12 +2925,12 @@ export func requestFromFile(
     options as Options) as Response {
     def none as bytes;
     def parts as list of multipart.BodyPart init [multipart.BodyPart{data: $none, path: $path}];
-    return requestFromParts($method, $url, $headers, $parts, $options);
+    return sendParts($method, $url, $headers, $parts, $options);
 }
 
 /**
  * Send a request whose body is a list of pieces, each in-memory `data` or the
- * file at `path` (read and written a piece at a time, as `requestFromFile`).
+ * file at `path` (read and written a piece at a time, as `sendFile`).
  * `Content-Length` is the sum of the sizes. `multipart.buildParts` builds such
  * a list for a `multipart/form-data` upload. Redirects are not followed and
  * nothing is retried.
@@ -2931,22 +2940,22 @@ export func requestFromFile(
  * @param parts {list of multipart.BodyPart} the body pieces, in order
  * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
  * @return {Response} the response
- * @throws {Error} as `requestFromFile`; kind "http" also for a part that sets both data and path
+ * @throws {Error} as `sendFile`; kind "http" also for a part that sets both data and path
  * @example
  * def form as multipart.Streamed init multipart.buildParts([
  *     multipart.field("purpose", "upload"),
  *     multipart.fileFrom("file", "big.bin", "application/octet-stream", "/data/big.bin")
  * ]);
- * def r as http.Response init http.requestFromParts("POST", $url,
+ * def r as http.Response init http.sendParts("POST", $url,
  *     {"Content-Type": $form.contentType}, $form.parts, http.defaultOptions());
  */
-export func requestFromParts(
+export func sendParts(
     method as string,
     url as string,
     headers as map of string to string,
     parts as list of multipart.BodyPart,
     options as Options) as Response {
-    def lim as Limits init singleLimits($options, "requestFromParts");
+    def lim as Limits init singleLimits($options, "sendParts");
     def u as Url init parseUrl($url);
     def sizes as list of int init partSizes($parts);
     def total as int init 0;
@@ -2961,7 +2970,7 @@ export func requestFromParts(
         if ($parts[$i].path == "") {
             writeIdle($conn, $parts[$i].data, $lim.timeoutMs);
         } else {
-            sendFile($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
+            writeFileBody($conn, $parts[$i].path, $sizes[$i], $lim.timeoutMs);
         }
     }
     return textOf(responseOf(readReply($conn, $lim.timeoutMs, $lim.limit, $method)));
