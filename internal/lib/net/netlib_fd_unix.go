@@ -510,7 +510,7 @@ func inheritedFdFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), fmt.Errorf("%s: descriptor %d (n %d) is not open: %v", fnName, fd, n, err)
 	}
 	if len(fds) >= maxNetHandles {
-		return runtime.Null(), limits.Capf("%s: too many open descriptors (limit %d); each net.Fd needs a matching net.closeFd", fnName, maxNetHandles)
+		return runtime.Null(), limits.Capf("%s: too many open descriptors (limit %d); each net.Fd needs a matching net.close", fnName, maxNetHandles)
 	}
 	unix.CloseOnExec(fd)
 	inherited[fd] = true

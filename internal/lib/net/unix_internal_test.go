@@ -351,9 +351,14 @@ func TestFdPassingRoundTrip(t *testing.T) {
 	call(t, closeFn, l2)
 	call(t, closeFn, l)
 
+	// net.close takes a net.Fd too: a second close does nothing, a later
+	// use throws "closed".
 	for _, v := range []Value{fileFd, pipeFd, lisFd} {
-		call(t, closeFdFn, v)
-		call(t, closeFdFn, v) // a second close does nothing
+		call(t, closeFn, v)
+		call(t, closeFn, v)
+		if _, err := fdToFileFn(noCtx, []Value{v, sv("read")}); !errHas(err, "is not open") || !isClosedKind(err) {
+			t.Errorf("using a closed net.Fd: %v, want kind closed", err)
+		}
 	}
 	call(t, closeFn, client)
 	call(t, closeFn, server)
@@ -395,7 +400,7 @@ func TestFdPassedListenerAccepts(t *testing.T) {
 	if _, err := os.Lstat(path); err != nil {
 		t.Errorf("closing an adopted listener removed the socket file: %v", err)
 	}
-	call(t, closeFdFn, lisFd)
+	call(t, closeFn, lisFd)
 }
 
 func fdListOf(vs ...Value) Value {
@@ -805,4 +810,10 @@ func TestReadWithFdsEOF(t *testing.T) {
 			t.Errorf("read %d after the peer closed: %d fds, want none", i, n)
 		}
 	}
+}
+
+// isClosedKind reports whether err carries the generic kind "closed".
+func isClosedKind(err error) bool {
+	var re *runtime.RuntimeError
+	return errors.As(err, &re) && re.Kind == "closed"
 }

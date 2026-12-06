@@ -152,7 +152,6 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "fdToFile", fdToFileFn)
 	in.RegisterNamespaced(LibraryName, "fdToConn", fdToConnFn)
 	in.RegisterNamespaced(LibraryName, "fdToListener", fdToListenerFn)
-	in.RegisterNamespaced(LibraryName, "closeFd", closeFdFn)
 	in.RegisterNamespaced(LibraryName, "inheritedFd", inheritedFdFn)
 
 	// DNS.
@@ -295,16 +294,17 @@ func stringSlice(ss []string) Value {
 	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out)
 }
 
-// closeFn dispatches on the argument's struct tag. Three struct
-// kinds (Conn, Listener, UDPSocket) share this verb - the caller
-// doesn't have to remember three different closer names.
+// closeFn dispatches on the argument's struct tag. Every handle kind (Conn,
+// Listener, UDPSocket, Fd) shares this verb, so the caller has one closer to
+// remember. A second close does nothing; any later use throws "closed".
 func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
+	const want = "net.Conn, net.Listener, net.UDPSocket or net.Fd"
 	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("net.close expects 1 argument (net.Conn, net.Listener, or net.UDPSocket), got %d", len(args))
+		return runtime.Null(), fmt.Errorf("net.close expects 1 argument (%s), got %d", want, len(args))
 	}
 	v := args[0]
 	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName {
-		return runtime.Null(), fmt.Errorf("net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got %s", v.Kind)
+		return runtime.Null(), fmt.Errorf("net.close: argument must be a %s; got %s", want, v.Kind)
 	}
 	switch v.StructName() {
 	case "Conn":
@@ -325,7 +325,9 @@ func closeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 			return runtime.Null(), err
 		}
 		return runtime.Null(), closeUDP(id)
+	case "Fd":
+		return runtime.Null(), closeFd(v)
 	default:
-		return runtime.Null(), fmt.Errorf("net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.%s", v.StructName())
+		return runtime.Null(), fmt.Errorf("net.close: argument must be a %s; got net.%s", want, v.StructName())
 	}
 }

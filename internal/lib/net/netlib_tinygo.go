@@ -155,8 +155,9 @@ func fdToConnFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func fdToListenerFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.fdToListener")
 }
-func closeFdFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
-	return unavailable("net.closeFd")
+func closeFd(_ Value) error {
+	_, err := unavailable("net.close")
+	return err
 }
 func inheritedFdFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.inheritedFd")

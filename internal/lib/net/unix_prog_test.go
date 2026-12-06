@@ -53,8 +53,8 @@ func TestUnixSocketsProgram(t *testing.T) {
 		fs.close($tf);
 		def lisFd as net.Fd init net.fdOf($l);
 		net.writeWithFds($s, encoding.encode("utf-8", "fds"), [$fileFd, $lisFd]);
-		net.closeFd($fileFd);
-		net.closeFd($lisFd);
+		net.close($fileFd);
+		net.close($lisFd);
 		def c2 as net.Conn init net.connect("unix:" + $path);
 		net.writeBytes($c2, encoding.encode("utf-8", "abc"));
 		io.printf("%%s;", task.wait($t));

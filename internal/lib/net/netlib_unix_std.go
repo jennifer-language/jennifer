@@ -196,7 +196,7 @@ func recvFromUnix(ctx runtime.BuiltinCtx, s *udpState, w *cancelWatch, buf []byt
 // -------- net.Fd registry --------
 
 // A net.Fd holds one open descriptor, owned by the registry: closed by
-// net.closeFd, by an adoption (fdToFile / fdToConn / fdToListener, which work
+// net.close, by an adoption (fdToFile / fdToConn / fdToListener, which work
 // on a duplicate and close the original only on success) and by ResetForTest.
 // Every use duplicates the descriptor while fdsMu is held, and a close removes
 // it from the map under fdsMu before closing it, so no use sees a descriptor
@@ -232,7 +232,7 @@ func registerFds(fnName string, raw []int) ([]Value, error) {
 		for _, fd := range raw {
 			_ = closeDesc(fd)
 		}
-		return nil, limits.Capf("%s: too many open descriptors (limit %d); each net.Fd needs a matching net.closeFd", fnName, maxNetHandles)
+		return nil, limits.Capf("%s: too many open descriptors (limit %d); each net.Fd needs a matching net.close", fnName, maxNetHandles)
 	}
 	out := make([]Value, len(raw))
 	for i, fd := range raw {
@@ -285,20 +285,17 @@ func fdArg(fnName string, v Value) (int64, error) {
 	return extractID(fnName, "Fd", v)
 }
 
-// closeFdFn implements `net.closeFd(fd)`: close the descriptor and retire the
-// handle. A second close does nothing, as for net.close.
-func closeFdFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) != 1 {
-		return runtime.Null(), fmt.Errorf("net.closeFd expects 1 argument (net.Fd), got %d", len(args))
-	}
-	id, err := fdArg("net.closeFd", args[0])
+// closeFd is net.close on a net.Fd: close the descriptor and retire the
+// handle. A second close does nothing, as for the other handles.
+func closeFd(v Value) error {
+	id, err := fdArg("net.close", v)
 	if err != nil {
-		return runtime.Null(), err
+		return err
 	}
 	if err := releaseFd(id); err != nil {
-		return runtime.Null(), fmt.Errorf("net.closeFd: %v", err)
+		return fmt.Errorf("net.close: %v", err)
 	}
-	return runtime.Null(), nil
+	return nil
 }
 
 // rawConnOf is the descriptor access of a socket handle: Go's sockets and
