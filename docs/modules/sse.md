@@ -33,14 +33,13 @@ Runnable: [`examples/modules/sse_demo.j`](https://github.com/jennifer-language/j
 
 | Call / type | Notes |
 |---|---|
-| `sse.Event` | `event` (type, `"message"` when the event set none), `data` (lines joined with `\n`), `id` (the last event ID, `""` for none), `retry` (reconnection time in ms, 0 for none). |
+| `sse.Event` | `event` (type, `"message"` when the event set none), `data` (lines joined with `\n`), `id` (the last event ID, `""` for none), `retryMs` (reconnection time in ms, from the `retry` field; 0 for none). |
 | `sse.open(method, url, headers, body, options)` | Send the request with `Accept: text/event-stream` (in place of any `Accept` in `headers`); returns an `sse.Stream`. `options` is an [`http.Options`](http.md#options). |
 | `sse.next(stream)` | The next event: `sse.Read{event, done, stream}`. Reassign the stream: `$s = $r.stream;`. |
 | `sse.close(stream)` | End a stream early (safe twice). |
-| `sse.lastEventId(stream)` | The last event ID, for a reconnect's `Last-Event-ID` header. |
 | `sse.parse(text)` | `list of Event` from a whole body. |
 | `sse.format(event)` | One event as `text/event-stream` lines, ending with the blank line that dispatches it. |
-| `sse.Stream` | `status` and `headers` of the response, the `http.Stream` under it (`source`) and the parser state. |
+| `sse.Stream` | `status` and `headers` of the response, `lastId` (the last event ID, for a reconnect's `Last-Event-ID` header; `""` for none), `retryMs` (the last valid `retry` field, 0 for none), the `http.Stream` under it (`source`) and the parser state. |
 | `sse.SseError` | The error of kind `"sse"`: `kind`, `message`, `status`, `headers`, `body`. |
 
 ## Parsing rules
@@ -62,21 +61,21 @@ Runnable: [`examples/modules/sse_demo.j`](https://github.com/jennifer-language/j
 | the end of the stream | an event not finished by a blank line is dropped |
 | bytes that are not UTF-8 | `SseError` (not replaced with U+FFFD) |
 
-`Event.id` and `Event.retry` are the stream's values when the event was
+`Event.id` and `Event.retryMs` are the stream's values when the event was
 dispatched, so a `retry` sent in a block without data reaches the next event.
 
 ## Opening and errors
 
 | Situation | Result |
 |---|---|
-| status other than 200 | `SseError` with `status`, `headers` and `body` (the error body, read under `options.maxBytes`; `""` with " (body is not valid UTF-8)" in the message when it is not text) |
+| status other than 200 | `SseError` with `status`, `headers` and `body`: at most the first 64 KiB of the error body, cut at a character boundary (the message adds " (body truncated to 65536 bytes)"); the rest is not read. A failure reading it (`options.maxBytes`, the idle timeout, a cut connection) still gives `SseError`, with the body read so far and " (body cut short: KIND)". A body that is not text is `""` with " (body is not valid UTF-8)". A `Content-Length` over `options.maxBytes` is one such failure (" (body cut short: limit)") |
 | 200 with a `Content-Type` other than `text/event-stream` (parameters allowed) | `SseError` with `status` and `headers`, `body` `""` |
 | a line or an event's data over 16 MiB | `Error{kind: "limit"}` |
 | the whole stream over `options.maxBytes` (64 MiB by default) | `Error{kind: "limit"}` from `http` |
 | no byte within the idle timeout (`options.timeoutMs`, 30 s by default) | `Error{kind: "timeout"}` |
 | the server closes mid chunk | `Error{kind: "closed"}` |
 | `sse.close` from another task while `next` waits | `Error{kind: "closed"}` in the waiting task |
-| `format`: CR or LF in `event` or `id`, NUL in `id`, a negative `retry` | `SseError`, `status` 0 |
+| `format`: CR or LF in `event` or `id`, NUL in `id`, a negative `retryMs` | `SseError`, `status` 0 |
 
 Errors of `http` (kind `"net"`, `"http"`, the generic kinds) pass through
 unchanged. After an error the connection is closed. `options.maxRedirects` and
@@ -99,7 +98,7 @@ def s as sse.Stream init sse.open("GET", "https://example.firebaseio.com/feed.js
 
 Reconnection stays with the caller: EventSource-style automatic reconnect only
 fits `GET` streams and would hide failures. Open a new stream with the
-`Last-Event-ID` header and wait `retry` ms first when the server set one:
+`Last-Event-ID` header and wait `retryMs` first when the server set one:
 
 ```jennifer
 use time;
@@ -109,11 +108,11 @@ def url as string init "https://example.com/events";
 def s as sse.Stream init sse.open("GET", $url, {}, "", http.defaultOptions());
 # ... read until done or a "closed" / "timeout" error, then:
 def headers as map of string to string init {};
-if (sse.lastEventId($s) != "") {
-    $headers["Last-Event-ID"] = sse.lastEventId($s);
+if ($s.lastId != "") {
+    $headers["Last-Event-ID"] = $s.lastId;
 }
-if ($s.retry > 0) {
-    time.sleep(time.fromMilliseconds($s.retry));
+if ($s.retryMs > 0) {
+    time.sleep(time.fromMilliseconds($s.retryMs));
 }
 $s = sse.open("GET", $url, $headers, "", http.defaultOptions());
 ```

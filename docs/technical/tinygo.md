@@ -9,9 +9,8 @@ Jennifer ships as two binaries built from the same source:
   network stack (a build choice, not a hard TinyGo limit - see
   [TinyGo restrictions](#tinygo-restrictions) below).
 
-`make build` produces both. Use `make build-go` or `make
-build-tinygo` for just one; both regenerate the version file
-before compiling.
+`make build` produces both; `make build-go` or `make build-tinygo` builds
+one. Each regenerates the version file before compiling.
 
 **The language is written to stay TinyGo-clean** even though the
 default binary is standard-Go. CI builds `jennifer-tiny`, so a change
@@ -53,8 +52,8 @@ that breaks TinyGo compatibility fails there. Constraints:
   but need `-stack-size=4mb` under TinyGo - see
   [the goroutine-stack note below](#tinygo-goroutine-stack).
 - **No `-ldflags "-X package.var=value"`.** TinyGo before 0.43.0
-  silently ignores the `-X` directive, and 0.41.1 is still a
-  supported (CI-tested) toolchain. Use the codegen path
+  silently ignores the `-X` directive. The floor is now 0.43.0 (Go
+  1.27 needs it), but codegen works on every toolchain. Use the codegen path
   (`scripts/gen-version.sh` -> `internal/version/version_gen.go`)
   for build-time string injection. See
   [CLI > Version injection](cli.md#version-injection).
@@ -63,7 +62,7 @@ that breaks TinyGo compatibility fails there. Constraints:
   scripting hosts where ambient stdin, dynamic linking, and a full
   hosted runtime are not guaranteed.
 - **`testing` runs under regular `go test`.** TinyGo's `testing`
-  support is partial; we develop and verify with `go test ./...`.
+  support is partial; development and verification use `go test ./...`.
 
 Verify both builds after non-trivial changes:
 
@@ -83,7 +82,7 @@ which supports the full surface.
 | Library | Affected names                                        | What happens on `jennifer-tiny`                                                                       |
 | ------- | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
 | `os`    | `os.run`, `os.spawn` (so `os.wait` / `os.poll` / `os.kill` / `os.release` have no process to act on) | Runtime error pointing at the default `jennifer` binary. The `os/exec` subprocess surface: unimplemented in TinyGo on host targets, and absent by nature on embedded / WASM. Not the same "recompile" story as `net` - see the note below. |
-| `net`   | Every entry point (TCP, UDP, DNS)                     | Runtime error pointing at the default `jennifer` binary. Our stock `jennifer-tiny` registers no netdev driver, so `net` is stubbed. Build-tag split: `netlib_tinygo.go` returns friendly errors. Not a hard TinyGo limit - see the note below. |
+| `net`   | Every entry point (TCP, UDP, DNS)                     | Runtime error pointing at the default `jennifer` binary. The stock `jennifer-tiny` registers no netdev driver, so `net` is stubbed. Build-tag split: `netlib_tinygo.go` returns friendly errors. Not a hard TinyGo limit - see the note below. |
 | `httpd` | Every entry point (`listen`, `accept`, `respond`, ...) | Runtime error pointing at the default `jennifer` binary. The HTTP/1.1 server engine is over Go `net/http`, so it is stubbed for the same reason as `net` (no netdev driver): `httpdlib_tinygo.go` returns friendly errors, and a rebuild with a network stack restores it. |
 | `term`  | Every entry point (`makeRaw`, `restore`, `size`, `readByte`, `readByteTimeout`) | Runtime error pointing at the default `jennifer` binary. Terminal control needs `golang.org/x/term` (which the tiny build excludes) *and* a controlling TTY (which a minimal / embedded target may not have). Build-tag split like `net`: `termlib_tinygo.go` returns friendly errors. A timed read could not be supported here anyway: under the cooperative scheduler a read blocked on stdin stops every goroutine, timers included, so the shared stdin buffer (`internal/stdinbuf`) has no pump goroutine on this build and the reading call fills it inline. |
 | `serial` | Every entry point (`open`, `read`, `write`, ...) | Runtime error pointing at the default `jennifer` binary on Linux. Serial-port termios I/O is a Linux `/dev` + ioctl feature over `golang.org/x/sys/unix`, which the tiny build does not carry. Build-tag split `linux && !tinygo` (real) / else (stub). |
@@ -91,7 +90,7 @@ which supports the full surface.
 | `i2c`   | Every entry point (`open`, `read`, `write`, `readReg`, ...) | Runtime error pointing at the default `jennifer` binary on Linux. `I2C_SLAVE` ioctl; same build-tag split as `serial`. |
 | `gpio`  | Every entry point (`open`, `close`, `setup`, `read`, `write`, `release`) | Runtime error pointing at the default `jennifer` binary on Linux. The `/dev/gpiochipN` GPIO v2 line ioctls; same build-tag split as `serial`. |
 | `sql`   | Every entry point (`open`, `query`, `exec`, ...) | Runtime error pointing at the default `jennifer` binary. The MySQL / Postgres drivers are heavyweight dependency trees that TinyGo does not compile, so `sqllib_tiny.go` stubs the whole surface (they are unreachable on stock `jennifer-tiny` anyway - no network stack). Build-tag split like `net`: `sqllib_std.go` (`!tinygo`) imports the drivers, `sqllib_tiny.go` (`tinygo`) returns friendly errors. |
-| `crypto` | **Only** the RSA / ECDSA / ML-KEM algorithm names (`"rsa-pkcs1-*"`, `"rsa-pss-*"`, `"ecdsa-sha*"`, `"rsa2048"`.. / `"p256"`.. in `keypair` / `publicKey`, `"rsa-oaep-*"` in `wrap` / `unwrap`, `"mlkem768"`), plus `jwkPublic` / `jwkToPem` / `csr` | Runtime error naming the algorithm and pointing at the default `jennifer` binary. These pull in `crypto/rsa`, `crypto/ecdsa`, `crypto/x509` (PEM parsing / CSR), and `crypto/mlkem`, which are off the TinyGo build; `cryptolib_asym_tiny.go` / `cryptolib_acme_tiny.go` / `cryptolib_pqc_tiny.go` stub them. The rest of `crypto` - random, `deriveKey`, `hashPassword` / `verifyPassword`, AES-GCM, ChaCha20-Poly1305 and the AES block modes, Ed25519, X25519 (`crypto/ecdh` builds under TinyGo), and the `mtwei*` EC-SRP functions - runs on **both** binaries. (So JWT's HS\* / EdDSA work on `jennifer-tiny` but RS\* / PS\* / ES\* do not, and `acme` needs the default binary.) |
+| `crypto` | **Only** the RSA / ECDSA and post-quantum algorithm names (`"rsa-pkcs1-*"`, `"rsa-pss-*"`, `"ecdsa-sha*"`, `"rsa2048"`.. / `"p256"`.. in `keypair` / `publicKey`, `"rsa-oaep-*"` in `wrap` / `unwrap`; `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"hpke-mlkem768x25519"`, `"mldsa44"` / `65` / `87`), plus `jwkPublic` / `jwkToPem` / `csr` | Runtime error naming the algorithm and pointing at the default `jennifer` binary. These pull in `crypto/rsa`, `crypto/ecdsa`, `crypto/x509` (PEM parsing / CSR), and `crypto/mlkem` / `crypto/hpke` / `crypto/mldsa`, which are off the TinyGo build; `cryptolib_asym_tiny.go` / `cryptolib_acme_tiny.go` / `cryptolib_pqc_tiny.go` stub them. The rest of `crypto` - random, `deriveKey`, `hashPassword` / `verifyPassword`, AES-GCM, ChaCha20-Poly1305 and the AES block modes, Ed25519, X25519 (`crypto/ecdh` builds under TinyGo), and the `mtwei*` EC-SRP functions - runs on **both** binaries. (So JWT's HS\* / EdDSA work on `jennifer-tiny` but RS\* / PS\* / ES\* do not, and `acme` needs the default binary.) |
 
 ### `net` on TinyGo is a build choice, not a hard limit
 
@@ -99,8 +98,8 @@ The "no network" state is a property of the **stock `jennifer-tiny`
 build**, not of TinyGo itself. TinyGo compiles most of `net.Dial` /
 `net.Listen`; what it does not do on a default target is register a
 **netdev driver** at runtime (the pluggable network device interface its
-`net` package dials through), and our stock build ships none - so we
-compile the `tinygo`-tagged `netlib_tinygo.go` stub that returns a
+`net` package dials through), and the stock build ships none, so it
+compiles the `tinygo`-tagged `netlib_tinygo.go` stub that returns a
 friendly error instead of failing cryptically deep in Go's `net`.
 
 Anyone who needs networking on the tiny binary can restore it by
@@ -132,7 +131,7 @@ filesystem. There is no component to link in. Two cases:
   **standard-library maturity gap** - the `os/exec` fork/exec path is not
   implemented yet. If TinyGo upstream adds it, a host-targeted
   `jennifer-tiny` could gain `os.run` / `os.spawn`; that is upstream work,
-  not a rebuild switch on our side.
+  not a rebuild switch here.
 - **Embedded / bare-metal / WASM / WASI targets** (what `jennifer-tiny`
   exists for): there is **no process model** - nothing to fork, no other
   programs, no `exec` syscall. The subprocess surface is a hard platform
@@ -151,13 +150,13 @@ The constants and the env / argv helpers in `os`
 only for a non-terminal character device such as `/dev/null`. Every shipped
 library except the stubbed ones above (`net`, `httpd`, `term`, `serial`, `spi`,
 `i2c`, `gpio`, `sql`), the `os/exec` slice of `os`, and the RSA / ECDSA /
-ML-KEM slice of `crypto` has **full TinyGo support on both binaries** - `io`,
-`convert`, `math`, `stats`, `linalg`, `ml`, `strings`, `lists`, `maps`,
-`binary`, `path`, `meta`, `time`, `hash`, `crc`, `crypto`, `decimal`, `compress`, `images`,
-`archive`, `asn1`, `encoding`, `json`, `kv`, `toml`, `xml`, `yaml`, `intl`,
+post-quantum slice of `crypto` has **full TinyGo support on both binaries** - `io`,
+`convert`, `math`, `stats`, `linalg`, `ml`, `strings`, `lists`, `heap`, `maps`,
+`binary`, `path`, `meta`, `plugin`, `time`, `hash`, `crc`, `crypto`, `decimal`, `compress`, `images`,
+`archive`, `asn1`, `protobuf`, `cbor`, `msgpack`, `encoding`, `json`, `kv`, `toml`, `xml`, `yaml`, `intl`,
 `task`, `channel`, `fs`, `regex`, `testing`, and `uuid`. Two carry a
 third-party dependency: `yaml` (`gopkg.in/yaml.v3`, verified to build *and*
-run under TinyGo 0.41.1 and 0.43.0) and `crypto` (`golang.org/x/crypto`, which
+run under TinyGo 0.43.0 and 0.45.0) and `crypto` (`golang.org/x/crypto`, which
 builds for both binaries); every other library is Go standard library or
 hand-rolled.
 
@@ -189,11 +188,12 @@ differ. Its use is running a deck's test overlays on the constrained
 runtime (`jennifer-tiny-dev test src/x_test.j`), which the deck CI's
 `jennifer-tiny` job does, and profiling a TinyGo-only issue in situ
 (`jennifer-tiny-dev profile`). `serve` stays stubbed (no network stack),
-and `test --isolated` is refused (it starts a process per test, and
-TinyGo has no `os/exec`). It costs 0.5 to 0.8 MB (+8 to 14%) over
+`test --isolated` is refused (it starts a process per test, and
+TinyGo has no `os/exec`), and so is `profile --sample` (the cooperative
+scheduler runs the sampling clock only while the program blocks). It costs 0.5 to 0.8 MB (+8 to 14%) over
 `jennifer-tiny` (see [Binary size](#binary-size)). The container images
-carry it at `/usr/bin/jennifer-tiny-dev`; the release archives and the
-distribution packages do not.
+carry it at `/usr/bin/jennifer-tiny-dev`, and so does the AUR `jennifer-git`
+package; the release archives and the other distribution packages do not.
 
 ### TinyGo goroutine stack
 
@@ -304,8 +304,8 @@ between an over-deep program and silent corruption. Never lower `-stack-size` wi
 re-measuring the deepest recursion and nesting that still survive, and lowering
 both caps to match.
 
-A new TinyGo runtime gap gets a row in the restrictions table and
-the same friendly-error stub.
+A new TinyGo runtime gap gets a row in the restrictions table and the same
+friendly-error stub.
 
 ## Binary size
 
@@ -340,7 +340,7 @@ the Go binary adds `-trimpath -ldflags "-s -w"` (down to ~16.0 MB, a
 
 | Toolchain                           | `jennifer-tiny` | `jennifer-tiny-dev` | Added            |
 | ----------------------------------- | --------------- | ------------------- | ---------------- |
-| Go 1.26.3, TinyGo 0.41.1 (the image) | 5,483,256 bytes | 5,944,552 bytes     | ~0.46 MB (+8.4%) |
+| Go 1.26.3, TinyGo 0.41.1            | 5,483,256 bytes | 5,944,552 bytes     | ~0.46 MB (+8.4%) |
 | Go 1.27.3, TinyGo 0.44.0            | 5,835,848 bytes | 6,632,160 bytes     | ~0.80 MB (+13.6%) |
 
 ## Benchmarks

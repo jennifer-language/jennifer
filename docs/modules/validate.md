@@ -177,7 +177,7 @@ import "validate.j" as validate;
 
 export def struct Email { value as string };
 
-export func fromString(s as string) {
+export func fromString(s as string) as Email {
     validate.ensureValue("email", $s, [validate.required(), validate.email()]);
     return Email{value: $s};
 }

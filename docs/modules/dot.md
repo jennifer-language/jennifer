@@ -2,9 +2,8 @@
 
 Import with `import "dot.j" as dot;`. Builds a graph of nodes and edges with
 attributes and renders it to `.dot` text for an external Graphviz tool to lay
-out and draw. Pure Jennifer over `strings` and `lists`, so it runs on either
-binary. It emits the text description only; graph **layout** is left to
-Graphviz. Every builder returns a fresh `Graph`; the graph you pass in is never
+out and draw. Pure Jennifer, so it runs on either binary. It emits the text
+description only; graph **layout** is left to Graphviz. Every builder returns a fresh `Graph`; the graph you pass in is never
 mutated.
 
 ```jennifer
@@ -42,23 +41,33 @@ Runnable: [`examples/modules/dot_demo.j`](https://github.com/jennifer-language/j
 | `dot.edgeAttr(g, key, value)`       | `Graph` | Set a default edge attribute, rendered once as `edge [ ... ]`.                     |
 | `dot.render(g)`                     | `string`| Render the graph to DOT text (with a trailing newline).                           |
 
-Each builder call rebuilds the `Graph` it is given (a value holding the
-module's structs is rebuilt at every module call), so thousands of `dot.edge`
-calls in a loop are quadratic (2000 edges take seconds). For a large graph
-append to the fields directly, which needs no module call:
+**Build a large graph inside a function.** There, `$g = dot.edge($g, ...)` on
+a local updates the graph in place, so each call costs the same whatever the
+graph's size. In top-level code (whose variables are globals), on a global, inside
+a `try`, or into another variable, every builder call copies the whole graph, so
+thousands of calls in a loop are quadratic (8000 top-level `dot.edge` calls take
+about 18 s, the same loop in a function 0.1 s):
 
 ```jennifer
 use io;
 import "dot.j" as dot;
 
-def g as dot.Graph init dot.digraph("big");
-for (def i in 0..2000) {
-    $g.edges[] = dot.Edge{from: "n{$i}", to: "n{$i + 1}", attrs: {}};
+func chain(n as int) as dot.Graph {
+    def g as dot.Graph init dot.digraph("big");
+    $g = dot.attributedNode($g, "n0", {"shape": "box"});
+    for (def i in 0..$n) {
+        $g = dot.edge($g, "n{$i}", "n{$i + 1}");
+    }
+    return $g;
 }
-$g.nodes[] = dot.Node{id: "n0", attrs: {"shape": "box"}};
-def text as string init dot.render($g);
-io.printf("%d edges, %d characters\n", len($g.edges), len($text));   # 2000 edges, 41823 characters
+
+def big as dot.Graph init chain(2000);
+def text as string init dot.render($big);
+io.printf("%d edges, %d characters\n", len($big.edges), len($text));   # 2000 edges, 41823 characters
 ```
+
+Appending to the fields directly (`$g.edges[] = dot.Edge{...};`) is in place at
+top level too; `render` checks such fields.
 
 Attribute maps keep insertion order, so the rendered attribute list is stable.
 String values (labels, the graph name, attribute values) are DOT-escaped: a
@@ -79,8 +88,8 @@ setter, or from `render` for a map passed to `attributedNode` / `attributedEdge`
 | `Node` | `id as string`, `attrs as map of string to string` |
 | `Edge` | `from as string`, `to as string`, `attrs as map of string to string` |
 
-The fields are public for inspection, but the builders (`digraph` / `graph` /
-`node*` / `edge*` / `*Attr`) are the intended construction path.
+The builders (`digraph` / `graph` / `node*` / `edge*` / `*Attr`) validate
+attribute names as they go; fields filled directly are checked by `render`.
 
 ## Deprecated
 

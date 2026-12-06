@@ -1,10 +1,11 @@
 # Jennifer - Roadmap
 
-Where Jennifer is going: the planned releases up to 1.0.0, the governance and
-licensing work, what 1.0.0 requires, and the platform work (M31) that follows
-it. What has shipped is in
+Where Jennifer is going: the planned releases up to 1.0.0, what 1.0.0
+requires, and the work that follows it: governance and contribution policy
+(M33) and the platforms (M34). What has shipped is in
 [milestones](milestones.md), ideas beyond 1.0.0 in the
-[horizon](horizon.md), and deck plans in [decks](decks.md).
+[horizon](horizon.md), and deck ideas in Deckyard's
+[IDEAS.md](https://github.com/deckyard/.github/blob/main/IDEAS.md).
 
 Each milestone from M28 on is one release. Its entries are numbered `Mx.y`;
 numbers are stable IDs, never reused, and an entry moved to another release
@@ -15,9 +16,11 @@ release is tagged and the section moves to [milestones](milestones.md).
 | Milestone | Release | What |
 |---|---|---|
 | [M30](#m30---0290) | 0.29.0 | copy elision and in-place updates, streaming and binary formats, function signatures, grapheme clusters, the conventions survey, hosts-file, UTC-offset and PDF fixes |
-| [M32](#m32---project-governance-licensing-and-contribution-policy) | before the first outside contribution | governance, licensing, CLA vs. DCO, contribution policy |
-| [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release |
-| [M31](#m31---multiplatform-promote-macos--windows-to-supported) | after 1.0.0 | macOS and Windows promoted to supported platforms |
+| [M31](#m31---0300) | 0.30.0 | the document model: text writers, an HTML reader, metadata, maths, positions, loss reports, transforms |
+| [M32](#m32---0310) | 0.31.0 | performance groundwork: allocation-free map keys, types and function values without the AST |
+| [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
+| [M33](#m33---project-governance-licensing-and-contribution-policy-was-m32) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
+| [M34](#m34---multiplatform-promote-macos--windows-to-supported-was-m31) | after 1.0.0 | macOS and Windows promoted to supported platforms |
 
 ---
 
@@ -30,329 +33,339 @@ or M29 number as `(was M28.n)`.
 
 #### M30.2 - value-semantics copy elision (return / const read) (was M28.6)
 
-**Planned.** Value semantics deep-copy a compound on every store, which is correct
-but compounds: reading 50,000 points into a nested `Document` copies the point list
-~7 times (out of the reader, into each literal, into each enclosing list), and a
-`def const ... as bytes` probe profiled **11,486 eager copies** of an immutable
-value. `GOGC=20` barely moves peak RSS (1.23 -> 0.93 GB), confirming retention from
-copying rather than collectable garbage. The read-only-parameter borrow (note 24)
-already removes the argument-binding copy; this extends that reasoning to two more
-hand-off shapes, keeping value semantics observably intact (a borrow of an
-immutable source is identical to a copy).
+**Done.** Value semantics deep-copy a compound on every store. Measured on
+`main` after M30.3, M30.5 and M30.6, three hand-off shapes still copied a
+value nothing else would read again:
 
-- **`const` compound read.** A `def x as T init SOME_CONST` copies a deeply-immutable
-  value for no semantic reason. Elide it where the target cannot mutate the shared
-  backing (the borrow analysis already in place), or mark const-sourced bindings
-  copy-on-write.
-- **Return-then-store hand-off.** A value returned and immediately stored
-  (`def xs init readSegment(...)` then `$segs[] = Segment{points: $xs}`) has one live
-  reference throughout; an escape analysis narrow enough to catch `return $local`
-  removes most of the seven copies without weakening any guarantee.
-- **A field read into a literal.** `Cur{names: $c.names, at: $c.at + 1}`, the
-  way to build a changed copy of a parameter the function never writes,
-  deep-copies every field it reads, because `literalElementValue` copies all
-  but fresh literals and moved variables. A row cursor carrying a 17,500-string
-  table paid 1.2 ms a row for it (`@deckyard/sheets`), and moved
-  its table into `bytes`, whose copy is one block move. Reading a field off a
-  borrowed parameter into a literal that is then returned has one live
-  reference, like the return hand-off above. (Profiling it needs M29.53.)
-- **Document the existing guarantee** the geo report verified as a positive: a large
-  `bytes` argument is *not* deep-copied (note-24 borrow) - state it as a contract, not
-  an observation.
+| Shape | Copied before |
+|---|---|
+| `$segs[] = Segment{points: $xs}` with `$xs` not read again | `$xs` twice: into the literal, then the literal into the list |
+| `$pts[] = Pt{...}`, `$m[k] = Row{...}` | every fresh literal or owned result once (a field write already skipped it) |
+| `return Cur{names: $c.names, at: $c.at + 1}`, called as `$c = step($c)` | the table, every step (`@deckyard/sheets` paid 1.2 ms a row and moved its table into `bytes`) |
 
-**Requires:** the note-24 borrow/escape machinery. Pin value-semantics parity with
-the `value_alias` stress tests (note 10) for every elision.
+- **Last-use moves** (`markLastUseMoves`): a local's last use as a literal
+  element or as the whole value of a write takes its backing (`VarExpr.Move`),
+  and `def x init $y` on `$y`'s last use with `x` written sets
+  `DefineStmt.Move`. Conditions: bound once by a mutable `def` that does not
+  borrow anyway (written, or initialised with nothing, a literal or a call);
+  named once in the statement and never after it; no loop or `try` between the
+  binding and the use; a `for` init variable counts as outside the loop. The
+  moved name counts as written for the borrow passes. Parameters are not
+  moved: the move would cost a copy at the call on paths that never reach it.
+- **Private stores:** an append, index or field write stores a fresh literal,
+  an owned result or a moved variable without the copy (`storeValuePrivate`).
+- **Return field moves** (`markReturnFieldMoves`): a field chain off a
+  parameter, as an element of a `return`'s literal, is taken without a copy
+  when the call bound the parameter by copy or move (`Binding.Owned`), and
+  copied when it borrowed it. One chain per parameter per `return`. A bare
+  parameter there (`return Block{inlines: $inlines}`) is taken the same way
+  (`VarExpr.MoveIfOwned`), and a parameter bound from a temporary (a fresh
+  literal or an owned result) counts as owned even when borrowed: a builder
+  like `@deckyard/docs`'s `paragraph([...])` no longer copies its list.
+- **`const` reads:** `def t init TABLE` is already borrowed when `t` is not
+  written; a written `t` needs its copy.
+- **Guarantee, documented:** a read-only parameter is borrowed, so a `bytes`
+  (or list, map, struct) argument of any size costs nothing to pass
+  (`docs/user-guide/performance.md`, `types-and-values.md`).
+- **Tests:** `TestAliasLastUseMove` (a later write, a loop between binding and
+  use, a catch, a borrowed alias, a `for` init variable moved by its step, two
+  references in one statement, a loop variable, a spawn after, and a legal
+  move in a loop body), `TestAliasReturnFieldMove` / `...Borrowed`,
+  `TestLastUseMoveDoesNotCopy` (293 to 109 MiB), `TestReturnFieldMoveDoesNotCopy`
+  (470 MiB to under 32). Each guard was shown to fail its case when removed.
+- **Measured** (`main` build, 2026-12-03): 2,000 cursor steps over 5,000
+  names 0.31-0.38 s to 4 ms; 200 segments of 2,000 points 0.53-0.57 s to
+  0.38-0.44 s (building the points dominates).
+
+Not this milestone: copy-on-write in general; a field read off a parameter
+outside a `return` (the frame may still read it). The allocation budget
+still charges a field moved into a returned literal as a copy.
 
 #### M30.3 - borrow nested collections (was M28.21)
 
-**Planned.** A parameter or local of a nested collection type (`list of list of
-float`, `map of string to list of int`) never borrows, because
-`stampDeclaredType` stamps the inner element type into each nested element, which
-would write into the caller's shared backing. A matrix helper over a 20000 x 10
-matrix called 2000 times takes 41 s copying. Skip re-stamping elements already
-carrying the declared type (a read-only check on the shared backing) and allow
-the borrow when every element already matches, falling back to copy otherwise.
-Needs alias-stress coverage in `value_alias_test.go`.
+**Done.** A parameter or local of a nested collection type (`list of list of
+float`, `map of string to list of int`) never borrowed, because
+`stampDeclaredType` stamps the inner element type into each nested element,
+which would write into the caller's shared backing. A matrix helper over a
+20000 x 10 matrix called 2000 times took 41 s copying; `@deckyard/
+forensicgenetics` copied 2.3 GiB passing pedigree messages this way.
 
-A deck hit it since: `@deckyard/forensicgenetics` pedigree peeling passed its
-messages as a `list of list of float` and copied 2.3 GiB on a 300-generation
-chain, which fell to about nothing once the messages were wrapped in a struct (a
-struct holding the same nested value is borrowed). The every-element check above
-is O(n) per call - cheaper than the copy, but not free, and checking only one
-representative element per level would be unsound (elements from `json.decode`
-or appends need not carry the same stamp). A cheaper sound form: on the borrow
-path `bindArg` stamps only the top-level value - its `ElemTyp` / `KeyTyp` /
-`ValTyp` live in the callee's own copy of the `Value` header, so that write is
-private - and skips the recursion into the elements, which is the only part that
-writes into the caller's backing. A borrowed parameter is never written through,
-so the nested stamps exist only to type-check writes it cannot make; a value that
-escapes (passed on to a writing callee, stored, returned) is copied and stamped
-at that binding as today. Before choosing it, check that nothing on a read path
-needs the nested stamps (passing the value on to another borrowed parameter,
-`typeOf`-style introspection, encoding an empty inner list). The v4
-`nested read param` row of `examples/benchmark.j` measures the gap against its
-`wrapped nested read` control.
+- **Rule:** `borrowSafeType` accepts every list and map. At run time
+  `borrowable` borrows a nested value only when every inner container already
+  carries its declared type (`stampedAs`, read-only, one header per inner list
+  or map, never their scalars); then `stampTopLevel` writes only the binding's
+  own header. Otherwise the value is copied and stamped as before. Parameters
+  (`bindArg`, which now reports whether it borrowed, for the copy accounting)
+  and borrowed `def`s share the check.
+- **Why not stamp the header alone:** an unstamped empty inner list (from a
+  literal argument `[[]]`) then stays generic and is accepted by a later
+  `list of int` parameter that the copy's `list of float` stamp refuses.
+  `TestAliasNestedBorrow` shows that difference with the check removed.
+- **Tests:** `TestAliasNestedBorrow` (reads, a writing callee reached through a
+  borrowing one, a `map of string to list of int`, the literal case), the
+  parser's borrow tables.
+- **Measured** (`main` build, 2026-12-02): v4 `nested read param` 572 ms to
+  11 ms (`wrapped nested read` 2-3 ms); 2,000 calls over 20,000 inner lists
+  6.1 s to 1.6 s, against 0.03 s wrapped in a struct: the check costs about
+  38 ns per inner container per call.
 
 #### M30.4 - statement results without a `Value` (was M28.23)
 
-**Planned.** After M28.22, statement dispatch is the bulk of a tight loop: in
-`primes`, `execStmt` / `execStmts` / `execStmtRaw` / `execBlock` / `execWhile`
-hold 75% of the flat time on Go and 52% of the samples on TinyGo. The cause is
-the same as M28.22's: every statement returns a `blockResult`, which embeds a
-whole `Value` (the `return` value) next to its flow flags and position, so each
-statement copies ~320 bytes up through four levels of calls even though almost
-none of them return anything. Shrink `blockResult` to the flow flags and
-position, and carry a `return` value out of band - on the function's call frame,
-or through a pointer the call site passes down - so the common statement returns
-a few words. The change is local to `interpreter.go` (15 functions return
-`blockResult`; 4 sites read its value) but touches every statement executor, the
-`defer` / `errdefer` teardown in `finishFrame`, `try` / `catch`, and `return`
-from a `spawn` body. Measure with `examples/benchmark.j` (`primes`, the per-byte
-scan, `fib`) on both builds; the existing tests cover the flow semantics.
+**Done.** Statement dispatch was the bulk of a tight loop: every statement
+returned a `blockResult` that embedded a whole `Value` (the `return` value)
+and the position of a `break` / `continue` as a file string and two ints, so
+each statement copied all of it up through four levels of calls although
+almost none return anything. On `main` (2026-12-03) `execStmt`, `execStmts`,
+`execStmtRaw` and `execBlock` still held 25% of the flat time of the
+interpreter's loop and call benchmarks.
+
+- `blockResult` keeps the three flags and, for `break` / `continue`, the
+  statement itself (its position for the misuse error): about 24 bytes.
+- **The `return` value** goes on the call chain (`CallChain.ret`, set by
+  `setReturn`); the four call sites and `runSpawn` take it (`takeReturn`) and
+  clear the slot. Only the deferred calls of the blocks a `return` leaves run
+  in between, and they return through the same chain, so `finishFrame` keeps
+  the frame's value aside while they run.
+- `CallChain` is padded to a whole number of 128-byte lines: with `ret`,
+  jennifer-tiny's chain is 136 bytes.
+- **Tests:** the flow semantics suites as they are;
+  `TestDeferredCallKeepsReturnValue` (a deferred function returning its own
+  value from an inner block, a loop and a spawn), which fails without the
+  save in `finishFrame`.
+- **Measured** (Go build, 2026-12-03, alternating runs): `primes` 4.25 s to
+  2.8-3.5 s, `fib(23)` 32-37 ms to 26-30 ms; `BenchmarkBlockHeavyLoop`
+  91 ms to 62 ms, `BenchmarkCallHeavyFib` 67 ms to 49 ms,
+  `BenchmarkCallInLoop` 169 ms to 141 ms. jennifer-tiny builds and passes the
+  golden examples; it was not timed.
 
 #### M30.5 - move a parameter into a local on its last use (was M28.25)
 
-**Planned.** The accumulator `func merge(doc as Document, f as Feature) { def out
+**Done.** The accumulator `func merge(doc as Document, f as Feature) { def out
 as Document init $doc; $out.features[] = $f; return $out; }`, called as
-`$doc = merge($doc, $f)` in a loop, is O(n^2): the local `def` deep-copies the
-whole accumulator on every call. Measured inside a function: 2,000 calls 1.2 s,
-8,000 calls 15.3 s, against 7 ms / 33 ms for mutating `$doc` directly (which the
-existing `MoveArg` + `ReturnsOwned` path already makes O(1) per call). A GeoJSON
-reader written this way took 8.6 s for 2,000 features. `L205` now flags the shape;
-this makes it fast instead.
+`$doc = merge($doc, $f)` in a loop, was O(n^2): the local `def` deep-copied the
+whole accumulator on every call.
 
-When `def x as T init $p` is the **last use** of parameter `p` in the method body,
-move `p`'s value into `x` instead of copying it. Sound only when the frame owns
-`p`'s value, so: the resolver treats such a parameter as written (it loses
-`Param.Borrow`, so it is bound by copy, or by move when the caller's `MoveArg`
-applies), and marks the `def` as a move (`DefineStmt.Move`, like
-`VarExpr.Move` / `markMoveableAssign`). `execDefine` then takes the value without
-`eagerCopy`. With `$v = merge($v, ...)` on a function local, the argument arrives
-by move and the local takes it by move: zero copies per iteration. "Last use"
-means no later read of `$p` on any path, the `def` not inside a `try` (the same
-restriction `MoveArg` has) and not inside a loop body that could reach it again. Needs alias-stress cases
-in `value_alias_test.go` (a moved-from parameter is never read; a borrowed
-parameter is never moved) and the benchmark above as a regression check.
+- **Analysis** (`markLastUseDefs`, run before the borrow passes): `def x init
+  $p` where `$p` is a parameter, `x` is written (an unwritten `x` is a borrowed
+  `def` already), and nothing that can run after it names `$p` (the rest of its
+  block and every enclosing block; any node the scan does not know counts as a
+  use). Not inside a loop, a `try` or a spawn body. It sets `DefineStmt.Move`.
+- **Ownership:** a moved-from parameter counts as written in `writeScan`, so it
+  is never borrowed (bound by copy, or by move under the caller's `MoveArg`),
+  and no borrowed `def` or in-place loop aliases it. `execDefine` stores a
+  moved value without the copy, as a fresh literal.
+- **Lint:** L205's copy-to-local shape with a moved `def` is treated as the
+  direct-mutation shape: not reported when every call moves the accumulator.
+- **Tests:** `TestLastUseDefAnalysis` (last use, a later read, unwritten local,
+  loop, `try`, branch, a read after the branch, an alias taken before, a later
+  spawn), `TestAliasLastUseDefMove` (caller values from top level, a method
+  local, an alias of the parameter, a branch), `TestLastUseDefMoveDoesNotCopy`
+  (2,000 merges allocate under 16 MiB, 235 MiB without the move), L205 cases.
+  Each was shown to fail without its guarantee.
+- **Measured** (`main` build, 2026-12-02): 8,000 merges inside a function,
+  1.89 s to 0.03 s. From top level the call still copies its argument once per
+  call (a global never moves into a user function).
 
 #### M30.6 - owned builtin results: no copy at the binding site (was M28.26)
 
-**Planned.** A binding site (`def x init ...`, `$x = ...`) deep-copies its
-right-hand side unless it can prove the value private: `rhsFreshLiteral`
-(list / map / struct literals, ranges, slices) and `ownedCallResult` (user and
-module functions marked `ReturnsOwned`). A builtin call matches neither, so a
-result its Go function has just built, and nothing else holds, is copied again:
+**Done.** A binding site (`def x init ...`, `$x = ...`) deep-copied a builtin
+call's result, although the Go function had just built it and nothing else held
+it: `strings.chars`, `binary.readFloats`, `regex.find` and most builders paid
+for their result twice, 60-80% of the copies `profile --allocs` reports in the
+Deckyard decks.
 
-- `def ch as list of string init strings.chars($s)` on a 100,000-rune string:
-  50 calls take 539 ms bound against 201 ms used directly. The same holds for
-  `strings.split`, `convert.bytesFromString`, `fs.readBytes`, `maps.keys` and
-  most other builtins that build their result; in the Deckyard decks these are
-  60-80% of all copies `profile --allocs` reports.
-- `binary.readFloats` of 1M values: 30 ms used inline, 92 ms bound with `def`,
-  and twice the peak memory (`profile --allocs`: 259 MiB for the list, 287 MiB
-  for `binary.split` of 16 MiB into 1M parts).
-- Struct results: `def m as regex.Match init regex.find(RE, $s)` deep-copies
-  the `Match` (its fields, the `groups` list and the `groupsNamed` map, about
-  20 `Value` cells, 5.4 KiB). Over 30,000 matches of a five-group SemVer
-  pattern that is 241 ms bound against 130 ms with `regex.find(...).start` in
-  expression position, and 155.6 MiB of copies. It is the dominant cost in
-  jvc's resolver (309 MiB and about a third of the wall clock over 80 decks x
-  25 versions, through `semver.parse`, which binds its match this way).
+- **Registration:** `RegisterNamespacedOwned` marks a builtin whose every
+  result is private: no bytes array, list, map or struct in it is shared with
+  an argument, with interpreter or package state, with a previous result, or
+  with another place in the same result. `resolveQualifiedRefs` stamps
+  `QualifiedCallExpr.OwnedResult`, and `ownedCallResult` accepts it like a
+  `ReturnsOwned` function. The builtin's `internal/libsig` line starts with
+  `owned`; `TestLibsigCoversInstalledBuiltins` keeps the two in step.
+- **Marked:** 175 builtins in 24 libraries after a per-builtin audit: the
+  builders of `binary`, `lists` (also `first` / `last` / `find`, which return
+  a deep copy), `maps`, `strings`, `regex`, `encoding`, `fs`, `compress`,
+  `archive`, `hash`, `crypto`, `os`, `stats`, `time`, `net`, `linalg`,
+  `images`, `asn1`, `uuid`, `path`, `xml`, and the `json` / `yaml` / `toml` list
+  getters. Not marked: results that are native objects (`json.Value`,
+  `images.Image`, `decimal.Decimal`, ...; a binding already shares the handle)
+  and handle structs. `lists.sortBy` / `sortWith` returned their argument for
+  a list under two elements and now copy it.
+- **Tests:** each library's `TestOwnedResults` calls every marked builtin
+  directly, checks no backing overlaps an argument, a second call's result or
+  another part of the same result, then overwrites the result and checks the
+  arguments; the shared checker is `internal/ownedtest`. Each was shown to fail
+  with an aliasing builtin. `TestOwnedBuiltinResultIsNotCopied` checks the
+  `--allocs` table has no copy at the binding site.
+- **Measured** (`main` build, 2026-12-02): `binary.readFloats` of 1M values
+  bound with `def`, 20 calls: 0.37-0.52 s to 0.21-0.24 s; `strings.chars` of
+  100,000 runes, 300 calls: 1.2-1.4 s to 0.9-1.05 s; `regex.find` bound as a
+  `regex.Match`: no copy (937.5 KiB per 2,000 before), run time within noise,
+  since the `Match` copy had become small.
 
-The fix:
-
-- **Registration:** a builtin opts in with an owned-result flag at
-  registration (`RegisterNamespacedOwned` or an option on the existing call),
-  mirrored by a marker on its `internal/libsig` line so the two cannot drift.
-  `ownedCallResult` also accepts a `QualifiedCallExpr` stamped to such a
-  builtin; both binding sites already consult it, so nothing else in the
-  evaluator changes.
-- **Audit per builtin:** a builtin may be marked only if its result never
-  shares backing with an argument or interpreter state. Not marked until
-  checked: anything that can return an argument or part of one (`lists.first`
-  and `lists.last` hand back an element; a sort or merge may hand back its
-  input when there is nothing to do), and getters returning stored values.
-  Handle structs (`hash` / `crc` / `compress` streams, `fs.File`, `kv.Store`,
-  ...) need no flag: they share state by design and are one small field to
-  copy.
-- **Candidates:** the measured builtins above; the list / map / bytes builders
-  in `strings`, `lists` (`range`, `concat`, `slice`, `map`, `filter`,
-  `sortBy`), `binary`, `convert`, `fs`, `encoding`, `compress` and `regex`;
-  the `json` / `yaml` / `toml` decoders; and the struct builders: `regex.find`
-  / `findAll`, `os.run` / `wait` (`os.Result`), `stats.describe`, `time`
-  constructors and arithmetic, `fs.stat` / `walk`, `net.recvFrom`,
-  `crypto.signKeypair` / `mlkemEncapsulate`, `archive.unpack` (a list of
-  `archive.Entry`).
-- **Tests:** each marked builtin gets an aliasing test that mutates the bound
-  result and checks the argument (and the reverse), and fails with the copy
-  removed, as `binary`'s does. The `strings.chars`, `binary.readFloats` and
-  `regex.find` repros become `--allocs` regressions. A debug switch that
-  copies anyway and compares is optional.
-- **Order:** `binary` first (already audited and tested), then the decoders,
-  `convert` and `regex` (jvc's resolver), then the rest by measured benefit
-  (`profile --allocs` on the module and deck suites).
-
-Not this milestone: copy-on-write or reference counting for compound values in
-general (an M28-sized redesign of value semantics), and the module-boundary
-rebuild of deck structs (M29.14). M28.35 was merged into this entry.
+Not this milestone: a function that returns an owned builtin's result
+(`return strings.split(...)`) is not yet `ReturnsOwned`, since the ownership
+pass runs before builtin calls are stamped; copy-on-write in general; the
+module-boundary rebuild of deck structs (M29.14). M28.35 was merged into this
+entry.
 
 #### M30.7 - capture only the locals a `spawn` body reads (was M28.27)
 
-**Planned.** `computeSpawnCaptures` narrows the **globals** a `spawn` snapshot
-copies to those the body reads, but the **locals** frame is still copied
-whole. A `spawn` inside a function therefore deep-copies every local in scope,
-used or not: 200 spawns that use nothing, with a 5,000-entry map local in
-scope, take 450 ms. In `@deckyard/ngs`, a worker loop that spawns from the
-function holding the job list and the results gathered so far is quadratic
-(1,000 jobs 1.42 s, 0.17 s once the spawn moves into a one-parameter helper).
-
-Locals are simpler than globals: a function the body calls cannot see the
-caller's locals, so the set is just the variable names the body (and any
-nested `spawn`) reads, found by the same name-based walk; no call-graph
-fixpoint is needed. `snapshotForSpawn` then copies only those bindings into
-the locals frame. A body the walk cannot bound (an unrecognised node) falls
-back to the whole frame, as for globals. Pin it in
-`spawncapture_internal_test.go` and with a value-semantics test that a local
-mutated after launch, used or not, never shows inside the task.
+**Done.** The spawn snapshot copied every local in scope, used or not: 300
+spawns beside a 1,000,000-element local took 3 s. The capture analysis already
+walks the body for the globals it needs; the enclosing locals it needs are the
+names the body itself (or a spawn nested in it) reads, since a function it calls
+cannot see them, so `snapshotForSpawn` copies only those (0.04 s). A body with a
+node the walk cannot bound copies every local, as before. The walk now also
+covers the arguments of module calls, func-value calls and callback builtins,
+which it skipped once it knew the globals were unbounded.
 
 #### M30.8 - borrow through named callbacks (was M28.36)
 
-**Planned.** In a program with a mutable top-level `def`, a parameter is
-borrowed only in a function the M25.2 analysis stamps `GlobalSafe`, and a call to
-any `jCallbackBuiltins` builtin (`lists.map`, `filter`, `reduce`, `find`, `any`,
-`all`, `sortBy`, `meta.call`, `meta.callMain`, the `testing` runners) marks the
-caller unsafe outright, as does every function that reaches it. So a function
-that ranks with `lists.sortBy(xs, key)` copies every compound argument on every
-call even when `key` is a named function that writes nothing and the argument is
-a local. With one unused top-level `int` in the file, 200 calls of such a
-function over a 2000-element `list of P` copy 726 MiB (1.0 s); without the line,
-nothing (0.02 s). Decks hit it: `@deckyard/forensicgenetics` `search` copied its
-whole profile database per call (64 MiB at 2000 profiles; on `jennifer-tiny` at
-5000 profiles `search` went from 25.5 s to 14.1 s after switching to
-`lists.sort` on plain keys), and `@skiffyard/mitoleaf` reached `lists.sortBy`
-through `lineage.mtHaplotype` and copied its tree per `distance` call (36 ms a
-call, 10.5 ms without `sortBy`). Both decks now carry the workaround.
+**Done.** In a program with a mutable top-level `def`, a parameter is borrowed
+only in a function the M25.2 analysis stamps `GlobalSafe`, and a call to any
+callback builtin (`lists.map`, `filter`, `reduce`, `find`, `any`, `all`,
+`sortBy`, `sortWith`, `meta.call`, `meta.callMain`, the `testing` runners)
+marked the caller unsafe, as did every function reaching it. With one unused
+top-level `int`, 200 calls of a function ranking with `lists.sortBy(xs, key)`
+over a 2000-element `list of P` copied 726 MiB (1.0 s), although `key` wrote
+nothing. `@deckyard/forensicgenetics` and `@skiffyard/mitoleaf` carry a
+workaround (`lists.sort` on plain keys).
 
-When the func-value argument of a callback builtin is a bare function name (a
-`ConstRefExpr` resolving to a `MethodDef`), treat the builtin call as a named
-call of that function in `globalHazardScan.qualifiedCall`: the caller is then
-`GlobalSafe` exactly when that function is. `meta.call` / `callMain` (dispatch by
-string) and func values held in variables, fields or parameters stay fail-closed.
-A wider option to weigh alongside: an argument whose root is the caller's own
-local (not itself a borrowed parameter) cannot alias a global, so it could be
-borrowed whatever the callee reaches; that needs a "may alias a global" bit
-carried through borrowed bindings. Pin it in `globalsafe_internal_test.go` and
-`borrow_test.go`, including a named key that *does* write a global (must still
-copy). The v4 `sortBy callee read` row of `examples/benchmark.j` measures it.
+- **Rule:** a `lists` callback builtin whose func argument (always `args[1]`)
+  is a bare top-level function name is a named call of that function in
+  `globalHazardScan.qualifiedCall` (`namedCallback`): the caller is
+  `GlobalSafe` exactly when that function is. The name must not be a local of
+  the scanned body (a local `def const KEY as func init OTHER` takes
+  precedence over `func KEY`) or a library constant.
+- **Still fail-closed:** `meta.call` / `callMain` and the `testing` runners
+  (dispatch by string); a function held in a variable, field or parameter, a
+  library or module function value; a named callback inside a `spawn` body,
+  whose locals the scan does not collect. The argument-snapshot and
+  spawn-capture walkers still treat every callback builtin as unknown code.
+- **Not done:** the wider option, borrowing an argument rooted in the
+  caller's own local whatever the callee reaches, which needs a "may alias a
+  global" bit carried through borrowed bindings.
+- **Tests:** `TestBorrowM252UnsafeFunctionsKeepCopy` (a named key writing a
+  global, one reaching a writer, a local constant shadowing a pure function,
+  a function in a parameter), `TestBorrowThroughNamedCallback` (200 calls over
+  2000 structs allocate under 32 MiB, 149 MiB without the rule). Each was
+  shown to fail without its guard.
+- **Measured** (`main` build, 2026-12-03): v4 `sortBy callee read` 581 ms to
+  15 ms.
 
 #### M30.9 - streaming HTTP responses and server-sent events (was M28.29)
 
-**Planned.** `http` reads every response whole before returning it, so a
-response that arrives over time cannot be consumed as it arrives. That blocks
-server-sent events (SSE, `text/event-stream`), which the LLM decks (`openai`,
-`anthropic`, `gemini`), Firebase's Realtime Database listeners and MCP's streamable
-HTTP transport all stream over, and it also blocks any large download processed
-as it comes in. Two layers, both pure `.j` over `net`:
+**Done.** `http` read every response whole before returning it, which blocked
+server-sent events (SSE, `text/event-stream`: the LLM decks `openai`,
+`anthropic`, `gemini`, Firebase listeners, MCP's streamable HTTP transport)
+and any large download processed as it arrives. Two layers, both pure `.j`
+over `net`:
 
-- **`http` streaming responses.** `http.openStream(method, url, headers, body,
-  options) -> http.Stream` sends the request, reads the status line and headers,
-  and returns with the body unread: `status` and `headers` are on the handle, so
-  a caller checks for a non-2xx before reading. `http.readStream(stream) ->
-  http.StreamRead{data as bytes, done as bool, stream as Stream}` returns the next
-  piece of the body (one chunk under chunked framing, up to a buffer size under
-  `Content-Length` or close-delimited framing), and `http.closeStream` ends it
-  early. The handle threads its state forward the way `exchange` threads a
-  `Session` (`$s = $r.stream;`): the connection, the framing mode, the bytes
-  still due, and any body bytes over-read with the headers. Takes the existing
-  `http.Options` (TLS, the cap on the total body, and the per-read idle
-  timeout, which is what bounds a stalled stream). Redirects are not followed
-  (as with `exchange`); a 3xx comes back like any status.
-- **An `sse` module** for the event-stream format (WHATWG HTML, "Server-sent
-  events"): `sse.open(method, url, headers, body, options) -> sse.Stream` over
-  `http.openStream` (sends `Accept: text/event-stream`, rejects another
-  content type), `sse.next(stream) -> sse.Read{event as Event, done as bool,
-  stream as Stream}`, `sse.close`, and `sse.Event{event, data, id, retry}`. The
-  parser follows the spec exactly: `CR`, `LF` and `CRLF` line ends, a leading
-  BOM dropped, `:` comment lines (keep-alives) skipped, multi-line `data` joined
-  with `\n`, an event dispatched on a blank line, `event` defaulting to
-  `"message"`, `retry` taken only when all digits, and the last `id` kept.
-  `sse.parse(text) -> list of Event` covers a body already read whole, and
-  `sse.format(event) -> string` serializes one for a server to send. A method
-  and body are parameters because the LLM APIs stream from a `POST` with a JSON
-  body. Reconnection stays with the caller (`sse.lastEventId` gives the value
-  for a `Last-Event-ID` header): EventSource-style automatic reconnect only fits
-  `GET` streams and would hide failures.
+- **`http` streaming responses.** `openStream(method, url, headers, body,
+  options) -> Stream` sends the request and returns with the head read and the
+  body unread (`status`, `statusText`, `headers` on the handle).
+  `readStream(stream) -> StreamRead{data, done, stream}` returns one chunk
+  under chunked framing, otherwise what has arrived, at most 64 KiB
+  (`Stream.pieceBytes` lowers it); `done` comes with empty `data` and closes
+  the connection. `closeStream` ends it early. The handle threads the
+  connection, framing, bytes due, chunk phase and over-read bytes. `Options`
+  gives TLS, the body cap over the whole stream and the per-read idle timeout;
+  `maxRedirects` / `maxRetries` above 0 are refused (kind `"http"`), not
+  ignored. Chunk lines must end in CRLF; framing is bounded as for `send`. The
+  head reading of `readOneRaw` became `readHead`, shared by both paths.
+- **`sse` module.** `open(method, url, headers, body, options) -> Stream`
+  (sends `Accept: text/event-stream`; a status other than 200, which WHATWG
+  requires, or another Content-Type throws `sse.SseError{kind: "sse", message,
+  status, headers, body}`), `next(stream) -> Read{event, done, stream}`,
+  `close`, `Stream.lastId`, `Event{event, data, id, retryMs}`, `parse(text)`,
+  `format(event)`. The parser follows the spec (CR / LF / CRLF, BOM, comments,
+  multi-line `data`, `"message"` default, `retry` all digits, last `id` kept,
+  unfinished last event dropped); invalid UTF-8 is an `SseError`, not
+  replaced. A line or an event's data over 16 MiB is `"limit"`. `Event.id` /
+  `retry` are the stream's values at dispatch. Reconnection stays with the
+  caller. The stream reads 4 KiB at a time, so the bytes it carries between
+  `next` calls stay small (each call copies the handle): 200,000 small events
+  in 11.5 s, 26.8 s with 64 KiB reads.
 
-Stopping a stream from another task works by closing it: a read blocked on the
-socket fails with `Error{kind: "closed"}`, while `task.cancel` cannot interrupt
-a blocked read. Default binary only, like `http`. Serving a stream is a
-separate step: `httpd` answers each request with one complete body, so a
-streaming `respond` would be an `httpd` addition of its own; `sse.format` is
-ready for it. Tests run against a fake server written in `.j` on `net.listen`
-that writes chunked event frames with pauses between them, covering a frame
-split across reads, a CRLF split between two chunks, keep-alive comments, an
-idle-timeout breach and early close. A new module, so it ships with the full
-module set: `modules/sse_test.j`, `docs/modules/sse.md`, an index row, the
-`SUMMARY.md` entry, `examples/modules/sse_demo.j`, `modules/README.md` and a
-`JENNIFER.md` bullet. Additive.
-
-`sse` is a core module rather than an `@jennifer/` deck because core needs
-it: the `mcp` module is stateless today ("no SSE, no sessions"), and MCP's
-streamable HTTP transport, the follow-up this unblocks, sends server-to-client
-messages over SSE. A core module cannot import a deck. Adding that transport
-to `mcp` (the client reading a streamed reply, plus the session handling the
-transport defines) is a separate step once this lands; `docs/modules/mcp.md`
-points here.
+Closing a stream from another task ends a blocked read with kind `"closed"`;
+`task.cancel` of the reading task also ends it (`net` supports that now).
+Default binary only. Serving a stream stays an `httpd` addition of its own;
+`sse.format` is ready for it. Tests (`http_test.j`, `sse_test.j`) run against
+fake servers on `net.listen` writing frames with pauses: chunked, Content-Length
+and close-delimited bodies, a frame split across reads, a CRLF split between
+chunks, keep-alive comments, BOM, bodiless answers, non-200 before reading,
+caps, malformed framing, an idle-timeout breach and a close from another task.
+Shipped with `docs/modules/sse.md`, the index and `SUMMARY.md` entries,
+`examples/modules/sse_demo.j` (self-contained, loopback), `modules/README.md`
+and a `JENNIFER.md` bullet. The `mcp` client could now read a POST's event
+stream as it arrives and open the GET stream; adding that transport and its
+sessions to `mcp` is a separate step. Additive.
 
 #### M30.10 - streaming request bodies (was M28.67)
 
-**Planned.** `http` takes a request body as a whole `string` or `bytes`, so
-an upload holds the file in memory, and in practice about three times its
-size (the caller's buffer, the framed request, the write). Found in
-`@deckyard/gemini`'s Files API upload (a 200 MB file peaked at 609 MB RSS)
-and relevant to `webdav`, `s3`, the `download` deck's peers and any
-multipart upload.
+**Done.** `http` took a request body as a whole `string` or `bytes`, so an
+upload held the file in memory about three times over (`@deckyard/gemini`'s
+Files API upload: 200 MB peaked at 609 MB RSS).
 
-- `http.requestFromFile(method, url, headers, path, options) ->
-  Response`: the body is read from `path` in chunks and written to the
-  socket as it goes, with `Content-Length` from the file size (no chunked
-  encoding, which many upload endpoints refuse). The file is checked to be
-  a regular file and not to change size while sent (an error if it does).
-- `http.requestFromParts(method, url, headers, parts, options)` for bodies
-  built from pieces (`list of BodyPart{data as bytes, path as string}`),
-  which covers multipart uploads without concatenating a file into memory;
-  `multipart.buildParts` returns such a list.
-- Redirects stay unfollowed for these (a streamed body cannot be replayed
-  without reading the file again; documented).
-- Pairs with M30.9 (streaming responses), which is the download half.
-  Default binary only, like `http`. Tested with a 1 GiB file against a
-  loopback `httpd` and a peak-RSS bound in CI.
+- `http.sendFile(method, url, headers, path, options) -> Response`:
+  the file is read 1 MiB at a time and written as it goes, `Content-Length`
+  from its size (no chunked encoding). The path must be a regular file
+  (checked before connecting); a file that ends early or has bytes past its
+  size once sent changed size, kind `"http"`.
+- `http.sendParts(method, url, headers, parts, options) -> Response`
+  for a `list of multipart.BodyPart{data, path}` (one of the two per piece).
+  `BodyPart` lives in `multipart`, not `http`: `multipart` runs on both
+  binaries and cannot import `http` (capability `net`), while `http` can
+  import `multipart`. `multipart.fileFrom(name, filename, mime, path)` makes a
+  `Part` whose body stays on disk (`Part` gained `path`), and
+  `multipart.buildParts(parts) -> Streamed{contentType, parts}` returns the
+  pieces with the Content-Type (a list alone would lose the boundary); `build`
+  and `buildBoundary` refuse a `fileFrom` part.
+- Redirects are not followed and nothing is retried: `maxRedirects` /
+  `maxRetries` above 0 are refused (kind `"http"`).
+- Measured (loopback, a drain server in another process): 200 MiB through
+  `sendFile` peaks at 35 MiB RSS, `sendParts` 34 MiB, 1 GiB 36
+  MiB; `sendBytes` of `fs.readBytes` 628 MiB; an empty program 19 MiB. The
+  suite sends a 3.2 MB file and two 32 MiB files that grow and shrink
+  mid-send; the RSS bound is not a CI test (measured by hand).
 
 #### M30.11 - streaming `xml` decode (was M28.4)
 
-**Planned.** `xml.decode` builds a full DOM up front - every element a `KindObject`
-wrapping a `{tag, attrs, children}` map, every node / attr / text a 280-byte
-interpreter `Value` - so the tree runs ~150x the source and is all live at once: a
-10 MB GPX measures ~1.5 GB RSS, and 3 copies do not fit in 4 GB. Reported twice
-(the geo deck wrote a ~900-line hand scanner to avoid it); the whole XML family is a
-long flat list of small records, the exact shape a pull parser handles in constant
-memory. Keep `xml.decode` for small documents; add a streaming reader for large ones.
+**Done.** A pull reader for documents too large to hold as a tree (the geo
+deck wrote a hand scanner to avoid `decode`; the whole XML family is long flat
+lists of small records). `xml.decode` stays for small documents.
 
-- **Primitive (pull loop, no callbacks - the M23.1 shape).**
-  `xml.reader(bytes) -> xml.Reader` (operates on `bytes`, so a caller that scanned a
-  buffer hands it over without a string copy, leaning on the no-copy `bytes`-arg
-  guarantee), then `xml.next(reader) -> xml.Event` yielding start / text / end / eof.
-  Memory is O(depth) + the source, not O(document).
-- **`xml.Event`** is small (`kind`, `tag`, `text`, `depth`); attributes read through
-  the existing `xml.attr` / `xml.attrs` accessors (no new vocabulary).
-- **Subtree iterator (the ergonomic layer):** `xml.nextElement(reader, name) ->
-  xml.Value` yields one small per-element DOM at a time (the "iterparse" shape), so
-  `for each trkpt` holds O(one trackpoint), reusing every existing accessor.
-- **Local-name matching.** The reader matches `trkpt` / `lat` on a `gpx:`-prefixed
-  real-world file (today `xml.attr` *raises* on `gpx:lat`), closing the namespace
-  pain the geo report also hit.
-- **Handle** is an integer-registry entry (the `net.Conn` / `fs.File` pattern), closed
-  with the polymorphic `close`; hand-rolled over the existing position-based scanner,
-  so TinyGo-clean. Malformed markup is a positioned catchable error.
+- **Surface.** `xml.reader(string|bytes) -> xml.Reader` (=
+  `xml.readerWith(src, xml.DecodeOptions)` with zero options: lower depth /
+  node caps, root namespaces), `xml.next(r) ->
+  xml.Event` (`"start"` / `"text"` / `"end"`, then `"eof"` on every later
+  call), `xml.nextElement(r, step[, ns]) -> xml.Event` (kind `"element"`, its
+  `node` the next matching element read whole, the "iterparse" shape; or
+  `"eof"`), `xml.close(r)` (a second close is a no-op, use after close throws
+  `"closed"`). `xml.Event{kind, tag, text, depth, node}`: `node` is the start
+  tag's element (attributes, no children) or the `nextElement` sub-tree, read
+  with the existing accessors.
+- **Local-name matching.** `nextElement`'s step is one path step: `name`,
+  `*:local` (any namespace, so `*:trkpt` reads a `gpx:`-prefixed file) or
+  `*`, and with a prefix map it matches by namespace, as `get` / `findAll` do.
+- **Same rules as `decode`.** The reader drives the decoder's own functions
+  (prolog, start tag with namespace resolution, text, CDATA, end tag) one
+  step at a time instead of recursing; a test rebuilds the tree from the
+  events for every input of the xml tests (valid and malformed) and requires
+  decode's tree or decode's exact error, and a fuzz target does the same.
+  UTF-8 and the allowed characters are checked when the reader is made.
+- **Memory.** The input plus the open-element stack. A 10 MB GPX (100,000
+  track points) peaks at 145 MB RSS with `decode` + `findAll` (the compact
+  tree had already brought it down from ~1.5 GB) and 43 MB with
+  `nextElement`. Bytes input is copied once into a string (the reader
+  outlives the call, and the caller may write its bytes in place).
+- **Handle** is an opaque native object (`NativeObjectVal`, a mutex in the
+  payload) the garbage collector frees: no registry, no cap, not forgeable;
+  copies share the cursor, and `xml.close` is an optional early release. A
+  reader drops its input at `"eof"` or its first
+  error, which it repeats. The depth cap is decode's; the node cap applies
+  per start tag's attributes and per `nextElement` sub-tree, not to the
+  stream. Hand-rolled, both binaries.
 
 **Requires:** M20.2 (`xml` library). Follow-on: the same DOM blowup is shared by
 `json` / `toml` / `yaml` (all 280-byte-`Value` trees); a streaming decode there is a
@@ -360,231 +373,203 @@ later generalization, not part of this.
 
 #### M30.12 - `cbor` library (was M28.30)
 
-**Planned.** CBOR (RFC 8949) as a system library, designed like `json` /
-`toml` / `yaml`: `cbor.decode(bytes) -> cbor.Value` and `cbor.encode(v) ->
-bytes` over the shared `internal/lib/doctree` tree, which brings the whole
-read / walk / write surface (`typeOf` with `"missing"`, `get` / `has` / `keys`
-/ `length` / `as*`, `isNull`, `isDatetime` / `asDatetime`, `map` / `list` +
-`set` / `insert` / `append` / `remove` / `move`) addressed by JSON Pointer. A
-core library, not a deck: a general, stable IETF format, and the one WebAuthn /
-passkeys, COSE (RFC 9052) and CWT are built on, so core auth code may need it.
-Go rather than a `.j` module, because a byte-by-byte decoder in `.j` is the
-slow path the copy reports measured. Hand-rolled with no dependency (the common
-Go CBOR packages are reflection-based), TinyGo-clean, both binaries.
+**Done.** CBOR (RFC 8949) as a system library over the shared
+`internal/lib/doctree` tree, designed like `json` / `toml` / `yaml`:
+`cbor.decode(bytes)` / `decodeWith(bytes, cbor.DecodeOptions) -> cbor.Value`,
+`cbor.encode(v) -> bytes`, and the whole read / walk / write surface by JSON
+Pointer (`typeOf` with `"missing"`, `get` / `has` / `keys` / `length` / `as*`,
+`isNull`, `isDatetime` / `asDatetime`, `map` / `list` + `set` / `insert` /
+`append` / `remove` / `move`), plus `asBytes`. A core library for WebAuthn /
+passkeys, COSE (RFC 9052) and CWT. Hand-rolled (`internal/lib/cbor`), no
+dependency, TinyGo-clean, both binaries.
 
-Mapping onto the tree, strict at the boundary:
-
-- **Integer map keys.** The tree's keys are strings, but CBOR maps (COSE keys
-  most of all: `{1: 2, 3: -7, -1: 1}`) use integer keys. The tree records a
-  key kind per member (string or int, in a parallel slice that only CBOR and
-  MessagePack trees allocate, so `json` / `toml` / `yaml` pay nothing); an int
-  key is addressed by its decimal pointer token (`"/3"`), `keys` lists it in
-  decimal, and `encode` writes it back as an integer. `cbor.keyKinds(v[, ptr])
-  -> list of string` reports `"string"` / `"int"` per member, and
-  `cbor.setIntKey(v, ptr, key, value)` adds an int-keyed member (the shared
-  `set` creates string keys). A map holding both `1` and `"1"`, or a key of
-  any other type, is a decode error.
-- **Integers** outside int64 (major type 0 above 2^63 - 1, major type 1 below
-  -2^63) are an error, as are bignum tags 2 / 3 whose value does not fit int64.
-- **Floats:** half, single and double precision decode to `float`; `encode`
-  picks the shortest width that keeps the value exactly. A non-finite float
-  decodes to a node `typeOf` reports as `float` but `asFloat` rejects, as
-  `toml` / `yaml` already do.
-- **Byte strings** become the tree's `bytes` kind; text strings must be valid
-  UTF-8.
-- **Tags:** 0 (RFC 3339 text) and 1 (epoch seconds) become `datetime`; any
-  other tag is a decode error in v1, naming the tag number.
-- **Simple values:** `false` / `true` / `null` map; `undefined` and the other
-  simple values are an error.
-- **Indefinite lengths** are decoded; `encode` always writes definite lengths.
-- **`encode` is deterministic** (RFC 8949 section 4.2.1 core deterministic
-  encoding: shortest forms, map keys sorted by their encoded bytes), which is
-  what COSE signs and verifies against, and makes equal values encode to equal
-  bytes.
-- **Decode limits** like `asn1`'s: a node budget and a nesting cap, and a
-  declared length is checked against the remaining input before anything is
-  allocated, so a hostile length field is a catchable error, not an
-  out-of-memory.
-
-Tested against the RFC 8949 Appendix A examples (both directions) plus
-round-trip, deterministic-order and limit cases. A new library, so the usual
-set: `docs/libraries/cbor.md`, the library index and cheatsheet rows, an
-`internal/libsig/cbor.go` line per builtin, `user-guide/imports.md` and
-`technical/interpreter.md` links, the catalog in the spec and a `JENNIFER.md`
-bullet. Additive.
+- **Integer map keys.** A tree container records a key kind per member in a
+  parallel slice only CBOR and MessagePack trees allocate. An int key is
+  addressed by its decimal pointer token (`"/-1"`), `keys` lists it in
+  decimal, `encode` writes it as an integer. `keyKinds(v[, ptr])` reports
+  `"int"` / `"string"` per member, `setIntKey(v, ptr, key, value)` upserts an
+  int-keyed member, and `cbor.map` / `encode` keep the `int` keys of a
+  Jennifer map. A map holding both `1` and `"1"`, or a key of another type, is
+  a decode error; `set` replaces an existing int key's value and adds new keys
+  as strings.
+- **Strict decode:** integers outside int64, bignums (tags 2 / 3) that do not
+  fit it, any tag but 0 / 1 / 2 / 3 (named; the self-describe tag 55799 is
+  dropped at the start of the input), `undefined` and the other simple values, duplicate keys,
+  invalid UTF-8 (per chunk) are errors. Tag 0 must hold RFC 3339 text, tag 1
+  a finite number; both decode to `datetime` and encode back with their tag
+  and form. Half / single / double floats decode to `float` (a non-finite one
+  is a `float` `asFloat` refuses); byte strings to `bytes`; indefinite
+  lengths decode.
+- **`encode`** writes the core deterministic encoding (section 4.2.1):
+  shortest heads, definite lengths, keys sorted by their encoded bytes, each
+  float in the shortest exact width (NaN as `f97e00`). A `bytes` value is a
+  byte string, a `time.Time` tag 0 text in its own offset.
+- **Errors and caps:** malformed input is kind `"cbor"`, a
+  `CborError{kind, message, offset}` (the shared accessors' `"cbor"` errors
+  too, offset -1). Depth and node caps as `json`'s (plain `"limit"`), with
+  every declared length or count checked against the remaining input and the
+  node budget before allocating.
+- Tested against the RFC 8949 Appendix A examples both ways (preferred,
+  indefinite and wide forms), malformed and limit cases, every half float,
+  and a round-trip / determinism `FuzzDecode`; `examples/cbor.j`. Additive.
 
 #### M30.13 - `msgpack` library (was M28.31)
 
-**Planned.** MessagePack as a system library on the same tree, after `cbor`
-(which lands the int-key support it reuses): `msgpack.decode(bytes) ->
-msgpack.Value`, `msgpack.encode(v) -> bytes`, the shared surface, plus
-`keyKinds` / `setIntKey` as in `cbor`. Used by Neovim's RPC, fluentd and
-MessagePack-RPC. A separate library from `cbor`, as `json` / `toml` / `yaml`
-are separate: two formats with their own wire rules. The same boundary rules:
-`uint 64` above int64 is an error; `float 32` / `float 64` decode to `float`
-and `encode` uses `float 32` only when exact; `bin` becomes `bytes` and `str`
-must be valid UTF-8; the timestamp extension (type -1, all three widths)
-becomes `datetime`, and any other extension type is a decode error naming it;
-integer keys as in `cbor`, other key types an error. `encode` picks the
-smallest format for each value, and keeps map order as given (MessagePack
-defines no canonical order). Same decode limits as `cbor`. Tested against the
-spec's format table in both directions plus round-trip and limit cases. The
-same new-library set as `cbor`. Additive.
+**Done.** MessagePack as a system library on the same tree, reusing `cbor`'s
+integer keys: `msgpack.decode(bytes)` / `decodeWith -> msgpack.Value`,
+`msgpack.encode(v) -> bytes`, the shared surface, `asBytes`, `keyKinds` /
+`setIntKey`. For Neovim's RPC, fluentd and MessagePack-RPC. Hand-rolled
+(`internal/lib/msgpack`), no dependency, TinyGo-clean, both binaries.
+
+- A `uint 64` above int64 is an error; `float 32` / `float 64` decode to
+  `float`; `bin` becomes `bytes`, `str` must be valid UTF-8; the timestamp
+  extension (type -1, 32 / 64 / 96 bit, nanoseconds at most 999999999)
+  becomes `datetime` (UTC), any other extension type is an error naming it;
+  keys are str or integers, duplicates refused; `0xc1` is refused. A value in
+  a wider format than needed decodes.
+- `encode` picks the smallest format for each value (`float 32` only when
+  exact, the smallest timestamp) and keeps map order. A `time.Time` becomes a
+  timestamp, its offset dropped.
+- Malformed input is kind `"msgpack"`, a `MsgpackError{kind, message,
+  offset}`; caps as `cbor`'s. Tested against the spec's format table at each
+  width boundary both ways, wider forms, malformed and limit cases and a
+  round-trip `FuzzDecode`; `examples/msgpack.j`. Additive.
 
 #### M30.14 - `protobuf` wire library (was M28.61)
 
-**Planned.** Protocol Buffers' binary wire format as a system library, the
-layer every protobuf user needs and the one that must be fast. Wanted by the
-Hoymiles DTU and ESPHome native API (device decks), Prometheus remote write,
-binary OTLP, Meshtastic, and the descriptor-driven `protobuf` deck (M27.7 in [decks.md](decks.md));
-gRPC is a separate, later question (HTTP/2, see `horizon.md`). Today nothing
-reads it: `binary` has no varint, and `jennifer profile` hand-encodes its
-pprof output in Go. Go rather than `.j`: a byte-by-byte varint loop in `.j` is
-the slow path, and the codec is small. Hand-rolled with no dependency (not
-`google.golang.org/protobuf`, which is reflection- and codegen-based and
-large), TinyGo-clean, both binaries.
+**Done.** Protocol Buffers' binary wire format as a Go system library,
+schema-free by field number, for the device decks (Hoymiles DTU, ESPHome
+native API), Prometheus remote write, binary OTLP, Meshtastic and the
+descriptor-driven `protobuf` deck idea; gRPC stays a separate question
+(`horizon.md`). Hand-rolled (`internal/lib/protobuf`), no dependency,
+TinyGo-clean, both binaries.
 
-Schema-free, by field number:
-
-- `protobuf.decode(data) -> list of Field` with `Field{number as int, wire as
-  string, value as int, data as bytes}`: one entry per field occurrence, in
-  wire order (repeated fields and unknown fields stay visible). `wire` is
-  `"varint"`, `"fixed64"`, `"bytes"` (length-delimited) or `"fixed32"`; the
-  value is in `value` (varint, fixed32/64 raw bits) or `data`. Groups (wire
-  types 3 / 4, deprecated since proto2) are an error naming the field.
-- `protobuf.encode(fields) -> bytes` writes them back in the given order;
-  `decode(encode(f)) == f`.
-- Typed readers and makers for the scalar mappings, so callers never
-  bit-twiddle: `asSint` (zigzag), `asUint64` (refuses values above int64:
-  Jennifer has no unsigned 64-bit), `asBool`, `asFloat` (fixed32 bits),
-  `asDouble`, `asString` (valid UTF-8 or an error), `asPacked(field, kind) ->
-  list of int` / `list of float` for packed repeated scalars; and
-  `varintField(n, v)`, `sintField`, `fixed32Field`, `fixed64Field`,
-  `floatField`, `doubleField`, `boolField`, `stringField`, `bytesField`,
-  `messageField(n, fields)`, `packedField(n, kind, values)` to build
-  `Field`s (one `*Field` suffix, so none is named after a type keyword).
-- `protobuf.find(fields, number) -> list of Field` and `first(fields,
-  number)` for the usual lookup; a nested message is `decode(field.data)`.
-- Varint helpers for formats that frame with them outside protobuf
-  (`varintBytes(v) -> bytes`, `readVarint(data, offset) -> VarintRead{value,
-  next}`), and length-delimited message streams (`readDelimited(data, offset)`,
-  `delimited(message)`), which ESPHome and many socket protocols use.
-
-Strict at the boundary, with decode limits like `cbor`'s: a varint longer
-than 10 bytes, a field number of 0 or above 2^29 - 1, a truncated value, and a
-length past the end of the input are `"protobuf"` errors; a length is checked
-against the remaining input before anything is allocated; a total field-count
-budget and the caller's input size bound the work, and exceeding the budget
-is kind `"limit"`. Nesting is the caller's (each `decode` is one level), so
-there is no recursion to bound here. Errors are one `ProtobufError{kind,
-message, offset}` (the byte offset of the failing field) per the error rules.
-
-Tested against byte strings produced by `protoc --encode` for every scalar
-type, packed and unpacked repeated fields, negative int32 / int64 (10-byte
-varints), zigzag extremes, unknown fields and the limit cases, plus
-round-trips. The usual new-library set: `docs/libraries/protobuf.md`, the
-library index and cheatsheet rows, an `internal/libsig/protobuf.go` line per
-builtin, the catalog in the spec and a `JENNIFER.md` bullet. `jennifer
-profile` may then encode its pprof output through the same codec. Additive.
+- `decode(b) -> list of Field{number, wire, value, data}`, one entry per
+  occurrence in wire order; `wire` is `"varint"`, `"fixed64"`, `"bytes"` or
+  `"fixed32"`, `value` a varint or the raw fixed bits as an `int`, `data` a
+  length-delimited payload. `encode(fields)` writes them back (minimal
+  varints), refusing a `Field` it cannot write as given; `decode(encode(f))
+  == f`. `find` / `first(fields, n)`; a nested message is `decode(f.data)`.
+- Readers `asSint` (zigzag on a varint, sign-extended sfixed32 / sfixed64 on
+  a fixed field), `asUint64` (refuses 2^63 and up), `asBool` (0 or 1 only),
+  `asFloat`, `asDouble` (NaN / infinity refused), `asString` (valid UTF-8),
+  `asPacked(kind, f)` over the 14 scalar kinds (`list of int` / `float` /
+  `bool`; a field of the scalar's own wire type reads as one element, so
+  unpacked repeated fields read the same way). Makers `varintField`,
+  `sintField`, `fixed32Field`, `fixed64Field`, `floatField`, `doubleField`,
+  `boolField`, `stringField`, `bytesField`, `messageField`, `packedField(kind, n, values)` (argument order per conventions.md).
+- Framing: `varintBytes`, `readVarint(b, off) -> VarintRead{value, next}`,
+  `delimited`, `readDelimited(b, off) -> DelimitedRead{data, next}`.
+- Strict: a varint over 10 bytes or 64 bits, field number 0 or above
+  2^29 - 1, a truncated value, a length past the end (checked before
+  allocating), groups (wire types 3 / 4, named) and wire types 6 / 7 are
+  kind `"protobuf"`, a `ProtobufError{kind, message, offset}`. The field
+  budget (`limits.MaxDecodedNodes / 2` per `decode`, lowered per call by
+  `decodeWith(b, DecodeOptions{maxFields})`; `limits.MaxDecodedNodes` values
+  per `asPacked`, bounded by the field's data, no option) is a plain
+  `"limit"` error. Misuse, a reader on another wire type and a value
+  Jennifer cannot hold are `"runtime"`.
+- Tested against `protoc --encode` goldens for every scalar type, packed and
+  unpacked repeated, negative int32 / int64, zigzag extremes and the limit
+  cases, plus random round-trips and `FuzzDecode`; `examples/protobuf.j`.
+  `jennifer profile` still hand-encodes its pprof output; switching it to
+  this codec is optional follow-up. Additive.
 
 #### M30.15 - `net` Unix domain sockets and file-descriptor passing (was M28.33)
 
-**Planned.** `net` speaks TCP and UDP only; Unix domain sockets are on its
-"left out" list, and only `httpd` can listen on one. That keeps every local
-service behind a socket file out of reach: the Docker / Podman API
-(`/var/run/docker.sock`), D-Bus, systemd's `sd_notify` and socket activation,
-`ssh-agent`, and a Wayland compositor. Several of those also hand open file
-descriptors across the socket (`SCM_RIGHTS`), which no Jennifer program can
-send or receive today. Two layers, both in the `net` library (Go):
+**Done.** `net` reaches local services behind a socket file and passes open
+descriptors (`SCM_RIGHTS`), in the `net` library (Go):
 
-- **Unix sockets on the existing handles.** The `unix:` address prefix
-  `httpd` already uses selects a stream socket: `net.connect("unix:/path")`
-  returns a `net.Conn` and `net.listen("unix:/path")` a `net.Listener`, so
-  `readBytes` / `readN` / `readAll` / `writeBytes`, the deadlines, `eof`,
-  `accept` and `close` work unchanged. `unix:@name` is the Linux abstract
-  namespace. `listen` follows `httpd`'s rules: the socket is created `0660`
-  regardless of umask, a stale socket file is cleared only after confirming
-  nothing listens on it, and `close` on the listener unlinks the file it
-  created. Datagrams use `unixgram:` with the UDP surface: `net.listenUDP`
-  binds (`"unixgram:"` alone is an unbound sender), and `net.sendTo` /
-  `net.recvFrom` take a `unixgram:` peer, which is what `sd_notify` needs.
-  `net.address` returns the path. `net.peerCred($conn) -> net.Cred{pid, uid,
-  gid}` reads `SO_PEERCRED` so a server can check who connected.
-- **File descriptors.** A new handle `net.Fd{id as int}`, shared between
-  copies like `net.Conn`, holds one open descriptor. `net.fdOf(handle)`
-  duplicates the descriptor behind an `fs.File`, `net.Conn`, `net.Listener` or
-  `net.UDPSocket` (the original stays open). `net.writeWithFds($conn, b, fds as
-  list of net.Fd)` sends bytes plus descriptors in one message;
-  `net.readWithFds($conn, n) -> net.FdRead{data as bytes, fds as list of
-  net.Fd}` receives them, with every received descriptor close-on-exec and
-  registered as a handle. `net.fdToFile(fd, mode) -> fs.File`,
-  `net.fdToConn(fd) -> net.Conn` and `net.fdToListener(fd) -> net.Listener`
-  adopt one into the usual surface, and `net.closeFd` releases it.
-  `net.inheritedFd(n) -> net.Fd` adopts descriptor `3 + n` for socket
-  activation (checking `LISTEN_PID` against the process). Limits: at most 253
-  descriptors per message (the kernel's `SCM_MAX_FD`), an error before
-  sending; a message that arrives with more descriptors than fit, or on a
-  plain `readBytes`, has them closed by the kernel, never leaked into the
-  process; a truncated control message is a catchable error.
+- **Addresses on the existing handles.** `unix:path` is a stream socket for
+  `connect` / `connectWith` / `listen` (every read, write, deadline, idle
+  timeout, cancel and `close` unchanged), `unix:@name` the Linux abstract
+  namespace, `unixgram:path` a datagram socket for `listenUDP` and as a
+  `sendTo` peer (`unixgram:` alone: an unbound sender, for `sd_notify`);
+  `recvFrom`'s `peer` is `unixgram:<path>` or `""`, and `truncated` comes
+  from `MSG_TRUNC`. A path is at most `sun_path` less its NUL (107 bytes on
+  Linux), not empty, no NUL, not a lone `@`; relative paths resolve against
+  the working directory. `net.address` returns the path (the dialled one for
+  a client, `""` for an unnamed peer). TLS, `abort`, `setBroadcast` and
+  `bindToDevice` refuse unix sockets. `net.peerCred($conn) -> net.Cred{pid,
+  uid, gid}` reads `SO_PEERCRED` (Linux).
+- **Shared listen rules** (`internal/unixsock`, which `httpd` now uses too):
+  the socket file is `0660` whatever the umask, never looser (on Linux a
+  `fchmod` before `bind`, so the kernel knows the socket by its real path and
+  a datagram receiver can answer; elsewhere `httpd`'s private-directory link
+  for streams); a file already there is cleared only when a probe connect
+  gets `ECONNREFUSED` (before: any dial error); `close` removes the file only
+  while it is still this socket.
+- **Descriptors.** `net.Fd{id}` in its own registry (4096 cap, kind
+  `"limit"`). `fdOf` duplicates the descriptor of an `fs.File` / `net.Conn` /
+  `net.Listener` / `net.UDPSocket` (TLS refused); `writeWithFds(conn, b, fds)`
+  sends up to 253 (`SCM_MAX_FD`, `"limit"` before sending) with at least one
+  byte; `readWithFds(conn, n) -> net.FdRead{data, fds}` registers each
+  received (close-on-exec) descriptor, serves earlier-buffered bytes first
+  without descriptors, and closes all descriptors of a truncated, malformed,
+  non-`SCM_RIGHTS` or over-cap message before throwing. `fdToFile(fd, mode)`
+  (checked against `F_GETFL`), `fdToConn` (a connected stream socket) and
+  `fdToListener` (a listening one) adopt a duplicate and retire the `net.Fd`
+  only on success; `net.close` releases one (no separate `closeFd`); `inheritedFd(n)` adopts `3 + n`
+  once, checking `LISTEN_PID` and `LISTEN_FDS`.
 
-Linux first, other Unixes where Go's `syscall` has the same calls; on Windows
-`AF_UNIX` stream sockets work but descriptor passing is a catchable error.
-`jennifer-tiny` stubs both like the rest of `net`. Needs the `net` capability,
-as today. Tests: a `.j` program listens on a socket in a temp dir, a spawned
-task connects, and the pair exchanges bytes, a datagram over `unixgram:`, a
-temp file's descriptor (read back through `fdToFile`) and a listener's
-descriptor (accepted on through `fdToListener`); plus the stale-socket,
-permission, `SCM_MAX_FD` and abstract-namespace cases. Docs: a "Unix domain
-sockets" and a "Passing file descriptors" section in `docs/libraries/net.md`
-(dropping the "left out" line), `internal/libsig/net.go` lines, cheatsheet
-rows and a `JENNIFER.md` bullet. Additive.
+Linux, macOS and the BSDs; on Windows `unix:` streams work and descriptor
+passing is a runtime error. `jennifer-tiny` stubs every new call. Tests:
+`internal/lib/net/unix_internal_test.go` (round trip, abstract, bad
+addresses, stale socket, deadlines, the caps, passing a temp file, a pipe and
+a listener, unclaimed and truncated descriptors closed, malformed control
+messages, unixgram, socket activation in a child, Docker's `/_ping` when the
+socket is there) and `unix_prog_test.go` (the whole surface from a `.j`
+program). Docs: "Unix domain sockets" and "Passing file descriptors" in
+`docs/libraries/net.md`.
 
-Out of scope, each a step of its own once this lands: `http` over a Unix
-socket (an `http.Options` socket path, for the Docker API), a `dbus` module,
-and shared memory (`memfd_create` plus a mapped buffer), which a Wayland
-client needs for its pixel buffers on top of descriptor passing.
+Out of scope, each a step of its own: `http` over a Unix socket (an
+`http.Options` socket path, for the Docker API), a `dbus` module, and shared
+memory (`memfd_create` plus a mapped buffer), which a Wayland client needs for
+its pixel buffers on top of descriptor passing.
 
 #### M30.16 - runtime `.j` module loader (`plugin` library) (was M28.1)
 
-**Planned.** Load a `.j` module from a path computed at run time and dispatch into
-it, so a plugin needs no `os.run` + stdio bridge - the three current loaders resolve
-before execution from a string literal (`use` compiles a library in; `include`
-splices tokens in preproc; `import` resolves at `Run()` start), so no
-runtime-chosen module can be loaded today. This is a system library over the
-existing M17 `loadModule`, not a new keyword: `include` / `import` are compile /
-load-time (token splice, parse-time type stamping, pre-execution resolution),
-whereas a runtime load is side-effecting and takes the handle-returning shape of
-`fs.open` / `kv.open`.
+**Done.** The three loaders resolve before execution from a string literal
+(`use` compiles a library in, `include` splices tokens, `import` resolves at
+`Run()` start), so a plugin needed an `os.run` + stdio bridge. The `plugin`
+library loads a module from a path computed at run time, through the M17
+`loadModule`, and returns a handle as `fs.open` / `kv.open` do.
 
-- **Surface.** `plugin.load(path) -> plugin.Module` (resolve + run once, cached);
-  `plugin.func(m, name) -> func`; `plugin.call(m, name, args...)`;
-  `plugin.const(m, name)`; `plugin.has(m, name)`;
-  `plugin.exports(m) -> list of string`.
-- **Dispatch.** `plugin.func` returns a `func` value whose `FnHome` runs the body
-  in the module's context with argument / return struct retagging; `plugin.call`
-  is the by-name wrapper (`meta.call` path).
-- **Reuse.** `loadModule` supplies run-once caching, the `@vendor` / search-path
-  sandbox (`module.Resolve`), and the M24.20 version / capability pragma gates
-  unchanged (a `net` plugin fails to load on `jennifer-tiny`). Run-once, no unload
-  or reload.
-- **Interpreter deltas.** Expose `loadModule` through `BuiltinCtx`; skip the
-  static-import compile-time steps (`bindModuleAlias`, `resolveDeclaredTypesOnce`).
-  Add a mutex to the module registry (`cache` / `stack` / `resolved`) - lock-free
-  today, correct only because imports load single-threaded before any `spawn`,
-  which a runtime load breaks.
-- **Type boundary.** A plugin's struct types are unknown at parse time, so the host
-  cannot write `def x as plugin.T`. Contract: a shared interface module, imported
-  normally, declares the struct types and the plugin implements funcs over them
-  (values retag at the boundary); primitives, collections, and opaque handles cross
-  without a shared declaration.
-- **Trust.** Loading `.j` runs code; no new sandbox (untrusted code stays
-  `DRAFT#11`), and path resolution is the `import` sandbox.
-
-**Requires:** M17 (`loadModule`), M19.7 (`@vendor` resolver), M24.20
-(version / capability pragma), `FnHome` func values. Open: handle as an integer
-registry (`kv.Store` pattern, survives `spawn` / boundaries) vs `KindObject`;
-runtime load inside a `spawn` vs main-goroutine-only; a stricter `plugin.load` path
-allowlist than `import`.
+- **Surface.** `plugin.load(path) -> plugin.Module{name, path}`;
+  `plugin.function(m, name) -> func` (a call is `plugin.function(m, name)(args)`; no `plugin.call`, one way per thing);
+  `plugin.constant(m, name)`; `plugin.has(m, name)`;
+  `plugin.exports(m) -> list of string` (sorted). `func` and `const` are
+  keywords, so the spec's `plugin.func` / `plugin.const` became `function` /
+  `constant`.
+- **Dispatch.** `plugin.function` returns the M30.20 module function value
+  (`FuncValIn`, running in the module), calling it checks arity,
+  parameter types and the M30.21 return type are checked as for a direct call.
+- **Reuse.** Resolution is `import`'s (`./` and `../` from the calling file,
+  absolute, search path, `@vendor`), with the M24.20 version / capability
+  gates (a `net` plugin is kind `"plugin"` on `jennifer-tiny`), run-once
+  cache shared with static imports, cycle detection; no unload or reload.
+- **Interpreter deltas.** `BuiltinCtx.LoadPlugin` and the export lookups
+  (`internal/interpreter/plugin.go`); no alias is bound. The registry gained
+  `loadMu` (an outermost load holds it across the recursion; a module's own
+  imports run inside it) and `cacheMu` (`moduleByPath`, the plugin lookups).
+  A load from a module's constant initialiser is refused (its chain is marked
+  `moduleInit`) instead of deadlocking. `plugin.load` is
+  callback builtins for the borrow analysis.
+- **Handle and tasks.** A plain `plugin.Module{name, path}` keyed into the
+  run's module cache, so it crosses `spawn` and module boundaries; loading
+  from a spawned task is allowed, loads are serialised.
+- **Type boundary.** The host cannot name a plugin's own struct types; a
+  contract module both sides import declares the shared ones, whose values
+  (and a thrown struct) keep their identity. No retagging was needed: module
+  struct identity is `(stem, canonical path)` on both sides.
+- **Errors.** A failed load is a catchable kind `"plugin"` (missing file,
+  refused path, requirement header, parse error, cycle, a fault in the
+  constant initialisers); generic kinds and `exit` pass through; misuse is
+  `"runtime"`.
+- **Trust.** Loading runs code; no sandbox (untrusted code stays `DRAFT#11`)
+  and no allowlist stricter than `import`'s.
+- **Tests:** `internal/lib/plugin` (under `-race`: 16 tasks loading one plugin,
+  12 loading four plugins that share a dependency), `examples/plugin/`.
 
 #### M30.17 - host re-entry from spawned tasks (was M28.20)
 
@@ -619,7 +604,9 @@ through `meta.callMain`.
 
 #### M30.19 - `strings.graphemes`: user-perceived characters
 
-**Planned.** Strings index by code point, so `strings.chars("e\u0301")` is two
+**Done.** The table (`internal/graphemes/table.go`, 1,631 ranges, about
+15 KB) is generated by `go generate` from the Unicode 17.0.0 data files, the
+version of Go's `unicode`; all of `GraphemeBreakTest.txt` passes. Strings index by code point, so `strings.chars("e\u0301")` is two
 elements and reversing or truncating a string can split an accent from its
 letter, a flag into two regional indicators, or a ZWJ emoji family into its
 people. `bytes` is the finer level, not the coarser one: "é" written as `e` +
@@ -650,7 +637,8 @@ primitives, and belong with `@skiffyard/texttransform`'s transforms.
 
 #### M30.20 - library and module functions as values
 
-**Planned.** A bare user function name is a `func` value (`lists.map($xs,
+**Done.** A misspelt name stays what it was: an error where it is evaluated,
+and lint's L114 at check time. A bare user function name is a `func` value (`lists.map($xs,
 double)`), but a library or module function is not: `math.sin` as a value is
 "math.sin is a function; call it as math.sin(...)", and `semver.isValid` is
 "module "semver" has no constant "isValid"". Both parse as a qualified
@@ -680,116 +668,182 @@ cannot be handed to `lists.map` or `lists.filter` without the same wrapper.
 
 #### M30.21 - declared return types
 
-**Planned.** Parameters and `def`s are typed; a function's result is not. The
-caller's `def` checks it, so a wrong result is reported in the caller's file,
-not at the `return` that produced it, and nothing before the call knows what
-comes back:
+**Done.** Parameters and `def`s were typed; a function's result was not, so a
+wrong result was reported in the caller's file, lint's L111 skipped every
+call to a user function, and the bundled modules stated 1,209 return types in
+`@return` tags that nothing checked.
 
-- `jennifer lint`'s call checks (M28.9: L110 argument type, L111 binding
-  type) skip every call to a user function;
-- `match` cannot destructure a call result (M29.28 keeps it refused);
-- typed `func` values (M29.16, now part of this entry) and generic functions
-  (DRAFT#33) have no way to state the result;
-- the bundled modules state 1,228 return types in `@return {type}` tags that
-  nothing checks.
-
-- **Add** an optional return type, spelled as everything else is typed:
-  `func parse(s as string) as Tree { ... }`. `as null` declares a function
-  that returns nothing; a `return EXPR;` with a value is then an error at
-  load.
-- The interpreter checks the value at every `return` (and at the end of a
-  body that falls off it, which returns `null`) with the check a `def`
-  does; an error names the function, the declared and the actual type, at
-  the `return`.
-- `jennifer lint`: L110 / L111 cover calls to a function with a declared
-  type; a new rule reports an exported module function without one, so the
-  public surface of modules and decks is typed first; another one checks a
-  docblock's `@return {type}` against the declaration. `jennifer fmt` keeps
-  the type on the `func` line.
-- Docgen (grimoire, `gen-module-docs.j`) takes the type from the signature
-  when there is one.
-- Type the bundled modules' exported functions in this release, from their
-  `@return` tags.
-- One type only: several values still travel in a struct (multiple returns
-  stay rejected, [rejected.md](technical/rejected.md)).
-- **Typed `func` values** (from M29.16): a parameter typed with a signature,
-  `guard as func(string, json.Value) as bool`, is checked when the value is
-  called; a result of another type throws a kind of its own (not
-  `"runtime"`), so a module tells a callback's wrong result from a fault
-  inside it. `@deckyard/fsm` then drops its source-position check.
+- **Syntax:** `func parse(s as string) as Tree { ... }` (`MethodDef.ReturnType`),
+  optional. `as null` declares a function that returns nothing; a
+  `return EXPR;` in it is a parse error.
+- **Check:** the resolver stamps each `return` with its typed function
+  (`ReturnStmt.Func`; not in a spawn body, whose `return` ends the task), and
+  `checkReturn` applies a `def`'s check there; the error names the function,
+  the declared and the actual type, at the `return`. Falling off the end
+  (`fallOff`) returns `null`, which only `as null` accepts. The type resolves
+  once at load (`resolveDeclaredTypesOnce`), so a module struct return type
+  carries the module's identity.
+- **Typed `func` values:** `func(string, int) as bool` (`Type.Sig`, merged
+  from M29.16). Binding a value as that type stamps the signature on it
+  (`funcRef.sig`; equality ignores it); a call through it checks arity and
+  argument types first and the result after (`callWithSig`). A wrong result
+  throws kind `"result"`. `@deckyard/fsm` can drop its source-position check
+  once its floor is 0.29.0.
+- **Lint:** L111 types a call to a same-file or imported-module function by
+  its declaration; L118 (info) reports an exported function without one;
+  L119 a `@return {type}` tag that disagrees. `fmt` keeps `) as T {` a block
+  and writes `func(int)` tight. `jennifer ast` emits `returnType`.
+- **Docgen:** `docblock` takes the returned type from the declaration and
+  splits parameters on top-level commas only, so `gen-module-docs.j` and
+  grimoire need no change.
+- **Bundled modules:** 1,087 exported functions typed from their `@return`
+  tags by script; every overlay, the module examples and the docblock check
+  pass. `flatdb.unlock` lost a `return null;` its `as null` refuses. 122 stay
+  untyped (no tag, or a result of more than one type: a struct or `null`).
+- **Tests:** `TestReturnTypeChecked` (each path, bare return, fall-off,
+  `as null`, a struct, a list's element type, recursion, through a func value,
+  a spawn body), `TestReturnAsNullRefusesValueAtLoad`,
+  `TestReturnTypeAcrossModule`, `TestFuncSignatureChecked` (parameter, list
+  element, struct field, arity, argument, equality), `TestReturnTypes` (lint),
+  docblock's `testDeclaredReturnType`.
 - **Optional for now.** Whether a return type becomes required is decided at
-  the 1.0.0 cut, once the modules and decks are typed: required is a
-  breaking change for every untyped function.
-- Docs: JENNIFER.md's Functions section, `docs/user-guide/functions.md`,
-  the grammar files (`docs/technical/grammar_ebnf.md`, `grammar_peg.md`),
-  `docs/technical/cli_lint.md`.
-- Tests: each `return` path checked, the fall-off `null`, `as null` with a
-  value refused at load, a module function's struct return type across the
-  boundary, recursion, a `func` value of a typed function, lint on typed and
-  untyped calls.
+  the 1.0.0 cut.
 
-**Requires:** none. Unblocks call results in M29.28; DRAFT#33 uses the same
-spelling for `as T`.
+Not done: a signature on a callback builtin's argument (`lists.map` calls its
+function directly, so a signature is checked only through a binding);
+destructuring a call result in `match` (M29.28) can now build on it.
 
 #### M30.22 - a sampling profiler
 
-**Planned.** The statement profile times every statement, and the timing is
+**Done.** The statement profile times every statement, and the timing is
 part of the cost: interpreted code looks far more expensive than time spent in
 Go builtins. On the registry (2026-11-21) it put routing at about 60% of a
 request; removing most of that routing made the unprofiled server 2-45%
 faster. A profile should rank by what the program really spends.
 
-- **`jennifer profile --sample`**: no per-statement timing; every few
-  milliseconds (default 10, `--rate`) the Jennifer call stack of each running
-  task is recorded. Report the share of samples per function and per line,
-  with the same table, `--by`, `--top` and pprof output as the statement
-  profile (M29.31), and waits apart (M29.32).
-- Overhead target: under 5% on the benchmark suite, so a profiled server
-  behaves like an unprofiled one.
-- The call stack the interpreter already keeps for the SIGUSR1 dump and error
-  positions is the source; no instrumentation of the tree walk.
-- `jennifer-tiny`: with the `tinygo_devtools` tag, if the scheduler allows a
-  sampler; otherwise documented as default-build only.
-- Docs and tests: `cli_profile.md` (when to use which); a CPU-bound loop and a
-  builtin-bound loop each attributed within a few percent of their measured
-  share.
+- **`jennifer profile --sample`** (`--rate MS`, 1 to 1000, default 10): no
+  per-statement timing. A clock goroutine advances a tick counter; each task
+  keeps its statements in progress on its call chain (`CallChain.samp`,
+  goroutine-local, no lock) and, at the next statement start or builtin call,
+  charges the ticks it has not counted to the path of the statement that ran
+  last (`RecordSamples`). Ticks inside a builtin go to the calling statement,
+  as waits for a `blockingBuiltins` entry. The tick counter is the only shared
+  value (atomic).
+- Table: `SELF`, `SELF%`, `WAIT`, `CUM`, `CUM%` in samples per statement or
+  (`--by=function`) per function, `CUM` once per sample; `--top`, `--focus`,
+  `--out`, the `SIGUSR1` snapshots; pprof with one sample per distinct stack,
+  sample types `samples` and `wait`, period `wall`. `--sample` with `--allocs`
+  or `--format=trace`, and `--rate` without `--sample`, are refused.
+- There was no kept call stack to reuse (the SIGUSR1 dump prints one position,
+  errors carry their own); the statement stack is new and filled only while
+  sampling. Without a profiler the cost is the existing `i.prof == nil` check.
+- **Overhead** (Go build, 2026-12-03, 7 alternating runs of `benchmark.j
+  --suite all` on a loaded VM): +3.0% on the sum of the per-workload minima,
+  +3.2% median process wall time; a loop of three small statements, the worst
+  case, +3-4% in process (`TestSampleOverheadAlternating`) and 5-10% end to
+  end. The statement profile on that loop: +390%.
+- **Ranking**: an interpreted loop then `lists.sort` in a loop, unprofiled
+  10.7% / 89.3%; sampled (`--rate 1`) 11.6% / 88.4%; statement profile
+  36.3% / 63.7%.
+- `jennifer-tiny-dev` refuses `--sample`: its cooperative scheduler runs the
+  clock goroutine only while the program blocks.
+- **Tests:** `TestSampleStacksAcrossTasks` (three workers' stacks, the main
+  task's waits), `TestSampleWaitsApart`, `TestSampleAttributionMatchesMeasuredShare`
+  (within 5 points), under `-race`; the table, `--by=function`, `--top` /
+  `--focus` and a decoded pprof (`internal/profile/sample_test.go`); flag
+  parsing and a sampled run with a module (`profile_sample_test.go`).
 
 **Requires:** M29.31 (table and `--by`); M29.32 for waits.
 
 #### M30.23 - `jennifer debug`: breakpoints and single-stepping
 
-**Planned.** There is no way to stop a program and look at it: `repl`,
+**Done.** There was no way to stop a program and look at it: `repl`,
 `tokens`, `ast` and `profile --format=trace` show code or timing, not state.
-The interpreter already hooks every statement and call for the profiler,
-which is where a debugger stops.
 
-- **`jennifer debug prog.j [args]`**, a terminal debugger: breakpoints by
-  `file:line` and by function, `continue`, `step` (into calls), `next` (over),
-  `finish`; `print EXPR` evaluates any expression in the current frame with
-  the REPL's evaluator; `locals`, `stack`, `tasks` (the running `spawn`s) and
-  `catch` (stop where an error is thrown, optionally by kind).
-- Value semantics make inspection simple: a printed value is the value, there
-  is no alias to explain. `print` never changes state; assignment from the
-  debugger is left out at first.
-- Concurrency: a breakpoint pauses the task that hits it; `tasks` lists the
-  others, which keep running unless `pause all` (to decide when implementing:
-  stopping every goroutine at a checkpoint is what the SIGUSR1 dump and
-  cancellation already do).
-- Cost without breakpoints: one branch per statement, like the profiler's
-  hook when off; measured on the benchmark suite.
-- Modules and decks: breakpoints by module path; system modules shown as
-  `<sys>/web.j`.
-- `jennifer-tiny`: with the `tinygo_devtools` tag only.
-- Docs: a "Debugging" page in the user guide, `docs/technical/` for the engine.
-- Tests: a scripted session (commands on stdin) per command; breakpoints in
-  a module, in a `spawn` body, on a throw.
+- **`jennifer debug [--commands FILE] prog.j [args]`**: a terminal debugger
+  that starts at a prompt before the program runs. Breakpoints by `LINE`,
+  `FILE:LINE` or `FUNC`, a module's as `STEM.FUNC` or by module path
+  (`<sys>/web.j:40`), pending until the module loads; a line without a
+  statement moves to the next statement. `continue`, `step`, `next`,
+  `finish`; `print EXPR` (the REPL's evaluator, in the frame `frame N`
+  selects), `locals`, `stack`, `list`, `tasks`, `catch [KIND...]` (stops at
+  the throwing statement before any frame unwinds).
+- **`print` never changes state**: a statement, a call of a user or module
+  function or a func value, `spawn`, and libraries outside a side-effect-free
+  set are refused. A variable whose value a move took (M30.5, M30.29) shows as
+  `<moved>`; a debugger read never moves anything.
+- **Tasks**: a breakpoint pauses the task that hits it, the others run on; a
+  second task that stops waits for its turn; steps follow the stopped task
+  only. No `pause all`. Ctrl-C pauses the next task to reach a statement.
+- **Input**: commands come from `/dev/tty`, so the program keeps stdin,
+  stdout and stderr; `--commands FILE` scripts a session (instead of commands
+  on stdin, which is the program's). No terminal and no file: refused.
+- **Cost**: one more nil check per statement in `execStmt`, beside the
+  profiler's. Measured unprofiled against the tree before (2026-12-03, a
+  loaded VirtualBox VM): the `BlockHeavyLoop`, `CallHeavyFib`, `CallInLoop`
+  benchmarks within noise (minima equal, medians -2% to 0%), the
+  `benchmark.j --suite v1` total 4301 ms vs 4180 ms best of six (noise about
+  15% on that host).
+- **TinyGo**: the engine is in both builds; `jennifer-tiny` stubs the
+  subcommand, `jennifer-tiny-dev` runs it (tasks take turns on the
+  cooperative scheduler), without the Ctrl-C pause.
+- Docs: [technical/cli_debug.md](technical/cli_debug.md); a section of the
+  user guide's tooling page.
+- Tests: scripted sessions (`cmd/jennifer/debug_test.go`) and the engine
+  (`internal/interpreter/debug_test.go`, run with `-race`): breakpoints by
+  line, function and in a module, a spawn body hit by two tasks, step / next
+  / finish, recursion frames, print and its refusals, moved values, catch by
+  kind, an uncaught error, exit status and quit.
 
 **Requires:** none. The engine is what DRAFT#35 (Debug Adapter Protocol)
 builds on.
 
 #### M30.24 - `internal/runtime`: the value layer below the evaluator (was M29.12, M28.39)
 
-**Planned.** The libraries are welded to the evaluator: the 102 files in
+**Done.** `internal/runtime` holds `Value` and its kinds, constructors,
+equality, deep copy and display, the identity table and rune cursor
+(`value.go`, `value_layout.go`, `runecursor.go`), the error types
+(`errors.go`: `RuntimeError`, `ErrorSignal`, `ExitSignal`, `RaiseError`,
+`KindedError`, `ClassifyError`), task / channel / waker state
+(`waitset.go`), `AllocBudget` (`budget.go`), and `Builtin`, `BuiltinCtx` and
+two interfaces (`ctx.go`): `Host`, the callbacks a builtin makes (`InvokeFunc`,
+`CallNamed`, `CallInHost`, `MethodParams`, `HasMethod`, `HostHasMethod`,
+`HostSharedState`, the four plugin calls, `SetAllocBudget`, `AllocBudget`),
+and `Registry`, what a library's `Install` registers on. `*Interpreter`
+implements both (`internal/interpreter/host.go`). A builtin func value is
+still called directly; only a callback into the engine is an interface call.
+Every `internal/lib` package imports `runtime`; `go list -deps
+./internal/lib/...` no longer lists `internal/interpreter` (library tests
+still use `interpreter.New()` to run programs). No aliases or shims remain.
+
+| Stays in `internal/interpreter` | Why |
+| --- | --- |
+| evaluator, `Environment`, `CallChain`, modules, spawn, profiler, debugger | the tree-walker itself; `BuiltinCtx.Depth` / `Frame` carry `*CallChain` / `*Environment` as opaque `any` |
+| registry storage (`NSBuiltins`, `NSStructs`, ...) and `Register*` | read by import processing and name resolution on every lookup; libraries see it through `runtime.Registry` |
+| `nesting.go`, the evaluator half of `allocbudget.go` | walk AST nodes and call chains (`Value.Nest`, the nesting cache, is now an exported field for this) |
+
+Changed from the plan, as the smaller step: the type descriptors stay in
+`internal/parser` (runtime imports parser, which imports neither), `Value.Fn`
+is still a `*parser.MethodDef` while `FnHome` is a `runtime.Host`, the move
+went in as one commit rather than staged behind aliases, and the
+allocation-free map key is not done (a separate commit, as planned). Not
+changed: the language, library surface, output, the plugin API (plugins are
+`.j` modules) and `Value`'s 48-byte layout. `meta.call`, `defined`,
+`callMain` and `definedMain` keep resolving names in the program that
+installed `meta`, also when passed as a `func` value and called from another
+program's code: `Install` keeps its `Registry` as the `Host` rather than
+taking the caller's from `BuiltinCtx`.
+
+`examples/benchmark.j --suite all`, suite totals in ms (core / numeric /
+copies / borrow), on a shared VirtualBox host whose run-to-run spread was up
+to 2x: Go median of 3 before 8941 / 509 / 1785 / 41, after 8980 / 356 / 1001
+/ 40; best of 15 before 4496 / 183 / 591 / 14, after 4736 / 192 / 515 / 13,
+per-workload bests within noise (CPU time of a single-threaded `lists.sort`
+loop: 0.36 s both). `jennifer-tiny`, two runs each: before 6076 / 374 / 847 /
+13 and 6392 / 204 / 1029 / 14, after 5829 / 191 / 820 / 13 and 5618 / 201 /
+1014 / 13.
+
+The plan: the libraries were welded to the evaluator; the 102 files in
 `internal/lib` that import `internal/interpreter` use about 40 of its
 symbols (`Value`, `Null`, `BuiltinCtx` and the constructors far ahead), but
 importing them pulls in the whole tree-walker. Move what they use into
@@ -811,6 +865,12 @@ importing them pulls in the whole tree-walker. Move what they use into
 - **Opaque function values:** `Value.Fn` (`*parser.MethodDef`) and
   `Value.FnHome` (`*Interpreter`) become one function reference the engine
   fills in, so the runtime holds no AST.
+- **Allocation-free map keys:** the map index is keyed by the encoded key
+  as a new Go string (`"s" + key`, `"i" + FormatInt`), one or two heap
+  allocations per read, write or `in` test, and every deep copy re-encodes
+  all keys. Key it by a comparable struct (kind, number, string), so a
+  lookup allocates nothing and a copy reuses the index. Done after the move,
+  as its own commit, so the move itself stays behaviour- and layout-neutral.
 - **Staged:** type aliases at the old names (`interpreter.Value =
   runtime.Value`, ...) keep every package building while the libraries
   move over, one commit per library group; remove the aliases at the end.
@@ -826,7 +886,8 @@ compile-to-Go each become another `Host` instead of a change inside the
 evaluator.
 
 Not this milestone: the public `pkg/` facade (`DRAFT#1` step 2, after
-`Value` is settled), any change to `Value`'s layout or semantics.
+`Value` is settled), any change to `Value`'s semantics or to its layout
+beyond the map index key.
 
 **Requires:** M30.3, M30.5, M30.6, M29.14, M30.8, M28.37, which reshape
 `Value` and the evaluator; land them first so the move does not conflict
@@ -835,47 +896,44 @@ cannot land in 0.28.0.
 
 #### M30.25 - remove what 0.28.0 deprecated
 
-**Planned.** Every name and call shape 0.28.0 deprecates (lint L301 reports
-each, naming the replacement) is removed, moving it to L302:
+**Done.** Every name and call shape 0.28.0 deprecated is removed; lint
+reports a leftover use as L302 with the replacement, and the removed call
+shapes are refused at run time with an error naming it:
 
-- `time.fromUnixMillis` / `unixMillis` (M29.52);
-- `net.connect(addr, ms)`, `connectTLS(..., ms)`, `startTLS(..., ms)`,
-  `readAll` / `readN` with a trailing timeout (`setIdleTimeout` instead),
-  `net.eof` (M29.37, M29.45, M29.46);
-- the `sql` driver aliases `mariadb` / `postgresql` and `setQueryTimeout`
-  (M29.36);
+- `time.fromUnixMillis` / `unixMillis`;
+- `net.connect(addr, ms)`, the trailing timeout of `connectTLS` / `startTLS`
+  / `readAll` / `readN`, `net.eof`;
+- the `sql` driver aliases `mariadb` / `postgresql`, `sql.setQueryTimeout`
+  and its process-wide deadline;
 - `http.requestWith`, `requestTls`, `requestWithTls`, `requestRawBody`,
   `requestRawBodyTls`, `requestBytes`, `requestWithBytes`, `Options.tls` and
-  `http.TlsOptions` (M29.43), moving the public `tls` fields of
-  `oauth.Config`, `soap.Client` and `webdav.Client` to `net.TLSOptions`;
-- `crypto`'s `"rsa-sha*"` names and `string` passwords (M29.51);
-- the two-argument `xml.decode` (M29.47), the positional caps of
-  `compress.unpack` / `images.decode` and `archive`'s `"tgz"` (M29.44);
-- `ml.free` and the trailing ml hyper-parameters (M29.39); the frozen v2
-  suite of `examples/benchmark.j` calls `ml.free` inside its timed code,
-  so removing it needs a decision there (keep a no-op until the suite is
-  retired, or end the v2 series);
-  `stats.multipleRegression`, `convert.toInt(float)` truncation (then only
-  an integral float), `os.hasFlag` / `os.flag`, `decimal.toString`
-  (M29.48);
+  `http.TlsOptions`; the `tls` fields of `oauth.Config`, `soap.Client` and
+  `webdav.Client` are `net.TLSOptions`;
+- `crypto`'s `"rsa-sha*"` names and `string` passwords;
+- the two-argument `xml.decode`, the positional caps of `compress.unpack` /
+  `images.decode`, `archive`'s `"tgz"`, `images.rgba`;
+- the trailing `ml` hyper-parameters, `stats.multipleRegression`,
+  `convert.toInt` of a fractional float, `os.hasFlag` / `os.flag`,
+  `decimal.toString`;
 - `httpd.listenTLS` / `listenTLSWith` / `serveFileEtag` / `serveDirEtag`,
-  the `gpio` module (M29.48); `spi.configure`, `gpio.chip`,
-  `JENNIFER_GPIO_CHIP` and the pin-only `gpio` forms (M29.49);
-- `images.rgba` (M29.48);
-- `fs.watch(path, intervalMs)` and the `os.spawn` options map (M29.45).
+  `spi.configure`, `gpio.chip`, `JENNIFER_GPIO_CHIP`, the pin-only `gpio`
+  forms and the bundled `gpio` module;
+- `fs.watch(path, intervalMs)` and the `os.spawn` options map.
 
-Before the tag, the decks and apps are checked for each removed name, as
-M29.55 did for 0.28.0.
+`ml.free`, a no-op since M29.39, is removed with them.
 
-**Requires:** the deprecations above, shipped in 0.28.0.
+The decks and apps were swept with L301 before the removal: 18 decks moved
+their public `tls` fields from `http.TlsOptions` to `net.TLSOptions`, and the
+apps moved to the options forms. Academy talks pinned to an older release
+keep their calls.
 
 ---
 
 #### M30.26 - `crypto` RC4 for interop
 
-**Planned.** PDF's standard security handler revisions 2 to 4 encrypt with
+**Done.** PDF's standard security handler revisions 2 to 4 encrypt with
 RC4, and many PDFs are encrypted with an empty user password only to carry
-permissions, so a PDF reader (the `pdfread` deck idea in `decks.md`) cannot
+permissions, so a PDF reader (the `pdfread` deck idea in Deckyard's `IDEAS.md`) cannot
 read their text without it. `crypto` has no RC4.
 
 - `"rc4"` in `crypto.blockEncrypt` / `blockDecrypt`, beside `"aes-ctr"`: a
@@ -891,7 +949,8 @@ read their text without it. `crypto` has no RC4.
 
 #### M30.27 - `compress` LZW as PDF and TIFF use it
 
-**Planned.** PDF's `LZWDecode` filter (common in older files) and TIFF's LZW
+**Done.** Shipped with the option spelled `UnpackOptions.lateChange` (false,
+the zero value, is early change), and checked against libtiff both ways. PDF's `LZWDecode` filter (common in older files) and TIFF's LZW
 compression use the variable-width MSB-first LZW with "early change": the code
 width grows one code early. Go's `compress/lzw` has no early-change mode, so
 it reads neither.
@@ -910,7 +969,7 @@ it reads neither.
 
 #### M30.28 - the conventions survey: stance 8, checked (was M29.23)
 
-**Planned.** Moved from 0.28.0. Done in 0.27.0 (see M29.23 in
+**Done.** Moved from 0.28.0. Done in 0.27.0 (see M29.23 in
 [milestones](milestones.md#m29---0280)): the catalogue, the survey tool
 (`scripts/conventions-survey.j`), and the first round of findings, from 42
 to 0 ([conventions-findings](technical/conventions-findings.md)). Open: the
@@ -977,9 +1036,9 @@ academy talks.
   - academy talks pinned to 0.26.0 still use the old names (`crypto`'s
     `$o.period`, `key-value`'s `$db.timeout`); they move with the talks.
 - Not yet tested mechanically: argument order, the kind of each data error
-  in modules (M29.21 tests the built-ins'), caps without `"limit"`, struct-name
-  casing (`http.TlsOptions` beside `net.TLSOptions`), an `xWith` that takes
-  something other than one options struct, and the documentation rules.
+  in modules (M29.21 tests the built-ins'), caps without `"limit"`, and the
+  documentation rules. The survey checks that an `xWith` takes a struct last
+  since this round.
 - Found by the 0.28.0 review (2026-11-26), each a rename or kind change with a
   deprecation cycle:
   - `xWith` without an options struct: `csv.parseWith` / `formatWith` /
@@ -998,58 +1057,92 @@ academy talks.
   - `s3` throws `"http"` for a reply that is not UTF-8 (`"s3"` is its own);
   - `http.Options.allowCrossOriginRedirect` weakens security without the
     `allowInsecure...` prefix.
+- **The 0.29.0 round** (2026-12-02), on the review's list plus
+  `mqtt.connectWith(opts, will, cleanSession)`, which the new survey check
+  found:
+  - an `xWith` whose extra is data is renamed for it, the old name
+    `@deprecated` until 0.30.0: `csv` `parseDialect` / `formatDialect` /
+    `formatSafeDialect` / `readerDialect` / `writerDialect` (the streaming
+    reader and writer now honour every `Dialect` field), `dot.attributedNode` /
+    `attributedEdge`, the literal `ical.Calendar{prodid}`, `imap.appendFlagged`,
+    `jsonrpc.withHeader`, `mcp.withHeader`, `multipart.buildBoundary`,
+    `oauth.authorizeParams` / `exchangeCodeRaw`, `soap.handleUnderstood`,
+    `webapi.failFields`; `mqtt.Options` gains `will` / `resumeSession`;
+  - an `xWith` whose extra is a setting takes an options struct in place,
+    **breaking**: `ntp.Options`, `websocket.Options` (`connectOptions`
+    deprecated), `snmp.Options{version1, timeoutMs, attempts, maxWalkRows}`,
+    `s3.PutOptions`, `flatdb.Options{maxBytes, waitMs}` (options last in
+    `updateWith`), `webdav.get(c, path)` plus `getWith(..., GetOptions)`;
+  - caps: a parser's safety bounds stay fixed under a new rule
+    ([design decision](technical/design-decisions.md#parsers-fixed-safety-bounds)),
+    with Limits tables on the markdown, myst, rst and html pages;
+    `barcode.Options.maxPixels`, `mqtt.Options.maxPending` /
+    `maxPendingBytes` and `snmp`'s walk cap became options;
+  - `s3`'s non-UTF-8 reply is an `S3Error` of kind `"s3"`;
+  - `http.Options.allowInsecureCrossOriginRedirect`, the old field deprecated;
+    lint reports a deprecated field of a bundled module's struct (L301);
+  - kept: `lists.sortWith` (a comparator), a
+    [recorded exception](technical/design-decisions.md#listssortwith-takes-a-comparator-not-options);
+    `jwt`'s `...With(..., Policy)` already take a struct last;
+  - swept first: `deck-sheets` (`csv.parseDialect`), `openconnect-saml`
+    (`websocket.connectOptions`, the form both 0.28.0 and 0.29.0 have); the
+    academy talks pinned to older releases keep their calls.
 
 #### M30.29 - in-place update for `$x = f($x, ...)`
 
-**Planned.** A builder that returns its argument changed (`binary.setUint`,
-`json.set`, `xml.setAttr`, `maps.delete`, a user function `func bump(c as
-Counter) { $c.n = $c.n + 1; return $c; }`) copies the whole value, because the
-argument might be shared, even when the caller replaces the only reference:
+**Done.** A builder that returns its argument changed copied the whole value,
+because the argument might be shared, even when the caller replaced the only
+reference: `$b = binary.setUint("le", $b, 4, $len, 4)` copied all of `$b` to
+write 4 bytes, and a loop of `$b = binary.concat($b, $chunk)`,
+`$xs = lists.push($xs, $x)` or `$m = maps.delete($m, $k)` was quadratic.
 
-```jennifer excerpt
-$b = binary.setUint("le", $b, 4, $len, 4);   # copies all of $b to write 4 bytes
-$doc = json.set($doc, "/counter", $i);       # copies every key of $doc
-```
+- **The shape:** `$v = lib.f(..., $v, ...)`, or the same chain of fields
+  (`$s.buf = binary.setUint("le", $s.buf, ...)`), with the root named once in
+  the right-hand side. `markOwnership` stamps `QualifiedCallExpr.InPlaceArg`
+  when the root is an owned local of a method, or an owned top-level variable
+  (`InPlaceGlobal`). A builtin reads nothing but its arguments, so unlike a
+  user function's `MoveArg` this holds at top level and inside a `try`.
+- **The builtins:** `RegisterNamespacedInPlace(lib, name, arg, fn)` (also
+  owned, M30.6); `BuiltinCtx.Moved(i)` tells the builtin the value was handed
+  over. It changes the value only once it can no longer fail, so a catch sees
+  the old one. Registered: `binary.setInt` / `setUint` / `setFloat`,
+  `binary.concat` (appends), `lists.push`, `maps.delete` (closes the gap, no
+  element copies).
+- **Why it is safe:** every store site copies, so an owned variable's backing
+  is its own; every borrow analysis counts the assignment as a write of the
+  root, so no borrowed parameter, borrowed `def` or in-place `for` loop aliases
+  it across the statement; a `spawn` snapshot is a copy. A top-level variable
+  is a live host global: not handed over while a spawned task can re-enter the
+  host (`spawnReentry`), and once a spawn turned the host gate on, only under
+  the gate and only if no read-only task has read it (`inPlaceHandOver`).
+- **Field writes** now store a fresh literal or an owned call result without
+  the leaf copy, as `def` and `$x =` do.
+- **Tests:** `TestInPlaceArgAnalysis` / `TestInPlaceFieldAnalysis` (which
+  calls are marked), `TestInPlaceValueSemantics` (an alias taken before, a
+  spawn between, a failing call in a `try`, a caller's borrowed parameter on
+  the global, a loop over the variable, fields, a method local and parameter),
+  `TestInPlaceHandOver` / `...UnderHostGate` (re-entry and the gate), and
+  `TestInPlaceUpdateDoesNotCopy` (200 writes into 4 MiB allocate under 64 MiB,
+  808 MiB without the field form). Each was shown to fail without its
+  guarantee.
+- **Measured** (`main` build, 2026-12-02), top-level loops:
 
-Measured on a `main` build (2026-11-26), 1000 calls each:
+| Loop | Before | After |
+|---|---|---|
+| 1,000 x `binary.setUint` into 1 MiB / 8 MiB | 1.06 / 2.66 s | under 0.01 s |
+| 20,000 x `binary.concat` of 4 bytes | 0.5 s | 0.02-0.06 s |
+| 20,000 x `lists.push` | 16.5 s | 0.03 s |
+| 20,000 x `maps.delete` | 44.9 s | 1.0 s |
 
-| Value | Per call |
-|---|---|
-| `binary.setUint`, 4 bytes into 64 KiB / 1 MiB / 8 MiB | 0.11 / 0.33 / 2.5 ms |
-| `json.set` of one key in a map of 1,024 / 16,384 / 131,072 keys | 0.03 / 0.35 / 0.98 ms |
-
-So patching a ZIP header's sizes, filling a buffer field by field or updating
-a counter in a large document is O(value) per call, and a loop of them is
-quadratic. `binary.md` steers around it (`from*` plus `join`), and M30.6
-removes only the second copy, at the binding site.
-
-- **Ownership passing.** When an argument is the variable the call's result is
-  assigned to (`$x = f($x, ...)`, also through a place expression: `$s.buf =
-  binary.setUint("le", $s.buf, ...)`), and nothing else holds its backing (not
-  borrowed by a running call, not captured by a `spawn` snapshot, not a
-  `const`), the call takes the value instead of a copy, and the builtin or
-  function may change it in place. The variable is dead between the call and
-  the store, so nothing can observe the difference: value semantics hold.
-- **Builtins** opt in per function (a flag like a user function's
-  `ReturnsOwned`), starting with `binary.set*`, `json.set` / `remove`,
-  `xml.setAttr` / `setAttrNS` and `maps.delete`.
-- **User and module functions** get it through the existing borrow analysis: a
-  parameter the function writes and returns is moved in rather than copied
-  when the call site qualifies.
-- **The model:** M28.3's `[] =`, which made appending in place linear by the
-  same argument. Not an in-place API (`binary.patch(b)`): no built-in mutates
-  its argument, and the stance-8 builder shape stays.
-- **Tests:** the `value_alias` stress tests (note 10) for every qualifying
-  shape, including an alias taken before the call, a `spawn` between, a
-  borrowed parameter passed on, and a global read by the callee; the numbers
-  above as a benchmark, expected O(change).
-
-**Requires:** M30.6 (the binding-site copy), the note-24 borrow/escape
-machinery.
+Not this entry: `json.set` / `remove` and `xml.setAttr` / `setAttrNS`. Their
+values are handles on immutable trees that other handles and yaml aliases
+share without a count, so no call site can know a node is unshared; an
+in-place edit there needs reference counts on the tree. A field chain with an
+index (`$m["k"] = lists.push($m["k"], x)`) still copies.
 
 #### M30.30 - a hosts-file name does not hide its search variants
 
-**Planned.** Found by the 0.28.0 review (2026-11-26). With a chosen hosts file
+**Done.** Found by the 0.28.0 review (2026-11-26). With a chosen hosts file
 (`JENNIFER_HOSTS`, or one under the build prefix), the resolver stub answers
 NXDOMAIN for a listed name with a search domain appended, so Go falls back to
 the name as written and the file wins over the search list (M29.5). The stub
@@ -1069,18 +1162,18 @@ glibc and Go use a hosts entry only for the name as written.
 
 #### M30.31 - one UTC offset range in `time`
 
-**Planned.** Found by the 0.28.0 review. `%z` parsing and zones accept offsets
-up to +-26 hours, the RFC 3339 parser stops at 24, and `toml` refuses `+24:00`,
-so `time.fromIso(time.iso(time.parse("+2500", "%z")))` throws "time zone
-offset hour out of range". One range everywhere, at most 23:59 (what RFC 3339
-and ISO 8601 allow); a wider offset throws `"time"` where it is read.
+**Done.** A whole number of minutes within 23:59 for `time.zone`, `%z`, a
+`time.Time` literal, `fromIso`, and the `toml` / `yaml` encoders (which refuse
+an offset with no RFC 3339 form). Found by the 0.28.0 review: `%z` and zones
+took offsets up to 26 hours and any seconds, the RFC 3339 parser stopped at
+24, so `time.fromIso(time.iso(time.parse("+2500", "%z")))` threw, and
+`time.iso` dropped an offset's seconds while printing the wall clock with them.
 
-**Requires:** none. A narrower `%z` is a change of what parses: named in the
-CHANGELOG.
+**Breaking:** a `%z` or zone past 23:59, or with seconds, is refused.
 
 #### M30.32 - `doctree.layoutPdf` reports dropped characters by their font
 
-**Planned.** Found by the 0.28.0 review. With `unencodable: ""`, a word whose
+**Done.** Found by the 0.28.0 review. With `unencodable: ""`, a word whose
 characters all drop out waits as a bare string and is checked later under the
 next word's font and role (or the body's), so a character the body font has
 but the bold, italic or code font lacks is never listed in `missing`:
@@ -1094,30 +1187,664 @@ gives `missing == []`, where `unencodable: "?"` gives `bold:->`.
 
 #### M30.33 - grimoire parses the PDF book chapter by chapter
 
-**Planned.** Found by the 0.28.0 release. The release workflow builds the PDF
-manual with grimoire, whose `pdfbook.render` hands the whole assembled book to
-one `markdown.parse`: 121,353 nodes from 2.4 million characters at 0.28.0, so
-the manual's size is bounded by markdown's document caps (200,000 nodes,
-4,194,304 characters). 0.28.0 lowered the node cap to 100,000 and the release
-failed on the manual; the cap went back to 200,000.
+**Retired.** Grimoire is an app, not part of the core; the per-chapter parse
+of the PDF book is grimoire's own work (`apps/grimoire`, `src/pdfbook.j`).
 
-- `combine` yields the cover, part headings and chapters as separate pieces;
-  each is parsed on its own and their top-level blocks are joined under one
-  document root for the single `doctree.renderPdfDoc` layout. The caps then
-  bound one chapter, not the book.
-- Footnotes and link reference definitions resolve within the chapter that
-  holds them, as they do on the site.
-- The work is in `apps/grimoire` (`src/pdfbook.j`); nothing changes in the
-  stdlib.
-- **Tests:** a book whose chapters together exceed markdown's node cap renders;
-  the manual's PDF has the same pages and outline as the one-parse build.
+#### M30.34 - `httpd` request text, signal exit codes
+
+**Done.** What a request carries reached the program changed or not at all:
+
+| Before | Now |
+|---|---|
+| `httpd.header(req, "Host")` was `""` (net/http keeps Host outside the header map) | the requested host; new `httpd.host(req)` |
+| a repeated header gave its first line only (`X-Forwarded-For`, `Forwarded`) | the lines joined with `", "` (RFC 9110 5.3), `Cookie` with `"; "` |
+| a query with a bad escape or a `;` separator lost pairs, or all of it | the engine answers `400 bad request: query is malformed` |
+| `httpd.serveFile` answered a URL ending in `/index.html` with a redirect to `./` | the named file |
+
+A child process killed by a signal reported `exitCode` -1 (`os.run`,
+`os.wait`); it is 128 + the signal number, as shells report it.
+
+**Breaking:** a malformed query is refused, not tolerated; code that compared
+`exitCode` with -1 compares with 128 + the signal.
+
+#### M30.35 - strict source text and version constraints
+
+**Done.** A source file is UTF-8 with LF or CRLF line endings: invalid UTF-8
+and a carriage return without a line feed are lex errors with their position
+(`docs/technical/lexer.md`, "Source text"). A version pragma refuses a `<`
+with no bound after it and components with a leading zero or a sign; a
+pre-release build sorts before its release in floors and bounds.
+
+**Breaking:** a Latin-1 or CR-only source file no longer runs (no file in the
+workspace's decks, apps, academy or rosetta was affected).
+
+#### M30.36 - canonical ASN.1 and a checked XML prolog
+
+**Done.** `asn1.decode` accepted encodings X.690 forbids in BER as well as
+DER and read them as the canonical value, so two byte strings named the same
+value: padded tags and OID sub-identifiers, the high-tag form below 31,
+INTEGERs with a redundant leading octet, a NULL with content, a stray
+end-of-contents. They are errors of kind `"asn1"`, as are PrintableString /
+IA5String content outside its character set (`asString`) and an OID arc past
+what `asn1.oid` builds (`asOid`). `xml.decode` skipped the prolog unchecked:
+the declaration's pseudo-attributes are now checked and a document has one
+named `DOCTYPE`. Path and pointer indices are digits without sign or leading
+zero; `xml` refuses an index on `*`.
+
+**Breaking:** input that relied on the leniency is refused.
+
+#### M30.37 - archive and kv files read as they are written
+
+**Done.** `archive.unpack` returned a member name that is not UTF-8 as an
+invalid string, and returned a name given twice (`a.txt`, `./a.txt`) twice,
+so an extraction loop let the last one win; both are refused, and
+`archive.pack` refuses writing a name twice. The `kv` store-file parser took
+more than the writer writes: a key twice (last wins), CR or LF inside base64,
+non-canonical padding, a signed expiry. A file holding any of them is a
+damaged store and does not open.
+
+**Breaking:** such archives and store files no longer open.
+
+#### M30.38 - resolved `spawn` bodies
+
+**Done.** The resolver skipped `spawn` bodies, so every variable in one was
+found by name at run time and the int / bool fast paths were off: a loop
+written inline in a spawn body ran five times slower than the same loop in a
+function the body calls. A spawn body now has its own frame: its bindings and
+the enclosing locals it reads take slots, the locals bound from the snapshot
+when the task starts. A captured global stays name-based, because a function
+the body calls reads globals from the snapshot and must see the body's writes.
+
+**Breaking:** name errors in a spawn body are parse errors, as everywhere
+else: an undefined variable (a runtime error before), a `def` shadowing an
+enclosing name (a runtime error only when the name was captured), writing a
+constant or a match binder.
+
+#### M30.39 - stricter CLI arguments and output
+
+**Done.** The CLI accepted arguments it then ignored, and wrote output it did
+not check:
+
+| Area | Change |
+|---|---|
+| Arguments | `run --env=` (empty), `version` / `-v` with anything but one verbose flag, `serve -IDIR` are refused; `serve` takes `-I=DIR` as `run` does |
+| Output | A failed write to stdout exits 2 in `fmt`, `tokens`, `ast`, `lint`, `profile`, `test`, `version`; `test --format=tap/junit` and `--coverage=json` send the tested program's output to stderr |
+| `fmt` | A `-` after a keyword-named field (`$p.len - 1`) stays binary; no spaces on a blank line; comments of a CRLF file lose their CR; an empty file stays empty; a comment in a `for` header keeps the next clause indented; `-w` refuses a hard-linked file |
+| `lint` | `## lint-disable:` is an ordinary comment, as documented |
+| `serve --watch` | The app is stopped with SIGTERM, then SIGKILL after 5 s; on Linux it gets SIGTERM when the watcher dies |
+| `repl` | Ctrl-C stops a running submission; a terminating signal restores the terminal; `[`, open strings and block comments continue on the next line; Tab is inserted; history holds one line per entry; `io.eprintf` gets CRLF in raw mode |
+| Resolver files | A `JENNIFER_HOSTS` / `JENNIFER_RESOLV_CONF` line over 64 KiB no longer ends the parse |
+
+**Breaking:** the refused arguments; `fmt` output changes where it formatted a
+binary minus as unary, left spaces on a blank line or kept a CR, so `fmt -l`
+lists such files until they are formatted again.
+
+#### M30.40 - stored zip members
+
+**Done.** `archive.pack` deflated every zip member, so an ODF or EPUB
+container, which must start with a stored `mimetype` member, could not be
+written with it, and every such writer carried its own ZIP code.
+`archive.Entry` has a `stored` field. A stored member is written
+through Go's `CreateRaw`: method 0, sizes and CRC in the local header, no data
+descriptor and no extra field, so its data starts at `30 + len(name)` and
+`file(1)` reports `OpenDocument Text` / `EPUB document`. Its `mtime` goes in
+the MS-DOS date and time (0 as the all-zero date, read back as 0; else 1980 to
+2107, rounded down to an even second; outside throws). `unpack` sets `stored`
+for a method-0 member; a tar ignores it. Member order was already kept.
+
+A deflated member had its MS-DOS date filled by Go from any time, so `mtime`
+0, the value reproducible archives use, read as 2098-01-01 in every tool that
+reads that field. `mtime` 0 is now the all-zero date with no timestamp field,
+any other time the extended timestamp plus an MS-DOS date that is exact from
+1980 to 2107 and zero outside; `unpack` reads the all-zero date back as 0.
+
+Tests: `internal/lib/archive/stored_test.go` (byte layout, mtime range and
+rounding, UTF-8 name flag, tar, foreign stored members, the MS-DOS fields of
+deflated members); the layout test fails when the member goes through
+`CreateHeader`, the MS-DOS test on the old writer. Checked with `file`, `unzip -t`
+and Python's `zipfile`.
+
+#### M30.41 - HPKE hybrid wrap
+
+**Done.** Encrypting to a public key post-quantum took a hand-built
+ML-KEM + X25519 + HKDF + AEAD recipe. `crypto.wrap` / `unwrap`
+`"hpke-mlkem768x25519"` is RFC 9180 HPKE over Go's `crypto/hpke`:
+
+| Parameter | Value |
+|---|---|
+| KEM | MLKEM768-X25519 (`0x647a`, draft-ietf-hpke-pq, X-Wing) |
+| KDF / AEAD | HKDF-SHA256 / ChaCha20-Poly1305, the suite of the draft's test vectors |
+| Mode, `info`, `aad` | base, empty, empty |
+| Keys | `keypair("mlkem768x25519")`: 32-byte seed private, 1216-byte public |
+| Box | `enc` (1120 bytes) `\|\|` ciphertext; 1136 bytes overhead |
+
+Every failure to open is one authentication error (kind `"crypto"`); a key of
+the wrong length is misuse; an undecodable public key or a low-order X25519
+half is kind `"crypto"`. Default binary only. Tests:
+`internal/lib/crypto/cryptolib_pq_test.go` (round trip, tamper per region,
+wrong key, both directions against `crypto/hpke`, an AES-GCM box refused, the
+draft's key-expansion vector).
+
+#### M30.42 - ML-KEM-1024
+
+**Done.** `"mlkem1024"` in `keypair` / `publicKey` / `encapsulate` /
+`decapsulate` (FIPS 203 category 5, CNSA 2.0): 64-byte seed, 1568-byte public
+key and ciphertext. Tests: round trip, length and kind errors, and the
+draft-ietf-hpke-pq ML-KEM-768 / -1024 vectors (key expansion, decapsulation).
+
+#### M30.43 - post-quantum TLS by default
+
+**Done.** Neither `httpd`'s server nor `net`'s client `tls.Config` sets
+`CurvePreferences`, so both negotiate Go's default hybrid `X25519MLKEM768`.
+Documented in `httpd.md` and `net.md`; `TestTLSServerNegotiatesX25519MLKEM768`
+and `TestConnectTLSNegotiatesX25519MLKEM768` fail when a `CurvePreferences`
+without it is added.
+
+#### M30.44 - ML-DSA signatures; Go 1.27 / TinyGo 0.43 floor
+
+**Done.** `"mldsa44"` / `"mldsa65"` / `"mldsa87"` in `keypair` / `publicKey` /
+`sign` / `verify` over `crypto/mldsa` (new in Go 1.27): pure ML-DSA (FIPS 204),
+empty context, hedged signing (Go's default). Private key: the 32-byte seed;
+public 1312 / 1952 / 2592 bytes, signature 2420 / 3309 / 4627. `verify` is
+false for a mismatch or a wrong-length signature; a key of the wrong length
+is an error. Default binary only. Tests include Go's accumulated known-answer hash over 100 seeds
+per set, run through `publicKey` and `verify`.
+
+`go.mod` requires Go 1.27.0 (`crypto/mldsa`), which needs TinyGo >= 0.43.0
+(tinygo#5652). CI tests Go 1.27 + TinyGo 0.45.0; the release workflow and the
+Docker image build with TinyGo 0.45.0.
+
+**Breaking** for packagers: Go 1.26 and TinyGo < 0.43 no longer build.
+
+#### M30.45 - TLS version and key-exchange options
+
+**Done.** `httpd.Options` and `net.TLSOptions` gain two string fields, parsed
+in `internal/tlsconf`:
+
+| Field | Values (`""` = the first) |
+| --- | --- |
+| `minVersion` | `"1.2"`, `"1.3"` |
+| `keyExchange` | `"default"` (Go's list, `X25519MLKEM768` preferred), `"hybrid"` (the ML-KEM hybrids only: `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`), `"classical"` (X25519, P-256, P-384) |
+
+`"hybrid"` only exists in TLS 1.3: it raises an empty `minVersion` to
+`"1.3"`, and an explicit `"1.2"` with it is an error. Any other value throws
+`"runtime"` at `listenWith` / `connectTLS` / `startTLS` / `connectWith` /
+`startTLSWith`, before a socket opens; on `httpd`, either field without
+`certPem` / `keyPem` is an error too.
+
+The `httpd` server's TLS 1.2 suites are now ECDHE with AES-GCM or
+ChaCha20-Poly1305 only (Mozilla "intermediate"): Go 1.27's default list also
+enables the four ECDHE AES-CBC-SHA1 suites. Clients keep Go's suites.
+
+Tests: `internal/lib/httpd/tls_options_test.go` (1.3 floor refuses a 1.2
+client, `"hybrid"` refuses an X25519-only and a TLS 1.2 client, `"classical"`
+picks X25519 from a client offering both, a CBC-only client is refused, the
+errors) and `internal/lib/net/tls_options_test.go` (the same options against
+a Go server).
+
+**Breaking:** a TLS 1.2 client offering only CBC suites no longer reaches an
+`httpd` server.
+
+#### M30.46 - `heap` library: a priority queue
+
+**Done.** Three hand-written binary heaps existed: `CornerHeap` in
+`modules/rst_tables.inc.j` (int keys), the job queue of
+`apps/demo-distributed/src/queue.j` (priority, then arrival) and the
+Rosetta Code "Priority queue" solution. A `.j` module cannot replace them
+well: a module function is not generic over its element type (DRAFT#33).
+
+| Call | Returns |
+| --- | --- |
+| `heap.new(keyFn)` | `heap.Heap`; `keyFn(x)` returns an `int`, `float`, `string` or `bool` key |
+| `heap.newWith(keyFn, heap.Options{order})` | `order` `""` / `"min"` as `new`, `"max"` the largest key first (a negated key cannot reverse a string or bool key) |
+| `heap.push(h, x)` | a new `heap.Heap` with `x`; O(log n), `keyFn` called once |
+| `heap.peek(h)` / `heap.pop(h)` | a copy of the element with the smallest key / a new heap without it, O(log n) |
+| `heap.size(h)` | `int` |
+
+- **A value (stance 5):** `$q = heap.push($q, x)`; the heap given is left
+  unchanged, copies and spawned tasks are independent, a `def const` heap
+  never changes, `==` compares contents. The payload is a persistent
+  leftist heap: immutable nodes, a new heap shares every node it did not
+  change, so push and pop cost O(log n) and a copy costs nothing. A first
+  version was a shared handle (copies and tasks reached one heap behind a
+  mutex); the stance review turned it down: `rejected.md` keeps shared
+  mutable values to the concurrency primitives, and `conventions.md`
+  wants builders value-semantic. `pop` returns the heap without its top, read first with `peek` (as
+  `ringbuffer.first` + `pop`), since no function returns two values.
+- **Order:** keys compare as `lists.sortBy` compares them; equal keys leave
+  in push order (a sequence number per element), in a max heap too. One key
+  kind per heap, fixed by the first push and released when it is empty.
+- **Cost:** a node holds its entry (key, sequence, element) by pointer, so
+  the nodes a merge rebuilds are 32 bytes; the key function gets the
+  element without a second copy; the `heap.Heap` identity is interned once
+  (`runtime.ObjectIdentity` / `NativeObjectValOf`; `NativeObjectVal`'s
+  lookup allocated per call). 100,000 pushes and pops of ints: 893 ms
+  before, about 620 ms after (sorting a list once: about 220 ms; the rest is
+  mostly garbage collection of the rebuilt nodes).
+- **Allocation budget:** an opaque value's payload may report the bytes its
+  builtin allocated (`runtime.AllocSizer`); the interpreter charged opaque
+  results 0 before. `heap.push` / `pop` report theirs, so a loop cannot grow
+  a heap past `task.setAllocBudget`.
+- **Callbacks:** `heap.push` is in the interpreter's callback-builtin table
+  (`jCallbackBuiltins`): it runs the key function `heap.new` was given, so a
+  method calling it is not GlobalSafe. Nothing is locked, so a key function
+  may read any heap.
+- **Errors:** `"limit"` past `limits.MaxRangeElements` elements;
+  `"runtime"` for an unknown `order`, an empty `peek` / `pop`, a key of
+  another kind or class, and a `heap.Heap` not from `heap.new`.
+
+Tests: `internal/lib/heap/heaplib_test.go` (order and ties, value semantics
+and `const`, equality, tasks, max order on string keys, 2,000 keys, key
+kinds, the cap, the errors), a `heap.push` case in
+`TestBorrowM252UnsafeFunctionsKeepCopy`, and `examples/heap.j`.
+
+#### M30.47 - set helpers: `lists.unique`, `maps.intersect`
+
+**Done.** A `map of K to bool` is Jennifer's set (about 350 declarations in
+the workspace's `.j` code): `maps.has` is O(1), `maps.merge` is the union. Two
+operations had no call and were written as loops:
+
+| Call | Returns |
+| --- | --- |
+| `lists.unique(xs)` | a new list without repeats: the first occurrence of each value stays, in place; equality is `==` |
+| `maps.intersect(a, b)` | a new map of `a`'s entries whose key is also in `b`, with `a`'s values, in `a`'s order |
+
+`unique` hashes scalars with `runtime.MapKeyEncode` (which mirrors `==`, so
+`1` and `1.0` are one value) and compares a compound element with the
+compounds kept so far. `intersect` looks each key up in `b`'s index, O(A).
+A difference is `maps.without(a, maps.keys(maps.intersect(a, b)))`:
+`without` refuses a missing key, so `maps.keys(b)` alone does not work.
+`maps.md` has a "Sets" section. Both are owned results and pure for
+`jennifer debug`'s `print`.
+
+Tests: `internal/lib/lists/unique_test.go` (order, `==` across int and
+float, structs and nested lists, 200,000 elements),
+`internal/lib/maps/intersect_test.go` (values and order from `a`, the
+index on the result, 100,000 keys), and both in the owned-result tests.
+
+#### M30.48 - IANA time zones in `time` (was M32.2)
+
+**Done.** `time` had fixed-offset zones only, so `ical` refused to convert
+between named zones (`TZID=Europe/Vienna` to `America/New_York`) and asked
+for one basis. Moved from 0.31.0 to 0.29.0.
+
+| Call | Returns |
+| --- | --- |
+| `time.inZone($t, "Europe/Vienna")` | the same instant with the zone's offset at that instant, daylight saving included; the second argument is a `time.Zone` (as now) or an IANA name |
+| `time.parseIn(s, layout, name)` | wall-clock text read in the named zone; a layout with `%z` is refused |
+| `time.hasZone(name)` | whether the name resolves |
+
+- **A `time.Time` keeps an offset, not a zone.** `inZone` with a name
+  fixes the offset of that instant; `time.add` keeps it, so stepping a day
+  across a daylight-saving change moves the instant by 24 hours. To step in
+  a zone's wall clock, step the wall-clock text and read it with `parseIn`.
+  `time.Zone` stays the fixed `{offset, name}` struct and RFC 3339
+  round-trips are unchanged.
+- **Gaps and overlaps follow RFC 5545 (and `java.time`), not Go.** A
+  wall-clock time in a spring gap (02:30 on a day that jumps from 02:00 to
+  03:00) takes the offset before the gap, so it reads as 03:30. One in an
+  autumn overlap (02:30 twice) is the earlier instant. Go's `time.Date`
+  agrees on the gap but takes the later instant in the overlap (measured
+  with Go 1.27 for `Europe/Vienna`, 2026-10-25), so `parseIn` resolves the
+  overlap itself.
+- **Zone data: the system's, then an embedded copy.** Go's lookup order:
+  `ZONEINFO`, the system's zone files (`/usr/share/zoneinfo`, updated with
+  the OS when a country changes its rules), then `time/tzdata` built into
+  both binaries, which makes names work in a `scratch` container, on a
+  `jennifer-tiny` device and on Windows (M34). It costs 414 KB in each
+  binary (measured: a Go build 2.53 to 2.94 MB, a TinyGo build 1.87 to
+  2.28 MB); TinyGo 0.45 resolves names from both sources. `meta` reports
+  nothing new: a program that must not depend on the host sets `ZONEINFO`.
+- **Names:** an IANA name as `time.LoadLocation` takes it (`"UTC"`
+  included). Refused with kind `"time"`: an unknown name, `""`, and
+  `"Local"` (the host's zone is `time.local()`, which stays separate so a
+  named zone never depends on the host); `..` and absolute paths, which Go
+  also refuses.
+
+`ical` converts a `DTEND` / `RDATE` / `EXDATE` in another zone or in UTC
+into the event's basis instead of refusing it (a `TZID` that is no IANA
+name is still refused when a value needs converting), compares a UTC
+`UNTIL` on a zoned event through the zone, and `ical.instantOf(ev, t)`
+turns a stored wall clock or an occurrence into its instant. Tests
+(`internal/lib/time/named_test.go`, `modules/ical_test.j`): both
+daylight-saving changes in `Europe/Vienna` and `America/New_York`, a
+southern-hemisphere zone (`Australia/Sydney`), a zone with a 30-minute
+offset (`Asia/Kolkata`), the refused names, the RFC 5545 overlap rule (it
+fails when the overlap takes Go's later instant), and the ical conversions,
+`UNTIL` and `instantOf`; checked by hand with the system zone files hidden
+(the embedded copy answers), and on `jennifer-tiny-dev`.
+
+#### M30.49 - one name per kind of count: `channel.size`
+
+**Done.** Five functions counted the items of a library value under three
+names: `length` (`json` and the other document libraries, `flatdb`), `len`
+(`channel`) and `size` (`heap`, `ringbuffer`). The rule, now a
+`conventions.md` row: `len(x)` counts the language's collections (string,
+list, map, bytes); `LIB.length(v[, ptr])` the children of a document node;
+`LIB.size(c)` the items a container holds now, with `capacity` its limit.
+`len()` stays a language construct: replacing it with `strings.length`,
+`lists.length`, ... would put the one structural operation of the
+language's own types behind four libraries (about 13,000 calls in the
+workspace).
+
+`channel.size` is added and `channel.len` deprecated (L301; removed in
+0.30.0, when it also leaves the keyword exceptions). The bundled `mqtt`,
+`screen` and `snmp` modules and the `@deckyard` decks `astm`, `ngs`,
+`mikrotik` and `hl7` use `channel.size`; the decks' floor is 0.29.0.
+
+#### M30.50 - stance review of the 0.29.0 API
+
+**Done.** A review of every API added or changed since 0.28.0 against the
+eight stances and `conventions.md` (argument order is not checked by a tool,
+so it was read call by call). Fixed before the release, since none had
+shipped:
+
+| Area | Change |
+| --- | --- |
+| argument order | `protobuf.asPacked(kind, f)`, `packedField(kind, n, values)`; `flatdb.toSql(db, dialect, tables)`; `imap.appendFlagged(s, folder, message, flags)` |
+| values, not handles | `heap` a persistent value (`push` / `peek` / `pop` return or read, M30.46); `xml.Reader` an opaque value the garbage collector frees, no registry or cap |
+| caps the caller lowers | `protobuf.decodeWith`, `xml.readerWith`; `mqtt.maxPending*` and `barcode.maxPixels` take `math.MAX_INT` |
+| `xWith` = base with zero options | `ntp.queryWith` / `snmp.clientWith` take the same host, `Options.port` |
+| one way per thing | `plugin.call` removed; `net.close` takes a `net.Fd`; `jsonrpc` / `mcp` `withHeader`; `websocket.Options.caCert` / `skipVerify` deprecated for `tlsOptions` |
+| names | `tlsOptions` in `oauth` / `soap` / `webdav`; `sse` `retryMs`; `http.sendFile` / `sendParts`; `doctree.toJson` / `fromJson` on `json.Value`, as `csv.toJson`; `heap.pop` as `ringbuffer.pop` |
+| strict | `http.Stream.pieceBytes` out of range throws; `flatdb.Options` refuses a field the call does not read |
+
+`cbor` / `msgpack` `map` / `list` are recorded with the other core names
+spelled like a keyword; `time.format` / `parse` / `parseIn` and
+`csv.fromRecords` are recorded argument-order exceptions (design-decisions).
+Left for later: the `func`-signature findings (a signature stamp that travels
+with the value, no check at the binding), the 0.28.0 positional caps and
+trailing optional arguments (`net.readAll`, `compress.pack`,
+`images.encode`, `decimal.div`), and six decisions without a record.
+
+## M31 - 0.30.0
+
+The document model. `doctree` is the pivot of every document tool: markdown,
+rst and myst read into it, HTML, XHTML, ANSI and PDF render from it, its JSON
+form stores it, and `@deckyard/docs` maps DOCX, ODT and RTF onto it. What it
+lacks for converting any supported format into any other:
+
+| Gap | Today |
+|---|---|
+| Text writers | a tree renders to HTML, ANSI and PDF, but never back to Markdown, reST or MyST |
+| HTML reader | `html.parse` builds its own tree, not a doctree |
+| Metadata | `myst.frontMatter` and `rst.docinfo` return it beside the tree; renderers can't use it |
+| Maths | myst marks it as `code` / `codespan` with class `math`; grimoire and cantrip each carry a `mathml.j` |
+| Source positions | rst keeps a source line in a non-heading node's `level` |
+| Loss | each renderer and the docs deck drop what they can't express without saying so |
+| Transforms | every caller writes its own walk; no normal form for comparing trees |
+
+The model stays a document model. It does not absorb the Go value tree of
+`json` / `toml` / `yaml` (`internal/lib/doctree`, a different thing that
+shares the name), spreadsheets (`@deckyard/sheets` keeps its cell model and
+bridges tables) or slides (cantrip builds its deck from Markdown). Kinds stay
+closed: a fixed kind list is what lets every renderer handle every tree.
+
+#### M31.1 - JSON form version 2 and its versioning rule
+
+**Planned.** M31.2, M31.3 and M31.4 change what a tree can hold, so the JSON
+form gets a version rule before they land.
+
+- `fromJson` reads every version up to the current one; `toJson` writes the
+  current one. A newer version is refused with kind `"doctree"`.
+- Version 2 adds the root's metadata (M31.2), node positions (M31.4) and the
+  maths and underline kinds (M31.3).
+- `docs/modules/doctree.md` states the rule: a new kind or field is a new
+  version; a version is never changed after its release.
+- **Tests:** a version 1 document reads into an equal tree under version 2; a
+  version 3 document is refused.
 
 **Requires:** none.
 
-## M32 - project governance, licensing, and contribution policy
+#### M31.2 - document metadata on the tree
 
-**Planned. A hard requirement for 1.0.0 stable** (also listed under
-[Requirements for 1.0.0 stable](#requirements-for-100-stable)). The rules for
+**Planned.** Title, authors, date and language live beside the tree today
+(`myst.frontMatter` returns the raw YAML, `rst.docinfo` a map), so a converter
+has to carry them by hand and HTML or PDF output can't use them.
+
+- A `Meta` struct on the document root: `title`, `subtitle`, `authors` (list),
+  `date`, `lang`, `keywords` (list), and `extra` (map of string to string)
+  for the rest.
+- myst fills it from front matter, rst from the title and docinfo, markdown
+  from YAML front matter behind an option.
+- `renderHtml` writes `<title>`, `lang` and `<meta>` from it; `layoutPdf`
+  fills the PDF Info dictionary.
+- **Tests:** each reader's metadata reaches HTML `<head>` and PDF Info; the
+  JSON form round-trips it.
+
+**Requires:** M31.1.
+
+#### M31.3 - maths and underline kinds
+
+**Planned.** Maths is the largest content type without a kind: myst writes
+`$x$` and `{math}` as code with class `math`, and grimoire and cantrip each
+keep a `mathml.j` to find it again. Underline has no kind, so the docs deck
+drops it.
+
+- `math` (block) and `math_inline` (inline), `text` holding TeX source.
+- `underline` as an inline kind.
+- myst and rst read their maths syntax into them; markdown only behind an
+  option, since `$` is ordinary text in CommonMark.
+- HTML writes the TeX source escaped in `<span class="math">` /
+  `<div class="math">` for a client-side renderer (the grimoire-katex
+  plugin); ANSI and PDF write the source in the code face.
+- **Tests:** reader output for each syntax; renderers escape TeX; grimoire and
+  cantrip drop their class-matching code.
+
+**Requires:** M31.1.
+
+#### M31.4 - source positions
+
+**Planned.** Error messages of tools that check a parsed document
+(link checkers, linters, grimoire) can't point at a line, except in rst,
+which stores the line in `level`.
+
+- `line` and `col` fields on `Node` (0: unknown); markdown, rst and myst set
+  them on block nodes.
+- rst stops writing into `level`; `checkShape` refuses a non-zero `level`
+  outside headings.
+- **Tests:** positions of each block kind in each reader; a converted tree
+  keeps them in its JSON form.
+
+**Requires:** M31.1.
+
+#### M31.5 - text writers: Markdown, reST, MyST, plain text
+
+**Planned.** The step that makes doctree a conversion hub: today a DOCX or
+reST document can become HTML or PDF, but not Markdown.
+
+- `markdown.write(tree)`, `rst.write(tree)`, `myst.write(tree)` and
+  `doctree.renderText(tree)`, each with an options struct (line width,
+  bullet and emphasis characters, heading style).
+- A construct the target can't express is refused with kind `"doctree"`
+  naming the node's JSON Pointer, unless the caller accepts the loss
+  (M31.6). No writer guesses.
+- **Tests:** for each reader's test corpus and the docs tree,
+  `parse(write(t))` equals `normalize(t)` (M31.8); every refusal has a test.
+
+**Requires:** M31.6, M31.8.
+
+#### M31.6 - capability tables and loss reports
+
+**Planned.** Every target drops something: ANSI images, HTML page breaks,
+Markdown admonitions, the docs deck comments and tracked changes. A
+converter can't tell before writing what will go missing.
+
+- Each writer and renderer publishes a capability table: the kinds and
+  attrs it expresses (`doctree.HTML_CAPS`, `markdown.WRITE_CAPS`, ...).
+- `doctree.losses(tree, caps)` lists what a tree has that a target lacks,
+  as `Loss{pointer, kind, what}`, before anything is written.
+- Writers take `onLoss`: `"refuse"` (the default for the M31.5 writers) or
+  `"drop"` (the existing renderers' behaviour, which stays their default).
+- Decks with writers publish their own tables (the docs deck for DOCX, ODT,
+  RTF).
+- **Tests:** a table lists exactly what its writer drops, checked by writing
+  every kind.
+
+**Requires:** none.
+
+#### M31.7 - HTML reader
+
+**Planned.** HTML is the most common input that can't reach the tree:
+`html.parse` builds `html.Node`, so a saved web page can't become DOCX or
+Markdown.
+
+- `html.toDoctree(node)` maps the semantic elements (`h1`-`h6`, `p`, lists,
+  `dl`, tables with spans, `blockquote`, `pre` / `code`, `figure`, inline
+  emphasis, links, images, `br`, `hr`) and keeps `id`, `class` and `lang`.
+- Scripts, styles and forms are left out; a `div` or `span` becomes
+  `container` or `span`, keeping its class. A strict option refuses unknown
+  elements instead.
+- URLs pass `html.safeUrl`; the doctree caps apply.
+- **Tests:** `renderHtml(toDoctree(parse(h)))` is stable for the renderer's
+  own output; hostile input stays inside the caps.
+
+**Requires:** none.
+
+#### M31.8 - transforms and the normal form
+
+**Planned.** Every caller writes its own recursive walk, and value semantics
+make in-place edits of nested nodes easy to get wrong.
+
+- `doctree.transform(tree, fn)`: post-order, `fn(Node) as Node` returns the
+  replacement.
+- `doctree.normalize(tree)`: adjacent text joined, empty inline nodes removed,
+  whitespace in text as the readers produce it, so two trees compare with
+  `==`.
+- `doctree.textOf(node)`: the plain text of a subtree.
+- **Tests:** transform reaches every node once; normalize is idempotent and
+  makes the reader corpora compare equal after a JSON round trip.
+
+**Requires:** none.
+
+#### M31.9 - extension through `container`, `span` and class
+
+**Planned.** Decks and tools that need their own constructs (a callout, a
+slide note, a form field) have no documented way to carry them through the
+tree, and unknown kinds are refused.
+
+- The rule: a construct outside the kind list is a `container` (block) or
+  `span` (inline) with a class `x-<owner>-<name>` and its data in `attrs`.
+- Renderers write the class; text writers (M31.5) refuse it unless
+  `onLoss` is `"drop"`, or a caller-supplied hook writes it.
+- **Tests:** an extension node round-trips through JSON and HTML unchanged.
+
+**Requires:** M31.5, M31.6.
+
+#### M31.10 - measure a Go core for the tree
+
+**Planned.** An evaluation, not a commitment. doctree is 4,700 lines of `.j`;
+`fromJson` of 499,000 nodes takes 25 s, and grimoire builds the PDF manual
+from 121,353 nodes.
+
+- Profile grimoire's site and PDF builds and the reader corpora: the share
+  of time in node building, walks, `toJson` / `fromJson` and layout.
+- If node handling dominates, plan a Go library holding `Node`, the JSON form,
+  `checkShape` and `transform`, both binaries, with the `.j` module as a thin
+  layer; otherwise close the entry.
+
+**Requires:** M31.8.
+
+---
+
+#### M31.11 - channel values move instead of copying
+
+**Planned.** `channel.send` deep-copies the value in, so the receiver owns
+it, and the value `channel.recv` returns is copied again where it is bound.
+A one-slot channel used as a shared cell pays both on every access: `csv`'s
+streaming reader keeps its `ReadState` in one so every copy of a `Reader`
+shares it, and takes it out and puts it back for each record, two copies of
+the whole state per row.
+
+- **Send on last use:** apply M30.2's last-use moves (`markLastUseMoves`) to
+  `channel.send`: a local's last use as the sent value moves its backing.
+  Same conditions as M30.2 (bound once, named once, no loop or `try`
+  between the binding and the use).
+- **Receive owned:** the channel holds the only reference to a value it
+  delivers, so `recv` returns it as an owned result and the binding takes
+  it without a copy.
+
+Tests: the csv reader's allocations per row, and a send followed by a read
+of the variable keeping copy semantics.
+
+## M32 - 0.31.0
+
+Performance groundwork: map keys that allocate nothing and an
+engine-neutral runtime (types and function values without the AST). M32.2
+moved to 0.29.0 as M30.48.
+
+#### M32.1 - allocation-free map keys
+
+**Planned.** Moved from M30.24's notes. The map index is keyed by the
+encoded key as a new Go string (`"s" + key`, `"i" + FormatInt`): one or two
+heap allocations per read, write or `in` test, and every deep copy
+re-encodes all keys. Key it by a comparable struct (kind, number, string),
+so a lookup allocates nothing and a copy reuses the index. Nothing changes
+for a program; `examples/benchmark.j --suite all` measures it.
+
+#### M32.3 - types and function values without the AST
+
+**Planned.** Moved from M30.24's notes; groundwork for any second engine
+(DRAFT#17, the bytecode VM), done while the internals may still change.
+
+- **Types out of the parser:** `Value.ElemTyp` / `KeyTyp` / `ValTyp` are
+  `*parser.Type`, and the libraries call `parser.PrimitiveType` 174 times.
+  The type descriptors move to a package below both the parser and the
+  runtime.
+- **Opaque function values:** `Value.Fn` (`*parser.MethodDef`) and
+  `Value.FnHome` become one function reference the engine fills in, so the
+  runtime holds no AST.
+
+No behaviour change: the suite, the module overlays and the example and
+TinyGo goldens are the oracle, as for M30.24.
+
+---
+
+## Requirements for 1.0.0 stable
+
+- **One convention everywhere** - stance 8: the conventions survey (`M30.28`)
+  has no open finding in the built-in libraries, the bundled modules and the
+  `@jennifer` decks, every rule it can test is a gate, and each remaining
+  exception is recorded in the catalogue. A **hard requirement**: after 1.0 a
+  fix is a major release.
+- **Licence terms final.** 1.0.0 commits to its licence as much as to its
+  API: `LGPL-3.0-only` for the interpreter and the bundled modules, with or
+  without the static-linking exception for an embedded `jennifer-tiny`
+  ([M33](#m33---project-governance-licensing-and-contribution-policy-was-m32),
+  "CLA vs. DCO"), and what loading a plugin (M30.22) asks of the plugin's
+  licence. Changing any of it after 1.0.0 breaks the stability promise even
+  when no code changes. The rest of the governance work is M33, after 1.0.0.
+- **Real apt repository** (replacing the "GitHub Release
+  artifact" install of the M15.8 `.deb`) if user demand
+  warrants the maintenance.
+- **Container image (OCI).** Done - `.github/workflows/docker.yml`
+  builds and pushes multi-arch (`linux/amd64` + `linux/arm64`)
+  `ghcr.io/<owner>/jennifer` images on each release tag: a Debian-slim
+  default (`:latest` / `:<ver>`, full host features) and a distroless
+  `:static` variant. The image bundles both binaries and the system
+  modules under the compile-default module dir, so a bare
+  `import "name.j";` resolves with no env var. See `packaging/docker/`.
+- **Homebrew tap (macOS, best-effort unsupported).** Available -
+  `packaging/homebrew/jennifer.rb` builds the standard `jennifer` from
+  source (so Intel + Apple Silicon work with no Gatekeeper friction) and
+  bakes the version and module path via `-ldflags -X`, so a bare
+  `import "name.j";` resolves with no env var. Published to the
+  `jennifer-language/tap` tap by a manual `publish.sh` (the AUR convention;
+  no CI secret). The `-UNSUPPORTED` macOS tarball stays alongside it.
+
+The extra Linux / macOS distribution formats (Homebrew, Snap,
+Nix, Flatpak, AppImage, ...) are not requirements; they live in
+the [horizon idea collection](horizon.md) and ship when there's
+user demand and a maintainer willing to keep one green.
+
+---
+
+## M33 - project governance, licensing, and contribution policy (was M32)
+
+**Planned. After 1.0.0, or before the first external contribution is merged,
+whichever comes first.** The licence terms themselves, including whether the
+static-linking exception below is added, are a
+[1.0.0 requirement](#requirements-for-100-stable). The rules for
 *how the project is run and how outside contributions are taken* - organizational,
 not code.
 It must be settled
@@ -1233,49 +1960,11 @@ license decision taken first (below).
 
 **Requires:** none (organizational, independent of the codebase). Socially paired
 with the M19.8 org move and triggered by the first external contribution, but no
-code prerequisite - which is why it is the one 1.0.0 requirement that can be
-settled at any time before the first outside PR.
+code prerequisite. Until it is settled, no outside pull request is merged.
 
 ---
 
-## Requirements for 1.0.0 stable
-
-- **One convention everywhere** - stance 8: the conventions survey (`M30.28`)
-  has no open finding in the built-in libraries, the bundled modules and the
-  `@jennifer` decks, every rule it can test is a gate, and each remaining
-  exception is recorded in the catalogue. A **hard requirement**: after 1.0 a
-  fix is a major release.
-- **Project governance, licensing, and contribution policy** - the `M32`
-  work: the copyright-holder model, copyright notice, relicensing headroom,
-  `CONTRIBUTING.md` / sign-off, governance, and name / mark. A **hard
-  requirement** for 1.0.0, and it must be settled before the first external
-  contribution is merged (whichever comes first).
-- **Real apt repository** (replacing the "GitHub Release
-  artifact" install of the M15.8 `.deb`) if user demand
-  warrants the maintenance.
-- **Container image (OCI).** Done - `.github/workflows/docker.yml`
-  builds and pushes multi-arch (`linux/amd64` + `linux/arm64`)
-  `ghcr.io/<owner>/jennifer` images on each release tag: a Debian-slim
-  default (`:latest` / `:<ver>`, full host features) and a distroless
-  `:static` variant. The image bundles both binaries and the system
-  modules under the compile-default module dir, so a bare
-  `import "name.j";` resolves with no env var. See `packaging/docker/`.
-- **Homebrew tap (macOS, best-effort unsupported).** Available -
-  `packaging/homebrew/jennifer.rb` builds the standard `jennifer` from
-  source (so Intel + Apple Silicon work with no Gatekeeper friction) and
-  bakes the version and module path via `-ldflags -X`, so a bare
-  `import "name.j";` resolves with no env var. Published to the
-  `jennifer-language/tap` tap by a manual `publish.sh` (the AUR convention;
-  no CI secret). The `-UNSUPPORTED` macOS tarball stays alongside it.
-
-The extra Linux / macOS distribution formats (Homebrew, Snap,
-Nix, Flatpak, AppImage, ...) are not requirements; they live in
-the [horizon idea collection](horizon.md) and ship when there's
-user demand and a maintainer willing to keep one green.
-
----
-
-## M31 - multiplatform: promote macOS / Windows to supported
+## M34 - multiplatform: promote macOS / Windows to supported (was M31)
 
 Linux is the only *supported* platform, but best-effort **unsupported** macOS /
 Windows binaries (the standard-Go `jennifer`, via cross-compile) already ship each
@@ -1292,9 +1981,9 @@ per-format nice-to-have, shipped only when a user asks and a maintainer keeps it
 green - none blocks a release. Flatpak's sandbox suits desktop apps, not a
 CLI that reads host files and runs host commands, and AppImage bundles shared
 libraries a static binary does not have; the "unpack anywhere and run" case is
-the exe-relative module directory in `M31.1`.
+the exe-relative module directory in `M34.1`.
 
-### M31.1 - Windows: promote to supported
+### M34.1 - Windows: promote to supported (was M31.1)
 
 **Planned.** The **Windows** track is a handful of concrete gaps, not a rewrite:
 
@@ -1340,13 +2029,13 @@ the exe-relative module directory in `M31.1`.
 
 **Requires:** none.
 
-### M31.2 - macOS: promote to supported
+### M34.2 - macOS: promote to supported (was M31.2)
 
 **Planned.** The parallel case: the same "already ships unsupported, promote it"
-shape as `M31.1`, and simpler: the exe-relative module directory from `M31.1`
+shape as `M34.1`, and simpler: the exe-relative module directory from `M34.1`
 covers the tarball and Homebrew layouts, and its separators / EOL / `$HOME`
 match Linux. A `macos-latest` CI test job running `go test ./...` verifies
-correctness (reusing the per-OS osinfo golden strategy from `M31.1`); once green,
+correctness (reusing the per-OS osinfo golden strategy from `M34.1`); once green,
 move darwin/amd64 + darwin/arm64 out of the `build-unsupported` matrix into the
 supported set and drop the "unsupported" labelling. **Requires:** none.
 

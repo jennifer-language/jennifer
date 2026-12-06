@@ -48,7 +48,7 @@ A real vulnerability exists **even under the trusted-script model**: untrusted
 
   | Input                                       | Cap                                                                                               |
   | ------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-  | `json` / `toml` / `xml` / `yaml` / `asn1` decoders, the language parser | nesting depth `limits.MaxNestingDepth` (1000 / 64); `yaml` text depth 128 on both, checked before the parse |
+  | `json` / `toml` / `xml` / `yaml` / `asn1` / `cbor` / `msgpack` decoders, the language parser | nesting depth `limits.MaxNestingDepth` (1000 / 64); `yaml` text depth 128 on both, checked before the parse |
   | `http` client response                      | body size                                                                                         |
   | `images.decode`                             | pixel count from the header, checked before allocating (a "decompression bomb")                   |
   | Jennifer recursion                          | `limits.MaxCallDepth` (10000 / 400), a catchable "call stack too deep"; the heap its per-frame value copies hold by `limits.MaxCopyChainBytes` (1 GiB / 64 MiB) |

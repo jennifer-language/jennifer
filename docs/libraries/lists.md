@@ -18,30 +18,31 @@ io.printf("first=%d last=%d\n", lists.first($xs), lists.last($xs));
 To build a list element by element, use the `$xs[] = item;` append sugar
 (see
 [user-guide/types-and-values.md](../user-guide/types-and-values.md#the-xs-append-sugar)).
-It means `$xs = lists.push($xs, item);` but mutates the binding in place
-(amortized O(N) for N appends), whereas `lists.push` copies the whole list
-each pass - O(N^2) in a loop. Use `lists.push` when you want a fresh list
-and keep the original.
+`$xs = lists.push($xs, item);` appends in place too
+([in-place updates](../user-guide/performance.md#in-place-updates));
+a `lists.push` whose result goes to another variable copies the list, O(N)
+per call.
 
 ## Functions
 
 | Call                            | Returns      | Notes                                                              |
 | ------------------------------- | ------------ | ------------------------------------------------------------------ |
-| `lists.push(xs, item)`          | list         | New list with `item` appended. In a build-a-list loop prefer the `$xs[]` sugar (O(N) vs this call's O(N^2)). A result over 16777216 elements (1048576 on `jennifer-tiny`) is an error of kind `"limit"`. |
+| `lists.push(xs, item)`          | list         | New list with `item` appended. In place, amortised O(1), as `$xs = lists.push($xs, item)`; otherwise a copy of `xs`. A result over 16777216 elements (1048576 on `jennifer-tiny`) is an error of kind `"limit"`. |
 | `lists.first(xs)`               | element kind | Element at index `0`. Empty input errors.                          |
 | `lists.last(xs)`                | element kind | Element at the last index. Empty input errors.                     |
 | `lists.reverse(xs)`             | list         | New list, elements in reverse order.                               |
 | `lists.sort(xs)`                | list         | New list sorted ascending. See "Sort" below.                       |
 | `lists.contains(xs, item)`      | bool         | True iff `item` appears in `xs` under structural equality.         |
 | `lists.indexOf(xs, item)`       | int          | Index of the first element equal to `item` (same structural equality as `contains`); `-1` if absent. |
-| `lists.mismatch(a, b)` / `lists.mismatch(a, b, from)` | int | First index at or after `from` (default `0`) where `a` and `b` differ - elements not `==`, or only one list has an element there; `-1` if they agree to the end. `from` must be in `[0, max(len(a), len(b))]`. |
+| `lists.mismatch(a, b)` / `lists.mismatch(a, b, from)` | int | First index at or after `from` (default `0`) where `a` and `b` differ (elements not `==`, or only one list has an element there); `-1` if they agree to the end. `from` must be in `[0, max(len(a), len(b))]`. |
 | `lists.concat(a, b)`            | list         | `a`'s elements followed by `b`'s. A result over 16777216 elements (1048576 on `jennifer-tiny`) is an error of kind `"limit"`. |
 | `lists.replicate(xs, n)`        | list         | `n` copies of `xs` concatenated, as `strings.replicate` does for strings: `lists.replicate([false], $n)` is a filled list, `lists.replicate([1, 0], 2)` is `[1, 0, 1, 0]`. Elements are deep copies (`lists.replicate([[0, 0]], 3)` is three independent rows). A negative `n` errors; a result over 16777216 elements (1048576 on `jennifer-tiny`) is an error of kind `"limit"`, raised before anything is built. |
 | `lists.shuffle(xs)`             | list         | New list, elements in uniformly random order. See "Shuffle" below. |
+| `lists.unique(xs)`              | list         | New list without repeats: the first occurrence of each value stays, in place. Equality is `==` (`1` and `1.0` are one value). O(n) for scalar elements. |
 | `lists.range(start, end, step)` | list of int  | Walks by `step` while staying strictly before `end`. See "Range".  |
 | `lists.map(xs, fn)`             | list         | New list of `fn(x)` for each `x`. See "Higher-order functions".     |
 | `lists.filter(xs, fn)`          | list         | The elements where `fn(x)` returns `true`.                          |
-| `lists.reduce(xs, fn, init)`    | element kind | Fold left: `acc = fn(acc, x)`, starting from `init`.                |
+| `lists.reduce(xs, fn, init)`    | element kind | Fold left: `acc = fn(acc, x)`, starting from a copy of `init`. `acc` is moved into `fn`, not copied, so a `fn` that appends to its parameter and returns it costs O(1) per element. |
 | `lists.find(xs, fn)`            | element kind | The first `x` where `fn(x)` is `true`; errors (catchable) if none.  |
 | `lists.any(xs, fn)`             | bool         | True if `fn(x)` is `true` for any element (short-circuits).         |
 | `lists.all(xs, fn)`             | bool         | True if `fn(x)` is `true` for every element (true for empty).       |
@@ -53,28 +54,30 @@ and keep the original.
 `map` / `filter` / `reduce` / `find` / `any` / `all` / `sortBy` / `sortWith`
 each take a **`func`** value (see the language guide) and call it once per
 element (`sortWith` once per comparison). A bare function name in expression
-position is the function value, so pass a function by name:
+position is the function value, so pass a function by name; a library function
+works the same way (`lists.map($names, strings.upper)`):
 
 ```jennifer
 use lists;
 func dbl(n as int) { return $n * 2; }
 func isEven(n as int) { return $n % 2 == 0; }
+func add(a as int, b as int) { return $a + $b; }
 
 def xs as list of int init [1, 2, 3, 4, 5];
 lists.map($xs, dbl);           # [2, 4, 6, 8, 10]
 lists.filter($xs, isEven);     # [2, 4]
-lists.reduce($xs, add, 0);     # sum, with func add(a as int, b as int) {...}
+lists.reduce($xs, add, 0);     # 15
 lists.any($xs, isEven);        # true
 lists.all($xs, isEven);        # false
 ```
 
-- **`map`** returns a **generic** list - its element type is whatever the
+- **`map`** returns a **generic** list: its element type is whatever the
   callback returns, checked against the declared type at the binding site, so
   `def names as list of string init lists.map($people, nameOf);` type-checks only
   when every result is a string.
 - **`filter`** / **`find`** / **`any`** / **`all`**: the callback must return a
-  `bool`, else a positioned error. `find` errors (catchably) when nothing matches
-  - guard with `lists.any` first, or wrap it in `try` / `catch`.
+  `bool`, else a positioned error. `find` errors (catchably) when nothing matches;
+  guard with `lists.any` first, or wrap it in `try` / `catch`.
 - **`sortBy`** takes a **key extractor** `keyFn(x) -> K` (a comparable scalar:
   `int` / `float` / `string` / `bool`) and sorts ascending by that key, stably.
   The key is extracted once per element, so `keyFn` runs O(n) times, not
@@ -90,7 +93,7 @@ lists.all($xs, isEven);        # false
   ascending. `cmp` runs O(n log n) times (never for an empty or one-element
   list), so `sortBy` stays the faster choice for a single key. A comparator
   that is not a consistent order (`cmp(a, b)` and `cmp(b, a)` both negative)
-  gives some permutation of the input - never an error or a lost element.
+  gives some permutation of the input, never an error or a lost element.
 
   ```jennifer
   # Descending length, then ascending.
@@ -109,9 +112,9 @@ lists.all($xs, isEven);        # false
 
 - All elements `int` or `float` (mixed allowed; int / float pairs
   compare exactly, no float rounding).
-- All elements `string` - lexicographic order on the underlying
+- All elements `string`: lexicographic order on the underlying
   rune sequence.
-- All elements `bool` - `false < true`.
+- All elements `bool`: `false < true`.
 
 A list mixing strings with numbers, or containing `null`, `list`, or
 `map` elements, is a runtime error. For a custom order, `lists.sortBy(xs, keyFn)`
@@ -137,8 +140,8 @@ $xs[..len($xs) - 1];       # [10, 20, 30, 40]  (all but the last)
 
 ### Argument order
 
-`lists.contains` puts the *haystack* first and the *needle* second
-(`lists.contains($xs, item)`), mirroring `strings.contains($s, $sub)`
+`lists.contains` takes the *haystack* first and the *needle* second
+(`lists.contains($xs, item)`), as `strings.contains($s, $sub)` does
 (not PHP's `in_array($needle, $haystack)` order).
 
 ### Shuffle

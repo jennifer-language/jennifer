@@ -1,29 +1,26 @@
 # Editor support and AI-assisted coding
 
-The repository ships syntax highlighting for common editors and a drop-in
-language reference that lets an AI coding assistant write correct Jennifer.
-
 ## Editor syntax highlighting
 
 Highlighting definitions live in
 [`editors/`](https://github.com/jennifer-language/jennifer/tree/main/editors). The
-lexical rules are regular, so highlighting is exact: `$x` is always a variable, `UPPER_CASE` a constant, `NS.name` a namespaced call, `#`
-and `/* */` comments.
+lexical rules are regular, so highlighting is exact: `$x` is always a variable,
+`UPPER_CASE` a constant, `NS.name` a namespaced call, `#` and `/* */` comments.
 
-- **Vim / Neovim** - copy
+- **Vim / Neovim**: copy
   [`editors/vim/syntax/jennifer.vim`](https://github.com/jennifer-language/jennifer/blob/main/editors/vim/syntax/jennifer.vim)
   and
   [`editors/vim/ftdetect/jennifer.vim`](https://github.com/jennifer-language/jennifer/blob/main/editors/vim/ftdetect/jennifer.vim)
   into `~/.vim/` (or `~/.config/nvim/`); `.j` files are detected automatically.
-- **VS Code / Sublime Text / Zed** - use the TextMate grammar
+- **VS Code / Sublime Text / Zed**: use the TextMate grammar
   [`editors/textmate/jennifer.tmLanguage.json`](https://github.com/jennifer-language/jennifer/blob/main/editors/textmate/jennifer.tmLanguage.json)
   (scope `source.jennifer`) from a thin language extension.
-- **`bat` / Sublime Text** - the native
+- **`bat` / Sublime Text**: the native
   [`editors/sublime/jennifer.sublime-syntax`](https://github.com/jennifer-language/jennifer/blob/main/editors/sublime/jennifer.sublime-syntax).
   For `bat`, copy it into `$(bat --config-dir)/syntaxes/` and run
   `bat cache --build` (it caches syntaxes per user, so a system path can't
   auto-activate it).
-- **Static sites / blogs** - the
+- **Static sites / blogs**: the
   [highlight.js definition](https://github.com/jennifer-language/jennifer/blob/main/editors/highlightjs/jennifer.js)
   registers a `jennifer` language.
 
@@ -36,8 +33,8 @@ sites are unaffected.
 
 ## Jennifer as a shell filter
 
-A Jennifer program works as a filter in a pipe. For example, a `json-pretty`
-that reformats the JSON flowing through it; save it to a file (say
+A Jennifer program works as a filter in a pipe. This `json-pretty` reformats
+the JSON flowing through it; save it to a file (say
 `~/.local/share/jennifer/json-pretty.j`):
 
 ```jennifer
@@ -65,7 +62,7 @@ Swap `json` for another decode / re-encode pair to get, for example, a
 
 ## Run profiles (`--env`)
 
-`jennifer run --env=<profile> app.j` selects a **run profile** for a program -
+`jennifer run --env=<profile> app.j` selects a **run profile** for a program:
 `prod`, `dev`, `staging`, or whatever names you use. The flag only sets the
 `JENNIFER_ENV` environment variable before the program runs, so
 
@@ -88,6 +85,31 @@ value cannot point `.env.<profile>` at another path.
 The flag goes **before** the script file (like `-I` and `--sysmoddir`); anything
 after the file is passed to the program as its own arguments. An explicit
 `--env=X` overrides any `JENNIFER_ENV` already in the environment.
+
+## Debugging (`jennifer debug`)
+
+`jennifer debug app.j [args...]` runs a program under a terminal debugger. The
+session starts at a `(debug)` prompt before the program runs:
+
+```text
+(debug) break parse
+breakpoint 1 at parse, app.j:12:5
+(debug) continue
+[task 1] breakpoint 1: parse at app.j:12:5
+   12 |     def fields as list of string init strings.split($line, ",");
+(debug) print $line
+"a,b,c"
+(debug) next
+```
+
+A breakpoint names a function or a line (`break 42`, `break util.j:17`).
+`step`, `next` and `finish` move through the code, `locals`, `stack` and
+`print EXPR` show the state (`print` never changes it), `catch` stops where an
+error is thrown, and `tasks` lists the spawned tasks; a breakpoint in a spawn
+body pauses only that task. The program keeps its stdin and stdout; the
+debugger talks to the terminal. For a scripted session, put the commands in a
+file: `jennifer debug --commands cmds.txt app.j`. The full command list is in
+the [debugger reference](../technical/cli_debug.md).
 
 ## AI-assisted coding with `JENNIFER.md`
 

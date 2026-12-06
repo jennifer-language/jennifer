@@ -1,7 +1,7 @@
 # `strings` - text utilities
 
 Enable with `use strings;`; every function is called as
-`strings.NAME(...)`. Case conversion, search, trim, replace, replicate,
+`strings.NAME(...)`: case conversion, search, trim, replace, replicate,
 split / join, and accent folding. Substrings are slices (`$s[a..b]`), part of
 the language.
 
@@ -47,7 +47,7 @@ io.printf("%s\n", "hello"[1..4]);                      # "ell" (a slice)
 | `strings.startsWith(s, prefix)`               | bool           |                                                           |
 | `strings.endsWith(s, suffix)`                 | bool           |                                                           |
 | `strings.indexOf(s, sub)`                     | int            | Rune index of first occurrence; `-1` if not found         |
-| `strings.indexOf(s, sub, from)`               | int            | As above but searching from rune offset `from` (in `[0, len]`); on non-ASCII `s` the count resumes from the last position used in `s` |
+| `strings.indexOf(s, sub, from)`               | int            | As above, searching from rune offset `from` (in `[0, len]`); see [Performance](#avoid-re-copying-a-big-value) for the cost on non-ASCII text |
 | `strings.lastIndexOf(s, sub)`                 | int            | Rune index of the *last* occurrence; `-1` if not found    |
 | `strings.count(s, sub)`                       | int            | Number of non-overlapping occurrences, scanning left to right (`count("aaaa", "aa")` is `2`); an empty `sub` is an error |
 | `strings.trim(s)`                             | string         | Strip leading and trailing whitespace                     |
@@ -61,12 +61,10 @@ io.printf("%s\n", "hello"[1..4]);                      # "ell" (a slice)
 | `strings.split(s, sep)`                       | list of string | Split on a non-empty separator; preserves empty segments. More than 4194304 parts (262144 on `jennifer-tiny`) is an error |
 | `strings.chars(s)`                            | list of string | One single-rune string per Unicode code point; same part limit as `split` |
 | `strings.graphemes(s)`                        | list of string | The extended grapheme clusters of Unicode UAX #29 (Unicode 17.0.0): the user-perceived characters; same part limit as `split` |
-| `strings.join(parts[, sep])`                  | string         | Concatenate a `list of string` with `sep` between entries; Without `sep` the parts are joined with `""`, as `binary.join` does. A result over 256 MiB (32 MiB on `jennifer-tiny`) is an error |
+| `strings.join(parts[, sep])`                  | string         | Concatenate a `list of string` with `sep` between entries; without `sep` the parts are joined with `""`, as `binary.join` does. A result over 256 MiB (32 MiB on `jennifer-tiny`) is an error |
 
-`strings.split` and `strings.chars` complement each other: use
-`strings.chars(s)` to break a string into runes (one entry per code
-point), `strings.split(s, sep)` to break on a delimiter substring.
-`strings.join` is the inverse of `strings.split` for any non-empty
+`strings.chars(s)` breaks a string into runes (one entry per code point),
+`strings.split(s, sep)` on a delimiter substring. `strings.join` is the inverse of `strings.split` for any non-empty
 separator: `strings.join(strings.split(s, sep), sep) == s`.
 
 A rune is not always what a reader sees as one character. "é" written as `e`
@@ -87,7 +85,7 @@ the interpreter is built with.
 
 ## Indexing rules
 
-Slices, `strings.indexOf`, and `len` all agree on rune indices. So given
+Slices, `strings.indexOf`, and `len` agree on rune indices. Given
 `$s = "héllo"`:
 - `len($s)` = `5`
 - `strings.indexOf($s, "l")` = `2`
@@ -132,9 +130,8 @@ touches whitespace unless you name it:
 
 ## Performance
 
-For short text (a title, a filename, a line of input) speed does not
-matter. Two patterns get slow when strings grow to thousands of
-characters and are touched in a loop, because work gets *repeated*
+Two patterns get slow when strings grow to thousands of characters and are
+touched in a loop, because work gets *repeated*
 ([Big O notation](https://en.wikipedia.org/wiki/Big_O_notation): **O(n)**
 grows with the input, **O(n²)** with its square - ten times the text, a
 hundred times the work).
@@ -153,8 +150,8 @@ for (def piece in $pieces) {
 }
 ```
 
-Instead, collect the pieces in a list and join them once; `strings.join`
-visits each piece once, so the whole thing is O(n):
+Collect the pieces in a list and join them once; `strings.join` visits each
+piece once, O(n) in all:
 
 ```jennifer
 # Fast: O(n). Collect the parts, then join once.
@@ -190,11 +187,11 @@ index, a short piece).
 
 ## Accent-folding for sorting and search
 
-`strings.fold(s)` strips common Latin diacritics to build a locale-ish sort or
-search key, case preserved: `strings.fold("Österreich")` is `"Osterreich"`,
+`strings.fold(s)` strips common Latin diacritics to build a locale-independent
+sort or search key, case preserved: `strings.fold("Österreich")` is `"Osterreich"`,
 `strings.fold("café")` is `"cafe"`, `strings.fold("Straße")` is `"Strasse"`.
 Ordering operators (`<` / `>` / `<=` / `>=`) and `lists.sort` compare strings by
-raw UTF-8 byte, so an accented word sorts *after* all of ASCII - `"Österreich"`
+raw UTF-8 byte, so an accented word sorts *after* all of ASCII: `"Österreich"`
 lands after `"Zebra"`, not near `"Oslo"`. Fold a key to fix that:
 
 ```jennifer

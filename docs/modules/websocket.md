@@ -54,8 +54,13 @@ refused: send credentials as a header instead.
 | `timeoutMs` | `int` | per-receive timeout in milliseconds (0 = 30 s, `math.MAX_INT` = none; negative throws `"websocket"`) |
 | `headers` | `map of string to string` | extra handshake headers, such as an API key |
 | `protocols` | `list of string` | subprotocols to offer (`Sec-WebSocket-Protocol`), preferred first |
-| `caCert` | `bytes` | a PEM certificate to trust besides the system roots (`wss://`) |
-| `skipVerify` | `bool` | accept any certificate (trusted LAN only: it exposes the connection to a man-in-the-middle) |
+| `tlsOptions` | `net.TLSOptions` | the TLS configuration for `wss://` ([`net.TLSOptions`](../libraries/net.md#nettlsoptions)): `caCert` (PEM) to trust a private CA or a self-signed server, `skipVerify` (trusted LAN only: it exposes the connection to a man-in-the-middle), `minVersion`, `keyExchange` |
+| `caCert` | `bytes` | deprecated, removed in 0.30.0: use `tlsOptions.caCert` |
+| `skipVerify` | `bool` | deprecated, removed in 0.30.0: use `tlsOptions.skipVerify` |
+
+`jennifer lint` reports the deprecated `caCert` and `skipVerify` (L301). They
+still work until 0.30.0; set together with `tlsOptions`, `connectWith` throws
+`"websocket"`.
 
 A GraphQL subscription server, for example, wants an API key and the
 `graphql-transport-ws` subprotocol, and often runs on a self-signed
@@ -69,7 +74,7 @@ import "websocket.j" as websocket;
 def o as websocket.Options init websocket.defaultOptions();
 $o.headers = {"x-api-key": os.getEnv("API_KEY")};
 $o.protocols = ["graphql-transport-ws"];
-$o.caCert = fs.readBytes("server-ca.pem");
+$o.tlsOptions.caCert = fs.readBytes("server-ca.pem");
 def ws as websocket.Conn init websocket.connectWith("wss://tower.lan/graphql", $o);
 if ($ws.protocol != "graphql-transport-ws") {
     websocket.close($ws);   # the server speaks none of the offered subprotocols
@@ -79,8 +84,9 @@ if ($ws.protocol != "graphql-transport-ws") {
 `Conn.protocol` is the subprotocol the server chose, or `""` when it chose
 none; whether to carry on without one is the caller's call. A header name
 that is not an HTTP token, a value with a control character, and the headers
-the handshake writes itself (`Host`, `Upgrade`, `Connection`, the
-`Sec-WebSocket-*` set) are refused before anything is sent.
+the handshake owns (`Host`, `Upgrade`, `Connection`, the `Sec-WebSocket-*`
+set, `Content-Length`, `Transfer-Encoding`) are refused before anything is
+sent.
 `Sec-WebSocket-Extensions` is among them, because the module cannot decode
 compressed frames.
 
@@ -104,15 +110,18 @@ length-encoded in the 7-bit, 16-bit, or 64-bit form. `receive` returns a
 | `text` | `string` | the decoded text (for a `"text"` message; `""` otherwise) |
 | `data` | `bytes` | the raw payload bytes |
 
-`receive` answers a **ping** with a pong and keeps reading, and reassembles a **fragmented** message (continuation frames) into one `Message`. A
-**close** frame surfaces as `kind == "close"` - stop reading and `close` the
-connection. Each `receive` is bounded by the connection's `timeoutMs`; a timeout
-throws. A frame or reassembled message over 64 MiB throws kind `"limit"`. What
-RFC 6455 tells a client to refuse throws `Error{kind: "websocket"}`: a masked
-server frame, an unknown opcode, a reserved bit set
-(an extension nobody negotiated), a control frame that is fragmented or
-longer than 125 bytes, a continuation with no message to continue, a new
-message inside a fragmented one, and a text message that is not valid UTF-8.
+`receive` answers a **ping** with a pong and keeps reading, and reassembles a
+**fragmented** message (continuation frames) into one `Message`. A **close**
+frame surfaces as `kind == "close"`: stop reading and `close` the connection.
+Each `receive` is bounded by the connection's `timeoutMs`; a timeout throws. A
+frame or reassembled message over 64 MiB, or a message in more than 65,536
+fragments, throws kind `"limit"`. What RFC 6455
+tells a client to refuse throws `Error{kind: "websocket"}`: a masked server
+frame, an unknown opcode, a reserved bit set (an extension nobody negotiated),
+a control frame that is fragmented or longer than 125 bytes, a continuation
+with no message to continue, a new message inside a fragmented one, a close
+frame with a 1-byte body, and a text message that is not valid UTF-8. A
+handshake response that is not valid UTF-8 is kind `"websocket"` too.
 
 ```jennifer
 def m as websocket.Message init websocket.receive($ws);
@@ -125,8 +134,8 @@ if ($m.kind == "close") {
 
 ## Scope
 
-- **Client only.** A server-side upgrade would need an `httpd`
-  connection-hijack hook (a separate, larger piece).
+- **Client only.** A server-side upgrade needs a connection-hijack hook in
+  `httpd`, which does not exist.
 - **Crypto-grade masking key / nonce.** The 4-byte frame mask and the handshake
   nonce come from the [`crypto`](../libraries/crypto.md) library, as RFC 6455
   (section 5.3) requires: the mask must be "derived from a strong source of
@@ -138,8 +147,9 @@ if ($m.kind == "close") {
   poll (drive one message at a time, or run `receive` in a `spawn`).
 - **Bounded connect and message size.** The connect and opening handshake are
   bounded by a 10 s timeout (a slow or unreachable server fails the dial), and a
-  received message is capped at 64 MiB - a peer that declares an oversized
-  frame or reassembled message is refused with a catchable kind `"limit"`
+  received message is capped at 64 MiB and 65,536 fragments - a peer that
+  declares an oversized frame or reassembled message, or streams endless tiny
+  fragments, is refused with a catchable kind `"limit"`
   error, not an unbounded allocation.
 
 ## See also

@@ -15,9 +15,10 @@ def p as string init sasl.plain("me@example.com", "secret");     # SASL PLAIN
 def b as string init sasl.bearer("me@gmail.com", $accessToken);  # SASL XOAUTH2
 ```
 
-Runnable: [`examples/modules/sasl_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/sasl_demo.j)
-(and it is exercised end to end by the mail clients' demos, e.g.
-[`smtp_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/smtp_demo.j)).
+Runnable: [`examples/modules/sasl_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/sasl_demo.j);
+the mail clients' demos, such as
+[`smtp_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/smtp_demo.j),
+use it end to end.
 
 ## Surface
 
@@ -73,7 +74,9 @@ SCRAM-SHA-512 all work. `scramVerify` compares the server
 signature with `hash.equal` (constant-time). The wire strings are the
 base64 SASL tokens; the raw SCRAM messages are inside.
 
-`scramClientFinal` throws kind `sasl` when the server-first carries a mandatory
+A server token that is not base64, or not UTF-8 once decoded, is kind `sasl`
+in `cram`, `scramClientFinal` and `scramVerify`, like every other fault in a
+server message. `scramClientFinal` throws kind `sasl` when the server-first carries a mandatory
 extension (`m=`, which RFC 5802 says a client must fail on), the server nonce
 does not strictly extend the client nonce, the salt is empty, or the iteration
 count is outside 4096..1000000. The server chooses the count: the floor is RFC
@@ -125,8 +128,9 @@ wire mechanism name `"XOAUTH2"` is a string the client sends. Getting the
 
 - [smtp.md](smtp.md) / [pop.md](pop.md) / [imap.md](imap.md) - the mail
   clients that consume these encoders.
-- [crypto.md](../libraries/crypto.md) - the KDF / constant-time compare SCRAM
-  builds on; [encoding.md](../libraries/encoding.md) - the base64 codec.
+- [crypto.md](../libraries/crypto.md) - the PBKDF2 KDF SCRAM builds on;
+  [hash.md](../libraries/hash.md) - HMAC and the constant-time compare;
+  [encoding.md](../libraries/encoding.md) - the base64 codec.
 - [modules/index.md](index.md) - the module catalog and import rules.
 
 ## API reference

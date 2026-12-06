@@ -1,14 +1,13 @@
 # `compress` - byte-stream compression
 
 Enable with `use compress;`. gzip, zlib, raw DEFLATE and the LZW of PDF and
-TIFF (`bytes` in, `bytes` out), plus a streaming compressor for large data. The algorithm
-is a string argument and comes first, the same shape as
-[`hash`](hash.md)`.compute("sha256", b)` and [`crc`](crc.md)`.compute("crc32", b)`; the `pack` /
-`unpack` verbs pair with [`archive`](archive.md)'s (byte streams here,
-file bundles there). Distinct from [`encoding`](encoding.md), which is
-*reversible representation* (hex / base64, which don't reduce
-information); this is entropy-based *size reduction*. Backed by Go's
-`compress/*`; works on both binaries.
+TIFF (`bytes` in, `bytes` out), plus a streaming compressor for large data. The
+algorithm string comes first, as in [`hash`](hash.md)`.compute("sha256", b)` and
+[`crc`](crc.md)`.compute("crc32", b)`; `pack` / `unpack` mirror
+[`archive`](archive.md)'s (byte streams here, file bundles there).
+[`encoding`](encoding.md) changes the representation (hex / base64) without
+reducing size; `compress` reduces it. Backed by Go's `compress/*`; available in
+both binaries.
 
 ## Surface
 
@@ -32,7 +31,7 @@ catchable `Error{kind: "limit"}` naming it (the same kind
 memory: `gzip` sizes its output from the stream's size trailer, `zlib` and
 `deflate` grow the buffer as data arrives, and binding the result copies it.
 `compress.unpackWith` sets the cap per call: the size the data declares, or a
-sane maximum, when the input is untrusted (a compressed frame from a file, an
+fixed maximum, when the input is untrusted (a compressed frame from a file, an
 HTTP body with `Content-Encoding: gzip`):
 
 | `UnpackOptions.maxBytes` | Cap |
@@ -106,9 +105,9 @@ about 1 MiB, so at most 256 streams (32 on `jennifer-tiny`) are open at once;
 
 ## See also
 
-- [encoding.md](encoding.md) - hex / base64 (representation, not compression).
-- [hash.md](hash.md) - the same algo-string + streaming-handle shape.
-- [archive.md](archive.md) - `pack` / `unpack` for file bundles (`"tar"` / `"zip"`).
+- [encoding.md](encoding.md): hex / base64 (representation, not compression).
+- [hash.md](hash.md): the same algo-string + streaming-handle shape.
+- [archive.md](archive.md): `pack` / `unpack` for file bundles (`"tar"` / `"zip"`).
 
 ## Academy talks
 

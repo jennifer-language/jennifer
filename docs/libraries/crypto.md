@@ -1,30 +1,27 @@
 # `crypto` - security primitives
 
-Enable with `use crypto;`. Security-sensitive primitives that need a
-cryptographically secure random source or a timing-safe operation:
-crypto-grade randomness, key derivation, password hashing, encryption,
-signatures, key agreement and key encapsulation.
+Enable with `use crypto;`. Crypto-grade randomness, key derivation, password
+hashing, encryption, signatures, key agreement and key encapsulation.
 
 Digests (MD5 / SHA-*), the keyed-hash MAC (`hash.hmac`) and the
 constant-time compare (`hash.equal`) live in [`hash`](hash.md);
-non-cryptographic checksums live in [`crc`](crc.md). `crypto` is the layer
-above them - the operations where predictability or a timing side channel
-is a vulnerability.
+non-cryptographic checksums live in [`crc`](crc.md). `crypto` holds the
+operations where predictability or a timing side channel is a vulnerability.
 
 **One function per operation, the algorithm its first argument.** No
 function name hides a fixed algorithm: `crypto.sign("ed25519", ...)`,
 `crypto.sign("rsa-pss-sha256", ...)`, `crypto.keypair("p256")`. A new algorithm
-is a new name, never a new function. The operations:
+is a new name, never a new function:
 
 | Operation | Functions | Algorithms |
 | --- | --- | --- |
 | [Encryption](#encryption) | `encrypt` / `decrypt` | `"aes-gcm"`, `"chacha20-poly1305"`, `"xchacha20-poly1305"` |
 | [Block cipher modes](#block-cipher-modes) (interop only) | `blockEncrypt` / `blockDecrypt` | `"aes-ecb-nopad"`, `"aes-ecb-pkcs7"`, `"aes-cbc-nopad"`, `"aes-cbc-pkcs7"`, `"aes-ctr"`, `"aes-cfb"`, `"rc4"` |
-| [Signatures](#signatures) | `sign` / `verify` | `"ed25519"`, `"rsa-pkcs1-sha256"` / `384` / `512`, `"rsa-pss-sha256"` / `384` / `512`, `"ecdsa-sha256"` / `384` / `512` |
-| [Keys](#keys) | `keypair` / `publicKey` | `"ed25519"`, `"x25519"`, `"mlkem768"`, `"rsa2048"` / `3072` / `4096`, `"p256"` / `"p384"` / `"p521"` |
+| [Signatures](#signatures) | `sign` / `verify` | `"ed25519"`, `"mldsa44"` / `65` / `87`, `"rsa-pkcs1-sha256"` / `384` / `512`, `"rsa-pss-sha256"` / `384` / `512`, `"ecdsa-sha256"` / `384` / `512` |
+| [Keys](#keys) | `keypair` / `publicKey` | `"ed25519"`, `"x25519"`, `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"mldsa44"` / `65` / `87`, `"rsa2048"` / `3072` / `4096`, `"p256"` / `"p384"` / `"p521"` |
 | [Key agreement](#key-agreement) | `agree` | `"x25519"` |
-| [Key encapsulation](#key-encapsulation-ml-kem) | `encapsulate` / `decapsulate` | `"mlkem768"` |
-| [Key wrapping](#key-wrapping) | `wrap` / `unwrap` | `"rsa-oaep-sha1"`, `"rsa-oaep-sha256"`, `"nacl-sealedbox"` |
+| [Key encapsulation](#key-encapsulation-ml-kem) | `encapsulate` / `decapsulate` | `"mlkem768"`, `"mlkem1024"` |
+| [Key wrapping](#key-wrapping) | `wrap` / `unwrap` | `"rsa-oaep-sha1"`, `"rsa-oaep-sha256"`, `"nacl-sealedbox"`, `"hpke-mlkem768x25519"` |
 | [Password hashing](#password-hashing) | `hashPassword` / `verifyPassword` | `"argon2id"`, `"bcrypt"`, `"scrypt"` |
 
 An unknown name is an error that lists the known ones.
@@ -48,11 +45,13 @@ naming the `"rsa-pkcs1-sha*"` name that replaces each (the same signature).
 
 Most of this is Go's standard library. ChaCha20-Poly1305, the sealed box,
 password hashing and the Argon2id / scrypt KDFs come from
-`golang.org/x/crypto`, the Go project's own extension; crypto is never
-hand-rolled, so this is the one place the library takes a dependency.
+`golang.org/x/crypto`, the Go project's own extension: the library's one
+dependency, taken so that no cipher is hand-rolled.
 AES, ChaCha20-Poly1305, Ed25519, X25519, the sealed box and the password
 functions work on **both binaries** (`jennifer` and `jennifer-tiny`). RSA and
-ECDSA (`crypto/x509`), RSA-OAEP and ML-KEM (`crypto/mlkem`) are default-`jennifer` only: on `jennifer-tiny` those
+ECDSA (`crypto/x509`), RSA-OAEP and the post-quantum algorithms (ML-KEM,
+HPKE, ML-DSA: `crypto/mlkem`, `crypto/hpke`, `crypto/mldsa`) are
+default-`jennifer` only: on `jennifer-tiny` those
 algorithm names are an error naming the algorithm, as are `jwkPublic`,
 `jwkToPem` and `csr`.
 
@@ -67,20 +66,18 @@ io.printf("session token: %s\n", encoding.toText("base64-url", $token));
 
 ## Crypto-grade randomness
 
-Unlike [`math`](math.md)'s `rand` family (fast, seedable, and therefore
-**predictable** - a PRNG for simulations and sampling), these draw from
-the operating system's cryptographically secure source. They are
-**not** seedable: there is no reproducible sequence, by design.
+These draw from the operating system's cryptographically secure source and
+are **not** seedable. [`math`](math.md)'s `rand` family is a fast, seedable
+and therefore **predictable** PRNG for simulations and sampling.
 
 | Call                   | Returns | Notes                                                        |
 | ---------------------- | ------- | ------------------------------------------------------------ |
 | `crypto.randBytes(n)`  | `bytes` | `n` secure random bytes (`0 <= n <= 64 MiB`; `0` yields empty bytes). |
 | `crypto.randInt(lo, hi)` | `int` | A uniform int in the **inclusive** range `[lo, hi]`.        |
 
-`crypto.randInt` has the same shape as [`math.randInt`](math.md) but is
-unpredictable and unseedable: the drop-in when the value guards
-something (a token, a nonce, a shuffle of secret material). It uses
-rejection sampling, so the distribution is exactly uniform with no
+`crypto.randInt` has the shape of [`math.randInt`](math.md); use it when the
+value guards something (a token, a nonce, a shuffle of secret material). It
+uses rejection sampling, so the distribution is exactly uniform, without
 modulo bias, across the full `int` range.
 
 ```jennifer
@@ -103,8 +100,7 @@ comparison does not leak how many leading bytes matched.
 
 ## Key derivation
 
-One function turns a secret into keying material, the algorithm first like
-every crypto operation:
+One function turns a secret into keying material:
 
 `crypto.deriveKey(algo, secret, salt, length, crypto.KdfParams) -> bytes`
 
@@ -118,9 +114,9 @@ every crypto operation:
 `crypto.KdfParams` has the fields `info` (bytes) and `iterations`, `time`,
 `memoryKiB`, `threads`, `n`, `r`, `p` (int); a literal names only the ones
 its algorithm takes (`crypto.KdfParams{iterations: 600000}`). There are no
-defaults: a cost a release could change under you is the wrong thing to
-leave implicit, so a parameter the algorithm needs and left out is an
-error, and so is one it does not use.
+defaults, so that a release cannot change a cost under existing data: a
+parameter the algorithm needs and is left out is an error, and so is one it
+does not use.
 
 `crypto.hkdf`, `pbkdf2`, `argon2id` and `scrypt`, one function per
 algorithm with the same checks, were removed in 0.28.0 (lint L302 names the
@@ -214,8 +210,8 @@ io.printf("%t\n", crypto.verifyPassword($password, $stored));   # true
 ## Encryption
 
 `crypto.encrypt` / `crypto.decrypt` are authenticated (AEAD) ciphers: the
-ciphertext carries a tag, so tampering is *detected*, not silently decrypted
-into garbage.
+ciphertext carries a tag, so tampering is detected rather than decrypted into
+garbage.
 
 | `algo` | Key | Nonce | Notes |
 | --- | --- | --- | --- |
@@ -262,7 +258,7 @@ pattern (and formats such as Fernet) in a one-call `seal` / `open`.
 
 ## Block cipher modes
 
-**For a protocol or file format you don't control. For your own data use
+**For a protocol or file format you do not control; for your own data use
 `encrypt`.** `crypto.blockEncrypt` / `crypto.blockDecrypt` are the NIST SP
 800-38A modes with **no authentication**: a changed ciphertext decrypts to
 changed plaintext (or a padding error) without anything noticing.
@@ -308,6 +304,7 @@ def plain as bytes init crypto.blockDecrypt("aes-cbc-pkcs7", $ct, $encKey, $iv);
 | `algo` | Keys | Signature |
 | --- | --- | --- |
 | `"ed25519"` | raw bytes: 64-byte private, 32-byte public | 64 bytes |
+| `"mldsa44"` / `"mldsa65"` / `"mldsa87"` | raw bytes: 32-byte private (the FIPS 204 seed), 1312 / 1952 / 2592-byte public | ML-DSA (FIPS 204), pure (no pre-hash), empty context, hedged (randomised); 2420 / 3309 / 4627 bytes |
 | `"rsa-pkcs1-sha256"` / `"rsa-pkcs1-sha384"` / `"rsa-pkcs1-sha512"` | PEM (private PKCS#1 or PKCS#8, public PKIX or PKCS#1) | RSASSA-PKCS1-v1_5 (RFC 8017), deterministic; JOSE `RS256` ... |
 | `"rsa-pss-sha256"` / `"rsa-pss-sha384"` / `"rsa-pss-sha512"` | as above | RSASSA-PSS (RFC 8017): MGF1 with the same hash, salt as long as the hash (32 / 48 / 64 bytes), randomised; JOSE `PS256` ... `verify` takes no other salt length |
 | `"ecdsa-sha256"` / `"ecdsa-sha384"` / `"ecdsa-sha512"` | PEM (private SEC1 or PKCS#8, public PKIX); the curve comes from the key | JOSE `R \|\| S`, fixed width (what JWT and WebCrypto use), not ASN.1 DER |
@@ -327,16 +324,21 @@ def sig as bytes init crypto.sign("ed25519", $msg, $kp.private);
 def ok as bool init crypto.verify("ed25519", $msg, $sig, $kp.public);   # true
 ```
 
-For a new design pick `"rsa-pss-*"` (or `"ed25519"`); `"rsa-pkcs1-*"` is
+For a new design pick `"ed25519"` (or `"rsa-pss-*"`); `"rsa-pkcs1-*"` is
 for verifiers that expect PKCS#1 v1.5 (JWT `RS256`, most X.509 and SSH
-deployments).
+deployments). `"mldsa65"` is the quantum-resistant choice (NIST security
+category 3); `"mldsa44"` and `"mldsa87"` are categories 2 and 5. An ML-DSA
+signature verifies under any FIPS 204 implementation given the same message
+and an empty context; a verifier that expects HashML-DSA or a context string
+does not accept it. Default binary only.
 
 Publish the public key; keep the private key secret. An Ed25519 private key
 whose public half (bytes 32-63) does not belong to its seed is refused: two
 signatures of one message under such a key would reveal the private scalar. An
 RSA key with a modulus over 16384 bits is an error of kind `"limit"` (`RSA
-modulus too large`), since verify cost grows with the square of the size. These are what the
-[`jwt`](../modules/jwt.md) module's `EdDSA`, `RS*`, `PS*` and `ES*` algorithms build on.
+modulus too large`), since verify cost grows with the square of the size. The
+[`jwt`](../modules/jwt.md) module's `EdDSA`, `RS*`, `PS*` and `ES*` algorithms
+build on these.
 
 ## Keys
 
@@ -349,7 +351,9 @@ ecosystem uses:
 | --- | --- | --- | --- |
 | `"ed25519"` | 64 raw bytes (seed and public half) | 32 raw bytes | `sign` / `verify` |
 | `"x25519"` | 32 raw bytes | 32 raw bytes | `agree` |
-| `"mlkem768"` | 64 raw bytes (the seed) | 1184 raw bytes | `encapsulate` / `decapsulate` |
+| `"mlkem768"` / `"mlkem1024"` | 64 raw bytes (the FIPS 203 seed `d \|\| z`) | 1184 / 1568 raw bytes | `encapsulate` / `decapsulate` |
+| `"mlkem768x25519"` | 32 raw bytes (the seed of draft-ietf-hpke-pq, expanded with SHAKE256) | 1216 raw bytes (ML-KEM-768 key `\|\|` X25519 key) | `wrap` / `unwrap` `"hpke-mlkem768x25519"` |
+| `"mldsa44"` / `"mldsa65"` / `"mldsa87"` | 32 raw bytes (the FIPS 204 seed) | 1312 / 1952 / 2592 raw bytes | `sign` / `verify` |
 | `"rsa2048"` / `"rsa3072"` / `"rsa4096"` | PKCS#8 PEM | PKIX PEM | `sign` (`rsa-*`), `wrap` / `unwrap` |
 | `"p256"` / `"p384"` / `"p521"` | SEC1 PEM | PKIX PEM | `sign` (`ecdsa-*`) |
 
@@ -418,7 +422,7 @@ key in advance), or a man in the middle can run one exchange with each side.
 the reference algorithm over Curve25519 in short-Weierstrass form, and works on
 both binaries. The
 [`@deckyard/mactelnet`](https://github.com/deckyard/deck-mactelnet)
-deck drives these; you rarely call them directly.
+deck drives these.
 
 | Call | Returns | Notes |
 | --- | --- | --- |
@@ -431,46 +435,40 @@ wrong password yields a proof the router will not match.
 
 ## Key encapsulation (ML-KEM)
 
-`crypto.encapsulate` / `crypto.decapsulate` with `"mlkem768"` are **ML-KEM-768**
-(NIST FIPS 203, formerly Kyber), a quantum-resistant **key encapsulation
-mechanism**. A KEM is not an encryptor: it gives two parties a fresh random
-32-byte shared secret, which you then run through HKDF (`crypto.deriveKey`) and use with
-`crypto.encrypt`. Default binary only.
+`crypto.encapsulate` / `crypto.decapsulate` are **ML-KEM** (NIST FIPS 203,
+formerly Kyber), a quantum-resistant **key encapsulation mechanism**: a fresh
+random 32-byte shared secret for two parties, to run through HKDF
+(`crypto.deriveKey`) and use with `crypto.encrypt`. Default binary only.
+
+| `algo` | Security | Public key | Ciphertext |
+| --- | --- | --- | --- |
+| `"mlkem768"` | NIST category 3 (the recommended set) | 1184 bytes | 1088 bytes |
+| `"mlkem1024"` | NIST category 5 (CNSA 2.0) | 1568 bytes | 1568 bytes |
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `crypto.encapsulate(algo, publicKey)` | `crypto.Encapsulation` | A fresh shared secret wrapped under `publicKey`: `ciphertext` (1088 bytes, send it to the key holder) and `sharedSecret` (32 bytes, keep it). |
+| `crypto.encapsulate(algo, publicKey)` | `crypto.Encapsulation` | A fresh shared secret wrapped under `publicKey`: `ciphertext` (send it to the key holder) and `sharedSecret` (32 bytes, keep it). |
 | `crypto.decapsulate(algo, ciphertext, privateKey)` | `bytes` | The 32-byte shared secret. A ciphertext made for another key yields a different, useless secret by design (implicit rejection), not an error; a malformed key or ciphertext length is an error. |
+
+**To encrypt to a public key, use HPKE.** `crypto.wrap("hpke-mlkem768x25519",
+...)` ([below](#hpke-post-quantum-hybrid)) is the one-call path: hybrid
+ML-KEM-768 + X25519, so a break in either scheme alone is survivable (what TLS
+1.3's `X25519MLKEM768` does), plus the KDF and AEAD. Use the raw KEM only for a
+protocol that fixes its own construction:
 
 ```jennifer
 use crypto;
 
-# Bob publishes a public key; Alice encapsulates a secret under it.
 def kp as crypto.Keypair init crypto.keypair("mlkem768");
-def enc as crypto.Encapsulation init crypto.encapsulate("mlkem768", $kp.public);
-
-# Bob decapsulates the ciphertext and gets the same secret.
-def bob as bytes init crypto.decapsulate("mlkem768", $enc.ciphertext, $kp.private);
-
-# The shared secret is key-establishment material, not a key: derive one.
+def enc as crypto.Encapsulation init crypto.encapsulate("mlkem768", $kp.public);   # Alice
+def bob as bytes init crypto.decapsulate("mlkem768", $enc.ciphertext, $kp.private); # Bob: == $enc.sharedSecret
 def key as bytes init crypto.deriveKey("hkdf-sha256", $bob, $salt, 32, crypto.KdfParams{info: $info});
-```
-
-**Not a complete migration on its own.** Deployed post-quantum key agreement is
-**hybrid**: ML-KEM combined with a classical exchange (X25519), so a break in
-either scheme alone is survivable (this is what TLS 1.3's `X25519MLKEM768`
-does). Concatenate both shared secrets and feed them through HKDF:
-
-```jennifer
-def pq as bytes init $enc.sharedSecret;                                  # ML-KEM half
-def classic as bytes init crypto.agree("x25519", $mine.private, $theirs); # X25519 half
-def key as bytes init crypto.deriveKey(
-    "hkdf-sha256", binary.concat($pq, $classic), $salt, 32, crypto.KdfParams{info: $info});
 ```
 
 ## Key wrapping
 
-`crypto.wrap` / `crypto.unwrap` encrypt to the holder of a public key.
+`crypto.wrap` / `crypto.unwrap` encrypt to the holder of a public key. For a
+new design pick `"hpke-mlkem768x25519"` (post-quantum) or `"nacl-sealedbox"`.
 
 ### RSA-OAEP
 
@@ -483,8 +481,8 @@ encrypt a symmetric key for the holder of an RSA key. Default binary only.
 | `crypto.unwrap(algo, ciphertext, privateKey)` | `bytes` | The plaintext. Every failure is the same `decryption failed` error, so the error tells an attacker nothing. |
 
 `algo` is `"rsa-oaep-sha256"`, or `"rsa-oaep-sha1"` for formats that require it
-(MGF1 with the same hash, empty label). SHA-1 is accepted here only, for
-interop: OAEP does not rely on its collision resistance.
+(MGF1 with the same hash, empty label). SHA-1 is accepted here, for interop,
+because OAEP does not rely on its collision resistance.
 
 ### Sealed box
 
@@ -499,13 +497,48 @@ this form. Keys are the raw 32-byte X25519 keys of `crypto.keypair("x25519")`.
 | `crypto.wrap("nacl-sealedbox", plaintext, publicKey)` | `bytes` | The box: 48 bytes longer than the plaintext. A low-order public key is refused. |
 | `crypto.unwrap("nacl-sealedbox", box, privateKey)` | `bytes` | The plaintext; a wrong key or a changed byte is one authentication error. |
 
+### HPKE (post-quantum hybrid)
+
+`"hpke-mlkem768x25519"` is **HPKE** (RFC 9180) over the hybrid KEM
+MLKEM768-X25519 of draft-ietf-hpke-pq (KEM `0x647a`, also known as
+X-Wing): any length of data, sealed to a public key, opened only
+by its private key. Keys come from `crypto.keypair("mlkem768x25519")`. Default
+binary only.
+
+| Parameter | Value |
+| --- | --- |
+| KEM | MLKEM768-X25519 (`0x647a`) |
+| KDF | HKDF-SHA256 (`0x0001`) |
+| AEAD | ChaCha20-Poly1305 (`0x0003`): the suite of the draft's test vectors, constant-time without AES hardware |
+| Mode | base (no sender authentication, no PSK) |
+| `info`, `aad` | empty |
+| Box | `enc` (1120 bytes) `\|\|` AEAD ciphertext: 1136 bytes longer than the plaintext |
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `crypto.wrap("hpke-mlkem768x25519", plaintext, publicKey)` | `bytes` | The box; fresh randomness each call. A 1216-byte key that does not decode, or whose X25519 half is a low-order point, is refused. |
+| `crypto.unwrap("hpke-mlkem768x25519", box, privateKey)` | `bytes` | The plaintext; a wrong key or a changed byte is one authentication error. |
+
+```jennifer
+use crypto;
+use encoding;
+
+def kp as crypto.Keypair init crypto.keypair("mlkem768x25519");
+def box as bytes init crypto.wrap("hpke-mlkem768x25519", encoding.encode("utf-8", "secret"), $kp.public);
+def plain as bytes init crypto.unwrap("hpke-mlkem768x25519", $box, $kp.private);
+```
+
+Any HPKE implementation with this suite (Go's `crypto/hpke`, for one) opens
+the box with empty `info` and `aad`. A box for
+another suite, or sealed with a non-empty `info`, does not open.
+
 ## Errors and caps
 
 ### Errors
 
 | Kind | Raised for |
 |---|---|
-| `"crypto"` | input data found bad: a `decrypt`, `unwrap` or `blockDecrypt` input that does not open (one message per function whatever the cause; `blockDecrypt` also unaligned ciphertext and `bad padding`, a sealed box shorter than its overhead); a PEM key that is not PEM, does not parse, or is of another type, size or curve than `algo` names; an Ed25519 private key whose public half does not match its seed; a low-order X25519 key (`agree`, sealed-box `wrap`); an undecodable ML-KEM public key or a ciphertext of the wrong length; a malformed JWK in `jwkToPem`; a malformed stored hash in `verifyPassword`; an EC-SRP server key off the curve or a degenerate shared point |
+| `"crypto"` | input data found bad: a `decrypt`, `unwrap` or `blockDecrypt` input that does not open (one message per function whatever the cause; `blockDecrypt` also unaligned ciphertext and `bad padding`, a sealed box shorter than its overhead); a PEM key that is not PEM, does not parse, or is of another type, size or curve than `algo` names; an Ed25519 private key whose public half does not match its seed; a low-order X25519 key (`agree`, sealed-box and HPKE `wrap`); an undecodable ML-KEM, MLKEM768-X25519 or ML-DSA public key or an ML-KEM ciphertext of the wrong length; an HPKE box shorter than its overhead; a malformed JWK in `jwkToPem`; a malformed stored hash in `verifyPassword`; an EC-SRP server key off the curve or a degenerate shared point |
 | `"limit"` | a reached cap (below) |
 | `"runtime"` | misuse: a wrong argument type or count, an unknown algorithm name (the message lists the known ones), `"hkdf-md5"` / `"pbkdf2-md5"`, a negative `randBytes` length, `lo > hi`, a non-positive `iterations` or `length`, an HKDF length over 255 x the hash size (RFC 5869's maximum), a `KdfParams` field missing or not taken, a raw key, nonce or IV of the wrong size, an IV for ECB, unaligned plaintext for a `-nopad` mode, a plaintext too long for `encrypt` or `wrap`, a bcrypt password over 72 bytes in `hashPassword` |
 
@@ -525,7 +558,7 @@ The caps are kind `"limit"`:
 | RSA modulus (any RSA key, `jwkToPem`) | 16384 bits |
 
 The functions that draw randomness (`randBytes`, `randInt`, `keypair`, `sign`
-with ECDSA, `encapsulate`, `wrap`, `hashPassword`, `mtweiKeygen`; and `uuid.v4` / `v7`, which
+with ECDSA or ML-DSA, `encapsulate`, `wrap`, `hashPassword`, `mtweiKeygen`; and `uuid.v4` / `v7`, which
 share the source) raise a catchable `secure random source unavailable` error
 if the operating system's random source cannot be read. There is no weak
 fallback: the call fails rather than return predictable bytes. The standard
@@ -542,3 +575,4 @@ image may lack (see [TinyGo notes](../technical/tinygo.md)).
 | [Crypto, tokens and certificates with Jennifer](https://academy.jennifer-lang.dev/talks/mplx/crypto/) | encryption, signatures, keypairs, CSRs and argon2id password hashes |
 | [Jennifer 0.26: what's new, what's deprecated, what breaks](https://academy.jennifer-lang.dev/talks/mplx/release-0-26/) | the one-function-per-operation crypto API that 0.26 introduced |
 | [Jennifer 0.27: what's new, what's deprecated, what breaks](https://academy.jennifer-lang.dev/talks/mplx/release-0-27/) | crypto.deriveKey replacing the separate key derivation functions |
+| [Post-quantum cryptography with Jennifer](https://academy.jennifer-lang.dev/talks/mplx/post-quantum/) | HPKE hybrid wrap, ML-KEM, ML-DSA and post-quantum TLS |

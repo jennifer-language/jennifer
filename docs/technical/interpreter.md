@@ -1,6 +1,14 @@
 # Interpreter (`internal/interpreter`)
 
-A tree-walking evaluator.
+A tree-walking evaluator. The value layer it runs on is `internal/runtime`
+(M30.24): `Value` and its constructors, the error types, task and channel
+state, the allocation budget, `Builtin` and `BuiltinCtx`. The libraries in
+`internal/lib` import `runtime`, not the evaluator.
+
+| Package | Holds |
+| --- | --- |
+| `internal/runtime` | `Value`, `Identity`, equality, deep copy, display; `RuntimeError`, `ErrorSignal`, `ExitSignal`, `ClassifyError`; `TaskState`, `ChannelState`, waker; `AllocBudget`; `Builtin`, `BuiltinCtx`; the `Host` and `Registry` interfaces |
+| `internal/interpreter` | the evaluator, environments, call chains, modules, spawn, profiling, the debugger; implements `runtime.Host` and `runtime.Registry` (`host.go`) |
 
 ## Runtime values
 
@@ -15,7 +23,7 @@ type Value struct {
                             //  KindStruct | KindTask | KindObject | KindEnum |
                             //  KindFunc | KindChannel
     tag      uint8          // which slice payload sp/sn/sc hold, what ref points at
-    nest     uint16         // nesting-height cache (nesting.go)
+    Nest     uint16         // nesting-height cache (nesting.go)
     strRunes int32          // rune-count cache of a string
     word     uint64         // int64, float64 bits or bool
     sp       unsafe.Pointer // one slice header: string, list, map entries,
@@ -28,7 +36,7 @@ type Value struct {
 struct or enum, a list's element `*parser.Type`, a map's `mapDesc` (key and
 value types plus the key index), or the `*TaskState`, `*ChannelState`,
 `*ObjectBox` or func handle (`Fn` plus its home interpreter `FnHome`).
-Payloads are read and written only through the accessors in `value_layout.go`
+Payloads are read and written only through the accessors in `runtime/value_layout.go`
 (`Int`, `Float`, `Str`, `List`, `SetList`, `Map`, `Fields`, `Identity`,
 `StructName`, `ElemTyp`, `Task`, `Fn`, ...). A getter checks the tag before it
 reinterprets the words, so a value whose `Kind` is rewritten never exposes one
@@ -42,7 +50,7 @@ nil. A struct or enum literal keeps the identity it built on its AST node
 (`parser.StructLit.Ident`, atomic) and skips the lookup on later evaluations.
 
 The rune cursor of M29.13 is not a field: a builtin receives a copy of the
-binding, which would lose it. `runecursor.go` keeps a process-wide table of 16
+binding, which would lose it. `runtime/runecursor.go` keeps a process-wide table of 16
 sets of 4 entries, the set chosen by a hash of a string's data pointer and
 length, each entry holding one string's last rune-to-byte position, so
 `$s[a..b]` and `strings.indexOf(s, sub, from)` resume the walk instead of
@@ -63,9 +71,12 @@ equality for maps).
 ### Parameterized Type
 
 `parser.Type` is a recursive struct: `{ Kind TypeKind; Element,
-KeyType, ValType *Type; StructName, StructNS, ModPath string; Resolved }`.
-Compound types nest (`list of list of int`). Equality (`Type.Equal`) is
-structural.
+KeyType, ValType *Type; StructName, StructNS, ModPath string; Resolved;
+Sig *FuncSig }`. Compound types nest (`list of list of int`). Equality
+(`Type.Equal`) is structural. `Sig` is a `func` type's optional signature
+(`func(string, int) as bool`): a call through a binding of that type checks
+the arguments and the result. `Equal` ignores it, so any function value
+matches any `func` type.
 
 ### Value semantics
 
@@ -129,10 +140,60 @@ more than one way in sibling blocks is not owned).
   owned local or a field / element of one, or the result of another
   `ReturnsOwned` function. A greatest fixpoint over the program's functions (start
   all true, clear on a non-owned return, repeat) handles recursion soundly: any
-  value actually returned comes from a finite chain ending in a return owned on
+  value returned comes from a finite chain ending in a return owned on
   its own terms. `execDefine` / `execAssign` then store such a call's result
   without the eager copy (`ownedCallResult`), like a fresh literal. A module
   function's flag is read through the stamped `moduleMethodTarget`.
+- **Owned builtin results** (M30.6) - a builtin registered with
+  `RegisterNamespacedOwned` builds every result itself: no bytes array, list,
+  map or struct in it is shared with an argument, with interpreter or package
+  state, with a previous result, or with another place in the same result.
+  `resolveQualifiedRefs` stamps `QualifiedCallExpr.OwnedResult` with the
+  builtin, and `ownedCallResult` accepts it. The builtin's `internal/libsig`
+  line starts with `owned`; `TestLibsigCoversInstalledBuiltins` keeps the two
+  in step, and each library's alias test calls every marked builtin directly,
+  mutates the result and checks its arguments. An unstamped call (REPL,
+  hand-built AST) is copied as before.
+- **`DefineStmt.Move`** (M30.5) - `def x init $p` on parameter `p`'s last
+  use (`markLastUseDefs`: `x` written, no later mention of `$p` on any path,
+  not in a loop, `try` or spawn body) stores `p`'s value without the copy. The
+  move makes `p` count as written (`writeScan`), so it is never borrowed and
+  nothing borrows from it; with the caller's `MoveArg` the accumulator
+  `$d = merge($d, x)` costs no copy at all.
+- **In-place builtins** (M30.29) - `QualifiedCallExpr.InPlaceArg` marks
+  `$v = lib.f(..., $v, ...)` (or the same field chain, `markFieldInPlace`)
+  whose root is named once and owned: a method's owned local, or an owned
+  top-level variable (`markTopInPlace`, `InPlaceGlobal`), since a builtin reads
+  nothing but its arguments. A builtin registered with
+  `RegisterNamespacedInPlace` for that argument is stamped `InPlace`;
+  `inPlaceHandOver` then hands the argument over (`BuiltinCtx.Moved(idx)`), for a global only without
+  `spawnReentry` and, once the host gate is on, under the gate and only if no
+  read-only task has read the root. The builtin changes the value only once it
+  can no longer fail.
+- **Last-use moves** (M30.2) - `markLastUseMoves` sets `VarExpr.Move` on the
+  last use of a local, as a literal's element (anywhere in a simple
+  statement's expressions) or as the whole value of an assignment or an
+  index, append or field write; on a `def x init $y` with `x` written it sets
+  `DefineStmt.Move`. The local is bound once, by a mutable `def` that would
+  not borrow anyway (written, or initialised with nothing, a literal or a
+  call: moving a borrowed `def` would force its copy on paths that never reach
+  the move; parameters are left out for the same reason). The statement names
+  it once, nothing after it in its block or an enclosing block names it, and
+  no loop or `try` lies between the binding and the use; a `for` init
+  variable counts as bound outside the loop. The moved names
+  (`MethodDef.moved`) count as written in the borrow passes (`seedMoved`), so
+  no borrowed `def` aliases a value a store has taken. The write paths ask
+  `storeValuePrivate` (a fresh literal, an owned result, a moved variable,
+  never a `SnapValue`) and then neither copy nor charge the value: field
+  writes, `writeIndexedSlot` and `appendInto` alike.
+- **Return field moves** (M30.2) - `markReturnFieldMoves` sets
+  `FieldAccessExpr.Move` on a field chain off a parameter (no index), or
+  `VarExpr.MoveIfOwned` on the bare parameter, that is an element of a literal
+  in a `return` value, one per parameter per `return`. Once the frame exits the result is the only holder, if the frame
+  owned the parameter: the three call paths set `Binding.Owned` on a parameter
+  bound by copy or by `MoveArg`, never on a borrowed one, and
+  `literalElementValue` (`ownedParamField`) copies unless it is set. So
+  `$c = step($c)` with `return Cur{names: $c.names, ...}` copies nothing.
 - **`CallExpr.MoveArg` / `QualifiedCallExpr.MoveArg`** - in
   `$v = f(..., $v, ...)`, where `$v` is an owned local named exactly once in
   the right-hand side (as a direct argument), the old value is dead on every
@@ -162,10 +223,15 @@ of the body (descending through nested control flow; because no
 shadowing is allowed, a written name is unambiguously the parameter,
 and `spawn` bodies mutate their own deep-copied snapshot so are
 skipped) - and sets `Param.Borrow` when the parameter is
-never written **and** its type is *borrow-safe*: a compound whose
-`stampDeclaredType` does not recurse into element backing (a flat
-`list` / `map`, or a struct / `bytes`; a `list of list` falls back to
-copying so the stamp cannot mutate the shared backing).
+never written **and** its type is *borrow-safe*: a `list`, `map`, struct or
+`bytes`. On the borrow path the declared type is stamped onto the binding's own
+header only (`stampTopLevel`). A nested `list` / `map` (`list of list of
+float`) would be stamped element by element, writing into the shared backing,
+so `borrowable` (M30.3) borrows it only when every inner container already
+carries its declared type (`stampedAs`, a read-only walk over the containers,
+not their scalars); otherwise it copies and stamps the copy, so an unstamped
+empty inner list is typed exactly as a copy types it. The same check gates a
+borrowed `def`.
 `Interpreter.bindArg` aliases when
 `Param.Borrow && (i.entryGlobalsImmutable || (m.GlobalSafe && !spawnReentry))`
 and copies (`bindParamValue`) otherwise, per callee function `m`
@@ -219,10 +285,19 @@ global of its own, but a function reaching `meta.callMain` can mutate a
   The analysis runs for every program with mutable globals, not only when
   some parameter is borrowable, because a borrowable local `def` depends on
   it too. The callback set must be a denylist because a func-value
-  argument is not statically visible (a bare function name is a
-  `ConstRefExpr`, and curried func returns carry no type) - the invariant
-  "any builtin invoking `.j` code via `BuiltinCtx.Invoke` / `CallByName*`
-  / `CallHostWith*` is listed" lives in `globalsafe.go`.
+  argument is not statically visible in general (curried func returns carry
+  no type) - the invariant "any builtin invoking `.j` code via
+  `BuiltinCtx.Invoke` / `CallByName*` / `CallHostWith*` is listed" lives in
+  `globalsafe.go`. One shape is visible: a `lists` callback builtin whose
+  func argument (always `args[1]`) is a bare top-level function name, a
+  `ConstRefExpr` naming a method that no local of the body and no library
+  constant shadows. `namedCallback` returns that method and the scan records
+  it as a named call, so the caller is `GlobalSafe` exactly when the function
+  is (M30.8). Inside a `spawn` body, whose locals `collectMethodLocals` does
+  not gather, the call still counts as re-entering; `meta.call` /
+  `callMain`, the `testing` runners and a function held in a variable,
+  field or parameter do too. The argument-snapshot and spawn-capture walkers
+  still treat every callback builtin as unknown code.
 
 **Argument snapshots.** An argument is the value its expression had when it
 was evaluated, but evaluating `$g` does not copy the global's backing, and the
@@ -325,8 +400,8 @@ This mirrors the function-hoisting pass, and the same duplicate-name
 check applies (`Run` rejects two structs with the same name; the
 REPL silently redefines).
 
-Per-instance values use `KindStruct` and carry the struct name plus
-a `[]StructField` (each entry is `{Name, Value}`). The field slice is
+Per-instance values use `KindStruct` and carry the interned type
+`Identity` plus a `[]StructField` (each entry is `{Name, Value}`). The field slice is
 stored in declaration order so `%v` rendering and `Equal` checks are
 deterministic. `Copy()` deep-copies every field so value semantics
 hold; `MatchesDeclared` matches by name (`p` typed `Point` matches
@@ -358,9 +433,8 @@ literal; both forms resolve at use time via `resolveNamespacePrefix`
 so aliases (`use os as o; def x as o.Result;`) work the same way as
 they do for namespaced function calls and constants.
 
-At runtime the value carries both `StructName` and an optional
-`StructNS` tag. `MatchesDeclared` and `Equal` compare on the
-`(NS, Name)` pair so a library `os.Result` is a distinct type from a
+At runtime the value's `Identity` carries the namespace beside the
+name. `MatchesDeclared` and `Equal` compare identities, so a library `os.Result` is a distinct type from a
 user-defined `Result`; `Display` prefixes the namespace
 (`os.Result{exitCode: 0, ...}`). Field access, chained lvalues
 (`$r.exitCode`, `$line.from.x = 5;`), value semantics, and deep
@@ -390,12 +464,12 @@ representation is an ordered slice (`[]MapEntry`) rather than a Go
 **Map hash index.** Because `Map` is an ordered slice, a naive
 `indexInto` / `writeIndexedSlot` linear-scans it with `Value.Equal`
 per entry, so building a map with `$m[$k] = $v` over N keys is
-O(N^2). Each map `Value` carries an unexported side index
-`mapIdx map[string]int` (encoded scalar key -> position) that turns
+O(N^2). Each map `Value` carries a side index (`mapDesc.idx map[string]int`,
+encoded scalar key -> position, reached through `ref`) that turns
 lookup, update, and the existence check on insert into O(1), so the
 build is O(N). The index is *advisory*: it is consulted only when
-`mapIndexUsable()` confirms it is complete - non-nil and
-`len(mapIdx) == len(Map)` - and every operation falls back to the
+`mapIndexUsable()` confirms it is complete (non-nil, one entry per map
+entry), and every operation falls back to the
 linear scan otherwise, which is always correct. That length stamp is
 what makes the index safe under value semantics: a map copied by
 value shares the slice header until it diverges, a duplicate-key
@@ -459,10 +533,10 @@ the name-based readers below walk the parent chain calling it.
   came from, or to `vars` for a name-only binding.
 - **`Get(name)`** and **`GetBinding(name)`** - walk up the chain via
   `lookupLocal`.
-- **`copyBindingsInto(dst)`** - reconstructs a frame's name->value view
-  (slots by `Name`, then `vars`) as detached deep copies; the one place
-  `snapshotForSpawn` rebuilds captured scope from slot storage (globals
-  are slot-backed too).
+- **`copyBindingsFilteredInto(dst, want)`** - reconstructs a frame's
+  name->value view (slots by `Name`, then `vars`) as detached deep copies,
+  only the names in `want` (nil: all); the one place `snapshotForSpawn`
+  rebuilds captured scope from slot storage (globals are slot-backed too).
 
 **Slot-based API** (fast path):
 
@@ -510,12 +584,13 @@ resolver deviates from "one AST scope = one runtime frame":
   as separate scopes.
 - **A spawn body gets its own frame.** The body's own bindings take
   slots in the frame the task runs (`SpawnExpr.NumSlots`), so its
-  loops use the slot fast paths. A name the body captures stays
-  name-based (`Slot -1`): `snapshotForSpawn` copies the captured
-  bindings into name-keyed frames (globals-snap + locals-snap) whose
-  layout the enclosing slots do not describe. The enclosing frames
-  still answer whether a captured name exists, is a constant, and
-  its type, and a `def` in the body may not shadow one.
+  loops use the slot fast paths. A captured enclosing local takes a
+  slot in that frame too (`SpawnExpr.Captured`), bound from the
+  snapshot when the task starts. A captured global stays name-based
+  (`Slot -1`): `snapshotForSpawn` copies it into a name-keyed frame
+  whose layout the enclosing slots do not describe. The enclosing
+  frames still answer whether a captured name exists, is a constant,
+  and its type, and a `def` in the body may not shadow one.
 
 ### Function call frames
 
@@ -617,8 +692,8 @@ Four more fast paths on top of the function-call frame work:
 - **In-place int / bool operands (`intfast.go`).** A `Value` is a large
   struct, and the general evaluator returns one from every node and passes
   two by value into `evalComparison` / `evalArithmetic`; on a tight integer
-  loop those copies, not the arithmetic, were most of the time (on both
-  toolchains). `intOperand` reads an int straight from an int literal, a
+  loop those copies, not the arithmetic, dominate the time on both
+  toolchains. `intOperand` reads an int straight from an int literal, a
   resolved variable's slot (a pointer into the frame, no copy), a `list` /
   `bytes` element of a resolved variable, or `+ - * // %` over such operands;
   `fastCondition` answers bool literals, bool variables, int comparisons and
@@ -726,7 +801,8 @@ the toolchain sees slot code). A raw `'...'` string never interpolates (it lexes
    `bindParamValue`. Top-level variables are visible inside functions
    (subject to the no-shadowing rule). The body's return value (bare
    `return;` -> `null`; `return EXPR;` -> the expression's value;
-   falling off the end -> `null`) propagates back to the caller.
+   falling off the end -> `null`) propagates back to the caller; a declared
+   return type (`func f() as T`, `MethodDef.ReturnType`) is checked first.
 
 `EvalInteractive` (the REPL entry point) skips step 1 - each REPL turn
 is a fresh parse whose scope can't be resolved without the accumulated
@@ -882,15 +958,15 @@ to a module stem is also recognised on any later pass via `moduleByNS`.)
 
 A type written `stem.Name`, where `stem` is both a loaded module's file stem and
 a library namespace the program uses, and both declare `Name` (`use json;`
-beside `import "./json.j" as jm;` declaring `Value`), is refused at load
-(`stemTypeClash`): the error names the library and the module and points to the
-alias form. Without the `use`, the stem names the module's type.
+beside `import "./json.j" as jm;` declaring `Value`), names the library's type;
+the module's type keeps its alias (`jm.Value`). Without the `use`, the stem
+names the module's type.
 
 ### Func values across the module boundary
 
-A `func` value is a handle to a top-level function (`Value.Fn *parser.MethodDef`).
-It also carries **`Value.FnHome *Interpreter`** - the interpreter that *defined*
-the function - stamped when a bare function name is evaluated as a value
+A `func` value is a handle to a top-level function (`Value.Fn()`, a
+`*parser.MethodDef`). It also carries **`Value.FnHome()`**, the `*Interpreter`
+that *defined* the function, stamped when a bare function name is evaluated as a value
 (`i.methods[name]` -> `FuncVal(m)` with `FnHome = i`). This matters only across a
 module boundary: a func value is a value like any other, so it is routinely
 passed *into* a module (a `lists.map` predicate, an `args.dispatch` handler, a
@@ -900,13 +976,13 @@ not carry the func's own `use` / `import` aliases - so a body that references
 `strings.upper` or constructs `mymod.Thing{...}` would fail with "unknown
 namespace" against the wrong interpreter.
 
-So `evalCallValue`, when `fv.FnHome != nil && fv.FnHome != i`, dispatches the call
+So `evalCallValue`, when `fv.FnHome()` is set and is not `i`, dispatches the call
 to the home: it evaluates the arguments in the caller, then runs
-`home.callFromModule(fv.Fn, env.depth, args)` - the body executes in its
+`home.callFromModule(fv.Fn(), env.depth, args)` - the body executes in its
 home context, its aliases resolve, and `env.depth` threads the caller's
 call-depth counter so recursion bouncing through a cross-boundary func call still
 trips the catchable guard (as it does through `dispatchModuleMethod` /
-`meta.callMain`). Same-interpreter calls (`FnHome == i`, or a `nil` home)
+`meta.callMain`). Same-interpreter calls (home `i`, or no home)
 keep the ordinary `callUserMethod` path.
 
 `callMethodWithDepth` raises its **argument-count and argument-type mismatches as
@@ -922,8 +998,8 @@ connection hung.
 
 Arguments, the result and a thrown value need no translation: a struct's
 identity is the same in every interpreter, so the webapi authenticator's
-`webapi.Identity` is the identity the module's own code expects. `FnHome` is a shared pointer, copied with the (immutable) func value
-like `Fn`, and never mutated. Pinned by `cmd/jennifer/funcvalue_home_test.go` and
+`webapi.Identity` is the identity the module's own code expects. The home is a
+shared pointer, copied with the (immutable) func value and never mutated. Pinned by `cmd/jennifer/funcvalue_home_test.go` and
 `args_dispatch_test.go`.
 
 ### Re-entering the entry program from a task
@@ -958,10 +1034,10 @@ Each library lives in its own Go package under `internal/lib/<name>/` and
 registers its functions (and constants) on the interpreter. User-facing
 reference docs are split per library:
 
-- [libraries/io.md](../libraries/io.md) - `printf`, `eprintf`, `sprintf`, format verbs, input
-- [libraries/convert.md](../libraries/convert.md) - `toInt`, `toFloat`, `toString`, `toBool`, `typeOf`
-- [libraries/math.md](../libraries/math.md) - `math.abs`, `min`, `max`, `sqrt`, `pow`, `floor`, `ceil`, `round`, `rand`, `randInt`, `randSeed`; constants `math.PI`, `math.E`
-- [libraries/strings.md](../libraries/strings.md) - `upper`, `lower`, `fold`, `contains`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `count`, `trim`/`trimLeft`/`trimRight`, `replace`, `replicate`, `split`, `chars`, `join`
+- [libraries/io.md](../libraries/io.md) - `printf`, `eprintf`, `sprintf`, format verbs, input (`readLine`, `readLines`, `readChars`, `readBytes`, `eof`)
+- [libraries/convert.md](../libraries/convert.md) - `toInt`, `toFloat`, `toString`, `toBool`, `toCodepoint`, `fromCodepoint`, `typeOf`, `objectType`
+- [libraries/math.md](../libraries/math.md) - `math.abs`, `min`, `max`, `sqrt`, `pow`, `floor`, `ceil`, `round`, trigonometric, logarithmic and special functions, `rand`, `randInt`, `randSeed`; constants `math.PI`, `math.E`, `math.TAU`, `math.MAX_INT`, `math.MIN_INT`
+- [libraries/strings.md](../libraries/strings.md) - `upper`, `lower`, `fold`, `contains`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `count`, `trim` / `trimLeft` / `trimRight` (and their `Set` forms), `trimPrefix`, `trimSuffix`, `replace`, `replicate`, `split`, `chars`, `graphemes`, `join`
 - [libraries/os.md](../libraries/os.md) - `os.PLATFORM`, `os.ARCH`, `os.EOL`, `os.DIRSEP`, `os.PATHSEP`, `os.ARGS`, `os.argsBytes`, `os.getEnv`, `os.getEnvBytes`, `os.run`, `os.spawn`, `os.spawnWith`, `os.wait`, `os.waitTimeout`, `os.poll`, `os.kill`, `os.release`
 - [libraries/meta.md](../libraries/meta.md) - `meta.VERSION` (build version), `meta.BUILD` (toolchain), `meta.SYSMODDIR`, `meta.CAPABILITIES`, `meta.call` / `meta.callMain`
 - [libraries/index.md](../libraries/index.md) - catalog and organizing principles (every other library has its own page there)
@@ -978,14 +1054,16 @@ type BuiltinCtx struct {
     In     io.Reader  // stdin-consuming builtins read here
     InREPL bool       // true when the call originates from the REPL
     File string; Line, Col int // call-site position (RaiseError anchors here)
-    Depth  *CallChain // caller's call-depth counter (meta.call / callMain thread it)
+    Depth  any        // caller's *CallChain, opaque (Invoke / CallByName / CallHost thread it)
+    Host   Host       // the calling engine (backs Invoke, CallByName, CallHost, HostSharedState, ...)
+    Frame  any        // caller's effective global *Environment, opaque
+    MovedArg int      // the argument handed over in place; read it with Moved(idx)
     Cancel *TaskState // the running spawn's task state (task.cancelled)
-    // unexported: interp (backs Invoke / HostSharedState), root (caller's global frame)
 }
 type Builtin func(ctx BuiltinCtx, args []Value) (Value, error)
 
-// In a library package:
-func Install(in *interpreter.Interpreter) {
+// In a library package (types from internal/runtime):
+func Install(in runtime.Registry) {
     in.RegisterNamespaced("io", "printf", printf)
     in.RegisterNamespaced("io", "sprintf", sprintf)
     in.RegisterNamespaced("io", "readLine", readLine)
@@ -995,7 +1073,12 @@ func Install(in *interpreter.Interpreter) {
 
 `BuiltinCtx` gives builtins access to the output / input streams, the
 REPL flag, the call-site position, and (through `Invoke`) a way to call
-back a func-value argument. `Interpreter.In` defaults to `os.Stdin`; the REPL sets
+back a func-value argument. A builtin func value is called directly; a
+user function, `CallByName`, `CallHost`, `HasMethod`, the plugin calls and
+the allocation budget go through `runtime.Host`, which `*Interpreter`
+implements, so a call back into the engine is the only dynamic dispatch on
+the builtin path. `Install` takes a `runtime.Registry`, also implemented by
+`*Interpreter`. `Interpreter.In` defaults to `os.Stdin`; the REPL sets
 `Interpreter.InREPL = true` so `readLine` / `eof` refuse rather than
 racing the line editor for input.
 
@@ -1093,7 +1176,7 @@ reserved for the rest of the program once `use math;` runs.
 `convert.toInt(v)`, `convert.toFloat(v)`, `convert.toString(v)`,
 `convert.toBool(v)`. A bare type keyword in expression position (`int(...)`,
 `bool(...)`) is a positioned parse error whose hint names the matching
-`convert` builtin. `typeOf` is a normal IDENT call.
+`convert` builtin.
 `convert.toBool(v)` implements canonical-only conversion at all source kinds
 (`0`/`1` for int, `0.0`/`1.0` for float, `"true"`/`"false"` for string) -
 non-canonical values produce a positioned error, not silent coercion.
@@ -1145,6 +1228,17 @@ propagates it untouched. `blockResult` flags (`hasReturn`,
 `hasBreak`, `hasContinue`) flow through `execTry` unchanged so the
 surrounding function / loop sees them.
 
+`blockResult` carries only those flags and, for `break` / `continue`, the
+statement (its position for an error), so every statement returns a few words
+(M30.4). A `return`'s value does not travel with it: `setReturn` puts it on
+the call chain (`CallChain.ret`), and the call site (`evalCall`,
+`callMethodWithDepth`, the module dispatch, `runSpawn`) takes it with
+`takeReturn`, which clears the slot so the chain keeps nothing alive. The only
+code that runs between the two is the deferred calls of the blocks the
+`return` leaves; they return values through the same chain, so `finishFrame`
+keeps the frame's value aside (deep-copied) while they run.
+`CallChain` is padded to a whole number of 128-byte lines on every build.
+
 The canonical `Error` struct is auto-hoisted into `i.structs` by
 both `Run` and `EvalInteractive` before any user struct definition
 runs (`canonicalErrorStructDef()`). User code may not redefine it -
@@ -1159,8 +1253,8 @@ interpreter itself:
 
 | Kind          | Raised by                                                          |
 | ------------- | ------------------------------------------------------------------ |
-| `"limit"`     | the call-depth and recursion-memory guards, the value nesting cap |
-| `"cancelled"` | a cancelled task reaching a loop checkpoint                        |
+| `"limit"`     | the call-depth and recursion-memory guards, the value nesting cap, the per-task allocation budget |
+| `"cancelled"` | a cancelled task reaching a loop checkpoint or waiting in a builtin that watches for cancellation |
 
 ## Errors and positions (cross-file)
 
@@ -1212,7 +1306,8 @@ existing `execBlock` over the captured env; this is the same path
 top-level statements take, so the spawn body sees the full
 interpreter (libraries, structs, function definitions, namespacing).
 
-`return EXPR;` in the body becomes `state.Result`. A `blockResult`
+`return EXPR;` in the body becomes `state.Result` (taken from the task's
+own chain). A `blockResult`
 with `hasReturn=false` but no error means an implicit `null` return
 (matches function-call semantics). `break` or `continue` that
 escapes its loop inside the body becomes a positioned error
@@ -1224,9 +1319,9 @@ boundary, mirroring how it can't cross a function-call boundary.
 
 `snapshotForSpawn(env)` is the data-race story. It builds a
 two-frame chain: a "globals" frame holding deep copies of the
-launching goroutine's global bindings (filtered - see below), and a
-"locals" frame chained on top holding deep copies of every non-global
-binding visible at the spawn site. The spawn body runs against the locals frame; user-function
+launching goroutine's global bindings, and a "locals" frame chained on
+top holding deep copies of the non-global bindings visible at the spawn
+site (both filtered, see below). The spawn body runs against the locals frame; user-function
 call frames inside the spawn parent through `effectiveGlobal` and
 land on the globals frame.
 
@@ -1238,15 +1333,16 @@ func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptu
     if caps != nil && !caps.AllGlobals { want = caps.Globals }
     root.copyBindingsFilteredInto(globalSnap.vars, want) // under the host gate for a read-only task
     localSnap := NewEnvironment(globalSnap)
+    var wantLocals map[string]bool // nil = copy every local
+    if caps != nil && !caps.AllLocals { wantLocals = caps.Locals }
     for cur := env; cur != nil && cur != root; cur = cur.parent {
-        cur.copyBindingsInto(localSnap.vars) // nearer frames win
+        cur.copyBindingsFilteredInto(localSnap.vars, wantLocals) // nearer frames win
     }
     return localSnap
 }
 ```
 
-Bindings are slot-backed, so `copyBindingsInto` / `copyBindingsFilteredInto`
-rebuild the name->value view from each frame's `slots` (plus any name-map
+Bindings are slot-backed, so `copyBindingsFilteredInto` rebuilds the name->value view from each frame's `slots` (plus any name-map
 fallback bindings) as detached deep copies; the snapshot frames themselves
 are name-keyed, so a spawn body reads a captured global by name, and a
 captured local through a slot of its own frame bound from the snapshot when
@@ -1372,11 +1468,11 @@ shutdowns don't print spurious "unwaited" lines.
 
 ### task library Go layer
 
-`internal/lib/task` registers ten namespaced builtins through
-the standard `RegisterNamespaced` path - the five observation
-builtins below, plus cooperative cancellation (`cancel` /
-`cancelled`) and bounded waits (`waitTimeout` / `waitAnyTimeout` /
-`waitAllTimeout`):
+`internal/lib/task` registers twelve namespaced builtins through
+the standard `RegisterNamespaced` path: the five observation
+builtins below, cooperative cancellation (`cancel` / `cancelled`),
+bounded waits (`waitTimeout` / `waitAnyTimeout` / `waitAllTimeout`)
+and the allocation budget (`setAllocBudget` / `allocatedBytes`):
 
 | Builtin            | Path                                                                                          |
 | ------------------ | --------------------------------------------------------------------------------------------- |
@@ -1392,7 +1488,7 @@ express. They do not use `reflect.Select` (TinyGo ships it as a stub
 that panics) or a helper goroutine per case (each costs a full
 `-stack-size` stack under `jennifer-tiny`, and a helper's channel
 receive would consume a value the select might not return). Instead
-`internal/interpreter/waitset.go` gives `TaskState` and `ChannelState`
+`internal/runtime/waitset.go` gives `TaskState` and `ChannelState`
 a wait set: a waiter registers one buffered wake-up channel with every
 source, polls each source without blocking, and only then sleeps on
 the wake-up channel. A task finishing, a channel send, and a channel
@@ -1438,16 +1534,17 @@ spawn's error only through `task.wait` / `task.waitAll`.
 
 Channels (`channel of T` + the `channel` library), cooperative
 cancellation (`task.cancel` / `task.cancelled`, observed at loop
-checkpoints) and bounded waits (`task.waitTimeout` /
-`task.waitAnyTimeout`) all ship - see
+checkpoints and in the blocking builtins) and bounded waits
+(`task.waitTimeout` / `waitAnyTimeout` / `waitAllTimeout`) all ship; see
 [task.md](../libraries/task.md) and [channel.md](../libraries/channel.md).
 What remains out:
 
 - **Hard abort.** Cancellation is cooperative only: a spawn blocked
-  in a syscall or a channel op (not at a loop checkpoint) cannot be
-  interrupted by `task.cancel`.
+  where no cancellation reaches (`net.accept`, a builtin that does not
+  watch for it) cannot be interrupted by `task.cancel`. Channel
+  operations and `task` waits do watch for it.
 - **Structured concurrency.** No automatic scope-bounded
-  termination. The loud-fail registry is the lighter-weight answer.
+  termination; the loud-fail registry covers the common case.
 - **Copy-on-write for `Value`.** Spawning over a large captured
   collection deep-copies it, the same cost `$ys = $xs;` pays in serial
   code. Copy-on-write was rejected (see [rejected.md](rejected.md)).

@@ -1,7 +1,7 @@
-# `net` - TCP + UDP sockets and DNS lookups
+# `net` - TCP, UDP and Unix sockets, and DNS lookups
 
-Enable with `use net;`. Blocking TCP and UDP sockets plus DNS
-lookups. For non-blocking use, combine with
+Enable with `use net;`. Blocking TCP, UDP and Unix domain sockets
+(with descriptor passing) plus DNS lookups. For non-blocking use, combine with
 [`spawn`](../user-guide/concurrency.md); there is no `*Async` surface.
 
 ```jennifer
@@ -25,15 +25,15 @@ io.printf("%s\n", encoding.decode("utf-8", $reply));
 | `net.connectWith(address, net.ConnectOptions)` | `net.Conn` | Connect with options: a deadline other than the default, and TLS on connect. See [Connect options](#connect-options). |
 | `net.listen(address)`            | `net.Listener`  | Bind and listen. `":0"` selects an ephemeral port.                                        |
 | `net.accept($listener)`          | `net.Conn`      | Blocking accept. Non-blocking use pairs with `spawn`.                                     |
-| `net.readBytes($conn, n)`        | `bytes`         | Blocks for at least one byte; returns whatever's available, capped at `n` (and at 64 KiB when nothing was buffered yet, so a large `n` costs no up-front buffer). Once the peer has closed it returns **empty** `bytes` (length 0), and keeps doing so (sticky EOF) - how a reader tells "peer closed" from "nothing yet". |
+| `net.readBytes($conn, n)`        | `bytes`         | Blocks for at least one byte; returns what is available, capped at `n` (and at 64 KiB when nothing was buffered yet, so a large `n` costs no up-front buffer). Once the peer has closed it returns **empty** `bytes` (length 0), and keeps doing so (sticky EOF), which tells "peer closed" apart from "nothing yet". |
 | `net.readAll($conn[, maxBytes])` | `bytes`         | Read until EOF and return the whole remaining stream as one `bytes`. `maxBytes` omitted or `0` uses the default **256 MiB** cap (so a hostile endless stream is a catchable error, not an OOM); `> 0` sets an explicit cap (a stream past it is an error of kind `"limit"`); a **negative** value is the explicit "no limit" opt-in. See [Whole-stream reads](#whole-stream-reads). |
 | `net.readN($conn, n)`            | `bytes`         | Read **exactly** `n` bytes (a length-prefixed frame). A peer that closes before `n` bytes is a catchable error of kind `"closed"`, never a truncated return. `n` above 256 MiB is an error of kind `"limit"`; the buffer grows as bytes arrive, so a large `n` costs nothing up front. In a spawned task, `task.cancel` ends a blocked `readBytes` / `readN` / `readAll` (and UDP `recvFrom`) at once with "task cancelled". A `readN` or `readAll` that times out puts the bytes it had read back in front of the stream, so a poll-with-timeout loop reads the frame whole on its next try. |
 | `net.writeBytes($conn, b)`       | `null`          | Blocking write of every byte.                                                             |
-| `net.setReadDeadline($conn, ms)`  | `null`         | Arm a **read** deadline `ms` out; `0` clears it. A read past it fails with a catchable `Error{kind: "timeout"}` (`... read timed out`); the write side is untouched. The poll-with-timeout primitive - see [Deadlines](#deadlines-single-threaded-poll-with-timeout). Accepts a `net.Conn` or a `net.UDPSocket`. |
+| `net.setReadDeadline($conn, ms)`  | `null`         | Arm a **read** deadline `ms` out; `0` clears it. A read past it fails with a catchable `Error{kind: "timeout"}` (`... read timed out`); the write side is untouched. The poll-with-timeout primitive; see [Deadlines](#deadlines-single-threaded-poll-with-timeout). Accepts a `net.Conn` or a `net.UDPSocket`. |
 | `net.setIdleTimeout($conn, ms)`  | `null`         | While set, every read (`readBytes`, `readAll`, `readN`) throws `Error{kind: "timeout"}` when no byte arrives for `ms`; re-armed per underlying read, so a slow but steady transfer is never cut. `0` or `math.MAX_INT` clears it; negative throws `"runtime"`. `net.Conn` only. See [Idle timeout](#idle-timeout). |
 | `net.setWriteDeadline($conn, ms)` | `null`         | Arm a **write** deadline `ms` out; `0` clears it. Bounds a slow / stalled send; reads are untouched. Accepts a `net.Conn` or a `net.UDPSocket`. |
-| `net.abort($conn)`               | `null`          | Close with a TCP reset (RST) instead of an orderly close; the peer sees a `NetError` of reason `"reset"`. For tests and fakes - see [`net.abort`](#netabort). |
-| `net.address($conn)`             | `string`        | Peer's `"host:port"` (for logs). Polymorphic - see [Address helpers](#address-helpers).  |
+| `net.abort($conn)`               | `null`          | Close with a TCP reset (RST) instead of an orderly close; the peer sees a `NetError` of reason `"reset"`. For tests and fakes; see [`net.abort`](#netabort). |
+| `net.address($conn)`             | `string`        | Peer's `"host:port"` (for logs). Polymorphic; see [Address helpers](#address-helpers).  |
 
 ### `net.Conn`
 
@@ -41,9 +41,8 @@ io.printf("%s\n", encoding.decode("utf-8", $reply));
 def struct net.Conn { id as int };
 ```
 
-Copies of a handle share the underlying connection via the integer
-id (like `task of T` and `fs.File`); `net.close($c)` closes it for
-every copy. A second `net.close` (or `net.abort`) of a closed handle does
+Copies of a handle share the connection through its id (like `task of T`
+and `fs.File`); `net.close($c)` closes it for every copy. A second `net.close` (or `net.abort`) of a closed handle does
 nothing, so a `defer net.close($c);` may run after an explicit close.
 
 ### Canonical read loop
@@ -62,13 +61,12 @@ while (len($chunk) > 0) {
 net.close($c);
 ```
 
-`readBytes` returning empty bytes means the peer closed: the definitive end.
+An empty `readBytes` result means the peer closed.
 
 ### Whole-stream reads
 
 Accumulating a large body in a Jennifer loop pays the interpreter's per-step
-cost. `net.readAll` and `net.readN` do the accumulation in a single Go loop
-instead:
+cost; `net.readAll` and `net.readN` accumulate in one Go loop instead:
 
 ```jennifer
 # The whole response body to EOF, in one call (an HTTP / object download):
@@ -191,7 +189,7 @@ net.close($listener);
 task.wait($acceptor);
 ```
 
-Every other socket failure - a reset connection, a refused connect - is a
+Every other socket failure (a reset connection, a refused connect) is a
 `net.NetError` (`kind: "net"`) carrying the OS text, so a loop can tell "nothing
 arrived yet" (`timeout`), "we closed it" (`closed`) and "the network failed"
 (`net`) by `kind` alone; see [Errors](#errors).
@@ -223,7 +221,8 @@ def struct net.LookupOptions {
 | `ConnectOptions.tlsOptions` | verify against the system roots | `connectWith` with `tls`, `startTLSWith` | See [`net.TLSOptions`](#nettlsoptions). |
 | `LookupOptions.dnsServers` | `[]`: the [configured resolver](#resolver-configuration) (hosts file, then the resolv.conf nameservers, with the search list) | `lookupWith` | Each entry is `"ip"` or `"ip:port"` (port 53 by default); at most 16. `lookupWith` asks only these, each in turn (UDP, TCP when the answer is truncated, at most 5 s each, all within `timeoutMs`): no hosts file, no search list, the IPv4 addresses then the IPv6 ones. A host name instead of an address, or more than 16 entries, throws `"runtime"`. `reverseLookupWith` asks the configured resolver and throws `"runtime"` for a non-empty list. |
 
-The deadline bounds the connect together with its TLS handshake, a
+The deadline bounds the connect together with its TLS handshake (one
+deadline for all the addresses a name has, tried in turn), a
 `startTLS` handshake, or a lookup; it never carries over to the reads and
 writes on the connection, which `setReadDeadline` / `setWriteDeadline` /
 `setIdleTimeout` bound. `startTLS` restores the deadlines armed before it.
@@ -250,9 +249,8 @@ peer) is an ordinary catchable error (kind `"timeout"`, `"net"`,
 function calls, `import` module boundaries, and `defer` / `errdefer` cleanup
 into the nearest `try` that dynamically encloses the read.
 
-The exception comes from the concurrency model: an error raised **inside a
-`spawn` body** does not propagate to code around the `spawn`; it belongs to
-the task. Observe it with `task.wait` (which re-raises it at the wait site,
+The exception is an error raised **inside a `spawn` body**: it belongs to the
+task and does not propagate to the code around the `spawn`. Observe it with `task.wait` (which re-raises it at the wait site,
 catchable there) or `task.discard`. A task that errors and is **never** observed is reported
 at program exit by the loud-fail scan, which prints
 `<prog>: unwaited spawn error: ...` and bumps the exit code (distinct from
@@ -284,7 +282,7 @@ while (true) {
 Under the default `jennifer` binary each `spawn` runs on its own
 OS thread and scales across cores; under `jennifer-tiny` (TinyGo)
 the server compiles but every net call raises the "not available"
-error - see [TinyGo compatibility](#tinygo-compatibility) below.
+error (see [TinyGo compatibility](#tinygo-compatibility)).
 
 ## TLS
 
@@ -302,22 +300,30 @@ is verified against the connection's host: for `connectTLS`, the host in
 `address` (a missing port errors); for `startTLS`, the host the
 connection was opened with via `net.connect`. TLS is built only into the
 default `jennifer` binary; `jennifer-tiny` raises the no-network error.
+The handshake offers the hybrid post-quantum key exchange `X25519MLKEM768`
+first (Go's default) and falls back to X25519 for a server without it;
+`TLSOptions.keyExchange` narrows that.
 
 ### `net.TLSOptions`
 
-`net.TLSOptions { skipVerify as bool, caCert as bytes }`. Certificate
-verification is **on by default** - the zero value verifies against the
-system roots.
+`net.TLSOptions { skipVerify as bool, caCert as bytes, minVersion as string,
+keyExchange as string }`. Certificate verification is **on by default**: the
+zero value verifies against the system roots, with Go's version floor, key
+exchanges and cipher suites.
 
-- **`caCert`** - a PEM certificate to trust, for a private CA or a
-  self-signed server: the **secure** way to reach such a server. An
-  invalid PEM is a positioned error.
-- **`skipVerify: true`** - accept *any* certificate (self-signed,
-  expired, wrong-host). Development and testing only; an explicit,
-  greppable opt-out.
+| Field | Effect |
+| --- | --- |
+| `caCert` | A PEM certificate to trust, for a private CA or a self-signed server: the **secure** way to reach such a server. An invalid PEM is a positioned error. |
+| `skipVerify: true` | Accept *any* certificate (self-signed, expired, wrong host). Development and testing only; an explicit, greppable opt-out. |
+| `minVersion` | TLS floor: `"1.2"` (the default, also `""`) or `"1.3"`. |
+| `keyExchange` | `"default"` (also `""`: Go's list, `X25519MLKEM768` first), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a server without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
 
-A struct literal names every field, so set both, or default-construct
-and assign only the field needed (the zero value is the secure default):
+Any other `minVersion` / `keyExchange` value throws `"runtime"` before the
+dial. The cipher suites stay Go's defaults.
+
+A struct literal may leave fields out (each takes its zero value), or
+default-construct and assign only the field needed (the zero value is the
+secure default):
 
 ```jennifer
 use net;
@@ -387,7 +393,132 @@ def reply as net.Datagram init net.recvFrom($s, 4096);
 net.close($s);
 ```
 
-A client binds to `:0` (kernel picks a port) and sends to the remote peer.
+A client binds to `:0` (the kernel picks a port).
+
+## Unix domain sockets
+
+A `unix:` address selects a stream socket on the existing handles, a
+`unixgram:` address a datagram socket on the UDP calls. Every other call
+(`readBytes` / `readN` / `readAll` / `writeBytes`, the deadlines and the idle
+timeout, `accept`, `close`, `task.cancel`) works unchanged. `httpd.listen`
+takes the same `unix:` addresses under the same rules.
+
+| Address | Selects |
+| --- | --- |
+| `"unix:/run/app.sock"` | a stream socket file; a relative path resolves against the working directory |
+| `"unix:@name"` | a stream socket in the Linux abstract namespace (no file; Linux only) |
+| `"unixgram:/run/app.sock"`, `"unixgram:@name"` | a datagram socket, for `net.listenUDP` and as a `sendTo` peer |
+| `"unixgram:"` | (`net.listenUDP` only) an unbound datagram socket that only sends |
+
+A path is at most 107 bytes (103 on macOS and the BSDs), including the `@` of
+an abstract name; an empty path, a NUL byte or a lone `@` is a runtime error.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; `connectWith` takes a `timeoutMs`. TLS (`tls: true`, `connectTLS`, `startTLS`) is refused. |
+| `net.listen("unix:path")` | `net.Listener` | The socket file is created `0660` whatever the umask, never looser even briefly. A socket file already there is removed only when a probe connect is refused (stale); a live socket, or a file of another kind, is a `NetError` of op `"listen"`. `net.close` removes the file, unless something else has replaced it. |
+| `net.listenUDP("unixgram:path")` | `net.UDPSocket` | Bound as `listen` binds (off Linux tightened right after the bind), removed on close. |
+| `net.sendTo($s, "unixgram:path", b)` | `null` | From a `unixgram:` socket only; a UDP socket and a unix peer (or the reverse) are refused. |
+| `net.recvFrom($s, n)` | `net.Datagram` | `peer` is `"unixgram:<path>"`, which `sendTo` takes back, or `""` for an unbound sender. A datagram may exceed 64 KiB: `n` up to 256 MiB is the buffer size (one above 65,527 bytes is allocated per call), and `truncated` reports a datagram longer than `n`. |
+| `net.address($h)` | `string` | The socket path: the dialled one for a connected `net.Conn`, `""` for an accepted one (its peer is unnamed), `""` for an unbound `unixgram:` socket. |
+| `net.peerCred($conn)` | `net.Cred` | The peer process's `pid`, `uid`, `gid` (`SO_PEERCRED`), as of the connect. Linux only; elsewhere a runtime error. |
+
+```text
+def struct net.Cred { pid as int, uid as int, gid as int };
+```
+
+`setBroadcast` and `bindToDevice` refuse a `unixgram:` socket, and `abort`
+a unix connection (it has no reset).
+
+```jennifer
+use encoding;
+use io;
+use net;
+
+# Docker's API, read only.
+def c as net.Conn init net.connect("unix:/var/run/docker.sock");
+net.writeBytes($c, encoding.encode("utf-8", "GET /_ping HTTP/1.0\r\nHost: docker\r\n\r\n"));
+io.printf("%s\n", encoding.decode("utf-8", net.readAll($c)));
+net.close($c);
+```
+
+```jennifer
+use encoding;
+use net;
+use os;
+
+# sd_notify: one datagram to the socket systemd names.
+def target as string init os.getEnv("NOTIFY_SOCKET");
+if ($target != "") {
+    def s as net.UDPSocket init net.listenUDP("unixgram:");
+    net.sendTo($s, "unixgram:" + $target, encoding.encode("utf-8", "READY=1"));
+    net.close($s);
+}
+```
+
+## Passing file descriptors
+
+A `unix:` stream connection carries open descriptors next to its bytes
+(`SCM_RIGHTS`). A `net.Fd` holds one descriptor; copies of the handle share
+it, like `net.Conn`, and `net.close` closes it.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `net.fdOf(handle)` | `net.Fd` | A duplicate of the descriptor behind an `fs.File`, `net.Conn`, `net.Listener` or `net.UDPSocket`; the handle stays open. A TLS connection is refused. Bytes a read already buffered stay with the handle. |
+| `net.writeWithFds($conn, b, fds)` | `null` | Send `b` with the descriptors of `fds` (`list of net.Fd`) in one message; they stay open here. At most 253 (`SCM_MAX_FD`, kind `"limit"`), and at least one byte of `b` with them, both checked before sending. |
+| `net.readWithFds($conn, n)` | `net.FdRead` | As `readBytes` (`n` >= 1), with the descriptors that arrived with the bytes, each close-on-exec and registered as a `net.Fd`. Empty `data` and no `fds` is end of stream. |
+| `net.fdToFile(fd, mode)` | `fs.File` | Adopt as a file; `mode` is `"read"`, `"write"` or `"append"`, and the descriptor must be open for it (`"append"`: with `O_APPEND`). |
+| `net.fdToConn(fd)` | `net.Conn` | Adopt a connected stream socket (TCP or unix). |
+| `net.fdToListener(fd)` | `net.Listener` | Adopt a listening socket. Its `net.close` removes no socket file. |
+| `net.inheritedFd(n)` | `net.Fd` | Socket activation: descriptor `3 + n`, when `LISTEN_PID` is this process and `LISTEN_FDS` exceeds `n`. Each `n` once; it becomes close-on-exec. |
+
+```text
+def struct net.Fd { id as int };
+def struct net.FdRead { data as bytes, fds as list of net.Fd };
+```
+
+An adoption retires its `net.Fd` only when it succeeds; a refused one (the
+wrong kind of descriptor, a handle cap) leaves it open for another try or
+`net.close`. Nothing leaks: descriptors that arrive on a plain `readBytes`, or
+beyond what fits, are closed by the kernel, and `readWithFds` closes every
+descriptor of a message it refuses (a truncated control message, one that is
+not `SCM_RIGHTS`, or one past the 4096-descriptor cap, kind `"limit"`). A
+`readWithFds` returns bytes an earlier read buffered first, without
+descriptors (the kernel closed theirs), so a connection that carries
+descriptors is read with `readWithFds` throughout.
+
+```jennifer
+use encoding;
+use fs;
+use net;
+
+# Hand an open file to the process at the other end of $conn.
+def f as fs.File init fs.open("report.txt", "read");
+def fd as net.Fd init net.fdOf($f);
+fs.close($f);
+net.writeWithFds($conn, encoding.encode("utf-8", "F"), [$fd]);
+net.close($fd);
+```
+
+```jennifer
+use fs;
+use net;
+
+# ... and on the receiving side:
+def got as net.FdRead init net.readWithFds($conn, 1);
+def f as fs.File init net.fdToFile($got.fds[0], "read");
+```
+
+```jennifer
+use net;
+
+# A socket-activated server (systemd .socket unit, or systemd-socket-activate):
+def l as net.Listener init net.fdToListener(net.inheritedFd(0));
+def c as net.Conn init net.accept($l);
+```
+
+Descriptor passing needs Linux, macOS or a BSD; on Windows `unix:` stream
+sockets work and every call of this section is a runtime error.
 
 ## DNS
 
@@ -468,9 +599,10 @@ files in effect and the ones looked for.
 
 ## Close
 
-`net.close` accepts a `net.Conn`, a `net.Listener`, or a
-`net.UDPSocket` and dispatches on the struct tag; anything else
-is an error.
+`net.close` accepts a `net.Conn`, a `net.Listener`, a `net.UDPSocket` or a
+`net.Fd` and dispatches on the struct tag; anything else is an error. A
+second close does nothing; any later use of a closed handle throws kind
+`"closed"`.
 
 ```jennifer
 net.close($conn);         # closes a TCP connection
@@ -478,7 +610,7 @@ net.close($listener);     # closes a TCP listener
 net.close($socket);       # closes a UDP socket
 ```
 
-Use-after-close on any of the three surfaces:
+A call on a closed handle of any of the three kinds throws kind `"closed"`:
 `net.readBytes: net.Conn id 3 is not open (already closed, or
 never opened)`.
 
@@ -504,14 +636,13 @@ net.abort($c);             # ... and reset the connection without answering
 
 `net.address` is polymorphic over the three handle kinds:
 
-- `net.address($conn)` returns the peer's remote address
-  ("who am I talking to?").
-- `net.address($listener)` returns the local bound address
-  ("what did the kernel pick for me?").
-- `net.address($sock)` (UDP) returns the local bound address.
+| Handle | Returns |
+| --- | --- |
+| `net.Conn` | the peer's remote address (a unix socket's path) |
+| `net.Listener` | the local bound address (a unix socket's path) |
+| `net.UDPSocket` | the local bound address (a unix socket's path) |
 
-Use the listener form after binding to `":0"` to discover the
-ephemeral port.
+After binding to `":0"`, the listener form gives the ephemeral port.
 
 ```jennifer
 def listener as net.Listener init net.listen(":0");
@@ -533,6 +664,9 @@ binds all interfaces.
 ":8080"                  # bind on all interfaces
 ":0"                     # bind to any free ephemeral port
 ```
+
+Unix domain sockets take `unix:` and `unixgram:` addresses; see
+[Unix domain sockets](#unix-domain-sockets).
 
 ## Concurrency composition
 
@@ -560,7 +694,7 @@ address or handle id in the message. A handler dispatches on the kind:
 | --- | --- |
 | `"timeout"` | A deadline (`setReadDeadline` / `setWriteDeadline`, the idle timeout, the connect, handshake or lookup deadline) passed: `net.readBytes: read timed out` |
 | `"closed"` | The handle was closed before or under the call, or the peer closed in the middle of a `readN` |
-| `"limit"` | A cap was reached: `readAll`'s `maxBytes`, a per-call count over 256 MiB (`readBytes` / `readN` / `recvFrom`), or 4096 open connections, listeners or UDP sockets (each kind counted on its own) |
+| `"limit"` | A cap was reached: `readAll`'s `maxBytes`, a per-call count over 256 MiB (`readBytes` / `readN` / `recvFrom`), 4096 open connections, listeners, UDP sockets or descriptors (each kind counted on its own), or more than 253 descriptors in one `writeWithFds` |
 | `"cancelled"` | `task.cancel` woke a read blocked in a spawned task |
 | `"net"` | The network failed; always a `net.NetError` (below) |
 | `"runtime"` | A bad argument (a negative `timeoutMs` too), a malformed address (`missing port in address`), or an option the socket does not support |
@@ -594,7 +728,7 @@ Windows the Winsock error numbers map to the same reasons.
 | Bind failure (port in use, permission) | `net.listen: :80: listen tcp :80: bind: permission denied` |
 | Use after close | `net.readBytes: net.Conn id 3 is not open (already closed, or never opened)` |
 | Wrong type on polymorphic close | `net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.Datagram` |
-| DNS misconfig | `net.lookup: whatever: lookup whatever: no such host` |
+| Name does not resolve | `net.lookup: whatever: lookup whatever: no such host` |
 | No resolver configuration | `net.lookup: example.com: lookup example.com on 127.0.0.1:53: ...: connection refused (no resolver configuration: JENNIFER_RESOLV_CONF is not set and /etc/resolv.conf does not exist, so lookups go to the loopback default 127.0.0.1:53 / [::1]:53; set JENNIFER_RESOLV_CONF to a resolv.conf naming your DNS servers)` |
 | Peer address parse | `net.sendTo: bogus: address bogus: missing port in address` |
 
@@ -614,16 +748,15 @@ try {
 
 ## TinyGo compatibility
 
-The **stock** `jennifer-tiny` binary ships **without a network
-stack**, so every `net` entry point on it raises an error:
+The stock `jennifer-tiny` binary ships **without a network stack**, so every
+`net` entry point on it raises an error:
 
 ```text
 net.connect: `jennifer-tiny` (TinyGo build) does not include a
 network stack; use the default `jennifer` binary for network I/O
 ```
 
-This is a property of the **stock tiny build**, not a hard TinyGo
-limitation. TinyGo compiles most of `net.Dial` / `net.Listen`, but a
+This is a property of the stock tiny build, not a TinyGo limitation. TinyGo compiles most of `net.Dial` / `net.Listen`, but a
 default target lacks a **netdev driver** registered at runtime (the
 network device the `net` package dials through); the stock build
 registers none, so it compiles the `tinygo`-tagged stub. A
@@ -643,8 +776,6 @@ Each ships if a concrete workload needs it.
 - **TLS extras: ALPN and session tickets.** Core TLS ships (see
   [TLS](#tls)); ALPN protocol negotiation and session-ticket resumption
   do not.
-- **Unix domain sockets** and file-descriptor passing: planned as M30.15.
-  `httpd` already listens on a `unix:` address.
 - **More socket options** (SO_REUSEADDR, KEEPALIVE, NODELAY). Only
   `SO_BROADCAST` (`net.setBroadcast`) and `SO_BINDTODEVICE`
   (`net.bindToDevice`) ship, both for UDP.

@@ -39,7 +39,7 @@ the `with*` functions return a changed copy.
 | `webdav.withHeader(c, name, value)` | `Client` | another header on every request |
 | `webdav.withCA(c, pem)` | `Client` | trust a certificate (PEM bytes) |
 | `webdav.withSkipVerify(c)` | `Client` | accept any certificate |
-| `webdav.withTimeout(c, ms)` | `Client` | the idle timeout; 0 for 30 s |
+| `webdav.withTimeout(c, ms)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"webdav"` |
 
 A credential (an `Authorization` header from `withBasicAuth` or `withToken`,
 or a `Cookie` set with `withHeader`) is sent only over `https://`, or
@@ -71,9 +71,12 @@ a trusted LAN, set `$c.allowInsecureHttp = true;`.
 `"limit"`. `readDir` (and so `walk`) throws when the server lists a path that
 is not a direct member of the collection (a `.` or `..` name included), so a
 listing cannot lead the walk outside the tree, nor a caller that saves members
-by name outside its directory. A collection named without its trailing slash
-is fine: when a server redirects to the
-slashed URL (Apache does), the request is sent there once.
+by name outside its directory. Every client request that reads a multistatus
+(`readDir`, `walk`, `stat`, `propfind`) also throws on an href outside the
+client's URL path, or a full-URL href naming another scheme, host or port than
+the client's. A collection named without its trailing slash
+is fine: when a server redirects to the slashed URL (Apache does), the request
+is sent there once.
 
 ### Not overwriting a change
 
@@ -136,7 +139,10 @@ The parts that do not send anything are exported, so a WebDAV server on
 | `webdav.multistatus(resources)` | `string` | encode resources as one, what a server answers a `PROPFIND` |
 | `webdav.cleanPath(path)` | `string` | check and normalize a path |
 | `webdav.encodeHref(path, isDir)` | `string` | a path as an href, each segment percent-encoded |
-| `webdav.decodeHref(href)` | `string` | an href (path or full URL) as a decoded path |
+| `webdav.decodeHref(href)` | `string` | an href (path or `http(s)://host` URL) as a decoded path |
+
+`webdav.DAV_NS` is the `"DAV:"` namespace, for `clark(webdav.DAV_NS, ...)`;
+`webdav.ERROR_KIND` is `"webdav"`.
 
 `parseMultistatus` is strict: a response without a `DAV:href`, or with
 neither a `DAV:propstat` nor a `DAV:status`, a `DAV:propstat` without a
@@ -147,7 +153,8 @@ not an RFC 1123 date each throw a `WebdavError` instead of being skipped or
 read as 0.
 
 `multistatus` and `parseMultistatus` are inverses: a `Resource` encoded and
-decoded again comes back equal. `multistatus` writes every entry of `props`
+decoded again comes back equal, except `path`, which `parseMultistatus` leaves
+`""` (a client request fills it in from `href`). `multistatus` writes every entry of `props`
 as text, so a property that `parseMultistatus` returned as XML goes back as
 escaped text, not as elements.
 
@@ -178,9 +185,10 @@ other generic kinds: `"timeout"` for a server that stops answering,
 `"closed"` for a reply cut short. A reply past `xml`'s decoding caps is kind
 `"limit"`, the `207 Multi-Status` reply of a `delete`, `move` or `copy` too.
 
-Files are held in memory: `get` refuses one over 64 MiB and `getWith` one over its `maxBytes` (an `Error` of
-kind `"limit"`, `webdav: GET <path>: ...`; a reply over `http`'s cap on any
-other request is too), and `put` sends one buffer. Locks (`LOCK` / `UNLOCK`)
+Files are held in memory: `get` refuses one over 64 MiB and `getWith` one over
+its `maxBytes` (an `Error` of kind `"limit"`, `webdav: GET <path>: ...`; a
+reply over `http`'s cap on any other request is too), and `put` sends one
+buffer. Locks (`LOCK` / `UNLOCK`)
 are not covered.
 
 ## Academy talks

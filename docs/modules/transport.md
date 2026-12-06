@@ -1,11 +1,10 @@
 # `transport` - shared connection-security mode
 
-Import with `import "transport.j" as transport;`. A single shared enum for the
-connection **security mode** used by every network-client module that opens a
-socket - `smtp`, `pop`, `imap`, `ldap`, `redis`, `amqp`, `mqtt`. One typed value
-instead of a stringly-typed `security` field per module, so a typo is a
-compile-time error, not a silent plaintext downgrade. Pure `.j` (an enum, two
-helpers and a constant); runs on **both** binaries.
+Import with `import "transport.j" as transport;`. The connection **security
+mode** shared by the socket clients `smtp`, `pop`, `imap`, `ldap`, `redis`,
+`amqp` and `mqtt`: one typed value instead of a string `security` field per
+module, so a typo is a compile-time error, not a silent plaintext downgrade.
+Pure `.j` (an enum, two helpers and a constant); runs on **both** binaries.
 
 ```jennifer
 import "transport.j" as transport;
@@ -32,9 +31,8 @@ The **zero value** is `Security.None` (the first variant), so a zero-value
 
 Only the protocols with an in-band upgrade command accept `Starttls`: `smtp`,
 `pop`, `imap` and `ldap`. `redis`, `amqp`, and `mqtt` have no such command and **reject**
-`Security.Starttls` with a catchable `Error` (their `match` handles the variant
-explicitly rather than silently treating it as plaintext) - use `Security.Tls`
-for the TLS-on-connect port instead.
+`Security.Starttls` with a catchable `Error` instead of falling back to
+plaintext; use `Security.Tls` for the TLS-on-connect port.
 
 ## Helper
 
@@ -42,8 +40,7 @@ for the TLS-on-connect port instead.
 | ---- | ------- | - |
 | `transport.encrypted(s)` | `bool` | `true` for `Tls` / `Starttls`, `false` for `None` |
 
-`encrypted` is the "is this connection protected?" test - e.g. `smtp` uses it to
-refuse sending SASL credentials over a `None` connection unless
+`smtp` uses `encrypted` to refuse sending SASL credentials over a `None` connection unless
 `allowInsecureAuth` is set.
 
 ## Received-data cap
@@ -54,8 +51,7 @@ raises a catchable `Error{kind: "limit"}` naming `what` when `n` is over the cap
 and kind `"transport"` when it is negative (a malformed declared size). A wire
 client calls it on a peer-declared body / literal size before reading, and on an
 accumulating buffer's length inside a read loop, so a hostile or desynced server
-cannot drive the interpreter to an unbounded allocation, and every client caps
-identically.
+cannot force an unbounded allocation, and every client caps identically.
 
 ```jennifer
 import "transport.j" as transport;
@@ -67,10 +63,9 @@ transport.checkReceiveSize($bodySize, "amqp message body");   # throws if > 64 M
 ## Why a separate module
 
 The security mode is the one field shared verbatim across every socket client, so
-it lives in one place rather than duplicated as seven sibling enums (the
-one-way-per-thing stance). Because Jennifer has no re-export, a program that
-builds a client `Options` imports `transport` alongside the client module - the
-small cost of a single shared type.
+it lives in one place instead of seven sibling enums. Jennifer has no
+re-export, so a program that builds a client `Options` imports `transport`
+alongside the client module.
 
 ## See also
 

@@ -55,8 +55,8 @@ for (def i in 0..4) {
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `httpd.listen(addr)` | `httpd.Server` | Start listening. `"127.0.0.1:8080"` (TCP), `":0"` (ephemeral TCP port), or `"unix:/run/app.sock"` (a Unix domain socket). |
-| `httpd.listenWith(addr, opts)` | `httpd.Server` | Like `listen`, with an `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)): per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `etag` for the static-file verbs. |
-| `httpd.setMaxBufferBudget(bytes)` | `null` | Move the process-wide memory-guard ceiling (default 4 GiB) that `listenWith` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
+| `httpd.listenWith(addr, opts)` | `httpd.Server` | Like `listen`, with an `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)): per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `minVersion` / `keyExchange` for its TLS, `etag` for the static-file verbs. |
+| `httpd.setMaxBufferBudget(bytes)` | `null` | Move the process-wide memory-guard ceiling (default 4 GiB) that `listenWith` enforces; raise it for a big-RAM host, lower it for a small one (below 10 MiB or above 4 PiB is an error). |
 | `httpd.setMaxBufferBudgetFromRAM(fraction)` | `int` | Opt-in, cgroup-aware: set the budget to `fraction` (`0 < f <= 1`) of the detected machine limit (min of host RAM and any cgroup limit); returns the bytes it set. Errors on a host where the limit can't be determined. |
 | `httpd.address(srv)` | `string` | The actual bound address (resolve `":0"` to the chosen port). |
 | `httpd.maxInFlight(srv)` | `int` | The server's in-flight request limit (`maxInFlight`), so a serve loop can bound its own workers to match (`web.serveOn` does). |
@@ -111,6 +111,14 @@ A call on a shut-down server (`httpd.Server id 2 is not running ...`) or on a
 finished request (`httpd.Request id 7 is not open ...`) throws
 `Error{kind: "closed"}`; `shutdown` of a shut-down server does nothing.
 
+### Errors
+
+| Kind | Raised for |
+|---|---|
+| `"closed"` | `accept` on a shut-down server (a parked `accept` included), any call on a shut-down server or a finished request, a second answer, a write after the engine answered at the respond timeout |
+| `"limit"` | a `listen` / `listenWith` with 4096 servers open |
+| `"runtime"` | misuse: a wrong argument, a bad `httpd.Options` value or a pair over the memory budget, an invalid header name or value, a status outside `200` to `999`, a listen or TLS failure |
+
 ## Request-scoped notes
 
 `httpd.setRequestValue(req, key, value)` and `httpd.requestValue(req, key)` are a
@@ -128,8 +136,8 @@ mutex, so it is safe when the request is handed to a `spawn`.
 
 ## A tiny JSON API
 
-Everything the engine hands you is a value, so the rest of the standard library
-composes normally; here, `json` for the response body:
+A request yields plain values, so the response can be built with any library;
+here, `json`:
 
 ```jennifer
 use httpd;
@@ -229,10 +237,9 @@ cached content-hash `ETag` without your handler computing anything.
 ## Response headers and the `Server` line
 
 The engine adds **no `Server:` header**. Go's `net/http` sends `Date` and the
-framing headers (`Content-Length` / `Transfer-Encoding`) but never advertises the
-server software, and `httpd` adds nothing on top, so a response carries no
-`Server: ...` fingerprint (no stack name, no version a scanner can match a CVE
-against). Advertising a server is opt-in.
+framing headers (`Content-Length` / `Transfer-Encoding`) but never the server
+software, so a response carries no stack name or version a scanner can match a
+CVE against. Advertising a server is opt-in.
 
 To send a `Server` header (or any custom header), set it **before** `respond`, on
 that one request:
@@ -308,8 +315,9 @@ graceful `httpd.shutdown` unlinks the socket on the way out. The socket is
 created with mode `0660` (owner and group, e.g. nginx's group) whatever the
 process umask, and is never reachable under a looser mode, even briefly. If a socket file
 lingers from a prior crash, `httpd.listen` clears it only after confirming it
-is stale (nothing is listening); it never deletes a socket a live server is
-still using.
+is stale (a probe connect is refused); it never deletes a socket a live server is
+still using. `unix:@name` listens in the Linux abstract namespace (no file).
+The address rules are `net`'s: see [Unix domain sockets](net.md#unix-domain-sockets).
 
 ```jennifer
 def srv as httpd.Server init httpd.listen("unix:/run/app/app.sock");
@@ -356,6 +364,11 @@ split a fixed memory budget the way your traffic needs it.
 | `followSymlinks as bool` | Let `serveDir` follow a symlink to a target outside `root`. `false` (the default): `404` (see [Static files](#static-files)). |
 | `etag as bool` | Let `serveFile` / `serveDir` send a content-hash `ETag` and answer a matching `If-None-Match` with `304` (see [Static files](#static-files)). `false` (the default): no `ETag`. |
 | `certPem as bytes`, `keyPem as bytes` | The PEM certificate (chain) and private key: the server speaks HTTPS. Set both or neither (one alone is an error); a pair that does not match is an error. |
+| `minVersion as string` | TLS floor: `"1.2"` (the default, also `""`) or `"1.3"`. |
+| `keyExchange as string` | TLS key exchanges: `"default"` (also `""`: Go's list, hybrid `X25519MLKEM768` preferred, classical curves accepted), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a client without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
+
+`minVersion` and `keyExchange` apply to TLS: either one set without `certPem` /
+`keyPem` is an error, and so is any other value (`"runtime"`, at `listenWith`).
 
 A `0` field takes that limit's default, so you can tune one and leave the others
 (as a library struct, `httpd.Options{...}` may also leave a field out; it takes
@@ -387,7 +400,8 @@ budget with httpd.setMaxBufferBudget if the host has the RAM
 **`httpd.setMaxBufferBudget(bytes)`** moves that ceiling to match the actual box,
 since only you know its RAM. On an 8 GiB VPS, raise it once at startup and the
 larger configuration is allowed; on a small container, lower it to a tighter
-policy (floored at one default body, 10 MiB, so it can never reject everything):
+policy. A budget below one default body (10 MiB), which would reject every
+server, is an error, as is one above 4 PiB:
 
 ```jennifer
 use httpd;
@@ -476,7 +490,12 @@ long handler can check before it starts work whose reply has nowhere to go.
 
 - **HTTP/1.1** over plaintext; **HTTP/2** is negotiated automatically over TLS
   by `net/http`. A TLS server floors the negotiated protocol at TLS 1.2
-  (TLS 1.0 / 1.1 are deprecated by RFC 8996).
+  (TLS 1.0 / 1.1 are deprecated by RFC 8996; `minVersion: "1.3"` raises it).
+  TLS 1.2 takes only ECDHE suites with AES-GCM or ChaCha20-Poly1305 (Mozilla
+  "intermediate"; Go's default list also has AES-CBC with SHA-1). TLS 1.3
+  negotiates the hybrid post-quantum key exchange `X25519MLKEM768` with a
+  client that offers it (Go's default), a classical curve otherwise;
+  `keyExchange` `"hybrid"` or `"classical"` narrows that.
 
 - The request body is buffered with a **10 MiB cap** by default; a body over the
   cap is rejected with **413 Request Entity Too Large** before it reaches the
@@ -504,11 +523,10 @@ long handler can check before it starts work whose reply has nowhere to go.
   A body that is not complete within the body timeout (60 s, `bodyTimeoutMs`), or
   sends nothing for 10 s, is answered **408**.
 - **Must respond.** Every accepted request must be answered with
-  `httpd.respond` (or `serveFile` / `serveDir`). A request left unanswered
-  (the program threw between `accept` and `respond`, or the handler is slow) is
-  answered **503** by the engine after the [respond timeout](#the-respond-timeout)
-  (60 s by default, per-server settable), so the handler goroutine and client
-  connection don't leak.
+  `httpd.respond` (or `serveFile` / `serveDir`); one left unanswered gets
+  **503** after the [respond timeout](#the-respond-timeout).
+- **Connection timeouts.** Request headers must arrive within 15 s; an idle
+  keep-alive connection is closed after 2 minutes. Neither is configurable.
 - **Routing, path parameters, middleware, cookies, and sessions** are not in
   the engine; they belong to the [`web`](../modules/web.md) framework module
   built on top of it, which does name-based handler dispatch itself (the engine

@@ -4,8 +4,9 @@ Enable with `use math;`. Arithmetic helpers, trigonometry, hyperbolics,
 exponentials and logarithms, combinatorics, the special functions a
 probability layer is built on (error, gamma and beta functions and their
 regularized incomplete forms), and the constants `math.PI`, `math.E`,
-`math.TAU`, `math.MAX_INT` and `math.MIN_INT`. Anything that would produce `NaN` or `Infinity` in IEEE
-arithmetic is a positioned, catchable runtime error instead, so a domain slip
+`math.TAU`, `math.MAX_INT` and `math.MIN_INT`. Anything that would produce
+`NaN` or `Infinity` in IEEE arithmetic is a positioned, catchable runtime error
+instead, so a domain slip
 (`math.ln(0)`, `math.asin(2)`) never yields a silent NaN. Every `math` error,
 domain, overflow or a wrong argument, is kind `"runtime"` and its message names
 the function (`math.sqrt: undefined for negative input -1.0`).
@@ -28,7 +29,7 @@ io.printf("%d\n", math.round(2.5));            # 3 (half away from zero)
 
 | Call             | Returns          | Notes                                         |
 | ---------------- | ---------------- | --------------------------------------------- |
-| `math.abs(x)`    | same type as `x` | \|x\|; int → int, float → float; errors on `math.abs(MinInt64)` (no representable result) |
+| `math.abs(x)`    | same type as `x` | \|x\|; int → int, float → float; errors on `math.abs(math.MIN_INT)` (no representable result) |
 | `math.min(a, b)` | int or float     | int+int → int; mixed → float                  |
 | `math.max(a, b)` | int or float     | same rule as `min`                            |
 | `math.sqrt(x)`   | float            | errors on negative input                      |
@@ -125,11 +126,9 @@ non-converged result is a catchable error, not a wrong value or a `NaN`.
 
 The library keeps one shared pseudo-random source. It is seeded from OS
 entropy at startup, so every run produces a different stream; call
-`math.randSeed(n)` for reproducible output (tests, demos,
-simulations). The same source drives `lists.shuffle`, so one `randSeed`
-call makes both deterministic together. (`uuid` and `password` draw from
-the [`crypto`](crypto.md) library's crypto-grade source instead, so
-`randSeed` does not affect them.)
+`math.randSeed(n)` for reproducible output (tests, demos, simulations). The same source drives `lists.shuffle`, so one `randSeed`
+call makes both deterministic together. (`uuid` and the `password` module draw from the [`crypto`](crypto.md)
+library's crypto-grade source instead, so `randSeed` does not affect them.)
 
 The source is **not cryptographically secure**: it is Go's `math/rand`,
 seedable and predictable once observed. Don't derive secrets, tokens or keys
@@ -170,7 +169,7 @@ use crypto;
 # a full-width unpredictable seed from the crypto-grade source
 math.randSeed(crypto.randInt(0 - 9223372036854775807, 9223372036854775807));
 
-# math.rand / math.randInt / lists.shuffle now run off an unguessable seed -
+# math.rand / math.randInt / lists.shuffle now run off an unguessable seed:
 # fast and non-reproducible, but still NOT cryptographically secure output.
 ```
 

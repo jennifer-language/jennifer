@@ -15,10 +15,12 @@ use plugin;
 def name as string init "markdown";
 def m as plugin.Module init plugin.load("./plugins/" + $name + ".j");
 if (plugin.has($m, "render")) {
-    io.printf("%s\n", plugin.call($m, "render", "# Title"));
+    # Bind the function once, with a signature, and call the variable:
+    def render as func(string) as string init plugin.function($m, "render");
+    io.printf("%s\n", $render("# Title"));
+    # or call the func value plugin.function returns at once:
+    io.printf("%s\n", plugin.function($m, "render")("*text*"));
 }
-def render as func(string) as string init plugin.function($m, "render");
-io.printf("%s\n", $render("*text*"));
 ```
 
 ## Surface
@@ -26,13 +28,23 @@ io.printf("%s\n", $render("*text*"));
 | Call | Returns |
 | --- | --- |
 | `plugin.load(path)` | `plugin.Module{name, path}`: the module's file stem and resolved absolute path. Loads and initialises the module the first time; every later load of the same file returns the same module |
-| `plugin.call(m, name, args...)` | the result of the exported function `name` called with `args` |
-| `plugin.function(m, name)` | the exported function `name` as a `func` value; it runs in its module, as `alias.name` without `(` does |
+| `plugin.function(m, name)` | the exported function `name` as a `func` value; it runs in its module, as `alias.name` without `(` does. Bind it (`def f as func(...) as T init ...;`, then `$f(args)`) or call it at once (`plugin.function($m, name)(args)`) |
 | `plugin.constant(m, name)` | the value of the exported constant `name` |
 | `plugin.has(m, name)` | whether `name` is one of the module's exports |
 | `plugin.exports(m)` | every exported name (functions, constants, structs, enums), sorted |
 
-A call through `plugin.call` or a `func` value checks the argument count,
+### Calling an export
+
+There is no `plugin.call`: an export is called through the `func` value
+`plugin.function` returns, in either of the two forms the language has for
+calling a `func` value.
+
+| Form | Use it when |
+| --- | --- |
+| `def render as func(string) as string init plugin.function($m, "render");` then `$render(x)` | the function is called more than once, or its signature should be checked: the binding checks the arguments and the result of every call (a wrong result is kind `"result"`) |
+| `plugin.function($m, "render")(x)` | a single call; the result is untyped until a `def` binds it |
+
+A call of the `func` value checks the argument count,
 the parameter types and the declared return type as a direct call does.
 `plugin.function` returns the same value for the same function, so two
 of them compare equal.
@@ -63,8 +75,12 @@ resolved path for the rest of the run, shared with an `import` of the same
 file and with every task. There is no unload and no reload.
 
 Loads are serialised: a task that loads while another load runs waits for
-it. A load from a module's constant initialiser is refused (a module loads
-plugins from its functions).
+it. A load from a module's constant initialiser, or from a task it started,
+is refused with kind `"plugin"` while that module loads (a module loads
+plugins from its functions). A task that was already running is not
+recognised: an initialiser that sends it a path over a channel and waits
+for its answer while it calls `plugin.load` hangs the program, since each
+waits for the other. Keep channel round trips out of constant initialisers.
 
 ## Types across the boundary
 
@@ -94,7 +110,7 @@ and check a name before building a path from it.
 |---|---|
 | `"plugin"` | `plugin.load` of a module that cannot load: no such file, a path the resolver refuses, its requirement header refuses this interpreter, a parse error, an import cycle, a module top level that is not declarations only, a fault or `throw` in its constant initialisers, or a `plugin.load` there. The message is the loader's, positioned in the plugin's file where the fault is there |
 | `"limit"` and the other generic kinds | passed on unchanged from a load, as is `exit` |
-| `"runtime"` | misuse: a wrong argument, a name the module does not export (or a constant asked for as a function and the other way round), a `plugin.Module` that `plugin.load` did not return; a wrong argument count or type in `plugin.call` |
+| `"runtime"` | misuse: a wrong argument, a name the module does not export (or a constant asked for as a function and the other way round), a `plugin.Module` that `plugin.load` did not return; a wrong argument count or type in a call of a `plugin.function` value |
 
 A value the plugin's function throws reaches the caller unchanged.
 

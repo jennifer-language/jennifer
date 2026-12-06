@@ -10,8 +10,8 @@
 Jennifer is an interpreted programming language written in (Tiny)Go.
 
 It is **batteries-included**:
-**[43 built-in libraries](libraries/index.md) and
-[71 bundled modules](modules/index.md) - nearly 2,300 functions,
+**[48 built-in libraries](libraries/index.md) and
+[71 bundled modules](modules/index.md): over 2,300 functions,
 constants, and types**. Query a database with the [SQL](libraries/sql.md) library (MySQL/MariaDB/Galera and
 PostgreSQL, parameterized and injection-safe) or map rows to structs with the
 [ORM](modules/orm.md). Read and write [JSON](libraries/json.md),
@@ -19,7 +19,7 @@ PostgreSQL, parameterized and injection-safe) or map rows to structs with the
 match text with [regular expressions](libraries/regex.md). The web works
 both ways: an [HTTP/S client](modules/http.md) and a
 [REST](modules/rest.md) layer to call out, a built-in [HTTP server](libraries/httpd.md)
-and [web framework](modules/web.md) to serve. Email is a complete stack -
+and [web framework](modules/web.md) to serve. Email is a complete stack:
 [SMTP](modules/smtp.md) to send, [POP3](modules/pop.md) / [IMAP](modules/imap.md)
 to receive; caches and stores come through [Redis](modules/redis.md) and
 [memcached](modules/memcache.md) clients. Cryptography covers
@@ -27,22 +27,22 @@ to receive; caches and stores come through [Redis](modules/redis.md) and
 Wire your program into AI agents with the
 [Model Context Protocol](modules/mcp.md): expose your own functions as tools /
 resources / prompts to a host (Claude, an IDE, ...), or call another MCP server
-as a client - validated end to end against the official MCP SDK. Lightweight
+as a client (validated end to end against the official MCP SDK). Lightweight
 [concurrency](user-guide/concurrency.md) is built into the language via `spawn`
-and the [task](libraries/task.md) library. Niche needs are covered too -
+and the [task](libraries/task.md) library. Niche needs are covered too:
 [WebDAV](modules/webdav.md) files, strict [SemVer](modules/semver.md),
 [S3](modules/s3.md) object storage, [vCard](modules/vcard.md) /
 [iCalendar](modules/ical.md), [MQTT](modules/mqtt.md), [AMQP](modules/amqp.md) and [ZeroMQ](modules/zmq.md)
 messaging, [ACME](modules/acme.md) certificate issuance, [TOTP](modules/totp.md)
 two-factor codes.
 The interpreter and its built-in libraries ship as **one self-contained static
-binary** - about 18 MB with everything, about 4.5 MB for the embeddable build -
+binary** (about 18 MB with everything, about 4.5 MB for the embeddable build),
 with no separate runtime and no dependency tree to install. The modules ship as plain `.j` source
 files (installed beside the binary and resolved through the module path),
 readable and editable with no compile step. Reaching past the built-ins is
 opt-in: third-party **decks** (Jennifer's packages) from the
 [registry](https://registry.jennifer-lang.dev/) are vendored into your
-project's own tree - no global install, no daemon - with the
+project's own tree (no global install, no daemon), with the
 [`jvc`](https://jvc.jennifer-lang.dev/) package manager to resolve and pin them,
 and imported as `import "@scope/package/";`.
 
@@ -73,9 +73,9 @@ io.printf("ran for %d ms\n", time.milliseconds($gap));
 
 Jennifer ships as two binaries built from the same source:
 
-- **`jennifer`** - standard Go build with every host feature; the
+- **`jennifer`**: standard Go build with every host feature; the
   default.
-- **`jennifer-tiny`** - TinyGo build, smaller and embeddable. It has no
+- **`jennifer-tiny`**: TinyGo build, smaller and embeddable. It has no
   `os/exec`, no network stack and no `sql` (TinyGo runtime gaps); calls
   into those surfaces throw an error pointing at `jennifer`. Use it when
   binary size matters (embedded systems, minimal containers, small
@@ -94,20 +94,20 @@ writes correct `.j` from the start. See [Editor & AI support](user-guide/tooling
 
 ## What's in this site
 
-- **[Getting started](user-guide/installing.md)** - install the
+- **[Getting started](user-guide/installing.md)**: install the
   interpreter and run your first program.
-- **[Editor & AI support](user-guide/tooling.md)** - highlighting and
+- **[Editor & AI support](user-guide/tooling.md)**: highlighting and
   the drop-in `JENNIFER.md` for AI-assisted coding.
-- **[Language reference](user-guide/index.md)** - syntax, types,
+- **[Language reference](user-guide/index.md)**: syntax, types,
   functions, control flow, imports, style.
-- **[Technical reference](technical/index.md)** - implementation
+- **[Technical reference](technical/index.md)**: implementation
   details for the lexer, parser, interpreter, and CLI.
-- **[Project](roadmap.md)** - roadmap, milestones, design stances,
+- **[Project](roadmap.md)**: roadmap, milestones, design stances,
   glossary.
-- **[Libraries](libraries/index.md)** - per-library reference plus
+- **[Libraries](libraries/index.md)**: per-library reference plus
   an alphabetical [cheatsheet](libraries/cheatsheet.md) of every
   builtin.
-- **[Modules](modules/index.md)** - the bundled modules written in
+- **[Modules](modules/index.md)**: the bundled modules written in
   Jennifer (`import "name.j";`): formats, mail, stores, web, and protocol
   clients, each with its own reference page.
 
@@ -121,8 +121,7 @@ change needs a major bump.
 
 ## Source
 
-Source, issues, and pull requests live at
-<https://github.com/jennifer-language/jennifer>.
+Source, issues and pull requests: <https://github.com/jennifer-language/jennifer>.
 
 License: LGPL-3.0-only.
 
@@ -130,4 +129,4 @@ License: LGPL-3.0-only.
 
 > **[Download the whole manual as a single PDF](jennifer-manual.pdf)**, with a
 > clickable outline (the H1/H2/H3 headings) in your PDF reader's bookmark panel.
-> It is regenerated from these pages on every build.
+> It is generated from these pages on every build.

@@ -1,10 +1,9 @@
 # `docblock` - Jennifer doc comments and their parser
 
-`import "docblock.j" as docblock;`
-
-Two things in one: the **standard doc-comment format** for Jennifer source, and
-`docblock.parse`, which reads source and returns that documentation as
-structured, typed values. It produces *data* and does not render. Pure Jennifer over `regex` and `strings`;
+Import with `import "docblock.j" as docblock;`. Two things in one: the
+**standard doc-comment format** for Jennifer source, and `docblock.parse`, which
+reads source and returns that documentation as structured, typed values. It
+produces *data* and does not render. Pure Jennifer over `regex` and `strings`;
 runs on either binary.
 
 ## The format: Jennifer doc comments
@@ -27,7 +26,7 @@ read from its `export` keyword, never a tag.
  * @return {float} the Euclidean distance
  * @since 0.9
  */
-export func distance(ax as float, ay as float, bx as float, by as float) {
+export func distance(ax as float, ay as float, bx as float, by as float) as float {
     return math.sqrt(($bx - $ax) * ($bx - $ax) + ($by - $ay) * ($by - $ay));
 }
 ```
@@ -121,8 +120,10 @@ are exported:
 | `ReturnDoc`, `ThrowDoc` | `type`, `description` |
 | `Diagnostic` | `severity` (always `"warning"`), `line`, `message` |
 
-An absent value is its zero: a function with no `@return` has a `returns` whose
-`type` is `""`; a file with no preamble has an empty `module`.
+`returns.type` is the declared return type (`func f() as T`) when there is
+one, else the `@return` tag's type; the tag still supplies the description. An
+absent value is its zero: a function with neither has a `returns` whose `type`
+is `""`; a file with no preamble has an empty `module`.
 
 ## Diagnostics: it reports, it never enforces
 
@@ -147,10 +148,18 @@ text.
 
 ## Scanner correctness
 
-Comment boundaries are found by a character-level `/* */` depth scan that
-skips string literals and `#` line comments and nests `/* */` correctly, so a
-`/**` inside a string literal is not mistaken for a doc comment, and a nested
-`/* ... */` inside a doc body does not close it early.
+Comment boundaries are found by a `/* */` depth scan that skips string
+literals and `#` line comments and nests `/* */` correctly, so a `/**` inside a
+string literal is not mistaken for a doc comment, and a nested `/* ... */`
+inside a doc body does not close it early. A cooked `"..."` string is skipped
+with its escapes and its `{...}` interpolation slots, whose code may hold
+strings of its own (`"n={strings.count("a\"b", "\"")}"`); a raw `'...'`
+string is literal. The scan jumps from one delimiter to the next in native
+code rather than visiting every byte.
+
+When names are cross-checked, `#` and `/* */` comments inside a struct's
+field list or a function's parameter list are skipped, so a commented field
+is neither taken for a field named `#` nor hides the field after it.
 
 ## Checking a file or tree
 

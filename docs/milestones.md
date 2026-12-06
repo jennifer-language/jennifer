@@ -1024,9 +1024,9 @@ integrations ship as decks from the start; `M27` collects them.
 ## M27 - candidate decks (deck ecosystem)
 
 **Done.** Vendor and service clients ship as decks (installed with `jvc`,
-M26), not as core `modules/`; core keeps general primitives. The deck
-sections M27.1 to M27.10 and their status live in [decks.md](decks.md). A
-core change a deck needs is still an entry here.
+M26), not as core `modules/`; core keeps general primitives. Ideas for
+decks are collected in Deckyard's [IDEAS.md](https://github.com/deckyard/.github/blob/main/IDEAS.md); a core change a deck
+needs is an entry in the [roadmap](roadmap.md).
 
 ## M28 - 0.26.0
 

@@ -347,7 +347,7 @@ microseconds and a build that copies pays one full copy per call:
 | ---------------------- | ---------------- |
 | `nested read param`    | a 100 x 100 `list of list of int` passed to a function that reads one cell, 2 000 calls: a nested-collection parameter is never borrowed (M30.3). |
 | `wrapped nested read`  | the same matrix inside a struct, 2 000 calls: the control, and the workaround - a struct parameter is borrowed. |
-| `sortBy callee read`   | a v3 `Grid` passed to a function that reads one cell and also calls `lists.sortBy` with a named key, 2 000 calls: in a program with mutable globals, a callback builtin anywhere below a function turns its borrow off (M30.8). |
+| `sortBy callee read`   | a v3 `Grid` passed to a function that reads one cell and also calls `lists.sortBy` with a named key, 2 000 calls: in a program with mutable globals, a callback builtin below a function turned its borrow off until M30.8 counted a named key as a call of that function. |
 | `module handle call`   | a 10 000-node tree struct declared in `examples/benchmark/tree.j`, passed to that module's one-lookup `has`, 200 calls: a module call with a large argument, which since M29.14 crosses without a rebuild. |
 
 Read `nested read param` against `wrapped nested read`: the same work, and the
@@ -391,9 +391,11 @@ total                                                             549
 | `module handle call`   | <2.5 / <2.5 us         | -      | A module call with a 10 000-node tree argument: no rebuild at the boundary (M29.14), so the 200 calls round to 0 ms on both builds. |
 | **total**              |                        | 1.4x   | |
 
-The two copy gaps (M30.3, M30.8) still cost one full copy per call on both
-builds; the module-boundary row has reached its control. TinyGo pays 1.2x-1.5x
-more per copy, in line with v3.
+The samples above predate M30.3 and M30.8, which closed both copy gaps: on
+the `main` build of 2026-12-03, `nested read param` runs in 9-12 ms and
+`sortBy callee read` in 15 ms (581 ms before M30.8). Before them, the two gaps
+cost one full copy per call on both builds, and TinyGo paid 1.2x-1.5x more
+per copy, in line with v3. The module-boundary row has reached its control.
 
 ## Memory, page faults, and wall clock
 

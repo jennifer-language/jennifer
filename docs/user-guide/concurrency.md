@@ -1,8 +1,7 @@
 # Concurrency
 
-Jennifer's concurrency surface is deliberately small. `spawn` launches a
-computation in the background and returns a handle of type `task of T`;
-the [`task`](../libraries/task.md) library reads the result later.
+`spawn` launches a computation in the background and returns a handle of
+type `task of T`; the [`task`](../libraries/task.md) library reads the result later.
 
 ```jennifer
 use io;
@@ -25,7 +24,7 @@ travel between tasks only by being copied.
 
 A `spawn { ... }` block evaluates its body **concurrently with the
 rest of the program**. It returns immediately with a `task of T`,
-where `T` is the body's declared return type at the use site. The
+where `T` is the type declared at the use site (`def t as task of int`). The
 body runs to its own `return EXPR;`; that becomes the task's
 result. When the body raises a runtime error instead, that becomes
 the task's error.
@@ -42,8 +41,7 @@ Reading the result is a separate, explicit step:
 | Stop a task                       | `task.cancel($t)` + `task.discard($t)` |
 | Wait with a deadline              | `task.waitTimeout($t, ms)`         |
 
-The [`task`](../libraries/task.md) reference covers every builtin with
-examples.
+The [`task`](../libraries/task.md) reference covers every builtin.
 
 **Cancellation is cooperative.** `task.cancel($t)` sets a flag the spawned body
 observes at its next loop checkpoint, where the runtime raises a catchable "task
@@ -52,7 +50,7 @@ that catches it inside a `try` / `catch` exits cleanly with a partial result. A 
 `time.sleep`, a channel operation, a `task` wait, `os.waitTimeout` or a socket read (TCP
 `net.readBytes` / `readN` / `readAll`, UDP `net.recvFrom`, and so the `http`
 module's requests) wakes at once and raises the same error. A task blocked in
-another system call - `net.accept`, `term.readByte` - does not see the flag
+another system call (`net.accept`, `term.readByte`) does not see the flag
 until that call returns; close its socket from another task (the blocked call
 then raises a catchable `Error{kind: "closed"}`) or `task.discard` it.
 `task.waitTimeout` / `waitAnyTimeout` / `waitAllTimeout`,
@@ -214,11 +212,11 @@ $ echo $?
 
 Three ways to make a spawn quiet:
 
-1. `task.wait($t)` - read the result. The error rethrows at the
+1. `task.wait($t)`: read the result. The error rethrows at the
    wait site; an enclosing `try`/`catch` can suppress it.
-2. `task.waitAll($ts)` / `task.waitAny($ts)` - same idea, with
+2. `task.waitAll($ts)` / `task.waitAny($ts)`: same idea, with
    `waitAll` observing every survivor on the way out.
-3. `task.discard($t)` - the explicit fire-and-forget marker.
+3. `task.discard($t)`: the explicit fire-and-forget marker.
 
 > **Beware infinite spawns.** When a program runs to its end, the
 > loud-fail scan waits for every unobserved task to finish, to learn
@@ -227,15 +225,13 @@ Three ways to make a spawn quiet:
 > goroutine never finishes. Pair a long-running or
 > potentially-non-terminating spawn with an explicit `task.discard`.
 >
-> A program that ends **early** - by `exit`, or by an uncaught error -
+> A program that ends **early** (by `exit`, or by an uncaught error)
 > does not wait: it reports the unobserved tasks that have already
 > failed and abandons the ones still running. `exit` ends the whole
 > program, so a server's accept loop blocked in `net.accept` cannot
 > keep it alive.
 
 ## What Jennifer leaves out
-
-Features common in other languages that Jennifer does not have:
 
 - **Hard abort.** `task.cancel` is cooperative: it takes effect at
   the body's next loop checkpoint, never in the middle of a
@@ -250,20 +246,20 @@ Features common in other languages that Jennifer does not have:
   explicit `spawn` / `waitAll` pair, or a worker pool over a channel.
 - **Atomics, mutexes, shared mutable variables.** Value-semantics
   capture removes the need. State that several tasks must see lives
-  behind a library handle instead - a channel, or a
+  behind a library handle instead: a channel, or a
   [`kv`](../libraries/kv.md) store (whose `incr` is atomic).
 
 ## See also
 
-- [`task` library reference](../libraries/task.md) - every
+- [`task` library reference](../libraries/task.md): every
   builtin, error propagation, cancellation, timeouts, worked
   examples.
-- [`channel` library reference](../libraries/channel.md) - sending,
+- [`channel` library reference](../libraries/channel.md): sending,
   receiving, closing, and `select` over several channels.
-- [Control flow](control-flow.md) - `try`/`catch` works the same
+- [Control flow](control-flow.md): `try`/`catch` works the same
   way around `task.wait` as around any other runtime error.
-- [Functions](functions.md) - a spawn body calls functions like any other
+- [Functions](functions.md): a spawn body calls functions like any other
   frame.
-- [`docs/milestones.md`](../milestones.md) - the concurrency entry has
+- [`docs/milestones.md`](../milestones.md): the concurrency entry (M16.0) has
   the design rationale (data-race-freedom by construction, the
   loud-fail decision).

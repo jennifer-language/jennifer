@@ -1,8 +1,8 @@
 # Cheatsheet - all builtins at a glance
 
-Every standard-library function and constant, grouped by library: use it
-when you know the *name* and want the *library* and *call shape*. Each row's
-library prefix links to the per-library doc, which is authoritative.
+Every built-in library function and constant, grouped by library, with its
+call shape. Each library prefix links to the per-library page, which is
+authoritative.
 
 ## Functions
 
@@ -30,8 +30,19 @@ library prefix links to the per-library doc, which is authoritative.
 | [`binary`](binary.md)`.make(n [, fill])`             | Allocate `n` `bytes` each `fill` (byte `0`-`255`; default `0`): the `bytes` allocator (no literal). `n` capped at 256 MiB (32 MiB tiny). |
 | [`binary`](binary.md)`.readInt(order, b, offset, size)` / `.readUint` / `.readFloat` | The signed / unsigned integer (size 1, 2, 4, 8) or float (4, 8) at `offset`; `order` `"le"` / `"be"`.        |
 | [`binary`](binary.md)`.readInts(order, b, offset, count, size[, stride])` / `.readFloats` | `count` numbers `stride` bytes apart (default `size`), as a list; reads one column of a record block.   |
+| [`binary`](binary.md)`.fromInt(order, n, size)` / `.fromUint` / `.fromFloat` | Encode one number as `size` bytes (int / uint 1, 2, 4, 8; float 4, 8); `order` `"le"` / `"be"`. |
+| [`binary`](binary.md)`.fromInts(order, xs, size)` / `.fromFloats` | Encode every element of a list, back to back. |
+| [`binary`](binary.md)`.setInt(order, b, offset, n, size)` / `.setUint` / `.setFloat` | `b` with the number written at `offset`. |
 | [`binary`](binary.md)`.split(b, sep)`                | Split `bytes` on a non-empty `sep` -> `list of bytes` (e.g. a MIME body on its boundary, one Go pass).                             |
 | [`binary`](binary.md)`.startsWith(b, prefix)`        | True iff `bytes` `b` begins with `prefix`.                                                                                         |
+| [`cbor`](cbor.md)`.decode(b)` / `.encode(v)` | CBOR (RFC 8949) `bytes` to an opaque `cbor.Value` / a value to its core deterministic encoding (shortest forms, sorted keys). |
+| [`cbor`](cbor.md)`.decodeWith(b, o)` | `decode` under lower caps (`cbor.DecodeOptions{maxDepth, maxNodes}`; `0` = default). Tags 0 / 1 as datetimes, bignums within int64, indefinite lengths; other tags, `undefined`, duplicate keys, integers outside int64 are kind `"cbor"` (`cbor.CborError{kind, message, offset}`). |
+| [`cbor`](cbor.md)`.typeOf/get/has/keys/length/asInt/asFloat/asString/asBool/asDecimal/isNull(v[, ptr])` | The shared document surface of [`json`](json.md), by JSON Pointer; `typeOf` adds `bytes` and `datetime`. |
+| [`cbor`](cbor.md)`.asFloats/asInts/asStrings(v[, ptr])` | Read a whole list in one call. |
+| [`cbor`](cbor.md)`.asBytes(v[, ptr])` / `.asDatetime(v[, ptr])` / `.isDatetime(v[, ptr])` | A binary string as `bytes` / a datetime as `time.Time` / whether the node is one. |
+| [`cbor`](cbor.md)`.keyKinds(v[, ptr])` | `"int"` / `"string"` per member of a map (an integer key is addressed by its decimal pointer token, `"/-1"`). |
+| [`cbor`](cbor.md)`.setIntKey(v, ptr, key, val)` | Upsert an integer-keyed member of the map at `ptr`; returns a new `cbor.Value`. |
+| [`cbor`](cbor.md)`.map([m])` / `.list([xs])` / `.set` / `.insert` / `.append` / `.remove` / `.move` | Build and edit as in `json`; a map's `int` keys stay integers, `bytes` stay binary. |
 | [`channel`](channel.md)`.make(capacity)`             | New `channel of T`; capacity 0 = unbuffered, n = buffered. Type from the binding.                                                   |
 | [`channel`](channel.md)`.send(ch, value)`            | Deep-copy `value` in and send (blocks per capacity); send on a closed channel is a catchable error.                                 |
 | [`channel`](channel.md)`.recv(ch)`                   | Block and return the next value; throws (catchable) on a closed and drained channel.                                                |
@@ -39,7 +50,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`channel`](channel.md)`.close(ch)` | Close the channel; a second close does nothing. Buffered values still drain. |
 | [`channel`](channel.md)`.select(chs)`                | Fan-in: next value from any open channel; throws when all are closed and drained.                                                   |
 | [`channel`](channel.md)`.selectTimeout(chs, ms)` | `select` waiting at most `ms`; else `Error{kind: "timeout"}`, nothing taken; `0` polls. |
-| [`channel`](channel.md)`.len(ch)` / `.capacity(ch)`  | Buffered value count / buffer capacity.                                                                                             |
+| [`channel`](channel.md)`.size(ch)` / `.capacity(ch)` | Buffered value count / buffer capacity.                                                                                             |
 | [`compress`](compress.md)`.discard(stream)`          | Drop a streaming compressor without returning output; releases its state. A no-op on a finalized or discarded stream. |
 | [`compress`](compress.md)`.finalize(stream)`         | Close a streaming compressor; returns all compressed `bytes`.                                                                      |
 | [`compress`](compress.md)`.pack(algo, b[, level])`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`, optional level `"fast"`/`"default"`/`"best"`.                                |
@@ -50,7 +61,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`convert`](convert.md)`.toBool(v)`                   | Canonical conversion to `bool` (`0`/`1`, `0.0`/`1.0`, `"true"`/`"false"`).                                                          |
 | [`convert`](convert.md)`.toCodepoint(char)`           | Unicode code point (int) of a one-rune string; errors unless exactly one code point (not a grapheme cluster).                       |
 | [`convert`](convert.md)`.toFloat(v)`                  | Convert to float (int→float, float identity, string parses, bool→1.0/0.0).                                                          |
-| [`convert`](convert.md)`.toInt(v [, radix])`          | Convert to int (string parses, bool→1/0; a float truncates, deprecated: `math.trunc` / `round` / `floor` / `ceil` return the int); optional `radix` 2/8/10/16 for a string of bare digits. |
+| [`convert`](convert.md)`.toInt(v [, radix])`          | Convert to int (string parses, bool→1/0; an integral float converts, a fractional one throws: `math.trunc` / `round` / `floor` / `ceil` return the int); optional `radix` 2/8/10/16 for a string of bare digits. |
 | [`convert`](convert.md)`.toString(v)`                 | Convert to string (always succeeds; uses the value's display form).                                                                 |
 | [`convert`](convert.md)`.typeOf(v)`                   | Runtime kind as string (`"int"`, `"float"`, `"string"`, `"bool"`, `"null"`, `"list"`, `"map"`, `"object"`).                         |
 | [`convert`](convert.md)`.objectType(v)`               | Specific registered name of an opaque object (e.g. `"json.Value"`); errors on a non-object.                                         |
@@ -61,18 +72,18 @@ library prefix links to the per-library doc, which is authoritative.
 | [`crc`](crc.md)`.update($s, $bytes)`                  | Feed one chunk into a `crc.Stream` (mutates by side effect).                                                                        |
 | [`crypto`](crypto.md)`.deriveKey(algo, secret, salt, length, crypto.KdfParams)` | Every key derivation: `"hkdf-<hash>"` (`info`), `"pbkdf2-<hash>"` (`iterations`), `"argon2id"` (`time`, `memoryKiB`, `threads`), `"scrypt"` (`n`, `r`, `p`); no defaults. |
 | [`crypto`](crypto.md)`.encrypt(algo, plaintext, key, nonce, aad)` / `.decrypt(algo, box, key, nonce, aad)` | Authenticated encryption, `"aes-gcm"` (key 16/24/32 bytes), `"chacha20-poly1305"` (key 32), both nonce 12, or `"xchacha20-poly1305"` (key 32, nonce 24) (never reuse one under a key), the 16-byte tag appended. A wrong key / nonce / aad or tampered box is an error. |
-| [`crypto`](crypto.md)`.blockEncrypt(algo, data, key, iv)` / `.blockDecrypt(algo, data, key, iv)` | Block modes with no MAC, for interop: `"aes-ecb-nopad"`/`"aes-ecb-pkcs7"`/`"aes-cbc-nopad"`/`"aes-cbc-pkcs7"`/`"aes-ctr"`/`"aes-cfb"`; `iv` 16 bytes, `null` for ECB. |
-| [`crypto`](crypto.md)`.sign(algo, msg, privateKey)` / `.verify(algo, msg, sig, publicKey)` | `"ed25519"` (raw keys), `"rsa-pkcs1-sha256/384/512"` (PKCS#1 v1.5, PEM), `"rsa-pss-sha256/384/512"` (PSS, salt = hash length, PEM); `"rsa-sha*"` deprecated, `"ecdsa-sha256/384/512"` (JOSE R\|\|S, PEM). `verify` -> `bool`. RSA / ECDSA default binary only. |
-| [`crypto`](crypto.md)`.keypair(algo)` / `.publicKey(algo, privateKey)` | `crypto.Keypair{public, private}` for `"ed25519"`, `"x25519"`, `"mlkem768"` (raw bytes), `"rsa2048/3072/4096"`, `"p256"/"p384"/"p521"` (PEM: PKCS#8 / SEC1 private, PKIX public). |
+| [`crypto`](crypto.md)`.blockEncrypt(algo, data, key, iv)` / `.blockDecrypt(algo, data, key, iv)` | Block modes with no MAC, for interop: `"aes-ecb-nopad"`/`"aes-ecb-pkcs7"`/`"aes-cbc-nopad"`/`"aes-cbc-pkcs7"`/`"aes-ctr"`/`"aes-cfb"`, `"rc4"` (weak); `iv` 16 bytes, `null` for ECB and RC4. |
+| [`crypto`](crypto.md)`.sign(algo, msg, privateKey)` / `.verify(algo, msg, sig, publicKey)` | `"ed25519"`, `"mldsa44/65/87"` (ML-DSA, post-quantum) (raw keys), `"rsa-pkcs1-sha256/384/512"` (PKCS#1 v1.5, PEM), `"rsa-pss-sha256/384/512"` (PSS, salt = hash length, PEM), `"ecdsa-sha256/384/512"` (JOSE R\|\|S, PEM). `verify` -> `bool`. RSA / ECDSA / ML-DSA default binary only. |
+| [`crypto`](crypto.md)`.keypair(algo)` / `.publicKey(algo, privateKey)` | `crypto.Keypair{public, private}` for `"ed25519"`, `"x25519"`, `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"mldsa44/65/87"` (raw bytes), `"rsa2048/3072/4096"`, `"p256"/"p384"/"p521"` (PEM: PKCS#8 / SEC1 private, PKIX public). |
 | [`crypto`](crypto.md)`.agree("x25519", privateKey, peerPublic)` | X25519 shared secret (RFC 7748); run it through HKDF (`deriveKey`). A low-order peer key is an error. |
-| [`crypto`](crypto.md)`.encapsulate("mlkem768", publicKey)` / `.decapsulate("mlkem768", ct, privateKey)` | Post-quantum KEM (ML-KEM-768): `crypto.Encapsulation{ciphertext, sharedSecret}` / the 32-byte secret. Default binary only. |
-| [`crypto`](crypto.md)`.wrap(algo, plaintext, publicKey)` / `.unwrap(algo, ct, privateKey)` | RSAES-OAEP key wrapping, `"rsa-oaep-sha256"` / `"rsa-oaep-sha1"` with PEM keys (default binary only), or `"nacl-sealedbox"` with raw X25519 keys (a sealed box anyone can make with the public key). |
-| [`crypto`](crypto.md)`.hashPassword(algo, password)` / `.verifyPassword(password, hash)`| Store a password: a self-describing hash string (`"argon2id"`, `"bcrypt"`, `"scrypt"`, fresh salt) / check one in constant time; parameters past the caps are `"limit"`; `password` is `bytes` (`encoding.encode("utf-8", s)`; a string is deprecated) |
+| [`crypto`](crypto.md)`.encapsulate(algo, publicKey)` / `.decapsulate(algo, ct, privateKey)` | Post-quantum KEM, `"mlkem768"` / `"mlkem1024"` (ML-KEM): `crypto.Encapsulation{ciphertext, sharedSecret}` / the 32-byte secret. Default binary only. |
+| [`crypto`](crypto.md)`.wrap(algo, plaintext, publicKey)` / `.unwrap(algo, ct, privateKey)` | RSAES-OAEP key wrapping, `"rsa-oaep-sha256"` / `"rsa-oaep-sha1"` with PEM keys (default binary only), or `"nacl-sealedbox"` with raw X25519 keys (a sealed box anyone can make with the public key), or `"hpke-mlkem768x25519"` (post-quantum hybrid HPKE, keys from `keypair("mlkem768x25519")`, default binary only). |
+| [`crypto`](crypto.md)`.hashPassword(algo, password)` / `.verifyPassword(password, hash)`| Store a password: a self-describing hash string (`"argon2id"`, `"bcrypt"`, `"scrypt"`, fresh salt) / check one in constant time; parameters past the caps are `"limit"`; `password` is `bytes` (`encoding.encode("utf-8", s)`) |
 | [`crypto`](crypto.md)`.jwkPublic($privPem)` / `.jwkToPem($jwkJson)` / `.csr($privPem, domains)` | Canonical public JWK JSON (RFC 7638; SHA-256 it for the thumbprint); the inverse `jwkToPem` (public JWK -> `PUBLIC KEY` PEM `bytes` for `crypto.verify`, so a JWKS `kid` resolves to a key); DER PKCS#10 CSR over a `list of string` of domains. For ACME / JWT. **Default binary only.** |
 | [`crypto`](crypto.md)`.mtweiKeygen()`                 | A client EC-SRP keypair (`crypto.Keypair`: 32-byte `private`, 33-byte `public`) for MikroTik MAC-Telnet login.                       |
 | [`crypto`](crypto.md)`.mtweiId(user, password, salt)` | The 32-byte EC-SRP validator from the credentials and the router's 16-byte salt.                                                    |
 | [`crypto`](crypto.md)`.mtweiClientKey(private, serverKey, clientKey, validator)` | The 32-byte EC-SRP login proof (RouterOS 6.43+/v7 MAC-Telnet).                                          |
-| [`crypto`](crypto.md)`.randBytes(n)`                  | `n` crypto-grade random bytes (`n >= 0`).                                                                                           |
+| [`crypto`](crypto.md)`.randBytes(n)`                  | `n` crypto-grade random bytes (`0 <= n <= 64 MiB`).                                                                                           |
 | [`crypto`](crypto.md)`.randInt(lo, hi)`               | Uniform crypto-grade int in the inclusive range `[lo, hi]` (rejection-sampled, unbiased; unseedable).                               |
 | [`decimal`](decimal.md)`.from(x)`                    | A `decimal.Decimal` from a decimal string, an `int`, or a `float` (by its shortest form: `0.1` -> `0.1`). |
 | [`decimal`](decimal.md)`.add(a, b)` / `.sub` / `.mul` | Exact arithmetic; operands may be Decimals, ints or decimal strings. |
@@ -81,7 +92,6 @@ library prefix links to the per-library doc, which is authoritative.
 | [`decimal`](decimal.md)`.compare(a, b)` / `.sign(d)` / `.scale(d)` / `.isInteger(d)` | Ordering (-1 / 0 / 1), sign, digits after the point, no fractional part. |
 | [`decimal`](decimal.md)`.neg` / `.abs` / `.normalize` / `.pow(d, n)` / `.sum(xs)` | Negate, absolute value, drop trailing zeros, exact integer power, sum of a list. |
 | [`decimal`](decimal.md)`.toInt(d)` / `.toFloat(d)` | An exact `int` (errors on a fraction / overflow); the nearest `float`. |
-| [`decimal`](decimal.md)`.toString(d)` | Deprecated (removed in 0.29.0): `convert.toString(d)` / `%v`. |
 | [`encoding`](encoding.md)`.codecs()`                  | Canonical character-codec names in registration order.                                                                              |
 | [`encoding`](encoding.md)`.decode(codec, b)`          | Decode `bytes` from a character codec to a Jennifer string.                                                                         |
 | [`encoding`](encoding.md)`.encode(codec, s)`          | Encode a Jennifer string into a character codec's bytes.                                                                            |
@@ -123,35 +133,41 @@ library prefix links to the per-library doc, which is authoritative.
 | [`fs`](fs.md)`.rename(old, new)`                      | Same-filesystem rename; cross-fs is a boundary error.                                                                               |
 | [`fs`](fs.md)`.stat(path)`                            | Returns `fs.Stat` (`path`, `size`, `isDir`, `mtimeNanos`, `mode`). Missing path errors.                                             |
 | [`fs`](fs.md)`.sync($f)`                              | Flush a write/append handle's data to the storage device (fsync); handle stays open. The "safe to remove the stick" step.          |
-| [`fs`](fs.md)`.walk(path)`                            | Depth-first, sorted, includes `path`. Returns `list of fs.Stat`. Skips symlinks; unreadable subdirectories are not descended.          |
-| [`fs`](fs.md)`.watch(path)` / `.watchWith(path, fs.WatchOptions{intervalMs})` | Watch a file / dir (recursive) for changes -> `fs.Watcher` (`intervalMs` 0 = ~300 ms, else >= 20); pull with `fs.next` / `fs.hasEvent`, stop with `fs.close`. `watch(path, intervalMs)` deprecated. |
+| [`fs`](fs.md)`.syncDir(path)`                        | fsync a directory, so a file created, renamed or removed in it survives a crash. |
+| [`fs`](fs.md)`.seek($f, offset)` / `.tell($f)`        | Move a handle to `offset` bytes from the start / current position in bytes. |
+| [`fs`](fs.md)`.walk(path)`                            | Depth-first, sorted, includes `path`. Returns `list of fs.Stat`. Skips symlinks below the root; unreadable subdirectories are not descended.          |
+| [`fs`](fs.md)`.watch(path)` / `.watchWith(path, fs.WatchOptions{intervalMs})` | Watch a file / dir (recursive) for changes -> `fs.Watcher` (`intervalMs` 0 = ~300 ms, else >= 20); pull with `fs.next` / `fs.hasEvent`, stop with `fs.close`. |
 | [`fs`](fs.md)`.writeBytes(path, content)` / `.writeBytes($f, b)` | Whole-file overwrite (path form) or write via handle (fs.File form).                                                      |
 | [`fs`](fs.md)`.writeString(path, content)` / `.writeString($f, s)` | Whole-file overwrite (path form) or write via handle (fs.File form).                                                    |
 | [`fs`](fs.md)`.writeNew(path, content)`               | Create `path` with `content`, failing (catchable) if it exists (`O_EXCL`). Atomic test-and-set for a file lock.                     |
 | [`fs`](fs.md)`.makeTempFile([dir[, prefix[, suffix]]])` | Create a unique empty file (atomic, `0600`); returns its path. `dir=""` = system temp; parent must exist. |
 | [`fs`](fs.md)`.makeTempDir([dir[, prefix]])`          | Create a unique directory (atomic, `0700`); returns its path. Only the leaf is created (not `mkdir -p`).                            |
 | [`gpio`](gpio.md)`.open(path)` / `.close(chip)` / `.setup(chip, pin, direction)` | Open a gpiochip -> `gpio.Chip` / release its lines and close it / request line `pin` with `gpio.IN` / `gpio.OUT`. Linux only. |
-| [`gpio`](gpio.md)`.read(chip, pin)` / `.write(chip, pin, value)` / `.release(chip, pin)` | Read a line (0/1) / drive an output line / free it. The pin-only forms and `gpio.chip` are deprecated. |
+| [`gpio`](gpio.md)`.read(chip, pin)` / `.write(chip, pin, value)` / `.release(chip, pin)` | Read a line (0/1) / drive an output line / free it. |
 | [`hash`](hash.md)`.compute(algo, b)`                  | One-shot digest. `algo` is `"md5"`, `"sha1"` (both non-cryptographic), `"sha256"`, `"sha384"`, `"sha512"`, `"sha3-224/256/384/512"`, `"blake2b-256/384/512"` or `"blake2s-256"`. Returns raw bytes.                             |
 | [`hash`](hash.md)`.hmac(algo, message, key)`          | Keyed-hash MAC (RFC 2104) over the same algorithms; raw bytes out. For JWT / TOTP / SigV4 / webhook signatures.                     |
 | [`hash`](hash.md)`.equal(a, b)`                       | Constant-time equality of two `bytes` (for MAC / token / digest checks); `false` on a length or content difference.                |
 | [`hash`](hash.md)`.discard($s)`                       | Drop a `hash.Stream` without computing its digest; releases its state. A no-op on a finalized or discarded stream. |
+| [`heap`](heap.md)`.new(keyFn)`                        | An empty `heap.Heap`, a value like a list; `keyFn(x)` returns an `int` / `float` / `string` / `bool` key. |
+| [`heap`](heap.md)`.newWith(keyFn, opts)`              | `new` with `heap.Options{order}`: `""`/`"min"` smallest first, `"max"` largest first (any key kind). |
+| [`heap`](heap.md)`.push(h, x)` / `.pop(h)`            | A new heap with a copy of `x` / without the top element (O(log n)); equal keys leave in push order. |
+| [`heap`](heap.md)`.peek(h)` / `.size(h)`              | A copy of the element with the smallest key (largest with `"max"`) / the number of elements. |
 | [`hash`](hash.md)`.finalize($s)`                      | Final digest as bytes; consumes the handle (later calls error).                                                                     |
 | [`hash`](hash.md)`.stream(algo)`                      | Allocate a `hash.Stream` for `algo`; feed chunks via `hash.update` then close with `hash.finalize`.                                 |
 | [`hash`](hash.md)`.update($s, $bytes)`                | Feed one chunk into a `hash.Stream` (mutates by side effect).                                                                       |
-| [`httpd`](httpd.md)`.listen(addr)` / `.listenWith(addr, opts)` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem}` (`certPem` + `keyPem`: HTTPS; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). `listenTLS` / `listenTLSWith` deprecated. |
+| [`httpd`](httpd.md)`.listen(addr)` / `.listenWith(addr, opts)` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
 | [`httpd`](httpd.md)`.setMaxBufferBudget(bytes)` | Move the process-wide memory-guard ceiling (default 4 GiB) `listenWith` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
 | [`httpd`](httpd.md)`.setMaxBufferBudgetFromRAM(fraction)` | Opt-in, cgroup-aware: set the budget to `fraction` of the detected machine limit (min of host RAM and cgroup limit) -> the bytes set; errors if undeterminable. |
 | [`httpd`](httpd.md)`.address($srv)` / `.shutdown($srv)`  | Bound address of a server / graceful drain (unblocks parked `accept`).                                                            |
 | [`httpd`](httpd.md)`.maxInFlight($srv)`                 | The server's in-flight request limit (bound a serve loop's workers to it).                                                         |
-| [`httpd`](httpd.md)`.accept($srv)`                    | Block for the next request -> `httpd.Request` (the pull loop). Errors once the server is shut down. Throws `"closed"` once the server is shut down. |
+| [`httpd`](httpd.md)`.accept($srv)`                    | Block for the next request -> `httpd.Request` (the pull loop); throws `"closed"` once the server is shut down. |
 | [`httpd`](httpd.md)`.method($req)` / `.path($req)` / `.query($req, name)` / `.rawQuery($req)` / `.header($req, name)` / `.body($req)` / `.remoteAddr($req)` | Read the accepted request (`query` / `header` -> `""` if absent; `rawQuery` = the query string as sent, no `?`; `body` -> `bytes`). |
+| [`httpd`](httpd.md)`.host($req)`                      | The host the client asked for: the request line's authority, else the `Host` header. |
 | [`httpd`](httpd.md)`.requestValue($req, key)` / `.setRequestValue($req, key, value)` | Read / write a request-scoped note (`""` if unset); scratch space to memoize a value computed once per request, never sent to the client. |
 | [`httpd`](httpd.md)`.setHeader($req, name, value)` / `.respond($req, status, body)` | Set a response header / send the response once (`body` is string or bytes). |
 | [`httpd`](httpd.md)`.isOpen($req)` / `.timedOut($req)` | `bool`: the request still awaits its answer / the engine answered `503` itself after the respond timeout. |
 | [`httpd`](httpd.md)`.etag($req, tag)`                 | Set the `ETag` and honour a conditional GET -> `bool` (`true` = a `304` was sent, stop; handles `If-None-Match` list / `*` / `W/`).  |
 | [`httpd`](httpd.md)`.serveFile($req, path)` / `.serveDir($req, root)` | Answer with a file / the file under `root` for the request path (`..` cannot escape `root`).                    |
-| [`httpd`](httpd.md)`.serveFileEtag($req, path)` / `.serveDirEtag($req, root)` | Deprecated (removed in 0.29.0): `serveFile` / `serveDir` on a server with `httpd.Options{etag: true}`. |
 | [`i2c`](i2c.md)`.open(path, addr)`                   | Open an I2C bus and select 7-bit slave `addr` -> `i2c.Bus`. Linux only. |
 | [`i2c`](i2c.md)`.read($bus, n)` / `.write($bus, data)` | Read `n` raw bytes / write raw bytes to the selected slave. |
 | [`i2c`](i2c.md)`.readReg($bus, reg, n)` / `.writeReg($bus, reg, data)` | Register read (set pointer, read back) / register write. |
@@ -165,7 +181,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`images`](images.md)`.width(img)` / `.height(img)`   | The size in pixels. |
 | [`images`](images.md)`.pixel(img, x, y)`              | One pixel -> `images.Color{r, g, b, a}`. |
 | [`images`](images.md)`.colorPixels(img)` / `.alphaPixels(img)`| Export the RGB bytes (3 per pixel, alpha left out) / the alpha byte of each pixel, row by row.|
-| [`images`](images.md)`.rgb(r, g, b)` / `.hex(s)` / `images.Color{r, g, b, a}` | Build an `images.Color`; `hex` takes `"#rgb"` / `"#rrggbb"` / `"#rrggbbaa"`; a literal's omitted `a` is 0. `.rgba` is deprecated. |
+| [`images`](images.md)`.rgb(r, g, b)` / `.hex(s)` / `images.Color{r, g, b, a}` | Build an `images.Color`; `hex` takes `"#rgb"` / `"#rrggbb"` / `"#rrggbbaa"`; a literal's omitted `a` is 0. |
 | [`images`](images.md)`.crop(img, x, y, w, h)`         | A rectangle inside the image. |
 | [`images`](images.md)`.resize(img, w, h[, filter])`   | Scale; `0` for one side keeps the aspect; filter `"catmullrom"` (default) / `"bilinear"` / `"nearest"`. |
 | [`images`](images.md)`.fit(img, maxW, maxH[, filter])` | Shrink to fit the box, keeping the aspect; never enlarges. |
@@ -198,6 +214,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`json`](json.md)`.length(v[, ptr])`                  | Element count of a list / entry count of a map at the pointer.                                                                      |
 | [`json`](json.md)`.asInt(v[, ptr])` / `asFloat` / `asString` / `asBool` | Extract the addressed leaf as a typed value (strict; `asFloat` promotes an integral number).                    |
 | [`json`](json.md)`.asFloats(v[, ptr])` / `asInts` / `asStrings`         | Read a whole list as `list of float` / `int` / `string` in one call, each element as the single reader does.    |
+| [`json`](json.md)`.asDecimal(v[, ptr])`              | A number node as a `decimal.Decimal`. |
 | [`json`](json.md)`.isNull(v[, ptr])`                  | Whether the addressed node is JSON `null`.                                                                                          |
 | [`json`](json.md)`.map()` / `.list()`                 | A fresh empty JSON map / list `json.Value`: the explicit start of a document (writes never auto-vivify).                          |
 | [`json`](json.md)`.map(m)` / `.list(xs)`              | A JSON map / list `json.Value` built from a Jennifer map / list in one step (linear; `json.Value` elements shared). |
@@ -246,9 +263,11 @@ library prefix links to the per-library doc, which is authoritative.
 | [`lists`](lists.md)`.shuffle(xs)`                     | Fisher-Yates; respects `math.randSeed`. Non-mutating.                                                                               |
 | [`lists`](lists.md)`.sort(xs)`                        | New ascending-sorted list. Numeric / string / bool elements; mixed errors.                                                          |
 | [`lists`](lists.md)`.sortBy(xs, keyFn)`               | New list sorted ascending by the key the `func` `keyFn(x)` returns (a comparable scalar).                                            |
+| [`lists`](lists.md)`.unique(xs)`                      | New list without repeats (`==`); the first occurrence stays in place. O(n) for scalars.                                            |
 | [`lists`](lists.md)`.sortWith(xs, cmp)`               | New list sorted stably by the `func` `cmp(a, b)` -> `int` (< 0: `a` first, > 0: `b` first, 0: equal). For orders on several keys. |
 | [`maps`](maps.md)`.delete(m, key)`                    | New map without `key`. Missing key errors (strict at boundaries).                                                                   |
 | [`maps`](maps.md)`.has(m, key)`                       | True if map `m` contains `key`. The non-erroring companion to `$m[key]`.                                                            |
+| [`maps`](maps.md)`.intersect(a, b)`                   | New map of `a`'s entries whose key is also in `b` (set intersection on `map of K to bool`).                                       |
 | [`maps`](maps.md)`.keys(m)`                           | List of keys in insertion order.                                                                                                    |
 | [`maps`](maps.md)`.merge(a, b)`                       | New map; `b`'s entries layered on top of `a`.                                                                                       |
 | [`maps`](maps.md)`.values(m)`                         | List of values in insertion order.                                                                                                  |
@@ -266,7 +285,6 @@ library prefix links to the per-library doc, which is authoritative.
 | [`ml`](ml.md)`.standardScaler(X)` / `.minMaxScaler(X)` | Fit a z-score / [0,1] feature scaler -> ml.Model (transform). |
 | [`ml`](ml.md)`.predict(model, X)` | Predicted labels (int, classifier/cluster) or values (float, regressor) per row. |
 | [`ml`](ml.md)`.transform(model, X)` / `.predictProba(model, X)` | Transform features (scaler/PCA) / positive-class probability (logistic). |
-| [`ml`](ml.md)`.free(model)` | Deprecated no-op (removed in 0.29.0): a model is a value the GC frees. |
 | [`ml`](ml.md)`.trainTestSplit(X, y, testFraction)` | Shuffle + split -> ml.Split{trainX,trainY,testX,testY}. Uses `math.randSeed`. |
 | [`ml`](ml.md)`.kFold(nSamples, k)` | `k` contiguous CV folds -> list of ml.Fold{trainIdx, testIdx}. |
 | [`ml`](ml.md)`.accuracy(yTrue, yPred)` | Fraction of exact matches. |
@@ -275,30 +293,44 @@ library prefix links to the per-library doc, which is authoritative.
 | [`ml`](ml.md)`.rocAuc(yTrue, scores)` | Binary ROC-AUC from 0/1 labels and predicted scores (tie-aware). |
 | [`ml`](ml.md)`.rmse/mae/r2(yTrue, yPred)` | Regression error metrics (r2 = coefficient of determination). |
 | [`ml`](ml.md)`.lasso(X, y, alpha)` | Fit L1-regularized regression (coordinate descent; sparse coefficients) -> ml.Model. |
-| [`ml`](ml.md)`.kNNRegressor(X, y, k)` / `.decisionTreeRegressor(X, y [, maxDepth])` | Regression variants of k-NN / CART (predict a continuous value). |
+| [`ml`](ml.md)`.kNNRegressor(X, y, k)` / `.decisionTreeRegressor(X, y)` / `.decisionTreeRegressorWith(X, y, ml.TreeOptions{maxDepth})` | Regression variants of k-NN / CART (predict a continuous value). |
 | [`ml`](ml.md)`.randomForestRegressor(X, y)` / `.randomForestRegressorWith(X, y, ml.ForestOptions{nTrees, maxDepth})` | Bagged regression trees -> ml.Model (regressor). |
 | [`ml`](ml.md)`.coefficients(model)` / `.intercept(model)` | Read a linear/logistic model's learned weights / bias. |
 | [`ml`](ml.md)`.centroids(model)` / `.components(model)` / `.explainedVariance(model)` | k-means centres / PCA axes / PCA per-component variance ratios. |
 | [`ml`](ml.md)`.featureImportances(model)` | Gini feature importances of a tree / forest (sum to 1). |
 | [`ml`](ml.md)`.polynomialFeatures(X, degree)` | Expand X to all monomials up to `degree` (+ bias); stateless. Degree in [1,8]. |
 | [`ml`](ml.md)`.mse(yTrue, yPred)` / `.logLoss(yTrue, probas)` | Mean-squared error / binary cross-entropy. |
-| [`math`](math.md)`.abs(x)`                            | Absolute value of `x` (int→int, float→float).                                                                                       |
+| [`msgpack`](msgpack.md)`.decode(b)` / `.encode(v)` | MessagePack `bytes` to an opaque `msgpack.Value` / a value in its smallest formats, map order kept. |
+| [`msgpack`](msgpack.md)`.decodeWith(b, o)` | `decode` under lower caps (`msgpack.DecodeOptions{maxDepth, maxNodes}`; `0` = default). The timestamp extension as datetime; other extension types, a uint 64 above int64, duplicate keys are kind `"msgpack"` (`msgpack.MsgpackError{kind, message, offset}`). |
+| [`msgpack`](msgpack.md)`.typeOf/get/has/keys/length/asInt/asFloat/asString/asBool/asDecimal/isNull(v[, ptr])` | The shared document surface of [`json`](json.md), by JSON Pointer; `typeOf` adds `bytes` and `datetime`. |
+| [`msgpack`](msgpack.md)`.asFloats/asInts/asStrings(v[, ptr])` | Read a whole list in one call. |
+| [`msgpack`](msgpack.md)`.asBytes(v[, ptr])` / `.asDatetime(v[, ptr])` / `.isDatetime(v[, ptr])` | A binary string as `bytes` / a datetime as `time.Time` / whether the node is one. |
+| [`msgpack`](msgpack.md)`.keyKinds(v[, ptr])` | `"int"` / `"string"` per member of a map (an integer key is addressed by its decimal pointer token, `"/-1"`). |
+| [`msgpack`](msgpack.md)`.setIntKey(v, ptr, key, val)` | Upsert an integer-keyed member of the map at `ptr`; returns a new `msgpack.Value`. |
+| [`msgpack`](msgpack.md)`.map([m])` / `.list([xs])` / `.set` / `.insert` / `.append` / `.remove` / `.move` | Build and edit as in `json`; a map's `int` keys stay integers, `bytes` stay binary. |
 | [`net`](net.md)`.abort($conn)`                        | Close a TCP connection with a reset (RST) instead of an orderly close; for tests and fakes.                                         |
 | [`net`](net.md)`.accept($listener)`                   | Block until a client connects to `$listener`; return the new `net.Conn`.                                                            |
 | [`net`](net.md)`.address($h)`                         | Polymorphic. Conn -> peer address; Listener / UDPSocket -> local bound address.                                                     |
 | [`net`](net.md)`.close($h)`                           | Polymorphic. Closes a `net.Conn`, `net.Listener`, or `net.UDPSocket`.                                                               |
-| [`net`](net.md)`.connect(address)` | TCP client: dial `"host:port"` and return a `net.Conn`, within the default 30 s. |
+| [`net`](net.md)`.connect(address)` | TCP client: dial `"host:port"` (or a `"unix:path"` socket) and return a `net.Conn`, within the default 30 s. |
 | [`net`](net.md)`.connectWith(address, net.ConnectOptions)` | Connect with options: `timeoutMs` (0 = 30 s, `math.MAX_INT` = none), `tls`, `tlsOptions`. |
-| [`net`](net.md)`.connectTLS(address[, net.TLSOptions])` | TLS client: dial `"host:port"` + handshake within the default 30 s, verifying the cert against the host. `net.TLSOptions` for caCert / skipVerify. |
+| [`net`](net.md)`.connectTLS(address[, net.TLSOptions])` | TLS client: dial `"host:port"` + handshake within the default 30 s, verifying the cert against the host. `net.TLSOptions` for caCert / skipVerify / minVersion / keyExchange. |
 | [`net`](net.md)`.startTLS($conn[, net.TLSOptions])` | Upgrade an open plaintext `net.Conn` to TLS in place (STARTTLS) within the default 30 s; host reused from connect; same handle. |
 | [`net`](net.md)`.startTLSWith($conn, net.ConnectOptions)` | `startTLS` with the options' `timeoutMs` and `tlsOptions`. |
-| [`net`](net.md)`.listen(address)`                     | Bind TCP `"host:port"` (use `":0"` for ephemeral). Returns a `net.Listener`.                                                        |
-| [`net`](net.md)`.listenUDP(address)`                  | Bind a UDP socket. Returns a `net.UDPSocket`; usable as both client and server.                                                     |
+| [`net`](net.md)`.fdOf($h)` | Duplicate the descriptor behind an `fs.File`, `net.Conn`, `net.Listener` or `net.UDPSocket` as a `net.Fd`; the handle stays open. |
+| [`net`](net.md)`.fdToFile($fd, mode)` | Adopt a `net.Fd` as an `fs.File` (`"read"`, `"write"`, `"append"`). |
+| [`net`](net.md)`.fdToConn($fd)` | Adopt a connected stream socket's `net.Fd` as a `net.Conn`. |
+| [`net`](net.md)`.fdToListener($fd)` | Adopt a listening socket's `net.Fd` as a `net.Listener`. |
+| [`net`](net.md)`.inheritedFd(n)` | Socket activation: descriptor `3 + n` as a `net.Fd`, checked against `LISTEN_PID` / `LISTEN_FDS`. |
+| [`net`](net.md)`.listen(address)`                     | Bind TCP `"host:port"` (use `":0"` for ephemeral) or a `"unix:path"` socket (`0660`). Returns a `net.Listener`.                     |
+| [`net`](net.md)`.listenUDP(address)`                  | Bind a UDP socket, or a `"unixgram:path"` one (`"unixgram:"`: unbound). Returns a `net.UDPSocket`; usable as both client and server. |
 | [`net`](net.md)`.lookup(host)` | DNS: resolve `host` to a `list of string` IPs, within the default 30 s. |
 | [`net`](net.md)`.lookupWith(host, net.LookupOptions)` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list). |
-| [`net`](net.md)`.readAll($conn [, maxBytes])` | Read to EOF, returning the whole stream as one `bytes` in a single Go loop (whole-body / object download). `maxBytes>0` caps (catchable). |
+| [`net`](net.md)`.peerCred($conn)` | `net.Cred{pid, uid, gid}` of a `unix:` connection's peer (`SO_PEERCRED`); Linux only. |
+| [`net`](net.md)`.readAll($conn [, maxBytes])` | Read to EOF, returning the whole stream as one `bytes` in a single Go loop (whole-body / object download). Capped at 256 MiB by default; `maxBytes > 0` sets the cap, a negative value removes it; past the cap, kind `"limit"`. |
 | [`net`](net.md)`.readBytes($conn, n)`                 | Read up to `n` bytes; blocks for at least one byte. Empty `bytes` once the peer closed (sticky EOF).                                |
 | [`net`](net.md)`.readN($conn, n)` | Read **exactly** `n` bytes for a length-prefixed frame; a close before `n` bytes is a catchable error, not a truncated return. |
+| [`net`](net.md)`.readWithFds($conn, n)` | Read up to `n` bytes of a `unix:` connection with the descriptors that came with them: `net.FdRead{data, fds}`. |
 | [`net`](net.md)`.recvFrom($sock, n)`                  | Block for one UDP datagram, up to `n` bytes. Returns `net.Datagram{data, peer, truncated}` (`truncated`: it was longer than `n`). |
 | [`net`](net.md)`.reverseLookup(ip)`                   | Reverse DNS: IP address to a `list of string` of hostnames.                                                                         |
 | [`net`](net.md)`.reverseLookupWith(ip, net.LookupOptions)` | `reverseLookup` within the options' `timeoutMs`. |
@@ -309,6 +341,20 @@ library prefix links to the per-library doc, which is authoritative.
 | [`net`](net.md)`.setReadDeadline($conn, ms)`          | Arm a read deadline `ms` ms out (`0` clears). The poll-with-timeout primitive: a read past it throws `kind: "timeout"`; writes stay usable. |
 | [`net`](net.md)`.setWriteDeadline($conn, ms)`         | Arm a write deadline `ms` ms out (`0` clears). Bounds a slow send; reads untouched.                                                  |
 | [`net`](net.md)`.writeBytes($conn, bytes)`            | Blocking write of every byte to a `net.Conn`.                                                                                       |
+| [`net`](net.md)`.writeWithFds($conn, bytes, fds)` | Send bytes plus up to 253 `net.Fd` descriptors in one message over a `unix:` connection. |
+| [`plugin`](plugin.md)`.load(path)` | Load a `.j` module from a path computed at run time (resolved like an `import` in the calling file), run it once, return a `plugin.Module{name, path}`; a later load returns the cached module. |
+| [`plugin`](plugin.md)`.function(m, name)` | An exported function as a `func` value that runs in its module; call it at once with `plugin.function($m, name)(args)`. |
+| [`plugin`](plugin.md)`.constant(m, name)` / `.has(m, name)` / `.exports(m)` | Read an exported constant / whether `name` is exported / every exported name, sorted. |
+| [`protobuf`](protobuf.md)`.decode(b)` / `.encode(fields)` | One message level to a `list of protobuf.Field{number, wire, value, data}` in wire order / back to `bytes`. |
+| [`protobuf`](protobuf.md)`.decodeWith(b, o)` | `decode` under a lower field budget (`protobuf.DecodeOptions{maxFields}`; `0` = default). |
+| [`protobuf`](protobuf.md)`.find(fields, n)` / `.first(fields, n)` | Every occurrence of field `n` / the first one (`"runtime"` error if none). |
+| [`protobuf`](protobuf.md)`.asSint/asUint64/asBool/asFloat/asDouble/asString(f)` | Typed reading of a `Field`: zigzag or sfixed, unsigned (refuses >= 2^63), 0/1, float32, float64, UTF-8. |
+| [`protobuf`](protobuf.md)`.asPacked(kind, f)` | A packed repeated scalar (`"int32"`, `"sint64"`, `"double"`, `"bool"`, ...) as a list; the unpacked form reads as one element. |
+| [`protobuf`](protobuf.md)`.varintField/sintField/fixed32Field/fixed64Field(n, v)` | Build an int `Field`: as is, zigzag, 32-bit fixed, 64-bit fixed. |
+| [`protobuf`](protobuf.md)`.floatField/doubleField/boolField/stringField/bytesField(n, x)` | Build a float32, float64, bool, UTF-8 string or bytes `Field`. |
+| [`protobuf`](protobuf.md)`.messageField(n, fields)` / `.packedField(kind, n, values)` | Build a nested-message `Field` / a packed repeated scalar `Field`. |
+| [`protobuf`](protobuf.md)`.varintBytes(v)` / `.readVarint(b, off)` | A varint as `bytes` / read one: `protobuf.VarintRead{value, next}`. |
+| [`protobuf`](protobuf.md)`.delimited(m)` / `.readDelimited(b, off)` | Prefix a message with its varint length / read one: `protobuf.DelimitedRead{data, next}`. |
 | [`regex`](regex.md)`.escape(s)`                       | Escape RE2 metacharacters so `s` matches literally when used as a pattern.                                                          |
 | [`regex`](regex.md)`.find(pattern, s)`                | First match as `regex.Match`; sentinel with `start=-1` if no match.                                                                 |
 | [`regex`](regex.md)`.findAll(pattern, s)`             | Every non-overlapping match; returns `list of regex.Match`.                                                                         |
@@ -319,15 +365,15 @@ library prefix links to the per-library doc, which is authoritative.
 | [`serial`](serial.md)`.read($port, n)` / `.write($port, data)` | Read up to `n` bytes (blocks for >=1; a parity error: kind `"serial"`) / write all bytes (-> null). |
 | [`serial`](serial.md)`.flush($port)` / `.close($port)` | Discard buffered I/O / close the port. |
 | [`serial`](serial.md)`.setReadDeadline($port, ms)` / `.setWriteDeadline($port, ms)` | Arm (or with 0 clear) a read / write deadline; past it the call throws kind `"timeout"`. |
-| [`spi`](spi.md)`.open(path)` / `.openWith(path, spi.Options{mode, speedHz, bitsPerWord})` | Open an SPI device -> `spi.Device` (defaults mode 0, 500 kHz, 8 bits; `configure` deprecated). Linux only. |
+| [`spi`](spi.md)`.open(path)` / `.openWith(path, spi.Options{mode, speedHz, bitsPerWord})` | Open an SPI device -> `spi.Device` (defaults mode 0, 500 kHz, 8 bits). Linux only. |
 | [`spi`](spi.md)`.transfer($dev, data)` / `.close($dev)` | Full-duplex exchange (out and in together) / close the device. |
 | [`sql`](sql.md)`.open(driver, dsn)` / `.openWith(driver, dsn, sql.Options{allowInsecure, queryTimeoutMs})` / `.close($c)` | Open a MySQL / Postgres connection -> sql.Connection / close it. Verified TLS to another host; a weaker DSN mode needs `allowInsecure`. Default binary only. |
 | [`sql`](sql.md)`.query(target, sql, params...)` / `.exec(target, sql, params...)` | Query -> sql.Rows / statement -> sql.Result{affected, lastId}. target = Connection or Tx; params bind through placeholders. |
 | [`sql`](sql.md)`.next($rows)` / `.columns($rows)` / `.closeRows($rows)` | Advance the cursor (false at end) / column names / close early. |
 | [`sql`](sql.md)`.asInt` / `.asFloat` / `.asString` / `.asBool` / `.asBytes($rows, col)` / `.isNull($rows, col)` | Read the current row's column (name or index), typed; a NULL column is an error (check isNull). |
 | [`sql`](sql.md)`.begin($c)` / `.commit($tx)` / `.rollback($tx)` | Transaction: begin -> sql.Tx (a query/exec target), then commit / rollback. |
-| [`sql`](sql.md)`.setQueryTimeout(ms)` | Deprecated (removed in 0.29.0): use `sql.Options.queryTimeoutMs`. The process-wide deadline of connections opened with `queryTimeoutMs` 0. |
 | [`sql`](sql.md)`.prepare($c, sql)` / `.queryStmt($s, ...)` / `.execStmt($s, ...)` / `.closeStmt($s)` | Prepared-statement lifecycle. |
+| [`math`](math.md)`.abs(x)`                            | Absolute value of `x` (int→int, float→float).                                                                                       |
 | [`math`](math.md)`.acos(x)` | Arccosine (radians); errors outside [-1, 1]. |
 | [`math`](math.md)`.acosh(x)` | Inverse hyperbolic cosine; errors for x < 1. |
 | [`math`](math.md)`.asin(x)` | Arcsine (radians); errors outside [-1, 1]. |
@@ -376,25 +422,24 @@ library prefix links to the per-library doc, which is authoritative.
 | [`math`](math.md)`.tan(x)` | Tangent (radians). |
 | [`math`](math.md)`.tanh(x)` | Hyperbolic tangent. |
 | [`math`](math.md)`.trunc(x)` | Round toward zero -> int; int argument is the identity. |
-| [`os`](os.md)`.flag(name)`                            | Deprecated (removed in 0.29.0): use the `args` module. |
 | [`os`](os.md)`.getEnv(name)`                          | Read environment variable `name`. Unset → empty string, no error. Non-UTF-8 value throws `"os"`.                                                                   |
 | [`os`](os.md)`.getEnvBytes(name)` | The raw value as `bytes` (unset → empty). |
 | [`os`](os.md)`.argsBytes()` | `os.ARGS` as `list of bytes`. |
 | [`os`](os.md)`.setEnv(name, value)`                   | Set environment variable `name` for this process (and children it spawns). Invalid name errors.                                     |
 | [`os`](os.md)`.unsetEnv(name)`                        | Remove environment variable `name` (not the same as setting it to `""`); no-op when unset.                                         |
 | [`os`](os.md)`.hasEnv(name)`                          | Whether `name` is set, even to `""` (`bool`).                                                                                       |
-| [`os`](os.md)`.hasFlag(name)`                         | Deprecated (removed in 0.29.0): use the `args` module. |
 | [`os`](os.md)`.isTerminal(stream)`                    | Is `stream` (`"stdout"`/`"stderr"`/`"stdin"`) an interactive terminal? Pipe/file -> false.                                         |
 | [`os`](os.md)`.cwd()`                                 | Absolute path of the current working directory.                                                                                     |
 | [`os`](os.md)`.homeDir()`                             | Current user's home directory (`$HOME` / `%USERPROFILE%`).                                                                          |
 | [`os`](os.md)`.tempDir()`                             | Temp-file directory (`$TMPDIR`/`/tmp`; `%TMP%` on Windows). Never errors.                                                          |
 | [`os`](os.md)`.catchSignal(name)` / `.gotSignal(name)` | Opt into trapping a Unix signal (`"int"`/`"term"`/`"hup"`/`"usr2"`) / poll-and-clear whether it arrived. Cooperative; `"usr1"` reserved for `kill -USR1` diagnostics. |
 | [`os`](os.md)`.kill(p)`                               | Send SIGTERM to spawned process `$p`.                                                                                               |
+| [`os`](os.md)`.signal(p, name)`                       | Send `"term"` / `"kill"` / `"int"` / `"hup"` / `"quit"` / `"usr1"` / `"usr2"` to `$p` (its process group when spawned with `group: true`). |
 | [`os`](os.md)`.poll(p)`                               | True if spawned process `$p` has exited (a following `os.wait` returns immediately).                                                |
 | [`os`](os.md)`.release(p)`                            | Drop a finished process handle from the registry (frees captured output); errors if `$p` still runs.                                |
 | [`os`](os.md)`.run(argv)`                             | Blocking: run `argv` to completion, return `os.Result{exitCode, stdout, stderr}`.                                                   |
 | [`os`](os.md)`.runBytes(argv)`                        | Like `run`, returns `os.BytesResult{exitCode, stdout, stderr as bytes, truncated}` for binary output.                               |
-| [`os`](os.md)`.spawn(argv)` / `.spawnWith(argv, os.SpawnOptions{stdout, stderr})` | Non-blocking: start `argv`, return an `os.Process`; each stream `""` (capture), `"inherit"`, `"discard"` or a path. The options-map form is deprecated. |
+| [`os`](os.md)`.spawn(argv)` / `.spawnWith(argv, os.SpawnOptions{stdout, stderr})` | Non-blocking: start `argv`, return an `os.Process`; each stream `""` (capture), `"inherit"`, `"discard"` or a path. |
 | [`os`](os.md)`.wait(p)`                               | Block until spawned process `$p` exits; return `os.Result`. Idempotent.                                                             |
 | [`os`](os.md)`.waitTimeout(p, ms)` / `.waitBytesTimeout(p, ms)` | `wait` / `waitBytes` waiting at most `ms`; else `"timeout"`, the child keeps running; `0` polls. |
 | [`os`](os.md)`.waitBytes(p)`                          | Like `wait`, returns `os.BytesResult`. Either form may read the same handle.                                                        |
@@ -430,14 +475,12 @@ library prefix links to the per-library doc, which is authoritative.
 | [`stats`](stats.md)`.binomialPmf(k, n, p)` / `.binomialCdf(k, n, p)` | Binomial mass / CDF; `k`,`n` ints, `0<=p<=1`. |
 | [`stats`](stats.md)`.poissonPmf(k, lambda)` / `.poissonCdf(k, lambda)` | Poisson mass / CDF; `k` int, `lambda>0`. |
 | [`stats`](stats.md)`.linearRegression(xs, ys)` | Simple OLS -> `stats.Regression{slope, intercept, r, r2, stdErr, pValue, n}`. |
-| [`stats`](stats.md)`.multipleRegression(X, ys)` | Deprecated (removed in 0.29.0): `ml.linearRegression` + `ml.intercept` / `ml.coefficients` (same numbers). |
 | [`stats`](stats.md)`.confidenceInterval(data, level)` | t-based CI for the mean -> `stats.Interval{lower, upper}`; `level` in (0,1). |
 | [`stats`](stats.md)`.proportionCi(method, successes, n, level)` | Binomial-proportion CI; method `"wald"`/`"wilson"`/`"clopper-pearson"` -> `stats.Interval`. |
 | [`stats`](stats.md)`.tTest(data, mu)` / `.tTest2(a, b)` | One-sample / two-sample (Welch) t-test -> `stats.Test{statistic, df1, df2, pValue}`. |
 | [`stats`](stats.md)`.chiSquareTest(observed, expected)` | Chi-square goodness of fit -> `stats.Test`; expected counts `>0`. |
 | [`stats`](stats.md)`.fTest(a, b)` / `.anova(groups)` | Two-sided F-test of variances / one-way ANOVA -> `stats.Test`. |
 | [`stats`](stats.md)`.histogram(data, binEdges)` | Bin counts as NumPy `histogram`: `k+1` ascending edges -> `k` counts (`list of int`), bins `[e_i, e_i+1)`, the last closed; values outside are dropped. |
-| [`strings`](strings.md)`.chars(s)`                    | Split `s` into a `list of string`, one entry per Unicode code point.                                                                |
 | [`term`](term.md)`.makeRaw(stream)` / `.restore(state)` | Enter / leave raw mode (unbuffered, no-echo) on a terminal (`"stdin"`); `makeRaw` returns a single-use `term.State`. Non-terminal errors. |
 | [`term`](term.md)`.size(stream)`                      | The terminal's `term.Size{rows, cols}` (query `"stdout"`). **Errors** (catchable) off a terminal or when no window size is set; fall back. |
 | [`term`](term.md)`.readByte()` | Next raw byte from stdin (`0`-`255`); throws `"closed"` at end of input. Bytes, not decoded keys. Refused in the REPL. |
@@ -454,13 +497,15 @@ library prefix links to the per-library doc, which is authoritative.
 | [`testing`](testing.md)`.results()`                   | Snapshot of the accumulator as `list of testing.Result`.                                                                            |
 | [`testing`](testing.md)`.run(name)`                   | Invoke a zero-arg user function by name; catch every failure mode into a `testing.Result`.                                            |
 | [`testing`](testing.md)`.runArgs(name, args)`         | Like `run`, binding the `args` list to the function's parameters (arity + type checked).                                             |
+| [`strings`](strings.md)`.chars(s)`                    | Split `s` into a `list of string`, one entry per Unicode code point.                                                                |
 | [`strings`](strings.md)`.contains(s, sub)`            | True if `s` contains the substring `sub`.                                                                                           |
 | [`strings`](strings.md)`.count(s, sub)`               | Number of non-overlapping occurrences of a non-empty `sub` in `s`.                                                                  |
 | [`strings`](strings.md)`.endsWith(s, suffix)`         | True if `s` ends with `suffix`.                                                                                                     |
 | [`strings`](strings.md)`.fold(s)`                     | Remove common Latin diacritics for a sort / search key (`Österreich` -> `Osterreich`); case preserved. Not full Unicode collation. |
+| [`strings`](strings.md)`.graphemes(s)`                | Split `s` into extended grapheme clusters (UAX #29): the characters a reader sees. |
 | [`strings`](strings.md)`.indexOf(s, sub [, from])`    | Rune index of first `sub` in `s` at/after `from` (default `0`), or `-1`.                                                            |
 | [`strings`](strings.md)`.lastIndexOf(s, sub)`         | Rune index of the last `sub` in `s`, or `-1` if absent.                                                                             |
-| [`strings`](strings.md)`.join(parts, sep)`            | Concatenate `list of string` `parts` separated by `sep`. Inverse of `strings.split`.                                                |
+| [`strings`](strings.md)`.join(parts[, sep])`          | Concatenate `list of string` `parts` with `sep` (default `""`) between them. Inverse of `strings.split`.                         |
 | [`strings`](strings.md)`.lower(s)`                    | Lowercase `s` (Unicode-aware).                                                                                                      |
 | [`strings`](strings.md)`.replicate(s, n)`             | `n` non-negative copies of `s` concatenated.                                                                                        |
 | [`strings`](strings.md)`.replace(s, old, new)`        | Replace **all** occurrences of `old` in `s` with `new`.                                                                             |
@@ -500,7 +545,8 @@ library prefix links to the per-library doc, which is authoritative.
 | [`time`](time.md)`.fromUnixNanos(ns)`                 | `time.Time` at the given Unix nanosecond.                                                                                           |
 | [`time`](time.md)`.hour($t)`                          | Hour 0-23.                                                                                                                          |
 | [`time`](time.md)`.hours($d)`                         | Span as whole hours (int).                                                                                                          |
-| [`time`](time.md)`.inZone($t, $z)`                    | Re-render `$t` in `$z`'s wall-clock; UTC instant is preserved.                                                                      |
+| [`time`](time.md)`.inZone($t, $z)`                    | Re-render `$t` in `$z`'s wall-clock; UTC instant is preserved. `$z` is a `time.Zone` or an IANA name (`"Europe/Vienna"`, daylight saving at that instant). |
+| [`time`](time.md)`.hasZone(name)`                     | Whether `name` is an IANA zone `inZone` / `parseIn` accept.                                                   |
 | [`time`](time.md)`.iso($t)`                           | RFC 3339 string: `Z` for UTC, `+HH:MM` otherwise; fractional seconds when non-zero.                                                 |
 | [`time`](time.md)`.local()`                           | Host's current `time.Zone` (name + offset).                                                                                         |
 | [`time`](time.md)`.milliseconds($d)`                  | Span as whole milliseconds (int).                                                                                                   |
@@ -510,6 +556,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`time`](time.md)`.nanosecond($t)`                    | Fractional second, 0-999_999_999.                                                                                                   |
 | [`time`](time.md)`.now()`                             | Current instant in the host's local zone (`time.Time`).                                                                             |
 | [`time`](time.md)`.parse(s, layout)`                  | Strict strftime-style parse. Same code set as format (`%j` / `%u` are format-only).                                                 |
+| [`time`](time.md)`.parseIn(s, layout, name)`         | `parse` of wall-clock text in an IANA zone; a daylight-saving gap takes the offset before it, an overlap the earlier instant. No `%z`. |
 | [`time`](time.md)`.second($t)`                        | Second 0-59.                                                                                                                        |
 | [`time`](time.md)`.seconds($d)`                       | Span as whole seconds (int).                                                                                                        |
 | [`time`](time.md)`.sleep($d)` | Block the running task for `$d`. Zero returns at once; negative throws `"runtime"`. Returns null. |
@@ -530,6 +577,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`toml`](toml.md)`.keys(v[, ptr])` / `.length(v[, ptr])` | `list of string` table keys in document order / element count of a list or table.                                               |
 | [`toml`](toml.md)`.asInt(v[, ptr])` / `asFloat` / `asString` / `asBool` | Extract the addressed leaf as a typed value (strict; `asFloat` promotes an int).                                 |
 | [`toml`](toml.md)`.asFloats(v[, ptr])` / `asInts` / `asStrings`         | Read a whole list as `list of float` / `int` / `string` in one call, each element as the single reader does.     |
+| [`toml`](toml.md)`.asDecimal(v[, ptr])`              | A number node as a `decimal.Decimal`. |
 | [`toml`](toml.md)`.asDatetime(v[, ptr])` / `.isDatetime(v[, ptr])` / `.asLocal(v[, ptr])` | An offset date-time as a `time.Time` (needs `use time;`) / whether the node is one / a local date-time, date or time as `toml.Local{year, month, day, hour, minute, second, nanosecond}`. |
 | [`toml`](toml.md)`.map()` / `.list()`                 | A fresh empty table / array `toml.Value`: the explicit start of a document (writes never auto-vivify).                            |
 | [`toml`](toml.md)`.map(m)` / `.list(xs)`              | A table / array `toml.Value` built from a Jennifer map / list in one step (linear; `toml.Value` elements shared). |
@@ -558,6 +606,9 @@ library prefix links to the per-library doc, which is authoritative.
 | [`xml`](xml.md)`.setAttrNS(node, uri, qname, value)`  | The element with the namespaced attribute added/updated (fresh handle).                                                            |
 | [`xml`](xml.md)`.setText(node, s)`                    | The element with its children replaced by one text node (fresh handle).                                                            |
 | [`xml`](xml.md)`.append(parent, child)`               | The parent element with `child` appended (fresh handle).                                                                            |
+| [`xml`](xml.md)`.reader(src)` / `.readerWith(src, o)` / `.close(r)` | Open a streaming `xml.Reader` over a string or bytes document (`o`: `xml.DecodeOptions`, lower caps, root namespaces) / release it early (optional; the garbage collector frees it). |
+| [`xml`](xml.md)`.next(r)`                             | The next `xml.Event{kind, tag, text, depth, node}`: `"start"` / `"text"` / `"end"`, then `"eof"`.                                  |
+| [`xml`](xml.md)`.nextElement(r, step[, ns])`          | The next element matching one path step (`name`/`*:local`/`*`), read whole: kind `"element"`, `node` its sub-tree; or `"eof"`.     |
 | [`yaml`](yaml.md)`.decode(s)` / `.decodeAll(s)`       | Parse one YAML document (multi-doc errors) / every document of a `---` stream (`list of yaml.Value`), into opaque handles.          |
 | [`yaml`](yaml.md)`.decodeWith(s, o)` | `decode` under lower caps (`yaml.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
 | [`yaml`](yaml.md)`.encode(v)` / `.encodePretty(v)`    | YAML string for a `yaml.Value` (or native map / list / scalar): flow (compact) vs block (readable) style.                           |
@@ -567,6 +618,7 @@ library prefix links to the per-library doc, which is authoritative.
 | [`yaml`](yaml.md)`.keys(v[, ptr])` / `.length(v[, ptr])` | `list of string` map keys in document order / element count of a list or map.                                                    |
 | [`yaml`](yaml.md)`.asInt(v[, ptr])` / `asFloat` / `asString` / `asBool` / `isNull` | Extract the addressed leaf as a typed value (strict; `asFloat` promotes an int) / test for null.                    |
 | [`yaml`](yaml.md)`.asFloats(v[, ptr])` / `asInts` / `asStrings`                    | Read a whole list as `list of float` / `int` / `string` in one call, each element as the single reader does.        |
+| [`yaml`](yaml.md)`.asDecimal(v[, ptr])`              | A number node as a `decimal.Decimal`. |
 | [`yaml`](yaml.md)`.asDatetime(v[, ptr])` / `.isDatetime(v[, ptr])` | A timestamp node as a `time.Time` (needs `use time;`) / whether the node is a timestamp.                            |
 | [`yaml`](yaml.md)`.asBytes(v[, ptr])` | A `!!binary` node as `bytes`. |
 | [`yaml`](yaml.md)`.map()` / `.list()`                 | A fresh empty mapping / sequence `yaml.Value`: the explicit start of a document (writes never auto-vivify).                        |
@@ -577,13 +629,14 @@ library prefix links to the per-library doc, which is authoritative.
 
 | Name                                       | Type           | Value                                                                                            |
 | ------------------------------------------ | -------------- | ------------------------------------------------------------------------------------------------ |
+| [`gpio`](gpio.md)`.IN` / `.OUT`            | `string`       | Line directions for `gpio.setup`: `"in"` / `"out"`. |
 | [`math`](math.md)`.E`                      | `float`        | Euler's number, 2.718281828459045.                                                               |
 | [`math`](math.md)`.MAX_INT` | `int` | The largest int, 9223372036854775807; an option's "none". |
 | [`math`](math.md)`.MIN_INT` | `int` | The smallest int, -9223372036854775808. |
 | [`math`](math.md)`.PI`                     | `float`        | π, 3.141592653589793.                                                                            |
 | [`math`](math.md)`.TAU`                    | `float`        | τ = 2π, the full-turn constant, 6.283185307179586. |
 | [`meta`](meta.md)`.BUILD`                  | `string`       | Which Go toolchain compiled the interpreter: `"go"` / `"tinygo"`.                                |
-| [`meta`](meta.md)`.VERSION`                | `string`       | The interpreter's build version (e.g. `"0.27.0"`).                                               |
+| [`meta`](meta.md)`.VERSION`                | `string`       | The interpreter's build version (e.g. `"0.28.0"`).                                               |
 | [`meta`](meta.md)`.SYSMODDIR`              | `string`       | Resolved system module directory (`--sysmoddir` > `JENNIFER_SYSMODDIR` > build default).         |
 | [`meta`](meta.md)`.CAPABILITIES`           | `list of string` | Host capabilities this build has, sorted: `["exec", "net", "sql"]` (standard) / `[]` (tiny).            |
 | [`os`](os.md)`.ARCH`                       | `string`       | CPU architecture: `"amd64"`, `"arm64"`, `"wasm"`, ...                                            |

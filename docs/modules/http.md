@@ -58,9 +58,14 @@ string (`""` for none).
 | `http.connect(url, options)`                | Open a persistent `Session` to the origin of `url`. |
 | `http.exchange(session, method, path, headers, body)` | One request over the reused socket; returns an `Exchange`. |
 | `http.close(session)`                       | Close a `Session`'s connection. |
+| `http.openStream(method, url, headers, body, options)` | Send a request and return a `Stream` once the head is read, the body unread. See [Streaming responses](#streaming-responses). |
+| `http.readStream(stream)`                   | The next piece of a `Stream`'s body: a `StreamRead{data, done, stream}`. |
+| `http.closeStream(stream)`                  | Close a `Stream` early (safe twice). |
+| `http.sendFile(method, url, headers, path, options)` | A request whose body is a file, sent from disk a piece at a time. See [Streaming request bodies](#streaming-request-bodies). |
+| `http.sendParts(method, url, headers, parts, options)` | A request whose body is a `list of multipart.BodyPart` (in-memory data or a file each). |
 
 The response body is bounded by default: `http` reads at most **64 MiB**
-(`MAX_BODY_BYTES`) and raises a catchable error beyond it. The per-read timeout
+and raises a catchable error beyond it. The per-read timeout
 only bounds a *stalled* server; the size cap keeps a hostile server (e.g. behind
 an untrusted URL a feed reader follows) from streaming an unbounded body into
 memory. To change it, set `Options.maxBytes` for `send` / `sendBytes`: `0`
@@ -73,14 +78,18 @@ The cap counts **body bytes only**: a body of exactly `maxBytes` bytes is read,
 one byte more is the error `http: response body exceeds N bytes`. For a chunked
 body that is the decoded data, checked as each chunk size arrives, so an
 over-size body fails before its data is read. The status line and headers have
-a cap of their own, **1 MiB** (`MAX_HEADER_BYTES`), whatever `maxBytes` says -
+a cap of their own, **1 MiB** (1048576 bytes), whatever `maxBytes` says -
 an unlimited body does not mean unlimited headers - and a larger head is the
 error `http: response headers exceed 1048576 bytes`. Under a body cap, a chunked
 body's framing (its size lines, CRLFs and trailers) may add at most the larger
 of the cap and 1 MiB on top (`http: chunked framing exceeds N bytes` beyond it),
-so a server cannot stream without end behind a small cap.
+so a server cannot stream without end behind a small cap. Every chunk costs
+interpreted work however small it is, so a chunked body also has a chunk cap:
+one chunk per 16 bytes of `maxBytes`, at least 1,024 and at most 1,048,576
+(the most for the 64 MiB default and an unlimited body), beyond it
+`http: chunked body has more than N chunks`.
 
-The three are errors of kind `"limit"`, not `"http"`: a cap was reached, the
+The four are errors of kind `"limit"`, not `"http"`: a cap was reached, the
 exchange itself did not fail. Catch them by kind (`$e.kind == "limit"`) rather
 than by matching the message.
 
@@ -141,7 +150,7 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | `allowInsecureRedirect` | false | Follow an `https://` to `http://` redirect. |
 | `allowCrossOriginRedirect` | false | Deprecated, removed in 0.30.0: the old name of `allowInsecureCrossOriginRedirect` (either set enables it; `jennifer lint` reports it, L301). |
 
-A negative number in any field, or both `tls` and `tlsOptions` set, throws
+A negative number in any field throws
 `Error{kind: "http"}` before anything is sent. `connect` / `exchange` take the
 same `Options`.
 
@@ -226,7 +235,10 @@ safe - an idempotent method (`GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`,
 Any other request (a `POST`, a `PATCH`) may already have been acted on, so the
 `net.NetError` (reason `"closed"` or `"reset"`, `replied` false) reaches the
 caller, as does any failure on a socket dialed by that very call. When an
-`exchange` fails partway (a timeout, a bad response), its socket is closed so the late answer can never be read as the next one's;
+`exchange` fails partway (a write that times out halfway through a body, a
+read timeout, a bad response), its socket is closed so neither the next
+request lands in the middle of the unsent body nor the late answer is read as
+the next one's;
 the next `exchange` on the session dials a new connection. It does **not**
 follow redirects (a redirect can cross origins and break the socket) - use
 `http.send` for that; `exchange` returns the 3xx.
@@ -273,8 +285,10 @@ one that closes. Framings:
 - **Content-Length** - the body is taken as exactly that many bytes.
 - **Transfer-Encoding: chunked** - the chunks are decoded and concatenated.
   The reader follows the chunk framing as it arrives, so it stops right after
-  the last chunk and any trailers. A malformed chunk-size line or a chunk not
-  ended by CRLF is an `Error{kind: "http"}`, never a silently short body, and so
+  the last chunk and any trailers. A malformed chunk-size line, a chunk not
+  ended by CRLF, a size or trailer line ended by a bare LF, or a trailer line
+  that is not a header field line is an
+  `Error{kind: "http"}`, never a silently short body, and so
   is a `Content-Length` that is not a number or two that disagree.
 - **Neither** - the body runs to connection close (the last-resort framing).
 
@@ -324,6 +338,85 @@ $o.maxBytes = math.MAX_INT;
 def none as bytes;
 def r as http.BytesResponse init http.sendBytes("GET", "https://example.com/big.iso", {}, $none, $o);
 ```
+
+## Streaming responses
+
+`openStream` sends the request and returns once the status line and headers
+are read; the body stays on the socket until `readStream` asks for it. Check
+`status` before reading. Server-sent events are read with the
+[`sse`](sse.md) module on top of this.
+
+```jennifer
+use io;
+import "http.j" as http;
+def s as http.Stream init http.openStream("GET", "https://example.com/big.log", {}, "",
+    http.defaultOptions());
+if ($s.status != 200) {
+    http.closeStream($s);
+    throw Error{kind: "http", message: "status {$s.status}"};
+}
+while (true) {
+    def r as http.StreamRead init http.readStream($s);
+    $s = $r.stream;
+    if ($r.done) {
+        break;
+    }
+    io.printf("%d bytes\n", len($r.data));
+}
+```
+
+| Item | Behaviour |
+|---|---|
+| `Stream` | `status`, `statusText`, `headers` (lowercased keys) set by `openStream`; the other fields are read state. Copies share the connection: read on from the `stream` of the last `StreamRead` (`$s = $r.stream;`). |
+| One read | Chunked: the data of one chunk, a chunk over 64 KiB in pieces. Content-Length or close-delimited: what has arrived, up to 64 KiB. `Stream.pieceBytes` (1 to 65536, 0 = 64 KiB) lowers that bound; outside that range `readStream` throws `"http"` before reading. |
+| End | `done` true with empty `data` once the body is complete; the connection is closed then. Reading a done stream returns `done` again. |
+| Bodiless answers | HEAD, 1xx, 204, 304 and `Content-Length: 0` are `done` on the first read. |
+| `Options` | TLS, the body cap (64 MiB by default) over the whole stream, checked as it arrives (a `Content-Length` over it fails on the first read, before any body byte; `status` and `headers` are already set), and the idle timeout per read. `maxRedirects` and `maxRetries` must be 0: a 3xx comes back like any status and nothing is resent (anything else is kind `"http"`). |
+| Request | Written as `send` writes it, `Connection: close`; `body` is a string sent UTF-8-encoded. |
+| Errors | A read past the idle timeout is `"timeout"`; a server closing mid body `"closed"`; the body cap and an over-long chunk line (8 KiB) `"limit"`; chunk framing that is not `size CRLF data CRLF` `"http"`. After an error the connection is closed. |
+| Stopping | `closeStream`. Called from another task, it ends a `readStream` blocked there with kind `"closed"`. `task.cancel` of the reading task ends the blocked read too. |
+
+A long-lived stream (an event feed) sets `maxBytes: math.MAX_INT` and an idle
+timeout above the server's keep-alive interval.
+
+## Streaming request bodies
+
+`sendFile` sends a file as the request body without reading it into
+memory: 1 MiB is read and written at a time, so a 1 GiB upload runs in the
+interpreter's baseline memory. `sendParts` does the same for a body
+built from pieces, each in-memory `data` or a file `path`
+(`multipart.BodyPart`); [`multipart.buildParts`](multipart.md) returns such a
+list for a `multipart/form-data` upload.
+
+```jennifer
+import "http.j" as http;
+import "multipart.j" as multipart;
+def r as http.Response init http.sendFile("PUT", "https://dav.example.com/backup.tar",
+    {"Content-Type": "application/x-tar"}, "/var/backups/backup.tar", http.defaultOptions());
+
+def form as multipart.Streamed init multipart.buildParts([
+    multipart.field("purpose", "assistants"),
+    multipart.fileFrom("file", "data.jsonl", "application/jsonl", "/data/data.jsonl")
+]);
+def up as http.Response init http.sendParts("POST", "https://api.example.com/v1/files",
+    {"Content-Type": $form.contentType}, $form.parts, http.defaultOptions());
+```
+
+| Rule | Behaviour |
+|---|---|
+| Framing | `Content-Length` is the file size (the sum of the pieces); no chunked encoding, which many upload endpoints refuse. A caller's `Content-Length` / `Transfer-Encoding` header is dropped as for every request. |
+| Files | Each `path` must be a regular file (a directory, FIFO or missing path is kind `"http"`, before connecting). A file that ends early or holds more bytes after its size was sent changed size while sent: kind `"http"`, the connection closed. |
+| `BodyPart` | `data` or `path`, not both (kind `"http"`). An empty `path` sends `data`. |
+| Response | A text `Response`, read under `Options.maxBytes`. |
+| `Options` | TLS, the body cap and the idle timeout (each 16 KiB written re-arms it). `maxRedirects` and `maxRetries` must be 0: a streamed body is not replayed, so a 3xx comes back as-is. |
+
+| Upload of a 200 MiB file (loopback) | Peak RSS |
+|---|---|
+| `sendFile` | 35 MiB |
+| `sendParts` (`buildParts`, one field + the file) | 34 MiB |
+| `sendBytes` with `fs.readBytes` | 628 MiB |
+| `sendFile`, 1 GiB file | 36 MiB |
+| (interpreter baseline, an empty program) | 19 MiB |
 
 ## Timeouts
 
@@ -392,7 +485,8 @@ raises a positioned error; dispatch on its kind:
 A malformed answer is never repaired: a status line other than `HTTP/1.x`
 with a three-digit code, a header line without a colon, with a space before
 the colon or a name that is not a token, a folded continuation line
-(obs-fold), a control character in a value, head bytes that are not UTF-8, a
+(obs-fold), a control character in a value (in the head or in a chunked
+body's trailers), head bytes that are not UTF-8, a
 `Transfer-Encoding` other than a lone `chunked` (the client asks for no other
 transfer coding) or one next to a `Content-Length`, and a malformed or
 conflicting `Content-Length` all throw kind `"http"`. So does a body that is

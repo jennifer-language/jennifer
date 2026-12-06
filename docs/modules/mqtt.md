@@ -1,11 +1,10 @@
 # `mqtt` - an MQTT 3.1.1 pub/sub client
 
 Import with `import "mqtt.j" as mqtt;`. An **MQTT 3.1.1** publish/subscribe
-client over the `net` system library - the same "protocol clients are modules,
-`net` is the transport" line the other network clients follow. MQTT packets are
-a 1-byte fixed header, a variable remaining-length integer, then a
-length-prefixed payload; the module builds and parses them with Jennifer's
-bitwise operators (`& | ^ ~ << >>`) and `bytes`. It does QoS 0 and QoS 1
+client over the `net` library. MQTT packets are a 1-byte fixed header, a
+variable remaining-length integer, then a length-prefixed payload; the module
+builds and parses them with Jennifer's bitwise operators (`& | ^ ~ << >>`) and
+`bytes`. It does QoS 0 and QoS 1
 publish/subscribe (a synchronous PUBACK handshake), retained messages, a
 Last-Will registered in the CONNECT, and `reconnect` for session resumption.
 Because it uses `net`, this module needs the default **`jennifer`** binary.
@@ -46,7 +45,7 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 
 | Call / type                          | Notes                                                                 |
 | ------------------------------------ | --------------------------------------------------------------------- |
-| `mqtt.Options`                       | `host`, `port`, `clientId`, `keepalive` (seconds), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`. |
+| `mqtt.Options`                       | `host`, `port`, `clientId`, `keepalive` (seconds, 0 to 65535), `security`, `username`, `password`, `will`, `resumeSession`, `maxPending`, `maxPendingBytes`. |
 | `mqtt.Will`                          | A Last-Will: `topic` (`""` disables it), `payload` (bytes), `qos`, `retain`. |
 | `mqtt.Subscription`                  | A tracked subscription: `topic`, `qos` (the granted QoS).             |
 | `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
@@ -62,7 +61,7 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 | `mqtt.publishBytesRetain(client, topic, payload, retain)` | Publish `bytes` at QoS 0 with a retain flag.    |
 | `mqtt.publishQos1(client, topic, payload, retain)` | Publish `bytes` at QoS 1 and block for the matching PUBACK. |
 | `mqtt.receive(client)`               | Return the oldest queued message, else block until the next one arrives; returns a `Message` (PUBACKs a QoS-1 PUBLISH first). |
-| `mqtt.poll(client, timeoutMs)`       | Return the oldest queued message, else poll up to `timeoutMs` ms; returns a `list of Message` of length 0 or 1 (PUBACKs a QoS-1 PUBLISH first). |
+| `mqtt.poll(client, timeoutMs)`       | Return the oldest queued message, else poll up to `timeoutMs` ms (0: only a packet already there; negative is an `MqttError`); returns a `list of Message` of length 0 or 1 (PUBACKs a QoS-1 PUBLISH first). |
 | `mqtt.ping(client)`                  | Send a PINGREQ keepalive (fire and forget).                            |
 | `mqtt.disconnect(client)`            | Send DISCONNECT and close.                                             |
 
@@ -72,7 +71,7 @@ port 1883) or `.Tls` (implicit TLS, `mqtts`, port 8883); `.Starttls` is rejected
 `username` / `password` `""` omit the CONNECT credentials. A non-empty
 `clientId` identifies the session to the broker. The zero `will` and
 `resumeSession` (below) give a clean session with no Last-Will;
-`maxPending` / `maxPendingBytes` lower the queue caps (below).
+`maxPending` / `maxPendingBytes` set the queue caps (below).
 
 ## QoS 1: the PUBACK handshake
 
@@ -81,13 +80,16 @@ packet identifier, then blocks until the broker returns the matching **PUBACK**
 (at-least-once delivery). If no PUBACK arrives within the wait window the
 message is re-sent with the **DUP** (duplicate-delivery) flag set and the same
 packet id, for at most 5 attempts 5 s apart; if none is acknowledged it
-throws an `MqttError` (kind `"mqtt"`). Because the call blocks for the PUBACK, only
-one message is ever in flight, so a fixed non-zero packet id is safe and the
-broker de-duplicates a re-sent PUBLISH by that id.
+throws an `MqttError` (kind `"mqtt"`). Each publish (and each SUBSCRIBE) takes
+the client's next packet id, 1 to 65535 and round again, shared by every copy
+of the `Client`; the broker de-duplicates a re-sent PUBLISH by that id. A PUBACK
+or SUBACK for another id (the late ack of an earlier, timed-out call) is
+skipped, so it never completes the call waiting now.
 
 On the receive side, `subscribeQos1(client, topic)` asks the broker for QoS 1
 and records the QoS it **granted** (parsed from the SUBACK - a broker may
-downgrade to QoS 0, or reject with `0x80`). When a QoS-1 PUBLISH then arrives,
+downgrade to QoS 0, or reject with `0x80`; a grant above the QoS asked for is
+an `MqttError`). When a QoS-1 PUBLISH then arrives,
 `receive` / `poll` send its PUBACK **before** returning the `Message`, so the
 broker considers it delivered. QoS 0 is unchanged: `publish` / `publishBytes`
 are fire-and-forget, and a QoS-0 PUBLISH is returned without any acknowledgement.
@@ -116,11 +118,11 @@ could not take.
 
 | `Options` field | Default (`0`) | |
 | --------------- | ------------- | - |
-| `maxPending` | `mqtt.MAX_PENDING`, 1000 messages | a smaller value lowers it |
-| `maxPendingBytes` | `mqtt.MAX_PENDING_BYTES`, 67,108,864 bytes (64 MiB) | a smaller value lowers it |
+| `maxPending` | `mqtt.MAX_PENDING`, 1000 messages | `math.MAX_INT` lifts it; the queue then stops at 262,144 messages (the channel ceiling) |
+| `maxPendingBytes` | `mqtt.MAX_PENDING_BYTES`, 67,108,864 bytes (64 MiB) | `math.MAX_INT` is unlimited |
 
-The options only lower the caps: a negative value, or one above the default,
-makes `connect` throw an `MqttError` (kind `"mqtt"`) before it dials.
+Any positive value is the cap. A negative value makes `connect` throw an
+`MqttError` (kind `"mqtt"`) before it dials.
 
 ## Retained messages and the Last-Will
 
@@ -151,13 +153,12 @@ re-subscribes every subscription the client tracked (via `subscribe` /
 
 Session resumption is the broker's job, gated by the clean-session flag. Connect
 with `opts.resumeSession` true (clean-session **false**) and the broker
-keeps the session keyed by `clientId` across a drop - the retained subscriptions
-and any queued QoS-1 messages - and reports it in the CONNACK's session-present
-bit. The re-subscribe `reconnect` performs is idempotent in that case, and also
-covers a clean-session client (`resumeSession` false), where the broker discarded the session
-and the routes must be re-established from scratch. Reconnect timing (when to
-give up and retry, backoff) is the caller's loop, the same division of labor as
-keepalive.
+keeps the session keyed by `clientId` across a drop (its subscriptions and any
+queued QoS-1 messages) and reports it in the CONNACK's session-present bit. The
+re-subscribe `reconnect` performs is idempotent in that case, and also covers a
+clean-session client (`resumeSession` false), where the broker discarded the
+session and the routes must be re-established from scratch. Reconnect timing
+(when to give up and retry, backoff) is the caller's loop, like keepalive.
 
 ## Single-threaded poll with timeout
 
@@ -203,11 +204,16 @@ identifier rejected, 3 server unavailable, 4 bad user name or password, 5 not
 authorized) and named in the message, or does not answer with a CONNACK;
 `subscribe` / `subscribeQos1` throw when the SUBACK reports failure (`0x80`),
 with the subscription's `topic`; `publishQos1` throws when no PUBACK arrives
-within the retry budget. The generic kinds are not `MqttError`s: a connection that closes mid-packet is kind
-`"closed"` (`connection closed after N of M bytes`), a packet over the receive
+within the retry budget. The generic kinds are not `MqttError`s: a connection
+that closes mid-packet is kind `"closed"` (`connection closed after N of M bytes`), a packet over the receive
 cap `"limit"`, a stalled read `"timeout"` and a socket failure a `net.NetError`
-(kind `"net"`). A `poll` whose deadline elapses is not an error; it returns an
-empty list.
+(kind `"net"`). A failure after a packet's first byte (a stall, a close, a
+cap, a malformed length) leaves the stream out of step, so the client also
+closes the connection; later calls on it fail instead of misreading the rest
+of that packet. Reconnect with `mqtt.reconnect`. `connect` refuses a
+`keepalive` outside 0 to 65535 and a `will.qos` outside 0 to 2 before it dials,
+and a PUBLISH topic that is not UTF-8 is an `MqttError`. A `poll` whose
+deadline elapses is not an error; it returns an empty list.
 
 ```jennifer
 try {
@@ -243,10 +249,12 @@ without a broker install.
 MQTT 3.1.1 with QoS 0 and QoS 1. Not implemented:
 
 - **QoS 2** exactly-once (PUBREC / PUBREL / PUBCOMP with persistent packet-id
-  state).
+  state). Subscriptions ask for QoS 1 at most, so a broker never delivers at
+  QoS 2; one that does anyway (or grants QoS 2) gets an `MqttError` instead of
+  a PUBACK, which QoS 2 does not use. The will may still ask for QoS 2: the
+  broker publishes it, not the client.
 - **Multiple in-flight QoS-1 messages.** `publishQos1` is synchronous (one
-  message in flight, a fixed packet id); there is no pipelined sender with a
-  packet-id window.
+  message in flight); there is no pipelined sender with a packet-id window.
 - **MQTT 5 properties.**
 
 ## Timeouts and limits
@@ -256,15 +264,15 @@ MQTT 3.1.1 with QoS 0 and QoS 1. Not implemented:
 | Dial (TCP or TLS) | 30 s |
 | CONNECT and SUBSCRIBE handshakes (waiting for CONNACK / SUBACK) | 30 s |
 | `publishQos1` PUBACK wait | 5 s per attempt, 5 attempts, then `MqttError` |
-| `poll(client, ms)` | `ms`; `receive` blocks until a message arrives |
+| `poll(client, ms)` | `ms` (0 waits at most 1 ms); `receive` blocks until a message arrives |
 | One packet | 64 MiB (the remaining-length varint is peer-declared), else kind `"limit"` |
-| Messages queued during one ack wait | `opts.maxPending` (default and most 1000) and `opts.maxPendingBytes` of payload (default and most 64 MiB), else kind `"limit"` |
+| Messages queued during one ack wait | `opts.maxPending` (default 1000, at most 262,144) and `opts.maxPendingBytes` of payload (default 64 MiB), else kind `"limit"` |
 
 ## See also
 
 - [net.md](../libraries/net.md) - the transport `mqtt` builds on, including
   `net.setReadDeadline` for the poll loop.
-- [idna.md](idna.md) - the other module doing bit-level `bytes` work (Punycode).
+- [transport.md](transport.md) - the `Security` enum of `Options.security`.
 - [modules/index.md](index.md) - the module catalog and import rules.
 
 ## Academy talks

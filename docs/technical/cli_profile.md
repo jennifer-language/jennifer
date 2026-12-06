@@ -13,6 +13,7 @@ its stdout:
 jennifer profile prog.j                       # table to stdout, program output to stderr
 jennifer profile --by=function prog.j         # one row per function
 jennifer profile --top 20 --focus web prog.j  # the 20 hottest rows in web code
+jennifer profile --sample server.j            # sampled shares, near the unprofiled speed
 jennifer profile --allocs prog.j              # value-semantics (copy) profile
 jennifer profile --format=pprof p.j > p.pb.gz # gzipped protobuf for go tool pprof / speedscope
 jennifer profile --out prof.txt server.j      # report to a file; Ctrl-C writes it
@@ -64,10 +65,13 @@ A high `SELF` is a hot line; a high `CUM` with low `SELF` and `WAIT` is a line
 that mostly waits on the work it dispatches. A high `WAIT` is a line that sat in
 a blocking builtin: `time.sleep`, `channel.send` / `recv` / `recvTimeout` /
 `select` / `selectTimeout`, `task.wait` / `waitAll` / `waitAny` / `waitTimeout` /
-`waitAnyTimeout` / `waitAllTimeout`, `os.waitTimeout` / `waitBytesTimeout`,
-`httpd.accept`, `net.accept` / `readBytes` / `readAll` /
-`readN` / `recvFrom`, `serial.read` (the builtins that watch task cancellation
-while they block, plus the two `accept`s). Other builtins count as self time,
+`waitAnyTimeout` / `waitAllTimeout`, `os.wait` / `waitBytes` / `waitTimeout` /
+`waitBytesTimeout`, `httpd.accept`, `net.accept` / `readBytes` / `readAll` /
+`readN` / `recvFrom`, `serial.read`, the stdin reads `io.readLine` /
+`readBytes` / `readChars` / `readLines` and `term.readByte` /
+`readByteTimeout` (the builtins that watch task cancellation while they block,
+plus the two `accept`s, `os.wait` / `waitBytes` and the stdin reads). Other
+builtins count as self time,
 including a `meta.callMain` waiting for the host lock and the network wait inside
 a module such as `http` (which shows as the self time of the module's own lines).
 
@@ -76,10 +80,12 @@ the deepest chain of nested function calls the run reached, overall and per deep
 call site (top 10):
 
 ```text
-Max call depth (deepest chain of nested function calls): 5
+Max call depth (deepest chain of nested function calls): 6
   DEPTH  FUNCTION     CALL SITE
-      5  eagerCopies  examples/profile.j:31:23
-      1  <top level>  examples/profile.j:71:42
+      6  eagerCopies  examples/profile.j:31:23
+      2  <top level>  examples/profile.j:71:42
+      2  <top level>  examples/profile.j:71:57
+      2  <top level>  examples/profile.j:71:72
 ```
 
 It shares the interpreter's call-depth counter with the catchable recursion guard
@@ -117,11 +123,90 @@ whose path (as shown, or in full) or function matches the regular expression
 below it still cover the whole run. Both apply to the `--allocs` tables too, and
 only to the table format: `go tool pprof` has its own `-top` and `-focus`.
 
+## Sampling profile (`--sample`)
+
+The statement profile times every statement, and that timing is part of what
+it measures: interpreted code looks several times more expensive than time
+spent inside a builtin. `--sample` times nothing. Every few milliseconds
+(`--rate MS`, 1 to 1000, default 10) each task's stack of statements in
+progress is sampled, and each position gets its share of the samples:
+
+```text
+$ jennifer profile --sample --top 6 sortcpu.j
+Jennifer sampling profile: 853.837ms wall, 1 task (main), a sample every 10ms
+...
+  SELF  SELF%  WAIT  CUM   CUM%  FUNCTION     POSITION        SOURCE
+    75  88.2%     0   75  88.2%  sortLoop     sortcpu.j:15:9  def ys as list of int init lists.sort($xs);
+     0   0.0%     0   75  88.2%  sortLoop     sortcpu.j:14:5  while ($k < $reps) {
+     0   0.0%     0   75  88.2%  <top level>  sortcpu.j:26:1  sortLoop($xs, 40);
+     0   0.0%     0   10  11.8%  cpuLoop      sortcpu.j:5:5   while ($i < $n) {
+     0   0.0%     0   10  11.8%  <top level>  sortcpu.j:24:1  cpuLoop(1000000);
+     7   8.2%     0    7   8.2%  cpuLoop      sortcpu.j:7:9   $i = $i + 1;
+  (showing 6 of 7 positions)
+
+7 positions, 85 samples: 85 running, 0 waiting (850ms of task time)
+```
+
+| Column  | Meaning                                                                                     |
+| ------- | ------------------------------------------------------------------------------------------- |
+| `SELF`  | Samples taken while this statement was the innermost one running (not waiting).             |
+| `SELF%` | `SELF` as a share of all samples.                                                           |
+| `WAIT`  | Samples taken while this statement was blocked in a builtin that waits (the statement profile's list). |
+| `CUM`   | Samples with this statement anywhere on the stack, counted once per sample (recursion included). |
+| `CUM%`  | `CUM` as a share of all samples.                                                            |
+
+`--by=function` gives one row per function (`SELF` / `WAIT`: the innermost
+statement is in it; `CUM`: it is anywhere on the stack); `--top`, `--focus`,
+`--out`, the `SIGUSR1` snapshots and `--format=pprof` work as for the statement
+profile. Every task is sampled at each tick, so with spawned tasks the shares are
+of the task time, which can exceed the wall time.
+
+| Program        | Unprofiled    | `--sample` (cpuLoop / sortLoop) | Statement profile (cpuLoop / sortLoop) |
+| -------------- | ------------- | ------------------------------- | -------------------------------------- |
+| `sortcpu.j`: an interpreted loop, then `lists.sort` in a loop | 99 ms / 826 ms (10.7% / 89.3%) | 11.6% / 88.4% (`--rate 1`) | 493 ms / 864 ms (36.3% / 63.7%) |
+
+| Use              | When                                                                                       |
+| ---------------- | ------------------------------------------------------------------------------------------ |
+| `--sample`       | Ranking where a program spends its time, a server under load (about 3% slower on the benchmark suite). |
+| statement profile | Exact hit counts, call depth, the time of a statement that runs too briefly to be sampled. |
+
+**How a sample is taken.** No clock is read per statement. A clock goroutine
+advances a counter every interval; each task (its call chain) keeps its
+statements in progress on a stack and, when a statement starts or a builtin is
+called, charges the ticks it has not yet counted to the path of the statement
+that ran last. A tick that comes while a statement runs is charged to it; one
+that comes in the gap after a statement (a loop's condition, the rest of an
+expression after a call returned) goes to the statement that ran just before.
+Ticks that pass inside a builtin go to the statement calling it, as `WAIT` for
+a blocking builtin. A task blocked in a builtin is charged when the builtin
+returns, so the samples of a statement still running at a snapshot or at a
+forced stop (the accept loop) are not in the report.
+
+**Deep stacks.** The samples are kept as a tree of stacks that share their
+outer statements, so a deep recursion sampled at every depth costs memory in
+proportion to its depth, not its square. The table reads every frame, at any
+depth.
+
+**pprof.** One sample per distinct stack, leaf first, one location per
+statement, with the sample types `samples` (running, the default) and `wait`,
+period type `wall`/`nanoseconds` and the interval as the period. `go tool pprof
+-top` ranks functions by running samples; `-sample_index=wait` shows the waits.
+A stack deeper than 128 statements keeps its innermost 128 under a location of
+the function `...`, as Go's own profiles cut theirs: pprof's `cum` of a
+function only further out misses those samples (the table's `CUM` does not).
+
+**Restrictions.** `--sample` is a profile of its own: not with `--allocs`, not
+with `--format=trace` (no call timeline), and `--rate` needs `--sample`.
+`jennifer-tiny-dev` refuses `--sample`: its cooperative scheduler runs the
+clock goroutine only while the program blocks.
+
 ## Modes and formats
 
 | Flag              | Effect                                                                                     |
 | ----------------- | ------------------------------------------------------------------------------------------ |
 | *(default)*       | Statement profile: hit counts + self / wait / cumulative time per position.                |
+| `--sample`        | Sampling profile instead: each position's share of the samples of every task's stack (see above). |
+| `--rate MS`       | Sampling interval in milliseconds, 1 to 1000 (default 10). Only with `--sample`.            |
 | `--allocs`        | Value-semantics profile instead: where compound values are copied or rebuilt (see below).  |
 | `--format=table`  | Human-readable text (default).                                                             |
 | `--format=pprof`  | Gzipped protobuf, hand-encoded to keep the zero-dependency stance; `go tool pprof` and speedscope.app read it. |
@@ -134,9 +219,11 @@ only to the table format: `go tool pprof` has its own `-top` and `-focus`.
 | `-I DIR`          | Add `DIR` to the module search path (repeatable), same as `run`.                           |
 | `--vendor DIR`    | Vendor root for `@scope/package` deck imports.                                              |
 
-Unknown `--format` or `--by`, the unsupported `--allocs --format=trace`
-combination (allocation events have no timeline), and the table-only flags with
-another format are rejected at argument parse, not deferred to output.
+Unknown `--format` or `--by`, the unsupported `--allocs --format=trace` and
+`--sample --format=trace` combinations (neither has a timeline), `--sample
+--allocs`, a `--rate` that is not a whole number of milliseconds from 1 to 1000
+or comes without `--sample`, and the table-only flags with another format are
+rejected at argument parse, not deferred to output.
 
 The pprof form names each location's function as the table does (`<top level>`
 outside one), one location per statement, so `go tool pprof -top` lists functions
@@ -196,8 +283,8 @@ some statements before erroring still emits its partial profile.
 
 ## Allocation profile (`--allocs`)
 
-Because Jennifer is value-semantic, copies are where hidden cost hides.
-`--allocs` reports three copy paths per source position:
+Jennifer has value semantics, so copies are where the hidden cost lies.
+`--allocs` reports two copy paths per source position:
 
 ```text
 $ jennifer profile --allocs examples/profile.j
@@ -205,9 +292,9 @@ Jennifer allocation profile (value-semantics copies): 935µs wall, 9 tasks (main
 
 Eager copies - a store that deep-copied a compound value (def, assignment, parameter,
 literal element, field / index / append write, slice, throw, catch, defer argument):
-  COUNT     BYTES  TYPE         FUNCTION     POSITION                 SOURCE
-     50  39.8 KiB  list of int  aliasMutate  examples/profile.j:64:9  def alias as list of int init $base;
-  50 copies across 1 sites, ~39.8 KiB copied (sorted by bytes; sizes are estimates)
+  COUNT    BYTES  TYPE         FUNCTION     POSITION                 SOURCE
+     50  7.0 KiB  list of int  aliasMutate  examples/profile.j:64:9  def alias as list of int init $base;
+  50 copies across 1 sites, ~7.0 KiB copied (sorted by bytes; sizes are estimates)
 
 Spawn-frame deep copies - a scope snapshot captured at spawn launch:
   COUNT     TOTAL  FUNCTION     POSITION                  SOURCE
@@ -236,8 +323,7 @@ a store into real allocation.
 ## Reading a parallel profile
 
 `spawn` bodies are profiled too (each on its own goroutine, onto the shared,
-mutex-guarded collector with a per-goroutine self/cumulative accumulator). Things
-to keep in mind:
+mutex-guarded collector with a per-goroutine self/cumulative accumulator):
 
 - **Times are summed over tasks**, so total `SELF` and a statement's `CUM` can
   exceed the wall time in the header. Four workers each spending 5s at one
@@ -285,6 +371,18 @@ profiling machinery compiles into either binary's run path. Hook points:
 - **`evalSpawn`** times the `snapshotForSpawn` deep copy and counts the task.
 - **`loopCheckpoint`** turns a `RequestExit` (SIGINT / SIGTERM under `profile`)
   into an `exit` on the main task.
+- **Sampling** (`sampling.go`, `internal/profile/sample.go`): `SetSampler`
+  installs the collector and the clock's tick counter (`StartSampling`, a
+  ticker goroutine). With a sampler, `execStmt` skips the timer: it pushes the
+  statement on the chain's `sampleState` (`CallChain.samp`, goroutine-local like
+  the rest of the chain, so no lock) and, if the tick moved, reports the path
+  of the statement that ran last (`RecordSamples`). A statement's end only
+  lowers the stack depth. `sampledCall` does the same around a builtin and
+  classifies its ticks by `blockingBuiltins`. The tick counter is the only
+  value read across goroutines (atomic); the collector adds each sample to a
+  trie of stacks under its mutex (one node per new frame), and the chain
+  reuses its frame buffer from sample to sample. Without a profiler none of this runs: the
+  gate is the same `i.prof == nil` check.
 
 `evalExpr` is deliberately *not* timed: a `time.Now()` around every literal read
 would swamp the profile with its own overhead.

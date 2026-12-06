@@ -74,7 +74,8 @@ The `Client` is value-semantic: pass it to each call, auth lives in its
   path that is an absolute `http(s)://` URL is requested as is, with the client's
   headers - never pass an untrusted string as the entire path.
 - **Query strings** are built from a `map of string to string` and
-  percent-encoded (`{"q": "a b"}` -> `?q=a%20b`).
+  form-encoded by `uri.buildQuery` (`{"q": "a b&c"}` -> `?q=a+b%26c`: a space
+  becomes `+`).
 - **Auth** is a header: set `Client.headers["Authorization"]` to `rest.bearer(token)`
   or `rest.basic(user, pass)` when building the client, or add it later with
   `rest.withHeader`. Basic base64-encodes `user:pass` through `encoding`.
@@ -117,8 +118,9 @@ def api as rest.Client init rest.withRetries(
 `withRetries` backs off exponentially from the `withBackoff` base (doubled each
 attempt, capped at 30 s) and honours a numeric `Retry-After`.
 
-Use the builders rather than reaching into `$c.options.*` directly - the nested
-`http.Options` type is only in scope for a program that also imports `http`.
+A field without a builder is set on the client directly, with no `http` import
+needed (`$c.options.allowInsecureCrossOriginRedirect = true;`); naming the type
+`http.Options` itself does need `import "http.j" as http;`.
 
 ## Pagination
 

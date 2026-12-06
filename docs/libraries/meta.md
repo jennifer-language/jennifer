@@ -50,7 +50,7 @@ io.printf("built with: %v\n", meta.CAPABILITIES);
 
 A module can *require* a capability declaratively with a header pragma
 (`# pragma-jennifer-capability: net`), which refuses the module at read time on a
-build that lacks it - see [imports](../user-guide/imports.md#requirement-header).
+build that lacks it; see [imports](../user-guide/imports.md#requirement-header).
 
 ### `VERSION` string format
 
@@ -75,8 +75,8 @@ program can branch on it or log it in a bug report.
 
 | Value      | Meaning                                                            |
 | ---------- | ------------------------------------------------------------------ |
-| `"go"`     | Built with the standard Go toolchain (`gc`) - the default `jennifer` binary |
-| `"tinygo"` | Built with TinyGo - the constrained `jennifer-tiny` binary         |
+| `"go"`     | Built with the standard Go toolchain (`gc`): the default `jennifer` binary |
+| `"tinygo"` | Built with TinyGo: the constrained `jennifer-tiny` binary          |
 
 `make build` produces both binaries: the default `jennifer` (standard
 Go, `meta.BUILD == "go"`) and `jennifer-tiny` (TinyGo, `meta.BUILD ==
@@ -94,9 +94,14 @@ top-level user function by a runtime string, the general form of what
 | Call | Returns | |
 | ---- | ------- | - |
 | `meta.call(name, args...)` | the function's return value | Invoke the function `name` with the given arguments (arity + declared types checked, as at a normal call site). |
-| `meta.defined(name)` | bool | Whether a function `name` exists - validate a name before calling it. |
+| `meta.defined(name)` | bool | Whether a function `name` exists. |
 | `meta.callMain(name, args...)` | the function's return value | Like `call`, but resolves against the **entry program's** functions. |
 | `meta.definedMain(name)` | bool | Like `defined`, against the entry program. |
+
+Names resolve in the program whose `use meta` the call goes through (in a
+module, the module), also when one of these is passed as a `func` value:
+`meta.defined` handed to a module by the entry program answers for the entry
+program when the module calls it.
 
 ```jennifer
 use io;
@@ -164,23 +169,22 @@ same holds for a cross-boundary `func` value):
 
 ## Build flow
 
-`meta.VERSION` is set at build time by a small codegen step. The Makefile runs `scripts/gen-version.sh` before `tinygo build` /
-`go build`, writing a generated `internal/version/version_gen.go` whose
+`meta.VERSION` is set at build time by a codegen step. The Makefile runs
+`scripts/gen-version.sh` before `tinygo build` / `go build`, writing a generated `internal/version/version_gen.go` whose
 `init()` assigns `version.Version` to the string from
 `scripts/version.sh`. The `meta` library then mirrors that into the
 interpreter as the `meta.VERSION` constant.
 
-`make build`, `make build-go` and `make build-tinygo` run the codegen step
-for you. A bare `go test ./...` skips it and uses the default `"dev"` baked
+`make build`, `make build-go` and `make build-tinygo` run the codegen step.
+A bare `go test ./...` skips it and uses the default `"dev"` baked
 into `version.go`.
 
-Codegen is used instead of `go build -ldflags -X` because TinyGo 0.41
+Codegen is used instead of `go build -ldflags -X` because TinyGo before 0.43.0
 silently ignores `-X`. The generated file is `.gitignore`d.
 
 ## Roadmap
 
-`meta` is intentionally small. Candidates if they earn their slot: build
-time, git SHA (separate from the version string), REPL-vs-script mode,
-runtime GC stats, scheduler diagnostics.
+Possible additions: build time, git SHA (separate from the version string),
+REPL-vs-script mode, runtime GC stats, scheduler diagnostics.
 
 See also: [os.md](os.md), [index.md](index.md).

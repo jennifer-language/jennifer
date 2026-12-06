@@ -16,6 +16,7 @@ the default `jennifer` binary.
 > [note on `net` and TinyGo](../technical/tinygo.md#net-on-tinygo-is-a-build-choice-not-a-hard-limit).
 
 ```jennifer
+use io;
 import "memcache.j" as memcache;
 
 def mc as memcache.Session init memcache.connect(memcache.Options{
@@ -30,7 +31,10 @@ Runnable: [`examples/modules/memcache_demo.j`](https://github.com/jennifer-langu
 ## Surface
 
 A session is stateful: `connect`, issue commands, `quit`. Every store carries
-an `exptime` in **seconds** (`0` = never expire, until evicted).
+an `exptime` in **seconds** (`0` = never expire, until evicted). memcached reads
+an exptime over 30 days (2,592,000 s) as a Unix time, so the module sends a
+longer TTL as the current Unix time plus the TTL; `exptime` is always a TTL,
+never an absolute time.
 
 | Call / type                                  | Notes                                                              |
 | -------------------------------------------- | ------------------------------------------------------------------ |
@@ -77,10 +81,25 @@ sit on top of this client through `memcache.kvStore`.
 A protocol error reply (`ERROR` / `CLIENT_ERROR` / `SERVER_ERROR`) throws a
 catchable `memcache.MemcacheError` (kind `"memcache"`) whose `reply` is that word
 and `text` the server's explanation (`SERVER_ERROR out of memory ...` is worth a
-retry, `CLIENT_ERROR` is not); `set` also throws if the server does not
-answer `STORED`. A network failure surfaces as the underlying `net` error. A
+retry, `CLIENT_ERROR` is not); `set` / `setBytes` also throw if the server does
+not answer `STORED`. A key that is empty, longer than 250 bytes, or holds a
+space, control byte or DEL throws a `MemcacheError` before anything is sent
+(`reply` and `text` empty). A network failure surfaces as the underlying `net` error. A
 server that closes mid-reply is kind `"closed"`; a value over 64 MiB or a reply
 line over 64 KiB (its CRLF not counted) is kind `"limit"`.
+
+Replies are read strictly: a `get` / `gets` reply is `VALUE <key> <flags>
+<bytes>` blocks (plus `<cas>` for `gets`, nothing else) for keys that were
+asked for, in request order, each value followed by CRLF, and an exact `END`
+line. Anything else, a counter reply that is no number, or a line that is no
+UTF-8 is a `MemcacheError` (`reply` and `text` empty), as is a value the
+string verbs cannot decode as UTF-8.
+
+A failed read leaves the rest of its reply on the wire, where the next command
+would read it as its own. So a timeout, a malformed reply, the cap or a peer
+close **closes the session**: every later call on it (and on its `kvStore`)
+throws kind `"closed"`; connect again. A non-UTF-8 value is read whole first,
+so it throws without closing.
 
 ## Binary values and check-and-set
 

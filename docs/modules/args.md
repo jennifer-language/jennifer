@@ -28,8 +28,9 @@ Runnable: [`examples/modules/args_demo.j`](https://github.com/jennifer-language/
 
 A `Parser` is a **value-semantic** spec built with copy-returning builders (the
 same pattern as `rest.Client`): each builder returns an updated `Parser`, so you
-chain assignments (`$p = args.flag($p, ...)`). `args.parse($p, argv)` walks the
-argument vector and returns a `Result`.
+chain assignments (`$p = args.flag($p, ...)`). It keeps its arguments as a
+`list of Arg` and its subcommands as a `list of Command`; the builders fill
+both. `args.parse($p, argv)` walks the argument vector and returns a `Result`.
 
 - `argv` is the full `os.ARGS`; its first element is the program name and is
   **skipped** (like `sys.argv[1:]` / `os.Args[1:]`).
@@ -64,10 +65,15 @@ argument vector and returns a `Result`.
 Every builder refuses (`Error{kind: "args"}`) a definition that would shadow
 another or be shadowed: a name already used by a flag or positional, a short
 letter already taken, a short name longer than one character, and `--help` /
-`-h`, which are built in.
+`-h`, which are built in. A definition that could never match is refused too: a
+digit short flag (`-1` reads as a negative number), `positionalN` with `n`
+below 1, and a flag named `version` together with `args.version` (in either
+order).
 
 `required` and `choices` are post-modifiers on the last-added argument, applied
-right after the builder:
+right after the builder. A required list or count flag must be given at least
+once; `required` on `positionalOpt` or `positionalList`, optional by definition,
+throws (use `positional` or `positionalList1`):
 
 ```jennifer
 import "args.j" as args;

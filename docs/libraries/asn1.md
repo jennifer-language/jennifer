@@ -1,24 +1,29 @@
 # `asn1` - ASN.1 BER/DER
 
-The `asn1` library encodes and decodes [ASN.1](https://en.wikipedia.org/wiki/ASN.1)
-(Abstract Syntax Notation One) in its BER / DER transfer encodings - the
-byte-level foundation for LDAP, SNMP, and PKI formats. It is designed like the
-other opaque-value libraries ([`json`](json.md) / [`toml`](toml.md) /
-[`xml`](xml.md) / [`yaml`](yaml.md)): `decode` yields an opaque `asn1.Value` you
-walk with `(node, pointer)` accessors, and there is no coercion into a typed
-struct. Values are built with typed constructors and serialised with `encode`.
+Enable with `use asn1;`. Encodes and decodes
+[ASN.1](https://en.wikipedia.org/wiki/ASN.1) (Abstract Syntax Notation One) in
+its BER / DER transfer encodings, the byte-level base of LDAP, SNMP and PKI
+formats. It works like the other opaque-value libraries ([`json`](json.md) /
+[`toml`](toml.md) / [`xml`](xml.md) / [`yaml`](yaml.md)): `decode` yields an
+opaque `asn1.Value` walked with `(node, pointer)` accessors, with no coercion
+into a typed struct. Values are built with typed constructors and serialised
+with `encode`.
 
-It is hand-rolled (Go's `encoding/asn1` is DER-only and reflect-bound), so
-both binaries build it. `decode` accepts **BER** (indefinite
+The codec is the library's own (Go's `encoding/asn1` is DER-only and
+reflect-bound), so both binaries include it. `decode` accepts **BER** (indefinite
 lengths, the alternative encodings LDAP / SNMP permit) but refuses the
 encodings X.690 forbids in BER as well: a tag or OID sub-identifier padded
 with a leading `0x80` octet, the high-tag-number form for a tag below 31, an
-INTEGER / ENUMERATED with a redundant leading octet, a NULL with content, and
+empty INTEGER / ENUMERATED or one with a redundant leading octet, a BOOLEAN
+not one octet, a NULL with content, an empty or truncated OID, a constructed
+BOOLEAN / INTEGER / ENUMERATED / NULL / OID, a primitive SEQUENCE / SET, and
 end-of-contents octets outside an indefinite-length element (kind `"asn1"`).
+`retag` to a universal tag runs the same checks, so content read under an
+IMPLICIT tag reaches `asInt`, `asOid`, `asBool` or `isNull` only in a form
+`decode` accepts.
 `asString` refuses PrintableString / IA5String content outside the type's
 character set, and a pointer index is digits without sign or leading zero.
-`encode` emits DER
-lengths and tags, and sorts `SET` children by their encodings. Content of
+`encode` emits DER lengths and tags, and sorts `SET` children by their encodings. Content of
 decoded elements is re-emitted verbatim, so a BER-decoded value re-encodes as
 DER only if its primitive content was already canonical.
 
@@ -43,7 +48,7 @@ asn1.asOid($back, "/2");                            # "1.2.840.113549"
 ## The tree and the pointer
 
 A decoded `asn1.Value` is a tree of elements. Each element has a **tag** (a
-*class* - `universal`, `application`, `context`, or `private` - and a numeric
+*class*, one of `universal`, `application`, `context` or `private`, and a numeric
 *tagNumber*), is either **primitive** (carrying content octets) or
 **constructed** (carrying ordered child elements), and a `SEQUENCE` / `SET` is
 the common constructed shape.
@@ -68,7 +73,7 @@ JSON Pointer the `json` family uses over map keys.)
 | `asn1.has(v, ptr)`           | `bool`       | Whether the pointer resolves. |
 | `asn1.asInt(v[, ptr])`       | `int`        | An `INTEGER` / `ENUMERATED` as `int` (must fit `int64`). |
 | `asn1.asBool(v[, ptr])`      | `bool`       | A `BOOLEAN`. |
-| `asn1.asString(v[, ptr])`    | `string`     | A string type (`UTF8String` / `PrintableString` / `IA5String`) or an `OCTET STRING`, as UTF-8 (invalid UTF-8 is an error - use `asBytes`). |
+| `asn1.asString(v[, ptr])`    | `string`     | A string type (`UTF8String` / `PrintableString` / `IA5String`) or an `OCTET STRING`, as UTF-8 (invalid UTF-8 is an error; use `asBytes`). |
 | `asn1.asBytes(v[, ptr])`     | `bytes`      | The raw content octets of any primitive element. |
 | `asn1.asOid(v[, ptr])`       | `string`     | An `OBJECT IDENTIFIER` as a dotted string. |
 | `asn1.isNull(v[, ptr])`      | `bool`       | Whether the element is `NULL`. |
@@ -85,7 +90,7 @@ JSON Pointer the `json` family uses over map keys.)
 | `asn1.oid(dotted)`                       | `OBJECT IDENTIFIER` from a dotted string (`"1.3.6.1"`). |
 | `asn1.sequence(items)` / `asn1.set(items)` | `SEQUENCE` / `SET` from a `list of asn1.Value`. `encode` writes a `SET`'s children in ascending order of their encodings (DER SET OF order), not list order. |
 | `asn1.tagged(class, tagNumber, value)`   | **EXPLICIT** tag: a constructed `[class tagNumber]` wrapping `value` as its single child (its own tag intact). |
-| `asn1.retag(class, tagNumber, value)`    | **IMPLICIT** tag: `value` with its outer tag replaced by `[class tagNumber]`, content and constructed-ness kept. |
+| `asn1.retag(class, tagNumber, value)`    | **IMPLICIT** tag: `value` with its outer tag replaced by `[class tagNumber]`, content and constructed-ness kept. To a `"universal"` tag, content or a form `decode` refuses for that type is an `"asn1"` error. |
 | `asn1.encode(v)`                         | The DER `bytes` of an `asn1.Value`. |
 
 `class` is `"universal"`, `"application"`, `"context"`, or `"private"`. EXPLICIT
@@ -95,8 +100,7 @@ place (as SNMP PDUs and many LDAP fields are defined).
 
 ## Strictness and limits
 
-Malformed input is a catchable, positioned error, not a panic or a wrong
-answer: a truncated element, a length that runs past the buffer, an indefinite
+Malformed input is a catchable, positioned error: a truncated element, a length that runs past the buffer, an indefinite
 length on a primitive, an unterminated indefinite element, trailing bytes after
 the top-level value, and a leaf extractor called on the wrong element type.
 
@@ -119,13 +123,13 @@ def msg as asn1.Value init asn1.decodeWith($wire, asn1.DecodeOptions{maxDepth: 1
 
 | Kind | Raised for |
 |---|---|
-| `"asn1"` | malformed input in `decode` / `decodeWith`: a truncated element, a length past the data, an indefinite length on a primitive, an unterminated indefinite element, trailing bytes. Malformed content a leaf extractor reads: an empty `INTEGER` (`asInt`), a `BOOLEAN` not one octet (`asBool`), a text type that is not UTF-8 (`asString`), an empty or truncated `OID` (`asOid`) |
+| `"asn1"` | malformed input in `decode` / `decodeWith`: a truncated element, a length past the data, an indefinite length on a primitive, an unterminated indefinite element, trailing bytes, the forms listed above; the same forms from `retag` to a universal tag. Malformed content a leaf extractor reads: a text type that is not UTF-8, or a PrintableString / IA5String byte outside its character set (`asString`) |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, a builder value out of range, a leaf extractor on an element of another type, a pointer past the tree; content well-formed but past what the extractor returns (an `INTEGER` wider than 64 bits, an `OID` arc too large, an `OCTET STRING` that is not UTF-8 read with `asString`) |
 
 ## Scope
 
-BER decode / DER encode over the tree above is the whole library, the base for
+The library is BER decode and DER encode over the tree above, the base of
 the [`ldap`](../modules/ldap.md) and [`snmp`](../modules/snmp.md) clients. It does not interpret schema
 (no ASN.1-module compiler), and `asn1.asInt` is `int64`-bounded (read a larger
 `INTEGER`, such as an SNMP `Counter64` near `2^64`, with `asBytes`).

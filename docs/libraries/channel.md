@@ -1,9 +1,9 @@
-# `channel` - CSP channels between goroutines
+# `channel` - CSP channels between tasks
 
-The `channel` library provides CSP-style channels: typed conduits that carry
-values between a `spawn`ed body and the rest of the program (or between several
-spawns). Where [`task`](task.md) observes a single result, a channel streams
-many values and lets producers and consumers rendez-vous.
+Enable with `use channel;`. CSP-style channels: typed conduits that carry
+values between a `spawn`ed body and the rest of the program, or between several
+spawns. Where [`task`](task.md) observes a single result, a channel streams
+many values and lets producers and consumers rendezvous.
 
 ```jennifer
 use channel;
@@ -59,7 +59,7 @@ stays an ordinary identifier everywhere else (a field or parameter named
 | `channel.close(ch)` | `null` | Closes the channel so a draining receiver sees the end. A second `close` does nothing. |
 | `channel.select(chs)` | `T` | Fan-in: the next value from any of the channels; drops closed ones and throws `Error{kind: "closed"}` when all are closed and drained. |
 | `channel.selectTimeout(chs, ms)` | `T` | `select` waiting at most `ms` milliseconds: the next value, or a catchable `Error{kind: "timeout"}`. A timeout takes nothing; `0` polls. All closed and drained throws as `select`; `task.cancel` wakes it. |
-| `channel.len(ch)` | `int` | Number of values currently buffered. |
+| `channel.size(ch)` | `int` | Number of values currently buffered. `channel.len` is its deprecated old name (removed in 0.30.0). |
 | `channel.capacity(ch)` | `int` | The channel's buffer capacity (0 = unbuffered). |
 
 ## Value semantics
@@ -100,7 +100,7 @@ while ($open) {
         if ($e.kind != "closed") {
             throw $e;    # a failure in process(), not the end of the stream
         }
-        $open = false;   # channel drained and closed - done
+        $open = false;   # channel drained and closed: done
     }
 }
 ```
@@ -111,7 +111,7 @@ receive until drained; further sends are catchable errors.
 ## `select` (fan-in)
 
 `channel.select(chs)` blocks until any channel in the list has a value and returns
-it - a merge of several producers into one consumer. A closed channel drops out of
+it, merging several producers into one consumer. A closed channel drops out of
 the wait set; when every channel is closed and drained, `select` throws a catchable
 `Error{kind: "closed"}` ("all channels are closed").
 
@@ -143,12 +143,12 @@ Channel operations block like Go's: an unbuffered `send` waits for a receiver, a
 `recv` waits for a value. A channel with no counterpart (an unbuffered `send`
 nothing will receive, a `recv` on a channel nothing will send to or close)
 **hangs** the program, the same sharp edge as a non-terminating `spawn`;
-`recvTimeout` / `selectTimeout` bound the wait instead. It does *not* trigger Go's "all goroutines asleep" deadlock abort: the
-interpreter keeps a signal-handler goroutine alive (for `SIGUSR1` diagnostics), so
-the runtime never sees every goroutine blocked, and the program waits until it is
-killed rather than aborting. A spawn body blocked in `channel.send` / `recv` /
-`select` (or a timeout form) wakes on [`task.cancel`](task.md#cancellation): the call raises "task
-cancelled". `channel.close` also unblocks waiters: a parked `send` raises "send on
+`recvTimeout` / `selectTimeout` bound the wait instead. It does *not* trigger
+Go's "all goroutines asleep" deadlock abort: the interpreter keeps a
+signal-handler goroutine alive (for `SIGUSR1` diagnostics), so the runtime never
+sees every goroutine blocked, and the program waits until it is killed. A spawn
+body blocked in `channel.send` / `recv` / `select` (or a timeout form) wakes on
+[`task.cancel`](task.md#cancellation): the call raises "task cancelled". `channel.close` also unblocks waiters: a parked `send` raises "send on
 a closed channel", a drained `recv` raises "receive on a closed channel" (both
 kind `"closed"`).
 
@@ -174,8 +174,8 @@ kind `"closed"`).
 
 ## See also
 
-- [`task`](task.md) - observe a single spawned result; cancellation and timeouts.
-- [Concurrency](../user-guide/concurrency.md) - the `spawn` model and
+- [`task`](task.md): observe a single spawned result; cancellation and timeouts.
+- [Concurrency](../user-guide/concurrency.md): the `spawn` model and
   value-semantics capture.
 
 ## Academy talks

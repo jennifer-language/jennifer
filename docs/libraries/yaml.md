@@ -84,9 +84,10 @@ length (a `0x` / `0o` one up to 4096 digits; longer is kind `"limit"`), keeps
 every digit: an `int` node that `asDecimal` reads and `encode` writes back as
 plain digits (a YAML 1.2 integer to any parser), not a lossy `float` or a
 `string`. An explicit `!!float` tag is a `float` whatever its text, and a float
-past float64's range (`1e400`, plain or tagged) is a decode error. Mappings become maps in document
-order; sequences become lists; a `!!binary` scalar decodes to a `bytes` node, which `yaml.asBytes` reads. A non-scalar mapping key (a `? [a, b]`
-complex key) and a **duplicate mapping key** are both rejected.
+past float64's range (`1e400`, plain or tagged) is a decode error. Mappings
+become maps in document order; sequences become lists; a `!!binary` scalar
+decodes to a `bytes` node, which `yaml.asBytes` reads. A non-scalar mapping key
+(a `? [a, b]` complex key) and a **duplicate mapping key** are both rejected.
 
 Numbers follow YAML 1.2. The spellings YAML 1.1 parsers still read
 differently are a decode error naming the fix, not a guess: a leading-zero
@@ -125,19 +126,17 @@ def doc as yaml.Value init yaml.decodeWith($text, yaml.DecodeOptions{maxDepth: 1
 `yaml.encode` refuses a value nested deeper than 128 levels (kind `"limit"`):
 its text would not decode again.
 
-`yaml.decode` guards against resource-exhaustion input with normal (catchable)
-decode errors: a raw-text pre-scan rejects structural nesting deeper than 128
+How the caps work: a raw-text pre-scan rejects structural nesting deeper than 128
 levels **before** the parse runs (the underlying parser is recursive, so a
 deeply nested document would otherwise overflow the stack, fatally on the
 fixed-stack `jennifer-tiny`). The pre-scan follows the backing parser's own
 tokenizer, so quotes, plain-scalar continuation lines and block scalars cannot
 hide nesting from it, and input that is not valid UTF-8 (which the parser might
 read as UTF-16) is refused. Nesting built through aliases is held to the
-same per-binary limit as `json` (1000 levels, 64 on `jennifer-tiny`). An
-input-byte cap (4 MiB on `jennifer`, 512 KiB on `jennifer-tiny`) rejects an oversized document before the backing
-parser materialises its whole node tree; and a node budget (shared with the
-other decoders) stops an alias bomb (anchors that each reference the previous
-one twice) from exhausting memory. Each of these caps is kind `"limit"`.
+same per-binary limit as `json`. The input-byte cap rejects an oversized
+document before the backing parser materialises its whole node tree, and the
+node budget (shared with the other decoders) stops an alias bomb (anchors that
+each reference the previous one twice) from exhausting memory.
 
 ### Errors
 
@@ -251,9 +250,9 @@ io.printf("%s", yaml.encodePretty($cfg));
 
 ## See also
 
-- [`json`](json.md) / [`toml`](toml.md) - the sibling config libraries `yaml`
+- [`json`](json.md) / [`toml`](toml.md): the sibling config libraries `yaml`
   mirrors name for name.
-- [`time`](time.md) - the `time.Time` `yaml.asDatetime` returns.
+- [`time`](time.md): the `time.Time` `yaml.asDatetime` returns.
 
 ## Academy talks
 

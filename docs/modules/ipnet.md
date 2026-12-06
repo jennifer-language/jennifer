@@ -137,28 +137,42 @@ def enum ipnet.Scope { Global, Private, Loopback, LinkLocal, Multicast, Unspecif
 
 so the `is*` predicates are thin wrappers over it, and you can `match` the whole
 set in one place. `Reserved` covers the special-purpose ranges that are neither a
-normal global address nor one of the named categories (documentation
-`192.0.2.0/24` / `2001:db8::/32`, shared CGNAT `100.64.0.0/10`, benchmarking,
-`240.0.0.0/4`, and other reserved blocks). A v4-mapped IPv6 address is folded to
-its v4 self first, so `::ffff:10.0.0.1` classifies as `Private`.
+normal global address nor one of the named categories:
+
+| Block | IPv4 | IPv6 |
+| ----- | ---- | ---- |
+| documentation | `192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24` | `2001:db8::/32`, `3fff::/20` |
+| benchmarking | `198.18.0.0/15` | `2001:2::/48` |
+| IETF protocol assignments | `192.0.0.0/24` | `2001::/23` (Teredo, ORCHID) |
+| shared CGNAT | `100.64.0.0/10` | |
+| other | `0.0.0.0/8`, `192.88.99.0/24`, `240.0.0.0/4` | `5f00::/16`, everything outside `2000::/3` not named above |
+
+The globally reachable blocks inside the IETF protocol assignments stay
+`Global`: `192.0.0.9`, `192.0.0.10`, `2001:1::1` to `2001:1::3`,
+`2001:3::/32`, `2001:4:112::/48`, `2001:20::/28` and `2001:30::/28`. A
+v4-mapped IPv6 address is folded to its v4 self first, so `::ffff:10.0.0.1`
+classifies as `Private`.
 
 ```jennifer
 match (ipnet.scope($client)) {
-    when Global { web.serve($client); }
-    when Private, Loopback, LinkLocal { web.serveInternal($client); }
-    else { web.reject($client); }
+    when ipnet.Scope.Global { io.printf("public\n"); }
+    when ipnet.Scope.Private, ipnet.Scope.Loopback, ipnet.Scope.LinkLocal {
+        io.printf("internal\n");
+    }
+    else { io.printf("rejected\n"); }
 }
 ```
 
-The classification follows the well-known special-purpose registries and is
-best-effort: `isGlobal` means "not one of the categories above", not a
+The classification follows the IANA IPv4 and IPv6 special-purpose address
+registries and is best-effort: `isGlobal` means "not one of the categories above", not a
 routing-table check.
 
 ## Errors
 
 Malformed input throws `Error{kind: "ipnet"}` (a bad octet, too few / many
 groups, multiple `::`, a bad hex digit, a missing `/prefix`, an out-of-range
-prefix, or an address overflow at `next` / `prev`). A block too large for `hosts` (more than 65536 addresses), `hostCount`
+prefix, or an address overflow at `next` / `prev`). A block too large for
+`hosts` (more than 65536 addresses), `hostCount`
 (beyond the `int` range) or `split` (more than 65536 subnets) throws the generic
 `Error{kind: "limit"}` instead.
 

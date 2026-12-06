@@ -90,7 +90,11 @@ io.printf("%s\n", encoding.toText("hex", msgpack.encode($rec)));
 | Nodes (objects) | 2,097,152 / 262,144 | `maxNodes` |
 
 A declared length or count is checked against the remaining input, and a
-count against the node budget, before anything is allocated. `decodeWith`
+count against the node budget, before anything is allocated. What a
+container reserves for its items comes from one budget of as many slots as
+the input has bytes, shared by every level: nested headers that each declare
+the rest of the input reserve it once, and the rest grow as their items are
+read. `decodeWith`
 lowers the caps as `json.decodeWith` does.
 
 ### Errors

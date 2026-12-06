@@ -6,7 +6,7 @@
 | -------------------- | -------------------------------------------------------- |
 | `+`                  | addition (`int`/`float`); also concatenation on `string` |
 | `-`, `*`             | subtraction, multiplication (`int`/`float`)              |
-| `/`                  | **true division - always returns `float`**               |
+| `/`                  | **true division; always returns `float`**               |
 | `//`                 | floor (integer) division; `int // int -> int`            |
 | `%`                  | modulo (`int` only); **floored**, matching `//`          |
 | unary `-`            | numeric negation (`int`/`float`)                         |
@@ -26,7 +26,7 @@ ints:
 5 / 2          # 2.5 (float)
 5 // 2         # 2   (int)
 5.0 / 2.0      # 2.5 (float)
-5.7 // 2.0     # 2.0 (float - floor of a float division)
+5.7 // 2.0     # 2.0 (float: floor of a float division)
 ```
 
 So `def x as int init 5 / 2;` is rejected (right side is float). Use
@@ -40,7 +40,7 @@ convention, not C/Go truncation toward zero.
 **Integer overflow errors.** Integer arithmetic whose result does not
 fit in a 64-bit int (`9223372036854775807 + 1`) is a positioned runtime
 error, not a silent wrap. A mixed `int`/`float` comparison is
-**exact** - the int is not promoted to a lossy float - so a 64-bit int
+**exact** (the int is not promoted to a lossy float), so a 64-bit int
 never spuriously compares equal to a nearby float.
 
 Line comments are `#`, which frees `//` for floor division and lets a
@@ -74,7 +74,7 @@ float (`3 + 0.5` -> `3.5`).
 
 ### Bitwise operators
 
-The bit operators take `int` operands only - float is rejected with a
+The bit operators take `int` operands only; a float is rejected with a
 positioned error. `>>` is an arithmetic shift: it fills from the left
 with the sign bit, so `-8 >> 1` is `-4`; there is no logical right
 shift. `<<` drops the bits it shifts out, the sign bit included, so
@@ -134,17 +134,17 @@ for (def b in $data) {
 }
 
 # for-each over a half-open range: 0..n yields 0, 1, ..., n-1.
-# No list is built - the range is iterated lazily.
+# No list is built: the range is iterated lazily.
 for (def i in 0..10) {
     io.printf("%d ", $i);
 }
 ```
 
-Conditions in `if`, `elseif`, `while`, and `for` **must be `bool`** - there
+Conditions in `if`, `elseif`, `while`, and `for` **must be `bool`**; there
 is no implicit truthiness. Use a comparison (`$x == 0`) to get a bool.
 For-each (`for (def x in $coll)`) takes no condition: it walks the whole
 collection (or range), a copy taken when the loop starts, so writes to the
-collection in the body do not change later iterations. A string is not a for-each source: say what to walk -
+collection in the body do not change later iterations. A string is not a for-each source: say what to walk,
 `strings.chars($s)` (code points) or `encoding.encode("utf-8", $s)`
 (bytes).
 
@@ -154,9 +154,9 @@ may never run:
 ```jennifer
 use io;
 func printer() { io.printf("ran "); return true; }
-if (true or printer()) { io.printf("a\n"); }    # prints "a" - printer() is skipped
-if (false and printer()) { io.printf("b\n"); }  # prints nothing - printer() is skipped
-if (true and printer()) { io.printf("c\n"); }   # prints "ran c" - printer() runs
+if (true or printer()) { io.printf("a\n"); }    # prints "a"; printer() is skipped
+if (false and printer()) { io.printf("b\n"); }  # prints nothing; printer() is skipped
+if (true and printer()) { io.printf("c\n"); }   # prints "ran c"; printer() runs
 ```
 
 Put the cheap or decisive test on the left, and don't rely on a side effect in a
@@ -191,7 +191,7 @@ def i as int;
 for ($i = 0; $i < 10; $i = $i + 1) {
     io.printf("%d\n", $i);
 }
-io.printf("%d\n", $i);   # ok - prints 10
+io.printf("%d\n", $i);   # ok: prints 10
 ```
 
 The loop-local form is the [recommended style](style-guide.md#loops); use
@@ -209,7 +209,7 @@ repeat {
     io.printf("n=%d\n", $n);
     $n = $n + 1;
 } until ($n >= 3);
-# prints n=0, n=1, n=2 - the body runs three times before until is true.
+# prints n=0, n=1, n=2: the body runs three times before until is true.
 ```
 
 The body runs unconditionally on entry, then `until (cond)` is checked
@@ -241,14 +241,14 @@ func dispatch(cmd as string) {
 ```
 
 - The **subject** is evaluated **once**, then compared to each `when` value by
-  the strict `==` operator (the same exact, type-strict rules - an `int` subject
-  never matches a `float` value). The **first** arm with a matching value runs;
+  the strict `==` operator (same kind, or exact across `int` / `float`: a subject
+  `1` matches `when 1.0` but never `when "1"`). The **first** arm with a matching value runs;
   the rest are skipped.
 - An arm lists **one or more values** (`when 2, 3, 4`), which is an *OR of
-  equality* - the arm runs if the subject equals any of them. The values are
+  equality*: the arm runs if the subject equals any of them. The values are
   evaluated left-to-right and **stop at the first match**, so a side-effecting
   value in a later position may not run.
-- Values are **any expression**, not just literals - `when MAX`, `when $limit`,
+- Values are **any expression**, not just literals: `when MAX`, `when $limit`,
   `when lo(), hi()`. A bare `when Name { ... }` reads `Name` as the value and the
   `{` as the arm block, so **parenthesize a composite-literal value**: a struct
   literal `when (Point{x: 1, y: 2}) { ... }` (required), and a map literal
@@ -273,13 +273,13 @@ func dispatch(cmd as string) {
 
 - `else` is the **optional** default and must come last. **No matching arm and
   no `else` is a well-defined no-op** (nothing runs), not an error.
-- `match` is a **statement, not an expression** - arms act, assign, or `return`,
+- `match` is a **statement, not an expression**: arms act, assign, or `return`,
   the same as `if`. Each arm's block is its own scope.
 
 `jennifer fmt` lays a `match` out as a flat list of arms, like a `switch` /
 `case`: the subject on the opening line, then each `when` (and the `else`)
-on its **own** line at the arm indent, its body on indented lines below. Arms do **not** cuddle the previous arm's `}` (unlike an
-`if`'s `} else {`), so you can scan the `when` column top to bottom. A long
+on its **own** line at the arm indent, its body on indented lines below. Arms
+do **not** cuddle the previous arm's `}` (unlike an `if`'s `} else {`), so you can scan the `when` column top to bottom. A long
 `when` value list wraps with each continuation value aligned under the first.
 
 `break;` exits the **innermost** enclosing loop:
@@ -340,8 +340,8 @@ func describe(s as Shape) {
 
 `when Circle(c)` binds the variant's payload into a fresh `$c` (a mini-struct
 with that variant's fields) for that arm only. A pattern `match` must be
-**exhaustive** - cover every variant or add an `else` - and a missing variant is
-a **compile-time error**, so adding a variant later flags every `match` you need
+**exhaustive** (cover every variant or add an `else`), and a missing variant is
+an **error before the program runs**, so adding a variant later flags every `match` you need
 to revisit. A `match` over an ordinary value like an `int` or `string` need
 not be exhaustive. `break` / `continue` in an arm still act on the
 enclosing loop, never the `match`.
@@ -391,9 +391,9 @@ and yields a value to the caller; `exit` ends the program.
 
 ## `try`, `catch`, `throw`
 
-Catchable errors. `throw EXPR;` signals an error from any reachable
-point; `try { body } catch (NAME) { handler }` runs the body and, if
-anything inside it throws (user code or a runtime failure like
+`throw EXPR;` raises a catchable error from any point;
+`try { body } catch (NAME) { handler }` runs the body and, if anything inside
+it throws (user code or a runtime failure like
 out-of-bounds), runs the handler with `NAME` bound to the thrown
 value:
 
@@ -427,8 +427,8 @@ def struct Error {
 
 User code throws an `Error{...}` to signal expected failure modes;
 catch sites dispatch on `$err.kind`. An `Error` literal may leave out its
-location (`file`, `line`, `col`) - the one struct whose literal need not name
-every field - and `throw` fills a missing location in with the throw site's, so a
+location (`file`, `line`, `col`), the one struct whose literal need not name
+every field, and `throw` fills a missing location in with the throw site's, so a
 caught error says where it was raised. `kind` and `message` stay required. A
 location given explicitly, and a caught error rethrown with `throw $err;`, keep
 their own.
@@ -453,7 +453,7 @@ try {
 }
 ```
 
-An error that carries more - an HTTP status, a vendor code - is a struct of
+An error that carries more (an HTTP status, a vendor code) is a struct of
 your own with `kind` and `message` string fields plus its data. Handlers
 dispatch on `kind` as for any error, and read the extra fields only under a
 kind the struct alone uses: `convert.typeOf` says `"struct"` for every
@@ -492,17 +492,17 @@ A bare `throw "boom";` works too (any value), but the handler cannot read `.kind
 
 ### What can be caught
 
-- **User-issued `throw EXPR;`** - the thrown value, copied into the catch
+- **User-issued `throw EXPR;`**: the thrown value, copied into the catch
   binding (value semantics).
-- **Runtime errors** - out-of-bounds reads / writes, missing map
+- **Runtime errors**: out-of-bounds reads / writes, missing map
   keys, type mismatches, division by zero, undefined names,
   bytes-element range violations, and the rest of the positioned
   runtime errors. The runtime wraps them into the canonical `Error`
   struct with `kind = "runtime"` (the sites below use a more specific
   kind) and the original file / line / col preserved.
-- **Timeouts** - a `net` read or write past its deadline, a `connect` past its
-  `timeoutMs`, a `task.waitTimeout` / `waitAnyTimeout` / `waitAllTimeout` that runs out - carry
-  `kind = "timeout"`. In `net`, a call on a closed socket (one closed before
+- **Timeouts**: a `net` read or write past its deadline, a `connect` past its
+  `timeoutMs`, or a `task.waitTimeout` / `waitAnyTimeout` / `waitAllTimeout` that
+  runs out carries `kind = "timeout"`. In `net`, a call on a closed socket (one closed before
   the call, or under a call blocked on it) carries `kind = "closed"`, so a poll
   loop can tell "nothing arrived yet" and "we closed it" from a broken socket
   (`"net"`).
@@ -526,7 +526,7 @@ A bare `throw "boom";` works too (any value), but the handler cannot read `.kind
   counts the value copies made into recursive frames, not every allocation, so
   a single huge value or a non-recursive loop that grows one is still bounded
   only by the host's own memory. The fix for a tripped recursion is the one the
-  error names - pass the big value as a read-only parameter (which is borrowed,
+  error names: pass the big value as a read-only parameter (which is borrowed,
   not copied) or index it in place, rather than binding a fresh copy per frame.
 
 ### Error kinds
@@ -539,12 +539,13 @@ same situation, so a handler can treat it the same way whatever raised it.
 | Kind | Raised for | Raised by |
 |---|---|---|
 | `"runtime"` | a fault in the program: an index out of range, a missing map key, a type mismatch, division by zero, a bad argument to a library function | the interpreter and the Go libraries |
-| `"value"` | an invalid input value, such as a malformed semver, JWT or colour name | `jwt`, `semver`, `feed`, `markdown`, `screen`, `ansi`, `validate`; most modules use their own kind for this instead |
-| `"limit"` | a size, count or depth cap was reached: the input may be valid, just too big for the cap | the call-depth and recursion guards, `archive`, `net.readAll`, the document decoders' nesting and node caps (`json`, `toml`, `yaml`, `xml`, `asn1`, and their `set` / `insert`), and the bundled modules' receive caps (`http`, `imap`, `pop`, `redis`, `ldap`, `mqtt`, `websocket`, `zmq`, `transport`) and processing budgets (`font`, `html`, `pdf`, `tengine`, the `snmp` / `webdav` walks) |
+| `"value"` | an invalid input value, such as a malformed semver, JWT or colour name | `jwt`, `semver`, `markdown`, `screen`, `ansi`, `validate`, `rest`; most modules use their own kind for this instead |
+| `"limit"` | a size, count or depth cap was reached: the input may be valid, just too big for the cap | the call-depth and recursion guards, `archive`, `net.readAll`, the document decoders' nesting and node caps (`json`, `toml`, `yaml`, `xml`, `asn1`, `cbor`, `msgpack`, and their `set` / `insert`), the `protobuf` field budget, and the bundled modules' receive caps (`http`, `imap`, `pop`, `redis`, `ldap`, `mqtt`, `websocket`, `zmq`, `transport`) and processing budgets (`font`, `html`, `pdf`, `tengine`, the `snmp` / `webdav` walks) |
 | `"timeout"` | a deadline passed | `net` reads, writes and `connect`, the `sql` query deadline, `serial` deadlines, `i2c` bus timeouts, `task.waitTimeout` / `waitAnyTimeout` / `waitAllTimeout`, `channel.recvTimeout` / `selectTimeout`, `os.waitTimeout` / `waitBytesTimeout`, `term.readByteTimeout` |
 | `"closed"` | the connection or handle is closed: closed before the call, under a blocked call, or by the peer mid-read (`net.readN`, a reply `http` got only part of) | `net`, `serial`, `http`, and the protocol modules over `net` (`amqp`, `imap`, `mqtt`, `pop`, `redis`, `websocket`); `term.readByte` / `readByteTimeout` at the end of input |
 | `"net"` | the network failed: a connection refused, reset or unreachable, a name that does not resolve, a TLS handshake or certificate that fails, or a peer that closed before any byte of its reply. Always a `net.NetError` (below) | `net`, `sql`, and every module over `net` (`http`, `smtp`, `redis`, ...), which pass it on |
 | `"cancelled"` | the task running the code was cancelled (`task.cancel`); the message is `task cancelled` | the loop checkpoint in a spawned body and every blocking builtin |
+| `"result"` | a function value called through a `func(...) as T` binding returned another type (a fault in the callback, not in the caller) | the call through the typed binding |
 
 A built-in library raises its own kind for **input data** it read and found
 bad, data the program did not write itself: a handler tells "the input was
@@ -557,17 +558,20 @@ plain `Error`; the library pages list them under "Errors".
 |---|---|
 | `"json"`, `"xml"`, `"toml"`, `"yaml"` | a malformed document in `decode` (`yaml.decodeAll` too) |
 | `"asn1"` | malformed DER / BER in `asn1.decode`, malformed content in an `asn1` accessor |
+| `"cbor"`, `"msgpack"` | malformed input in `cbor.decode` / `msgpack.decode` (an unsupported tag or extension type, a duplicate map key, an integer outside int64 too); an integer an `asFloat` cannot return exactly. Always a `cbor.CborError` / `msgpack.MsgpackError{kind, message, offset}` |
+| `"protobuf"` | malformed wire data in `protobuf.decode` / `readVarint` / `readDelimited`, malformed content a typed reader reads (not UTF-8, a bool other than 0 / 1, a bad packed payload). Always a `protobuf.ProtobufError{kind, message, offset}` |
 | `"encoding"` | bad text in `encoding.fromText`, undecodable bytes in `decode` / `lenRunes`, a malformed form, cookie or multipart body |
 | `"compress"`, `"archive"`, `"images"` | a corrupt stream, archive or image (an unsafe member name in `archive.unpack` too) |
 | `"crypto"` | a ciphertext, sealed box or wrapped key that fails (one message for every cause), a malformed PEM key or JWK, a malformed stored password hash |
 | `"time"`, `"uuid"`, `"decimal"`, `"convert"` | a string that does not parse (`time.parse` / `fromIso`, `uuid.parse`, `decimal.from`, `convert.toInt` / `toFloat` / `toBool`) |
 | `"kv"` | a damaged store file in `kv.openFile` |
+| `"plugin"` | a module `plugin.load` cannot load: missing, unreadable, refused by its requirement header, a parse error, an import cycle, or a fault in its constant initialisers |
 | `"fs"`, `"io"`, `"os"` | invalid UTF-8 read as text from a file, stdin or a child process's output (`"fs"` also for a refused secret file) |
 | `"sql"` | a column `sql.asString` / `asFloat` / `asBool` cannot return (not UTF-8, NaN or infinite, an integer other than 0 / 1); also every error a database server reports. Always a `sql.SqlError{kind, message, code, sqlState}` |
 
 A generic kind is a plain `Error`, except `"net"`. A module's own kind may
-carry a struct with more fields - `rest.HttpError`, `smtp.SmtpError` and the
-others listed above - and is never one of the generic kinds, so a `"limit"`
+carry a struct with more fields (`rest.HttpError`, `smtp.SmtpError` and the
+others listed above) and is never one of the generic kinds, so a `"limit"`
 from `imap` is an `Error`, not an `ImapError`. Match the kind, not the
 message: messages are for people and may be reworded.
 
@@ -605,10 +609,10 @@ func load(url as string) {
 
 ### What can NOT be caught
 
-- **`exit` / `exit EXPR;`** - `try { exit 1; } catch (e) { ... }` lets the
+- **`exit` / `exit EXPR;`**: `try { exit 1; } catch (e) { ... }` lets the
   exit through; the catch block does not run.
-- **`return` / `break` / `continue`** - control flow, not errors. `try { break; } catch (e) { ... }` breaks the enclosing
-  loop; the handler does not run.
+- **`return` / `break` / `continue`**: control flow, not errors.
+  `try { break; } catch (e) { ... }` breaks the enclosing loop; the handler does not run.
 
 ### Re-throwing
 
@@ -623,9 +627,9 @@ without `finally`'s traps.
 ## `defer` (deterministic cleanup)
 
 `defer CALL(args);` schedules a single call to run when the **enclosing block**
-exits - on **every** exit path: normal fall-through, `return`, `break`,
-`continue`, a `throw` that unwinds through it, and `exit`. It keeps acquiring
-a resource and releasing it next to each other:
+exits, on **every** exit path: normal fall-through, `return`, `break`,
+`continue`, a `throw` that unwinds through it, and `exit`. It keeps the code that
+acquires a resource next to the code that releases it:
 
 ```jennifer
 use fs;
@@ -642,7 +646,7 @@ func dumpFirst(path as string) {
 
 Rules:
 
-- **The deferred thing must be a call** - a function call (`defer cleanup();`) or a
+- **The deferred thing must be a call**: a function call (`defer cleanup();`) or a
   namespaced / module call (`defer fs.close($f);`). A non-call
   (`defer 1 + 2;`) is a parse error. Because it is a single call, not a block,
   there is no way to smuggle a `return` or `throw` into the cleanup.
@@ -676,23 +680,23 @@ Rules:
   function's defers run when that function returns, not in its caller.
 - A deferred call that **throws** propagates and is catchable; if the block was
   already unwinding an error, the deferred error supersedes it. An `exit` is
-  never superseded - defers still run, but the exit code stands.
+  never superseded: defers still run, but the exit code stands.
 
 For durability specifically (flushing to disk), `defer` the `close` but call
-`fs.sync` explicitly and check it - see [fs](../libraries/fs.md); a durability
+`fs.sync` explicitly and check it (see [fs](../libraries/fs.md)); a durability
 failure should surface before you tell the user "done", not from a deferred call
 running on the way out.
 
 ## `errdefer` (undo on error only)
 
 `errdefer CALL(args);` is `defer`'s error-path sibling: same single-call form,
-same argument snapshot at the `errdefer` line, same LIFO stack - but the call
+same argument snapshot at the `errdefer` line, same LIFO stack, but the call
 runs **only when the enclosing block exits with a propagating error** (a `throw`
 or a runtime error). On fall-through, `return`, `break`, `continue`, and `exit`
 it is skipped.
 
 Reach for it when success must **keep** the resource and only failure should
-release it - the classic connect-then-handshake, where a plain `defer` would
+release it: the classic connect-then-handshake, where a plain `defer` would
 close the very connection you mean to hand to the caller:
 
 ```jennifer
@@ -710,27 +714,27 @@ Rules beyond `defer`'s:
   last-registered-first pass; on an error exit both kinds fire, on a normal exit
   the `errdefer` entries are skipped.
 - **A failing defer arms the errdefers.** If a plain deferred call throws during
-  teardown, the block is now exiting with an error - `errdefer` entries later in
+  teardown, the block is now exiting with an error, so `errdefer` entries later in
   the teardown (registered earlier) do run.
 - **`exit` is not an error.** A deliberate `exit` runs plain defers but skips
   errdefers, and the exit code stands.
 - **Keep the undo call unlikely to throw.** An errdefer only ever runs while an
   error is already propagating, and if the undo call *itself* throws, its error
-  supersedes the original (the same rule as `defer`) - the catch handler then
+  supersedes the original (the same rule as `defer`): the catch handler then
   sees the cleanup failure, not the root cause. A close on a handle you own is
   fine; anything that can plausibly fail belongs in explicit error handling.
-- **Block-scoped, like `defer` - and unlike Zig.** An `errdefer` registered
+- **Block-scoped, like `defer` and unlike Zig.** An `errdefer` registered
   inside an `if` (or any inner block) is resolved when *that block* exits: leave
   the `if` normally and the errdefer is gone, even if the function throws two
   lines later. Register the errdefer in the same block that should own the
-  undo - for the connect pattern, the function body, right after the acquire:
+  undo: for the connect pattern, the function body, right after the acquire:
 
   ```jennifer
   func open(addr as string, useTls as bool) {
       def c as net.Conn init net.connect($addr);
       errdefer net.close($c);        # function-body scope: armed until return
       if ($useTls) {
-          $c = net.startTLS($c);     # NOT here - this block exits right away
+          $c = net.startTLS($c);     # NOT here: this block exits right away
       }
       handshake($c);
       return Session{conn: $c};
@@ -738,7 +742,7 @@ Rules beyond `defer`'s:
   ```
 
 In the REPL, each input is its own frame (as with `defer`): an input that errors
-runs its errdefers, an input that succeeds discards them - they do not carry
+runs its errdefers, an input that succeeds discards them; they do not carry
 over to later inputs.
 
 If cleanup must happen on *every* path (a temp file, a one-shot request's

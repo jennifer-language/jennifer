@@ -5,11 +5,9 @@ Import with `import "totp.j" as totp;`. Generate and verify **TOTP** codes
 [RFC 4226](https://www.rfc-editor.org/rfc/rfc4226) HOTP) - the six-digit
 two-factor codes an authenticator app shows. Both sides share a **secret** (a
 base32 string) and, from the current time, compute the same short numeric code
-independently. Pure `.j`; runs on **both** binaries.
-
-Built on `hash.hmac` (HMAC-SHA1 by default; SHA-256 / SHA-512 optional),
-`encoding` (base32 secrets), and `time` (the 30-second step); the
-dynamic-truncation step uses `bytes` + bitwise operators.
+independently. Pure Jennifer over `hash.hmac` (HMAC-SHA1 by default, SHA-256 /
+SHA-512 optional), `encoding` (base32 secrets) and `time`, so it runs on either
+binary.
 
 ```jennifer
 import "totp.j" as totp;

@@ -37,9 +37,6 @@ bloom.Filter { bits as bytes, size as int, hashes as int }
 | `bloom.union(a, b)` | `Filter` | `a` with the members of `b` added (same `size` and `hashes` required) |
 | `bloom.merge(a, b)` | `Filter` | alias for `bloom.union` |
 
-`$f = bloom.add($f, x)` on a local updates the bit array in place; any other
-use copies the filter first, as value semantics require.
-
 The `hashes` bit positions per item come from **double-hashing one SHA-256
 digest**: `pos_i = (h1 + i*h2) mod size`, where `h1` / `h2` are the first two
 32-bit words of the digest (`h2` reduced mod `size`, and 1 when that is 0), so
@@ -68,8 +65,13 @@ yields a `size = 9586`, `hashes = 7` filter.
 big-endian `size`, a 4-byte big-endian `hashes`, then the raw bit array), and
 `bloom.deserialize` reverses it to a byte-identical filter, so a filter can
 be written to disk (`fs`) or sent over the wire and rebuilt later. A blob whose
-header is out of range (size 0, a hash count outside 1-255) or whose length does
-not match its size is an error.
+header is out of range (size 0 or above 2^29, a hash count outside 1-255), whose length does
+not match its size, or with a padding bit past `size` set in its last byte is an
+error.
+
+A size or hash count below 1, a bad `fpr` and a malformed blob throw
+`Error{kind: "bloom"}`; a size above 2^29 or a hash count above 255 (from `new`,
+`optimal` or a blob's header) is a reached cap and throws `Error{kind: "limit"}`.
 
 `bloom.union` (alias `bloom.merge`) bitwise-ORs two filters of the **same `size`
 and `hashes`**: an item present in either input is present in

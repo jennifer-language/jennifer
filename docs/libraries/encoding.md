@@ -2,14 +2,14 @@
 
 Enable with `use encoding;`. Four groups of functions:
 
-1. **Introspection** - rune count vs byte count, and an ASCII test.
-2. **Binary-to-text** (`toText` / `fromText`) - hex, base64,
+1. **Introspection**: rune count vs byte count, and an ASCII test.
+2. **Binary-to-text** (`toText` / `fromText`): hex, base64,
    quoted-printable, and URI percent / form encoding, `bytes` to a printable
    `string` and back.
-3. **Character codecs** (`encode` / `decode`) - a Jennifer `string` to and
+3. **Character codecs** (`encode` / `decode`): a Jennifer `string` to and
    from bytes in a named encoding: UTF-8, UTF-16, UTF-32, and the
    single-byte legacy ones (ISO-8859-*, Windows-*, EBCDIC).
-4. **Request parsers** (`parseForm` / `parseCookies` / `parseMultipart`) -
+4. **Request parsers** (`parseForm` / `parseCookies` / `parseMultipart`):
    form bodies, query strings, a Cookie header and multipart/form-data, with
    bounded memory.
 
@@ -37,9 +37,9 @@ io.printf("%s\n", encoding.toText("hex", encoding.encode("iso-8859-1", "café"))
 
 ## Binary-to-text: `toText` / `fromText`
 
-One verb pair, the encoding named by a string. Reversible representation:
-these grow or reshape the bytes without reducing information (for that, see
-[`compress`](compress.md)).
+One function pair, the format named by a string. These change how bytes are
+represented, never how many bits of information they carry (to shrink data,
+see [`compress`](compress.md)).
 
 | Call                        | Returns  | Notes                                    |
 | --------------------------- | -------- | ---------------------------------------- |
@@ -99,8 +99,6 @@ the codec-table shape shared with the rest of this library and with
 [`hash`](hash.md) and [`crc`](crc.md).
 
 ## Character codecs: `encode` / `decode`
-
-Convert a Jennifer `string` to and from bytes in a named encoding.
 
 | Call                        | Returns          | Notes                                                       |
 | --------------------------- | ---------------- | ----------------------------------------------------------- |
@@ -173,7 +171,7 @@ error on decode; runes with no byte are a positioned error on encode.
 | ---------------- | --------------------------------------------------- |
 | `"windows-1250"` | Central European.                                   |
 | `"windows-1251"` | Cyrillic.                                           |
-| `"windows-1252"` | Western European - Latin-1 plus the `0x80..0x9F` "smart quotes" set (incl. the euro sign). Five positions (`0x81 0x8D 0x8F 0x90 0x9D`) are undefined. |
+| `"windows-1252"` | Western European: Latin-1 plus the `0x80..0x9F` "smart quotes" set (incl. the euro sign). Five positions (`0x81 0x8D 0x8F 0x90 0x9D`) are undefined. |
 | `"windows-1253"` | Greek.                                              |
 | `"windows-1254"` | Turkish.                                            |
 | `"windows-1255"` | Hebrew.                                             |
@@ -298,8 +296,8 @@ split on rune boundaries, since a UTF-8 character can span several bytes.)
 
 ## See also
 
-- [compress.md](compress.md) - size reduction (distinct from representation).
-- [hash.md](hash.md), [crc.md](crc.md) - digests whose output you'll often
+- [compress.md](compress.md): size reduction (distinct from representation).
+- [hash.md](hash.md), [crc.md](crc.md): digests, often shown with
   `encoding.toText("hex", $digest)`.
 
 ## Academy talks

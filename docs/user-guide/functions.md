@@ -22,8 +22,29 @@ the wrong kind, is a positioned error.
 
 **Return values** use `return EXPR;` to return a value or `return;` to return
 `null`. A body that runs to the end without `return` also yields `null`.
-Functions declare no return type; the type check at the use site (e.g.
-`def x as int init myFunction();`) enforces the value's kind.
+
+A function may declare the type it returns, written like any other type:
+
+```jennifer
+func parse(s as string) as list of string {
+    return strings.split($s, ",");
+}
+
+func log(msg as string) as null {   # returns nothing
+    io.printf("%s\n", $msg);
+}
+```
+
+| Declared | Checked |
+|---|---|
+| `as T` | every `return` with the check a `def x as T` does, and falling off the end (`null`) too. The error names the function, the declared and the actual type, at the `return`. |
+| `as null` | a `return EXPR;` is a parse error; `return;` and falling off the end are fine. |
+| nothing | nothing in the function; the use site (`def x as int init f();`) checks the value. |
+
+The return type is optional. `jennifer lint` uses it: L111 compares a call's
+declared result with the variable it is stored in, L118 reports an exported
+module function without one, and L119 a `@return {type}` tag that disagrees
+with it.
 
 Functions are **hoisted**: all `func NAME() { ... }` declarations are collected
 before any top-level statement runs, so a function can be called from anywhere
@@ -64,3 +85,23 @@ then `$f(args)`. Library and module functions too: `lists.map($xs,
 math.sqrt)`, `def v as func init semver.isValid;`. The higher-order `lists`
 helpers (`lists.map` / `filter` / `reduce` / ...) take one. See
 [Function values](types-and-values.md#function-values) for the rules.
+
+A `func` type may carry a **signature**: `func(string, int) as bool`. A
+value bound to a parameter, variable or field of that type is checked each
+time it is called through it: the arguments against the parameter types, and
+the result against the declared one. A result of another type throws kind
+`"result"`, so a module tells a callback that returned the wrong thing from a
+fault inside it:
+
+```jennifer
+func keep(xs as list of string, guard as func(string) as bool) {
+    def out as list of string init [];
+    for (def x in $xs) {
+        if ($guard($x)) { $out[] = $x; }
+    }
+    return $out;
+}
+```
+
+`func(string)` without `as` checks the arguments only. A plain `func` accepts
+any function.

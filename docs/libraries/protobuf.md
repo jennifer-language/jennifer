@@ -18,13 +18,13 @@ use protobuf;
 def wire as bytes init protobuf.encode([
     protobuf.stringField(1, "t1"),
     protobuf.sintField(2, -3),
-    protobuf.packedField(3, "double", [20.5, 21.0])
+    protobuf.packedField("double", 3, [20.5, 21.0])
 ]);
 
 def msg as list of protobuf.Field init protobuf.decode($wire);
 def sensor as string init protobuf.asString(protobuf.first($msg, 1));
 io.printf("%s %d\n", $sensor, protobuf.asSint(protobuf.first($msg, 2))); # t1 -3
-io.printf("%v\n", protobuf.asPacked(protobuf.first($msg, 3), "double")); # [20.5, 21.0]
+io.printf("%v\n", protobuf.asPacked("double", protobuf.first($msg, 3))); # [20.5, 21.0]
 ```
 
 ## Fields
@@ -52,6 +52,7 @@ call. A field that occurs more than once where the schema has one value
 | Call | Returns | Notes |
 | --- | --- | --- |
 | `protobuf.decode(b)` | `list of protobuf.Field` | One message level, in wire order. |
+| `protobuf.decodeWith(b, protobuf.DecodeOptions{maxFields})` | `list of protobuf.Field` | `decode` under a lower field budget (below). |
 | `protobuf.encode(fields)` | `bytes` | Writes the fields in order (minimal varints). |
 | `protobuf.find(fields, n)` | `list of protobuf.Field` | Every occurrence of field `n`, in order; `[]` if none. |
 | `protobuf.first(fields, n)` | `protobuf.Field` | The first occurrence; `"runtime"` error if none (`find` + `len` for an optional field). |
@@ -60,7 +61,7 @@ call. A field that occurs more than once where the schema has one value
 | `protobuf.asBool(f)` | `bool` | A varint of `0` or `1`; any other value is kind `"protobuf"`. |
 | `protobuf.asFloat(f)` / `asDouble(f)` | `float` | A fixed32 as `float`, a fixed64 as `double`; NaN or infinity is an error (Jennifer has neither). |
 | `protobuf.asString(f)` | `string` | A `"bytes"` field holding valid UTF-8. |
-| `protobuf.asPacked(f, kind)` | `list of int` / `float` / `bool` | A packed repeated scalar. A field of the scalar's own wire type (the unpacked form) reads as a one-element list, so `find` + `asPacked` reads either encoding. |
+| `protobuf.asPacked(kind, f)` | `list of int` / `float` / `bool` | A packed repeated scalar. A field of the scalar's own wire type (the unpacked form) reads as a one-element list, so `find` + `asPacked` reads either encoding. |
 | `protobuf.varintField(n, v)` | `protobuf.Field` | `int32 int64 uint32 uint64 enum`: `v` as is (negative: 10 bytes). |
 | `protobuf.sintField(n, v)` | `protobuf.Field` | `sint32` / `sint64` (zigzag). |
 | `protobuf.fixed32Field(n, v)` | `protobuf.Field` | `fixed32` (0 to 2^32 - 1) or `sfixed32` (from -2^31). |
@@ -69,7 +70,7 @@ call. A field that occurs more than once where the schema has one value
 | `protobuf.boolField(n, b)` | `protobuf.Field` | Varint `0` / `1`. |
 | `protobuf.stringField(n, s)` / `bytesField(n, b)` | `protobuf.Field` | Length-delimited. |
 | `protobuf.messageField(n, fields)` | `protobuf.Field` | A nested message: `encode(fields)` as the payload. |
-| `protobuf.packedField(n, kind, values)` | `protobuf.Field` | A packed repeated scalar from a `list of int` / `float` / `bool`, each value range-checked for `kind`. |
+| `protobuf.packedField(kind, n, values)` | `protobuf.Field` | A packed repeated scalar from a `list of int` / `float` / `bool`, each value range-checked for `kind`. |
 | `protobuf.varintBytes(v)` | `bytes` | `v`'s 64 bits as a varint. |
 | `protobuf.readVarint(b, offset)` | `protobuf.VarintRead{value, next}` | The varint at `offset` and the offset after it. |
 | `protobuf.delimited(message)` | `bytes` | `message` prefixed with its varint length. |
@@ -109,7 +110,21 @@ bits.
 
 | Limit | Default binary | `jennifer-tiny` | Error kind |
 | --- | --- | --- | --- |
-| Fields one `decode` returns (values one `asPacked` returns) | 2,097,152 | 262,144 | `"limit"` |
+| Fields one `decode` returns | 1,048,576 | 131,072 | `"limit"` |
+| Values one `asPacked` returns | 2,097,152 | 262,144 | `"limit"` |
+
+Both come from the decode node budget the json, xml and toml decoders share
+(2,097,152 nodes; 262,144 on `jennifer-tiny`). A `Field` costs two nodes,
+since it takes about twice a node's memory; a packed value costs one. `decode`
+checks the whole input and counts its fields before it builds anything, so an
+input over the cap is refused without allocating the list.
+
+`decodeWith(b, protobuf.DecodeOptions{maxFields})` lowers the field budget
+for one call, as json's and cbor's `decodeWith` lower theirs: `0` keeps the
+default, a value above it or a negative one is a `"runtime"` error, reaching
+it throws `"limit"`. `decode(b)` is `decodeWith` with zero options. The
+`asPacked` cap has no option: every value takes at least one byte of the
+field's `data`, so `len($f.data)` bounds the count before the call.
 
 Nesting is the caller's: each `decode` is one level, so there is no depth to
 bound. The input size bounds the rest of the work.
@@ -133,8 +148,8 @@ try {
 
 | Kind | Raised for |
 |---|---|
-| `"protobuf"` | malformed wire data in `decode`, `readVarint`, `readDelimited` (above); a `"bytes"` field that is not UTF-8 (`asString`); a bool other than 0 / 1 (`asBool`, `asPacked`); a malformed packed payload or a value outside its 32-bit kind (`asPacked`) |
-| `"limit"` | the field budget (above) |
+| `"protobuf"` | malformed wire data in `decode` / `decodeWith`, `readVarint`, `readDelimited` (above); a `"bytes"` field that is not UTF-8 (`asString`); a bool other than 0 / 1 (`asBool`, `asPacked`); a malformed packed payload or a value outside its 32-bit kind (`asPacked`) |
+| `"limit"` | the field budget or a lower `maxFields` (above); the `asPacked` value cap |
 | `"runtime"` | misuse: a wrong argument, a field number or value out of range for a maker, an invalid `Field` given to `encode` or a reader; a reader on a field of another wire type; `first` with no such field; a well-formed value Jennifer cannot hold (a `uint64` / `fixed64` of 2^63 or more, a NaN or infinite float) |
 
 ## Scope

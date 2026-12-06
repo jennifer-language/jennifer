@@ -47,8 +47,9 @@ comment, a bare `]]>` in text, an XML declaration anywhere but the very start
 (a byte-order mark may precede it) or one without a valid `version` (then
 `encoding`, `standalone`, in that order), a second `DOCTYPE` or one without a
 name, and input that is not valid UTF-8 are all errors. A path index is digits
-without sign or leading zero (`a[2]`), and an index on `*` is refused. Line ends in text and CDATA are normalized as XML requires (CR LF and
-a lone CR become LF); a CR written as `&#13;` is kept, and `encode` writes a
+without sign or leading zero (`a[2]`), and an index on `*` is refused. Line
+ends in text and CDATA are normalized as XML requires (CR LF and a lone CR
+become LF); a CR written as `&#13;` is kept, and `encode` writes a
 CR in text back that way. The `encoding` named in the declaration is not
 consulted: the text is already a decoded string.
 
@@ -92,8 +93,8 @@ the node (a leading `/` is optional; `""` addresses the node itself):
 | `*:local`  | every element child with that local name, in any namespace (or none). |
 
 Without a prefix map a `name` step matches the tag **as written**, prefix
-included. With one, it matches by namespace instead - see
-[Namespaces](#namespaces).
+included. With one, it matches by namespace instead (see
+[Namespaces](#namespaces)).
 
 `xml.findAll($root, "book")` returns all `book` children;
 `xml.get($root, "book[2]/title")` drills to the second book's title.
@@ -130,6 +131,69 @@ $note = xml.setText($note, "hi & bye");
 def page as xml.Value init xml.append(xml.element("page"), $note);
 # <page><note type="info">hi &amp; bye</note></page>
 ```
+
+## Streaming
+
+`decode` holds the whole tree at once. For a large document, a **reader**
+pulls it one event at a time, holding only the input and the open elements
+(O(depth)), with the same rules, names, namespaces, text and errors as
+`decode`.
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `xml.reader(src)` | `xml.Reader` | A reader over a `string` or `bytes` document (bytes are copied once). Checks UTF-8 and the characters XML allows up front. |
+| `xml.readerWith(src, o)` | `xml.Reader` | Same, with an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` as `decodeWith` takes it: lower caps for the stream, and `namespaces` in scope at the root. `reader(src)` is `readerWith` with zero options. |
+| `xml.next(r)` | `xml.Event` | The next event: `"start"`, `"text"`, `"end"`, then `"eof"` on every later call. |
+| `xml.nextElement(r, name [, ns])` | `xml.Event` | Skips to the next element matching `name` at any depth and reads it whole: kind `"element"`, `node` the element's sub-tree; or `"eof"`. `name` is one path step: `name`, `*:local` (any namespace) or `*`; with a prefix map it matches by namespace, as in [Namespaces](#namespaces). |
+| `xml.close(r)` | `null` | Drops the reader's input early. Optional: an unclosed reader is freed by the garbage collector. A second close does nothing; any other call on a closed reader throws kind `"closed"`. |
+
+`xml.Event` has `kind`, `tag` (start, end, element), `text` (text), `depth`
+(the root element is 1, its children and text 2) and `node`: on `"start"` the
+element with its attributes and no children, on `"element"` the whole
+element, so `xml.attr` / `xml.attrs` / `xml.localName` / `xml.namespace`
+read it. Text, CDATA and the whitespace between elements come as `"text"`
+events, split where `decode` splits them (at a comment or CDATA section);
+comments and processing instructions are skipped. A self-closing tag gives
+a start and an end event.
+
+```jennifer
+use io;
+use xml;
+
+def gpx as string init "<gpx xmlns=\"http://www.topografix.com/GPX/1/1\"><trk><trkseg>" +
+    "<trkpt lat=\"47.1\" lon=\"11.4\"><ele>612</ele></trkpt>" +
+    "<trkpt lat=\"47.2\" lon=\"11.5\"><ele>640</ele></trkpt></trkseg></trk></gpx>";
+def r as xml.Reader init xml.reader($gpx);
+while (true) {
+    def ev as xml.Event init xml.nextElement($r, "*:trkpt");
+    if ($ev.kind == "eof") {
+        break;
+    }
+    def p as xml.Value init $ev.node;
+    def ele as string init xml.text(xml.get($p, "*:ele"));
+    io.printf("%s %s %s\n", xml.attr($p, "lat"), xml.attr($p, "lon"), $ele);
+}
+xml.close($r);
+# 47.1 11.4 612
+# 47.2 11.5 640
+```
+
+Errors surface where the stream reaches them: events before a malformed
+part are delivered, then `next` throws kind `"xml"` with line and column,
+and again on every later call. The depth cap applies as in `decode`; the
+node cap applies per element's attributes and per `nextElement` sub-tree,
+not to the whole stream; `readerWith` lowers both. A reader that reaches
+`"eof"` or an error drops its input at once.
+
+An `xml.Reader` is an opaque value holding the parser state; it holds no
+operating-system resource, so there is no cap on live readers. It is a
+cursor: copies of it share one position, and `next` on any copy advances
+all. Calls on one reader from several tasks are serialised, each event
+handed out once.
+
+A 10 MB GPX file (100,000 track points) read with `decode` and `findAll`
+peaks at about 145 MB resident; with `nextElement` at about 43 MB (the
+interpreter and the 10 MB input with its copy).
 
 ## Namespaces
 
@@ -201,8 +265,9 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
   `jennifer-tiny`) raises a catchable error. `xml.append` applies the same cap
   to the expanded tree, a sub-tree appended several times counted at each
   place.
-- **Lower caps per call.** `xml.decodeWith`'s `maxDepth` (element nesting)
-  and `maxNodes` lower the two decode caps, as `json.decodeWith` does: 0
+- **Lower caps per call.** `xml.decodeWith`'s and `xml.readerWith`'s
+  `maxDepth` (element nesting) and `maxNodes` lower the two decode caps, as
+  `json.decodeWith` does: 0
   keeps the default; a value above it, or a negative one, is a `"runtime"`
   error naming the allowed range.
 - **Memory**: a decoded `xml.Value` is a compact element tree (name, ordered
@@ -210,8 +275,8 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
   entity to decode, share the input string. A document takes from about its
   text size (text-heavy markup) up to roughly 15 times it (many small
   elements) in memory; each element and attribute also holds its namespace
-  URI (a slice of the input as well). Copies of a handle, and the sub-trees `get` / `findAll` / `children` hand out, share the tree
-  instead of copying it. A sub-tree handle therefore keeps the whole document's
+  URI (a slice of the input as well). Copies of a handle, and the sub-trees
+  `get` / `findAll` / `children` hand out, share the tree instead of copying it. A sub-tree handle therefore keeps the whole document's
   text in memory, while `tag` / `text` / `attr` / `attrs` return copies: to keep
   a few values of a large document, read them out instead of holding a node.
 
@@ -219,18 +284,19 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
 
 | Kind | Raised for |
 |---|---|
-| `"xml"` | malformed text in `decode` / `decodeWith`, with line and column: a syntax error, a mismatched or unclosed tag, a duplicate attribute, an unknown entity, an undeclared prefix, a character XML 1.0 does not allow, invalid UTF-8 |
+| `"xml"` | malformed text in `decode` / `decodeWith` / a reader, with line and column: a syntax error, a mismatched or unclosed tag, a duplicate attribute, an unknown entity, an undeclared prefix, a character XML 1.0 does not allow, invalid UTF-8 |
 | `"limit"` | a reached cap (above) |
+| `"closed"` | a closed `xml.Reader` |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, a bad `namespaces` map, a name or text the program builds that XML does not allow, a malformed path, `attr` / `get` / `lookupPrefix` finding nothing |
 
 ## See also
 
-- [json.md](json.md) / [toml.md](toml.md) - the sibling opaque-handle
+- [json.md](json.md) / [toml.md](toml.md): the sibling opaque-handle
   formats. The shape is alike (an opaque value read by path, non-mutating
   writes), but the paths differ: xml's follow XPath (`name[k]` is 1-based, a
   path is required, and `append` takes a parent, not a pointer), while json,
   toml and yaml use JSON Pointer (0-based).
-- [cheatsheet.md](cheatsheet.md) - every builtin at a glance.
+- [cheatsheet.md](cheatsheet.md): every builtin at a glance.
 
 ## Academy talks
 

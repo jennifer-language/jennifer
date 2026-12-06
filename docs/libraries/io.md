@@ -1,8 +1,8 @@
 # `io` - input/output
 
 Enable with `use io;`. Formatted output with `printf` (stdout), `eprintf`
-(stderr) and `sprintf` (to a string), which share a Go-style format-string
-mini-language; and stdin input: `readLine` / `readLines` / `eof` for lines,
+(stderr) and `sprintf` (to a string), which share one format-string
+language; and stdin input: `readLine` / `readLines` / `eof` for lines,
 `readBytes` / `readChars` for binary and fixed-size reads.
 
 ## `printf`
@@ -44,8 +44,7 @@ io.eprintf("warning: retrying (%d/%d)\n", $attempt, $max);   # goes to stderr
 
 ## `sprintf`
 
-Same arguments as `printf` but **returns** the formatted string instead of
-writing it.
+Same arguments as `printf`; **returns** the formatted string.
 
 ```jennifer
 def msg as string init io.sprintf("%d + %d = %d", 1, 2, 3);
@@ -278,10 +277,8 @@ rejected for `%a` because they have no sensible per-element meaning.
 
 ## Input from stdin
 
-Builtins for reading standard input: a line (or `n` bytes / runes) at a
-time, with an explicit end-of-input predicate.
-
-All of them, and [`term`](term.md)'s `readByte` / `readByteTimeout`, read
+These read standard input a line (or `n` bytes / runes) at a time, with an
+explicit end-of-input check. All of them, and [`term`](term.md)'s `readByte` / `readByteTimeout`, read
 through one shared stdin buffer, so `io` and `term` reads can be mixed: each
 byte goes to exactly one read, in input order, a byte a timed-out
 `term.readByteTimeout` was waiting for is the next byte `io.readLine` sees, and
@@ -310,8 +307,8 @@ catchable error of kind `"io"` with the offset of the first bad byte in the line
 ### `io.readLine(prompt) -> string`
 
 Same as `io.readLine()` but writes `prompt` to stdout (no newline added)
-before reading. The prompt is written **unconditionally**, even when
-stdin is piped (it is not silently skipped off a non-TTY).
+before reading. The prompt is written **unconditionally**, also when
+stdin is piped.
 
 ```jennifer
 def name as string init io.readLine("name: ");
@@ -402,16 +399,14 @@ while (not io.eof()) {
 }
 ```
 
-This is the streaming pattern. There is no `for line in stdin` shortcut,
-and `io.readLine()` does not return a sentinel value at EOF: there is one
-way to read lines. (`io.readLines()`
-is the bounded-input slurp, above.)
+There is no `for line in stdin` form, and `io.readLine()` returns no
+sentinel at end of input. For bounded input, `io.readLines()` reads all lines
+at once.
 
 ### REPL limitation
 
 The interactive REPL owns stdin via its line editor, so `readLine`,
-`readLines`, `readBytes`, `readChars` and `eof` refuse inside the REPL with a
-clear error:
+`readLines`, `readBytes`, `readChars` and `eof` refuse inside the REPL:
 
 ```text
 io.readLine: stdin is owned by the REPL editor

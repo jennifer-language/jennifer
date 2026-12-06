@@ -9,6 +9,7 @@ jennifer ast <file.j>      dump the preprocessed AST as JSON
 jennifer fmt [-w|-l] <file.j>...  format source per style-guide.md (-w rewrites in place, -l lists unformatted files)
 jennifer lint <file.j>...  report compile-legal but suspect patterns
 jennifer profile <file.j>  run with the evaluator instrumented; write a profile
+jennifer debug <file.j>    run under the debugger: breakpoints, stepping, print
 jennifer test <file.j>     discover and run the file's test functions
 jennifer serve <file.j>    run a program (--watch re-runs it on change)
 jennifer version [-v]      print the build version (-v adds module-path layers)
@@ -20,16 +21,17 @@ jennifer help              show usage
 ## Subcommand reference
 
 The `jennifer` binary bundles the interpreter with its development toolchain:
-REPL, formatter, linter, profiler, test runner, and token / AST inspection.
-Each subcommand has its own page. The development subcommands (`tokens`, `ast`,
-`fmt`, `lint`, `profile`, `test`) and `serve` live in the default `jennifer`
+REPL, formatter, linter, profiler, debugger, test runner, and token / AST
+inspection. Each subcommand has its own page. The development subcommands
+(`tokens`, `ast`, `fmt`, `lint`, `profile`, `debug`, `test`) and `serve` live in
+the default `jennifer`
 binary only (the run-only `jennifer-tiny` build stubs them; `serve` runs a
 net-backed `web` app); `run`, `repl`, and `version` work in both binaries.
 
 `jennifer-tiny-dev` is for CI: `jennifer-tiny` built with the
 `tinygo_devtools` tag, so it has the constrained runtime (same stack, same
-caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `profile`
-and `test`. Deck CI runs `jennifer-tiny-dev test` on a deck's overlays to
+caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `profile`,
+`debug` and `test`. Deck CI runs `jennifer-tiny-dev test` on a deck's overlays to
 check its `jennifer-tiny` claim. `serve` and `test --isolated` are not
 available there. Only the container images carry it (see
 [TinyGo notes](tinygo.md)).
@@ -42,7 +44,8 @@ available there. Only the container images carry it (see
 | `ast <file.j>`     | Dump the preprocessed AST as JSON.                      | [Inspection](cli_inspect.md)                              |
 | `fmt [-w\|-l] <file.j>...` | Format source per the style guide (stdout; `-w`/`--write` rewrites in place, `-l`/`--check` lists unformatted files). | [Formatter](cli_fmt.md)                    |
 | `lint <file.j>...` | Report compile-legal but suspect patterns.              | [Linter](cli_lint.md)                                     |
-| `profile <file.j>` | Run the program instrumented; per-statement or per-function hits and timings. | [Profiler](cli_profile.md)                                |
+| `profile <file.j>` | Run the program instrumented; per-statement or per-function hits and timings, or sampled shares (`--sample`). | [Profiler](cli_profile.md)                                |
+| `debug <file.j>`   | Run the program under a terminal debugger: breakpoints by line or function, step / next / finish, print, locals, stack, tasks, catch. | [Debugger](cli_debug.md)                                  |
 | `test <file.j>`    | Discover and run the file's test functions.             | [Test runner](cli_test.md)                                |
 | `serve <file.j>`  | Run a program; `--watch` re-runs it on change (a web-app reloader, or an autorun loop for any script). | [The `serve` command](#the-serve-command)                 |
 | `version [-v]`     | Print the build version (`-v` adds module-path layers). | [Version injection](#version-injection)                   |
@@ -71,12 +74,12 @@ after the file is the program's own `os.ARGS`.
   expands to `<vendorRoot>/scope/package/package.j` (see the import spec);
   wired via `in.SetVendorRoot(module.FindVendorRoot(vendorFlag, baseDir))`.
   `repl` / `test` use the upward walk (no flag).
-- `--env PROFILE` (or `--env=PROFILE`) - a **run profile**, pure sugar that
-  sets `JENNIFER_ENV=PROFILE` in the process environment before `Run`, so
+- `--env PROFILE` (or `--env=PROFILE`) - a **run profile**: sets
+  `JENNIFER_ENV=PROFILE` in the process environment before `Run`, so
   `jennifer run --env=prod app.j` is identical to `JENNIFER_ENV=prod jennifer
-  run app.j`. No interpreter change - the program reads the profile from the
-  one env var (the [`dotenv`](../modules/dotenv.md) module's `.env.<profile>`
-  selection is the first consumer). The label is validated
+  run app.j`. The program reads the profile from that variable (the
+  [`dotenv`](../modules/dotenv.md) module's `.env.<profile>` selection uses
+  it). The label is validated
   (`[A-Za-z0-9_-]`, 1-64 chars, mirroring dotenv's own `validProfile`), which
   also blocks a `.env.<profile>` path traversal; an explicit `--env` overrides
   any inherited `JENNIFER_ENV`. Parsed in `main.go`'s `parseRunArgs` /
@@ -129,9 +132,9 @@ Go code names `/usr` or `/etc`.
 ## The `serve` command
 
 `jennifer serve <file.j>` runs a program the same way `run` does - there is
-no entry point, so the file's top-level executes in order and serving happens
-only because the program itself calls `web.run(...)`. On its own, `serve` adds
-only a banner (printed after a clean parse). Its reason to exist is `--watch`.
+no entry point, so the file's top level executes in order and serving happens
+only because the program calls `web.run(...)`. Without `--watch`, `serve` only
+adds a banner (printed after a clean parse).
 Flags may appear before or after the file: `--watch`, `--sysmoddir DIR` and
 `-I DIR` or `-I=DIR` (passed on to the child `run`); `serve` takes no program
 arguments.
@@ -148,18 +151,15 @@ The child is stopped with SIGTERM, so a program that catches `term` shuts down
 cleanly, and with SIGKILL if it is still running 5 s later. On Linux the
 child also gets SIGTERM when the watcher itself dies.
 
-Two uses fall out of the same mechanism:
+This serves two uses:
 
-- **A web-app reloader.** A long-running `web.run` server never exits on its
-  own; save a handler and `--watch` restarts it against the new code - the
-  Hugo-style edit / reload loop.
-- **A general autorun loop.** For a program that *finishes* (any script, not
-  just a server), the child exits, `serve` prints `app exited; waiting for a
-  change to reload...`, and parks until the next edit - so
-  `jennifer serve --watch script.j` is an edit-and-rerun harness for anything:
-  save, see the output, save again. The watcher deliberately stays alive after
-  a clean exit (a loop that quit the moment a server died on a syntax error
-  would defeat the point).
+- **A web-app reloader.** A `web.run` server never exits on its own; save a
+  handler and `--watch` restarts it against the new code.
+- **An autorun loop.** When the program *finishes*, the child exits, `serve`
+  prints `app exited; waiting for a change to reload...` and waits for the
+  next edit, so `jennifer serve --watch script.j` reruns any script on save.
+  The watcher stays alive after the child exits, so a server that died on a
+  syntax error is restarted once the error is fixed.
 
 Only the **entry file** is watched - changes to `include`d files or
 imported modules do not trigger a reload. `serve` is default-binary-only (the
@@ -168,10 +168,9 @@ imported modules do not trigger a reload. `serve` is default-binary-only (the
 
 ## Shell pipelines and aliases
 
-`jennifer run -` reads the program from stdin, so Jennifer works in a shell
-pipeline like any other filter. Stdin can carry *either* the program *or* the data,
-not both. So a one-liner alias pipes the program in and passes the data as
-an argument (read back through `os.ARGS`); a reusable filter keeps the
+`jennifer run -` reads the program from stdin. Stdin carries *either* the
+program *or* the data, not both: a one-liner alias pipes the program in and
+passes the data as an argument (read back through `os.ARGS`); a reusable filter keeps the
 program in a file and leaves stdin free for the data.
 
 **Inline, program piped via `run -`.** A `json-pretty` that reformats a
@@ -227,11 +226,11 @@ small `init()` that overwrites `Version` with the output of
 `scripts/version.sh` (a `git describe --tags --long` derivative; see
 [../libraries/meta.md](../libraries/meta.md) for the format).
 
-This codegen path replaces the more conventional `go build -ldflags
-"-X .Version=..."` because TinyGo before 0.43.0 silently ignores the
-`-X` directive (0.43.0 honours it, but 0.41.1 is still a supported,
-CI-tested toolchain). Codegen works identically on every toolchain. The generated
-file is `.gitignore`d so the repository never carries a stale copy.
+Codegen replaces `go build -ldflags "-X .Version=..."` because TinyGo before
+0.43.0 silently ignores `-X`; the TinyGo floor is 0.43.0 now (Go 1.27), and
+codegen works on every toolchain.
+The generated file is `.gitignore`d, so the repository never carries a stale
+copy.
 
 Two consumers read `version.Version`:
 

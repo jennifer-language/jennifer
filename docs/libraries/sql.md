@@ -1,8 +1,8 @@
-# sql
+# `sql` - relational databases
 
-A relational-database client over Go's `database/sql`, shipping the two
-client-server engines: **MySQL/MariaDB/Galera** and **PostgreSQL** (both pure-Go
-drivers). SQLite (embedded) is not included. **Default `jennifer` binary
+Enable with `use sql;`. A relational-database client over Go's `database/sql`
+with drivers for two client-server engines: **MySQL/MariaDB/Galera** and
+**PostgreSQL** (both pure Go). SQLite (embedded) is not included. **Default `jennifer` binary
 only**: `jennifer-tiny` raises an error (the drivers are not compiled there,
 and it has no network stack).
 
@@ -86,10 +86,10 @@ next, then the placeholder values.
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `sql.query(target, sql, params...)` | `sql.Rows` | A row cursor. |
-| `sql.exec(target, sql, params...)` | `sql.Result` | `sql.Result{affected, lastId}` - read the fields. A field the driver cannot report is `-1` (`lastId` on Postgres, e.g.; `affected` on the rare driver without row counts). |
+| `sql.exec(target, sql, params...)` | `sql.Result` | `sql.Result{affected, lastId}`. A field the driver cannot report is `-1` (`lastId` on Postgres, e.g.; `affected` on the rare driver without row counts). |
 
 Parameters bind by type: `int` / `float` / `string` / `bool` / `bytes` / `null`.
-A struct is a positioned error - build the value first.
+A struct is a positioned error; pass its fields.
 
 Every `query` / `exec` (and the prepared-statement variants) runs under a
 **client-side deadline** (default **30 s**) that also bounds the pool-connection
@@ -114,6 +114,8 @@ query whose parameter count is only known at runtime (the pattern the
 arity. The plain variadic form (`sql.exec($conn, $sql, a, b, c)`) still works;
 a list mixed with other arguments, or a list element that is itself a list, is
 a placeholder-binding error.
+
+All calls block; run them in a `spawn` for concurrency.
 
 ## Reading rows
 
@@ -150,8 +152,7 @@ a column of the current row by **name (string) or 0-based index (int)**.
 | `sql.execStmt(stmt, params...)` | `sql.Result` | |
 | `sql.closeStmt(stmt)` | `null` | A second `closeStmt` does nothing. |
 
-Blocking; compose with `spawn`. Handles use the integer-registry pattern - close
-them (a `defer` right after acquisition is the idiom).
+Close every statement, ideally with a `defer` right after `prepare`.
 
 ## Error handling
 

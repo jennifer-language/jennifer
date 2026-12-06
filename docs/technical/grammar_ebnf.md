@@ -50,7 +50,10 @@ moduleImport = "import" STRING [ "as" IDENT ] ";" ;  (* module import; the
                                                        declaration, so an
                                                        import inside a block
                                                        is a parse error *)
-functionDef = "func" IDENT "(" [ paramList ] ")" block ;
+functionDef = "func" IDENT "(" [ paramList ] ")" [ "as" type ] block ;
+                                       (* the optional return type; `as null`
+                                          declares a function that returns
+                                          nothing *)
 paramList   = param { "," param } ;
 param       = IDENT "as" type ;
 block       = "{" { statement } "}" ;
@@ -229,10 +232,12 @@ exprStmt    = expr ";" ;
 
 type        = primType | listType | mapType | taskType | channelType | funcType | structType ;
 primType    = "int" | "float" | "string" | "bool" | "null" | "bytes" ;
-funcType    = "func" ;                 (* a first-class function value; the
-                                          type carries no signature - arity
-                                          and argument kinds are checked at
-                                          the call site *)
+funcType    = "func" [ "(" [ type { "," type } ] ")" [ "as" type ] ] ;
+                                       (* a first-class function value. A
+                                          signature is optional; with one,
+                                          a call through the binding checks
+                                          the arguments and the result. Plain
+                                          `func` checks at the callee only *)
 channelType = "channel" "of" type ;    (* a CSP channel. `channel` is a
                                           CONTEXTUAL keyword - a type only in
                                           this `channel of T` position; the `of`

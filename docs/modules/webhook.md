@@ -1,7 +1,8 @@
 # `webhook` - HMAC-signed webhooks
 
 Import with `import "webhook.j" as webhook;`. Sign and verify webhook deliveries
-the GitHub / Stripe way - the **`X-Hub-Signature-256`** convention. A sender
+the GitHub way - the **`X-Hub-Signature-256`** convention - plus the
+timestamped Stripe and Slack schemes. A sender
 computes `sha256=<hex>`, the hex HMAC-SHA256 of the exact request body keyed by a
 shared secret, and puts it in a header; the receiver recomputes it over the body
 it got and compares, confirming the delivery is authentic and untampered.
@@ -76,8 +77,8 @@ def ok as bool init webhook.stripeVerify($secret, $body, $header, 300, $now);
 **Stripe** (`t=,v1=`): the signed payload is `<timestamp> + "." + <body>`,
 HMAC-SHA256, hex. A header may carry several `v1=` values (a signing-secret
 rotation); `stripeVerify` accepts the delivery if **any** matches and the `t`
-value is fresh. A missing `t=` or `v0=`/`v1=` part, or a non-numeric timestamp,
-yields `false` rather than throwing.
+value is fresh. Other parts (such as `v0=`) are ignored. A missing `t=` or
+`v1=` part, or a non-numeric timestamp, yields `false` rather than throwing.
 
 **Slack** (`v0=`): the base string is `"v0:" + <timestamp> + ":" + <body>`,
 HMAC-SHA256, hex; the timestamp travels separately in

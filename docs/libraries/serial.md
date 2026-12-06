@@ -18,7 +18,7 @@ serial.close($port);
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `serial.open(path, baud)` | `serial.Port` | Opens raw 8N1 at `baud` (a standard rate: 9600 / 19200 / 115200 / ... / 4000000), no flow control, exclusive. A non-standard rate errors. |
-| `serial.openWith(path, serial.Options)` | `serial.Port` | Full configuration - see `serial.Options` below. |
+| `serial.openWith(path, serial.Options)` | `serial.Port` | Full configuration; see [`serial.Options`](#serialoptions). |
 | `serial.read(port, n)` | `bytes` | Blocks until at least one byte arrives, then returns up to `n` bytes. Past a read deadline it throws `Error{kind: "timeout"}`; when another task closes the port, or the port hangs up (USB adapter unplugged, far end of a pty closed), `Error{kind: "closed"}`; `task.cancel` of the calling task wakes it with "task cancelled". With parity on, a byte received with a parity error throws `Error{kind: "serial"}` ([Parity](#parity)). An `n` over 256 MiB is `Error{kind: "limit"}`. |
 | `serial.write(port, data)` | `null` | Writes all of `data`. Past a write deadline it throws `Error{kind: "timeout"}`; on a hung-up port, `Error{kind: "closed"}`. |
 | `serial.setReadDeadline(port, ms)` | `null` | Arm a read deadline `ms` milliseconds from now; `0` clears it. A read past it fails with `Error{kind: "timeout"}` (`serial.read: read timed out`); the deadline stays until reset. The write side is untouched. |
@@ -51,7 +51,7 @@ CR / LF mapping, mark / space parity), so the line is exactly what was asked
 for. The port is opened without waiting for carrier detect (CLOCAL).
 
 The open is **exclusive** (`TIOCEXCL`): while the port is open, another open of
-it (`screen`, a second program) fails with "device or resource busy" - root
+it (`screen`, a second program) fails with "device or resource busy"; root
 bypasses this. `serial.close` gives the claim up; `shared: true` skips it.
 
 Opening a tty raises **DTR and RTS**, and closing it drops them again (HUPCL,
@@ -85,9 +85,8 @@ the same way. A received `0xFF` reads as `0xFF`.
 Errors name the call and path (`serial.open: /dev/ttyUSB0: permission denied
 (add the user to the group that owns the device, often dialout or uucp)`).
 
-Blocking; run a read loop in a `spawn` for concurrency (as with
-[`fs`](fs.md) / [`net`](net.md)), or poll with a read deadline, the same way as
-`net.setReadDeadline`:
+Calls block; run a read loop in a `spawn` (as with [`fs`](fs.md) /
+[`net`](net.md)), or poll with a read deadline as with `net.setReadDeadline`:
 
 ```jennifer
 serial.setReadDeadline($port, 500);
@@ -100,7 +99,7 @@ try {
 serial.setReadDeadline($port, 0);
 ```
 
-The handle is the integer-registry pattern: copies share the underlying port.
+Copies of a `serial.Port` share the open port.
 
 ## See also
 

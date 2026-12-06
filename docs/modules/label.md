@@ -86,8 +86,9 @@ barcode `type`; empty barcode data; EAN-13 / EAN-8 data that is not 12 /
 digit; Code 39 data outside `0-9 A-Z - . space $ / + %` (`*` is its start / stop
 character); a negative size, an unknown `checkDigit`, or an `errorLevel` on a
 linear code; a negative field origin; a text rotation other than 0 / 90 / 180 /
-270; and a quantity outside 1..99,999,999 (`render` checks a quantity set on the
-struct directly).
+270; and a quantity outside 1..99,999,999. `render` runs these checks again on
+every field and the quantity, so a value edited on the struct directly
+(`$l.fields[0].data = ...`) is refused rather than written to the printer.
 
 ## Stage 2 - render (to a dialect)
 
@@ -108,23 +109,25 @@ native dialects ignore it. An unknown dialect throws (kind `"label"`).
   language; cab Squix printers accept it too, so this one dialect drives most
   hardware. Emits `^XA` / `^FO` / `^A0` / `^FD` / `^FS`, `^BY` / `^BC` (with
   `^BE` for EAN-13, `^B8` for EAN-8, `^B2` for ITF, `^B3` for Code 39, `^BX` for
-  Data Matrix, `^BQ` for QR), `^GB`, `^XG` for a stored image, `^PQ`, `^XZ`, converting millimetres to dots at the target `dpi`. `^CI28` follows
-  `^XA`, so the printer reads field data as UTF-8, and then `^PW` / `^LL` set the
+  Data Matrix, `^BQ` for QR), `^GB`, `^XG` for a stored image, `^PQ`, `^XZ`,
+  converting millimetres to dots at the target `dpi`. `^CI28` follows `^XA`, so the printer reads field data as UTF-8, and then `^PW` / `^LL` set the
   print width and label length from `Label.width` / `height` (in dots at `dpi`),
   so the job does not depend on the media setup stored in the printer. The `^A0`
   orientation letter carries text rotation; a point size converts to dots;
-  `bold` is ignored (`^A0` is a bold face already, see above). Text
-  is escaped via `^FH` hex for the ZPL command characters (`^`, `~`, `_`) and
-  non-ASCII bytes.
+  `bold` is ignored (`^A0` is a bold face already, see above). Every `^FD`,
+  text and barcode data of every symbology, is escaped via `^FH` hex for the ZPL
+  command characters (`^`, `~`, `_`), controls and non-ASCII bytes. `^BY` takes
+  1 to 10 dots: a `moduleWidth` that rounds outside that at the target `dpi`
+  throws (kind `"label"`).
 - **`"cab"` - cab JScript.** The native language of cab printers,
   millimetre-native (it ignores `dpi`). Emits `m` / `J` / `H` / `O` / `S` / `T`
   / `B` / `G` / `A` per the cab JScript Programming Manual (edition 05/2025):
   `T x,y,r,font,size;text` (`r` = rotation, font 3 = Swiss 721 / 5 = Bold, size =
   `ptN` or mm), `G x,y,r;R:w,h,hD,vD` for a box, and `B x,y,r,type,size;data`
   where an **uppercase** type name prints the human-readable line and a
-  **lowercase** one suppresses it, with size `height,ne` for Code 128 / EAN-13 /
-  EAN-8, `height,ne,ratio` for Interleaved 2 of 5, and a single module size for
-  QR.
+  **lowercase** one suppresses it, with size `height,ne` for Code 128 / GS1-128 /
+  EAN-13 / EAN-8, `height,ne,ratio` for Interleaved 2 of 5 and Code 39, and a
+  single module size for QR and Data Matrix.
 
 ### cab print-setup (`CabSetup`)
 
@@ -142,10 +145,10 @@ derived from the label size. ZPL ignores the struct entirely.
 | `orientation` (string) | `O <orientation>` (e.g. `"R"`; omitted when empty). |
 | `sensor` (string) | the `S` photocell/sensor type (e.g. `"l1"` = die-cut with gap -> `S l1;...`). |
 | `xOffset`, `yOffset` (float, mm) | the `S` horizontal / vertical origin offset. |
-| `height` (float, mm) | the `S` label height (transport direction). **`width` 0 derives the whole `S` line from the label size.** |
+| `height` (float, mm) | the `S` label height (transport direction). |
 | `pitch` (float, mm) | the `S` label pitch = label height + the gap between labels. |
-| `width` (float, mm) | the `S` label width. |
-| `columnPitch` (float, mm), `columns` (int) | multi-up dies: the horizontal column pitch and label count; appended only when `columns > 1`. |
+| `width` (float, mm) | the `S` label width. **`width` 0 derives the whole `S` line from the label size** (offsets, height, pitch and columns are then ignored; the sensor prefix stays). |
+| `columnPitch` (float, mm), `columns` (int) | multi-up dies: the horizontal column pitch and label count; appended only when `columns > 1` and `width` is set. |
 
 The `S` line is `S [sensor;]xo,yo,ho,dy,wd[,dx,col]`. So a 4-up die of 17 x 12 mm
 die-cut labels with a 3 mm gap (pitch 15) at a 20 mm column pitch is:
@@ -178,7 +181,7 @@ one convenience for the common case:
 
 | Call                              | Notes                                                     |
 | --------------------------------- | --------------------------------------------------------- |
-| `label.send(host, port, rendered)` | Open a TCP connection and write the stream (raw `:9100`); connect and write each time out after 30 s. |
+| `label.send(host, port, rendered)` | Open a TCP connection and write the stream (raw `:9100`); connect and write each time out after 30 s. A bare IPv6 `host` (`"fd00::5"`) is bracketed for the dial. |
 
 Because emit is separate from render, a label can be printed, saved, or tested
 without a printer attached.

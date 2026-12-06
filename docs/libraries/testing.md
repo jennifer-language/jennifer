@@ -1,11 +1,9 @@
 # `testing` - assertions and test-runner primitives
 
-Enable with `use testing;`. An assertion vocabulary plus the
-system-side runner surface: name-based function invocation, a
-per-process result accumulator, and a format dispatcher for
-human / TAP / JUnit output. The `jennifer test` subcommand
-(discovery, `setUp` / `tearDown`, `--format`, `--isolated`)
-orchestrates on top; see
+Enable with `use testing;`. Assertions, plus the primitives a test runner is
+built from: calling a function by name, a per-process result accumulator, and
+text / TAP / JUnit reports. The `jennifer test` subcommand (discovery,
+`setUp` / `tearDown`, `--format`, `--isolated`) builds on them; see
 [technical/cli_test.md](../technical/cli_test.md).
 
 ```jennifer
@@ -22,9 +20,9 @@ io.printf("%s", testing.report("text", testing.results()));
 
 ## Quick start
 
-The everyday path is the `jennifer test` subcommand: write `func test*`
-functions with assertions, and the runner discovers and runs them - no
-`testing.run` / `report` boilerplate.
+Most suites use the `jennifer test` subcommand: write `func test*` functions
+with assertions, and the runner discovers and runs them without any
+`testing.run` / `report` calls.
 
 ```jennifer
 use testing;
@@ -45,17 +43,15 @@ PASS testMath (0 ms)
 `setUp` / `tearDown` functions (run before / after each test) and the flags
 (`--filter`, `--format=text|tap|junit`, `--isolated`) are documented in
 [technical/cli_test.md](../technical/cli_test.md). The rest of this page
-covers the `testing` **primitives** the runner is built from, for a custom
-harness.
+covers the primitives, for a custom harness.
 
 ## Why this is a system library
 
-`testing.run` dispatches a test by its function **name** (a
-string), exposing the interpreter's name-based function lookup so a
-`.j` harness can run discovered tests without its own indirection.
+`testing.run` calls a test by its function **name** (a string), using the
+interpreter's name-based function lookup, so a `.j` harness can run
+discovered tests directly.
 
-It is also the one place in the language where `exit` is
-intercepted. `try`/`catch` does **not** catch `exit` (see
+It is also the one place in the language where `exit` is intercepted. `try`/`catch` does **not** catch `exit` (see
 [control-flow.md](../user-guide/control-flow.md#try-catch-throw));
 the runner catches it at the Go level so an `exit` in a test body
 stays scoped to the runner. That is why the primitive cannot live
@@ -65,18 +61,16 @@ in `.j`.
 
 | Call                                        | Returns                  | Notes                                                                             |
 | ------------------------------------------- | ------------------------ | --------------------------------------------------------------------------------- |
-| `testing.run(name)`                         | `testing.Result`         | Look up a zero-arg function by name, call it, catch every failure mode, append.     |
+| `testing.run(name)`                         | `testing.Result`         | Look up a zero-arg function by name, call it, catch every failure mode, append the result. |
 | `testing.runArgs(name, args)`               | `testing.Result`         | Like `run`, but binds the `args` list to the function's parameters (arity + declared-type checked). For framework dispatchers, not the zero-arg tests the runner discovers. |
-| `testing.results()`                         | `list of testing.Result` | Snapshot of the accumulator. Value semantics - safe to modify.                    |
+| `testing.results()`                         | `list of testing.Result` | Snapshot of the accumulator; modifying it does not change the accumulator.        |
 | `testing.reset()`                           | `null`                   | Clear the accumulator between independent runs.                                   |
 | `testing.report(format, results)`           | `string`                 | Render `results` to `"text"`, `"tap"`, or `"junit"`.                              |
 
 ## Assertions
 
-Builtins for test bodies. Each is a `Value.Equal` / Kind comparison
-in Go (native speed) and, on failure, throws `Error{kind: "assertion"}`
-positioned at the assertion call, which `testing.run` catches and
-records.
+On failure each assertion throws `Error{kind: "assertion"}` positioned at
+the assertion call, which `testing.run` catches and records.
 
 | Call                                       | Fails (throws) when                                                                     |
 | ------------------------------------------ | --------------------------------------------------------------------------------------- |
@@ -85,8 +79,8 @@ records.
 | `testing.assertTrue(cond)`                 | `cond` is `false` (`cond` must be `bool`).                                               |
 | `testing.assertFalse(cond)`                | `cond` is `true` (`cond` must be `bool`).                                                |
 | `testing.assertContains(haystack, needle)` | `needle` is absent: substring for a string, element for a list, key for a map (by haystack kind). |
-| `testing.assertThrows(name, kind)`         | the named zero-arg function doesn't throw, or throws an `Error` - or a struct with string `kind` and `message` fields, such as `rest.HttpError` - whose `kind` differs. `kind` `"exit"` matches a body that calls `exit`; the exit is absorbed. |
-| `testing.assertThrowsArgs(name, args, kind)` | as `assertThrows`, but binds the list `args` to the function's parameters - no per-case zero-arg wrapper function needed. |
+| `testing.assertThrows(name, kind)`         | The named zero-arg function doesn't throw, or throws an `Error` (or a struct with string `kind` and `message` fields, such as `rest.HttpError`) whose `kind` differs. `kind` `"exit"` matches a body that calls `exit`; the exit is absorbed. |
+| `testing.assertThrowsArgs(name, args, kind)` | As `assertThrows`, but binds the list `args` to the function's parameters. |
 
 ```jennifer
 use testing;
@@ -104,9 +98,8 @@ func testAdd() {
 The former names `runWith` and `assertThrowsWith` were removed in 0.28.0
 (`With` means an options struct everywhere else).
 
-`assertThrowsArgs` is the argument-passing form: where `assertThrows` needs a
-zero-arg wrapper function per failing input, `assertThrowsArgs("parse", [input],
-kind)` calls `parse(input)` directly, so one helper covers every case.
+Where `assertThrows` needs a zero-arg wrapper function per failing input,
+`assertThrowsArgs("parse", [input], kind)` calls `parse(input)` directly.
 
 An unknown function name, or `args` that do not fit its parameters (count or
 declared types), is a usage error raised by the assertion itself, not a match:
@@ -195,9 +188,8 @@ func earlyExit() {
 }
 ```
 
-Every call to `testing.run` appends exactly one `testing.Result`
-to the accumulator. The result is also returned, so the caller
-can inspect it immediately.
+Every call to `testing.run` appends exactly one `testing.Result` to the
+accumulator and also returns it.
 
 ## Reports
 
@@ -211,7 +203,7 @@ like the codec names of `hash.compute`, `encoding.toText`,
 ```text
 PASS addPasses (0 ms)
 FAIL addFails (1 ms)
-     [assertion] 1 + 1 != 2
+     [assertion] math_test.j:3:5 assertEqual: 2 != 3
 FAIL earlyExit (0 ms)
      [exit] exit code 1
 
@@ -227,12 +219,15 @@ ok 1 - addPasses
 not ok 2 - addFails
   ---
   kind: assertion
-  message: 1 + 1 != 2
+  message: "assertEqual: 2 != 3"
+  file: math_test.j
+  line: 3
+  col: 5
   ...
 not ok 3 - earlyExit
   ---
   kind: exit
-  message: exit code 1
+  message: "exit code 1"
   ...
 ```
 
@@ -245,7 +240,7 @@ Works with the `prove` command and most CI harnesses.
 <testsuite name="jennifer" tests="3" failures="2">
   <testcase name="addPasses" time="0.000"></testcase>
   <testcase name="addFails" time="0.001">
-    <failure type="assertion" message="1 + 1 != 2">1 + 1 != 2</failure>
+    <failure type="assertion" message="assertEqual: 2 != 3">assertEqual: 2 != 3&#xA;  at math_test.j:3:5</failure>
   </testcase>
   <testcase name="earlyExit" time="0.000">
     <failure type="exit" message="exit code 1">exit code 1</failure>
@@ -256,7 +251,9 @@ Works with the `prove` command and most CI harnesses.
 Control characters in names, kinds, messages and file paths are written as
 escapes (`\n`, `\r`, `\t`, otherwise `\uXXXX`), so test data cannot emit terminal
 escape sequences or forge a TAP line. In TAP, `kind` and `file` are
-double-quoted when they hold anything but letters, digits, `_`, `.`, `/`, `-`.
+double-quoted when they hold anything but letters, digits, `_`, `.`, `/`, `-`;
+`message` is always double-quoted, or a literal block scalar (`|2`) when it
+spans lines.
 
 An unknown format string is an error (see below).
 
@@ -279,16 +276,15 @@ sort the results before rendering.
 
 ## Running with `jennifer test`
 
-The `jennifer test` subcommand orchestrates these builtins. It
-discovers `test*` functions (or `--filter=REGEX`), runs `setUp` /
+The `jennifer test` subcommand discovers `test*` functions (or `--filter=REGEX`), runs `setUp` /
 `tearDown` around each, renders `--format=text|tap|junit`, and with
 `--isolated` runs each test in a fresh interpreter subprocess so one
-test's crash, `exit`, or leaked global state cannot affect the others. A file with no test functions exits `2`
+test's crash, `exit`, or leaked global state cannot affect the others. A file
+with no test functions exits `2`
 (a runner error) unless `--allow-empty` is passed, so a gate cannot pass an
 empty suite by accident. Its flags and exit codes are documented in
 [technical/cli_test.md > Test runner](../technical/cli_test.md#test-runner-cmdjennifertestgo-internallibtesting).
-`testing.runArgs` (and `Interpreter.CallByNameWith` beneath it) supplies
-the arg-taking dispatch that parameterised drivers use.
+Parameterised drivers dispatch with `testing.runArgs`.
 
 Not provided:
 

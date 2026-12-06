@@ -1,17 +1,16 @@
 # `kv` - in-process key/value store
 
-Enable with `use kv;`. An in-process key/value store with per-key **TTL**: the
-local, no-server counterpart to the `memcache` / `redis` clients. Open a store,
-then set / get / delete / touch / increment; values expire on their own. A store
-is a handle (`kv.Store`) into a run-scoped registry, so a `kv.Store` value
-**shares its backing map across copies, across `spawn`ed tasks, and across a
-module boundary**: the shared mutable state a pure `.j` module cannot hold
-itself. A store opened in your program is usable from a module you `import` (pass
-the handle in), and vice versa: the registry is shared by every interpreter in a
-run and minted fresh each run. It backs the in-process option of the
-[`kvstore`](../modules/kvstore.md) backend selector (and so
-[`session`](../modules/session.md) / [`ratelimit`](../modules/ratelimit.md)).
-Pure Go stdlib, so it is on **both** binaries.
+Enable with `use kv;`. An in-process key/value store with per-key **TTL**, the
+local, no-server counterpart to the `memcache` / `redis` clients. A store is a
+handle (`kv.Store`) into a run-scoped registry, so its backing map is **shared
+across copies, `spawn`ed tasks and module boundaries**: the shared mutable state
+a pure `.j` module cannot hold itself. A handle opened in the program works in
+an imported module it is passed to, and the other way round; the registry is
+shared by every interpreter in a run and created fresh each run. It backs the
+in-process option of the [`kvstore`](../modules/kvstore.md) backend selector
+(and so [`session`](../modules/session.md) /
+[`ratelimit`](../modules/ratelimit.md)). Pure Go stdlib; available in both
+binaries.
 
 ```jennifer
 use io;
@@ -43,16 +42,16 @@ io.printf("%s\n", kv.get($store, "greeting"));
 ## Semantics
 
 - **TTL: lazy + periodic sweep.** An expired entry is evicted on the next access
-  to that key, **and** a full sweep of expired entries runs every 512 mutations. Without the sweep, a flood of distinct short-lived keys
-  that are never accessed again (a rate limiter keyed by an untrusted IP) would
+  to that key, **and** a full sweep of expired entries runs every 512
+  mutations. Without the sweep, a flood of distinct short-lived keys that are
+  never accessed again (a rate limiter keyed by an untrusted IP) would
   pile up expired entries forever; the sweep bounds memory to the *unexpired*
   working set. A TTL so large it would overflow an internal duration is treated
   as no expiry (like `0`), never as an immediate expiry. A negative TTL is an
   error in every call that takes one.
 - **No hard size cap on live data.** There is no ceiling on *unexpired* entries:
   storing unbounded live data runs the process out of memory, as an unbounded
-  `list` would. For an **adversarial or
-  unbounded working set**, use `memcache` / `redis` (a server-side `maxmemory`
+  `list` would. For an **adversarial or unbounded working set**, use `memcache` / `redis` (a server-side `maxmemory`
   eviction policy) via the [`kvstore`](../modules/kvstore.md) selector; `close`
   frees the whole store.
 - **`incr` creates an absent key at 0**, as Redis's `INCR`: `kv.incr($s, "n", 5)`
@@ -61,8 +60,8 @@ io.printf("%s\n", kv.get($store, "greeting"));
   no expiry; for a counter with a TTL, `kv.add($s, $k, "0", ttl)` first (a
   no-op when the key exists), then `incr`, which keeps the expiry. A
   non-integer value throws. `delta` is **signed**: `kv.incr($s, $k, -1)`
-  decrements, and -1 is an ordinary count. It does **not** floor at 0; clamp
-  yourself if you need a non-negative counter.
+  decrements. It does **not** floor at 0; clamp the result for a
+  non-negative counter.
 - **Handles are shared, values are copies.** The `kv.Store` handle shares one
   backing map (across value-copies, `spawn`, and an `import`ed module boundary);
   the string values it stores are ordinary copies, and an opaque value stored
@@ -71,14 +70,13 @@ io.printf("%s\n", kv.get($store, "greeting"));
 - **Single process.** State lives in this process only. `open` is in-memory
   (gone when the program exits); `openFile` persists to disk and survives across
   runs. Each mutation rewrites and fsyncs the whole file (simple and correct,
-  not fast), so cost grows with store size: about 0.3-0.4 ms per write at 2,000
-  short keys on an SSD. A
-  mutation whose flush fails raises an error and leaves the store
-  unchanged in memory too, so memory and file never disagree (a delete that could
+  not fast), so cost grows with store size: about 0.3 to 0.4 ms per write at
+  2,000 short keys on an SSD. A mutation whose flush fails raises an error and
+  leaves the store unchanged in memory too, so memory and file never disagree (a delete that could
   not be written does not reappear after the next `openFile`). A new store file
   is created 0600; an existing file keeps its mode. A file that is not a kv
   store, or a damaged one (a malformed or unterminated line, a key given twice,
-base64 that is not what the writer writes, a signed expiry), fails to open
+  base64 that is not what the writer writes, a signed expiry), fails to open
   with the file and line, instead of opening as an empty or partial store that
   the next write would save over. Opening a path that is already open in this
   run returns a handle to the same store (each `openFile` needs its own
@@ -105,7 +103,6 @@ the store's memory is unchanged.
 | Refused | the file changed, was deleted, or was created by another writer since this store's last read or write |
 | Recover | close every handle to the path and `openFile` again, which loads the other writer's content |
 | Lock | a holder older than 10 s (a crashed writer) is broken; one held for 15 s throws `"timeout"`. A holder whose lock was broken writes nothing and throws `"kv"` |
-
 
 ## Values: shared parsed data
 
@@ -182,11 +179,11 @@ try {
 
 ## See also
 
-- [kvstore.md](../modules/kvstore.md) - the backend selector that puts `kv`,
+- [kvstore.md](../modules/kvstore.md): the backend selector that puts `kv`,
   `memcache`, and `redis` behind one interface.
-- [memcache.md](../modules/memcache.md) / [redis.md](../modules/redis.md) - the
+- [memcache.md](../modules/memcache.md) / [redis.md](../modules/redis.md): the
   distributed stores with the same verb shape.
-- [libraries/index.md](index.md) - the library catalog.
+- [libraries/index.md](index.md): the library catalog.
 
 ## Academy talks
 

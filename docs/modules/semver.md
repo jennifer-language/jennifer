@@ -62,7 +62,7 @@ Build it with `semver.parse` or a literal
 | `semver.minVersion(range)` | `string`         | The lowest version that could satisfy `range` (its floor), or `""`.   |
 | `semver.intersects(a, b)`  | `bool`           | Whether two ranges share any satisfying version.                      |
 | `semver.subset(inner, outer)` | `bool`        | Whether every version in `inner` is also allowed by `outer`.          |
-| `semver.gtr(v, range)`     | `bool`           | Whether `v` is above the whole range.                                 |
+| `semver.gtr(v, range)`     | `bool`           | Whether the version string `v` is above the whole range.              |
 | `semver.ltr(v, range)`     | `bool`           | Whether `v` is below the whole range.                                 |
 | `semver.outside(v, range)` | `bool`           | `gtr(v, range) or ltr(v, range)`.                                     |
 | `semver.simplifyRange(vers, range)` | `string`| The shortest range matching the same subset of `vers`.                |
@@ -97,8 +97,8 @@ digit by digit, never converted. `incMajor` / `incMinor` / `incPatch` throw a
 `value` error rather than step past the cap.
 
 A looser N-segment form (`1.2.3.4`) has no defined ordering (`1.2.3` vs
-`1.2.3.0`), which would break sorting, so it is invalid. Jennifer's own `meta.VERSION` is valid strict SemVer, so
-`semver.parse(meta.VERSION)` works.
+`1.2.3.0`), which would break sorting, so it is invalid. Jennifer's own
+`meta.VERSION` is valid strict SemVer, so `semver.parse(meta.VERSION)` works.
 
 Use `isValid` to test without a throw; `parse` for the value (wrap it in
 `try` / `catch` to handle untrusted input).
@@ -125,8 +125,9 @@ Use `isValid` to test without a throw; `parse` for the value (wrap it in
 
 ## Sorting a list
 
-`lists.sort` is scalar-only, so `semver.sort` runs its own pass over
-`compare` and returns a new ascending list (the input is untouched):
+`lists.sort` takes scalars only. `semver.sort` orders by `compare` and returns a
+new ascending list (the input is untouched); `lists.sortWith($vs, semver.compare)`
+gives the same order:
 
 ```jennifer
 use io;
@@ -158,9 +159,9 @@ range expression, following the npm / Composer grammar:
 | comparators | `>=1.0.0` `<2.0.0` `>1.2` `<=3` | numeric bounds (a partial operand expands, npm-style) |
 | AND | `>=1.2.0 <2.0.0` (space or `,`) | all comparators in the clause hold |
 | OR | `^1.0.0 \|\| ^3.0.0` | any clause holds |
-| hyphen | `1.2.3 - 2.3.4` | `>=1.2.3 <=2.3.4` (a partial upper bumps to `<`) |
+| hyphen | `1.2.3 - 2.3.4` | `>=1.2.3 <=2.3.4` (a partial upper bumps to `<`, a wildcard upper is no bound; a prerelease lower bound is kept) |
 | x-range | `1.x` / `1.2.*` | `>=1.0.0 <2.0.0` / `>=1.2.0 <1.3.0` |
-| any | `*` / `""` / `"any"` | any released version |
+| any | `*` / `""` / `"any"` | any released version; an all-wildcard operand (`^*`, `~x.x`, `=x`, `1.2.3 - *`) puts no bound on its side |
 
 ```jennifer
 import "semver.j" as semver;
@@ -175,8 +176,11 @@ semver.satisfies("2.0.0", "1.2.3 - 2.3.4");             # true
 **Prereleases are excluded** from ranges by default: a version like `2.0.0-rc.1`
 satisfies a range only when a comparator in the *same clause* pins a prerelease
 at the same `major.minor.patch` (the npm rule), e.g. `>=1.2.3-rc.1 <1.3.0`
-admits `1.2.3-rc.2` but not `1.4.0-rc.1`. An invalid version string never
-satisfies anything.
+admits `1.2.3-rc.2` but not `1.4.0-rc.1`. A range with no lower bound starts
+at `0.0.0-0`, so `<=0.0.0-1` admits `0.0.0-0`; like npm, `>=0.0.0` (also `>=0`,
+`0.x`, `^0.0`) sets no lower bound. An upper bound a caret, tilde or partial
+operand implies excludes that release's prereleases (`^1.2.3` is `<2.0.0-0`).
+An invalid version string never satisfies anything.
 
 An operand is a full SemVer version (prerelease and build included), a wildcard
 (`*`, `x`, `X`), or a partial / x-range of one to three parts: numbers without
@@ -204,13 +208,18 @@ semver.minSatisfying($tags, "^1.2.0");   # "1.2.0"
 `semver.validRange(range)` reports whether a range expression is well-formed,
 without evaluating it. `semver.minVersion(range)` returns the lowest version
 that could satisfy a range (its floor), with no candidate list:
-`minVersion("^1.2.0")` is `"1.2.0"`, `minVersion(">1.2.3")` is `"1.2.4"`.
+`minVersion("^1.2.0")` is `"1.2.0"`, `minVersion(">1.2.3")` is `"1.2.4"`,
+`minVersion(">1.2.3-rc.1")` is `"1.2.3-rc.1.0"`, and `minVersion(">1.0.9223372036854775806")`
+is `"1.1.0"`. It never throws: an invalid or empty range gives `""`. Where npm's
+`minVersion` returns `null` for a satisfiable `||` range, or a version above the
+lowest one, this returns the lowest satisfying version.
 
 ### Ingesting loose versions
 
 Real registries take messy tags. `semver.coerce(s)` extracts a version from a
 `v`-prefix, a partial, or surrounding noise (`coerce("v1.2.3")` -> `"1.2.3"`,
-`coerce("1.2")` -> `"1.2.0"`, `coerce("latest")` -> `""`), while
+`coerce("1.2")` -> `"1.2.0"`, `coerce("latest")` -> `""`; a number above
+`9223372036854775806` in the first version-like run gives `""`), while
 `semver.clean(s)` strictly normalises a near-clean string (trim, drop a leading
 `v` / `=`) and returns `""` unless it is already a full version.
 

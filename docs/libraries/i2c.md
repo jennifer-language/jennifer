@@ -13,7 +13,7 @@ i2c.close($bus);
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `i2c.open(path, addr)` | `i2c.Bus` | Opens the bus and selects the 7-bit slave `addr` (0..127; the usable range is 0x08..0x77). |
+| `i2c.open(path, addr)` | `i2c.Bus` | Opens the bus and selects the 7-bit slave `addr` (0..127; the usable range is 0x08..0x77). At most 256 buses are open at once; one more throws `Error{kind: "limit"}`. |
 | `i2c.read(bus, n)` | `bytes` | Reads up to `n` raw bytes (at most 8192) from the selected slave. |
 | `i2c.write(bus, data)` | `int` | Writes raw bytes (at most 8192); returns the count written. |
 | `i2c.readReg(bus, reg, n)` | `bytes` | Writes the 1-byte register pointer `reg`, then reads up to `n` bytes (at most 8192) as a separate transfer: a STOP between them (use `writeRead` for a device that needs a repeated start). No other transfer on the bus runs in between. |
@@ -25,8 +25,8 @@ One message moves at most 8192 bytes (the i2c-dev limit). A longer `read`,
 `write`, `readReg`, `writeReg` or `writeRead` throws `Error{kind: "limit"}`
 rather than moving a shortened message.
 
-Slave selection is the `I2C_SLAVE` ioctl, which is why this is a library
-rather than plain `fs`. Blocking; compose with `spawn`.
+Slave selection is the `I2C_SLAVE` ioctl, which plain `fs` cannot issue.
+Calls block; compose with `spawn`.
 
 `I2C_SLAVE_FORCE` is not used: when a kernel driver has bound the address (an
 RTC, a sensor with an IIO driver), `i2c.open` fails with "device or resource
@@ -37,8 +37,8 @@ Errors name the call and address and carry a hint for the usual errno values:
 "no such device or address" / "remote I/O error" mean the device did not ACK
 (wrong address, unpowered, or busy); "permission denied" usually means the user
 is not in the `i2c` group. An adapter timeout throws `Error{kind: "timeout"}`;
-a message over 8192 bytes, `Error{kind: "limit"}`; a call on a closed bus,
-`Error{kind: "closed"}`; other failures are runtime errors.
+a message over 8192 bytes or a 257th open bus, `Error{kind: "limit"}`; a call
+on a closed bus, `Error{kind: "closed"}`; other failures are runtime errors.
 
 ## See also
 

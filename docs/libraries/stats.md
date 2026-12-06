@@ -23,12 +23,12 @@ stats.percentile($xs, 90);    # 7.6
 | ---- | ------- | ----- |
 | `stats.mean(xs)`             | `float`        | Arithmetic mean. Empty list errors.                                            |
 | `stats.median(xs)`          | `float`        | Middle value (mean of the two middles for an even count). Empty errors.         |
-| `stats.mode(xs)`            | element kind   | Most frequent element (first-reached wins a tie). Empty errors.                 |
+| `stats.mode(xs)`            | element kind   | Most frequent element; on a tie, the one that reached the top count first. Empty errors. |
 | `stats.variance(xs)`        | `float`        | **Population** variance σ² (Σ(x - μ)² / n). Empty errors.                       |
 | `stats.stddev(xs)`          | `float`        | Population standard deviation σ = √variance. Empty errors.                       |
 | `stats.sampleVariance(xs)`  | `float`        | **Sample** variance s² (÷ n-1, Bessel-corrected). Needs >= 2 elements.          |
 | `stats.sampleStddev(xs)`    | `float`        | Sample standard deviation s = √sampleVariance (the "empirical" SD). Needs >= 2. |
-| `stats.mad(xs)`             | `float`        | Median absolute deviation - a robust (outlier-resistant) spread. Empty errors.  |
+| `stats.mad(xs)`             | `float`        | Median absolute deviation, a robust (outlier-resistant) spread. Empty errors.   |
 | `stats.skewness(xs)`        | `float`        | Population skewness (3rd standardized moment); `0` symmetric, `> 0` right tail.  |
 | `stats.kurtosis(xs)`        | `float`        | **Excess** kurtosis (4th moment - 3); `0` for a normal, `> 0` heavy tails.       |
 | `stats.percentile(xs, p)`   | `float`        | The `p`-th percentile (`p` in `[0, 100]`), linear interpolation. See below.      |
@@ -54,9 +54,9 @@ non-list argument, is a positioned error.
 
 ## Kind-preserving vs. real-valued
 
-The reductions that are inherently real-valued - `mean`, `median`, `variance`,
-`stddev`, `percentile`, `correlation` - always return `float`. The selections that
-pick an element - `min`, `max`, `mode` - and `sum` preserve the input kind: over a
+The real-valued reductions (`mean`, `median`, `variance`, `stddev`,
+`percentile`, `correlation`) always return `float`. The selections that pick an
+element (`min`, `max`, `mode`) and `sum` preserve the input kind: over a
 `list of int` they return an `int`, over a `list of float` a `float`.
 
 ```jennifer
@@ -68,9 +68,9 @@ stats.sum([1.5, 2.5]);       # 4.0 (float)
 
 ## Population vs. sample (σ vs s)
 
-`variance` / `stddev` are **population** statistics (σ², σ - divide by `n`) - the
+`variance` / `stddev` are **population** statistics (σ², σ: divide by `n`); the
 list is treated as the whole data set, matching NumPy's default. `sampleVariance`
-/ `sampleStddev` are the **sample** (s², s - Bessel-corrected, `÷ (n-1)`) forms
+/ `sampleStddev` are the **sample** (s², s: Bessel-corrected, `÷ (n-1)`) forms
 for inferential use, and need at least two elements:
 
 ```text
@@ -100,8 +100,8 @@ outside `[0, 100]`, or an empty list, is an error.
 `stats.correlation(xs, ys)` is the Pearson correlation coefficient in `[-1, 1]`:
 `1.0` for a perfect positive linear relationship, `-1.0` for a perfect negative
 one, `0.0` for none. The two lists must be the same length with at least two
-elements, and neither may have zero variance (a constant list) - all of which are
-catchable errors. `stats.covariance(xs, ys)` is the raw, units-aware version (the
+elements, and neither may have zero variance (a constant list); each violation
+is a catchable error. `stats.covariance(xs, ys)` is the raw, units-aware version (the
 numerator, `÷ n`).
 
 ## Quartiles, IQR, and z-scores
@@ -110,7 +110,7 @@ numerator, `÷ n`).
 float`; `stats.iqr(xs)` is `p75 - p25`, useful for spread and outlier detection.
 `stats.range(xs)` is the full spread `max - min` (kind-preserving). `stats.zscore(xs)`
 standardizes every element to `(x - mean) / stddev` (population), returning a `list
-of float` - a constant list has no z-score and errors.
+of float`; a constant list has no z-score and errors.
 
 ## Geometric and harmonic means
 
@@ -133,7 +133,7 @@ every modal value, versus `mode`'s single one.
 ## `describe`
 
 `stats.describe(xs)` computes a whole summary in one pass and returns a
-**`stats.Summary`** struct - `count` (`int`) plus `min`, `q1`, `median`, `mean`,
+**`stats.Summary`** struct: `count` (`int`) plus `min`, `q1`, `median`, `mean`,
 `q3`, `max`, and `stddev` (population, all `float`):
 
 ```jennifer
@@ -208,23 +208,22 @@ a catchable error.
 Boundary and numerical notes:
 
 - **Proportion intervals at the extremes.** For `proportionCi` at `successes == 0`
-  or `successes == n`, the `"wald"` and `"wilson"` formulas collapse to a
-  degenerate point interval (`[0, 0]` / `[1, 1]`), a known defect of those
-  methods. Use `"clopper-pearson"` (exact) when a boundary count matters; it
-  yields a proper one-sided bound there.
+  or `successes == n`, the `"wald"` formula collapses to a degenerate point
+  interval (`[0, 0]` / `[1, 1]`), a known defect of that method. `"wilson"` and
+  `"clopper-pearson"` (exact) give a proper one-sided bound there.
 
 ```jennifer
 use stats;
 use io;
 
 def r as stats.Regression init stats.linearRegression([1, 2, 3, 4, 5], [2.1, 3.9, 6.2, 7.8, 10.1]);
-io.printf("y = %.2fx + %.2f (r2 %.3f, p %.4f)\n", $r.slope, $r.intercept, $r.r2, $r.pValue);
+io.printf("y = %f|prec=2 * x + %f|prec=2 (r2 %f|prec=3, p %f|prec=4)\n", $r.slope, $r.intercept, $r.r2, $r.pValue);
 
 def ci as stats.Interval init stats.proportionCi("clopper-pearson", 8, 10, 0.95);
-io.printf("95%% CI: [%.3f, %.3f]\n", $ci.lower, $ci.upper);
+io.printf("95%% CI: [%f|prec=3, %f|prec=3]\n", $ci.lower, $ci.upper);
 
 def t as stats.Test init stats.tTest([5.1, 4.9, 5.2, 4.8, 5.0], 4.5);
-io.printf("t = %.3f, p = %.4f\n", $t.statistic, $t.pValue);
+io.printf("t = %f|prec=3, p = %f|prec=4\n", $t.statistic, $t.pValue);
 ```
 
 ## Strictness
@@ -234,10 +233,14 @@ catchable error rather than a `NaN` or `Inf`: an empty list (for every reduction
 except `sum`), a percentile `p` outside `[0, 100]`, mismatched or too-short
 `correlation` inputs, a zero-variance `correlation`, and an int `sum` that
 overflows `int64` all raise a catchable positioned error of kind `"runtime"`
-(`stats.mean: list is empty`). The same applies when an input's *magnitudes* overflow the computation: values near the
-float64 ceiling (`~1.8e308`) can push an intermediate sum or power to `+/-Inf`
+(`stats.mean: list is empty`). The same applies when an input's *magnitudes*
+overflow the computation: values near the float64 ceiling (`~1.8e308`) can push an intermediate sum or power to `+/-Inf`
 (and then `NaN`), and every real-valued reduction rejects such a non-finite
-result instead of returning it.
+result instead of returning it. A result that fits is returned:
+`mean`, `variance`, `stddev`, `sampleVariance`, `sampleStddev`, `zscore` and
+`describe` scale by the largest magnitude when a sum or square overflows
+(`stats.mean([1.7e308, 1.6e308])` is `1.65e308`, `stats.variance([1e154,
+-1e154])` is `1e308`).
 
 ## Academy talks
 

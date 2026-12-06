@@ -1,15 +1,14 @@
 # `archive` - tar / zip containers
 
 Enable with `use archive;`. Bundles files into a tar or zip container and
-reads them back, entirely over `bytes` (no `fs` dependency),
-value-semantic. Shares the `pack` / `unpack` verbs with
-[`compress`](compress.md) (byte streams there, file bundles here); the
-container format is a string argument. Backed by Go's archive/tar +
-archive/zip; works on both binaries.
+reads them back, entirely over `bytes` (no `fs` dependency). Shares the
+`pack` / `unpack` verbs with [`compress`](compress.md) (byte streams there,
+file bundles here); the container format is a string argument. Backed by Go's
+`archive/tar` and `archive/zip`; available in both binaries.
 
 An `archive.Entry` holds a regular file, so `unpack` refuses a symbolic link,
-device or FIFO member by default - and a `git archive` tarball of a repository
-holding one symlink is the common way to meet that. Pass
+device or FIFO member by default; a `git archive` tarball of a repository
+holding one symlink is the usual case. Pass
 `archive.UnpackOptions{skipSpecial: true}` to `archive.unpackWith` to skip such
 members and keep the rest:
 
@@ -29,22 +28,28 @@ def files as list of archive.Entry init archive.unpackWith("tar.gz", $tgz,
 `format` is `"tar"`, `"zip"`, or the gzip combo `"tar.gz"`. Errors are
 listed [below](#errors).
 
-`unpack` bounds untrusted input: the total decompressed payload of one
-call (summed across every entry) is capped at 256 MiB (32 MiB on
-`jennifer-tiny`) and the member count at 65536; past either cap it raises a catchable `Error{kind:
-"limit"}` instead of expanding a small "zip bomb" into gigabytes of memory. It
-also rejects any member whose name is an absolute path, starts with a drive
-letter (`C:/x`, and the drive-relative `C:foo`, on every platform), or contains a `..`
-segment (a "zip-slip" name), so a naive extraction loop
-(`fs.writeBytes($dir + "/" + $e.name, $e.data)`) can't be tricked into
-writing outside the target directory. A name that is not valid UTF-8, and a
-name given twice (`a.txt` and `./a.txt` are one), are refused too, so the loop
-never overwrites one member with another; `pack` refuses the same names. Peak memory is a small multiple of the
-cap; lower it with `unpackWith` on constrained hosts. A `..` segment is refused even when the
-path would stay inside after cleaning (`a/../b`): `unpack` returns each name
-exactly as stored, so a caller that keeps only part of it (stripping a wrapper
-directory, or taking what follows `src/`) is never handed a `..`. `pack` refuses
-the same names, so it never writes an archive `unpack` would reject.
+`unpack` bounds untrusted input. The total decompressed payload of one call
+(summed across every entry, and so also each entry) is capped at 256 MiB
+(32 MiB on `jennifer-tiny`) and the member count at 65536; past either cap it
+raises a catchable `Error{kind: "limit"}` instead of expanding a small "zip
+bomb" into gigabytes of memory. Peak memory is a small multiple of the cap;
+lower it with `unpackWith` on constrained hosts.
+
+It also rejects member names that a naive extraction loop
+(`fs.writeBytes($dir + "/" + $e.name, $e.data)`) would turn into a write
+outside the target directory or an overwrite of another member:
+
+- an absolute path, or one starting with a drive letter (`C:/x`, and the
+  drive-relative `C:foo`, on every platform);
+- a `..` segment (a "zip-slip" name), even when the path stays inside after
+  cleaning (`a/../b`): `unpack` returns each name exactly as stored, so a caller
+  that keeps only part of it (stripping a wrapper directory, or taking what
+  follows `src/`) is never handed a `..`;
+- a name that is not valid UTF-8;
+- a name given twice (`a.txt` and `./a.txt` are one).
+
+`pack` refuses the same names, so it never writes an archive `unpack` would
+reject.
 
 ### Links and special members
 
@@ -57,10 +62,11 @@ back as a regular `Entry` carrying the content of the member it names (which
 must appear earlier in the archive); its bytes count against the size caps like
 a copy. A **symbolic link**, device, FIFO or socket has no content an `Entry`
 can carry, so `unpack` **refuses** an archive holding one with an
-`"archive"` error naming the member, rather than dropping it unnoticed. To unpack such an
-archive anyway, pass `skipSpecial: true` to `unpackWith`, which leaves those
-members out (and a hard link to one of them too). Tar and zip behave the same (a zip symlink is not returned as a
-file holding its target path).
+`"archive"` error naming the member, rather than dropping it unnoticed. To
+unpack such an archive anyway, pass `skipSpecial: true` to `unpackWith`, which
+leaves those members out (and a hard link to one of them too). Tar and zip
+behave the same (a zip symlink is not returned as a file holding its target
+path).
 
 ### `archive.UnpackOptions`
 
@@ -79,14 +85,14 @@ def entries as list of archive.Entry init archive.unpackWith("zip", $kmz, $opts)
 
 | Cap field value | Cap |
 |---|---|
-| `0` | the default (so all three at `0`, with `skipSpecial: false`, is `unpack`) |
+| `0` | the default: 256 MiB (32 MiB on `jennifer-tiny`) for `maxTotalBytes` and `maxEntryBytes`, 65536 for `maxEntries`; all three at `0` with `skipSpecial: false` is `unpack` |
 | `1` and up | that value |
 | `math.MAX_INT` | none (for a fully trusted archive) |
 | negative | a `"runtime"` error |
 
-Exceeding any cap raises `Error{kind: "limit"}`, the same as `unpack`.
-Like any library struct literal, `UnpackOptions{...}` may leave fields out; a
-left-out field takes its zero value (so `0`, the default cap).
+Exceeding any cap raises `Error{kind: "limit"}`, as in `unpack`. Like any
+library struct literal, `UnpackOptions{...}` may leave fields out; a left-out
+field is `0`, the default cap.
 
 ### Errors
 
@@ -142,10 +148,9 @@ def back as list of archive.Entry init archive.unpack("tar.gz", $blob);
 io.printf("%s = %s\n", $back[0].name, encoding.decode("utf-8", $back[0].data));
 ```
 
-`"tar.gz"` layers `compress`'s gzip over a tar internally, so a `.tar.gz`
-is one call.
+`"tar.gz"` layers `compress`'s gzip over a tar, so a `.tar.gz` is one call.
 
 ## See also
 
-- [compress.md](compress.md) - `pack` / `unpack` for byte streams (`"gzip"` / `"zlib"` / `"deflate"`).
-- [fs.md](fs.md) - write the packed `bytes` to disk, or read an archive off disk to unpack.
+- [compress.md](compress.md): `pack` / `unpack` for byte streams (`"gzip"` / `"zlib"` / `"deflate"`).
+- [fs.md](fs.md): write the packed `bytes` to disk, or read an archive off disk to unpack.

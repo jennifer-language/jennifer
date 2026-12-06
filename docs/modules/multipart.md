@@ -49,7 +49,7 @@ def struct Part { # multipart.Part
 | ---- | ------- | - |
 | `multipart.build(parts)` | `Built` | encode with a fresh random boundary |
 | `multipart.buildBoundary(parts, boundary)` | `Built` | encode with an explicit boundary (deterministic) |
-| `multipart.buildParts(parts)` | `Streamed` | the body as pieces for `http.requestFromParts`, files left on disk (fresh random boundary) |
+| `multipart.buildParts(parts)` | `Streamed` | the body as pieces for `http.sendParts`, files left on disk (fresh random boundary) |
 
 `Built{ contentType, body }` pairs the ready-to-send `Content-Type` header
 (carrying the boundary) with the encoded `body`. Use `build` normally;
@@ -64,7 +64,7 @@ files: a `fileFrom` part is an `Error{kind: "multipart"}` there.
 `buildParts` is the upload path for large files. It returns `Streamed{
 contentType, parts }`, `parts` a `list of BodyPart{data, path}`: the part
 headers and in-memory parts as data pieces (adjacent ones merged), each
-`fileFrom` part as a file piece. [`http.requestFromParts`](http.md#streaming-request-bodies)
+`fileFrom` part as a file piece. [`http.sendParts`](http.md#streaming-request-bodies)
 sends them with `Content-Length` set to the total size and reads each file a
 piece at a time. A file's content is not searched for the boundary (that would
 read it twice); the random 96-bit boundary makes a match negligible.
@@ -78,7 +78,7 @@ def form as multipart.Streamed init multipart.buildParts([
     multipart.field("title", "scan"),
     multipart.fileFrom("doc", "scan.pdf", "application/pdf", "/tmp/scan.pdf")
 ]);
-def r as http.Response init http.requestFromParts("POST", "https://example.com/upload",
+def r as http.Response init http.sendParts("POST", "https://example.com/upload",
     {"Content-Type": $form.contentType}, $form.parts, http.defaultOptions());
 ```
 
@@ -130,7 +130,7 @@ func show(contentType as string, body as bytes) {
   (never from `Content-Type` or another header), and `filename` is the
   sender's string: take its last path element before using it as a path.
 - **Streaming on the build side only.** `build` and `parse` hold the whole
-  body in memory; `buildParts` leaves files on disk for `http.requestFromParts`.
+  body in memory; `buildParts` leaves files on disk for `http.sendParts`.
 - **Names / filenames are escaped, not percent-encoded.** `build` strips CR / LF
   and backslash-escapes `\` and `"` inside the quoted parameter (and `parse`
   undoes `\"` / `\\`); RFC 7578 percent-encoding is not supported.

@@ -7,8 +7,8 @@ idle. The store is a [`kvstore.Store`](kvstore.md) - back it with the in-process
 [`kv`](../libraries/kv.md) library (`kvstore.inProcessStore` / `fileStore`:
 single process, no server, both binaries) or `memcache` / `redis`
 (`memcache.kvStore` / `redis.kvStore`: distributed, shared across processes,
-default binary), all behind one API. A session can hold structured data (nested objects, arrays, numbers), not
-only flat strings.
+default binary), all behind one API. A session holds structured data (nested
+objects, arrays, numbers), not only flat strings.
 
 ```jennifer
 import "session.j" as session;
@@ -34,7 +34,7 @@ session.save($store, $id, $data, 1800);                    # false once destroye
 | `session.touch(store, id, ttlSec)` | `bool` | re-arm the expiry without rewriting; whether it still existed |
 | `session.destroy(store, id)` | `bool` | remove the session; whether it existed |
 | `session.exists(store, id)` | `bool` | whether the session exists (not expired or destroyed) |
-| `session.rotate(store, id, ttlSec)` | `string` | move the data to a fresh ID, destroy the old one; the new ID |
+| `session.rotate(store, id, ttlSec)` | `string` | move the data to a fresh ID (an absent session moves as an empty one), destroy the old one; the new ID |
 
 `ttlSec` is in seconds and must be >= 1 (kvstore reads <= 0 as "no expiry");
 `create`, `save`, `touch` and `rotate` throw kind `session` otherwise. Stored
@@ -59,8 +59,8 @@ logout), so an ID known before the change is worthless after it.
 - **IDs are UUID v4** from the [`crypto`](../libraries/crypto.md) crypto-grade
   random source (122 unguessable bits), so an ID is safe to hand a client as the
   session's bearer token. An ID arriving from a client cookie is **validated** (1
-  to 250 chars, `[A-Za-z0-9-]` only) before it reaches a store key, so it cannot
-  inject a backend command.
+  to 250 chars, `[A-Za-z0-9-]` only; kind `session` otherwise) before it reaches
+  a store key, so it cannot inject a backend command.
 - **Values are stored base64-wrapped JSON**, so any UTF-8 (or structured) value
   round-trips exactly, and the store only ever holds ASCII.
 

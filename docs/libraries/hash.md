@@ -38,8 +38,7 @@ SHA-3 comes from Go's standard library, BLAKE2 from `golang.org/x/crypto`;
 every name works on both binaries and in `compute`, `hmac` and
 `stream` alike.
 
-Passing an unknown algorithm is a positioned runtime error that
-lists the supported set:
+An unknown algorithm is a positioned runtime error listing the supported set:
 `hash.compute: unknown digest algorithm "md4"; known: "md5" (non-cryptographic), "sha1" (non-cryptographic), "sha256", "sha384", "sha512", "sha3-224", ...`.
 
 ## One-shot
@@ -96,13 +95,13 @@ if (hash.equal($expected, $received)) {
 }
 ```
 
-Reach for `hash.equal` whenever the comparison is a security decision; ordinary `==` on non-secret data
-is fine.
+Use `hash.equal` whenever the comparison is a security decision; `==` is fine
+for non-secret data.
 
 ## Streaming
 
-For inputs too large to hold in memory (files, large network
-reads), feed chunks into a stream handle and finalize:
+For inputs too large to hold in memory (files, large network reads), feed
+chunks into a stream handle, then finalize it:
 
 ```jennifer
 use hash;
@@ -114,10 +113,10 @@ def digest as bytes init hash.finalize($s);
 
 | Call                          | Returns       | Notes                                                              |
 | ----------------------------- | ------------- | ------------------------------------------------------------------ |
-| `hash.stream(algo)`           | `hash.Stream` | Allocate a fresh handle for the named algorithm.                   |
-| `hash.update($s, $bytes)`     | `null`        | Feed one chunk. Mutates the handle's state by side effect.         |
+| `hash.stream(algo)`           | `hash.Stream` | A fresh handle for the named algorithm.                            |
+| `hash.update($s, $bytes)`     | `null`        | Feed one chunk into the handle.                                    |
 | `hash.finalize($s)`           | `bytes`       | Compute the digest and consume the handle. A later `update` / `finalize` throws kind `"closed"`. |
-| `hash.discard($s)`            | `null`        | Drop a stream without computing its digest, releasing its state. The abort path for a handle opened but abandoned. On a finalized or discarded stream it does nothing, so `defer hash.discard($s);` is safe. |
+| `hash.discard($s)`            | `null`        | Drop a stream without computing its digest, releasing its state. On a finalized or discarded stream it does nothing, so `defer hash.discard($s);` is safe. |
 
 `hash.Stream` carries an integer `id` field that indexes into a
 Go-side map of live state. Treat it as an opaque token; do not
@@ -145,9 +144,9 @@ All errors are positioned at the call site.
 
 ## See also
 
-- [crc.md](crc.md) - non-cryptographic checksums (CRC-32, CRC-64).
-- [encoding.md](encoding.md) - hex / base64 rendering of a digest.
-- [crypto.md](crypto.md) - key derivation, encryption, and signatures.
+- [crc.md](crc.md): non-cryptographic checksums (CRC-32, CRC-64).
+- [encoding.md](encoding.md): hex / base64 rendering of a digest.
+- [crypto.md](crypto.md): key derivation, encryption, and signatures.
 
 ## Academy talks
 

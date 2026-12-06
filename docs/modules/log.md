@@ -47,7 +47,7 @@ Each level has a function taking the logger, a message, and a
 | `log.warn(logger, message, fields)` | something unexpected but handled |
 | `log.error(logger, message, fields)` | a failure |
 | `log.fatal(logger, message, fields)` | an unrecoverable failure - **logs then exits** |
-| `log.at(logger, level, message, fields)` | emit at a level chosen at runtime (`Error{kind: "log"}` on an unknown level) |
+| `log.at(logger, level, message, fields)` | emit at a level chosen at runtime (`Error{kind: "log"}` on an unknown level, including `"fatal"`) |
 
 A record below the logger's level is dropped before rendering, so `log.debug`
 calls in hot paths cost only the level comparison. `log.fatal` ranks above
@@ -81,20 +81,31 @@ The same record - timestamp, level, message, fields - in each format:
 
 | Format | Example |
 | ------ | ------- |
-| `text` | `2026-01-02T03:04:05Z INFO user logged in user=ada id=42` |
-| `logfmt` | `time=2026-01-02T03:04:05Z level=info msg="user logged in" user=ada id=42` |
-| `json` | `{"time":"2026-01-02T03:04:05Z","level":"info","msg":"user logged in","user":"ada","id":"42"}` |
+| `text` | `2026-01-02T03:04:05.123Z INFO user logged in user=ada id=42` |
+| `logfmt` | `time=2026-01-02T03:04:05.123Z level=info msg="user logged in" user=ada id=42` |
+| `json` | `{"time":"2026-01-02T03:04:05.123Z","level":"info","msg":"user logged in","user":"ada","id":"42"}` |
 
-Timestamps are RFC 3339 in UTC. A field value containing a space, a quote, an
+Timestamps are RFC 3339 in UTC with fractional seconds (`time.iso`, up to
+nanoseconds, trailing zeros dropped). A field value containing a space, a quote, an
 `=`, a backslash or a control character is double-quoted and escaped in the
 `text` / `logfmt` forms: CR, LF and TAB become `\r` `\n` `\t`, every other
-control character (U+0000-U+001F, U+007F) becomes `\u00XX`. The `text`-form
-message is escaped the same way (without quotes), so a value can neither break a
-pair, forge a second record, nor send terminal escape sequences. A field key
-loses any space, `=`, quote or control character (each becomes `_`). A field
-named `time` / `level` / `msg` is written as `field.time` / ... in every format,
-so it cannot shadow or duplicate the record's own. The `json` form is a proper
-object with the field keys alongside `time` / `level` / `msg`.
+control character (C0 U+0000-U+001F, U+007F, and C1 U+0080-U+009F, which
+holds the one-character CSI U+009B) becomes `\u00XX`. The `text`-form (and
+syslog) message is escaped the same way, without quotes, unless it holds an
+`=`, a quote or a backslash: then it is quoted like a value, so `hi user=root`
+is written `"hi user=root"` and cannot forge a field. A value can neither break
+a pair, forge a second record, nor send terminal escape sequences. In these two
+forms a field key loses any space, `=`, quote or control character (each
+becomes `_`); `json` keeps the key and escapes it as a JSON string.
+
+A field named `time` / `level` / `msg`, or one whose name already starts with
+`field.`, is written with a `field.` prefix in every format (`time` as
+`field.time`, `field.time` as `field.field.time`), so it cannot shadow or
+duplicate the record's own keys or another field. A record two of whose field
+keys would be written as one key (`a b` and `a_b`, both `a_b` in `logfmt`) is
+refused in every format with kind `"log"`, rather than one form keeping both
+values and another one. The `json` form is a proper object with the field keys
+alongside `time` / `level` / `msg`.
 
 ## Sinks and portability
 
@@ -104,7 +115,10 @@ object with the field keys alongside `time` / `level` / `msg`.
   `<PRI>1 TIMESTAMP HOST APP - - - MSG`, where the priority is facility `user`
   (1) times 8 plus the level's severity (`fatal`=2, `error`=3, `warn`=4,
   `info`=6, `debug`=7), the host is `$HOSTNAME` (or `-`), APP is the logger's
-  `app` (or `-`), and the fields ride in the message as logfmt pairs. The
+  `app` (or `-`), and the fields ride in the message as logfmt pairs. HOST and
+  APP are header fields, so each character outside printable ASCII (a space
+  included) becomes `_`, and they are cut to 255 and 48 characters; the
+  timestamp is rounded to the microsecond (TIME-SECFRAC has at most 6 digits). The
   syslog sink uses `net`, so it needs the default `jennifer` binary; on
   `jennifer-tiny` console and file logging work and the syslog sink throws the
   no-network error.

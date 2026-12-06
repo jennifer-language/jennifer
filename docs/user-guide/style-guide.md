@@ -1,15 +1,16 @@
 # Jennifer style guide
 
-The recommended source style for Jennifer programs. `jennifer fmt` emits
-exactly this shape, so code that follows it survives a `fmt` round-trip
-unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
+The recommended source style. `jennifer fmt` emits exactly this shape, so code
+that follows it survives a `fmt` round-trip unchanged. It is close to `gofmt`,
+`rustfmt` and PSR-12.
 
 ## Spacing
 
 - **One space around every binary operator**: `$i = 1 + 2;`, not
-  `$i=1+2;`. Applies to `+ - * / // % < > <= >= == != and or` and `=`.
-- **Unary `-` hugs its operand**: `-5`, `-$x`, `-fact($n - 1)`. No space
-  between the `-` and the value it negates.
+  `$i=1+2;`. Applies to `+ - * / // % < > <= >= == != & | ^ << >> and or` and `=`.
+- **Symbol unary operators hug their operand**: `-5`, `-$x`,
+  `-fact($n - 1)`, `~$mask`, `~(1 << $bit)`. No space between the `-` or `~`
+  and its operand.
 - **Word-form unary operators take a space**: `not $ok`, never `not$ok`.
 - **One space after `,` and `;` inside `for (...; ...; ...)`**, never
   before. `for (def i as int init 0; $i < 10; $i = $i + 1)`.
@@ -32,13 +33,13 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
 ## Indentation
 
 - **4 spaces per level**, no tabs.
-- One level per block - function body, `if`/`elseif`/`else` body, `while`
+- One level per block: function body, `if`/`elseif`/`else` body, `while`
   body, `for` body.
 
 ## Braces
 
 - **1TBS (one true brace style): opening brace on the same line**
-  for *everything* - functions and control flow alike - separated by
+  for *everything*, functions and control flow alike, separated by
   one space: `func fact(n as int) {`, `if ($x > 0) {`, `else {`.
 - **`}` on its own line**, except for the `} else {` / `} elseif (...) {`
   cascade, where `else`/`elseif` continues on the same line as the
@@ -61,7 +62,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
 
   and `def enum Shape { Circle, Square };` reflows the same way, one variant
   per line. A payload-carrying variant keeps its payload tight on the variant's
-  line (`Circle{r as int},` - the brace binds to the variant name, like a
+  line (`Circle{r as int},`: the brace binds to the variant name, like a
   struct literal):
 
   ```jennifer
@@ -73,7 +74,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
   ```
 
 - **Struct / enum literals bind the brace to the type name, tight**:
-  `Point{x: 1, y: 2}` - no space before `{` (so the brace reads as bound to
+  `Point{x: 1, y: 2}`, no space before `{` (so the brace reads as bound to
   `Point`, not a block) and no space inside it, like map and list literals.
   An empty literal is `Name{}`.
 - **Long literals wrap to one element per line.** A struct / enum / map /
@@ -98,11 +99,11 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
   `} elseif (cond) { ... }`, `} catch (e) { ... }`, and
   `} until (cond);` all keep the trailing keyword on the same line as
   the closing brace. `};` (a struct-decl terminator) also cuddles.
-- **`match` arms each start on their own line - they do *not* cuddle.** A
+- **`match` arms each start on their own line; they do *not* cuddle.** A
   `match` is a flat list of peer arms (a `switch` / `case`, not a nested
   conditional), so, as in C, Go, Rust, Swift and Kotlin, each `when` (and the
-  `else`) begins its own line at the arm indent. An arm holding a **single short statement stays inline**
-  (`when "idle" { begin(); }`); an arm with two or more statements, or one that
+  `else`) begins its own line at the arm indent. An arm holding a **single short
+  statement stays inline** (`when "idle" { begin(); }`); an arm with two or more statements, or one that
   overflows the line, expands one statement per indented line with its `}` on its
   own line. This is the one place `else` starts a line rather than cuddling a
   `}`: the `} else {` cuddle rule is for an `if`'s conditional tail, and a
@@ -132,7 +133,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
   [Braces](#braces)), and it **breaks a binary-operator chain** (`+`, `*`,
   `==`, `and`, any binary operator) after the operator. The operator break fills the line first, then
   hangs the operator at end-of-line and indents the continuation one level
-  deeper - so it breaks at the last joiner whose next operand would still fit,
+  deeper, so it breaks at the last joiner whose next operand would still fit,
   not the first one past the limit:
 
   ```jennifer
@@ -149,7 +150,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
   `(`, also keeps that break when joining it would pass 100 columns. What
   `fmt` will **not** guess at: a long argument list or a deeply nested call
   has no safe break point, so it stays on one line, and a single token longer
-  than the limit (a long string literal, a URL) stays over it - break those
+  than the limit (a long string literal, a URL) stays over it; break those
   by hand. `fmt` never *introduces* an over-long line, so its output does
   not add [`lint`](best-practices.md#lint-for-suspect-patterns-with-jennifer-lint) `L203` (`line-too-long`) findings that the
   source did not already have.
@@ -158,7 +159,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
 
 - **Every statement ends with `;`**, including the last one in a block.
 - **One statement per line**.
-- **Blank lines separate logical groups** - imports from function
+- **Blank lines separate logical groups**: imports from function
   definitions, functions from top-level code, distinct steps within a long
   block. Never more than one consecutive blank line.
 
@@ -168,7 +169,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
   surrounding scope. The variable's lifetime should match the loop's:
 
   ```jennifer
-  for (def i as int init 0; $i < 10; $i = $i + 1) {   # preferred
+  for (def i as int init 0; $i < 10; $i = $i + 1) { # preferred
       io.printf("%d\n", $i);
   }
   ```
@@ -177,7 +178,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
 
   ```jennifer
   def i as int;
-  for ($i = 0; $i < 10; $i = $i + 1) {                # avoid
+  for ($i = 0; $i < 10; $i = $i + 1) { # avoid
       io.printf("%d\n", $i);
   }
   ```
@@ -195,7 +196,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
 
 - **Variables, functions, parameters**: lowercase or `camelCase` if the name
   has multiple words.
-- **Structs, enums, and enum variants**: `PascalCase` - `Point`, `Shape`,
+- **Structs, enums, and enum variants**: `PascalCase`: `Point`, `Shape`,
   `Circle`. The interpreter does **not** enforce this (a name resolves by what
   it refers to, not by its case). It keeps types visually distinct from
   `camelCase` values and `UPPERCASE` constants, and avoids the one real
@@ -206,7 +207,7 @@ unchanged. It is close to `gofmt`, `rustfmt` and PSR-12.
   full rule is `[A-Z][A-Z0-9]*(_[A-Z][A-Z0-9]*)*`, up to 64 characters: one
   or more uppercase chunks joined by single `_`, each starting with a letter
   and optionally containing digits. Every `_` must be immediately followed by
-  `[A-Z]` - no leading, trailing, or consecutive `_`. Examples: `MAX`,
+  `[A-Z]`: no leading, trailing, or consecutive `_`. Examples: `MAX`,
   `MAX_RETRIES`, `HTTP_OK`, `SHA256`, `SCRAM_SHA256`. Lowercase letters are
   not allowed, and neither is a digit right after `_` (`AES_256`; write
   `AES256`).
@@ -261,8 +262,8 @@ your own modules and decks, so all APIs read alike.
   (`'\d+\.\d+'` over `"\\d+\\.\\d+"`), a Windows path, embedded JSON, or a
   multi-line block. A raw literal cannot contain a `'`, so a string with an
   apostrophe uses the cooked form (`"it's"`).
-- **`fmt` preserves a literal's exact source spelling** - its delimiter, its
-  escapes, and any line breaks inside it - so a raw or multi-line string
+- **`fmt` preserves a literal's exact source spelling** (its delimiter, its
+  escapes, and any line breaks inside it), so a raw or multi-line string
   survives a format untouched.
 - A string literal of **either** form may span multiple lines (a newline
   between the quotes is part of the value); `fmt` keeps it as written.
@@ -273,10 +274,10 @@ your own modules and decks, so all APIs read alike.
   interpolation over `sprintf` concatenation when you are placing a value beside
   its label: `"user {$name} has {$count} items"` reads better than a `%s` / `%d`
   template whose arguments trail off the end.
-- **Keep a slot trivial** - a variable (`{$x}`), a constant (`{MAX}`), a field or
+- **Keep a slot trivial**: a variable (`{$x}`), a constant (`{MAX}`), a field or
   index access (`{$p.name}`, `{$xs[0]}`), or arithmetic (`{$a + $b}`).
 - **Do not hide a call in a slot.** `"total {computeTotal($cart)}"` buries a
-  function call - with its cost and any side effect - inside what looks like a
+  function call, with its cost and any side effect, inside what looks like a
   string literal. Compute it first (`def total ...; "total {$total}"`). `lint`
   flags a call in a slot as **L204**.
 - **A literal brace is `\{` / `\}`** in a cooked string; if a string is mostly
@@ -301,31 +302,34 @@ your own modules and decks, so all APIs read alike.
 
 ## Doc comments
 
-**Document every public `func`, `def struct`, and `def const` with a doc
-comment**, and open a file with a module preamble. A doc comment is a block
+**Document every public `func`, `def struct`, `def enum` and `def const` with a
+doc comment**, and open a file with a module preamble. A doc comment is a block
 comment that opens with exactly `/**` (a plain `/*` stays an ordinary
 comment), sits immediately above the construct it documents, and holds a
-summary line, an optional description, and `@`-tags. This is the format the
+summary (the first paragraph), an optional description, and `@`-tags. This is the format the
 [`docblock`](../modules/docblock.md) module parses.
 
 ```jennifer
 /**
  * Distance between two points.
- * A longer description can follow the summary line.
+ *
+ * A longer description follows the summary after a blank line.
  * @param ax {float} first x coordinate
  * @param ay {float} first y coordinate
+ * @param bx {float} second x coordinate
+ * @param by {float} second y coordinate
  * @return {float} the Euclidean distance
  * @since 0.9
  */
-export func distance(ax as float, ay as float, bx as float, by as float) {
+export func distance(ax as float, ay as float, bx as float, by as float) as float {
     # ...
 }
 ```
 
 - **Types go in `{ }`, in Jennifer's own syntax**: `{int}`, `{list of int}`,
-  `{map of string to int}`, `{json.Value}`. There is no `any` - an opaque
+  `{map of string to int}`, `{json.Value}`. There is no `any`; an opaque
   value documents as `json.Value` or a named struct.
-- **`export` is read from the keyword**, never a tag - don't write `@public`.
+- **`export` is read from the keyword**, never a tag; don't write `@public`.
 - **Tags**: `@param name {type} desc` (functions) and `@field name {type} desc`
   (structs), one per parameter / field; `@return {type} desc`;
   `@throws {type} desc`; and the universals `@since`, `@deprecated [reason]`,
@@ -355,7 +359,7 @@ a machine-readable license tag and a copyright line, so license-scanning and
   ship under.
 - **`SPDX-FileCopyrightText`** is the copyright notice, kept behind its SPDX tag
   (`SPDX-FileCopyrightText: Copyright (C) <year> <holder> <email>`) and placed
-  **directly under** the license line - one blank line then separates the header
+  **directly under** the license line; one blank line then separates the header
   from the first code line.
 - Both are `#` line comments. If the file is executable it may open with a
   `#!/usr/bin/env -S jennifer run` shebang on **line 1**, with the two SPDX lines
@@ -378,7 +382,7 @@ a machine-readable license tag and a copyright line, so license-scanning and
   a header comment (the SPDX license + copyright lines, an optional file
   description, a shebang), leave one blank line between the comment block
   and the first code line. Files that start directly with code (no header)
-  start on line 1 - no leading blank.
+  start on line 1, with no leading blank.
 - **Trailing newline** at end of file.
 
 ## Editor configuration

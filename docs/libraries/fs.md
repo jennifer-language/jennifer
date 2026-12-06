@@ -2,9 +2,8 @@
 
 Enable with `use fs;`. Blocking whole-file reads and writes,
 filesystem metadata, directory operations, and buffered file
-handles for line-oriented reads. Non-blocking use composes with
-[`spawn`](../user-guide/concurrency.md) rather than
-duplicating each call as a `*Async` variant.
+handles. For non-blocking use, combine with
+[`spawn`](../user-guide/concurrency.md); there is no `*Async` surface.
 
 ```jennifer
 use io;
@@ -17,8 +16,6 @@ io.printf("%s", $content);
 
 ## One-shot operations
 
-Whole-file reads and writes.
-
 | Call                                  | Returns  | Notes                                                                       |
 | ------------------------------------- | -------- | --------------------------------------------------------------------------- |
 | `fs.readString(path)`                 | `string` | Whole file as UTF-8. Invalid UTF-8 is an error with the byte offset; use `fs.readBytes` for binary files. A file over 256 MiB (32 MiB on `jennifer-tiny`) is an error; read it in chunks with the handle form. |
@@ -29,13 +26,10 @@ Whole-file reads and writes.
 | `fs.writeNew(path, content)`          | `null`   | Create `path` with `content` (a string or bytes), **failing (catchable) if it already exists** (`O_EXCL`; a symbolic link at `path` counts as existing and is not followed). If writing fails after the create (disk full, a file size limit), the file is removed again, so no truncated file is left behind. An atomic test-and-set: the primitive for a file-based advisory lock (the winner creates the file; every other creator errors). Unlike a symlink lock the result is a normal file, so `fs.exists` / `fs.readString` see it directly. |
 | `fs.appendBytes(path, content)`       | `null`   | Appends. Creates the file if missing.                                       |
 
-Reading a file that doesn't exist is a positioned runtime error;
-use `fs.exists(path)` first when the "missing file is normal"
-case matters.
+Reading a file that does not exist is a positioned runtime error; check
+`fs.exists(path)` first when a missing file is normal.
 
 ## Metadata
-
-Boundary-friendly predicates plus a full `fs.stat`.
 
 | Call                | Returns   | Notes                                                                        |
 | ------------------- | --------- | ---------------------------------------------------------------------------- |
@@ -49,9 +43,9 @@ Boundary-friendly predicates plus a full `fs.stat`.
 | `fs.mkfifo(path[, mode])` | `null` | Create a named pipe (FIFO) at `path`, owner-only `0o600` unless `mode` (in `[0, 0o777]`, less the umask) says otherwise. An existing `path` errors. Unix only; elsewhere a catchable error. |
 
 `fs.realpath` follows every symlink in the chain and makes the result absolute,
-like the interpreter's own entry-script resolution for module imports. A tool installed by symlinking its entry point onto
-`PATH` gets the *invocation* path in `os.ARGS[0]` (the symlink), so to load data
-files that sit beside its real source rather than beside the symlink, resolve it:
+like the interpreter's own entry-script resolution for module imports. A tool
+installed by symlinking its entry point onto `PATH` gets the symlink in
+`os.ARGS[0]`; to load data files beside its real source, resolve it:
 
 ```jennifer
 use os; use path; use fs;
@@ -88,7 +82,7 @@ def struct fs.Stat {
 
 `mtimeNanos` is an `int`, not a `time.Time`, which keeps `fs`
 independent of the `time` library. It holds the years 1678 to 2262; a file
-time outside them is an error of kind `"fs"`. Converting is one line:
+time outside them is an error of kind `"fs"`. To convert:
 
 ```jennifer
 use fs;
@@ -100,8 +94,8 @@ def modified as time.Time init time.fromUnixNanos($stat.mtimeNanos);
 io.printf("modified: %s\n", time.iso($modified));
 ```
 
-`size` is `-1` for directories so it can't be mistaken for
-"empty directory."
+`size` is `-1` for directories so it cannot be mistaken for an empty
+directory.
 
 ### Permissions
 
@@ -170,10 +164,9 @@ def key as bytes init fs.readSecretBytes(os.getEnv("JWT_KEY_FILE"));
 ## Directory operations
 
 Create and delete have **two verbs each** (`mkdir` / `mkdirAll`,
-`remove` / `removeAll`). The safe non-recursive form keeps the
-short name; the recursive form gets an explicit second name so a
-code review can grep for the risky sites (a `bool` parameter or
-mode string would hide the recursive intent at the call site).
+`remove` / `removeAll`). The non-recursive form keeps the short name; the
+recursive form has its own name, so a review can grep for it (a `bool`
+parameter would hide the recursion at the call site).
 
 | Call                    | Returns           | Notes                                                          |
 | ----------------------- | ----------------- | -------------------------------------------------------------- |
@@ -197,11 +190,11 @@ fs.listBytes returns names as bytes`); a program that must handle any name uses
 ```jennifer
 use fs;
 
-# Safe: mkdir refuses to create with missing parents.
-fs.mkdirAll("build/output/cache");        # explicit intent
+# fs.mkdir("build/output/cache") fails while build/output is missing.
+fs.mkdirAll("build/output/cache");        # creates the parents too
 
-# Safe: remove refuses to delete non-empty directories.
-fs.removeAll("build/output/cache");       # explicit intent
+# fs.remove("build") fails: the directory is not empty.
+fs.removeAll("build");                    # recursive
 ```
 
 ## Temporary files and directories
@@ -223,7 +216,7 @@ Arguments are positional and trailing-optional, `""` meaning the default:
 | Argument | Meaning |
 | -------- | ------- |
 | `dir` | Where to create it. `""` (or omitted) uses the system temp directory (`os.tempDir()`: `$TMPDIR`, else `/tmp` on Linux). An explicit `dir` **must already exist**: only the final unique component is created (like `fs.mkdir`, not `fs.mkdirAll`). |
-| `prefix` / `suffix` | Name the entry around the random component; `suffix` gives a file a real extension. A path separator or NUL in either (it would escape the target directory) is a positioned error. |
+| `prefix` / `suffix` | Name the entry around the random component; `suffix` gives a file a real extension. A path separator or NUL (it would escape the target directory) or a `*` (it would move the random part) in either is a positioned error. |
 
 ```jennifer
 use fs;
@@ -252,16 +245,16 @@ see the concurrency and error notes below).
 
 ## File handles
 
-For line-oriented reads and files that don't fit comfortably in
-memory, `fs.open` returns an `fs.File` handle backed by the
-integer-registry pattern also used by `hash.Stream` and
-`crc.Stream`.
+For line-oriented reads and files too large to read whole, `fs.open`
+returns an `fs.File` handle (an integer id into a registry, like
+`hash.Stream` and `crc.Stream`). At most 4096 handles are open at once; one
+more is kind `"limit"`.
 
 ```text
 def struct fs.File { id as int };
 ```
 
-Mode strings use the codec-table shape:
+Modes:
 
 | Mode        | Semantics                                                          |
 | ----------- | ------------------------------------------------------------------ |
@@ -287,7 +280,7 @@ Unknown mode strings error with the known set listed.
 | `fs.seek($f, offset)`      | `null`     | Move to `offset` bytes from the start. Negative `offset` errors. Read handle: the read buffer and EOF flag are dropped; past the end the next read is end of input. Write handle: the next write goes at `offset` (a gap past the end reads as zero bytes). Append handle errors (writes always go to the end). A handle that cannot seek (FIFO, terminal) errors. |
 | `fs.tell($f)`              | `int`      | Current position in bytes from the start: after a `readLine` the start of the next line, not the OS offset of the read buffer. Append handle: the end of the file. A handle that cannot seek errors. |
 
-The canonical read-loop:
+The read loop:
 
 ```jennifer
 use io;
@@ -310,8 +303,8 @@ with `\n` still trips the guard after the last line comes out.
 *operating system*, not the *disk*: the OS may still hold them in its cache
 after close returns. `fs.sync($f)` forces the file's written data all the way to
 the storage device (an `fsync`) and leaves the handle open. This is the "safe to
-remove the USB stick" step: sync explicitly so a failure surfaces *before* you
-tell the user it is safe:
+remove the USB stick" step: a failed write surfaces at the sync, before the
+program reports success:
 
 ```jennifer
 use fs;
@@ -377,15 +370,13 @@ Three verbs are polymorphic on the first argument's kind:
 | `fs.writeString`  | -                 | `(path, content)` or `($f, s)` |
 | `fs.writeBytes`   | -                 | `(path, content)` or `($f, b)` |
 
-The dispatcher picks based on whether the first argument is a
-`string` (path form) or an `fs.File` (handle form). Any other
-kind is a positioned boundary error.
+A `string` first argument selects the path form, an `fs.File` the handle
+form; any other kind is a positioned error.
 
 ### Handles share state between copies
 
-An `fs.File{id}` value is small; copies share the underlying
-Go `*os.File` state via the integer id, an exception to value
-semantics like `task of T`:
+Copies of an `fs.File` share the open file through its id, an exception to
+value semantics like `task of T`:
 
 ```jennifer
 def a as fs.File init fs.open("x.txt", "read");
@@ -432,10 +423,9 @@ def worker as task of null init spawn {
 # ... serve here; `fs.close($w)` ends the loop, then `task.wait($worker)`.
 ```
 
-**How it works, and the trade-offs.** The watch is **mtime polling** (a
-background goroutine re-scans the tree each interval and diffs a snapshot), not
-inotify, so it works on both binaries, matching `jennifer serve --watch`. Two
-consequences:
+The watch is **mtime polling** (a background goroutine re-scans the tree
+each interval and diffs a snapshot), not inotify, so it works on both
+binaries, as `jennifer serve --watch` does. Two consequences:
 
 - **Bursts coalesce.** An editor's save (write / rename / chmod) within one poll
   interval collapses into one event per path: a save is one `"modified"`, not
@@ -443,16 +433,14 @@ consequences:
   polls) may not be reported; the watch reflects the *net* change.
 - **Directory mtimes fire.** Adding or removing a file bumps its directory's
   mtime, so you get a `"modified"` event for the directory alongside the child's
-  `"created"` / `"deleted"`. Filter with `$e.isDir` when you only care about
-  files.
+  `"created"` / `"deleted"`. Filter on `$e.isDir` to see files only.
 
 For a huge tree (100k+ files) polling gets expensive; the target is dev
 tooling watching hundreds to low thousands of files.
 
 ## Concurrency composition
 
-`fs` is blocking. Non-blocking use is a one-line composition
-with `spawn`:
+`fs` is blocking; run a call in a `spawn` to overlap it with other work:
 
 ```jennifer
 use fs;

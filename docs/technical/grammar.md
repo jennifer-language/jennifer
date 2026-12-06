@@ -1,7 +1,7 @@
 # Grammar and parser
 
-The authoritative grammar for what the parser accepts, plus a quick tour of
-the AST node table and the parser's structure.
+The grammar the parser accepts, the AST node table, and the parser's
+structure.
 
 ## The grammar, in two notations
 
@@ -70,9 +70,11 @@ parser (`internal/parser/parser.go`) is the source of truth.
   Writing `func f($x as int)` errors with "parameter name has no `$`".
 - Call sites type-check arguments against the declared parameter types at
   runtime; both arity and per-argument kind are checked.
-- Function return values are dynamically typed - functions don't declare a
-  return type, and callers receive whatever value the body returns (or
-  `null` for a bare `return;` or a body that falls off the end).
+- A function may declare its return type (`func f() as T`). Every `return`,
+  and falling off the end, is checked against it at runtime; `as null` makes
+  a `return EXPR;` a parse error. Without a declared type, callers receive
+  whatever the body returns (`null` for a bare `return;` or a body that falls
+  off the end).
 - A bare `IDENT` in expression position is parsed as a `CallExpr` if
   immediately followed by `(`, otherwise as a `ConstRefExpr`. At runtime
   the latter resolves to a constant in scope, else to a **first-class
@@ -84,7 +86,7 @@ parser (`internal/parser/parser.go`) is the source of truth.
   function value: `$f(x)`, `$fns[0](x)`, `makeAdder(1)(2)`. The callee must
   evaluate to a non-null `func`; arity and argument kinds are checked at the
   call site exactly as for a named call.
-- **Lists are array-backed sequences, not Lisp-style linked lists**:
+- **Lists are array-backed sequences**, not linked lists:
   `def xs as list of int init [1, 2, 3]`. Element access is `$xs[i]`,
   0-indexed, in-bounds-checked. Out-of-bounds reads and writes are
   positioned runtime errors.
@@ -131,7 +133,7 @@ tests check parse trees without scope context for every fragment; see
 | `Program`               | root | `Imports []*ImportStmt`, `ModuleImports []*ModuleImportStmt`, `Methods []*MethodDef`, `Structs []*StructDef`, `Enums []*EnumDef`, `PendingEnumMatches []*MatchStmt`, `TopLevel []Stmt`, `NumGlobals int`                 |
 | `ImportStmt`            | stmt | `Name`, `AsName` (empty unless `use NAME as ALIAS;`)                                                       |
 | `ModuleImportStmt`      | stmt | `Path`, `AsName` (empty unless `import "path.j" as NAME;`; the prefix is then the file stem)               |
-| `MethodDef`             | stmt | `Name`, `Params []Param`, `Body *Block`, `Exported` (`export func`), plus the `GlobalSafe` / `ReentryFree` / `ReturnsOwned` analysis flags |
+| `MethodDef`             | stmt | `Name`, `Params []Param`, `Body *Block`, `Exported` (`export func`), `ReturnType *Type` (nil when none is declared), plus the `GlobalSafe` / `ReentryFree` / `ReturnsOwned` analysis flags |
 | `Param`                 | -    | `Name`, `Type`, `Borrow` (never written and of a borrow-safe type: bound by alias, see read-only borrow) |
 | `StructDef`             | stmt | `Name`, `Fields []StructField`, `Exported` (top-level only, hoisted before execution)                |
 | `StructField`           | -    | `Name`, `Type` (each field of a struct definition)                                                         |
@@ -164,14 +166,14 @@ tests check parse trees without scope context for every fragment; see
 | `InterpStringExpr`      | expr | `Parts []InterpPart` (each a literal chunk `Lit` or a slot `Expr`) - `"total: {$n}"`                       |
 | `BoolLit`               | expr | `Value bool`                                                                                               |
 | `NullLit`               | expr | -                                                                                                          |
-| `VarExpr`               | expr | `Name` (no `$`), `Depth`, `Slot` (both -1 = unresolved, use name lookup), `Move` (sole read in `$v = <literal embedding $v>`: stored by move) - mutable-variable reference |
+| `VarExpr`               | expr | `Name` (no `$`), `Depth`, `Slot` (both -1 = unresolved, use name lookup), `Move` (stored by move: the sole read in `$v = <literal embedding $v>`, or a last use), `MoveIfOwned` (a parameter in a returned literal, moved when the call bound it owned) - mutable-variable reference |
 | `ConstRefExpr`          | expr | `Name`, `Depth`, `Slot` (-1 = unresolved) - bare-IDENT reference; interpreter expects it to resolve to a constant |
 | `CallExpr`              | expr | `Callee`, `Args []Expr`, `Method *MethodDef` (pre-resolved pointer for hoisted user functions; nil for builtins and resolver-less paths), `MoveArg` (1 + index of an argument bound by move; 0 for none), `ArgSnap []bool` (arguments copied right after evaluation, never borrowed: they alias a global a later argument may mutate; nil for none) |
 | `CallValueExpr`         | expr | `Callee Expr`, `Args []Expr` (a call through a function value: `$f(x)`; the callee evaluates to a `func` at run time), `ArgSnap []bool` (as on `CallExpr`) |
 | `LenExpr`               | expr | `Operand Expr` - `len(EXPR)` language built-in                                                     |
-| `SpawnExpr`             | expr | `Body []Stmt`, `Captures *SpawnCaptures` (globals the body reads; set by the interpreter) - `spawn { ... }` |
+| `SpawnExpr`             | expr | `Body []Stmt`, `NumSlots` (frame size), `Captured` (enclosing locals bound into slots at task start), `Captures *SpawnCaptures` (globals the body reads; set by the interpreter) - `spawn { ... }` |
 | `PreEval`               | expr | `Value any` - runtime-only: a `defer` argument already evaluated at the defer site                 |
-| `QualifiedCallExpr`     | expr | `Prefix`, `Callee`, `Args []Expr`, `Fn any` (pre-resolved `Builtin`, or the module function for a module call; nil for resolver-less paths), `MoveArg` (as on `CallExpr`, module calls only), `ArgSnap []bool` (as on `CallExpr`) |
+| `QualifiedCallExpr`     | expr | `Prefix`, `Callee`, `Args []Expr`, `Fn any` (pre-resolved `Builtin`, or the module function for a module call; nil for resolver-less paths), `OwnedResult` (the builtin's result is private, stored without a copy), `InPlaceArg` / `InPlaceGlobal` / `InPlace` (`$v = lib.f(..., $v, ...)` changes `$v` in place), `MoveArg` (as on `CallExpr`, module calls only), `ArgSnap []bool` (as on `CallExpr`) |
 | `QualifiedConstRefExpr` | expr | `Prefix`, `Name`, `Const any` (pre-resolved `Value`; nil for resolver-less paths)                    |
 | `BinaryExpr`            | expr | `Op BinaryOp`, `Left`, `Right`, `Folded Expr` (pre-computed fold result; nil for runtime-only exprs) |
 | `UnaryExpr`             | expr | `Op UnaryOp` (`OpNeg`/`OpNot`/`OpBitNot`), `Operand`, `Folded Expr`                              |
@@ -229,11 +231,11 @@ the caught value in slot 0):
 - **For-header init** lands in `forEnv` (a frame the resolver pushes
   for the header), body lands in a nested body-frame (pushed by
   `resolveBlock`).
-- **Spawn body** is skipped entirely. The runtime's two-frame spawn
-  snapshot doesn't line up with a static single-frame view of the
-  enclosing scope, so references inside a spawn body stay at
-  `(Depth=-1, Slot=-1)` and the interpreter falls back to name-based
-  lookup at runtime.
+- **Spawn body** gets its own frame (sized by `SpawnExpr.NumSlots`) for its
+  own bindings. A captured enclosing local also takes a slot there, listed
+  in `SpawnExpr.Captured` and bound from the snapshot when the task starts;
+  a captured global stays name-based. A `return` in the body ends the task,
+  not the enclosing function.
 
 **Function-call pre-resolution.** The resolver also pre-fills
 `CallExpr.Method` whenever the callee names a hoisted top-level user

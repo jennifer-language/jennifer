@@ -205,8 +205,8 @@ an `http://` endpoint on a host other than loopback (`127.0.0.0/8`, `[::1]`,
 before connecting. For plain HTTP on a trusted LAN, set `allowInsecureHttp`:
 
 ```jennifer
-def lan as mcp.Client init mcp.connectHeaders(
-    "http://mcp.home.lan/mcp", {"Authorization": "Bearer " + $token});
+def lan as mcp.Client init mcp.withHeader(
+    mcp.connect("http://mcp.home.lan/mcp"), "Authorization", "Bearer " + $token);
 $lan.allowInsecureHttp = true;
 ```
 
@@ -234,7 +234,7 @@ struct mcp.Client {
 | Call | Returns | |
 | ---- | ------- | - |
 | `mcp.connect(endpoint)` | `Client` | bind to an MCP endpoint URL (HTTP) |
-| `mcp.connectHeaders(endpoint, headers)` | `Client` | HTTP, with extra request headers (auth, ...) |
+| `mcp.withHeader(client, name, value)` | `Client` | a copy of an HTTP client that sends one more header (auth, ...) with every request, replacing one of the same name in any letter case; set it before `initialize`. A stdio client throws `McpError` (reason `"invalid"`) |
 | `mcp.connectStdio(argv)` | `Client` | launch an MCP server subprocess and talk to it over stdio (needs a POSIX `/bin/sh`) |
 | `mcp.initialize(client)` | `json.Value` | run the `initialize` handshake (and send the required `notifications/initialized` on success); returns the server's result |
 | `mcp.listTools(client)` | `json.Value` | the `tools` array |
@@ -302,7 +302,7 @@ Still working; `jennifer lint` reports a call (L301).
 
 | Call | Use instead | Removed in |
 | ---- | ----------- | ---------- |
-| `mcp.connectWith(endpoint, headers)` | `mcp.connectHeaders` | 0.30.0 |
+| `mcp.connectWith(endpoint, headers)` | `mcp.connect` and `mcp.withHeader` | 0.30.0 |
 
 ## See also
 

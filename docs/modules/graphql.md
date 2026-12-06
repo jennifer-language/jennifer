@@ -52,8 +52,9 @@ returns a **new** client, nothing is mutated.
 Every GraphQL operation is a POST, so the client tells reads from writes by
 the document: one that starts with `{` or `query` (after whitespace and
 comments), or whose `operationName` names a `query` (text inside strings and
-comments does not count), may be retried. A `mutation`, a `subscription` and a document that starts with a fragment are
-sent once, because the server may already have done the write. Redirects are
+comments does not count), may be retried. A `mutation`, a `subscription` and a
+document that starts with a fragment are sent once, because the server may
+already have done the write. Redirects are
 not followed: a redirected POST would come back as a GET without its body.
 
 Each request sends `Accept: application/graphql-response+json,
@@ -73,7 +74,7 @@ def lan as graphql.Client init graphql.bearer(
 $lan.allowInsecureHttp = true;
 ```
 
-Builders compose left to right - each takes a `Client` and returns one:
+Builders nest, each taking a `Client` and returning one:
 
 ```jennifer
 def gql as graphql.Client init graphql.header(
@@ -122,8 +123,8 @@ line and raises a `graphql.GraphqlError` (kind `"graphql"`) in two cases:
 - **GraphQL errors** - the response carries a non-empty `errors` array. The
   error's `message` is `graphql: ` followed by every entry's `message`, each
   with its `extensions.code` in brackets when it has one, joined with `; `
-  and cut at 2000 characters: `graphql: denied [FORBIDDEN]; and y`. A response with partial `data` *and*
-  `errors` still raises. Many servers answer an invalid query or a refused
+  and cut at 2000 characters: `graphql: denied [FORBIDDEN]; and y`. A
+  response with partial `data` *and* `errors` still raises. Many servers answer an invalid query or a refused
   credential with a 4xx that carries such an envelope; it is read the same
   way, with the status in front: `graphql: HTTP 400: Cannot query field nope
   [GRAPHQL_VALIDATION_FAILED]`.
@@ -139,7 +140,8 @@ neither `data` nor `errors`, `data` that is not an object or `null`, or an
 (`locations` and `path` lists and `extensions` an object, when present). This
 holds for `tryQuery` as well, so an envelope it returns is well-formed. A
 non-2xx body is only read as an envelope when it is well-formed; any other is
-an HTTP failure. Every error of kind `"graphql"` is a `GraphqlError`, so its fields are safe to read once the kind matches:
+an HTTP failure. Every error of kind `"graphql"` is a `GraphqlError`, so its
+fields are safe to read once the kind matches:
 
 | Field | Meaning |
 |---|---|

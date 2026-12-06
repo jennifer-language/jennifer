@@ -9,9 +9,8 @@ axes with a positioned legend; `line` / `scatter` / `bar` / `bars` /
 series (negative values diverge from a zero baseline). Charts
 support log scales, a date axis, fonts, configurable margins,
 reference lines, data labels on bars, and native `<title>` hover
-tooltips. `save` writes the SVG to a file. Pure Jennifer over `math` and
-`time` / `fs` / `strings` / `lists` / `convert`; both binaries; the visual
-companion to the `stats` / `ml` numeric stack.
+tooltips. `save` writes the SVG to a file. Pure Jennifer, so it runs on
+either binary; the visual companion to the `stats` / `ml` numeric stack.
 
 ```jennifer
 import "plot.j" as plot;
@@ -58,7 +57,9 @@ methods, so saving is `plot.save($svg, path)`, not `$svg.save(path)`.
 The output is safe to build from untrusted data: text is XML-escaped, and every
 caller-supplied attribute value (`color` / `background` / `fontFamily`, series and
 ref-line colours) is attribute-escaped, so a hostile string cannot break out and
-inject markup. Per-mark tooltip names are truncated to keep output bounded, and
+inject markup. A string holding a C0 control other than TAB, LF and CR, which
+XML 1.0 forbids even escaped, throws `Error{kind: "plot"}` instead of producing
+an SVG no XML parser accepts. Per-mark tooltip names are truncated to keep output bounded, and
 data magnitudes past the int range (>= 2^63) render in scientific notation rather
 than failing.
 
@@ -98,9 +99,13 @@ Copy `plot.defaults()` and set the fields you want.
 | `hover` | `true` | attach a `<title>` to every mark for native browser hover text |
 | `refLines` | `[]` | a `list of RefLine` from `hline` / `vline` |
 
+A `RefLine` has `axis` (`"y"` from `hline`, `"x"` from `vline`), `value`,
+`label` (`""` = none), `color` (`""` = a default red) and `dash` (`true` from
+both constructors).
+
 ## Scope
 
-Data charts over `math` for the axis math. Not supported: a secondary y-axis,
+Data charts only. Not supported: a secondary y-axis,
 per-series point size, and log bases other than 10. For graph / network diagrams
 (nodes and edges) rather than data charts, see [`dot`](dot.md).
 

@@ -7,8 +7,8 @@ nothing more, and each operation runs as one Go loop rather than a `.j` loop
 over a list. Images are **immutable**: every call returns a new image and
 leaves its input alone, so value semantics hold without copying pixels on
 every assignment. Backed by Go's `image/png`, `image/jpeg` and `image/gif`;
-resampling, rotation, grayscale, dithering and compositing are written for the
-library. Works on both binaries.
+resampling, rotation, grayscale, dithering and compositing are the library's
+own. Available in both binaries.
 
 ```jennifer
 use images;
@@ -86,8 +86,8 @@ def icon as images.Image init images.resize($sprite, 64, 64, "nearest");
 
 ## Editing pixels in bulk
 
-There is no `setPixel`: an image is immutable, so each call would
-copy the whole picture and a loop over pixels would be quadratic. For per-pixel
+There is no `setPixel`: an image is immutable, so each call would copy the
+whole picture and a loop over pixels would be quadratic. For per-pixel
 work take the bytes out, edit them in place (a `bytes` index write is cheap),
 and build a new image:
 
@@ -100,8 +100,8 @@ def faded as images.Image init images.fromPixels(
     images.width($img), images.height($img), $data);
 ```
 
-The same layout feeds other code a raster: rows top to bottom, 4 bytes (`r`,
-`g`, `b`, `a`) a pixel, no padding.
+Other code that takes a raster gets the same layout: rows top to bottom,
+4 bytes (`r`, `g`, `b`, `a`) a pixel, no padding.
 
 ## Encoding
 
@@ -152,7 +152,8 @@ the source, the result and at most that buffer. They raise
 `Error{kind: "limit"}` when a single row does not fit the buffer, which only a
 source decoded with a raised `maxPixels` can reach, or when the filter weights
 exceed 256 MiB (32 MiB on `jennifer-tiny`), which takes a source or result side
-of several million pixels. A rectangle argument whose `x + width` or `y + height` overflows is an error.
+of several million pixels. A rectangle argument whose `x + width` or
+`y + height` overflows is an error.
 
 ## Not supported
 

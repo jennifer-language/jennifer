@@ -14,17 +14,17 @@
 | `map of K to V` | `{"a": 1, "b": 2}`                                  | `{}`             | Key→value; insertion-ordered; mutable                                                                                  |
 | user struct     | `Point{x: 1, y: 2}` (after `def struct Point ...;`) | every field zero | Named fixed set of typed fields; see [Structs](#structs)                                                               |
 | user enum       | `Shape.Circle{r: 2.0}` (after `def enum Shape ...;`) | first variant, payload zeroed | One of a fixed set of variants (a sum type); consumed with `match`; see [Enums](#enums-sum-types)                       |
-| `task of T`     | *(no literal - produced by `spawn { ... }`)*         | *(cannot be defaulted; must be initialised)* | Handle to a concurrent computation; observed via the [`task`](../libraries/task.md) library. See [Concurrency](concurrency.md)     |
+| `task of T`     | *(no literal; produced by `spawn { ... }`)*         | *(cannot be defaulted; must be initialised)* | Handle to a concurrent computation; observed via the [`task`](../libraries/task.md) library. See [Concurrency](concurrency.md)     |
 | `func`          | a bare function name: `greet` (after `func greet() {...}`) | null function (calling it errors) | A first-class function value; call via `$f(args)`. See [Function values](#function-values)                          |
-| `channel of T`  | *(no literal - produced by `channel.make(capacity)`)* | *(must be initialised)* | A CSP channel between goroutines; a shared conduit that copies the values sent through it. See [`channel`](../libraries/channel.md) |
+| `channel of T`  | *(no literal; produced by `channel.make(capacity)`)* | *(must be initialised)* | A CSP channel between goroutines; a shared conduit that copies the values sent through it. See [`channel`](../libraries/channel.md) |
 
 The **Default** column is the value an uninitialized variable receives
 (`def x as int;` produces `0`). For compound types the default is an
 empty container of the declared element / key / value type, not `null`.
 
-Lists and maps are compound types - they hold other Jennifer values.
-Nesting works: `list of list of int`, `map of string to list of int`,
-etc. Both are **value-typed**: `$ys = $xs;` makes an independent copy,
+Lists and maps are compound types: they hold other Jennifer values.
+They nest: `list of list of int`, `map of string to list of int`,
+and so on. Both are **value-typed**: `$ys = $xs;` makes an independent copy,
 function parameters bind by copy, and `const` is deep (you cannot
 mutate the contents of a `const` list or map).
 
@@ -33,16 +33,16 @@ O(1) random access via `$xs[i]`, no O(1) prepend.
 
 ### Numeric literals
 
-`int` literals come in four bases - decimal `42`, hex `0xff`, octal
-`0o755`, and binary `0b1010_0110` - and a `_` may separate digits in any
-of them for readability (`1_000_000`, `0xDEAD_BEEF`).
+`int` literals come in four bases (decimal `42`, hex `0xff`, octal
+`0o755`, binary `0b1010_0110`), and a `_` may separate digits in any
+of them (`1_000_000`, `0xDEAD_BEEF`).
 
 `float` literals are written with a decimal point (`3.14`, `0.5`) or in
 **scientific notation**: a mantissa, an `e` or `E`, and an optional
 signed exponent (`6.022e23`, `1.6e-19`, `2.5E8`). The exponent makes a
 literal a `float` even with no fractional part, so `1e10` is the float
 `10000000000.0`, not an `int`. The mantissa accepts `_` separators
-(`1_000.5e3`); the exponent does not, and is always decimal - in `0xe5`
+(`1_000.5e3`); the exponent does not, and is always decimal: in `0xe5`
 the `e` stays a hex digit, so that is an `int`, not a float.
 
 Numeric literals are strict: an exponent that overflows to infinity
@@ -58,7 +58,7 @@ an error too: `1e308 * 10.0` raises `float overflow`, never yielding
 
 ### String literals: cooked (`"..."`) and raw (`'...'`)
 
-**`"..."` is cooked** - escape sequences are processed:
+**`"..."` is cooked**: escape sequences are processed.
 
 | Escape | Meaning         |
 | ------ | --------------- |
@@ -74,7 +74,7 @@ an error too: `1e308 * 10.0` raises `float overflow`, never yielding
 
 The `\u` / `\U` forms are strict: a surrogate (`\uD800`-`\uDFFF`), a value above
 `U+10FFFF`, or the wrong number of hex digits is a positioned lex error, not a
-silent replacement character - the same canonical contract as
+silent replacement character, the same contract as
 `convert.fromCodepoint`. Use `\u` for the common case and `\U` for astral code
 points (emoji, rarer scripts).
 
@@ -82,11 +82,11 @@ A Jennifer `string` is a byte string, so a literal may contain control
 characters: `\0` (as above) and any other control byte via `\uXXXX` in the cooked
 form, or written **verbatim** in a raw literal (a raw `'...'` copies every byte,
 including a literal tab, newline, or NUL). These are legal and preserved in
-memory; the boundary layers reject them where they'd be unsafe - `fs` / `os`
+memory; the boundary layers reject them where they would be unsafe: `fs` / `os`
 refuse a NUL in a path or argument, and the network modules reject control
 characters at the wire boundary.
 
-**`'...'` is raw** - there is **no** escape processing. Every byte from the
+**`'...'` is raw**: there is **no** escape processing. Every byte from the
 opening `'` to the next `'` is content verbatim, backslashes and newlines
 included. So `'\d+\.\d+'` is the eight-character string `\d+\.\d+`, and a
 multi-line block is a single-quoted literal that spans newlines (a heredoc):
@@ -101,12 +101,12 @@ def pattern as string init '\d{4}-\d{2}-\d{2}';   # a regex, no double-escaping
 
 Raw literals suit regexes, Windows-style paths, and embedded JSON, where the
 cooked form would need `\\` everywhere. To put a **single quote inside** a string,
-use the cooked form (`"it's"` or `"it\'s"`) - a raw literal ends at the first `'`,
+use the cooked form (`"it's"` or `"it\'s"`); a raw literal ends at the first `'`,
 so it cannot contain one. There is no `r"..."` prefix.
 
 ### String interpolation (`{expr}` in cooked strings)
 
-A **cooked** `"..."` string interpolates: each unescaped `{expr}` is a slot - one
+A **cooked** `"..."` string interpolates: each unescaped `{expr}` is a slot, one
 Jennifer **expression** evaluated in the current scope and stringified in place, so
 a value sits beside its label without `sprintf` verb / argument matching:
 
@@ -119,7 +119,7 @@ io.printf("hello {$name}, next is {$n + 1}\n");   # hello Ada, next is 42
 io.printf("list {$xs}, first {$xs[0]}\n");        # list [1, 2, 3], first 1
 ```
 
-A slot may be any single expression - a variable, a constant (`{MAX}`), a field or
+A slot may be any single expression: a variable, a constant (`{MAX}`), a field or
 index access (`{$p.x}`, `{$xs[0]}`), arithmetic (`{$a + $b}`), or a call
 (`{strings.upper($s)}`). Stringification is the `convert.toString` form, so every
 value kind interpolates and **no `use convert` is required**. The rules:
@@ -131,13 +131,13 @@ value kind interpolates and **no `use convert` is required**. The rules:
   an error, which makes `["{", "}"]` a trap: it lexes as ONE string whose slot
   holds the literal `", "`, so the list has one element. Write `['{', '}']` (or
   `["\{", "\}"]`); `lint` flags a slot holding only a literal as `L116`.
-- A **raw** `'...'` string never interpolates - it is the literal form. `'{$x}'`
+- A **raw** `'...'` string never interpolates; it is the literal form. `'{$x}'`
   is the four-character string `{$x}`, and `'{"port": 8080}'` is literal JSON.
 - There is no `f"..."` prefix: the cooked / raw split is the opt-in.
 
 A slot is real code, so an undefined variable inside one (`"{$typo}"`) is caught at
-parse time, just like any reference. **Keep slots simple** - variables, field /
-index access, and arithmetic; a side-effecting or expensive call reads better
+parse time, like any other reference. **Keep slots simple** (variables, field /
+index access, arithmetic); a side-effecting or expensive call reads better
 pulled out to a variable first (the [`lint`](best-practices.md#lint-for-suspect-patterns-with-jennifer-lint) `L204` check flags a call
 in a slot). To build a string with a literal brace *and* no interpolation, prefer a
 raw string.
@@ -165,14 +165,14 @@ def winner as string init decide(1, 2);      # whatever decide() returns
 def first as int init $xs[0];                # element read
 ```
 
-The same goes for `def const NAME` - the `init` expression is evaluated
+The same goes for `def const NAME`: the `init` expression is evaluated
 once at declaration time and the result is frozen.
 
 **Top-level code runs in source order, so a constant exists from its `def
 const` on.** Reading one in top-level code above its definition is an error when
 the program loads (`constant B is used before its definition on line 9`). A
-function body may name a constant defined further down - functions usually run after
-the whole top level - but a function *called* during top-level setup, before that
+function body may name a constant defined further down (functions usually run after
+the whole top level), but a function *called* during top-level setup, before that
 `def const` has run, raises a runtime error saying so. A global variable works
 the same way: such a function reading, assigning or changing it before its
 `def` has run throws `variable $x is read before its definition has run` (or
@@ -182,9 +182,9 @@ the same way: such a function reading, assigning or changing it before its
 reserved for use-site references that read or assign a variable. So:
 
 ```jennifer
-def x as int init 5;     # def site - bare name
-io.printf("%d\n", $x);      # use site - $ prefix
-$x = 42;                 # assignment - $ prefix
+def x as int init 5;     # def site: bare name
+io.printf("%d\n", $x);   # use site: $ prefix
+$x = 42;                 # assignment: $ prefix
 
 def $x as int init 5;    # ERROR: drop the $ here
 ```
@@ -193,8 +193,8 @@ Constants take no `$` anywhere (the sigil marks mutable variables):
 
 ```jennifer
 def const MAX as int init 100;
-io.printf("%d\n", MAX);     # use site - bare name
-MAX = 200;               # ERROR: cannot assign to constant
+io.printf("%d\n", MAX);   # use site: bare name
+MAX = 200;               # ERROR (parse error): a constant cannot be assigned
 ```
 
 **Constant names must be UPPERCASE.** The full rule is
@@ -204,7 +204,7 @@ single underscores, each starting with a letter and digits allowed after it.
 `max`, `Max`, `_MAX`, `MAX_`, `MAX__INT`, and `AES_256` are not. The
 uppercase-only rule is what tells the parser at use sites that a bare
 identifier is a constant reference, not a variable that forgot its
-`$`. Constants also **require an `init` expression** - there is no
+`$`. Constants also **require an `init` expression**; there is no
 "declare-then-set" form (`def const X as int;` is rejected).
 
 Assignment uses `=`:
@@ -218,7 +218,7 @@ $x = "string";    # error: cannot assign string to int variable
 ## Function values
 
 A **function value** (type `func`) is a first-class handle to a top-level
-function. The rule is the one the parser already uses to tell a call from a name:
+function. The parser tells a call from a name by one rule:
 **a bare function name in expression position is the function value; a name
 followed by `(` is a call.**
 
@@ -260,10 +260,10 @@ Key properties:
 - **Immutable.** Holding a function in a value aliases nothing and can never
   become a write-through handle, so the value-semantics rule is untouched -
   copying a `func` shares the underlying function, and there is nothing to mutate.
-- **Checked at the call site.** The `func` type carries no parameter or return
-  signature; arity and argument kinds are checked when you *call* the value,
-  exactly as for a named function call. Wrong count or wrong kind is a positioned
-  runtime error.
+- **Checked at the call site.** Arity and argument kinds are checked when you
+  *call* the value, as for a named function call; a wrong count or kind is a
+  positioned runtime error. An optional signature (`func(string, int) as bool`)
+  also checks the result; see [Functions](functions.md#functions-as-values).
 - **The zero is a null function.** `def f as func;` with no `init` is a null
   handle: `$f == null` is true (test whether a callback was set), and calling
   it is a positioned error until you assign a function.
@@ -322,7 +322,7 @@ for (def k in $m) { io.printf("%s ", $k); }       io.printf("\n");
 Rules:
 
 - **Out-of-bounds list reads and writes are errors**, not silent
-  no-ops. Same for reads of missing map keys - use
+  no-ops. So are reads of missing map keys; use
   [`maps.has($m, key)`](../libraries/maps.md) to test for presence first.
 - **Lists and maps copy on assignment and on function-call binding.**
   `$ys = $xs;` makes an independent copy; mutating `$ys[0]` doesn't
@@ -352,8 +352,7 @@ $xs[] = 30;
 # $xs is now [10, 20, 30]
 ```
 
-It gives the same result as `$xs = lists.push($xs, item);` but is much
-cheaper in a loop (see below).
+It gives the same result as `$xs = lists.push($xs, item);`.
 
 Rules:
 
@@ -370,18 +369,17 @@ Rules:
   element type, same as `$xs[i] = item;`.
 - **`const` is still deep.** `$NUMS[] = ...;` on a `def const` list
   errors with the usual "cannot mutate contents of constant" message.
-- **Prefer it in hot loops.** `$xs[]` grows the binding's own backing in
-  place, so appending N items is amortized O(N).
-  `lists.push` instead returns a *new* list (values are copy-on-assign),
-  so `$xs = lists.push($xs, item)` in a loop copies the whole list each
-  pass - O(N^2) overall. For a per-element build (a raster, a large buffer,
-  a big result set) use `$xs[]`; keep `lists.push` for "a new list, the
-  original untouched".
+- **Amortized O(1) per append.** `$xs[]` grows the list in place, so
+  appending N items is O(N). `$xs = lists.push($xs, item);` is updated in
+  place too (see [in-place updates](performance.md#in-place-updates)), but
+  `lists.push` into another variable returns a *new* list and copies the
+  whole input, so `$ys = lists.push($xs, item)` in a loop is O(N^2). Keep
+  `lists.push` for "a new list, the original untouched".
 
 ### Slicing with `a..b`
 
 `$xs[a..b]` takes a **half-open** slice `[a, b)` of a list, and returns a
-**fresh copy** - it includes index `a` and excludes index `b`:
+**fresh copy**: it includes index `a` and excludes index `b`.
 
 ```jennifer
 def xs as list of int init [10, 20, 30, 40, 50];
@@ -419,7 +417,7 @@ Rules:
 - **Strict bounds.** `0 <= a <= b <= len` or it's a positioned runtime
   error (an out-of-range or inverted slice never clamps silently).
 - The same `..` builds a list on its own (`1..5` is `[1, 2, 3, 4]`) and
-  drives a `for`-each loop - see
+  drives a `for`-each loop; see
   [control-flow](control-flow.md#conditionals-and-loops). For a stepped or reversed range,
   use [`lists.range(start, stop, step)`](../libraries/lists.md). A list built from a range is
   capped in length (a `for`-each over it is not); past the cap it is an error
@@ -442,16 +440,16 @@ elements are at each level*. So all of these are the same `list of list of
 int` type:
 
 ```jennifer
-# 2×2 grid - two rows of two columns
+# 2×2 grid: two rows of two columns
 def gridA as list of list of int init [[1, 2], [3, 4]];
 
-# 3×3 grid - three rows of three columns
+# 3×3 grid: three rows of three columns
 def gridB as list of list of int init [[0, 0, 0], [0, 0, 0], [0, 0, 0]];
 
-# Jagged - rows have different lengths
+# Jagged: rows have different lengths
 def gridC as list of list of int init [[1], [2, 3], [4, 5, 6]];
 
-# Empty - zero rows
+# Empty: zero rows
 def gridD as list of list of int init [];
 ```
 
@@ -496,7 +494,7 @@ with two differences:
 use encoding;
 use io;
 
-# Constructing - bytes has no literal form. Either decode a string,
+# Constructing: bytes has no literal form. Encode a string,
 # or start empty and append.
 def fromString as bytes init encoding.encode("utf-8", "Hello");
 def grown as bytes;
@@ -507,10 +505,10 @@ io.printf("fromString:  %v\n", $fromString);  # bytes[48 65 6c 6c 6f]
 io.printf("grown:       %v\n", $grown);        # bytes[48 69]
 io.printf("len:         %d\n", len($fromString));  # 5
 
-# Reading - $b[i] is the byte's value as int.
+# Reading: $b[i] is the byte's value as int.
 io.printf("first byte:  %d (= 0x%d|base=16)\n", $fromString[0], $fromString[0]);
 
-# Writing - same int-in-range rule.
+# Writing: same int-in-range rule.
 $fromString[0] = 0x68;       # lowercase h
 io.printf("after edit:  %v\n", $fromString);
 
@@ -536,7 +534,9 @@ $dst[0] = 0x78;            # mutates only dst
 ```
 
 Function parameters bind by copy too, so a `func mutate(b as bytes)`
-that writes into `$b` doesn't leak back to its caller. `const` is
+that writes into `$b` doesn't leak back to its caller. A parameter the
+function never writes is not copied at all: it is read in place, whatever
+its size (see [Performance](performance.md)). `const` is
 deep: `def const B as bytes init ...;` rejects both `$B = ...` and
 `$B[i] = ...`.
 
@@ -571,7 +571,7 @@ The byte you append must be an `int` in `[0, 255]`.
 A **struct** names a fixed set of typed fields. Use one wherever a bundle
 of values would otherwise be a map keyed by string literals: the fields are
 checked at construction, the field names are part of the type, and `$p.x`
-is faster and clearer than indexing a map by `"x"`.
+is faster and clearer than `$m["x"]`.
 
 A struct is defined once at the top level and reused everywhere:
 
@@ -587,7 +587,7 @@ and digits, up to 64 characters). The trailing `;` is required.
 ### Constructing, reading, writing
 
 ```jennifer
-# Construct - every field must be named at the literal (the built-in `Error`
+# Construct: every field must be named at the literal (the built-in `Error`
 # may leave out file / line / col, see control flow; a library struct may leave
 # out any field, see below).
 def p as Point init Point{x: 3, y: 4};
@@ -609,7 +609,7 @@ file.) Field order in the literal is free.
 
 A literal of a **library** struct (`net.Datagram{data: $b, peer: $addr}`,
 `archive.UnpackOptions{maxEntries: 100}`) is the exception: it may leave out
-any field, and each left-out field takes its zero value - the value a
+any field, and each left-out field takes its zero value, the value a
 `def d as net.Datagram;` gives it. The library owns the type and may add a field
 in any release; requiring every field would make each addition a breaking
 change. The same holds
@@ -632,7 +632,7 @@ writes chain through `.field` and `[index]` in any order:
 ```jennifer
 def L as Line init Line{from: Point{x: 0, y: 0}, to: Point{x: 10, y: 20}};
 
-io.printf("%d\n", $L.to.x);    # 10  - field after field
+io.printf("%d\n", $L.to.x);    # 10 (field after field)
 
 $L.from.x = 5;                  # write through the chain
 ```
@@ -717,11 +717,11 @@ func area(s as Shape) {
 
 `when Circle(c)` binds the payload into a fresh `$c` for that arm only.
 `when Empty` matches the payload-less variant with no binder. The bound `$c` is
-a **read-only** snapshot - you read its fields (`$c.r`); to transform the data,
+a **read-only** snapshot: you read its fields (`$c.r`); to transform the data,
 build a new value.
 
 A `match` over an enum must be **exhaustive**: every variant must be covered, or
-the `match` must carry an `else`. A forgotten variant is a **compile-time error**,
+the `match` must carry an `else`. A forgotten variant is an **error when the program loads**,
 so adding a variant later flags every `match` that needs updating.
 
 ### Value semantics, equality, zero
@@ -764,6 +764,6 @@ io.printf("%s\n", json.encode(Shape.Circle{r: 2.5}));   # {"Circle":{"r":2.5}}
 io.printf("%s\n", json.encode(Shape.Empty));              # "Empty"
 ```
 
-Decoding does not rebuild an enum - the wire form carries no enum type, so
+Decoding does not rebuild an enum: the wire form carries no enum type, so
 `json.decode` gives you the plain string or map and your program decides what it
 means.

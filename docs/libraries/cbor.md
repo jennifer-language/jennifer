@@ -97,7 +97,10 @@ io.printf("%s\n", encoding.toText("hex", cbor.encode([1.5, 100000.0, 1.1])));
 
 A declared length or count is checked against the remaining input, and a
 count against the node budget, before anything is allocated, so a hostile
-length field is a catchable error. `decodeWith` lowers the caps as
+length field is a catchable error. What a container reserves for its items
+comes from one budget of as many slots as the input has bytes, shared by
+every level: nested headers that each declare the rest of the input reserve
+it once, and the rest grow as their items are read. `decodeWith` lowers the caps as
 `json.decodeWith` does: 0 keeps the default; a value above it, or a negative
 one, is a `"runtime"` error.
 

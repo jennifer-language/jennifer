@@ -19,8 +19,8 @@ Runnable: [`examples/modules/vcard_demo.j`](https://github.com/jennifer-language
 
 ## Types
 
-Both structs have public fields (read them directly - `$c.emails`, `$c.family`);
-the builder functions are the conventional way to construct them.
+The structs have public fields (read them directly - `$c.emails`, `$c.family`);
+build `Card` and `Address` values with the builder functions.
 
 `Card`:
 
@@ -55,7 +55,7 @@ mutates its argument, so you thread them:
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `vcard.card(formattedName)` | `Card` | a card with just its `FN` display name |
+| `vcard.card(formattedName)` | `Card` | a card with only its `FN` display name |
 | `vcard.withName(c, family, given)` | `Card` | set the `N` family / given |
 | `vcard.withFullName(c, family, given, additional, prefixes, suffixes)` | `Card` | set all five `N` components |
 | `vcard.withNickname(c, nickname)` | `Card` | set the `NICKNAME` |
@@ -88,7 +88,7 @@ $c = vcard.addAddress($c, vcard.address("1 Navy Way", "Arlington", "VA", "22202"
 | `vcard.parse(text)` | `list of Card` | parse one or many `VCARD`s |
 
 `parse(encode(card))` round-trips the data. `parse` always returns a **list** (a
-vCard file may hold many cards; blank text holds none). `encode` writes
+vCard file may hold many cards; empty text, or only empty lines, holds none). `encode` writes
 `VERSION:4.0`, escapes text values, folds long lines, and omits empty optional
 fields. `parse` reads vCard 2.1, 3.0 and 4.0: it unfolds folded lines, strips a
 property group prefix (`item1.EMAIL` reads as `EMAIL`), decodes 2.1
@@ -106,7 +106,11 @@ property parameter, reads the structured `N` / `ADR` values, and unescapes text.
 counts from its first line) and whose `message` starts `line N: `. It throws for
 text outside `BEGIN:VCARD` ... `END:VCARD`, a card without `END:VCARD`, a
 `BEGIN` inside a card, an `END` other than `END:VCARD`, a line without a `:`, a
-malformed group prefix, a `VERSION` other than 2.1 / 3.0 / 4.0, a 3.0 / 4.0 card
+malformed group prefix, a `VERSION` other than 2.1 / 3.0 / 4.0, a repeated
+`VERSION`, `N` or `BDAY` (RFC 6350 allows each once; the last no longer wins), a
+backslash in a 3.0 / 4.0 text value (`FN`, `N`, `NICKNAME`, `ORG`, `TITLE`,
+`EMAIL`, `TEL`, `ADR`, `URL`, `CATEGORIES`, `NOTE`) that is not one of `\\`
+`\;` `\,` `\n` `\N` (2.1 has no such escapes and is not checked), a 3.0 / 4.0 card
 (or one without `VERSION`) that has no `FN`, and a quoted-printable value with a
 bad `=XX` escape, an unknown `CHARSET`, or bytes invalid in it.
 

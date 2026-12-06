@@ -4,12 +4,12 @@ Enable with `use ml;`. Classical / predictive machine learning on tabular data,
 a scikit-learn-lite companion to [`stats`](stats.md) and
 [`linalg`](linalg.md). Models follow a **fit / predict** shape: a fit function
 (`ml.kMeans`, `ml.linearRegression`, ...) trains and returns an `ml.Model`
-value, and `ml.predict` / `ml.transform` apply it. Pure Go stdlib, TinyGo-clean,
-both binaries.
+value, and `ml.predict` / `ml.transform` apply it. Pure Go stdlib; available
+in both binaries.
 
 It is **not** a deep-learning framework: tensors, autodiff and deep-net
-training belong to native GPU / C++ tools, and running a pre-trained model is
-already possible via [`http`](../modules/http.md) / `os.run`.
+training belong to native GPU / C++ tools; a pre-trained model can be run
+through [`http`](../modules/http.md) or `os.run`.
 
 ```jennifer
 use ml;
@@ -90,7 +90,7 @@ A model is opaque, but the parameters it learned can be read:
 | `ml.intercept(model)` | linear / ridge / lasso / logistic | `float`, or `list of float` per class for multiclass logistic. |
 | `ml.centroids(model)` | kMeans | `list of list of float` (cluster centres). |
 | `ml.components(model)` | pca | `list of list of float` (principal axes, one row per component). |
-| `ml.explainedVariance(model)` | pca | `list of float` - the variance ratio each component captures (choose `nComponents` from these). |
+| `ml.explainedVariance(model)` | pca | `list of float`: the variance ratio each component captures (choose `nComponents` from these). |
 | `ml.featureImportances(model)` | decisionTree / randomForest | `list of float` (Gini importances, summing to `1`). |
 
 ```jennifer
@@ -134,8 +134,7 @@ non-finite value.
 `ml.lasso`, unlike ordinary least squares, accepts more features than rows
 (p > n), its feature-selection use case. A very wide `polynomialFeatures` design
 is allowed but does dense O(sweeps x features x rows) work; keep the expansion
-modest.
-`ml.logLoss` requires each probability in `[0, 1]`; an out-of-range value errors
+modest. `ml.logLoss` requires each probability in `[0, 1]`; an out-of-range value errors
 instead of being clamped.
 
 ```jennifer
@@ -161,9 +160,10 @@ def scaled as list of list of float init ml.transform($scaler, $data);
 | `ml.kFold(nSamples, k)` | `list of ml.Fold` | `k` contiguous folds, each `{trainIdx, testIdx}` (index lists into your data). |
 | `ml.polynomialFeatures(X, degree)` | `list of list of float` | Expand to all monomials up to `degree` (with a leading bias column); stateless, so the same call fits train and test. |
 
-```jennifer
-export def struct Split { trainX as list of list of float, trainY as list of float, testX as list of list of float, testY as list of float };
-export def struct Fold  { trainIdx as list of int, testIdx as list of int };
+```text
+def struct ml.Split { trainX as list of list of float, trainY as list of float, testX as list of list of float, testY as list of float };
+def struct ml.Fold  { trainIdx as list of int, testIdx as list of int };
+def struct ml.Confusion { labels as list of int, matrix as list of list of int };
 ```
 
 ## Metrics
@@ -201,14 +201,15 @@ logistic fit, or magnitudes that overflow the computation all raise a
 positioned error.
 
 `ml` targets modest tabular data: thousands of rows, not millions. Large-scale
-training stays a native-tool job. Support-vector machines, gradient-boosted trees, density-based clustering
-(DBSCAN), and model serialization are out of scope for this tier.
+training stays a native-tool job. Support-vector machines, gradient-boosted
+trees, density-based clustering (DBSCAN) and model serialization are out of
+scope.
 
 ## See also
 
-[`stats`](stats.md) (distributions + inference - the estimate / test companion to
-`ml`'s fit / predict), [`linalg`](linalg.md) (linear algebra), and
-[`math`](math.md). The module [index](index.md).
+[`stats`](stats.md) (distributions and inference, the estimate / test companion
+to `ml`'s fit / predict), [`linalg`](linalg.md) (linear algebra),
+[`math`](math.md), and the library [index](index.md).
 
 ## Academy talks
 

@@ -15,12 +15,12 @@ io.printf("%d\n", $x + $x);
 ```
 
 ```jennifer
-# all three statements on one line - same program
+# all three statements on one line: same program
 use io; def x as int init 21; io.printf("%d\n", $x + $x);
 ```
 
 ```jennifer
-# split across many lines - also the same program
+# split across many lines: also the same program
 use   io
 ;
 def
@@ -46,9 +46,9 @@ OS:
 use io;
 use os;
 
-io.printf(os.PLATFORM);               # canonical - tight everywhere
-io.printf( os.PLATFORM );             # ugly - spaces inside the call parens
-io   .   printf   (   os . PLATFORM  );  # uglier - spaces around `.` too
+io.printf(os.PLATFORM);               # canonical: tight everywhere
+io.printf( os.PLATFORM );             # ugly: spaces inside the call parens
+io   .   printf   (   os . PLATFORM  );  # uglier: spaces around `.` too
 ```
 
 Each `.` is an ordinary token boundary. **`jennifer fmt` rewrites all three
@@ -59,7 +59,7 @@ style rule, not a syntax rule.
 Consequences:
 
 - `jennifer fmt` enforces style. The [style guide](style-guide.md)
-  describes the canonical shape (one space around binary operators, no
+  defines the canonical shape (one space around binary operators, no
   space inside `(` / `[` / `{`, 1TBS braces, tight `.` in qualified calls,
   ...) and `fmt` re-emits any well-formed source in that shape.
 - The first line may be a `#!` shebang because `#` starts a line
@@ -71,9 +71,9 @@ Consequences:
 ## Comments
 
 ```jennifer
-# line comment - runs to end of line
+# line comment: runs to end of line
 
-/* block comment -
+/* block comment:
    can span multiple lines */
 ```
 
@@ -99,13 +99,12 @@ passes one argument after it, so `run` fits:
 #!/opt/jennifer/bin/jennifer run
 ```
 
-`jvc app install` writes such a launcher by itself when `/usr/bin/env` is
-missing.
+`jvc app install` writes such a launcher when `/usr/bin/env` is missing.
 
-Source files normally must end in `.j`, but a file with a `#!` shebang first
-line is exempt: `chmod +x` it and install it under a bare command name
+Source files must end in `.j`, except a file whose first line is a `#!`
+shebang: `chmod +x` it and install it under a bare command name
 (`/usr/local/bin/mytool`, no extension) and it runs as a normal command. Only the
-entry point is exempt - files it `import`s or `include`s still need `.j`.
+entry point is exempt; files it `import`s or `include`s still need `.j`.
 
 ## Number literals
 
@@ -127,8 +126,8 @@ Non-decimal integer prefixes:
 0b1010_0110         # binary
 ```
 
-All four bases produce ordinary `int` values. The `_` separator is allowed between digits but never
-adjacent to the prefix, adjacent to another `_`, or at the start /
+All four bases produce ordinary `int` values. The `_` separator is allowed
+between digits but never adjacent to the prefix, adjacent to another `_`, or at the start /
 end of the digit run (`0x_ff`, `1__000`, `100_` are all lex errors).
 
 ## Identifiers

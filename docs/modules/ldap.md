@@ -49,7 +49,8 @@ LDAP result `code` - `ldap.SUCCESS` (0) on success, `ldap.INVALID_CREDENTIALS`
 ### Connecting
 
 `ldap.connect(address, security)` opens a connection; `security` is a
-[`transport.Security`](transport.md) value:
+[`transport.Security`](transport.md) value. An `address` without a port gets
+389, or 636 for `Tls`:
 
 ```jennifer
 import "ldap.j" as ldap;
@@ -104,7 +105,8 @@ A non-empty DN with an empty password is refused before anything is sent (an
 unauthenticated bind, which many servers answer with success without checking
 anything, so a login form with an empty password field would look logged in.
 `ldap.bindSasl(conn, algo, user, password)` performs a SASL SCRAM bind (`algo`
-`"sha1"` or `"sha256"`), verifying the server signature.
+`"sha1"` for SCRAM-SHA-1 or `"sha256"` for SCRAM-SHA-256, exactly; anything else
+is an `LdapError` before anything is sent), verifying the server signature.
 
 ### Searching and filters
 
@@ -127,10 +129,13 @@ A value spliced into a filter string from untrusted input must be escaped with
 `ldap.escapeFilterValue` (`\`, `*`, `(`, `)` and NUL become `\5c`, `\2a`,
 `\28`, `\29`, `\00`), or `(uid=` + `*)(objectClass=*` turns one lookup into a
 search of everything. The constructors take raw values and need no escaping.
-`parseFilter` decodes `\XX` escapes (a `\2a` is a literal star, not a wildcard)
-and refuses groups nested more than 64 deep. The string must be exactly one
-filter: text after it (`(uid=a)x`), an unescaped `(` in a value or an item
-without an attribute is an `LdapError`.
+`parseFilter` decodes `\XX` escapes (a `\2a` is a literal star, not a wildcard;
+the value is kept as bytes, so a binary value such as `(objectGUID=\a1\b2)`
+works) and refuses groups nested more than 64 deep. The string must be exactly one
+filter: text after it (`(uid=a)x`), an unescaped `(` in a value, an item
+without an attribute or with a malformed one, an extensible match
+(`(cn:dn:=x)`, not supported) and a substring filter with no part (`(cn=**)`)
+are an `LdapError`.
 
 ```jennifer
 def name as string init "ada";   # untrusted input, e.g. a login form field
@@ -203,8 +208,8 @@ is read-only over the LDAP protocol: add, modify, delete, modifyDN and compare
 get their response with result code 53 (unwillingToPerform) and the session
 goes on; but your own code can mutate the directory: it is a shared `kv`-backed
 store, so a web interface or a database sync can update it while the server runs
-and the change is visible immediately. There is no schema enforcement and no
-ACLs.
+and the change is visible immediately. There is no schema enforcement, no ACLs
+and no TLS: the server listens in plaintext and refuses StartTLS (protocolError).
 
 ### Building a directory
 
@@ -326,8 +331,9 @@ authentication_backend:
 Authelia binds as the `user` account, searches `users_filter` under
 `additional_users_dn` for the login name, binds again as the found user DN to
 check the password, then searches `groups_filter` for the user's groups - all of
-which this server answers. Put TLS in front (`transport.Security.Tls` on a `636`
-listener, or a reverse proxy) before exposing it beyond localhost. The same setup
+which this server answers. The server speaks plaintext LDAP only (no LDAPS
+listener, and a StartTLS request is answered with protocolError), so put a
+TLS-terminating proxy in front before exposing it beyond localhost. The same setup
 works for any LDAP-authenticating application; Authelia is one example.
 
 ## PAM authentication

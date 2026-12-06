@@ -2,10 +2,11 @@
 
 Import with `import "tengine.j" as tengine;`. A text template engine for
 lightweight-CMS-style rendering - a subset of Go's `text/template` (the Go / Hugo
-style) - evaluated directly over a `json.Value` data tree. There is no compile
-step and no AST: the engine re-scans block bodies as it renders, which is fine at
-page / CMS scale. It uses only the compiled-in `json` / `strings` / `lists` /
-`maps` / `convert` libraries, so it runs on **both** binaries.
+style) - evaluated over a `json.Value` data tree. `render` parses the entry
+template and every template it includes once, before producing any output, so a
+malformed template throws `"tengine"` up front and a `range` body is not
+re-scanned per element. It uses only built-in libraries, so it runs on **both**
+binaries.
 
 ```jennifer
 import "tengine.j" as tengine;
@@ -51,8 +52,9 @@ data, escape at the boundary - the engine cannot tell the two apart for you.
 Templates render against a **`json.Value`** node (use `json.decode` to build
 one). Inside a template three things address data:
 
-- **`.`** - the *current* node. `{{ . }}` outputs it; `{{ .a.b }}` reads `/a/b`
-  from it (a dotted path is a JSON Pointer). `.` is rebound by `with`, `range`,
+- **`.`** - the *current* node. `{{ . }}` outputs it; `{{ .a.b }}` reads key
+  `a`, then key `b` (a list takes an index: `{{ .items.0 }}`). Each segment is
+  a whole key name: `{{ .a/b }}` reads the key `a/b`, not `a` then `b`. `.` is rebound by `with`, `range`,
   and `template`.
 - **`$`** - the *root* node passed to `render` (or to the enclosing `template`
   call). `{{ $.site.title }}` reaches the top-level data even from inside a loop.
@@ -83,8 +85,8 @@ in), then `render` the base.
 | Action | Effect |
 | ------ | ------ |
 | `{{ .a.b }}` / `{{ . }}` / `{{ $.x }}` / `{{ $var }}` | Output a value (see [pipes](#pipes)). |
-| `{{ if COND }} A {{ else if COND }} B {{ else }} C {{ end }}` | Conditional with any number of `else if`s and an optional final `else`. |
-| `{{ range .items }} A {{ else }} B {{ end }}` | Render `A` once per element (of a list) or value (of a map, insertion order), rebinding `.` each time; `B` for an empty collection. |
+| `{{ if COND }} A {{ else if COND }} B {{ else }} C {{ end }}` | Conditional with any number of `else if`s and an optional final `else`. `else with` and `else range` chain the same way. |
+| `{{ range .items }} A {{ else }} B {{ end }}` | Render `A` once per element (of a list) or value (of a map, insertion order), rebinding `.` each time; `B` for an empty collection (or a value that is neither). |
 | `{{ range $i, $e := .items }} ... {{ end }}` | As above, also binding `$i` (index / key) and `$e` (element). `{{ range $e := .items }}` binds just `$e`. |
 | `{{ with .x }} A {{ else }} B {{ end }}` | Rebind `.` to `.x` for `A` when truthy, else `B`. |
 | `{{ $x := PIPE }}` | Assign a variable (produces no output). |
@@ -112,8 +114,11 @@ function. Functions are prefix, and arguments may be parenthesised to nest:
 {{ if gt .count 0 }}{{ .count }} items{{ else }}empty{{ end }}
 ```
 
-Arguments are terms: `.path`, `$`, `$.path`, `$var`, a `"string"`, a number, or
-`true` / `false`.
+Arguments are terms: `.path`, `$`, `$.path`, `$var`, a string, a number, or
+`true` / `false`. A `"double-quoted"` string takes Go's escapes: `\a \b \f \n
+\r \t \v \\ \"`, `\xHH` and `\ooo` (ASCII only), `\uXXXX` and `\UXXXXXXXX`; any
+other escape, or a surrogate or out-of-range code point, throws `"tengine"`. A
+`` `backquoted` `` or `'single-quoted'` string is raw: no escapes.
 
 ### Variables
 
@@ -155,16 +160,26 @@ Errors are catchable:
 
 | Failure | Kind |
 | ------- | ---- |
-| an unknown pipe, an unterminated action, a missing `{{ end }}`, a template name not in the set | `"tengine"` |
+| an unknown pipe or a pipe with the wrong number of arguments, an empty action or pipe stage, a function short of operands (`{{ eq .x }}`), an unbalanced `(`, a token left over (`{{ .x .y }}`), a malformed number (`{{ 1.2.3 }}`), an unterminated action or string, a bad string escape, a `template` / `block` / `define` without a quoted name, a bad variable name, a missing `{{ end }}`, a stray `{{ end }}` or `{{ else }}`, a template name not in the set | `"tengine"` |
+| `printf`: a verb other than `%s %v %d %f %t %%` (a lone `%` too), a `%f` precision above 18, a `%d` / `%f` argument that is a string but not a number, a `%d` value outside the int range; `truncate` given a non-integer | `"tengine"` |
 | nesting (control blocks, `template` / `block` includes, `range` bodies) past 256 levels, so a template that includes itself, directly or through a partner, fails cleanly | `"limit"` |
 | more than 10 MiB of output in one `render` | `"limit"` |
+| more than 64 Mi characters built in one `render` by `printf` and the string pipes, plus the string values assigned to variables | `"limit"` |
+| more than 250,000 steps in one `render`: each evaluated action and each `range` iteration is one | `"limit"` |
 | a `printf` width or precision above 10 MiB, before any padding is built | `"limit"` |
 
-The nesting cap bounds recursion *depth*, not total *work*: a chain where each
-template includes the previous one twice renders `2^depth` copies at a shallow
-depth (a "billion laughs"). The render-wide output budget bounds the total work,
-so together the two guards let the engine fail cleanly on templates from
-untrusted authors.
+The caps are fixed per render. Each bounds one way a template can run away:
+
+| Cap | Bounds |
+| --- | ------ |
+| 256 nesting levels | recursion *depth* (include cycles) |
+| 10 MiB of output | a chain where each template includes the previous one twice, `2^depth` copies at a shallow depth (a "billion laughs") |
+| 64 Mi built characters | values that grow without reaching the output (`{{ $b := printf "%s%s" $a $a }}` doubles per action) |
+| 250,000 steps | work that produces neither output nor values, such as nested ranges with empty bodies |
+
+Together they let the engine fail cleanly on templates from untrusted authors.
+The step cap is about 25,000 rows of a ten-action `range` body; a page larger
+than that renders in parts.
 
 ### `printf`
 
@@ -173,8 +188,10 @@ as a **function** - `{{ printf "%s: %d" .name .count }}` - and as a **pipe**,
 where the piped value is the last argument: `{{ .n | printf "%02d" }}` renders
 `07`. Verbs: `%s` / `%v` (string), `%d` (integer), `%f` (float), `%t` (bool), and
 `%%` (a literal `%`). Each verb accepts the flags `-` (left-align) and `0`
-(zero-pad), a width, and a `.precision` (decimal places for `%f`, or a maximum
-length for `%s`):
+(zero-pad), a width, and a `.precision` (decimal places for `%f`, at most 18,
+or a maximum length for `%s`). `%d` truncates a float and `%d` / `%f` parse a
+numeric string; a string that is not a number throws, and any other value
+(null, a bool, a list) formats as 0:
 
 ```
 {{ printf "%.2f" .price }}     -> 3.50

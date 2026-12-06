@@ -28,7 +28,10 @@ Runnable: [`examples/modules/soap_demo.j`](https://github.com/jennifer-language/
 
 ## Client
 
-The `Client` is a value; the `with*` functions return a changed copy.
+The `Client` is a value; the `with*` functions return a changed copy. Its
+fields are `endpoint`, `version`, `headers`, `soapHeaders`, `tlsOptions`,
+`timeoutMs`, `maxBytes`, `digest` (a `DigestCredentials{user, password}`,
+set by `withDigestAuth`) and `allowInsecureHttp`.
 
 | Function | Returns | Does |
 |---|---|---|
@@ -41,8 +44,8 @@ The `Client` is a value; the `with*` functions return a changed copy.
 | `soap.withSoapHeader(c, block)` | `Client` | a header block (an `xml.Value`) in every envelope, e.g. WS-Security |
 | `soap.withCA(c, pem)` | `Client` | trust a certificate (PEM bytes) |
 | `soap.withSkipVerify(c)` | `Client` | accept any certificate |
-| `soap.withTimeout(c, ms)` | `Client` | the idle timeout; 0 for 30 s |
-| `soap.withMaxBytes(c, n)` | `Client` | the response-body cap; 0 for 16 MiB |
+| `soap.withTimeout(c, ms)` | `Client` | the idle timeout; 0 for 30 s, negative throws `"soap"` |
+| `soap.withMaxBytes(c, n)` | `Client` | the response-body cap; 0 for 16 MiB, negative throws `"soap"` |
 | `soap.call(c, action, body)` | `xml.Value` | post `body` and return the reply's first Body child; a fault throws |
 | `soap.send(c, action, body)` | `Reply` | post `body` and return the reply, a fault included |
 
@@ -244,6 +247,8 @@ again comes back equal.
 | `soap.ERROR_KIND` | `"soap"`, the kind of every `SoapError` |
 | `soap.FAULT_KIND` | `"soapFault"`, the kind `senderFault` throws |
 | `soap.DEFAULT_MAX_BYTES` | `16777216`, a new client's response cap |
+| `soap.WSDL_NS` | `http://schemas.xmlsoap.org/wsdl/`, the WSDL 1.1 namespace |
+| `soap.MAX_WSDL_DOCUMENTS` | `32`, the documents one `parseWsdlWith` reads at most |
 
 ## Errors and safety
 

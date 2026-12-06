@@ -3,9 +3,9 @@
 Import with `import "mime.j" as mime;`. Builds and parses MIME messages (RFC
 5322 headers plus RFC 2045/2046 bodies) - the header-and-boundary structure
 behind email. Pure Jennifer over `strings`, `convert`, and `encoding`; it
-does **no networking**, so it runs on either binary and is the
-message-structure foundation the `mail` protocol clients (SMTP / POP3 /
-IMAP) build on.
+does **no networking**, so it runs on either binary. The mail clients
+[`smtp`](smtp.md), [`pop`](pop.md) and [`imap`](imap.md) send and fetch the
+messages it builds and parses.
 
 ```jennifer
 use io;
@@ -50,7 +50,7 @@ encoding and `parse` removes it, so you always read plain content.
 
 | Call                                    | Returns  | Notes                                                              |
 | --------------------------------------- | -------- | ------------------------------------------------------------------ |
-| `mime.text(contentType, body)`          | `Part`   | Leaf text part; 7bit if ASCII, else quoted-printable. Adds `charset=utf-8`. |
+| `mime.text(contentType, body)`          | `Part`   | Leaf text part; 7bit if ASCII with no line over 998 characters, else quoted-printable. Adds `charset=utf-8`. |
 | `mime.attachment(filename, contentType, body)` | `Part` | Base64 leaf with a `Content-Disposition` filename (text `body`); a non-ASCII name is written RFC 2231 `filename*=`. |
 | `mime.attachmentBytes(filename, contentType, data)` | `Part` | Base64 attachment from raw `bytes` (images, PDFs, any binary); non-ASCII name as `filename*=`. |
 | `mime.multipart(subtype, boundary, parts)` | `Part` | Container (`multipart/subtype`) over one boundary.                 |
@@ -69,7 +69,7 @@ encoding and `parse` removes it, so you always read plain content.
 | `mime.attachments(part)`                | `list of Part` | The attachment leaves (see `isAttachment`).                 |
 | `mime.textBodies(part)`                 | `list of Part` | The `text/...` leaves that are not attachments (plain + html). |
 | `mime.findParts(part, mediaType)`       | `list of Part` | Leaves whose media type equals `mediaType` (e.g. `text/html`). |
-| `mime.address(name, email)`             | `string` | RFC 5322 mailbox: `email`, or `Name <email>` (name quoted, or RFC 2047-encoded when non-ASCII). |
+| `mime.address(name, email)`             | `string` | RFC 5322 mailbox: `email`, or `Name <email>` (name quoted with `\` and `"` escaped, or RFC 2047-encoded when non-ASCII). A CR, LF or NUL in the name is kind `"mime"`. |
 | `mime.encodeWord(text)`                 | `string` | RFC 2047 UTF-8 base64 encoded-word(s), `=?UTF-8?B?...?=`, folded when long. |
 | `mime.decodeWord(value)`                | `string` | Decode every encoded-word in a header value back to text (B and Q). |
 
@@ -78,7 +78,8 @@ encoding and `parse` removes it, so you always read plain content.
 `encode` produces a canonical message with **CRLF** line endings and picks the
 transfer encoding automatically:
 
-- **7bit** - `text` bodies that are pure ASCII pass through unencoded.
+- **7bit** - `text` bodies that are pure ASCII, with no line over RFC 5322's
+  998 characters, pass through unencoded.
 - **quoted-printable** - `text` bodies with non-ASCII are QP-encoded (e.g.
   `café` to `caf=C3=A9`).
 - **base64** - `attachment` bodies are base64-encoded and folded at 76
@@ -101,6 +102,11 @@ io.printf("%s", mime.encode($msg));
 
 The caller passes the boundary (it is not generated), so output is
 deterministic and testable; pick a string that cannot appear in the content.
+`encode` checks it: a child whose encoded form has a line starting with
+`--boundary` (untrusted 7bit or quoted-printable text, or a nested container
+whose boundary starts with this one) would end its part early and inject
+parts of its own, so it throws kind `"mime"` (RFC 2046 5.1.1). A base64 body
+cannot hold `-`.
 
 ## Parsing
 
@@ -220,8 +226,8 @@ A message-structure foundation, not a full mail stack:
   `gb2312`, `big5`, ...) has no `encoding` codec: `body` is a UTF-8 read when
   the bytes happen to be UTF-8, else `""`; the exact bytes always stay
   reachable via `data`.
-- **Networking.** This module only shapes messages; sending / fetching them is
-  the `mail` SMTP / POP3 / IMAP clients (built on `mime`).
+- **Networking.** This module only shapes messages; sending and fetching them
+  is the job of `smtp`, `pop` and `imap`.
 
 ## See also
 

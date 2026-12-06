@@ -1,9 +1,7 @@
 # `web` - a small HTTP framework
 
-`import "web.j" as web;`
-
-An ergonomic HTTP framework over the [`httpd`](../libraries/httpd.md) server
-engine. Register routes against handler **`func` values**, then `web.run` owns
+Import with `import "web.j" as web;`. An HTTP framework over the
+[`httpd`](../libraries/httpd.md) server engine. Register routes against handler **`func` values**, then `web.run` owns
 the accept loop, matches each request, and dispatches to the handler - so a web
 app reads as a set of handlers plus a route table, not a hand-written server
 loop.
@@ -153,9 +151,8 @@ several `Set-Cookie` headers (they are not collapsed).
 ## Sessions
 
 `web` owns only the session **id cookie**; the session **data** lives in a store
-the **app** owns, so `web` forces no store or network dependency (it never
-imports `session` / `memcache`). That keeps a `web` app that uses no sessions at
-`httpd` + `meta` + `json` + collections.
+the **app** owns, so `web` forces no store or network-client dependency (it
+never imports `session` / `memcache` / `redis`).
 
 | Call | Returns | |
 | ---- | ------- | - |
@@ -238,8 +235,10 @@ catch-all - a natural **SPA fallback**. Read either with `web.param($ctx, name)`
 
 The first matching route wins, so register specific routes **before** a wildcard
 (a greedy `/*path` registered first would swallow everything). A wildcard is only
-special as the last pattern segment. Runs of `/` in a request path count as one
-(`//a///b` is `/a/b`), and a path of more than 128 segments matches no route,
+special as the last pattern segment. A request path with an empty segment
+(`//admin`, `/a//b`) is answered `400` before routing or any middleware runs,
+as `httpd` answers one with a `.` or `..` segment, so `web.path` is always the
+path the route matched. A path of more than 128 segments matches no route,
 wildcards included, so it is a 404: routing runs before any handler or
 middleware, and the request line may be as long as the 64 KiB header cap.
 
@@ -313,8 +312,8 @@ answered status included; it is for observability and cannot change the
 response. A client can therefore call it once per malformed request; a hook
 that pages or sends mail is registered with `web.onServerError($app, handler)`
 instead, which skips every error answered 4xx (one registration replaces the
-other). A module's own error struct (`web.WebError` too, that escapes a route
-`rest.HttpError`, `smtp.SmtpError`, ... - any struct with string `kind` and
+other). A module's own error struct that escapes a route (`web.WebError`,
+`rest.HttpError`, `smtp.SmtpError`, ...: any struct with string `kind` and
 `message` fields) arrives as an `Error` with that kind and message, so a handler
 typed `as Error` sees it too; its extra fields are in the stderr line, and its
 `file` / `line` are empty. Any other thrown value arrives as it is. An error
@@ -332,12 +331,11 @@ them send it, so serve forms with `charset=utf-8` (`web.html` does).
 (a missing boundary, a malformed part) throw the same 400. The split runs in
 Go (`encoding.parseForm`), so a hostile `&&&...` body costs no more than its
 size; more than 10000 fields throw a `web.WebError` of kind `"limit"`, status
-413, answered `413`
-(this runs before any route or login check once `csrfCheck` is middleware,
-which answers a malformed form body `400`). `web.cookie` reads
-the `Cookie` header the same way (`encoding.parseCookies`). `web.csrfCheck`
-only falls back to the `csrf` form field for an actual
-urlencoded body - a JSON or multipart request is left to the `X-CSRF-Token`
+413, answered `413`. With `csrfCheck` as middleware the form is parsed before
+any route or login check, and a malformed form body is answered `400` there.
+`web.cookie` reads the `Cookie` header the same way (`encoding.parseCookies`).
+`web.csrfCheck` falls back to the `csrf` form field only for an actual
+urlencoded body; a JSON or multipart request must send the `X-CSRF-Token`
 header.
 
 ## Authentication
@@ -359,7 +357,7 @@ func requireLogin(ctx as web.Context) {
     if ($cred.present and checkUser($cred.user, $cred.password)) {
         return true;
     }
-    web.setHeader($ctx, "WWW-Authenticate", "Basic realm=\"app\"");   # the 401 challenge is a two-liner
+    web.setHeader($ctx, "WWW-Authenticate", "Basic realm=\"app\"");   # the 401 challenge
     web.text($ctx, 401, "unauthorized\n");
     return false;
 }
@@ -545,8 +543,6 @@ handler instead of running the process out of memory; one that escapes is
 answered `500` and written to stderr, and every other request goes on.
 
 ```jennifer
-use math;
-
 $app = web.allocBudget($app, 64 * 1024 * 1024);   # 64 MiB per request
 ```
 

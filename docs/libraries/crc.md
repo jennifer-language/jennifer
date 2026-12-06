@@ -31,8 +31,8 @@ reflected, init and xorout all ones; check value `995dc9bbdf1939fa` for
 `"123456789"`. CRC-64/ECMA-182 (`6c40df5f0b497347`) is a different
 parameterisation and is not provided.
 
-Output bytes are big-endian (network byte order), matching the display
-of `Sum()` from Go's CRC types.
+Output bytes are big-endian (network byte order), as Go's `Sum()` returns
+them.
 
 Passing an unknown algorithm is a positioned runtime error:
 `crc.compute: unknown algorithm "adler32"; known: "crc32", "crc64"`.
@@ -45,7 +45,7 @@ Passing an unknown algorithm is a positioned runtime error:
 
 ## Streaming
 
-Feed chunks into a stream handle and finalize. Same shape as
+Feed chunks into a stream handle, then finalize it, as in
 [`hash`](hash.md):
 
 ```jennifer
@@ -58,8 +58,8 @@ def sum as bytes init crc.finalize($s);
 
 | Call                       | Returns      | Notes                                                              |
 | -------------------------- | ------------ | ------------------------------------------------------------------ |
-| `crc.stream(algo)`         | `crc.Stream` | Allocate a fresh handle for the named algorithm.                   |
-| `crc.update($s, $bytes)`   | `null`       | Feed one chunk. Mutates the handle's state by side effect.         |
+| `crc.stream(algo)`         | `crc.Stream` | A fresh handle for the named algorithm.                            |
+| `crc.update($s, $bytes)`   | `null`       | Feed one chunk into the handle.                                    |
 | `crc.finalize($s)`         | `bytes`      | Compute the checksum and consume the handle. A later `update` / `finalize` throws kind `"closed"`. |
 | `crc.discard($s)`          | `null`       | Drop a stream without computing its checksum, releasing its state. On a finalized or discarded stream it does nothing, so `defer crc.discard($s);` is safe. |
 
@@ -80,8 +80,8 @@ All errors are positioned at the call site.
 
 ## See also
 
-- [hash.md](hash.md) - cryptographic-style digests (MD5, SHA-1, SHA-2).
-- [encoding.md](encoding.md) - hex / base64 rendering of a checksum.
+- [hash.md](hash.md): cryptographic-style digests (MD5, SHA-1, SHA-2).
+- [encoding.md](encoding.md): hex / base64 rendering of a checksum.
 
 ## Academy talks
 

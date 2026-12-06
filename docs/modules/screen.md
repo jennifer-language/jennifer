@@ -35,7 +35,7 @@ colour). It is value-semantic like any struct, so every drawing call returns a
 
 | Call                                   | Returns          | Notes                                                                     |
 | -------------------------------------- | ---------------- | ------------------------------------------------------------------------- |
-| `screen.newScreen(rows, cols)`         | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions error.        |
+| `screen.newScreen(rows, cols)`         | `screen.Buffer`  | A blank buffer, every cell a space. Non-positive dimensions throw kind `"value"`; either over 65535 or more than 16777216 cells throw kind `"limit"`. |
 | `screen.set(buf, x, y, cell)`          | `screen.Buffer`  | Set one cell (one column). Out-of-range is a no-op (clipped).             |
 | `screen.get(buf, x, y)`                | `string`         | The cell contents, or `""` out of range.                                  |
 | `screen.text(buf, x, y, s)`            | `screen.Buffer`  | Write `s` one rune per cell from `(x, y)`, clipped at the row's edge.     |
@@ -47,6 +47,11 @@ colour). It is value-semantic like any struct, so every drawing call returns a
 | `screen.vline(buf, x, y, n, ch)`       | `screen.Buffer`  | A vertical run of `n` cells of `ch`.                                      |
 | `screen.box(buf, x, y, w, h)`          | `screen.Buffer`  | A single-line box border (Unicode box-drawing), interior untouched.       |
 | `screen.clearBuffer(buf)`              | `screen.Buffer`  | Reset every cell to a space (keeps the dimensions).                       |
+
+A cell given to `set`, `setMany`, `fill`, `hline` or `vline` must be exactly
+one grapheme (a control character counts as a space): an empty or
+multi-character cell would shift the rest of its row on screen, so it throws
+kind `"value"`, even when the write is clipped.
 
 Colour names for `textColor`: `black`, `red`, `green`, `yellow`, `blue`,
 `magenta`, `cyan`, `white`, `gray` / `grey`. Each coloured cell carries its own
@@ -144,8 +149,11 @@ event loop reads through the [`term`](../libraries/term.md) library.
 key is `"char"` (the character in `char`); the rest are named - `"up"` / `"down"`
 / `"left"` / `"right"`, `"enter"` / `"tab"` / `"escape"` / `"backspace"` /
 `"delete"` / `"insert"`, `"home"` / `"end"` / `"pageup"` / `"pagedown"`,
-`"f1"`..`"f12"`, `"ctrl-a"`..`"ctrl-z"`, `"alt-<c>"`, `"eof"` at end of input,
-and `"unknown"`.
+`"f1"`..`"f12"`, `"ctrl-a"`..`"ctrl-z"` (except the bytes that are `"backspace"`,
+`"tab"` and `"enter"`), `"ctrl-space"`, `"alt-<c>"` (with `<c>` also in `char`),
+`"eof"` at end of input, and `"unknown"`. A modified key (`ESC[1;5A` for
+Ctrl+Up, `ESC[3;2~` for Shift+Delete) decodes by its key code; the modifier is
+ignored.
 
 ```jennifer
 use term;
@@ -215,9 +223,9 @@ poll with `term.readByteTimeout(0)` itself.
 The output-only layer is pure Jennifer over ANSI strings and runs on either
 binary. The interactive layer's `nextKey` / `begin` / `end` / `size` call
 `term`, which is real on the default `jennifer` and a friendly-error stub on
-`jennifer-tiny`. Colour output should still gate on a real terminal - use
-[`ansi`](ansi.md)'s `enabled` check or `os.isTerminal` before entering
-full-screen mode.
+`jennifer-tiny`. Colour output should still gate on a real terminal: check
+`os.isTerminal("stdout")` (and `NO_COLOR`, as [`ansi`](ansi.md#when-styling-is-emitted)
+does) before entering full-screen mode.
 
 ## Academy talks
 

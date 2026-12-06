@@ -194,9 +194,8 @@ def struct os.Process {                 # a spawned child
                                         #   internal id, distinct from the pid.
 ```
 
-`os.run(argv)` is the synchronous form. `argv` is a `list of string`
-in the conventional argv shape - program name first, arguments
-following. Stdout and stderr are captured into the returned
+`os.run(argv)` is the synchronous form. `argv` is a `list of string`,
+program name first. Stdout and stderr are captured into the returned
 `os.Result`:
 
 ```jennifer
@@ -208,12 +207,12 @@ io.printf("%s", $r.stdout);
 io.printf("exit: %d\n", $r.exitCode);
 ```
 
-**Feeding stdin.** An optional second argument - a `string` or `bytes` - is
+**Feeding stdin.** An optional second argument, a `string` or `bytes`, is
 written to the child's standard input, which is then closed (the child sees
 EOF). This drives a filter (`sort`, `jq`, `gzip`) in one call:
 
 ```jennifer
-def up as os.Result init os.run(["tr", "a-z", "A-Z"], "shout");
+def up as os.Result init os.run(["tr", "a-z", "A-Z"], "shout\n");
 io.printf("%s", $up.stdout);                 # SHOUT
 
 def sorted as os.Result init os.run(["sort"], "banana\napple\ncherry\n");
@@ -257,7 +256,7 @@ try {
 }
 ```
 
-`os.wait` is **idempotent** - calling it again on the same handle
+`os.wait` is **idempotent**: calling it again on the same handle
 returns the same `os.Result` immediately. If the child did not
 terminate cleanly (an I/O failure draining its streams, not a non-zero
 exit), `os.wait` raises a catchable error instead of reporting exit
@@ -393,8 +392,9 @@ handle instead.
 
 Because a handle (and its captured output) stays live for idempotent
 `os.wait`, a long-running program that spawns many children should
-`os.release($p)` each handle once it has read the result - it drops the
-entry from the process registry so it does not grow without bound.
+`os.release($p)` each handle once it has read the result. That drops the
+entry from the process registry; with 4096 unreleased handles, `os.spawn`
+throws `"limit"`.
 Releasing a still-running process is an error (`os.wait` or `os.kill`
 it first); releasing an already-released handle returns `false`.
 
@@ -405,14 +405,13 @@ os.release($p);   # free the handle in a per-job server loop
 ```
 
 **No shell parsing.** `argv` is always a list; Jennifer never hands a
-command string to a shell. For shell parsing, pass `["sh", "-c", $cmd]`
-so the shell hop is visible at the call site. This avoids shell
-injection.
+command string to a shell, so there is no shell injection. To use a shell,
+pass `["sh", "-c", $cmd]`, which keeps the shell hop visible at the call site.
 
 **Non-zero exit codes are not errors.** A failed exit (`exit 1` from
 the child) populates `$r.exitCode` with the value; the caller
-branches on it. Only *boundary* failures - program not found, not
-executable, permission denied, fork/exec failure - are positioned
+branches on it. Only *boundary* failures (program not found, not
+executable, permission denied, fork/exec failure) are positioned
 runtime errors at the call site (`Error{kind: "runtime"}`, catchable). An
 "is this tool installed?" probe wraps the call:
 
@@ -444,7 +443,7 @@ follows the same pattern.
 | Kind | Raised for |
 |---|---|
 | `"os"` | text that is not valid UTF-8: a child's captured stdout or stderr in `os.run` / `os.wait`, an environment variable in `os.getEnv`, an argument when `os.ARGS` is read |
-| `"limit"` | too many live child processes from `os.spawn` / `spawnWith` |
+| `"limit"` | `os.spawn` / `spawnWith` with 4096 handles not yet released (`os.wait` keeps the handle; `os.release` frees it) |
 | `"timeout"` | `os.waitTimeout` / `waitBytesTimeout`: the process did not exit within `ms` (it keeps running) |
 | `"cancelled"` | `task.cancel` of a task blocked in `os.waitTimeout` / `waitBytesTimeout` |
 | `"closed"` | a released process handle (or one never spawned) passed to `os.wait`, `waitTimeout`, `poll`, `kill` or `signal`; `os.release` of it returns `false` |

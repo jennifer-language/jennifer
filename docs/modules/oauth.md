@@ -2,8 +2,8 @@
 
 Import with `import "oauth.j" as oauth;`. The **get-a-token** half of OAuth2
 (the *use-a-token* half is [`sasl`](sasl.md) XOAUTH2). It acquires and refreshes
-access tokens against any OAuth2 token endpoint - not email-specific, any
-OAuth2-protected API - over [`http`](http.md) + [`json`](../libraries/json.md).
+access tokens against any OAuth2 token endpoint, for mail or any other
+OAuth2-protected API, over [`http`](http.md) + [`json`](../libraries/json.md).
 Because it builds on `http` (which uses `net`), this module needs the default
 **`jennifer`** binary.
 
@@ -45,7 +45,7 @@ Runnable: [`examples/modules/oauth_demo.j`](https://github.com/jennifer-language
 
 | Call / type                                   | Notes                                                            |
 | --------------------------------------------- | ---------------------------------------------------------------- |
-| `oauth.Config`                                | `tokenUrl`, `deviceUrl`, `authorizeUrl`, `clientId`, `clientSecret`, `scope` (`deviceUrl` / `authorizeUrl` `""` when unused), `tls` (`net.TLSOptions`; the zero value verifies against the system's roots). |
+| `oauth.Config`                                | `tokenUrl`, `deviceUrl`, `authorizeUrl`, `clientId`, `clientSecret`, `scope` (`deviceUrl` / `authorizeUrl` `""` when unused), `tlsOptions` (`net.TLSOptions`; the zero value verifies against the system's roots). |
 | `oauth.Token`                                 | `accessToken`, `tokenType`, `refreshToken`, `scope`, `expiresAt` (Unix seconds; 0 = unknown), `idToken` (OpenID Connect; `""` if none), `extra` (the reply's other top-level string / number / boolean fields, as text). |
 | `oauth.DeviceAuth`                            | `deviceCode`, `userCode`, `verificationUri`, `intervalSec`, `expiresAt`. |
 | `oauth.AuthRequest`                           | `url`, `state`, `verifier`, `redirectUri`: one authorization-code sign-in in progress. |
@@ -107,7 +107,7 @@ built by hand is checked when it is used. A reply may be at most 1 MiB, a read
 may stall at most 15 s, and a request takes at most 60 s in all; a breach is an
 `oauth` error, and the abandoned request's socket is closed, so a hostile or
 broken endpoint can neither fill memory nor hold the program or a connection.
-Every request made with a `Config` uses its `tls` (`net.TLSOptions`): the
+Every request made with a `Config` uses its `tlsOptions` (`net.TLSOptions`): the
 zero value verifies the endpoint's certificate against the system's roots;
 `caCert` (PEM) trusts a private CA instead, as for a self-hosted provider
 whose certificate an in-house CA signed. `discoverTls` fetches the metadata
@@ -302,17 +302,18 @@ if (oauth.isExpired($tok)) {
 `oauth.save` / `oauth.load` persist a token to disk (JSON via `fs`) so a
 long-running or restarted program keeps its refresh token. An access / refresh
 token is a bearer credential, so `save` writes it to a new owner-only `0600`
-file beside `path`, flushes it to the disk, renames it over `path` and flushes
-the directory, the file-permission model `gh` / `aws` use for their token stores. A crash or a
-power loss mid-write leaves the old file or the new one, and a symbolic link at
-`path` is replaced, not followed.
+file beside `path` (created with that mode by `fs.makeTempFile`, so it is never
+readable by others, not even for an instant), flushes it to the disk, renames it over `path` and flushes
+the directory (the file-permission model `gh` / `aws` use for their token
+stores). A crash or a power loss mid-write leaves the old file or the new one,
+and a symbolic link at `path` is replaced, not followed.
 
 ## Feeding mail auth
 
 OAuth2's other half is presenting the token. For mail, that is SASL XOAUTH2:
 pass `token.accessToken` to [`sasl.bearer`](sasl.md), and the result drives an
-SMTP / IMAP `AUTHENTICATE XOAUTH2`. So `oauth` (get the token) + `sasl` (use it)
-+ the mail clients compose into modern Google / Microsoft 365 mail access.
+SMTP / IMAP `AUTHENTICATE XOAUTH2`; the mail clients do this with
+`Options.auth = "xoauth2"` and the access token as the password.
 
 ## Errors
 

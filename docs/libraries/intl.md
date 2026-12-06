@@ -67,7 +67,7 @@ catalog.
 
 ### From `.yml` files on disk
 
-Typically each language lives in its own file. Keep them as flat
+Each language usually lives in its own file. Keep them as flat
 `key: value` YAML and read each with [`fs`](fs.md) + [`yaml`](yaml.md), bridging
 the decoded `yaml.Value` to the `map of string to string` `intl.load` wants:
 `yaml.keys` walks the top-level keys, `yaml.asString` pulls each value:
@@ -168,8 +168,8 @@ owns `%`.
 
 A catalog from an untrusted source could carry an amplification bomb: a template
 that repeats a placeholder many times (`"%x%%x%%x%..."`), so a small template plus
-a modest param blows up into a huge string. One interpolated translation is **capped at 1 MiB of output**, checked
-incrementally so `intl.tr` **errors before** the oversized string is ever built
+a modest param blows up into a huge string. One interpolated translation is
+**capped at 1 MiB of output**, checked incrementally so `intl.tr` **errors before** the oversized string is ever built
 (a catchable error of kind `"limit"`). A real translation is a UI message
 far below the cap; a document that large belongs in a templating layer.
 Substitution is also single-pass (a param whose value itself
@@ -243,10 +243,10 @@ catalog lingers.
 
 ## See also
 
-- [`json`](json.md) / [`toml`](toml.md) / [`yaml`](yaml.md) - config formats a
+- [`json`](json.md) / [`toml`](toml.md) / [`yaml`](yaml.md): config formats a
   catalog can be decoded from.
-- [`convert`](convert.md) - `convert.toString` if you would rather stringify a
-  placeholder value yourself.
+- [`convert`](convert.md): `convert.toString` to stringify a placeholder value
+  yourself.
 
 ## Academy talks
 

@@ -3,8 +3,8 @@
 Enable with `use time;`. One type for absolute instants (`time.Time`),
 one for signed spans (`time.Duration`), and fixed-offset zones
 (`time.Zone`), with constructors, calendar accessors, arithmetic /
-comparison, formatting and parsing. IANA zone names and DST are not
-supported (see [Zones](#zones)).
+comparison, formatting and parsing. IANA zone names (`"Europe/Vienna"`)
+resolve with daylight saving (see [Zones](#zones)).
 
 ```jennifer
 use io;
@@ -57,14 +57,14 @@ def struct time.Zone { offset as int, name as string };
 | `time.fromUnix(seconds)`          | `time.Time`     | At UTC. `seconds` is `int`.                                                      |
 | `time.fromUnixMilliseconds(ms)`   | `time.Time`     | At UTC. `ms` is `int`.                                                           |
 | `time.fromUnixNanos(ns)`          | `time.Time`     | At UTC. `ns` is `int`.                                                           |
-| `time.fromIso(s)`                 | `time.Time`     | Parse an RFC 3339 string: `YYYY-MM-DDTHH:MM:SS`, an optional `.` and 1 to 9 fraction digits, then `Z` or `+HH:MM` / `-HH:MM`. Any other shape is an error of kind `"time"`. |
+| `time.fromIso(s)`                 | `time.Time`     | Parse an RFC 3339 string: `YYYY-MM-DDTHH:MM:SS`, an optional `.` and 1 to 9 fraction digits, then `Z` or `+HH:MM` / `-HH:MM` with `HH` 00 to 23 and `MM` 00 to 59. Any other shape or offset is an error of kind `"time"`. |
 | `time.parse(s, layout)`           | `time.Time`     | Parse using a strftime layout. See [Format codes](#format-codes) below.          |
 | `time.fromSeconds(n)`             | `time.Duration` | Span of `n` seconds.                                                             |
 | `time.fromMilliseconds(n)`        | `time.Duration` | Span of `n` milliseconds.                                                        |
 | `time.fromMinutes(n)`             | `time.Duration` | Span of `n` minutes.                                                             |
 | `time.fromHours(n)`               | `time.Duration` | Span of `n` hours.                                                               |
 | `time.zone(offset, name)`         | `time.Zone`     | Fixed-offset zone constructor. `offset` is seconds east of UTC.                  |
-| `time.local()`                    | `time.Zone`     | Host's current zone (name + offset). The only OS-zone read in the library.      |
+| `time.local()`                    | `time.Zone`     | Host's current zone (name + offset).                                            |
 
 All scalar arguments are strict: a non-int / non-string argument is
 a positioned runtime error. There is no float-seconds form; pass
@@ -72,15 +72,11 @@ milliseconds or nanoseconds when sub-second precision is needed.
 
 Two constants live alongside the constructors:
 
-- **`time.UTC`** (= `Zone{offset: 0, name: "UTC"}`) - the canonical
-  UTC zone. It coexists with the `time.utc()` function (the *current*
-  instant in UTC) because constants and functions live in separate
-  namespace maps.
+- **`time.UTC`** (= `Zone{offset: 0, name: "UTC"}`) - the UTC zone. Not to
+  be confused with the `time.utc()` function, the *current* instant in UTC.
 - **`time.PROGRAM_START`** (`time.Time`) - the moment the time
-  library was installed, just before the user's source file is read.
-  Use it to time the whole program without a `time.now()` snapshot at
-  the top. See
-  [Measuring total runtime](#measuring-total-runtime) below.
+  library was installed, just before the user's source file is read. See
+  [Measuring total runtime](#measuring-total-runtime).
 
 ## Accessors
 
@@ -137,9 +133,8 @@ write `time.add($t, $d)`, not `$t + $d`.
 
 ## Measuring total runtime
 
-`time.PROGRAM_START` is captured before the interpreter reads the
-user source, so subtracting it from the current instant gives the
-total runtime:
+Subtract `time.PROGRAM_START` from the current instant for the total
+runtime:
 
 ```jennifer
 use io;
@@ -151,8 +146,7 @@ def elapsed as time.Duration init time.sub(time.now(), time.PROGRAM_START);
 io.printf("ran for %d ms\n", time.milliseconds($elapsed));
 ```
 
-For per-section timing inside the script, take a local snapshot
-of `time.now()` and subtract that instead:
+For one section, subtract a `time.now()` snapshot instead:
 
 ```jennifer
 def stepStart as time.Time init time.now();
@@ -161,13 +155,9 @@ def stepMs as int init time.milliseconds(time.sub(time.now(), $stepStart));
 io.printf("step took %d ms\n", $stepMs);
 ```
 
-`time.PROGRAM_START` is a constant and always returns the same
-instant.
-
 ## Pausing execution
 
-`time.sleep($d)` blocks the running task for the requested
-duration:
+`time.sleep($d)` blocks the running task for `$d`:
 
 ```jennifer
 use time;
@@ -195,35 +185,66 @@ interpreter, and `task.cancel` ends the sleep early with a catchable
 
 ## Zones
 
-A `time.Zone` is a fixed offset plus a display name; the library
-does not resolve an IANA name like `"Europe/Vienna"`, since that
-depends on the date (DST) and on tzdata the interpreter does not
-ship. To view a `time.Time` in another wall-clock, build a `Zone`
-with the wanted offset and call `time.inZone`:
+A `time.Zone` is a fixed offset plus a display name. To view a `time.Time`
+in another wall-clock, build a `Zone` with the wanted offset and call
+`time.inZone`:
 
 ```jennifer
 def t as time.Time init time.now();
-def vienna as time.Zone init time.zone(3600, "CET");
-def tv as time.Time init time.inZone($t, $vienna);
-# $tv represents the same UTC instant as $t, but calendar
+def cet as time.Zone init time.zone(3600, "CET");
+def tc as time.Time init time.inZone($t, $cet);
+# $tc represents the same UTC instant as $t, but calendar
 # accessors and formatters now report wall-clock parts for CET.
 ```
 
 | Call                       | Returns       | Notes                                                                    |
 | -------------------------- | ------------- | ------------------------------------------------------------------------ |
-| `time.zone(offset, name)`  | `time.Zone`   | `offset` in seconds east of UTC; capped at +/- 26h.                      |
-| `time.inZone($t, $z)`      | `time.Time`   | Re-render `$t` in `$z`'s wall-clock. UTC instant is preserved.           |
-| `time.local()`             | `time.Zone`   | Host's current zone. Reads `time.Now().Zone()` once.                     |
+| `time.zone(offset, name)`  | `time.Zone`   | `offset` in seconds east of UTC: whole minutes, at most +/- 23:59.       |
+| `time.inZone($t, $z)`      | `time.Time`   | Re-render `$t` in `$z`'s wall-clock. UTC instant is preserved. `$z` is a `time.Zone` or an IANA name (`"Europe/Vienna"`), whose offset at that instant is used. |
+| `time.parseIn(s, layout, name)` | `time.Time` | Read wall-clock text in the named zone (see below). A layout with `%z` is refused: the zone gives the offset. |
+| `time.hasZone(name)`       | `bool`        | Whether `name` is an IANA zone `inZone` / `parseIn` accept.             |
+| `time.local()`             | `time.Zone`   | Host's zone with its offset at the moment of the call.                  |
 | `time.UTC` (constant)      | `time.Zone`   | `Zone{offset: 0, name: "UTC"}`. Canonical UTC.                           |
 
-DST-aware, IANA-named zones are a [horizon](../horizon.md#library-completions)
-idea (backed by Go's `time.LoadLocation`); build a fixed-offset `Zone`.
+### IANA zones and daylight saving
+
+`inZone` and `parseIn` also take an IANA name, and resolve it with its
+daylight-saving rules at the instant in question:
+
+```jennifer
+use io;
+use time;
+
+def summer as time.Time init time.fromIso("2026-07-01T10:00:00Z");
+io.printf("%s\n", time.iso(time.inZone($summer, "Europe/Vienna"))); # 2026-07-01T12:00:00+02:00
+def meeting as time.Time init time.parseIn(
+    "2026-01-15 09:00",
+    "%Y-%m-%d %H:%M",
+    "America/New_York");
+io.printf("%s\n", time.iso($meeting)); # 2026-01-15T09:00:00-05:00
+```
+
+- **A `time.Time` keeps an offset, not a zone.** A name fixes the offset of
+  one instant; `time.add` keeps it, so adding a day across a daylight-saving
+  change moves the instant by 24 hours and the wall clock by 23 or 25. To
+  step in a zone's wall clock, step the text and read it with `parseIn`.
+- **Gaps and overlaps** follow RFC 5545 (as `java.time` does). A wall-clock
+  time that a spring change skips (02:30 on a day that jumps from 02:00 to
+  03:00) takes the offset before the gap, so it reads as 03:30; one that an
+  autumn change repeats is the earlier of the two instants.
+- **Zone data:** the `ZONEINFO` directory if set, then the system's zone
+  files (`/usr/share/zoneinfo`, updated with the OS), then a copy of the
+  IANA database built into both binaries, so names resolve in a container
+  without zone files, on `jennifer-tiny` and on Windows. A program that
+  must not depend on the host sets `ZONEINFO`.
+- **Names** are IANA names as `"Europe/Vienna"` or `"UTC"`. An unknown name,
+  `""` and `"Local"` are kind `"time"`; the host's zone is `time.local()`,
+  kept apart so a named zone never depends on the host.
 
 ## Formatting and parsing
 
-`time.format` and `time.parse` use a strftime-style layout. The
-codes below are the whole set; everything outside this list is a
-positioned error.
+`time.format` and `time.parse` use a strftime-style layout. Any code not
+listed below is a positioned error.
 
 ```jennifer
 def t as time.Time init time.fromUnix(1718454896);
@@ -253,8 +274,7 @@ def back as time.Time init time.parse($s, "%Y-%m-%dT%H:%M:%S%z");
 | `%u` | ISO weekday 1-7 (Mon=1, Sun=7)           | `6`              | format-only             |
 | `%%` | Literal `%`                              | `%`              | matches `%` in input    |
 
-Codes not listed (e.g. `%y`, `%e`) are reserved and error if used
-in a layout.
+Codes not listed (e.g. `%y`, `%e`) are reserved.
 
 ### Number width: `pad`
 
@@ -301,12 +321,9 @@ trimmed.
 
 ```jennifer
 def t as time.Time init time.utc();
-io.printf("%s\n", time.iso($t));         # 2024-06-15T12:34:56Z
+io.printf("%s\n", time.iso($t));         # e.g. 2024-06-15T12:34:56.123456789Z
 def parsed as time.Time init time.fromIso("2024-06-15T13:34:56+01:00");
 ```
-
-`time.fromIso` accepts both `Z` and `+HH:MM` (or `-HH:MM`), with
-optional fractional seconds of up to 9 digits.
 
 ## Errors and messages
 
@@ -314,20 +331,18 @@ optional fractional seconds of up to 9 digits.
 
 | Kind | Raised for |
 |---|---|
-| `"time"` | an input string in `parse` / `fromIso` that does not match the layout or RFC 3339, names an impossible date, or lies outside the representable range |
+| `"time"` | an input string in `parse` / `parseIn` / `fromIso` that does not match the layout or RFC 3339, names an impossible date or a UTC offset past 23:59, or lies outside the representable range; an unknown zone name, `""` or `"Local"` in `inZone` / `parseIn` |
 | `"limit"` | a `pad` above 4096 |
-| `"runtime"` | misuse: a wrong argument count or type, a malformed layout (unknown code, bad modifier), an offset past the 26 h cap, arithmetic or `fromUnix*` past the representable range, a negative `sleep` |
+| `"runtime"` | misuse: a wrong argument count or type, a malformed layout (unknown code, bad modifier), an offset past +/- 23:59 or not in whole minutes, arithmetic or `fromUnix*` past the representable range, a negative `sleep` |
 
 ### Messages
-
-The boundary checks are uniform:
 
 | Case | Message |
 | --- | --- |
 | Wrong argument count | `time.now expects 0 arguments, got 1`, `time.fromUnix expects 1 argument (seconds), got 2` |
 | Wrong scalar type | `time.fromUnix: seconds must be int, got float` |
 | Wrong struct type | `time.seconds: argument must be a time.Duration, got struct` |
-| Offset past the 26 h cap (also a hand-built `time.Time` or `time.Zone`) | `time.zone: offset 99999 is outside +/-93600 seconds (~26h cap)` |
+| Offset past +/- 23:59 or not in whole minutes (also a hand-built `time.Time` or `time.Zone`) | `time.zone: offset 99999 is outside +/-86340 seconds (23:59)`, `time.zone: offset 3601 is not a whole number of minutes` |
 | Layout errors carry the offending verb or position | `time.format: unknown format verb %Q at position 3` |
 | Input errors carry the verb or position | `time.parse: %m: month 13 out of range 1..12` |
 | `pad` above 4096, kind `"limit"` | `time.format: %d: pad=5000 exceeds the maximum 4096` |
@@ -335,7 +350,6 @@ The boundary checks are uniform:
 All errors are positioned at the call site.
 
 ## See also
-
 
 - [imports.md](../user-guide/imports.md) - the library catalog.
 - [io.md](io.md) - `io.printf` for displaying results.

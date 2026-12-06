@@ -47,7 +47,7 @@ the common "get every message" case.
 | `pop.MessageSize`                 | `number` (this session) + `size` in octets, from `listSizes`. |
 | `pop.connect(opts)`               | Open a session: greet, optional STLS, then auth (`USER` / `PASS` by default). |
 | `pop.stat(session)`               | Mailbox `Stat` (`STAT`).                                     |
-| `pop.count(session)`              | Just the message count.                                      |
+| `pop.count(session)`              | The message count alone.                                     |
 | `pop.listSizes(session)`          | `LIST` - each message's number and octet size -> `list of pop.MessageSize`. |
 | `pop.sizes(session)`              | `LIST` sizes alone (`list of int`), in the order listed; once a message is marked deleted, a position is no longer its number - use `listSizes`. |
 | `pop.retrieve(session, n)`        | Message `n` as a raw string (`RETR`), for `mime.parse`; a message that is not valid UTF-8 throws. |
@@ -60,7 +60,7 @@ the common "get every message" case.
 | `pop.reset(session)`              | `RSET` - unmark every message marked for deletion this session. |
 | `pop.noop(session)`               | `NOOP` - keep the connection alive (server resets its idle timer). |
 | `pop.quit(session)`               | End the session (commit deletions) and close.                |
-| `pop.fetchAll(opts)`              | Connect, retrieve every message (no delete), quit; `list of string`. |
+| `pop.fetchAll(opts)`              | Connect, retrieve every message (no delete), quit; `list of string`. A failure partway closes the connection. |
 
 `Options.security` is a [`transport.Security`](transport.md): `.None` (plaintext,
 port 110), `.Tls` (implicit TLS on connect, port 995), or `.Starttls` (STLS

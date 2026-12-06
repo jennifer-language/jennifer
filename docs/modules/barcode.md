@@ -4,9 +4,9 @@ Import with `import "barcode.j" as barcode;`. Generates scannable codes as
 **images**; [`label`](label.md) emits printer-native barcode *commands*
 instead. `encode(symbology, data, opts)` builds a device-independent
 `Symbol` (a module matrix for 2D, bar widths for 1D), and the renderers turn it
-into SVG, PNG, terminal art, or the raw matrix. Pure `.j` over `compress` (zlib)
-+ `crc` (CRC-32) + `encoding` + the bitwise operators, with no image library;
-runs on both binaries.
+into SVG, PNG, terminal art, or the raw matrix. Pure Jennifer with no image
+library (the PNG encoder uses `compress` for zlib and `crc` for CRC-32), so it
+runs on either binary.
 
 ```jennifer
 import "barcode.j" as barcode;
@@ -74,7 +74,7 @@ variable-length value from the next AI; a predefined-length one needs none.
 | `foreground` | `string` | `"#000000"` | the dark SVG colour (a PNG is always black) |
 | `background` | `string` | `"#ffffff"` | the light SVG colour (a PNG is always white) |
 | `humanReadable` | `bool` | `true` | print the data as a text line under a 1D SVG |
-| `maxPixels` | `int` | 0 | the largest PNG raster (width x height); 0 is `barcode.MAX_PIXELS` (67,108,864), a smaller value lowers it |
+| `maxPixels` | `int` | 0 | the largest PNG raster (width x height); 0 is `barcode.MAX_PIXELS` (67,108,864), `math.MAX_INT` is unlimited |
 
 `barcode.defaults()` returns these defaults. Scale 8 keeps a code scannable by
 a phone camera off a screen; a smaller render can defeat autofocus or pick up
@@ -91,8 +91,8 @@ A `scale`, `quiet` or `height` outside its range is an error (kind
 `"barcode"`) when the symbol is rendered. A colour containing `"`, `<`, `>`,
 `&` or a space is an error too. A PNG over `opts.maxPixels` (by default
 `barcode.MAX_PIXELS`, 67,108,864 pixels, 8192 x 8192) is a `"limit"` error,
-raised before any row is built. A negative `maxPixels`, or one above
-`MAX_PIXELS`, is an error (kind `"barcode"`): the option only lowers the cap.
+raised before any row is built. A negative `maxPixels` is an error (kind
+`"barcode"`); any positive value is the cap.
 
 ## Verification
 
@@ -113,7 +113,8 @@ standard library (proving the hand-rolled PNG is byte-correct), and, where
   versions (v30+) are slow to render (the mask-penalty scoring runs in the
   tree-walking interpreter), not incorrect.
 - **DataMatrix ECC200 square symbols 10x10 to 26x26** (single data region), ASCII
-  encodation. Rectangular symbols, larger sizes (region interleaving), and the
+  encodation. Data with non-ASCII bytes starts with the UTF-8 ECI (codewords
+  `241, 27`), as QR's ECI(26), so a reader does not take it as ISO 8859-1. Rectangular symbols, larger sizes (region interleaving), and the
   C40 / Text / X12 / EDIFACT / Base256 encodations are not supported; a
   letter-heavy payload is valid but larger than an optimal-encodation encoder
   would produce.

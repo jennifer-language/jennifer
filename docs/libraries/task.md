@@ -1,8 +1,8 @@
 # `task` - operations on spawned computations
 
-Enable with `use task;`. Builtins for observing, joining, cancelling
-and bounding `task of T` values produced by `spawn { ... }` blocks, and
-for bounding what a task allocates.
+Enable with `use task;`. Observes, joins, cancels and bounds the
+`task of T` values that `spawn { ... }` blocks produce, and bounds what a
+task allocates.
 
 For when to use `spawn`, value-semantics capture, and the exit-time
 loud-fail contract, see
@@ -35,7 +35,7 @@ io.printf("%d\n", $n);                      # 2
 | `task.allocatedBytes()`              | `int`           | Bytes counted so far by the calling task's budget; `0` without one. |
 
 `task.wait` is the core call; the rest are conveniences or
-non-blocking variants. More complex patterns compose from these.
+non-blocking variants.
 
 ## Error propagation
 
@@ -152,7 +152,7 @@ spawned body observes at its next **loop checkpoint** (the start of any `while` 
 at a safe point. The tree-walker cannot preempt a goroutine; a non-loop
 computation is instead bounded by the call-depth guard.
 
-A non-terminating `spawn` can thus be cancelled. A body blocked in
+A non-terminating `spawn` can therefore be cancelled. A body blocked in
 `time.sleep`, `channel.send` / `recv` / `select` (and their timeout forms), a
 `task` wait (`wait`, `waitAll`, `waitAny` and their timeout forms),
 `os.waitTimeout` / `waitBytesTimeout` or a socket read
@@ -161,7 +161,7 @@ module's requests) wakes at once and the call raises the same "task
 cancelled"; a cancelled
 request's deferred `net.close` then frees its socket. This holds in an
 imported module's functions too, not only in the spawn body's own code. A task
-blocked in another system call - `net.accept`, `term.readByte` - does not see
+blocked in another system call (`net.accept`, `term.readByte`) does not see
 the flag until that call returns. Unblock it by closing its socket from
 another task (the blocked call raises a catchable `Error{kind: "closed"}`), or
 `task.discard` it. A program that ends by `exit` or an uncaught error does not
@@ -190,7 +190,7 @@ def t as task of int init spawn {
     try {
         while (true) { $n = $n + 1; }
     } catch (e) {
-        # cancelled - fall through with the partial count
+        # cancelled: fall through with the partial count
     }
     return $n;
 };
@@ -199,12 +199,12 @@ def partial as int init task.wait($t);   # a clean value, not an error
 ```
 
 `task.cancelled()` is a **non-raising** poll of the current body's cancel flag,
-for use at an arbitrary point (e.g. before an expensive step). It does **not**
+for use at any point (before an expensive step, say). It does **not**
 suppress the loop-checkpoint raise; use the `try` / `catch` idiom above to exit
 a loop cleanly.
 
-`task.cancel` does **not** wait and does **not** mark the task observed. The
-idiom to stop-and-forget is `task.cancel($t); task.discard($t);`. A `task.wait`
+`task.cancel` does **not** wait and does **not** mark the task observed. To stop and
+forget a task, call `task.cancel($t); task.discard($t);`. A `task.wait`
 on a cancelled task whose body did not catch the error re-raises the "task
 cancelled" error (catchable). Cancelling an already-finished task is a no-op.
 
@@ -260,7 +260,7 @@ def t as task of int init spawn {
 | | |
 | --- | --- |
 | Counted | An eager copy (`def`, assignment, a parameter), an append, an index write (and the cells a new key adds), a field write, string `+` and interpolation, a list / map / struct / enum literal, a materialised range or slice, a for-each's copy of its collection, a `spawn`'s copy of what it captures, and every builtin's result. A write over budget changes nothing |
-| Size | One `Value` cell (48 bytes) per list element and struct field, two per map entry, the bytes of a `bytes`, the bytes of a new string. An eager copy, a copied literal element and a slice count every level of the copied value; a builtin's result counts its own level plus the level below, extrapolated from the first 8 elements |
+| Size | One `Value` cell (48 bytes) per list element and struct field, two per map entry, the bytes of a `bytes`, the bytes of a new string. An eager copy, a copied literal element and a slice count every level of the copied value; a builtin's result counts its own level plus the level below, extrapolated from the first 8 elements; an opaque library value counts what its payload reports building (`heap.push` / `pop`: the new entry, the copied element's own level and the rebuilt nodes), others nothing |
 | Cumulative | Bytes allocated, not live: a value that is dropped stays counted, and `$s = $s + $x` in a loop counts every intermediate string |
 | A second call | Changes the limit and keeps the count; `math.MAX_INT` lifts the limit, the count goes on |
 | `0` or negative | Throws (kind `"runtime"`) |
@@ -279,8 +279,6 @@ The `web` module sets one per request with
 
 ## Errors
 
-The boundary checks are uniform across the library:
-
 | Case | Message |
 | --- | --- |
 | Wrong argument count | `task.wait expects 1 argument (task), got 2` |
@@ -297,10 +295,10 @@ shows the actual fault location.
 
 ## See also
 
-- [../user-guide/concurrency.md](../user-guide/concurrency.md) -
+- [../user-guide/concurrency.md](../user-guide/concurrency.md):
   worked examples: when to spawn, value-semantics capture, the
   loud-fail contract, what Jennifer leaves out.
-- [../technical/interpreter.md > Concurrency](../technical/interpreter.md#concurrency) -
+- [../technical/interpreter.md > Concurrency](../technical/interpreter.md#concurrency):
   internals: goroutine mapping, frame snapshot, error routing,
   registry, exit-time scan.
 

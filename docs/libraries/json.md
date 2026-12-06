@@ -1,7 +1,7 @@
 # `json` - JSON encode / decode
 
 Enable with `use json;`. RFC 8259 JSON, mapped onto Jennifer's value
-model. Hand-rolled (no host `encoding/json`) so it works identically on
+model. Implemented without Go's `encoding/json`, so it behaves identically on
 both binaries.
 
 ## Surface
@@ -65,7 +65,9 @@ def doc as json.Value init json.decodeWith($text, $o);
 The options only lower a cap: a value above the default, or a negative one,
 is a `"runtime"` error naming the allowed range.
 
-Accessors over a decoded `json.Value`. Every one takes an optional
+### Reading
+
+Every accessor takes an optional
 trailing **JSON Pointer** (RFC 6901) string, relative to the passed node
 (`""` or omitted = the node itself):
 
@@ -86,8 +88,10 @@ trailing **JSON Pointer** (RFC 6901) string, relative to the passed node
 | `json.asBool(v[, ptr])`     | `bool`           | A `true` / `false` node.                                    |
 | `json.isNull(v[, ptr])`     | `bool`           | Whether the addressed node is JSON `null`.                  |
 
-Write surface: every verb is **non-mutating**, returning a fresh
-`json.Value`; the idiom is `$v = json.set($v, ...)`:
+### Writing
+
+Every write is **non-mutating** and returns a fresh `json.Value`; the idiom is
+`$v = json.set($v, ...)`:
 
 | Call                        | Returns          | Notes                                                       |
 | --------------------------- | ---------------- | ----------------------------------------------------------- |
@@ -104,7 +108,7 @@ Write surface: every verb is **non-mutating**, returning a fresh
 
 ## Encoding
 
-`json.encode` walks the value and writes its JSON image:
+`json.encode` maps values as follows:
 
 | Jennifer                | JSON                                             |
 | ----------------------- | ------------------------------------------------ |
@@ -232,8 +236,8 @@ A pointer is a slash-separated list of keys and list indices, addressing
 | `/user/roles/0` | Index `0` of a list. Indices are `0` or `[1-9][0-9]*`: no leading zeros, no negative indices. The `-` end-marker is a write-only position (`insert` / `append`); reads reject it. |
 | `/a~1b`, `/m~0n` | Escapes: a literal `/` in a key is written `~1`, a literal `~` is `~0` (key `a/b`, key `m~n`). Any other `~` (`/a~2`, a trailing `~`) is a malformed pointer, an error even in `has`. |
 
-Pointers are relative to the node you pass, so `json.get` to a subtree
-and short relative pointers compose:
+Pointers are relative to the node passed, so a `json.get` subtree takes short
+relative pointers:
 
 ```jennifer
 def user as json.Value init json.get($doc, "/user");

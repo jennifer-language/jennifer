@@ -22,7 +22,7 @@ gpio.write($chip, 17, 1);
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `gpio.open(path)` | `gpio.Chip` | Opens a gpiochip device; a node that is not one throws (`not a gpiochip device`). |
+| `gpio.open(path)` | `gpio.Chip` | Opens a gpiochip device; a node that is not one throws (`not a gpiochip device`). At most 256 chips are open at once; one more throws `Error{kind: "limit"}`. |
 | `gpio.setup(chip, pin, direction)` | `null` | Requests line `pin` (a u32 offset; many SoC gpiochips expose 100+ lines) with `gpio.IN` or `gpio.OUT`. An offset the chip does not have surfaces as the kernel's error. Throws if the pin is already set up on this chip. |
 | `gpio.read(chip, pin)` | `int` | 0 or 1. |
 | `gpio.write(chip, pin, value)` | `null` | `value` is 0 or 1; the pin must be set up as `gpio.OUT`. |

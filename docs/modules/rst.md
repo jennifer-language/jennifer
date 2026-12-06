@@ -26,7 +26,7 @@ for (def d in rst.check($src)) {
 The `doctree` import is there only because the script names `doctree.Node`.
 Import aliases are not transitive: `rst` imports `doctree` for itself, but that
 does not give your file the name. A script that only calls `rst.*`
-(`rst.toHtml(src)`) needs just the `rst` import. Add the `doctree` one when
+(`rst.toHtml(src)`) needs only the `rst` import. Add the `doctree` one when
 you write `doctree.` yourself, to type a tree or to walk or render it.
 
 ## Surface
@@ -36,6 +36,8 @@ you write `doctree.` yourself, to type a tree or to walk or render it.
 | `rst.parse(src)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). |
 | `rst.parseWith(src, opts)` | `doctree.Node` | `parse` with an `Options`. |
 | `rst.check(src)` | `list of Diagnostic` | The problems in the document, in source order; empty when it is clean. |
+| `rst.parseChecked(src, opts)` | `Result` | `parseWith` and the problems of that same parse, from one run: `Result{doc, diags}`. |
+| `rst.roleLink(role, content)` | `doctree.Node` | The `link` a `:pep:` / `:rfc:` role makes of `content`, for another reader offering those roles; throws `"rst"` with the diagnostic `check` would report for an invalid number or another role. |
 | `rst.toHtml(src)` | `string` | Render to HTML. Safe by default: everything is escaped and link targets go through doctree's URL filter. |
 | `rst.toHtmlWith(src, opts)` | `string` | `toHtml` with an `Options` (`allowRawHtml`, heading levels, strictness). |
 | `rst.toXhtml(src)` | `string` | Well-formed XHTML (void elements self-close). |
@@ -56,7 +58,8 @@ For PDF, render the tree: `doctree.renderPdf(rst.parse(src), doctree.pdfDefaults
 
 A `Diagnostic` has `severity` (`"warning"`: recovered from, likely unintended;
 `"error"`: markup that could not be read as written), `line` (1-based) and
-`message`.
+`message`. A `Result` (from `parseChecked`) has `doc`, the document root,
+and `diags`, its problems as `check` lists them.
 
 ## Supported reStructuredText
 
@@ -95,8 +98,8 @@ Directives:
 | `admonition:: Title` | an admonition with that title, its class from the title (`admonition-my-title`) |
 | `code` / `code-block` / `sourcecode` `[:: lang]` | a `code` block, `lang` lowercased (`class="language-python"`). Sphinx's options (`linenos`, `emphasize-lines`, `caption`, ...) are accepted and ignored |
 | `math` | each blank-line-separated block a `code` block with class `math` (TeX kept as written, for a client-side renderer) |
-| `image:: uri` | a paragraph holding the image; `alt` (default: the URI), `width`, `height`, `align` (an `align-*` class), `target` (a URI or `name_`, which links it) |
-| `figure:: uri` | a `figure`: the image, the first content paragraph as `caption`, the rest as `legend` (content opening with an empty `..` comment has no caption); `figclass`, `figwidth`, `align` |
+| `image:: uri` | a paragraph holding the image; `alt` (default: the URI), `width`, `height`, `scale`, `align` (an `align-*` class), `target` (a URI or `name_`, which links it) |
+| `figure:: uri` | a `figure`: the image, the first content paragraph as `caption`, the rest as `legend` (content opening with an empty `..` comment has no caption); the image options, `figclass`, `figwidth` |
 | `topic:: Title` / `sidebar:: Title` | a `topic` (a sidebar has class `sidebar`) |
 | `rubric:: text` | a `rubric` |
 | `epigraph` / `highlights` / `pull-quote` | a block quote, with attribution, classed by the directive name |
@@ -111,13 +114,26 @@ Directives:
 Every directive takes `:class:` (added to the node's classes) and `:name:`
 (an internal target: the node gets that `id` and `name_` links to it). An
 unknown option is reported and ignored. A directive missing its required
-argument or content is kept as a literal block and reported.
+argument or content, or with an invalid option value, is kept as a literal
+block and reported.
+
+An image's or figure's options are checked as docutils checks them:
+
+| Option | Accepts |
+| --- | --- |
+| `width` | a decimal number with an optional unit `em` `ex` `px` `in` `cm` `mm` `pt` `pc` or `%` (`50%`, `2.5em`, `100`) |
+| `height` | the same without `%` |
+| `scale` | a non-negative whole number, optionally followed by `%` |
+| `align` | `left`, `center` or `right` (any case); `top`, `middle` or `bottom` for an image in a substitution definition |
 
 Inline: `*emphasis*`, `**strong**`, ` ``literal`` `, interpreted text with
 roles (`:emphasis:`, `:strong:`, `:literal:`, `:code:`, `:math:`, `:sub:`,
 `:sup:`, `:title-reference:` - the default -, `:abbreviation:`, `:pep:`,
 `:rfc:`), inline targets (`` _`name` ``) and backslash escapes, under rST's
 rules for where markup may start and end. An unknown role stays as text.
+`:pep:` takes a number from 0 to 9999; `:rfc:` a number from 1 to 99999 and an
+optional section (`` :rfc:`2822#section-3` ``, kept as the link's fragment).
+Any other content is reported and kept as text.
 
 References and targets:
 

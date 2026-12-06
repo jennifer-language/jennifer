@@ -19,8 +19,8 @@ Runnable: [`examples/decimal.j`](https://github.com/jennifer-language/jennifer/b
 
 A value is an opaque `decimal.Decimal`: an arbitrary-size integer coefficient and
 a **scale**, the number of digits after the point. `12.340` has scale 3. Values
-are immutable; every call returns a new one. Backed by Go's `math/big`; works on
-both binaries.
+are immutable; every call returns a new one. Backed by Go's `math/big`;
+available in both binaries.
 
 ## Operands
 
@@ -113,8 +113,6 @@ back when the value fits.
 
 ### Errors
 
-All are catchable with `try` / `catch`.
-
 | Kind | Cause |
 | ---- | ----- |
 | `"decimal"` | A malformed decimal string, division by zero, a scale-less division with no finite result, `toInt` of a fractional or too-large value, `toFloat` past the float range. |
@@ -131,9 +129,9 @@ printing or parsing a value at the cap takes about 0.3 s.
 Square roots, logarithms and other irrational functions (no finite decimal
 result; use `math` on a `float`); a global precision or rounding context (every
 rounding is stated at the call); locale-aware formatting with digit grouping or
-a decimal comma. Currency amounts with per-currency
-minor units, allocation and conversion are planned as a `money` deck on top of
-this library.
+a decimal comma. Currency amounts with per-currency minor units, allocation and
+exchange are in the [`@deckyard/money`](https://github.com/deckyard/deck-money)
+deck, built on this library.
 
 ## Academy talks
 

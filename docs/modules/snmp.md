@@ -26,21 +26,28 @@ Runnable: [`examples/modules/snmp_demo.j`](https://github.com/jennifer-language/
 
 A `Client` has `address` (`"host:port"`), `community`, `version`, `timeoutMs`
 (per attempt, 0 for none), `retries` (extra attempts after the first) and
-`maxWalkRows`.
+`maxWalkRows` (0 or less: the 400000 default, so a literal without it walks
+like `clientWith`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.client(host, community)` | `Client` | `clientWith` on `host:161` with the zero `Options`: SNMP v2c, 2s timeout, 1 retry. |
-| `snmp.clientWith(address, community, snmp.Options)` | `Client` | Full control; `address` is `"host:port"`. |
+| `snmp.client(host, community)` | `Client` | `clientWith` with the zero `Options`: port 161, SNMP v2c, 2s timeout, 1 retry. |
+| `snmp.clientWith(host, community, snmp.Options)` | `Client` | Full control. |
+
+`host` is a host name or IP address without a port; an IPv6 literal (`"::1"`
+or `"[::1]"`) is bracketed before the port is added. A host that carries a
+port (`"192.0.2.10:1161"`, `"[::1]:161"`) throws `"snmp"`: the port goes in
+`Options.port`.
 
 | `Options` field | Default | |
 | --------------- | ------- | - |
+| `port` | `0`: 161 | the agent's UDP port, 1 to 65535 |
 | `version1` | `false`: v2c | `true` speaks SNMP v1 |
 | `timeoutMs` | `0`: 2000 | the receive timeout per attempt, in milliseconds; `math.MAX_INT` = none |
 | `attempts` | `0`: 2 | requests sent before a timeout, the first included (1 = no retry) |
 | `maxWalkRows` | `0`: 400000 | the most rows `walk` returns; `math.MAX_INT` = unlimited |
 
-A negative field throws `"snmp"`.
+A negative field, or a `port` above 65535, throws `"snmp"`.
 
 Constants: `snmp.VERSION1` (`0`) and `snmp.VERSION2C` (`1`), the values
 `Client.version` and `snmp.agent` take. v2c is the default; many older or
@@ -54,7 +61,7 @@ Each call sends one PDU and returns the response bindings.
 | Failure | Thrown |
 | ------- | ------ |
 | the agent reports an error status | `snmp.SnmpError`, kind `"snmp"`, with `errorStatus` (2 noSuchName, 6 noAccess, ...), its name as `statusName`, and the 1-based `errorIndex` of the varbind at fault (0 / `""` for other failures) |
-| a malformed reply, or a binding whose `number` is out of its type's range | `snmp.SnmpError`, kind `"snmp"` |
+| a malformed reply, a binding whose `number` is out of its type's range, or a reply that does not answer the request (below) | `snmp.SnmpError`, kind `"snmp"` |
 | no answer within `timeoutMs`, after `retries` extra attempts | `Error`, generic kind `"timeout"` |
 | a `walk` of more than `maxWalkRows` rows (400000 by default) | `Error`, kind `"limit"` |
 | a socket failure (an unresolvable address, a bind failure) | `net.NetError`, kind `"net"` |
@@ -65,6 +72,14 @@ Each call sends one PDU and returns the response bindings.
 | `snmp.getNext(c, oids)`   | `list of Varbind` | GETNEXT: the binding lexically after each OID. |
 | `snmp.set(c, varbinds)`   | `list of Varbind` | SET the bindings (build them with `intVar` / `stringVar` / `oidVar`); returns the agent's echo. |
 | `snmp.walk(c, rootOid)`   | `list of Varbind` | Repeated GETNEXT from `rootOid` until the OID leaves the subtree or the agent signals the end of its MIB (`endOfMibView`; on v1 a `noSuchName` error at index 1, RFC 1157's end-of-MIB answer). |
+
+A reply that carries the request's id is checked before its bindings are
+returned: it must carry the client's community, and, unless it reports an
+error status, one binding per requested OID, in order. For GET and SET each
+binding names the requested OID; for GETNEXT a strictly greater one, or the
+requested OID marked `endOfMibView`. Anything else throws `"snmp"`, so an empty
+GETNEXT reply or one that does not advance fails a `walk` instead of ending it
+early.
 
 ## Bindings
 
@@ -106,6 +121,7 @@ metrics to an SNMP-native monitoring system.
 
 ```jennifer
 import "snmp.j" as snmp;
+use channel;
 use net;
 use task;
 
@@ -116,14 +132,14 @@ def a as snmp.Agent init snmp.agent("public", snmp.VERSION2C, [
     snmp.intVar("1.3.6.1.2.1.1.7.0", 72)
 ]);
 
-# Serve on a loopback socket in a spawned goroutine, then query it.
-use channel;
-def sock as net.UDPSocket init net.listenUDP("127.0.0.1:0");
+# Serve on a loopback socket in a spawned task, then query it.
+def sock as net.UDPSocket init net.listenUDP("127.0.0.1:16161");
 def stop as channel of bool init channel.make(1);
 def server as task of null init spawn { snmp.serveOn($a, $sock, $stop); };
 def o as snmp.Options;
+$o.port = 16161;
 $o.attempts = 4;
-def c as snmp.Client init snmp.clientWith(net.address($sock), "public", $o);
+def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", $o);
 snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);      # -> "Jennifer SNMP agent"
 channel.send($stop, true);                # graceful shutdown ...
 task.wait($server);                       # ... then join the agent
@@ -131,7 +147,7 @@ task.wait($server);                       # ... then join the agent
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.agent(community, version, bindings)` | `Agent` | Build an agent (`version` `snmp.VERSION1` or `snmp.VERSION2C`, anything else throws `"snmp"`) from a `list of Varbind` MIB (build entries with `varbind` / `intVar` / `stringVar` / `oidVar`). |
+| `snmp.agent(community, version, bindings)` | `Agent` | Build an agent (`version` `snmp.VERSION1` or `snmp.VERSION2C`, anything else throws `"snmp"`) from a `list of Varbind` MIB (build entries with `varbind` / `intVar` / `stringVar` / `oidVar`), in any order. A malformed OID, or two bindings with the same OID, throws `"snmp"`. |
 | `snmp.serve(a, address)`  | *(blocks)* | Bind `address` (`":161"`) and serve forever. Run as the program's main loop, or in a `spawn`. |
 | `snmp.serveOn(a, socket, stop)` | *(blocks)* | Serve on an already-bound `net.UDPSocket` until shut down (bind first, then `spawn` this, to avoid a start-up race). Stop it with `channel.send(stop, true)` on a `channel of bool` (capacity >= 1); the loop returns within ~250 ms, so `task.wait` the handle for a graceful join. |
 
@@ -167,9 +183,10 @@ runs an agent and a client in one process.
 - **No MIB compiler.** OIDs are dotted numeric strings, and values are returned
   by SNMP type, not resolved to named objects.
 - **The agent** answers GET / GETNEXT / SET but sends no traps / notifications
-  and does not implement GETBULK (`walk` uses GETNEXT). Its MIB is a flat
-  `list of Varbind`, so lookup is linear (fine for the hundreds of OIDs a
-  simulator holds). Every OID in the MIB is **writable** by a client with the
+  and does not implement GETBULK (`walk` uses GETNEXT). `serve` / `serveOn`
+  sort the MIB by OID once when they start, so a GET or GETNEXT is a binary
+  search and a walk of the whole MIB is O(n log n) (5000 rows in about 3 s
+  over loopback). Every OID in the MIB is **writable** by a client with the
   community; leave out of the bindings any OID you do not want settable.
 
 ## See also

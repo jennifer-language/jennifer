@@ -6,8 +6,8 @@ library, with plaintext / implicit-TLS / STARTTLS transport and SASL `AUTH`
 (PLAIN / LOGIN / XOAUTH2 / CRAM-MD5 / SCRAM-SHA-1 / SCRAM-SHA-256). The message
 body is any string, typically built by the
 [`mime`](mime.md) module. Because it uses `net`, this module needs the
-default **`jennifer`** binary; on the stock `jennifer-tiny` a send raises a
-friendly error.
+default **`jennifer`** binary; on the stock `jennifer-tiny` a send throws the
+no-network error.
 
 > **On `jennifer-tiny`:** "needs the default `jennifer` binary" refers to the
 > **stock** tiny build, which ships without a network driver - not a TinyGo
@@ -153,7 +153,9 @@ A connection failure (host down, port blocked) surfaces as the underlying
 `net` error through the same path. A server that closes the connection before
 a complete reply - including a final line cut off without its CRLF, such as
 `250 que` - throws the generic kind `"closed"`: the command's outcome is
-unknown, so it is never taken for success.
+unknown, so it is never taken for success. A reply line that is not a 3-digit
+code followed by a space, `-` or nothing (`abc hello`, `-50 hi`), or a reply
+that is not valid UTF-8, is an `SmtpError` (code 0).
 
 ## Testing
 
@@ -178,7 +180,10 @@ server); a live send against a real daemon is the demo's job.
 ## Timeouts
 
 Reads carry a 30 s idle timeout (a deadline re-armed before each read), so a hung
-server fails with a catchable error instead of blocking the caller. The initial
+server fails with a catchable error instead of blocking the caller. Writes carry
+the same 30 s bound, re-armed for every 64 KiB, so a server that stops reading
+the message after `354` throws kind `"timeout"` instead of blocking forever;
+the message is then cut off mid-`DATA`, so the connection is closed. The initial
 connect and the STARTTLS handshake are bounded by their own 30 s
 connection-establishment timeout, so a slow or unreachable server fails the dial.
 

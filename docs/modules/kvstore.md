@@ -12,6 +12,7 @@ on both binaries. The distributed backends are built by the client modules,
 `memcache.kvStore(mc)` and `redis.kvStore(rc)`, which need the default binary.
 
 ```jennifer
+use io;
 import "kvstore.j" as kvstore;
 
 # pick one backend:
@@ -62,7 +63,10 @@ carries its `net` capability and does not load on `jennifer-tiny`), while
 
 - **Distributed** (`memcache` / `redis`) - state lives on the server, shared
   across every process and machine that connects: a web fleet, a worker pool,
-  anything where more than one process must agree.
+  anything where more than one process must agree. A TTL over 30 days works
+  on both (memcache sends it as a Unix time, as memcached requires). A failed
+  read closes the backend's connection, and every later call throws kind
+  `"closed"`.
 - **Local in-memory** (`inProcessStore`) - no server, fastest, but gone when the
   program exits and invisible to other processes. Good for a single-process
   cache or a test. Expired entries are swept periodically, so a rate limiter over

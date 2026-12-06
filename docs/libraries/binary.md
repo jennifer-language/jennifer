@@ -13,9 +13,10 @@ namespace.
 is the first two bytes; `len(b)` is the byte count. (Contrast
 [`strings`](strings.md), which counts Unicode code points.)
 
-**Every operation is non-mutating and value-semantic.** The inputs are never
-aliased or written; each result is a freshly-allocated `bytes` (or `list of
-bytes` / `int` / `bool`). Mutating a result never touches the source.
+**Every operation is value-semantic.** No call visibly changes its inputs, and
+changing a result never touches the source. (`$b = binary.setUint(..., $b, ...)`
+and `$b = binary.concat($b, ...)` reuse `$b`'s buffer, which is invisible to
+the program; see [Building buffers](#building-buffers).)
 
 ```jennifer
 use encoding;
@@ -36,7 +37,7 @@ io.printf("%t\n", binary.startsWith($c, $a));                    # true
 
 | Call                             | Returns        | Notes                                                                              |
 | -------------------------------- | -------------- | ---------------------------------------------------------------------------------- |
-| `binary.make(n)`                 | bytes          | Allocate `n` zero bytes - the fixed-size buffer allocator (`bytes` has no literal). `n` in `[0, 256 MiB]` (32 MiB on `jennifer-tiny`). |
+| `binary.make(n)`                 | bytes          | `n` zero bytes: the fixed-size buffer allocator (`bytes` has no literal). `n` in `[0, 256 MiB]` (32 MiB on `jennifer-tiny`). |
 | `binary.make(n, fill)`           | bytes          | As above, every byte set to `fill` (a byte value in `[0, 255]`).                    |
 | `binary.concat(a, b)`            | bytes          | Join two byte sequences. See [Building buffers](#building-buffers) for the loop caveat. |
 | `binary.join(parts)`             | bytes          | Concatenate every `bytes` in a `list of bytes` into one, in `O(n)`. The byte-data `strings.join`. The result is at most 256 MiB (32 MiB on `jennifer-tiny`). |
@@ -70,7 +71,7 @@ def parts as list of bytes init binary.split($body, $boundary);
 
 The `read*` functions decode fixed-width numbers of a binary format at a byte
 offset, in Go. Rebuilding a number from single bytes in `.j` costs a dozen
-interpreted operations per value; one call does it at native speed. The bulk
+interpreted operations per value. The bulk
 forms read a column: with `stride` set to the record length, `readFloats`
 reads one field of every record in a row-major block.
 
@@ -134,9 +135,9 @@ $eocd = binary.setUint("le", $eocd, 16, $dirOffset, 4);
 def pcm as bytes init binary.fromInts("le", $samples, 2);
 ```
 
-Each `set*` call copies `b`, so patching many fields of a large buffer is
-O(n) per call; build the parts with `from*` and `binary.join` them instead.
-An in-place update for `$b = binary.setUint(..., $b, ...)` is planned (M30.29).
+`$b = binary.setUint(..., $b, ...)` writes into `$b` in place, O(size) per
+call; a `set*` whose result goes elsewhere copies `b` first. The conditions are
+in [in-place updates](../user-guide/performance.md#in-place-updates).
 
 ## Errors
 
@@ -180,33 +181,14 @@ def found as int init binary.indexOf($buf, $needle);
 
 ### Building buffers
 
-`binary.concat` copies both inputs into a fresh result, so it is
-`O(len(a) + len(b))` per call. Using it to accumulate a growing buffer in a
-loop (`$buf = binary.concat($buf, $chunk)` each iteration) re-copies the whole
-buffer every time, which is `O(n^2)` overall. To assemble a buffer from a
-stream, read it in one call instead: [`net.readAll`](net.md) reads a whole
-response body to EOF as one `bytes`, and [`net.readN`](net.md) reads an exact
-length-prefixed frame; both grow a single Go slice rather than concatenating in
-a `.j` loop. Reserve `binary.concat` for joining a small, fixed number of
-pieces.
-
-Pieces built in a loop: append them to a `list of bytes` and call
-`binary.join` once (one allocation, `O(n)`):
-
-```jennifer
-# Slow: each concat re-copies the whole accumulator - O(n^2).
-def out as bytes;
-for (def chunk in $chunks) {
-    $out = binary.concat($out, $chunk);
-}
-
-# Fast: append the pieces, join once - O(n).
-def parts as list of bytes init [];
-for (def chunk in $chunks) {
-    $parts[] = $chunk;
-}
-def joined as bytes init binary.join($parts);
-```
+`binary.concat` copies both inputs into a fresh result, `O(len(a) + len(b))`,
+except in `$buf = binary.concat($buf, $chunk)`, which appends to `$buf`'s own
+buffer: a loop of them is amortised `O(n)`
+([in-place updates](../user-guide/performance.md#in-place-updates)).
+A concat whose result goes to another variable copies both, so a loop of those
+is `O(n^2)`. Pieces already in a list: `binary.join` them once. A buffer from a
+stream: read it in one call, [`net.readAll`](net.md) to EOF or
+[`net.readN`](net.md) for a length-prefixed frame.
 
 Appending single bytes with `$out[] = byte` is linear too (~0.35 us per byte,
 loop included).

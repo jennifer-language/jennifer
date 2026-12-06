@@ -43,17 +43,19 @@ complexity and style, **L3nn** API lifecycle:
 | `L115` | a `use NAME;` naming a library that does not exist (`use strngs;`)     |
 | `L116` | a `{expr}` slot holding only a literal: `["{", "}"]` is one string, not two (write `['{', '}']`) |
 | `L117` | a literal printf format printf would refuse: a malformed verb or modifier (`%-20s` is `%s|pad=20|align=left`), a verb count other than the value count, `%d` of a string |
+| `L118` | an exported function that declares no return type (info only, so a gate keeps passing while code is being typed) |
+| `L119` | a docblock `@return {type}` that names another type than the function's declared return type |
 | `L201` | a function with too many statements (default over 60)                  |
-| `L202` | block nesting deeper than the limit (default over 4 - see below)       |
+| `L202` | block nesting deeper than the limit (default over 4, see below)        |
 | `L203` | a source line longer than the 100-column limit                         |
 | `L204` | a call (or other non-trivial expression) inside a `{expr}` string slot |
-| `L205` | a function that takes, mutates, and returns a `list` / `map` (a quadratic copy-in / copy-out accumulator; not reported when every call in the file, recursive ones included, is `$v = f($v, ...)` inside a function outside a `try`, or passes a literal such as `[]`) |
+| `L205` | a function that takes, mutates, and returns a `list` / `map`, directly or through a local `def out init $p` that is the parameter's last use (a quadratic copy-in / copy-out accumulator; not reported when every call in the file, recursive ones included, is `$v = f($v, ...)` inside a function outside a `try`, or passes a literal such as `[]`) |
 | `L301` | use of a deprecated API, with what to use instead                      |
 | `L302` | use of a removed API, with what to use instead                         |
 | `L303` | a malformed / duplicate / unknown `# pragma-jennifer-*` header line    |
 
-The **L0nn source errors are always on**. They report in whatever `--format` you ask for, so a
-`--format=json` pipeline gets valid output even when a file is broken.
+The **L0nn source errors are always on**. They report in whatever `--format`
+you ask for, so a `--format=json` pipeline gets valid output even when a file is broken.
 Everything else (`L1nn`/`L2nn`/`L3nn`) is selectable:
 
 ```sh
@@ -63,14 +65,14 @@ jennifer lint --checks=!L201,!L202 app.j  # run everything except the two style 
 jennifer lint -I lib app.j                # resolve bare imports from lib/ too, as `run -I lib`
 ```
 
-`lint` loads the modules a file `import`s - resolved the way `run` resolves them,
-taking the same `--sysmoddir`, `-I` and `--vendor` flags - so a call into a
+`lint` loads the modules a file `import`s, resolved the way `run` resolves them
+and taking the same `--sysmoddir`, `-I` and `--vendor` flags, so a call into a
 module with the wrong argument count (`L109`) or argument type (`L110`), a
 literal of a module struct with a wrong field (`L113`), or a name the module does
 not export (`L114`), is caught before the code runs. The type checks speak
 only when a type is certain (a literal, a variable, parameter or field with a
-declared type, a library call) and stay quiet about a user function's result,
-since functions declare no return type.
+declared type, a library call, a function that declares its return type) and
+stay quiet about the result of a function that declares none.
 
 The exit code follows `gofmt -l` / `shellcheck`: `0` clean, `1` when
 there are findings (a source error counts), `2` only when the *invocation*
@@ -131,7 +133,7 @@ paragraphs after a blank line), then `@`-tags:
  * @return {int} the total number of seconds
  * @throws {Error} kind "duration" on a malformed string
  */
-export func parseDuration(text as string) {
+export func parseDuration(text as string) as int {
     # ...
 }
 ```
@@ -142,7 +144,7 @@ Two habits pay off:
   first *paragraph*, not the first line, so an opening sentence may wrap across
   source lines. Without the blank line the whole opening block becomes the
   summary, one long teaser in the generated catalog.
-- **Write types in Jennifer syntax, in braces** - `{int}`, `{list of string}`,
+- **Write types in Jennifer syntax, in braces**: `{int}`, `{list of string}`,
   `{map of string to Point}`, `{json.Value}`. There is no `any` pseudo-type; an
   opaque value documents as its named type.
 
@@ -193,8 +195,8 @@ four almost always means a missing abstraction.**
 
 Factor code into small, well-named helpers and build data structures the obvious
 way: the interpreter elides the copies that would make that expensive (a
-read-only parameter is bound by alias, not deep-copied). The few places where the *shape* of the code decides whether a loop is linear or
-quadratic - growing a string with `+` in a loop, calling a helper once per element
-in a hot path - are collected in [Performance](performance.md), together with how
+read-only parameter is bound by alias, not deep-copied). The few places where the
+*shape* of the code decides whether a loop is linear or quadratic (growing a string
+with `+` in a loop, calling a helper once per element in a hot path) are collected in [Performance](performance.md), together with how
 to find them with `jennifer profile`. Reach for those rewrites only where a profile
 points; everywhere else, the readable version is the right version.

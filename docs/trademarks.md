@@ -30,7 +30,7 @@ lists those names and their owners, sorted by owner.
 | GitHub, Inc. | GitHub |
 | GitLab Inc. | GitLab |
 | GNOME Foundation, Inc. | Flatpak |
-| Google LLC | Android, Chrome, Firebase, Firestore, Gemini, Gmail, Google, Google AI Studio, Google Sheets, YouTube |
+| Google LLC | Android, Chrome, Firebase, Firestore, Gemini, Gmail, Google, Google AI Studio, Google Docs, Google Drive, Google Sheets, Google Slides, Google Workspace, YouTube |
 | Hasura, Inc. | Hasura |
 | Hipp, Wyrick & Company, Inc. | SQLite |
 | Hoymiles Power Electronics Inc. | Hoymiles |

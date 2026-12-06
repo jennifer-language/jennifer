@@ -12,7 +12,7 @@ import (
 
 // openSecret refuses on a platform without POSIX permission bits: reading
 // the file unchecked would promise a check that did not happen (M29.22; a
-// Windows ACL check belongs to M31).
+// Windows ACL check belongs to M34).
 func openSecret(fn, path string) (*os.File, error) {
 	return nil, &secretRefusal{msg: fmt.Sprintf("%s: %s: this platform has no owner-only file permissions to check", fn, path)}
 }

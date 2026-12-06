@@ -30,8 +30,8 @@ The one `armhf` `.deb` carries the `armv6` binaries, so it installs on any
 32-bit ARM Debian / Raspberry Pi OS system (Raspberry Pi OS's armhf baseline is
 ARMv6); the `armv7` build ships as a tarball and an `.ipk` only.
 
-A Jennifer `int` is 64-bit on every one of them; on the 32-bit targets only
-the memory a program can use is smaller (a 4 GiB address space).
+A Jennifer `int` is 64-bit on every target; the 32-bit targets differ only
+in the memory a program can use (a 4 GiB address space).
 
 ## Install
 
@@ -131,7 +131,7 @@ sudo install -m 0644 share/jennifer/modules/*.j /usr/share/jennifer/modules/
 Each release publishes multi-arch images to GHCR (`linux/amd64`, `linux/arm64`,
 `linux/arm/v7`, `linux/386` and `linux/riscv64`, plus `linux/arm/v6` for
 `:alpine`; `:static` has the first three; see
-[packaging/docker/README.md](../../packaging/docker/README.md)).
+[packaging/docker/README.md](https://github.com/jennifer-language/jennifer/blob/main/packaging/docker/README.md)).
 The image bundles both binaries and the system modules, so a bare
 `import "name.j";` resolves with no setup. The container sets `WORKDIR /work` and
 `ENTRYPOINT ["jennifer"]`, so you mount your code at `/work` and pass the
@@ -139,7 +139,7 @@ The image bundles both binaries and the system modules, so a bare
 
 Three variants:
 
-- `:latest` / `:<version>` is the Debian-slim default (full host features -
+- `:latest` / `:<version>` is the Debian-slim default (full host features:
   `os.run`, TLS, `apt-get` in a derived image).
 - `:alpine` / `:<version>-alpine` is the small image that still works as a
   **build base**: it has `/bin/sh` and `apk`, so a `FROM ...:alpine` Dockerfile
@@ -148,11 +148,11 @@ Three variants:
   **no `/bin/sh`**: a runtime image to copy an app into, not a build base. A
   shell-form `RUN` in a derived image fails (the exec form
   `RUN ["/usr/bin/jennifer", "run", "build.j"]` works), and `os.run` of
-  external programs is unavailable - use it for pure-interpreter or web-serving
+  external programs is unavailable. Use it for pure-interpreter or web-serving
   workloads, as the last stage of a multi-stage build.
 
 `:latest` and the version tags track releases; a **`:dev`** (also **`:main`**)
-slim image is rebuilt from the latest commit on `main` on every push - a moving
+slim image is rebuilt from the latest commit on `main` on every push, a moving
 tag for trying unreleased changes. The slim and alpine images also bundle the
 [`jvc`](https://jvc.jennifer-lang.dev/) deck manager, so an app image can run
 `RUN jvc install` to vendor its decks (the static image does not carry it: vendor
@@ -214,7 +214,7 @@ podman run --rm -p 8080:8080 -v "$PWD:/work:Z" ghcr.io/jennifer-language/jennife
 `podman compose up` reads the same Compose file shown above. To run it as a
 managed background service, generate a systemd/Quadlet unit with
 `podman generate systemd` (or a `.container` Quadlet file). Rootless Podman can't
-bind host ports below 1024 without extra configuration - map to a high port
+bind host ports below 1024 without extra configuration: map to a high port
 (`-p 8080:8080`) and reverse-proxy if you need `:80` / `:443`.
 
 ### macOS / Windows (unsupported)
@@ -228,18 +228,18 @@ bind host ports below 1024 without extra configuration - map to a high port
 - **Best-effort, may be absent.** They come from a pipeline step that is
   allowed to fail; if a build breaks, that release won't have them,
   and it does not hold up the Linux release.
-- **Standard `jennifer` only.** No `jennifer-tiny` - TinyGo's macOS /
+- **Standard `jennifer` only.** No `jennifer-tiny`: TinyGo's macOS /
   Windows host support is too limited to ship. This is the full-featured
   build, so `os.run` / `os.spawn`, the `net` library, and the rest of the
   surface all work.
-- **Unsigned.** On macOS, Gatekeeper quarantines the download - clear it
+- **Unsigned.** On macOS, Gatekeeper quarantines the download; clear it
   with `xattr -d com.apple.quarantine ./jennifer` (or right-click ->
-  Open). On Windows, SmartScreen warns about an unknown publisher - choose
+  Open). On Windows, SmartScreen warns about an unknown publisher; choose
   "More info" -> "Run anyway".
 - **No support.** Bugs specific to macOS / Windows may not be fixed;
   supported development and testing happen on Linux. Supported
   builds for these platforms are planned after 1.0.0 (see
-  [the roadmap, M31](../roadmap.md#m31---multiplatform-promote-macos--windows-to-supported)).
+  [the roadmap, M34](../roadmap.md#m34---multiplatform-promote-macos--windows-to-supported-was-m31)).
 - **Android (arm64).** Go links only `android/arm64` without the NDK, so
   that is the one Android build. It is built for
   [Termux](https://termux.dev)'s prefix (`/data/data/com.termux/files/usr`):
@@ -251,7 +251,7 @@ bind host ports below 1024 without extra configuration - map to a high port
   `#!/data/data/com.termux/files/usr/bin/jennifer run` (Termux's
   `termux-exec` also rewrites `/usr/bin/env` shebangs).
 - **Just the binary (macOS).** The `-UNSUPPORTED` archive holds only the
-  executable plus `JENNIFER.md`, `README.md`, and the licence - no installer,
+  executable plus `JENNIFER.md`, `README.md`, and the licence: no installer,
   man pages, MIME registration, or shell completion. Windows gets an installer
   (below); a Homebrew tap for macOS is planned (below).
 
@@ -259,7 +259,7 @@ bind host ports below 1024 without extra configuration - map to a high port
 
 A Homebrew formula is in the repo but **not yet published** to a tap, so
 `brew install` does not work yet; use the `-UNSUPPORTED` binary above. Once
-the tap is live, it builds `jennifer` **from source** - so it runs on both
+the tap is live, it builds `jennifer` **from source**, so it runs on both
 Intel and Apple Silicon with **no Gatekeeper prompt** (Homebrew does not
 quarantine what it builds), puts `jennifer` on your `PATH`, and bundles the
 system modules so a bare `import "name.j";` resolves with no setup. It will
@@ -269,7 +269,7 @@ platform) and install the standard `jennifer` only (no `jennifer-tiny`). See
 
 #### Windows installer
 
-Windows releases also ship a `jennifer-<version>-setup.exe` - the same
+Windows releases also ship a `jennifer-<version>-setup.exe`: the same
 best-effort **unsupported** build wrapped in an [Inno Setup](https://jrsoftware.org/isinfo.php)
 installer. It is unsigned (SmartScreen: "More info" -> "Run anyway") and
 unsupported, but saves the manual setup:
@@ -289,7 +289,7 @@ unsupported, but saves the manual setup:
   environment variable, and the association.
 
 Prefer the plain `-UNSUPPORTED.zip` if you want a portable, no-registry copy (or
-you are on 32-bit Windows - the installer is 64-bit only); set
+you are on 32-bit Windows; the installer is 64-bit only); set
 `JENNIFER_SYSMODDIR` yourself to use modules from the zip.
 
 Windows 8.1 and earlier cannot run it: Go (since 1.21) builds binaries that
@@ -298,7 +298,7 @@ targets 32-bit Windows 10 / 11.
 
 ### Build from source
 
-For development, or a platform without a prebuilt artifact. You need
+For development, or for a platform without a prebuilt artifact. You need
 standard Go, plus [TinyGo](https://tinygo.org/) for `jennifer-tiny`. From
 the repository root:
 
@@ -428,7 +428,7 @@ REPL reads lines normally.
 
 ## Inspection and formatting
 
-Three commands show what the lexer and parser make of your source
+Three commands show what the lexer and parser make of your source,
 and keep it in canonical shape:
 
 ```sh

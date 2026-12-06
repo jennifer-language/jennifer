@@ -1,8 +1,6 @@
 # `flatdb` - a file-backed JSON store
 
-`import "flatdb.j" as flatdb;`
-
-A small JSON document store: load a file once into a value-semantic handle,
+Import with `import "flatdb.j" as flatdb;`. A small JSON document store: load a file once into a value-semantic handle,
 query and edit it in memory through JSON Pointer, and write it back with a
 crash-atomic whole-file replace. Built from `json` (the data) and `fs` (the
 file); runs on either binary.
@@ -65,15 +63,16 @@ only side effect.
 | `flatdb.save(db)` | `DB` | Write back atomically (temp + rename) and return a **rebound DB** (thread it - `$db = flatdb.save($db)` - to save again). Throws for a read-only DB, or a `flatdb` **conflict** if the file changed since `open`. |
 | `flatdb.saveWith(db, opts)` | `DB` | `save` with `SaveOptions`: `pretty` (indented JSON), `backup` (keep the previous content as `<path>.bak`) and `skipDirSync` (see [shared folders](#virtualbox-shared-folders)). Start from `flatdb.saveDefaults()`. |
 | `flatdb.saveAs(db, path)` | `DB` | Write the document to `path` and return a **fresh DB bound to `path`** (`db` unchanged). First dump for an `openString` DB, or a copy / new version of an on-disk one. |
-| `flatdb.saveAsWith(db, path, opts)` | `DB` | `saveAs` with `SaveOptions` `pretty` and `skipDirSync` (`backup` is not used). |
+| `flatdb.saveAsWith(db, path, opts)` | `DB` | `saveAs` with `SaveOptions` `pretty` and `skipDirSync`; `backup: true` throws `"flatdb"` (a new copy has no previous version). |
 | `flatdb.update(path, transform)` | `DB` | **Locked** read-modify-write: take the lock, open the current doc, apply `transform` (a `func(db as DB) -> DB`), save, release (via `defer`). The safe path when concurrent writers may touch one store - no lost update. |
 | `flatdb.updateWith(path, transform, flatdb.Options)` | `DB` | `update` with your own lock wait bound (`waitMs`), a size cap on the store it opens (`maxBytes`) and `skipDirSync` for its save. |
 | `flatdb.lock(dbPath)` / `flatdb.unlock(lk)` | `Lock` / `null` | The raw advisory lock (cross-process, over `fs.writeNew`) behind `update`, for a multi-step transaction. Waits up to 5 s for a held lock. Prefer `update`. |
 | `flatdb.lockWith(dbPath, flatdb.Options)` | `Lock` | `lock` with your own wait bound (`Options.waitMs`; `1` tries about once); for a writer that must queue behind a slow one. |
-| `flatdb.toSql(db, tables, dialect)` | `string` | An SQL dump of the parts of the store named by `SqlTable`s, for moving to a database. See [Moving to a database](#moving-to-a-database). |
+| `flatdb.toSql(db, dialect, tables)` | `string` | An SQL dump of the parts of the store named by `SqlTable`s, for moving to a database. See [Moving to a database](#moving-to-a-database). |
 
-`Options` is shared by the three `With` calls; its zero value is what `open`,
-`lock` and `update` do. A negative field throws `"flatdb"` in each of them.
+`Options` is shared by `openWith`, `lockWith` and `updateWith`; its zero value
+is what `open`, `lock` and `update` do. A negative field, or a non-zero one the
+call does not read ("Read by" below), throws `"flatdb"`: refused, not ignored.
 
 | `Options` field | Default | Read by | |
 | --------------- | ------- | ------- | - |
@@ -110,7 +109,7 @@ io.printf("%d runs; first on %s\n",
     json.asString(flatdb.get($store, "/runs/0/cpu")));
 ```
 
-A runnable version is [`examples/modules/flatdb_demo.j`](../../examples/modules/flatdb_demo.j).
+Runnable: [`examples/modules/flatdb_demo.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/modules/flatdb_demo.j).
 
 ## Hand-edited files and backups
 
@@ -140,7 +139,7 @@ compact.
 
 After the rename, a save fsyncs the directory, which makes the rename itself
 durable. A VirtualBox shared folder (`vboxsf`) refuses a directory fsync, so
-there every save throws (`fs.syncDir: ...`). `skipDirSync` leaves that sync
+there every save throws (kind `"flatdb"`, `flatdb.save: fs.syncDir: ...`). `skipDirSync` leaves that sync
 out:
 
 | Write | Opt-out |
@@ -193,6 +192,13 @@ path**; the `db` you passed in is unchanged (value semantics, like `set` /
 whichever handle you keep: reassign (`$db = flatdb.saveAs($db, path);`) to make
 the new file current, or keep the old handle to keep writing the original file.
 There is no hidden "active file" state.
+
+Errors: a filesystem failure while writing (`save`, `saveAs`, `update`: a
+missing directory, a full disk, a refused rename or sync) is kind `"flatdb"`,
+its message the `fs` call's. A file that is not valid UTF-8 is kind `"fs"` from
+`open` and `openWith` alike, whatever `maxBytes` is. Only JSON whitespace
+(space, tab, CR, LF) counts as an empty store: a file of other spaces
+(U+00A0) is not JSON and throws `"json"`.
 
 Decoding untrusted input is safe against a nesting bomb: `json.decode` caps
 container depth (a deeply-nested payload is a **catchable** error, not a fatal
@@ -334,7 +340,7 @@ def tables as list of flatdb.SqlTable init [
     flatdb.SqlTable{pointer: "/users", name: "users", key: "name"},
     flatdb.SqlTable{pointer: "/events", name: "events", key: "id"}
 ];
-fs.writeString("dump.sql", flatdb.toSql($db, $tables, "mysql"));
+fs.writeString("dump.sql", flatdb.toSql($db, "mysql", $tables));
 # mariadb app < dump.sql
 ```
 
@@ -344,7 +350,7 @@ fs.writeString("dump.sql", flatdb.toSql($db, $tables, "mysql"));
 | `name` | the table name |
 | `key` | the primary-key column. For an object of objects it is required and holds each member's name (`/users/ada` gives `name = 'ada'`); for a list it names a field every row has, unique, all integers or all strings; `""` for no key |
 
-The dialect is `sql.open`'s driver name. The statements are ANSI SQL
+The dialect is `sql.open`'s driver name, or `"ansi"`. The statements are ANSI SQL
 (`"quoted"` names, `'...'` strings with only `'` doubled, `TRUE` / `FALSE`);
 the header sets the session so the server reads them that way:
 
@@ -357,8 +363,9 @@ the header sets the session so the server reads them that way:
 Without the MySQL header, a backslash in a string would be an escape there:
 `C:\new` would load with a newline, and a value ending in a backslash would
 run into the next one. With it, every string loads byte for byte (tested
-against MariaDB 11, Postgres 17 and SQLite with quotes, backslashes, NUL-free
-control characters and emoji).
+against MySQL 8.4, MariaDB 11, Postgres 17 and SQLite with quotes,
+backslashes, NUL-free control characters and emoji, and keys that the
+default collations fold together).
 
 Column types come from the values; a column is `NOT NULL` when every row has a
 value, and nullable when one lacks it or holds `null`:
@@ -368,9 +375,20 @@ value, and nullable when one lacks it or holds `null`:
 | integers | `BIGINT` |
 | numbers, or integers and numbers | `DOUBLE PRECISION` |
 | booleans | `BOOLEAN` |
-| strings | `TEXT` (a string key `VARCHAR(255)`) |
+| strings | `TEXT` (a string key `VARCHAR(255)`; for `"mysql"` with `CHARACTER SET utf8mb4 COLLATE utf8mb4_bin`) |
 | objects and lists | as in the dialect table |
 | only `null` | `TEXT` |
+
+A string key compares byte for byte in flatdb, so it does in the dump too:
+MySQL's and MariaDB's default collations (`utf8mb4_0900_ai_ci`,
+`utf8mb4_uca1400_ai_ci`, `utf8mb4_general_ci`) take `Ada` and `ada`, or `e`
+and `é`, for one key and would refuse the load (`ERROR 1062`), so for
+`"mysql"` the key column is `utf8mb4_bin`, which every MySQL and MariaDB
+version has. That collation still pads with spaces (`x` = `x `), so a key
+ending in a space is refused. Postgres's collations compare keys byte for
+byte. `"ansi"` leaves the collation to the server: one that folds case or
+ignores trailing spaces (SQL Server's default does both) can refuse keys that
+flatdb holds apart.
 
 The dump runs in one transaction (`BEGIN` ... `COMMIT`); on Postgres and
 SQLite a failed load leaves nothing behind, while MySQL commits each
@@ -385,12 +403,14 @@ afterwards: a nested value is kept whole in its JSON column.
 | ------- | --- |
 | a column mixing types other than integers and numbers (`"a": 1` and `"a": "x"`) | no column type holds both; the message names the column and the types |
 | a name that is empty, over 63 bytes or ends in a space; two columns differing only in case; a table twice | Postgres cuts a longer name, MySQL ignores the case of column names and refuses a trailing space |
+| for `"mysql"`, a name with a character above U+FFFF (an emoji) | MySQL and MariaDB keep names in `utf8mb3` (`ERROR 1300`) |
 | a key missing, `null`, repeated, of mixed types, or a string over 255 characters | the primary key |
+| for `"mysql"`, a string key ending in a space | `utf8mb4_bin` ignores trailing spaces in comparing (PAD SPACE), so `x` and `x ` collide |
 | a NUL character in any string, in a nested value or a key too | Postgres stores none |
 | an integer outside 64 bits | `BIGINT` |
 
-Names are quoted, so any member name is a safe column name: a `"` in it is
-doubled.
+Names are quoted, so any member name that passes these checks is a safe
+column name: a `"` in it is doubled.
 
 To copy into a live database instead of writing a file, use the
 [`sql`](../libraries/sql.md) library, which binds values through placeholders:

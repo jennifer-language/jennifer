@@ -14,18 +14,19 @@ library directories - trace back to one of them.
 
 - [Lexer](lexer.md) - hand-written scanner, token kinds, position tracking,
   identifier rules.
-- [Grammar and parser](grammar.md) - the EBNF the parser accepts, plus the
-  AST node table and parser implementation notes.
+- [Grammar and parser](grammar.md) - the grammar the parser accepts
+  ([EBNF](grammar_ebnf.md) and [PEG](grammar_peg.md)), the AST node table and
+  parser implementation notes.
 - [Preprocessor](preprocessor.md) - how `include "file.j";` is spliced
   before the parser runs (`use` and `import` pass through unchanged).
 - [Interpreter](interpreter.md) - runtime values, scoped environment,
   execution model, library/builtins, error model.
 - [CLI](cli.md) - subcommands (`run`, `repl`, `tokens`, `ast`, `fmt`,
-  `lint`, `profile`, `test`, `serve`, `version`, `help`), each with its own page
-  ([REPL](cli_repl.md), [Inspection](cli_inspect.md),
+  `lint`, `profile`, `debug`, `test`, `serve`, `version`, `help`), each with its
+  own page ([REPL](cli_repl.md), [Inspection](cli_inspect.md),
   [Formatter](cli_fmt.md), [Linter](cli_lint.md),
-  [Profiler](cli_profile.md), [Test runner](cli_test.md)) linked from the
-  index, plus version injection.
+  [Profiler](cli_profile.md), [Debugger](cli_debug.md),
+  [Test runner](cli_test.md)), plus version injection.
 - [Testing](testing.md) - which packages test what.
 - [File map](filemap.md) - one-line descriptions of the repository's
   files, grouped by area.
@@ -33,7 +34,8 @@ library directories - trace back to one of them.
   with the reasoning so they don't come back.
 - [Conventions](conventions.md) - the rules of stance 8: names, argument
   order, options, error kinds, caps and security defaults that every
-  library, module and deck follows, and how each is checked.
+  library, module and deck follows, and how each is checked
+  ([survey findings](conventions-findings.md)).
 - [Design decisions](design-decisions.md) - features that ship despite
   looking like a stance violation at first glance; the reasoning that
   shows they aren't one.

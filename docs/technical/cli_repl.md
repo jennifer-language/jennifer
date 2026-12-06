@@ -11,8 +11,7 @@ can print it.
 One safety restriction: input that defines functions or structs, or adds
 `use` / `import` statements, is rejected while a spawned task is still
 running. Spawned tasks look up functions, structs and namespace prefixes
-in those shared tables from their own goroutines, so mutating those shared
-tables mid-flight would be a data race (Go's fatal "concurrent map read
+in those tables from their own goroutines, so mutating them mid-flight would be a data race (Go's fatal "concurrent map read
 and map write"). Observe the task first - `task.wait($t)` or
 `task.discard($t)` - or let it finish; plain statements evaluate
 normally in the meantime (spawn snapshots are isolated from the live
@@ -31,9 +30,8 @@ cached version - restart the REPL to pick up edits.
 
 ## Echoing a value
 
-Because `EvalInteractive` returns the trailing `ExprStmt`'s value, you can
-inspect any variable by typing **its bare reference followed by `;`** - the
-REPL prints the value's `Display()` form:
+Because `EvalInteractive` returns the trailing `ExprStmt`'s value, typing a
+**bare reference followed by `;`** prints the value's `Display()` form:
 
 ```text
 >>> use json;
@@ -54,11 +52,11 @@ displayer, so `$doc;` shows a `json.Value` as its JSON rather than
 `<json.Value>`.
 
 Multi-line input is handled by a small `inputComplete(tokens)` helper that
-balances `{`/`(` against `}`/`)` (using the lexer's tokens so string and
-comment contents are ignored) and requires the input to end in `;` or `}`.
-Anything else triggers a `... ` continuation prompt. Unbalanced *closing*
-delimiters intentionally fall through to the parser for diagnosis since no
-amount of additional input would fix them.
+balances `{` / `(` / `[` against their closers (using the lexer's tokens, so
+string and comment contents are ignored) and requires the input to end in `;`
+or `}`. Anything else triggers a `... ` continuation prompt. Unbalanced
+*closing* delimiters fall through to the parser for diagnosis, since no more
+input would fix them.
 
 REPL input is tagged with the synthetic file label `<repl>`. The
 cross-file-error snippet loader in `printErrorContext` treats `<repl>` like
@@ -98,9 +96,8 @@ Supported input:
 | Ctrl+D on empty buffer       | EOF (exits the REPL)                                                         |
 | Ctrl+D on non-empty buffer   | Forward-delete                                                               |
 
-Word boundaries use a small punctuation + whitespace ruleset that's
-predictable for source-code editing without needing a full Unicode
-word-break implementation. History is an in-memory ring (`replHistory`,
+Word boundaries use a small punctuation and whitespace ruleset, predictable
+for source code without a full Unicode word-break implementation. History is an in-memory ring (`replHistory`,
 100 entries, adjacent duplicates collapsed); it is not saved to disk. A
 multi-line submission is stored line by line, since the editor redraws one
 row.

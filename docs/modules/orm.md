@@ -47,6 +47,35 @@ no map-to-struct conversion; a typed-struct form waits on that language feature.
 The database coerces the string values to the column types, and only the columns
 **present** in the record are written (omit an auto-generated key).
 
+| Rule | Effect |
+| ---- | ------ |
+| A record key that is not a schema column | `insert` / `update` / `upsert` / `save` / `insertMany` throw `"orm"` (a misspelt key is never dropped silently) |
+| A record with no column to write | `insert` throws `"orm"`; so does an `update` / `save` whose record carries only the primary key |
+| A `NULL` column in a row read back | **absent** from the row map: `maps.has(row, col)` tells `NULL` from `""` |
+
+Because a `NULL` column is absent, `orm.save($sess, $s, orm.findBy(...))` writes
+only the columns that hold a value and leaves the `NULL` ones `NULL`; it never
+turns `NULL` into `''`. Read a nullable column with `maps.has` first. There is no
+way to write `NULL` through a record: use `sql.exec` for that.
+
+## Identifiers and quoting
+
+An all-lowercase identifier renders bare. Any other (`authorId`) is quoted for
+the dialect, `"authorId"` on Postgres and `` `authorId` `` on MySQL, so Postgres
+keeps its case instead of folding it to `authorid`, and the row maps carry the
+name as the schema spells it. A `table.col` reference quotes each part.
+
+| Name | Rule |
+| ---- | ---- |
+| Table | letters, digits, `_`; may be schema-qualified (`app.users`) |
+| Column, primary key, relation key, alias, conflict column | bare: no `.` (`users.id` as a column name throws `"orm"`) |
+| Index and constraint names | bare and never quoted, so `createIndex` and `dropIndex` agree on any case |
+| Table and column names in `dropTable` / `dropColumn` / `renameColumn` / `createIndex` / `addForeignKey` | lowercase only: these builders take no dialect, so they cannot quote, and a mixed-case name throws `"orm"` |
+
+A Postgres table created by an earlier `orm.createTable` from a mixed-case
+schema has lowercase columns (the name was folded); name those columns in
+lowercase in the schema, or rename them.
+
 ## The schema
 
 Declared once with `orm.schema` + `orm.column` (value-semantic - each `column`
@@ -56,7 +85,7 @@ returns a fresh schema):
 | ---- | ------- | ----- |
 | `orm.schema(table, primaryKey, dialect)` | `Schema` | Start a schema; `dialect` is `orm.Dialect.Mysql` or `orm.Dialect.Postgres`. |
 | `orm.column(schema, name, kind)` | `Schema` | Append a column; `kind` is `orm.ColumnKind.Int` / `String` / `Float` / `Bool` / `Bytes`. |
-| `orm.createTable(schema)` | `string` | The `CREATE TABLE` DDL for the dialect, including each column's attributes and the primary key. |
+| `orm.createTable(schema)` | `string` | The `CREATE TABLE` DDL for the dialect, including each column's attributes and the primary key; a `primaryKey` that names none of the columns throws `"orm"`. |
 
 ### Column attributes
 
@@ -88,7 +117,9 @@ $accounts = orm.withDefault(orm.column($accounts, "active", orm.ColumnKind.Bool)
 
 Standalone DDL emitters, each returning one statement string. Feed them to the
 [`sqlmigrate`](sqlmigrate.md) runner's `up` / `down`, or run them directly.
-Identifiers are allowlist-checked like the query builder.
+Identifiers are allowlist-checked like the query builder; see
+[Identifiers and quoting](#identifiers-and-quoting) for the lowercase rule of
+the builders that take no dialect.
 
 | Call | Statement |
 | ---- | --------- |
@@ -126,7 +157,7 @@ Like the [`json`](../libraries/json.md) write surface, each step returns a fresh
 | `orm.limit(query, n)` / `orm.offset(query, n)` | `Query` | Add `LIMIT` / `OFFSET`; a negative `n` throws kind `orm`. |
 | `orm.toSql(query)` | `Rendered` | Render to parameterized SQL: `Rendered{sql, params}`. |
 
-`toSql` spells placeholders per dialect - `?` for MySQL, `$1` / `$2` … for
+`toSql` spells placeholders per dialect - `?` for MySQL, `$1` / `$2` ... for
 Postgres - and **values only ever reach the query through those placeholders**,
 so the injection safety is inherited from `sql`. The builder is pure, so it is
 testable without a database.
@@ -159,6 +190,16 @@ friendly error) and again inside `toSql` / `createTable` / the CRUD builders. So
 even a hand-built `orm.Query{...}` or `orm.Schema{...}` struct literal that
 skipped the builder is re-checked before it renders - an injected column name
 throws `Error{kind: "orm"}` at render time rather than reaching the database.
+A hand-built query must also be consistent: each operator spelt as the builders
+store it (`IN`, not `in`), each condition's `valueCount` matching its operator
+(1, 2 for `BETWEEN`, 0 for `IS NULL`, at least 1 for `IN`) and adding up to
+`params`, HAVING only with a single-value operator and one `havingParams` entry
+each. Anything else throws `"orm"`.
+
+Each builder appends to the query it is given and returns it, so
+`$q = orm.where($q, ...)` inside a function updates the query in place and a
+chain of N conditions costs O(N). Top-level code copies the query once per call
+(its variables are globals), so build a large query inside a function.
 
 ## Relations
 
@@ -184,7 +225,7 @@ implies (two joins for a many-to-many, through its join table), built over the
 def authors as orm.Schema init orm.oneToMany(
     orm.schema("authors", "id", orm.Dialect.Postgres), "posts", "posts", "authorId");
 orm.toSql(orm.joinRelation(orm.from($authors), $authors, "posts")).sql;
-# SELECT * FROM authors INNER JOIN posts ON posts.authorId = authors.id
+# SELECT * FROM authors INNER JOIN posts ON posts."authorId" = authors.id
 ```
 
 A `belongsTo` and a `manyToMany` reference the target's primary key by the `id`
@@ -200,9 +241,9 @@ query per row.
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `orm.with(query, relationName)` | `Query` | Mark a relation to eager-load (ignored by `toSql`; consumed by `load`). |
-| `orm.load(session, schema, query)` | `Result` | Run the base query + one batched query per marked relation. |
+| `orm.load(session, schema, query)` | `Result` | Run the base query + one batched query per marked relation. A projection without a marked relation's key column throws `"orm"`. |
 | `orm.rows(result)` | `list of map of string to string` | The base rows. |
-| `orm.related(result, row, name)` | `list of map of string to string` | A row's children for a has-many / many-to-many (empty list if none). |
+| `orm.related(result, row, name)` | `list of map of string to string` | A row's children for a has-many / many-to-many (empty list if none, or if the row's key is `NULL`). |
 | `orm.relatedOne(result, row, name)` | `map of string to string` | A row's single related row for a belongs-to / has-one, or `{}` if none. |
 
 ```jennifer
@@ -218,10 +259,10 @@ nesting is supported; relations-of-relations are not. Eager loading needs
 the relation's key column present in the base projection (the default `SELECT *`
 includes it). A very large parent set splits each relation's `WHERE fk IN (...)`
 batch so no statement exceeds the per-statement placeholder limit (60000); only
-then does the query count grow past `1 + R`. For a many-to-many, a child row keeps the joined join-table columns (so pivot payload
-survives); if the target and join table share a column name, that name collapses
-in the row map (join tables conventionally use distinct FK names, so this is
-rare).
+then does the query count grow past `1 + R`. For a many-to-many, a child row
+keeps the joined join-table columns (so pivot payload survives); if the target
+and join table share a column name, that name collapses in the row map (join
+tables conventionally use distinct FK names, so this is rare).
 
 ## Sessions and CRUD
 
@@ -275,7 +316,11 @@ keys, and bulk conditional mutations - all through a `Session`:
 
 `updateWhere` and `deleteWhere` **refuse a query with no `WHERE`**, so a missing
 condition cannot update or delete every row (use a raw `sql.exec` to
-clear a table). `insertMany` never silently caps: a batch whose placeholder count
+clear a table). They render only the query's `WHERE`, so they also throw `"orm"`
+for a query built for another table or dialect than the schema, or one that sets
+anything else (`select` / `count` / `aggregate`, `distinct`, a join, `groupBy`,
+`having`, `orderBy`, `limit`, `offset`, `with`): running it would change rows the
+query never selected. `insertMany` never silently caps: a batch whose placeholder count
 would exceed the per-statement limit (60000) is split across several `INSERT`s -
 wrap it in `orm.transaction` for all-or-nothing. Every value binds through a
 placeholder.
@@ -297,7 +342,7 @@ Everyday read helpers over a `Session` and a query:
 | `orm.first(session, query)` | `map of string to string` | The first matching row (adds `LIMIT 1`), or `{}` if none. |
 | `orm.exists(session, query)` | `bool` | Whether any row matches. |
 | `orm.findBy(session, schema, col, value)` | `map of string to string` | The first row where `col = value`, or `{}`. |
-| `orm.pluck(session, query, col)` | `list of string` | One column's value for each matching row. |
+| `orm.pluck(session, query, col)` | `list of string` | One column's value for each matching row; a `NULL` in that column throws `"orm"` (filter with `whereNotNull`). |
 
 ```jennifer
 def ada as map of string to string init orm.findBy($sess, $users, "name", "ada");
@@ -305,11 +350,11 @@ def anyAdmins as bool init orm.exists($sess, orm.where(orm.from($users), "role",
 def names as list of string init orm.pluck($sess, orm.from($users), "name");
 ```
 
-A raw-SQL `whereRaw` escape hatch was **rejected** - it is the one thing that
-could not keep orm's "no injection even from a hand-built query" guarantee (an
-arbitrary SQL fragment can't be allowlist-checked); bespoke SQL belongs
-in the [`sql`](../libraries/sql.md) library. See
-[rejected.md](../technical/rejected.md).
+There is no raw-SQL `whereRaw` escape hatch: an arbitrary SQL fragment cannot
+be allowlist-checked, so it would break the "no injection even from a
+hand-built query" guarantee. Bespoke SQL belongs in the
+[`sql`](../libraries/sql.md) library. See
+[rejected.md](../technical/rejected.md#orm-typed-struct-row-mapping-active-record-and-whereraw).
 
 ## Scope
 

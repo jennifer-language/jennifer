@@ -52,16 +52,15 @@ expression value (passing it into another call, chaining
 transformations). The two spellings are not parallel APIs that do the
 same thing in the same context; they fit different syntactic
 positions - the bracket form for the in-place write statement, the
-function form for the expression value. That's also why the same
-argument doesn't license a `bytes.push` removal once `$b[] = byte;`
-ships: any future code that needs "a new bytes value with this byte
-appended" as an expression still wants the function form.
+function form for the expression value. The same split holds for
+`bytes`: `$b[] = byte;` appends in place, and code that needs the
+appended value as an expression uses a function (`binary.concat`).
 
 ## XOR (`^`) as its own operator
 
 Stance #1 ("one way per thing") would normally argue against shipping
-an operator that's algebraically derivable from operators we already
-have - XOR is `(a | b) & ~(a & b)` in terms of the other bitwise
+an operator that's algebraically derivable from existing operators -
+XOR is `(a | b) & ~(a & b)` in terms of the other bitwise
 primitives. It ships anyway because XOR is a CPU primitive with
 unique algebraic properties that show up at every use site:
 
@@ -73,9 +72,8 @@ unique algebraic properties that show up at every use site:
   mask, leaving the rest alone.
 
 Forcing every XOR use site to write the three-operator composition
-would be the `a - b` ≡ `a + (-b)` argument: we still ship `-` because
-the composed form obscures the intent at every call site. Same logic
-applies here.
+would be the `a - b` ≡ `a + (-b)` argument: `-` still ships because
+the composed form obscures the intent at every call site.
 
 ## `len` is a language built-in, not a library
 
@@ -90,7 +88,7 @@ different answer: promote `len` to a language built-in so the
 exception disappears, instead of preserving the auto-loaded
 library.
 
-The case for keeping `core` auto-loaded (the path we didn't take):
+The case for keeping `core` auto-loaded (not taken):
 
 - Minimal language surface area (one stronger reserved word avoided).
 - The auto-loaded library was already justified once; doubling down
@@ -99,7 +97,7 @@ The case for keeping `core` auto-loaded (the path we didn't take):
   structural primitive every program needs") could be added the
   same way.
 
-The case for the built-in (what we ship):
+The case for the built-in (shipped):
 
 - **Stance #2 alignment is now uniform.** Every name a Jennifer
   program reaches for either lives in the language (operators,
@@ -127,8 +125,8 @@ Tradeoffs accepted:
 
 - **Another reserved word.** `len` is now a keyword - users can't
   define `func len() {}`. The same restriction existed under the
-  old model (the M5-era "shadows builtin" runtime check), just
-  enforced one phase later.
+  old model (the M5-era "shadows builtin" runtime check), enforced
+  one phase later.
 - **Migration churn for any out-of-tree code.** Source that wrote
   `use core;` errored with a friendly migration hint (since dropped:
   it is now the ordinary "unknown library" error); sources that
@@ -147,8 +145,8 @@ A range `start..end` (and the stepped `lists.range(start, end, step)`) is
 half-open: `1..100` yields `[1, 2, ..., 99]` (99 elements; 100 excluded). The English-reading
 stance Jennifer has applied to syntax (`repeat ... until`, word
 operators, `as` / `init` / `in`) would argue for the closed form -
-"from 1 to 100" in English includes 100. We deliberately don't extend
-that stance to value-generating runtime operations.
+"from 1 to 100" in English includes 100. That stance is deliberately
+not extended to value-generating runtime operations.
 
 The English-reading argument applies cleanly to *syntax*, which is
 read once when learning the language. A range's *value* is what
@@ -156,7 +154,7 @@ matters at every use site, and the cost
 of getting it wrong is paid every time the user composes ranges,
 partitions an iteration, or aligns a range with indexing. The
 half-open form makes those operations easier; the closed form makes
-the range read more naturally in isolation. We pick the
+the range read more naturally in isolation. Jennifer picks the
 operation-friendly form.
 
 The case for half-open:
@@ -194,8 +192,8 @@ record the call for future tie-breakers: when an operation's
 semantics matter at every use site, the operation-friendly form
 beats the prose-friendly form.
 
-We deliberately don't ship a closed variant (`lists.rangeInclusive`
-or similar) - stance #1 rejects parallel APIs, and the closed form
+There is deliberately no closed variant (`lists.rangeInclusive`
+or similar): stance #1 rejects parallel APIs, and the closed form
 is recoverable as `start..end + 1` when the user wants
 "count 1 to N inclusive." A single-bound form with a default start
 (`lists.range(end)`) is also not shipped (stance #2: explicit over
@@ -266,7 +264,9 @@ race-free ("each spawn deep-copies its scope") does **not** extend across the
 the *shared* entry program, not a copy.
 
 The fix makes the counter a `*int` **threaded down the logical call chain**
-rather than read off whatever root a frame happens to sit on. `evalCall` stamps
+rather than read off whatever root a frame happens to sit on. (It is now a
+field of the goroutine's `CallChain`, which also carries the profiler's
+accumulator and the allocation budget.) `evalCall` stamps
 the caller frame's counter onto the callee frame (`callFrame.depth = env.depth`)
 instead of reading `effectiveGlobal`'s shared one, so a chain shares one counter
 while concurrent chains stay isolated.
@@ -303,14 +303,14 @@ handler can reach is safe - the map hash-index is built only on an indexed
 *write* (a read never mutates the shared value), the resolver's
 `CallExpr.Method` / `Fn` caches are stamped single-threaded before any spawn and
 only read afterwards, the profiler's collector is mutex-guarded (and off the
-serve path anyway), and `diagReq` is atomic. Second, the one unsafe
-pattern is left to the user and documented, not papered over: a handler that
-**writes** a shared top-level variable of the entry program races another
-handler doing the same, because handler workers run against the same host
-globals (no per-goroutine snapshot across `meta.callMain`). That is the
-threads-sharing-memory hazard every language has; the guidance is to keep
-per-request mutable state in the request/response or a synchronized store, not a
-bare global a handler assigns.
+serve path anyway), and `diagReq` is atomic. Second, handler workers run against the live host
+globals (no per-goroutine snapshot across `meta.callMain`), so a handler that
+**writes** a top-level variable of the entry program would race another. A task
+started inside a module may therefore only read the host globals: a write
+throws ("a task started in a module cannot change the main program's global"),
+and per-request mutable state belongs in the request/response, a `kv` store or
+a channel (see [re-entering the entry program from a
+task](interpreter.md#re-entering-the-entry-program-from-a-task)).
 
 ## The `orm` module maps rows as `map of string to string`, relations via a side `Result`
 
@@ -496,8 +496,8 @@ zero value - the value `def d as net.Datagram;` gives it, built by the same
 zero-value walk. Reasons this does not give up what the rule protects:
 
 - **It adds no new behaviour.** Zero-declaring the type and assigning fields
-  was always legal and yields the same value; the literal is now just the
-  shorter spelling of it.
+  was always legal and yields the same value; the literal is the shorter
+  spelling of it.
 - **The typo check stays.** An unknown field is still an error at load, so
   `os.Result{exitCod: 1}` is caught exactly as before.
 - **User and module structs keep the full rule.** There the author owns both
@@ -523,9 +523,12 @@ zero-declare plus assignment (a workaround the language should not need).
 ## Core names spelled like a keyword
 
 Stance 8's catalogue says no library function is spelled like a keyword
-(`bitAnd`, not `and`). Eleven core names are: `lists.map`, `json.map` /
-`json.list`, `toml.map` / `toml.list`, `yaml.map` / `yaml.list`, `fs.list`,
-`channel.len`, `os.spawn` and `asn1.null`. They stay. `strings.repeat` was the
+(`bitAnd`, not `and`). Fifteen core names are: `lists.map`, `json.map` /
+`json.list`, `toml.map` / `toml.list`, `yaml.map` / `yaml.list`, `cbor.map` /
+`cbor.list`, `msgpack.map` / `msgpack.list`, `fs.list`, `channel.len`,
+`os.spawn` and `asn1.null`. They stay, except `channel.len`: deprecated for
+`channel.size` in 0.29.0 (a container counts its items with `size`), it
+leaves the list when 0.30.0 removes it. `strings.repeat` was the
 twelfth: when `lists` needed the same operation (0.27.0), the pair was named
 `replicate` in both libraries instead, and `strings.repeat` was removed in
 0.28.0.
@@ -533,10 +536,17 @@ twelfth: when `lists` needed the same operation (0.27.0), the pair was named
 They are the most used names in the library: renaming them would touch nearly
 every program and every deck for a gain no reader has asked for. The parser
 reads a keyword after `.` as a name, so they are never ambiguous, and each one
-names exactly what its keyword means (`json.map` makes a map, `channel.len` is
-the length). The rule holds for every new name: the conventions survey lists
-these eleven as recorded exceptions, and anything else spelled like a keyword
+names exactly what its keyword means (`json.map` makes a map, `fs.list`
+lists a directory). The rule holds for every new name: the conventions survey lists
+these fifteen as recorded exceptions, and anything else spelled like a keyword
 is a finding.
+
+`cbor` and `msgpack` (0.29.0) joined the list with the `json` API they share,
+name for name, through the one document tree all five decoders build: a
+program moves between formats by changing the library name, and their `map` /
+`list` build a map and a list as `json`'s do. Naming only these two
+differently would break that promise to keep a rule whose reason, a new name
+that reads like a keyword, does not apply.
 
 ## Error kinds outside a module's own
 
@@ -553,6 +563,33 @@ modules throw another, on purpose:
 - **`s3presign`** throws `"s3"`, as its own `s3presign.S3Error`. It is the
   local half of `s3` (M29.17): the same client and the same checks, so a
   caller that moves a presign from `s3` to `s3presign` keeps its catch.
+
+## `lists.sortWith` takes a comparator, not options
+
+The catalogue's `xWith` takes one options struct. `lists.sortWith(xs, cmp)`
+takes a comparator function: "sort with this order" is the name every
+language uses for it, and the only thing a sort is ever tuned with is its
+order. An options struct holding one `func` field would add a literal to
+every call and a type to learn, for no second field. The conventions survey
+lists it as a recorded exception.
+
+## Parsers' fixed safety bounds
+
+The catalogue lets a caller lower every cap on outside data. A parser's
+safety bounds are the exception: the source size, nesting depth and node or
+cell count of `markdown`, `myst`, `rst` and `html` are fixed. They exist so a
+hostile document cannot exhaust the stack or memory, are set far above any
+real document, and lowering them buys a caller nothing a size check on the
+input does not. Each is a constant listed with its value on the module's
+page, and reaching it throws `"limit"` like any cap. A bound on what a
+caller asks for (rows walked, pixels rendered, messages queued) is not a
+parser's safety bound and stays an option.
+
+A bound that only a malformed document reaches is not a cap either: `rst`
+follows a substitution through at most 8 levels and an indirect target
+through at most 20, and only a cycle goes further. Reaching one reports the
+cycle as the parser's own diagnostic (kind `"rst"` under `strict`), with
+both values listed on the module's page.
 
 ## Weak algorithms by name, never by default
 
@@ -643,7 +680,18 @@ optional like `binary.join`'s;
 - **Argument order in `regex`.** The pattern comes first
   (`regex.replace(pattern, s, with)`) where `strings.replace(s, old, new)`
   takes the subject first. A pattern is a format, and the catalogue puts a
-  format before the subject, as `printf` and `time.format` do with theirs.
+  format before the subject, as `printf` does with its format string.
+- **Argument order in `time`: the layout comes last.** `time.format($t,
+  layout)`, `time.parse(s, layout)` and `time.parseIn(s, layout, name)` take
+  the subject first, against the catalogue's "format before the subject".
+  `format` and `parse` were released that way and are among the most used
+  calls; reordering them breaks every program that formats a date, and
+  `parseIn` matches `parse` so the pair reads alike. A new `time` function
+  with a layout follows the same order.
+- **`csv.fromRecords(header, records)` takes the header first.** Released
+  in 0.18.0; its sibling `csv.fromJson(v, header)` (0.29.0) follows the
+  catalogue and takes the data first. `fromRecords` stays until a rename can
+  go through a deprecation; no new `csv` function puts the header first.
 - **`math.round` rounds half away from zero, `decimal.round` half to even.**
   Floats are measurements, where schoolbook rounding is expected; decimals are
   money, where banker's rounding avoids a bias over many sums. `decimal.round`

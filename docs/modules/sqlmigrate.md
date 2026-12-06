@@ -8,8 +8,9 @@ table, so each migration runs **exactly once** and can be rolled back.
 It is **decoupled from the [`orm`](orm.md) mapper**. A migration's
 `up` / `down` are plain `list of string` DDL statements, so you build them with
 `orm`'s DDL helpers (`orm.createTable` / `orm.dropTable` / `orm.addColumn` / ...)
-**or** hand-written SQL - the runner never touches a `Schema` or a `Query`, so
-it serves any `sql` program, ORM or not.
+**or** write them by hand. The runner never touches a `Schema` or a `Query`, so
+it serves any `sql` program, ORM or not. It supports the two `sql` servers,
+PostgreSQL and MySQL / MariaDB.
 
 ```jennifer
 use sql;
@@ -32,7 +33,7 @@ Runnable: [`examples/modules/sqlmigrate_demo.j`](https://github.com/jennifer-lan
 
 | Field | Type | Meaning |
 | ----- | ---- | ------- |
-| `version` | `string` | The ordering key (`[A-Za-z0-9._-]`). |
+| `version` | `string` | The ordering key (`[A-Za-z0-9._-]`, 1 to 255 characters: the tracking column is `VARCHAR(255)`). |
 | `description` | `string` | A human-readable label, recorded in the tracking table. |
 | `up` | `list of string` | The forward DDL statements. |
 | `down` | `list of string` | The reverse DDL statements. |
@@ -54,7 +55,7 @@ version, or a description with a backslash or control character, throws kind
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `mig.migrate(conn, migrations)` | `int` | Apply every pending migration in version order; returns how many ran. Idempotent - applied versions are skipped. |
-| `mig.rollbackMigrations(conn, migrations, steps)` | `int` | Reverse the `steps` most-recently-applied migrations (newest first); returns how many ran. |
+| `mig.rollbackMigrations(conn, migrations, steps)` | `int` | Reverse the `steps` most-recently-applied migrations (newest first); returns how many ran. A negative `steps` throws `"sqlmigrate"`. |
 | `mig.migrationStatus(conn, migrations)` | `list of MigrationStatus` | The applied / pending state of every migration, in version order. |
 
 `MigrationStatus` is `{version as string, description as string, applied as
@@ -108,8 +109,8 @@ steps the first recorded and skips them. The lock is per database:
 of its own, taken from the pool for the run and freed when the run ends,
 successfully or not; a process that dies loses its session and with it the
 lock. A run that cannot get the lock within **60 seconds** throws
-`Error{kind: "timeout"}` with nothing applied. `migrationStatus` only reads and
-does not take the lock.
+`Error{kind: "timeout"}` with nothing applied. `migrationStatus` does not take
+the lock; besides creating the tracking table when it is absent, it only reads.
 
 ## Safety
 

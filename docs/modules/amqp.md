@@ -8,12 +8,13 @@ built by hand from `bytes` and the bitwise operators. Needs the default
 
 | Failure | Error |
 | ------- | ----- |
-| Protocol error | `amqp.AmqpError`, kind `"amqp"`, `scope` `""` |
+| Protocol error, including a broker method or header too short for its fields or a short string that is not UTF-8 | `amqp.AmqpError`, kind `"amqp"`, `scope` `""` |
 | Broker `Connection.Close` / `Channel.Close` (refused login, no such queue, ...) | `AmqpError` with `scope` `"connection"` / `"channel"`, `replyCode`, `replyText`, and the `classId` / `methodId` of the refused method |
 | Mandatory message returned by the broker | `AmqpError` with `scope` `"return"` (see [Mandatory publishing](#mandatory-publishing)) |
 | Socket failure (refused, reset) | `net.NetError`, kind `"net"` |
 | Stalled read | kind `"timeout"` |
 | Broker-declared frame over 64 MiB, or over the frame-max negotiated in Connection.Tune | kind `"limit"` |
+| A `publishMandatory` beyond 65536 awaiting `waitConfirm` (confirm mode) | kind `"limit"`, thrown before anything is sent |
 | Broker drops the connection mid-frame | kind `"closed"` (`connection closed after N of M bytes`) |
 
 A broker error carries its reply code and text in the message too:
@@ -42,7 +43,9 @@ Runnable: [`examples/modules/amqp_demo.j`](https://github.com/jennifer-language/
 `connect` runs the full handshake - protocol header, `Connection.Start` /
 `Start-Ok` (SASL **PLAIN** auth), `Tune` / `Tune-Ok` (heartbeats disabled),
 `Open` / `Open-Ok`, then `Channel.Open` - and returns a `Conn` on a single
-channel.
+channel: `Conn{socket, channel, frameMax, confirms}`, with `channel` always 1,
+`frameMax` the size negotiated in `Tune`, and `confirms` the publisher-confirm
+state every copy of the `Conn` shares.
 
 **Bad credentials.** `Start-Ok` advertises the `authentication_failure_close`
 client capability, so RabbitMQ answers a wrong user or password with
@@ -51,7 +54,7 @@ client capability, so RabbitMQ answers a wrong user or password with
 (`amqp: broker closed the connection: 403 ACCESS_REFUSED - Login was refused
 using authentication mechanism PLAIN. ...`). A user without access to the
 virtual host gets the same 403 at `Connection.Open`. A broker that does not
-support the capability just drops the socket after `Start-Ok`, which is kind
+support the capability drops the socket after `Start-Ok`, which is kind
 `"closed"` (`connection closed after 0 of 1 bytes`).
 
 ```jennifer
@@ -301,7 +304,11 @@ props)` sets the `mandatory` flag, and the broker returns such a message
 publish's confirm, and is matched to the oldest unconfirmed `publishMandatory`
 with the same exchange and routing key. The `waitConfirm` call for that publish throws an `AmqpError` with
 `scope` `"return"`, `replyCode` 312 (NO_ROUTE), `replyText`, and `classId` 60 /
-`methodId` 40 (`Basic.Publish`). The channel stays usable.
+`methodId` 40 (`Basic.Publish`). The channel stays usable. Brokers return in
+publish order, so the publishes ahead of the matched one can no longer come
+back. At most 65536 `publishMandatory` messages can await `waitConfirm`; the
+next throws kind `"limit"`. Each publish and confirm costs the same however
+many are outstanding.
 
 ```jennifer
 def none as amqp.Properties;

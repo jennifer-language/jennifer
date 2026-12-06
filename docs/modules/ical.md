@@ -23,7 +23,7 @@ Runnable: [`examples/modules/ical_demo.j`](https://github.com/jennifer-language/
 ## Types
 
 The structs have public fields (`$cal.events`, `$ev.summary`); construct them
-with the builder functions.
+with the builder functions, or a `Calendar` with a literal.
 
 ```text
 def struct ical.Calendar { prodid as string, events as list of Event, todos as list of Todo };
@@ -63,6 +63,7 @@ def struct ical.IcalError { kind as string, message as string, line as int };
 | `ical.withOrganizer(ev, addr)` / `addAttendee(ev, ical.attendee(addr, cn, role))` | `Event` | set organizer / add an attendee |
 | `ical.addAlarm(ev, ical.alarm(action, trigger, description))` | `Event` | add a `VALARM` |
 | `ical.occurrences(ev, max)` | `list of time.Time` | expand the recurrence into up to `max` instants |
+| `ical.instantOf(ev, t)` | `time.Time` | the instant a time stored in a `TZID` event (its wall clock, or an occurrence) stands for, read in its zone with daylight saving; other events' times unchanged |
 | `ical.todo(uid, stamp, summary)` + `withDue` / `withStatus` / `describeTodo` | `Todo` | build a to-do |
 | `ical.add(cal, ev)` / `addTodo(cal, td)` | `Calendar` | a copy with the event / to-do appended |
 
@@ -109,16 +110,26 @@ not tied to one; the `message` starts `line N: `. It throws for:
   without a `:`;
 - an `END` that does not close the innermost open `BEGIN`, a `BEGIN` left
   open, a nested `VCALENDAR`, a `VEVENT` / `VTODO` inside another component;
+- a property RFC 5545 allows once repeated in its component (`PRODID` /
+  `VERSION`; an event's `UID`, `DTSTAMP`, `DTSTART`, `DTEND`, `DURATION`,
+  `SUMMARY`, `DESCRIPTION`, `LOCATION`, `ORGANIZER`, `RRULE`; a to-do's `UID`,
+  `DTSTAMP`, `SUMMARY`, `DESCRIPTION`, `STATUS`, `DUE`; an alarm's `ACTION`,
+  `TRIGGER`, `DESCRIPTION`), instead of the last one winning;
 - a backslash in a TEXT value (`SUMMARY`, `DESCRIPTION`, `LOCATION`, `UID`,
   `PRODID`) that is not one of the escapes `\\` `\;` `\,` `\n` `\N`;
 - a date of the wrong shape or an impossible one (February 31, hour 25), a
   `VALUE=DATE` value that is not a bare date, `VALUE=PERIOD` in `RDATE`;
 - a malformed or negative `DURATION`, `DTEND` together with `DURATION`, a
   `DTEND` before `DTSTART` or of another value type;
+- a `DTEND` / `RDATE` / `EXDATE` of another value type than `DTSTART`, or in
+  another zone when a `TZID` is no IANA name (see
+  [Dates and times](#dates-and-times)); a UTC value with a `TZID`;
 - a malformed `RRULE` (see [Recurrence](#recurrence)).
 
 `occurrences` throws an `IcalError` (line 0) for a malformed or unsupported
-`RRULE` and for a series that runs past the representable time range, and a
+`RRULE`, for a series that runs past the representable time range, and for a
+UTC `UNTIL` on an event whose `TZID` is no IANA name when the offset decides
+(see [Recurrence](#recurrence)), and a
 generic `"limit"` error when reaching `max` takes more than 100000 recurrence
 steps.
 
@@ -138,11 +149,30 @@ try {
 
 ## Dates and times
 
-`DTSTAMP` / `DTSTART` / `DTEND` go through `time`. `encode` writes each as a UTC
-`DATE-TIME` (`20240615T130000Z`), normalising a non-UTC `time.Time` to UTC first,
-so the output is always a `Z` value. `parse` accepts the UTC `...Z` form and a
-floating `DATE-TIME` (no `Z`, read as UTC); a bare `DATE` (`20240615`) needs the
-`VALUE=DATE` parameter, as RFC 5545 requires.
+`DTSTAMP` / `DTSTART` / `DTEND` / `RDATE` / `EXDATE` go through `time`. `encode`
+writes an event's dates in its own form:
+
+| Event | `DTSTART` / `DTEND` / `RDATE` / `EXDATE` written as |
+|---|---|
+| all-day (`withAllDay`) | `;VALUE=DATE:20240615` |
+| zoned (`withZone`) | `;TZID=Europe/Berlin:20240615T130000`, the wall clock |
+| otherwise | `:20240615T130000Z`, a non-UTC `time.Time` normalised to UTC |
+
+`DTSTAMP` and a to-do's `DUE` are always UTC. `parse` accepts the UTC `...Z`
+form and a floating `DATE-TIME` (no `Z`, read as UTC, or as the zoned event's
+wall clock); a bare `DATE` (`20240615`) needs the `VALUE=DATE` parameter, as RFC
+5545 requires.
+
+A zoned event stores its times as wall-clock values in its zone (see
+[Scope](#scope)). A `DTEND` / `RDATE` / `EXDATE` in UTC or in another `TZID` is
+converted into the event's zone (or into UTC for a UTC event) through `time`'s
+IANA zones, daylight saving included: `DTEND:20240101T083000Z` on a
+`DTSTART;TZID=Europe/Berlin` event is stored as 09:30. A `TZID` that is no
+IANA name (`Eastern Standard Time`, from some exporters) is kept and written
+back, but a value that would need converting to or from it is refused with an
+`IcalError`. A `DATE` value on a `DATE-TIME` event (or the reverse) is a
+value-type error, and a UTC value with a `TZID` parameter is malformed.
+`ical.instantOf(ev, t)` turns a zoned event's wall clock into its instant.
 
 ## Text escaping and folding
 
@@ -179,18 +209,27 @@ for (def t in ical.occurrences($ev, 10)) {
 
 `parse` checks an `RRULE`'s syntax: `KEY=VALUE` parts, each key once, a known
 `FREQ`, a positive `INTERVAL` / `COUNT`, an `UNTIL` of `DTSTART`'s value type
-and not together with `COUNT`, a weekday `WKST`. The `BY*` parts (`BYDAY`,
+and not together with `COUNT`, a weekday `WKST`.
+
+With a `TZID` start RFC 5545 requires `UNTIL` in UTC, while the instances are
+wall-clock values in the zone: `occurrences` reads each instance in the zone
+and compares that instant. For a `TZID` that is no IANA name it decides an
+instance only when every real offset (UTC-12:00 to UTC+14:00) gives the same
+answer, and throws an `IcalError` for one near `UNTIL` that the offset decides,
+rather than guess; give `UNTIL` as the zone's wall clock (no `Z`) there. The
+instances of a zoned event are wall clocks; `ical.instantOf($ev, $t)` gives
+each one's instant. The `BY*` parts (`BYDAY`,
 `BYMONTH`, ...) are accepted and round-tripped in the string, but `occurrences`
 does not expand them and throws for a rule holding one rather than return the
 wrong instants.
 
 ## Scope
 
-- **Fixed-offset time zones.** A `TZID` event stores its wall clock as a floating
-  value paired with the zone name and round-trips exactly, but the instant is not
-  converted through the named IANA zone (the `time` library ships fixed-offset
-  zones only). A `VTIMEZONE` is **parsed and skipped**, not interpreted; add one
-  yourself for a strict consumer. All-day (`VALUE=DATE`) events are supported.
+- **IANA zones, no `VTIMEZONE`.** A `TZID` event stores its wall clock as a
+  floating value paired with the zone name and round-trips exactly; its instants
+  come from `time`'s IANA zones (`instantOf`, the conversions above). A
+  `VTIMEZONE` is **parsed and skipped**, not interpreted, so a `TZID` that is no
+  IANA name stays unconverted; add a `VTIMEZONE` yourself for a strict consumer. All-day (`VALUE=DATE`) events are supported.
 - **`VEVENT` + `VTODO`.** `VJOURNAL` / `VFREEBUSY` are not modelled. `VALARM`s are
   read into an event's `alarms`; other nested components are skipped.
 - **Fold width in octets.** Long lines fold at 75 octets on rune boundaries,

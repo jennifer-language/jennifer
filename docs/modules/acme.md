@@ -74,8 +74,8 @@ then tell the CA it is ready with `accept`.
 | `acme.keyAuthorization(client, token)` | `string` | The HTTP-01 response body (`token.thumbprint`). Pure. |
 | `acme.dnsRecord(client, token)` | `string` | The DNS-01 TXT value. Pure. |
 | `acme.accept(client, challengeUrl)` | `null` | Tell the CA the response is published. |
-| `acme.pollAuthorization(client, authzUrl, intervalMs, maxTries)` | `Authorization` | Poll until the authorization settles; returns it when `valid`, throws when it settles otherwise. |
-| `acme.finalize(client, order, csrDer, intervalMs, maxTries)` | `Order` | Submit the CSR and poll until the certificate is issued. |
+| `acme.pollAuthorization(client, authzUrl, intervalMs, maxTries)` | `Authorization` | Poll until the authorization settles; returns it when `valid`, throws when it settles otherwise or is still `pending` after `maxTries`. |
+| `acme.finalize(client, order, csrDer, intervalMs, maxTries)` | `Order` | Submit the CSR (DER) and poll until the certificate is issued; throws when the order turns `invalid` or is not issued after `maxTries`. |
 | `acme.downloadCertificate(client, order)` | `string` | The issued PEM certificate chain. |
 | `acme.fetchOrder(client, orderUrl)` | `Order` | Re-fetch an order's state. |
 
@@ -91,6 +91,8 @@ acme.Order         { url, status as string, authorizations as list of string,
                      finalize, certificate as string }
 acme.Authorization { domain, status as string, challenges as list of acme.Challenge }
 acme.Challenge     { kind, url, token, status as string }
+acme.AcmeError     { kind, message as string, status as int, problemType, detail as string,
+                     retryAfter as int, problem as json.Value }
 ```
 
 An `Order`'s `status` moves `pending` -> `ready` -> `processing` -> `valid`, its

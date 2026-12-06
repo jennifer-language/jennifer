@@ -17,15 +17,20 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `fmt.go` | Token-level source formatter; comment + blank-line preservation. |
 | `lint.go` | `lint` subcommand: pipeline + config + suppression + JSON / human / GitHub rendering. |
 | `profile.go` | `profile` subcommand: table / pprof / trace output. |
+| `debug.go` | `debug` subcommand: the terminal debugger's commands, `/dev/tty` or `--commands FILE` input, the stop display. |
 | `profile_signal_unix.go` / `profile_signal_other.go` | Signals under `profile` (Unix): SIGINT / SIGTERM stop the program at its next loop checkpoint and write the report (as it stands after a grace period if no checkpoint comes); SIGUSR1 prints the diagnostics dump and, with `--out`, writes a snapshot to `FILE.<n>`. No-op elsewhere. |
 | `test.go` | `test` subcommand: `test*` discovery, `setUp` / `tearDown`, `--isolated` subprocess mode, text / TAP / JUnit reports. |
 | `coverage.go` | `test --coverage`: the executable-statement walk (coverage denominator) and the text / JSON coverage report. |
 | `serve.go` | `serve` subcommand: run a program, `--watch` re-runs it in a child process on any change to the entry file. |
+| `serve_linux.go` / `serve_nolinux.go` | `serve --watch`: the child gets SIGTERM when the watcher dies (Linux `Pdeathsig`); no-op elsewhere. |
+| `stdout.go` | The tool subcommands' stdout writer: keeps the first write error so a full disk or closed pipe exits non-zero. |
+| `fmt_links_unix.go` / `fmt_links_other.go` | `hardLinks`: a file's link count, so `fmt -w` refuses a hard-linked file. |
+| `repl_signal_unix.go` / `repl_signal_other.go` | REPL SIGINT / SIGTERM / SIGHUP: Ctrl-C stops a running submission at its next checkpoint; under `debug`, Ctrl-C pauses the program; no-op elsewhere. |
 | `highlight.go` | ANSI token colouring of the REPL input line (categories mirror the `editors/` definitions). |
 | `diag_unix.go` / `diag_other.go` | `kill -USR1` interpreter diagnostics dump (Unix); no-op elsewhere. |
 | `termrestore_unix.go` / `termrestore_other.go` | Restore a raw-mode terminal on a terminating signal (Unix); no-op elsewhere. |
 | `memlimit_std.go` / `memlimit_tinygo.go` | At startup, the Go soft memory limit: 90% of the machine or cgroup limit (`internal/memlimit`), unless `GOMEMLIMIT` is set; nothing on TinyGo. |
-| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `profile` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
+| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
 
 ### CLI tests
 
@@ -71,27 +76,43 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `ownership.go` | Ownership analysis run from `Resolve`: which functions return solely owned values (`ReturnsOwned`) and which `$v = f($v, ...)` calls move their argument (`MoveArg`). |
 | `parser_test.go` / `fold_test.go` / `ownership_test.go` / `borrow_test.go` | Parser, constant-folding (incl. "runtime error stays runtime"), ownership, and borrow-analysis tests. |
 
+## Runtime (`internal/runtime/`)
+
+The value layer below the evaluator (M30.24). The libraries import it, not the
+interpreter.
+
+| File | Description |
+| ---- | ----------- |
+| `value.go` | `Value` tagged union, constructors, equality, deep copy, display, `TaskState`, `ChannelState` (incl. struct + namespaced-struct + `KindObject` tags; an object's payload is an `ObjectBox`: a wrapped `Value` tree or a library-native `NativeObject`). |
+| `value_layout.go` | The 48-byte `Value` layout (M29.11): the payload accessors and setters, the interned `Identity`, `mapDesc`. |
+| `errors.go` | `RuntimeError`, `ErrorSignal`, `ExitSignal`, `RaiseError`, `KindedError`, `ClassifyError`, the canonical `Error` struct. |
+| `ctx.go` | `Builtin`, `BuiltinCtx` and the two interfaces the evaluator implements: `Host` (the callbacks) and `Registry` (what a library's `Install` registers on). |
+| `budget.go` | `AllocBudget`, the per-task allocation counter and its `"limit"` error. |
+| `waitset.go` | Register-then-poll wait set behind `task.waitAny` / `waitAnyTimeout` / `channel.select` (no `reflect.Select`). |
+| `runecursor.go` | The rune cursor (M29.13): a 16-slot table keyed by a string's data pointer and length, so rune-position slices and `indexOf` resume their walk. |
+| `doc.go` | Package overview. |
+
 ## Interpreter (`internal/interpreter/`)
 
 | File | Description |
 | ---- | ----------- |
-| `value.go` | Runtime `Value` tagged union (incl. struct + namespaced-struct + `KindObject` tags; an object's payload is an `ObjectBox`: a wrapped `Value` tree or a library-native `NativeObject`). |
-| `value_layout.go` | The 48-byte `Value` layout (M29.11): the payload accessors and setters, the interned `Identity`, `mapDesc`. |
 | `environment.go` | Scoped symbol table (name map + slot slice). |
 | `interpreter.go` | Tree-walking evaluator; namespaced-struct + object registration and resolution. |
 | `module.go` | Module loading: the run-scoped module registry, sub-interpreters, export checks, module struct identity. |
+| `host.go` | The evaluator's `runtime.Host` (the callbacks a builtin makes through `BuiltinCtx`: `Invoke`, `CallByName`, `CallHost`, plugin loading, the allocation budget) and `runtime.Registry`. |
+| `plugin.go` | The `plugin` library's loader errors: a run-time `loadModule` failure reported as kind `"plugin"` (the lookups are in `host.go`). |
 | `globalsafe.go` | `GlobalSafe` escape analysis that widens read-only-parameter borrow to functions proven to mutate no global. |
 | `spawncapture.go` | Spawn-capture analysis: the globals each `spawn` body reads, so the snapshot copies only those. |
 | `argsnap.go` | Argument snapshots: marks call arguments that alias a global a later argument may mutate, so they are copied (never borrowed). |
 | `intfast.go` | In-place int / bool fast path for operands, conditions and assignments; falls back to the general evaluator on anything it does not handle exactly. |
 | `structlit_check.go` | `checkStructLits`: load-time field-set check of every struct / enum-variant literal. |
-| `waitset.go` | Register-then-poll wait set behind `task.waitAny` / `waitAnyTimeout` / `channel.select` (no `reflect.Select`). |
-| `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`nestHeight`, cached in `Value.nest`) and raise a catchable `"limit"` error. |
+| `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`nestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
 | `stackguard_std.go` / `stackguard_tiny.go` | `stackTooDeep`: on `jennifer-tiny`, a call chain past 3 MB of the fixed 4 MB stack raises the call-depth `"limit"` error (M28.72); no-op on the default binary, which relies on `MaxCallDepth`. |
 | `profiling.go` | The optional `Profiler` interface and `eagerCopy` hook. |
+| `debug.go` | The `jennifer debug` engine: `Debugger` (breakpoints, catch, steps, task turns), the per-chain statement stack behind `execStmt`'s debugger check, `Stop` (frames, locals, side-effect-free `print`). |
+| `hostgate.go` | Re-entry into the entry program (the host) from a module (`meta.callMain`, a host func value): which globals the call sees, and the read-only host gate for tasks spawned inside a module. |
 | `diag_runtime_std.go` / `diag_runtime_tiny.go` | Runtime snapshot (goroutines, memory) for the `kill -USR1` diagnostics dump. |
-| `runecursor.go` | The rune cursor (M29.13): a 16-slot table keyed by a string's data pointer and length, so rune-position slices and `indexOf` resume their walk. |
-| `allocbudget.go` | The opt-in per-task allocation budget (M29.3): the counter on the goroutine's `CallChain`, the full size of an eager copy and the bounded estimate of a builtin result, the charge and the `"limit"` throw. |
+| `allocbudget.go` | The opt-in per-task allocation budget (M29.3), evaluator side: the budget on the goroutine's `CallChain`, the full size of an eager copy and the bounded estimate of a builtin result (the counter is `runtime.AllocBudget`). |
 | `interpreter_test.go` | End-to-end interpreter tests. |
 | `ownership_test.go` | Value semantics on every path of the owned-result and moved-argument copy elisions, across a module boundary too. |
 | `interactive_test.go` | REPL `EvalInteractive` tests. |
@@ -123,22 +144,27 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `path/pathlib.go` | `path`: OS-aware path manipulation over `path/filepath` (no disk I/O). |
 | `strings/stringslib.go` | `strings`: case and folding, predicates, search, trimming, `replace` / `replicate`, `split` / `chars` / `join`. |
 | `lists/listslib.go` | `lists`: `push` / `first` / `last` / `reverse` / `sort` / `sortWith` / `contains` / `indexOf` / `mismatch` / `concat` / `replicate` / `shuffle` / `range`, plus the higher-order `map` / `filter` / `reduce` / `find` / `any` / `all` / `sortBy`. |
+| `heap/heaplib.go` | `heap`: a persistent leftist heap as an opaque, immutable `heap.Heap` value (`new` / `newWith` / `push` / `peek` / `pop` / `size`), keys from a key function, ties by push sequence. |
 | `maps/mapslib.go` | `maps`: `keys` / `values` / `has` / `delete` / `merge` / `without`. |
 | `os/oslib.go`, `os/exec.go`, `os/signal_unix.go`, `os/signal_other.go`, `os/isterminal_std.go`, `os/isterminal_tinygo.go` | `os`: `PLATFORM` / `ARCH` / `EOL` / `DIRSEP` / `PATHSEP` / `ARGS` + `argsBytes` / `getEnv` / `getEnvBytes` / `isTerminal`; external-program execution (`run` / `runBytes` / `spawn` / `wait` / `waitBytes` / `poll` / `kill` / `release`); `catchSignal` / `gotSignal` (Unix); `isTerminal` per build. |
 | `meta/metalib.go` | `meta`: `VERSION` / `BUILD` / `SYSMODDIR` / `CAPABILITIES` (interpreter self-identity) + `hasCapability` / `call` / `defined` / `callMain` / `definedMain`. |
-| `time/timelib.go`, `time/zone.go`, `time/format.go` | `time`: `Time` / `Duration`, Unix + calendar + arithmetic; fixed-offset `Zone`, `UTC` / `local` / `inZone`; strftime `format` / `parse` + ISO round-trip. |
+| `time/timelib.go`, `time/zone.go`, `time/named.go`, `time/format.go` | `time`: `Time` / `Duration`, Unix + calendar + arithmetic; fixed-offset `Zone`, `UTC` / `local` / `inZone`; IANA names (`named.go`: `inZone` by name, `parseIn` with the RFC 5545 gap / overlap rule, `hasZone`, the embedded `time/tzdata`); strftime `format` / `parse` + ISO round-trip. |
 | `hash/hashlib.go` | `hash`: MD5 / SHA-1 / SHA-2 / SHA-3 / BLAKE2 one-shot `compute`, `hmac`, constant-time `equal`, + streaming via a codec table. |
 | `crc/crclib.go` | `crc`: CRC-32 / CRC-64 (big-endian) one-shot + streaming. |
 | `decimal/decimallib.go`, `decimal/arith.go` | `decimal`: exact base-10 arithmetic over an opaque `decimal.Decimal` (a `math/big` coefficient and a scale) - parse / display, exact add / sub / mul / pow, exact-or-scaled division, seven rounding modes, a 1,000,000-digit result cap (100,000 on tiny, `decimal/maxdigits_*.go`). |
 | `compress/compresslib.go` | `compress`: `pack` / `unpack` (gzip / zlib / deflate) + streaming (`compress.Stream`); optional level. |
 | `images/imageslib.go`, `images/convert.go`, `images/resample.go` | `images`: an opaque `images.Image` over a Go `*image.NRGBA` - PNG / JPEG / GIF codecs (header-checked pixel cap), crop / resize (separable premultiplied resampler, nearest / bilinear / Catmull-Rom) / fit / rotate / flip, grayscale / threshold / Floyd-Steinberg dither, alpha compositing. |
 | `asn1/asn1lib.go`, `asn1/asn1codec.go` | `asn1`: BER decode / DER encode over an opaque `asn1.Value`, typed constructors + accessors. |
+| `cbor/cborlib.go`, `cbor/codec.go` | `cbor`: CBOR (RFC 8949) decode into a `doctree` tree (integer map keys, tags 0 / 1 as datetimes) and core deterministic encode. |
+| `msgpack/msgpacklib.go`, `msgpack/codec.go` | `msgpack`: MessagePack decode into a `doctree` tree (integer map keys, the timestamp extension) and smallest-format encode. |
+| `protobuf/protobuflib.go`, `protobuf/wire.go` | `protobuf`: Protocol Buffers wire format by field number (`protobuf.Field` list), typed readers / makers, varint and length-delimited framing. |
 | `archive/archivelib.go` | `archive`: tar / zip / tar.gz `pack` / `unpack` over `bytes` (`archive.Entry`); no `fs` dependency. |
 | `encoding/encodinglib.go`, `encoding/form.go`, `encoding/codecs.go`, `encoding/utfcodecs.go`, `encoding/codecs_gen.go`, `encoding/gen_codecs.go` | `encoding`: introspection + `toText` / `fromText` + `encode` / `decode`; `form.go` the bounded request parsers `parseForm` / `parseCookies` / `parseMultipart`; strict UTF-8 / UTF-16 / UTF-32 codecs (both byte orders, BOM handling per RFC 2781) in `utfcodecs.go`; hand-written `ascii` / `ebcdic` + generated ISO-8859-N / Windows-125N tables (`codecs_gen.go` is generated, do not edit; `gen_codecs.go` is the `go:build ignore` codegen). |
-| `doctree/node.go`, `doctree/edit.go`, `doctree/build.go`, `doctree/lib.go`, `doctree/format.go` | The compact document tree shared by `json` / `toml` / `yaml`: a 40-byte `Node` per value (map members in document order, a sorted key index above 8 members), about 8x smaller than the same document as `Value`s; JSON Pointer addressing and the copy-the-spine write verbs (`edit.go`); a `Builder` that grows containers in place for TOML's reopened tables, then seals them (`build.go`); and `Lib`, which registers the opaque `NAME.Value` type (a `NativeObject` payload) and the shared accessor + write builtins, with per-library options for `isNull` and date-times (`lib.go`); `FormatFloat`, the float spelling the `toml` / `yaml` encoders share (`format.go`). |
+| `doctree/node.go`, `doctree/edit.go`, `doctree/build.go`, `doctree/lib.go`, `doctree/format.go`, `doctree/diag.go` | The compact document tree shared by `json` / `toml` / `yaml` / `cbor` / `msgpack` (integer map keys for the last two; `diag.go` is their diagnostic-notation display): a 40-byte `Node` per value (map members in document order, a sorted key index above 8 members), about 8x smaller than the same document as `Value`s; JSON Pointer addressing and the copy-the-spine write verbs (`edit.go`); a `Builder` that grows containers in place for TOML's reopened tables, then seals them (`build.go`); and `Lib`, which registers the opaque `NAME.Value` type (a `NativeObject` payload) and the shared accessor + write builtins, with per-library options for `isNull` and date-times (`lib.go`); `FormatFloat`, the float spelling the `toml` / `yaml` encoders share (`format.go`). |
 | `json/jsonlib.go`, `json/jsondecode.go`, `json/jsonnode.go`, `json/jsonmerge.go` | `json`: RFC 8259 `encode` / `encodePretty` + `Value` emitter; recursive-descent decoder into a `doctree` tree (unescaped strings sliced from the input), positioned errors; RFC 7386 `mergePatch`. |
 | `task/tasklib.go` | `task`: `wait` / `poll` / `discard` / `waitAll` / `waitAny`, `cancel` / `cancelled`, `waitTimeout` / `waitAnyTimeout` / `waitAllTimeout` over `task of T` handles. |
 | `channel/channellib.go` | `channel`: `make` / `send` / `recv` / `recvTimeout` / `close` / `select` / `selectTimeout` / `len` / `capacity` over `channel of T`. |
+| `plugin/pluginlib.go` | `plugin`: load a `.j` module from a path computed at run time (`plugin.Module{name, path}`), reach its exports by name. |
 | `kv/kvlib.go` | `kv`: in-process key/value store with per-key TTL; a run-scoped registry on the host interpreter. |
 | `fs/fslib.go`, `fs/handles.go`, `fs/temp.go`, `fs/watch.go`, `fs/mkfifo*.go`, `fs/readsecret*.go` | `fs`: one-shot read / write / append + metadata + dir ops; `mkfifo` (unix split); buffered `fs.File` handles; `makeTempFile` / `makeTempDir`; the polling `fs.Watcher`; `readSecretBytes` / `readSecretString` (size-capped, refuse a file others could read or replace unless on a read-only mount; refused outright on non-Unix). |
 | `net/netlib.go`, `net/netlib_std.go`, `net/netlib_tinygo.go` (+ `netlib_broadcast_*.go`, `netlib_binddevice_*.go`, `netlib_errno_*.go`) | `net`: shared install / dispatch; `!tinygo` full TCP / TLS / UDP / DNS; `tinygo` friendly-error stubs; per-OS `setBroadcast` / `bindToDevice`; socket errno (Winsock codes on Windows) -> `NetError.reason`. |
@@ -150,7 +176,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `crypto/cryptolib_ops.go` | `crypto` operations, the algorithm first: `encrypt` / `decrypt` (AES-GCM), `blockEncrypt` / `blockDecrypt` (AES block modes), `sign` / `verify`, `keypair` / `publicKey`, `agree`, `encapsulate` / `decapsulate`, `wrap` / `unwrap`; AES, Ed25519 and X25519 here, the rest dispatched to the build-split files below. |
 | `crypto/cryptolib_asym_std.go`, `crypto/cryptolib_asym_tiny.go` | `crypto` RSA / ECDSA signatures and RSA-OAEP over PEM keys, PEM key parsing, public-key PEM: `!tinygo` real over `crypto/rsa` + `crypto/ecdsa` + `crypto/x509`; `tinygo` stubs naming the algorithm (build-tag split like `net`). |
 | `crypto/cryptolib_acme_std.go`, `crypto/cryptolib_acme_tiny.go` | `crypto` RSA / EC key generation, CSR and canonical JWK (`jwkPublic` / `jwkToPem` / `csr`, for the `acme` module): same `!tinygo` real / `tinygo` stub split. |
-| `crypto/cryptolib_pqc_std.go`, `crypto/cryptolib_pqc_tiny.go` | `crypto` ML-KEM-768 (`"mlkem768"` for `keypair` / `publicKey` / `encapsulate` / `decapsulate`): same `!tinygo` real / `tinygo` stub split. |
+| `crypto/cryptolib_pqc_std.go`, `crypto/cryptolib_pqc_tiny.go` | `crypto` post-quantum algorithms: ML-KEM (`"mlkem768"`, `"mlkem1024"`), HPKE over MLKEM768-X25519 (`"mlkem768x25519"` keys, `wrap` / `unwrap` `"hpke-mlkem768x25519"`), ML-DSA (`"mldsa44"` / `65` / `87`): same `!tinygo` real / `tinygo` stub split. |
 | `crypto/cryptolib_xcrypto.go` | `crypto` parts on `golang.org/x/crypto` (both builds): ChaCha20-Poly1305 / XChaCha20-Poly1305 AEADs, the libsodium sealed box (`wrap` / `unwrap` `"nacl-sealedbox"`), `hashPassword` / `verifyPassword` (Argon2id, bcrypt, scrypt), the raw Argon2id / scrypt KDFs. |
 | `crypto/cryptolib_kdfcap_std.go`, `crypto/cryptolib_kdfcap_tiny.go` | `crypto` Argon2id / scrypt memory caps per build (1 GiB / 128 MiB). |
 | `crypto/mtwei.go` | `crypto` EC-SRP over Curve25519 (`mtweiKeygen` / `mtweiId` / `mtweiClientKey`) for the `@deckyard/mactelnet` deck, over `math/big`. |
@@ -174,14 +200,18 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | ---- | ----------- |
 | `internal/stdlib/stdlib.go` | `InstallAll`: the single registration point for every system library; `run` / `repl` / `profile` / `test` all call it (the seam for build-time selection). |
 | `internal/stdinbuf/stdinbuf.go`, `internal/stdinbuf/pump_std.go`, `internal/stdinbuf/pump_tinygo.go` | The one buffered reader over stdin shared by `io` and `term`, so their reads mix in input order and a timed-out `term` read loses no byte; `!tinygo` fills from an on-demand pump goroutine, `tinygo` fills inline (no read timeout). |
+| `internal/ownedtest/ownedtest.go` | Test helper: checks that a builtin registered with `RegisterNamespacedOwned` returns a result sharing no backing with its arguments, another call's result, or itself. |
 | `internal/lint/lint.go` | `lint` checks: `Diagnostic` + grouped-ID registry (L0nn source / L1nn correctness / L2nn style / L3nn lifecycle) + `KnownIDs` / selectable / `Catalog`. |
 | `internal/lint/run.go` | Check driver + threshold `Config` + source-error diagnostic builder. |
 | `internal/lint/checks.go` | The individual check implementations. |
-| `internal/lint/scope.go` | Scope-aware traversal for binding-visibility checks (L101 unused-local, L104 throw-non-error, and the typed hooks L110 / L111 use). |
+| `internal/lint/scope.go` | Scope-aware traversal for binding-visibility checks (L101 unused-local, L104 throw-non-error, and the typed walk L110 / L111 / L117 / L301 / L302 use). |
 | `internal/lint/types.go` | The static typer behind L110 / L111: the type an expression certainly has, struct identity normalised to the linted file's terms, and the runtime-faithful mismatch test. |
 | `internal/lint/typecheck.go` | L110 argument-type and L111 binding-type checks over the typer. |
 | `internal/lint/members.go` | L114 unknown-member: a `ns.name` checked against its library's signature table and registered constants / types, or its module's exported surface, with a "did you mean" hint. L115 unknown-library: each `use NAME;` checked against the installed library names. |
-| `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type), one file per library; read by `lint` (L109 / L110 / L111). `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |
+| `internal/lint/returns.go` | L118 missing-return-type and L119 return-tag. |
+| `internal/lint/deprecated_exports.go`, `deprecated_fields.go` | L301 inputs: `@deprecated` tags of imported modules' exported functions; deprecated fields of bundled modules' structs. |
+| `internal/lint/removed_*.go` | L302 removed call shapes, one file per family (`crypto`, `decoders`, `net`, `rest_handles`, `rest_values`, `sql`, `waits`). |
+| `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type), one file per library, with the deprecated and removed builtins; read by `lint` (L109 / L110 / L111 / L114 / L301 / L302). `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |
 | `internal/lint/walk.go` | Flat AST walker for node-shape checks (L102 / L103 / L105 / L106 / L107 / L108 / L109 / L112 / L113 / L114 / L116 / L201 / L204). |
 | `internal/lint/config.go` | `--checks` / `.jennifer-lint` selection parsing (selectable IDs only). |
 | `internal/lint/suppress.go` | `# lint-disable` directive parsing + application (a line directive also covers a multi-line string / block comment ending on its line, or a docblock right below a lone directive; a line comment may end in one); a malformed / unknown-ID directive becomes an L004 finding. |
@@ -198,6 +228,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `internal/limits/nesting_std.go` | `MaxNestingDepth = 1000` + `MaxCallDepth = 10000` (`!tinygo`): the recursive-descent nesting cap (language parser + json / toml / xml / yaml / asn1 decoders), also the cap on how deep a value the interpreter builds may nest, and the `evalCall` function-call-depth cap on the default binary; also `MaxCopyChainBytes`, `MaxDecodedNodes`, `MaxRangeElements`, `MaxChannelCapacity`, `MaxMatrixElements`, `MaxTokens`, `MaxSourceBytes` and `MaxAllocBytes` / `MaxStringBytes`. |
 | `internal/limits/nesting_tiny.go` | `MaxNestingDepth = 64` + `MaxCallDepth = 400` (`tinygo`): the same caps lowered to stay below `jennifer-tiny`'s fixed 4 MB stack; the other caps are lowered too. See [tinygo.md](tinygo.md). |
 | `internal/limits/caperror.go` | `CapError` / `Capf`: a reached cap as a Go error of kind `"limit"`, kept through `%w` wrapping. |
+| `internal/dataerr/dataerr.go` | The error a library returns for bad input data it did not write (malformed JSON, a corrupt gzip stream, a failed authentication); the interpreter raises it with the library's kind, through any `%w` wrapping. |
 | `internal/limits/size.go` | `MaxSplitParts` (a quarter of `MaxRangeElements`: split / chars / readLines parts), overflow-checked `AddInt` / `MulInt` / `AddInt64` / `MulInt64`, saturating `LimitPlusOne`, and capped readers `ReadAll` / `ReadN` / `ReadDelim` that grow with the data (`TooLargeError`, `ErrTooLarge`). |
 | `internal/dnsconf/dnsconf.go`, `dnsconf_std.go`, `dnsconf_tiny.go`, `files.go`, `wire.go` | Resolver configuration (M29.5): picks resolv.conf / hosts (`JENNIFER_RESOLV_CONF` / `JENNIFER_HOSTS`, `<PREFIX>/etc`, `/etc`), the hint a failed lookup carries without one; `!tinygo` routes `net.DefaultResolver` through an in-process stub (hosts answers, forwarding to the chosen nameservers), `HostsLookup` for the name as written at the `net` and `sql` entry points, and `Query` for `net.lookupWith`'s `dnsServers`. |
 | `internal/graphemes/graphemes.go`, `table.go`, `gen.go` | Extended grapheme clusters of UAX #29 for `strings.graphemes` (M30.19): the break rules over a property table `gen.go` generates (`go generate`) from the Unicode data files of the version Go's `unicode` follows; `testdata/GraphemeBreakTest.txt` is the conformance test. |

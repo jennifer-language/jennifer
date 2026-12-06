@@ -71,9 +71,10 @@ returned verbatim as a plain `STRING`, never interpolated.
 A source file is UTF-8 with LF or CRLF line endings. `TokenizeWithFile`
 strips one leading BOM (U+FEFF) and then refuses, as a positioned lex error,
 bytes that are not valid UTF-8 and a carriage return with no line feed after
-it. Without the check, the `[]rune` conversion turned each invalid byte into
-U+FFFD (a Latin-1 file ran with altered strings, and `fmt` rewrote it), and a
-lone CR ended no line, so a `#` comment ran on to the end of the file. The
+it. Without the check, the `[]rune` conversion would turn each invalid byte
+into U+FFFD (a Latin-1 file would run with altered strings, and `fmt` would
+rewrite it), and a lone CR would end no line, so a `#` comment would run to the
+end of the file. The
 text of an interpolation slot is lexed again with `TokenizeAt`, which strips
 nothing: a BOM there is an unexpected character.
 
@@ -92,7 +93,7 @@ The only place whitespace is *retained* is inside string literals -
 `readString` reads byte-by-byte until the closing quote, so a literal
 space, tab, or raw newline between the quotes becomes part of
 the string value (in both the cooked `"..."` and the raw `'...'` form).
-In a raw single-quoted literal a backslash is just a byte, so `'\n'` is the
+In a raw single-quoted literal a backslash is an ordinary byte, so `'\n'` is the
 two-character string `\n`, and a multi-line block needs no escapes at all; `fmt`
 re-emits every literal in its original delimiter and spelling (via `Token.Raw`).
 

@@ -82,8 +82,10 @@ a value longer than 4096 bytes is cut with a note.
 | --- | --- |
 | A statement (`$x = 1`) | No assignment from the debugger. |
 | A call of a user or module function, or of a `func` value | It can write globals or do I/O. |
-| A library call outside `binary`, `convert`, `crc`, `decimal`, `encoding`, `hash`, `json`, `lists`, `maps`, `math`, `path`, `regex`, `stats`, `strings`, `toml`, `yaml` | Those compute from their arguments; the rest (`io`, `fs`, `channel`, `task`, ...) act. |
-| `lists.map` and the other callback builtins, `math.rand*` | They run user code, or advance the random generator. |
+| A library call outside `binary`, `convert`, `crc`, `decimal`, `encoding`, `hash`, `json`, `lists`, `maps`, `math`, `path`, `regex`, `stats`, `strings`, `toml`, `yaml` | Those compute from their arguments; the rest (`io`, `fs`, `channel`, `task`, ...) act. Within these libraries `print` calls only the functions on its list, so a new one is refused until it is added. |
+| `hash.stream`, `update`, `finalize`, `discard`, and the same in `crc` | They create or change a stream handle. |
+| `math.rand`, `randInt`, `randSeed`, `lists.shuffle`, `stats.normalSample` | They advance or reseed the shared random source. |
+| `lists.map` and the other callback builtins | They run user code. |
 | `spawn` | It starts a task. |
 | A moved variable (below) | Its value is no longer its own. |
 

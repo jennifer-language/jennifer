@@ -20,10 +20,10 @@ Rejected in favor of `defer` (which shipped) because:
   into pyramids and separates open (top) from close (bottom).
 - **It fits the language.** With value semantics and handle-into-registry
   resources, `defer`'s "capture args now, run the call at block exit" needs no
-  closures (which Jennifer lacks); the model falls out of value semantics.
+  closures (which Jennifer lacks).
 - **One-obvious-way.** Shipping both `finally` and `defer` would be two
-  constructs for one job. Student familiarity is `finally`'s only real edge, and
-  `defer` is trivially teachable ("cleanup that runs when the block exits").
+  constructs for one job. Familiarity is `finally`'s only real edge, and
+  `defer` is easy to teach ("cleanup that runs when the block exits").
 
 See [M20.7](../milestones.md) for the `defer` design.
 
@@ -43,15 +43,17 @@ Rejected because:
   "assignment and argument passing copy; no aliasing" rules out everywhere else in
   the language.
 - **It invalidates optimizations documented as safe *because* there are no such
-  captures.** The `sync.Pool` frame recycling (implementation-note 14), the
-  read-only-parameter borrow analysis (implementation-note 24), and the `spawn`
+  captures.** The `sync.Pool` frame recycling
+  ([function call frames](interpreter.md#function-call-frames)), the
+  read-only-parameter borrow analysis
+  ([value semantics](interpreter.md#value-semantics)), and the `spawn`
   deep-copy capture all rest on the invariant "no value, no library, no AST node
   can capture an env pointer past its lifetime." Reference-capture reintroduces
   exactly that pointer, so a pooled / borrowed / snapshotted frame could be mutated
   through a surviving closure.
 - **Value-capture already covers the real need** - inline lambdas and currying -
   without the aliasing. The only thing lost is live mutable capture, which in a
-  value-semantic language reads as spooky-action-at-a-distance more than a feature.
+  value-semantic language reads as action at a distance more than a feature.
 
 The **snapshot surprise** value-capture carries (a captured variable is frozen at
 creation, so a later outer mutation is invisible inside the closure) is the
@@ -149,7 +151,7 @@ Rejected because:
 - **Nesting is the footgun.** `a ? b : c ? d : e ? f : g` is
   parseable but unreadable. Once shipped, the ternary will end up
   in code like this and there's no way to take it back. Rejecting
-  upfront saves us the migration.
+  it up front avoids the migration.
 - **Verbose form has search/step affordances.** A multi-line
   `if`/`else` is grep-friendly, debuggable, and editable line by
   line. The condensed expression form is none of these. For one
@@ -168,9 +170,8 @@ expression-position conditionals ever become needed -
 it extends an existing construct rather than introducing a new
 operator - but it's a much larger change (blocks have to evaluate
 to their last expression; type-checking gets harder; `if` without
-`else` and `if` containing `return`/`exit` need defined semantics).
-We don't owe ourselves that complexity for "save one line of
-source" ergonomics.
+`else` and `if` containing `return`/`exit` need defined semantics),
+too much for "save one line of source" ergonomics.
 
 ## Range literal syntax (`[1..9]`)
 
@@ -192,7 +193,7 @@ Rejected because:
   and ternary. Stance #1 has rejected every previous instance.
 - **Hides materialization cost (stance #2).** `[1..big_number]`
   silently allocates a million-element list. The explicit
-  `for (def i init 1; $i <= n; ...)` loop iterates without
+  `for (def i as int init 1; $i <= $n; ...)` loop iterates without
   materializing, and the cost shows up at the call site instead
   of being buried in a two-character `..` operator. A library
   function call (`lists.range(...)`) makes the allocation
@@ -201,7 +202,7 @@ Rejected because:
   operator that works in exactly one context before; every other
   operator (`+ - * / // % & | ^ ~ << >> < > <= >= == and or not`)
   works across multiple types or contexts. `..` only does
-  integer ranges. Once it ships we'd have to defend "why doesn't
+  integer ranges. Once shipped, it invites "why doesn't
   `[1.0..9.0]` work? why not `["a".."z"]`?" - each extension
   another design discussion.
 - **Pattern set elsewhere.** Jennifer ships `lists.head` /
@@ -254,7 +255,7 @@ Rejected for the modifier system because:
   becomes a candidate modifier and the format-string spec swallows the
   rest of the standard library.
 - **Parallel API to the libraries.** `%s|case=upper` is already
-  `strings.upper($s)`. Two ways to do the same thing breaks Jennifer's "one
+  `strings.upper($s)`. Two ways to do the same thing break Jennifer's "one
   way per thing" stance and means every future string helper has to
   decide whether to ship as a function, a modifier, or both.
 - **Domain leakage.** `null=sql` picks one application domain to bake
@@ -290,8 +291,8 @@ cost was small (five test strings in this repo).
 ## Verbatim print builtin (`io.print` / `io.println`)
 
 Considered: a plain `io.print(s)` / `io.println(s)` that writes a
-string with no format interpretation - the safe primitive for "just
-emit this string," since a dynamic value passed as `io.printf(s)`
+string with no format interpretation - the safe primitive for "emit
+this string verbatim," since a dynamic value passed as `io.printf(s)`
 misparses any `%` it contains (a generated password, user input, or
 file bytes containing `%c` reads as an unknown verb, `%s` as a missing
 argument).
@@ -686,7 +687,7 @@ Rejected because:
 
 - **It is a language-wide type-system opt-out.** An `any` value is usable
   at every expression site - operators dispatch on the runtime kind, so
-  `def x as any init 5; def y as any init 3; $x + $y;` just works. A
+  `def x as any init 5; def y as any init 3; $x + $y;` would work. A
   beginner can declare everything `any` and sail past the type system
   entirely; the strict, teachable identity ("you always declare what you
   store") is gutted to serve one library's need.
@@ -849,8 +850,7 @@ Rejected because:
   exists to prevent.
 
 The chosen rule: a hot `.j` routine that needs Go goes to a **topic library** as
-a general primitive (`binary` for `concat` / `slice` / `find` / `readAll`,
-`encoding` for codecs); a module whose *core* is inherently Go work is **promoted
+a general primitive (`binary.concat` / `indexOf`, `encoding` for codecs); a module whose *core* is inherently Go work is **promoted
 to a Go library** (the `json` / `toml` / `xml` / `yaml` precedent - "a char
 parser belongs in Go"); a module-specific, irreducible, *measured* hot
 path folds into the nearest topic library or ships as a build-tag-split helper
@@ -878,9 +878,10 @@ Rejected in favor of **structs** - which the language already has - because:
   raises errors with `throw` and handles them with `try` / `catch`, so errors are
   never returned - that removes the biggest use case and leaves only small
   anonymous tuples (divmod, min / max), exactly what a two-field struct expresses.
-- **It is not free plumbing, and the cost is Jennifer-specific.** Functions declare
-  no return type or arity (a body may `return $a, $b;` on one path and
-  `return $c;` on another), so return arity would become a *runtime* contract: a
+- **It is not free plumbing, and the cost is Jennifer-specific.** A function's
+  return type is optional and names one type, so nothing declares a return
+  arity (a body may `return $a, $b;` on one path and `return $c;` on another),
+  and return arity would become a *runtime* contract: a
   call site would newly have to care how many values came back, and a
   single-vs-multi mismatch would be a positioned runtime error. Keeping the
   tagged-union `Value` model clean would also force a statement-position-only
@@ -892,7 +893,7 @@ The chosen solution: **return a struct.**
 
 ```jennifer
 def struct DivMod { quotient as int, remainder as int };
-func divmod(a as int, b as int) {
+func divmod(a as int, b as int) as DivMod {
     return DivMod{ quotient: $a // $b, remainder: $a % $b };
 }
 def d as DivMod init divmod(17, 5);   # $d.quotient == 3, $d.remainder == 2

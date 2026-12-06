@@ -683,23 +683,14 @@ A grab-bag, loosely grouped and recorded when it comes up.
   a state machine with variant / ambiguity edge cases, a whole piece apiece;
   and `UTF-7` (mail transport; `quoted-printable` already ships as a general
   codec).
-- **`time`: IANA / DST zones.** Real zone names (`Europe/Berlin`) with
-  historically-correct daylight-saving resolution, added to the `time`
-  **system library** - not a hand-maintained `.j` data map. A `.j` map is
-  the wrong shape: abbreviations (`CST` is US Central *and* China Standard
-  *and* Cuba Standard) don't identify a zone, and the real model is
-  offset-per-(zone, instant) over a transition history that ships several
-  updates a year. Back it with Go's `time.LoadLocation` + the embeddable
-  `time/tzdata` (or the host's `/usr/share/zoneinfo`), so the database is
-  the toolchain's problem and resolution is correct at any instant.
-  Standard-`jennifer` only: TinyGo's `time` can't load zones, so
-  `jennifer-tiny` stays fixed-offset (a build-tag split like `net`). Level 1
-  first - an offset-at-instant resolver (`time.offsetAt(name, $t)` /
-  `time.zoneFor(name, $t) -> time.Zone`) that leaves the
-  `time.Time {nanos, offset}` model untouched (the snapshot is fixed, so
-  DST-crossing arithmetic must re-resolve); Level 2 - a zone-carrying
-  `time.Time` with DST-correct arithmetic - is a larger, optional follow-up
-  needing a Go-backed zone handle.
+- **`time`: a zone-carrying `time.Time`.** IANA zones ship (M30.48): a name
+  resolves to its offset at one instant (`time.inZone($t, "Europe/Vienna")`,
+  `time.parseIn`), and a `time.Time` keeps that offset, so `time.add` across
+  a daylight-saving change moves the instant, not the wall clock. A `Time`
+  that carries its zone and re-resolves the offset after arithmetic
+  (`add 1 day` = the same wall time tomorrow) would need a Go-backed zone
+  handle in the value and a new RFC 3339 story; wall-clock stepping through
+  `parseIn` covers the calendar cases until a program needs more.
 - **`label`: embed a bitmap image in the job.** Today `label.image` references
   an image already stored on the printer (by name). The heavier alternative is
   to embed the bitmap in the rendered job so a logo travels with the label and
@@ -741,8 +732,8 @@ A grab-bag, loosely grouped and recorded when it comes up.
   minimal embedded target would most want.
 - **FastCGI.** A `fcgi` library beside `httpd`, so Jennifer can host CGI /
   FastCGI workloads end to end.
-- **gRPC (HTTP/2).** Protobuf itself is planned (the M30.14 wire library and
-  the M27.7 `protobuf` deck in [decks.md](decks.md)); gRPC is not, because it runs over HTTP/2:
+- **gRPC (HTTP/2).** Protobuf itself is planned (the M30.14 wire library, and
+  a `protobuf` deck in Deckyard's [deck ideas](https://github.com/deckyard/.github/blob/main/IDEAS.md)); gRPC is not, because it runs over HTTP/2:
   binary framing, HPACK header compression, per-stream flow control and
   trailers carrying the status, none of which `http` (HTTP/1.1) has. That is
   a core transport of its own, weeks of work and a large test surface, and
@@ -759,11 +750,17 @@ A grab-bag, loosely grouped and recorded when it comes up.
   library (`M20.4`). Gated on the CLDR-data binary-size question (likely an
   optional library after the WASM runtime, so locale tables aren't baked into
   every build).
+- **A return type for `args.dispatch`.** `dispatch` passes on whatever the
+  chosen handler returns (an exit code, a struct, a string), so it declares no
+  return type and its lint note L118 is suppressed; the caller's `def` checks
+  the result. With generic functions (`DRAFT#33`) and `func` signatures it
+  becomes `dispatch[T](r, handlers as map of string to func(Result) as T) as
+  T`, and a handler returning the wrong type is caught where it is passed. Not
+  an `any` return (rejected); waits for `DRAFT#33`.
 
 ### Decks
 
-Deck ideas that are not planned yet are in [decks.md](decks.md) ("Ideas"),
-next to the deck roadmap (M27).
+Ideas for decks are collected in Deckyard's [IDEAS.md](https://github.com/deckyard/.github/blob/main/IDEAS.md).
 
 ### Runtime and tooling
 

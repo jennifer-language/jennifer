@@ -66,9 +66,9 @@ algorithm needs (Punycode digits, a `\x01` control byte, an escape).
   combining marks (`e` + U+0301 = `é`), an NFD-decomposed accent, an emoji ZWJ
   sequence (`👨‍👩‍👧`). Each of those code points round-trips individually, but
   `toCodepoint` takes **exactly one** code point, so it rejects a multi-rune
-  cluster the same way it rejects `"ab"`. `len`, `strings.chars`, and
-  slicing (`$s[a..b]`) are all **rune-indexed** too (see
-  [strings.md](strings.md)); Jennifer has no grapheme-cluster API. The tell:
+  cluster the same way it rejects `"ab"`. `len`, `strings.chars` and
+  slicing (`$s[a..b]`) are **rune-indexed** too; `strings.graphemes` splits a
+  string into clusters (see [strings.md](strings.md)). The tell:
   precomposed `é` (U+00E9) is `len` 1 and `toCodepoint` gives 233; decomposed
   `é` (`e` + U+0301) is `len` 2 and `toCodepoint` errors.
 
@@ -116,9 +116,9 @@ into a bool, state the criterion.
 
 ## Notes on the verb naming
 
-The convert library's four conversion callees are named `toInt`,
-`toFloat`, `toString`, `toBool` (not `int` / `float` / `string` /
-`bool`) so they don't collide with the type keywords, which the parser
+The four conversions are named `toInt`, `toFloat`, `toString` and `toBool`
+(not `int` / `float` / `string` / `bool`) so they don't collide with the type
+keywords, which the parser
 reserves for declarations (`def x as int ...`). `typeOf` is a normal
 identifier, not a type keyword.
 
@@ -127,13 +127,12 @@ at the `convert.to*` form.
 
 ## Objects: `typeOf` vs `objectType`
 
-Some libraries hand back an **opaque object**: a value that carries data
-but exposes it only through that library's own accessors, not through
-operators or `[index]` / `.field`, such as
-[`json.Value`](json.md) (from `json.decode`). For any such value
-`convert.typeOf` returns the generic `"object"`, and `convert.objectType`
-returns the specific registered name so you can tell one object family
-from another:
+Some libraries return an **opaque object**: a value whose data is reachable
+only through that library's accessors, not through operators or `[index]` /
+`.field`, such as [`json.Value`](json.md) (from `json.decode`). For any such
+value `convert.typeOf` returns the generic `"object"`, and
+`convert.objectType` the registered name that tells one object family from
+another:
 
 ```jennifer
 def doc as json.Value init json.decode("\{\}");

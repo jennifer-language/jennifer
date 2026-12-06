@@ -74,12 +74,13 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
   token and `nbf` (not-before) rejects one that is not yet valid, both against
   the current time. `NumericDate` claims are Unix seconds, an integer or a
   fractional number (`1700000000.5`); any other type is malformed.
-- **Clock skew is a `leeway`.** `jwt.verifyLeeway($alg, $token, $key, $leeway)` widens each time
-  check by `leeway` seconds: a token is accepted while `now < exp + leeway` and
-  `now >= nbf - leeway`. `jwt.verify` is `verifyLeeway(..., 0)`; use a small leeway (30-60s is typical) only where
+- **Clock skew is a `leeway`.** `jwt.verifyLeeway($alg, $token, $key, $leeway)`
+  widens each time check by `leeway` seconds: a token is accepted while
+  `now < exp + leeway` and `now >= nbf - leeway`. `jwt.verify` is
+  `verifyLeeway(..., 0)`; use a small leeway (30-60 s is typical) only where
   clock drift is real. `leeway` must be 0..86400 (one day); anything else is an
-  `Error` of kind `"value"`. The `...With` verifiers
-  take it from `jwt.Policy.leeway`.
+  `Error` of kind `"value"`. The `...With` verifiers take it from
+  `jwt.Policy.leeway`.
 - **HMAC comparison is constant-time** (`hash.equal`): a wrong MAC leaks
   nothing through timing.
 - **Segments must be canonical base64url.** A segment with stray `=` padding or
@@ -88,8 +89,10 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
   anything keyed on the token string (replay caches, denylists). Such spellings
   are rejected as malformed, matching strict JWS implementations.
 - **Every rejection is an `Error` of kind `"value"`**, whatever the cause - a
-  bad signature, an expired token, a malformed segment, a member of the wrong
-  type - so one `catch` that answers `401` covers them all.
+  bad signature, an expired token, a malformed segment (not base64url, not
+  UTF-8, not JSON), a member of the wrong type - so one `catch` that answers
+  `401` covers them all. Only a size cap keeps its generic kind `"limit"` (a
+  segment nested deeper than `json`'s limit).
 - **Issuer / audience are application policy.** `jwt.verify` checks the
   signature, algorithm, and time claims; it does not check `iss` or `aud`,
   because the expected values are the application's, not the library's. Use
@@ -132,9 +135,9 @@ def token as string init jwt.sign("HS256", $claims, $secret);
 - **HS\***: a `bytes` secret at least as long as the hash - 32 bytes for
   `HS256`, 48 for `HS384`, 64 for `HS512`; shorter keys are refused. Use a
   random one (`crypto.randBytes(32)`), not a password.
-- **RS\* / PS\* / ES\***: a PEM key as `bytes`. Signing needs the private key (read it
-  with `fs.readSecretBytes`), verifying needs the public key (`fs.readBytes`). Standard PEM
-  encodings are accepted (RSA PKCS#1 or PKCS#8; EC SEC1 or PKCS#8; public keys in
+- **RS\* / PS\* / ES\***: a PEM key as `bytes`. Signing needs the private key
+  (read it with `fs.readSecretBytes`), verifying needs the public key
+  (`fs.readBytes`). Standard PEM encodings are accepted (RSA PKCS#1 or PKCS#8; EC SEC1 or PKCS#8; public keys in
   PKIX / `-----BEGIN PUBLIC KEY-----`). An EC key must be on the curve of the
   algorithm (P-256 for ES256, P-384 for ES384, P-521 for ES512, RFC 7518 3.4),
   when signing and when verifying: `crypto` takes the curve from the key, so a

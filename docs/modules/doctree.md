@@ -55,8 +55,8 @@ Saving and loading (see [The JSON form](#the-json-form)):
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `doctree.toJson(doc)` | `string` | The tree as one line of JSON. Refuses a tree `fromJson` would refuse. |
-| `doctree.fromJson(s)` | `Node` | The tree back, checked strictly. |
+| `doctree.toJson(doc)` | `json.Value` | The tree as JSON (`json.encode` gives one line of text). Refuses a tree `fromJson` would refuse. |
+| `doctree.fromJson(v as json.Value)` | `Node` | The tree back, checked strictly. Decode text with `json.decode` first. |
 
 ## The `Node`
 
@@ -449,19 +449,21 @@ keep every script whatever font the page uses.
 
 ## The JSON form
 
-`toJson` writes a tree as JSON, keeping every field. Markdown is no substitute:
-a transformed or hand-built tree's attributes, `page_break` nodes, cell spans
-and list numbering do not survive a trip through it. `fromJson` reads the JSON
-back to an equal tree (`==`). Neither touches the filesystem:
+`toJson` turns a tree into a `json.Value`, keeping every field. Markdown is no
+substitute: a transformed or hand-built tree's attributes, `page_break` nodes,
+cell spans and list numbering do not survive a trip through it. `fromJson`
+reads the value back to an equal tree (`==`). Text is `json.encode` /
+`json.decode`'s; neither call touches the filesystem:
 
 ```jennifer
 use fs;
+use json;
 import "markdown.j" as markdown;
 import "doctree.j" as doctree;
 
 def doc as doctree.Node init markdown.parse("# Title\n\nText.\n");
-fs.writeString("doc.json", doctree.toJson($doc));
-def back as doctree.Node init doctree.fromJson(fs.readString("doc.json"));
+fs.writeString("doc.json", json.encode(doctree.toJson($doc)));
+def back as doctree.Node init doctree.fromJson(json.decode(fs.readString("doc.json")));
 ```
 
 The form is an object with the format version and the root node:
@@ -471,16 +473,16 @@ The form is an object with the format version and the root node:
 ```
 
 A node is an object with its `kind` and the `Node` fields it sets, under the
-field names. `toJson` leaves out a field at its zero value, sorts `attrs` keys
-and writes no whitespace, so the same tree is always the same text.
+field names. `toJson` leaves out a field at its zero value and sorts `attrs`
+keys, so `json.encode` of the same tree is always the same text.
 
-`fromJson` is strict. A file that breaks a rule is a kind `"doctree"` error
+`fromJson` is strict. A value that breaks a rule is a kind `"doctree"` error
 whose message names the node by its JSON Pointer
 (`doctree JSON: /root/children/3: a "list" node cannot hold a "paragraph"`):
 
 | Rule | Detail |
 | ---- | ------ |
-| Format | an object of `doctree` (the version, `1`) and `root`, nothing else; malformed JSON is kind `"doctree"` too |
+| Format | an object of `doctree` (the version, `1`) and `root`, nothing else; malformed text is `json.decode`'s error, kind `"json"` |
 | Members | only the `Node` field names, each of its JSON type (`level` an integer, `ordered` a boolean, `attrs` an object of strings, `children` an array); `kind` required; a member at its zero value may be written or left out |
 | Kinds | the kinds [above](#the-node) and in [More kinds](#more-kinds); any other is refused |
 | Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the references hold none. `document`, `quote`, `admonition` and `topic` hold blocks only (ANSI and PDF lay them out block by block). `item`, `def_desc`, `cell`, footnotes, `container` and `legend` hold blocks and inline nodes |
@@ -489,13 +491,13 @@ whose message names the node by its JSON Pointer
 | Attributes | an `align` in `attrs` (any case) is `left`, `right`, `center` or `justify`; on the kind that reads it, `start` (`list`) and `headerRows` (`table`) are 1-9 digits, `enumtype` (`list`) is `1`, `a`, `A`, `i` or `I`, `colspan` / `rowspan` (`cell`) are 1-1000, `task` / `checked` (`item`) are `true` or `false` |
 | Size | at most 200 nodes deep and 500,000 nodes (kind `"limit"`), within `json.decode`'s own caps |
 
-`toJson` checks the tree by the same rules before writing, and refuses (kind
-`"limit"`) a tree whose JSON form passes a cap `json.decode` holds `fromJson`
+`toJson` checks the tree by the same rules before building, and refuses (kind
+`"limit"`) a tree whose JSON form passes a cap `json.decode` holds its text
 to: 2,097,152 values or 1000 levels of nesting on `jennifer`, 262,144 and 64
 on `jennifer-tiny`. A node takes two values (its object and `kind`) plus one
 per field it writes, one for `attrs` plus one per attribute, one for
-`children`; it sits two levels below its parent. So what `toJson` writes
-always reads back on the same binary (on `jennifer-tiny` a tree nests at most
+`children`; it sits two levels below its parent. So `toJson`'s value, as text,
+always decodes and reads back on the same binary (on `jennifer-tiny` a tree nests at most
 32 nodes), and a hand-built tree that breaks the rules is refused when it is
 written rather than when it is read.
 

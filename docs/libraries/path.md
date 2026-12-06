@@ -18,7 +18,7 @@ hardcoding `"/"` and they stay portable; the separator itself is
 | `path.dir(p)`            | string           | Everything but the last element, cleaned. `"c.txt"` -> `"."`.                           |
 | `path.ext(p)`            | string           | The extension including the leading dot (`".txt"`), or `""` when there is none.         |
 | `path.stem(p)`           | string           | The base name without its extension (`"/a/c.txt"` -> `"c"`).                            |
-| `path.join(a, b, ...)`   | string           | Join any number (>= 1) of elements with the separator and clean the result; empty elements are dropped. |
+| `path.join(a, b, ...)`   | string           | Join one or more elements with the separator and clean the result; empty elements are dropped (all empty gives `""`). |
 | `path.clean(p)`          | string           | The shortest path equivalent to `p` (collapses `.`, `..`, and repeated separators). `""` -> `"."`. |
 | `path.isAbs(p)`          | bool             | Whether `p` is absolute.                                                                |
 | `path.split(p)`          | list of string   | `[dir, file]`, where `dir` keeps its trailing separator so `dir + file == p`.           |
@@ -62,8 +62,8 @@ fs.writeBytes($dest, $data);
 
 ## TinyGo
 
-The manipulation subset does no I/O, so `path` is TinyGo-clean and ships in
-**both** binaries (unlike `fs` / `net`, which need a build-tag split).
+`path` does no I/O, so it is TinyGo-clean and ships in **both** binaries
+(`fs` and `net` need a build-tag split).
 
 ## Academy talks
 

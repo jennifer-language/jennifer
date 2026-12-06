@@ -37,8 +37,7 @@ def struct regex.Match {
 ```
 
 `start` and `end` are **rune indices**, consistent with
-slicing (`$s[a..b]`) and `strings.indexOf`. Multi-byte characters advance
-the count by one per rune, not per byte.
+slicing (`$s[a..b]`) and `strings.indexOf`.
 
 ### No-match sentinel
 
@@ -78,8 +77,7 @@ if ($m.start >= 0) {
 ### Extract with named groups
 
 Named groups are addressed by name in `groupsNamed` and also
-appear in positional `groups` (same order as they appear in
-the pattern):
+appear in positional `groups`, in pattern order:
 
 ```jennifer
 use regex;
@@ -93,8 +91,8 @@ if ($m.start >= 0) {
 }
 ```
 
-`maps.has($m.groupsNamed, "some_name")` returns whether a
-named group is present without erroring on missing keys.
+`maps.has($m.groupsNamed, "some_name")` tests for a named group without
+the missing-key error.
 
 ### Iterate every match
 
@@ -132,9 +130,8 @@ def parts as list of string init regex.split('\s+', "one   two  three");
 
 ### Escape a literal
 
-`regex.escape` returns a pattern that matches its input
-verbatim, for building patterns from user input or literals
-containing metacharacters:
+`regex.escape` returns a pattern that matches its input verbatim, for
+building patterns from user input or literals containing metacharacters:
 
 ```jennifer
 def userInput as string init "1+2=(3)";
@@ -147,9 +144,8 @@ if (regex.matches($pat, "x = 1+2=(3)")) {
 
 ## Syntax
 
-Jennifer uses **RE2 syntax** exactly as Go's `regexp` package
-does; full reference: <https://github.com/google/re2/wiki/Syntax>.
-The most-used pieces:
+**RE2 syntax**, as Go's `regexp` package implements it; full reference:
+<https://github.com/google/re2/wiki/Syntax>. The most-used pieces:
 
 | Pattern         | Meaning                                                       |
 | --------------- | ------------------------------------------------------------- |
@@ -221,7 +217,7 @@ the match in a `spawn` that can be abandoned.
 ## What's left out
 
 - **`regex.compile` + `regex.Pattern` handle.** The implicit
-  LRU cache handles the common case.
+  LRU cache covers the common case.
 - **Non-string operations** (regex over `bytes`).
 - **Streaming iterator** (`for (def m in regex.iter(pat, s))`).
 - **Global-flag arguments.** Case-insensitive as a boolean
@@ -233,10 +229,10 @@ the match in a `spawn` that can be abandoned.
 
 ## See also
 
-- [`strings`](strings.md) - non-regex string helpers
+- [`strings`](strings.md): non-regex string helpers
   (`contains`, `split`, `indexOf`).
-- [`convert`](convert.md) - `toString` for building patterns
+- [`convert`](convert.md): `toString` for building patterns
   from mixed values.
-- [../milestones.md](../milestones.md) - design spec.
-- <https://github.com/google/re2/wiki/Syntax> - full RE2
+- [../milestones.md](../milestones.md): design spec.
+- <https://github.com/google/re2/wiki/Syntax>: full RE2
   syntax reference.

@@ -1,7 +1,8 @@
 # `maps` - map manipulation
 
 Enable with `use maps;`; every function is called as `maps.NAME(...)`.
-Each function **returns a new map (or list)** and never mutates the input:
+No function mutates its input; `keys`, `values`, `delete`, `without`,
+`merge` and `intersect` return a new list or map:
 
 ```jennifer
 use io;
@@ -22,14 +23,14 @@ def withDave as map of string to int init maps.merge($scores, {"dave": 75});
 | `maps.keys(m)`          | `list of <key type>`   | The map's keys, in insertion order.                                         |
 | `maps.values(m)`        | `list of <value type>` | The map's values, in insertion order.                                       |
 | `maps.has(m, key)`      | bool                   | Key membership test. The non-erroring companion to `$m[key]`.               |
-| `maps.delete(m, key)`   | map                    | New map without `key`. Missing key is an error - see below.                 |
+| `maps.delete(m, key)`   | map                    | New map without `key`. A missing key is an error (see below).               |
 | `maps.without(m, keys)` | map                    | New map without every key in the list `keys`, one copy. Missing key errors. |
 | `maps.merge(a, b)`      | map                    | New map: `a`'s entries with `b`'s layered on top (`b` wins on collision).   |
+| `maps.intersect(a, b)`  | map                    | New map of `a`'s entries whose key is also in `b`, with `a`'s values, in `a`'s order. |
 
 ### `maps.has`
 
-Reports whether the map contains the key. Check before an indexed read
-to avoid the missing-key runtime error:
+Check before an indexed read to avoid the missing-key runtime error:
 
 ```jennifer
 def m as map of string to int init {"a": 1};
@@ -66,12 +67,43 @@ appended in `b`'s insertion order. So merging
 `{"x": 1, "y": 2}` with `{"y": 99, "z": 3}` yields
 `{"x": 1, "y": 99, "z": 3}`, as Python's `{**a, **b}` does.
 
+### Sets
+
+A `map of K to bool` is a set: lookups are O(1), the keys keep their
+insertion order, and it is copied like any value. The operations:
+
+| Set operation | Call |
+| --- | --- |
+| member | `maps.has($s, x)` |
+| add / remove | `$s[x] = true;` / `$s = maps.delete($s, x);` |
+| union | `maps.merge(a, b)` |
+| intersection | `maps.intersect(a, b)` |
+| difference (in `a`, not in `b`) | `maps.without(a, maps.keys(maps.intersect(a, b)))` |
+| elements | `maps.keys($s)` |
+| from a list | `lists.unique(xs)` for the elements in order; for a set, `$s[x] = true;` per element |
+
+`maps.without` refuses a key the map does not hold, so a difference takes
+the keys of the intersection, not all of `b`'s.
+
+```jennifer
+use io;
+use maps;
+
+def a as map of string to bool init {"apple": true, "fig": true, "pear": true};
+def b as map of string to bool init {"fig": true, "kiwi": true, "pear": true};
+def both as map of string to bool init maps.intersect($a, $b); # fig, pear
+def onlyA as map of string to bool init maps.without($a, maps.keys($both)); # apple
+io.printf("%v %v\n", maps.keys($both), maps.keys($onlyA));
+```
+
 ### Value semantics
 
-The library never modifies its inputs: `maps.delete`, `maps.without` and
-`maps.merge` return a new, independent map and leave the sources intact.
-Each copies the whole map, so deleting k keys one call at a time is
-O(n·k); `maps.without($m, $keys)` removes them with one copy.
+The library never modifies its inputs: `maps.delete`, `maps.without`,
+`maps.merge` and `maps.intersect` return a new, independent map and leave the sources intact.
+Each copies the whole map, except `$m = maps.delete($m, k)`, which removes
+the entry from `$m` itself
+([in-place updates](../user-guide/performance.md#in-place-updates)).
+To delete many keys, `maps.without($m, $keys)` is one pass.
 
 See also: [lists.md](lists.md), [index.md](index.md). `len(m)` is a
 language built-in (no import needed).

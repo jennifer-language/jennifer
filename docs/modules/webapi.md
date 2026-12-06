@@ -1,7 +1,7 @@
 # `webapi` - a JSON-API conventions layer over `web`
 
-`webapi` sits on top of the bundled [`web`](web.md) module and supplies the
-pieces every JSON API otherwise re-implements by hand: a uniform error envelope,
+Import with `import "webapi.j" as webapi;`. A layer over the bundled
+[`web`](web.md) module with the pieces every JSON API otherwise re-implements: a uniform error envelope,
 request validation (reusing [`validate`](validate.md)), versioned route mounting,
 pluggable bearer auth and rate limiting, content negotiation, and pagination.
 `web` stays the HTTP framework; `webapi` carries the JSON-API opinions, so an
@@ -142,7 +142,8 @@ func countHit(key as string, limit as int) -> ratelimit.Result
 ## Rate limiting
 
 A route with `Spec.rateLimit > 0` calls the limiter with a key and the route's
-limit, for every request of the route (also those the guard then rejects). The
+limit, for every request of the route (also those the guard then rejects).
+Without a `limiter`, `rateLimit` has no effect. The
 limiter returns a [`ratelimit.Result`](ratelimit.md); when it is not `allowed`, the guard answers `429` with `Retry-After` set from its `retryAfter`.
 The usual limiter is `ratelimit.check` over a limiter built for the route's
 limit:
@@ -187,7 +188,8 @@ $api = webapi.limitKey($api, clientKey);
 ```
 
 The `Spec` evaluation itself is a **pure** function you can test without a
-server: `webapi.evaluate(spec, identity, data) -> Decision`.
+server: `webapi.evaluate(spec, identity, data) -> Decision{proceed, status,
+message, failures}`.
 
 ## Error envelopes
 
@@ -275,11 +277,14 @@ registered, so the advertised surface cannot drift from the routes that exist.
 ## Deprecated versions
 
 ```jennifer
+$api = webapi.mount($api, 1, "/v1");
 $api = webapi.deprecatedSince($api, 1, "2026-01-01");
 $api = webapi.deprecate($api, 1, "2027-06-30");
 ```
 
-Every response of a route served under a mount of that version then carries
+Both mark the mounts of the version that exist when they are called, so call
+them after `mount` / `alias`; a version with no mount yet throws `"webapi"`. Every response of a route served under a mount of
+that version (the bare-root alias included) then carries
 
 ```text
 Deprecation: @1767225600

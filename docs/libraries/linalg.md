@@ -1,6 +1,6 @@
 # `linalg` - linear algebra
 
-The `linalg` library does linear algebra over Jennifer's own value types, as the
+Enable with `use linalg;`. Linear algebra over Jennifer's own value types, the
 companion to [`stats`](stats.md). **Vectors** are a `list of float` and
 **matrices** a `list of list of float`: value-semantic and interchangeable with
 the rest of the language, with no opaque handle to construct or unwrap. The
@@ -64,11 +64,10 @@ non-empty; anything else is a positioned error.
 
 ## Matrices are a plain nested list
 
-There is no dedicated matrix type: a matrix is exactly a `list of list of float`,
-built and read with the language's own list syntax and value semantics. You can
-pass it to `stats`, iterate it, and slice it, at the cost of the per-element
-boxing a Go-backed dense matrix would avoid, which is acceptable at the sizes a
-scripting language handles.
+There is no matrix type: a matrix is a `list of list of float`, built and read
+with list syntax and value semantics, so it can be passed to `stats`, iterated
+and sliced. The cost is per-element boxing that a Go-backed dense matrix would
+avoid, acceptable at the sizes a script handles.
 
 ## Strictness
 

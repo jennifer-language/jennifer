@@ -47,14 +47,19 @@ own.
 
 `args` is a `list of string` - it maps to Ruby-resque's *positional* arguments
 (`perform(a, b)`). A job enqueued elsewhere with a numeric or boolean arg still
-reserves cleanly (each arg is read back as its string form).
+reserves cleanly (each arg is read back as its string form). A malformed
+envelope (no `class` string or `args` list, or invalid JSON) is already popped
+when `reserve` / `reserveBlocking` reads it; they throw `Error{kind: "resque"}`
+with the start of the payload, so a worker can log it and continue. A server
+error reply is the `redis.RedisError` (kind `"redis"`, its `code` kept) on
+every call, the pipelined `enqueue` and `size` included.
 
 ## Producer and worker
 
 The **producer** is one call. The **worker** is your loop: `reserve`, then
-dispatch on the `class` string. A Jennifer module can't call a function by a name
-computed at runtime, so the module hands you the decoded `Job` and you branch -
-the same class lookup a Ruby worker does:
+dispatch on the `class` string. Jennifer can't call a function by a name
+computed at runtime, so the module returns the decoded `Job` and the worker
+branches on it, the same class lookup a Ruby worker does:
 
 ```jennifer
 use io;

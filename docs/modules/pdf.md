@@ -85,7 +85,7 @@ the colour for ops after it), `DrawOp.Image` (an image already registered with
 | `pdf.textBlockUnicode(pg, x, y, width, lf, size, leading, str, align)` | `Page` | flow wrapped, aligned text into a column (embedded font) |
 | `pdf.line(pg, fromX, fromY, toX, toY)` | `Page` | draw a stroked line |
 | `pdf.rect(pg, x, y, width, height, filled)` | `Page` | draw a rectangle (fill or stroke) |
-| `pdf.link(pg, x, y, width, height, uri)` | `Page` | a clickable link annotation (`/Link` + `/URI`); an invisible rect over drawn text makes it a hyperlink |
+| `pdf.link(pg, x, y, width, height, uri)` | `Page` | a clickable link annotation (`/Link` + `/URI`); an invisible rect over drawn text makes it a hyperlink; a non-ASCII URI is percent-encoded |
 | `pdf.color(pg, red, green, blue)` | `Page` | set fill + stroke colour for what follows (each 0-255, else `pdf` error; also for `DrawOp.Color`) |
 | `pdf.draw(pg, ops)` | `Page` | apply a `list of DrawOp` in order (batch form of the per-op draws; see below) |
 | `pdf.addPage(doc, pg)` | `Document` | append a page |
@@ -181,7 +181,8 @@ character maps through the font's cmap to a glyph, so any script the font covers
 renders. A **ToUnicode** map is written too, so the text stays selectable and
 copyable in a viewer. The whole font file is embedded (no glyph subsetting).
 `loadFont` accepts a TrueType (`glyf`) font; a CFF / OpenType-PostScript
-(`.otf`) font throws (`FontFile3` embedding is not supported).
+(`.otf`) font throws (`FontFile3` embedding is not supported), and so does a
+standard-14 name (`"Courier"`), which would share the page's font key.
 
 Every call that takes a `LoadedFont` hands the whole font (its bytes included)
 into the module. A layout engine that has already mapped and measured its text
@@ -222,7 +223,7 @@ Supported inputs:
 | Format | Handling |
 | ------ | -------- |
 | **JPEG** (baseline / progressive) | embedded as-is via `DCTDecode`; greyscale / RGB / CMYK (an Adobe CMYK file gets an inverting `/Decode`) |
-| **PNG** greyscale / RGB / palette (non-interlaced, no `tRNS`) | embedded directly - the raw `zlib` image data with a `FlateDecode` PNG predictor, so no pixel decode happens (1 / 2 / 4 / 8 / 16-bit) |
+| **PNG** greyscale / RGB / palette (non-interlaced, no `tRNS`) | embedded directly - the raw `zlib` image data with a `FlateDecode` PNG predictor, so no pixel decode happens (1 / 2 / 4 / 8 / 16-bit). The bit depth must be one the colour type allows, the image data must inflate to exactly the rows the size implies, and the size is held to `images.decode`'s pixel cap (`limit`) |
 | **PNG** with alpha (greyscale+alpha / RGBA, any depth), interlaced (Adam7) or with `tRNS` transparency; **GIF** (first frame) | decoded natively by the [`images`](../libraries/images.md) library and embedded as 8-bit RGB, plus an 8-bit greyscale **soft mask** (`/SMask`) when any pixel is translucent (a `tRNS` colour key or palette transparency included), so transparency renders. The decoder reads no more pixel data than the dimensions imply; a file past `images.decode`'s pixel cap (64 Mpx, 8 Mpx on `jennifer-tiny`) is a `limit` error |
 
 Headers are walked with bounds, so a crafted file cannot keep the parser busy:
@@ -236,7 +237,8 @@ other file - not a PNG, JPEG or GIF, or a malformed one - throws
 `Error{kind: "pdf"}` with a reason. An image larger than `images.decode`'s pixel
 cap throws `Error{kind: "limit"}` instead, like any reached cap, and the other
 generic kinds (`"timeout"`, `"closed"`, `"cancelled"`) pass through unchanged
-too. `addImage` the image before you `drawImage` it, so the `/name` resolves (the same rule as `addFont` / `textUnicode`).
+too. `addImage` the image before you `drawImage` it, so the `/name` resolves
+(the same rule as `addFont` / `textUnicode`).
 
 ### From an `images.Image`
 
@@ -300,8 +302,11 @@ $p = pdf.textBlock($p, 72, 720, 240, "Times-Roman", 11, 15, $body, "justify");
 | `"center"` | lines centred in the column |
 | `"justify"` | inter-word gaps padded so each line fills `width` exactly - **except** the last line of each paragraph, which stays left-aligned |
 
-`textBlockUnicode` is the same for an embedded font. The block does not clip or
-paginate; a column height is `len(wrapText(...)) * leading`, so you decide where
+A word wider than `width` is hard-folded with `foldLine`, as `wrapText` does, so
+the block draws exactly the lines `wrapText` returns. `textBlockUnicode` is the
+same for an embedded font, with the lines of `wrapTextUnicode` (which does not
+fold). The block does not clip or paginate; a column height is
+`len(wrapText(...)) * leading`, so you decide where
 it ends and when to start a new page. Measuring a Symbol / ZapfDingbats font, or a
 character outside WinAnsi, throws `Error{kind: "pdf"}`, and so does a width of 0
 or less passed to `wrapText`, `wrapTextUnicode`, `foldLine`, `textBlock` or
@@ -342,8 +347,9 @@ $doc = pdf.info($doc, "CreationDate", pdf.pdfDate(time.utc()));   # D:2026071416
 
 Metadata and bookmark titles are PDF *text strings*, read by the viewer rather
 than set in a font like page text, so they are not limited to what the
-standard-14 fonts can encode. An ASCII value is written as a plain literal; anything else goes out as UTF-16BE with a byte
-order mark, which every viewer reads and which covers every script. Nothing has
+standard-14 fonts can encode. An ASCII value is written as a plain literal;
+anything else goes out as UTF-16BE with a byte order mark, which every viewer
+reads and which covers every script. Nothing has
 to be transliterated, and no embedded font is involved.
 
 ## Bookmarks (outline)
@@ -390,8 +396,17 @@ carries alpha), an Info dictionary when any metadata is set, a cross-reference
 table with correct byte offsets, and the trailer. Object numbers are assigned
 dynamically, so any mix of pages, fonts, and images cross-references correctly.
 Write it with `fs.writeBytes`, return it from an `httpd` handler, or attach it
-via `mime`. It validates clean under `qpdf --check`. A PDF needs at least one page, so rendering
-a document without pages throws `Error{kind: "pdf"}`.
+via `mime`. It validates clean under `qpdf --check`. A PDF needs at least one
+page, so rendering a document without pages throws `Error{kind: "pdf"}`.
+
+`Page`, `LoadedFont` and `Image` are plain structs, so `render` checks again
+what it writes into a dictionary: a page font must be a standard-14 name, each
+embedded font and image name a letter then letters / digits and unique among
+its kind (an embedded font not named like a standard-14 font), and an image's
+`colorSpace`, `filter` and `decode` one that `loadImage` / `imageFrom` write.
+Anything else throws `Error{kind: "pdf"}`. A link's URI is written as 7-bit
+ASCII: each character outside printable ASCII (a space, `é`, `例`) becomes its
+percent-encoded UTF-8 bytes.
 
 **Byte-identical output.** The same document always renders to the **exact same
 bytes** - on either binary, run to run. `pdf` never stamps a `CreationDate` or
@@ -402,7 +417,9 @@ builds.
 ## Scope
 
 - **Text, lines, rectangles.** The standard-14 fonts, solid fills / strokes, and
-  RGB colour. No curves / paths beyond rectangles, no clipping, no transparency.
+  RGB colour. No curves / paths beyond rectangles, no clipping, and no
+  transparency for drawn shapes and text (an image's alpha is kept, see
+  [Images](#images)).
 - **Embedded TrueType fonts** (Type0 / CIDFontType2, Unicode + ToUnicode) via
   `loadFont` / `textUnicode`. No glyph subsetting (smaller files) and no CFF
   `.otf` embedding.

@@ -8,8 +8,7 @@ illegal). The checks live in `internal/lint`; the subcommand in
 output rendering.
 
 Each check has a stable ID, so suppression and configuration stay portable
-and greppable. The leading
-digit is the group: **L0nn** source errors (the file doesn't parse, or a
+and greppable. The leading digit is the group: **L0nn** source errors (the file doesn't parse, or a
 directive is malformed), **L1nn** correctness, **L2nn** complexity and
 style, **L3nn** API lifecycle.
 
@@ -36,11 +35,13 @@ style, **L3nn** API lifecycle.
 | `L115` | unknown-library             | warning  | a `use NAME;` naming a library the build does not install (`use strngs;`, `use core;`), with a "did you mean" hint for a near miss; skipped when no library list is supplied |
 | `L116` | literal-interpolation-slot  | warning  | a `{expr}` string slot whose whole expression is a literal (a string, raw string, number, `true` / `false` / `null`). Never needed, and nearly always a brace-quoting accident: `["{", "}"]` lexes as ONE cooked string whose slot holds `", "`, so the list has one element. The fix is a raw `'{'` or the escape `"\{"` |
 | `L117` | printf-format               | warning  | a string-literal `io.printf` / `sprintf` / `eprintf` format that printf would refuse when the line runs, parsed by printf's own parser: a malformed verb or modifier (`%-20s`, `%x`, `%d|prec=2`, `%d|base=3`, a repeated modifier, a dangling `%`), a verb count other than the value count, a value whose static type its verb does not take (`%d` of a string). A format that is not a literal is not checked |
+| `L118` | missing-return-type         | info     | an exported function that declares no return type (`func f(...) as T`, or `as null`): the public surface of a module or deck is typed first. Info, so a gate keeps passing while code is typed |
+| `L119` | return-tag                  | warning  | a function whose docblock `@return {type}` names another type than its declared return type (spelling compared with whitespace normalised) |
 | `L201` | function-too-long           | info     | function body over the statement threshold (default 60)              |
 | `L202` | nesting-too-deep            | info     | block nesting over the depth threshold (default 4)                 |
 | `L203` | line-too-long               | info     | a source line over the column limit (default 100); a comment line that cannot wrap (a Markdown table row, or overflow that is one URL / code span too long for a line of its own) is exempt |
 | `L204` | interpolation-slot-too-complex | info  | a call or other non-trivial expression inside a `{expr}` string slot |
-| `L205` | accumulator-parameter       | info     | a function that takes, mutates, and returns a `list` / `map` parameter, or grows a struct / `bytes` parameter with `[] =` and returns it (an O(n^2) copy-in / copy-out accumulator); or one that copies a parameter into a local (`def out as T init $p`), grows the local with `[] =`, and returns it (O(n^2) in a loop however it is called). The first shape is not reported when the file sees every call and none copies the value: the function is neither exported nor used as a func value, returns an owned value, and each call, recursive ones included, is `$v = f(..., $v, ...)` on a function local outside a `try` (the interpreter's move, `MoveArg`) or passes a literal of constants (`[]`). A struct whose field is only set (`$c.timeout = $ms`) is the builder idiom and is not flagged. |
+| `L205` | accumulator-parameter       | info     | a function that takes, mutates, and returns a `list` / `map` parameter, or grows a struct / `bytes` parameter with `[] =` and returns it (an O(n^2) copy-in / copy-out accumulator); or one that copies a parameter into a local (`def out as T init $p`), grows the local with `[] =`, and returns it. When that `def` is the parameter's last use, the local takes the value without a copy (M30.5) and the shape counts as the first; otherwise it copies on every call and is always reported. The first shape is not reported when the file sees every call and none copies the value: the function is neither exported nor used as a func value, returns an owned value, and each call, recursive ones included, is `$v = f(..., $v, ...)` on a function local outside a `try` (the interpreter's move, `MoveArg`) or passes a literal of constants (`[]`). A struct whose field is only set (`$c.timeout = $ms`) is the builder idiom and is not flagged. |
 | `L301` | deprecation                 | info     | a call to a deprecated builtin (the table in `internal/libsig`), to a module function whose docblock carries `@deprecated`, or a use of a deprecated field of a bundled module's struct (`http.Options.allowCrossOriginRedirect`), with what to use instead and the removing release; info until the removal, so gates keep passing while code migrates |
 | `L302` | removed-api                 | warning  | a call to a removed builtin (the table in `internal/libsig`, with what to use instead), an import of a module removed from the bundle that resolves to nothing (with the deck that replaced it), a call to a removed function of a bundled module, or a removed call shape: `io.printf` / `sprintf` / `eprintf` with one non-string value, `lists.range(a, b)`, `convert.toString(n, radix)`, and from 0.29.0 the trailing timeouts of `net`, the positional `fs.watch` interval and `os.spawn` options map, positional caps of `compress.unpack` / `images.decode`, the two-argument `xml.decode`, a literal `"tgz"` / `"rsa-sha*"` / `sql` driver alias, a `string` password, the pin-only `gpio` calls, chained `ml` hyper-parameters, `convert.toInt` on a float. The unknown-member (L114), arity (L109) and argument-type (L110) checks leave these calls to it |
 | `L303` | invalid-requirement-header  | warning  | a malformed / duplicate / unknown `# pragma-jennifer-*` directive    |
@@ -61,7 +62,7 @@ checks that match node shapes (L102/L103/L105/L106/L107/L108/L109/L112/L113/L114
 L114 also walk declared types, which the node walker does not visit, to catch a
 namespace used only in a type annotation), and a
 scope-aware traversal (`scope.go`) mirroring the resolver's frame model
-for the checks that need binding visibility (L101/L104/L110/L111/L117). Both descend
+for the checks that need binding visibility or static types (L101/L104/L110/L111/L117/L301/L302). Both descend
 into `SpawnExpr.Body`: a read inside a spawn still marks an outer local
 used, but a *declaration* inside a spawn is left unreported. The checks in `internal/lint` run on the parsed AST
 and track their own bindings and declared types; they do not read the
@@ -72,8 +73,8 @@ rather than a clean lint. L202 and L205 walk statements with their own
 small recursions (nesting depth, accumulator scan) instead of either
 traversal.
 
-**Format-honest errors.** A lex / preprocess / parse failure is not a
-stderr bail-out: `lintComputeDiags` turns it into an `L0nn` source
+**Format-honest errors.** A lex / preprocess / parse failure does not bail
+out to stderr: `lintComputeDiags` turns it into an `L0nn` source
 finding that renders in whatever `--format` was asked for, so a
 `--format=json` pipeline always receives valid output saying why the file
 couldn't be checked. `stripPositionPrefix` peels the `FILE:LINE:COL:`
@@ -87,7 +88,7 @@ the same splice `jennifer test` applies (`overlayBaseFor` /
 `lintComputeDiags` runs (`parser.Resolve`: undefined names, shadowing,
 enum-match binding and exhaustiveness) sees the module's private consts /
 structs / enums / functions. Without it the resolver reports false positives
-the test run never hits: e.g. a `when Variant(bind)` arm over a
+the test run never hits: a `when Variant(bind)` arm over a
 module-private enum goes unrecognised, so the bound name reads as an
 undefined variable (`L002`). Findings that land in the spliced base module
 (or its own includes) are dropped from the overlay's report - they belong
@@ -100,7 +101,7 @@ linted unchanged.
 reserved for an invocation failure with no source position - bad flags,
 unreadable file, or a bad `--checks` / `.jennifer-lint` - which prints to
 stderr. A source error (`L0nn`, severity error) is a finding, so it exits
-1, not 2. Same triaging shape as `gofmt -l` / `shellcheck`.
+1, not 2, as with `gofmt -l` / `shellcheck`.
 
 **Suppression.** `# lint-disable: L101` (trailing) silences an ID on that
 line; `# lint-disable-file: L101, L102` silences file-wide. There is no
@@ -126,12 +127,11 @@ at the file head). A malformed or unknown-ID directive is
 going. A doubled marker (`## lint-disable: ...`) is an ordinary comment,
 not a directive.
 
-Selection and suppression are orthogonal layers, and suppression always
-wins locally: `--checks` gates which checks *run*, then
-`applySuppressions` filters the findings they produced. So
+Selection and suppression are independent: `--checks` gates which checks
+*run*, then `applySuppressions` filters the findings they produced. So
 `--checks=L203` with a `# lint-disable: L203` on one line runs L203
-everywhere but silences that one line - suppression can only ever remove
-findings, never add them, so there is no conflict to resolve.
+everywhere but silences that one line. Suppression only removes findings,
+so the two never conflict.
 
 **Imported modules.** `lint` resolves each `import` exactly as `run` does -
 relative to the linted file's directory, then the system module dir and any
@@ -150,15 +150,15 @@ so the checks stay false-positive-free; an unexported or unknown member of a
 loaded module is `L114`. CI passes
 `--sysmoddir modules` so the bare imports of the shipped examples resolve.
 
-**Static types (L110 / L111).** `types.go` is a deliberately small static
-typer: it names the type an expression *certainly* has - a literal, a reference
+**Static types (L110 / L111).** `types.go` is a small static typer: it names the type an expression *certainly* has - a literal, a reference
 to a binding with a declared type (parameter, `def`, constant, a for-each
 iterator over a typed list / map), a field / index / slice of one, an operator
 over typed operands (`int + int` is int, a float operand makes float, `/` is
 float, a comparison is bool), a struct or enum literal, a range (`list of int`),
-or a library call whose signature names a single return type - and answers
-"unknown" for everything else, above all a user function's result (functions declare
-no return type) and a func-value call. An unknown type never produces a finding.
+a library call whose signature names a single return type, or a call to a
+same-file or imported-module function that declares its return type (M30.21) -
+and answers "unknown" for everything else, above all an untyped function's
+result and a func-value call. An unknown type never produces a finding.
 Types compare as the runtime's `MatchesDeclared` does (strict kinds: an `int` is
 not a `float`; struct identity by name; a stamped collection's element type must
 match), so a finding is a call or store the runtime would reject; a list / map
@@ -221,7 +221,7 @@ not be valid JSON); human and github stream per file.
 carries the real implementation and is the only importer of
 `internal/lint`, so the whole AST-walking machinery stays out of the
 `jennifer-tiny` binary; `devtools_tinygo.go` (`tinygo && !tinygo_devtools`) stubs `runLint`
-to a friendly pointer at the default `jennifer` binary, alongside the
-other dev-tool stubs, mirroring the `os.run` / `net` pattern.
+with an error pointing at the default `jennifer` binary, like the other
+dev-tool stubs and the `os.run` / `net` stubs.
 
 Part of the [CLI reference](cli.md).

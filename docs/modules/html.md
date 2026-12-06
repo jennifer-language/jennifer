@@ -108,8 +108,8 @@ def page as string init '<input value="' + html.escape($query) + '">';
 HTML boolean attributes - `disabled`, `checked`, `selected`, `required`,
 `readonly`, `multiple`, `autofocus`, and the like - carry no value; presence
 means true. `html.boolAttr(name)` renders as the bare name, not `name=""`.
-Normal and boolean attributes mix freely on one element, in the order you append them; a boolean-attribute
-name is validated exactly like an `attr` name.
+Normal and boolean attributes mix freely on one element, in the order you
+append them; a boolean-attribute name is validated exactly like an `attr` name.
 
 ```jennifer
 use io;
@@ -137,8 +137,10 @@ string would otherwise inject a live attribute or element. Legal names
 struct literal or come from `parse`: it accepts any name without whitespace, a
 quote, `<`, `>`, `/`, `=` or a control character (so a parsed `@click` or
 `v-bind:x` round-trips) and throws an `"html"` error on anything else. `parse`
-drops an attribute whose name holds a quote or `<` - always a parse error in
-HTML. Both errors repeat the refused name quoted the way Go's `%q` does (`"` and
+never returns a tree render refuses: it drops an attribute whose name render
+would refuse (a quote or `<` there is always a parse error in HTML) and
+replaces each such character of a tag name with U+FFFD (`<b"y>` becomes an
+element whose tag is `b`, U+FFFD, `y`, closed by `</b"y>`). Both errors repeat the refused name quoted the way Go's `%q` does (`"` and
 `\` escaped, CR / LF / tab as `\r` / `\n` / `\t`, other control and format
 characters as `\xNN` bytes, cut after 64 characters), so a name from a
 document or a request cannot forge lines in a log.
@@ -196,7 +198,8 @@ io.printf("%s\n", html.renderAll($parts));
 `html.parse(src)` reads an HTML string into the **same `Node` tree** the builders
 produce, so a document can be walked, edited, and re-rendered with `render`.
 The result is a synthetic `#root` element whose `children` are the document's
-top-level nodes:
+top-level nodes; `render($doc)` (and `renderXhtml`) emits those children
+without a wrapper:
 
 ```jennifer
 use io;
@@ -223,13 +226,32 @@ directly; the query helpers add attribute lookup and tree search:
 A selector is an XPath-ish `/`-path; each step is a tag name, `*` (any element), or
 `name[k]` (the k-th such child, 1-based). Steps match **direct element children**
 (text nodes are skipped), so `"article/ul/li[2]"` is the second `li` under the `ul`
-under the `article`.
+under the `article`. Spaces around a step are ignored; `k` is a decimal integer of
+1 or more with nothing else between the brackets, and any other bracket in a step
+(`li[0]`, `li[x]`, `li[ 2 ]`, `li[2`) throws an `"html"` error.
 
 The parser is **tolerant** of real-world HTML: void elements (`<br>` / `<img>`),
 self-closing tags, unquoted (`id=x`) and boolean (`disabled`) attributes, mismatched
 nesting (`<b>x</i>` closes the `<b>`), comments, `<!DOCTYPE>`, and `script` / `style`
-raw text are handled, not rejected; the common entities (`&amp;` `&lt;` `&gt;`
-`&quot;` `&#39;` `&apos;`) decode. The parse has fixed limits, so a malicious
+raw text are handled, not rejected. The tokenizer follows HTML on comments
+(`<!-->` and `<!--->` are empty, `--!>` also ends one), end tags (`</>` and `</`
+followed by a non-letter close nothing) and raw text (only `</script` or `</style`
+followed by a space, `/` or `>` ends it, so `</scripts>` is script text).
+
+Character references in text and attribute values decode:
+
+| Reference | Result |
+| --------- | ------ |
+| `&#233;`, `&#xE9;` (`;` optional) | the character; 0, a surrogate or a value past U+10FFFF is U+FFFD, and 128 to 159 read as windows-1252 (`&#150;` is U+2013) |
+| `&name;` for a name in the table | the character: the markup set (`amp` `lt` `gt` `quot` `apos`), all of Latin-1 (`nbsp` `copy` `eacute` ...), and the common typographic (`mdash` `hellip` `euro` `trade` ...), arrow, maths and Greek names of HTML 4 |
+| anything else (`&bogus;`, `&nbsp` without `;`, a lone `&`) | kept as written |
+
+So `render(parse(x))` keeps the document's text, not its spelling: `&nbsp;`
+comes back as the character U+00A0, and only `&` `<` `>` (and `"` in an
+attribute value) are escaped again. `html.unescape` is unchanged and decodes the
+metacharacter entities only.
+
+The parse has fixed limits, so a malicious
 document cannot force an unbounded parse:
 
 | Limit | Value |

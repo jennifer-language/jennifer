@@ -1,8 +1,8 @@
 # `toml` - TOML encode / decode
 
-Enable with `use toml;`. [TOML 1.0.0](https://toml.io)
-decode / encode (passes the toml-test 1.0.0 suite) onto the same opaque, library-owned value that
-[`json`](json.md) uses, with the **same read / walk / write surface, name for
+Enable with `use toml;`. [TOML 1.0.0](https://toml.io) decode / encode
+(passes the toml-test 1.0.0 suite) onto the same opaque, library-owned value
+that [`json`](json.md) uses, with the **same read / walk / write surface, name for
 name**. TOML's four date-time forms, which JSON lacks, are surfaced through
 `toml.asDatetime` (the offset form, backed by [`time`](time.md)) and
 `toml.asLocal` (the three local forms).
@@ -106,8 +106,8 @@ The full TOML 1.0 value grammar decodes: basic / literal / multiline
 strings, integers (decimal, `0x` hex, `0o` octal, `0b` binary, `_` digit
 separators), floats (including `inf` / `nan`, which `typeOf` reports as
 `float` and `encode` keeps, but `toml.asFloat` refuses: Jennifer has no
-non-finite float), booleans, `[table]`, `[[array of tables]]`, dotted keys (`a.b.c = 1`), and inline tables
-(`{ x = 1, y = 2 }`). Tables become maps in document order; arrays become
+non-finite float), booleans, `[table]`, `[[array of tables]]`, dotted keys
+(`a.b.c = 1`), and inline tables (`{ x = 1, y = 2 }`). Tables become maps in document order; arrays become
 lists.
 
 ### JSON Pointer (RFC 6901)
@@ -157,13 +157,13 @@ throw instead of returning a wrapped instant; `asLocal` reads any year.
 `toml.encode` renders a document back to text; `toml.encodePretty` adds a
 blank line before each section header. The document **root must be a
 table** (TOML has no top-level array or scalar form), and TOML has **no
-null type** - encoding a `null` value is an error. A `bytes` value encodes
+null type**: encoding a `null` value is an error. A `bytes` value encodes
 as a base64 string, a `time.Time` as an offset date-time.
 
 ```jennifer
 def doc as toml.Value init toml.decode($src);
 io.printf("%s", toml.encode($doc));
-# leaf keys first, then [server], then the [[fruit]] sections -
+# leaf keys first, then [server], then the [[fruit]] sections,
 # so keys always attach to the right table
 ```
 
@@ -207,8 +207,8 @@ scalars including date-times.
 
 ## See also
 
-- [`json`](json.md) - the sibling library `toml` mirrors name for name.
-- [`time`](time.md) - the `time.Time` `toml.asDatetime` returns.
+- [`json`](json.md): the sibling library `toml` mirrors name for name.
+- [`time`](time.md): the `time.Time` `toml.asDatetime` returns.
 
 ## Academy talks
 

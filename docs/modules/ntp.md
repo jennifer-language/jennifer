@@ -33,11 +33,17 @@ timestamps. A positive `offset` means the local clock is behind the server.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ntp.query(host)` | `Result` | query `host:123` with a 5-second timeout: `queryWith` with the zero `Options`; an IPv6 literal (`"::1"`) is bracketed |
-| `ntp.queryWith(address, ntp.Options)` | `Result` | query a full `host:port` |
+| `ntp.query(host)` | `Result` | `queryWith` with the zero `Options`: port 123, a 5-second timeout |
+| `ntp.queryWith(host, ntp.Options)` | `Result` | query with a port and timeout |
+
+`host` is a host name or IP address without a port; an IPv6 literal (`"::1"`
+or `"[::1]"`) is bracketed before the port is added. A host that carries a
+port (`"time.example.net:123"`, `"[::1]:123"`) throws `"ntp"`: the port goes
+in `Options.port`.
 
 | `Options` field | Default | |
 | --------------- | ------- | - |
+| `port` | `0`: 123 | the server's UDP port, 1 to 65535 |
 | `timeoutMs` | `0`: 5000 | the receive timeout in milliseconds; `math.MAX_INT` = no deadline, negative throws `"ntp"` |
 
 The receive timeout is a deadline on the UDP socket, so a lost reply fails fast
@@ -46,7 +52,7 @@ instead of hanging.
 | Failure | Thrown |
 | ------- | ------ |
 | no reply within the timeout | `Error`, generic kind `"timeout"` |
-| an unsound or unsynchronised reply, a Kiss-o'-Death; a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
+| an unsound or unsynchronised reply, a Kiss-o'-Death; a host carrying a port, a `port` outside 0 to 65535, a negative `timeoutMs` | `ntp.NtpError`, kind `"ntp"` |
 | 64 stray datagrams | `Error`, generic kind `"limit"` |
 | a socket failure (an unresolvable host) | `net.NetError`, kind `"net"` |
 | the task was cancelled | kind `"cancelled"` |

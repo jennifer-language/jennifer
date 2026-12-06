@@ -52,6 +52,11 @@ PASS testGreeting (0 ms)
 - **`setUp`** (if defined) runs before each test; **`tearDown`** after each.
   Both are optional, looked up by name, and absent by default - the shape of an
   xUnit fixture without the class.
+- **Tasks** a test spawned and left unobserved (never `task.wait`ed or
+  `discard`ed): after a passing test the runner waits for them, as a program's
+  end does, and fails the test on the first error one ended with. After a
+  failing test it waits for none, so a task left blocked (a fake server the
+  test never called) cannot hold the run.
 
 ## Flags
 

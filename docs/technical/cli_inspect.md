@@ -2,8 +2,9 @@
 
 `cmd/jennifer/dump.go` and `cmd/jennifer/astjson.go` implement two
 read-only inspection subcommands over the front of the pipeline: `tokens`
-stops after the lexer, `ast` after the parser. They expose the
-interpreter's two intermediate representations, for debugging and teaching.
+stops after the lexer, `ast` after the parser and scope resolution. They
+expose the interpreter's two intermediate representations, for debugging
+and teaching.
 Both live in the default `jennifer` binary and in `jennifer-tiny-dev`; the
 run-only `jennifer-tiny` build stubs them.
 
@@ -47,18 +48,18 @@ $ jennifer tokens snippet.j
 ```
 
 Every token records its source
-`LINE:COL`; the type keyword `int` scans to its own `INT_TYPE`, distinct
+`LINE:COL`. The type keyword `int` scans to its own `INT_TYPE`, distinct
 from the `INT` literal `41`; the `$x` use-site is a single `VARREF "x"`
-with the sigil already consumed; and the stream always terminates in
-`EOF`. Comments and blank-line runs are not dropped: the lexer emits them as
+with the sigil already consumed; the stream always ends in `EOF`. Comments and blank-line runs are not dropped: the lexer emits them as
 trivia tokens (`COMMENT_LINE`, `COMMENT_BLOCK`, `BLANK_LINE`, and
 `COMMENT_SHEBANG` for a line-1 `#!`) so `jennifer fmt` can round-trip them, and
 `tokens` prints them too (the parser skips them).
 
 ## `ast` - the parsed tree as JSON
 
-`ast` runs lex + preproc + parse and writes the AST as two-space-indented
-JSON. Every node carries `type`, `file`, `line`, `col`, plus its
+`ast` runs lex, preproc, parse and scope resolution (`parser.Resolve`)
+and writes the AST as two-space-indented JSON. A resolve error is reported
+as `run` would report it, and nothing is dumped. Every node carries `type`, `file`, `line`, `col`, plus its
 node-specific fields:
 
 ```text
@@ -111,8 +112,9 @@ $ jennifer ast snippet.j
 
 Each node also carries a `file` field (the resolved absolute source path),
 elided above for width. Because preproc runs before the parse, any
-`include`d file is already spliced and `import` statements are resolved, so
-the tree is exactly what the interpreter walks: `$x + 1` as a `BinaryExpr`
+`include`d file is already spliced; `import`ed modules are not loaded (the
+interpreter does that at run time). Resolution turns a `when Circle(c)` arm
+into its variant / binder pattern. The tree is what the interpreter walks: `$x + 1` as a `BinaryExpr`
 over a `VarExpr` and an `IntLit`, and `io.printf(...)` as a single
 `QualifiedCallExpr` with a `prefix` / `callee` pair.
 
@@ -121,7 +123,7 @@ over a `VarExpr` and an `IntLit`, and `io.printf(...)` as a single
 The JSON emitter is hand-rolled in `astjson.go`'s `emitNode` (a switch
 over every concrete AST type). It avoids `encoding/json` because its
 reflect-based marshaling is fragile under TinyGo and at odds with the
-tagged-union `Value` discipline used elsewhere; a switch over about 40 node
+tagged-union `Value` discipline used elsewhere; a switch over about 50 node
 kinds stays readable. Each field-emitter
 (`emitStringField`, `emitBoolField`, `emitNodeListField`, etc.) writes
 `"key": value,` and the closing `endObj` trims the trailing comma so

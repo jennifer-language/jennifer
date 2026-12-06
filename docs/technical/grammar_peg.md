@@ -32,7 +32,7 @@ UseStmt      <- "use" (IDENT / "task") ("as" IDENT)? ";"
 ModuleImport <- "import" STRING ("as" IDENT)? ";"
                  # STRING ends in ".j", or starts with "@" (a vendored deck
                  # reference, `"@scope/package/"`) - checked by the parser
-FunctionDef  <- "func" IDENT "(" ParamList? ")" Block
+FunctionDef  <- "func" IDENT "(" ParamList? ")" ("as" Type)? Block
 ParamList    <- Param ("," Param)*
 Param        <- IDENT "as" Type
 Block        <- "{" Statement* "}"
@@ -140,7 +140,9 @@ TaskType     <- "task" "of" Type
 ChannelType  <- "channel" "of" Type   # contextual keyword: `channel` is a type
                                       # only here (in `channel of T`); elsewhere it
                                       # is an ordinary identifier
-FuncType     <- "func"                # first-class function value (no signature)
+FuncType     <- "func" ("(" (Type ("," Type)*)? ")" ("as" Type)?)?
+                                      # first-class function value; the
+                                      # signature is optional
 PrimType     <- "int" / "float" / "string" / "bool" / "null" / "bytes"
 StructType   <- IDENT ("." IDENT)?
 

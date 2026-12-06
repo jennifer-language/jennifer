@@ -44,6 +44,7 @@ every message verb takes one.
 | ------------------------------------ | ---------------------------------------------------------------- |
 | `imap.Options`                       | `host`, `port`, `security`, `user`, `pass`, `auth`, `allowInsecureAuth`. |
 | `imap.Session`                       | A live session over one connection (from `connect`). Copies share the connection and its read buffer. |
+| `imap.ImapError`                     | `kind` (`"imap"`), `message`, `status`, `responseCode`, `text`: what every `"imap"` error is (see [Tagged responses and literals](#tagged-responses-and-literals)). |
 | `imap.connect(opts)`                 | Open a session: greeting, optional STARTTLS, `LOGIN` / SASL. Refuses `LOGIN` / XOAUTH2 over `.None` unless `allowInsecureAuth`. |
 | `imap.folders(session, pattern)`     | `LIST` the folders matching `pattern` (`"*"` = all) -> `list of imap.Folder` (`name`, `delimiter`, `flags`). |
 | `imap.status(session, folder)`       | `STATUS` counts for a folder without selecting it -> `imap.Status` (`messages`, `recent`, `unseen`, `uidnext`, `uidvalidity`). |
@@ -64,7 +65,7 @@ every message verb takes one.
 | `imap.copy(session, uid, folder)`   | `UID COPY uid folder` - copy the message into another (existing) folder. A "move" is `copy` + `addFlags(..., "\Deleted")` + `expunge`, or the atomic `move`. |
 | `imap.move(session, uid, folder)`    | `UID MOVE uid folder` (RFC 6851) - copy + delete + expunge in one atomic step (no manual `\Deleted` + `EXPUNGE`). |
 | `imap.append(session, folder, msg)` | `APPEND` - upload a full RFC 5322 message into `folder` (e.g. save to Sent). |
-| `imap.appendFlagged(session, folder, flags, msg)` | `APPEND` with initial flags, e.g. `"\Seen"` for Sent or `"\Draft"` for a draft. |
+| `imap.appendFlagged(session, folder, msg, flags)` | `APPEND` with initial flags, e.g. `"\Seen"` for Sent or `"\Draft"` for a draft. |
 | `imap.expunge(session)`              | `EXPUNGE` - permanently remove all `\Deleted` messages in the selected folder. |
 | `imap.logout(session)`               | `LOGOUT` and close.                                              |
 | `imap.fetchAll(opts, folder)`       | Connect, select, retrieve every message, log out; `list of string`. |
@@ -78,11 +79,11 @@ every message verb takes one.
 `Options.security` is a [`transport.Security`](transport.md): `.None` (143),
 `.Tls` (implicit TLS on connect, 993), or `.Starttls` (needs
 `import "transport.j" as transport;`). `fetch` uses `BODY.PEEK[]`, so
-retrieving does **not** set the `\Seen` flag. Every `fetch*` call and `flags` read the FETCH response that
-carries the requested UID; when the server reports none (the UID does not exist
-in the selected folder) they throw an `ImapError` instead of returning `""`. An
-internationalized (IDN) host is IDNA-encoded to its `xn--` form automatically
-(via [`idna`](idna.md)).
+retrieving does **not** set the `\Seen` flag. Every `fetch*` call and `flags`
+read the FETCH response that carries the requested UID; when the server reports
+none (the UID does not exist in the selected folder) they throw an `ImapError`
+instead of returning `""`. An internationalized (IDN) host is IDNA-encoded to
+its `xn--` form (via [`idna`](idna.md)).
 
 ## Authentication
 
@@ -102,7 +103,9 @@ token itself) are refused with an `ImapError` before anything is sent, unless
 `allowInsecureAuth: true` (for a trusted local test server). That includes
 `"auto"` when it falls back to `LOGIN`. CRAM-MD5 and SCRAM never send the
 password and need no opt-in. Use `transport.Security.Tls` / `.Starttls` so
-`LOGIN` / XOAUTH2 credentials never go over the wire in the clear. Untagged
+`LOGIN` / XOAUTH2 credentials never go over the wire in the clear. A quoted
+string carries only ASCII, so `LOGIN` with a non-ASCII user name or password is
+refused with an `ImapError`; use a SCRAM mechanism. Untagged
 lines a server sends during an `AUTHENTICATE` exchange (a `CAPABILITY` update)
 are skipped, and a server that hangs up mid-exchange is kind `"closed"`. After
 STARTTLS, any byte the server sent behind its `OK` (before the handshake) is
@@ -128,12 +131,17 @@ for (def f in imap.folders($s, "*")) {          # every folder, at any depth
 Use `"%"` instead of `"*"` for the top level only, or a prefix like `Archive/*`
 to scope to a subtree. `flags` carries IMAP attributes such as `\HasChildren`
 (build a tree from the `delimiter`) and `\Noselect` (a container you cannot
-`selectFolder`). Non-ASCII folder names arrive in IMAP's modified-UTF-7 form.
-A name may arrive as an atom, a quoted string, or a `{N}` literal; all three
+`selectFolder`). Folder names travel in IMAP's modified UTF-7 (RFC 3501
+5.1.3): `folders` decodes them (`Entw&APw-rfe` is `Entwürfe`), and every call
+that takes a folder name encodes it, so a name from `folders` goes back as it
+is. A name from the server that is not modified UTF-7 (a raw 8-bit character,
+a malformed `&` segment) throws an `ImapError`. A name may arrive as an atom, a quoted string, or a `{N}` literal; all three
 give the plain name. A `LIST` line that is none of these, a `STATUS` reply
 without its `STATUS` line, a `SELECT` without its `EXISTS` count and a `SEARCH`
 without its `SEARCH` line (or with a non-numeric id) throw an `ImapError`
-rather than reading as empty or zero.
+rather than reading as empty or zero; so does a count or id of more than 18
+digits. A literal `{N}` of more than 18 digits is kind `"limit"`, as one past
+the 64 MiB response cap.
 
 ## Searching
 
@@ -143,8 +151,10 @@ selected folder that match a `Criteria` (via `UID SEARCH`). Build one from
 `Criteria` is `SEARCH ALL`.
 
 The server-side fields map to one IMAP `SEARCH` (a single round trip, no
-message bodies downloaded), all ANDed together. The client-side fields are then
-applied only to the messages that search returns, by fetching just their
+message bodies downloaded), all ANDed together. A non-ASCII `subject` /
+`from` / `to` / `text` value is sent as a UTF-8 literal under `CHARSET UTF-8`
+(a quoted string carries only ASCII). The client-side fields are then
+applied only to the messages that search returns, by fetching only their
 headers or structure (never full bodies):
 
 | Field | Runs | Matches |
@@ -266,7 +276,7 @@ blank line, then the body - built however you like (the `mime` module helps).
 
 ```jennifer
 imap.append($s, "Sent", $rawMessage);              # arrives unflagged
-imap.appendFlagged($s, "Drafts", "\\Draft", $draft);  # marked \Draft
+imap.appendFlagged($s, "Drafts", $draft, "\\Draft");  # marked \Draft
 ```
 
 ## Tagged responses and literals
@@ -309,9 +319,8 @@ so it runs in CI without an external server.
 recent-count change) instead of you re-polling `STATUS` on a timer. The idiom is
 a cooperative read loop: idle -> receive / poll -> done. There are no callbacks;
 read pushes with a blocking `receiveNotification` (or a timeout-bounded
-`pollNotification`) and stop with `done`. This is the same streaming /
-server-push shape the other read loops share, so wrapping the loop in a `spawn`
-runs push handling beside the rest of your program.
+`pollNotification`) and stop with `done`. Wrap the loop in a `spawn` to run
+push handling beside the rest of the program.
 
 Each push arrives as an `imap.Notification`: `kind` is `"exists"` (the mailbox
 now holds this many messages - new mail), `"expunge"` (the message at this
@@ -386,14 +395,17 @@ multi-byte body byte-exact - see [Tagged responses and literals](#tagged-respons
 
 ## Timeouts and limits
 
-Reads carry a 30 s idle timeout (a deadline re-armed before each read), so a hung
-server fails with a catchable error. The
-initial connect (and a STARTTLS handshake) is bounded by its own
-connection-establishment timeout, so a slow or unreachable server fails the dial.
-A single accumulated response is capped at 64 MiB: a literal's `{N}` byte
-count is attacker-declarable, and a server can also stream untagged lines that
-never reach the tagged completion, so either fails with a catchable error of kind
-`"limit"` rather than an unbounded allocation. A server that closes the
+Reads carry a 30 s idle timeout (a deadline re-armed before each read), so a
+hung server fails with a catchable error. Writes carry the same 30 s bound,
+re-armed for every 64 KiB, so a server that stops reading (an `APPEND` literal
+filling the socket buffers) throws kind `"timeout"` instead of blocking forever;
+the write is then cut off mid-command, so the connection is closed. The initial connect (and a STARTTLS
+handshake) is bounded by its own connection-establishment timeout, so a slow or
+unreachable server fails the dial. A single accumulated response is capped at
+64 MiB: a literal's `{N}` byte count is attacker-declarable, and a server can
+also stream untagged lines that never reach the tagged completion, so either
+fails with a catchable error of kind `"limit"` rather than an unbounded
+allocation. A server that closes the
 connection before the tagged completion (mid-line or mid-literal) is the
 generic kind `"closed"`, not an `ImapError`.
 
@@ -403,7 +415,7 @@ Still working; `jennifer lint` reports a call (L301).
 
 | Call | Use instead | Removed in |
 | ---- | ----------- | ---------- |
-| `imap.appendWith(session, folder, flags, msg)` | `imap.appendFlagged` | 0.30.0 |
+| `imap.appendWith(session, folder, flags, msg)` | `imap.appendFlagged(session, folder, msg, flags)` (message before flags) | 0.30.0 |
 
 ## See also
 
