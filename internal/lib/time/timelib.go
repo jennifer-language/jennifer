@@ -109,6 +109,8 @@ func Install(in runtime.Registry) {
 	// Zones, format/parse, ISO round-trip.
 	in.RegisterNamespacedOwned(LibraryName, "zone", zoneFn)
 	in.RegisterNamespacedOwned(LibraryName, "inZone", inZoneFn)
+	in.RegisterNamespacedOwned(LibraryName, "parseIn", parseInFn)
+	in.RegisterNamespaced(LibraryName, "hasZone", hasZoneFn)
 	in.RegisterNamespacedOwned(LibraryName, "local", localFn)
 	in.RegisterNamespacedConst(LibraryName, "UTC", utcConst)
 

@@ -99,7 +99,8 @@ func zoneFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 
 // inZoneFn implements `time.inZone($t, $z)`. The UTC instant is
 // preserved; the stored offset is replaced so calendar accessors and
-// formatters render the same moment in `$z`'s wall-clock.
+// formatters render the same moment in `$z`'s wall-clock. `$z` is a
+// time.Zone or an IANA name (named.go), whose offset at that instant is used.
 func inZoneFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if len(args) != 2 {
 		return runtime.Null(), fmt.Errorf("time.inZone expects 2 arguments (time, zone), got %d", len(args))
@@ -107,6 +108,9 @@ func inZoneFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	nanos, _, err := extractTime("time.inZone", args[0])
 	if err != nil {
 		return runtime.Null(), err
+	}
+	if args[1].Kind == runtime.KindString {
+		return inZoneNamed(nanos, args[1].Str())
 	}
 	offset, _, err := extractZone("time.inZone", args[1])
 	if err != nil {

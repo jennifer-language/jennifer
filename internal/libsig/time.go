@@ -37,10 +37,12 @@ after(time.Time, time.Time) bool
 equal(time.Time, time.Time) bool
 sleep(time.Duration) null
 owned zone(int, string) time.Zone
-owned inZone(time.Time, time.Zone) time.Time
+owned inZone(time.Time, time.Zone|string) time.Time
 owned local() time.Zone
 format(time.Time, string) string
 owned parse(string, string) time.Time
+owned parseIn(string, string, string) time.Time
+hasZone(string) bool
 iso(time.Time) string
 owned fromIso(string) time.Time
 `)

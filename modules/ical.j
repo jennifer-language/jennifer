@@ -18,9 +18,10 @@
  * `VALARM` alarms. Times go through `time`: UTC values write as
  * `20240615T130000Z`; a TZID event stores its wall clock as a floating value
  * paired with the zone name, and writes its `RDATE` / `EXDATE` in that zone too
- * (because `time` models fixed-offset zones only, add a matching `VTIMEZONE`
- * for a strict consumer; a value in another zone or in UTC cannot be
- * converted). Text values are RFC 5545-escaped
+ * (add a matching `VTIMEZONE` for a strict consumer). A `DTEND` / `RDATE` /
+ * `EXDATE` in another zone or in UTC is converted into the event's zone through
+ * `time`'s IANA zones, and `instantOf` turns a stored wall clock (an occurrence)
+ * into its instant; a `TZID` that is no IANA name is kept, but not converted. Text values are RFC 5545-escaped
  * and content lines folded at 75 octets, so `parse(encode(cal))` round-trips;
  * `parse` throws an `IcalError` for malformed input.
  * @module ical
@@ -761,9 +762,9 @@ func eventBasis(allDay as bool, tzid as string) {
 }
 
 # checkBasis throws unless a DTEND / RDATE / EXDATE value of basis `vb` can be
-# stored and compared as the event's (`eb`): the same basis, or a floating
-# DATE-TIME (read as the event's wall clock). `time` has fixed-offset zones
-# only, so a UTC value cannot be turned into a TZID wall clock or back.
+# stored and compared as the event's (`eb`): the same basis, a floating
+# DATE-TIME (read as the event's wall clock), or UTC and TZID bases whose zone
+# names `time` resolves, which toBasis converts.
 func checkBasis(vb as string, eb as string, line as int, prop as string) {
     if ($vb == $eb or ($vb == "" and not ($eb == "DATE"))) {
         return null;
@@ -771,14 +772,46 @@ func checkBasis(vb as string, eb as string, line as int, prop as string) {
     if ($vb == "DATE" or $eb == "DATE") {
         throw icalError($line, "{$prop}: value type differs from DTSTART's");
     }
-    def shown as string init $vb;
-    if ($shown == "") {
-        $shown = "floating";
+    for (def b in [$vb, $eb]) {
+        if (strings.startsWith($b, "TZID=") and not time.hasZone($b[5..])) {
+            throw icalError(
+                $line,
+                "{$prop}: a value in {$vb} with a DTSTART in {$eb} cannot be converted: " +
+                    "{$b} is not an IANA time-zone name");
+        }
     }
-    throw icalError(
-        $line,
-        "{$prop}: a {$shown} value with a DTSTART in {$eb} is not supported " +
-            "(no time-zone data to convert between them)");
+    return null;
+}
+
+# The layout of a stored wall clock (a floating or TZID DATE-TIME).
+def const WALL_LAYOUT as string init "%Y%m%dT%H%M%S";
+
+# wallToInstant reads a stored wall clock (its UTC fields) in the named zone.
+func wallToInstant(t as time.Time, zone as string) as time.Time {
+    return time.parseIn(formatFloating($t), WALL_LAYOUT, $zone);
+}
+
+# instantToWall stores an instant as its wall clock in the named zone: the
+# zone's wall-clock fields as a UTC time, the form a TZID value is kept in.
+func instantToWall(t as time.Time, zone as string) as time.Time {
+    return time.parse(time.format(time.inZone($t, $zone), WALL_LAYOUT), WALL_LAYOUT);
+}
+
+# toBasis converts a DATE-TIME read in basis `vb` to the event's basis `eb`,
+# both "UTC" or "TZID=<name>" (checkBasis has accepted the pair): through the
+# instant, so a daylight-saving offset applies on each side.
+func toBasis(t as time.Time, vb as string, eb as string) as time.Time {
+    if ($vb == $eb or $vb == "") {
+        return $t;
+    }
+    def instant as time.Time init $t;
+    if (strings.startsWith($vb, "TZID=")) {
+        $instant = wallToInstant($t, $vb[5..]);
+    }
+    if ($eb == "UTC") {
+        return time.inZone($instant, time.UTC);
+    }
+    return instantToWall($instant, $eb[5..]);
 }
 
 # addDates appends an RDATE / EXDATE line's instants to the event being read,
@@ -1010,8 +1043,12 @@ func eventEnd(a as EventAcc, start as time.Time) {
         throw icalError($ln, "DTEND and DURATION are both set");
     }
     if (not ($a.endStr == "")) {
-        checkBasis($a.endBasis, eventBasis($a.allDay, $a.tzid), $a.endLine, "DTEND");
-        def end as time.Time init parseDt($a.endStr, $a.endIsDate, $a.endLine, "DTEND");
+        def eb as string init eventBasis($a.allDay, $a.tzid);
+        checkBasis($a.endBasis, $eb, $a.endLine, "DTEND");
+        def end as time.Time init toBasis(
+            parseDt($a.endStr, $a.endIsDate, $a.endLine, "DTEND"),
+            $a.endBasis,
+            $eb);
         if (time.before($end, $start)) {
             throw icalError($a.endLine, "DTEND is before DTSTART");
         }
@@ -1040,9 +1077,21 @@ func eventEnd(a as EventAcc, start as time.Time) {
 func finishEvent(a as EventAcc) {
     def start as time.Time init parseDt($a.startStr, $a.allDay, $a.startLine, "DTSTART");
     def eb as string init eventBasis($a.allDay, $a.tzid);
+    # dateBases runs over the RDATE and EXDATE values in file order; ri / xi
+    # follow each list.
     def i as int init 0;
+    def ri as int init 0;
+    def xi as int init 0;
     while ($i < len($a.dateBases)) {
-        checkBasis($a.dateBases[$i], $eb, $a.dateLines[$i], $a.dateProps[$i]);
+        def vb as string init $a.dateBases[$i];
+        checkBasis($vb, $eb, $a.dateLines[$i], $a.dateProps[$i]);
+        if ($a.dateProps[$i] == "RDATE") {
+            $a.rdates[$ri] = toBasis($a.rdates[$ri], $vb, $eb);
+            $ri = $ri + 1;
+        } else {
+            $a.exdates[$xi] = toBasis($a.exdates[$xi], $vb, $eb);
+            $xi = $xi + 1;
+        }
         $i = $i + 1;
     }
     def ev as Event init event($a.uid, $start, eventEnd($a, $start), $a.summary);
@@ -1539,14 +1588,17 @@ func exclusionSet(ev as Event) {
 }
 
 # pastUntil reports whether a series instant lies after the rule's UNTIL. A UTC
-# UNTIL on a TZID event is compared without knowing the zone's offset (`time`
-# has no IANA zones): the instant's UTC time lies within 14 hours before or 12
-# hours after its wall clock, so it is past UNTIL when even the earliest
-# reading is, and before it when even the latest is. Between, the answer
-# depends on the offset, and the expansion throws rather than guess.
+# UNTIL on a TZID event compares the instance's instant in that zone. For a
+# TZID that is no IANA name, the instant's UTC time lies within 14 hours
+# before or 12 hours after its wall clock, so it is past UNTIL when even the
+# earliest reading is, and before it when even the latest is. Between, the
+# answer depends on the offset, and the expansion throws rather than guess.
 func pastUntil(r as Rule, t as time.Time, tzid as string) {
     if (not $r.untilUtcZoned) {
         return time.after($t, $r.until);
+    }
+    if (time.hasZone($tzid)) {
+        return time.after(wallToInstant($t, $tzid), $r.until);
     }
     if (time.after(time.add($t, time.fromSeconds(-50400)), $r.until)) {
         return true;
@@ -1559,7 +1611,7 @@ func pastUntil(r as Rule, t as time.Time, tzid as string) {
     throw icalError(
         0,
         "RRULE: whether the instance at {$wall} TZID={$tzid} falls before " +
-            "UNTIL={$limit} depends on the zone's UTC offset, which the module cannot resolve");
+            "UNTIL={$limit} depends on the UTC offset of a zone that is no IANA name");
 }
 
 # sortTimes sorts instants ascending (a bottom-up merge sort over time.before).
@@ -1676,4 +1728,26 @@ export func occurrences(ev as Event, max as int) as list of time.Time {
         }
     }
     return $out;
+}
+
+/**
+ * The instant a time stored in an event stands for. A `TZID` event keeps its
+ * times as wall clocks (its `start`, `end`, `RDATE`s and what `occurrences`
+ * returns); this reads one in the event's zone, daylight saving included. A
+ * wall clock in a daylight-saving gap takes the offset before the gap, one in
+ * an overlap is the earlier instant (RFC 5545 3.3.5). An event without a
+ * `TZID` keeps instants already, and they are returned unchanged.
+ * @param ev {Event} the event the time belongs to
+ * @param t {time.Time} a time stored in it, or one of its occurrences
+ * @return {time.Time} the instant, with the zone's offset at that instant
+ * @throws {IcalError} kind "ical" when the event's `TZID` is no IANA name
+ */
+export func instantOf(ev as Event, t as time.Time) as time.Time {
+    if ($ev.tzid == "" or $ev.allDay) {
+        return $t;
+    }
+    if (not time.hasZone($ev.tzid)) {
+        throw icalError(0, "TZID={$ev.tzid} is not an IANA time-zone name");
+    }
+    return wallToInstant($t, $ev.tzid);
 }

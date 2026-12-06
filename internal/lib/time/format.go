@@ -340,6 +340,14 @@ var weekdayNames = []string{
 // caller sees a positioned error of kind "time"; a malformed layout is a
 // plain error.
 func strftimeParse(layout, input string) (stdtime.Time, error) {
+	t, _, err := parseWall(layout, input)
+	return t, err
+}
+
+// parseWall is strftimeParse that also reports whether the layout read an
+// offset (%z), for time.parseIn, which takes the offset from a named zone.
+func parseWall(layout, input string) (stdtime.Time, bool, error) {
+	sawZone := false
 	var (
 		year   = 1970
 		month  = 1
@@ -363,7 +371,7 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 			// Literal match. Whitespace in the layout matches one
 			// whitespace byte in the input to keep parsing simple.
 			if si >= len(input) || input[si] != c {
-				return stdtime.Time{}, badInput(
+				return stdtime.Time{}, false, badInput(
 					"layout literal %q at position %d does not match input position %d",
 					string(c), li, si,
 				)
@@ -373,23 +381,23 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 			continue
 		}
 		if li+1 >= len(layout) {
-			return stdtime.Time{}, fmt.Errorf("trailing %% in layout at position %d", li)
+			return stdtime.Time{}, false, fmt.Errorf("trailing %% in layout at position %d", li)
 		}
 		verb := layout[li+1]
 		if verb == '%' {
 			if si >= len(input) || input[si] != '%' {
-				return stdtime.Time{}, badInput("expected literal %% at position %d", si)
+				return stdtime.Time{}, false, badInput("expected literal %% at position %d", si)
 			}
 			si++
 			li += 2
 			continue
 		}
 		if !isParseVerb(verb) {
-			return stdtime.Time{}, fmt.Errorf("unknown / unparseable verb %%%c at position %d", verb, li)
+			return stdtime.Time{}, false, fmt.Errorf("unknown / unparseable verb %%%c at position %d", verb, li)
 		}
 		pad, next, err := readCodeModifiers(layout, verb, li+2)
 		if err != nil {
-			return stdtime.Time{}, err
+			return stdtime.Time{}, false, err
 		}
 		li = next
 		// A numeric code reads at least pad digits (one when pad=0) and at most
@@ -400,53 +408,53 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 		case 'Y':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%Y: %v", err)
+				return stdtime.Time{}, false, badInput("%%Y: %v", err)
 			}
 			year = n
 			si += consumed
 		case 'm':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%m: %v", err)
+				return stdtime.Time{}, false, badInput("%%m: %v", err)
 			}
 			if n < 1 || n > 12 {
-				return stdtime.Time{}, badInput("%%m: month %d out of range 1..12", n)
+				return stdtime.Time{}, false, badInput("%%m: month %d out of range 1..12", n)
 			}
 			month = n
 			si += consumed
 		case 'd':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%d: %v", err)
+				return stdtime.Time{}, false, badInput("%%d: %v", err)
 			}
 			if n < 1 || n > 31 {
-				return stdtime.Time{}, badInput("%%d: day %d out of range 1..31", n)
+				return stdtime.Time{}, false, badInput("%%d: day %d out of range 1..31", n)
 			}
 			day = n
 			si += consumed
 		case 'H':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%H: %v", err)
+				return stdtime.Time{}, false, badInput("%%H: %v", err)
 			}
 			if n < 0 || n > 23 {
-				return stdtime.Time{}, badInput("%%H: hour %d out of range 0..23", n)
+				return stdtime.Time{}, false, badInput("%%H: hour %d out of range 0..23", n)
 			}
 			hour = n
 			si += consumed
 		case 'I':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%I: %v", err)
+				return stdtime.Time{}, false, badInput("%%I: %v", err)
 			}
 			if n < 1 || n > 12 {
-				return stdtime.Time{}, badInput("%%I: hour %d out of range 1..12", n)
+				return stdtime.Time{}, false, badInput("%%I: hour %d out of range 1..12", n)
 			}
 			hour12 = n
 			si += consumed
 		case 'p':
 			if si+2 > len(input) {
-				return stdtime.Time{}, badInput("%%p: need AM or PM at position %d", si)
+				return stdtime.Time{}, false, badInput("%%p: need AM or PM at position %d", si)
 			}
 			switch strings.ToUpper(input[si : si+2]) {
 			case "AM":
@@ -454,40 +462,41 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 			case "PM":
 				pmMark = 1
 			default:
-				return stdtime.Time{}, badInput("%%p: %q is not AM or PM", input[si:si+2])
+				return stdtime.Time{}, false, badInput("%%p: %q is not AM or PM", input[si:si+2])
 			}
 			si += 2
 		case 'M':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%M: %v", err)
+				return stdtime.Time{}, false, badInput("%%M: %v", err)
 			}
 			if n < 0 || n > 59 {
-				return stdtime.Time{}, badInput("%%M: minute %d out of range 0..59", n)
+				return stdtime.Time{}, false, badInput("%%M: minute %d out of range 0..59", n)
 			}
 			minute = n
 			si += consumed
 		case 'S':
 			n, consumed, err := readDigits(input, si, minDigits, maxDigits)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%S: %v", err)
+				return stdtime.Time{}, false, badInput("%%S: %v", err)
 			}
 			if n < 0 || n > 59 {
-				return stdtime.Time{}, badInput("%%S: second %d out of range 0..59", n)
+				return stdtime.Time{}, false, badInput("%%S: second %d out of range 0..59", n)
 			}
 			second = n
 			si += consumed
 		case 'z':
 			off, consumed, err := readZoneShort(input, si)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%z: %v", err)
+				return stdtime.Time{}, false, badInput("%%z: %v", err)
 			}
 			offset = off
+			sawZone = true
 			si += consumed
 		case 'a', 'A':
 			name, consumed, err := readName(input, si)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%%c: %v", verb, err)
+				return stdtime.Time{}, false, badInput("%%%c: %v", verb, err)
 			}
 			lc := strings.ToLower(name)
 			matched := false
@@ -498,13 +507,13 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 				}
 			}
 			if !matched {
-				return stdtime.Time{}, badInput("%%%c: %q is not an English weekday name", verb, name)
+				return stdtime.Time{}, false, badInput("%%%c: %q is not an English weekday name", verb, name)
 			}
 			si += consumed
 		case 'b', 'B':
 			name, consumed, err := readName(input, si)
 			if err != nil {
-				return stdtime.Time{}, badInput("%%%c: %v", verb, err)
+				return stdtime.Time{}, false, badInput("%%%c: %v", verb, err)
 			}
 			lc := strings.ToLower(name)
 			matchedIdx := -1
@@ -515,14 +524,14 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 				}
 			}
 			if matchedIdx < 0 {
-				return stdtime.Time{}, badInput("%%%c: %q is not an English month name", verb, name)
+				return stdtime.Time{}, false, badInput("%%%c: %q is not an English month name", verb, name)
 			}
 			month = matchedIdx + 1
 			si += consumed
 		}
 	}
 	if si != len(input) {
-		return stdtime.Time{}, badInput("trailing input %q after layout consumed", input[si:])
+		return stdtime.Time{}, false, badInput("trailing input %q after layout consumed", input[si:])
 	}
 
 	// Fold the 12-hour clock into `hour`: %I gives 1..12 (12 is midnight/noon,
@@ -543,9 +552,9 @@ func strftimeParse(layout, input string) (stdtime.Time, error) {
 	// reject a date whose Y/M/D changed so an impossible date is an error, not
 	// a silent shift.
 	if t.Year() != year || int(t.Month()) != month || t.Day() != day {
-		return stdtime.Time{}, badInput("impossible date %04d-%02d-%02d", year, month, day)
+		return stdtime.Time{}, false, badInput("impossible date %04d-%02d-%02d", year, month, day)
 	}
-	return t, nil
+	return t, sawZone, nil
 }
 
 // badInput is an input string that does not match the layout or is no valid

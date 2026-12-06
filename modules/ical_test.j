@@ -10,6 +10,7 @@
 # parseDt, propName) by bare identifier as well as its exported surface.
 # ical.j already `use`s strings / lists / time, so the overlay only adds testing.
 use encoding;
+use meta;
 use testing;
 
 func at(iso as string) {
@@ -679,28 +680,44 @@ func testEncodeDatesInEventBasis() {
 # A DTEND / EXDATE in another basis than DTSTART cannot be converted (`time`
 # has no IANA zones): it is refused as unsupported, never compared as if both
 # were UTC (a valid Berlin event used to fail "DTEND is before DTSTART").
-func testParseMixedBasisIsUnsupported() {
+func testParseMixedBasisConverts() {
     def berlin as string init "UID:x\r\nDTSTART;TZID=Europe/Berlin:20240101T090000\r\n";
-    def msg as string init "";
-    try {
-        parse(wrapEvent($berlin + "DTEND:20240101T083000Z\r\n"));
-    } catch (e) {
-        $msg = $e.message;
+    # A UTC DTEND becomes Berlin's wall clock: 08:30Z is 09:30 CET.
+    def ev as Event init parse(wrapEvent($berlin + "DTEND:20240101T083000Z\r\n")).events[0];
+    testing.assertEqual(time.iso($ev.end), "2024-01-01T09:30:00Z");
+    # RDATEs from UTC (in summer, CEST) and from New York, an EXDATE from UTC.
+    $ev = parse(wrapEvent($berlin + "RRULE:FREQ=DAILY;COUNT=3\r\n" +
+        "RDATE:20240701T070000Z\r\n" +
+        "RDATE;TZID=America/New_York:20240102T090000\r\n" +
+        "EXDATE:20240102T080000Z\r\n")).events[0];
+    testing.assertEqual(time.iso($ev.rdates[0]), "2024-07-01T09:00:00Z");
+    testing.assertEqual(time.iso($ev.rdates[1]), "2024-01-02T15:00:00Z");
+    testing.assertEqual(time.iso($ev.exdates[0]), "2024-01-02T09:00:00Z");
+    def got as list of string init [];
+    for (def t in occurrences($ev, 10)) {
+        $got[] = time.iso(instantOf($ev, $t));
     }
-    testing.assertContains(
-        $msg,
-        "DTEND: a UTC value with a DTSTART in TZID=Europe/Berlin is not supported");
-    testing.assertEqual(parseFault(wrapEvent($berlin + "EXDATE:20240102T080000Z\r\n")), "ical@5");
     testing.assertEqual(
-        parseFault(wrapEvent($berlin + "RDATE;TZID=America/New_York:20240102T090000\r\n")),
-        "ical@5");
+        $got,
+        [
+            "2024-01-01T09:00:00+01:00",
+            "2024-01-02T15:00:00+01:00",
+            "2024-01-03T09:00:00+01:00",
+            "2024-07-01T09:00:00+02:00"
+        ]);
+    # Still refused: another value type, a UTC value with a TZID, and a TZID
+    # that is no IANA name when a value needs converting.
     testing.assertEqual(
         parseFault(wrapEvent($berlin + "EXDATE;VALUE=DATE:20240102\r\n")),
         "ical@5");
-    # A UTC value cannot carry a TZID.
     testing.assertEqual(
         parseFault(wrapEvent("UID:x\r\nDTSTART;TZID=Europe/Berlin:20240101T090000Z\r\n")),
         "ical@4");
+    def custom as string init "UID:x\r\nDTSTART;TZID=Eastern Standard Time:20240101T090000\r\n";
+    testing.assertEqual(parseFault(wrapEvent($custom + "DTEND:20240101T150000Z\r\n")), "ical@5");
+    testing.assertEqual(
+        parseFault(wrapEvent($custom + "DTEND;TZID=Eastern Standard Time:20240101T100000\r\n")),
+        "ok");
     # The same zone, and a floating value (the event's wall clock), are fine.
     testing.assertEqual(
         parseFault(wrapEvent($berlin + "DTEND;TZID=Europe/Berlin:20240101T100000\r\n" +
@@ -708,6 +725,28 @@ func testParseMixedBasisIsUnsupported() {
         "ok");
 }
 
+# instantOf reads a TZID event's wall clock in its zone, daylight saving
+# included; an event without a TZID keeps instants as they are.
+func testInstantOf() {
+    def ev as Event init withZone(
+        event("v", at("2026-03-28T09:00:00Z"), at("2026-03-28T10:00:00Z"), "V"),
+        "Europe/Vienna");
+    $ev = recur($ev, "FREQ=DAILY;COUNT=2");
+    def got as list of string init [];
+    for (def t in occurrences($ev, 5)) {
+        $got[] = time.iso(instantOf($ev, $t));
+    }
+    testing.assertEqual($got, ["2026-03-28T09:00:00+01:00", "2026-03-29T09:00:00+02:00"]);
+    def plain as Event init event("p", at("2026-03-28T09:00:00Z"), at("2026-03-28T10:00:00Z"), "P");
+    testing.assertEqual(time.iso(instantOf($plain, $plain.start)), "2026-03-28T09:00:00Z");
+    testing.assertThrows("instantOfCustomZone", "ical");
+}
+func instantOfCustomZone() {
+    def ev as Event init withZone(
+        event("c", at("2026-03-28T09:00:00Z"), at("2026-03-28T10:00:00Z"), "C"),
+        "Eastern Standard Time");
+    instantOf($ev, $ev.start);
+}
 # zonedDaily is a daily 09:00 New York event with the given RRULE tail.
 func zonedDaily(tail as string) {
     def ev as Event init withZone(
@@ -725,19 +764,26 @@ func testOccurrencesUtcUntilOnZonedEvent() {
         "America/New_York");
     $weekly = recur($weekly, "FREQ=WEEKLY;UNTIL=20240110T000000Z");
     testing.assertEqual(len(occurrences($weekly, 10)), 2);
-    # 09:00 New York on Jan 3 is 14:00Z, past UNTIL; read as UTC it was not.
-    def ev as Event init zonedDaily("UNTIL=20240103T135959Z");
+    # 09:00 New York on Jan 3 is 14:00Z: past an UNTIL one second earlier, and
+    # not past one at 14:00Z (read as UTC it was 09:00Z either way).
+    testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240103T135959Z"), 10)), 2);
+    testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240103T140000Z"), 10)), 3);
+    # A floating UNTIL is the event's own wall clock and compares directly.
+    testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240102T090000"), 10)), 2);
+    # A TZID that is no IANA name cannot be resolved: still refused where the
+    # offset decides.
+    def custom as Event init withZone(
+        event("c", at("2024-01-01T09:00:00Z"), at("2024-01-01T09:00:00Z"), "C"),
+        "Eastern Standard Time");
+    $custom = recur($custom, "FREQ=DAILY;UNTIL=20240103T135959Z");
     def kind as string init "ok";
     try {
-        occurrences($ev, 10);
+        occurrences($custom, 10);
     } catch (e) {
         $kind = $e.kind;
     }
     testing.assertEqual($kind, "ical");
-    # A floating UNTIL is the event's own wall clock and compares directly.
-    testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240102T090000"), 10)), 2);
 }
-
 # --- linear RDATE / EXDATE handling -----------------------------------------
 
 # rdateParseMillis parses an event with n RDATE lines and returns the time taken.
@@ -805,7 +851,12 @@ func charsMillis(v as string) {
 # with no backslash as is, instead of walking each character in the
 # interpreter (a 3.1 MB calendar took 14 s to fold and 12.9 s to unescape).
 func testFoldAndUnescapeAvoidPerCharacterScan() {
-    def v as string init "X:" + strings.replicate("abc def ghi é ", 40000);
+    # jennifer-tiny's strings.chars takes at most 262144 runes.
+    def repeats as int init 40000;
+    if (meta.BUILD == "tinygo") {
+        $repeats = 15000;
+    }
+    def v as string init "X:" + strings.replicate("abc def ghi é ", $repeats);
     def base as int init charsMillis($v);
     def t0 as int init time.unixMilliseconds(time.now());
     def folded as string init fold($v);
