@@ -19,6 +19,8 @@ type deprecatedField struct {
 // deprecatedFields lists the renamed fields L301 reports.
 var deprecatedFields = []deprecatedField{
 	{"http", "Options", "allowCrossOriginRedirect", "`allowInsecureCrossOriginRedirect`", "0.30.0"},
+	{"websocket", "Options", "caCert", "`tlsOptions.caCert`", "0.30.0"},
+	{"websocket", "Options", "skipVerify", "`tlsOptions.skipVerify`", "0.30.0"},
 }
 
 // reportDeprecatedField reports (L301) a deprecated field of a bundled

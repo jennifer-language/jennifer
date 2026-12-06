@@ -113,3 +113,48 @@ func TestDeprecatedStructField(t *testing.T) {
 		})
 	}
 }
+
+// TestDeprecatedWebsocketTLSFields: L301 reports `websocket.Options.caCert` and
+// `skipVerify`, replaced by `tlsOptions`; `tlsOptions` itself is left alone.
+func TestDeprecatedWebsocketTLSFields(t *testing.T) {
+	mod, err := parser.Parse(`export def struct TLS {
+    caCert as bytes,
+    skipVerify as bool
+};
+export def struct Options {
+    timeoutMs as int,
+    caCert as bytes,
+    skipVerify as bool,
+    tlsOptions as TLS
+};`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []struct {
+		name, src string
+		want      []string
+	}{
+		{"literal", `def o as ws.Options init ws.Options{timeoutMs: 0, skipVerify: true};`,
+			[]string{"`ws.Options.skipVerify` is deprecated and removed in 0.30.0; use `tlsOptions.skipVerify`"}},
+		{"assignment", "def o as ws.Options;\n$o.caCert = $o.caCert;",
+			[]string{"`ws.Options.caCert` is deprecated and removed in 0.30.0; use `tlsOptions.caCert`",
+				"`ws.Options.caCert` is deprecated and removed in 0.30.0; use `tlsOptions.caCert`"}},
+		{"tlsOptions", "def o as ws.Options;\n$o.tlsOptions.skipVerify = true;", nil},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			cfg := lint.DefaultConfig()
+			cfg.Modules = map[string]*parser.Program{"ws": mod}
+			cfg.Bundled = map[string]bool{"ws": true}
+			diags := lintSrcResolved(t, "import \"websocket.j\" as ws;\n"+c.src, only("L301"), cfg)
+			if len(diags) != len(c.want) {
+				t.Fatalf("got %d L301, want %d: %v", len(diags), len(c.want), diags)
+			}
+			for i, d := range diags {
+				if d.Message != c.want[i] {
+					t.Errorf("message %q, want %q", d.Message, c.want[i])
+				}
+			}
+		})
+	}
+}

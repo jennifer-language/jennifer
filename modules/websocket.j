@@ -87,10 +87,11 @@ export def struct Conn {
  * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = the 30 s default; `math.MAX_INT` = none; negative throws "websocket")
  * @field headers {map of string to string} extra headers for the handshake request, such as an API key
  * @field protocols {list of string} the subprotocols to offer, in order of preference (`Sec-WebSocket-Protocol`)
- * @field caCert {bytes} a PEM certificate to trust besides the system roots, for a private CA or a self-signed `wss://` server
- * @field skipVerify {bool} accept any certificate; for a trusted LAN endpoint only, it exposes the connection to a man-in-the-middle
- * @field tlsOptions {net.TLSOptions} the whole TLS configuration for `wss://` (`minVersion`,
- *   `keyExchange`, ...); set together with `caCert` or `skipVerify`, it throws "websocket"
+ * @field caCert {bytes} deprecated, removed in 0.30.0: use `tlsOptions.caCert` (a PEM certificate to trust besides the system roots)
+ * @field skipVerify {bool} deprecated, removed in 0.30.0: use `tlsOptions.skipVerify` (accept any certificate)
+ * @field tlsOptions {net.TLSOptions} the TLS configuration for `wss://` (`caCert` for a private CA
+ *   or a self-signed server, `skipVerify`, `minVersion`, `keyExchange`, ...); set together with
+ *   the deprecated `caCert` or `skipVerify`, it throws "websocket"
  */
 export def struct Options {
     timeoutMs as int,
@@ -380,8 +381,8 @@ func checkOptions(o as Options) {
 }
 
 # tlsFor is the net.TLSOptions a wss:// connection dials with: tlsOptions, or
-# one built from caCert and skipVerify. Both at once is refused rather than
-# merged, so no setting is silently dropped.
+# one built from the deprecated caCert and skipVerify (removed in 0.30.0). Both
+# at once is refused rather than merged, so no setting is silently dropped.
 func tlsFor(o as Options) as net.TLSOptions {
     def zero as net.TLSOptions;
     if ($o.tlsOptions == $zero) {
