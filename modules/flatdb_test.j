@@ -602,6 +602,40 @@ func testOpenWithRefusesANegativeCap() {
     testing.assertTrue($threw);
 }
 
+# A set Options field the call does not use is refused, not ignored: openWith
+# takes only maxBytes, lockWith only waitMs.
+func testOptionsRefusesAFieldTheCallDoesNotUse() {
+    def path as string init scratchStore("unused");
+    testing.assertThrowsArgs(
+        "openWith",
+        [$path, Options{maxBytes: 0, waitMs: 10, skipDirSync: false}],
+        "flatdb");
+    testing.assertThrowsArgs(
+        "openWith",
+        [$path, Options{maxBytes: 0, waitMs: 0, skipDirSync: true}],
+        "flatdb");
+    testing.assertThrowsArgs(
+        "lockWith",
+        [$path, Options{maxBytes: 10, waitMs: 0, skipDirSync: false}],
+        "flatdb");
+    testing.assertThrowsArgs(
+        "lockWith",
+        [$path, Options{maxBytes: 0, waitMs: 0, skipDirSync: true}],
+        "flatdb");
+    testing.assertFalse(fs.exists($path + ".lock")); # refused before locking
+    def msg as string init "";
+    try {
+        openWith($path, Options{maxBytes: 0, waitMs: 10, skipDirSync: false});
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "flatdb.openWith: Options.waitMs is not used here");
+    # updateWith uses all three
+    updateWith($path, incrementCount, Options{maxBytes: 100, waitMs: 10, skipDirSync: true});
+    testing.assertEqual(json.asInt(get(open($path), "/count")), 1);
+    fs.remove($path);
+}
+
 # The zero Options (and math.MAX_INT) is open's: no cap of the store's own.
 func testOpenWithZeroOptionsIsOpen() {
     def path as string init scratchStore("capzero");
@@ -772,6 +806,16 @@ func testSaveAsWithSkipDirSync() {
     dropDir($dir);
 }
 
+# saveAsWith refuses backup: true (a new copy has no previous version), and
+# writes nothing.
+func testSaveAsWithRefusesBackup() {
+    def path as string init scratchStore("asbackup");
+    def so as SaveOptions init saveDefaults();
+    $so.backup = true;
+    testing.assertThrowsArgs("saveAsWith", [openString('{}'), $path, $so], "flatdb");
+    testing.assertFalse(fs.exists($path));
+}
+
 # --- toSql ---------------------------------------------------------------
 
 func sqlStore(text as string) as DB {
@@ -784,7 +828,7 @@ func testToSqlDump() {
             's C:\\new \\"}, "bob": {"age": 7, "admin": false, "score": 2}}}');
     def t as SqlTable init SqlTable{pointer: "/users", name: "users", key: "name"};
     testing.assertEqual(
-        toSql($db, [$t], "mysql"),
+        toSql($db, "mysql", [$t]),
         "-- flatdb.toSql, dialect mysql\n" +
             "SET NAMES utf8mb4;\n" +
             "SET sql_mode = CONCAT(@@sql_mode, ',ANSI_QUOTES,NO_BACKSLASH_ESCAPES');\n" +
@@ -802,10 +846,10 @@ func testToSqlDump() {
             "  ('ada', 36, TRUE, '[\"x\"]', 'it''s C:\\new \\', NULL),\n" +
             "  ('bob', 7, FALSE, NULL, NULL, 2);\n" +
             "COMMIT;\n");
-    def pg as string init toSql($db, [$t], "postgres");
+    def pg as string init toSql($db, "postgres", [$t]);
     testing.assertContains($pg, "SET standard_conforming_strings = on;\n");
     testing.assertContains($pg, "\"tags\" JSONB,");
-    def ansi as string init toSql($db, [$t], "ansi");
+    def ansi as string init toSql($db, "ansi", [$t]);
     testing.assertEqual(strings.split($ansi, "\n")[1], "BEGIN;");
     testing.assertContains($ansi, "\"tags\" TEXT,");
     testing.assertContains($ansi, "('ada', 36, TRUE, '[\"x\"]', ");
@@ -816,27 +860,27 @@ func testToSqlDump() {
 # of SQL_ROWS_PER_INSERT rows.
 func testToSqlListRows() {
     def db as DB init sqlStore('{"ev": [{"id": 2, "v": 1}, {"id": 1, "v": 1.5, "s": "x\"y"}]}');
-    def sql as string init toSql($db, [SqlTable{pointer: "/ev", name: "ev", key: "id"}], "ansi");
+    def sql as string init toSql($db, "ansi", [SqlTable{pointer: "/ev", name: "ev", key: "id"}]);
     testing.assertContains(
         $sql,
         "  \"id\" BIGINT NOT NULL,\n  \"v\" DOUBLE PRECISION NOT NULL,\n  \"s\" TEXT,\n");
     testing.assertContains($sql, "  (2, 1, NULL),\n  (1, 1.5, 'x\"y');");
     testing.assertFalse(strings.contains(
-        toSql($db, [SqlTable{pointer: "/ev", name: "ev", key: ""}], "ansi"),
+        toSql($db, "ansi", [SqlTable{pointer: "/ev", name: "ev", key: ""}]),
         "PRIMARY KEY"));
     def many as list of json.Value init [];
     for (def i in 0..SQL_ROWS_PER_INSERT + 1) {
         $many[] = json.map({"n": $i});
     }
     $db = set($db, "/many", json.list($many));
-    def big as string init toSql($db, [SqlTable{pointer: "/many", name: "m", key: "n"}], "ansi");
+    def big as string init toSql($db, "ansi", [SqlTable{pointer: "/many", name: "m", key: "n"}]);
     testing.assertEqual(len(strings.split($big, "INSERT INTO")), 3);
     testing.assertContains($big, "  (99);\nINSERT INTO \"m\" (\"n\") VALUES\n  (100);\n");
 }
 
 func sqlError(text as string, t as SqlTable, dialect as string) as string {
     try {
-        toSql(sqlStore($text), [$t], $dialect);
+        toSql(sqlStore($text), $dialect, [$t]);
     } catch (e) {
         return $e.kind + ": " + $e.message;
     }
@@ -1012,10 +1056,10 @@ func testToSqlRefuses() {
 func testToSqlMysqlNamesBmp() {
     def db as DB init sqlStore('{"t": [{"a\ud83d\ude00": 1, "\uffff\u00e9": 2}]}');
     def t as SqlTable init SqlTable{pointer: "/t", name: "t", key: ""};
-    testing.assertContains(toSql($db, [$t], "postgres"), "  \"a\U0001F600\" BIGINT NOT NULL,\n");
-    testing.assertContains(toSql($db, [$t], "ansi"), "  \"a\U0001F600\" BIGINT NOT NULL,\n");
+    testing.assertContains(toSql($db, "postgres", [$t]), "  \"a\U0001F600\" BIGINT NOT NULL,\n");
+    testing.assertContains(toSql($db, "ansi", [$t]), "  \"a\U0001F600\" BIGINT NOT NULL,\n");
     $db = sqlStore('{"t": [{"\uffff\u00e9": 2}]}');
-    testing.assertContains(toSql($db, [$t], "mysql"), "  \"\uFFFF\u00e9\" BIGINT NOT NULL\n");
+    testing.assertContains(toSql($db, "mysql", [$t]), "  \"\uFFFF\u00e9\" BIGINT NOT NULL\n");
 }
 
 # MySQL's and MariaDB's default collations fold case and accents and ignore
@@ -1031,13 +1075,13 @@ func testToSqlMysqlKeyCollation() {
     def u as SqlTable init SqlTable{pointer: "/u", name: "u", key: "name"};
     def l as SqlTable init SqlTable{pointer: "/l", name: "l", key: "id"};
     testing.assertContains(
-        toSql($db, [$u], "mysql"),
+        toSql($db, "mysql", [$u]),
         "  \"name\" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n");
     testing.assertContains(
-        toSql($db, [$l], "mysql"),
+        toSql($db, "mysql", [$l]),
         "  \"id\" VARCHAR(255) CHARACTER SET utf8mb4 COLLATE utf8mb4_bin NOT NULL,\n");
-    testing.assertContains(toSql($db, [$u], "postgres"), "  \"name\" VARCHAR(255) NOT NULL,\n");
-    testing.assertContains(toSql($db, [$u], "ansi"), "  \"name\" VARCHAR(255) NOT NULL,\n");
+    testing.assertContains(toSql($db, "postgres", [$u]), "  \"name\" VARCHAR(255) NOT NULL,\n");
+    testing.assertContains(toSql($db, "ansi", [$u]), "  \"name\" VARCHAR(255) NOT NULL,\n");
     def sp as SqlTable init SqlTable{pointer: "/sp", name: "sp", key: "id"};
     testing.assertEqual(
         sqlError('{"sp": [{"id": "x", "n": 1}, {"id": "x ", "n": 2}]}', $sp, "mysql"),
@@ -1047,8 +1091,8 @@ func testToSqlMysqlKeyCollation() {
     testing.assertContains(
         sqlError('{"sk": {"x ": {"n": 1}}}', $sk, "mysql"),
         "/sk/x : the key \"x \" ends in a space");
-    testing.assertContains(toSql($db, [$sp], "postgres"), "  ('x ', 2);");
-    testing.assertContains(toSql($db, [$sk], "ansi"), "  ('x ', 1);");
+    testing.assertContains(toSql($db, "postgres", [$sp]), "  ('x ', 2);");
+    testing.assertContains(toSql($db, "ansi", [$sk]), "  ('x ', 1);");
 }
 
 # A string key of a list of rows is written as the string, not as its JSON.
@@ -1056,14 +1100,14 @@ func testToSqlListStringKey() {
     def db as DB init sqlStore('{"l": [{"id": "x", "n": 1}, {"id": "it' + "'" + 's", "n": 2}]}');
     def l as SqlTable init SqlTable{pointer: "/l", name: "l", key: "id"};
     for (def d in ["mysql", "postgres", "ansi"]) {
-        testing.assertContains(toSql($db, [$l], $d), "VALUES\n  ('x', 1),\n  ('it''s', 2);");
+        testing.assertContains(toSql($db, $d, [$l]), "VALUES\n  ('x', 1),\n  ('it''s', 2);");
     }
 }
 
 func toSqlTableTwice() {
     def t as SqlTable init SqlTable{pointer: "/t", name: "t", key: ""};
     def u as SqlTable init SqlTable{pointer: "/t", name: "T", key: ""};
-    toSql(sqlStore('{"t": [{"a": 1}]}'), [$t, $u], "ansi");
+    toSql(sqlStore('{"t": [{"a": 1}]}'), "ansi", [$t, $u]);
 }
 func testToSqlTableTwice() {
     testing.assertThrows("toSqlTableTwice", "flatdb");
@@ -1074,8 +1118,8 @@ func testToSqlTableTwice() {
 func testToSqlQuotesNames() {
     def sql as string init toSql(
         sqlStore('{"t": [{"a\"b": 1}]}'),
-        [SqlTable{pointer: "/t", name: "x\"; DROP TABLE y; --", key: ""}],
-        "ansi");
+        "ansi",
+        [SqlTable{pointer: "/t", name: "x\"; DROP TABLE y; --", key: ""}]);
     testing.assertContains(
         $sql,
         "CREATE TABLE \"x\"\"; DROP TABLE y; --\" (\n  \"a\"\"b\" BIGINT NOT NULL\n);");
@@ -1132,7 +1176,7 @@ func toSqlCols(n as int) as int {
     }
     def db as DB init openString("\{\"t\": [\{" + strings.join($parts, ",") + "\}]\}");
     def t0 as time.Time init time.now();
-    toSql($db, [SqlTable{pointer: "/t", name: "t", key: ""}], "ansi");
+    toSql($db, "ansi", [SqlTable{pointer: "/t", name: "t", key: ""}]);
     return time.milliseconds(time.sub(time.now(), $t0));
 }
 

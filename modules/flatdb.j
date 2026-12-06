@@ -113,7 +113,8 @@ export def struct SaveOptions {
  * How `openWith`, `lockWith` and `updateWith` read, lock and save a store. The
  * zero value is what `open`, `lock` and `update` do. `openWith` reads only
  * `maxBytes`, `lockWith` only `waitMs`, `updateWith` all three (its open is
- * under the lock, then it saves); a negative field throws "flatdb" in all three.
+ * under the lock, then it saves). A negative field, or a non-zero one the call
+ * does not use, throws "flatdb": refused, not ignored.
  * @field maxBytes {int} the largest file accepted, in bytes (0 = no cap of the store's own, only `fs`'s whole-file limit as for `open`; `math.MAX_INT` the same)
  * @field waitMs {int} how long to wait for a held lock, in milliseconds (0 = the 5000 default; `math.MAX_INT` = wait as long as it takes)
  * @field skipDirSync {bool} `updateWith`'s save skips the directory fsync, as
@@ -127,8 +128,32 @@ export def struct Options {
     skipDirSync as bool
 };
 
-# checkOptions refuses a negative Options field, naming the function.
-func checkOptions(fn as string, o as Options) {
+# checkOptions refuses a negative Options field, and a set field the function
+# does not use (`usesWait` false: waitMs and skipDirSync are lockWith's and
+# updateWith's; `usesCap` false: maxBytes is openWith's and updateWith's),
+# naming the function.
+func checkOptions(fn as string, o as Options, usesCap as bool, usesWait as bool) {
+    if (not $usesCap and $o.maxBytes != 0) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.{$fn}: Options.maxBytes is not used here " +
+                "(openWith and updateWith take it); leave it 0, got {$o.maxBytes}"
+        };
+    }
+    if (not $usesWait and $o.waitMs != 0) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.{$fn}: Options.waitMs is not used here " +
+                "(lockWith and updateWith take it); leave it 0, got {$o.waitMs}"
+        };
+    }
+    if (not ($usesCap and $usesWait) and $o.skipDirSync) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.{$fn}: Options.skipDirSync is not used here " +
+                "(updateWith takes it, saveWith SaveOptions.skipDirSync); leave it false"
+        };
+    }
     if ($o.maxBytes < 0) {
         throw Error{
             kind: "flatdb",
@@ -188,16 +213,23 @@ func openWhole(path as string) {
  * cap before decoding it, for a store whose size another party controls (an
  * upload directory, a shared volume). At most `maxBytes + 1` bytes are ever
  * read, however large the file is or grows while being read. A missing file is
- * an empty store, as for `open`. `Options.waitMs` is not used.
+ * an empty store, as for `open`. `Options.waitMs` and `skipDirSync` are not
+ * used: set, they throw.
  * @param path {string} the backing file path
  * @param o {Options} the cap (the zero value: what `open` does)
  * @return {DB} the loaded store
  * @throws {Error} kind "limit" if the file is larger than `maxBytes`; kind
- *   "flatdb" for a negative field; the `fs` / `json` errors `open` throws
+ *   "flatdb" for a negative field or a set `waitMs` / `skipDirSync`; the `fs`
+ *   / `json` errors `open` throws
  */
 export func openWith(path as string, o as Options) as DB {
-    checkOptions("openWith", $o);
-    def maxBytes as int init $o.maxBytes;
+    checkOptions("openWith", $o, true, false);
+    return openCapped($path, $o.maxBytes);
+}
+
+# openCapped is openWith after its Options check: maxBytes 0 or math.MAX_INT
+# reads the whole file.
+func openCapped(path as string, maxBytes as int) as DB {
     if ($maxBytes == 0 or $maxBytes == math.MAX_INT) {
         return openWhole($path);
     }
@@ -621,16 +653,23 @@ export func saveAs(db as DB, path as string) as DB {
 /**
  * `saveAs` with options: indented JSON (`pretty`) and no directory fsync
  * (`skipDirSync`). `backup` is not used: `saveAs` writes a new copy, not the
- * store's next version.
+ * store's next version, so `backup: true` throws.
  * @param db {DB} the store whose data to write
  * @param path {string} the destination file path
  * @param opts {SaveOptions} how to write (from `saveDefaults()`)
  * @return {DB} a new DB bound to `path` (its data equals `db`'s)
- * @throws {Error} kind "flatdb" as `saveAs`
+ * @throws {Error} kind "flatdb" as `saveAs`, and for `backup: true`
  */
 export func saveAsWith(db as DB, path as string, opts as SaveOptions) as DB {
     if (len($path) == 0) {
         throw Error{kind: "flatdb", message: "flatdb.saveAs: path must not be empty"};
+    }
+    if ($opts.backup) {
+        throw Error{
+            kind: "flatdb",
+            message: "flatdb.saveAsWith: SaveOptions.backup is not used here " +
+                "(saveAs writes a new copy; saveWith takes it); leave it false"
+        };
     }
     def text as string init encodeFor($db.data, $opts);
     try {
@@ -864,15 +903,16 @@ export func lock(dbPath as string) as Lock {
  * `Options.waitMs` milliseconds for a contended lock (0 = the 5000 default,
  * `math.MAX_INT` = until it is free). `1` tries about once and fails almost at
  * once if the lock is held; a long bound lets a writer queue behind a slow one.
- * `Options.maxBytes` is not used.
+ * `Options.maxBytes` and `skipDirSync` are not used: set, they throw.
  * @param dbPath {string} the store's backing file path
  * @param o {Options} the wait bound (the zero value: what `lock` does)
  * @return {Lock} the held lock (pass to unlock)
- * @throws {Error} kind "flatdb" for a negative field, if the lock cannot be
- *   taken within `waitMs`, or at once if the lock file cannot be created at all
+ * @throws {Error} kind "flatdb" for a negative field or a set `maxBytes` /
+ *   `skipDirSync`, if the lock cannot be taken within `waitMs`, or at once if
+ *   the lock file cannot be created at all
  */
 export func lockWith(dbPath as string, o as Options) as Lock {
-    checkOptions("lockWith", $o);
+    checkOptions("lockWith", $o, false, true);
     return acquire($dbPath + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
 }
 
@@ -972,10 +1012,10 @@ export func update(path as string, transform as func) as DB {
  *   "limit" for a store over `maxBytes`
  */
 export func updateWith(path as string, transform as func, o as Options) as DB {
-    checkOptions("updateWith", $o);
-    def lk as Lock init lockWith($path, $o);
+    checkOptions("updateWith", $o, true, true);
+    def lk as Lock init acquire($path + ".lock", waitOf($o), LOCK_STALE_SECONDS, "flatdb.lock");
     defer unlock($lk);
-    def db as DB init openWith($path, $o);
+    def db as DB init openCapped($path, $o.maxBytes);
     def edited as DB init $transform($db);
     # The lock covers `path` only. A transform that returned a DB from `saveAs`
     # or `openString` would have it write another file unlocked, or none.
@@ -1371,9 +1411,9 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
  * column is `NOT NULL` when every row has a value. Nothing is written to a
  * file.
  * @param db {DB} the store
- * @param tables {list of SqlTable} the tables to write, in order
  * @param dialect {string} "mysql" (MySQL, MariaDB, Galera, as `sql.open`
  *   names it), "postgres", or "ansi" (no header, for another server)
+ * @param tables {list of SqlTable} the tables to write, in order
  * @return {string} the dump
  * @throws {Error} kind "flatdb": an unknown dialect, a pointer to anything but a list or an
  *   object of rows, a row that is not an object, a column mixing types (other
@@ -1385,9 +1425,9 @@ func sqlTable(data as json.Value, t as SqlTable, dialect as string) as list of s
  *   NUL character, or an integer outside 64 bits
  * @example
  * def users as flatdb.SqlTable init flatdb.SqlTable{pointer: "/users", name: "users", key: "id"};
- * fs.writeString("dump.sql", flatdb.toSql(flatdb.open("app.json"), [$users], "mysql"));
+ * fs.writeString("dump.sql", flatdb.toSql(flatdb.open("app.json"), "mysql", [$users]));
  */
-export func toSql(db as DB, tables as list of SqlTable, dialect as string) as string {
+export func toSql(db as DB, dialect as string, tables as list of SqlTable) as string {
     def out as list of string init ["-- flatdb.toSql, dialect " + $dialect];
     match ($dialect) {
         when "mysql" {
