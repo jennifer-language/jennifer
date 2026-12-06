@@ -308,7 +308,7 @@ func lintModules(prog *parser.Program, baseDir string, opts lintOptions) (map[st
 		}
 		mp := byPath[path]
 		if mp == nil {
-			mp, err = loadModuleProgram(path)
+			mp, err = loadModuleProgramWith(path, false)
 			if err != nil {
 				continue
 			}

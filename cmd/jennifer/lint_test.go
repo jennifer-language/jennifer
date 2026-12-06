@@ -296,3 +296,33 @@ func TestLintIncludeFragment(t *testing.T) {
 		t.Errorf("including file: %s, want %s", got, want)
 	}
 }
+
+// TestLintSeesIntoAModuleThisBuildCannotRun checks that lint reads an imported
+// module whatever its requirement pragmas say. Lint only reads source, so a
+// module this build could not run (a `net` module under `jennifer-tiny-dev`;
+// here a capability no build has, since a test binary is a dev build and meets
+// every version floor) must still be looked into: otherwise a throw of one of
+// its Error-shaped structs is an L104 on one binary and not the other.
+func TestLintSeesIntoAModuleThisBuildCannotRun(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return p
+	}
+	write("future.j", "# pragma-jennifer-capability: nosuchcapability\n"+
+		"export def struct FutureError {\n    kind as string,\n    message as string\n};\n")
+	mainPath := write("main.j", "import \"./future.j\" as future;\n\n"+
+		"func fail(e as future.FutureError) {\n    throw $e;\n}\n")
+	diags, _, _, failed := lintComputeDiags(mainPath, lintOptions{})
+	if failed {
+		t.Fatalf("lint invocation failed: %v", diags)
+	}
+	for _, d := range diags {
+		if d.ID == "L104" {
+			t.Fatalf("lint did not look into the module it cannot run: %v", d)
+		}
+	}
+}

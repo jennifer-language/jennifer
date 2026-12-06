@@ -350,14 +350,24 @@ func isVerboseFlag(s string) bool {
 // preprocesses, and parses a resolved module file into a program the loader
 // then resolves and runs. Errors carry the module file's position.
 func loadModuleProgram(path string) (*parser.Program, error) {
+	return loadModuleProgramWith(path, true)
+}
+
+// loadModuleProgramWith is loadModuleProgram; checkRequirements false skips the
+// `# pragma-jennifer-*` check, for tools that read a module without running it
+// (lint): a module needing `net` is still a module `jennifer-tiny-dev lint` must
+// see into, or its findings would differ from the default binary's.
+func loadModuleProgramWith(path string, checkRequirements bool) (*parser.Program, error) {
 	srcBytes, err := readSource(path)
 	if err != nil {
 		return nil, fmt.Errorf("cannot read module %q: %v", path, err)
 	}
 	// Requirement header: each module self-checks its `# pragma-jennifer-*` floor /
 	// capabilities against this build before it is lexed.
-	if rerr := reqcheck.CheckRequirements(string(srcBytes), path); rerr != nil {
-		return nil, rerr
+	if checkRequirements {
+		if rerr := reqcheck.CheckRequirements(string(srcBytes), path); rerr != nil {
+			return nil, rerr
+		}
 	}
 	toks, err := lexer.TokenizeWithFile(string(srcBytes), path)
 	if err != nil {
