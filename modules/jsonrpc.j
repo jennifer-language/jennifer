@@ -114,7 +114,7 @@ def const NULL_VALUE as json.Value init json.decode("null");
 
 /**
  * A client bound to a JSON-RPC HTTP endpoint. Value-semantic; build with
- * `client` / `clientHeaders`.
+ * `client`, add headers with `withHeader`.
  * @field endpoint {string} the JSON-RPC endpoint URL (`http://` or `https://`)
  * @field headers {map of string to string} extra request headers (auth, ...)
  * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a non-loopback host (default false)
@@ -136,18 +136,31 @@ export func client(endpoint as string) as Client {
 }
 
 /**
- * Build a client with extra request headers (e.g. `Authorization`). An
- * `Authorization` header over plain `http://` to a non-loopback host is
- * refused at the first request unless `allowInsecureHttp` is set.
- * @param endpoint {string} the endpoint URL
- * @param headers {map of string to string} headers sent with every request
- * @return {Client} a configured client
+ * Return a copy of the client that sends one more header with every request,
+ * such as `Authorization`, replacing one of the same name in any letter case.
+ * An `Authorization` header over plain `http://` to a non-loopback host is
+ * refused at the first request unless `allowInsecureHttp` is set; a name or
+ * value `http` refuses (a control character, a name that is not a token)
+ * fails at the first request too.
+ * @param c {Client} the client
+ * @param name {string} the header name
+ * @param value {string} the header value
+ * @return {Client} the changed copy
  * @example
- * def c as jsonrpc.Client init jsonrpc.clientHeaders(
- *     "https://rpc.example/api", {"Authorization": "Bearer " + $token});
+ * def c as jsonrpc.Client init jsonrpc.withHeader(
+ *     jsonrpc.client("https://rpc.example/api"), "Authorization", "Bearer " + $token);
  */
-export func clientHeaders(endpoint as string, headers as map of string to string) as Client {
-    return Client{endpoint: $endpoint, headers: $headers, allowInsecureHttp: false};
+export func withHeader(c as Client, name as string, value as string) as Client {
+    def h as map of string to string init {};
+    def lower as string init strings.lower($name);
+    for (def k in $c.headers) {
+        if (strings.lower($k) != $lower) {
+            $h[$k] = $c.headers[$k];
+        }
+    }
+    $h[$name] = $value;
+    $c.headers = $h;
+    return $c;
 }
 
 /**
@@ -155,10 +168,10 @@ export func clientHeaders(endpoint as string, headers as map of string to string
  * @param endpoint {string} the endpoint URL
  * @param headers {map of string to string} headers sent with every request
  * @return {Client} a configured client
- * @deprecated use `jsonrpc.clientHeaders`; removed in 0.30.0
+ * @deprecated use `jsonrpc.client` and `jsonrpc.withHeader`; removed in 0.30.0
  */
 export func clientWith(endpoint as string, headers as map of string to string) as Client {
-    return clientHeaders($endpoint, $headers);
+    return Client{endpoint: $endpoint, headers: $headers, allowInsecureHttp: false};
 }
 
 # --- request building (private, pure) ------------------------------

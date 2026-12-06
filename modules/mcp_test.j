@@ -662,16 +662,49 @@ func testHttpEventStreamWithoutResponse() {
     net.close($l);
 }
 
-# The deprecated connectWith builds the same client as connectHeaders.
+# The deprecated connectWith builds the same client as connect + withHeader.
 func testConnectWithDeprecatedStillWorks() {
     def h as map of string to string init {"X-Trace": "1"};
-    testing.assertEqual(connectWith("http://h/mcp", $h), connectHeaders("http://h/mcp", $h));
+    testing.assertEqual(
+        connectWith("http://h/mcp", $h),
+        withHeader(connect("http://h/mcp"), "X-Trace", "1"));
+}
+
+func stdioWithHeader() {
+    withHeader(connectStdio(["true"]), "Authorization", "Bearer t");
+}
+
+# withHeader sets a header on a client before initialize, and initialize sends
+# it on the request and on its notification; a stdio client has no headers to
+# set ("mcp").
+func testWithHeaderBeforeInitialize() {
+    def l as net.Listener init net.listen("127.0.0.1:0");
+    def t as task of string init spawn {
+        return answerHttp(
+            $l,
+            200,
+            "application/json",
+            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}');
+    };
+    def n as task of string init spawn {
+        task.wait($t);
+        return answerHttp($l, 202, "text/plain", "");
+    };
+    def c as Client init withHeader(
+        connect("http://" + net.address($l) + "/mcp"),
+        "X-Api-Key",
+        "k1");
+    initialize($c);
+    testing.assertContains(strings.lower(task.wait($t)), "x-api-key: k1");
+    testing.assertContains(strings.lower(task.wait($n)), "x-api-key: k1");
+    net.close($l);
+    testing.assertThrows("stdioWithHeader", "mcp");
 }
 
 # A bearer token to a non-loopback http:// endpoint is refused before any
 # connection (192.0.2.1 is TEST-NET); allowInsecureHttp lets it through.
 func testCredentialsNeedHttps() {
-    def c as Client init connectHeaders("http://192.0.2.1/mcp", {"Authorization": "Bearer t"});
+    def c as Client init withHeader(connect("http://192.0.2.1/mcp"), "Authorization", "Bearer t");
     for (def op in ["initialize", "list"]) {
         try {
             if ($op == "initialize") {
@@ -686,7 +719,10 @@ func testCredentialsNeedHttps() {
             testing.assertEqual($re.reason, "insecure");
         }
     }
-    def lan as Client init connectHeaders("http://host.invalid/mcp", {"Authorization": "Bearer t"});
+    def lan as Client init withHeader(
+        connect("http://host.invalid/mcp"),
+        "Authorization",
+        "Bearer t");
     $lan.allowInsecureHttp = true;
     try {
         listTools($lan);

@@ -439,7 +439,7 @@ func testHandleRefusesInvalidRequests() {
 # An Authorization header to a non-loopback http:// endpoint is refused before
 # any connection (192.0.2.1 is TEST-NET, nothing answers there).
 func testCredentialsNeedHttps() {
-    def c as Client init clientHeaders("http://192.0.2.1/rpc", {"authorization": "Bearer t"});
+    def c as Client init withHeader(client("http://192.0.2.1/rpc"), "authorization", "Bearer t");
     for (def how in ["call", "notify"]) {
         try {
             if ($how == "call") {
@@ -459,10 +459,22 @@ func testCredentialsNeedHttps() {
     testing.assertTrue(hasCredentials({"Proxy-Authorization": "x"}));
 }
 
-# The deprecated clientWith builds the same client as clientHeaders.
+# The deprecated clientWith builds the same client as client + withHeader.
 func testClientWithDeprecatedStillWorks() {
     def h as map of string to string init {"X-Trace": "1"};
-    testing.assertEqual(clientWith("http://h/rpc", $h), clientHeaders("http://h/rpc", $h));
+    testing.assertEqual(
+        clientWith("http://h/rpc", $h),
+        withHeader(client("http://h/rpc"), "X-Trace", "1"));
+}
+
+# withHeader returns a changed copy and replaces a header of the same name in
+# any letter case.
+func testWithHeader() {
+    def c as Client init client("http://h/rpc");
+    def d as Client init withHeader(withHeader($c, "x-trace", "1"), "Authorization", "a");
+    $d = withHeader($d, "X-Trace", "2");
+    testing.assertEqual(len($c.headers), 0);
+    testing.assertEqual($d.headers, {"Authorization": "a", "X-Trace": "2"});
 }
 
 # Loopback http, and allowInsecureHttp, pass the check.
@@ -471,13 +483,17 @@ func testCredentialsOverLoopbackOrOptIn() {
     def t as task of int init spawn {
         return answer($l, 200, "application/json", '{"jsonrpc":"2.0","result":5,"id":1}');
     };
-    def c as Client init clientHeaders(
-        "http://" + net.address($l) + "/rpc",
-        {"Authorization": "Bearer t"});
+    def c as Client init withHeader(
+        client("http://" + net.address($l) + "/rpc"),
+        "Authorization",
+        "Bearer t");
     testing.assertEqual(json.asInt(call($c, "add", posParams()), ""), 5);
     task.wait($t);
     net.close($l);
-    def lan as Client init clientHeaders("http://host.invalid/rpc", {"Authorization": "Bearer t"});
+    def lan as Client init withHeader(
+        client("http://host.invalid/rpc"),
+        "Authorization",
+        "Bearer t");
     $lan.allowInsecureHttp = true;
     try {
         call($lan, "add", json.list());

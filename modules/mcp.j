@@ -80,7 +80,7 @@ import "./jsonrpc.j" as jsonrpc;
  * throws `jsonrpc.RpcError`, kind `"jsonrpc"`.)
  * @field kind {string} always `"mcp"`
  * @field message {string} `mcp error <code>: <message>` for an error reply, else what went wrong
- * @field reason {string} `"invalid"` (`addTool` / `addResource` / `addPrompt` refused a name or URI already registered), `"rpc"` (the server answered with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero), `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, a malformed reply, or a result without the members MCP gives it) or `"noreply"` (no reply for the request)
+ * @field reason {string} `"invalid"` (`addTool` / `addResource` / `addPrompt` refused a name or URI already registered, or `withHeader` was given a stdio client), `"rpc"` (the server answered with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero), `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, a malformed reply, or a result without the members MCP gives it) or `"noreply"` (no reply for the request)
  * @field code {int} the error object's `code` (such as -32602, invalid params); 0 unless `reason` is `"rpc"` or the object had none
  * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or `reason` is not `"rpc"`
  * @field exitCode {int} the server's exit code when `reason` is `"exit"`; 0 otherwise
@@ -912,7 +912,7 @@ func encodeError(id as json.Value, code as int, message as string) {
 # --- client (exported) ---------------------------------------------
 
 /**
- * An MCP client. Over HTTP (`connect` / `connectHeaders`) it wraps a
+ * An MCP client. Over HTTP (`connect`, headers by `withHeader`) it wraps a
  * `jsonrpc.Client`; over stdio (`connectStdio`) it holds the server's `argv` and
  * drives it as a subprocess. The same call surface (`initialize` / `listTools` /
  * `callTool` / ...) works for both transports.
@@ -947,25 +947,26 @@ export func connect(endpoint as string) as Client {
 }
 
 /**
- * Connect to a remote MCP server with extra request headers (auth, ...). An
- * `Authorization` header over plain `http://` to a non-loopback host is
- * refused at the first request unless `allowInsecureHttp` is set.
- * @param endpoint {string} the MCP endpoint URL
- * @param headers {map of string to string} headers sent with every request
- * @return {Client} a configured client
+ * Return a copy of an HTTP client that sends one more header with every
+ * request, such as `Authorization`, replacing one of the same name in any
+ * letter case; usable before `initialize`. An `Authorization` header over
+ * plain `http://` to a non-loopback host is refused at the first request
+ * unless `allowInsecureHttp` is set.
+ * @param c {Client} the MCP client (`connect`)
+ * @param name {string} the header name
+ * @param value {string} the header value
+ * @return {Client} the changed copy
+ * @throws {McpError} kind "mcp", reason "invalid", for a stdio client (it sends no HTTP headers)
  * @example
- * def c as mcp.Client init mcp.connectHeaders(
- *     "https://mcp.example/mcp", {"Authorization": "Bearer " + $token});
+ * def c as mcp.Client init mcp.withHeader(
+ *     mcp.connect("https://mcp.example/mcp"), "Authorization", "Bearer " + $token);
  */
-export func connectHeaders(endpoint as string, headers as map of string to string) as Client {
-    def noArgv as list of string init [];
-    return Client{
-        rpc: jsonrpc.clientHeaders($endpoint, $headers),
-        argv: $noArgv,
-        isStdio: false,
-        allowInsecureHttp: false,
-        stdioTimeoutMs: 0
-    };
+export func withHeader(c as Client, name as string, value as string) as Client {
+    if ($c.isStdio) {
+        throw mcpError("invalid", "mcp.withHeader: a stdio client sends no HTTP headers", 0);
+    }
+    $c.rpc = jsonrpc.withHeader($c.rpc, $name, $value);
+    return $c;
 }
 
 /**
@@ -973,10 +974,12 @@ export func connectHeaders(endpoint as string, headers as map of string to strin
  * @param endpoint {string} the MCP endpoint URL
  * @param headers {map of string to string} headers sent with every request
  * @return {Client} a configured client
- * @deprecated use `mcp.connectHeaders`; removed in 0.30.0
+ * @deprecated use `mcp.connect` and `mcp.withHeader`; removed in 0.30.0
  */
 export func connectWith(endpoint as string, headers as map of string to string) as Client {
-    return connectHeaders($endpoint, $headers);
+    def c as Client init connect($endpoint);
+    $c.rpc.headers = $headers;
+    return $c;
 }
 
 /**
