@@ -658,13 +658,13 @@ func TestEveryOperationRejectsUnknownAlgorithm(t *testing.T) {
 		{"blockDecrypt", blockDecryptFn, []runtime.Value{strArg("aes-xts"), b, b, runtime.Null()}, `"aes-ctr", "aes-cfb"`},
 		{"sign", signFn, []runtime.Value{strArg("rsa-md5"), b, b}, `"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"`},
 		{"verify", verifyFn, []runtime.Value{strArg("ed448"), b, b, b}, `"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256"`},
-		{"keypair", keypairFn, []runtime.Value{strArg("rsa1024")}, `"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"`},
+		{"keypair", keypairFn, []runtime.Value{strArg("rsa1024")}, `"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mlkem1024p384", "mlkem768p256", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"`},
 		{"publicKey", publicKeyFn, []runtime.Value{strArg("secp256k1"), b}, `"p521"`},
 		{"agree", agreeFn, []runtime.Value{strArg("x448"), b, b}, `known: "x25519"`},
 		{"encapsulate", encapsulateFn, []runtime.Value{strArg("mlkem512"), b}, `known: "mlkem768", "mlkem1024"`},
 		{"decapsulate", decapsulateFn, []runtime.Value{strArg("mlkem512"), b, b}, `known: "mlkem768", "mlkem1024"`},
-		{"wrap", wrapFn, []runtime.Value{strArg("rsa-pkcs1"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"`},
-		{"unwrap", unwrapFn, []runtime.Value{strArg("rsa-oaep-sha512"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"`},
+		{"wrap", wrapFn, []runtime.Value{strArg("rsa-pkcs1"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519", "hpke-mlkem1024p384", "hpke-mlkem768p256"`},
+		{"unwrap", unwrapFn, []runtime.Value{strArg("rsa-oaep-sha512"), b, b}, `known: "rsa-oaep-sha1" (weak), "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519", "hpke-mlkem1024p384", "hpke-mlkem768p256"`},
 	}
 	for _, c := range cases {
 		_, err := c.call(noCtx, c.args)

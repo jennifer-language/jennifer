@@ -42,10 +42,10 @@ var (
 	aeadAlgos    = []string{"aes-gcm", "chacha20-poly1305", "xchacha20-poly1305"}
 	blockAlgos   = []string{"aes-ecb-nopad", "aes-ecb-pkcs7", "aes-cbc-nopad", "aes-cbc-pkcs7", "aes-ctr", "aes-cfb", "rc4"}
 	signAlgos    = []string{"ed25519", "mldsa44", "mldsa65", "mldsa87", "rsa-pkcs1-sha256", "rsa-pkcs1-sha384", "rsa-pkcs1-sha512", "rsa-pss-sha256", "rsa-pss-sha384", "rsa-pss-sha512", "ecdsa-sha256", "ecdsa-sha384", "ecdsa-sha512"}
-	keypairAlgos = []string{"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"}
+	keypairAlgos = []string{"ed25519", "x25519", "mlkem768", "mlkem1024", "mlkem768x25519", "mlkem1024p384", "mlkem768p256", "mldsa44", "mldsa65", "mldsa87", "rsa2048", "rsa3072", "rsa4096", "p256", "p384", "p521"}
 	agreeAlgos   = []string{"x25519"}
 	kemAlgos     = []string{"mlkem768", "mlkem1024"}
-	wrapAlgos    = []string{"rsa-oaep-sha1", "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519"}
+	wrapAlgos    = []string{"rsa-oaep-sha1", "rsa-oaep-sha256", "nacl-sealedbox", "hpke-mlkem768x25519", "hpke-mlkem1024p384", "hpke-mlkem768p256"}
 )
 
 // weakAlgos are the names offered only for interop with a protocol or format
@@ -480,8 +480,8 @@ func keypairFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error
 		pub, priv = k.PublicKey().Bytes(), k.Bytes()
 	case "mlkem768", "mlkem1024":
 		pub, priv, err = mlkemKeypair("keypair", algo)
-	case "mlkem768x25519":
-		pub, priv, err = hybridKeypair("keypair")
+	case "mlkem768x25519", "mlkem1024p384", "mlkem768p256":
+		pub, priv, err = hybridKeypair("keypair", algo)
 	case "mldsa44", "mldsa65", "mldsa87":
 		pub, priv, err = mldsaKeypair("keypair", algo)
 	case "rsa2048", "rsa3072", "rsa4096":
@@ -531,8 +531,8 @@ func publicKeyFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 		pub = priv.PublicKey().Bytes()
 	case "mlkem768", "mlkem1024":
 		pub, err = mlkemPublic("publicKey", algo, key)
-	case "mlkem768x25519":
-		pub, err = hybridPublic("publicKey", key)
+	case "mlkem768x25519", "mlkem1024p384", "mlkem768p256":
+		pub, err = hybridPublic("publicKey", algo, key)
 	case "mldsa44", "mldsa65", "mldsa87":
 		pub, err = mldsaPublic("publicKey", algo, key)
 	case "rsa2048", "rsa3072", "rsa4096":
@@ -644,8 +644,8 @@ func wrapFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if algo == "nacl-sealedbox" {
 		return sealedBoxSeal(args[1].Bytes(), args[2].Bytes())
 	}
-	if algo == "hpke-mlkem768x25519" {
-		return hpkeSeal(args[1].Bytes(), args[2].Bytes())
+	if isHPKE(algo) {
+		return hpkeSeal(algo, args[1].Bytes(), args[2].Bytes())
 	}
 	if algo != "rsa-oaep-sha1" && algo != "rsa-oaep-sha256" {
 		return runtime.Null(), unknownAlgo("wrap", algo, wrapAlgos)
@@ -657,6 +657,15 @@ func wrapFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return runtime.BytesVal(out), nil
 }
 
+// isHPKE reports whether algo names one of wrap's HPKE suites.
+func isHPKE(algo string) bool {
+	switch algo {
+	case "hpke-mlkem768x25519", "hpke-mlkem1024p384", "hpke-mlkem768p256":
+		return true
+	}
+	return false
+}
+
 // unwrapFn implements crypto.unwrap(algo, ciphertext, privateKey) -> bytes.
 func unwrapFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	algo, err := opArgs("unwrap", "(algo, ciphertext, privateKey)", args, 3, -1)
@@ -666,8 +675,8 @@ func unwrapFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if algo == "nacl-sealedbox" {
 		return sealedBoxOpen(args[1].Bytes(), args[2].Bytes())
 	}
-	if algo == "hpke-mlkem768x25519" {
-		return hpkeOpen(args[1].Bytes(), args[2].Bytes())
+	if isHPKE(algo) {
+		return hpkeOpen(algo, args[1].Bytes(), args[2].Bytes())
 	}
 	if algo != "rsa-oaep-sha1" && algo != "rsa-oaep-sha256" {
 		return runtime.Null(), unknownAlgo("unwrap", algo, wrapAlgos)

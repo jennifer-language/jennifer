@@ -241,7 +241,7 @@ func TestHPKEVector(t *testing.T) {
 	if got := opCall(t, publicKeyFn, opStr("mlkem768x25519"), opBytes(sk)).Bytes(); !bytes.Equal(got, unhex(t, v.PkRm)) {
 		t.Error("publicKey(skRm) != pkRm")
 	}
-	k, err := hybridPrivate("unwrap", sk)
+	k, err := hybridPrivate("unwrap", "mlkem768x25519", sk)
 	if err != nil {
 		t.Fatal(err)
 	}

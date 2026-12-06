@@ -4,7 +4,7 @@
 //go:build tinygo
 
 // jennifer-tiny stubs for the post-quantum algorithms ("mlkem768",
-// "mlkem1024", "mlkem768x25519" / "hpke-mlkem768x25519", "mldsa44" / "65" /
+// "mlkem1024", the hybrid KEMs and their "hpke-*" suites, "mldsa44" / "65" /
 // "87"): crypto/mlkem, crypto/hpke and crypto/mldsa (and the FIPS 140 SHA-3
 // machinery under them) are off the TinyGo build.
 package cryptolib
@@ -35,20 +35,20 @@ func mlkemDecapsulate(fn, algo string, ct, priv []byte) ([]byte, error) {
 	return nil, pqcUnavailable(fn, algo, "crypto/mlkem")
 }
 
-func hybridKeypair(fn string) (pub, priv []byte, err error) {
-	return nil, nil, pqcUnavailable(fn, "mlkem768x25519", "crypto/hpke")
+func hybridKeypair(fn, algo string) (pub, priv []byte, err error) {
+	return nil, nil, pqcUnavailable(fn, algo, "crypto/hpke")
 }
 
-func hybridPublic(fn string, priv []byte) ([]byte, error) {
-	return nil, pqcUnavailable(fn, "mlkem768x25519", "crypto/hpke")
+func hybridPublic(fn, algo string, priv []byte) ([]byte, error) {
+	return nil, pqcUnavailable(fn, algo, "crypto/hpke")
 }
 
-func hpkeSeal(plaintext, pub []byte) (runtime.Value, error) {
-	return runtime.Null(), pqcUnavailable("wrap", "hpke-mlkem768x25519", "crypto/hpke")
+func hpkeSeal(algo string, plaintext, pub []byte) (runtime.Value, error) {
+	return runtime.Null(), pqcUnavailable("wrap", algo, "crypto/hpke")
 }
 
-func hpkeOpen(sealed, priv []byte) (runtime.Value, error) {
-	return runtime.Null(), pqcUnavailable("unwrap", "hpke-mlkem768x25519", "crypto/hpke")
+func hpkeOpen(algo string, sealed, priv []byte) (runtime.Value, error) {
+	return runtime.Null(), pqcUnavailable("unwrap", algo, "crypto/hpke")
 }
 
 func mldsaKeypair(fn, algo string) (pub, priv []byte, err error) {
