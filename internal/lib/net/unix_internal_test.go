@@ -52,7 +52,10 @@ func field(v Value, name string) Value {
 	return runtime.Null()
 }
 
-// openFds counts this process's open descriptors.
+// openFds counts this process's open descriptors. A leak check compares
+// with `>`: a descriptor of an earlier test can close asynchronously (a
+// goroutine finishing, a finalizer) between two counts, so fewer is not a
+// failure (seen on the linux/386 CI job).
 func openFds(t *testing.T) int {
 	t.Helper()
 	ents, err := os.ReadDir("/proc/self/fd")
@@ -437,8 +440,8 @@ func TestFdsUnclaimedAreClosed(t *testing.T) {
 			t.Fatalf("read %q", got)
 		}
 	}
-	if n := openFds(t); n != base {
-		t.Errorf("descriptors after 20 plain reads: %d, want %d", n, base)
+	if n := openFds(t); n > base {
+		t.Errorf("descriptors after 20 plain reads: %d, want at most %d", n, base)
 	}
 	// SCM_MAX_FD and the data rule are checked before anything is sent.
 	many := make([]Value, maxFdsPerMsg+1)
@@ -457,8 +460,8 @@ func TestFdsUnclaimedAreClosed(t *testing.T) {
 	if _, err := readBytesFn(noCtx, []Value{server, runtime.IntVal(1)}); !errHas(err, "timed out") {
 		t.Errorf("a refused send delivered something: %v", err)
 	}
-	if n := openFds(t); n != base {
-		t.Errorf("descriptors after the refused sends: %d, want %d", n, base)
+	if n := openFds(t); n > base {
+		t.Errorf("descriptors after the refused sends: %d, want at most %d", n, base)
 	}
 }
 
@@ -483,8 +486,8 @@ func TestReadWithFdsTruncatedControl(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "descriptors it carried are closed") {
 		t.Errorf("err = %v, want a truncated / unexpected control message error", err)
 	}
-	if n := openFds(t); n != base {
-		t.Errorf("descriptors after the refused message: %d, want %d", n, base)
+	if n := openFds(t); n > base {
+		t.Errorf("descriptors after the refused message: %d, want at most %d", n, base)
 	}
 	// With room for both: the credentials message is not SCM_RIGHTS, so it
 	// is refused the same way.
@@ -493,8 +496,8 @@ func TestReadWithFdsTruncatedControl(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "unexpected control message") {
 		t.Errorf("err = %v, want unexpected control message", err)
 	}
-	if n := openFds(t); n != base {
-		t.Errorf("descriptors after the unexpected message: %d, want %d", n, base)
+	if n := openFds(t); n > base {
+		t.Errorf("descriptors after the unexpected message: %d, want at most %d", n, base)
 	}
 }
 
@@ -568,8 +571,8 @@ func TestReadWithFdsAtCap(t *testing.T) {
 	if !errors.As(err, &ce) {
 		t.Errorf("readWithFds at the cap: %v, want kind limit", err)
 	}
-	if n := openFds(t); n != base {
-		t.Errorf("descriptors after the refused read: %d, want %d", n, base)
+	if n := openFds(t); n > base {
+		t.Errorf("descriptors after the refused read: %d, want at most %d", n, base)
 	}
 	fdsMu.Lock()
 	for id := range fds {
