@@ -577,7 +577,7 @@ func serveEach(listener as net.Listener, replies as list of bytes, pauseMs as in
             net.writeBytes($srv, $r);
         }
         net.readBytes($srv, 1);
-    } catch (e) {
+    } catch (e) { # lint-disable: L103
         # the client closed the connection mid-script
     }
     net.close($srv);
