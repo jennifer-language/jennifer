@@ -6,44 +6,35 @@ package profile
 import (
 	"compress/gzip"
 	"io"
+
+	"jennifer-lang.dev/jennifer/internal/protowire"
 )
 
-// pprof.go emits a pprof-compatible profile (gzipped protobuf) by hand,
-// keeping the project's near-zero-dependency stance - no google/pprof import.
-// The wire format is small enough to encode directly: the profile.proto
-// fields this needs are ValueType, Sample, Location, Line, Function, and the
-// string table. `go tool pprof` and https://www.speedscope.app/ consume the
-// result, so we ship no renderer of our own.
+// pprof.go emits a pprof-compatible profile (gzipped protobuf) with the
+// project's own wire encoder (internal/protowire, the one the `protobuf`
+// library encodes with), keeping the near-zero-dependency stance - no
+// google/pprof import. The profile.proto fields this needs are ValueType,
+// Sample, Location, Line, Function, and the string table. `go tool pprof` and
+// https://www.speedscope.app/ consume the result, so we ship no renderer of
+// our own.
 
-// pbuf is a minimal protobuf writer.
+// pbuf builds one protobuf message on protowire.
 type pbuf struct{ buf []byte }
 
-func (p *pbuf) varint(x uint64) {
-	for x >= 0x80 {
-		p.buf = append(p.buf, byte(x)|0x80)
-		x >>= 7
-	}
-	p.buf = append(p.buf, byte(x))
+func (p *pbuf) varint(x uint64) { p.buf = protowire.AppendVarint(p.buf, x) }
+
+func (p *pbuf) uint64Field(field int, v uint64) {
+	p.buf = protowire.AppendField(p.buf, protowire.Field{Number: int64(field), Wire: protowire.Varint, Value: v})
 }
 
-func (p *pbuf) tag(field, wire int) { p.varint(uint64(field)<<3 | uint64(wire)) }
-
-func (p *pbuf) uint64Field(field int, v uint64) { p.tag(field, 0); p.varint(v) }
-
-func (p *pbuf) int64Field(field int, v int64) { p.tag(field, 0); p.varint(uint64(v)) }
+func (p *pbuf) int64Field(field int, v int64) { p.uint64Field(field, uint64(v)) }
 
 // msgField writes a length-delimited field (embedded message or packed bytes).
 func (p *pbuf) msgField(field int, b []byte) {
-	p.tag(field, 2)
-	p.varint(uint64(len(b)))
-	p.buf = append(p.buf, b...)
+	p.buf = protowire.AppendField(p.buf, protowire.Field{Number: int64(field), Wire: protowire.Bytes, Data: b})
 }
 
-func (p *pbuf) stringField(field int, s string) {
-	p.tag(field, 2)
-	p.varint(uint64(len(s)))
-	p.buf = append(p.buf, s...)
-}
+func (p *pbuf) stringField(field int, s string) { p.msgField(field, []byte(s)) }
 
 // packedUint64 / packedInt64 write proto3 packed repeated scalar fields.
 func (p *pbuf) packedUint64(field int, vals []uint64) {

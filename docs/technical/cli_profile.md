@@ -209,7 +209,7 @@ clock goroutine only while the program blocks.
 | `--rate MS`       | Sampling interval in milliseconds, 1 to 1000 (default 10). Only with `--sample`.            |
 | `--allocs`        | Value-semantics profile instead: where compound values are copied or rebuilt (see below).  |
 | `--format=table`  | Human-readable text (default).                                                             |
-| `--format=pprof`  | Gzipped protobuf, hand-encoded to keep the zero-dependency stance; `go tool pprof` and speedscope.app read it. |
+| `--format=pprof`  | Gzipped protobuf, written with the project's own wire encoder (`internal/protowire`, shared with the `protobuf` library) to keep the zero-dependency stance; `go tool pprof` and speedscope.app read it. |
 | `--format=trace`  | Chrome-trace JSON of the function-call timeline (open in `chrome://tracing` / Perfetto).     |
 | `--out FILE`      | Write the report to `FILE` instead of stdout; the program keeps its stdout. Enables `SIGUSR1` snapshots. |
 | `--by=function`   | One row per function instead of per statement (`--by=statement`, the default). Table only; not with `--allocs`. |

@@ -7,28 +7,31 @@ import (
 	"fmt"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/protowire"
 )
 
 // The Protocol Buffers wire format, schema-free: a message is a run of
 // (tag, value) records, the tag a varint holding field number << 3 | wire type.
 // This file is the byte codec; protobuflib.go is the Jennifer-facing surface.
+// Encoding is internal/protowire's, shared with the profiler's pprof writer;
+// decoding, with its caps and error kinds, is here.
 
 // Wire types. 3 and 4 (start / end group) are proto2's deprecated groups,
 // refused by name; 6 and 7 are unassigned.
 const (
-	wireVarint     = 0
-	wireFixed64    = 1
-	wireBytes      = 2
+	wireVarint     = protowire.Varint
+	wireFixed64    = protowire.Fixed64
+	wireBytes      = protowire.Bytes
 	wireStartGroup = 3
 	wireEndGroup   = 4
-	wireFixed32    = 5
+	wireFixed32    = protowire.Fixed32
 )
 
 // maxFieldNumber is the largest field number the format allows (2^29 - 1).
 const maxFieldNumber = 1<<29 - 1
 
 // maxVarintLen is the longest a 64-bit varint can be.
-const maxVarintLen = 10
+const maxVarintLen = protowire.MaxVarintLen
 
 // fieldNodes is what one decoded Field costs against the decode node budget
 // (limits.MaxDecodedNodes). A Field is a list element and a struct of four
@@ -130,23 +133,10 @@ func readVarint(b []byte, off int) (uint64, int, *wireError) {
 }
 
 // appendVarint appends v as a minimal varint.
-func appendVarint(dst []byte, v uint64) []byte {
-	for v >= 0x80 {
-		dst = append(dst, byte(v)|0x80)
-		v >>= 7
-	}
-	return append(dst, byte(v))
-}
+func appendVarint(dst []byte, v uint64) []byte { return protowire.AppendVarint(dst, v) }
 
 // varintLen is the length of v's minimal varint.
-func varintLen(v uint64) int {
-	n := 1
-	for v >= 0x80 {
-		v >>= 7
-		n++
-	}
-	return n
-}
+func varintLen(v uint64) int { return protowire.VarintLen(v) }
 
 // zigzag maps a signed value to the unsigned sint32 / sint64 encoding.
 func zigzag(n int64) uint64 { return uint64(n<<1) ^ uint64(n>>63) }
@@ -243,38 +233,16 @@ func walkMessage(b []byte, budget int, emit func(field)) (int, *wireError) {
 	return count, nil
 }
 
-// encodedLen is the encoded size of f.
-func encodedLen(f field) int {
-	n := varintLen(uint64(f.number)<<3 | uint64(f.wire))
-	switch f.wire {
-	case wireVarint:
-		n += varintLen(f.value)
-	case wireFixed64:
-		n += 8
-	case wireFixed32:
-		n += 4
-	case wireBytes:
-		n += varintLen(uint64(len(f.data))) + len(f.data)
-	}
-	return n
+// wireField is f as protowire's record.
+func wireField(f field) protowire.Field {
+	return protowire.Field{Number: f.number, Wire: f.wire, Value: f.value, Data: f.data}
 }
 
+// encodedLen is the encoded size of f.
+func encodedLen(f field) int { return protowire.EncodedLen(wireField(f)) }
+
 // appendField appends f's encoding. f must be valid (checked by the caller).
-func appendField(dst []byte, f field) []byte {
-	dst = appendVarint(dst, uint64(f.number)<<3|uint64(f.wire))
-	switch f.wire {
-	case wireVarint:
-		dst = appendVarint(dst, f.value)
-	case wireFixed64:
-		dst = putLE64(dst, f.value)
-	case wireFixed32:
-		dst = putLE32(dst, uint32(f.value))
-	case wireBytes:
-		dst = appendVarint(dst, uint64(len(f.data)))
-		dst = append(dst, f.data...)
-	}
-	return dst
-}
+func appendField(dst []byte, f field) []byte { return protowire.AppendField(dst, wireField(f)) }
 
 // encodeMessage writes fields in order into one exactly-sized buffer.
 func encodeMessage(fields []field) []byte {
@@ -297,10 +265,6 @@ func le64(b []byte) uint64 {
 	return uint64(le32(b)) | uint64(le32(b[4:]))<<32
 }
 
-func putLE32(dst []byte, v uint32) []byte {
-	return append(dst, byte(v), byte(v>>8), byte(v>>16), byte(v>>24))
-}
+func putLE32(dst []byte, v uint32) []byte { return protowire.PutLE32(dst, v) }
 
-func putLE64(dst []byte, v uint64) []byte {
-	return putLE32(putLE32(dst, uint32(v)), uint32(v>>32))
-}
+func putLE64(dst []byte, v uint64) []byte { return protowire.PutLE64(dst, v) }
