@@ -247,7 +247,7 @@ func testJwtBearerParams() {
         clientId: "",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def p as map of string to string init jwtBearerParams($bare, "A.B.C");
     testing.assertEqual($p["grant_type"], "urn:ietf:params:oauth:grant-type:jwt-bearer");
@@ -260,7 +260,7 @@ func testJwtBearerParams() {
         clientId: "id",
         clientSecret: "sec",
         scope: "x",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def q as map of string to string init jwtBearerParams($full, "A.B.C");
     testing.assertEqual($q["scope"], "x");
@@ -417,7 +417,7 @@ func testClientAssertion() {
         clientId: "app-1",
         clientSecret: "never-sent",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def p as map of string to string init clientAssertionParams($cfg, "A.B.C");
     testing.assertEqual(
@@ -447,7 +447,7 @@ func testAuthorizeBuildsTheUrl() {
         clientId: "app 1",
         clientSecret: "",
         scope: "openid email",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def r as AuthRequest init authorize($cfg, "http://127.0.0.1:8765/callback");
     testing.assertEqual(len($r.state), 22);
@@ -517,7 +517,7 @@ func testCodeFromRedirect() {
         clientId: "id",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def verifier as string init strings.replicate("v", 43);
     testing.assertEqual(
@@ -672,7 +672,7 @@ func testRefreshSendsNoEmptySecret() {
         clientId: "id",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     testing.assertEqual(
         refreshParams($pub, "r"),
@@ -742,7 +742,7 @@ func testAuthorizeRefusesAnUnsafeAuthorizeUrl() {
         clientId: "c",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def msg as string init "";
     try {
@@ -763,7 +763,7 @@ func testAuthorizeParamsAddsParameters() {
         clientId: "c",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     def r as AuthRequest init authorizeParams(
         $cfg,
@@ -800,7 +800,7 @@ func rawConfig() {
         clientId: "c",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
 }
 func exchangeEmptyCode() {
@@ -860,7 +860,7 @@ func testClientCredentialsSendNoEmptyFields() {
         clientId: "id",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     testing.assertEqual(clientParams($c), {"grant_type": "client_credentials", "client_id": "id"});
     $c.clientSecret = "s";
@@ -878,7 +878,7 @@ func testGrantsRefuseAPlainHttpEndpoint() {
             clientId: "id",
             clientSecret: "TOPSECRET",
             scope: "",
-            tls: noTls()
+            tlsOptions: noTls()
         };
         def msg as string init "";
         try {
@@ -905,7 +905,7 @@ func testDeviceWaitRefusesABadInterval() {
         clientId: "id",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     for (def n in [0, -1, 601, 9223372036854775807]) {
         def d as DeviceAuth init DeviceAuth{
@@ -955,7 +955,7 @@ func testDeviceWaitRefusesAHandleWithoutExpiry() {
         clientId: "id",
         clientSecret: "",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     for (def at in [0, -5]) {
         def d as DeviceAuth init DeviceAuth{
@@ -1096,7 +1096,7 @@ func testTlsOptionsReachTheTokenEndpoint() {
         clientId: "id",
         clientSecret: "s",
         scope: "",
-        tls: noTls()
+        tlsOptions: noTls()
     };
     # the zero value verifies against the system's roots, which lack the CA:
     # a TLS failure, http's net.NetError passed on as it is
@@ -1109,7 +1109,7 @@ func testTlsOptionsReachTheTokenEndpoint() {
     }
     testing.assertContains($msg, "net: ");
     testing.assertContains($msg, "certificate");
-    $c.tls = net.TLSOptions{skipVerify: false, caCert: encoding.encode("utf-8", TEST_CA)};
+    $c.tlsOptions = net.TLSOptions{skipVerify: false, caCert: encoding.encode("utf-8", TEST_CA)};
     testing.assertEqual(clientCredentials($c).accessToken, "tok");
     # discovery fetches with the options and hands them on in the Config
     def found as Config init discoverTls(
@@ -1117,8 +1117,8 @@ func testTlsOptionsReachTheTokenEndpoint() {
         "id",
         "s",
         "openid",
-        $c.tls);
-    testing.assertEqual(len($found.tls.caCert), len(TEST_CA));
+        $c.tlsOptions);
+    testing.assertEqual(len($found.tlsOptions.caCert), len(TEST_CA));
     testing.assertEqual(clientCredentials($found).accessToken, "tok");
     task.wait($server);
 }
@@ -1209,7 +1209,7 @@ func testBoundsAreGenericKinds() {
                 "http://" + net.address($l) + "/token",
                 {},
                 "",
-                $zero.tls,
+                $zero.tlsOptions,
                 convert.toInt($c[1]),
                 $totalMs,
                 200);
@@ -1234,7 +1234,7 @@ func testAReplyCutShortIsClosed() {
         return misbehave($l, "short");
     };
     try {
-        fetch("GET", "http://" + net.address($l) + "/token", {}, "", $zero.tls);
+        fetch("GET", "http://" + net.address($l) + "/token", {}, "", $zero.tlsOptions);
         throw Error{kind: "missed", message: "a reply cut short"};
     } catch (e) {
         testing.assertEqual($e.kind, "closed");

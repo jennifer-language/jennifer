@@ -192,7 +192,7 @@ func TestOauthClientAssertion(t *testing.T) {
 	runOauthProgram(t, "assertion.j", fmt.Sprintf(`
 def zero as oauth.Config;
 def cfg as oauth.Config init oauth.Config{tokenUrl: %q, deviceUrl: "", authorizeUrl: "",
-    clientId: "app-1", clientSecret: "must-not-be-sent", scope: "api", tls: $zero.tls};
+    clientId: "app-1", clientSecret: "must-not-be-sent", scope: "api", tlsOptions: $zero.tlsOptions};
 def a as string init oauth.clientAssertion("RS256", "app-1", $cfg.tokenUrl, fs.readBytes(%q), "k1");
 def tok as oauth.Token init oauth.clientCredentialsJwt($cfg, $a);
 testing.assertEqual($tok.accessToken, "cc");
@@ -297,7 +297,7 @@ func signIn(cfg as oauth.Config, hint as string) {
 }
 def zero as oauth.Config;
 def cfg as oauth.Config init oauth.Config{tokenUrl: %q, deviceUrl: "", authorizeUrl: %q,
-    clientId: "app", clientSecret: "", scope: "openid", tls: $zero.tls};
+    clientId: "app", clientSecret: "", scope: "openid", tlsOptions: $zero.tlsOptions};
 def tok as oauth.Token init signIn($cfg, "");
 testing.assertEqual($tok.accessToken, "user-token");
 testing.assertEqual($tok.refreshToken, "rt");
@@ -328,7 +328,7 @@ func TestOauthReplyBounds(t *testing.T) {
 	runOauthProgram(t, "bounds.j", fmt.Sprintf(`
 def zero as oauth.Config;
 def cfg as oauth.Config init oauth.Config{tokenUrl: %q, deviceUrl: "", authorizeUrl: "",
-    clientId: "id", clientSecret: "s", scope: "", tls: $zero.tls};
+    clientId: "id", clientSecret: "s", scope: "", tlsOptions: $zero.tlsOptions};
 testing.assertEqual(oauth.clientCredentials($cfg).accessToken, "at");
 $cfg.tokenUrl = $cfg.tokenUrl + "big";
 def msg as string init "";

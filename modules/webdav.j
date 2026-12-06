@@ -159,7 +159,7 @@ export def struct PutOptions {
  * @field basePath {string} its path, percent-decoded; "" for the server root
  * @field headers {map of string to string} sent with every request (the
  *   credential among them)
- * @field tls {net.TLSOptions} certificate checking
+ * @field tlsOptions {net.TLSOptions} certificate checking
  * @field timeoutMs {int} the idle timeout of each request
  * @field allowInsecureHttp {bool} send a credential over plain `http://` to a
  *   non-loopback host (default false: such a request throws before it is sent)
@@ -168,7 +168,7 @@ export def struct Client {
     url as string,
     basePath as string,
     headers as map of string to string,
-    tls as net.TLSOptions,
+    tlsOptions as net.TLSOptions,
     timeoutMs as int,
     allowInsecureHttp as bool
 };
@@ -222,7 +222,7 @@ func fail(message as string) {
 # optionsOf is the http.Options of a request of `c`.
 func optionsOf(c as Client) {
     def o as http.Options;
-    $o.tlsOptions = $c.tls;
+    $o.tlsOptions = $c.tlsOptions;
     $o.timeoutMs = $c.timeoutMs;
     return $o;
 }
@@ -890,8 +890,8 @@ export func withToken(c as Client, token as string) as Client {
  * @return {Client} the changed copy
  */
 export func withCA(c as Client, pem as bytes) as Client {
-    $c.tls.caCert = $pem;
-    $c.tls.skipVerify = false;
+    $c.tlsOptions.caCert = $pem;
+    $c.tlsOptions.skipVerify = false;
     return $c;
 }
 
@@ -903,7 +903,7 @@ export func withCA(c as Client, pem as bytes) as Client {
  * @return {Client} the changed copy
  */
 export func withSkipVerify(c as Client) as Client {
-    $c.tls.skipVerify = true;
+    $c.tlsOptions.skipVerify = true;
     return $c;
 }
 

@@ -107,7 +107,7 @@ def const MAX_VERIFICATION_URI as int init 2048;
  * @field clientId {string} the OAuth2 client identifier
  * @field clientSecret {string} the OAuth2 client secret
  * @field scope {string} the space-separated requested scopes
- * @field tls {net.TLSOptions} how the endpoints' certificates are checked: the zero value verifies against the system's roots; `caCert` (PEM) trusts a private CA instead, as for a self-hosted provider
+ * @field tlsOptions {net.TLSOptions} how the endpoints' certificates are checked: the zero value verifies against the system's roots; `caCert` (PEM) trusts a private CA instead, as for a self-hosted provider
  */
 export def struct Config {
     tokenUrl as string,
@@ -116,7 +116,7 @@ export def struct Config {
     clientId as string,
     clientSecret as string,
     scope as string,
-    tls as net.TLSOptions
+    tlsOptions as net.TLSOptions
 };
 
 /**
@@ -654,7 +654,7 @@ func nowUnix() {
  * @throws {OAuthError} kind "oauth" on a token-endpoint error
  */
 export func clientCredentials(config as Config) as Token {
-    return tokenRequest($config.tokenUrl, clientParams($config), $config.tls);
+    return tokenRequest($config.tokenUrl, clientParams($config), $config.tlsOptions);
 }
 
 # clientParams builds the client-credentials request; the secret and the scope
@@ -697,7 +697,7 @@ func refreshParams(config as Config, refreshToken as string) {
  */
 export func refresh(config as Config, refreshToken as string) as Token {
     def params as map of string to string init refreshParams($config, $refreshToken);
-    def t as Token init tokenRequest($config.tokenUrl, $params, $config.tls);
+    def t as Token init tokenRequest($config.tokenUrl, $params, $config.tlsOptions);
     if (len($t.refreshToken) == 0) {
         $t.refreshToken = $refreshToken;
     }
@@ -754,7 +754,7 @@ export func jwtAssertion(
  */
 export func jwtBearer(config as Config, assertion as string) as Token {
     def params as map of string to string init jwtBearerParams($config, $assertion);
-    return tokenRequest($config.tokenUrl, $params, $config.tls);
+    return tokenRequest($config.tokenUrl, $params, $config.tlsOptions);
 }
 
 /**
@@ -768,7 +768,7 @@ export func deviceStart(config as Config) as DeviceAuth {
     if ($config.scope != "") {
         $params["scope"] = $config.scope;
     }
-    def r as http.Response init postForm($config.deviceUrl, $params, $config.tls);
+    def r as http.Response init postForm($config.deviceUrl, $params, $config.tlsOptions);
     def node as json.Value init decodeReply($r.body, $r.status, "device endpoint");
     if (json.typeOf($node) == "map" and json.has($node, "/error")) {
         providerError($node, $r.status);
@@ -933,7 +933,7 @@ export func devicePoll(config as Config, deviceAuth as DeviceAuth) as DevicePoll
     def r as http.Response init postForm(
         $config.tokenUrl,
         devicePollParams($config, $deviceAuth),
-        $config.tls);
+        $config.tlsOptions);
     return pollOutcome($r.body, $r.status, nowUnix());
 }
 
@@ -1061,7 +1061,7 @@ export func discover(
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
  * @param tls {net.TLSOptions} how the certificates are checked
- * @return {Config} the client settings, `tls` included
+ * @return {Config} the client settings, `tlsOptions` included
  * @throws {OAuthError} kind "oauth" as `discover`
  * @example
  *   use fs;
@@ -1109,7 +1109,7 @@ export func discoverMetadata(
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
  * @param tls {net.TLSOptions} how the certificates are checked
- * @return {Discovery} the client settings (`tls` included), the UserInfo URL and the document
+ * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the document
  * @throws {OAuthError} kind "oauth" as `discover`
  */
 export func discoverMetadataTls(
@@ -1158,7 +1158,7 @@ export func discoverMetadataTls(
         clientId: $clientId,
         clientSecret: $clientSecret,
         scope: $scope,
-        tls: $tls
+        tlsOptions: $tls
     };
     return Discovery{
         config: $cfg,
@@ -1229,7 +1229,7 @@ func clientAssertionParams(config as Config, assertion as string) {
  */
 export func clientCredentialsJwt(config as Config, assertion as string) as Token {
     def params as map of string to string init clientAssertionParams($config, $assertion);
-    return tokenRequest($config.tokenUrl, $params, $config.tls);
+    return tokenRequest($config.tokenUrl, $params, $config.tlsOptions);
 }
 
 # --- authorization code + PKCE (exported) ----------------------------
@@ -1577,7 +1577,7 @@ export func exchangeCodeRaw(
     verifier as string,
     redirectUri as string) as Token {
     def params as map of string to string init codeParams($config, $code, $verifier, $redirectUri);
-    return tokenRequest($config.tokenUrl, $params, $config.tls);
+    return tokenRequest($config.tokenUrl, $params, $config.tlsOptions);
 }
 
 /**

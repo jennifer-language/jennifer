@@ -385,7 +385,7 @@ func testClientOptions() {
     testing.assertEqual($c.timeoutMs, DEFAULT_TIMEOUT_MS);
     testing.assertEqual($c.maxBytes, DEFAULT_MAX_BYTES);
     $c = withToken(withSkipVerify($c), "abc");
-    testing.assertTrue($c.tls.skipVerify);
+    testing.assertTrue($c.tlsOptions.skipVerify);
     testing.assertEqual($c.headers["Authorization"], "Bearer abc");
     for (def name in ["Content-Type", "SOAPAction", "Host", "content-length"]) {
         try {

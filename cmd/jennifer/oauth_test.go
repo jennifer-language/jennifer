@@ -77,7 +77,7 @@ func TestOauthFlows(t *testing.T) {
 import %q as oauth;
 import %q as sasl;
 def zero as oauth.Config;
-def cfg as oauth.Config init oauth.Config{tokenUrl: %q, deviceUrl: %q, authorizeUrl: "", clientId: "id", clientSecret: "secret", scope: "mail", tls: $zero.tls};
+def cfg as oauth.Config init oauth.Config{tokenUrl: %q, deviceUrl: %q, authorizeUrl: "", clientId: "id", clientSecret: "secret", scope: "mail", tlsOptions: $zero.tlsOptions};
 def cc as oauth.Token init oauth.clientCredentials($cfg);
 testing.assertEqual($cc.accessToken, "cc-token");
 testing.assertTrue($cc.expiresAt > 0);
@@ -196,7 +196,7 @@ use fs;
 import %q as oauth;
 def tokenUrl as string init %q;
 def zero as oauth.Config;
-def cfg as oauth.Config init oauth.Config{tokenUrl: $tokenUrl, deviceUrl: "", authorizeUrl: "", clientId: "", clientSecret: "", scope: "read", tls: $zero.tls};
+def cfg as oauth.Config init oauth.Config{tokenUrl: $tokenUrl, deviceUrl: "", authorizeUrl: "", clientId: "", clientSecret: "", scope: "read", tlsOptions: $zero.tlsOptions};
 def extra as json.Value init json.set(json.map(), "/jti", "once");
 def good as bytes init fs.readBytes(%q);
 def a as string init oauth.jwtAssertion("RS256", "svc@example.com", "", $tokenUrl, 600, $extra, $good, "key-7");
