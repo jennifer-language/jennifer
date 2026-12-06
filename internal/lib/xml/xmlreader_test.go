@@ -438,7 +438,7 @@ func TestReaderBuiltins(t *testing.T) {
 	}
 	// Kind "closed" (a KindedError; the Jennifer-level kind is checked by
 	// the example program).
-	if _, err := fn("next")(noCtx, []runtime.Value{r}); err == nil || !strings.Contains(err.Error(), "is not open") {
+	if _, err := fn("next")(noCtx, []runtime.Value{r}); err == nil || !strings.Contains(err.Error(), "is closed") {
 		t.Errorf("next after close: %v", err)
 	}
 
@@ -490,32 +490,5 @@ func TestReaderBuiltins(t *testing.T) {
 	_, err = fn("next")(noCtx, []runtime.Value{bad})
 	if dataerr.KindOf(err) != "xml" || !strings.HasPrefix(err.Error(), "xml.next: closing tag </b> does not match <a> at line 1") {
 		t.Errorf("mismatched: %v", err)
-	}
-}
-
-// The registry is bounded like fs's open files.
-func TestReaderRegistryCap(t *testing.T) {
-	in := interpreter.New()
-	Install(in)
-	readerB := in.LookupNamespacedBuiltin("xml", "reader")
-	closeB := in.LookupNamespacedBuiltin("xml", "close")
-	var open []runtime.Value
-	defer func() {
-		for _, r := range open {
-			_, _ = closeB(noCtx, []runtime.Value{r})
-		}
-	}()
-	readersMu.Lock()
-	live := len(readers)
-	readersMu.Unlock()
-	for range maxOpenReaders - live {
-		r, err := readerB(noCtx, []runtime.Value{runtime.StringVal("<a/>")})
-		if err != nil {
-			t.Fatal(err)
-		}
-		open = append(open, r)
-	}
-	if _, err := readerB(noCtx, []runtime.Value{runtime.StringVal("<a/>")}); dataerr.KindOf(err) != "limit" {
-		t.Errorf("reader past the cap: %v, want kind limit", err)
 	}
 }

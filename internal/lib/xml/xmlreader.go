@@ -11,10 +11,11 @@
 // the stack of open elements (name and namespace bindings), so memory is the
 // input plus O(depth), not O(document).
 //
-// A reader is an `xml.Reader{id}` handle into a registry (the `fs.File`
-// pattern): the struct is copied by value, the parser state is not. A reader
-// that reaches the end of the document or an error drops its input at once;
-// `xml.close` removes the entry.
+// A reader is an opaque `xml.Reader` object holding its parser state, freed
+// by the garbage collector like any value: it holds no operating-system
+// resource, so there is no registry and no cap on live readers. Copies of the
+// value share the one cursor. A reader that reaches the end of the document
+// or an error drops its input at once; `xml.close` drops it early.
 package xmllib
 
 import (
@@ -22,7 +23,7 @@ import (
 	"strings"
 	"sync"
 
-	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
@@ -63,6 +64,7 @@ const (
 // stream is a document being read event by event.
 type stream struct {
 	d          decoder
+	seed       *nsScope // bindings in scope at the root (readerWith's namespaces)
 	open       []openElement
 	phase      int
 	pendingEnd bool  // a self-closing tag's end event comes next
@@ -72,7 +74,13 @@ type stream struct {
 // newStream checks src as decode does before reading anything (UTF-8 and the
 // characters XML allows), so a bad byte late in the document fails at once.
 func newStream(src string) (*stream, error) {
-	s := &stream{d: decoder{s: src, capDepth: maxDepth, capNodes: maxDecodedNodes}}
+	return newStreamIn(src, nil, defaultCaps())
+}
+
+// newStreamIn is newStream under caps, with seed's bindings in scope at the
+// root.
+func newStreamIn(src string, seed *nsScope, caps doctree.DecodeCaps) (*stream, error) {
+	s := &stream{d: decoder{s: src, capDepth: caps.Depth, capNodes: caps.Nodes}, seed: seed}
 	if err := s.d.checkRawChars(); err != nil {
 		return nil, err
 	}
@@ -178,7 +186,7 @@ func (s *stream) advance() (rawEvent, error) {
 // budget restarts per tag: it bounds one element's attributes here (and one
 // sub-tree in nextElement), not the whole stream.
 func (s *stream) startTag() (rawEvent, error) {
-	var scope *nsScope
+	scope := s.seed
 	if n := len(s.open); n > 0 {
 		scope = s.open[n-1].scope
 	}
@@ -232,27 +240,35 @@ func (s *stream) nextElement(match func(*element) bool) (node, int, bool, error)
 	}
 }
 
-// ---- the registry ----
+// ---- the reader object ----
 
-// maxOpenReaders bounds the live reader registry, as fs bounds open files: a
-// program that never closes its readers gets a catchable error.
-const maxOpenReaders = 4096
-
-type readerState struct {
+// readerBox is the payload of one xml.Reader. The stream is a cursor that
+// next / nextElement advance, so every call holds mu; s is nil once closed.
+type readerBox struct {
 	mu sync.Mutex
 	s  *stream
 }
 
-var (
-	readersMu sync.Mutex
-	readers   = map[int64]*readerState{}
-	readerID  int64
-)
+// EqualNative: a reader equals only itself (and its copies).
+func (r *readerBox) EqualNative(other runtime.NativeObject) bool {
+	o, ok := other.(*readerBox)
+	return ok && r == o
+}
+
+// DisplayNative renders the reader with its state.
+func (r *readerBox) DisplayNative() string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.s == nil {
+		return "<xml.Reader closed>"
+	}
+	return "<xml.Reader>"
+}
 
 func installReader(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Reader", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
-	})
+	// No zero payload: an uninitialised `def r as xml.Reader;` is refused by
+	// every call.
+	in.RegisterNamespacedObject(LibraryName, "Reader", nil)
 	in.RegisterNamespacedStruct(LibraryName, "Event", []parser.StructField{
 		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
 		{Name: "tag", Type: parser.PrimitiveType(parser.TypeString)},
@@ -261,70 +277,89 @@ func installReader(in runtime.Registry) {
 		{Name: "node", Type: valueType()},
 	})
 	in.RegisterNamespaced(LibraryName, "reader", readerFn)
+	in.RegisterNamespaced(LibraryName, "readerWith", readerWithFn)
 	in.RegisterNamespaced(LibraryName, "next", nextFn)
 	in.RegisterNamespaced(LibraryName, "nextElement", nextElementFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
 }
 
-// readerFn: xml.reader(src) -> xml.Reader over a string or bytes document.
+// readerSource reads the document argument: a string, or bytes copied once
+// (the reader outlives the call, and the caller's bytes may be written in
+// place afterwards).
+func readerSource(fn string, v runtime.Value) (string, error) {
+	switch v.Kind {
+	case runtime.KindString:
+		return v.Str(), nil
+	case runtime.KindBytes:
+		return string(v.Bytes()), nil
+	}
+	return "", fmt.Errorf("%s: argument 1 must be string or bytes, got %s", fn, v.Kind)
+}
+
+// readerFn: xml.reader(src) -> xml.Reader over a string or bytes document;
+// readerWith with zero options.
 func readerFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.reader"
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("%s expects 1 argument (string or bytes), got %d", fn, len(args))
 	}
-	var src string
-	switch args[0].Kind {
-	case runtime.KindString:
-		src = args[0].Str()
-	case runtime.KindBytes:
-		// One copy: the reader outlives this call, and the caller's bytes
-		// may be written in place afterwards.
-		src = string(args[0].Bytes())
-	default:
-		return runtime.Null(), fmt.Errorf("%s: argument must be string or bytes, got %s", fn, args[0].Kind)
+	src, err := readerSource(fn, args[0])
+	if err != nil {
+		return runtime.Null(), err
 	}
-	s, err := newStream(src)
+	return openReader(fn, src, runtime.Null(), defaultCaps())
+}
+
+// readerWithFn: xml.readerWith(src, xml.DecodeOptions) -> xml.Reader under
+// lower depth / node caps than reader's, with the options' namespaces in
+// scope at the root, as decodeWith reads them.
+func readerWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	const fn = "xml.readerWith"
+	if len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (string or bytes, xml.DecodeOptions), got %d", fn, len(args))
+	}
+	src, err := readerSource(fn, args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	caps, err := doctree.ReadDecodeOptions(fn, LibraryName, args[1], defaultCaps())
+	if err != nil {
+		return runtime.Null(), err
+	}
+	ns := runtime.Null()
+	for _, f := range args[1].Fields() {
+		if f.Name == "namespaces" {
+			ns = f.Value
+		}
+	}
+	return openReader(fn, src, ns, caps)
+}
+
+func openReader(fn, src string, ns runtime.Value, caps doctree.DecodeCaps) (runtime.Value, error) {
+	seed, err := seedFrom(fn, ns)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	s, err := newStreamIn(src, seed, caps)
 	if err != nil {
 		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
-	readersMu.Lock()
-	defer readersMu.Unlock()
-	if len(readers) >= maxOpenReaders {
-		return runtime.Null(), limits.Capf("%s: too many open readers (limit %d); each xml.reader needs a matching xml.close", fn, maxOpenReaders)
-	}
-	readerID++
-	readers[readerID] = &readerState{s: s}
-	return runtime.NamespacedStructVal(LibraryName, "Reader", []runtime.StructField{
-		{Name: "id", Value: runtime.IntVal(readerID)},
-	}), nil
+	return runtime.NativeObjectVal(LibraryName, "Reader", &readerBox{s: s}), nil
 }
 
-// readerIDArg reads the id out of an xml.Reader argument.
-func readerIDArg(fn string, v runtime.Value) (int64, error) {
-	if v.Kind != runtime.KindStruct || v.StructNS() != LibraryName || v.StructName() != "Reader" {
-		return 0, fmt.Errorf("%s: argument 1 must be an xml.Reader, got %s", fn, v.Kind)
-	}
-	for _, f := range v.Fields() {
-		if f.Name == "id" && f.Value.Kind == runtime.KindInt {
-			return f.Value.Int(), nil
+// readerArg reads an xml.Reader argument.
+func readerArg(fn string, v runtime.Value) (*readerBox, error) {
+	if p, ok := v.AsNativeObject(LibraryName, "Reader"); ok {
+		if r, ok := p.(*readerBox); ok {
+			return r, nil
 		}
 	}
-	return 0, fmt.Errorf("%s: xml.Reader has no id", fn)
+	return nil, fmt.Errorf("%s: argument 1 must be an xml.Reader, got %s", fn, v.Kind)
 }
 
-// readerArg resolves an xml.Reader argument to its live state.
-func readerArg(fn string, v runtime.Value) (*readerState, error) {
-	id, err := readerIDArg(fn, v)
-	if err != nil {
-		return nil, err
-	}
-	readersMu.Lock()
-	r, ok := readers[id]
-	readersMu.Unlock()
-	if !ok {
-		return nil, runtime.KindedError("closed", fmt.Sprintf("%s: xml.Reader id %d is not open (already closed, or never opened)", fn, id))
-	}
-	return r, nil
+// errClosed is the error of a call on a closed reader.
+func errClosed(fn string) error {
+	return runtime.KindedError("closed", fn+": the xml.Reader is closed")
 }
 
 var kindNames = [...]string{evStart: "start", evText: "text", evEnd: "end", evEOF: "eof"}
@@ -354,6 +389,10 @@ func nextFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return runtime.Null(), err
 	}
 	r.mu.Lock()
+	if r.s == nil {
+		r.mu.Unlock()
+		return runtime.Null(), errClosed(fn)
+	}
 	ev, err := r.s.step()
 	r.mu.Unlock()
 	if err != nil {
@@ -404,6 +443,10 @@ func nextElementFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, e
 	}
 	st := steps[0]
 	r.mu.Lock()
+	if r.s == nil {
+		r.mu.Unlock()
+		return runtime.Null(), errClosed(fn)
+	}
 	n, depth, ok, err := r.s.nextElement(st.matches)
 	r.mu.Unlock()
 	if err != nil {
@@ -415,19 +458,21 @@ func nextElementFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, e
 	return eventVal("element", n.el.name, "", depth, n), nil
 }
 
-// closeFn: xml.close(reader) releases the reader. Closing it again does
-// nothing, so a deferred close and an explicit one can both run.
+// closeFn: xml.close(reader) drops the reader's input and state early; the
+// garbage collector frees an unclosed reader. Closing it again does nothing,
+// so a deferred close and an explicit one can both run; any other call on a
+// closed reader throws "closed".
 func closeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	const fn = "xml.close"
 	if len(args) != 1 {
 		return runtime.Null(), fmt.Errorf("%s expects 1 argument (xml.Reader), got %d", fn, len(args))
 	}
-	id, err := readerIDArg(fn, args[0])
+	r, err := readerArg(fn, args[0])
 	if err != nil {
 		return runtime.Null(), err
 	}
-	readersMu.Lock()
-	delete(readers, id)
-	readersMu.Unlock()
+	r.mu.Lock()
+	r.s = nil
+	r.mu.Unlock()
 	return runtime.Null(), nil
 }

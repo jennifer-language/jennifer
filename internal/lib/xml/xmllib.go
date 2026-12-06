@@ -121,21 +121,32 @@ func decodeWithFn(args []runtime.Value) (runtime.Value, error) {
 // string to string; null or empty for none) in scope at the root: a fragment
 // cut out of a larger document decodes against its root's declarations.
 func decodeWithNS(fn, text string, ns runtime.Value, caps doctree.DecodeCaps) (runtime.Value, error) {
-	var seed *nsScope
-	if ns.Kind != runtime.KindNull && !(ns.Kind == runtime.KindMap && len(ns.Map()) == 0) {
-		m, err := prefixMap(fn, ns)
-		if err != nil {
-			return runtime.Null(), err
-		}
-		if seed, err = seedScope(m); err != nil {
-			return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
-		}
+	seed, err := seedFrom(fn, ns)
+	if err != nil {
+		return runtime.Null(), err
 	}
 	tree, err := decodeXMLIn(text, seed, caps)
 	if err != nil {
 		return runtime.Null(), fmt.Errorf("%s: %w", fn, err)
 	}
 	return wrap(tree), nil
+}
+
+// seedFrom turns DecodeOptions.namespaces (a map of string to string; null or
+// empty for none) into the bindings in scope at the root.
+func seedFrom(fn string, ns runtime.Value) (*nsScope, error) {
+	if ns.Kind == runtime.KindNull || (ns.Kind == runtime.KindMap && len(ns.Map()) == 0) {
+		return nil, nil
+	}
+	m, err := prefixMap(fn, ns)
+	if err != nil {
+		return nil, err
+	}
+	seed, err := seedScope(m)
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", fn, err)
+	}
+	return seed, nil
 }
 
 // ---- encode ----
