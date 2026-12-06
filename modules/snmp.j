@@ -82,16 +82,18 @@ export def struct Client {
 
 /**
  * Settings for `clientWith`. The zero value is what `client` uses.
+ * @field port {int} the agent's UDP port (0 = 161; 1 to 65535)
  * @field version1 {bool} speak SNMP v1 (false: v2c, the default)
  * @field timeoutMs {int} the per-attempt receive timeout in milliseconds (0 = the 2000 default; `math.MAX_INT` = none)
  * @field attempts {int} how often a request is sent before it times out, the first included (0 = the default 2: one retry; 1 = no retry)
  * @field maxWalkRows {int} the most rows `walk` returns (0 = the 400000 default; `math.MAX_INT` = unlimited); one more throws "limit"
  * @example
  * import "snmp.j" as snmp;
- * def c as snmp.Client init snmp.clientWith("192.0.2.10:1161", "public",
- *     snmp.Options{version1: true, timeoutMs: 500, attempts: 3, maxWalkRows: 1000});
+ * def c as snmp.Client init snmp.clientWith("192.0.2.10", "public",
+ *     snmp.Options{port: 1161, version1: true, timeoutMs: 500, attempts: 3, maxWalkRows: 1000});
  */
 export def struct Options {
+    port as int,
     version1 as bool,
     timeoutMs as int,
     attempts as int,
@@ -245,14 +247,15 @@ func agentError(status as int, index as int) {
 
 /**
  * Construct a client for an agent, using UDP port 161, SNMP v2c, a 2s timeout,
- * and one retry: `clientWith` on `host:161` with the zero `Options`.
- * @param host {string} the agent host or IP
+ * and one retry: `clientWith` with the zero `Options`.
+ * @param host {string} the agent host name or IP address (e.g. "192.0.2.10", "::1")
  * @param community {string} the community string
  * @return {Client} the configured client
+ * @throws {SnmpError} kind "snmp" for a host that carries a port
  */
 export func client(host as string, community as string) as Client {
     def o as Options;
-    return clientWith("{$host}:{DEFAULT_PORT}", $community, $o);
+    return clientWith($host, $community, $o);
 }
 
 # optionFail throws the error for an Options field out of range.
@@ -260,15 +263,46 @@ func optionFail(field as string, value as int, meaning as string) {
     fail("snmp.clientWith: Options.{$field} must be {$meaning}, got {$value}");
 }
 
+# agentAddress joins host and port into the address net.sendTo takes, with an
+# IPv6 literal ("::1", or "[::1]" already bracketed) bracketed so its colons
+# are not read as the port. A host carrying a port ("h:161", "[::1]:161") is
+# refused: the port goes in Options.port.
+func agentAddress(host as string, port as int) as string {
+    if ($port < 0 or $port > 65535) {
+        optionFail("port", $port, "0 (the default 161) or 1-65535");
+    }
+    if ($port == 0) {
+        $port = DEFAULT_PORT;
+    }
+    def colons as int init len(strings.split($host, ":")) - 1;
+    def bracketed as bool init strings.startsWith($host, "[") and strings.endsWith($host, "]");
+    def inner as string init $host;
+    if ($bracketed) {
+        $inner = $host[1..len($host) - 1];
+    }
+    if ($inner == "" or strings.contains($inner, "[") or strings.contains($inner, "]") or
+        ($bracketed and $colons < 2) or $colons == 1) {
+        fail("snmp.clientWith: host \"" + $host + "\" is not a host name or IP address" +
+            " (a port goes in Options.port)");
+    }
+    if ($colons >= 2) {
+        return "[" + $inner + "]:{$port}";
+    }
+    return $host + ":{$port}";
+}
+
 /**
- * Construct a client for an agent at a full address, with `Options`.
- * @param address {string} the agent as "host:port"
+ * Construct a client for an agent with `Options` (port, version, timing, walk cap).
+ * @param host {string} the agent host name or IP address, without a port (an
+ *   IPv6 literal bare or in brackets)
  * @param community {string} the community string
- * @param o {Options} the version, timing and walk cap (the zero value: what `client` uses)
+ * @param o {Options} the port, version, timing and walk cap (the zero value: what `client` uses)
  * @return {Client} the configured client
- * @throws {SnmpError} kind "snmp" for a negative field
+ * @throws {SnmpError} kind "snmp" for a negative field, a `port` above 65535
+ *   or a host that carries a port
  */
-export func clientWith(address as string, community as string, o as Options) as Client {
+export func clientWith(host as string, community as string, o as Options) as Client {
+    def address as string init agentAddress($host, $o.port);
     if ($o.timeoutMs < 0) {
         optionFail("timeoutMs", $o.timeoutMs, ">= 0 (0 = the 2000 default, math.MAX_INT = none)");
     }

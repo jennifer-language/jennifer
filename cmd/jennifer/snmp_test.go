@@ -78,7 +78,7 @@ func TestSnmpGet(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	addr := pc.LocalAddr().String()
+	port := pc.LocalAddr().(*net.UDPAddr).Port
 
 	go func() {
 		buf := make([]byte, 65535)
@@ -100,17 +100,17 @@ func TestSnmpGet(t *testing.T) {
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`import %q as snmp;
 use testing;
-def const ADDR as string init %q;
+def const PORT as int init %d;
 
 func testGet() {
-    def c as snmp.Client init snmp.clientWith(ADDR, "public", snmp.Options{version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
+    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
     def vbs as list of snmp.Varbind init snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
     testing.assertEqual(len($vbs), 1);
     testing.assertEqual($vbs[0].oid, "1.3.6.1.2.1.1.1.0");
     testing.assertEqual($vbs[0].type, "octetString");
     testing.assertEqual($vbs[0].value, "test agent");
 }
-`, snmpMod, addr)
+`, snmpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
@@ -136,6 +136,8 @@ func TestSnmpAgent(t *testing.T) {
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`import %q as snmp;
 use net;
+use strings;
+use convert;
 use task;
 use channel;
 use testing;
@@ -147,11 +149,12 @@ func testAgentRoundTrip() {
         snmp.intVar("1.3.6.1.2.1.1.7.0", 72)
     ]);
     def sock as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-    def addr as string init net.address($sock);
+    def parts as list of string init strings.split(net.address($sock), ":");
+    def port as int init convert.toInt($parts[len($parts) - 1]);
     def stop as channel of bool init channel.make(1);
     def server as task of null init spawn { snmp.serveOn($a, $sock, $stop); };
 
-    def c as snmp.Client init snmp.clientWith($addr, "public", snmp.Options{version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
+    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: $port, version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
     def vbs as list of snmp.Varbind init snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
     testing.assertEqual($vbs[0].value, "unit-test agent");
 
@@ -198,7 +201,7 @@ func TestSnmpWalkTerminates(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { pc.Close() })
-	addr := pc.LocalAddr().String()
+	port := pc.LocalAddr().(*net.UDPAddr).Port
 
 	// A misbehaving agent: always replies with the same OID.
 	go func() {
@@ -223,10 +226,10 @@ func TestSnmpWalkTerminates(t *testing.T) {
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`import %q as snmp;
 use testing;
-def const ADDR as string init %q;
+def const PORT as int init %d;
 
 func testWalkTerminates() {
-    def c as snmp.Client init snmp.clientWith(ADDR, "public", snmp.Options{version1: false, timeoutMs: 2000, attempts: 3, maxWalkRows: 0});
+    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 2000, attempts: 3, maxWalkRows: 0});
     try {
         snmp.walk($c, "1.3.6.1.2.1.1");
         testing.assertTrue(false);
@@ -234,7 +237,7 @@ func testWalkTerminates() {
         testing.assertEqual($e.kind, "snmp");
     }
 }
-`, snmpMod, addr)
+`, snmpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
@@ -272,7 +275,7 @@ func TestSnmpBadAddress(t *testing.T) {
 use testing;
 
 func testBadAddress() {
-    def c as snmp.Client init snmp.clientWith("nonexistent.invalid:161", "public", snmp.Options{version1: false, timeoutMs: 500, attempts: 1, maxWalkRows: 0});
+    def c as snmp.Client init snmp.clientWith("nonexistent.invalid", "public", snmp.Options{port: 161, version1: false, timeoutMs: 500, attempts: 1, maxWalkRows: 0});
     def kind as string init "none";
     try {
         snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
@@ -314,7 +317,7 @@ func TestSnmpTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	addr := pc.LocalAddr().String()
+	port := pc.LocalAddr().(*net.UDPAddr).Port
 
 	snmpMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "snmp.j"))
 	if err != nil {
@@ -323,10 +326,10 @@ func TestSnmpTimeout(t *testing.T) {
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`import %q as snmp;
 use testing;
-def const ADDR as string init %q;
+def const PORT as int init %d;
 
 func testTimeout() {
-    def c as snmp.Client init snmp.clientWith(ADDR, "public", snmp.Options{version1: false, timeoutMs: 300, attempts: 2, maxWalkRows: 0});
+    def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 300, attempts: 2, maxWalkRows: 0});
     def threw as bool init false;
     try {
         snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
@@ -335,7 +338,7 @@ func testTimeout() {
     }
     testing.assertTrue($threw);
 }
-`, snmpMod, addr)
+`, snmpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
@@ -387,10 +390,10 @@ func TestSnmpSkipsStrayDatagram(t *testing.T) {
 	}
 	prog := fmt.Sprintf(`import %q as snmp;
 use testing;
-def c as snmp.Client init snmp.clientWith(%q, "public", snmp.Options{version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
+def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: %d, version1: false, timeoutMs: 2000, attempts: 1, maxWalkRows: 0});
 def vbs as list of snmp.Varbind init snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
 testing.assertEqual($vbs[0].value, "test agent");
-`, snmpMod, pc.LocalAddr().String())
+`, snmpMod, pc.LocalAddr().(*net.UDPAddr).Port)
 	progPath := filepath.Join(t.TempDir(), "stray.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)

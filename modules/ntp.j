@@ -182,51 +182,77 @@ func checkReply(resp as bytes, address as string) {
 
 /**
  * Settings for `queryWith`. The zero value is `query`'s.
+ * @field port {int} the server's UDP port (0 = 123; 1 to 65535)
  * @field timeoutMs {int} how long to wait for the reply, in milliseconds (0 = the 5000 default; `math.MAX_INT` = no deadline; negative throws "ntp")
  * @example
  * import "ntp.j" as ntp;
- * def r as ntp.Result init ntp.queryWith("time.example.net:123", ntp.Options{timeoutMs: 2000});
+ * def o as ntp.Options init ntp.Options{port: 1123, timeoutMs: 2000};
+ * def r as ntp.Result init ntp.queryWith("time.example.net", $o);
  */
 export def struct Options {
+    port as int,
     timeoutMs as int
 };
 
-# serverAddress is host:123, with an IPv6 literal ("::1") bracketed so its
-# colons are not read as the port.
-func serverAddress(host as string) as string {
-    if (strings.contains($host, ":") and not strings.startsWith($host, "[")) {
-        return "[" + $host + "]:123";
+# serverAddress joins host and port into the address net.sendTo takes, with
+# an IPv6 literal ("::1", or "[::1]" already bracketed) bracketed so its
+# colons are not read as the port. A host carrying a port ("h:123",
+# "[::1]:123") is refused: the port goes in Options.port.
+func serverAddress(host as string, port as int) as string {
+    if ($port < 0 or $port > 65535) {
+        fail("ntp.queryWith: Options.port must be 0 (the default 123) or 1-65535, got " +
+            convert.toString($port));
     }
-    return $host + ":123";
+    if ($port == 0) {
+        $port = 123;
+    }
+    def colons as int init len(strings.split($host, ":")) - 1;
+    def bracketed as bool init strings.startsWith($host, "[") and strings.endsWith($host, "]");
+    def inner as string init $host;
+    if ($bracketed) {
+        $inner = $host[1..len($host) - 1];
+    }
+    if ($inner == "" or strings.contains($inner, "[") or strings.contains($inner, "]") or
+        ($bracketed and $colons < 2) or $colons == 1) {
+        fail("ntp.queryWith: host \"" + $host + "\" is not a host name or IP address" +
+            " (a port goes in Options.port)");
+    }
+    if ($colons >= 2) {
+        return "[" + $inner + "]:" + convert.toString($port);
+    }
+    return $host + ":" + convert.toString($port);
 }
 
 /**
- * Query an NTP server by host name (port 123, a 5-second timeout): `queryWith`
- * on `host:123` with the zero `Options`.
- * @param host {string} the server host (e.g. "pool.ntp.org")
+ * Query an NTP server (port 123, a 5-second timeout): `queryWith` with the
+ * zero `Options`.
+ * @param host {string} the server host name or IP address (e.g. "pool.ntp.org", "::1")
  * @return {Result} the server time, clock offset, and round-trip delay
- * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server
- *   or a Kiss-o'-Death; no reply in time is an `Error` of kind "timeout", 64
- *   discarded datagrams one of kind "limit", a socket failure a
- *   `net.NetError` (kind "net")
+ * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server,
+ *   a Kiss-o'-Death or a host that carries a port; no reply in time is an
+ *   `Error` of kind "timeout", 64 discarded datagrams one of kind "limit", a
+ *   socket failure a `net.NetError` (kind "net")
  */
 export func query(host as string) as Result {
     def o as Options;
-    return queryWith(serverAddress($host), $o);
+    return queryWith($host, $o);
 }
 
 /**
- * Query an NTP server at a full `host:port` address.
- * @param address {string} the server "host:port"
- * @param o {Options} the settings (the zero value: a 5-second timeout)
+ * Query an NTP server with `Options` (port, timeout).
+ * @param host {string} the server host name or IP address, without a port
+ *   (an IPv6 literal bare or in brackets)
+ * @param o {Options} the settings (the zero value: port 123, a 5-second timeout)
  * @return {Result} the server time, clock offset, and round-trip delay
  * @throws {NtpError} kind "ntp" on a malformed reply, an unsynchronised server
  *   (leap indicator 3, stratum 16 or above), a zero receive or transmit
- *   timestamp, a Kiss-o'-Death or a negative `timeoutMs`; no reply in time is
- *   an `Error` of kind "timeout", 64 discarded datagrams one of kind "limit", a
- *   socket failure a `net.NetError` (kind "net")
+ *   timestamp, a Kiss-o'-Death, a host that carries a port, a `port` outside
+ *   0 to 65535 or a negative `timeoutMs`; no reply in time is an `Error` of
+ *   kind "timeout", 64 discarded datagrams one of kind "limit", a socket
+ *   failure a `net.NetError` (kind "net")
  */
-export func queryWith(address as string, o as Options) as Result {
+export func queryWith(host as string, o as Options) as Result {
+    def address as string init serverAddress($host, $o.port);
     if ($o.timeoutMs < 0) {
         fail("ntp.queryWith: Options.timeoutMs must be >= 0 " +
             "(0 = the 5000 default, math.MAX_INT = none), got " + convert.toString($o.timeoutMs));

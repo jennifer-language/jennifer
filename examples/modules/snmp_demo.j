@@ -29,9 +29,9 @@ if (len(os.ARGS) > 3 and os.ARGS[3] == "v1") {
 }
 
 def c as snmp.Client init snmp.clientWith(
-    $host + ":161",
+    $host,
     $community,
-    snmp.Options{version1: $version1, timeoutMs: 3000, attempts: 2, maxWalkRows: 0});
+    snmp.Options{port: 0, version1: $version1, timeoutMs: 3000, attempts: 2, maxWalkRows: 0});
 
 # Standard system-group OIDs (RFC 1213).
 def names as map of string to string init {

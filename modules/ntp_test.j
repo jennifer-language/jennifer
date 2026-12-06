@@ -114,12 +114,43 @@ func testReplyChecks() {
     checkReply(reply($req, 0, 15), "x");
 }
 
-# query brackets an IPv6 literal before it adds the port.
+# serverAddress brackets an IPv6 literal before it adds the port (0 = 123).
 func testServerAddressBracketsIpv6() {
-    testing.assertEqual(serverAddress("::1"), "[::1]:123");
-    testing.assertEqual(serverAddress("[::1]"), "[::1]:123");
-    testing.assertEqual(serverAddress("pool.ntp.org"), "pool.ntp.org:123");
-    testing.assertEqual(serverAddress("127.0.0.1"), "127.0.0.1:123");
+    testing.assertEqual(serverAddress("::1", 0), "[::1]:123");
+    testing.assertEqual(serverAddress("[::1]", 0), "[::1]:123");
+    testing.assertEqual(serverAddress("pool.ntp.org", 0), "pool.ntp.org:123");
+    testing.assertEqual(serverAddress("127.0.0.1", 0), "127.0.0.1:123");
+    testing.assertEqual(serverAddress("::1", 1123), "[::1]:1123");
+    testing.assertEqual(serverAddress("127.0.0.1", 65535), "127.0.0.1:65535");
+}
+
+# A host that carries a port, an empty host and a port outside 0-65535 are
+# refused before any packet is sent: the port goes in Options.port.
+func testHostWithPortIsRefused() {
+    for (def h in ["127.0.0.1:123", "[::1]:123", "[127.0.0.1]", "", "[]", "a]b"]) {
+        try {
+            queryWith($h, Options{port: 0, timeoutMs: 50});
+            throw Error{kind: "missed", message: "host " + $h};
+        } catch (e) {
+            testing.assertEqual($e.kind, "ntp");
+            testing.assertContains($e.message, "Options.port");
+        }
+    }
+    for (def p in [-1, 65536]) {
+        try {
+            queryWith("127.0.0.1", Options{port: $p, timeoutMs: 50});
+            throw Error{kind: "missed", message: "port {$p}"};
+        } catch (e) {
+            testing.assertEqual($e.kind, "ntp");
+            testing.assertContains($e.message, "Options.port");
+        }
+    }
+}
+
+# portOf is the port a socket bound to 127.0.0.1:0 got.
+func portOf(sock as net.UDPSocket) {
+    def parts as list of string init strings.split(net.address($sock), ":");
+    return convert.toInt($parts[len($parts) - 1]);
 }
 
 # Timestamps past the 2036 rollover (era 1) decode forward, not back to 1900.
@@ -189,7 +220,7 @@ func testStrayDatagramsAreSkipped() {
         fakeServer($srv, 3);
         return;
     };
-    def r as Result init queryWith(net.address($srv), Options{timeoutMs: 2000});
+    def r as Result init queryWith("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
     testing.assertTrue(time.unix($r.serverTime) > 0);
     task.wait($t);
     def flood as task of null init spawn {
@@ -197,7 +228,7 @@ func testStrayDatagramsAreSkipped() {
         return;
     };
     try {
-        queryWith(net.address($srv), Options{timeoutMs: 2000});
+        queryWith("127.0.0.1", Options{port: portOf($srv), timeoutMs: 2000});
         throw Error{kind: "missed", message: "a stray flood"};
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
@@ -211,7 +242,7 @@ func testStrayDatagramsAreSkipped() {
 func testNoReplyIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
     try {
-        queryWith(net.address($silent), Options{timeoutMs: 50});
+        queryWith("127.0.0.1", Options{port: portOf($silent), timeoutMs: 50});
         throw Error{kind: "missed", message: "a silent server"};
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
@@ -222,7 +253,7 @@ func testNoReplyIsTimeout() {
 # A negative timeout throws "ntp" before any packet is sent.
 func testNegativeTimeoutThrows() {
     try {
-        queryWith("127.0.0.1:123", Options{timeoutMs: -1});
+        queryWith("127.0.0.1", Options{port: 0, timeoutMs: -1});
         throw Error{kind: "missed", message: "a negative timeout"};
     } catch (e) {
         testing.assertEqual($e.kind, "ntp");

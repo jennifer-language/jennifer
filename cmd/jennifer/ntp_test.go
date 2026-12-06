@@ -29,7 +29,7 @@ func TestNtpQuery(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	addr := pc.LocalAddr().String()
+	port := pc.LocalAddr().(*net.UDPAddr).Port
 	const serverUnix = int64(1700000000)
 
 	go func() {
@@ -55,13 +55,13 @@ func TestNtpQuery(t *testing.T) {
 	prog := fmt.Sprintf(`import %q as ntp;
 use time;
 use testing;
-def const ADDR as string init %q;
+def const PORT as int init %d;
 
 func testQuery() {
-    def r as ntp.Result init ntp.queryWith(ADDR, ntp.Options{timeoutMs: 2000});
+    def r as ntp.Result init ntp.queryWith("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 2000});
     testing.assertEqual(time.unix($r.serverTime), 1700000000);
 }
-`, ntpMod, addr)
+`, ntpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
@@ -85,7 +85,7 @@ func TestNtpTimeout(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer pc.Close()
-	addr := pc.LocalAddr().String()
+	port := pc.LocalAddr().(*net.UDPAddr).Port
 
 	ntpMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "ntp.j"))
 	if err != nil {
@@ -94,18 +94,18 @@ func TestNtpTimeout(t *testing.T) {
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`import %q as ntp;
 use testing;
-def const ADDR as string init %q;
+def const PORT as int init %d;
 
 func testTimeout() {
     def threw as bool init false;
     try {
-        ntp.queryWith(ADDR, ntp.Options{timeoutMs: 300});
+        ntp.queryWith("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 300});
     } catch (e) {
         $threw = true;
     }
     testing.assertTrue($threw);
 }
-`, ntpMod, addr)
+`, ntpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)

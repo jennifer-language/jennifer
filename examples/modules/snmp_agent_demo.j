@@ -15,6 +15,8 @@ use io;
 use net;
 use task;
 use channel;
+use convert;
+use strings;
 import "../../modules/snmp.j" as snmp;
 
 # The MIB the agent serves: one binding per OID, any SNMP value type.
@@ -33,16 +35,17 @@ def a as snmp.Agent init snmp.agent(
 # spawned goroutine while the main program acts as the client. The stop channel
 # shuts the agent down gracefully when we are done.
 def sock as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-def addr as string init net.address($sock);
+def addrParts as list of string init strings.split(net.address($sock), ":");
+def port as int init convert.toInt($addrParts[len($addrParts) - 1]);
 def stop as channel of bool init channel.make(1);
 def server as task of null init spawn {
     snmp.serveOn($a, $sock, $stop);
 };
 
 def c as snmp.Client init snmp.clientWith(
-    $addr,
+    "127.0.0.1",
     "public",
-    snmp.Options{version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
+    snmp.Options{port: $port, version1: false, timeoutMs: 2000, attempts: 4, maxWalkRows: 0});
 
 io.printf("GET sysDescr + sysUpTime:\n");
 for (def vb in snmp.get($c, ["1.3.6.1.2.1.1.1.0", "1.3.6.1.2.1.1.3.0"])) {
