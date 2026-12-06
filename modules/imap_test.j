@@ -860,7 +860,7 @@ func testAppendOkBeforeLiteralIsError() {
 # appendFlagged sends the flag list before the literal's byte count.
 func testAppendFlaggedSendsFlags() {
     def d as Dialogue init dialogue(["<", "+ go ahead\r\n", "<", "JEN OK APPEND completed\r\n"]);
-    appendFlagged($d.session, "Drafts", "\\Draft \\Seen", "hi");
+    appendFlagged($d.session, "Drafts", "hi", "\\Draft \\Seen");
     def got as list of string init finish($d);
     testing.assertEqual($got[1], "JEN APPEND \"Drafts\" (\\Draft \\Seen) " + '{2}');
     testing.assertEqual($got[2], "hi");

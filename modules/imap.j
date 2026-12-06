@@ -1831,19 +1831,19 @@ export func append(session as Session, folder as string, message as string) as n
  * for a saved draft. `flags` is a space-separated flag string, as `addFlags`.
  * @param session {Session} the open session
  * @param folder {string} the destination folder name
- * @param flags {string} the space-separated initial flags, e.g. "\\Seen"
  * @param message {string} the full RFC 5322 message
+ * @param flags {string} the space-separated initial flags, e.g. "\\Seen"
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
  * @throws {Error} kind "timeout" when the server stops reading the message for 30 s (the
  *   connection is then closed)
  * @example
- * imap.appendFlagged($s, "Drafts", "\\Draft", $draft);
+ * imap.appendFlagged($s, "Drafts", $draft, "\\Draft");
  */
 export func appendFlagged(
     session as Session,
     folder as string,
-    flags as string,
-    message as string) as null {
+    message as string,
+    flags as string) as null {
     appendLiteral($session, $folder, " (" + $flags + ")", $message, TIMEOUT_MS);
     return;
 }
@@ -1855,14 +1855,15 @@ export func appendFlagged(
  * @param flags {string} the space-separated initial flags
  * @param message {string} the full RFC 5322 message
  * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
- * @deprecated use `imap.appendFlagged`; removed in 0.30.0
+ * @deprecated use `imap.appendFlagged`, which takes the message before the
+ *   flags; removed in 0.30.0
  */
 export func appendWith(
     session as Session,
     folder as string,
     flags as string,
     message as string) as null {
-    appendFlagged($session, $folder, $flags, $message);
+    appendFlagged($session, $folder, $message, $flags);
     return;
 }
 
