@@ -13,6 +13,7 @@
 # crc / encoding, so the overlay only adds testing.
 use encoding;
 use testing;
+use math;
 
 # An SVG colour containing a quote (an attribute-breakout attempt) is rejected;
 # a valid hex colour passes.
@@ -713,10 +714,6 @@ func negativePixelCap() {
     smallQrPng(-1);
 }
 
-func abovePixelCap() {
-    smallQrPng(MAX_PIXELS + 1);
-}
-
 func code128UnderPixelCap() {
     def o as Options init defaults();
     $o.maxPixels = 100;
@@ -724,7 +721,8 @@ func code128UnderPixelCap() {
 }
 
 # opts.maxPixels lowers MAX_PIXELS for both a 2D and a 1D raster; 0 is the
-# default; a negative value or one above the default is the caller's mistake.
+# default; a value above the default raises it (math.MAX_INT is unlimited); a
+# negative value is the caller's mistake.
 func testMaxPixelsOption() {
     testing.assertEqual(defaults().maxPixels, 0);
     testing.assertTrue(len(smallQrPng(0)) > 0);
@@ -733,5 +731,6 @@ func testMaxPixelsOption() {
     testing.assertThrows("underLoweredPixelCap", "limit");
     testing.assertThrows("code128UnderPixelCap", "limit");
     testing.assertThrows("negativePixelCap", "barcode");
-    testing.assertThrows("abovePixelCap", "barcode");
+    testing.assertTrue(len(smallQrPng(MAX_PIXELS + 1)) > 0);
+    testing.assertTrue(len(smallQrPng(math.MAX_INT)) > 0);
 }

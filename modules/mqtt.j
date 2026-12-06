@@ -74,8 +74,8 @@ export def struct Will {
  * @field password {string} the CONNECT password ("" to omit)
  * @field will {Will} the Last-Will registered in the CONNECT (the zero value, topic "", registers none)
  * @field resumeSession {bool} true asks the broker to resume the persistent session keyed by `clientId` (clean-session flag off); false (the default) starts a clean session
- * @field maxPending {int} the most messages queued while a call waits for an ack: 0 is the default `MAX_PENDING` (1000), a smaller value lowers it; negative or above the default throws kind "mqtt"
- * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is the default `MAX_PENDING_BYTES` (64 MiB), a smaller value lowers it; negative or above the default throws kind "mqtt"
+ * @field maxPending {int} the most messages queued while a call waits for an ack: 0 is the default `MAX_PENDING` (1000), `math.MAX_INT` lifts it (the queue then stops at 262,144 messages, the channel ceiling); negative throws kind "mqtt"
+ * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is the default `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind "mqtt"
  */
 export def struct Options {
     host as string,
@@ -538,27 +538,33 @@ func readPacketBody(conn as net.Conn, hb as int) {
 }
 
 /**
- * The default and largest number of messages queued on a Client while
- * `publishQos1` / `subscribe` wait for their ack (a broker flooding the wait
- * would otherwise grow the queue without bound). `Options.maxPending` can
- * only lower it.
+ * The default number of messages queued on a Client while `publishQos1` /
+ * `subscribe` wait for their ack (a broker flooding the wait would otherwise
+ * grow the queue without bound). `Options.maxPending` changes it.
  */
 export def const MAX_PENDING as int init 1000;
 /**
- * The default and largest number of payload bytes queued on a Client while a
- * call waits for an ack (1000 packets of up to 64 MiB each would be 64 GiB).
- * `Options.maxPendingBytes` can only lower it.
+ * The default number of payload bytes queued on a Client while a call waits
+ * for an ack (1000 packets of up to 64 MiB each would be 64 GiB).
+ * `Options.maxPendingBytes` changes it.
  */
 export def const MAX_PENDING_BYTES as int init 67108864;
 
+# PENDING_CHANNEL_MAX is the most messages the pending channel can buffer: the
+# smaller of the two builds' channel.make ceilings (jennifer-tiny's 262,144),
+# so a raised maxPending allocates the same channel on both. A queue that
+# reaches it is "limit" like one that reaches maxPending.
+def const PENDING_CHANNEL_MAX as int init 262144;
+
 # pendingCap resolves an Options queue cap: 0 is the default dflt, a negative
-# value or one above dflt is the caller's mistake.
+# value is the caller's mistake, any positive value (math.MAX_INT among them)
+# is the cap.
 func pendingCap(name as string, v as int, dflt as int) {
     if ($v == 0) {
         return $dflt;
     }
-    if ($v < 0 or $v > $dflt) {
-        throw mqttError("mqtt: opts.{$name} must be 0 (the default) or 1-{$dflt}, got {$v}");
+    if ($v < 0) {
+        throw mqttError("mqtt: opts.{$name} must be 0 (the default) or positive, got {$v}");
     }
     return $v;
 }
@@ -569,6 +575,9 @@ func pendingCap(name as string, v as int, dflt as int) {
 # message the client could not keep.
 func queuePublish(client as Client, pkt as Packet) {
     def maxMessages as int init pendingCap("maxPending", $client.opts.maxPending, MAX_PENDING);
+    if (channel.capacity($client.pending) < $maxMessages) {
+        $maxMessages = channel.capacity($client.pending);
+    }
     if (channel.size($client.pending) >= $maxMessages) {
         throw Error{
             kind: "limit",
@@ -669,7 +678,7 @@ func connectOptions(tls as bool) {
  * @param opts {Options} the connection settings
  * @return {Client} the open client
  * @throws {MqttError} kind "mqtt" when the broker refuses the connection, or on
- *     a negative `maxPending` / `maxPendingBytes` or one above its default
+ *     a negative `maxPending` / `maxPendingBytes`
  */
 export func connect(opts as Options) as Client {
     def maxMessages as int init pendingCap("maxPending", $opts.maxPending, MAX_PENDING);
@@ -702,6 +711,9 @@ export func connect(opts as Options) as Client {
         throw connackRefusal($code);
     }
     def subs as list of Subscription init [];
+    if ($maxMessages > PENDING_CHANNEL_MAX) {
+        $maxMessages = PENDING_CHANNEL_MAX;
+    }
     def pending as channel of Message init channel.make($maxMessages);
     return Client{
         conn: $conn,

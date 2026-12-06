@@ -17,6 +17,7 @@ use testing;
 use task;
 use channel;
 use time;
+use math;
 
 # bytesOf builds a bytes value from a list of int byte values (test convenience).
 func bytesOf(xs as list of int) {
@@ -725,28 +726,45 @@ func connectNegativeMaxPending() {
     connect($o);
 }
 
-func connectMaxPendingAboveDefault() {
-    def o as Options;
-    $o.maxPending = MAX_PENDING + 1;
-    connect($o);
-}
-
-func connectMaxPendingBytesAboveDefault() {
-    def o as Options;
-    $o.maxPendingBytes = MAX_PENDING_BYTES + 1;
-    connect($o);
-}
-
 # opts.maxPending / maxPendingBytes lower the queue caps ("limit" when
-# reached); a negative value or one above the default is kind "mqtt", thrown
-# before connect dials.
+# reached); a negative value is kind "mqtt", thrown before connect dials.
 func testQueueCapsAreOptions() {
     testing.assertEqual(MAX_PENDING, 1000);
     testing.assertThrows("overLoweredQueue", "limit");
     testing.assertThrows("overLoweredByteBudget", "limit");
     testing.assertThrows("connectNegativeMaxPending", "mqtt");
-    testing.assertThrows("connectMaxPendingAboveDefault", "mqtt");
-    testing.assertThrows("connectMaxPendingBytesAboveDefault", "mqtt");
+}
+
+# A cap above the default raises it: 1001 messages fit under maxPending 1001,
+# and math.MAX_INT lifts both caps.
+func testQueueCapsRise() {
+    def c as Client init cappedClient(MAX_PENDING + 1, math.MAX_INT);
+    $c.pending = channel.make(MAX_PENDING + 1);
+    def pkt as Packet init Packet{typ: 3, flags: 0, body: bytesOf([0, 1, 97])};
+    for (def i in 0..MAX_PENDING + 1) {
+        queuePublish($c, $pkt);
+    }
+    testing.assertEqual(channel.size($c.pending), MAX_PENDING + 1);
+    def u as Client init cappedClient(math.MAX_INT, math.MAX_INT);
+    queuePublish($u, $pkt);
+    testing.assertEqual(channel.size($u.pending), 1);
+}
+
+# connect takes math.MAX_INT for both caps; the pending channel then holds up
+# to PENDING_CHANNEL_MAX messages.
+func testConnectTakesUnlimitedQueueCaps() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of int init spawn {
+        return brokerConnectFlags($listener);
+    };
+    def o as Options init fakeOptions($listener);
+    $o.maxPending = math.MAX_INT;
+    $o.maxPendingBytes = math.MAX_INT;
+    def c as Client init connect($o);
+    testing.assertEqual(channel.capacity($c.pending), PENDING_CHANNEL_MAX);
+    disconnect($c);
+    task.wait($server);
+    net.close($listener);
 }
 
 # ---- MS-22 to MS-25 and MS-7: validation, QoS 2, poll(0), packet ids ----

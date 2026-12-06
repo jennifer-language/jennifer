@@ -77,8 +77,8 @@ export def struct Symbol {
  * @field background {string} the light colour (SVG only; PNG is always white), e.g. "#ffffff"
  * @field humanReadable {bool} render the data as a text line under a 1D barcode (SVG only; on by default)
  * @field maxPixels {int} the largest PNG raster (width x height) `png` builds:
- *     0 is the default `MAX_PIXELS` (67,108,864), a smaller value lowers it; a
- *     negative value or one above the default is an error (kind "barcode")
+ *     0 is the default `MAX_PIXELS` (67,108,864), `math.MAX_INT` is unlimited; a
+ *     negative value is an error (kind "barcode")
  */
 export def struct Options {
     scale as int,
@@ -104,9 +104,9 @@ def const MAX_SCALE as int init 100;
 def const MAX_QUIET as int init 16;
 
 /**
- * The default and largest bound on a PNG raster, width x height (8192 x 8192):
- * a larger one is a kind "limit" error before any row is built.
- * `opts.maxPixels` can only lower it.
+ * The default bound on a PNG raster, width x height (8192 x 8192): a larger
+ * one is a kind "limit" error before any row is built. `opts.maxPixels`
+ * changes it.
  */
 export def const MAX_PIXELS as int init 67108864;
 
@@ -124,12 +124,16 @@ func checkDim(name as string, v as int, lo as int, hi as int) {
 }
 
 # pixelCap returns the raster bound `opts.maxPixels` asks for: 0 is MAX_PIXELS,
-# a negative value or one above MAX_PIXELS is the caller's mistake.
+# a negative value is the caller's mistake, any positive value (math.MAX_INT
+# among them) is the bound.
 func pixelCap(maxPixels as int) {
     if ($maxPixels == 0) {
         return MAX_PIXELS;
     }
-    return checkDim("maxPixels", $maxPixels, 1, MAX_PIXELS);
+    if ($maxPixels < 0) {
+        fail("opts.maxPixels must be 0 (the default) or positive, got {$maxPixels}");
+    }
+    return $maxPixels;
 }
 
 # checkPixels fails when a width x height raster is over cap pixels.
