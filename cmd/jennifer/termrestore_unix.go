@@ -72,7 +72,12 @@ func installTermSignalRestore() func() {
 				termlib.RestoreAll()
 				signal.Reset(sig)
 				_ = syscall.Kill(syscall.Getpid(), sig)
-				return
+				// Keep listening. A signal the process was started with ignored
+				// (a `&` job in a script, nohup) is ignored again after Reset,
+				// so the re-raise does nothing; returning here would leave the
+				// other signals caught by a channel nobody reads, and a later
+				// SIGTERM would never end the process.
+				continue
 			case <-done:
 				return
 			}

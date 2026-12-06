@@ -48,7 +48,10 @@ func watchReplSignals(in *interpreter.Interpreter, evaluating, interrupted *atom
 				restore()
 				signal.Reset(sig)
 				_ = syscall.Kill(syscall.Getpid(), sig)
-				return
+				// Keep listening: a signal ignored at start is ignored again
+				// after Reset, and the others must still reach this loop
+				// (installTermSignalRestore says why).
+				continue
 			case <-done:
 				return
 			}

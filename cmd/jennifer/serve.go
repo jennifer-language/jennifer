@@ -161,7 +161,13 @@ func watchAndServe(file string, f serveFlags) int {
 		self = os.Args[0]
 	}
 	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, os.Interrupt, syscall.SIGTERM)
+	// A signal the watcher was started with ignored (a `&` job in a script,
+	// nohup) stays ignored: Notify would otherwise turn it back on.
+	for _, s := range []os.Signal{os.Interrupt, syscall.SIGTERM} {
+		if !signal.Ignored(s) {
+			signal.Notify(sigCh, s)
+		}
+	}
 
 	for {
 		cmd := exec.Command(self, childRunArgs(file, f)...)
