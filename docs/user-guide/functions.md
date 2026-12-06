@@ -37,14 +37,15 @@ func log(msg as string) as null {   # returns nothing
 
 | Declared | Checked |
 |---|---|
-| `as T` | every `return` with the check a `def x as T` does, and falling off the end (`null`) too. The error names the function, the declared and the actual type, at the `return`. |
+| `as T` | every `return` with the check a `def x as T` does, and falling off the end (`null`) too. The error, kind `"result"`, names the function, the declared and the actual type, at the `return`. |
 | `as null` | a `return EXPR;` is a parse error; `return;` and falling off the end are fine. |
 | nothing | nothing in the function; the use site (`def x as int init f();`) checks the value. |
 
 The return type is optional. `jennifer lint` uses it: L111 compares a call's
 declared result with the variable it is stored in, L118 reports an exported
 module function without one, and L119 a `@return {type}` tag that disagrees
-with it.
+with it. L120 reports a statement that is only a name (`math.sqrt;`): a
+function name without `(` is a value, not a call.
 
 Functions are **hoisted**: all `func NAME() { ... }` declarations are collected
 before any top-level statement runs, so a function can be called from anywhere
@@ -105,3 +106,10 @@ func keep(xs as list of string, guard as func(string) as bool) {
 
 `func(string)` without `as` checks the arguments only. A plain `func` accepts
 any function.
+
+A user function whose declared types cannot fit the signature is refused where
+it is bound, not at its first call: `def t as func(string) as bool init f;`
+throws when `f` takes an `int`, takes two parameters, or declares `as string`.
+A builtin, and a function without a declared result, are checked at each call
+instead. The signature belongs to the binding: storing the value in a plain
+`func` variable or parameter drops the check.

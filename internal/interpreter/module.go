@@ -438,7 +438,7 @@ func moduleArgError(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCa
 		return &runtime.RuntimeError{Msg: fmt.Sprintf("argument %d to %s.%s: %s %q is not %s.%s (a consumer-defined %s cannot impersonate a module %s)", idx+1, m.ns, c.Callee, what, imp.StructName(), m.ns, imp.StructName(), what, what), File: file, Line: line, Col: col}
 	}
 	return &runtime.RuntimeError{
-		Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, md.Name, p.Type, v.Kind),
+		Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, md.Name, p.Type, mismatchLabel(v)),
 		File: p.File, Line: p.Line, Col: p.Col,
 	}
 }

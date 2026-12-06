@@ -685,13 +685,16 @@ call to a user function, and the bundled modules stated 1,209 return types in
   carries the module's identity.
 - **Typed `func` values:** `func(string, int) as bool` (`Type.Sig`, merged
   from M29.16). Binding a value as that type stamps the signature on it
-  (`funcRef.sig`; equality ignores it); a call through it checks arity and
-  argument types first and the result after (`callWithSig`). A wrong result
-  throws kind `"result"`. `@deckyard/fsm` can drop its source-position check
+  (`funcRef.sig`; equality ignores it), and a plain `func` binding clears it;
+  a call through it checks arity and argument types first and the result
+  after (`callWithSig`). A user function whose declared parameters or result
+  cannot fit is refused at the binding (`MatchesDeclared`, `FuncFitsSig`). A
+  wrong result throws kind `"result"`, as a function's own `as T` does. `@deckyard/fsm` can drop its source-position check
   once its floor is 0.29.0.
 - **Lint:** L111 types a call to a same-file or imported-module function by
   its declaration; L118 (info) reports an exported function without one;
-  L119 a `@return {type}` tag that disagrees. `fmt` keeps `) as T {` a block
+  L119 a `@return {type}` tag that disagrees; L120 a statement that is only a
+  name or a literal (`math.sqrt;`, accepted by the parser for the REPL). `fmt` keeps `) as T {` a block
   and writes `func(int)` tight. `jennifer ast` emits `returnType`.
 - **Docgen:** `docblock` takes the returned type from the declaration and
   splits parameters on top-level commas only, so `gen-module-docs.j` and
@@ -1552,8 +1555,10 @@ shipped:
 `cbor` / `msgpack` `map` / `list` are recorded with the other core names
 spelled like a keyword; `time.format` / `parse` / `parseIn` and
 `csv.fromRecords` are recorded argument-order exceptions (design-decisions).
-Left for later: the `func`-signature findings (a signature stamp that travels
-with the value, no check at the binding), the 0.28.0 positional caps and
+The `func`-signature findings are fixed in M30.21: the signature belongs to
+the binding, a function that cannot fit is refused where it is bound, a wrong
+result is kind `"result"` from a signature and a function's own `as T`, and
+L120 reports `math.sqrt;`. Left for later: the 0.28.0 positional caps and
 trailing optional arguments (`net.readAll`, `compress.pack`,
 `images.encode`, `decimal.div`), and six decisions without a record.
 

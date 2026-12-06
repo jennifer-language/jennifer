@@ -132,7 +132,7 @@ try { plugin.constant($m, "NOPE"); } catch (e) { io.printf("%s: %s\n", $e.kind, 
 try { plugin.function($m, "VERSION"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
 try { plugin.function(plugin.Module{name: "x", path: "/x.j"}, "f")(); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
 `,
-	}, `runtime: function "bad" must return int, got string
+	}, `result: function "bad" must return int, got string
 runtime: function "add" takes 2 parameter(s), got 1
 runtime: argument 2 to "add" must be int, got string
 runtime: plugin.function: module "greeter" exports no function "helper"

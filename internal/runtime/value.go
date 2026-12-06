@@ -1363,13 +1363,64 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 		}
 		return t.Element.Equal(*et)
 	case parser.TypeFunc:
-		// Any function value matches the untyped `func` slot; the parameter /
-		// return signature is checked at the call site (like a named method call),
-		// so there is no per-signature type here. The null zero also matches, so
-		// `def f as func;` then a later assignment type-checks.
-		return v.Kind == KindFunc
+		// Any function value matches the untyped `func` slot. A signature slot
+		// (`func(string) as bool`) also refuses a user function whose declared
+		// parameters or result cannot fit it, so a mismatch fails at the binding,
+		// not at the first call. A builtin, a function without a declared result
+		// and the null zero are checked at each call through the binding.
+		if v.Kind != KindFunc {
+			return false
+		}
+		return t.Sig == nil || FuncFitsSig(v, t.Sig)
 	}
 	return false
+}
+
+// FuncFitsSig reports whether the user function a func value holds can be
+// called through signature sig: the same number of parameters, each declared
+// parameter accepting every value of the signature's type, and, when both
+// declare one, a result the signature's result accepts. True for a builtin
+// and the null func, whose signature is not known here.
+func FuncFitsSig(v Value, sig *parser.FuncSig) bool {
+	m := v.Fn()
+	if m == nil {
+		return true
+	}
+	if len(m.Params) != len(sig.Params) {
+		return false
+	}
+	for k := range sig.Params {
+		if !typeAccepts(m.Params[k].Type, sig.Params[k]) {
+			return false
+		}
+	}
+	if sig.Result != nil && m.ReturnType != nil {
+		return typeAccepts(*sig.Result, *m.ReturnType)
+	}
+	return true
+}
+
+// typeAccepts reports whether every value of type narrow fits type wide: the
+// same type, or a plain `func` slot taking any function type.
+func typeAccepts(wide, narrow parser.Type) bool {
+	if wide.Kind == parser.TypeFunc && narrow.Kind == parser.TypeFunc {
+		if wide.Sig == nil {
+			return true
+		}
+		if narrow.Sig == nil || len(wide.Sig.Params) != len(narrow.Sig.Params) {
+			return false
+		}
+		for k := range wide.Sig.Params {
+			if !typeAccepts(narrow.Sig.Params[k], wide.Sig.Params[k]) {
+				return false
+			}
+		}
+		if wide.Sig.Result == nil {
+			return true
+		}
+		return narrow.Sig.Result != nil && typeAccepts(*wide.Sig.Result, *narrow.Sig.Result)
+	}
+	return wide.Equal(narrow)
 }
 
 // AsFloat returns the value as float64 if it's int or float; ok=false otherwise.
@@ -1652,6 +1703,16 @@ func TypeLabel(v Value) string {
 	case KindMap:
 		if v.KeyTyp() != nil && v.ValTyp() != nil {
 			return "map of " + v.KeyTyp().String() + " to " + v.ValTyp().String()
+		}
+	case KindFunc:
+		// A user function names its declared signature (`func g(int) as
+		// bool`), so a binding that refuses it says why.
+		if m := v.Fn(); m != nil {
+			sig := parser.FuncSig{Params: make([]parser.Type, len(m.Params)), Result: m.ReturnType}
+			for k := range m.Params {
+				sig.Params[k] = m.Params[k].Type
+			}
+			return "func " + m.Name + strings.TrimPrefix(parser.Type{Kind: parser.TypeFunc, Sig: &sig}.String(), "func")
 		}
 	}
 	return v.Kind.String()

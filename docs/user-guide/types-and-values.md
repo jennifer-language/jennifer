@@ -263,7 +263,8 @@ Key properties:
 - **Checked at the call site.** Arity and argument kinds are checked when you
   *call* the value, as for a named function call; a wrong count or kind is a
   positioned runtime error. An optional signature (`func(string, int) as bool`)
-  also checks the result; see [Functions](functions.md#functions-as-values).
+  also checks the result, and refuses a function whose declared types do not
+  fit where it is bound; see [Functions](functions.md#functions-as-values).
 - **The zero is a null function.** `def f as func;` with no `init` is a null
   handle: `$f == null` is true (test whether a callback was set), and calling
   it is a positioned error until you assign a function.

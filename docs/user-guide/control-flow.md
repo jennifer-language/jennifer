@@ -545,7 +545,7 @@ same situation, so a handler can treat it the same way whatever raised it.
 | `"closed"` | the connection or handle is closed: closed before the call, under a blocked call, or by the peer mid-read (`net.readN`, a reply `http` got only part of) | `net`, `serial`, `http`, and the protocol modules over `net` (`amqp`, `imap`, `mqtt`, `pop`, `redis`, `websocket`); `term.readByte` / `readByteTimeout` at the end of input |
 | `"net"` | the network failed: a connection refused, reset or unreachable, a name that does not resolve, a TLS handshake or certificate that fails, or a peer that closed before any byte of its reply. Always a `net.NetError` (below) | `net`, `sql`, and every module over `net` (`http`, `smtp`, `redis`, ...), which pass it on |
 | `"cancelled"` | the task running the code was cancelled (`task.cancel`); the message is `task cancelled` | the loop checkpoint in a spawned body and every blocking builtin |
-| `"result"` | a function value called through a `func(...) as T` binding returned another type (a fault in the callback, not in the caller) | the call through the typed binding |
+| `"result"` | a function returned another type than it declares (`as T`, or falling off its end), or a function value called through a `func(...) as T` binding returned another type: a fault in the function, not in the caller | the `return`, or the call through the typed binding |
 
 A built-in library raises its own kind for **input data** it read and found
 bad, data the program did not write itself: a handler tells "the input was

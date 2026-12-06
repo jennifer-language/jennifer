@@ -587,7 +587,7 @@ func (cur *Environment) assignSlot(slot int, name string, val runtime.Value) err
 		return fmt.Errorf("cannot assign to constant %q", name)
 	}
 	if !val.MatchesDeclared(b.DeclType) {
-		return fmt.Errorf("cannot assign %s to %s variable %q", val.Kind, b.DeclType, name)
+		return fmt.Errorf("cannot assign %s to %s variable %q", mismatchLabel(val), b.DeclType, name)
 	}
 	b.Value = val
 	cur.slots[slot] = b
@@ -632,7 +632,7 @@ func (e *Environment) Assign(name string, val runtime.Value) error {
 				return fmt.Errorf("cannot assign to constant %q", name)
 			}
 			if !val.MatchesDeclared(b.DeclType) {
-				return fmt.Errorf("cannot assign %s to %s variable %q", val.Kind, b.DeclType, name)
+				return fmt.Errorf("cannot assign %s to %s variable %q", mismatchLabel(val), b.DeclType, name)
 			}
 			b.Value = val
 			if cur.gate != nil {

@@ -209,6 +209,7 @@ interpreter.
 | `internal/lint/typecheck.go` | L110 argument-type and L111 binding-type checks over the typer. |
 | `internal/lint/members.go` | L114 unknown-member: a `ns.name` checked against its library's signature table and registered constants / types, or its module's exported surface, with a "did you mean" hint. L115 unknown-library: each `use NAME;` checked against the installed library names. |
 | `internal/lint/returns.go` | L118 missing-return-type and L119 return-tag. |
+| `internal/lint/noeffect.go` | L120 no-effect: a statement that is only a name or a literal. |
 | `internal/lint/deprecated_exports.go`, `deprecated_fields.go` | L301 inputs: `@deprecated` tags of imported modules' exported functions; deprecated fields of bundled modules' structs. |
 | `internal/lint/removed_*.go` | L302 removed call shapes, one file per family (`crypto`, `decoders`, `net`, `rest_handles`, `rest_values`, `sql`, `waits`). |
 | `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type), one file per library, with the deprecated and removed builtins; read by `lint` (L109 / L110 / L111 / L114 / L301 / L302). `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |

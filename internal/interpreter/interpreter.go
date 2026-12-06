@@ -860,7 +860,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 			// Catchable *runtime.RuntimeError (see the arity check above): a plain error
 			// would escape a surrounding try/catch on the cross-boundary path.
 			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, m.Name, p.Type, args[idx].Kind),
+				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, m.Name, p.Type, mismatchLabel(args[idx])),
 				File: p.File, Line: p.Line, Col: p.Col,
 			}
 		}
@@ -1523,6 +1523,7 @@ func (i *Interpreter) checkReturn(m *parser.MethodDef, v runtime.Value, at parse
 	}
 	file, line, col := posFor(at)
 	return &runtime.RuntimeError{
+		Kind: "result",
 		Msg:  fmt.Sprintf("function %q must return %s, got %s", m.Name, rt, runtime.TypeLabel(v)),
 		File: file, Line: line, Col: col,
 	}
@@ -1536,6 +1537,7 @@ func (i *Interpreter) fallOff(m *parser.MethodDef) (runtime.Value, error) {
 	}
 	file, line, col := posFor(m)
 	return runtime.Value{}, &runtime.RuntimeError{
+		Kind: "result",
 		Msg:  fmt.Sprintf("function %q ends without a `return`, but must return %s", m.Name, m.ReturnType),
 		File: file, Line: line, Col: col,
 	}
@@ -1949,7 +1951,7 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 			if st.IsConst {
 				noun = "constant"
 			}
-			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot initialize %s %s %q with value of type %s", st.VarType, noun, st.VarName, v.Kind), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot initialize %s %s %q with value of type %s", st.VarType, noun, st.VarName, mismatchLabel(v)), File: file, Line: line, Col: col}
 		}
 		// Value semantics + type stamping: take an independent copy so the
 		// initializer expression can't alias into this binding, and stamp
@@ -2043,6 +2045,16 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 	return nil
 }
 
+// mismatchLabel names a value a declared type refused: its kind, or for a
+// user function its declared signature (`func g(int) as bool`), since a
+// `func(...)` slot refuses a function by its signature.
+func mismatchLabel(v runtime.Value) string {
+	if v.Kind == runtime.KindFunc {
+		return runtime.TypeLabel(v)
+	}
+	return v.Kind.String()
+}
+
 // stampDeclaredType walks v and writes the declared inner-type pointers
 // (Element for lists, KeyType/ValType for maps) onto the value and,
 // recursively, onto every nested compound element. After this, an index
@@ -2055,9 +2067,9 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 	switch declType.Kind {
 	case parser.TypeFunc:
-		if declType.Sig != nil {
-			return v.WithSig(declType.Sig)
-		}
+		// The binding's own signature replaces whatever the value carried, and
+		// a plain `func` clears it: a check belongs to the binding, not the value.
+		return v.WithSig(declType.Sig)
 	case parser.TypeList:
 		if v.Kind != runtime.KindList {
 			return v
@@ -2065,7 +2077,7 @@ func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 		v.SetElemTyp(declType.Element)
 		if declType.Element != nil {
 			et := declType.Element
-			if et.Kind == parser.TypeList || et.Kind == parser.TypeMap || et.Sig != nil {
+			if et.Kind == parser.TypeList || et.Kind == parser.TypeMap || et.Kind == parser.TypeFunc {
 				for i := range v.List() {
 					v.List()[i] = stampDeclaredType(v.List()[i], *et)
 				}
@@ -2078,7 +2090,7 @@ func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 		v.SetMapTypes(declType.KeyType, declType.ValType)
 		if declType.ValType != nil {
 			vt := declType.ValType
-			if vt.Kind == parser.TypeList || vt.Kind == parser.TypeMap || vt.Sig != nil {
+			if vt.Kind == parser.TypeList || vt.Kind == parser.TypeMap || vt.Kind == parser.TypeFunc {
 				for k := range v.Map() {
 					v.Map()[k].Value = stampDeclaredType(v.Map()[k].Value, *vt)
 				}
@@ -2120,18 +2132,15 @@ func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 // value-semantics + declared-type propagation stay correct. Strings
 // count as scalar here because Go strings are immutable at the host
 // level; Jennifer never mutates a string in place. A func value is
-// likewise immutable (Copy shares the *MethodDef pointer and
-// stampDeclaredType is a no-op for the signature-less `func` type), so
-// it takes the same no-copy path.
+// likewise immutable (Copy shares the *MethodDef pointer), so it takes the
+// same no-copy path; it only takes the parameter's signature, or loses the
+// one it carried for a plain `func` parameter.
 func bindParamValue(v runtime.Value, declType parser.Type) runtime.Value {
 	switch v.Kind {
 	case runtime.KindInt, runtime.KindFloat, runtime.KindBool, runtime.KindNull, runtime.KindString:
 		return v
 	case runtime.KindFunc:
-		if declType.Sig != nil {
-			return v.WithSig(declType.Sig)
-		}
-		return v
+		return v.WithSig(declType.Sig)
 	}
 	return stampDeclaredType(v.Copy(), declType)
 }
@@ -2381,7 +2390,7 @@ func (i *Interpreter) execAssign(st *parser.AssignStmt, env *Environment) error 
 	if !val.MatchesDeclared(b.DeclType) {
 		file, line, col := posFor(st)
 		return &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("cannot assign %s to %s variable %q", val.Kind, b.DeclType, st.VarName),
+			Msg:  fmt.Sprintf("cannot assign %s to %s variable %q", mismatchLabel(val), b.DeclType, st.VarName),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -2645,7 +2654,7 @@ func appendInto(container *runtime.Value, newVal runtime.Value, st parser.Node, 
 	case runtime.KindList:
 		if container.ElemTyp() != nil && !newVal.MatchesDeclared(*container.ElemTyp()) {
 			file, line, col := posFor(st)
-			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot append %s to list of declared element type %s", newVal.Kind, container.ElemTyp()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot append %s to list of declared element type %s", mismatchLabel(newVal), container.ElemTyp()), File: file, Line: line, Col: col}
 		}
 		stored := newVal
 		if !private {
@@ -3187,7 +3196,7 @@ func writeIndexedSlot(parent *runtime.Value, idx runtime.Value, newVal runtime.V
 		n := int(idx.Int())
 		if parent.ElemTyp() != nil && !newVal.MatchesDeclared(*parent.ElemTyp()) {
 			file, line, col := posOf(st)
-			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot assign %s to list element of declared type %s", newVal.Kind, parent.ElemTyp()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot assign %s to list element of declared type %s", mismatchLabel(newVal), parent.ElemTyp()), File: file, Line: line, Col: col}
 		}
 		// Stamp the stored copy with the declared element type: an
 		// unstamped nested container (a fresh literal RHS) carries no
@@ -3210,7 +3219,7 @@ func writeIndexedSlot(parent *runtime.Value, idx runtime.Value, newVal runtime.V
 		}
 		if parent.ValTyp() != nil && !newVal.MatchesDeclared(*parent.ValTyp()) {
 			file, line, col := posOf(st)
-			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot assign %s to map value of declared type %s", newVal.Kind, parent.ValTyp()), File: file, Line: line, Col: col}
+			return &runtime.RuntimeError{Msg: fmt.Sprintf("cannot assign %s to map value of declared type %s", mismatchLabel(newVal), parent.ValTyp()), File: file, Line: line, Col: col}
 		}
 		// Stamp the stored copy with the declared value type (same
 		// reasoning as the list arm above).
@@ -6060,7 +6069,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 			releaseBlockEnv(callFrame)
 			file, line, col := posFor(a)
 			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, calleeName, p.Type, v.Kind),
+				Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, calleeName, p.Type, mismatchLabel(v)),
 				File: file, Line: line, Col: col,
 			}
 		}
@@ -6305,7 +6314,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				releaseBlockEnv(callFrame)
 				file, line, col := posFor(a)
 				return runtime.Value{}, &runtime.RuntimeError{
-					Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, c.Callee, p.Type, v.Kind),
+					Msg:  fmt.Sprintf("argument %d to %q must be %s, got %s", idx+1, c.Callee, p.Type, mismatchLabel(v)),
 					File: file, Line: line, Col: col,
 				}
 			}

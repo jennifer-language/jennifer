@@ -447,9 +447,9 @@ type funcRef struct {
 	// its namespace-qualified name; fn and home are nil then.
 	bi     Builtin
 	biName string
-	// sig is the signature of the `func(...)` type the value was last bound
-	// as (M30.21), checked on each call through it; nil when bound only as a
-	// plain `func`. It travels with the value; equality ignores it.
+	// sig is the signature of the binding the value was last stored in
+	// (M30.21), checked on each call through it; nil after a plain `func`
+	// binding, which clears it. Equality ignores it.
 	sig *parser.FuncSig
 }
 

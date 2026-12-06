@@ -548,11 +548,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 31 {
-		t.Fatalf("expected 31 known IDs (4 source + 27 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 32 {
+		t.Fatalf("expected 32 known IDs (4 source + 28 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 31 {
-		t.Fatalf("catalog should list all 31 IDs")
+	if len(lint.Catalog()) != 32 {
+		t.Fatalf("catalog should list all 32 IDs")
 	}
 }
 
@@ -1468,7 +1468,8 @@ func TestPrintfFormat(t *testing.T) {
 
 // TestReturnTypes (M30.21): L111 compares a typed function's result with the
 // binding it is stored in, L118 reports an exported function without a return
-// type (info), L119 a `@return` tag that disagrees with the declaration.
+// type (info), L119 a `@return` tag that disagrees with the declaration. L120
+// reports a statement that is only a name or a literal (`math.sqrt;`).
 func TestReturnTypes(t *testing.T) {
 	cfg := lint.DefaultConfig()
 	cases := []struct {
@@ -1486,6 +1487,13 @@ func TestReturnTypes(t *testing.T) {
 		{"tag agrees", "L119", "/**\n * F.\n * @return {list of int} xs\n */\nfunc f() as list of int { return [1]; }", 0},
 		{"no tag", "L119", "func f() as int { return 1; }", 0},
 		{"untyped with tag", "L119", "/**\n * F.\n * @return {string} text\n */\nfunc f() { return 1; }", 0},
+		{"library function as a statement", "L120", "use math;\nmath.sqrt;", 1},
+		{"own function as a statement", "L120", "func g() as int { return 1; }\ng;", 1},
+		{"variable as a statement", "L120", "def x as int init 1;\n$x;", 1},
+		{"literal as a statement", "L120", "42;", 1},
+		{"call", "L120", "use math;\nmath.sqrt(2.0);", 0},
+		{"index provokes a throw", "L120", "def xs as list of int init [];\ntry { $xs[5]; } catch (e) { }", 0},
+		{"in a function body", "L120", "func f() as null { def y as int init 1; $y; }", 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

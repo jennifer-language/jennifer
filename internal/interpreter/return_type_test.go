@@ -96,7 +96,8 @@ def rules as list of func(string) as bool init [isA, wrong];
 try { $rules[1]("a"); } catch (e) { show($e); }
 def r as Rule init Rule{guard: wrong};
 try { $r.guard("a"); } catch (e) { show($e); }
-def g as func(int) init isA;
+use math;
+def g as func(int) init math.abs;
 try { $g("a"); } catch (e) { show($e); }
 try { $g(1, 2); } catch (e) { show($e); }
 def f as func init isA;
@@ -115,5 +116,96 @@ true
 `
 	if out != want {
 		t.Fatalf("got\n%s\nwant\n%s", out, want)
+	}
+}
+
+// A user function whose declared parameters or result cannot fit a
+// `func(...)` signature is refused where it is bound (def, assignment,
+// argument, list element, map value, struct field), not at its first call. A
+// plain `func` parameter takes any function type; a function without a
+// declared result is checked at each call.
+func TestFuncSignatureCheckedAtBinding(t *testing.T) {
+	out, err := runAllLibs(t, `use io;
+def struct Rule { guard as func(string) as bool };
+func one(n as int) as bool { return true; }
+func two(a as string, b as string) as bool { return true; }
+func isA(s as string) as bool { return $s == "a"; }
+func text(s as string) as string { return $s; }
+func untyped(s as string) { return true; }
+func call(f as func) as bool { return true; }
+func takes(g as func(string) as bool) as bool { return $g("a"); }
+func show(e as Error) { io.printf("%s: %s\n", $e.kind, $e.message); }
+try { def a as func(string) as bool init one; } catch (e) { show($e); }
+try { def b as func(string) as bool init two; } catch (e) { show($e); }
+try { def c as func(string) as bool init text; } catch (e) { show($e); }
+def d as func(string) as bool init isA;
+try { $d = one; } catch (e) { show($e); }
+try { takes(one); } catch (e) { show($e); }
+def xs as list of func(string) as bool init [];
+try { $xs[] = one; } catch (e) { show($e); }
+def m as map of string to func(string) as bool init {};
+try { $m["k"] = one; } catch (e) { show($e); }
+try { def r as Rule init Rule{guard: one}; } catch (e) { show($e); }
+def u as func(string) as bool init untyped;
+def h as func(func(int) as bool) as bool init call;
+io.printf("%v %v %v\n", takes(isA), $u("a"), $h(one));
+`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	want := `runtime: cannot initialize func(string) as bool variable "a" with value of type func one(int) as bool
+runtime: cannot initialize func(string) as bool variable "b" with value of type func two(string, string) as bool
+runtime: cannot initialize func(string) as bool variable "c" with value of type func text(string) as string
+runtime: cannot assign func one(int) as bool to func(string) as bool variable "d"
+runtime: argument 1 to "takes" must be func(string) as bool, got func one(int) as bool
+runtime: cannot append func one(int) as bool to list of declared element type func(string) as bool
+runtime: cannot assign func one(int) as bool to map value of declared type func(string) as bool
+runtime: field "guard" of struct "Rule" expects func(string) as bool, got func one(int) as bool
+true true true
+`
+	if out != want {
+		t.Fatalf("got\n%s\nwant\n%s", out, want)
+	}
+}
+
+// A signature belongs to the binding, not to the value: a value stored into
+// a plain `func` binding (variable, parameter, list) is no longer checked
+// against the signature of the binding it came from.
+func TestFuncSignatureBelongsToBinding(t *testing.T) {
+	out, err := runAllLibs(t, `use io;
+func loose() { return "x"; }
+func run(f as func) { return $f(); }
+def s as func() as int init loose;
+def p as func init $s;
+def fs as list of func init [$s];
+io.printf("%s %s %s\n", $p(), run($s), $fs[0]());
+def again as func() as int init $p;
+try { $again(); } catch (e) { io.printf("%s\n", $e.kind); }
+`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "x x x\nresult\n" {
+		t.Fatalf("got %q", out)
+	}
+}
+
+// A wrong result is kind "result" however the function was called: its own
+// `as T`, falling off its end, or a signature binding.
+func TestWrongResultKind(t *testing.T) {
+	out, err := runAllLibs(t, `use io;
+func own() as int { return "x"; }
+func off(b as bool) as int { if ($b) { return 1; } }
+func loose() { return "x"; }
+def g as func() as int init loose;
+try { own(); } catch (e) { io.printf("%s\n", $e.kind); }
+try { off(false); } catch (e) { io.printf("%s\n", $e.kind); }
+try { $g(); } catch (e) { io.printf("%s\n", $e.kind); }
+`)
+	if err != nil {
+		t.Fatalf("run: %v", err)
+	}
+	if out != "result\nresult\nresult\n" {
+		t.Fatalf("got %q", out)
 	}
 }
