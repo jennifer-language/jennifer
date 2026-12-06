@@ -16,6 +16,7 @@ import (
 	"strconv"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
@@ -54,6 +55,13 @@ func Install(in runtime.Registry) {
 	reg("abs", unary("abs", func(d dec) (dec, error) { return dec{coef: new(big.Int).Abs(d.coef), scale: d.scale}, nil }))
 	reg("normalize", unary("normalize", func(d dec) (dec, error) { return normalize(d), nil }))
 	reg("round", roundFn)
+	// The rounding of roundWith / divRoundWith: mode "" is "half-even".
+	in.RegisterNamespacedStruct(LibraryName, "RoundOptions", []parser.StructField{
+		{Name: "mode", Type: parser.PrimitiveType(parser.TypeString)},
+	})
+	reg("roundWith", roundWithFn)
+	reg("divRound", divRoundFn)
+	reg("divRoundWith", divRoundWithFn)
 	reg("pow", powFn)
 	reg("sum", sumFn)
 	reg("compare", compareFn)
@@ -202,7 +210,8 @@ func info(fn string, get func(d dec) Value) runtime.Builtin {
 	}
 }
 
-// divFn implements `decimal.div(a, b[, scale[, mode]])`.
+// divFn implements `decimal.div(a, b[, scale[, mode]])`. The scale and mode
+// are deprecated (0.29.0, removed in 0.30.0) for divRound / divRoundWith.
 func divFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) < 2 || len(args) > 4 {
 		return runtime.Null(), fmt.Errorf("decimal.div expects 2 to 4 arguments (a, b[, scale[, mode]]), got %d", len(args))
@@ -233,7 +242,8 @@ func divFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	return wrap(r), nil
 }
 
-// roundFn implements `decimal.round(d, scale[, mode])`.
+// roundFn implements `decimal.round(d, scale[, mode])`. The mode is
+// deprecated (0.29.0, removed in 0.30.0) for roundWith.
 func roundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if len(args) != 2 && len(args) != 3 {
 		return runtime.Null(), fmt.Errorf("decimal.round expects 2 or 3 arguments (d, scale[, mode]), got %d", len(args))
@@ -255,6 +265,88 @@ func roundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	r, err := roundTo(d, scale, m)
 	if err != nil {
 		return runtime.Null(), raise(ctx, "round", err)
+	}
+	return wrap(r), nil
+}
+
+// roundOptions reads a decimal.RoundOptions: the mode, "" is "half-even".
+func roundOptions(fn string, o Value) (mode, error) {
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "RoundOptions" {
+		return 0, fmt.Errorf("decimal.%s: options must be a decimal.RoundOptions, got %s", fn, describe(o))
+	}
+	for _, f := range o.Fields() {
+		if f.Name == "mode" && !(f.Value.Kind == runtime.KindString && f.Value.Str() == "") {
+			return modeArg(fn, f.Value)
+		}
+	}
+	return halfEven, nil
+}
+
+// roundWithFn implements `decimal.roundWith(d, scale, decimal.RoundOptions)`.
+func roundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "roundWith"
+	if len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("decimal.roundWith expects 3 arguments (d, scale, decimal.RoundOptions), got %d", len(args))
+	}
+	d, err := operand(ctx, fn, args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	scale, err := scaleArg(fn, args[1])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	m, err := roundOptions(fn, args[2])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	r, err := roundTo(d, scale, m)
+	if err != nil {
+		return runtime.Null(), raise(ctx, fn, err)
+	}
+	return wrap(r), nil
+}
+
+// divRoundFn implements `decimal.divRound(a, b, scale)`: the quotient at
+// exactly scale places, rounded half-even.
+func divRoundFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	if len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("decimal.divRound expects 3 arguments (a, b, scale), got %d", len(args))
+	}
+	return divAtScale(ctx, "divRound", args, halfEven)
+}
+
+// divRoundWithFn implements `decimal.divRoundWith(a, b, scale,
+// decimal.RoundOptions)`.
+func divRoundWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "divRoundWith"
+	if len(args) != 4 {
+		return runtime.Null(), fmt.Errorf("decimal.divRoundWith expects 4 arguments (a, b, scale, decimal.RoundOptions), got %d", len(args))
+	}
+	m, err := roundOptions(fn, args[3])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return divAtScale(ctx, fn, args, m)
+}
+
+// divAtScale divides args[0] by args[1] to args[2] places, rounded by m.
+func divAtScale(ctx runtime.BuiltinCtx, fn string, args []Value, m mode) (Value, error) {
+	a, err := operand(ctx, fn, args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	b, err := operand(ctx, fn, args[1])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	scale, err := scaleArg(fn, args[2])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	r, err := div(a, b, scale, m)
+	if err != nil {
+		return runtime.Null(), raise(ctx, fn, err)
 	}
 	return wrap(r), nil
 }

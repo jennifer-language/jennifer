@@ -32,7 +32,7 @@ io.printf(
 
 # Division: exact when it can be, otherwise at a scale you name.
 io.printf("1 / 8 = %v\n", decimal.div(1, 8));
-io.printf("10 / 3 at 4 places = %v\n", decimal.div(10, 3, 4));
+io.printf("10 / 3 at 4 places = %v\n", decimal.divRound(10, 3, 4));
 try {
     decimal.div(10, 3);
 } catch (e) {
@@ -44,8 +44,8 @@ for (def mode in ["half-even", "half-up", "half-down", "up", "down", "ceiling", 
     io.printf(
         "%s|pad=9|align=left  2.5 -> %v   -2.5 -> %v\n",
         $mode,
-        decimal.round("2.5", 0, $mode),
-        decimal.round("-2.5", 0, $mode));
+        decimal.roundWith("2.5", 0, decimal.RoundOptions{mode: $mode}),
+        decimal.roundWith("-2.5", 0, decimal.RoundOptions{mode: $mode}));
 }
 
 # Big integers are decimals with scale 0.

@@ -2190,15 +2190,15 @@ func readChunked(conn as net.Conn, buf as bytes, bodyStart as int, limit as int,
 func readToClose(conn as net.Conn, buf as bytes, bodyStart as int, limit as int, timeoutMs as int) {
     # The body is framed by the server closing the connection (RFC 9112 6.3
     # rule 7), so the caller retires the socket after. Read the remainder in one
-    # native net.readAll rather than an interpreted per-4KB accumulate loop, so a
-    # large unframed body (a big getBytes download) runs at native speed. The cap
-    # is what is left of the body budget after any body bytes over-read while
-    # reading the headers; net.readAll enforces it. For net.readAll a negative cap
-    # is unlimited and 0 its own 256 MiB default, so an unlimited $limit passes
-    # -1, and a budget already used up exactly passes 1 (one more byte is then one
-    # too many, caught below).
+    # native net.readAllWith rather than an interpreted per-4KB accumulate loop,
+    # so a large unframed body (a big getBytes download) runs at native speed.
+    # The cap is what is left of the body budget after any body bytes over-read
+    # while reading the headers; net.readAllWith enforces it. Its maxBytes is
+    # math.MAX_INT for no cap and 0 for its own 256 MiB default, so an unlimited
+    # $limit passes math.MAX_INT, and a budget already used up exactly passes 1
+    # (one more byte is then one too many, caught below).
     def rest as int init -1;
-    def readCap as int init -1;
+    def readCap as int init math.MAX_INT;
     if ($limit > 0) {
         capGuard(len($buf) - $bodyStart, $limit);
         $rest = $limit - (len($buf) - $bodyStart);
@@ -2209,13 +2209,13 @@ func readToClose(conn as net.Conn, buf as bytes, bodyStart as int, limit as int,
     }
     armIdle($conn, $timeoutMs);
     try {
-        def tail as bytes init net.readAll($conn, $readCap);
+        def tail as bytes init net.readAllWith($conn, net.ReadOptions{maxBytes: $readCap});
         if ($rest >= 0 and len($tail) > $rest) {
             throw Error{kind: "limit", message: "http: response body exceeds {$limit} bytes"};
         }
         return binary.concat($buf[$bodyStart..], $tail);
     } catch (e) {
-        # net.readAll's cap (kind "limit") is reported as this body's cap, like
+        # net.readAllWith's cap (kind "limit") is reported as this body's cap, like
         # the other framing paths; anything else (timeout, I/O) is re-raised
         # unchanged.
         if ($e.kind == "limit") {

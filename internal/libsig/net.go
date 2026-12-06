@@ -15,6 +15,7 @@ listen(string) net.Listener
 accept(net.Listener) net.Conn
 owned readBytes(net.Conn, int) bytes
 owned readAll(net.Conn, int?) bytes
+owned readAllWith(net.Conn, net.ReadOptions) bytes
 owned readN(net.Conn, int) bytes
 writeBytes(net.Conn, bytes) null
 setReadDeadline(net.Conn|net.UDPSocket, int) null

@@ -15,6 +15,9 @@ neg(decimal.Decimal|int|string) decimal.Decimal
 abs(decimal.Decimal|int|string) decimal.Decimal
 normalize(decimal.Decimal|int|string) decimal.Decimal
 round(decimal.Decimal|int|string, int, string?) decimal.Decimal
+roundWith(decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal
+divRound(decimal.Decimal|int|string, decimal.Decimal|int|string, int) decimal.Decimal
+divRoundWith(decimal.Decimal|int|string, decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal
 pow(decimal.Decimal|int|string, int) decimal.Decimal
 sum(list of any) decimal.Decimal
 compare(decimal.Decimal|int|string, decimal.Decimal|int|string) int

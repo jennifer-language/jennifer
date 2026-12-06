@@ -70,6 +70,9 @@ func readBytesFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 func readAllFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.readAll")
 }
+func readAllWithFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
+	return unavailable("net.readAllWith")
+}
 func readNFn(_ runtime.BuiltinCtx, _ []Value) (Value, error) {
 	return unavailable("net.readN")
 }

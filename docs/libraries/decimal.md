@@ -41,8 +41,10 @@ infinities.
 | `decimal.from(x)` | `Decimal` | From a decimal string, an `int`, or a `float`. A float goes in by its **shortest** decimal form, the one `%v` prints: `from(0.1)` is `0.1`, not `0.1000000000000000055511151231257827`. |
 | `decimal.add(a, b)` / `decimal.sub(a, b)` | `Decimal` | Exact. The result's scale is the larger of the two. |
 | `decimal.mul(a, b)` | `Decimal` | Exact. The scales add: `10.00 * 1.2` is `12.000`. |
-| `decimal.div(a, b[, scale[, mode]])` | `Decimal` | See [Division](#division). |
-| `decimal.round(d, scale[, mode])` | `Decimal` | Exactly `scale` places: rounded by `mode` (default `"half-even"`) when that drops digits, padded with zeros when it adds them (`round("1.5", 2)` is `1.50`). |
+| `decimal.div(a, b)` | `Decimal` | The exact quotient; see [Division](#division). |
+| `decimal.divRound(a, b, scale)` / `decimal.divRoundWith(a, b, scale, o)` | `Decimal` | The quotient at exactly `scale` places, rounded `"half-even"` / by `o`'s `mode`. |
+| `decimal.round(d, scale)` | `Decimal` | Exactly `scale` places: rounded `"half-even"` when that drops digits, padded with zeros when it adds them (`round("1.5", 2)` is `1.50`). |
+| `decimal.roundWith(d, scale, o)` | `Decimal` | Same, rounded by a `decimal.RoundOptions{mode}` (`""` is `"half-even"`). |
 | `decimal.neg(d)` / `decimal.abs(d)` | `Decimal` | Negation / absolute value. |
 | `decimal.normalize(d)` | `Decimal` | Drop trailing zeros after the point: `12.3400` -> `12.34`. |
 | `decimal.pow(d, n)` | `Decimal` | `d` to the power of an `int` `n >= 0`, exactly. |
@@ -78,9 +80,14 @@ Addition, subtraction and multiplication are always exact. Division is not
   (`a`'s scale minus `b`'s, at least 0) and gains places only where the quotient
   needs them, as Java's `BigDecimal` and Python's `decimal` do: `7.50 / 2.5` is
   `3.0`, `1 / 4` is `0.25`.
-- **`div(a, b, scale[, mode])`** returns the quotient at exactly `scale` places,
-  rounded by `mode` (default `"half-even"`): `div(10, 3, 4)` is `3.3333`,
-  `div(2, 3, 2, "up")` is `0.67`.
+- **`divRound(a, b, scale)`** returns the quotient at exactly `scale` places,
+  rounded `"half-even"`: `divRound(10, 3, 4)` is `3.3333`. `divRoundWith(a,
+  b, scale, decimal.RoundOptions{mode: "up"})` takes another mode:
+  `divRoundWith(2, 3, 2, decimal.RoundOptions{mode: "up"})` is `0.67`.
+
+The trailing positional arguments, `div(a, b, scale[, mode])` and `round(d,
+scale, mode)`, are deprecated and removed in 0.30.0: a division that rounds is
+its own function, and a mode is an option.
 
 Division by zero is `Error{kind: "decimal"}` either way.
 

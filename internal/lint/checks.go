@@ -1716,6 +1716,9 @@ func checkDeprecated(c *checkCtx) {
 		if d, ok := libsig.Deprecated(lib, qc.Callee); ok {
 			c.report("L301", qc, fmt.Sprintf("`%s.%s` is deprecated and removed in %s; use %s", qc.Prefix, qc.Callee, d.Removed, d.Instead))
 		}
+		if msg := deprecatedShape(lib, qc); msg != "" {
+			c.report("L301", qc, msg)
+		}
 	})
 }
 

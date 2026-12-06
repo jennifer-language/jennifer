@@ -816,8 +816,8 @@ func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return runtime.Null(), err
 	}
 	// Default finite cap; omitted or 0 keeps it, >0 overrides it, <0 disables it
-	// (the explicit unlimited sentinel). readAll extracts the arg itself instead
-	// of via takeIntArg so a negative sentinel is accepted here only.
+	// (the explicit unlimited sentinel). The positional cap is deprecated
+	// (0.29.0, removed in 0.30.0) for readAllWith's net.ReadOptions.
 	capped := true
 	maxBytes := int64(maxReadBytes)
 	if len(args) >= 2 {
@@ -831,7 +831,49 @@ func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 			capped = false
 		}
 	}
-	s, err := resolveConn("net.readAll", id)
+	return readAllConn(ctx, "net.readAll", id, maxBytes, capped)
+}
+
+// readAllWithFn implements `net.readAllWith(conn, net.ReadOptions) -> bytes`:
+// maxBytes 0 is the default cap (256 MiB), a negative value throws,
+// math.MAX_INT reads without a cap.
+func readAllWithFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "net.readAllWith"
+	if len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (net.Conn, net.ReadOptions), got %d", fn, len(args))
+	}
+	id, err := extractID(fn, "Conn", args[0])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	o := args[1]
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "ReadOptions" {
+		return runtime.Null(), fmt.Errorf("%s: options must be a net.ReadOptions, got %s", fn, typeName(o))
+	}
+	capped := true
+	maxBytes := int64(maxReadBytes)
+	for _, f := range o.Fields() {
+		if f.Name != "maxBytes" {
+			continue
+		}
+		if f.Value.Kind != runtime.KindInt {
+			return runtime.Null(), fmt.Errorf("%s: net.ReadOptions.maxBytes must be int, got %s", fn, f.Value.Kind)
+		}
+		switch m := f.Value.Int(); {
+		case m < 0:
+			return runtime.Null(), fmt.Errorf("%s: net.ReadOptions.maxBytes must be 0 (the default), positive, or math.MAX_INT (no cap), got %d", fn, m)
+		case m == math.MaxInt64:
+			capped = false
+		case m > 0:
+			maxBytes = m
+		}
+	}
+	return readAllConn(ctx, fn, id, maxBytes, capped)
+}
+
+// readAllConn reads conn id to EOF under the cap (none when !capped).
+func readAllConn(ctx runtime.BuiltinCtx, fnName string, id int64, maxBytes int64, capped bool) (Value, error) {
+	s, err := resolveConn(fnName, id)
 	if err != nil {
 		return runtime.Null(), err
 	}
@@ -875,7 +917,7 @@ func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 			if capped && int64(len(out))+int64(nread) > maxBytes {
 				// kind "limit": a cap was reached, so a caller tells it from an
 				// I/O failure by kind, not by the message text
-				return runtime.Null(), runtime.KindedError("limit", fmt.Sprintf("net.readAll: stream exceeds the %d-byte limit", maxBytes))
+				return runtime.Null(), runtime.KindedError("limit", fmt.Sprintf("%s: stream exceeds the %d-byte limit", fnName, maxBytes))
 			}
 			out = append(out, tmp[:nread]...)
 		}
@@ -889,7 +931,7 @@ func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 			// A timeout leaves the stream where it was: what was read goes
 			// back in front of the next read.
 			s.pushBack(r, out)
-			return runtime.Null(), failure(ctx, "net.readAll", "read", rerr)
+			return runtime.Null(), failure(ctx, fnName, "read", rerr)
 		}
 	}
 }

@@ -26,7 +26,8 @@ io.printf("%s\n", encoding.decode("utf-8", $reply));
 | `net.listen(address)`            | `net.Listener`  | Bind and listen. `":0"` selects an ephemeral port.                                        |
 | `net.accept($listener)`          | `net.Conn`      | Blocking accept. Non-blocking use pairs with `spawn`.                                     |
 | `net.readBytes($conn, n)`        | `bytes`         | Blocks for at least one byte; returns what is available, capped at `n` (and at 64 KiB when nothing was buffered yet, so a large `n` costs no up-front buffer). Once the peer has closed it returns **empty** `bytes` (length 0), and keeps doing so (sticky EOF), which tells "peer closed" apart from "nothing yet". |
-| `net.readAll($conn[, maxBytes])` | `bytes`         | Read until EOF and return the whole remaining stream as one `bytes`. `maxBytes` omitted or `0` uses the default **256 MiB** cap (so a hostile endless stream is a catchable error, not an OOM); `> 0` sets an explicit cap (a stream past it is an error of kind `"limit"`); a **negative** value is the explicit "no limit" opt-in. See [Whole-stream reads](#whole-stream-reads). |
+| `net.readAll($conn)` | `bytes`         | Read until EOF and return the whole remaining stream as one `bytes`, under the default **256 MiB** cap (so a hostile endless stream is a catchable error of kind `"limit"`, not an OOM). See [Whole-stream reads](#whole-stream-reads). The positional cap `readAll($conn, maxBytes)` is deprecated, removed in 0.30.0: use `readAllWith`. |
+| `net.readAllWith($conn, o)` | `bytes`   | Same, with a `net.ReadOptions{maxBytes}`: `0` the default cap, a positive value its own cap, `math.MAX_INT` no cap; a negative value throws. |
 | `net.readN($conn, n)`            | `bytes`         | Read **exactly** `n` bytes (a length-prefixed frame). A peer that closes before `n` bytes is a catchable error of kind `"closed"`, never a truncated return. `n` above 256 MiB is an error of kind `"limit"`; the buffer grows as bytes arrive, so a large `n` costs nothing up front. In a spawned task, `task.cancel` ends a blocked `readBytes` / `readN` / `readAll` (and UDP `recvFrom`) at once with "task cancelled". A `readN` or `readAll` that times out puts the bytes it had read back in front of the stream, so a poll-with-timeout loop reads the frame whole on its next try. |
 | `net.writeBytes($conn, b)`       | `null`          | Blocking write of every byte.                                                             |
 | `net.setReadDeadline($conn, ms)`  | `null`         | Arm a **read** deadline `ms` out; `0` clears it. A read past it fails with a catchable `Error{kind: "timeout"}` (`... read timed out`); the write side is untouched. The poll-with-timeout primitive; see [Deadlines](#deadlines-single-threaded-poll-with-timeout). Accepts a `net.Conn` or a `net.UDPSocket`. |
@@ -77,7 +78,8 @@ def body as bytes init net.readAll($c);           # default 256 MiB cap
 def frame as bytes init net.readN($c, $n);
 ```
 
-`net.readAll` reads until the peer closes (or `maxBytes` is hit); `net.readN`
+`net.readAll` reads until the peer closes (or the cap is hit; `readAllWith`
+sets another, `net.ReadOptions{maxBytes: 1048576}`); `net.readN`
 reads a known count and treats an early close as an error rather than a short
 read. Both grow one Go slice, so a megabyte-scale transfer runs at native
 speed. To search or split the result, use [`binary`](binary.md) (`indexOf` /
@@ -302,7 +304,12 @@ connection was opened with via `net.connect`. TLS is built only into the
 default `jennifer` binary; `jennifer-tiny` raises the no-network error.
 The handshake offers the hybrid post-quantum key exchange `X25519MLKEM768`
 first (Go's default) and falls back to X25519 for a server without it;
-`TLSOptions.keyExchange` narrows that.
+`TLSOptions.keyExchange` narrows that. It offers ML-DSA for the handshake
+signature but not for certificate signatures: Go 1.27 leaves ML-DSA out of
+`signature_algorithms_cert` to work around non-compliant middleboxes
+(go.dev/issue/82536), so a server whose certificate is signed with ML-DSA
+and that enforces the extension (OpenSSL does) refuses the handshake with a
+`"net"` error, reason `"tls"`.
 
 ### `net.TLSOptions`
 
@@ -371,6 +378,8 @@ silent timeout.
 ### Structs
 
 ```text
+def struct net.ReadOptions { maxBytes as int };   # readAllWith: 0 = 256 MiB, math.MAX_INT = no cap
+
 def struct net.UDPSocket { id as int };
 
 def struct net.Datagram {

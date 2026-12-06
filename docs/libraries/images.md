@@ -16,7 +16,7 @@ use fs;
 
 def photo as images.Image init images.decode(fs.readBytes("holiday.jpg"));
 def thumb as images.Image init images.fit($photo, 320, 320);
-fs.writeBytes("thumb.jpg", images.encode("jpeg", $thumb, 85));
+fs.writeBytes("thumb.jpg", images.encodeWith("jpeg", $thumb, images.EncodeOptions{quality: 85}));
 ```
 
 Runnable: [`examples/images.j`](https://github.com/jennifer-language/jennifer/blob/main/examples/images.j).
@@ -29,6 +29,8 @@ Runnable: [`examples/images.j`](https://github.com/jennifer-language/jennifer/bl
 | `images.Color { r as int, g as int, b as int, a as int }` | One pixel, non-premultiplied, each channel `0`..`255`. `a` is opacity: `255` opaque, `0` transparent. Build one with `rgb` / `hex`, or as a literal (`images.Color{r: 255, g: 0, b: 0, a: 128}`); a field left out of a literal is `0`, so `images.Color{r: 255}` is **transparent** red (use `images.rgb(255, 0, 0)` for opaque). |
 | `images.Info { format as string, width as int, height as int }` | What `info` reads from a header. |
 | `images.DecodeOptions { maxPixels as int }` | The pixel cap of `decodeWith` (see [Untrusted images](#untrusted-images)). |
+| `images.EncodeOptions { quality as int }` | The JPEG quality of `encodeWith`: `0` is the default (`90`), `1`..`100` for `"jpeg"` only. |
+| `images.ResizeOptions { filter as string }` | The filter of `resizeWith` / `fitWith` (see [Resizing](#resizing)); `""` is the default. |
 
 Coordinates are pixels from the top-left corner, `x` to the right and `y`
 down.
@@ -40,7 +42,8 @@ down.
 | `images.decode(data)` | `images.Image` | Decode PNG, JPEG or GIF `bytes`; the format is detected. A GIF yields its first frame, placed on a transparent canvas of the logical screen size (what `info` reports). Images over 64 Mpx (8 Mpx on `jennifer-tiny`) are refused, see below, as is a header that declares a width or height of 0 (`"images"`). |
 | `images.decodeWith(data, o)` | `images.Image` | Same, with the pixel cap of an `images.DecodeOptions{maxPixels}`. |
 | `images.info(data)` | `images.Info` | Format (`"png"`, `"jpeg"`, `"gif"`) and size from the header alone, without decoding the pixels. A width or height of 0 is refused (`"images"`). |
-| `images.encode(format, img[, quality])` | `bytes` | `format` is `"png"`, `"jpeg"` or `"gif"`; `quality` (`1`..`100`, default `90`) is for `"jpeg"` only. |
+| `images.encode(format, img)` | `bytes` | `format` is `"png"`, `"jpeg"` (quality `90`) or `"gif"`. |
+| `images.encodeWith(format, img, o)` | `bytes` | Same, with an `images.EncodeOptions{quality}`. |
 | `images.create(width, height[, color])` | `images.Image` | A new image filled with `color` (default transparent). |
 | `images.fromPixels(width, height, data)` | `images.Image` | Build from raw RGBA `bytes`: `width * height * 4`, row by row. |
 | `images.pixels(img)` | `bytes` | The raw RGBA bytes, row by row from the top left (a copy). |
@@ -51,8 +54,10 @@ down.
 | `images.rgb(r, g, b)` | `images.Color` | An opaque color. |
 | `images.hex(s)` | `images.Color` | Parse `"#rgb"`, `"#rrggbb"` or `"#rrggbbaa"` (no alpha = opaque). |
 | `images.crop(img, x, y, width, height)` | `images.Image` | A rectangle, which must lie inside the image. |
-| `images.resize(img, width, height[, filter])` | `images.Image` | Scale to exactly `width` x `height`. Pass `0` for one of them to keep the aspect ratio. |
-| `images.fit(img, maxWidth, maxHeight[, filter])` | `images.Image` | Scale down to the largest size inside the box, keeping the aspect ratio. An image that already fits is returned unchanged (never enlarged). |
+| `images.resize(img, width, height)` | `images.Image` | Scale to exactly `width` x `height`. Pass `0` for one of them to keep the aspect ratio. |
+| `images.resizeWith(img, width, height, o)` | `images.Image` | Same, with an `images.ResizeOptions{filter}`. |
+| `images.fit(img, maxWidth, maxHeight)` | `images.Image` | Scale down to the largest size inside the box, keeping the aspect ratio. An image that already fits is returned unchanged (never enlarged). |
+| `images.fitWith(img, maxWidth, maxHeight, o)` | `images.Image` | Same, with an `images.ResizeOptions{filter}`. |
 | `images.rotate(img, degrees)` | `images.Image` | Turn clockwise by a multiple of 90 (negative turns counter-clockwise). |
 | `images.flip(img, direction)` | `images.Image` | Mirror: `"horizontal"` (left-right) or `"vertical"` (top-bottom). |
 | `images.grayscale(img)` | `images.Image` | Luminance (Rec. 601 weights); alpha kept. |
@@ -71,7 +76,7 @@ down.
 
 ## Resizing
 
-`filter` is optional: `"catmullrom"` (default; a sharp cubic, the usual choice
+`ResizeOptions.filter` is `"catmullrom"` (also `""`, the default; a sharp cubic, the usual choice
 for photographs), `"bilinear"` (softer), or `"nearest"` (no blending; keeps hard
 pixel edges, for pixel art and upscaling icons). When shrinking, the filter is
 widened by the scale factor so every source pixel contributes, which keeps a
@@ -81,8 +86,11 @@ transparent pixel's color never bleeds into the edge of an opaque one.
 
 ```jennifer
 def banner as images.Image init images.resize($logo, 1200, 0);     # keep aspect
-def icon as images.Image init images.resize($sprite, 64, 64, "nearest");
+def icon as images.Image init images.resizeWith($sprite, 64, 64, images.ResizeOptions{filter: "nearest"});
 ```
+
+The trailing positional arguments, `encode(format, img, quality)` and
+`resize` / `fit(img, w, h, filter)`, are deprecated and removed in 0.30.0.
 
 ## Editing pixels in bulk
 

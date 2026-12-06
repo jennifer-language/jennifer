@@ -13,15 +13,19 @@ both binaries.
 
 | Call                              | Returns           | Notes                                                          |
 | --------------------------------- | ----------------- | -------------------------------------------------------------- |
-| `compress.pack(algo, b[, level])`| `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"` (no `level`). |
+| `compress.pack(algo, b)`          | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. |
+| `compress.packWith(algo, b, o)`   | `bytes`           | Same, with a `compress.PackOptions{level}` (not for `"lzw"`). |
 | `compress.unpack(algo, b)`        | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`). |
 | `compress.unpackWith(algo, b, o)` | `bytes`           | Same, with a `compress.UnpackOptions{maxBytes, lateChange}` (see below). |
-| `compress.stream(algo [, level])` | `compress.Stream` | Start a streaming compressor (not `"lzw"`).                    |
+| `compress.stream(algo)`           | `compress.Stream` | Start a streaming compressor (not `"lzw"`).                    |
+| `compress.streamWith(algo, o)`    | `compress.Stream` | Same, with a `compress.PackOptions{level}`.                    |
 | `compress.update(stream, b)`      | `null`            | Feed one chunk of input.                                       |
 | `compress.finalize(stream)`       | `bytes`           | Close and return the full compressed output.                   |
 | `compress.discard(stream)`        | `null`            | Drop a stream without flushing/returning output, releasing its state. On a finalized or discarded stream it does nothing, so `defer compress.discard($s);` is safe. |
 
-`level` is optional: `"fast"`, `"default"` (when omitted), or `"best"`.
+`PackOptions.level` is `"fast"`, `"default"` (also `""`, the zero value) or
+`"best"`. The positional level, `pack(algo, b, level)` and `stream(algo,
+level)`, is deprecated and removed in 0.30.0.
 
 **Output cap.** A few hundred kilobytes of compressed input can expand to
 gigabytes, so `unpack` stops as soon as the output passes a cap and raises a
@@ -80,7 +84,7 @@ use io;
 use compress;
 
 def raw as bytes init encoding.encode("utf-8", "hello hello hello world");
-def packed as bytes init compress.pack("gzip", $raw, "best");
+def packed as bytes init compress.packWith("gzip", $raw, compress.PackOptions{level: "best"});
 def back as bytes init compress.unpack("gzip", $packed);
 io.printf("%t\n", encoding.decode("utf-8", $back) == "hello hello hello world");
 ```

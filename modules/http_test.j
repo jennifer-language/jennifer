@@ -1417,7 +1417,7 @@ func staleExchange(method as string, headers as map of string to string, accepts
                 net.ConnectOptions{timeoutMs: 1000});
             net.writeBytes($unblock, encoding.encode("utf-8", "NONE / HTTP/1.1\r\n\r\n"));
             net.setReadDeadline($unblock, 1000);
-            net.readAll($unblock, 4096);
+            net.readAllWith($unblock, net.ReadOptions{maxBytes: 4096});
             net.close($unblock);
         }
     }

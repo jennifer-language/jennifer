@@ -1048,7 +1048,10 @@ func rgbaPngOf(w as int, h as int, rawLen as int) {
     for (def b in [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) {
         $sig[] = $b;
     }
-    def idat as bytes init compress.pack("zlib", binary.make($rawLen, 0), "best");
+    def idat as bytes init compress.packWith(
+        "zlib",
+        binary.make($rawLen, 0),
+        compress.PackOptions{level: "best"});
     def head as bytes init binary.concat($sig, pngChunk("IHDR", $ihdr));
     def body as bytes init binary.concat(
         pngChunk("IDAT", $idat),

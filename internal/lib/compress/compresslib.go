@@ -151,7 +151,14 @@ func Install(in runtime.Registry) {
 		{Name: "lateChange", Type: parser.PrimitiveType(parser.TypeBool)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
+	// The level of packWith / streamWith: "fast", "default" or "best"; "" is
+	// the default. lzw takes none.
+	in.RegisterNamespacedStruct(LibraryName, "PackOptions", []parser.StructField{
+		{Name: "level", Type: parser.PrimitiveType(parser.TypeString)},
+	})
+	in.RegisterNamespacedOwned(LibraryName, "packWith", packWithFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)
+	in.RegisterNamespaced(LibraryName, "streamWith", streamWithFn)
 	in.RegisterNamespaced(LibraryName, "update", updateFn)
 	in.RegisterNamespacedOwned(LibraryName, "finalize", finalizeFn)
 	in.RegisterNamespaced(LibraryName, "discard", discardFn)
@@ -236,15 +243,40 @@ func levelFor(fnName string, args []runtime.Value, idx int) (int, error) {
 	if args[idx].Kind != runtime.KindString {
 		return 0, fmt.Errorf("%s: level must be string, got %s", fnName, args[idx].Kind)
 	}
-	switch args[idx].Str() {
+	return levelNamed(fnName, args[idx].Str())
+}
+
+// levelNamed maps a level name to its flate level; "" is the default.
+func levelNamed(fnName, name string) (int, error) {
+	switch name {
 	case "fast":
 		return flate.BestSpeed, nil
-	case "default":
+	case "", "default":
 		return flate.DefaultCompression, nil
 	case "best":
 		return flate.BestCompression, nil
 	}
-	return 0, fmt.Errorf("%s: unknown level %q; known: %s", fnName, args[idx].Str(), levelList)
+	return 0, fmt.Errorf("%s: unknown level %q; known: %s", fnName, name, levelList)
+}
+
+// packOptions reads a compress.PackOptions argument: the level ("" is the
+// default) and whether one was named (lzw takes none).
+func packOptions(fnName string, o runtime.Value) (level int, named bool, err error) {
+	if o.Kind != runtime.KindStruct || o.StructNS() != LibraryName || o.StructName() != "PackOptions" {
+		return 0, false, fmt.Errorf("%s: options must be a compress.PackOptions, got %s", fnName, o.Kind)
+	}
+	name := ""
+	for _, f := range o.Fields() {
+		if f.Name != "level" {
+			continue
+		}
+		if f.Value.Kind != runtime.KindString {
+			return 0, false, fmt.Errorf("%s: compress.PackOptions.level must be string, got %s", fnName, f.Value.Kind)
+		}
+		name = f.Value.Str()
+	}
+	level, err = levelNamed(fnName, name)
+	return level, name != "", err
 }
 
 // packFn implements `compress.pack(algo, bytes [, level]) -> bytes`.
@@ -258,28 +290,51 @@ func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	if args[1].Kind != runtime.KindBytes {
 		return runtime.Null(), fmt.Errorf("compress.pack: second argument must be bytes, got %s", args[1].Kind)
 	}
+	// The positional level is deprecated (0.29.0, removed in 0.30.0) for
+	// packWith's compress.PackOptions.
 	level, err := levelFor("compress.pack", args, 2)
 	if err != nil {
 		return runtime.Null(), err
 	}
+	return packBytes("compress.pack", args[0].Str(), args[1].Bytes(), level, len(args) == 3)
+}
+
+// packWithFn implements `compress.packWith(algo, bytes, compress.PackOptions)`.
+func packWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	const fn = "compress.packWith"
+	if len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (algo, bytes, compress.PackOptions), got %d", fn, len(args))
+	}
+	if err := unpackArgs(fn, args); err != nil {
+		return runtime.Null(), err
+	}
+	level, named, err := packOptions(fn, args[2])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return packBytes(fn, args[0].Str(), args[1].Bytes(), level, named)
+}
+
+// packBytes compresses data; named reports a level the caller chose, which lzw
+// refuses.
+func packBytes(fn, algo string, data []byte, level int, named bool) (runtime.Value, error) {
 	var buf bytes.Buffer
-	algo := args[0].Str()
 	if algo == "lzw" {
-		if len(args) == 3 {
-			return runtime.Null(), lzwOptionsError("compress.pack", "level")
+		if named {
+			return runtime.Null(), lzwOptionsError(fn, "level")
 		}
-		return runtime.BytesVal(lzwEncode(args[1].Bytes())), nil
+		return runtime.BytesVal(lzwEncode(data)), nil
 	}
 	w, err := acquireWriter(algo, &buf, level)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("compress.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
-	if _, err := w.Write(args[1].Bytes()); err != nil {
+	if _, err := w.Write(data); err != nil {
 		w.Close()
-		return runtime.Null(), fmt.Errorf("compress.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
 	if err := w.Close(); err != nil {
-		return runtime.Null(), fmt.Errorf("compress.pack: %v", err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
 	releaseWriter(algo, level, w)
 	return runtime.BytesVal(buf.Bytes()), nil
@@ -488,22 +543,45 @@ func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if args[0].Kind != runtime.KindString {
 		return runtime.Null(), fmt.Errorf("compress.stream: algo must be string, got %s", args[0].Kind)
 	}
+	// The positional level is deprecated (0.29.0, removed in 0.30.0) for
+	// streamWith's compress.PackOptions.
 	level, err := levelFor("compress.stream", args, 1)
 	if err != nil {
 		return runtime.Null(), err
 	}
-	if args[0].Str() == "lzw" {
-		return runtime.Null(), lzwOptionsError("compress.stream", "streaming form; use compress.pack")
+	return openStream("compress.stream", args[0].Str(), level)
+}
+
+// streamWithFn implements `compress.streamWith(algo, compress.PackOptions)`.
+func streamWithFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	const fn = "compress.streamWith"
+	if len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, compress.PackOptions), got %d", fn, len(args))
+	}
+	if args[0].Kind != runtime.KindString {
+		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
+	}
+	level, _, err := packOptions(fn, args[1])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	return openStream(fn, args[0].Str(), level)
+}
+
+// openStream starts a compressing stream at level.
+func openStream(fn, algo string, level int) (runtime.Value, error) {
+	if algo == "lzw" {
+		return runtime.Null(), lzwOptionsError(fn, "streaming form; use compress.pack")
 	}
 	var buf bytes.Buffer
-	w, err := writerFor(args[0].Str(), &buf, level)
+	w, err := writerFor(algo, &buf, level)
 	if err != nil {
-		return runtime.Null(), fmt.Errorf("compress.stream: %v", err)
+		return runtime.Null(), fmt.Errorf("%s: %v", fn, err)
 	}
 	streamsMu.Lock()
 	if len(streams) >= maxStreams {
 		streamsMu.Unlock()
-		return runtime.Null(), limits.Capf("compress.stream: too many open streams (limit %d); each needs a matching compress.finalize or discard", maxStreams)
+		return runtime.Null(), limits.Capf("%s: too many open streams (limit %d); each needs a matching compress.finalize or discard", fn, maxStreams)
 	}
 	nextID++
 	id := nextID

@@ -23,8 +23,8 @@ io.printf("zlib round-trip:    %t\n", encoding.decode("utf-8", $z) == $text);
 def d as bytes init compress.unpack("deflate", compress.pack("deflate", $raw));
 io.printf("deflate round-trip: %t\n", encoding.decode("utf-8", $d) == $text);
 
-def best as int init len(compress.pack("gzip", $raw, "best"));
-def fast as int init len(compress.pack("gzip", $raw, "fast"));
+def best as int init len(compress.packWith("gzip", $raw, compress.PackOptions{level: "best"}));
+def fast as int init len(compress.packWith("gzip", $raw, compress.PackOptions{level: "fast"}));
 io.printf("best <= fast size:  %t\n", $best <= $fast);
 
 # A realistically-sized compressible input shrinks. A few dozen bytes is too

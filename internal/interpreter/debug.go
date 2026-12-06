@@ -1021,7 +1021,7 @@ var pureBuiltins = func() map[string]map[string]bool {
 			"setInt setUint setFloat",
 		"convert":  "toInt toFloat toString toBool typeOf objectType toCodepoint fromCodepoint",
 		"crc":      "compute",
-		"decimal":  "from add sub mul div neg abs normalize round pow sum compare sign scale isInteger toInt toFloat",
+		"decimal":  "from add sub mul div neg abs normalize round roundWith divRound divRoundWith pow sum compare sign scale isInteger toInt toFloat",
 		"encoding": "isAscii lenBytes lenRunes toText fromText encode decode codecs parseForm parseCookies parseMultipart",
 		"hash":     "compute hmac equal",
 		"json": "typeOf get has keys length asInt asFloat asString asBool asDecimal isNull list map " +

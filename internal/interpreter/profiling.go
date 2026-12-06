@@ -105,7 +105,7 @@ var blockingBuiltins = map[string]map[string]bool{
 	"channel": {"send": true, "recv": true, "recvTimeout": true, "select": true, "selectTimeout": true},
 	"task":    {"wait": true, "waitAll": true, "waitAny": true, "waitTimeout": true, "waitAnyTimeout": true, "waitAllTimeout": true},
 	"os":      {"wait": true, "waitBytes": true, "waitTimeout": true, "waitBytesTimeout": true},
-	"net":     {"accept": true, "readBytes": true, "readAll": true, "readN": true, "recvFrom": true, "readWithFds": true},
+	"net":     {"accept": true, "readBytes": true, "readAll": true, "readAllWith": true, "readN": true, "recvFrom": true, "readWithFds": true},
 	"serial":  {"read": true},
 	"httpd":   {"accept": true},
 	"io":      {"readLine": true, "readBytes": true, "readChars": true, "readLines": true},

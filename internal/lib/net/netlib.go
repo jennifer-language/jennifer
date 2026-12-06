@@ -91,6 +91,11 @@ func Install(in runtime.Registry) {
 		{Name: "timeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
 		{Name: "dnsServers", Type: parser.ListType(parser.PrimitiveType(parser.TypeString))},
 	})
+	// The options of readAllWith. maxBytes: 0 = the default cap (256 MiB),
+	// math.MAX_INT = none, negative throws.
+	in.RegisterNamespacedStruct(LibraryName, "ReadOptions", []parser.StructField{
+		{Name: "maxBytes", Type: parser.PrimitiveType(parser.TypeInt)},
+	})
 	// A transport failure (refused, reset, unreachable, DNS, TLS): kind "net",
 	// thrown by every call that touches a socket. `op` names the call that
 	// failed, `reason` why; `sent` and `replied` are the exchange facts a
@@ -129,6 +134,7 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "accept", acceptFn)
 	in.RegisterNamespacedOwned(LibraryName, "readBytes", readBytesFn)
 	in.RegisterNamespacedOwned(LibraryName, "readAll", readAllFn)
+	in.RegisterNamespacedOwned(LibraryName, "readAllWith", readAllWithFn)
 	in.RegisterNamespacedOwned(LibraryName, "readN", readNFn)
 	in.RegisterNamespaced(LibraryName, "writeBytes", writeBytesFn)
 	in.RegisterNamespaced(LibraryName, "setReadDeadline", setReadDeadlineFn)
