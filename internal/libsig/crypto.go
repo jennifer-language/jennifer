@@ -30,5 +30,9 @@ owned mtweiClientKey(bytes, bytes, bytes, bytes) bytes
 jwkPublic(bytes) string
 owned jwkToPem(string) bytes
 owned csr(bytes, list of string) bytes
+owned privateKeyPem(string, bytes) bytes
+owned publicKeyPem(string, bytes) bytes
+owned privateKeyFromPem(string, bytes) bytes
+owned publicKeyFromPem(string, bytes) bytes
 `)
 }

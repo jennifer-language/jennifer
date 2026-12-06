@@ -18,10 +18,11 @@ is a new name, never a new function:
 | [Encryption](#encryption) | `encrypt` / `decrypt` | `"aes-gcm"`, `"chacha20-poly1305"`, `"xchacha20-poly1305"` |
 | [Block cipher modes](#block-cipher-modes) (interop only) | `blockEncrypt` / `blockDecrypt` | `"aes-ecb-nopad"`, `"aes-ecb-pkcs7"`, `"aes-cbc-nopad"`, `"aes-cbc-pkcs7"`, `"aes-ctr"`, `"aes-cfb"`, `"rc4"` |
 | [Signatures](#signatures) | `sign` / `verify` | `"ed25519"`, `"mldsa44"` / `65` / `87`, `"rsa-pkcs1-sha256"` / `384` / `512`, `"rsa-pss-sha256"` / `384` / `512`, `"ecdsa-sha256"` / `384` / `512` |
-| [Keys](#keys) | `keypair` / `publicKey` | `"ed25519"`, `"x25519"`, `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"mldsa44"` / `65` / `87`, `"rsa2048"` / `3072` / `4096`, `"p256"` / `"p384"` / `"p521"` |
+| [Keys](#keys) | `keypair` / `publicKey` | `"ed25519"`, `"x25519"`, `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"mlkem1024p384"`, `"mlkem768p256"`, `"mldsa44"` / `65` / `87`, `"rsa2048"` / `3072` / `4096`, `"p256"` / `"p384"` / `"p521"` |
+| [PEM keys](#pem-keys) | `privateKeyPem` / `publicKeyPem`, `privateKeyFromPem` / `publicKeyFromPem` | `"ed25519"`, `"x25519"`, `"mldsa44"` / `65` / `87` |
 | [Key agreement](#key-agreement) | `agree` | `"x25519"` |
 | [Key encapsulation](#key-encapsulation-ml-kem) | `encapsulate` / `decapsulate` | `"mlkem768"`, `"mlkem1024"` |
-| [Key wrapping](#key-wrapping) | `wrap` / `unwrap` | `"rsa-oaep-sha1"`, `"rsa-oaep-sha256"`, `"nacl-sealedbox"`, `"hpke-mlkem768x25519"` |
+| [Key wrapping](#key-wrapping) | `wrap` / `unwrap` | `"rsa-oaep-sha1"`, `"rsa-oaep-sha256"`, `"nacl-sealedbox"`, `"hpke-mlkem768x25519"`, `"hpke-mlkem1024p384"`, `"hpke-mlkem768p256"` |
 | [Password hashing](#password-hashing) | `hashPassword` / `verifyPassword` | `"argon2id"`, `"bcrypt"`, `"scrypt"` |
 
 An unknown name is an error that lists the known ones.
@@ -53,7 +54,7 @@ ECDSA (`crypto/x509`), RSA-OAEP and the post-quantum algorithms (ML-KEM,
 HPKE, ML-DSA: `crypto/mlkem`, `crypto/hpke`, `crypto/mldsa`) are
 default-`jennifer` only: on `jennifer-tiny` those
 algorithm names are an error naming the algorithm, as are `jwkPublic`,
-`jwkToPem` and `csr`.
+`jwkToPem`, `csr` and the four PEM functions.
 
 ```jennifer
 use io;
@@ -353,6 +354,8 @@ ecosystem uses:
 | `"x25519"` | 32 raw bytes | 32 raw bytes | `agree` |
 | `"mlkem768"` / `"mlkem1024"` | 64 raw bytes (the FIPS 203 seed `d \|\| z`) | 1184 / 1568 raw bytes | `encapsulate` / `decapsulate` |
 | `"mlkem768x25519"` | 32 raw bytes (the seed of draft-ietf-hpke-pq, expanded with SHAKE256) | 1216 raw bytes (ML-KEM-768 key `\|\|` X25519 key) | `wrap` / `unwrap` `"hpke-mlkem768x25519"` |
+| `"mlkem1024p384"` | 32 raw bytes (the draft's seed) | 1665 raw bytes (ML-KEM-1024 key `\|\|` uncompressed P-384 point) | `wrap` / `unwrap` `"hpke-mlkem1024p384"` |
+| `"mlkem768p256"` | 32 raw bytes (the draft's seed) | 1249 raw bytes (ML-KEM-768 key `\|\|` uncompressed P-256 point) | `wrap` / `unwrap` `"hpke-mlkem768p256"` |
 | `"mldsa44"` / `"mldsa65"` / `"mldsa87"` | 32 raw bytes (the FIPS 204 seed) | 1312 / 1952 / 2592 raw bytes | `sign` / `verify` |
 | `"rsa2048"` / `"rsa3072"` / `"rsa4096"` | PKCS#8 PEM | PKIX PEM | `sign` (`rsa-*`), `wrap` / `unwrap` |
 | `"p256"` / `"p384"` / `"p521"` | SEC1 PEM | PKIX PEM | `sign` (`ecdsa-*`) |
@@ -368,7 +371,7 @@ only):
 | ---- | ------- | ----- |
 | `crypto.jwkPublic(privatePem)` | `string` | The **RFC 7638 canonical** public JWK JSON of an RSA or EC key (members sorted, no whitespace). |
 | `crypto.jwkToPem(jwkJson)` | `bytes` | The inverse: a public JWK (RSA `{kty, n, e}` or EC `{kty, crv, x, y}`) as a PKIX `PUBLIC KEY` PEM, the form `verify` takes. Resolves a JWKS entry (by `kid`) to a verification key. Curves `P-256` / `P-384` / `P-521`; an off-curve point or malformed JWK is an error, as are a member given twice or under another case (`"KTY"`), an even or sub-3 RSA exponent, and an even or sub-1024-bit modulus. |
-| `crypto.csr(privatePem, domains)` | `bytes` | A DER PKCS#10 certificate-signing request over a `list of string` of domains (subject-alt DNS names; the first is the common name), signed with the key. |
+| `crypto.csr(privatePem, domains)` | `bytes` | A DER PKCS#10 certificate-signing request over a `list of string` of domains (subject-alt DNS names; the first is the common name), signed with the key: RSA, EC, Ed25519 or ML-DSA (the last two as [PEM keys](#pem-keys)). |
 
 `jwkPublic` is canonical, so its SHA-256 is the **JWK thumbprint** (RFC 7638),
 the value ACME challenges are keyed on:
@@ -382,6 +385,38 @@ def key as crypto.Keypair init crypto.keypair("p256");
 def jwk as string init crypto.jwkPublic($key.private);       # {"crv":"P-256","kty":"EC",...}
 def thumbprint as bytes init hash.compute("sha256", encoding.encode("utf-8", $jwk));
 def csr as bytes init crypto.csr($key.private, ["example.com", "www.example.com"]);
+```
+
+## PEM keys
+
+`keypair` returns Ed25519, X25519 and ML-DSA keys as raw bytes. Certificate
+tools, `crypto.csr` and `httpd.Options.keyPem` take PEM, so four functions
+convert. RSA and EC keys are PEM already, and their names are refused here.
+Default binary only.
+
+| Call | Returns | Notes |
+| --- | --- | --- |
+| `crypto.privateKeyPem(algo, privateKey)` | `bytes` | A PKCS#8 `PRIVATE KEY` PEM. An ML-DSA key is written seed-only, the form Go's TLS and OpenSSL read. |
+| `crypto.publicKeyPem(algo, publicKey)` | `bytes` | A PKIX `PUBLIC KEY` PEM. |
+| `crypto.privateKeyFromPem(algo, pem)` | `bytes` | The raw private key, as `keypair` returns it. |
+| `crypto.publicKeyFromPem(algo, pem)` | `bytes` | The raw public key. |
+
+`algo` is `"ed25519"`, `"x25519"`, `"mldsa44"`, `"mldsa65"` or `"mldsa87"`. A
+raw key of the wrong length is an error; a PEM that does not parse, a block of
+the other kind, or a key of another algorithm or parameter set (an ML-DSA-44
+key read as `"mldsa65"`) is kind `"crypto"`. An ML-DSA PEM key from OpenSSL
+needs its seed-only form (`openssl pkey -in key.pem -provparam
+ml-dsa.output_formats=seed-only`).
+
+A post-quantum certificate request, which any CA tool signs; `httpd` then
+serves the certificate with the same key PEM as `keyPem`:
+
+```jennifer
+use crypto;
+
+def kp as crypto.Keypair init crypto.keypair("mldsa65");
+def keyPem as bytes init crypto.privateKeyPem("mldsa65", $kp.private);   # store it owner-only
+def csr as bytes init crypto.csr($keyPem, ["pq.example.internal"]);     # DER, for the CA
 ```
 
 ## Key agreement
@@ -503,7 +538,7 @@ this form. Keys are the raw 32-byte X25519 keys of `crypto.keypair("x25519")`.
 MLKEM768-X25519 of draft-ietf-hpke-pq (KEM `0x647a`, also known as
 X-Wing): any length of data, sealed to a public key, opened only
 by its private key. Keys come from `crypto.keypair("mlkem768x25519")`. Default
-binary only.
+binary only. Two more suites use the draft's NIST-curve hybrids (below).
 
 | Parameter | Value |
 | --- | --- |
@@ -532,13 +567,24 @@ Any HPKE implementation with this suite (Go's `crypto/hpke`, for one) opens
 the box with empty `info` and `aad`. A box for
 another suite, or sealed with a non-empty `info`, does not open.
 
+The NIST-curve suites work the same way, with keys from
+`crypto.keypair` under the name in the last column:
+
+| `algo` | KEM | KDF, AEAD | Box overhead | Keys |
+| --- | --- | --- | --- | --- |
+| `"hpke-mlkem1024p384"` | MLKEM1024-P384 (`0x0051`): ML-KEM-1024, the strength CNSA 2.0 asks for | HKDF-SHA384, AES-256-GCM (the draft's vector suite) | 1681 bytes (`enc` 1665) | `"mlkem1024p384"` |
+| `"hpke-mlkem768p256"` | MLKEM768-P256 (`0x0050`), for deployments that require NIST curves | HKDF-SHA256, AES-256-GCM | 1169 bytes (`enc` 1153) | `"mlkem768p256"` |
+
+A key of another suite is refused by its length; a public key whose curve
+point is not on the curve is kind `"crypto"`.
+
 ## Errors and caps
 
 ### Errors
 
 | Kind | Raised for |
 |---|---|
-| `"crypto"` | input data found bad: a `decrypt`, `unwrap` or `blockDecrypt` input that does not open (one message per function whatever the cause; `blockDecrypt` also unaligned ciphertext and `bad padding`, a sealed box shorter than its overhead); a PEM key that is not PEM, does not parse, or is of another type, size or curve than `algo` names; an Ed25519 private key whose public half does not match its seed; a low-order X25519 key (`agree`, sealed-box and HPKE `wrap`); an undecodable ML-KEM, MLKEM768-X25519 or ML-DSA public key or an ML-KEM ciphertext of the wrong length; an HPKE box shorter than its overhead; a malformed JWK in `jwkToPem`; a malformed stored hash in `verifyPassword`; an EC-SRP server key off the curve or a degenerate shared point |
+| `"crypto"` | input data found bad: a `decrypt`, `unwrap` or `blockDecrypt` input that does not open (one message per function whatever the cause; `blockDecrypt` also unaligned ciphertext and `bad padding`, a sealed box shorter than its overhead); a PEM key that is not PEM, does not parse, or is of another type, size or curve than `algo` names; an Ed25519 private key whose public half does not match its seed; a low-order X25519 key (`agree`, sealed-box and HPKE `wrap`); an undecodable ML-KEM, hybrid KEM (MLKEM768-X25519, MLKEM1024-P384, MLKEM768-P256) or ML-DSA public key or an ML-KEM ciphertext of the wrong length; an HPKE box shorter than its overhead; a malformed JWK in `jwkToPem`; a malformed stored hash in `verifyPassword`; an EC-SRP server key off the curve or a degenerate shared point |
 | `"limit"` | a reached cap (below) |
 | `"runtime"` | misuse: a wrong argument type or count, an unknown algorithm name (the message lists the known ones), `"hkdf-md5"` / `"pbkdf2-md5"`, a negative `randBytes` length, `lo > hi`, a non-positive `iterations` or `length`, an HKDF length over 255 x the hash size (RFC 5869's maximum), a `KdfParams` field missing or not taken, a raw key, nonce or IV of the wrong size, an IV for ECB, unaligned plaintext for a `-nopad` mode, a plaintext too long for `encrypt` or `wrap`, a bcrypt password over 72 bytes in `hashPassword` |
 

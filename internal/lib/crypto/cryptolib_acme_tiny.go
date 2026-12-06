@@ -30,3 +30,19 @@ func jwkToPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, erro
 func csrFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return x509Unavailable("csr")
 }
+
+func privateKeyPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return x509Unavailable("privateKeyPem")
+}
+
+func publicKeyPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return x509Unavailable("publicKeyPem")
+}
+
+func privateKeyFromPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return x509Unavailable("privateKeyFromPem")
+}
+
+func publicKeyFromPemFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+	return x509Unavailable("publicKeyFromPem")
+}

@@ -496,6 +496,20 @@ long handler can check before it starts work whose reply has nowhere to go.
   negotiates the hybrid post-quantum key exchange `X25519MLKEM768` with a
   client that offers it (Go's default), a classical curve otherwise;
   `keyExchange` `"hybrid"` or `"classical"` narrows that.
+- **ML-DSA certificates.** `certPem` / `keyPem` take an ML-DSA (FIPS 204)
+  certificate and key as well as RSA, ECDSA and Ed25519 ones: the server signs
+  the TLS 1.3 handshake with ML-DSA, so with `X25519MLKEM768` the connection
+  is post-quantum end to end (curl on OpenSSL 4.1 reports `X25519MLKEM768 /
+  id-ml-dsa-65`). The key must be PKCS#8 holding the seed only; OpenSSL
+  writes the seed and the expanded key by default, which is refused with a
+  message naming the fix (`openssl pkey -in key.pem -provparam
+  ml-dsa.output_formats=seed-only -out key.pem`). `crypto.privateKeyPem`
+  writes that form and `crypto.csr` makes the request for a CA to sign
+  ([crypto.md](crypto.md#pem-keys)); no public CA issues ML-DSA
+  certificates yet, so this is for internal PKI and tests. `net.connectTLS`
+  verifies such a server's chain (`caCert` holding the certificate); a
+  server that enforces `signature_algorithms_cert`, such as OpenSSL's, refuses
+  Jennifer's client (see `net.md`).
 
 - The request body is buffered with a **10 MiB cap** by default; a body over the
   cap is rejected with **413 Request Entity Too Large** before it reaches the

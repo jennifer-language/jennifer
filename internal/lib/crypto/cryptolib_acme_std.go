@@ -101,7 +101,7 @@ func parseAnyPrivate(fn string, keyPem []byte) (crypto.Signer, error) {
 			return s, nil
 		}
 	}
-	return nil, dataerr.New("crypto", "crypto.%s: could not parse an RSA or EC private key", fn)
+	return nil, dataerr.New("crypto", "crypto.%s: could not parse an RSA, EC, Ed25519 or ML-DSA private key", fn)
 }
 
 // ----- JWK (RFC 7517 / 7638) -----

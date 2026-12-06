@@ -133,6 +133,13 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "jwkPublic", jwkPublicFn)
 	in.RegisterNamespacedOwned(LibraryName, "jwkToPem", jwkToPemFn)
 	in.RegisterNamespacedOwned(LibraryName, "csr", csrFn)
+
+	// PEM forms of the raw Ed25519, X25519 and ML-DSA keys (PKCS#8 / PKIX),
+	// for crypto.csr and httpd.Options.keyPem. Default binary only.
+	in.RegisterNamespacedOwned(LibraryName, "privateKeyPem", privateKeyPemFn)
+	in.RegisterNamespacedOwned(LibraryName, "publicKeyPem", publicKeyPemFn)
+	in.RegisterNamespacedOwned(LibraryName, "privateKeyFromPem", privateKeyFromPemFn)
+	in.RegisterNamespacedOwned(LibraryName, "publicKeyFromPem", publicKeyFromPemFn)
 }
 
 // ----- random source -------------------------------------------------------
