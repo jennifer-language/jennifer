@@ -92,7 +92,7 @@ testing.assertThrows("viaNested", "plugin");
 def w as plugin.Module init plugin.load("./worker.j");
 testing.assertEqual(plugin.constant($w, "X"), 1);
 def l as plugin.Module init plugin.load("./later.j");
-testing.assertEqual(plugin.call($l, "release"), 2);
+testing.assertEqual(plugin.function($l, "release")(), 2);
 def names as list of string init ["./q.j", "./worker.j"];
 def ts as list of task of int init [];
 for (def k in 0..8) {

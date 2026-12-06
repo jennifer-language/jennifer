@@ -4,7 +4,7 @@
 /**
  * The contract between the host (main.j) and its plugins: the struct types
  * both sides exchange. Host and plugins import this one file, so a value of
- * it has the same type on both sides of plugin.call.
+ * it has the same type on both sides of a plugin function call.
  * @module contract
  */
 

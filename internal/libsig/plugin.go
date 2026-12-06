@@ -8,7 +8,6 @@ func init() {
 	add("plugin", `
 load(string) plugin.Module
 function(plugin.Module, string) func
-call(plugin.Module, string, any...) any
 constant(plugin.Module, string) any
 has(plugin.Module, string) bool
 exports(plugin.Module) list of string

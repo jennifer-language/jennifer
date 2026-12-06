@@ -36,7 +36,6 @@ var jCallbackBuiltins = map[[2]string]bool{
 	{"meta", "call"}:                true,
 	{"meta", "callMain"}:            true,
 	{"plugin", "load"}:              true,
-	{"plugin", "call"}:              true,
 	{"testing", "run"}:              true,
 	{"testing", "runArgs"}:          true,
 	{"testing", "assertThrows"}:     true,

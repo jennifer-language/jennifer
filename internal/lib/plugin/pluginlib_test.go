@@ -103,14 +103,14 @@ func TestLoadCallFunctionConstant(t *testing.T) {
 def name as string init "greeter";
 def m as plugin.Module init plugin.load("./plugins/" + $name + ".j");
 io.printf("%s %s\n", $m.name, path.base($m.path));
-io.printf("%s\n", plugin.call($m, "greet", "ann"));
+io.printf("%s\n", plugin.function($m, "greet")("ann"));
 def f as func(string) as string init plugin.function($m, "greet");
 io.printf("%s\n", $f("bob"));
-io.printf("%d\n", plugin.call($m, "add", 2, 3));
+io.printf("%d\n", plugin.function($m, "add")(2, 3));
 io.printf("%s\n", plugin.constant($m, "VERSION"));
 io.printf("%s\n", strings.join(plugin.exports($m), ","));
 io.printf("%v %v %v\n", plugin.has($m, "greet"), plugin.has($m, "helper"), plugin.has($m, "Note"));
-io.printf("%s\n", plugin.call($m, "note", "x").text);
+io.printf("%s\n", plugin.function($m, "note")("x").text);
 io.printf("%v\n", plugin.function($m, "add") == plugin.function($m, "add"));
 `,
 	}, "greeter greeter.j\nhello ann\nhello bob\n5\n1.2\nNote,VERSION,add,bad,greet,note\ntrue false true\nx\ntrue\n")
@@ -123,23 +123,23 @@ func TestCallErrors(t *testing.T) {
 		"greeter.j": greeter,
 		"main.j": `use io; use plugin;
 def m as plugin.Module init plugin.load("./greeter.j");
-try { plugin.call($m, "bad"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
-try { plugin.call($m, "add", 1); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
-try { plugin.call($m, "add", 1, "x"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
-try { plugin.call($m, "helper"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
+try { plugin.function($m, "bad")(); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
+try { plugin.function($m, "add")(1); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
+try { plugin.function($m, "add")(1, "x"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
+try { plugin.function($m, "helper")(); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
 try { plugin.constant($m, "greet"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
 try { plugin.constant($m, "NOPE"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
 try { plugin.function($m, "VERSION"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
-try { plugin.call(plugin.Module{name: "x", path: "/x.j"}, "f"); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
+try { plugin.function(plugin.Module{name: "x", path: "/x.j"}, "f")(); } catch (e) { io.printf("%s: %s\n", $e.kind, $e.message); }
 `,
 	}, `runtime: function "bad" must return int, got string
 runtime: function "add" takes 2 parameter(s), got 1
 runtime: argument 2 to "add" must be int, got string
-runtime: plugin.call: module "greeter" exports no function "helper"
+runtime: plugin.function: module "greeter" exports no function "helper"
 runtime: plugin.constant: "greet" in module "greeter" is not a constant
 runtime: plugin.constant: module "greeter" exports no constant "NOPE"
 runtime: plugin.function: "VERSION" in module "greeter" is not a function
-runtime: plugin.call: no module is loaded from "/x.j" (a plugin.Module comes from plugin.load)
+runtime: plugin.function: no module is loaded from "/x.j" (a plugin.Module comes from plugin.load)
 `)
 }
 
@@ -161,7 +161,7 @@ def ts as list of task of int init [];
 for (def k in 0..16) {
     $ts[] = spawn {
         def mm as plugin.Module init plugin.load("./p/shapes.j");
-        def r as iface.Point init plugin.call($mm, "shift", iface.Point{x: $k, y: 0}, 1);
+        def r as iface.Point init plugin.function($mm, "shift")(iface.Point{x: $k, y: 0}, 1);
         return $r.x;
     };
 }
@@ -185,7 +185,7 @@ export func d() as int { return D; }`,
 def names as list of string init ["./p0.j", "./p1.j", "./p2.j", "./p3.j"];
 def ts as list of task of int init [];
 for (def k in 0..12) {
-    $ts[] = spawn { return plugin.call(plugin.load($names[$k % 4]), "v"); };
+    $ts[] = spawn { return plugin.function(plugin.load($names[$k % 4]), "v")(); };
 }
 def sum as int init 0;
 for (def t in $ts) { $sum = $sum + task.wait($t); }
@@ -210,11 +210,11 @@ export func plain() { throw Error{kind: "limit", message: "too big"}; }
 		"main.j": `use io; use plugin;
 import "./iface.j";
 def m as plugin.Module init plugin.load("./p.j");
-try { plugin.call($m, "fail", 7); } catch (e) {
+try { plugin.function($m, "fail")(7); } catch (e) {
     def pe as iface.PlugError init $e;
     io.printf("%s %d\n", $pe.kind, $pe.code);
 }
-try { plugin.call($m, "plain"); } catch (e) { io.printf("%s %s\n", $e.kind, $e.message); }
+try { plugin.function($m, "plain")(); } catch (e) { io.printf("%s %s\n", $e.kind, $e.message); }
 `,
 	}, "p 7\nlimit too big\n")
 }
@@ -275,10 +275,10 @@ export func sibling(n as string) as plugin.Module { return plugin.load("./" + $n
 		"vendor/acme/tool/tool.j": `export func id() as string { return "acme"; }`,
 		"main.j": `use io; use plugin;
 def l as plugin.Module init plugin.load("./p/loader.j");
-io.printf("%s\n", plugin.call(plugin.call($l, "sibling", "q"), "id"));
-io.printf("%s\n", plugin.call(plugin.load("./q.j"), "id"));
-io.printf("%s\n", plugin.call(plugin.load("tools/hammer.j"), "id"));
-io.printf("%s\n", plugin.call(plugin.load("@acme/tool"), "id"));
+io.printf("%s\n", plugin.function(plugin.function($l, "sibling")("q"), "id")());
+io.printf("%s\n", plugin.function(plugin.load("./q.j"), "id")());
+io.printf("%s\n", plugin.function(plugin.load("tools/hammer.j"), "id")());
+io.printf("%s\n", plugin.function(plugin.load("@acme/tool"), "id")());
 `,
 	}, "p/q\nq\nhammer\nacme\n")
 }
@@ -323,5 +323,20 @@ missing: not loaded
 `
 	if buf.String() != want {
 		t.Errorf("got:\n%s\nwant:\n%s", buf.String(), want)
+	}
+}
+
+// plugin.call is gone: plugin.function(m, name)(args...) is the one way to
+// call an export by name.
+func TestNoCall(t *testing.T) {
+	_, err := run(t, map[string]string{
+		"greeter.j": greeter,
+		"main.j": `use plugin;
+def m as plugin.Module init plugin.load("./greeter.j");
+plugin.call($m, "greet", "ann");
+`,
+	})
+	if err == nil || !strings.Contains(err.Error(), `unknown function "call"`) {
+		t.Errorf("plugin.call: %v, want an unknown function", err)
 	}
 }

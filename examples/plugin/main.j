@@ -36,7 +36,7 @@ for (def name in $names) {
     def r as contract.Report init $measure(2.0);
     io.printf("%s: area(2) = %f|prec=2\n", $r.name, $r.area);
     try {
-        plugin.call($m, "measure", -1.0);
+        $measure(-1.0);
     } catch (e) {
         def se as contract.ShapeError init $e;
         io.printf("%s: refused %f|prec=1: %s\n", $r.name, $se.size, $se.message);

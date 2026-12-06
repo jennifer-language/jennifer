@@ -34,7 +34,6 @@ func Install(in runtime.Registry) {
 	})
 	in.RegisterNamespaced(LibraryName, "load", loadFn)
 	in.RegisterNamespaced(LibraryName, "function", functionFn)
-	in.RegisterNamespaced(LibraryName, "call", callFn)
 	in.RegisterNamespaced(LibraryName, "constant", constantFn)
 	in.RegisterNamespaced(LibraryName, "has", hasFn)
 	in.RegisterNamespaced(LibraryName, "exports", exportsFn)
@@ -104,27 +103,6 @@ func functionFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, er
 		return runtime.Null(), err
 	}
 	return ctx.PluginFunction(fn, path, ns, name)
-}
-
-// plugin.call(m, name, args...) -> the function's result
-func callFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	const fn = "plugin.call"
-	if len(args) < 2 {
-		return runtime.Null(), fmt.Errorf("%s expects at least 2 arguments (module, name[, args...]), got %d", fn, len(args))
-	}
-	ns, path, err := handle(fn, args[0])
-	if err != nil {
-		return runtime.Null(), err
-	}
-	name, err := nameArg(fn, args, 1)
-	if err != nil {
-		return runtime.Null(), err
-	}
-	f, err := ctx.PluginFunction(fn, path, ns, name)
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return ctx.Invoke(f, args[2:]...)
 }
 
 // plugin.constant(m, name) -> the constant's value
