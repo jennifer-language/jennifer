@@ -3,13 +3,16 @@
 #
 # Bash completion for the Jennifer interpreter CLI. Packaging installs
 # this at /usr/share/bash-completion/completions/jennifer (and symlinks
-# jennifer-tiny to it). For a local checkout, source it from your shell:
+# jennifer-tiny and jennifer-tiny-dev to it). For a local checkout, source
+# it from your shell:
 #
 #   source packaging/completions/jennifer.bash
 #
-# It completes subcommands, then .j files for the file-taking ones, the
-# run / lint / profile / test flags and their values, and directories for
-# the `run` module-path flags (--sysmoddir, -I).
+# It completes the subcommands the binary has (jennifer-tiny: run, repl,
+# version, help; jennifer-tiny-dev: all but serve), each subcommand's flags
+# and their values (formats, lint check IDs, directories for the module
+# flags, files for --out / --commands), .j files for the source argument,
+# and any file for a program's own arguments after it.
 
 _jennifer() {
     local cur prev words cword
@@ -23,15 +26,21 @@ _jennifer() {
         words=("${COMP_WORDS[@]}")
     fi
 
-    local subcommands="run repl tokens ast fmt lint profile test version help"
+    local subcommands
+    case "${words[0]##*/}" in
+    jennifer-tiny) subcommands="run repl version help" ;;
+    jennifer-tiny-dev) subcommands="run repl tokens ast fmt lint profile debug test version help" ;;
+    *) subcommands="run repl tokens ast fmt lint profile debug test serve version help" ;;
+    esac
 
     # Find the subcommand: the first non-flag word after the program name.
-    local sub="" i
+    local sub="" subi=0 i
     for (( i = 1; i < cword; i++ )); do
         case "${words[i]}" in
         -*) ;;
         *)
             sub="${words[i]}"
+            subi=$i
             break
             ;;
         esac
@@ -39,93 +48,139 @@ _jennifer() {
 
     # No subcommand yet: complete the subcommand list.
     if [[ -z "$sub" ]]; then
-        COMPREPLY=( $(compgen -W "$subcommands --help --version" -- "$cur") )
+        if [[ "$cur" == -* ]]; then
+            COMPREPLY=( $(compgen -W "-h --help -v --version" -- "$cur") )
+        else
+            COMPREPLY=( $(compgen -W "$subcommands" -- "$cur") )
+        fi
         return
     fi
 
-    # Value completion for --format= / --checks= (works whether or not `=`
-    # is a word break: match the joined `--flag=value` form, and fall back
-    # to prev == "=" for the split form).
-    local flagword="$cur"
-    [[ "$prev" == "=" ]] && flagword="${words[cword-2]}=$cur"
-    case "$flagword" in
-    --format=*)
-        local vals=""
-        case "$sub" in
-        lint) vals="human json github" ;;
-        profile) vals="table pprof trace" ;;
-        test) vals="text tap junit" ;;
-        esac
-        COMPREPLY=( $(compgen -W "$vals" -- "${flagword#--format=}") )
-        return
+    # Per subcommand: the flags to offer, and those that take their value
+    # as the next word (`--out FILE`; the `--flag=` ones take it after `=`).
+    local flags="" valflags=""
+    case "$sub" in
+    run)
+        flags="--sysmoddir --vendor --env -I"
+        valflags="--sysmoddir --vendor --env -I"
         ;;
-    --checks=*)
-        # Comma-separated IDS, optionally negated with `!`; complete the
-        # segment after the last comma. Grouped: L0nn source, L1nn
-        # correctness, L2nn style, L3nn lifecycle.
-        local ids="L001 L002 L003 L004 L101 L102 L103 L104 L105 L201 L202 L203 L301 L302"
-        local val="${flagword#--checks=}"
-        COMPREPLY=( $(compgen -W "$ids" -- "${val##*,}") )
-        return
+    fmt) flags="-w --write -l --check --list" ;;
+    lint)
+        flags="--checks= --format= --sysmoddir --vendor -I -h --help"
+        valflags="--sysmoddir --vendor -I"
         ;;
-    --sysmoddir=*)
-        _jennifer_dirs "${flagword#--sysmoddir=}"
-        return
+    profile)
+        flags="--sample --rate --allocs --format= --out --by= --top --focus --sysmoddir --vendor -I -h --help"
+        valflags="--rate --out --by --top --focus --sysmoddir --vendor -I"
         ;;
-    -I=*)
-        _jennifer_dirs "${flagword#-I=}"
-        return
+    debug)
+        flags="--commands --sysmoddir --vendor -I -h --help"
+        valflags="--commands --sysmoddir --vendor -I"
+        ;;
+    test) flags="--filter= --format= --isolated --timeout= --allow-empty --coverage --coverage= --profile -h --help" ;;
+    serve)
+        flags="--watch --sysmoddir -I"
+        valflags="--sysmoddir -I"
+        ;;
+    version) flags="-v --verbose" ;;
+    esac
+
+    # Has the source file been given? Skip flag values: `--out FILE` and
+    # the split `--flag = value` form (when `=` breaks words).
+    local nfiles=0 w
+    for (( i = subi + 1; i < cword; i++ )); do
+        w="${words[i]}"
+        if [[ "$w" == "=" ]]; then
+            (( i++ ))
+            continue
+        fi
+        if [[ "$w" == -?* ]]; then
+            [[ " $valflags " == *" $w "* && "${words[i+1]}" != "=" ]] && (( i++ ))
+            continue
+        fi
+        (( nfiles++ ))
+    done
+
+    # After the file, run / profile / debug pass every word to the program.
+    case "$sub" in
+    run | profile | debug)
+        if (( nfiles > 0 )); then
+            _jennifer_any_files "$cur"
+            return
+        fi
         ;;
     esac
 
+    # Value completion for --flag=value (works whether or not `=` is a word
+    # break: match the joined `--flag=value` form, and fall back to
+    # prev == "=" for the split form).
+    local flagword="$cur"
+    [[ "$prev" == "=" ]] && flagword="${words[cword-2]}=$cur"
+    if [[ "$flagword" == -?*=* ]]; then
+        local flag="${flagword%%=*}" val="${flagword#*=}"
+        case "$sub:$flag" in
+        lint:--format) COMPREPLY=( $(compgen -W "human json github" -- "$val") ) ;;
+        profile:--format) COMPREPLY=( $(compgen -W "table pprof trace" -- "$val") ) ;;
+        test:--format) COMPREPLY=( $(compgen -W "text tap junit" -- "$val") ) ;;
+        profile:--by) COMPREPLY=( $(compgen -W "statement function" -- "$val") ) ;;
+        test:--coverage) COMPREPLY=( $(compgen -W "text json" -- "$val") ) ;;
+        lint:--checks)
+            # Comma-separated IDs, optionally negated with `!`; complete
+            # the segment after the last comma. A comma does not break
+            # words, so each reply carries the IDs before it.
+            local seg="${val##*,}" pre=""
+            [[ "$val" == *,* ]] && pre="${val%,*},"
+            [[ "$seg" == "!"* ]] && pre="$pre!" && seg="${seg#!}"
+            COMPREPLY=( $(compgen -P "$pre" -W "$(_jennifer_lint_ids "${words[0]}")" -- "$seg") )
+            ;;
+        *:--sysmoddir | *:--vendor | *:-I) _jennifer_dirs "$val" ;;
+        *:--out | *:--commands) _jennifer_any_files "$val" ;;
+        esac
+        return
+    fi
+
+    # Value completion for a flag that takes the next word.
+    if [[ " $valflags " == *" $prev "* ]]; then
+        case "$prev" in
+        --sysmoddir | --vendor | -I) _jennifer_dirs "$cur" ;;
+        --out | --commands) _jennifer_any_files "$cur" ;;
+        --by) COMPREPLY=( $(compgen -W "statement function" -- "$cur") ) ;;
+        esac
+        return
+    fi
+
+    if [[ "$cur" == -* && -n "$flags" ]]; then
+        COMPREPLY=( $(compgen -W "$flags" -- "$cur") )
+        [[ "${COMPREPLY[0]}" == *= ]] && compopt -o nospace 2>/dev/null
+        return
+    fi
+
     case "$sub" in
-    tokens | ast | fmt)
+    tokens | ast | test)
+        (( nfiles == 0 )) && _jennifer_files "$cur"
+        ;;
+    run | profile | debug | fmt | lint)
         _jennifer_files "$cur"
         ;;
-    run)
-        # --sysmoddir DIR and -I DIR each take a directory (the =forms are
-        # handled above). Otherwise offer the flags or a .j file.
-        case "$prev" in
-        --sysmoddir | -I)
-            _jennifer_dirs "$cur"
-            ;;
-        *)
-            if [[ "$cur" == -* ]]; then
-                COMPREPLY=( $(compgen -W "--sysmoddir -I" -- "$cur") )
-            else
-                _jennifer_files "$cur"
-            fi
-            ;;
-        esac
-        ;;
-    lint)
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=( $(compgen -W "--checks= --format= --help" -- "$cur") )
-            compopt -o nospace 2>/dev/null
-        else
-            _jennifer_files "$cur"
-        fi
-        ;;
-    profile)
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=( $(compgen -W "--allocs --format= --help" -- "$cur") )
-            [[ "$cur" == --format ]] && compopt -o nospace 2>/dev/null
-        else
-            _jennifer_files "$cur"
-        fi
-        ;;
-    test)
-        if [[ "$cur" == -* ]]; then
-            COMPREPLY=( $(compgen -W "--filter= --format= --isolated --help" -- "$cur") )
-            [[ "$cur" == --filter || "$cur" == --format ]] && compopt -o nospace 2>/dev/null
-        else
-            _jennifer_files "$cur"
-        fi
-        ;;
-    version)
-        [[ "$cur" == -* ]] && COMPREPLY=( $(compgen -W "-v --verbose" -- "$cur") )
+    serve)
+        (( nfiles == 0 )) && _jennifer_files "$cur"
         ;;
     esac
+}
+
+# The lint check IDs `--checks` takes, from the binary's own catalog
+# (`lint --help`); the always-on L0nn source errors cannot be selected.
+# Falls back to the 0.29.0 list when the binary cannot be asked.
+_jennifer_lint_ids() {
+    local bin="$1" ids=""
+    [[ "$bin" == "~/"* ]] && bin="$HOME/${bin#"~/"}"
+    if command -v "$bin" >/dev/null 2>&1; then
+        ids=$("$bin" lint --help 2>/dev/null | awk '$1 ~ /^L[1-9][0-9][0-9]$/ { printf "%s ", $1 }')
+    fi
+    if [[ -z "$ids" ]]; then
+        ids="L101 L102 L103 L104 L105 L106 L107 L108 L109 L110 L111 L112 L113 L114 L115 L116 L117 L118 L119 L120 L201 L202 L203 L204 L205 L301 L302 L303"
+    fi
+    printf '%s\n' "$ids"
 }
 
 # Complete .j source files (and directories to descend into). `-` for
@@ -143,7 +198,15 @@ _jennifer_files() {
     compopt -o filenames 2>/dev/null
 }
 
-# Complete directories (for --sysmoddir / -I values).
+# Complete any file (a program's own arguments, --out, --commands).
+_jennifer_any_files() {
+    local cur="$1"
+    local IFS=$'\n'
+    COMPREPLY=( $(compgen -f -- "$cur") )
+    compopt -o filenames 2>/dev/null
+}
+
+# Complete directories (for --sysmoddir / --vendor / -I values).
 _jennifer_dirs() {
     local cur="$1"
     local IFS=$'\n'
@@ -153,3 +216,4 @@ _jennifer_dirs() {
 
 complete -F _jennifer jennifer
 complete -F _jennifer jennifer-tiny
+complete -F _jennifer jennifer-tiny-dev

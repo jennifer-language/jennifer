@@ -5,6 +5,10 @@
 jennifer-tiny \- Jennifer programming language interpreter (TinyGo build)
 .SH SYNOPSIS
 .B jennifer-tiny
+.BR run " | " repl " | " version " | " help
+.RI [ args ...]
+.br
+.B jennifer-tiny-dev
 .I subcommand
 .RI [ args ...]
 .SH DESCRIPTION
@@ -37,18 +41,69 @@ when binary size or embeddability matters more than these features
 scripting hosts).
 .PP
 .B jennifer-tiny
-is a run-only interpreter: it supports
-.B run
-and
+is a run-only interpreter. It has the subcommands
+.BR run ,
 .BR repl ,
-but omits the development subcommands
-.RB ( tokens ", " ast ", " fmt ", " lint ", " profile ", " test ", " serve ),
+.B version
+and
+.B help
+(with the same flags, the
+.B \-v
+/
+.B \-\-version
+and
+.B \-h
+/
+.B \-\-help
+aliases, and the module variables
+.BR JENNIFER_SYSMODDIR ", " JENNIFER_VENDOR " and " JENNIFER_ENV
+of
+.BR jennifer (1);
+without a network library it reads neither
+.B JENNIFER_RESOLV_CONF
+nor
+.BR JENNIFER_HOSTS ,
+and it does not set a memory limit),
+and omits the development subcommands
+.RB ( tokens ", " ast ", " fmt ", " lint ", " profile ", " debug ", " test )
+and
+.BR serve ,
 which live only in the default
 .BR jennifer (1)
-binary and return a friendly error here. The language surface is
+binary and exit 2 with a pointer to it here. The language surface is
 otherwise identical to
 .BR jennifer (1) ";"
 see that page for the full reference.
+.PP
+The REPL runs a submission with the terminal in raw mode, so Ctrl\-C does
+not stop it. TinyGo's scheduler is cooperative: a signal (including the
+SIGUSR1 diagnostics dump) is seen only when the program reaches a yield
+point (a sleep, blocking I/O, a
+.B spawn
+handoff).
+.SH "JENNIFER-TINY-DEV"
+.B jennifer-tiny-dev
+is
+.B jennifer-tiny
+built with the
+.B tinygo_devtools
+tag, for CI: the same constrained runtime (stack, caps, stubbed libraries)
+plus
+.BR tokens ", " ast ", " fmt ", " lint ", " profile ", " debug " and " test ,
+with the flags documented in
+.BR jennifer (1).
+Deck CI runs
+.B jennifer\-tiny\-dev test
+on a deck's test overlays. It refuses
+.B test \-\-isolated
+(no process spawning) and
+.B profile \-\-sample
+(the cooperative scheduler runs the sampling clock only while the program
+blocks), and
+.B serve
+stays stubbed (no network stack). The container images and the AUR
+.B jennifer\-git
+package carry it; the release archives and the other packages do not.
 .SH "SEE ALSO"
 .BR jennifer (1),
 .UR https://github.com/jennifer-language/jennifer

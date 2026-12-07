@@ -7,182 +7,379 @@ jennifer \- Jennifer programming language interpreter
 .B jennifer
 .I subcommand
 .RI [ args ...]
+.br
+.B jennifer
+.RB [ \-v | \-\-version | \-h | \-\-help ]
 .SH DESCRIPTION
 .B jennifer
 is the default Jennifer interpreter, built with the standard Go
 toolchain. It supports the full host-feature surface: file I/O,
 external-program execution
 .RB ( os.run ", " os.spawn ),
-TCP/UDP sockets, DNS lookups, and the rest of the standard library.
+TCP/UDP sockets, DNS lookups, and the rest of the standard library,
+and it bundles the development toolchain: REPL, formatter, linter,
+profiler, debugger, test runner, and token / AST inspection.
 .PP
 The smaller, embeddable variant is shipped alongside as
 .BR jennifer-tiny (1);
 that build lacks
 .B os/exec
-and the network stack. Use
+and the network stack, and has only the
+.BR run ", " repl ", " version " and " help
+subcommands. Use
 .B jennifer-tiny
 only when binary size matters (embedded devices, minimal
 container images, small-footprint scripting hosts).
+.B jennifer-tiny-dev
+(see
+.BR jennifer-tiny (1))
+is the same TinyGo build with the development subcommands, for CI.
 .PP
 Jennifer is a small, experimental, interpreted programming language.
 Source files use the
 .B .j
-extension. The language reference and library documentation ship in
+extension; an entry file may have any name when its first line is a
+.B #!
+shebang. The language reference and library documentation ship in
 .IR /usr/share/doc/jennifer/ .
 .SH SUBCOMMANDS
 .TP
 .BR run " " [\fIflags\fR] " " \fIfile.j\fR " " [\fIargs\fR...]
 Execute a Jennifer source file. Pass
-.B -
+.B \-
 as the filename to read from standard input; any arguments after the file
 become the program's
 .BR os.ARGS .
-Flags precede the file:
-.B \-\-sysmoddir=\fIDIR\fR
-sets the system module directory (validated when given, and exposed as
+Flags precede the file; a value flag takes its value as the next
+argument or after
+.BR = .
+.RS
+.TP
+.BI \-\-sysmoddir " DIR"
+System module directory for bare
+.B import
+paths (validated when given; exposed as
 .B meta.SYSMODDIR
 and by
-.BR "jennifer version \-v" ),
-and
-.B \-I " " \fIDIR\fR
-(repeatable) adds a directory to the module search path.
-.B \-\-vendor=\fIDIR\fR
-sets the vendor root for
+.BR "jennifer version \-v" ).
+.TP
+.BI \-I " DIR"
+Add
+.I DIR
+to the module search path after the system directory (repeatable).
+.TP
+.BI \-\-vendor " DIR"
+Vendor root for
 .B @scope/package
 deck imports (else
 .BR JENNIFER_VENDOR ,
 else the nearest
 .I vendor/
-above the program), and
-.B \-\-env=\fINAME\fR
-selects the run profile: it is identical to running with
-.B JENNIFER_ENV=\fINAME\fR
-in the environment.
+above the program).
+.TP
+.BI \-\-env " PROFILE"
+Run profile: identical to running with
+.B JENNIFER_ENV=\fIPROFILE\fR
+in the environment (letters, digits,
+.BR _ ", " \- ;
+1 to 64 characters).
+.RE
 .TP
 .BR repl
-Start the interactive read-eval-print loop. Built-in line editor
-with cursor keys, history, and standard editing shortcuts when stdin
-is a terminal.
+Start the interactive read-eval-print loop: a line editor with cursor
+keys, in-memory history and the usual editing shortcuts when standard
+input is a terminal, a plain line reader otherwise. A bare
+.B $x;
+prints its value.
+.BR :help ", " :quit " and " :exit
+are recognized at a fresh prompt; end-of-file also quits. Ctrl\-C stops
+a running submission. Takes no arguments.
 .TP
 .BR tokens " " \fIfile.j\fR
-Print the lexer's token stream for the given source file.
+Print the lexer's token stream, one
+.I LINE:COL TYPE
+.RI [ lexeme ]
+per line.
+.B \-
+reads standard input.
 .TP
 .BR ast " " \fIfile.j\fR
-Print the parsed abstract syntax tree as JSON.
+Print the preprocessed abstract syntax tree as JSON.
+.B \-
+reads standard input.
 .TP
-.BR fmt " " [\fIflags\fR] " " \fIfile.j\fR...
+.BR fmt " " [\fB\-w\fR|\fB\-l\fR] " " \fIfile.j\fR...
 Format Jennifer source per the project style guide. With no flag it writes a
-single file's canonical form to standard output. With
-.B \-w
-(or
-.BR \-\-write )
-it rewrites each file in place, touching only files whose content actually
-changes (an atomic temp\-file\-then\-rename write). With
-.B \-l
-(or
-.BR \-\-check ", " \-\-list )
-it rewrites nothing and instead lists the files that are not already
-formatted, one path per line \- a non\-mutating gate for CI or a publish
-check. Exit status is 0 when every file is formatted, 1 when some need
-formatting, 2 on a read or lex failure (matching
-.BR lint ).
+single file's canonical form to standard output.
+.RS
+.TP
+.BR \-w ", " \-\-write
+Rewrite each file in place, touching only files whose content changes
+(an atomic temp-file-then-rename write).
+.TP
+.BR \-l ", " \-\-check ", " \-\-list
+Rewrite nothing; list the files that are not formatted, one path per line.
+Exit status 0 when every file is formatted, 1 when some need formatting,
+2 on a read or lex failure.
+.RE
+.IP
 .B \-w
 and
 .B \-l
-are mutually exclusive, and neither reads standard input.
+are mutually exclusive. Without
+.BR \-l ,
+exit status is 0 on success, 1 on a read or lex error or a refused write,
+2 on a usage error.
 .TP
-.BR lint " " \fIfile.j\fR...
+.BR lint " " [\fIflags\fR] " " \fIfile.j\fR...
 Report patterns that are compile-legal but stylistically or
 semantically suspect. Checks are grouped by concern:
 .B L0nn
-source errors,
+source errors (always on),
 .B L1nn
-correctness (unused locals, dead code, empty catches, non-Error
-throws, constant conditions),
+correctness,
 .B L2nn
-style (over-long or over-nested methods, over-long lines), and
+style and complexity, and
 .B L3nn
-API lifecycle (deprecated / removed APIs).
-.B \-\-checks=\fIIDS\fR
-selects checks (a leading
-.B !
-excludes);
-.B \-\-format=\fIhuman|json|github\fR
-selects the output shape. Exit status is 0 when clean, 1 when there
-are findings at or above the warning floor, 2 on linter failure.
-Suppress in source with a
-.B # lint\-disable:\fIID\fR
-comment.
+API lifecycle (deprecated and removed APIs, requirement headers).
+.B jennifer lint \-\-help
+lists every check.
+.B \-
+reads standard input.
+.RS
 .TP
-.BR profile " " \fIfile.j\fR
+.BI \-\-checks= IDS
+Comma-separated check IDs to run, or
+.BI ! ID
+to exclude them (one direction per list; given once).
+.TP
+.BI \-\-format= FMT
+Output shape:
+.B human
+(default),
+.BR json " or " github
+(Actions annotations).
+.TP
+.BI \-\-sysmoddir " DIR" "\fR, \fP\-I" " DIR" "\fR, \fP\-\-vendor" " DIR"
+Resolve imports as
+.B run
+does, so calls into a module are checked against its exports.
+.TP
+.BR \-h ", " \-\-help
+Print the usage and the check catalog.
+.RE
+.IP
+A
+.I .jennifer\-lint
+file at the tree root sets per-project defaults. Suppress in source with
+.B # lint\-disable: \fIID\fR
+(that line) or
+.B # lint\-disable\-file: \fIID\fR.
+Exit status is 0 when clean, 1 when there are findings at or above
+warning severity, 2 on an invocation failure.
+.TP
+.BR profile " " [\fIflags\fR] " " \fIfile.j\fR " " [\fIargs\fR...]
 Run the program with the evaluator instrumented and write a profile
 to standard output; the program's own output is redirected to
-standard error.
+standard error. The default profile records hits, self, wait and
+cumulative time per statement. Statements in imported modules are
+attributed to their own files. The exit status is the program's.
+.RS
+.TP
+.B \-\-sample
+Sampling profile: every task's statement stack is sampled at a fixed
+interval (closer to the unprofiled run; table or pprof only).
+.TP
+.BI \-\-rate " MS"
+Sampling interval in milliseconds, 1 to 1000 (default 10; needs
+.BR \-\-sample ).
+.TP
 .B \-\-allocs
-profiles value-semantics copies (eager copies at store sites and
-spawn-frame copies) instead of statement wall-clock time.
-.B \-\-format=\fItable|pprof|trace\fR
-selects the output shape;
+Profile value-semantics copies (eager copies at store sites and
+spawn-frame copies) instead of time.
+.TP
+.BI \-\-format= FMT
+.B table
+(default),
 .B pprof
-and
-.B trace
-are read by
+(gzipped, for
 .B go tool pprof
-and speedscope.app. Profiling a program that imports modules attributes each
-module's statements to its own file, resolved with the same
-.BR \-I ", " \-\-sysmoddir ", and " \-\-vendor
-flags as
+and speedscope.app), or
+.B trace
+(Chrome-trace JSON of the call timeline; not with
+.B \-\-allocs
+or
+.BR \-\-sample ).
+.TP
+.BI \-\-out " FILE"
+Write the report to
+.I FILE
+instead; the program keeps its standard output.
+.TP
+.BI \-\-by= statement\fR|\fPfunction
+One row per statement (default) or per function (table only).
+.TP
+.BI \-\-top " N"
+Show the first
+.I N
+rows of each table (table only).
+.TP
+.BI \-\-focus " RE"
+Keep the rows whose path or function matches the regular expression
+.I RE
+(table only).
+.TP
+.BI \-\-sysmoddir " DIR" "\fR, \fP\-I" " DIR" "\fR, \fP\-\-vendor" " DIR"
+Module resolution, as for
 .BR run .
 .TP
-.BR test " " \fIfile.j\fR
-Discover and run the file's test methods (the
-.B test*
-naming convention, or
-.B \-\-filter=\fIREGEX\fR),
+.BR \-h ", " \-\-help
+Print the usage.
+.RE
+.IP
+On Unix, SIGINT and SIGTERM stop the program, write the report and exit
+130 and 143, unless the program catches the signal itself
+.RB ( os.catchSignal ).
+SIGUSR1 prints the diagnostics dump and, with
+.BR \-\-out ,
+writes the profile so far to
+.IR FILE.1 ", " FILE.2 ", ..."
+while the program keeps running.
+.TP
+.BR debug " " [\fIflags\fR] " " \fIfile.j\fR " " [\fIargs\fR...]
+Run the program under the debugger: breakpoints by line or function,
+.BR step ", " next ", " finish ,
+print an expression, the locals, the stack and the tasks, stop on a
+thrown error
+.RB ( catch ).
+The session starts before the program runs; type
+.B help
+at the prompt for the commands. The program keeps its standard streams;
+the debugger reads commands from and writes to
+.IR /dev/tty .
+Standard input
+.RB ( \- )
+is refused as the program.
+.RS
+.TP
+.BI \-\-commands " FILE"
+Read the commands from
+.I FILE
+(one per line,
+.B #
+starts a comment), echo them and write the session to standard error;
+the end of the file quits.
+.TP
+.BI \-\-sysmoddir " DIR" "\fR, \fP\-I" " DIR" "\fR, \fP\-\-vendor" " DIR"
+Module resolution, as for
+.BR run .
+.TP
+.BR \-h ", " \-\-help
+Print the usage.
+.RE
+.IP
+Ctrl\-C while the program runs stops it at the next statement any task
+reaches. The exit status is the program's; ending the session before the
+program finished gives 1.
+.TP
+.BR test " " [\fIflags\fR] " " \fIfile.j\fR
+Discover and run the file's test functions (names starting with
+.BR test ),
 with optional
 .B setUp
 /
 .B tearDown
-hooks.
-.B \-\-format=\fItext|tap|junit\fR
-selects the report shape;
-.B \-\-isolated
-runs each test in a fresh interpreter subprocess, and
-.B \-\-coverage\fR[=\fItext|json\fR]
-also reports statement coverage (text by default; the JSON form owns standard
-output), and
-.B \-\-profile
-writes the statement profile (hits and time per source position, as
-.BR profile )
-to standard error. Both run in\-process, so they override
-.BR \-\-isolated .
-Exit status is 0
-when all pass, 1 on failures, 2 on a runner error.
+functions around each test.
+.B \-
+reads standard input.
+.RS
 .TP
-.BR serve " " [\fIflags\fR] " " \fIfile.j\fR
+.BI \-\-filter= REGEX
+Run the functions whose name matches
+.I REGEX
+instead.
+.TP
+.BI \-\-format= FMT
+Report shape:
+.B text
+(default),
+.BR tap " or " junit .
+.TP
+.B \-\-isolated
+Run each test in a fresh interpreter subprocess (needs a file, not
+.BR \- ).
+.TP
+.BI \-\-timeout= MS
+With
+.BR \-\-isolated :
+fail a test still running after
+.I MS
+milliseconds (1 to 86400000).
+.TP
+.B \-\-allow\-empty
+Exit 0 when no test function is found (default: exit 2).
+.TP
+.BR \-\-coverage [=\fIFMT\fR]
+Also report statement coverage:
+.B text
+(default) or
+.B json
+(which owns standard output; the test report moves to standard error).
+.TP
+.B \-\-profile
+Also write the statement profile (as
+.BR profile )
+to standard error.
+.TP
+.BI \-\-testing\-single= NAME
+Internal: run the single test
+.I NAME
+(used by
+.B \-\-isolated
+for each subprocess).
+.TP
+.BR \-h ", " \-\-help
+Print the usage.
+.RE
+.IP
+.B \-\-coverage
+and
+.B \-\-profile
+run in-process, so they override
+.BR \-\-isolated .
+Exit status is 0 when all pass, 1 on failures, 2 on a runner error or
+when no test function is found.
+.TP
+.BR serve " " \fIfile.j\fR " " [\fIflags\fR]
 Run a Jennifer program, the same as
-.BR run
+.B run
 (no required entry point); a program that calls
 .B web.run
-starts serving on the address it specifies. With
+starts serving on the address it specifies. Flags may come before or
+after the file; no program arguments are taken.
+.RS
+.TP
 .B \-\-watch
-the program runs in a child process that is restarted on any change to
-the entry file, making it a live reloader for a web app or an autorun
-loop for any script (Ctrl\-C stops the loop). Accepts the same
-.B \-I
-and
-.B \-\-sysmoddir
-flags as
+Run the program in a child process and restart it on any change to the
+entry file (polled; imports and includes are not watched): a live
+reloader for a web app, or an autorun loop for any script. Ctrl\-C stops
+the loop.
+.TP
+.BI \-\-sysmoddir " DIR" "\fR, \fP\-I" " DIR"
+Module resolution, as for
 .BR run .
+.RE
 .TP
 .BR version " " [\fB\-v\fR]
 Print the build version.
-.B \-v
-(or
-.BR \-\-verbose )
-also reports the resolved system module directory and the layers behind
-it (the compile-time default and
-.BR JENNIFER_SYSMODDIR ).
+.BR \-v " (or " \-vv ", ..., " \-\-verbose )
+also reports the install prefix and every path the interpreter uses
+(system module directory, docs, resolv.conf, hosts, temp and vendor
+directories), each with the layer it came from.
+.B jennifer \-\-version
+and
+.B jennifer \-v
+are aliases.
 .TP
 .BR help
 Print a usage summary and exit;
@@ -190,6 +387,17 @@ Print a usage summary and exit;
 and
 .B \-\-help
 are equivalent.
+.SH "EXIT STATUS"
+.B run
+exits 0 when the program ends normally, with the program's own status
+when it calls
+.BR exit ,
+1 on an uncaught error (printed to standard error with source context),
+and 2 on a usage error. The per-subcommand codes are listed above.
+.SH SIGNALS
+On Unix, SIGUSR1 prints a one-shot diagnostics snapshot (source position,
+tasks, goroutines, memory) to standard error and the program keeps
+running; a program cannot catch it.
 .SH ENVIRONMENT
 .TP
 .B JENNIFER_SYSMODDIR
@@ -210,8 +418,59 @@ directory found above the program.
 .B JENNIFER_ENV
 Run profile name (set directly, or via
 .BR "run \-\-env" ).
-Read by programs that select configuration by environment.
+Read by programs that select configuration by environment (the
+.B dotenv
+module's
+.I .env.<profile>
+files).
+.TP
+.B JENNIFER_RESOLV_CONF
+The resolv.conf the network library reads, instead of
+.I <PREFIX>/etc/resolv.conf
+or
+.IR /etc/resolv.conf .
+.TP
+.B JENNIFER_HOSTS
+The hosts file the network library reads, instead of
+.I <PREFIX>/etc/hosts
+or
+.IR /etc/hosts .
+.TP
+.B NO_COLOR
+When set and not empty, the REPL prints without ANSI colour.
+.TP
+.B TMPDIR
+Temporary directory (reported by
+.BR "version \-v" ).
+.TP
+.B GOMEMLIMIT
+Go soft memory limit; when unset,
+.B jennifer
+sets it to 90% of the detected machine or cgroup memory limit.
+.TP
+.BR LISTEN_PID ", " LISTEN_FDS
+Socket activation by a service manager, read by
+.BR net.inheritedFd .
+.TP
+.B PGSSLROOTCERT
+CA certificate file for
+.B sql
+PostgreSQL connections whose DSN names no
+.BR sslrootcert .
 .SH FILES
+.TP
+.I /usr/share/jennifer/modules/
+Default system module directory: Jennifer-coded library modules installed
+here resolve as bare
+.B import
+paths. Override with
+.B \-\-sysmoddir
+or
+.BR JENNIFER_SYSMODDIR .
+.TP
+.I /usr/share/doc/jennifer/JENNIFER.md
+Self-contained language reference (also usable as context for an AI
+coding assistant).
 .TP
 .I /usr/share/mime/packages/jennifer.xml
 Shared MIME information that registers the
@@ -220,30 +479,37 @@ extension as
 .BR text/x-jennifer .
 .TP
 .I /usr/share/bash-completion/completions/jennifer
-Bash completion for the subcommands, their options, and
+Bash completion for the subcommands, their options and values, and
 .B .j
-file arguments.
+file arguments
+.RI ( jennifer-tiny
+and
+.I jennifer-tiny-dev
+link to it).
 .TP
 .I /usr/share/vim/vimfiles/syntax/jennifer.vim
-Vim/Neovim syntax highlighting for
+Vim syntax highlighting for
 .B .j
 files (with the matching
 .I ftdetect/jennifer.vim
 filetype rule); on Vim's default runtime path, so it is active
 without configuration.
 .TP
-.I /usr/share/doc/jennifer/JENNIFER.md
-Self-contained language reference (also usable as context for an AI
-coding assistant).
+.I /usr/share/nvim/site/syntax/jennifer.vim
+The same syntax and
+.I ftdetect
+rule for Neovim.
 .TP
-.I /usr/share/jennifer/modules/
-Default system module directory: Jennifer-coded library modules a distro
-package installs here resolve as bare
-.B import
-paths. Override with
-.B \-\-sysmoddir
-or
-.BR JENNIFER_SYSMODDIR .
+.I /usr/share/jennifer/syntaxes/jennifer.sublime\-syntax
+Sublime Text / bat grammar. bat needs it copied to
+.I $(bat \-\-config\-dir)/syntaxes/
+and
+.BR "bat cache \-\-build" .
+.TP
+.I .jennifer\-lint
+Per-project
+.B lint
+check selection, at the tree root.
 .SH "SEE ALSO"
 .BR jennifer-tiny (1),
 .UR https://github.com/jennifer-language/jennifer
