@@ -12,8 +12,9 @@ Jennifer is an interpreted programming language.
 **Built for input you do not trust.** Parsers and network reads have default
 size, depth and count caps that fail with their own error kind, `"limit"`;
 JWT verification pins the algorithm; `crypto` covers Ed25519, argon2id and
-ML-KEM, never hand-rolled; malformed input is an error, never guessed at. Three
-talks show it with the interpreter's real messages:
+post-quantum ML-KEM and ML-DSA, never hand-rolled; malformed input is an
+error, never guessed at. Four talks show it with the interpreter's real
+messages:
 
 - [The stances of Jennifer](https://academy.jennifer-lang.dev/talks/mplx/stances/):
   the eight design rules, and the features they turned down
@@ -21,6 +22,9 @@ talks show it with the interpreter's real messages:
   the trust model, default caps, bounded parsing, timeouts, what decks promise
 - [Crypto, tokens and certificates](https://academy.jennifer-lang.dev/talks/mplx/crypto/):
   JWT algorithm pinning, argon2id, TOTP, OAuth2 with PKCE, ACME, key rotation
+- [Post-quantum cryptography (PQC)](https://academy.jennifer-lang.dev/talks/mplx/post-quantum/):
+  harvest now decrypt later, ML-KEM, hybrid HPKE, ML-DSA, quantum-safe TLS,
+  crypto-agility and a migration checklist
 
 More in the [Jennifer Academy](https://academy.jennifer-lang.dev/), from a
 first program to writing your own deck.
@@ -34,7 +38,7 @@ what has shipped is in the [milestones](docs/milestones.md) and the
 
 Jennifer is **batteries-included**:
 **[48 built-in libraries](docs/libraries/index.md) and
-[72 distributable modules](docs/modules/index.md) - nearly 2,300 functions,
+[72 distributable modules](docs/modules/index.md) - over 2,500 functions,
 constants, and types** cover what real tools need. Talk to a database with the
 [SQL](docs/libraries/sql.md) library (MySQL/MariaDB/Galera and PostgreSQL,
 parameterized and injection-safe) or map rows to structs with the
@@ -48,7 +52,10 @@ call out, and a built-in [HTTP server](docs/libraries/httpd.md) and
 to send, [POP3](docs/modules/pop.md) / [IMAP](docs/modules/imap.md) to receive.
 Caches and stores: [Redis](docs/modules/redis.md) and
 [memcached](docs/modules/memcache.md) clients. Security:
-[AES-256-GCM, Ed25519, HKDF / PBKDF2](docs/libraries/crypto.md), and
+[AES-256-GCM, Ed25519, HKDF / PBKDF2](docs/libraries/crypto.md),
+[post-quantum cryptography](docs/libraries/crypto.md#key-encapsulation-ml-kem)
+(PQC: ML-KEM / Kyber, ML-DSA / Dilithium, hybrid HPKE, and TLS that
+negotiates the quantum-safe X25519MLKEM768 by default), and
 [JWT](docs/modules/jwt.md). The [Model Context Protocol](docs/modules/mcp.md)
 module exposes your functions as tools / resources / prompts to an AI host
 (Claude, an IDE, ...) or calls another MCP server as a client, validated end to
@@ -64,7 +71,7 @@ covered too: [WebDAV](docs/modules/webdav.md) files, strict
 [TOTP](docs/modules/totp.md) two-factor codes, and more.
 
 The interpreter and its built-in libraries ship as **one self-contained static
-binary** - about 18 MB with everything, about 4.5 MB for the embeddable build - with
+binary** - about 20 MB with everything, about 6 MB for the embeddable build - with
 no separate runtime and no dependency tree to resolve. The modules ship as plain
 `.j` source files (installed beside the binary and resolved through the module
 path), readable and editable with no compile step. Third-party **decks**
@@ -153,8 +160,9 @@ installer, and platform-specific notes.
 
 Syntax highlighting for your editor lives in [editors/](editors/): a
 drop-in for Vim / Neovim, a VS Code extension, a Sublime Text syntax, a
-TextMate grammar for other TextMate-based editors, and a highlight.js
-definition for static sites.
+TextMate grammar for other TextMate-based editors, a highlight.js
+definition for static sites, a Chroma lexer (Forgejo, Gitea, Hugo) and a
+Pygments lexer (Sphinx, MkDocs).
 
 AI assistants have no built-in knowledge of Jennifer, so the repo ships
 [JENNIFER.md](JENNIFER.md), a self-contained language reference. Drop it into

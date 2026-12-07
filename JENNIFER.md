@@ -1,24 +1,17 @@
 # JENNIFER.md - the Jennifer language, for coding assistants
 
-Drop this file into a project where you write **Jennifer** (`.j` files) and
-point your AI coding assistant at it ("we code in Jennifer, see JENNIFER.md").
-It is a self-contained language reference for an assistant with no prior
-knowledge of Jennifer. It describes the *language*, not the interpreter's
-internals.
+Drop this file into a project written in **Jennifer** (`.j` files) and point
+your coding assistant at it: a self-contained reference to the *language* for
+an assistant with no prior knowledge of it.
 
-Jennifer is a batteries-included, interpreted language (tree-walking interpreter
-written in Go/TinyGo). Source files use the `.j` extension. Run a program with
-`jennifer run program.j`, start a REPL with `jennifer repl`.
-
-**Full documentation** - guides, the complete library reference, and an
-alphabetical cheatsheet of every builtin - is hosted at
-<https://jennifer-lang.dev/>; with web access, fetch exact function
-signatures there. Source and issues:
-<https://github.com/jennifer-language/jennifer>.
-
-> This file mirrors the authoritative spec. If something here conflicts with the
-> [hosted docs](https://jennifer-lang.dev/), the docs win - tell the
-> maintainer.
+Jennifer is a batteries-included, interpreted language (a tree-walking
+interpreter in Go/TinyGo). `jennifer run program.j` runs a program, `jennifer
+repl` starts a REPL. Guides, the full library reference and a cheatsheet of
+every builtin are at <https://jennifer-lang.dev/> (fetch exact signatures
+there; a library's page is `docs.jennifer-lang.dev/libraries/NAME.html`, a
+module's `/modules/NAME.html`); source and issues at
+<https://github.com/jennifer-language/jennifer>. Where this file and the
+hosted docs disagree, the docs win: tell the maintainer.
 
 > **Keep this file in sync with the installed interpreter - it is your job.**
 > This copy goes stale as the local `jennifer` is upgraded (or the installed
@@ -105,17 +98,15 @@ Where Jennifer differs from Python/JS/Go and an assistant usually guesses wrong:
    the floor-division operator.
 8. **No `++`, `--`, `+=`, or any compound assignment.** Only `$x = EXPR;`.
 9. **Value semantics: assignment and argument passing copy.** `$b = $a;` then
-   mutating `$b` never touches `$a`. Same for lists, maps, structs, bytes. The
-   copy is a semantic guarantee, not always a cost: a compound parameter the
-   function never writes is passed without a copy where that cannot be observed,
-   so read-only struct / list / map parameters (a recursive evaluator's context)
-   are cheap and need no workaround. Two exceptions copy on every call: a
-   nested-collection parameter (`list of list`, `map of K to list`, ...; wrap it
-   in a struct to get the borrow); any compound parameter of a function that can
-   reach a callback builtin (`lists.sortBy`, `map`, `filter`, ...) or a func-value
-   call, when the entry file has a mutable top-level `def` (prefer `lists.sort` on
-   keys, or `def const`). A call into a module costs what a local call does.
-   `jennifer profile --allocs` shows each place a copy still happens.
+   mutating `$b` never touches `$a` (lists, maps, structs, bytes too). The copy
+   is a guarantee, not always a cost: a compound parameter the function never
+   writes is passed without one (a nested collection only when the argument is
+   a variable of the declared type), so read-only parameters are cheap.
+   Exception: when the entry file has a mutable top-level `def`, a function
+   that can reach a callback builtin (`lists.sortBy`, `map`, `filter`, ...,
+   `heap.push`) or a func-value call copies its compound parameters on every
+   call (prefer `lists.sort` on keys, or `def const`). A module call costs what
+   a local call does; `jennifer profile --allocs` shows the copies left.
 10. **Logical operators are words: `and`, `or`, `not`** (not `&&`/`||`/`!`).
     `&` `|` `^` `~` are the *bitwise* operators.
 
@@ -167,12 +158,10 @@ function value), `channel of T` (CSP channel between goroutines).
   no interpolation, every byte to the next `'` literal, so `'\d+\.\d+'` is 8
   chars, `'{"port": 8080}'` literal JSON, and a multi-line block a `'...'`
   spanning newlines. A `'` inside needs cooked: `"it's"`. No `r"..."` prefix.
-  **Default to raw `'...'` for backslashes or braces**: regex (`'\d+\.\d+'`,
-  `'\bword\b'`), Windows paths (`'C:\Users\me'`), JSON / templates (`'{"a":
-  1}'`, `'${VAR}'`), where cooked needs `"\\d+\\.\\d+"`, `"C:\\Users\\me"`,
-  `"\{\"a\": 1\}"`. Cooked only for an escape (`\n`, `\t`, `\uXXXX`), a `'`
-  inside, or `{expr}`. **Typing `\\`, `\{` or `\}`? Switch the literal to raw
-  `'...'`.**
+  **Default to raw `'...'` for backslashes or braces**: regex (`'\d+\.\d+'`),
+  Windows paths (`'C:\Users\me'`), JSON / templates (`'{"a": 1}'`,
+  `'${VAR}'`); cooked only for an escape (`\n`, `\uXXXX`), a `'` inside, or
+  `{expr}`. **Typing `\\`, `\{` or `\}`? Switch to raw `'...'`.**
 - **string interpolation**: each unescaped `{expr}` in a cooked `"..."` is one
   **expression**, evaluated in the current scope and stringified (the
   `convert.toString` form; no `use convert`): `"total: {$sum}, next {$n + 1}, up
@@ -201,11 +190,17 @@ function value), `channel of T` (CSP channel between goroutines).
   payload zeroed. Payload only through `match` (no `$enum.field`). Names any
   case (all-`UPPERCASE` is a constant, so no all-caps types).
 - **func** (first-class function value): a bare function name in expression
-  position **is** the value; name + `(` is a call. `def f as func init greet;`,
+  position **is** the value, a library or module function too
+  (`lists.map($xs, math.sqrt)`, `semver.isValid`); name + `(` is a call.
+  `def f as func init greet;`,
   then call through any function-valued expression: `$f(args)`, `$fns[0](x)`,
   `makeAdder(1)(2)`. Pass and return like any value (`func apply(fn as func, x
   as int) { return $fn($x); }`). Arity and argument types are checked at the
-  call (the `func` type has no signature). Immutable. Zero value (`def f as
+  call. A **signature** is optional: `guard as func(string, int) as bool`
+  refuses a function whose declared types do not fit where it is bound, and
+  checks the arguments and result of each call through that binding (not
+  through a plain `func` copy). A wrong result, here or from a function's own
+  `as T`, throws kind `"result"`. Immutable. Zero value (`def f as
   func;`) is a **null** function: `$f == null` is true, calling it errors. No
   `&NAME` sigil, no anonymous-function / closure literal (yet). Powers the
   higher-order `lists` layer (`map` / `filter` / `reduce` / `find` / `any` /
@@ -333,9 +328,9 @@ try {
 fault). Bad input a library reads (malformed JSON, a corrupt archive, a failed
 decryption, a string `convert` cannot parse, invalid UTF-8 from a file, stdin or
 a child process) has the library's own kind: `"json"`, `"xml"`, `"toml"`,
-`"yaml"`, `"asn1"`, `"encoding"`, `"compress"`, `"archive"`, `"images"`,
+`"yaml"`, `"asn1"`, `"protobuf"`, `"cbor"`, `"msgpack"`, `"encoding"`, `"compress"`, `"archive"`, `"images"`,
 `"crypto"`, `"time"`, `"uuid"`, `"decimal"`, `"convert"`, `"kv"`, `"fs"`,
-`"io"`, `"os"`, `"sql"`, `"serial"`. Generic kinds: `"limit"` (size / count /
+`"io"`, `"os"`, `"sql"`, `"serial"`, `"plugin"`. Generic kinds: `"limit"` (size / count /
 depth cap), `"timeout"`, `"closed"` (a closed socket or handle, or a peer
 closing mid-read; a second `close` is a no-op), `"net"` (always a
 `net.NetError`), `"cancelled"` (message `task cancelled`), `"value"` (invalid
@@ -343,8 +338,7 @@ input value, some modules). Match `kind`, never the message. Runaway recursion
 raises `"limit"` ("call stack too deep"). The depth budget (10000; 400 on
 `jennifer-tiny`, which also throws once calls use 3 MB of its 4 MB stack) counts
 nested blocks and operand evaluations too, so a simple recursion reaches about a
-third of it in calls. A library promising callers a specific kind should expect
-`"limit"` from deep input (a deeply nested document) and translate it. A
+third of it in calls; a library passes `"limit"` from deep input on unchanged. A
 literal, index, field or append write nesting a value past 1000 container
 levels (64 on `jennifer-tiny`; one `N{kids: [...]}` wrap is two) throws
 `"limit"` ("value nests deeper than the N-level limit").
@@ -392,11 +386,19 @@ func greet(name as string) {
     return;                        # bare return -> null; or return EXPR;
 }
 
+func twice(n as int) as int {      # optional declared return type
+    return $n * 2;
+}
+
 greet("ada");
 ```
 
 - Bare parameter names (`name as string`), referenced inside as `$name`.
-- No return type is declared; the caller's `def x as T init f();` checks it.
+- **Return type** is optional: `func f(...) as T { ... }`. Every `return`
+  (and falling off the end, which returns `null`) is checked like a `def`:
+  the error names the function, both types and the `return`. `as null`
+  declares a function that returns nothing: a `return EXPR;` in it is a
+  parse error. Untyped, the caller's `def x as T init f();` checks the value.
 - Functions are **top-level only** (not nested). Recursion works.
 - Bodies see globals; a **parameter** may shadow one (a `def` may not). No
   function may share a name with a builtin of an imported library.
@@ -411,8 +413,8 @@ $xs[0] = 9;        # write
 $xs[] = 4;         # append (write-only; lists and bytes only)
 $box.items[] = 5;  # append through a chain: a struct field ...
 $grid[0][] = 6;    # ... or a nested list - in place, like the bare form
-# Never `$box.items = lists.push($box.items, v)` in a loop: that copies the whole
-# list every pass (O(n^2)). See the accumulator note under "Prefer $xs[]".
+# `$box.items = lists.push($box.items, v)` appends in place too ("In-place
+# updates" below); `$other = lists.push($box.items, v)` copies the list.
 
 def m as map of string to int init {"a": 1};
 $m["a"];           # read (missing key is an error - test with maps.has)
@@ -433,37 +435,23 @@ or `string` (rune-indexed); open ends `$xs[a..]`, `$xs[..b]`, `$xs[..]`; strict
 bounds (`0 <= a <= b <= len`). **Read-only**: `$xs[a..b] = ...` is a parse
 error.
 
-**Prefer `$xs[]` over `lists.push` in loops.** `$xs[] = item;` (lists, bytes)
-appends in place (amortized O(N) for N items); `$xs = lists.push($xs, item)`
-copies the whole list each pass (O(N^2)). `lists.push` only when you want a
-fresh list and keep the original.
+**In-place updates.** `$xs[] = item;` (lists, bytes) appends in place
+(amortized O(N) for N items). So does the update shape `$v = f(..., $v, ...)`
+for `lists.push`, `binary.concat`, `binary.setInt` / `setUint` / `setFloat` and
+`maps.delete` (also `$s.a = f(..., $s.a, ...)` through fields): `$v` named once
+on the right, a function local or a top-level variable assigned at top level,
+not a `for` variable. Otherwise the argument is copied, O(N) per call.
 
 **Thread a growing accumulator through a call only as `$acc = f($acc, ...)` in a
-function.** A `list` / `bytes` / struct argument is deep-copied on a call, so
-passing a growing accumulator into a helper each iteration is O(N^2) (tell:
-smaller batches run slower). Exception: inside a function, outside a `try`,
-`$acc = addTo($acc, v);` on a local or parameter moves the value in and back
-without a copy: O(1). Top-level code (globals), a global, a `try`, or another
-target copies. Simplest: keep the accumulator in the caller and append with
-`$xs[]`:
-
-```jennifer
-# O(1) per call when called as `$acc = addTo($acc, v);` inside a function;
-# O(N) per call (so O(N^2) in a loop) from top-level code or inside a `try`
-func addTo(acc as list of int, v as int) {
-    $acc[] = $v;
-    return $acc;
-}
-# still quadratic anywhere: a local copy of the parameter copies every element
-#     def out as list of int init $acc;
-# always linear: the helper returns just the piece; the caller owns the accumulator
-for (def v in $items) { $results[] = compute($v); }
-```
-
-`jennifer profile --allocs` ranks the lines making such copies by bytes copied
-(with the type). `jennifer lint` flags both accumulator shapes (`L205`): a
-parameter mutated and returned, and a parameter copied into a local grown with
-`[] =` and returned.
+function.** A `list` / `bytes` / struct argument is copied on a call, so passing
+a growing accumulator to a helper each iteration is O(N^2) (tell: smaller
+batches run slower). Inside a function, outside a `try`, `$acc = addTo($acc,
+v);` on a local or parameter moves the value in and back: O(1) (so does `def out
+init $acc;` on `$acc`'s last use); at top level, on a global or in a `try` it
+copies. Simplest: the helper returns just the piece and the caller appends,
+`$results[] = compute($v);`. `jennifer profile --allocs` ranks the lines that
+copy; `jennifer lint` L205 flags a parameter mutated and returned, or copied
+into a local grown with `[] =` and returned.
 
 `len(EXPR)` is a language built-in: runes of a string, elements of a list,
 entries of a map, bytes of bytes.
@@ -479,27 +467,23 @@ def result as int init task.wait($t);   # also poll / discard / waitAll / waitAn
 `spawn { ... }` runs concurrently and evaluates to a `task of T`. It deep-copies
 what it reads of its enclosing scope at launch: no shared-memory data races.
 
-**Cancellation + timeouts.** `task.cancel($t)` requests cooperative
-cancellation: the body gets a catchable "task cancelled" at its next loop
-checkpoint; `time.sleep`, `channel.send` / `recv` / `select`, the `task` waits
-and socket reads (TCP, UDP) wake and raise it too (module code included). A task
-blocked in another system call (`net.accept`, `term.readByte`) sees it only when
-the call returns: close its socket from another task (the call throws
-`Error{kind: "closed"}`), or `task.discard` it. Catch it in the body for a clean
-partial result; `task.cancel` + `task.discard` is stop-and-forget. A program
-running to its end waits for every undiscarded task; one ending by `exit` or an
-uncaught error does not. `task.cancelled()` polls without raising.
-`task.waitTimeout($t, ms)` / `waitAnyTimeout($ts, ms)` / `waitAllTimeout($ts,
-ms)` throw a catchable `Error{kind: "timeout"}` and leave the tasks running;
-`ms` `0` polls, negative or oversized throws.
+**Cancellation + timeouts.** `task.cancel($t)` is cooperative: the body gets a
+catchable "task cancelled" at its next loop checkpoint, and `time.sleep`,
+`channel` operations, `task` waits and socket reads wake with it (module code
+too). Another blocking call (`net.accept`, `term.readByte`) sees it only when
+it returns: close its socket from another task (`"closed"`) or `task.discard`
+it (`cancel` + `discard` = stop and forget). `task.cancelled()` polls. A
+program running to its end waits for every undiscarded task (not on `exit` or
+an uncaught error). `task.waitTimeout($t, ms)` / `waitAnyTimeout` /
+`waitAllTimeout` throw `"timeout"` and leave the tasks running (`0` polls,
+negative or oversized throws).
 
-**Allocation budget.** `task.setAllocBudget(bytes)` makes the calling task count
-its allocations (copies at every level, appends, growing writes, string `+` and
-interpolation, literals, estimated builtin results; cumulative); past `bytes`
-the next one throws a catchable `Error{kind: "limit"}` in that task only.
-Spawned tasks share the budget; a second call changes the limit, keeps the
-count; `math.MAX_INT` lifts it; 0 / negative throws. `task.allocatedBytes()` reads
-the count. Off unless set.
+**Allocation budget.** `task.setAllocBudget(bytes)` (off unless set) counts the
+calling task's allocations (copies, appends, string building, literals,
+builtin results; cumulative, shared with the tasks it spawns); past `bytes` the
+next one throws `"limit"` in that task. A second call changes the limit and
+keeps the count; `math.MAX_INT` lifts it; 0 / negative throws;
+`task.allocatedBytes()` reads the count.
 
 **Channels.** `channel of T` streams values between goroutines.
 `channel.make(capacity)` (0 = unbuffered), `send` (deep-copies the value in),
@@ -508,7 +492,7 @@ the count. Off unless set.
 process(channel.recv($ch)); } catch (e) { if ($e.kind != "closed") { throw $e; }
 $open = false; } }`), `close`, `select([...])` (fan-in: next value from any open
 channel), `recvTimeout(ch, ms)` (kind `"timeout"`, nothing taken),
-`selectTimeout(chs, ms)`, `len` / `capacity`. A shared handle; the values
+`selectTimeout(chs, ms)`, `size` / `capacity`. A shared handle; the values
 through it are copied. `channel` is a contextual keyword (a type only in
 `channel of T`).
 
@@ -545,45 +529,33 @@ import "./util.j" as u; # load util.j as a module, addressed u.fn(...) / u.CONST
   may not expose a private struct. `export` outside a module (a `run` script) is
   a parse error. A co-located `MODULE_test.j` white-box overlay runs under
   `jennifer test`.
-- **Requirement header**: typed comment pragmas in a file's header block,
-  checked at read time (program, module, each `include`d file): `#
-  pragma-jennifer-version: >=0.25.0` (interpreter floor, optionally capped
-  `>=0.25.0 <0.26.0`; no other forms, no `-rc` / `+build` on a bound; a `-dev`
-  build passes every floor, fails every cap; one per file) and `#
-  pragma-jennifer-capability: net` (`net`, `exec` or `sql`, none on
-  `jennifer-tiny`; several accumulate). Mismatch aborts; a malformed directive
-  is a hard error. At runtime: `meta.hasCapability("net")` /
-  `meta.CAPABILITIES`.
+- **Requirement header**: comment pragmas in a file's header block, checked at
+  read time (program, each module and `include`d file).
+  `# pragma-jennifer-version: >=0.25.0` is a floor, optionally capped
+  (`>=0.25.0 <0.26.0`), one per file, no `-rc` / `+build` on a bound; a `-dev`
+  build passes every floor and fails every cap.
+  `# pragma-jennifer-capability: net` (`net` `exec` `sql`, none on
+  `jennifer-tiny`) accumulates. A mismatch or malformed directive aborts. At
+  runtime: `meta.hasCapability("net")` / `meta.CAPABILITIES`.
 
 ### Decks (packages)
 
-A **deck** is a third-party package with a scoped name: `@deckyard/NAME`
-(community, curated), `@skiffyard/NAME` (community, smaller),
-`@<user>/NAME`; versions and manuals in the registry
-<https://registry.jennifer-lang.dev/> (`/browse`, `/deck/<scope>/<deck>`). Bare names (`import "http.j";`) are the bundled modules
-below, never decks.
+A **deck** is a third-party package: `@deckyard/NAME` (community, curated),
+`@skiffyard/NAME` (community, smaller), `@<user>/NAME`; versions and manuals at
+<https://registry.jennifer-lang.dev/>. Bare names (`import "http.j";`) are the
+bundled modules below, never decks. `jvc` (<https://jvc.jennifer-lang.dev/>)
+keeps the requirements in the project's `deck.toml` (`[decks]` with
+`"@deckyard/slack" = "^0.2.0"`, `[engines]` with `jennifer = ">=0.25.0"`):
 
 ```sh
 jvc add "@deckyard/slack" "^0.2.0"   # record the requirement in deck.toml
 jvc install                          # resolve, vendor into ./vendor/, pin camcorder.lock
-jvc update                           # move to the newest versions the ranges allow
-```
-
-`jvc` (<https://jvc.jennifer-lang.dev/>) keeps the requirements in the project's
-`deck.toml`, next to the interpreter range (`>=X.Y.Z`, or `>=X.Y.Z <A.B.C` once
-a later release breaks the deck):
-
-```toml
-[engines]
-jennifer = ">=0.25.0"
-
-[decks]
-"@deckyard/slack" = "^0.2.0"
+jvc update                           # the newest versions the ranges allow
 ```
 
 ```jennifer
-import "@deckyard/slack/" as slack;           # the deck's entry module (slack.j)
-import "@deckyard/forensicgenetics/lineage.j" as lineage;  # another module in it
+import "@deckyard/slack/" as slack;                       # the entry module (slack.j)
+import "@deckyard/forensicgenetics/lineage.j" as lineage; # another module in it
 ```
 
 - A trailing `/` imports the deck's entry module `<deck>.j`; the default alias
@@ -600,14 +572,14 @@ import "@deckyard/forensicgenetics/lineage.j" as lineage;  # another module in i
 Call as `LIB.name(...)` after `use LIB;`. Argument order everywhere (your own
 modules too): handle, algorithm / format / codec name, subject, other
 parameters, optional last. **`[full]`** = library (or part) needing the default
-`jennifer` binary; `jennifer-tiny` stubs it. Reads returning outside data as
-`string` (`io` / `fs` text reads, `os.run` / `wait` output) throw on invalid
-UTF-8, naming the byte offset; read `bytes` for binary data (`os.runBytes` /
-`waitBytes`); `httpd` answers such a path / query / header 400. Notation:
-`f(a)->T`; caps and timeouts `0=default`, `MAX_INT` (= `math.MAX_INT`) none,
-`<0 throws`. **Deprecated** names (libraries and modules) still work in 0.28.0,
-are removed in 0.29.0 and are not listed; `jennifer lint` (L301) names the
-replacement at each call.
+`jennifer` binary; `jennifer-tiny` stubs it. Outside data read as `string`
+(`io` / `fs` text reads, `os.run` / `wait` output) throws on invalid UTF-8,
+naming the byte offset; read `bytes` for binary data; `httpd` answers such a
+request 400. Notation: `f(a)->T`; caps and timeouts `0=default`, `MAX_INT` (=
+`math.MAX_INT`) none, `<0 throws`. An `xWith` takes one options struct, last;
+a parser's fixed safety bounds (size, depth, nodes) throw `"limit"`.
+**Deprecated** names are not listed; `jennifer lint` names the replacement at a
+call of a deprecated (L301) or removed (L302) name.
 
 - **`io`** - `printf` (stdout)/`eprintf` (stderr)/`sprintf` (to string); verbs
   `%d %f %s %t %v %a`, modifiers `%verb|key=value` (`pad`, `align`, `base`,
@@ -621,7 +593,7 @@ replacement at each call.
   `typeOf`, `objectType`, `fromCodepoint toCodepoint`. `toInt(s, radix)`: bare
   digits, base 2/8/10/16 (strip `0x`); inverse `io.sprintf("%d|base=16", n)`.
   Text->bytes: `encoding.encode("utf-8", s)`; float->int: `math.trunc round
-  floor ceil`.
+  floor ceil` (`toInt` takes only an integral float).
 - **`math`** - `abs min max sqrt pow floor ceil round trunc sign cbrt hypot`;
   `sin cos tan asin acos atan atan2 sinh cosh tanh asinh acosh atanh` (radians);
   `exp expm1 ln log10 log2 log1p log`(x, base); `factorial comb perm gcd lcm`;
@@ -630,8 +602,9 @@ replacement at each call.
   trunc` -> int; undefined results throw (no NaN).
 - **`decimal`** - exact base-10 in opaque `decimal.Decimal`; operands Decimal,
   `int` or decimal string (`"12.34"`), never float (`from(f)` converts). `add
-  sub mul sum`/`pow(d, n)`; `div(a, b)` exact or throws, `div(a, b, scale[,
-  mode])` rounds; `round(d, scale[, mode])`; modes `"half-even"` (default)
+  sub mul sum`/`pow(d, n)`; `div(a, b)` exact or throws, `divRound(a, b,
+  scale)`/`divRoundWith(a, b, scale, RoundOptions{mode})` round; `round(d,
+  scale)`/`roundWith(d, scale, RoundOptions{mode})`; modes `"half-even"` (default)
   `"half-up"` `"half-down"` `"up"` `"down"` `"ceiling"` `"floor"`. `==` numeric
   (`1.0 == 1.00`), `%v` keeps scale; order via `compare(a, b)` (`<` throws);
   `sign scale isInteger normalize neg abs`; `toInt` (exact only)/`toFloat`;
@@ -667,13 +640,19 @@ replacement at each call.
   lastIndexOf count trim trimLeft trimRight trimPrefix trimSuffix replace
   replicate split chars join`, `trimSet trimLeftSet`/`trimRightSet(s, cutset)`
   (any rune of `cutset`); rune-indexed (`indexOf(s, sub[, from])`); empty `sub
-  sep old` throws. `fold` strips Latin diacritics, keeps case: compare
+  sep old` throws. `graphemes(s)`: user-perceived characters (UAX #29, "e" +
+  U+0301 or a flag is one). `fold` strips Latin diacritics, keeps case: compare
   `lower(fold(a)) == lower(fold(b))`.
 - **`lists`** - `push first last reverse sort contains indexOf mismatch concat
-  replicate shuffle`, `range(a, b, step)` (stepped/counting down; consecutive
+  replicate shuffle unique`, `range(a, b, step)` (stepped/counting down; consecutive
   ints: `a..b`); higher-order `map filter reduce find any all sortBy sortWith`
   (take `func` values; `sortWith` `cmp(a, b)` int, <0 puts `a` first).
   Non-mutating. `mismatch(a, b[, from])`: first differing index or `-1`.
+- **`heap`** - priority queue as a value: `new(keyFn) -> heap.Heap`,
+  `newWith(keyFn, heap.Options{order: "max"})`, `$h = push($h, x)`, `peek`,
+  `$h = pop($h)` (smallest key first, largest with `"max"`; equal keys in
+  push order), `size`. Keys: int/float, string or bool, one kind per heap.
+  Persistent (copies are free). Empty `peek`/`pop` throws.
 - **`binary`** - bulk `bytes` ops (`bytes` is a keyword): `make(n[, fill])` (`n`
   <= 256 MiB, 32 MiB tiny; the only sized buffer), `concat`, `join(parts[,
   sep])`, `indexOf(haystack, needle[, from[, limit]])` (byte offsets; `limit`
@@ -687,8 +666,9 @@ replacement at each call.
   size's range (`fromUint(.., 256, 1)`, beyond float32) throws, never
   truncates; float32 rounds to nearest. `concat` in a loop is O(n^2): append
   `$out[] = byte` or `join` a `list of bytes`.
-- **`maps`** - `keys values has delete merge`, `without(m, keys)` (one copy).
-  `has` before reading a maybe-missing key.
+- **`maps`** - `keys values has delete merge`, `without(m, keys)` (one copy),
+  `intersect(a, b)` (a's entries with a key in b). `has` before reading a
+  maybe-missing key. A set is a `map of K to bool`.
 - **`os`** - `getEnv setEnv unsetEnv hasEnv` (true for `""`), `getEnvBytes`,
   `argsBytes()` (`getEnv ARGS` throw `"os"` on non-UTF-8; flags: `args` module),
   `isTerminal`, `cwd homeDir tempDir`. Blocking `run(argv[, stdin]) ->
@@ -723,6 +703,24 @@ replacement at each call.
   isNull`); build `integer enumerated boolean null octetString utf8String
   printableString ia5String oid sequence set`, `tagged` (explicit)/`retag`
   (implicit), then `encode(v)`.
+- **`protobuf`** - wire format, no schema: `decode(b) -> list of Field{number,
+  wire, value, data}` (one level, wire order; `wire` `"varint" "fixed64"
+  "bytes" "fixed32"`; nested: `decode($f.data)`), `decodeWith(b, DecodeOptions{maxFields})` (lower only), `encode(fields)`, `find`/
+  `first(fields, n)`. Read `asSint` (zigzag/sfixed) `asUint64` (>= 2^63 throws)
+  `asBool asFloat asDouble asString`, `asPacked(kind, f) -> list` (`"int32"
+  "sint64" "double" "bool"`/...); build `varintField sintField fixed32Field
+  fixed64Field floatField doubleField boolField stringField bytesField
+  messageField packedField(kind, n, values)`. Framing: `varintBytes`,
+  `readVarint(b, off) -> VarintRead{value, next}`, `delimited`,
+  `readDelimited -> DelimitedRead{data, next}`. Groups refused; errors
+  `ProtobufError{kind, message, offset}`.
+- **`cbor`** - RFC 8949, the `json` API on `cbor.Value` (`decode(bytes)`,
+  `encode -> bytes`: sorted keys, shortest floats) plus `asBytes`, tags 0/1 as
+  datetime, int map keys (`"/-1"`, `keyKinds`, `setIntKey(v, ptr, k, val)`,
+  int keys of a Jennifer map). Other tags, `undefined`, duplicate keys, ints
+  past int64: `CborError{kind, message, offset}`.
+- **`msgpack`** - the same on `msgpack.Value`: smallest formats, map order
+  kept, timestamp ext -> datetime, other ext types refused; `MsgpackError`.
 - **`toml`** - TOML 1.0, the `json` API name for name, plus `asDatetime` (offset
   date-time only) and `asLocal -> toml.Local{year, month, day, hour, minute,
   second, nanosecond}` (`typeOf` `"local-datetime" "local-date" "local-time"`).
@@ -734,7 +732,9 @@ replacement at each call.
   prefix map as 3rd path argument (`xml.findAll($r, "k:Document", {"k":
   KML_URI})`), fragments via `decodeWith($frag, DecodeOptions{namespaces: {"p":
   URI}})`; build `elementNS setAttrNS`. C0 controls but tab/LF/CR, U+FFFE,
-  U+FFFF: error.
+  U+FFFF: error. Streaming: `reader(string|bytes)`/`readerWith(src,
+  DecodeOptions)`, `next nextElement(r, step[, ns])`, optional `close` ->
+  `xml.Event{kind tag text depth node}`; copies share the cursor.
 - **`yaml`** - YAML 1.2, the `json` API name for name (`decode` one document,
   `decodeAll`; `encode` flow, `encodePretty` block), plus `asDatetime isDatetime
   isNull asBytes` (`!!binary`). Anchors, aliases, `<<` merges resolve. YAML 1.1
@@ -745,22 +745,23 @@ replacement at each call.
   `formatNumber(locale, value, digits)` (int/float/`decimal.Decimal`, 0-20
   digits, half-even): CLDR separators and grouping (`de` `1.234,5`). Locale
   tags: `_` = `-`, any case; `setLocale` needs a catalog for the tag or its
-  language; misuse throws `"runtime"`. Details:
-  https://docs.jennifer-lang.dev/libraries/intl.html
+  language; misuse throws `"runtime"`.
 - **`httpd`** `[full]` - HTTP/1.1 server engine, a pull loop: `listen(addr) ->
   Server`/`listenWith(addr, Options{maxBodyBytes, maxInFlight,
   respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing,
-  followSymlinks, etag, certPem, keyPem})`(`certPem` + `keyPem`: TLS + HTTP/2);
+  followSymlinks, etag, certPem, keyPem, minVersion, keyExchange})`(`certPem` +
+  `keyPem`: TLS + HTTP/2, 1.2 suites AEAD only; `minVersion` `"1.2"`/`"1.3"`,
+  `keyExchange` `"default"`/`"hybrid"` (ML-KEM hybrids only, TLS 1.3)/
+  `"classical"`, `""` = default, other values `"runtime"`);
   `maxInFlight x maxBodyBytes` must fit `setMaxBufferBudget(bytes)`/
   `setMaxBufferBudgetFromRAM(fraction)`. Loop `accept($srv) -> Request`,
-  `respond($req, status, body)`; `method path query rawQuery header body
+  `respond($req, status, body)`; `method path query rawQuery header host body
   remoteAddr`, `setHeader`, `serveFile serveDir`, `etag($req, tag)` (true = 304
   sent, stop), `isOpen timedOut`, `setRequestValue requestValue`, `shutdown`.
   Paths never hold `.`/`..`; path/query/headers are UTF-8 (else 400);
   `serveDir` hides dotfiles but `.well-known/`, 404s a symlink out of `root`
   (`followSymlinks`). `spawn` several accept loops for a pool. After `shutdown`
-  and on a finished request, calls throw `"closed"`. Details:
-  https://docs.jennifer-lang.dev/libraries/httpd.html
+  and on a finished request, calls throw `"closed"`.
 - **`term`** `[full]` - `makeRaw(stream) -> State`/`restore(state)`,
   `size(stream) -> Size{rows, cols}` (throws off a terminal), `readByte()`/
   `readByteTimeout(ms)` (`0` polls; `"closed"` at end of input, `"timeout"`).
@@ -790,15 +791,16 @@ replacement at each call.
   argument spreads). Closed handle or ended Tx: `"closed"`; `close closeStmt
   closeRows`, `rollback` of an ended Tx: no-ops (defer-safe); second `commit`
   throws. Errors `"sql"` (always `SqlError{kind, message, code, sqlState}`),
-  `"timeout"`, `"net"`. Details:
-  https://docs.jennifer-lang.dev/libraries/sql.html
+  `"timeout"`, `"net"`.
 - **`time`** - `Time Duration Zone`. `now`; `unix unixMilliseconds unixNanos`,
   `fromUnix fromUnixMilliseconds fromUnixNanos`; `year month day hour minute
   second nanosecond weekday`; durations `fromSeconds fromMilliseconds
   fromMinutes fromHours`, `seconds milliseconds minutes hours` (not `toMillis`);
   `add sub before after equal`; `zone inZone local utc`; `sleep` (`0` returns,
   <0 throws); strftime `format parse` (`%d|pad=0` unpadded); `iso fromIso`;
-  `UTC`, `PROGRAM_START`. Fixed-offset zones only (no IANA/DST).
+  `UTC`, `PROGRAM_START`. IANA names with DST: `inZone($t, "Europe/Vienna")`,
+  `parseIn(s, layout, name)` (gap: offset before it; overlap: earlier
+  instant), `hasZone`. A `Time` keeps the offset, not the zone.
 - **`fs`** - whole file `readString readBytes` (>256 MiB, tiny 32 MiB: error,
   use a handle), `writeString writeBytes`, `appendString`/`appendBytes(path,
   content)` (creates), `writeNew(path, content)` (fails if it exists: the lock
@@ -816,19 +818,22 @@ replacement at each call.
 - **`net`** `[full]` - TCP `connect(addr)`/`connectWith(addr,
   ConnectOptions{timeoutMs, tls, tlsOptions})`/`listen accept
   readBytes` (empty once the peer closed)/`writeBytes readAll readN` (>256 MiB
-  per call: `"limit"`, also `recvFrom`). `timeoutMs` (0=30 s) bounds connect +
+  per call: `"limit"`, also `recvFrom`; `readAllWith(conn,
+  ReadOptions{maxBytes})`, `math.MAX_INT` none). `timeoutMs` (0=30 s) bounds connect +
   handshake or a lookup, never later reads; for streams `setReadDeadline
   setWriteDeadline` (ms, whole exchange) and `setIdleTimeout` (a stall), `0`
   clears. Errors `"timeout"`, `"closed"`, `"net"` = `NetError{kind, message, op,
   reason, sent, replied}` (reason `refused reset unreachable dns tls closed
   other`); bad address `"runtime"`. `abort(conn)` resets. TLS `connectTLS(addr[,
   TLSOptions])`/`startTLS(conn[, TLSOptions])`/`startTLSWith(conn,
-  ConnectOptions)` (`TLSOptions{skipVerify, caCert}`); UDP `listenUDP sendTo`/
+  ConnectOptions)` (`TLSOptions{skipVerify, caCert, minVersion, keyExchange}`,
+  the last two as in `httpd.Options`); UDP `listenUDP sendTo`/
   `recvFrom -> Datagram{data, peer, truncated}`/`setBroadcast bindToDevice`;
   DNS `lookup reverseLookup lookupWith reverseLookupWith` (`LookupOptions{
-  timeoutMs, dnsServers}`; `dnsServers` `"ip"`/`"ip:port"`: only those); `close address`. Resolver: `$JENNIFER_RESOLV_CONF`/
-  `$JENNIFER_HOSTS`, else `<PREFIX>/etc`, `/etc`. Details:
-  https://docs.jennifer-lang.dev/libraries/net.html
+  timeoutMs, dnsServers}`; `dnsServers` `"ip"`/`"ip:port"`: only those); `close address`. `unix:path`/`unix:@abs`
+  streams, `unixgram:` on the UDP calls; `peerCred`; `Fd`: `fdOf writeWithFds
+  readWithFds fdToFile fdToConn fdToListener inheritedFd` (`close` takes a `Fd`). Resolver: `$JENNIFER_RESOLV_CONF`/
+  `$JENNIFER_HOSTS`, else `<PREFIX>/etc`, `/etc`.
 - **`regex`** - RE2: `matches find findAll replace split escape`; `Match{text,
   start, end, groups, groupsNamed}` (rune indices, `start == -1` = no match).
   Patterns cached.
@@ -845,35 +850,45 @@ replacement at each call.
   `bytes`). `encrypt(algo, plaintext, key, nonce, aad)`/`decrypt` (`"aes-gcm"
   "chacha20-poly1305"` nonce 12, `"xchacha20-poly1305"` 24; never reuse; tag
   appended); `blockEncrypt(algo, data, key, iv)`/`blockDecrypt`
-  (`"aes-ecb-nopad"`/`-pkcs7`, `"aes-cbc-*"`, `"aes-ctr"`, `"aes-cfb"`; no
+  (`"aes-ecb-nopad"`/`-pkcs7`, `"aes-cbc-*"`, `"aes-ctr"`, `"aes-cfb"`, `"rc4"`; no
   MAC, interop only); `sign(algo, msg, priv)`/`verify(algo, msg, sig, pub)`
-  (`"ed25519"`, `"rsa-pkcs1-sha256"`.., `"rsa-pss-sha256"`.., `"ecdsa-sha256"`..
-  JOSE R||S); `keypair(algo) -> Keypair{public, private}`/`publicKey(algo,
-  priv)` (`"ed25519" "x25519" "mlkem768"` raw bytes, `"rsa2048"`../`"p256"`..
-  PEM); `agree("x25519", priv, peerPub)`; `encapsulate("mlkem768", pub)`/
-  `decapsulate`; `wrap(algo, plaintext, pub)`/`unwrap` (`"rsa-oaep-sha256"`/
-  `-sha1`, `"nacl-sealedbox"`); `jwkPublic`/`jwkToPem -> bytes`/`csr`.
-  `[full]`: RSA, ECDSA, ML-KEM, JWK, CSR. Details (all algorithm names):
-  https://docs.jennifer-lang.dev/libraries/crypto.html
-- **`compress`** - `pack unpack` for `"gzip" "zlib" "deflate"` (level `"fast"
-  "default" "best"`), streaming `compress.Stream` (as `hash`). `unpack(algo, b)`
-  output cap 256 MiB (`"limit"`); `unpackWith(algo, b,
-  UnpackOptions{maxBytes})`. zlib/deflate refuse trailing bytes; gzip reads
-  every member.
+  (`"ed25519"`, `"mldsa44" "mldsa65" "mldsa87"`, `"rsa-pkcs1-sha256"`..,
+  `"rsa-pss-sha256"`.., `"ecdsa-sha256"`.. JOSE R||S); `keypair(algo) ->
+  Keypair{public, private}`/`publicKey(algo, priv)` (`"ed25519" "x25519"
+  "mlkem768" "mlkem1024" "mlkem768x25519" "mlkem1024p384" "mlkem768p256"
+  "mldsa44"`.. raw bytes,
+  `"rsa2048"`../`"p256"`.. PEM); `agree("x25519", priv, peerPub)`;
+  `encapsulate("mlkem768"|"mlkem1024", pub)`/`decapsulate`; `wrap(algo,
+  plaintext, pub)`/`unwrap` (`"rsa-oaep-sha256"`/`-sha1`, `"nacl-sealedbox"`,
+  `"hpke-mlkem768x25519"`, `"hpke-mlkem1024p384"`, `"hpke-mlkem768p256"`
+  post-quantum hybrids); `privateKeyPem`/`publicKeyPem(algo, key)` and
+  `privateKeyFromPem`/`publicKeyFromPem(algo, pem)` (`"ed25519" "x25519"
+  "mldsa44"`..: PKCS#8 / PKIX); `jwkPublic`/`jwkToPem -> bytes`/`csr` (RSA,
+  EC, Ed25519, ML-DSA PEM). `[full]`: RSA, ECDSA, ML-KEM, HPKE, ML-DSA, JWK,
+  CSR, PEM.
+- **`compress`** - `pack unpack` for `"gzip" "zlib" "deflate"` (`packWith` /
+  `streamWith` take `PackOptions{level}`: `"fast" "default" "best"`) and
+  `"lzw"` (PDF / TIFF, early change), streaming
+  `compress.Stream` (as `hash`; not lzw). `unpack(algo, b)` output cap 256 MiB
+  (`"limit"`); `unpackWith(algo, b, UnpackOptions{maxBytes, lateChange})`.
+  zlib/deflate/lzw refuse trailing bytes; gzip reads every member.
 - **`images`** - opaque immutable 8-bit RGBA `images.Image`. `decode(bytes)`/
   `decodeWith(bytes, DecodeOptions{maxPixels})` (PNG/JPEG/GIF; 64 Mpx, tiny 8
   Mpx; `"limit"`), `info(bytes) -> Info{format, width, height}`, `encode("png" |
-  "jpeg" | "gif", img[, quality])`; `create(w, h[, color])`/`fromPixels(w, h,
+  "jpeg" | "gif", img)`/`encodeWith(..., EncodeOptions{quality})`; `create(w,
+  h[, color])`/`fromPixels(w, h,
   rgba)`; `width height`/`pixel(img, x, y) -> Color{r, g, b, a}`/
   `pixels(img)` (RGBA)/`colorPixels` (RGB)/`alphaPixels`; `rgb`/
   `hex("#rrggbb[aa]")` (`Color{}` omitted `a` is 0); `crop`/`resize(img, w,
-  h[, "catmullrom" | "bilinear" | "nearest"])` (0 keeps aspect)/`fit rotate flip
+  h)` (0 keeps aspect)/`fit`, `resizeWith`/`fitWith(..., ResizeOptions{filter:
+  "catmullrom" | "bilinear" | "nearest"})`/`rotate flip
   grayscale threshold dither fill`/`draw(dst, src, x, y)`. No `setPixel`: edit
   `pixels`, `fromPixels`.
 - **`archive`** - tar/zip/tar.gz over `bytes`: `pack unpack` of `list of
-  Entry{name, data, mode, mtime}`. `unpack` refuses absolute names, `..`,
-  special files (`unpackWith(format, b, UnpackOptions{skipSpecial: true})` skips
-  them).
+  Entry{name, data, mode, mtime, stored}` (`stored`: a zip member written
+  uncompressed, no extra field: ODF / EPUB `mimetype` first). `unpack`
+  refuses absolute names, `..`, special files (`unpackWith(format, b,
+  UnpackOptions{skipSpecial: true})` skips them).
 - **`encoding`** - `isAscii lenBytes lenRunes`; `toText fromText` with `hex
   base32 base64 base64-url ascii85 z85 quoted-printable uri-percent
   uri-form`(decode canonical only: no line breaks, exact padding, `=XX`; hex
@@ -887,6 +902,10 @@ replacement at each call.
 - **`meta`** - `VERSION BUILD SYSMODDIR CAPABILITIES`, `hasCapability(name)`
   (`"net" "exec" "sql"`); `call(name, args...)`/`defined(name)`, `callMain
   definedMain` (in the entry program: a module calls its host's handlers).
+- **`plugin`** - `load(path) -> Module{name, path}`: a `.j` module picked at run
+  time, resolved like an `import` there, run once (`"plugin"` if it cannot
+  load); `call(m, name, args...)`, `function(m, name) -> func`, `constant has
+  exports`.
 - **`testing`** - `run(name)` (catches `exit`),
   `assertEqual`/.../`assertThrows`/`assertThrowsArgs(name, args, kind)` (kind
   `"assertion"`), `results reset`, `report` (`text tap junit`). `jennifer test`
@@ -899,7 +918,6 @@ replacement at each call.
   `incr` atomic), the shared mutable state a `.j` module cannot hold. `"kv"`:
   malformed file, or another writer changed it (nothing written; reopen);
   `<path>.lock` held >15 s: `"timeout"`; misuse (negative `ttl`): `"runtime"`.
-  Details: https://docs.jennifer-lang.dev/libraries/kv.html
 
 ## Module library (Jennifer-coded, brought in with `import`)
 
@@ -943,10 +961,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   prefetchCount)` before `consume`, blocking `receiveDelivery`; `ack nack`;
   `confirmSelect waitConfirm` (once per publish); `close`. `AmqpError`
   scope/`replyCode`: `"connection"` 403 bad credentials, `"return"` 312
-  unroutable mandatory. `Options.security`: no `Starttls`. Details:
-  https://docs.jennifer-lang.dev/modules/amqp.html
+  unroutable mandatory. `Options.security`: no `Starttls`.
 - **`ansi`** - string wrappers: `color(s, name)`/`bgColor`/`style(s, name)`
-  (bold/dim/italic/underline/reverse)/`color256 bgColor256`/`rgbToColor256(r,
+  (bold/dim/italic/underline/reverse/strike)/`color256 bgColor256`/`rgbToColor256(r,
   g, b)`/`rgb strip`, shortcuts (`ansi.red(s)`, `ansi.bold(s)`); nest. Off
   unless a TTY; `NO_COLOR FORCE_COLOR`.
 - **`args`** - CLI parser over `os.ARGS`: `parser(prog, help) -> Parser`, then
@@ -961,7 +978,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `"qr"` (`opts.ecLevel` L/M/Q/H), `"datamatrix"`, `"code128" "code93" "ean13"
   "ean8" "upca" "upce" "itf" "code39" "gs1-128"`. `svg(sym, opts)`/`png(sym,
   opts) -> bytes`/`terminal(sym)` (2D)/`matrix(sym) -> list of list of bool`;
-  `defaults()` -> `Options` (`ecLevel`, scale, colours, ...).
+  `defaults()` -> `Options` (`ecLevel`, scale, colours, `maxPixels` 0 =
+  `MAX_PIXELS` 64 Mpx PNG cap, `math.MAX_INT` none; past it `"limit"`, ...).
 - **`bloom`** - Bloom filter of strings: `new(size, hashes)`/`optimal(n,
   fpr)`, `add addAll`, `mightContain(f, item)` (no false negatives), `serialize
   deserialize`, `union merge` (same shape).
@@ -969,13 +987,16 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   t)`, `next(schedule, after) -> time.Time`. Five fields, `*` `,` `-` `/n`,
   month/day names, `@daily @hourly`/... Run your own `spawn` + `time.sleep`
   loop.
-- **`csv`** - RFC 4180, strict: `parse(s)`/`format(rows)` (CRLF), `parseWith
-  formatWith` (one-char delimiter), `toRecords fromRecords` (header-keyed maps),
-  `formatSafe(rows)` (defuses formulas), `dialect(delim)` -> `Dialect` for
-  `parseDialect formatDialect` (quote, comment, trim, `width` 0 = first
-  record/n/-1 = any), streaming `reader readRow writer writeRow` over an
-  `fs.File`. Bad quoting, ragged records, mismatched keys throw `csv` with line
-  and column.
+- **`csv`** - RFC 4180, strict: `parse(s)`/`format(rows)` (CRLF), `toRecords
+  fromRecords` (header-keyed maps), `fromJson(v, header)` (JSON list of
+  objects -> rows, `[]` = keys first seen; nested refused)/`toJson(rows) ->
+  json.Value` (all strings), `formatSafe(rows)` (defuses formulas),
+  `dialect(delim)` -> `Dialect` for `parseDialect formatDialect
+  formatSafeDialect` (quote, comment, trim, `width` 0 = first record/n/-1 =
+  any), streaming `reader`/`readerDialect readRow writer`/`writerDialect
+  writeRow writeRowSafe` over an
+  `fs.File` (a record over `MAX_RECORD_BYTES`, 16 MiB, is `"limit"`). Bad
+  quoting, ragged records, mismatched keys throw `csv` with line and column.
 - **`docblock`** - the `/** ... */` doc-comment format (summary, description,
   `@param @field @return @throws @since @deprecated @see @example @internal
   @module`, types in `{...}`): `parse(source) -> FileDoc` with `Diagnostic`s for
@@ -988,12 +1009,13 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   PdfResult{doc, missing}`, `pdfDefaults()` -> `PdfOptions` (fonts, embedded
   faces `bodyFace`/... as `pdf.LoadedFont`, `images` keyed by URL from
   `pdf.loadImage`, metadata, ...); a char no font of its role has is drawn
-  `unencodable` and listed in `missing` (`MissingGlyph`); `pageBreak()`. Details
-  (also the node kinds `rst myst` add):
-  https://docs.jennifer-lang.dev/modules/doctree.html
+  `unencodable` and listed in `missing` (`MissingGlyph`); `pageBreak()`.
+  `toJson(doc) -> json.Value` / `fromJson(v as json.Value) -> Node` save and load a tree (text: `json.encode` / `json.decode`)
+  (`{"doctree":1,"root":...}`, every field; read strictly, kind `"doctree"`).
+  Rendering caps: 200 levels, 500,000 nodes, heading level 1-6.
 - **`dot`** - Graphviz DOT text: `digraph(name)`/`graph(name)`, `node`/
-  `nodeWith(g, id, attrs)`, `edge(g, src, dst)`/`edgeWith`, `graphAttr
-  nodeAttr edgeAttr`, `render(g)`.
+  `attributedNode(g, id, attrs)`, `edge(g, src, dst)`/`attributedEdge`,
+  `graphAttr nodeAttr edgeAttr`, `render(g)`.
 - **`dotenv`** - `.env` files: `parse(text)`/`read(path) -> map`, `load(path)`
   (also `os.setEnv`). Cascade `.env` -> `.env.local` -> `.env.<profile>` ->
   `.env.<profile>.local`, real env vars win: `readCascade(dir, profile)`/
@@ -1005,14 +1027,21 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   entrySummary entryContent entryAuthor entryCategory entryEnclosure
   hasEnclosure`; `build("rss" | "atom", f)`/`parse(text)`/`kind(text)`.
 - **`flatdb`** - crash-atomic JSON file store (small data). `open(path) -> DB`
-  (empty if absent)/`openWith(path, maxBytes)`/`openString(text)` (read-only);
-  JSON Pointer `get`/`getOr(db, ptr, fallback)`/`has keys length set append
-  remove`; `$db = flatdb.save($db)`(atomic; throws on a conflicting
-  writer)/`saveWith(db, opts)`(`SaveOptions{pretty, backup}` from
-  `saveDefaults()`; backup `<path>.bak`)/`saveAs(db, path)`. Several writers:
-  `update(path, transform)` (locked read-modify-write, `func(db as DB) -> DB`,
-  120 s stale window), `updateWith(path, waitMs, transform)`; raw `lock` (5
-  s)/`lockWith(path, waitMs)`/`unlock`.
+  (empty if absent)/`openWith(path, Options{maxBytes, waitMs, skipDirSync})`/
+  `openString(text)` (read-only); JSON Pointer `get`/`getOr(db, ptr,
+  fallback)`/`has keys length set append remove`; `$db = flatdb.save($db)`
+  (atomic; throws on a conflicting writer)/`saveWith(db, opts)`
+  (`SaveOptions{pretty, backup, skipDirSync}` from `saveDefaults()`; backup
+  `<path>.bak`; `skipDirSync` for a VirtualBox shared folder)/`saveAs(db,
+  path)`/`saveAsWith(db, path, opts)`. Several writers: `update(path,
+  transform)` (locked read-modify-write, `func(db as DB) -> DB`, 120 s stale
+  window), `updateWith(path, transform, Options)`; raw `lock` (5 s)/
+  `lockWith(path, Options)`/`unlock`. `Options` 0 = default (`waitMs` 5000,
+  `maxBytes` none; `skipDirSync` for `updateWith`'s save; a field the call does
+  not read must be 0). `toSql(db, "mysql" | "postgres" | "ansi",
+  [SqlTable{pointer, name, key}]) -> string`:
+  an SQL dump (`CREATE TABLE` + `INSERT`s, types from the values, nested as
+  JSON) of lists or objects of rows, for moving to a database.
 - **`font`** - TrueType/OpenType parser: `parse(b)`/`open(path) -> Font`;
   `unitsPerEm name`/`advance(f, cp)`/`kern(f, l, r)`/`ascender descender
   lineGap capHeight xHeight`; `glyphPath(f, cp)` (SVG `d`)/`glyph(f, cp) ->
@@ -1034,7 +1063,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   headers)`/`put patch delete head options` -> `Response{status, statusText,
   headers, body}` (headers lowercased; `header(resp, name)`). `send(method, url,
   headers, body, Options{timeoutMs, maxBytes, maxRedirects, maxRetries,
-  backoffMs, tlsOptions, allowCrossOriginRedirect, allowInsecureRedirect})`
+  backoffMs, tlsOptions, allowInsecureCrossOriginRedirect,
+  allowInsecureRedirect})`
   follows redirects, retries 429/5xx (`Retry-After`), keeps cookies;
   `sendBytes(..., body as bytes, Options) -> BytesResponse`, `getBytes(url,
   headers)`. `timeoutMs maxBytes` 0=30 s/64 MiB; `tlsOptions` a `net.TLSOptions`
@@ -1043,9 +1073,16 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `connect(url, options) -> Session`, `exchange(s, method, path, headers, body)
   -> Exchange{response, session}` (thread `$s = $x.session;`), `close`.
   `basic(user, pass)`; Digest `sendDigest(method, url, headers, body, options,
-  user, password)`, `digestAuthorization`. Details:
-  https://docs.jennifer-lang.dev/modules/http.html
-- **`ical`** - iCalendar (RFC 5545): `Calendar` of `Event Todo`. `calendar()`,
+  user, password)`, `digestAuthorization`. Streaming: `openStream(method, url,
+  headers, body, options) -> Stream{status, statusText, headers, ...}` (body
+  unread), `readStream(s) -> StreamRead{data, done, stream}` (a chunk or up to
+  64 KiB; thread `$s = $r.stream;`), `closeStream(s)`; `sendFile(method,
+  url, headers, path, options)`/`sendParts(..., parts as list of
+  multipart.BodyPart{data, path}, options) -> Response` send files from disk
+  (`Content-Length`; a file changing size is `"http"`). These follow no
+  redirects: `maxRedirects`/`maxRetries` must be 0.
+- **`ical`** - iCalendar (RFC 5545): `Calendar` of `Event Todo`. `calendar()`
+  (own PRODID: `Calendar{prodid: ...}`),
   `event(uid, start, end, summary)`, `describe locate withAllDay`/
   `withZone(ev, tzid)`/`recur(ev, ical.rule(...))`/`addRdate addExdate
   withOrganizer`/`addAttendee(ev, attendee(...))`/`addAlarm(ev,
@@ -1057,7 +1094,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   Session`; `folders(s, pattern)`, `status(s, folder)`, `selectFolder`,
   `search(s, criteria)` -> UIDs, `fetch(s, uid)` (raw)/`fetchMessage`
   (`mime.Part`)/`fetchPartial`; `addFlags removeFlags flags copy move append
-  createFolder`/expunge; `logout`, `fetchAll(opts, folder)`. `criteria() ->
+  appendFlagged createFolder`/expunge; `logout`, `fetchAll(opts, folder)`. `criteria() ->
   Criteria`: server-side `subject from to text`, `since before`, flags, size;
   client-side `subjectRegex hasAttachments`. IDLE: `idle(s)` ->
   `receiveNotification pollNotification` (`EXISTS EXPUNGE RECENT`) -> `done`.
@@ -1068,11 +1105,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `aggregate`, `overlaps subnetOf`; `scope(addr) -> Scope` (`Global Private
   Loopback LinkLocal Multicast Unspecified Reserved`), `isGlobal isPrivate`/....
 - **`jsonl`** - JSON Lines: `encode(records)`/`decode(text) -> list of
-  json.Value` (errors name the line), `readFile writeFile appendFile`, over an
-  `fs.File`: `openReader hasMore readRecord closeReader`, `writer writeValue
+  json.Value` (errors name the line), `readFile writeFile appendFile`;
+  `openReader(path)` or `reader(file)`, then `hasMore readRecord closeReader`; `writer writeValue
   closeWriter`.
 - **`jsonrpc`** `[full]` - JSON-RPC 2.0. `client(endpoint)`/
-  `clientWith(endpoint, headers)`, `call(c, method, params) -> json.Value`,
+  `withHeader(c, name, value)`, `call(c, method, params) -> json.Value`,
   `notify`. `handle(requestBody) -> replyBody` dispatches to top-level `func
   NAME(params as json.Value)` (batches <=1000, notifications, reserved error
   codes); transport-agnostic.
@@ -1086,12 +1123,12 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `verifyWithKeys(alg, token, keysByKid)`/`verifyJwks(alg, token, jwksJson)`/
   `jwksKeys` (convert once), Policy forms `verifyWithKeysWith verifyJwksWith`.
   OIDC/CI tokens need a `Policy`: else `iss aud` are unchecked and a missing
-  `exp` passes. Details: https://docs.jennifer-lang.dev/modules/jwt.html
+  `exp` passes.
 - **`kvstore`** - one key/value API over backends, per-key TTL: `Store` enum
   from `inProcessStore()`/`fileStore(path)`, or `memcache.kvStore(mc)`/
   `redis.kvStore(rc)` `[full]` (via `remoteStore(Backend)`);
-  `set(store, key, value, ttlSec)`/`get delete touch incrWindow`. `ttlSec <=
-  0` = no expiry. Backs `session` and `ratelimit`.
+  `set(store, key, value, ttlSec)`/`get delete touch incrWindow`. `ttlSec`
+  0 = no expiry; negative throws `"kvstore"`. Backs `session` and `ratelimit`.
 - **`label`** - label printing. `new(w, h)` in mm, then `text(label, x, y,
   TextOptions{height, points, rotation, bold}, content)`/`barcode(label, type,
   x, y, BarcodeOptions{height, moduleWidth, ratio, checkDigit, errorLevel,
@@ -1108,8 +1145,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   modify` (`change`, `MOD_ADD MOD_DELETE MOD_REPLACE`)/`delete modifyDn
   passwordModify`; `unbind close`. Server: `directory(entries)`/
   `openDirectory(path)`, `entry group password`, `addEntry modifyEntry
-  getEntry`, `serve(dir, address)`. Details:
-  https://docs.jennifer-lang.dev/modules/ldap.html
+  getEntry`, `serve(dir, address)`.
 - **`log`** - leveled structured logging: `new(format, level) -> Logger`
   (stdout)/`toStderr`/`toFile(format, level, path)`/`toSyslog(level,
   address, app)` `[full]`; levels `debug` < `info` < `warn` < `error`, formats
@@ -1127,7 +1163,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `server(name, version)`, `addTool(s, name, desc, inputSchema, handler)`/
   `addResource addPrompt` (handlers top-level `func NAME(arg as json.Value)`),
   `schema()` + `property(...)`; `handle(server, body) -> reply`,
-  `serveStdio(server)`. Client: `connect(endpoint)`/`connectWith`, `initialize
+  `serveStdio(server)`. Client: `connect(endpoint)` + `withHeader(c, name, value)`, `initialize
   listTools`/`callTool(c, name, args)`/`listResources readResource
   listPrompts getPrompt`. No SSE/sessions.
 - **`memcache`** `[full]` - memcached text protocol. `connect(opts) -> Session`;
@@ -1143,15 +1179,20 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   2231/2047 (`encodeWord decodeWord`) round-trip.
 - **`mqtt`** `[full]` - MQTT 3.1.1 (`mqtts` = TLS). `connect(opts) -> Client`,
   `subscribe`/`publish(c, topic, message)`/`publishBytes` (QoS 0),
-  `publishQos1 subscribeQos1`, retained, Last-Will via `connectWith`, blocking
+  `publishQos1 subscribeQos1`, retained; `Options` also `will` (Last-Will),
+  `resumeSession`, `maxPending maxPendingBytes` (0 = 1000 / 64 MiB, only
+  lower); blocking
   `receive(c) -> Message{topic, payload}`, `poll(c, timeoutMs)` (0 or 1), `ping
   disconnect reconnect`. Messages arriving in an ack wait queue on the
-  `Client` (shared, returned first; >1000 or 64 MiB: `"limit"`).
+  `Client` (shared, returned first; past `maxPending` / `maxPendingBytes`:
+  `"limit"`).
 - **`multipart`** - `multipart/form-data`: `field(name, value)`/`file(name,
-  filename, contentType, data)` -> `Part`; `build(parts)`/`buildWith(parts,
+  filename, contentType, data)` -> `Part`; `build(parts)`/`buildBoundary(parts,
   boundary)` -> `Built{contentType, body}`; `parse(contentType, body) -> list of
   Part` (>1000 parts, 16 KiB part header or 1 KiB name: `"limit"`),
-  `text(part)`/`isFile(part)`. Bodies are `bytes`.
+  `text(part)`/`isFile(part)`. Bodies are `bytes`. `fileFrom(name, filename,
+  mime, path)` + `buildParts(parts) -> Streamed{contentType, parts as list of
+  BodyPart}` leave files on disk for `http.sendParts`.
 - **`myst`** - MyST Markdown on `markdown`: directives in ```` ```{name} ```` or `:::{name}`
   fences (options as `:key:` lines or a `---` block), roles (`{sub}`, `{abbr}`,
   `{kbd}`, `{math}`, `{pep}`, `{rfc}`), `(label)=` targets with `{ref}`/
@@ -1160,23 +1201,22 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `allowRawHtml`, `csv-table` >20,000 cells `"limit"`, `eval-rst`). `parse`/
   `parseWith(src, Options{strict, allowRawHtml, noDollarMath, noColonFence})`,
   `toHtml toHtmlWith toXhtml toAnsi`, `check(src) -> list of Diagnostic`. Write
-  MyST as raw `'...'` (cooked strings interpolate `{...}`). Details:
-  https://docs.jennifer-lang.dev/modules/myst.html
+  MyST as raw `'...'` (cooked strings interpolate `{...}`).
 - **`ntp`** `[full]` - SNTP client: `query(host)` (port 123, 5
-  s)/`queryWith(address, timeoutMs)` -> `Result{serverTime, offset,
+  s)/`queryWith(host, Options{port, timeoutMs})` (host without port) -> `Result{serverTime, offset,
   delay}`.Never sets the clock. No reply: `"timeout"`.
 - **`oauth`** `[full]` - OAuth2 -> `Token`: `clientCredentials[Jwt]`,
   `clientAssertion`, `refresh`, `deviceStart` -> `deviceWait devicePoll`, PKCE
-  `authorize[With]` -> `awaitCode codeFromRedirect` -> `exchangeCode[With]`,
+  `authorize[Params]` -> `awaitCode codeFromRedirect` -> `exchangeCode[Raw]`,
   `jwtBearer(cfg, jwtAssertion(...))`, `discover[Metadata][Tls](issuer, ...)`;
-  `Config.tls` (`http.TlsOptions`, private CA); `isExpired`, `save`/`load`
+  `Config.tlsOptions` (`net.TLSOptions`, private CA); `isExpired`, `save`/`load`
   (0600). Presets: `@deckyard/oauthext`. Feeds `sasl`.
 - **`orm`** `[full]` - data mapper over `sql` (structs have no methods). Schema:
   `schema(table, pk, dialect)` + `column(s, name, kind)` (`Dialect.Mysql
   Postgres`; `ColumnKind.Int String Float Bool Bytes`), with `notNull unique
   autoIncrement withDefault`. CRUD on a `Session` (`session(conn)`/
   `transaction(tx)`): `insert find update delete all`; records are `map of
-  string to string`. Queries: `from($schema)` -> `select count aggregate` ->
+  string to string`, a NULL column absent (`maps.has`), an unknown key throws. Queries: `from($schema)` -> `select count aggregate` ->
   `where orWhere whereIn whereNotIn whereNull whereBetween` -> `join leftJoin
   rightJoin` -> `groupBy` + `having` -> `orderBy limit offset page` ->
   `toSql($q) -> Rendered{sql, params}`; identifiers and operators allowlisted.
@@ -1184,7 +1224,6 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `belongsTo oneToOne oneToMany manyToMany` + `joinRelation`, eager `with` +
   `load -> Result` (`rows related relatedOne`); `upsert insertMany
   insertReturning updateWhere deleteWhere save`, `first exists findBy pluck`.
-  Details: https://docs.jennifer-lang.dev/modules/orm.html
 - **`password`** - `schema()` (16 chars, four classes) with `withLength(s, lo,
   hi)`/`withClasses withMinimums withSymbolSet withoutAmbiguous`;
   `generate(schema)` (crypto-grade, length <= 4096), `validate(schema, pw) ->
@@ -1199,8 +1238,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   DrawOp.Glyphs`. Images: `loadImage addImage drawImage` (PNG, JPEG, GIF),
   `imageFrom(name, images.Image)`. Layout: `measureText measureTextUnicode`,
   `wrapText`, `textBlock(pg, x, y, width, font, size, leading, str, align)`/
-  `textBlockUnicode` (left/right/center/justify). Details:
-  https://docs.jennifer-lang.dev/modules/pdf.html
+  `textBlockUnicode` (left/right/center/justify).
 - **`plot`** - SVG charts. `chart(series, opts)` over `series(name, xs, ys)`
   (`mark` line/points/both/area, `dash`, `yErr`, `shape`); `line scatter`/
   `bar(labels, values, opts)`/`histogram(data, bins, opts)`/`bars`
@@ -1242,13 +1280,12 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `toHtml toHtmlWith toXhtml toAnsi`, `title(doc)`, `docinfo(doc)`; lenient:
   `check(src) -> list of Diagnostic{severity, line, message}`, `Options{strict:
   true}` throws the first. Substitution past the node budget: `"limit"`. No file
-  I/O (`include` refused). Details:
-  https://docs.jennifer-lang.dev/modules/rst.html
+  I/O (`include` refused).
 - **`s3`** `[full]` - S3-compatible, SigV4, path-style. `connect(endpoint,
   region, accessKey, secretKey)`; `get put delete head copy listObjects` (+
   `objectKeys(xml)`, `isTruncated nextContinuationToken listObjectsFrom`) ->
   `http.Response`; `getBytes putBytes`, `putWith`/`putBytesWith(...,
-  contentType, metadata)`; `createMultipartUpload uploadPart
+  PutOptions{contentType, metadata})`; `createMultipartUpload uploadPart
   completeMultipartUpload abortMultipartUpload`; `errorOf(resp)` -> `S3Error`
   (`code`, `requestId`); `presign(client, method, bucket, key, expiresSeconds)`.
 - **`s3presign`** - `s3`'s `Client connect S3Error presign`, same names, no
@@ -1284,7 +1321,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   messages: `open(opts) -> Session`, `sendOn(s, from, recipients, message)`,
   `close`.
 - **`snmp`** `[full]` - SNMP v1/v2c client and agent. `client(host,
-  community)`/`clientWith(address, community, version, timeoutMs, retries)`;
+  community)`/`clientWith(host, community, Options{port, version1, timeoutMs,
+  attempts, maxWalkRows})`;
   `get(c, oids)`/`getNext`/`set(c, varbinds)`/`walk(c, rootOid)` -> `list
   of Varbind{oid, type, value, number}` (`integer octetString oid counter32
   gauge32 timeTicks counter64`/...). Agent: `agent(community, version,
@@ -1297,25 +1335,32 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   action, body as xml.Value) -> xml.Value` (first Body child; a fault
   throws)/`send -> Reply{status, envelope, isFault, fault}`; `operation(ns,
   name, params, qualified)`, `values(node)`. Server: `handle(body, action,
-  handler)`/`handleWith(..., understood)` -> `Response{status, contentType,
+  handler)`/`handleUnderstood(..., understood)` -> `Response{status, contentType,
   body}`, `handler(req as Request{version, action, headers, body})` returns the
   result element, `senderFault(reason)`, `requestAction(contentType,
   soapAction)`; codec `envelope parse`/`parseFault -> Fault`/
   `faultEnvelope`. WSDL 1.1: `parseWsdl(text)`/`parseWsdlWith(text, WsdlOptions{imports, maxDocuments})`
   -> `Wsdl{ports, bindings}`, `wsdlCall(w, op)`/`wsdlCallAt(w, port, op)`/
   `wsdlCallTo(w, address, op)` -> `WsdlCall{address, version, operation}`,
-  `wsdlConnect(target)`, `wsdlRequest(target, params)`. Details:
-  https://docs.jennifer-lang.dev/modules/soap.html
+  `wsdlConnect(target)`, `wsdlRequest(target, params)`.
 - **`sqlmigrate`** `[full]` - `Migration{version, description, up, down}` (DDL
   strings); `migrate(conn, migrations)` (lexical version order, one transaction
   each, tracked in `schema_migrations`), `rollbackMigrations(conn, migrations,
   steps)`, `migrationStatus`.
+- **`sse`** `[full]` - server-sent events over `http.openStream`: `open(method,
+  url, headers, body, http.Options) -> Stream` (non-200 or not
+  `text/event-stream`: `SseError{kind: "sse", message, status, headers,
+  body}`, `body` at most 64 KiB), `next(s) -> Read{event, done, stream}`, `close`; `Stream.lastId` (for `Last-Event-ID`), `Stream.retryMs`;
+  `Event{event, data, id, retryMs}` (`event` defaults to `"message"`);
+  `parse(text) -> list of Event`, `format(event) -> string`. WHATWG parser;
+  line or event over 16 MiB: `"limit"`.
 - **`tengine`** - Go `text/template` subset over a `json.Value`: `newSet()`,
   `add(set, name, src)`, `render(set, entry, data)`. `.a.b`/`$`/`$var`;
   `if`/`else if`/`else` (`eq ne lt and or not`), `range with` (+ `else`),
   `{{ $x := ... }}`, `template block`, comments, `{{- -}}`; pipes `upper lower
   title trim html urlize default truncate join len printf`. Not auto-escaped:
-  pipe HTML through `html`.
+  pipe HTML through `html`. Malformed templates throw `"tengine"`; per-render
+  caps (`"limit"`): output, nesting, built characters, steps.
 - **`totp`** - RFC 6238: `generate(secret, opts)`/`verify(secret, code, opts)`
   (+/-1 step)/`generateAt verifyAt verifyWindow`; `uri(issuer, account, secret,
   opts)` (`otpauth://`); `generateSecret()`/`generateSecretN(n)` (n >= 10);
@@ -1344,7 +1389,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `parse(text) -> list of Card`.
 - **`web`** `[full]` - HTTP framework over `httpd`. Routes take handler `func`
   values: `get($app, "/users/:id", showUser)`/`post put patch delete route`
-  (`:param`, trailing `*rest`; HEAD served by GET); `before` middleware,
+  (`:param`, trailing `*rest`; HEAD served by GET; `//` in a path is 400);
+  `before` middleware,
   `notFound`, `onError onServerError` (not for 4xx). A throw is a logged 500; a
   `WebError{kind, message, status}` its 4xx (400 malformed body, `"limit"` 413
   past a body cap); 500 once the request's `allocBudget($app, bytes)`
@@ -1357,7 +1403,6 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `CorsOptions`; `etag`; `basicAuth -> BasicCredentials`/`bearerToken`;
   `csrfToken csrfCheck`(non-empty secret); `mount($app, prefix, sub)`/
   `joinRoute`. `run($app, addr)`/`serveOn`; `jennifer serve app.j [--watch]`.
-  Details: https://docs.jennifer-lang.dev/modules/web.html
 - **`webapi`** `[full]` - JSON-API layer over `web`. `new() -> Api`/`mount(a,
   version, path)`/`alias`/`deprecate(a, v, sunset)`/`deprecatedSince(a, v,
   date)` (`Sunset Deprecation` headers)/`authenticator(a, fn)`/`limiter(a,
@@ -1370,12 +1415,12 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   checked input only via `validated(a, ctx)`; pure core `evaluate(spec,
   identity, data)`. Also `fail notFound denied unauthorized`, `queryData
   jsonData identity`, `wants`/`negotiate(ctx, offered)`, `page sendPage`,
-  `discovery`. Details: https://docs.jennifer-lang.dev/modules/webapi.html
+  `discovery`.
 - **`webdav`** `[full]` - WebDAV client. `connect(url)` (paths relative to it) +
   `withBasicAuth withToken withHeader withCA`; `readDir walk stat exists` ->
   `Resource{href, path, name, isDir, size, modified, etag, contentType,
-  quotaUsed, quotaAvailable, props}`; `get(c, path, maxBytes) -> bytes` (0=64
-  MiB), `put(c, path, data) -> etag`, `putWith(..., PutOptions{contentType,
+  quotaUsed, quotaAvailable, props}`; `get(c, path) -> bytes` (64 MiB)/
+  `getWith(c, path, GetOptions{maxBytes})`, `put(c, path, data) -> etag`, `putWith(..., PutOptions{contentType,
   ifMatch, onlyIfNew})`, `mkdir mkdirAll delete`/`move(c, src, dst,
   overwrite)`/`copy`; Clark-name properties (`clark(ns, local)`) via
   `propfind(c, path, depth, props)`/`proppatch`; `parseMultistatus
@@ -1386,8 +1431,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   (reject stale). Sign the raw body; empty secret throws. Deliver with
   `http.post(url, ct, body, signedHeaders(body, secret))`.
 - **`websocket`** `[full]` - RFC 6455 client: `connect(url)`/`connectWith(url,
-  timeoutMs)`/`connectOptions(url, Options{timeoutMs, headers, protocols,
-  caCert, skipVerify})` -> `Conn` (`Conn.protocol`); `send(c, text)`/
+  Options{timeoutMs, headers, protocols, tlsOptions})` -> `Conn` (`tlsOptions` a
+  `net.TLSOptions`; `caCert`/`skipVerify` deprecated) (`Conn.protocol`); `send(c, text)`/
   `sendBytes`, `receive(c) -> Message{kind, text, data}`
   (text/binary/close/pong; pings answered, fragments joined), `ping close`.
 - **`zmq`** `[full]` - ZeroMQ (ZMTP 3.1) without libzmq;one socket per peer
@@ -1399,7 +1444,6 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `poll(sock, timeoutMs)`, `text(msg)`, `reply(sock, request, frames)`; `$s =
   zmq.subscribe($s, prefix)` (SUB gets nothing until subscribed). NULL or PLAIN
   (needs a password); no CURVE, ipc, inproc or reconnect. Oversize: `"limit"`.
-  Details: https://docs.jennifer-lang.dev/modules/zmq.html
 - **Decks since 0.28.0, no longer bundled** - `discord`, `gotify`, `influxdb`,
   `mactelnet`, `mikrotik`, `prometheus`, `slack`, `statsd`, `telegram`: `jvc add
   "@deckyard/NAME" ...`, `import "@deckyard/NAME/" as NAME;`
@@ -1444,16 +1488,11 @@ io.printf("%s\n", json.encode($users));   # [{"name":"ada","age":36},...]
 
 ## Common mistakes checklist (for the assistant)
 
-- Referenced a variable without `$`? -> add it (`$x`, not `x`).
-- Put `$` on a constant or a `def` name? -> remove it.
-- Used `//` for a comment? -> that is floor division; use `#`.
-- Expected `5 / 2` to be `2`? -> it is `2.5`; use `//`.
-- Used `&&`/`||`/`!`? -> use `and`/`or`/`not`.
-- Started a variable name with a digit, or used `_` in it? -> not allowed
-  (interior digits are fine; only constants take `_`).
-- Used `x += 1` or `x++`? -> write `$x = $x + 1;`.
-- Called `int(x)` / `string(x)`? -> use `convert.toInt(x)` / `toString`.
-- Read a map key that might be absent? -> guard with `maps.has($m, key)`.
-- Forgot `use io;` before `io.printf`? -> every library must be imported.
-- Expected a mutated copy to change the original? -> value semantics; it will
-  not.
+- A variable without `$`? Add it. `$` on a constant or a `def` name? Remove it.
+- `//` as a comment? It is floor division; comments are `#`. `5 / 2` is `2.5`.
+- `&&` `||` `!`? `and` `or` `not`. `x += 1` or `x++`? `$x = $x + 1;`.
+- A digit first or `_` in a variable name? Not allowed (only constants take `_`).
+- `int(x)` / `string(x)`? `convert.toInt(x)` / `convert.toString(x)`.
+- A map key that may be absent? Guard with `maps.has($m, key)`.
+- `io.printf` without `use io;`? Every library is imported.
+- A mutated copy expected to change the original? Value semantics: it does not.
