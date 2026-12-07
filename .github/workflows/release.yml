@@ -4,9 +4,9 @@
 # Tag-triggered release. Builds both binaries (`jennifer` via Go -
 # the default, full-featured build - and `jennifer-tiny` via TinyGo -
 # the constrained, embeddable variant) for every supported platform
-# from a single amd64 runner via cross-compilation, runs a smoke
-# test on each native-arch artifact via QEMU user-mode emulation
-# when the runner can't execute the target arch directly, and
+# on amd64 runners via cross-compilation (arm64 on a native arm64
+# runner), runs a smoke test on each native-arch artifact via QEMU
+# user-mode emulation when the runner can't execute the target arch, and
 # publishes everything to GitHub Releases. Pre-1.0.0 tags publish as a
 # pre-release; benchmarks run in the test pipeline (test.yml), not
 # here - CI-runner numbers are too noisy for release notes.
@@ -33,7 +33,9 @@ permissions:
 jobs:
   build:
     name: Build ${{ matrix.os }}/${{ matrix.label || matrix.arch }}
-    runs-on: ubuntu-latest
+    # runner: a row that runs natively on another runner (arm64); the others
+    # build on amd64 and run their binaries under QEMU.
+    runs-on: ${{ matrix.runner || 'ubuntu-latest' }}
     env:
       # The arch in the artifact names: the Go arch, except armv7 / armv6 for
       # GOARCH=arm GOARM=7 / 6 (the variant is part of what the binary needs).
@@ -42,6 +44,9 @@ jobs:
       # default). The steps that run a binary export it as QEMU_CPU only when
       # set: qemu-user refuses an empty QEMU_CPU.
       ROW_QEMU_CPU: ${{ matrix.qemucpu }}
+      # true when the row's binaries run on the runner's own CPU (amd64, 386,
+      # and arm64 on its native runner); false when they run under QEMU.
+      ROW_NATIVE: ${{ matrix.arch == 'amd64' || matrix.arch == '386' || matrix.runner != '' }}
     strategy:
       fail-fast: false
       matrix:
@@ -52,9 +57,12 @@ jobs:
           - os: linux
             arch: amd64
             deb: amd64
+          # On GitHub's native arm64 runner: no emulation. The 32-bit ARM rows
+          # stay on amd64 with QEMU, since that runner's CPU runs AArch64 only.
           - os: linux
             arch: arm64
             deb: arm64
+            runner: ubuntu-24.04-arm
           # ARMv7 with VFP, the common 32-bit ARM (Raspberry Pi 2 and later
           # in 32-bit mode, most ARM boards and phones of that era). Tarball
           # and .ipk only: the armhf .deb carries the armv6 binary.
@@ -99,7 +107,7 @@ jobs:
 
       - name: Set up QEMU (for non-native arch smoke tests)
         # 386 runs natively on the amd64 runner.
-        if: matrix.arch != 'amd64' && matrix.arch != '386'
+        if: matrix.arch != 'amd64' && matrix.arch != '386' && !matrix.runner
         uses: docker/setup-qemu-action@v4
 
       - name: Regenerate version stamp
@@ -180,18 +188,16 @@ jobs:
 
       - name: Module tests under the target arch
         # Every shipped module overlay, run by the release binary on its own
-        # arch (under QEMU off amd64 / 386). None needs the network: they pass
-        # in a network namespace with only loopback up. A failure fails the row,
-        # so a 32-bit or riscv64 regression blocks the release.
-        # The rows off amd64 / 386 run under QEMU, several times slower: the
-        # overlays' wall-clock limits (`timeBudget`) are scaled for them.
+        # arch (natively on amd64, 386 and arm64, under QEMU otherwise). None
+        # needs the network: they pass in a network namespace with only
+        # loopback up. A failure fails the row, so a 32-bit or riscv64
+        # regression blocks the release.
+        # The rows that run under QEMU are several times slower: the overlays'
+        # wall-clock limits (`timeBudget`) are scaled for them.
         run: |
           set -u
           if [ -n "$ROW_QEMU_CPU" ]; then export QEMU_CPU="$ROW_QEMU_CPU"; fi
-          case "${{ matrix.arch }}" in
-            amd64 | 386) ;;
-            *) export JENNIFER_TEST_TIME_SCALE=10 ;;
-          esac
+          if [ "$ROW_NATIVE" != true ]; then export JENNIFER_TEST_TIME_SCALE=10; fi
           rc=0
           for t in modules/*_test.j; do
             if ! JENNIFER_SYSMODDIR="$PWD/modules" ./jennifer test "$t" > "$RUNNER_TEMP/overlay.log" 2>&1; then
