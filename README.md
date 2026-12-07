@@ -32,7 +32,7 @@ first program to writing your own deck.
 **Where it is going.** Jennifer is pre-1.0 ([what that means](#stability)).
 The [roadmap](docs/roadmap.md) lists the next releases, the
 [requirements for 1.0.0](docs/roadmap.md#requirements-for-100-stable) and the
-[governance and licensing plan](docs/roadmap.md#m32---project-governance-licensing-and-contribution-policy);
+[governance and licensing plan](docs/roadmap.md#m33---project-governance-licensing-and-contribution-policy-was-m32);
 what has shipped is in the [milestones](docs/milestones.md) and the
 [changelog](CHANGELOG.md). Security reports: [SECURITY.md](SECURITY.md).
 
