@@ -17,6 +17,8 @@ use lists;
 use binary;
 use time;
 use channel;
+use os;
+use convert;
 
 func testLiteralLength() {
     testing.assertEqual(literalLength('* 1 FETCH (BODY[] {1234}'), 1234);
@@ -587,7 +589,7 @@ func testDoneReadsCompletionAfterPush() {
     idle($d.session);
     def start as time.Time init time.now();
     done($d.session);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 5000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < timeBudget(5000));
     testing.assertEqual(finish($d)[2], "DONE");
 }
 
@@ -1078,5 +1080,23 @@ func testLargeResponseIsLinear() {
     }
     def ms as int init time.milliseconds(time.sub(time.now(), $start));
     finish($d);
-    testing.assertTrue($ms < 2500);
+    testing.assertTrue($ms < timeBudget(2500));
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }

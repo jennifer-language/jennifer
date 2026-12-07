@@ -13,6 +13,8 @@ use encoding;
 use testing;
 use time;
 use meta;
+use os;
+use convert;
 
 # --- private text helpers (white-box) ---
 
@@ -590,7 +592,7 @@ func testContinuedFilenameLinear() {
     def t0 as time.Time init time.now();
     def f as string init filename(parse($raw));
     testing.assertEqual(len($f), 4000);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 5000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(5000));
 }
 
 # SECURITY: the header / address / boundary / filename builders strip CR/LF so a
@@ -694,4 +696,22 @@ func testAddressEscapes() {
     testing.assertEqual(address("Smith\\", "a@b.example"), "\"Smith\\\\\" <a@b.example>");
     testing.assertThrows("addressCrLf", "mime");
     testing.assertThrows("addressNul", "mime");
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }

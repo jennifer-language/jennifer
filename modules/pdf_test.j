@@ -565,6 +565,7 @@ func testRenderIsDeterministic() {
 
 # --- outline / bookmarks ---
 use binary;
+use os;
 
 func pdfContains(b as bytes, s as string) {
     return binary.contains($b, encoding.encode("utf-8", $s));
@@ -1074,7 +1075,7 @@ func testLoadImagePngCapsInflation() {
         testing.assertEqual($e.kind, "pdf");
         $msg = $e.message;
     }
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
     testing.assertContains($msg, "too much pixel data");
     try {
         loadImage("Empty", rgbaPngOf(0, 1, 1));
@@ -1226,7 +1227,7 @@ func loadError(data as bytes) {
         testing.assertEqual($e.kind, "limit");
         $msg = $e.message;
     }
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
     return $msg;
 }
 
@@ -1505,13 +1506,13 @@ func testJustifiedTextBlockIsLinear() {
     def s as string init strings.replicate("lorem ipsum dolor sit amet ", 1600);
     def t0 as time.Time init time.now();
     def pg as Page init textBlock(page(612, 792), 50, 750, 500, "Helvetica", 10, 12, $s, "justify");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
     testing.assertContains($pg.content, "(amet) Tj");
     def lf as LoadedFont init loadFont("Body", ttfBytes());
     def u as string init strings.replicate("ABC CBA AB BA ", 1000);
     $t0 = time.now();
     $pg = textBlockUnicode(page(612, 792), 50, 750, 500, $lf, 10, 12, $u, "justify");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
     # each distinct glyph is recorded once: A, B, C and the space
     testing.assertEqual(len($pg.glyphUses), 4);
 }
@@ -1607,6 +1608,24 @@ func testEscapeStringIsFast() {
     def s as string init strings.replicate("Row (1) on page \\2 café ", 20000);
     def t0 as time.Time init time.now();
     def pg as Page init text(page(10, 10), 1, 1, "Helvetica", 9, $s);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 300);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(300));
     testing.assertContains($pg.content, "(Row \\(1\\) on page \\\\2 caf\\351 Row");
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }

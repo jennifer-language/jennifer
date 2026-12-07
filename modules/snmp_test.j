@@ -479,6 +479,8 @@ func testUnsignedRangeChecks() {
 
 use task;
 use time;
+use os;
+use convert;
 
 # An SNMPv1 walk ends at the agent's last object: v1 has no endOfMibView, so a
 # GETNEXT past it is a noSuchName error at index 1, which ends the walk. Any
@@ -989,5 +991,23 @@ func testAgentWalkIsLinear() {
     net.close($socket);
     testing.assertEqual(len($all), $rows);
     testing.assertEqual($all[0].oid, "1.3.6.1.4.1.9999.1.1.0");
-    testing.assertTrue($ms < 10000);
+    testing.assertTrue($ms < timeBudget(10000));
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }

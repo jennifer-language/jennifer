@@ -183,9 +183,15 @@ jobs:
         # arch (under QEMU off amd64 / 386). None needs the network: they pass
         # in a network namespace with only loopback up. A failure fails the row,
         # so a 32-bit or riscv64 regression blocks the release.
+        # The rows off amd64 / 386 run under QEMU, several times slower: the
+        # overlays' wall-clock limits (`timeBudget`) are scaled for them.
         run: |
           set -u
           if [ -n "$ROW_QEMU_CPU" ]; then export QEMU_CPU="$ROW_QEMU_CPU"; fi
+          case "${{ matrix.arch }}" in
+            amd64 | 386) ;;
+            *) export JENNIFER_TEST_TIME_SCALE=10 ;;
+          esac
           rc=0
           for t in modules/*_test.j; do
             if ! JENNIFER_SYSMODDIR="$PWD/modules" ./jennifer test "$t" > "$RUNNER_TEMP/overlay.log" 2>&1; then

@@ -16,6 +16,7 @@ use httpd;
 use io;
 use os;
 use fs;
+use convert;
 
 # --- test helpers: the parsing pieces of http.j put together over a whole
 # response held in memory, as the tests below feed them ---
@@ -1253,7 +1254,7 @@ func testTimeoutBoundsConnect() {
         $kind = $e.kind;
     }
     testing.assertTrue($kind == "timeout" or $kind == "net");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 10000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(10000));
 }
 
 # ---- strict response heads ----
@@ -2294,7 +2295,7 @@ func testRepeatedHeadersLinear() {
     def t0 as time.Time init time.now();
     def headers as map of string to string init parseHeaders($lines);
     def ms as int init time.milliseconds(time.sub(time.now(), $t0));
-    testing.assertTrue($ms < 2000);
+    testing.assertTrue($ms < timeBudget(2000));
     testing.assertTrue(strings.startsWith($headers["set-cookie"], "c0=v, c1=v, c2=v"));
     testing.assertTrue(strings.endsWith($headers["set-cookie"], "c39999=v"));
     testing.assertEqual($headers["x-one"], "1");
@@ -2308,7 +2309,7 @@ func testJarHeaderLinear() {
     }
     def t0 as time.Time init time.now();
     def h as string init jarHeader($jar);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 2000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(2000));
     testing.assertTrue(strings.startsWith($h, "c0=v; c1=v"));
     testing.assertEqual(len(strings.split($h, "; ")), 40000);
 }
@@ -2361,7 +2362,7 @@ func testLongDigestParamLinear() {
     def nonce as string init strings.replicate("a", 320000);
     def t0 as time.Time init time.now();
     def got as ParamValue init paramValue("\"" + $nonce + "\\\"x\", qop=auth", 0);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < 1000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
     testing.assertEqual($got.value, $nonce + "\"x");
     testing.assertEqual(paramValue("tok, x", 0).value, "tok");
     testing.assertEqual(paramValue("\"a\\", 0).value, "a\\");
@@ -2385,4 +2386,22 @@ func testHeadTerminatorSplitAcrossReads() {
         net.close($listener);
         testing.assertEqual($r.body, "ok");
     }
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }

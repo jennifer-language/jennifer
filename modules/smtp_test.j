@@ -17,6 +17,8 @@ use time;
 use binary;
 use channel;
 use strings;
+use os;
+use convert;
 
 func testParseCode() {
     testing.assertEqual(parseCode("250 OK"), 250);
@@ -400,7 +402,7 @@ func testStalledDataWriteTimesOut() {
         $kind = $e.kind;
     }
     testing.assertEqual($kind, "timeout");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 20000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < timeBudget(20000));
     # The stalled connection was closed.
     $kind = "none";
     try {
@@ -433,11 +435,29 @@ func testMalformedReplyIsSmtpError() {
     testing.assertEqual(replyKind([encoding.fromText("hex", "3235302066ff0d0a")]), "smtp");
     def start as time.Time init time.now();
     testing.assertEqual(replyKind([encoding.encode("utf-8", "-50 hi\r\n")]), "smtp");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < 5000);
+    testing.assertTrue(time.milliseconds(time.sub(time.now(), $start)) < timeBudget(5000));
     testing.assertEqual(replyKind([encoding.encode("utf-8", "25 x\r\n")]), "smtp");
     # A continuation line longer than the 2048-byte tail, with multi-byte
     # characters, is still read whole.
     def long as string init "250-" + strings.replicate("é", 3000) + "\r\n250 ok\r\n";
     def r as Reply init readReplyFrom([encoding.encode("utf-8", $long)]);
     testing.assertEqual($r.code, 250);
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }

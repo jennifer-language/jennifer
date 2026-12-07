@@ -14,6 +14,7 @@ use time;
 use strings;
 use os;
 use maps;
+use convert;
 
 # A three-column schema in a chosen dialect.
 func usersSchema(dialect as Dialect) {
@@ -1323,7 +1324,7 @@ func testLongConditionChainIsLinear() {
     def ms as int init time.unixMilliseconds(time.now()) - $t0;
     testing.assertEqual(len($r.params), 23000);
     testing.assertTrue(strings.endsWith($r.sql, "OR name = $23000"));
-    testing.assertTrue($ms < 5000);
+    testing.assertTrue($ms < timeBudget(5000));
 }
 
 # ---- live checks (skipped unless ORM_TEST_DRIVER and ORM_TEST_DSN are set) ----
@@ -1422,4 +1423,22 @@ func testLiveMixedCaseAndNull() {
     testing.assertEqual(len(all($sess, from($authors))), 1);
     sql.exec($conn, "DROP TABLE ormt_posts", $none);
     sql.exec($conn, "DROP TABLE ormt_authors", $none);
+}
+
+# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
+# number, default 1). The release workflow sets it on the rows it runs under
+# QEMU, where the same linear code takes several times as long.
+func timeBudget(ms as int) as int {
+    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
+    if ($scale == "") {
+        return $ms;
+    }
+    def n as int init convert.toInt($scale);
+    if ($n < 1) {
+        throw Error{
+            kind: "runtime",
+            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
+        };
+    }
+    return $ms * $n;
 }
