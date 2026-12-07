@@ -67,17 +67,20 @@ _jennifer() {
     fmt) flags="-w --write -l --check --list" ;;
     lint)
         flags="--checks= --format= --sysmoddir --vendor -I -h --help"
-        valflags="--sysmoddir --vendor -I"
+        valflags="--checks --format --sysmoddir --vendor -I"
         ;;
     profile)
         flags="--sample --rate --allocs --format= --out --by= --top --focus --sysmoddir --vendor -I -h --help"
-        valflags="--rate --out --by --top --focus --sysmoddir --vendor -I"
+        valflags="--rate --out --by --format --top --focus --sysmoddir --vendor -I"
         ;;
     debug)
         flags="--commands --sysmoddir --vendor -I -h --help"
         valflags="--commands --sysmoddir --vendor -I"
         ;;
-    test) flags="--filter= --format= --isolated --timeout= --allow-empty --coverage --coverage= --profile -h --help" ;;
+    test)
+        flags="--filter= --format= --isolated --timeout= --allow-empty --coverage --coverage= --profile -h --help"
+        valflags="--filter --format --timeout"
+        ;;
     serve)
         flags="--watch --sysmoddir -I"
         valflags="--sysmoddir -I"
@@ -145,6 +148,19 @@ _jennifer() {
         --sysmoddir | --vendor | -I) _jennifer_dirs "$cur" ;;
         --out | --commands) _jennifer_any_files "$cur" ;;
         --by) COMPREPLY=( $(compgen -W "statement function" -- "$cur") ) ;;
+        --format)
+            case "$sub" in
+            lint) COMPREPLY=( $(compgen -W "human json github" -- "$cur") ) ;;
+            profile) COMPREPLY=( $(compgen -W "table pprof trace" -- "$cur") ) ;;
+            test) COMPREPLY=( $(compgen -W "text tap junit" -- "$cur") ) ;;
+            esac
+            ;;
+        --checks)
+            local pre="" seg="$cur"
+            [[ "$cur" == *,* ]] && pre="${cur%,*}," && seg="${cur##*,}"
+            [[ "$seg" == "!"* ]] && pre="$pre!" && seg="${seg#!}"
+            COMPREPLY=( $(compgen -P "$pre" -W "$(_jennifer_lint_ids "${words[0]}")" -- "$seg") )
+            ;;
         esac
         return
     fi

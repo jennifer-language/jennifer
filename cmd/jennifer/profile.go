@@ -62,27 +62,29 @@ func runProfile(args []string) int {
 			return 2
 		}
 	}
+	// A program that cannot be read, lexed, spliced or parsed exits 1, as it
+	// does under `run`; 2 stays for usage and set-up errors.
 	src, label, absPath, baseDir, loaded := loadProgramSource(opts.path)
 	if !loaded {
-		return 2
+		return 1
 	}
 	tokens, err := lexer.TokenizeWithFile(src, absPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", label, err.Error())
 		printErrorContext(src, absPath, err)
-		return 2
+		return 1
 	}
 	tokens, err = preproc.Process(tokens, baseDir, absPath)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", label, err.Error())
 		printErrorContext(src, absPath, err)
-		return 2
+		return 1
 	}
 	prog, err := parser.ParseTokens(tokens)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", label, err.Error())
 		printErrorContext(src, absPath, err)
-		return 2
+		return 1
 	}
 
 	oslib.SetUserArgs(append([]string{opts.path}, opts.progArgs...))

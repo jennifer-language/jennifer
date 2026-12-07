@@ -163,6 +163,28 @@ func TestTimeoutRefusedInProcess(t *testing.T) {
 	}
 }
 
+// A valued flag takes `--flag VALUE` as well as `--flag=VALUE`, as in every
+// other subcommand; a valued flag with nothing after it is refused.
+func TestTestFlagsTakeASeparateValue(t *testing.T) {
+	joined, ok := parseTestArgs([]string{"--format=tap", "--filter=Pass", "--isolated", "--timeout=500", "x_test.j"})
+	if !ok {
+		t.Fatal("the = form was refused")
+	}
+	spaced, ok := parseTestArgs([]string{"--format", "tap", "--filter", "Pass", "--isolated", "--timeout", "500", "x_test.j"})
+	if !ok {
+		t.Fatal("the space form was refused")
+	}
+	if spaced.format != joined.format || spaced.filter.String() != joined.filter.String() ||
+		spaced.timeout != joined.timeout || spaced.path != joined.path {
+		t.Errorf("forms differ: %+v vs %+v", spaced, joined)
+	}
+	for _, args := range [][]string{{"x_test.j", "--filter"}, {"x_test.j", "--format"}} {
+		if _, ok := parseTestArgs(args); ok {
+			t.Errorf("%q accepted", args)
+		}
+	}
+}
+
 // The error-context line cache rereads a file that changed on disk.
 func TestContextLineSeesAnEditedFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "h.j")

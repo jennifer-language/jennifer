@@ -183,7 +183,8 @@ Run the program with the evaluator instrumented and write a profile
 to standard output; the program's own output is redirected to
 standard error. The default profile records hits, self, wait and
 cumulative time per statement. Statements in imported modules are
-attributed to their own files. The exit status is the program's.
+attributed to their own files. The exit status is the program's; a program that cannot be read, lexed or
+parsed exits 1, a usage error 2.
 .RS
 .TP
 .B \-\-sample
@@ -291,7 +292,12 @@ with optional
 .B tearDown
 functions around each test.
 .B \-
-reads standard input.
+reads standard input. A valued flag also takes its value as the next
+argument
+.RB ( "\-\-filter Greeting" ),
+except
+.BR \-\-coverage ,
+whose format is optional.
 .RS
 .TP
 .BI \-\-filter= REGEX

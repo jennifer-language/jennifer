@@ -455,8 +455,41 @@ type testOptions struct {
 	timeout        time.Duration // per test, --isolated only; 0 = none
 }
 
+// testValuedFlags take a value, as `--flag=VALUE` or `--flag VALUE` (the form
+// every other subcommand accepts). `--coverage` is not among them: its value
+// is optional, so `--coverage json` would read as a file named json.
+var testValuedFlags = map[string]bool{
+	"--format": true, "--filter": true, "--timeout": true, "--testing-single": true,
+}
+
+// joinTestFlagValues rewrites `--flag VALUE` into `--flag=VALUE` for the
+// valued flags, so the parser below sees one form. A valued flag with nothing
+// after it is a usage error.
+func joinTestFlagValues(args []string) ([]string, error) {
+	out := make([]string, 0, len(args))
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if testValuedFlags[a] {
+			if i+1 >= len(args) {
+				return nil, fmt.Errorf("%s needs a value", a)
+			}
+			out = append(out, a+"="+args[i+1])
+			i++
+			continue
+		}
+		out = append(out, a)
+	}
+	return out, nil
+}
+
 func parseTestArgs(args []string) (testOptions, bool) {
 	opts := testOptions{format: "text", coverageFormat: "text"}
+	args, err := joinTestFlagValues(args)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "jennifer test: %v\n", err)
+		testUsage(os.Stderr)
+		return opts, false
+	}
 	var positionals []string
 	for _, a := range args {
 		switch {

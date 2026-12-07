@@ -293,3 +293,23 @@ rec(20);`), 0o644); err != nil {
 		t.Errorf("recursive return cum %v exceeds the outer call's cum %v\n%s", inner[1], top[1], out)
 	}
 }
+
+// A program profile cannot read or parse exits 1, as under `run`; 2 is for
+// usage and set-up errors.
+func TestProfileSourceErrorsExitOne(t *testing.T) {
+	dir := t.TempDir()
+	bad := filepath.Join(dir, "bad.j")
+	if err := os.WriteFile(bad, []byte("use io;\ndef x as int init 1 +;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{filepath.Join(dir, "missing.j"), bad} {
+		var code int
+		captureStdout(t, func() { code = runProfile([]string{path}) })
+		if code != 1 {
+			t.Errorf("profile %s exited %d, want 1", filepath.Base(path), code)
+		}
+	}
+	if code := runProfile([]string{"--bogus", bad}); code != 2 {
+		t.Errorf("a usage error exited %d, want 2", code)
+	}
+}
