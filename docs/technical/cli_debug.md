@@ -140,6 +140,10 @@ the commands come from a file:
 | --- | --- |
 | `--commands FILE` | Read the commands from `FILE`, one per line, echo each after the prompt, and write the session to stderr. The end of the file is `quit`. |
 | `--sysmoddir D`, `-I DIR`, `--vendor DIR` | Module resolution, as for `run`. |
+| `-h`, `--help` | Print the usage and exit 0. |
+
+Every valued flag also takes the `--flag=VALUE` form (`--commands=FILE`); see
+[arguments every subcommand shares](cli.md#arguments-every-subcommand-shares).
 
 Ctrl-C while the program runs asks the next statement any task reaches to stop
 (`[task 1] interrupted: ...`). A second Ctrl-C before any task stopped (all of

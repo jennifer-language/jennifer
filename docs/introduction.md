@@ -11,7 +11,7 @@ Jennifer is an interpreted programming language written in (Tiny)Go.
 
 It is **batteries-included**:
 **[48 built-in libraries](libraries/index.md) and
-[71 bundled modules](modules/index.md): over 2,300 functions,
+[72 bundled modules](modules/index.md): over 2,500 functions,
 constants, and types**. Query a database with the [SQL](libraries/sql.md) library (MySQL/MariaDB/Galera and
 PostgreSQL, parameterized and injection-safe) or map rows to structs with the
 [ORM](modules/orm.md). Read and write [JSON](libraries/json.md),
@@ -23,7 +23,10 @@ and [web framework](modules/web.md) to serve. Email is a complete stack:
 [SMTP](modules/smtp.md) to send, [POP3](modules/pop.md) / [IMAP](modules/imap.md)
 to receive; caches and stores come through [Redis](modules/redis.md) and
 [memcached](modules/memcache.md) clients. Cryptography covers
-[AES-256-GCM, Ed25519, HKDF / PBKDF2 / Argon2id / scrypt](libraries/crypto.md), and [JWT](modules/jwt.md).
+[AES-256-GCM, Ed25519, HKDF / PBKDF2 / Argon2id / scrypt](libraries/crypto.md),
+[post-quantum cryptography](libraries/crypto.md#key-encapsulation-ml-kem) (PQC:
+ML-KEM / Kyber, ML-DSA / Dilithium, hybrid HPKE, and quantum-safe TLS with
+X25519MLKEM768 by default), and [JWT](modules/jwt.md).
 Wire your program into AI agents with the
 [Model Context Protocol](modules/mcp.md): expose your own functions as tools /
 resources / prompts to a host (Claude, an IDE, ...), or call another MCP server
@@ -36,7 +39,7 @@ and the [task](libraries/task.md) library. Niche needs are covered too:
 messaging, [ACME](modules/acme.md) certificate issuance, [TOTP](modules/totp.md)
 two-factor codes.
 The interpreter and its built-in libraries ship as **one self-contained static
-binary** (about 18 MB with everything, about 4.5 MB for the embeddable build),
+binary** (about 20 MB with everything, about 6 MB for the embeddable build),
 with no separate runtime and no dependency tree to install. The modules ship as plain `.j` source
 files (installed beside the binary and resolved through the module path),
 readable and editable with no compile step. Reaching past the built-ins is
@@ -86,7 +89,8 @@ Jennifer ships as two binaries built from the same source:
 Syntax highlighting ships in
 [editors/](https://github.com/jennifer-language/jennifer/tree/main/editors) (a
 Vim / Neovim drop-in, a VS Code extension, a Sublime Text syntax, a TextMate
-grammar for other TextMate-based editors, a highlight.js definition).
+grammar for other TextMate-based editors, a highlight.js definition, a Chroma
+lexer for Forgejo, Gitea and Hugo, a Pygments lexer for Sphinx and MkDocs).
 [`JENNIFER.md`](https://github.com/jennifer-language/jennifer/blob/main/JENNIFER.md)
 is a language reference for AI coding assistants: drop it into your project
 and point the assistant at it ("we code in Jennifer, see JENNIFER.md") so it

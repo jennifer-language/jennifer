@@ -53,7 +53,7 @@ authoritative.
 | [`channel`](channel.md)`.size(ch)` / `.capacity(ch)` | Buffered value count / buffer capacity.                                                                                             |
 | [`compress`](compress.md)`.discard(stream)`          | Drop a streaming compressor without returning output; releases its state. A no-op on a finalized or discarded stream. |
 | [`compress`](compress.md)`.finalize(stream)`         | Close a streaming compressor; returns all compressed `bytes`.                                                                      |
-| [`compress`](compress.md)`.pack(algo, b[, level])`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`, optional level `"fast"`/`"default"`/`"best"`.                                |
+| [`compress`](compress.md)`.pack(algo, b)` / `.packWith(algo, b, o)`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`/`"lzw"`; `PackOptions{level}` `"fast"`/`"default"`/`"best"` (also `streamWith`). |
 | [`compress`](compress.md)`.stream(algo [, level])`   | Start a streaming compressor -> `compress.Stream`.                                                                                 |
 | [`compress`](compress.md)`.unpack(algo, b)` / `.unpackWith(algo, b, o)` | Decompress `bytes`; output past 256 MiB, or `compress.UnpackOptions{maxBytes}` (`0` = default, `math.MAX_INT` = none), raises `Error{kind:"limit"}`. zlib / deflate refuse trailing bytes; gzip reads every member. |
 | [`compress`](compress.md)`.update(stream, b)`        | Feed one chunk into a streaming compressor.                                                                                        |
@@ -77,9 +77,10 @@ authoritative.
 | [`crypto`](crypto.md)`.keypair(algo)` / `.publicKey(algo, privateKey)` | `crypto.Keypair{public, private}` for `"ed25519"`, `"x25519"`, `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"mldsa44/65/87"` (raw bytes), `"rsa2048/3072/4096"`, `"p256"/"p384"/"p521"` (PEM: PKCS#8 / SEC1 private, PKIX public). |
 | [`crypto`](crypto.md)`.agree("x25519", privateKey, peerPublic)` | X25519 shared secret (RFC 7748); run it through HKDF (`deriveKey`). A low-order peer key is an error. |
 | [`crypto`](crypto.md)`.encapsulate(algo, publicKey)` / `.decapsulate(algo, ct, privateKey)` | Post-quantum KEM, `"mlkem768"` / `"mlkem1024"` (ML-KEM): `crypto.Encapsulation{ciphertext, sharedSecret}` / the 32-byte secret. Default binary only. |
-| [`crypto`](crypto.md)`.wrap(algo, plaintext, publicKey)` / `.unwrap(algo, ct, privateKey)` | RSAES-OAEP key wrapping, `"rsa-oaep-sha256"` / `"rsa-oaep-sha1"` with PEM keys (default binary only), or `"nacl-sealedbox"` with raw X25519 keys (a sealed box anyone can make with the public key), or `"hpke-mlkem768x25519"` (post-quantum hybrid HPKE, keys from `keypair("mlkem768x25519")`, default binary only). |
+| [`crypto`](crypto.md)`.wrap(algo, plaintext, publicKey)` / `.unwrap(algo, ct, privateKey)` | RSAES-OAEP key wrapping, `"rsa-oaep-sha256"` / `"rsa-oaep-sha1"` with PEM keys (default binary only), or `"nacl-sealedbox"` with raw X25519 keys (a sealed box anyone can make with the public key), or `"hpke-mlkem768x25519"` / `"hpke-mlkem1024p384"` / `"hpke-mlkem768p256"` (post-quantum hybrid HPKE, keys from `keypair` with the name after `hpke-`, default binary only). |
 | [`crypto`](crypto.md)`.hashPassword(algo, password)` / `.verifyPassword(password, hash)`| Store a password: a self-describing hash string (`"argon2id"`, `"bcrypt"`, `"scrypt"`, fresh salt) / check one in constant time; parameters past the caps are `"limit"`; `password` is `bytes` (`encoding.encode("utf-8", s)`) |
 | [`crypto`](crypto.md)`.jwkPublic($privPem)` / `.jwkToPem($jwkJson)` / `.csr($privPem, domains)` | Canonical public JWK JSON (RFC 7638; SHA-256 it for the thumbprint); the inverse `jwkToPem` (public JWK -> `PUBLIC KEY` PEM `bytes` for `crypto.verify`, so a JWKS `kid` resolves to a key); DER PKCS#10 CSR over a `list of string` of domains. For ACME / JWT. **Default binary only.** |
+| [`crypto`](crypto.md)`.privateKeyPem(algo, key)` / `.publicKeyPem(algo, key)` / `.privateKeyFromPem(algo, pem)` / `.publicKeyFromPem(algo, pem)` | Raw `"ed25519"`, `"x25519"` and `"mldsa44"` / `65` / `87` keys as PKCS#8 / PKIX PEM and back, for `csr` and `httpd` (default binary only). |
 | [`crypto`](crypto.md)`.mtweiKeygen()`                 | A client EC-SRP keypair (`crypto.Keypair`: 32-byte `private`, 33-byte `public`) for MikroTik MAC-Telnet login.                       |
 | [`crypto`](crypto.md)`.mtweiId(user, password, salt)` | The 32-byte EC-SRP validator from the credentials and the router's 16-byte salt.                                                    |
 | [`crypto`](crypto.md)`.mtweiClientKey(private, serverKey, clientKey, validator)` | The 32-byte EC-SRP login proof (RouterOS 6.43+/v7 MAC-Telnet).                                          |
@@ -88,7 +89,8 @@ authoritative.
 | [`decimal`](decimal.md)`.from(x)`                    | A `decimal.Decimal` from a decimal string, an `int`, or a `float` (by its shortest form: `0.1` -> `0.1`). |
 | [`decimal`](decimal.md)`.add(a, b)` / `.sub` / `.mul` | Exact arithmetic; operands may be Decimals, ints or decimal strings. |
 | [`decimal`](decimal.md)`.div(a, b[, scale[, mode]])` | Exact quotient, or an error when it has no finite decimal form; with `scale`, rounded to that many places. |
-| [`decimal`](decimal.md)`.round(d, scale[, mode])`    | Exactly `scale` places; modes `"half-even"` (default) / `"half-up"` / `"half-down"` / `"up"` / `"down"` / `"ceiling"` / `"floor"`. |
+| [`decimal`](decimal.md)`.round(d, scale)` / `.roundWith(d, scale, o)` | Exactly `scale` places, `"half-even"` / by `RoundOptions{mode}`: `"half-up"` / `"half-down"` / `"up"` / `"down"` / `"ceiling"` / `"floor"`. |
+| [`decimal`](decimal.md)`.divRound(a, b, scale)` / `.divRoundWith(a, b, scale, o)` | The quotient at exactly `scale` places, `"half-even"` / by `RoundOptions{mode}` (`div(a, b)` is exact or throws). |
 | [`decimal`](decimal.md)`.compare(a, b)` / `.sign(d)` / `.scale(d)` / `.isInteger(d)` | Ordering (-1 / 0 / 1), sign, digits after the point, no fractional part. |
 | [`decimal`](decimal.md)`.neg` / `.abs` / `.normalize` / `.pow(d, n)` / `.sum(xs)` | Negate, absolute value, drop trailing zeros, exact integer power, sum of a list. |
 | [`decimal`](decimal.md)`.toInt(d)` / `.toFloat(d)` | An exact `int` (errors on a fraction / overflow); the nearest `float`. |
@@ -175,7 +177,7 @@ authoritative.
 | [`i2c`](i2c.md)`.close($bus)`                        | Close the bus. |
 | [`images`](images.md)`.decode(data)` / `.decodeWith(data, o)` | Decode PNG / JPEG / GIF `bytes` -> `images.Image`; over 64 Mpx (8 Mpx on `jennifer-tiny`), or `images.DecodeOptions{maxPixels}`, raises `Error{kind:"limit"}` from the header alone. |
 | [`images`](images.md)`.info(data)`                    | Format and size from the header without decoding -> `images.Info{format, width, height}`. |
-| [`images`](images.md)`.encode(format, img[, quality])` | Encode to `"png"` / `"jpeg"` (`quality` 1..100, default 90) / `"gif"` -> `bytes`. |
+| [`images`](images.md)`.encode(format, img)` / `.encodeWith(format, img, o)` | Encode to `"png"` / `"jpeg"` (`EncodeOptions{quality}` 1..100, default 90) / `"gif"` -> `bytes`. |
 | [`images`](images.md)`.create(w, h[, color])`         | A new image filled with `color` (default transparent). |
 | [`images`](images.md)`.fromPixels(w, h, data)` / `.pixels(img)` | Build from / export raw RGBA `bytes`, 4 per pixel, row by row. |
 | [`images`](images.md)`.width(img)` / `.height(img)`   | The size in pixels. |
@@ -183,8 +185,8 @@ authoritative.
 | [`images`](images.md)`.colorPixels(img)` / `.alphaPixels(img)`| Export the RGB bytes (3 per pixel, alpha left out) / the alpha byte of each pixel, row by row.|
 | [`images`](images.md)`.rgb(r, g, b)` / `.hex(s)` / `images.Color{r, g, b, a}` | Build an `images.Color`; `hex` takes `"#rgb"` / `"#rrggbb"` / `"#rrggbbaa"`; a literal's omitted `a` is 0. |
 | [`images`](images.md)`.crop(img, x, y, w, h)`         | A rectangle inside the image. |
-| [`images`](images.md)`.resize(img, w, h[, filter])`   | Scale; `0` for one side keeps the aspect; filter `"catmullrom"` (default) / `"bilinear"` / `"nearest"`. |
-| [`images`](images.md)`.fit(img, maxW, maxH[, filter])` | Shrink to fit the box, keeping the aspect; never enlarges. |
+| [`images`](images.md)`.resize(img, w, h)` / `.resizeWith(img, w, h, o)` | Scale; `0` for one side keeps the aspect; `ResizeOptions{filter}` `"catmullrom"` (default) / `"bilinear"` / `"nearest"`. |
+| [`images`](images.md)`.fit(img, maxW, maxH)` / `.fitWith(img, maxW, maxH, o)` | Shrink to fit the box, keeping the aspect; never enlarges. |
 | [`images`](images.md)`.rotate(img, degrees)` / `.flip(img, direction)` | Turn by a multiple of 90 clockwise / mirror `"horizontal"` or `"vertical"`. |
 | [`images`](images.md)`.grayscale(img)` / `.threshold(img, level)` / `.dither(img)` | Luminance / black-and-white at a level / black-and-white by Floyd-Steinberg. |
 | [`images`](images.md)`.fill(img, x, y, w, h, color)` / `.draw(dst, src, x, y)` | Paint a rectangle / composite one image onto another, alpha-blended and clipped. |
@@ -327,7 +329,7 @@ authoritative.
 | [`net`](net.md)`.lookup(host)` | DNS: resolve `host` to a `list of string` IPs, within the default 30 s. |
 | [`net`](net.md)`.lookupWith(host, net.LookupOptions)` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list). |
 | [`net`](net.md)`.peerCred($conn)` | `net.Cred{pid, uid, gid}` of a `unix:` connection's peer (`SO_PEERCRED`); Linux only. |
-| [`net`](net.md)`.readAll($conn [, maxBytes])` | Read to EOF, returning the whole stream as one `bytes` in a single Go loop (whole-body / object download). Capped at 256 MiB by default; `maxBytes > 0` sets the cap, a negative value removes it; past the cap, kind `"limit"`. |
+| [`net`](net.md)`.readAll($conn)` / `.readAllWith($conn, o)` | Read to EOF, returning the whole stream as one `bytes` in a single Go loop (whole-body / object download). Capped at 256 MiB by default; `ReadOptions{maxBytes}` sets the cap, `math.MAX_INT` removes it; past the cap, kind `"limit"`. |
 | [`net`](net.md)`.readBytes($conn, n)`                 | Read up to `n` bytes; blocks for at least one byte. Empty `bytes` once the peer closed (sticky EOF).                                |
 | [`net`](net.md)`.readN($conn, n)` | Read **exactly** `n` bytes for a length-prefixed frame; a close before `n` bytes is a catchable error, not a truncated return. |
 | [`net`](net.md)`.readWithFds($conn, n)` | Read up to `n` bytes of a `unix:` connection with the descriptors that came with them: `net.FdRead{data, fds}`. |

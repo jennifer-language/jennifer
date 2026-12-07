@@ -18,6 +18,20 @@ jennifer help              show usage
 
 `--version` and `-v` are aliases of `version`; `-h` and `--help` of `help`.
 
+## Arguments every subcommand shares
+
+| Rule | Subcommands |
+|---|---|
+| `-h` / `--help` prints the subcommand's usage and exits 0 | `lint`, `profile`, `debug`, `test` (the others treat it as an unknown flag or file; `jennifer help` lists them all) |
+| `-` as the file reads the source from stdin | `run`, `tokens`, `ast`, `lint`, `profile` (`fmt -` writes the formatted text to stdout; `debug` and `test --isolated` refuse it) |
+| A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
+| A flag whose value is optional takes `--flag=VALUE` only | `test --coverage=json` (`--coverage json` would read `json` as the file) |
+| A program that cannot be read, lexed or parsed exits 1; a usage or set-up error exits 2 | `run`, `profile` (`test` exits 2 for any runner error, its documented code; `debug` exits 2 when the file cannot be read) |
+
+Flags come before the source file. `run`, `profile` and `debug` pass
+everything after the file to the program as `os.ARGS`; `serve` also takes
+its flags after the file and passes no program arguments.
+
 ## Subcommand reference
 
 The `jennifer` binary bundles the interpreter with its development toolchain:
@@ -33,7 +47,8 @@ net-backed `web` app); `run`, `repl`, and `version` work in both binaries.
 caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `profile`,
 `debug` and `test`. Deck CI runs `jennifer-tiny-dev test` on a deck's overlays to
 check its `jennifer-tiny` claim. `serve` and `test --isolated` are not
-available there. Only the container images carry it (see
+available there. The container images and the AUR `jennifer-git` package
+carry it; the release archives and the other packages do not (see
 [TinyGo notes](tinygo.md)).
 
 | Subcommand         | What it does                                             | Details                                                   |

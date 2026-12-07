@@ -19,6 +19,10 @@ jennifer profile --format=pprof p.j > p.pb.gz # gzipped protobuf for go tool ppr
 jennifer profile --out prof.txt server.j      # report to a file; Ctrl-C writes it
 ```
 
+`-h` / `--help` prints the usage, `-` profiles a program read from stdin, and
+every valued flag takes `--flag=VALUE` or `--flag VALUE` (`--top 20`,
+`--by function`); see [arguments every subcommand shares](cli.md#arguments-every-subcommand-shares).
+
 ## Statement profile
 
 The default profile records, per source position, how many times a statement

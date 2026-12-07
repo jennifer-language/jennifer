@@ -3,7 +3,10 @@
 `jennifer test <file.j>` discovers a file's `test*` functions, runs each with
 optional `setUp` / `tearDown` hooks, and reports pass / fail. It is the
 `testing` library's assertions and runner primitives wired into a subcommand,
-the same shape as `fmt` / `lint` / `profile`.
+the same shape as `fmt` / `lint` / `profile`. `-h` / `--help` prints the
+usage. Valued flags take `--flag=VALUE` or `--flag VALUE` (`--filter Greeting`);
+`--coverage` takes its optional format only as `--coverage=json`
+([arguments every subcommand shares](cli.md#arguments-every-subcommand-shares)).
 
 ## A test file
 

@@ -5,7 +5,9 @@ stylistically or semantically suspect - the slot between `fmt` (which
 normalises lexical shape) and the parser (which rejects the outright
 illegal). The checks live in `internal/lint`; the subcommand in
 `cmd/jennifer/lint.go` wraps them with file I/O, config resolution, and
-output rendering.
+output rendering. `-h` / `--help` prints the usage, `-` lints stdin, and a
+valued flag takes `--flag=VALUE` or `--flag VALUE`
+([arguments every subcommand shares](cli.md#arguments-every-subcommand-shares)).
 
 Each check has a stable ID, so suppression and configuration stay portable
 and greppable. The leading digit is the group: **L0nn** source errors (the file doesn't parse, or a

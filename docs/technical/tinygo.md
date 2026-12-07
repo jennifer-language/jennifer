@@ -90,7 +90,7 @@ which supports the full surface.
 | `i2c`   | Every entry point (`open`, `read`, `write`, `readReg`, ...) | Runtime error pointing at the default `jennifer` binary on Linux. `I2C_SLAVE` ioctl; same build-tag split as `serial`. |
 | `gpio`  | Every entry point (`open`, `close`, `setup`, `read`, `write`, `release`) | Runtime error pointing at the default `jennifer` binary on Linux. The `/dev/gpiochipN` GPIO v2 line ioctls; same build-tag split as `serial`. |
 | `sql`   | Every entry point (`open`, `query`, `exec`, ...) | Runtime error pointing at the default `jennifer` binary. The MySQL / Postgres drivers are heavyweight dependency trees that TinyGo does not compile, so `sqllib_tiny.go` stubs the whole surface (they are unreachable on stock `jennifer-tiny` anyway - no network stack). Build-tag split like `net`: `sqllib_std.go` (`!tinygo`) imports the drivers, `sqllib_tiny.go` (`tinygo`) returns friendly errors. |
-| `crypto` | **Only** the RSA / ECDSA and post-quantum algorithm names (`"rsa-pkcs1-*"`, `"rsa-pss-*"`, `"ecdsa-sha*"`, `"rsa2048"`.. / `"p256"`.. in `keypair` / `publicKey`, `"rsa-oaep-*"` in `wrap` / `unwrap`; `"mlkem768"`, `"mlkem1024"`, `"mlkem768x25519"`, `"hpke-mlkem768x25519"`, `"mldsa44"` / `65` / `87`), plus `jwkPublic` / `jwkToPem` / `csr` | Runtime error naming the algorithm and pointing at the default `jennifer` binary. These pull in `crypto/rsa`, `crypto/ecdsa`, `crypto/x509` (PEM parsing / CSR), and `crypto/mlkem` / `crypto/hpke` / `crypto/mldsa`, which are off the TinyGo build; `cryptolib_asym_tiny.go` / `cryptolib_acme_tiny.go` / `cryptolib_pqc_tiny.go` stub them. The rest of `crypto` - random, `deriveKey`, `hashPassword` / `verifyPassword`, AES-GCM, ChaCha20-Poly1305 and the AES block modes, Ed25519, X25519 (`crypto/ecdh` builds under TinyGo), and the `mtwei*` EC-SRP functions - runs on **both** binaries. (So JWT's HS\* / EdDSA work on `jennifer-tiny` but RS\* / PS\* / ES\* do not, and `acme` needs the default binary.) |
+| `crypto` | **Only** the RSA / ECDSA and post-quantum algorithm names (`"rsa-pkcs1-*"`, `"rsa-pss-*"`, `"ecdsa-sha*"`, `"rsa2048"`.. / `"p256"`.. in `keypair` / `publicKey`, `"rsa-oaep-*"` in `wrap` / `unwrap`; `"mlkem768"`, `"mlkem1024"`, the hybrid KEMs `"mlkem768x25519"` / `"mlkem1024p384"` / `"mlkem768p256"` and their `"hpke-*"` suites, `"mldsa44"` / `65` / `87`), plus `jwkPublic` / `jwkToPem` / `csr` and the four PEM functions | Runtime error naming the algorithm and pointing at the default `jennifer` binary. These pull in `crypto/rsa`, `crypto/ecdsa`, `crypto/x509` (PEM parsing / CSR), and `crypto/mlkem` / `crypto/hpke` / `crypto/mldsa`, which are off the TinyGo build; `cryptolib_asym_tiny.go` / `cryptolib_acme_tiny.go` / `cryptolib_pqc_tiny.go` stub them. The rest of `crypto` - random, `deriveKey`, `hashPassword` / `verifyPassword`, AES-GCM, ChaCha20-Poly1305 and the AES block modes, Ed25519, X25519 (`crypto/ecdh` builds under TinyGo), and the `mtwei*` EC-SRP functions - runs on **both** binaries. (So JWT's HS\* / EdDSA work on `jennifer-tiny` but RS\* / PS\* / ES\* do not, and `acme` needs the default binary.) |
 
 ### `net` on TinyGo is a build choice, not a hard limit
 
@@ -162,9 +162,10 @@ hand-rolled.
 
 **Development subcommands are default-binary only.** `jennifer-tiny`
 is a run-only interpreter: `run` and `repl` execute Jennifer source,
-but the development subcommands `tokens`, `ast`, `fmt`, `lint`, `profile`, and `test` are
-build-tag-excluded (`cmd/jennifer/devtools_tinygo.go`) and return a
-friendly error pointing at the default `jennifer` binary. They pull in
+but the development subcommands `tokens`, `ast`, `fmt`, `lint`, `profile`, `debug`
+and `test` are build-tag-excluded (`cmd/jennifer/devtools_tinygo.go`) and,
+like `serve` (`cmd/jennifer/serve_tinygo.go`), return a friendly error
+pointing at the default `jennifer` binary (exit 2). They pull in
 lexer-dump, AST-JSON, formatter, and lint machinery that a
 minimal-footprint embedding has no use for; build the standard-Go
 `jennifer` binary for development work.
@@ -190,7 +191,7 @@ runtime (`jennifer-tiny-dev test src/x_test.j`), which the deck CI's
 (`jennifer-tiny-dev profile`). `serve` stays stubbed (no network stack),
 `test --isolated` is refused (it starts a process per test, and
 TinyGo has no `os/exec`), and so is `profile --sample` (the cooperative
-scheduler runs the sampling clock only while the program blocks). It costs 0.5 to 0.8 MB (+8 to 14%) over
+scheduler runs the sampling clock only while the program blocks). It costs 0.5 to 1.0 MB (+8 to 18%) over
 `jennifer-tiny` (see [Binary size](#binary-size)). The container images
 carry it at `/usr/bin/jennifer-tiny-dev`, and so does the AUR `jennifer-git`
 package; the release archives and the other distribution packages do not.
@@ -311,18 +312,18 @@ friendly-error stub.
 
 `jennifer-tiny` is the smaller build (it targets minimal-footprint
 deployments). Sizes from
-`make build` on linux/amd64 (Go 1.26.5, TinyGo 0.41.1, unstripped).
+`make build` on linux/amd64 (Go 1.27.4, TinyGo 0.45.0, unstripped).
 The absolute numbers move with toolchain version and platform; the
 ratio is the stable part.
 
 | Binary          | Size                        |
 | --------------- | --------------------------- |
-| `jennifer`      | ~23.3 MB (23,253,990 bytes) |
-| `jennifer-tiny` | ~10.4 MB (10,385,072 bytes) |
+| `jennifer`      | ~30.0 MB (29,983,605 bytes) |
+| `jennifer-tiny` | ~18.8 MB (18,801,552 bytes) |
 
-`jennifer-tiny` comes in at ~45% of the default binary (just under half
-the size). Most of that gap is TinyGo's smaller runtime versus the
-standard Go runtime, plus the network-, `os/exec`-, and
+`jennifer-tiny` comes in at ~63% of the default binary unstripped, and
+~29% stripped: most of its unstripped size is debug information. The
+stripped gap is TinyGo's smaller runtime versus the standard Go runtime, plus the network-, `os/exec`-, and
 database-driver-backed libraries the tiny build stubs out; the run-only
 trim (excluding the
 `tokens` / `ast` / `fmt` / `lint` / `profile` / `test` development subcommands) shaves an
@@ -331,9 +332,9 @@ grew (the database drivers and crypto surface land only on the standard
 build), so the ratio drifts with each library the tiny build stubs.
 
 These are unstripped `make build` (dev) sizes. Release builds strip:
-the Go binary adds `-trimpath -ldflags "-s -w"` (down to ~16.0 MB, a
-~31% cut) and the TinyGo binary adds `-no-debug` (down to ~4.5 MB, a
-~57% cut); dev builds keep symbols for debugging.
+the Go binary adds `-trimpath -ldflags "-s -w"` (down to ~20.5 MB, a
+~32% cut) and the TinyGo binary adds `-no-debug` (down to ~5.9 MB, a
+~68% cut); dev builds keep symbols for debugging.
 
 `jennifer-tiny-dev` (the `tinygo_devtools` build, with the release
 `-no-debug`) against `jennifer-tiny` from the same tree, linux/amd64:
@@ -342,6 +343,7 @@ the Go binary adds `-trimpath -ldflags "-s -w"` (down to ~16.0 MB, a
 | ----------------------------------- | --------------- | ------------------- | ---------------- |
 | Go 1.26.3, TinyGo 0.41.1            | 5,483,256 bytes | 5,944,552 bytes     | ~0.46 MB (+8.4%) |
 | Go 1.27.3, TinyGo 0.44.0            | 5,835,848 bytes | 6,632,160 bytes     | ~0.80 MB (+13.6%) |
+| Go 1.27.4, TinyGo 0.45.0            | 5,925,912 bytes | 6,969,280 bytes     | ~1.04 MB (+17.6%) |
 
 ## Benchmarks
 

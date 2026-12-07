@@ -585,6 +585,15 @@ page, and reaching it throws `"limit"` like any cap. A bound on what a
 caller asks for (rows walked, pixels rendered, messages queued) is not a
 parser's safety bound and stays an option.
 
+The same holds for the per-record bounds of three modules, each a constant
+far above real data while the whole input keeps a cap the caller sets:
+
+| Bound | Value | The caller's cap on the whole |
+| --- | --- | --- |
+| `csv.MAX_RECORD_BYTES`: one record | 16 MiB | the input the caller reads |
+| `sse`: one line, or one event's data | 16 MiB | `Options.maxBytes` of the stream (64 MiB) |
+| `doctree.fromJson`: nesting depth, nodes | 200, 500,000 | `json.decodeWith`'s caps, applied when the JSON was read |
+
 A bound that only a malformed document reaches is not a cap either: `rst`
 follows a substitution through at most 8 levels and an indirect target
 through at most 20, and only a cycle goes further. Reaching one reports the
@@ -625,6 +634,72 @@ turn the library into a catalogue of private formats. The line:
 
 Such a decoder is a short loop over `bytes` that rewrites the variant's
 special forms and hands the rest to `"utf-8"`.
+
+## Return types are optional
+
+A function may declare what it returns, `func parse(s as string) as Tree`
+(M30.21); one that does not returns what it returns, and the use site
+(`def t as Tree init parse(s);`) checks the value.
+
+| Why optional | |
+| --- | --- |
+| Existing code | Every program and deck written before 0.29.0 runs unchanged. |
+| Where it pays | The public surface: lint L118 (info) reports an exported function without one, and the bundled modules declare theirs. A script's helper gains little. |
+| No inference | An undeclared result is not inferred: the declaration is the contract a caller reads, and lint (L111) and `docblock` take the type from it. |
+
+Whether a return type becomes required is decided at the 1.0.0 cut.
+
+## `plugin` is a second module loader
+
+`import` takes a string literal and loads before the program runs, so the
+set of modules is known before it starts, and lint checks calls into
+them. A program that loads plugins named in a config file or found in a
+directory needs a path computed at run time. That is `plugin.load(path)`, a
+library, not a dynamic form of `import`:
+
+| Rule | How it holds |
+| --- | --- |
+| `import` stays static | Its argument is a literal, so every module a program imports is known before it runs. |
+| Dynamic loading is visible | Only a program with `use plugin;` loads code at run time. |
+| An ordinary module | The same resolution, requirement header check and run-once cache as an `import`; loading a file twice returns the same module. |
+| Reached by name | `plugin.function(m, name)` returns the export as a `func` value, typed by the binding it is stored in (`def f as func(string) as string init ...`); `plugin.constant` returns a constant. There is no `plugin.call`: an export is called as any `func` value is. |
+
+## A `func` signature belongs to the binding
+
+`guard as func(string) as bool` checks a function where it is bound and each
+call through that binding:
+
+| Rule | Why |
+| --- | --- |
+| A user function that cannot fit is refused where it is bound (`def`, assignment, argument, element, field) | A mismatch is found at the line that makes it, not at the first call, which may be far away or never come. |
+| A builtin, or a function without a declared result, is checked at each call | Its types are not known to the binding. |
+| Storing the value in a plain `func` drops the check | The check is the binding's type, as for any other declared type; a value does not carry the type of a variable it was once in. |
+| A wrong result is kind `"result"`, from a signature and from a function's own `as T` alike | The function broke its contract however it was called, so a caller (a module running a callback) catches one kind. |
+
+## The debugger and the allocation budget see moves
+
+Copy elision (M30.2, M30.5, M30.29) changes no result: a value is taken
+without a copy only where nothing reads the old binding again. Two tools look
+below the program's results and see the difference:
+
+| Tool | What it shows | Rejected alternative |
+| --- | --- | --- |
+| Debugger | A variable whose value was taken is `<moved>`, and `print` refuses it. | Showing the value: it is the new owner's, which may since have changed it, so the debugger would show a value the program never had there. |
+| `task.setAllocBudget` | Counts the copies the interpreter makes; an elided copy is not counted. | Charging a move as a copy: the budget would stop a task for memory it never allocated. |
+
+So a budget's count can fall when a release elides more copies; it is an
+estimate of what was built, not a figure to pin a test to. One gap is known:
+a field moved into a returned literal is still counted as a copy.
+
+## Module tasks read the host's globals live (M30.17)
+
+A task that reaches the entry program through a module (a `web` handler, a
+`jsonrpc` method, `meta.callMain`) reads the host's globals live and cannot
+write them; a write throws `"runtime"`. A snapshot per module task, like the
+one a task spawned by the entry program gets, was rejected: the snapshot is
+taken at spawn, when nothing knows which globals a handler will read, so
+every request would deep-copy every global. State a handler changes goes into
+a `kv` store or over a channel.
 
 ## Kept as they are: the 2026-11-21 stance review
 
@@ -694,8 +769,8 @@ optional like `binary.join`'s;
   go through a deprecation; no new `csv` function puts the header first.
 - **`math.round` rounds half away from zero, `decimal.round` half to even.**
   Floats are measurements, where schoolbook rounding is expected; decimals are
-  money, where banker's rounding avoids a bias over many sums. `decimal.round`
-  takes a mode for the other.
+  money, where banker's rounding avoids a bias over many sums.
+  `decimal.roundWith` takes a mode for the other.
 - **`decimal` accepts a decimal string as an operand** (`decimal.add($a,
   "0.05")`): a literal is the common case and is exact, where a float literal
   would not be; a float is still refused.

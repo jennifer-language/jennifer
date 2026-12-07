@@ -472,8 +472,11 @@ TinyGo-clean, both binaries.
 - Tested against `protoc --encode` goldens for every scalar type, packed and
   unpacked repeated, negative int32 / int64, zigzag extremes and the limit
   cases, plus random round-trips and `FuzzDecode`; `examples/protobuf.j`.
-  `jennifer profile` still hand-encodes its pprof output; switching it to
-  this codec is optional follow-up. Additive.
+  The encoder moved into `internal/protowire` (varints, tags, fields,
+  dependency-free), and `jennifer profile` writes its pprof output with it
+  instead of its own hand-written encoder: one wire encoder in the project.
+  The pprof bytes are unchanged (checked byte for byte in statement,
+  allocation and sampling mode). Additive.
 
 #### M30.15 - `net` Unix domain sockets and file-descriptor passing (was M28.33)
 
@@ -992,7 +995,7 @@ academy talks.
   structs, error kinds and structs, caps, text versus bytes, security
   defaults, documentation. Each rule says how it is checked.
 - **A survey tool** that lists every deviation, mechanically where it can:
-  the built-in signatures in `internal/libsig` (44 libraries), the exports of
+  the built-in signatures in `internal/libsig` (48 libraries), the exports of
   the bundled modules, read from their docblocks. Decks are outside the
   project and the survey (the `@jennifer` decks moved to `@deckyard`, M29.55). Per rule: name
   patterns, parameter names and order, the kinds each function throws (from
@@ -1558,9 +1561,94 @@ spelled like a keyword; `time.format` / `parse` / `parseIn` and
 The `func`-signature findings are fixed in M30.21: the signature belongs to
 the binding, a function that cannot fit is refused where it is bound, a wrong
 result is kind `"result"` from a signature and a function's own `as T`, and
-L120 reports `math.sqrt;`. Left for later: the 0.28.0 positional caps and
-trailing optional arguments (`net.readAll`, `compress.pack`,
-`images.encode`, `decimal.div`), and six decisions without a record.
+L120 reports `math.sqrt;`. The positional caps and trailing tuning
+arguments are deprecated in M30.53. The six decisions that shipped without a
+record are in `design-decisions.md`: optional return types, `plugin` as a
+second module loader, the `func` signature belonging to the binding, the
+debugger and the allocation budget seeing moves, module tasks reading the
+host's globals live (the rejected per-task snapshot of M30.17), and the
+fixed per-record bounds of `csv`, `sse` and `doctree.fromJson` (added to the
+parsers' fixed-bounds record).
+
+#### M30.51 - ML-DSA certificates
+
+**Done.** An `httpd` TLS server takes an ML-DSA certificate and a seed-only
+PKCS#8 key and signs the TLS 1.3 handshake with ML-DSA, so with
+`X25519MLKEM768` a connection is post-quantum end to end (documented in
+`httpd.md`; `TestTLSServerMLDSACertificate`). `net.connectTLS` verifies such
+a chain; Go 1.27 leaves ML-DSA out of `signature_algorithms_cert`, so a server
+that enforces that extension refuses the client (documented in `net.md`).
+
+Jennifer now makes the key and the request itself:
+
+| Part | Change |
+| --- | --- |
+| PEM | `crypto.privateKeyPem` / `publicKeyPem(algo, key)` write a raw `"ed25519"`, `"x25519"` or `"mldsa44"` / `65` / `87` key as a PKCS#8 `PRIVATE KEY` (ML-DSA seed-only, the form Go's TLS and OpenSSL read) or a PKIX `PUBLIC KEY`; `privateKeyFromPem` / `publicKeyFromPem(algo, pem)` read them back. RSA and EC names are refused: those keys are PEM already |
+| `crypto.csr` | takes an Ed25519 or ML-DSA PEM key besides RSA and EC |
+
+A wrong-length raw key is misuse; a PEM that does not parse, a block of the
+other kind, or a key of another algorithm or parameter set is kind
+`"crypto"`. Certificate issuance stays with the CA. Checked end to end: a
+`crypto.csr` request signed by OpenSSL 4.1 and served by `httpd` with the key
+from `privateKeyPem` negotiates `X25519MLKEM768 / id-ml-dsa-65` with curl.
+Default binary only. Tests: `cryptolib_pem_test.go` (round trips through Go's
+`crypto/x509`, the seed-only form, every error kind, CSRs that verify).
+
+#### M30.52 - HPKE suites over the NIST-curve hybrids
+
+**Done.** `crypto.wrap` / `unwrap` gain two fixed suites over the
+draft-ietf-hpke-pq hybrids in Go's `crypto/hpke`, next to
+`"hpke-mlkem768x25519"` (M30.41):
+
+| Suite | KEM | KDF, AEAD | Keys (`keypair`) | Box overhead |
+| --- | --- | --- | --- | --- |
+| `"hpke-mlkem1024p384"` | MLKEM1024-P384 (`0x0051`), ML-KEM-1024 as CNSA 2.0 asks | HKDF-SHA384, AES-256-GCM (the draft's vector suite) | `"mlkem1024p384"`: 32-byte seed, 1665-byte public | 1681 bytes |
+| `"hpke-mlkem768p256"` | MLKEM768-P256 (`0x0050`), for NIST-curve deployments | HKDF-SHA256, AES-256-GCM (256-bit, as every new symmetric key here) | `"mlkem768p256"`: 32-byte seed, 1249-byte public | 1169 bytes |
+
+Base mode, empty `info` and `aad`, one authentication error for every failure
+to open, as M30.41. The suites share one table (`hpkeSuites`). Tests:
+`cryptolib_hpke_nist_test.go` (round trips, tampering per region, wrong and
+cross-suite keys, an off-curve point, both directions against
+`crypto/hpke`, another AEAD refused) and the draft's vectors for both KEMs
+(key expansion, and the vector's ciphertext opened with a key parsed as
+`unwrap` parses it).
+
+#### M30.53 - positional caps and tuning arguments deprecated
+
+**Done.** The catalogue puts a tuning parameter in the options struct of an
+`xWith` form, whose zero value is the base form (`conventions.md`). Five
+libraries still took one as a trailing positional argument; those shapes are
+deprecated in 0.29.0 and removed in 0.30.0, and the base calls stay:
+
+| Deprecated shape | Replacement |
+| --- | --- |
+| `net.readAll(conn, maxBytes)`, negative = no cap | `net.readAllWith(conn, net.ReadOptions{maxBytes})`: `0` the default (256 MiB), `math.MAX_INT` no cap, negative throws |
+| `compress.pack(algo, b, level)`, `stream(algo, level)` | `packWith(algo, b, compress.PackOptions{level})`, `streamWith(algo, compress.PackOptions{level})` |
+| `images.encode(format, img, quality)` | `encodeWith(format, img, images.EncodeOptions{quality})` |
+| `images.resize` / `fit(img, w, h, filter)` | `resizeWith` / `fitWith(img, w, h, images.ResizeOptions{filter})` |
+| `decimal.div(a, b, scale[, mode])` | `divRound(a, b, scale)`, `divRoundWith(a, b, scale, decimal.RoundOptions{mode})` |
+| `decimal.round(d, scale, mode)` | `roundWith(d, scale, decimal.RoundOptions{mode})` |
+
+`decimal.div`'s scale is not a tuning value: it turns an exact division into
+a rounding one, and `0` is a real scale, so an options struct could not tell
+it from "unset". The rounding division is its own function instead. Every
+other optional argument in the libraries is structural (a path, a separator,
+initial content) and stays.
+
+- **Lint:** L301 reports each deprecated shape with its replacement
+  (`internal/lint/deprecated_shapes.go`); the shapes are told apart by
+  argument count.
+- **Migrated:** `modules/http.j` (`readAllWith`, `math.MAX_INT` for an
+  unlimited body), `http_test.j`, `pdf_test.j`, `examples/compress.j`,
+  `examples/decimal.j`; the docs and the style guide's rule on optional
+  arguments.
+- **Tests:** `TestOptionsFormsMatchDeprecatedShapes` /
+  `TestOptionsFormsRefuse` (interpreter), `TestReadAllWith` (net),
+  `TestDeprecatedShapes` (lint).
+- **Outside this repository** (they keep working until 0.30.0; L301 reports
+  them): `@deckyard/money`, `forensicgenetics` and `statfiles` (`decimal`),
+  the academy talks `numbers`, `imaging`, `release-0-26`,
+  `apps/demo-distributed`, and two `skiffyard` test generators (`compress`).
 
 ## M31 - 0.30.0
 
@@ -1772,11 +1860,99 @@ the whole state per row.
 Tests: the csv reader's allocations per row, and a send followed by a read
 of the variable keeping copy semantics.
 
+#### M31.12 - `jennifer fix`: rewrite code across a breaking change (was DRAFT#31)
+
+**Planned.** 0.30.0 removes what 0.29.0 deprecates (M30.53's tuning
+arguments, the websocket and module renames), and decks, apps and talks
+outside this repository still call some of it. L301 already names each
+replacement (`internal/lint/deprecated_shapes.go`, the `@deprecated`
+markers); `jennifer fix` turns those findings into rewrites, so its first
+real use is this release and its design is proven before 1.0.
+
+- **Rules per release:** rename a function, move arguments into an options
+  struct literal, or replace a call with a snippet. A rule applies only to
+  code whose floor (`# pragma-jennifer-version`, `engines.jennifer`) is below
+  the release that introduced it; `fix` raises the floor afterwards, so a
+  second run changes nothing.
+- **Resolved through the parser, not text:** namespaces from `use`, aliases
+  from `import ... as`, including what a test overlay and an `include`d file
+  inherit. Calls inside strings are never touched. Moving arguments needs
+  each node's end position, which the AST does not record today.
+- **Beyond code:** docblock examples and `jennifer` code blocks in Markdown,
+  reported separately for review.
+- **Output:** `--diff` by default, `-w` to write, then `jennifer fmt` on the
+  touched files. A call no rule can place (wrong arity, an ambiguous name)
+  is listed with its position, never guessed.
+
+Tests: every 0.30.0 rule on a corpus taken from the workspace's own callers,
+idempotence, and the floor raise.
+
+#### M31.13 - Debug Adapter Protocol: debugging from the editor (was DRAFT#35)
+
+**Planned.** `jennifer debug --dap` runs M30.23's engine behind a Debug
+Adapter Protocol front end (JSON over stdio), so VS Code, Zed, Helix and
+Neovim get breakpoints, stepping, variables, call stacks and a debug console
+without editor-specific code. The adapter is part of the interpreter: no
+separate install, no version skew.
+
+| Request | Maps to |
+|---|---|
+| `launch` | program, args, sysmoddir, vendor |
+| `setBreakpoints`, `setFunctionBreakpoints`, `setExceptionBreakpoints` | the M30.23 breakpoints; exceptions by error kind |
+| `threads`, `stackTrace` | the main program and each `spawn` |
+| `scopes`, `variables` | locals and globals; a struct, list or map expands lazily |
+| `evaluate` | the REPL evaluator |
+| `continue`, `next`, `stepIn`, `stepOut`, `pause` | the stepping commands |
+
+Needs beyond M30.23: a variable reference per compound value shown (stable
+for one stop), source references for system modules, and launch
+configuration for VS Code, Zed and Helix in `editors/`. Settle in the entry:
+conditional breakpoints and logpoints, attach to a running program versus
+launch only, and whether `setVariable` is offered.
+
+**Requires:** M30.23.
+
+#### M31.14 - linear-time Markdown inline parsing
+
+**Planned.** The `markdown` module's inline parser is quadratic on some
+inputs, so a hostile or careless document of a few dozen KiB takes seconds
+to minutes. Measured in two review runs of the registry's README rendering
+(2026-12-07, two harnesses, so the columns are not one series):
+
+| Input (repeated) | 64 KiB | 262 KiB |
+|---|---|---|
+| `[a](` | 57 s | 16.6 s |
+| `` `a `` | 3.2 s | 6.1 s |
+| `*a ` | 1.4 s | 6.2 s |
+| `[` | 2.4 s | 4.6 s |
+| a table | 5.6 s | over `MAX_DOC_NODES` (200,000): kind `"limit"` |
+
+The registry now renders a README at most once per text and stops a render
+after 2 s, but every other caller (grimoire, cantrip, `@deckyard/docs`,
+`myst` through the same inline code) is exposed.
+
+- **Inline scanning in one pass:** link and image brackets, code spans and
+  emphasis delimiters resolved with the CommonMark delimiter-stack algorithm
+  (a stack of openers, each closer looked up once), not by rescanning the
+  rest of the line from every `[`, backtick or `*`.
+- **Unclosed openers cost nothing:** an unmatched `[` or backtick run falls
+  back to text without a search past what was already scanned (a per-length
+  index of backtick runs, as the spec's reference implementations keep).
+- **Tables:** cells parsed once per row; the node cap stays the guard.
+- **Tests:** the inputs above at 64 KiB and 1 MiB each finish within a fixed
+  multiple of a plain document of the same size; the CommonMark conformance
+  results do not change.
+
+**Requires:** none. The same audit for `rst` and `myst` inline markup follows
+from the measurements, as its own entry if they show the same shape.
+
 ## M32 - 0.31.0
 
-Performance groundwork: map keys that allocate nothing and an
-engine-neutral runtime (types and function values without the AST). M32.2
-moved to 0.29.0 as M30.48.
+Performance groundwork and the function model: map keys that allocate
+nothing, an engine-neutral runtime (types and function values without the
+AST), closures designed on that function reference, the HTTP serve loop in
+Go, and single-file executables on a runtime-only build (`jennifer-rt`),
+optionally compressed with UPX. M32.2 moved to 0.29.0 as M30.48.
 
 #### M32.1 - allocation-free map keys
 
@@ -1802,6 +1978,119 @@ for a program; `examples/benchmark.j --suite all` measures it.
 
 No behaviour change: the suite, the module overlays and the example and
 TinyGo goldens are the oracle, as for M30.24.
+
+#### M32.4 - anonymous functions with value capture (was DRAFT#28)
+
+**Planned.** A `func` literal in expression position,
+`func(n as int) { return $n * $factor; }`, evaluates to a `func` value whose
+captured bindings are a deep-copy snapshot taken when the literal is
+evaluated: what `spawn` already does to its enclosing scope. No live
+references, so value semantics, borrowing and the frame pool keep their
+current guarantees; reference capture stays rejected.
+
+- **Built on M32.3:** capture needs an environment in the opaque function
+  reference M32.3 introduces; designing both together avoids reworking it.
+- **Reused machinery:** the capture is `snapshotForSpawn`'s copy; a closure
+  body is a resolver and borrow-analysis boundary like a `spawn` body, and a
+  captured closure stays out of the frame pool. Across a module boundary it
+  carries its defining interpreter, as `FnHome` does.
+- **Before 1.0 because of the APIs:** without closures, `web` handlers,
+  `args.dispatch` and `webapi`'s guards route through function names. Moving
+  them to closures after 1.0 would break those APIs; with closures in 0.31.0
+  the migration can happen before the freeze (a follow-on entry per module).
+
+Settle in the entry: the spelling (`func(params) { body }`, a named
+declaration without the name), parameter types required, an optional
+declared return type (`as T`, as M30.21 allows for named functions), and how
+`defer` and `spawn` behave inside a closure body.
+
+**Requires:** M32.3.
+
+#### M32.5 - the HTTP serve loop in Go (was DRAFT#25)
+
+**Planned.** `web` already handles each request in its own `spawn`; move the
+accept loop and a bounded worker pool into an `httpd` primitive that calls
+the handler per request. Routing, middleware and `web.Context` stay in `.j`.
+The pool ceiling and queue depth live where the sockets are (`httpd` bounds
+`maxInFlight` already), and the accept loop stops paying tree-walker
+overhead per request.
+
+Measure first: requests per second and latency percentiles of
+`apps/registry` and a `web` hello-world before and after; close the entry if
+the loop is not a measurable share.
+
+#### M32.6 - `jennifer pack`: single-file executables (was DRAFT#30)
+
+**Planned.** `jennifer pack app.j -o app` copies an interpreter binary and
+appends a payload; at startup a binary that finds the trailer (magic and
+length) at its end runs the payload instead of the CLI.
+
+| Part | Rule |
+|---|---|
+| Payload | the entry program and every file it reaches: imports, includes, bundled modules, vendored decks. Imports resolve inside the payload only. Source text first; a pre-parsed form can replace it later |
+| Pack-time checks | version and capability pragmas of every packed file against the target binary: a `net` program packed into `jennifer-tiny` fails at pack time |
+| Targets | `jennifer-rt` (below) by default; `--runtime PATH` packs into another binary: `jennifer`, `jennifer-tiny`, or another platform's build |
+| Arguments | a packed binary takes no interpreter flags; every argument reaches `os.ARGS` |
+| Not obfuscation | the source is readable in the file; appended data invalidates code signatures, so sign after packing |
+
+**`jennifer-rt`, the runtime-only build.** The full Go interpreter with every
+library, without the development tooling, for bundling into other projects
+and as the binary a packed program runs on.
+
+| Part | Rule |
+|---|---|
+| Subcommands | `run` (`-` reads stdin), `version`, `help`; everything else (`repl`, `tokens`, `ast`, `fmt`, `lint`, `profile`, `debug`, `test`, `serve`) is a stub that names the full `jennifer` binary and exits 2, as on `jennifer-tiny` |
+| Libraries | all of them, `testing` included (a program may `use` it); the runtime and its caps are the default binary's |
+| Build | a `jennifer_rt` build tag reusing the existing split: the dev subcommands are `//go:build !tinygo \|\| tinygo_devtools` with stubs in `devtools_tinygo.go`; the tag expressions grow a `!jennifer_rt` term, plus a `make build-rt` target |
+| Release | a tarball asset per architecture next to `jennifer` and `jennifer-tiny`; no `.deb` or Arch package until one is asked for |
+| CI | the golden examples run on it, as they do on `jennifer-tiny`; a test that every dev subcommand is stubbed |
+
+The size gain is small: the dev tooling is about 0.5 MB of the 20.5 MB
+stripped binary (`internal/lint` 168 KB, `internal/profile` 61 KB, the
+`cmd/jennifer` subcommands 216 KB; measured 2026-12-07). The point is the
+contract: a shipped binary that only runs programs, with no REPL, debugger,
+profiler or file watcher. Size is build-time library selection's job (on the
+horizon).
+
+Design the command family once: build-time library selection and
+compile-to-Go (both on the horizon) would share it.
+
+#### M32.7 - optional UPX compression for packed programs
+
+**Planned.** `jennifer pack --compress` runs an installed `upx` on the
+runtime before the program is appended, for deployments where disk size
+matters more than start-up time. Opt-in only: no binary the project ships is
+compressed, and `pack` without the flag never calls `upx`.
+
+Measured with UPX 5.2 on stripped release builds of the 0.29.0 tree,
+linux/amd64 (2026-12-07), a "hello" program:
+
+| Binary | Size | Start-up | Peak RSS |
+|---|---|---|---|
+| `jennifer` | 20.5 MB | 4 ms | 17.1 MB |
+| `jennifer`, `upx` | 7.5 MB | 74 ms | 24.6 MB |
+| `jennifer`, `upx --lzma` | 5.7 MB | 351 ms | 22.4 MB |
+| `jennifer-tiny` | 5.9 MB | 12 ms | 20.0 MB |
+| `jennifer-tiny`, `upx` | 1.6 MB | 34 ms | 20.9 MB |
+| `jennifer-tiny`, `upx --lzma` | 1.2 MB | 103 ms | 21.0 MB |
+
+The image is decompressed into memory on every start, so it is not paged in
+from disk or shared between processes: a short command pays the start-up on
+each run.
+
+| Part | Rule |
+|---|---|
+| Order | compress the runtime, then append the payload. A compressed binary with data appended still runs, and `/proc/self/exe` is the file on disk, so the payload is read back as without compression (checked with UPX 5.2) |
+| Level | `--compress` uses UPX's default; `--compress=lzma` the smaller, slower form. No other UPX options are passed |
+| Tool | `upx` from `PATH` or `--upx PATH`; missing, or older than the version CI tests, is an error naming it, never a silent uncompressed result |
+| Platforms | Linux targets. macOS (UPX breaks code signatures and does not support every architecture) and Windows (antivirus false positives on compressed executables) are refused with a message, unless `--compress` is forced explicitly for that target |
+| Not for packages | the `.deb`, Arch and container binaries stay uncompressed |
+
+CI: a compressed packed program on `jennifer-rt` and `jennifer-tiny` finds and
+runs its payload, `os.ARGS` arrive unchanged, and the sizes and start-up times
+above are re-measured per release (a regression note, not a gate).
+
+**Requires:** M32.6.
 
 ---
 

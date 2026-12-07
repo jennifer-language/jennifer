@@ -6,7 +6,8 @@ stops after the lexer, `ast` after the parser and scope resolution. They
 expose the interpreter's two intermediate representations, for debugging
 and teaching.
 Both live in the default `jennifer` binary and in `jennifer-tiny-dev`; the
-run-only `jennifer-tiny` build stubs them.
+run-only `jennifer-tiny` build stubs them. `-` as the file reads the source
+from stdin ([arguments every subcommand shares](cli.md#arguments-every-subcommand-shares)).
 
 The examples below use this three-line program, `snippet.j`:
 

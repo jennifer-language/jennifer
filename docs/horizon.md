@@ -35,63 +35,6 @@ before it is scheduled.
 
 ### Language
 
-#### DRAFT#28 - Anonymous function literals with value capture (Tier 2 of first-class functions)
-
-`func` values already ship (`M24.2`): a function held in an immutable value,
-passed / returned / stored / called, powering the higher-order `lists` layer. What
-is missing - the "Tier 2" `M24.2` deferred - is the **anonymous function literal**
-(an inline lambda) and **capture** of enclosing bindings. Today a one-off transform
-must be hoisted to a named top-level function
-(`func dbl(n as int) { return $n * 2; }` just to write `lists.map($xs, dbl)`), and
-a middleware or handler cannot close over state, which is why the module ecosystem
-routes so much through **by-name dispatch** (`web` handlers, `args.dispatch`,
-`webapi`'s authenticator / limiter names + its `guard` shim). Both the ergonomic
-complaint ("no closures") and those internal workarounds are the same gap.
-
-**The design that fits: value capture, not reference capture.** A literal
-`func(n as int) { return $n * $factor; }` in expression position evaluates to a
-`func` value whose captured bindings (`$factor`) are a **deep-copy snapshot taken
-at the moment the literal is evaluated** - exactly what `spawn` already does to its
-enclosing scope. Captured bindings are immutable snapshots, never live references,
-so no aliasing is introduced and value semantics hold unchanged. This is the only
-flavor consistent with the language; the reference-capturing (JS / Python) flavor
-is rejected (see [rejected.md](technical/rejected.md)) because a live env pointer
-breaks value semantics and the frame-pool / borrow / spawn-snapshot optimizations
-documented as safe *because* there are no such captures.
-
-**It reuses machinery that already exists.** Capture is `snapshotForSpawn`'s
-deep-copy, so the value-semantics-capture path is built. A closure body is a
-resolver / borrow-analysis **hazard boundary** the same way a `spawn` body is (skip
-descent, treat as opaque), and a captured closure is **excluded from the frame
-pool** the same way a spawn snapshot is - the carve-outs are the ones the
-concurrency work already established, applied to a new node. Across a module
-boundary a closure carries its defining interpreter like `FnHome`
-(implementation-note 25) already lets a `func` value do, so a captured closure
-resolves its own namespaces.
-
-**The one teachable surprise** is the snapshot: a captured variable is frozen at
-creation, so a later mutation of the outer variable is invisible inside the closure
-- the identical mental model `spawn` already teaches, deliberately consistent
-rather than the JS / Python live-binding behavior.
-
-**What it buys, beyond inline lambdas.** Real currying captures
-(`makeAdder(1)(2)` today is call-through-expression syntax, not capture - this is
-what would make it capture). And it lets the module ecosystem replace by-name
-dispatch with closures that close over their state - a `webapi` guard could capture
-the `Api` directly instead of a name plus a one-line shim, `args.dispatch` could
-take closures - simplifying those APIs. Whether to *migrate* those modules is a
-separate follow-on, not part of this draft.
-
-Syntax and semantics to settle at graduation: the literal spelling
-(`func(params) { body }`, mirroring a named `func` declaration without the name),
-whether parameter types are required (yes, for consistency with functions), no
-declared return type (consistent), and how `defer` / `spawn` inside a closure body
-behave.
-
-**Requires:** `M24.2` (the `func` value, `KindFunc`, and `CallValueExpr` this
-extends). Reuses the `spawn` snapshot and the resolver / borrow carve-outs already
-in place; no new dependency.
-
 #### DRAFT#32 - Variadic user functions
 
 Built-ins take a variable number of arguments (`io.printf`, `path.join`,
@@ -211,7 +154,7 @@ is unchanged.
 **What it buys.** One quicksort, merge sort or binary search for every
 ordered type (Rosetta Code has dozens of `Sorting algorithms/*` tasks), a
 `max` / `clamp` / `sum` over `int` and `float` in user code, and modules
-that hold any element type. With [`DRAFT#28`](#draft28---anonymous-function-literals-with-value-capture-tier-2-of-first-class-functions)
+that hold any element type. With closures ([M32.4](roadmap.md#m324---anonymous-functions-with-value-capture-was-draft28))
 a generic higher-order helper (`compose`, `memoize`) becomes writable at
 all.
 
@@ -229,7 +172,7 @@ Settle at graduation:
   and an Option / Result enum be generic. A follow-on, not part of this
   draft: functions come first.
 
-**Requires:** none. Composes with `DRAFT#28` and `DRAFT#32` (a typed
+**Requires:** none. Composes with closures (M32.4) and `DRAFT#32` (a typed
 variadic `...xs as list of T`) but needs neither.
 
 #### DRAFT#34 - Struct literals that leave fields out (user and deck structs)
@@ -282,126 +225,85 @@ value) means once a type has defaults.
 
 **Requires:** none.
 
-### Concurrency
+#### DRAFT#36 - One name per operation: an optional trailing options struct
 
-#### DRAFT#25 - Go-side concurrent HTTP serve loop
+The convention (stance 8) gives every tunable operation two names: `x(a)`
+and `xWith(a, Options)`, where `x` is exactly `xWith` with zero options
+(about 40 pairs in the built-in libraries, 45 in the bundled modules). A
+user pointed out that the pair is a second spelling of one call, which is
+what stance 1 rules out. Taking the user's suggestion literally (drop `x`,
+rename `xWith` to `x`, always pass the struct) was weighed and not chosen:
 
-The `web` framework dispatches each request into an entry-program handler `func`
-value (called in its home context), and `web.serveOn` runs that dispatch in a
-`.j` loop. Once
-`web` handles requests concurrently (each wrapped in a `spawn`), an optional
-refinement is to move only the **accept + bounded-worker-pool loop** into Go, as
-an `httpd` primitive (e.g. `httpd.serveLoop(server, handlerName)`, or a small
-engine-owned pool) that calls `Interpreter.CallHostWith` per request. Routing,
-middleware, and `web.Context` stay in `.j`.
+| Call | Plain form | `With` form |
+|---|---|---|
+| `json.decode` | 1,539 | 6 |
+| `json.encode` | 633 | 1 |
+| `httpd.listen` | 167 | 8 |
+| `xml.decode` | 107 | 12 |
+| `net.connect` | 65 | 39 |
 
-Why it might pay: a worker pool with a tunable ceiling is more natural in Go than
-expressed as `.j` `spawn`s; back-pressure / queue-depth limits live where the
-sockets already are (`httpd` already bounds `maxInFlight`); and the hot accept
-loop stops paying tree-walker overhead per request. Why it is only a refinement,
-not a fix: a handler is still a `.j` function invoked on the shared host
-interpreter, so making that invocation race-safe is the actual prerequisite and
-does the real work - this only relocates the loop. Keep `web` a `.j` module
-either way: dogfooding is a first-class goal, and with no closures a handler is
-always a named top-level function, so a Go rewrite of the router would buy little
-and lose test surface.
+(Call sites across the workspace's `.j` files, 2026-12-06.) An empty
+`json.DecodeOptions{}` on 1,539 calls states nothing the plain call does
+not, and the rename changes `x`'s arity in place, so it cannot be
+deprecated gradually.
 
-### Tooling
+**The design that fits:** one name, and the options struct as an optional
+last argument. `json.decode($s)` is unchanged; `json.decodeWith($s, o)`
+becomes `json.decode($s, o)`; the `xWith` names are deprecated and removed.
 
-#### DRAFT#31 - `jennifer fix`: rewrite code across a breaking change
+- **A language rule, not a library trick.** A function, built-in or user
+  (so modules and decks can follow the convention), may declare its last
+  parameter optional when its type is a struct: omitted, it is that struct's
+  zero value, exactly as `xWith` with `Options{}` behaves today. Only one
+  such parameter, only last, only a struct type: no optional scalars, which
+  M30.53 removed for good.
+- **Call checking stays strict.** Arity is "n or n + 1"; the extra argument
+  must be that struct type. Lint L109 and `libsig` learn the optional slot.
+- **Function types.** A `func` signature type has to say the slot is
+  optional (`func(string, opt json.DecodeOptions) as json.Value` or
+  similar), and a function value passed where the plain shape is expected
+  must accept it. Design this with M32.3 (function values without the AST)
+  and M32.4 (closures), which define what a signature can say.
+- **Migration.** `jennifer fix` (M31.12) rewrites `xWith(` to `x(`
+  mechanically; the old names stay one release as `@deprecated` aliases
+  (L301), then go. Docs list one row per operation.
+- **Built-ins already do it.** `libsig` marks an optional trailing struct
+  with `?`: `net.connectTLS(string, net.TLSOptions?)`, `net.startTLS`,
+  `images.create(int, int, images.Color?)`. The draft makes that a language
+  rule and the only spelling.
+- **Other suffixes with the same shape.** The pattern is "a base call plus
+  one trailing struct", whatever the suffix. A survey of every module and
+  `libsig` (2026-12-07) finds two families besides `xWith`:
 
-After 1.0, a breaking API change ships with a rewrite rule, and `jennifer
-fix` applies it to a user's code, as `go fix` does. Before 1.0 every caller
-is in the project's own repos, so M28.41 (the name-first argument order) was
-migrated with a one-off script instead; its problems are the design input
-here.
+  | Family | Becomes |
+  |---|---|
+  | `csv.parseDialect`, `formatDialect`, `formatSafeDialect`, `readerDialect`, `writerDialect` (`+ Dialect`) | `csv.parse(text, d)`, `format(rows, d)`, ... |
+  | `oauth.discoverTls`, `discoverMetadataTls` (`+ net.TLSOptions`) | `oauth.discover(issuer, tls)`, `discoverMetadata(...)` |
 
-- **Rules per release.** Each release that breaks an API carries a table of
-  rules: rename a function (`crypto.hmacEqual` -> `hash.equal`), reorder its
-  arguments by arity, or replace a call with a snippet. A rule applies only
-  to code whose declared floor (`# pragma-jennifer-version` or the
-  manifest's `engines.jennifer`) is below the release that introduced it,
-  and `fix` raises the floor afterwards. That makes a run idempotent: an
-  argument reorder applied twice is not, and the one-off script needed
-  heuristics (string literals in the name slot) to avoid swapping a call
-  back.
-- **Resolved through the parser, not text.** Namespaces come from `use`, and
-  module aliases from `import ... as`, including the imports a test overlay
-  (`x_test.j`) and an `include`d file inherit from their parent: missing
-  those was the script's most common miss. Calls inside strings are never
-  touched. Moving arguments needs each node's end position, which the AST
-  does not record today (only starts).
-- **Beyond code.** Docblock examples and the Jennifer code blocks in
-  Markdown (fenced `jennifer` blocks and inline code) are rewritten too,
-  reported separately so a reviewer checks prose that names the old form.
-- **Output.** `--diff` by default, `-w` to write; then `jennifer fmt` on the
-  touched files. A call the rules cannot place (wrong arity, an ambiguous
-  name) is listed with its position, never guessed.
+  `csv.Dialect{}` is not today's default (its zero `delimiter` and `quote`
+  are `""`, while `csv.parse` uses `,` and `"`), so the family first needs
+  the options convention: an empty field means the default, as
+  `csv.dialect(delim)` fills in now.
+- **What stays apart:** variants that take different data keep their own
+  name: `lists.sortWith` (a comparator), and the 0.29.0 renames in the
+  conventions survey's deprecated list that take a map, list or string
+  (`dot.attributedNode` / `attributedEdge`, `oauth.authorizeParams`,
+  `imap.appendFlagged`, `multipart.buildBoundary`, `soap.handleUnderstood`,
+  `webapi.failFields`), or that do something else (`oauth.exchangeCodeRaw`
+  takes other arguments, `rst.parseChecked` returns a `Result`,
+  `amqp.publishMandatory` sets the mandatory flag). `strings.startsWith` /
+  `endsWith` are not this pattern.
 
-**Requires:** none. Worth having before the first breaking change after
-1.0.
+Settle at graduation: the declaration spelling (`opts as Options = {}`?,
+`opts? as Options`?), whether `meta.call` passes the slot, how a docblock
+`@param` marks it, and whether the conventions survey can verify that the
+omitted call equals the zero-options call for every pair.
 
-#### DRAFT#35 - Debug Adapter Protocol: debugging from the editor
-
-`jennifer debug` (M30.23) is a terminal debugger. Editors speak the Debug
-Adapter Protocol (DAP, JSON over stdio): one adapter gives VS Code, Zed,
-Helix, Neovim and others breakpoints in the gutter, stepping, the variables
-and call-stack views and a debug console, without editor-specific code.
-
-**The design that fits:** `jennifer debug --dap` runs the same engine as the
-terminal debugger behind a DAP front end: `initialize`, `launch` (program,
-args, sysmoddir, vendor), `setBreakpoints` / `setFunctionBreakpoints` /
-`setExceptionBreakpoints` (by error kind), `threads` (the main program and
-each `spawn`), `stackTrace`, `scopes` / `variables` (locals, globals; a struct,
-list or map expands lazily), `evaluate` (the REPL evaluator), `continue` /
-`next` / `stepIn` / `stepOut` / `pause`. The adapter is part of the
-interpreter, so no separate install and no version skew.
-
-**What it needs beyond M30.23:** a variable reference for each compound value
-shown (stable for one stop, as DAP requires), source references for system
-modules (sent by content when the editor cannot open the path), and the
-editors' launch configuration: a VS Code extension snippet and Zed / Helix
-debugger config, next to the planned tree-sitter grammar in
-`jennifer/editors/`.
-
-Settle when graduating: conditional breakpoints and logpoints, attaching to a
-running server (a port, off by default) versus launch only, and whether
-`setVariable` is offered at all.
-
-**Requires:** M30.23.
+**Requires:** M31.12 for the migration; design together with M32.3 and
+M32.4. Composes with `DRAFT#34` (struct literals that leave fields out),
+which would let a caller write only the options it changes.
 
 ### Distribution
-
-#### DRAFT#30 - `jennifer pack`: single-file executables
-
-Ship a program as one executable without a Go toolchain:
-`jennifer pack app.j -o app` copies an interpreter binary and appends a
-payload. At startup the binary looks for a trailer (magic + length) at the
-end of its own executable; when there is one, it runs the payload instead of
-the CLI. This covers most of what "compile it" is asked for (one file to
-deploy, no install, no module path), with the interpreter's semantics,
-errors and both builds unchanged.
-
-- **Payload.** The entry program and every file it reaches, resolved at pack
-  time: `import`ed and `include`d files, bundled modules and vendored decks.
-  Imports resolve inside the payload only, never against the host's module
-  directory, so the app does not change when the host's install does. Source
-  text at first; the binary AST cache (`.jc`, see
-  [Runtime and tooling](#runtime-and-tooling)) can replace it later.
-- **Checked at pack time.** The version and capability pragmas of every
-  packed file are checked against the target binary, so a `net` program
-  packed into `jennifer-tiny` fails then, not at first run.
-- **Cross-platform.** `--runtime PATH` packs into another platform's
-  `jennifer` or `jennifer-tiny` binary.
-- **CLI.** A packed binary takes no interpreter flags: every argument reaches
-  `os.ARGS`.
-- **Not obfuscation.** The source is readable in the file. Appended data also
-  invalidates code signatures (macOS, Windows Authenticode), so sign after
-  packing.
-
-**Requires:** none. Shares the `jennifer build` command family with
-build-time library selection and compile-to-Go (both under
-[Runtime and tooling](#runtime-and-tooling)); design the command once.
 
 #### Termux packages (Android)
 
@@ -855,7 +757,7 @@ Ideas for decks are collected in Deckyard's [IDEAS.md](https://github.com/deckya
     for free (`DRAFT#2`); a compiled binary has to carry the capability
     pragmas' checks; direct calls let the Go linker drop unused libraries
     (build-time library selection). Single-file deployment alone is
-    `DRAFT#30`, far cheaper.
+    `jennifer pack` (M32.6), far cheaper.
 - **Advanced scheduling knobs.** CPU affinity, work-stealing pool sizing,
   NUMA awareness, `GOMAXPROCS`-equivalent runtime tuning. Runtime-config
   surface for the spawn scheduler, not new language features. Ships when a

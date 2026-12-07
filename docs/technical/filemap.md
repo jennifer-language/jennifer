@@ -157,7 +157,7 @@ interpreter.
 | `asn1/asn1lib.go`, `asn1/asn1codec.go` | `asn1`: BER decode / DER encode over an opaque `asn1.Value`, typed constructors + accessors. |
 | `cbor/cborlib.go`, `cbor/codec.go` | `cbor`: CBOR (RFC 8949) decode into a `doctree` tree (integer map keys, tags 0 / 1 as datetimes) and core deterministic encode. |
 | `msgpack/msgpacklib.go`, `msgpack/codec.go` | `msgpack`: MessagePack decode into a `doctree` tree (integer map keys, the timestamp extension) and smallest-format encode. |
-| `protobuf/protobuflib.go`, `protobuf/wire.go` | `protobuf`: Protocol Buffers wire format by field number (`protobuf.Field` list), typed readers / makers, varint and length-delimited framing. |
+| `protobuf/protobuflib.go`, `protobuf/wire.go` | `protobuf`: Protocol Buffers wire format by field number (`protobuf.Field` list), typed readers / makers, varint and length-delimited framing; encoding through `internal/protowire`. |
 | `archive/archivelib.go` | `archive`: tar / zip / tar.gz `pack` / `unpack` over `bytes` (`archive.Entry`); no `fs` dependency. |
 | `encoding/encodinglib.go`, `encoding/form.go`, `encoding/codecs.go`, `encoding/utfcodecs.go`, `encoding/codecs_gen.go`, `encoding/gen_codecs.go` | `encoding`: introspection + `toText` / `fromText` + `encode` / `decode`; `form.go` the bounded request parsers `parseForm` / `parseCookies` / `parseMultipart`; strict UTF-8 / UTF-16 / UTF-32 codecs (both byte orders, BOM handling per RFC 2781) in `utfcodecs.go`; hand-written `ascii` / `ebcdic` + generated ISO-8859-N / Windows-125N tables (`codecs_gen.go` is generated, do not edit; `gen_codecs.go` is the `go:build ignore` codegen). |
 | `doctree/node.go`, `doctree/edit.go`, `doctree/build.go`, `doctree/lib.go`, `doctree/format.go`, `doctree/diag.go` | The compact document tree shared by `json` / `toml` / `yaml` / `cbor` / `msgpack` (integer map keys for the last two; `diag.go` is their diagnostic-notation display): a 40-byte `Node` per value (map members in document order, a sorted key index above 8 members), about 8x smaller than the same document as `Value`s; JSON Pointer addressing and the copy-the-spine write verbs (`edit.go`); a `Builder` that grows containers in place for TOML's reopened tables, then seals them (`build.go`); and `Lib`, which registers the opaque `NAME.Value` type (a `NativeObject` payload) and the shared accessor + write builtins, with per-library options for `isNull` and date-times (`lib.go`); `FormatFloat`, the float spelling the `toml` / `yaml` encoders share (`format.go`). |
@@ -176,7 +176,8 @@ interpreter.
 | `crypto/cryptolib_ops.go` | `crypto` operations, the algorithm first: `encrypt` / `decrypt` (AES-GCM), `blockEncrypt` / `blockDecrypt` (AES block modes), `sign` / `verify`, `keypair` / `publicKey`, `agree`, `encapsulate` / `decapsulate`, `wrap` / `unwrap`; AES, Ed25519 and X25519 here, the rest dispatched to the build-split files below. |
 | `crypto/cryptolib_asym_std.go`, `crypto/cryptolib_asym_tiny.go` | `crypto` RSA / ECDSA signatures and RSA-OAEP over PEM keys, PEM key parsing, public-key PEM: `!tinygo` real over `crypto/rsa` + `crypto/ecdsa` + `crypto/x509`; `tinygo` stubs naming the algorithm (build-tag split like `net`). |
 | `crypto/cryptolib_acme_std.go`, `crypto/cryptolib_acme_tiny.go` | `crypto` RSA / EC key generation, CSR and canonical JWK (`jwkPublic` / `jwkToPem` / `csr`, for the `acme` module): same `!tinygo` real / `tinygo` stub split. |
-| `crypto/cryptolib_pqc_std.go`, `crypto/cryptolib_pqc_tiny.go` | `crypto` post-quantum algorithms: ML-KEM (`"mlkem768"`, `"mlkem1024"`), HPKE over MLKEM768-X25519 (`"mlkem768x25519"` keys, `wrap` / `unwrap` `"hpke-mlkem768x25519"`), ML-DSA (`"mldsa44"` / `65` / `87`): same `!tinygo` real / `tinygo` stub split. |
+| `crypto/cryptolib_pem_std.go` | `crypto` PEM forms of the raw Ed25519, X25519 and ML-DSA keys: `privateKeyPem` / `publicKeyPem` and back (stubs in `cryptolib_acme_tiny.go`). |
+| `crypto/cryptolib_pqc_std.go`, `crypto/cryptolib_pqc_tiny.go` | `crypto` post-quantum algorithms: ML-KEM (`"mlkem768"`, `"mlkem1024"`), HPKE over the hybrid KEMs (`"mlkem768x25519"`, `"mlkem1024p384"`, `"mlkem768p256"` keys; `wrap` / `unwrap` `"hpke-*"`, one fixed suite each), ML-DSA (`"mldsa44"` / `65` / `87`): same `!tinygo` real / `tinygo` stub split. |
 | `crypto/cryptolib_xcrypto.go` | `crypto` parts on `golang.org/x/crypto` (both builds): ChaCha20-Poly1305 / XChaCha20-Poly1305 AEADs, the libsodium sealed box (`wrap` / `unwrap` `"nacl-sealedbox"`), `hashPassword` / `verifyPassword` (Argon2id, bcrypt, scrypt), the raw Argon2id / scrypt KDFs. |
 | `crypto/cryptolib_kdfcap_std.go`, `crypto/cryptolib_kdfcap_tiny.go` | `crypto` Argon2id / scrypt memory caps per build (1 GiB / 128 MiB). |
 | `crypto/mtwei.go` | `crypto` EC-SRP over Curve25519 (`mtweiKeygen` / `mtweiId` / `mtweiClientKey`) for the `@deckyard/mactelnet` deck, over `math/big`. |
@@ -220,7 +221,8 @@ interpreter.
 | `internal/profile/table.go` | `Table`: the human-readable report (statement or function rows, max call depth, allocs) with `--top` / `--focus` and a run header. |
 | `internal/profile/view.go` | The report views: position -> enclosing-function index, per-function row aggregation, path display, `--focus` filter, source-line excerpts. |
 | `internal/profile/render.go` | Chrome-trace renderer + shared size / duration formatting. |
-| `internal/profile/pprof.go` | Gzipped-pprof output (hand-encoded, zero-dependency). |
+| `internal/profile/pprof.go` | Gzipped-pprof output, encoded with `internal/protowire` (zero-dependency). |
+| `internal/protowire/protowire.go` | The Protocol Buffers wire encoder (varints, tags, fields), dependency-free; used by the `protobuf` library and the pprof writer. |
 
 ## Shared limits
 
