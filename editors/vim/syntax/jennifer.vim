@@ -16,10 +16,22 @@ set cpo&vim
 syn match   jenniferOperator "//\|<<\|>>\|<=\|>=\|==\|!=\|\.\.\|[-+*/%&|^~<>=]"
 
 " Comments: # line, /* */ block (block comments nest in Jennifer), and /** */
-" docblocks with @tags. `# pragma-jennifer-version:` / `# lint-disable:`
-" directives are highlighted inside their comment.
-syn match   jenniferComment "#.*$" contains=jenniferDirective,@Spell
-syn match   jenniferDirective contained "\%(#\s*\)\@20<=\%(pragma-jennifer-\l\+\|lint-disable\%(-file\)\=\)\ze:"
+" docblocks with @tags. Directives are highlighted inside their comment, as
+" the interpreter reads them (later items win at the same start):
+" - a comment that is only `lint-disable:` or `lint-disable-file:` and IDs;
+"   one that starts so but is malformed is no directive and hides an
+"   embedded one;
+" - an embedded ` # lint-disable: IDs` ending a comment (not `-file`);
+" - a pragma line, `# pragma-jennifer-<key> : <value>`, key 1 to 32 letters.
+" `## lint-disable:` is a plain comment.
+let s:ids = '[ \t,]*L\d\{3}\%([ \t,]\+L\d\{3}\)*[ \t,]*$'
+syn match   jenniferComment "#.*$" contains=jenniferEmbeddedDirective,@Spell
+syn match   jenniferComment "#[ \t]*lint-disable\%(-file\)\=:.*$" contains=@Spell
+execute 'syn match jenniferComment "#[ \t]*lint-disable\%(-file\)\=:' . s:ids . '" contains=jenniferDirective'
+execute 'syn match jenniferEmbeddedDirective contained transparent "\%( \)\@1<=# lint-disable:' . s:ids . '" contains=jenniferDirective'
+syn match   jenniferComment "^[ \t]*\zs#[ \t]*pragma-jennifer-\a\{1,32}[ \t]*:[ \t]*\S.*$" contains=jenniferDirective
+syn match   jenniferDirective contained "\%(#[ \t]*\)\@20<=\%(pragma-jennifer-\a\+\|lint-disable\%(-file\)\=\)\ze[ \t]*:"
+unlet s:ids
 syn region  jenniferBlockComment matchgroup=jenniferBlockComment start="/\*" end="\*/" contains=jenniferBlockComment,@Spell
 syn region  jenniferDocComment matchgroup=jenniferDocComment start="/\*\*/\@!" end="\*/" contains=jenniferBlockComment,jenniferDocTag,@Spell
 syn match   jenniferDocTag contained "\s\zs@\l\+\>"
@@ -82,7 +94,9 @@ syn match   jenniferType "\<channel\>\ze\s\+of\>"
 " `import "x.j" as x;`). Defined after the keywords, so they win on `use task;`.
 syn match   jenniferNamespace "\<[a-z][A-Za-z0-9]*\ze\.\a"
 syn match   jenniferNamespace "\%(\<use\s\+\)\@20<=[a-z][A-Za-z0-9]*"
-syn match   jenniferNamespace "\%(\<as\s\+\)\@20<=\%(\%(int\|float\|string\|bool\|bytes\|list\|map\|task\|func\)\>\)\@![a-z][A-Za-z0-9]*\ze\s*;"
+syn match   jenniferNamespace "\%(\<as\s\+\)\@20<=\%(\%(int\|float\|string\|bool\|bytes\|list\|map\|task\|func\|null\|true\|false\)\>\)\@![a-z][A-Za-z0-9]*\ze\s*;"
+" After `as`, `null` is a type: `def x as null;`, `func f() as null {`.
+syn match   jenniferType "\%(\<as\s\+\)\@20<=null\>"
 
 " The name after a `.` is never a keyword (`strings.repeat`, `json.map`,
 " `$e.to`). The `..` range operator is matched first, so it never gets here.

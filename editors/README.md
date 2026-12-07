@@ -94,7 +94,10 @@ cp chroma/analysis/*        <chroma>/lexers/testdata/analysis/
 cd <chroma> && go generate ./lexers && go test ./...
 ```
 
-After a lexer change, re-record the expected tokens with
+`chroma/jennifer.actual` is a byte-for-byte copy of `pygments/example.j`; when
+that sample changes, copy it across (`cp pygments/example.j
+chroma/jennifer.actual`) and re-record. After a lexer change, re-record the
+expected tokens with
 `RECORD=true go test ./lexers -run 'TestLexers/Jennifer|TestLexersTextAnalyser'`
 and copy the `.expected` files back here. The lexer uses the `words` rule
 attribute of Chroma's `master` (v3); the `v2` branch, which Forgejo and Gitea
@@ -111,8 +114,10 @@ languages as plugins until they have a community of their own, so the lexer
 ships as the `pygments-jennifer` package
 ([jennifer-language/pygments-jennifer](https://github.com/jennifer-language/pygments-jennifer)),
 which registers it under the alias `jennifer` and the filename `*.j`. Its
-`src/pygments_jennifer/lexer.py` is a byte-for-byte copy of the file here;
-change it here and sync it across with that repository's `tools/sync.sh`.
+`src/pygments_jennifer/lexer.py`, `tests/example.j` and `tests/example.tokens`
+are byte-for-byte copies of `jennifer_lexer.py`, `example.j` and
+`example.tokens` here; change them here and sync them across with that
+repository's `tools/sync.sh` (`--check` reports drift).
 
 To try the lexer without installing anything:
 
@@ -124,10 +129,11 @@ Two checks, both run from `pygments/`:
 
 - `python golden.py` compares the tokens of `example.j` with `example.tokens`;
   after a deliberate change, `python golden.py --update` rewrites them.
-- `python check.py DIR...` lexes every `.j` file under the given directories
-  and compares the result with the interpreter's own lexer (`jennifer
-  tokens`): no Error token, and every interpreter token starts a Pygments
-  token of a matching class.
+- `python check.py [--jennifer BIN] FILE_OR_DIR...` lexes every `.j` file
+  under the given paths and compares the result with the interpreter's own
+  lexer (`jennifer tokens`): no Error token, and every interpreter token
+  starts a Pygments token of a matching class. The interpreter is `BIN`, else
+  `$JENNIFER`, else `jennifer` on `PATH`.
 
 ## A note on `.j` and GitHub
 
@@ -146,12 +152,25 @@ welcome. Keep the token classes aligned with the files here:
 - `$` variables, `UPPER_CASE` constants, `CamelCase` type names, and `name(`
   calls;
 - `NS.name` calls: the prefix is a namespace (`task.` and `channel.` too), as is
-  the name after `use` and an alias (`use strings as str;`);
+  the name after `use` and an alias (`use strings as str;`,
+  `import "x.j" as x;`);
+- after `as` comes a type, in a declaration (`x as T`), a signature type
+  (`func(T, ...) as R`) and a return type (`) as T`); there `null` is a type
+  (`def x as null;`, `func f() as null {`), never an alias, and a constant
+  everywhere else;
 - a keyword-spelled name is a name after a `.` (`strings.repeat`, `json.map`,
   `$e.to`) and in a field position (`to as Point`, `Written{bytes: 0}`);
-- `#` comments, nested `/* */` comments, `/** */` docblocks with `@tags`, the
-  `# pragma-jennifer-...:` and `# lint-disable:` / `# lint-disable-file:`
-  directives, and a `#!... jennifer` first line for extensionless scripts;
+- `#` comments, nested `/* */` comments, `/** */` docblocks with `@tags`, and
+  a `#!... jennifer` first line for extensionless scripts;
+- directive comments, as the interpreter reads them; a doubled marker
+  (`## lint-disable: L101`) is a plain comment:
+
+  | Directive | Form |
+  |---|---|
+  | pragma (`internal/reqcheck`) | a whole line `# pragma-jennifer-<key> : <value>`: blanks allowed after `#` and around `:`, key `[a-zA-Z]{1,32}`, non-empty value; honoured only in the header block, before the first code line (the definitions here cannot see where it ends, so they highlight the form on any line) |
+  | lint, own comment (`internal/lint/suppress.go`) | a comment that is `#`, blanks, `lint-disable:` or `lint-disable-file:` (no blank before `:`), then only check IDs (`L` and three digits) separated by commas and blanks |
+  | lint, embedded | ` # lint-disable: IDs` ending another comment (`# note # lint-disable: L203`), one blank each side of `#`; not in a comment that itself starts with `lint-disable`, and `-file` is not honoured there |
+
 - raw `'...'` strings (no escapes, no slots, may span lines) and cooked
   `"..."` strings with their escapes (`\n \r \t \\ \" \' \0 \{ \} \uXXXX
   \UXXXXXXXX`) and `{expr}` slots: a slot may hold a `{...}` map literal, so

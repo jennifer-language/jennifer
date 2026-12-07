@@ -7,7 +7,8 @@
     <ensure_nl>true</ensure_nl>
     <analyse first="true">
       <regex pattern="\A#!.*\bjennifer\b" score="1.0"/>
-      <regex pattern="(?m)^#\s*pragma-jennifer-version:" score="1.0"/>
+      <regex pattern="(?m)^[ \t]*#[ \t]*pragma-jennifer-version[ \t]*:" score="1.0"/>
+      <regex pattern="(?m)^\s*use\s+[a-z][A-Za-z0-9]*(\s+as\s+[a-z][A-Za-z0-9]*)?\s*;" score="0.5"/>
       <regex pattern="(?m)^\s*(export\s+)?def\s+(const\s+)?[A-Za-z][A-Za-z0-9_]*\s+as\s+(int|float|string|bool|bytes|list|map|task|func)\b" score="0.3"/>
     </analyse>
   </config>
@@ -16,14 +17,26 @@
       <rule pattern="\A#!.*\n">
         <token type="CommentHashbang"/>
       </rule>
+      <rule pattern="(\s*\n[ \t]*|^[ \t]+)(#[ \t]*pragma-jennifer-[a-zA-Z]{1,32}[ \t]*:[ \t]*\S[^\n]*)">
+        <bygroups>
+          <token type="TextWhitespace"/>
+          <token type="CommentPreproc"/>
+        </bygroups>
+      </rule>
+      <rule pattern="^#[ \t]*pragma-jennifer-[a-zA-Z]{1,32}[ \t]*:[ \t]*\S[^\n]*">
+        <token type="CommentPreproc"/>
+      </rule>
       <rule pattern="\s+">
         <token type="TextWhitespace"/>
       </rule>
-      <rule pattern="#\s*pragma-jennifer-[a-z]+:[^\n]*">
-        <token type="CommentPreproc"/>
-      </rule>
-      <rule pattern="#\s*lint-disable(-file)?:[^\n]*">
+      <rule pattern="#[ \t]*lint-disable(-file)?:[ \t,]*L[0-9]{3}(?:[ \t,]+L[0-9]{3})*[ \t,]*$">
         <token type="CommentSpecial"/>
+      </rule>
+      <rule pattern="(#(?![ \t]*lint-disable(?:-file)?:)[^\n]*?)( # lint-disable:[ \t,]*L[0-9]{3}(?:[ \t,]+L[0-9]{3})*[ \t,]*$)">
+        <bygroups>
+          <token type="CommentSingle"/>
+          <token type="CommentSpecial"/>
+        </bygroups>
       </rule>
       <rule pattern="#[^\n]*">
         <token type="CommentSingle"/>
@@ -96,7 +109,14 @@
           <token type="NameNamespace"/>
         </bygroups>
       </rule>
-      <rule pattern="\b(as)(\s+)(?!(?:int|float|string|bool|bytes|list|map|task|func)\b)([a-z][A-Za-z0-9]*)(?=\s*;)">
+      <rule pattern="\b(as)(\s+)(null)\b">
+        <bygroups>
+          <token type="KeywordDeclaration"/>
+          <token type="TextWhitespace"/>
+          <token type="KeywordType"/>
+        </bygroups>
+      </rule>
+      <rule pattern="\b(as)(\s+)(?!(?:int|float|string|bool|bytes|list|map|task|func|null|true|false)\b)([a-z][A-Za-z0-9]*)(?=\s*;)">
         <bygroups>
           <token type="KeywordDeclaration"/>
           <token type="TextWhitespace"/>

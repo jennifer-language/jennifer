@@ -1,7 +1,7 @@
 '#!/usr/bin/env -S jennifer run\n' Comment.Hashbang
 '# pragma-jennifer-version: >=0.25.0 <0.27.0' Comment.Preproc
 '\n'                             Text.Whitespace
-'# pragma-jennifer-capability: net' Comment.Preproc
+'# pragma-jennifer-capability : net' Comment.Preproc
 '\n'                             Text.Whitespace
 '# lint-disable-file: L201'      Comment.Special
 '\n\n'                           Text.Whitespace
@@ -901,6 +901,28 @@
 ' '                              Text.Whitespace
 'as'                             Keyword.Declaration
 ' '                              Text.Whitespace
-'null'                           Keyword.Constant
+'null'                           Keyword.Type
 ';'                              Punctuation
+'\n\n'                           Text.Whitespace
+'# Directives: `##` and an embedded `-file` are plain comments.' Comment.Single
+'\n'                             Text.Whitespace
+'## lint-disable: L101'          Comment.Single
+'\n'                             Text.Whitespace
+'def'                            Keyword.Declaration
+' '                              Text.Whitespace
+'count'                          Name
+' '                              Text.Whitespace
+'as'                             Keyword.Declaration
+' '                              Text.Whitespace
+'int'                            Keyword.Type
+' '                              Text.Whitespace
+'init'                           Keyword.Declaration
+' '                              Text.Whitespace
+'0'                              Literal.Number.Integer
+';'                              Punctuation
+' '                              Text.Whitespace
+'# a note'                       Comment.Single
+' # lint-disable: L203'          Comment.Special
+'\n'                             Text.Whitespace
+'# a note # lint-disable-file: L201' Comment.Single
 '\n'                             Text.Whitespace

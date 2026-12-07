@@ -12,9 +12,13 @@ lexical rules are regular, so highlighting is exact: `$x` is always a variable,
   and
   [`editors/vim/ftdetect/jennifer.vim`](https://github.com/jennifer-language/jennifer/blob/main/editors/vim/ftdetect/jennifer.vim)
   into `~/.vim/` (or `~/.config/nvim/`); `.j` files are detected automatically.
-- **VS Code / Sublime Text / Zed**: use the TextMate grammar
+- **VS Code**: the extension in
+  [`editors/vscode/`](https://github.com/jennifer-language/jennifer/tree/main/editors/vscode); copy or symlink the folder into the
+  extensions directory, or package it as a `.vsix`.
+- **JetBrains IDEs and other TextMate editors**: the TextMate grammar
   [`editors/textmate/jennifer.tmLanguage.json`](https://github.com/jennifer-language/jennifer/blob/main/editors/textmate/jennifer.tmLanguage.json)
-  (scope `source.jennifer`) from a thin language extension.
+  (scope `source.jennifer`). Zed and Helix read tree-sitter grammars only, so
+  they have no Jennifer highlighting yet.
 - **`bat` / Sublime Text**: the native
   [`editors/sublime/jennifer.sublime-syntax`](https://github.com/jennifer-language/jennifer/blob/main/editors/sublime/jennifer.sublime-syntax).
   For `bat`, copy it into `$(bat --config-dir)/syntaxes/` and run
@@ -23,6 +27,12 @@ lexical rules are regular, so highlighting is exact: `$x` is always a variable,
 - **Static sites / blogs**: the
   [highlight.js definition](https://github.com/jennifer-language/jennifer/blob/main/editors/highlightjs/jennifer.js)
   registers a `jennifer` language.
+- **Forgejo, Gitea, Hugo**: the [Chroma lexer](https://github.com/jennifer-language/jennifer/blob/main/editors/chroma/jennifer.xml), a
+  draft for upstream Chroma; a server highlights Jennifer once its Chroma
+  release carries it.
+- **Sphinx, MkDocs, `pygmentize`**: the [Pygments lexer](https://github.com/jennifer-language/jennifer/blob/main/editors/pygments/jennifer_lexer.py),
+  packaged as
+  [`pygments-jennifer`](https://github.com/jennifer-language/pygments-jennifer).
 
 Per-editor install steps are in
 [`editors/README.md`](https://github.com/jennifer-language/jennifer/blob/main/editors/README.md).

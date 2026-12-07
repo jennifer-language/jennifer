@@ -28,6 +28,13 @@ __all__ = ["JenniferLexer"]
 
 TYPES = ("int", "float", "string", "bool", "bytes", "list", "map", "task")
 
+# `# pragma-jennifer-<key>: <value>`: key of 1 to 32 letters, blanks around the
+# colon, a non-empty value (internal/reqcheck).
+PRAGMA = r"#[ \t]*pragma-jennifer-[a-zA-Z]{1,32}[ \t]*:[ \t]*\S[^\n]*"
+# The check IDs of a `lint-disable` directive, to the end of the line,
+# separated by commas and blanks (internal/lint/suppress.go).
+LINT_IDS = r"[ \t,]*L[0-9]{3}(?:[ \t,]+L[0-9]{3})*[ \t,]*$"
+
 
 class JenniferLexer(RegexLexer):
     """Lexer for Jennifer source (`.j` files and `#!... jennifer` scripts)."""
@@ -45,9 +52,21 @@ class JenniferLexer(RegexLexer):
     tokens = {
         "root": [
             (r"\A#!.*\n", Comment.Hashbang),
+            # Directives, as the interpreter reads them. A pragma is a whole
+            # line (the interpreter honours it only in the header block). A
+            # lint directive is a comment holding only `lint-disable:` or
+            # `lint-disable-file:` and IDs, or a ` # lint-disable:` ending
+            # another comment (not `-file`). `## lint-disable:` is a comment.
+            (r"(\s*\n[ \t]*|^[ \t]+)(%s)" % PRAGMA,
+             bygroups(Whitespace, Comment.Preproc)),
+            (r"^%s" % PRAGMA, Comment.Preproc),
             (r"\s+", Whitespace),
-            (r"#\s*pragma-jennifer-[a-z]+:[^\n]*", Comment.Preproc),
-            (r"#\s*lint-disable(-file)?:[^\n]*", Comment.Special),
+            (r"#[ \t]*lint-disable(-file)?:%s" % LINT_IDS, Comment.Special),
+            (
+                r"(#(?![ \t]*lint-disable(?:-file)?:)[^\n]*?)"
+                r"( # lint-disable:%s)" % LINT_IDS,
+                bygroups(Comment.Single, Comment.Special),
+            ),
             (r"#[^\n]*", Comment.Single),
             (r"/\*\*(?!/)", Comment.Multiline, "docblock"),
             (r"/\*", Comment.Multiline, "comment"),
@@ -78,6 +97,11 @@ class JenniferLexer(RegexLexer):
             (
                 r"\b(use)(\s+)([a-z][A-Za-z0-9]*)",
                 bygroups(Keyword.Namespace, Whitespace, Name.Namespace),
+            ),
+            # After `as`, `null` is a type: `def x as null;`, `) as null {`.
+            (
+                r"\b(as)(\s+)(null)\b",
+                bygroups(Keyword.Declaration, Whitespace, Keyword.Type),
             ),
             (
                 r"\b(as)(\s+)(?!(?:%s|func|null|true|false)\b)"
@@ -164,7 +188,7 @@ class JenniferLexer(RegexLexer):
     }
 
     _SHEBANG = re.compile(r"\A#!.*\bjennifer\b")
-    _PRAGMA = re.compile(r"^#\s*pragma-jennifer-version:", re.M)
+    _PRAGMA = re.compile(r"^[ \t]*#[ \t]*pragma-jennifer-version[ \t]*:", re.M)
     _USE = re.compile(
         r"^\s*use\s+[a-z][A-Za-z0-9]*(\s+as\s+[a-z][A-Za-z0-9]*)?\s*;", re.M
     )

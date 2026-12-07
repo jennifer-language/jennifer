@@ -90,7 +90,10 @@ The grammar is bundled in `syntaxes/`, so the `.vsix` is self-contained.
 ## Files
 
 - `package.json` - the extension manifest (language + grammar contributions).
-- `language-configuration.json` - comments, brackets, and auto-closing pairs.
+- `language-configuration.json` - comments, brackets, auto-closing pairs, and
+  `onEnterRules` that continue ` * ` lines inside `/** */` docblocks.
+- `LICENSE.md` - the LGPL-3.0 text (`"license": "LGPL-3.0-only"` in the
+  manifest), which `vsce package` expects beside it.
 - `syntaxes/jennifer.tmLanguage.json` - the TextMate grammar. This is a copy of
   [`../textmate/jennifer.tmLanguage.json`](../textmate/jennifer.tmLanguage.json),
   the shared source of truth; keep the two identical (see the note in

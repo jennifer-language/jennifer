@@ -1,6 +1,6 @@
 #!/usr/bin/env -S jennifer run
 # pragma-jennifer-version: >=0.25.0 <0.27.0
-# pragma-jennifer-capability: net
+# pragma-jennifer-capability : net
 # lint-disable-file: L201
 
 /**
@@ -85,3 +85,8 @@ try {
 
 # A value typed `null` is not an alias.
 def nothing as null;
+
+# Directives: `##` and an embedded `-file` are plain comments.
+## lint-disable: L101
+def count as int init 0; # a note # lint-disable: L203
+# a note # lint-disable-file: L201

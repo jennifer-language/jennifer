@@ -30,15 +30,21 @@
           "match": "\\A#!.*$"
         },
         {
-          "comment": "`# pragma-jennifer-version: >=0.25.0` and `# pragma-jennifer-capability: net`.",
+          "comment": "`# pragma-jennifer-version: >=0.25.0`, `# pragma-jennifer-capability : net`: a whole line, key of 1 to 32 letters, a value.",
           "name": "comment.line.number-sign.jennifer",
-          "match": "#\\s*(pragma-jennifer-[a-z]+):.*$",
+          "match": "^[ \\t]*#[ \\t]*(pragma-jennifer-[a-zA-Z]{1,32})[ \\t]*:[ \\t]*\\S.*$",
           "captures": { "1": { "name": "keyword.other.preprocessor.jennifer" } }
         },
         {
-          "comment": "`# lint-disable: L101` and `# lint-disable-file: L201`.",
+          "comment": "`# lint-disable: L101` and `# lint-disable-file: L201, L203`: the comment holds only the directive and its IDs.",
           "name": "comment.line.number-sign.jennifer",
-          "match": "#\\s*(lint-disable(?:-file)?):.*$",
+          "match": "#[ \\t]*(lint-disable(?:-file)?):[ \\t,]*L[0-9]{3}(?:[ \\t,]+L[0-9]{3})*[ \\t,]*$",
+          "captures": { "1": { "name": "keyword.other.directive.jennifer" } }
+        },
+        {
+          "comment": "`# note # lint-disable: L203`: a line directive at the end of a comment; `-file` is not honoured there, `## lint-disable:` is a plain comment.",
+          "name": "comment.line.number-sign.jennifer",
+          "match": "#(?![ \\t]*lint-disable(?:-file)?:).*? # (lint-disable):[ \\t,]*L[0-9]{3}(?:[ \\t,]+L[0-9]{3})*[ \\t,]*$",
           "captures": { "1": { "name": "keyword.other.directive.jennifer" } }
         },
         {
@@ -159,12 +165,24 @@
       }
     },
     "alias": {
-      "comment": "The alias in `use strings as str;` and `import \"x.j\" as x;`.",
-      "match": "\\b(as)\\s+(?!(?:int|float|string|bool|bytes|list|map|task|func)\\b)([a-z][A-Za-z0-9]*)(?=\\s*;)",
-      "captures": {
-        "1": { "name": "keyword.declaration.jennifer" },
-        "2": { "name": "entity.name.namespace.jennifer" }
-      }
+      "patterns": [
+        {
+          "comment": "After `as`, `null` is a type: `def x as null;`, `func f() as null {`.",
+          "match": "\\b(as)\\s+(null)\\b",
+          "captures": {
+            "1": { "name": "keyword.declaration.jennifer" },
+            "2": { "name": "storage.type.jennifer" }
+          }
+        },
+        {
+          "comment": "The alias in `use strings as str;` and `import \"x.j\" as x;`.",
+          "match": "\\b(as)\\s+(?!(?:int|float|string|bool|bytes|list|map|task|func|null|true|false)\\b)([a-z][A-Za-z0-9]*)(?=\\s*;)",
+          "captures": {
+            "1": { "name": "keyword.declaration.jennifer" },
+            "2": { "name": "entity.name.namespace.jennifer" }
+          }
+        }
+      ]
     },
     "namespace": {
       "comment": "A library or module prefix: the `io` in `io.printf`, the `task` in `task.wait`.",

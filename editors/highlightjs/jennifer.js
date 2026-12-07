@@ -83,7 +83,16 @@
   };
   var ALIAS = {
     className: "built_in",
-    begin: /(?<=\bas\s+)(?!(?:int|float|string|bool|bytes|list|map|task|func)\b)[a-z][A-Za-z0-9]*(?=\s*;)/,
+    begin: /(?<=\bas\s+)(?!(?:int|float|string|bool|bytes|list|map|task|func|null|true|false)\b)[a-z][A-Za-z0-9]*(?=\s*;)/,
+  };
+
+  // After `as`, `null` is a type: `def x as null;`, `func f() as null {`.
+  var NULL_TYPE = { className: "type", begin: /(?<=\bas\s+)null\b/ };
+
+  var OPERATOR = {
+    className: "operator",
+    begin: /\/\/|<<|>>|<=|>=|==|!=|\.\.|[-+*\/%&|^~<>=]/,
+    relevance: 0,
   };
 
   // A field or binding name is never a keyword: `to as Point`,
@@ -110,12 +119,26 @@
     contains: [{ className: "doctag", begin: /(?<=\s)@[a-z]+\b/ }, BLOCK_COMMENT],
   });
 
-  // `# pragma-jennifer-version: ...` / `# lint-disable: ...` directives.
-  var DIRECTIVE = {
+  // Directives, as the interpreter reads them. A pragma is a whole line
+  // (`# pragma-jennifer-version : >=0.25.0`; honoured only in the header
+  // block), key of 1 to 32 letters. A lint directive is a comment holding only
+  // `lint-disable:` or `lint-disable-file:` and check IDs, or a
+  // ` # lint-disable: IDs` ending another comment (not `-file`); a comment that
+  // starts as a directive but is malformed is a plain comment, and so is
+  // `## lint-disable:`.
+  var LINT_IDS = "[ \\t,]*L[0-9]{3}(?:[ \\t,]+L[0-9]{3})*[ \\t,]*$";
+  var PRAGMA = {
     className: "meta",
-    begin: /#\s*(pragma-jennifer-[a-z]+|lint-disable(-file)?):/,
-    end: /$/,
+    begin: /(?<=^[ \t]*)#[ \t]*pragma-jennifer-[a-zA-Z]{1,32}[ \t]*:[ \t]*\S.*$/,
   };
+  var LINT_DIRECTIVE = {
+    className: "meta",
+    begin: new RegExp("#[ \\t]*lint-disable(?:-file)?:" + LINT_IDS),
+  };
+  var LINT_MALFORMED = hljs.COMMENT(/#(?=[ \t]*lint-disable(?:-file)?:)/, /$/);
+  var LINE_COMMENT = hljs.COMMENT("#", "$", {
+    contains: [{ className: "meta", begin: new RegExp("(?<= )# lint-disable:" + LINT_IDS) }],
+  });
 
   // Double-quoted is cooked: escape sequences are highlighted and an unescaped
   // `{expr}` is an interpolation slot (rendered as an embedded `subst`). `\{` /
@@ -131,11 +154,15 @@
     end: /"/,
     contains: [
       { begin: /\\([nrt\\"'0{}]|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})/ },
+      // highlight.js has no error scope: `hljs-invalid` is for a site's CSS.
+      { className: "invalid", begin: /\\.?/ },
       SUBST,
+      // A bare } is a lex error; a literal brace is written \}.
+      { className: "invalid", begin: /\}/ },
     ],
   };
-  SLOT_CONTENT.push(STRING_COOKED, STRING_RAW, NUMBER, MEMBER, ALIAS, NAMESPACE, FIELD,
-    VARIABLE, CHANNEL_TYPE, CONSTANT, TYPE_NAME, FUNCTION, BRACES);
+  SLOT_CONTENT.push(STRING_COOKED, STRING_RAW, NUMBER, MEMBER, NULL_TYPE, ALIAS, NAMESPACE,
+    FIELD, VARIABLE, CHANNEL_TYPE, CONSTANT, TYPE_NAME, FUNCTION, OPERATOR, BRACES);
 
   // REPL transcript prompts (`>>> ` input, `... ` continuation) at line
   // start, so a pasted `jennifer repl` session highlights: the prompt shows
@@ -150,8 +177,10 @@
     contains: [
       PROMPT,
       { className: "meta", begin: /^#!.*jennifer.*$/, relevance: 10 },
-      DIRECTIVE,
-      hljs.COMMENT("#", "$"),
+      PRAGMA,
+      LINT_DIRECTIVE,
+      LINT_MALFORMED,
+      LINE_COMMENT,
       DOC_COMMENT,
       BLOCK_COMMENT,
       STRING_COOKED,
@@ -159,6 +188,7 @@
       NUMBER,
       MEMBER,
       USE,
+      NULL_TYPE,
       ALIAS,
       NAMESPACE,
       FIELD,
@@ -167,6 +197,7 @@
       CONSTANT,
       TYPE_NAME,
       FUNCTION,
+      OPERATOR,
     ],
   };
 });

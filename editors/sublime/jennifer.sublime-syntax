@@ -36,13 +36,21 @@ contexts:
   comments:
     - match: '\A#!.*$'
       scope: comment.line.shebang.jennifer
-    # `# pragma-jennifer-version: >=0.25.0`, `# pragma-jennifer-capability: net`.
-    - match: '#\s*(pragma-jennifer-[a-z]+):.*$'
+    # `# pragma-jennifer-version: >=0.25.0`, `# pragma-jennifer-capability : net`:
+    # a whole line, a key of 1 to 32 letters, a value.
+    - match: '^[ \t]*#[ \t]*(pragma-jennifer-[a-zA-Z]{1,32})[ \t]*:[ \t]*\S.*$'
       scope: comment.line.number-sign.jennifer
       captures:
         1: keyword.other.preprocessor.jennifer
-    # `# lint-disable: L101`, `# lint-disable-file: L201`.
-    - match: '#\s*(lint-disable(?:-file)?):.*$'
+    # `# lint-disable: L101`, `# lint-disable-file: L201, L203`: the comment holds
+    # only the directive and its IDs.
+    - match: '#[ \t]*(lint-disable(?:-file)?):[ \t,]*L[0-9]{3}(?:[ \t,]+L[0-9]{3})*[ \t,]*$'
+      scope: comment.line.number-sign.jennifer
+      captures:
+        1: keyword.other.directive.jennifer
+    # `# note # lint-disable: L203`: a line directive at the end of a comment;
+    # `-file` is not honoured there, `## lint-disable:` is a plain comment.
+    - match: '#(?![ \t]*lint-disable(?:-file)?:).*? # (lint-disable):[ \t,]*L[0-9]{3}(?:[ \t,]+L[0-9]{3})*[ \t,]*$'
       scope: comment.line.number-sign.jennifer
       captures:
         1: keyword.other.directive.jennifer
@@ -169,9 +177,14 @@ contexts:
         1: keyword.declaration.jennifer
         2: entity.name.namespace.jennifer
 
-  # The alias in `use strings as str;` and `import "x.j" as x;`.
+  # After `as`, `null` is a type: `def x as null;`, `func f() as null {`.
+  # Otherwise, the alias in `use strings as str;` and `import "x.j" as x;`.
   alias:
-    - match: '\b(as)\s+(?!(?:int|float|string|bool|bytes|list|map|task|func)\b)([a-z][A-Za-z0-9]*)(?=\s*;)'
+    - match: '\b(as)\s+(null)\b'
+      captures:
+        1: keyword.declaration.jennifer
+        2: storage.type.jennifer
+    - match: '\b(as)\s+(?!(?:int|float|string|bool|bytes|list|map|task|func|null|true|false)\b)([a-z][A-Za-z0-9]*)(?=\s*;)'
       captures:
         1: keyword.declaration.jennifer
         2: entity.name.namespace.jennifer
