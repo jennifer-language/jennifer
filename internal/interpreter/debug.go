@@ -1168,7 +1168,15 @@ func (i *Interpreter) checkPrintable(e parser.Expr, moved []string) error {
 				bad = fmt.Errorf("print does not call %s.%s(): it calls only side-effect-free library functions, not module functions", n.Prefix, n.Callee)
 				return
 			}
-			ns := i.nsPrefixes[n.Prefix]
+			ns, err := i.resolveNamespacePrefix(n.Prefix)
+			if err != nil {
+				bad = fmt.Errorf("print does not call %s.%s(): %v (print calls only the libraries the program uses)", n.Prefix, n.Callee, err)
+				return
+			}
+			if _, ok := i.NSBuiltins[nsKey{NS: ns, Name: n.Callee}]; !ok {
+				bad = fmt.Errorf("%s has no function %s()", n.Prefix, n.Callee)
+				return
+			}
 			if !printAllows(ns, n.Callee) {
 				bad = fmt.Errorf("print does not call %s.%s(): it calls only side-effect-free library functions (of %s; not the stream, random or callback ones)", n.Prefix, n.Callee, pureLibraryList())
 			}

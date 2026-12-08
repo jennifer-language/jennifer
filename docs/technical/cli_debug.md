@@ -30,11 +30,11 @@ breakpoint 1 at inner, app.j:11:5
 | --- | --- | --- |
 | `break LOC` | `b` | Stop at `LOC`: `LINE` (in the program's file), `FILE:LINE`, `FUNC`, or `STEM.FUNC` for a module function (`web.run`, `util.shout`). |
 | `delete N` / `delete all` | `d` | Remove a breakpoint, or all of them. |
-| `breakpoints` | `info` | List the breakpoints and the catch setting. |
+| `breakpoints` | `info` | List the breakpoints and the catch setting (its kinds sorted). |
 | `catch [KIND...]` / `catch off` | | Stop where an error is thrown: any kind, or the kinds given (`catch value limit`). |
 | `continue` | `c` | Run until a breakpoint, a catch or Ctrl-C. Before the program starts, also `run` / `r`. |
-| `step` | `s` | Run to the next statement of the task, into a called function. |
-| `next` | `n` | Run to the next statement of the task in the current function or a caller; calls run through (a breakpoint inside one still stops). |
+| `step` | `s` | Run to the next statement of the task, into a called function. Before the program starts, stop at its first statement. |
+| `next` | `n` | Run to the next statement of the task in the current function or a caller; calls run through (a breakpoint inside one still stops). Before the program starts, the same as `step`. |
 | `finish` | | Run until the current function has returned: the next statement in a caller. Refused in the outermost frame. |
 | `print EXPR` | `p` | Evaluate an expression in the selected frame. |
 | `locals` | | The selected frame's variables, with declared types. |
@@ -72,8 +72,10 @@ under it, `<sys>/web.j` for a system module, else in full.
 ## `print`
 
 `print` evaluates an expression the way the REPL does, in the selected frame:
-its parameters and locals, then the globals (a spawned task sees its own copy
-of them). Strings are shown quoted, compound values in their literal form, and
+its parameters and locals, then the globals. A spawned task sees its own copy
+of every global and of the locals around its `spawn`, taken when it started,
+also those its code never reads: under the debugger a task copies them all,
+where a run without it copies only what the task reads. Strings are shown quoted, compound values in their literal form, and
 a value longer than 4096 bytes is cut with a note.
 
 `print` never changes the program's state, so it refuses what could:
@@ -82,6 +84,7 @@ a value longer than 4096 bytes is cut with a note.
 | --- | --- |
 | A statement (`$x = 1`) | No assignment from the debugger. |
 | A call of a user or module function, or of a `func` value | It can write globals or do I/O. |
+| A call of a library the program does not `use`, or of a function the library does not have | The program's `use` lines decide which libraries `print` reaches; the error names the missing `use`. |
 | A library call outside `binary`, `convert`, `crc`, `decimal`, `encoding`, `hash`, `json`, `lists`, `maps`, `math`, `path`, `regex`, `stats`, `strings`, `toml`, `yaml` | Those compute from their arguments; the rest (`io`, `fs`, `channel`, `task`, ...) act. Within these libraries `print` calls only the functions on its list, so a new one is refused until it is added. |
 | `hash.stream`, `update`, `finalize`, `discard`, and the same in `crc` | They create or change a stream handle. |
 | `math.rand`, `randInt`, `randSeed`, `lists.shuffle`, `stats.normalSample` | They advance or reseed the shared random source. |

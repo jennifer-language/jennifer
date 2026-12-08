@@ -222,6 +222,8 @@ show(P{name: "ann", tags: ["a", "b"]});
 		{"lists.shuffle($p.tags)", "", "does not call lists.shuffle()"},
 		{"lists.reverse($p.tags)", `["b", "a"]`, ""},
 		{"spawn { return 1; }", "", "does not start tasks"},
+		{"task.wait(1)", "", "requires `use task;`"},
+		{"strings.toUpper($p.name)", "", "strings has no function toupper()"},
 		{"1 +", "", "parse"},
 		{"", "", "needs an expression"},
 	}
@@ -244,6 +246,53 @@ show(P{name: "ann", tags: ["a", "b"]});
 	}
 	if out != "ann 2 5\n" {
 		t.Errorf("print changed the program: %q", out)
+	}
+}
+
+// A spawned task sees its own copy of every global and enclosing local in
+// print and locals, also those its code never reads (the spawn-capture scan
+// copies only what the task reads when no debugger is attached).
+func TestDebugPrintInSpawnedTask(t *testing.T) {
+	src := `use io;
+use task;
+def const LIMIT as int init 3;
+def data as list of int init [1, 2, 3];
+func part(n as int) as int {
+    return $n + 1;
+}
+func run() as int {
+    def unused as string init "x";
+    def t as task of int init spawn {
+        return part(2);
+    };
+    return task.wait($t);
+}
+io.printf("%d %d\n", run(), len($data));
+`
+	stops := 0
+	out, err := debugRun(t, src, func(d *interpreter.Debugger) {
+		mustBreak(t, d, 0, "part")
+	}, func(st *interpreter.Stop) interpreter.StepMode {
+		stops++
+		for _, c := range []struct {
+			frame      int
+			expr, want string
+		}{
+			{0, "LIMIT", "3"},
+			{0, "$data", "[1, 2, 3]"},
+			{1, "$unused", `"x"`},
+		} {
+			if v, err := st.Eval(c.frame, c.expr); err != nil || v != c.want {
+				t.Errorf("frame %d: print %s = %q %v, want %s", c.frame, c.expr, v, err, c.want)
+			}
+		}
+		return interpreter.ResumeContinue
+	})
+	if err != nil || stops != 1 {
+		t.Fatalf("stops %d, err %v", stops, err)
+	}
+	if out != "3 3\n" {
+		t.Errorf("output %q", out)
 	}
 }
 

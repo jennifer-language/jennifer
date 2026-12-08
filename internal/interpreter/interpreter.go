@@ -5964,6 +5964,12 @@ func effectiveGlobal(env *Environment) *Environment {
 // prevents collisions; we keep the innermost binding (most-specific
 // wins) if a name somehow appears twice.
 func (i *Interpreter) snapshotForSpawn(env *Environment, caps *parser.SpawnCaptures) *Environment {
+	if i.dbg != nil {
+		// Under the debugger a task copies every global and local, so `print`
+		// and `locals` in it see what the program could read there, not only
+		// what its code happens to read (the capture scan below).
+		caps = nil
+	}
 	// Two-frame snapshot:
 	//   1. globals - copies of i.global's bindings only. effectiveGlobal
 	//      walks here, so user-method calls inside the spawn see exactly
