@@ -37,7 +37,7 @@ export def struct Tree {
  * @param n {int} the node count
  * @return {Tree} the tree
  */
-export func chain(n as int) {
+export func chain(n as int) as Tree {
     def t as Tree init Tree{root: "n0", nodes: {}};
     def i as int init 0;
     while ($i < $n) {
@@ -53,6 +53,6 @@ export func chain(n as int) {
  * @param id {string} the node id
  * @return {bool} true when the node exists
  */
-export func has(t as Tree, id as string) {
+export func has(t as Tree, id as string) as bool {
     return maps.has($t.nodes, $id);
 }

@@ -12,6 +12,6 @@ import "./config.j" as config;
  * Build a status line, calling into the config module (a module-to-module call).
  * @return {string} a "db up, ..." status summary
  */
-export func status() {
+export func status() as string {
     return "db up, " + config.describe();
 }

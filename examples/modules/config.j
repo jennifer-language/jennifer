@@ -16,6 +16,6 @@ def const NAME as string init "jennifer-db";
  * Format the configuration as a human-readable line.
  * @return {string} a "NAME (max N connections)" summary
  */
-export func describe() {
+export func describe() as string {
     return "{NAME} (max {MAXCONN} connections)";
 }
