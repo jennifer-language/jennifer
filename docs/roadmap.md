@@ -319,6 +319,39 @@ after 2 s, but every other caller (grimoire, cantrip, `@deckyard/docs`,
 **Requires:** none. The same audit for `rst` and `myst` inline markup follows
 from the measurements, as its own entry if they show the same shape.
 
+#### M31.15 - unknown type names in declarations
+
+**Planned.** Lint resolves a qualified type (`fastq.Read`) against its import
+(L114), but not a bare one. A declared type that names no struct or enum in
+scope passes lint, and the program starts; it fails only when that
+declaration is reached, so code no test runs keeps the error.
+Typing 2,317 exported functions from their `@return` tags (L118, 2026-12-08)
+produced 23 such types, each a struct of an imported module written without
+its alias (`Read` for `fastq.Read`); the gates caught 13.
+
+| Position | Today |
+|---|---|
+| return type `func f() as Read` | at the first call: `unknown struct type "Read"` |
+| parameter `func f(x as Read)` | at the first call: `argument 1 to "f" must be Read, got ...` |
+| struct field `inner as Read` | when a value is built: `field "inner" of struct "Box" expects Read, got ...` |
+| element type `list of Read`, `map of string to Read` | as the position it is in |
+
+- **L121 unknown-type (warning):** a bare type name that is neither a builtin
+  nor a struct or enum of the unit: the file, what it `include`s, and for a
+  file that is only included (a deck's `src/topics/`), the file that includes
+  it. When exactly one imported module exports the name, the message names
+  the qualified form (`` did you mean `fastq.Read`? ``).
+- **The interpreter resolves declared types at load:** every type name in a
+  signature, struct or `def` is resolved before the first statement runs; an
+  unknown one is a load error naming the type and its position, as a
+  syntax error is.
+- **Tests:** each position above with an unknown bare name reports L121 and
+  refuses to load; a topic file's names resolve through the file that
+  includes it; a qualified name keeps L114; a program whose only bad type is
+  in a function it never calls fails before printing anything.
+
+**Requires:** none.
+
 ## M32 - 0.31.0
 
 Performance groundwork and the function model: map keys that allocate
