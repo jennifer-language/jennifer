@@ -21,9 +21,9 @@ reconsidering), `?` `*` `+` repeat greedily, `&e` succeeds iff `e` matches
 (consuming nothing), `!e` succeeds iff `e` does not match (consuming
 nothing).
 
-```peg
-# --- program structure -------------------------------------------------------
+## Program structure
 
+```peg
 Program      <- (UseStmt / ModuleImport / Exported / FunctionDef / StructDef
                / EnumDef / Statement)* EOF
 Exported     <- "export" (FunctionDef / StructDef / EnumDef / ConstDefine)
@@ -48,8 +48,11 @@ EnumVariant  <- IDENT ("{" (StructField ("," StructField)* ","?)? "}")?
                  # a sum type; top-level only, hoisted like StructDef. At least
                  # one variant. Each variant is a payload-less tag or carries a
                  # mini-struct field list (an empty `{}` is the same as none).
+```
 
-# --- statements --------------------------------------------------------------
+## Statements
+
+```peg
 # The parser dispatches on the leading token; the keyword alternatives are
 # mutually exclusive, so their relative order is free. Within the VARREF-
 # rooted group and against ExprStmt the order IS load-bearing: ExprStmt must
@@ -127,8 +130,11 @@ FieldAssign  <- VARREF (LvalueStep !"=")* "." WordName "=" Expr ";"
 LvalueStep   <- "[" Expr "]" / "." WordName
 
 ExprStmt     <- Expr ";"
+```
 
-# --- types -------------------------------------------------------------------
+## Types
+
+```peg
 # The compound heads (`list` / `map` / `task`) and the primitive keywords are
 # distinct tokens, so this choice never backtracks; StructType last catches
 # the bare / namespaced IDENT forms.
@@ -145,8 +151,11 @@ FuncType     <- "func" ("(" (Type ("," Type)*)? ")" ("as" Type)?)?
                                       # signature is optional
 PrimType     <- "int" / "float" / "string" / "bool" / "null" / "bytes"
 StructType   <- IDENT ("." IDENT)?
+```
 
-# --- expressions -------------------------------------------------------------
+## Expressions
+
+```peg
 # One rule per precedence level, loosest first (the same ladder the parser
 # climbs): or, and, not, comparison, |, ^, &, shifts, additive,
 # multiplicative, unary. `A (op A)*` yields left association; NotExpr and

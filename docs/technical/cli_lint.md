@@ -9,6 +9,8 @@ output rendering. `-h` / `--help` prints the usage, `-` lints stdin, and a
 valued flag takes `--flag=VALUE` or `--flag VALUE`
 ([arguments every subcommand shares](cli.md#arguments-every-subcommand-shares)).
 
+## Check IDs
+
 Each check has a stable ID, so suppression and configuration stay portable
 and greppable. The leading digit is the group: **L0nn** source errors (the file doesn't parse, or a
 directive is malformed), **L1nn** correctness, **L2nn** complexity and
@@ -40,6 +42,7 @@ style, **L3nn** API lifecycle.
 | `L118` | missing-return-type         | info     | an exported function that declares no return type (`func f(...) as T`, or `as null`): the public surface of a module or deck is typed first. Info, so a gate keeps passing while code is typed |
 | `L119` | return-tag                  | warning  | a function whose docblock `@return {type}` names another type than its declared return type (spelling compared with whitespace normalised) |
 | `L120` | no-effect                   | warning  | an expression statement that is only a name or a literal (`math.sqrt;` where a call was meant, `g;`, `$x;`): it can neither change anything nor throw. An index or operator is not reported, since `$xs[5];` in a `try` provokes a throw on purpose. The parser accepts the statement because the REPL and the debugger print a bare expression's value |
+| `L121` | unknown-type                | warning  | a bare type name in a declaration (a parameter, return, field, variant field, `def`, element or `func` signature type) that names no struct or enum of the file or what it `include`s, nor `Error`; the interpreter refuses such a program at load. When exactly one imported module exports the name, the message names `alias.T`. A file linted alone that a `.j` file in its directory or the one above `include`s (a deck's `src/topics/`) resolves names through that file's types; an `.inc.j` fragment skips the check |
 | `L201` | function-too-long           | info     | function body over the statement threshold (default 60)              |
 | `L202` | nesting-too-deep            | info     | block nesting over the depth threshold (default 4)                 |
 | `L203` | line-too-long               | info     | a source line over the column limit (default 100); a comment line that cannot wrap (a Markdown table row, or overflow that is one URL / code span too long for a line of its own) is exempt |
@@ -59,10 +62,12 @@ validation checks against. Adding a check takes the next free number in
 its group; a new group (say `L4nn` for a portability family) is a new
 leading digit.
 
-**Traversal.** The parser exposes no generic visitor, so `internal/lint`
+## Traversal
+
+The parser exposes no generic visitor, so `internal/lint`
 carries two: a flat `walker` (`walk.go`) with list/stmt/expr hooks for
-checks that match node shapes (L102/L103/L105/L106/L107/L108/L109/L112/L113/L114/L116/L201/L204 - L106 and
-L114 also walk declared types, which the node walker does not visit, to catch a
+checks that match node shapes (L102/L103/L105/L106/L107/L108/L109/L112/L113/L114/L116/L121/L201/L204 - L106,
+L114 and L121 also walk declared types, which the node walker does not visit, to catch a
 namespace used only in a type annotation), and a
 scope-aware traversal (`scope.go`) mirroring the resolver's frame model
 for the checks that need binding visibility or static types (L101/L104/L110/L111/L117/L301/L302). Both descend
@@ -76,7 +81,9 @@ rather than a clean lint. L202 and L205 walk statements with their own
 small recursions (nesting depth, accumulator scan) instead of either
 traversal.
 
-**Format-honest errors.** A lex / preprocess / parse failure does not bail
+## Format-honest errors
+
+A lex / preprocess / parse failure does not bail
 out to stderr: `lintComputeDiags` turns it into an `L0nn` source
 finding that renders in whatever `--format` was asked for, so a
 `--format=json` pipeline always receives valid output saying why the file
@@ -84,7 +91,9 @@ couldn't be checked. `stripPositionPrefix` peels the `FILE:LINE:COL:`
 that the pipeline errors embed, since the finding carries those as
 fields.
 
-**Module-overlay splice.** Linting a `MODULE_test.j` white-box overlay
+## Module-overlay splice
+
+Linting a `MODULE_test.j` white-box overlay
 splices the sibling `MODULE.j` in front of the test file before parsing -
 the same splice `jennifer test` applies (`overlayBaseFor` /
 `tokenizeForSplice` / `spliceTokens`) - so the scope analysis
@@ -99,14 +108,18 @@ to `lint MODULE.j`, so a module's findings are never double-counted. A file
 that is not a `*_test.j` overlay, or whose sibling module is absent, is
 linted unchanged.
 
-**Severity and exit code.** A finding at or above `SeverityFloor`
+## Severity and exit code
+
+A finding at or above `SeverityFloor`
 (warning) makes the run exit 1; an info-only run exits 0. Exit 2 is
 reserved for an invocation failure with no source position - bad flags,
 unreadable file, or a bad `--checks` / `.jennifer-lint` - which prints to
 stderr. A source error (`L0nn`, severity error) is a finding, so it exits
 1, not 2, as with `gofmt -l` / `shellcheck`.
 
-**Suppression.** `# lint-disable: L101` (trailing) silences an ID on that
+## Suppression
+
+`# lint-disable: L101` (trailing) silences an ID on that
 line; `# lint-disable-file: L101, L102` silences file-wide. There is no
 blanket disable-all - a directive names IDs, on the line the finding
 anchors to (the `func` line for `L201`, the block-introducer line for
@@ -136,7 +149,9 @@ Selection and suppression are independent: `--checks` gates which checks
 everywhere but silences that one line. Suppression only removes findings,
 so the two never conflict.
 
-**Imported modules.** `lint` resolves each `import` exactly as `run` does -
+## Imported modules
+
+`lint` resolves each `import` exactly as `run` does -
 relative to the linted file's directory, then the system module dir and any
 `-I DIR`, `@` decks under the vendor root - taking the same `--sysmoddir DIR`,
 `-I DIR` (repeatable) and `--vendor DIR` flags. A system module dir that does
@@ -153,7 +168,9 @@ so the checks stay false-positive-free; an unexported or unknown member of a
 loaded module is `L114`. CI passes
 `--sysmoddir modules` so the bare imports of the shipped examples resolve.
 
-**Static types (L110 / L111).** `types.go` is a small static typer: it names the type an expression *certainly* has - a literal, a reference
+## Static types (L110 / L111)
+
+`types.go` is a small static typer: it names the type an expression *certainly* has - a literal, a reference
 to a binding with a declared type (parameter, `def`, constant, a for-each
 iterator over a typed list / map), a field / index / slice of one, an operator
 over typed operands (`int + int` is int, a float operand makes float, `/` is
@@ -178,7 +195,9 @@ supplies the library's registered struct shapes and constant types
 library installed), so a library struct's fields (`$size.rows`) and constants
 (`math.PI`) are typed too.
 
-**Library signatures (`internal/libsig`).** Builtins validate their own
+## Library signatures (`internal/libsig`)
+
+Builtins validate their own
 arguments at runtime and carry no static signature, so the arity, argument
 types and return type of every builtin live in a declarative side table: one
 file per library, each a text block of `name(T1, T2?, T3...) R` lines in
@@ -198,16 +217,20 @@ the list of a library's functions: a call to a name with no line is unknown.
 A library's constants and types come from the interpreter's registered tables
 (`Config.LibConsts` / `LibStructs`, filled by the CLI).
 
-**Include fragments.** A file named `NAME.inc.j` is an include fragment: a part
+## Include fragments
+
+A file named `NAME.inc.j` is an include fragment: a part
 that is only ever `include`d, free to call functions and read constants and
 namespaces its includer defines. Linted on its own (`jennifer lint modules/*.j`
 picks the fragments up), the undefined-name checks would flag every such borrowed
-name, so the CLI drops `L107`, `L108` and `L112` for a fragment and prints one
+name, so the CLI drops `L107`, `L108`, `L112` and `L121` for a fragment and prints one
 stderr note pointing at the including file; every other check still runs. Linting
 the including file covers the fragment fully, since its tokens are spliced in and
 findings anchor to the fragment's own lines.
 
-**Configuration.** `--checks=IDS` (per run) or a `.jennifer-lint` file at
+## Configuration
+
+`--checks=IDS` (per run) or a `.jennifer-lint` file at
 the tree root (per project) select checks with one `IDS` / `!IDS`
 direction - all includes ("run only these") or all excludes ("run
 everything except"); mixing is an error. Unknown IDs are always an error;
@@ -220,7 +243,9 @@ Actions annotations. **Multi-file `--format=json` aggregates every file's
 findings into one array** (a stream of per-file `[...]` documents would
 not be valid JSON); human and github stream per file.
 
-**TinyGo.** The subcommand is build-tag split: `lint.go` (`!tinygo || tinygo_devtools`)
+## TinyGo
+
+The subcommand is build-tag split: `lint.go` (`!tinygo || tinygo_devtools`)
 carries the real implementation and is the only importer of
 `internal/lint`, so the whole AST-walking machinery stays out of the
 `jennifer-tiny` binary; `devtools_tinygo.go` (`tinygo && !tinygo_devtools`) stubs `runLint`

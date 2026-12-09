@@ -18,6 +18,8 @@ Terminals in CAPITALS are token classes from the lexer (see
 [Lexer > Token types](lexer.md#token-types)); quoted strings are keywords or
 punctuation that match the corresponding token's lexeme.
 
+## Program structure
+
 ```ebnf
 program     = { useStmt | moduleImport | exported | functionDef | structDef | enumDef | statement } EOF ;
 exported    = "export" ( functionDef | structDef | enumDef | constDefine ) ;
@@ -79,7 +81,11 @@ structField = wordName "as" type ;     (* a field name may be any
                                           wordName below) - `from` / `to`
                                           are fine; camelCase (no `_`)
                                           is enforced as a check *)
+```
 
+## Statements
+
+```ebnf
 statement   = defineStmt
             | assignStmt
             | indexAssign
@@ -229,7 +235,11 @@ patternArm  = IDENT [ "(" IDENT ")" ] ; (* an enum-variant pattern: a variant
                                           value. *)
 
 exprStmt    = expr ";" ;
+```
 
+## Types
+
+```ebnf
 type        = primType | listType | mapType | taskType | channelType | funcType | structType ;
 primType    = "int" | "float" | "string" | "bool" | "null" | "bytes" ;
 funcType    = "func" [ "(" [ type { "," type } ] ")" [ "as" type ] ] ;
@@ -261,7 +271,11 @@ structType  = IDENT [ "." IDENT ] ;    (* User-defined struct OR enum type
                                           both are resolved at runtime against
                                           the struct / enum / NSStructs tables.
                                           Unknown names are positioned errors. *)
+```
 
+## Expressions
+
+```ebnf
 expr        = rangeExpr ;
 rangeExpr   = orExpr [ ".." orExpr ] ;
                                        (* half-open range `lo..hi` -> `[lo, hi)`.

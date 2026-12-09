@@ -15,6 +15,8 @@ Two keywords, two jobs:
 - `def [const] NAME ...` introduces a **binding** (variable or constant).
 - `func NAME(p as TYPE, q as TYPE) { ... }` introduces a **function**.
 
+## Parameters and return values
+
 **Parameters** use bare identifiers (same rule as `def`) and each has a
 declared type. Inside the body, parameters are referenced as `$p` like any
 other variable. A call with the wrong number of arguments, or an argument of
@@ -22,6 +24,8 @@ the wrong kind, is a positioned error.
 
 **Return values** use `return EXPR;` to return a value or `return;` to return
 `null`. A body that runs to the end without `return` also yields `null`.
+
+### Declared return types
 
 A function may declare the type it returns, written like any other type:
 
@@ -47,6 +51,8 @@ module function without one, and L119 a `@return {type}` tag that disagrees
 with it. L120 reports a statement that is only a name (`math.sqrt;`): a
 function name without `(` is a value, not a call.
 
+## Hoisting and scope
+
 Functions are **hoisted**: all `func NAME() { ... }` declarations are collected
 before any top-level statement runs, so a function can be called from anywhere
 in the file, and any function can call any other, or itself:
@@ -65,6 +71,8 @@ io.printf("%d\n", fact(5));    # 120
 Functions can only be defined at the top level (not inside another function's
 body). Function bodies inherit the global scope, so top-level variables are
 visible inside functions (subject to the no-shadowing rule).
+
+## Names
 
 **A function cannot take the name of an imported namespace.** After `use io;`,
 `func io() { ... }` is rejected:
@@ -86,6 +94,8 @@ then `$f(args)`. Library and module functions too: `lists.map($xs,
 math.sqrt)`, `def v as func init semver.isValid;`. The higher-order `lists`
 helpers (`lists.map` / `filter` / `reduce` / ...) take one. See
 [Function values](types-and-values.md#function-values) for the rules.
+
+### Signatures
 
 A `func` type may carry a **signature**: `func(string, int) as bool`. A
 value bound to a parameter, variable or field of that type is checked each
