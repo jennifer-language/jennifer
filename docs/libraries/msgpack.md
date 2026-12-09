@@ -28,6 +28,7 @@ The shared read and write builtins are listed, with their details, in
 | `msgpack.asBytes(v[, ptr])` | `bytes` | A `bin`. |
 | `msgpack.isDatetime(v[, ptr])` / `asDatetime(v[, ptr])` | `bool` / `time.Time` | The timestamp extension, in UTC. |
 | `msgpack.map([m])` / `msgpack.list([xs])` | `msgpack.Value` | Empty, or built from a Jennifer map / list; a map's `int` keys stay integers. |
+| `msgpack.scalar(x)` | `msgpack.Value` | One scalar as a `msgpack.Value`; a list or map throws. |
 | `msgpack.set` / `insert` / `append` / `remove` / `move` | `msgpack.Value` | As in `json`; a `bytes` value is stored as a `bin`. |
 | `msgpack.setIntKey(v, ptr, key, val)` | `msgpack.Value` | Upsert the integer key `key` in the map at `ptr`. |
 

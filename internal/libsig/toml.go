@@ -25,6 +25,7 @@ owned asDatetime(toml.Value, string?) time.Time
 owned asLocal(toml.Value, string?) toml.Local
 list(list of any?) toml.Value
 map(map of string to any?) toml.Value
+scalar(any) toml.Value
 set(toml.Value, string, any) toml.Value
 insert(toml.Value, string, any) toml.Value
 append(toml.Value, string, any) toml.Value

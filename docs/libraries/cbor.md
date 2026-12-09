@@ -30,6 +30,7 @@ The shared read and write builtins are listed, with their details, in
 | `cbor.asBytes(v[, ptr])` | `bytes` | A byte string. |
 | `cbor.isDatetime(v[, ptr])` / `asDatetime(v[, ptr])` | `bool` / `time.Time` | Tags 0 and 1 (below). |
 | `cbor.map([m])` / `cbor.list([xs])` | `cbor.Value` | Empty, or built from a Jennifer map / list; a map's `int` keys stay integers. |
+| `cbor.scalar(x)` | `cbor.Value` | One scalar as a `cbor.Value`; a list or map throws. |
 | `cbor.set` / `insert` / `append` / `remove` / `move` | `cbor.Value` | As in `json`; a `bytes` value is stored as a byte string. |
 | `cbor.setIntKey(v, ptr, key, val)` | `cbor.Value` | Upsert the integer key `key` in the map at `ptr`. |
 

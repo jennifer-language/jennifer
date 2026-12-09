@@ -55,6 +55,38 @@ func TestConstructorsFromValues(t *testing.T) {
 	}
 }
 
+// scalar wraps one scalar as a json.Value; a list or map (or a handle of one)
+// is refused, as list / map build those.
+func TestScalarConstructor(t *testing.T) {
+	scalarFn := lib.Builtin("scalar")
+	if scalarFn == nil {
+		t.Fatal("json.scalar is not registered")
+	}
+	for _, c := range []struct {
+		v    runtime.Value
+		want string
+	}{
+		{runtime.StringVal("a\"b"), `"a\"b"`},
+		{runtime.IntVal(-7), `-7`},
+		{runtime.FloatVal(2.5), `2.5`},
+		{runtime.BoolVal(true), `true`},
+		{runtime.Null(), `null`},
+	} {
+		if got := jstr(t, call(t, scalarFn, c.v)); got != c.want {
+			t.Errorf("json.scalar(%v) = %q, want %q", c.v, got, c.want)
+		}
+	}
+	xs := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{runtime.IntVal(1)})
+	for _, bad := range [][]runtime.Value{{xs}, {doc(t, `{"a":1}`)}, {}, {runtime.IntVal(1), runtime.IntVal(2)}} {
+		if _, err := scalarFn(runtime.BuiltinCtx{}, bad); err == nil {
+			t.Errorf("json.scalar(%v) accepted", bad)
+		}
+	}
+	if _, err := scalarFn(runtime.BuiltinCtx{}, []runtime.Value{xs}); err == nil || !strings.Contains(err.Error(), "use json.list") {
+		t.Errorf("json.scalar(list) err = %v", err)
+	}
+}
+
 func TestSetUpsertReplaceAndRoot(t *testing.T) {
 	d := doc(t, `{"a":1,"xs":[10,20]}`)
 	// upsert a new key

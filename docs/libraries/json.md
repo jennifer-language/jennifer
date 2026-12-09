@@ -99,6 +99,7 @@ Every write is **non-mutating** and returns a fresh `json.Value`; the idiom is
 | `json.map(m)`               | `json.Value`     | A JSON map built from a Jennifer `map of string to V` in one step (insertion order). |
 | `json.list()`               | `json.Value`     | A fresh empty JSON list (array).                            |
 | `json.list(xs)`             | `json.Value`     | A JSON list built from a Jennifer `list` in one step; `json.Value` elements are shared, not copied. |
+| `json.scalar(x)`            | `json.Value`     | One string, int, float, bool, decimal or `null` as a `json.Value`; a list or map throws (`list` / `map` build those). |
 | `json.set(v, ptr, val)`     | `json.Value`     | Upsert a map key, or replace an in-range list index, at `ptr`. |
 | `json.insert(v, ptr, val)`  | `json.Value`     | Insert `val` into a list before index `ptr` (or `-` = at end). |
 | `json.append(v, ptr, val)`  | `json.Value`     | Push `val` onto the list addressed by `ptr` (sugar for insert at `/.../-`). |

@@ -38,6 +38,7 @@ compare two handles by value), so use the accessors below.
 | `toml.map()` | `toml.Value` | A fresh empty table, to build a document from scratch. |
 | `toml.list()` | `toml.Value` | A fresh empty array. |
 | `toml.map(m)` / `toml.list(xs)` | `toml.Value` | A table / array built from a Jennifer map / list in one step (see json's "Building a large list or map"). |
+| `toml.scalar(x)` | `toml.Value` | One scalar (string, int, float, bool, decimal, datetime) as a `toml.Value`; a list or map throws. |
 | `toml.set(v, ptr, val)` | `toml.Value` | Upsert a table key / replace an in-range list index. |
 | `toml.insert(v, ptr, val)` | `toml.Value` | Insert into a list at an index or `-` (end). |
 | `toml.append(v, ptr, val)` | `toml.Value` | Push onto the list at `ptr`. |

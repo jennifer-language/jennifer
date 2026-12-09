@@ -28,6 +28,7 @@ isDatetime(cbor.Value, string?) bool
 owned asDatetime(cbor.Value, string?) time.Time
 list(list of any?) cbor.Value
 map(map of any to any?) cbor.Value
+scalar(any) cbor.Value
 set(cbor.Value, string, any) cbor.Value
 setIntKey(cbor.Value, string, int, any) cbor.Value
 insert(cbor.Value, string, any) cbor.Value

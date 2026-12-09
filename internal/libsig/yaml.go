@@ -26,6 +26,7 @@ owned asDatetime(yaml.Value, string?) time.Time
 owned asBytes(yaml.Value, string?) bytes
 list(list of any?) yaml.Value
 map(map of string to any?) yaml.Value
+scalar(any) yaml.Value
 set(yaml.Value, string, any) yaml.Value
 insert(yaml.Value, string, any) yaml.Value
 append(yaml.Value, string, any) yaml.Value

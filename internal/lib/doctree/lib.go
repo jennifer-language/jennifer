@@ -378,7 +378,7 @@ func (l *Lib) surface() []accessor {
 		out = append(out, accessor{"keyKinds", l.keyKinds}, accessor{"setIntKey", l.setIntKey})
 	}
 	return append(out,
-		accessor{"list", l.list}, accessor{"map", l.mapFn}, accessor{"set", l.set},
+		accessor{"list", l.list}, accessor{"map", l.mapFn}, accessor{"scalar", l.scalar}, accessor{"set", l.set},
 		accessor{"insert", l.insert}, accessor{"append", l.appendFn},
 		accessor{"remove", l.remove}, accessor{"move", l.move})
 }
@@ -776,6 +776,27 @@ func (l *Lib) list(fnName string, args []runtime.Value) (runtime.Value, error) {
 // `map of string to V` (members in the map's insertion order).
 func (l *Lib) mapFn(fnName string, args []runtime.Value) (runtime.Value, error) {
 	return l.construct(fnName, args, runtime.KindMap, "map", Map(nil, nil))
+}
+
+// scalar returns a Value holding one scalar, converted as a written value
+// is (a string, int, float, bool, decimal, and where the library has them
+// null, a datetime or bytes). A list or map is refused: list and map build
+// those.
+func (l *Lib) scalar(fnName string, args []runtime.Value) (runtime.Value, error) {
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument, got %d", fnName, len(args))
+	}
+	if args[0].Kind == runtime.KindList || args[0].Kind == runtime.KindMap {
+		return runtime.Null(), fmt.Errorf("%s: value must be a scalar, got %s (use %s.%s)", fnName, args[0].Kind, l.Name, args[0].Kind)
+	}
+	n, err := l.ToNode(args[0], l.KeepBytes)
+	if err != nil {
+		return runtime.Null(), fmt.Errorf("%s: %w", fnName, err)
+	}
+	if n.IsContainer() {
+		return runtime.Null(), fmt.Errorf("%s: value must be a scalar, got a %s", fnName, l.nodeType(n))
+	}
+	return l.Wrap(n), nil
 }
 
 // construct backs list / map: no argument yields empty, one argument of the

@@ -28,6 +28,7 @@ isDatetime(msgpack.Value, string?) bool
 owned asDatetime(msgpack.Value, string?) time.Time
 list(list of any?) msgpack.Value
 map(map of any to any?) msgpack.Value
+scalar(any) msgpack.Value
 set(msgpack.Value, string, any) msgpack.Value
 setIntKey(msgpack.Value, string, int, any) msgpack.Value
 insert(msgpack.Value, string, any) msgpack.Value

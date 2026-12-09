@@ -20,6 +20,7 @@ asDecimal(json.Value, string?) decimal.Decimal
 isNull(json.Value, string?) bool
 list(list of any?) json.Value
 map(map of string to any?) json.Value
+scalar(any) json.Value
 set(json.Value, string, any) json.Value
 insert(json.Value, string, any) json.Value
 append(json.Value, string, any) json.Value
