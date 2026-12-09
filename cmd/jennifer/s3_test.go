@@ -182,6 +182,17 @@ func TestS3Requests(t *testing.T) {
 		if _, ok := check(w, r); !ok {
 			return
 		}
+		q := r.URL.Query()
+		if q.Get("delimiter") != "" {
+			// A filtered listing: the prefix and delimiter arrive decoded and
+			// signed (check above re-derived the signature over the raw query).
+			if q.Get("prefix") != "docs and more/" || q.Get("delimiter") != "/" {
+				http.Error(w, "bad filter", http.StatusBadRequest)
+				return
+			}
+			fmt.Fprint(w, `<?xml version="1.0"?><ListBucketResult><Prefix>docs and more/</Prefix><Contents><Key>docs and more/readme.md</Key></Contents><CommonPrefixes><Prefix>docs and more/img/</Prefix></CommonPrefixes></ListBucketResult>`)
+			return
+		}
 		fmt.Fprint(w, `<?xml version="1.0"?><ListBucketResult><Contents><Key>hello.txt</Key></Contents><Contents><Key>docs/readme.md</Key></Contents></ListBucketResult>`)
 	})
 	srv := httptest.NewServer(mux)
@@ -212,6 +223,11 @@ testing.assertEqual($d.status, 204);
 def l as http.Response init s3.listObjects($c, "mybucket");
 testing.assertEqual($l.status, 200);
 testing.assertEqual(len(s3.objectKeys($l.body)), 2);
+def lw as http.Response init s3.listObjectsWith($c, "mybucket",
+    s3.ListOptions{prefix: "docs and more/", delimiter: "/", continuationToken: ""});
+testing.assertEqual($lw.status, 200);
+testing.assertEqual(s3.objectKeys($lw.body), ["docs and more/readme.md"]);
+testing.assertEqual(s3.commonPrefixes($lw.body), ["docs and more/img/"]);
 
 # putWith (content type + metadata, both signed; the value has internal double
 # spaces to exercise the SigV4 canonical space-collapse rule)

@@ -136,6 +136,37 @@ export def struct PutOptions {
     metadata as map of string to string
 };
 
+/**
+ * How `getBytesWith` downloads an object. The zero value is what `getBytes`
+ * does.
+ * @field maxBytes {int} the largest body accepted, in bytes (0 = the 64 MiB
+ *   default; `math.MAX_INT` = unlimited; negative throws "s3"); a larger one
+ *   throws "limit"
+ */
+export def struct GetOptions {
+    maxBytes as int
+};
+
+/**
+ * Which part of a bucket `listObjectsWith` lists. The zero value lists the
+ * whole bucket from its first page, as `listObjects` does.
+ * @field prefix {string} only keys that start with it; "" for every key
+ * @field delimiter {string} groups the keys that contain it after `prefix` into
+ *   common prefixes (`commonPrefixes`), so "/" lists one folder level; "" for no
+ *   grouping
+ * @field continuationToken {string} the `nextContinuationToken` of the previous
+ *   page; "" for the first page
+ * @example
+ * def page as http.Response init s3.listObjectsWith($c, "photos",
+ *     s3.ListOptions{prefix: "2026/", delimiter: "/", continuationToken: ""});
+ * def folders as list of string init s3.commonPrefixes($page.body);
+ */
+export def struct ListOptions {
+    prefix as string,
+    delimiter as string,
+    continuationToken as string
+};
+
 # s3Error is the S3Error of a local check.
 func s3Error(message as string) {
     return S3Error{kind: "s3", message: $message, status: 0, code: "", requestId: ""};
@@ -541,15 +572,46 @@ export func delete(client as Client, bucketName as string, key as string) as htt
 }
 
 /**
- * GET an object as raw `bytes` (the byte-safe download). Use this for binary
- * objects (images, archives) that a UTF-8 string body cannot hold; `get` stays
- * the text convenience.
+ * GET an object of at most 64 MiB as raw `bytes` (the byte-safe download):
+ * `getBytesWith` with the zero `GetOptions`. Use this for binary objects
+ * (images, archives) that a UTF-8 string body cannot hold; `get` stays the
+ * text convenience. A larger object throws "limit"; `getBytesWith` raises or
+ * lifts the cap.
  * @param client {Client} the client
  * @param bucketName {string} the bucket
  * @param key {string} the object key
  * @return {http.BytesResponse} the response (body = raw object bytes on 200)
+ * @throws {Error} kind "limit" for an object larger than 64 MiB
  */
 export func getBytes(client as Client, bucketName as string, key as string) as http.BytesResponse {
+    def o as GetOptions;
+    return getBytesWith($client, $bucketName, $key, $o);
+}
+
+/**
+ * GET an object as raw `bytes`, with `GetOptions`: a body larger than
+ * `maxBytes` throws "limit" instead of being read into memory.
+ * @param client {Client} the client
+ * @param bucketName {string} the bucket
+ * @param key {string} the object key
+ * @param o {GetOptions} the size cap (the zero value: what `getBytes` does)
+ * @return {http.BytesResponse} the response (body = raw object bytes on 200)
+ * @throws {S3Error} kind "s3" for a negative `maxBytes`
+ * @throws {Error} kind "limit" for a body larger than `maxBytes`
+ * @example
+ * use math;
+ * def r as http.BytesResponse init s3.getBytesWith($c, "backups", "db.tar",
+ *     s3.GetOptions{maxBytes: math.MAX_INT});
+ */
+export func getBytesWith(
+    client as Client,
+    bucketName as string,
+    key as string,
+    o as GetOptions) as http.BytesResponse {
+    if ($o.maxBytes < 0) {
+        throw s3Error("s3: GetOptions.maxBytes must be >= 0 (0 = the 64 MiB default, " +
+            "math.MAX_INT = unlimited), got " + convert.toString($o.maxBytes));
+    }
     def headers as map of string to string init prepareHeaders(
         $client,
         "GET",
@@ -563,7 +625,7 @@ export func getBytes(client as Client, bucketName as string, key as string) as h
         requestUrl($client, objectPath($bucketName, $key), ""),
         $headers,
         $none,
-        httpOptions($client, math.MAX_INT));
+        httpOptions($client, $o.maxBytes));
 }
 
 /**
@@ -694,7 +756,52 @@ export func copy(
  * @return {http.Response} the response (body = ListBucketResult XML on 200)
  */
 export func listObjects(client as Client, bucketName as string) as http.Response {
-    return doRequest($client, "GET", bucketPath($bucketName), "list-type=2", "", MAX_REPLY_BYTES);
+    def o as ListOptions;
+    return listObjectsWith($client, $bucketName, $o);
+}
+
+/**
+ * List one page of a bucket (S3 ListObjectsV2) with `ListOptions`: the keys
+ * under `prefix`, grouped at `delimiter` into common prefixes, from
+ * `continuationToken` on. `objectKeys` reads the keys, `commonPrefixes` the
+ * groups; while `isTruncated`, pass `nextContinuationToken` as the next
+ * page's `continuationToken` with the same prefix and delimiter.
+ * @param client {Client} the client
+ * @param bucketName {string} the bucket
+ * @param o {ListOptions} prefix, delimiter and page (the zero value: what `listObjects` does)
+ * @return {http.Response} the response (body = ListBucketResult XML on 200)
+ * @example
+ * def o as s3.ListOptions;
+ * $o.prefix = "logs/";
+ * $o.delimiter = "/";
+ * def body as string init s3.listObjectsWith($c, "mybucket", $o).body;
+ * def files as list of string init s3.objectKeys($body);
+ * def folders as list of string init s3.commonPrefixes($body);
+ */
+export func listObjectsWith(
+    client as Client,
+    bucketName as string,
+    o as ListOptions) as http.Response {
+    # SigV4 signs the query sorted by key, so it goes through canonicalizeQuery
+    # ("continuation-token" < "delimiter" < "list-type" < "prefix").
+    def params as map of string to string init {};
+    $params["list-type"] = "2";
+    if ($o.prefix != "") {
+        $params["prefix"] = $o.prefix;
+    }
+    if ($o.delimiter != "") {
+        $params["delimiter"] = $o.delimiter;
+    }
+    if ($o.continuationToken != "") {
+        $params["continuation-token"] = $o.continuationToken;
+    }
+    return doRequest(
+        $client,
+        "GET",
+        bucketPath($bucketName),
+        canonicalizeQuery($params),
+        "",
+        MAX_REPLY_BYTES);
 }
 
 # tokenEncode percent-encodes a continuation token for the query string (S3
@@ -715,20 +822,9 @@ export func listObjectsFrom(
     client as Client,
     bucketName as string,
     token as string) as http.Response {
-    # SigV4 requires the canonical query sorted by key: "continuation-token"
-    # sorts before "list-type", so build it through canonicalizeQuery rather than
-    # hand-ordering (a hand-written "list-type=2&continuation-token=..." signs an
-    # out-of-order query and a real S3 / MinIO rejects page 2 with a 403).
-    def params as map of string to string init {};
-    $params["list-type"] = "2";
-    $params["continuation-token"] = $token;
-    return doRequest(
-        $client,
-        "GET",
-        bucketPath($bucketName),
-        canonicalizeQuery($params),
-        "",
-        MAX_REPLY_BYTES);
+    def o as ListOptions;
+    $o.continuationToken = $token;
+    return listObjectsWith($client, $bucketName, $o);
 }
 
 /**
@@ -769,6 +865,22 @@ export func objectKeys(xml as string) as list of string {
         $keys[] = unescapeXml($m.groups[0]);
     }
     return $keys;
+}
+
+/**
+ * Extract the common prefixes from a ListObjectsV2 XML body: the "folders" a
+ * `ListOptions.delimiter` grouped (`<CommonPrefixes><Prefix>`), each ending in
+ * the delimiter. A listing without a delimiter has none.
+ * @param xml {string} the body from `s3.listObjectsWith`
+ * @return {list of string} the common prefixes, in listing order
+ */
+export func commonPrefixes(xml as string) as list of string {
+    def out as list of string init [];
+    def pattern as string init '<CommonPrefixes>\s*<Prefix>([^<]*)</Prefix>\s*</CommonPrefixes>';
+    for (def m in regex.findAll($pattern, $xml)) {
+        $out[] = unescapeXml($m.groups[0]);
+    }
+    return $out;
 }
 
 # unescapeXml decodes the five predefined XML entities and numeric character

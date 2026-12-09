@@ -539,3 +539,76 @@ func testListReplyIsCapped() {
     finish($f);
     testing.assertEqual($kind, "limit");
 }
+
+func testCommonPrefixes() {
+    def xml as string init "<ListBucketResult><Prefix>logs/</Prefix><Delimiter>/</Delimiter>" +
+        "<Contents><Key>logs/a.txt</Key></Contents>" +
+        "<CommonPrefixes><Prefix>logs/2025/</Prefix></CommonPrefixes>" +
+        "<CommonPrefixes>\n  <Prefix>logs/R&amp;D/</Prefix>\n</CommonPrefixes></ListBucketResult>";
+    testing.assertEqual(commonPrefixes($xml), ["logs/2025/", "logs/R&D/"]);
+    testing.assertEqual(objectKeys($xml), ["logs/a.txt"]);
+    testing.assertEqual(len(commonPrefixes("<ListBucketResult></ListBucketResult>")), 0);
+}
+
+# serveQueries answers each listing call with an empty result and returns the raw
+# query strings the calls sent, in order.
+func serveQueries(srv as httpd.Server, n as int) {
+    def seen as list of string init [];
+    for (def i in 0..$n) {
+        def req as httpd.Request init httpd.accept($srv);
+        $seen[] = httpd.rawQuery($req);
+        httpd.respond($req, 200, "<ListBucketResult></ListBucketResult>");
+    }
+    return $seen;
+}
+
+func testListObjectsWithQuery() {
+    def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+    def t as task of list of string init spawn {
+        return serveQueries($srv, 4);
+    };
+    def c as Client init connect("http://" + httpd.address($srv), "us-east-1", "AK", "SK");
+    def zero as ListOptions;
+    listObjects($c, "b");
+    listObjectsWith($c, "b", $zero);
+    listObjectsWith(
+        $c,
+        "b",
+        ListOptions{prefix: "a b/", delimiter: "/", continuationToken: "t+/="});
+    listObjectsFrom($c, "b", "t+/=");
+    def seen as list of string init task.wait($t);
+    httpd.shutdown($srv);
+    testing.assertEqual(
+        $seen,
+        [
+            "list-type=2",
+            "list-type=2",
+            "continuation-token=t%2B%2F%3D&delimiter=%2F&list-type=2&prefix=a%20b%2F",
+            "continuation-token=t%2B%2F%3D&list-type=2"
+        ]);
+}
+
+func testGetBytesWithCap() {
+    def f as Fake init fake([
+        Canned{status: 200, headers: {}, body: "0123456789"},
+        Canned{status: 200, headers: {}, body: "0123456789"}
+    ]);
+    def c as Client init connect($f.url, "us-east-1", "AK", "SK");
+    def kind as string init "";
+    try {
+        getBytesWith($c, "b", "k", GetOptions{maxBytes: 9});
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    testing.assertEqual($kind, "limit");
+    def r as http.BytesResponse init getBytesWith($c, "b", "k", GetOptions{maxBytes: 10});
+    testing.assertEqual(len($r.body), 10);
+    finish($f);
+    def bad as string init "";
+    try {
+        getBytesWith($c, "b", "k", GetOptions{maxBytes: -1});
+    } catch (e) {
+        $bad = $e.kind;
+    }
+    testing.assertEqual($bad, "s3");
+}
