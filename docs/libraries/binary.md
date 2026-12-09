@@ -118,8 +118,10 @@ never truncated.
 | 4 | -2^31 to 2^31 - 1 | 0 to 2^32 - 1 |
 | 8 | the whole int range | 0 to 2^63 - 1 |
 
-A 4-byte float is rounded to the nearest float32; a value beyond the float32
-range (magnitude above ~3.4e38) throws instead of becoming an infinity. The
+A 4-byte float is rounded to the nearest float32, as IEEE 754 does: a value
+just above the largest float32 (`3.4028235e38`, as C and protoc print it)
+rounds down to it. A value that would round to an infinity (magnitude 2^128 -
+2^103, about 3.40282357e38, or more) throws instead. The
 value argument of `fromFloat` / `setFloat` is a `float` (`2.0`, not `2`).
 
 ```jennifer

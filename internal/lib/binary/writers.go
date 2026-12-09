@@ -58,13 +58,21 @@ func putUint(b []byte, u uint64, size int, order binary.ByteOrder) {
 	}
 }
 
+// float32Overflow is the smallest magnitude IEEE round-to-nearest-even takes
+// to a float32 infinity: MaxFloat32 (2^128 - 2^104) plus half its ulp. A value
+// below it rounds to a finite float32 (3.4028235e38, as protoc writes
+// FLT_MAX, rounds to MaxFloat32); the midpoint itself ties to the even
+// neighbour, which is the infinity.
+const float32Overflow = 0x1p128 - 0x1p103
+
 // checkFloatFits refuses a non-finite x and, for size 4, a magnitude beyond
-// the float32 range; within it the float32 conversion rounds to nearest.
+// the float32 range, one that rounds to a float32 infinity; below that the
+// float32 conversion rounds to nearest.
 func checkFloatFits(fn, what string, x float64, size int) error {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return fmt.Errorf("%s: %s is not a finite number (NaN or infinity)", fn, what)
 	}
-	if size == 4 && math.Abs(x) > math.MaxFloat32 {
+	if size == 4 && math.Abs(x) >= float32Overflow {
 		return fmt.Errorf("%s: %s %v is outside the float32 range [-%v, %v]", fn, what, x, float32(math.MaxFloat32), float32(math.MaxFloat32))
 	}
 	return nil

@@ -87,6 +87,14 @@ func TestWriteIntRoundTrip(t *testing.T) {
 // TestWriteFloatRoundTrip: float64 is exact; float32 rounds to nearest and
 // takes the float32 extremes, subnormals included.
 func TestWriteFloatRoundTrip(t *testing.T) {
+	// A value above MaxFloat32 that IEEE round-to-nearest takes back to it
+	// (3.4028235e38 is FLT_MAX as protoc and C print it) writes MaxFloat32.
+	for _, x := range []float64{3.4028235e38, -3.4028235e38, math.Nextafter(0x1p128-0x1p103, 0)} {
+		b := call(t, fromFloatFn, sv("le"), fv(x), iv(4))
+		if got := call(t, readFloatFn, sv("le"), b, iv(0), iv(4)).Float(); math.Abs(got) != math.MaxFloat32 {
+			t.Errorf("fromFloat %v size 4: %v, want ±MaxFloat32", x, got)
+		}
+	}
 	for _, order := range []string{"le", "be"} {
 		for _, x := range []float64{0, -1.5, math.Pi, math.MaxFloat64, -math.MaxFloat64, math.SmallestNonzeroFloat64} {
 			b := call(t, fromFloatFn, sv(order), fv(x), iv(8))
@@ -169,7 +177,8 @@ func TestWriteRefusals(t *testing.T) {
 		{"NaN", fromFloatFn, []Value{sv("le"), fv(math.NaN()), iv(8)}, "not a finite number"},
 		{"infinity", fromFloatFn, []Value{sv("le"), fv(math.Inf(-1)), iv(4)}, "not a finite number"},
 		{"float32 overflow", fromFloatFn, []Value{sv("le"), fv(1e39), iv(4)}, "outside the float32 range"},
-		{"float32 just past max", fromFloatFn, []Value{sv("le"), fv(math.Nextafter(math.MaxFloat32, math.Inf(1))), iv(4)}, "outside the float32 range"},
+		{"float32 at the overflow midpoint", fromFloatFn, []Value{sv("le"), fv(0x1p128 - 0x1p103), iv(4)}, "outside the float32 range"},
+		{"float32 past the midpoint", fromFloatFn, []Value{sv("le"), fv(-0x1p128), iv(4)}, "outside the float32 range"},
 		{"from arity", fromIntFn, []Value{sv("le"), iv(1)}, "expects 3 arguments"},
 		{"ints element type", fromIntsFn, []Value{sv("le"), floatList(1), iv(1)}, "element 0 is float, expected int"},
 		{"ints element range", fromIntsFn, []Value{sv("le"), intList(1, 2, 300), iv(1)}, "element 2 300 is outside the 1-byte range [-128, 127]"},
