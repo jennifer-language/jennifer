@@ -612,14 +612,15 @@ func (i *Interpreter) resolveDeclaredStructNS(t *parser.Type, at parser.Node) er
 // shared AST that concurrent goroutines re-execute, so stamping the node here -
 // once, single-threaded, from Run before any goroutine launches - is what keeps
 // a `def x as mod.Struct` reached from two goroutines off a write-write race on
-// the shared type node. Best-effort: an unresolvable type is left unstamped for
-// execDefine to error on at execution, so error timing and position are
-// unchanged (dead code that never runs still never errors). Runs after
-// loadModuleImports because it needs i.moduleAliases populated.
-func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) {
+// the shared type node. A type naming no struct or enum is a load error
+// (M31.15): the first in source order is returned, so a program fails before
+// its first statement even when the bad type sits in code that never runs.
+// Runs after loadModuleImports because it needs i.moduleAliases populated.
+func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) error {
 	if prog == nil {
-		return
+		return nil
 	}
+	i.declTypeErr = nil
 	// Stamp struct field types so a `def struct Line { from as mod.Point };`
 	// field carries the module's (stem, path) identity and matches the module
 	// struct value stored into it. Field checks (at literal construction and
@@ -636,7 +637,8 @@ func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) {
 			continue
 		}
 		for fi := range sd.Fields {
-			_ = i.resolveDeclaredStructNS(&sd.Fields[fi].Type, sd)
+			f := &sd.Fields[fi]
+			i.noteDeclType(i.resolveDeclaredStructNS(&f.Type, sd), f.File, f.Line, f.Col)
 		}
 	}
 	// Enum variant field types get the same treatment as struct fields: a
@@ -648,7 +650,8 @@ func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) {
 		}
 		for vi := range ed.Variants {
 			for fi := range ed.Variants[vi].Fields {
-				_ = i.resolveDeclaredStructNS(&ed.Variants[vi].Fields[fi].Type, ed)
+				f := &ed.Variants[vi].Fields[fi]
+				i.noteDeclType(i.resolveDeclaredStructNS(&f.Type, ed), f.File, f.Line, f.Col)
 			}
 		}
 	}
@@ -664,10 +667,11 @@ func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) {
 		// arg check at the call site is the only place a module-struct param is
 		// compared, and it happens in the module's own interpreter.
 		for pi := range m.Params {
-			_ = i.resolveDeclaredStructNS(&m.Params[pi].Type, m)
+			p := &m.Params[pi]
+			i.noteDeclType(i.resolveDeclaredStructNS(&p.Type, m), p.File, p.Line, p.Col)
 		}
 		// The declared return type, checked at every `return` (M30.21).
-		_ = i.resolveDeclaredStructNS(m.ReturnType, m)
+		i.noteDeclType(i.resolveDeclaredStructNS(m.ReturnType, m), "", 0, 0)
 		if m.Body == nil {
 			continue
 		}
@@ -675,6 +679,35 @@ func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) {
 			i.declTypesStmt(s)
 		}
 	}
+	return i.declTypeErr
+}
+
+// noteDeclType keeps the first declared-type error in source order. file, line
+// and col, when set, replace the error's position with the declaring field's
+// or parameter's, which is where the type is written; otherwise the error keeps
+// the position of its statement or function.
+func (i *Interpreter) noteDeclType(err error, file string, line, col int) {
+	if err == nil {
+		return
+	}
+	if re, ok := err.(*runtime.RuntimeError); ok && line > 0 {
+		cp := *re
+		cp.File, cp.Line, cp.Col = file, line, col
+		err = &cp
+	}
+	if i.declTypeErr == nil || declErrBefore(err, i.declTypeErr) {
+		i.declTypeErr = err
+	}
+}
+
+// declErrBefore reports whether a comes before b in the same file.
+func declErrBefore(a, b error) bool {
+	ra, okA := a.(*runtime.RuntimeError)
+	rb, okB := b.(*runtime.RuntimeError)
+	if !okA || !okB || ra.File != rb.File {
+		return false
+	}
+	return ra.Line < rb.Line || (ra.Line == rb.Line && ra.Col < rb.Col)
 }
 
 func (i *Interpreter) declTypesBlock(b *parser.Block) {
@@ -689,9 +722,7 @@ func (i *Interpreter) declTypesBlock(b *parser.Block) {
 func (i *Interpreter) declTypesStmt(s parser.Stmt) {
 	switch st := s.(type) {
 	case *parser.DefineStmt:
-		// Best-effort: ignore the error so an unresolvable type still errors
-		// at execution (in execDefine) at its original position.
-		_ = i.resolveDeclaredStructNS(&st.VarType, st)
+		i.noteDeclType(i.resolveDeclaredStructNS(&st.VarType, st), "", 0, 0)
 		i.declTypesExpr(st.InitExpr)
 	case *parser.AssignStmt:
 		i.declTypesExpr(st.Value)

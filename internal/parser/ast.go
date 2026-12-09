@@ -1106,6 +1106,14 @@ type QualifiedCallExpr struct {
 	// InPlace is stamped with Fn when the builtin is registered to take
 	// argument InPlaceArg in place (RegisterNamespacedInPlace).
 	InPlace bool
+	// LastUseArg is 1 + the index of an argument that is the last use of an
+	// owned method local (markLastUseMoves, M31.11), 0 for none: nothing reads
+	// the variable after the call, so a builtin that keeps the argument may
+	// take its backing. Set on `send` calls only, the one consuming builtin.
+	LastUseArg int
+	// Consume is stamped with Fn when the builtin is registered to keep
+	// argument LastUseArg (RegisterNamespacedConsuming).
+	Consume bool
 	// MoveArg is CallExpr.MoveArg for a module method call; ignored for a
 	// builtin, which never copies its arguments.
 	MoveArg int

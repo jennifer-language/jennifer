@@ -115,6 +115,7 @@ func init() {
 		{id: "L118", desc: "missing-return-type: an exported function that declares no return type (`func f(...) as T`); info, so a gate keeps passing while a module or deck is typed", severity: SeverityInfo, selectable: true, run: checkMissingReturnType},
 		{id: "L119", desc: "return-tag: a function whose docblock `@return {type}` names another type than its declared return type", severity: SeverityWarning, selectable: true, run: checkReturnTag},
 		{id: "L120", desc: "no-effect: an expression statement that is only a name or a literal (`math.sqrt;` where a call was meant, `$x;`), which can neither change anything nor throw", severity: SeverityWarning, selectable: true, run: checkNoEffect},
+		{id: "L121", desc: "unknown-type: a bare type name in a declaration that names no struct or enum of the file or what it includes (often a module's struct written without its alias)", severity: SeverityWarning, selectable: true, run: checkUnknownType},
 		// L2nn - complexity & style.
 		{id: "L201", desc: "function-too-long: function body exceeds the statement-count threshold", severity: SeverityInfo, selectable: true, run: checkMethodTooLong},
 		{id: "L202", desc: "nesting-too-deep: block nesting exceeds the depth threshold", severity: SeverityInfo, selectable: true, run: checkNestingTooDeep},

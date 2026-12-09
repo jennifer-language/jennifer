@@ -48,6 +48,7 @@ type Registry interface {
 	RegisterNamespaced(lib, name string, fn Builtin)
 	RegisterNamespacedOwned(lib, name string, fn Builtin)
 	RegisterNamespacedInPlace(lib, name string, arg int, fn Builtin)
+	RegisterNamespacedConsuming(lib, name string, arg int, fn Builtin)
 	RegisterNamespacedConst(lib, name string, value Value)
 	RegisterNamespacedConstError(lib, name string, err error)
 	RegisterNamespacedStruct(lib, name string, fields []parser.StructField)
@@ -96,8 +97,8 @@ type BuiltinCtx struct {
 	// unsynchronised data race. nil when unknown. Set by the engine.
 	Frame any
 	// MovedArg is 1 + the index of an argument handed over for an in-place
-	// change (RegisterNamespacedInPlace), 0 for none. Set by the engine; read it
-	// through Moved.
+	// change (RegisterNamespacedInPlace) or to keep (RegisterNamespacedConsuming),
+	// 0 for none. Set by the engine; read it through Moved.
 	MovedArg int
 	// Cancel is the caller goroutine's running task state (env.root.cancel):
 	// non-nil inside a spawn body, nil on the main goroutine. task.cancelled()
@@ -118,8 +119,9 @@ func errNoHost() error { return fmt.Errorf("no interpreter bound to this call co
 
 // Moved reports whether argument idx (0-based) was handed over by the call
 // site: its old value is dead, so a builtin registered with
-// RegisterNamespacedInPlace may change it in place and return it. Never true
-// for any other argument or builtin.
+// RegisterNamespacedInPlace may change it in place and return it, and one
+// registered with RegisterNamespacedConsuming may keep it without a copy.
+// Never true for any other argument or builtin.
 func (c BuiltinCtx) Moved(idx int) bool { return c.MovedArg == idx+1 }
 
 // Invoke calls a first-class function value with args, threading the caller's

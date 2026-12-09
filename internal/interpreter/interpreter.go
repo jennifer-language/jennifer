@@ -74,6 +74,7 @@ type Interpreter struct {
 	NSBuiltins      map[nsKey]runtime.Builtin   // namespaced builtins: os.getEnv, bio.translate, ...
 	NSOwned         map[nsKey]bool              // builtins whose result is private (RegisterNamespacedOwned)
 	NSInPlace       map[nsKey]int               // 1 + the argument a builtin may change in place (RegisterNamespacedInPlace)
+	NSConsumes      map[nsKey]int               // 1 + the argument a builtin keeps (RegisterNamespacedConsuming)
 	NSConstants     map[nsKey]runtime.Value     // namespaced constants: os.PLATFORM, ...
 	nsConstErrors   map[nsKey]error             // constants whose read throws (os.ARGS with a non-UTF-8 argument)
 	NSStructs       map[nsKey]*parser.StructDef // namespaced struct definitions (os.Result, time.Time)
@@ -109,6 +110,9 @@ type Interpreter struct {
 	// module's own interpreter. Populated by loadModuleImports; nil until a
 	// program imports a module.
 	moduleAliases map[string]*loadedModule
+	// declTypeErr is the first unresolvable declared type resolveDeclaredTypesOnce
+	// met (M31.15); Run fails with it before the first statement.
+	declTypeErr error
 	// isModule is true when this interpreter is running a file loaded as a
 	// module (via loadModule), false for a top-level script (CLI Run) or the
 	// REPL. It gates `export`: a module publishes names, a script may not.
@@ -235,6 +239,7 @@ func New() *Interpreter {
 		NSBuiltins:        map[nsKey]runtime.Builtin{},
 		NSOwned:           map[nsKey]bool{},
 		NSInPlace:         map[nsKey]int{},
+		NSConsumes:        map[nsKey]int{},
 		NSConstants:       map[nsKey]runtime.Value{},
 		nsConstErrors:     map[nsKey]error{},
 		NSStructs:         map[nsKey]*parser.StructDef{},
@@ -309,6 +314,7 @@ func (i *Interpreter) RegisterNamespaced(lib, name string, fn runtime.Builtin) {
 	i.NSBuiltins[nsKey{NS: lib, Name: name}] = fn
 	delete(i.NSOwned, nsKey{NS: lib, Name: name})
 	delete(i.NSInPlace, nsKey{NS: lib, Name: name})
+	delete(i.NSConsumes, nsKey{NS: lib, Name: name})
 	i.knownLibs[lib] = true
 	i.knownNamespaces[lib] = true
 }
@@ -336,6 +342,17 @@ func (i *Interpreter) RegisterNamespacedOwned(lib, name string, fn runtime.Built
 func (i *Interpreter) RegisterNamespacedInPlace(lib, name string, arg int, fn runtime.Builtin) {
 	i.RegisterNamespacedOwned(lib, name, fn)
 	i.NSInPlace[nsKey{NS: lib, Name: name}] = arg + 1
+}
+
+// RegisterNamespacedConsuming is RegisterNamespaced for a builtin that keeps
+// argument arg (0-based) beyond the call, as channel.send queues its value
+// (M31.11). Where that argument is the last use of an owned method local
+// (parser.QualifiedCallExpr.LastUseArg), the call site hands its value over
+// (BuiltinCtx.Moved reports it) and the builtin keeps it without the copy it
+// otherwise takes.
+func (i *Interpreter) RegisterNamespacedConsuming(lib, name string, arg int, fn runtime.Builtin) {
+	i.RegisterNamespaced(lib, name, fn)
+	i.NSConsumes[nsKey{NS: lib, Name: name}] = arg + 1
 }
 
 // RegisterNamespacedConst attaches a namespaced constant. Same
@@ -1146,7 +1163,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	// statement (and therefore any spawn) runs, so the per-execution
 	// re-resolve in execDefine is a guarded no-op and a shared type node
 	// reached from concurrent goroutines never write-races.
-	i.resolveDeclaredTypesOnce(prog)
+	if err := i.resolveDeclaredTypesOnce(prog); err != nil {
+		return err
+	}
 	// Stamp each spawn with the globals it needs so the snapshot copies only
 	// those, not the whole global frame. Runs after resolveQualifiedRefs (the
 	// analysis consults module aliases + namespaces). Single-threaded here,
@@ -6534,6 +6553,8 @@ func (i *Interpreter) evalQualifiedCall(c *parser.QualifiedCallExpr, env *Enviro
 	var gate *hostGate
 	if c.InPlace {
 		ctx.MovedArg, gate = i.inPlaceHandOver(c, env)
+	} else if c.Consume {
+		ctx.MovedArg = c.LastUseArg
 	}
 	var v runtime.Value
 	var err error
@@ -6813,6 +6834,7 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 				ex.Fn = fn
 				ex.OwnedResult = i.NSOwned[nsKey{NS: ns, Name: ex.Callee}]
 				ex.InPlace = ex.InPlaceArg > 0 && i.NSInPlace[nsKey{NS: ns, Name: ex.Callee}] == ex.InPlaceArg
+				ex.Consume = ex.LastUseArg > 0 && i.NSConsumes[nsKey{NS: ns, Name: ex.Callee}] == ex.LastUseArg
 			}
 		} else if m, ok := i.moduleAliases[ex.Prefix]; ok {
 			// Module-alias method: stamp the resolved (module, *MethodDef) so

@@ -45,6 +45,10 @@ type Config struct {
 	// fills it from the same interpreter. L115 checks each `use` against it.
 	// Left nil, L115 is skipped.
 	Libraries []string
+	// UnitTypes names the structs and enums of the unit a file that is only
+	// included belongs to (a deck's topic file linted alone): L121 accepts
+	// them as bare type names. The CLI fills it from the including file.
+	UnitTypes []string
 }
 
 // DefaultConfig returns the v1 thresholds documented for the checks.

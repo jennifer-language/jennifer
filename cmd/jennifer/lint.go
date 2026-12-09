@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -175,13 +176,14 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 
 	if isIncludeFragment(absPath) {
 		enabled = withoutFragmentChecks(enabled)
-		fmt.Fprintf(os.Stderr, "jennifer lint: note: %s is an include fragment; names it takes from the file that includes it are not checked (L107 / L108 / L112) - lint that file\n", path)
+		fmt.Fprintf(os.Stderr, "jennifer lint: note: %s is an include fragment; names it takes from the file that includes it are not checked (L107 / L108 / L112 / L121) - lint that file\n", path)
 	}
 
 	cfg := lint.DefaultConfig()
 	cfg.Modules, cfg.Bundled = lintModules(prog, baseDir, opts)
 	cfg.DeprecatedExports = lint.ModuleDeprecations(cfg.Modules, os.ReadFile)
 	cfg.LibStructs, cfg.LibConsts, cfg.Libraries = lintLibSurface()
+	cfg.UnitTypes = includerTypes(absPath)
 	diags = lint.Check(prog, suppressTokens, src, absPath, enabled, cfg)
 	if len(baseFiles) > 0 {
 		// Drop findings that landed in the spliced base module (or its includes);
@@ -195,6 +197,62 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 		diags = kept
 	}
 	return diags, src, absPath, false
+}
+
+// includeDirectiveRE matches an `include "path";` directive.
+var includeDirectiveRE = regexp.MustCompile(`(?m)^\s*include\s+"([^"]+)"\s*;`)
+
+// includerTypes returns the struct and enum names of the unit a file belongs
+// to when it is only included: a `.j` file in its own directory or the one
+// above (a deck's `src/<deck>.j` over `src/topics/`) that `include`s it. Linted
+// alone, such a file names the unit's types bare, and L121 resolves them
+// through these (M31.15). nil when no such file includes it, or its unit does
+// not parse.
+func includerTypes(absPath string) []string {
+	dir := filepath.Dir(absPath)
+	for _, d := range []string{dir, filepath.Dir(dir)} {
+		cands, _ := filepath.Glob(filepath.Join(d, "*.j"))
+		for _, cand := range cands {
+			if cand == absPath {
+				continue
+			}
+			src, err := os.ReadFile(cand)
+			if err != nil {
+				continue
+			}
+			includes := false
+			for _, m := range includeDirectiveRE.FindAllStringSubmatch(string(src), -1) {
+				if filepath.Clean(filepath.Join(d, m[1])) == absPath {
+					includes = true
+					break
+				}
+			}
+			if !includes {
+				continue
+			}
+			toks, err := lexer.TokenizeWithFile(string(src), cand)
+			if err != nil {
+				return nil
+			}
+			toks, err = preproc.Process(toks, d, cand)
+			if err != nil {
+				return nil
+			}
+			prog, err := parser.ParseTokens(toks)
+			if err != nil {
+				return nil
+			}
+			var names []string
+			for _, sd := range prog.Structs {
+				names = append(names, sd.Name)
+			}
+			for _, ed := range prog.Enums {
+				names = append(names, ed.Name)
+			}
+			return names
+		}
+	}
+	return nil
 }
 
 // isIncludeFragment reports whether path names an include fragment: a part of a
@@ -215,7 +273,7 @@ func withoutFragmentChecks(enabled map[string]bool) map[string]bool {
 	for id, on := range enabled {
 		out[id] = on
 	}
-	for _, id := range []string{"L107", "L108", "L112"} {
+	for _, id := range []string{"L107", "L108", "L112", "L121"} {
 		delete(out, id)
 	}
 	return out

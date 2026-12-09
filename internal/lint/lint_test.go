@@ -179,6 +179,47 @@ func f() { throw Fail.Bad{kind: "x", message: "m"}; }`, 1},
 	}
 }
 
+// TestThrowNonErrorDeclaredReturn: a call whose declared return type is an
+// Error-shaped struct passes L104, in this file and across a loaded module
+// (`throw s3.errorOf($r);` was flagged although errorOf is `as S3Error`).
+func TestThrowNonErrorDeclaredReturn(t *testing.T) {
+	mod, err := parser.Parse(`export def struct S3Error { kind as string, message as string, status as int };
+export def struct Plain { name as string };
+export func errorOf(s as int) as S3Error { return S3Error{kind: "s3", message: "m", status: $s}; }
+export func plainOf() as Plain { return Plain{name: "x"}; }
+export func untyped(s as int) { return $s; }`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := lint.DefaultConfig()
+	cfg.Modules = map[string]*parser.Program{"s3": mod}
+	cases := []struct {
+		name string
+		src  string
+		want int
+	}{
+		{"module function declared as its error struct", `import "./s3.j" as s3;
+func f() { throw s3.errorOf(404); }`, 0},
+		{"module function declared as another struct", `import "./s3.j" as s3;
+func f() { throw s3.plainOf(); }`, 1},
+		{"module function without a declared type", `import "./s3.j" as s3;
+func f() { throw s3.untyped(1); }`, 1},
+		{"local function declared as an error struct", `def struct E { kind as string, message as string };
+func pick(es as list of E) as E {
+    return $es[0];
+}
+func f(es as list of E) { throw pick($es); }`, 0},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			diags := lintSrc(t, c.src, only("L104"), cfg)
+			if got := countID(diags, "L104"); got != c.want {
+				t.Fatalf("L104 count = %d, want %d (%v)", got, c.want, diags)
+			}
+		})
+	}
+}
+
 func TestMethodTooLong(t *testing.T) {
 	cfg := lint.DefaultConfig()
 	cfg.MethodMaxStmts = 2
@@ -548,11 +589,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 32 {
-		t.Fatalf("expected 32 known IDs (4 source + 28 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 33 {
+		t.Fatalf("expected 33 known IDs (4 source + 29 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 32 {
-		t.Fatalf("catalog should list all 32 IDs")
+	if len(lint.Catalog()) != 33 {
+		t.Fatalf("catalog should list all 33 IDs")
 	}
 }
 

@@ -46,6 +46,7 @@ complexity and style, **L3nn** API lifecycle:
 | `L118` | an exported function that declares no return type (info only, so a gate keeps passing while code is being typed) |
 | `L119` | a docblock `@return {type}` that names another type than the function's declared return type |
 | `L120` | a statement that is only a name or a literal: `math.sqrt;` where `math.sqrt(...)` was meant, `$x;` |
+| `L121` | a declared type naming no struct or enum of the file or what it includes: `Read` where `fastq.Read` was meant |
 | `L201` | a function with too many statements (default over 60)                  |
 | `L202` | block nesting deeper than the limit (default over 4, see below)        |
 | `L203` | a source line longer than the 100-column limit                         |

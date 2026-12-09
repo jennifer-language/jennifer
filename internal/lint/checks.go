@@ -244,7 +244,7 @@ func checkThrowNonError(c *checkCtx) {
 	errFns := errorReturningFuncs(c.prog, shaped)
 	s := &scoped{}
 	s.onThrow = func(t *parser.ThrowStmt, resolve func(string) *binding) {
-		if throwsError(t.Value, resolve, errFns, shaped) {
+		if throwsError(t.Value, resolve, errFns, shaped) || callDeclaresError(c, t.Value, shaped) {
 			return
 		}
 		anchor := parser.Node(t)
@@ -255,6 +255,38 @@ func checkThrowNonError(c *checkCtx) {
 			"throw of a non-Error value; throw an `Error` (or a struct with `kind` and `message` string fields) so catch handlers can rely on them")
 	}
 	s.program(c.prog)
+}
+
+// callDeclaresError reports whether e is a call to a function whose declared
+// return type (`func f() as T`, checked by the interpreter on every return) is
+// an Error-shaped struct: a function of this file, or an exported function of a
+// loaded imported module (`throw s3.errorOf($r);`). A module's own struct type
+// is judged as that module's export; a type the module names through its own
+// imports cannot be resolved here and does not pass.
+func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
+	switch n := e.(type) {
+	case *parser.CallExpr:
+		for _, m := range c.prog.Methods {
+			if m.Name == n.Callee {
+				rt := m.ReturnType
+				return rt != nil && rt.Kind == parser.TypeStruct && shaped(rt.StructNS, rt.StructName, nil)
+			}
+		}
+	case *parser.QualifiedCallExpr:
+		mod := c.cfg.Modules[n.Prefix]
+		if mod == nil {
+			return false
+		}
+		m := exportedMethod(mod, n.Callee)
+		if m == nil || m.ReturnType == nil || m.ReturnType.Kind != parser.TypeStruct {
+			return false
+		}
+		if m.ReturnType.StructNS != "" {
+			return false
+		}
+		return shaped(n.Prefix, m.ReturnType.StructName, nil)
+	}
+	return false
 }
 
 // errorShape decides whether a struct, named by its namespace ("" for this
