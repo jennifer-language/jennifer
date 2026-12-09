@@ -15,6 +15,7 @@ package protobuflib
 import (
 	"fmt"
 	"math"
+	"strconv"
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
@@ -82,6 +83,8 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "asDouble", asDoubleFn)
 	in.RegisterNamespaced(LibraryName, "asString", asStringFn)
 	in.RegisterNamespacedOwned(LibraryName, "asPacked", asPackedFn)
+	in.RegisterNamespacedOwned(LibraryName, "asPackedText", asPackedTextFn)
+	in.RegisterNamespaced(LibraryName, "asText", asTextFn)
 
 	in.RegisterNamespaced(LibraryName, "varintField", varintFieldFn)
 	in.RegisterNamespaced(LibraryName, "sintField", sintFieldFn)
@@ -162,13 +165,21 @@ func takeNumber(fn string, args []Value, i int) (int64, error) {
 	return n, nil
 }
 
+// float32Overflow is the smallest magnitude IEEE round-to-nearest-even takes
+// to a float32 infinity: MaxFloat32 (2^128 - 2^104) plus half its ulp. A value
+// below it rounds to a finite float32 (3.4028235e38, as protoc writes
+// FLT_MAX, rounds to MaxFloat32); the midpoint itself ties to the even
+// neighbour, which is the infinity.
+const float32Overflow = 0x1p128 - 0x1p103
+
 // checkFinite refuses NaN / infinity and, for a float32, a magnitude beyond
-// its range (within it the conversion rounds to nearest).
+// its range: one that rounds to a float32 infinity (below that the conversion
+// rounds to nearest).
 func checkFinite(fn, what string, x float64, float32Range bool) error {
 	if math.IsNaN(x) || math.IsInf(x, 0) {
 		return fmt.Errorf("%s: %s is not a finite number (NaN or infinity)", fn, what)
 	}
-	if float32Range && math.Abs(x) > math.MaxFloat32 {
+	if float32Range && math.Abs(x) >= float32Overflow {
 		return fmt.Errorf("%s: %s %v is outside the float32 range", fn, what, x)
 	}
 	return nil
@@ -661,7 +672,19 @@ func writeScalar(fn, kind string, s scalar, v Value) (uint64, string) {
 // also accept) reads as a one-element list. The error offset is the byte
 // offset in the field's data.
 func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	const fn = "protobuf.asPacked"
+	return readPacked(ctx, "protobuf.asPacked", args, false)
+}
+
+// asPackedTextFn reads a packed repeated scalar as a list of the values'
+// exact text (textScalar): the form that holds every uint64 and every NaN or
+// infinity, which asPacked refuses.
+func asPackedTextFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	return readPacked(ctx, "protobuf.asPackedText", args, true)
+}
+
+// asTextFn reads one scalar field of kind as its exact text (textScalar).
+func asTextFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
+	const fn = "protobuf.asText"
 	if err := arity(fn, args, 2, "kind, protobuf.Field"); err != nil {
 		return runtime.Null(), err
 	}
@@ -673,12 +696,80 @@ func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
+	if f.wire != s.wire {
+		return runtime.Null(), wrongWire(fn, f, fmt.Sprintf("%q", wireName(s.wire)))
+	}
+	v, msg, _ := textScalar(kind, f.value)
+	if msg != "" {
+		return runtime.Null(), throwErr(ctx, ErrorKind, fmt.Sprintf("%s: field %d (%s): %s", fn, f.number, kind, msg), -1)
+	}
+	return v, nil
+}
+
+// textScalar is one element's wire value as the text of a value of kind:
+// decimal digits for the integer kinds (a uint64 / fixed64 over its whole
+// range), "true" / "false", and for float / double the shortest digits that
+// read back as the same float32 / float64 (`0.1`, `1e+30`, `-0`), with NaN and
+// the infinities as "NaN", "Infinity" and "-Infinity" (ProtoJSON's spelling).
+// Every value well-formed for its kind has a text, so the only message is a
+// malformed one (data).
+func textScalar(kind string, u uint64) (v Value, msg string, data bool) {
+	switch kind {
+	case "uint64", "fixed64":
+		return runtime.StringVal(strconv.FormatUint(u, 10)), "", false
+	case "float":
+		return runtime.StringVal(floatText(float64(math.Float32frombits(uint32(u))), 32)), "", false
+	case "double":
+		return runtime.StringVal(floatText(math.Float64frombits(u), 64)), "", false
+	}
+	x, msg, data := readScalar(kind, u)
+	if msg != "" {
+		return Value{}, msg, data
+	}
+	if x.Kind == runtime.KindBool {
+		return runtime.StringVal(strconv.FormatBool(x.Bool())), "", false
+	}
+	return runtime.StringVal(strconv.FormatInt(x.Int(), 10)), "", false
+}
+
+// floatText is x's shortest round-trip text at bitSize 32 or 64.
+func floatText(x float64, bitSize int) string {
+	switch {
+	case math.IsNaN(x):
+		return "NaN"
+	case math.IsInf(x, 1):
+		return "Infinity"
+	case math.IsInf(x, -1):
+		return "-Infinity"
+	}
+	return strconv.FormatFloat(x, 'g', -1, bitSize)
+}
+
+// readPacked is asPacked (asText false: Jennifer values) and asPackedText
+// (asText true: textScalar strings).
+func readPacked(ctx runtime.BuiltinCtx, fn string, args []Value, asText bool) (Value, error) {
+	if err := arity(fn, args, 2, "kind, protobuf.Field"); err != nil {
+		return runtime.Null(), err
+	}
+	kind, s, err := takeScalar(fn, args, 0)
+	if err != nil {
+		return runtime.Null(), err
+	}
+	f, err := takeField(fn, args[1])
+	if err != nil {
+		return runtime.Null(), err
+	}
+	conv := readScalar
 	elemType := intType
 	switch s.result {
 	case "float":
 		elemType = floatType
 	case "bool":
 		elemType = boolType
+	}
+	if asText {
+		conv = textScalar
+		elemType = parser.PrimitiveType(parser.TypeString)
 	}
 	bad := func(off int, msg string, data bool) error {
 		msg = fmt.Sprintf("%s: field %d (%s): %s", fn, f.number, kind, msg)
@@ -688,7 +779,7 @@ func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 		return throwErr(ctx, ErrorKind, msg, off)
 	}
 	if f.wire == s.wire {
-		v, msg, data := readScalar(kind, f.value)
+		v, msg, data := conv(kind, f.value)
 		if msg != "" {
 			return runtime.Null(), bad(-1, msg, data)
 		}
@@ -719,7 +810,7 @@ func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 			} else {
 				u = le64(b[off:])
 			}
-			v, msg, data := readScalar(kind, u)
+			v, msg, data := conv(kind, u)
 			if msg != "" {
 				return runtime.Null(), bad(off, fmt.Sprintf("value at offset %d: %s", off, msg), data)
 			}
@@ -743,7 +834,7 @@ func asPackedFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 			if werr != nil {
 				return runtime.Null(), bad(off, werr.msg, true)
 			}
-			v, msg, data := readScalar(kind, u)
+			v, msg, data := conv(kind, u)
 			if msg != "" {
 				return runtime.Null(), bad(off, fmt.Sprintf("value at offset %d: %s", off, msg), data)
 			}

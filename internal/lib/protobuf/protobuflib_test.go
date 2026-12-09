@@ -377,3 +377,100 @@ for (def n in [-1, 2000000000]) {
 		t.Errorf("got:\n%s\nwant:\n%s", out, want)
 	}
 }
+
+// TestTextReaders: asText and asPackedText hold what asUint64 / asFloat /
+// asDouble / asPacked refuse (a uint64 of 2^63 and up, NaN, the infinities),
+// and give the shortest round-trip digits of a float32.
+func TestTextReaders(t *testing.T) {
+	out := runProg(t, prelude+`
+# uint64 max (ten 0xff..0x01 varint) and 2^63 as fixed64; float32 0.1, NaN, -Inf; double +Inf, -0
+def m as list of protobuf.Field init protobuf.decode(unhex(
+    "08ffffffffffffffffff01" + "110000000000000080" + "1dcdcccc3d" + "250000c07f" + "2d000080ff" +
+    "31000000000000f07f" + "390000000000000080"));
+io.printf("%s\n", protobuf.asText("uint64", protobuf.first($m, 1)));
+io.printf("%s\n", protobuf.asText("fixed64", protobuf.first($m, 2)));
+io.printf("%s\n", protobuf.asText("float", protobuf.first($m, 3)));
+io.printf("%s\n", protobuf.asText("float", protobuf.first($m, 4)));
+io.printf("%s\n", protobuf.asText("float", protobuf.first($m, 5)));
+io.printf("%s\n", protobuf.asText("double", protobuf.first($m, 6)));
+io.printf("%s\n", protobuf.asText("double", protobuf.first($m, 7)));
+io.printf("%s\n", protobuf.asText("sint64", protobuf.varintField(1, 3)));
+io.printf("%s\n", protobuf.asText("bool", protobuf.boolField(1, true)));
+io.printf("%s\n", protobuf.asText("sfixed32", protobuf.fixed32Field(1, -2)));
+# packed: uint64 max and 1; double NaN and 2.5
+def p as protobuf.Field init protobuf.bytesField(1, unhex("ffffffffffffffffff0101"));
+io.printf("%v\n", protobuf.asPackedText("uint64", $p));
+def d as protobuf.Field init protobuf.bytesField(2, unhex("010000000000f87f" + "0000000000000440"));
+io.printf("%v\n", protobuf.asPackedText("double", $d));
+`)
+	want := `18446744073709551615
+9223372036854775808
+0.1
+NaN
+-Infinity
+Infinity
+-0
+-2
+true
+-2
+["18446744073709551615", "1"]
+["NaN", "2.5"]
+`
+	if out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// TestTextReaderErrors: malformed data stays "protobuf", a wrong wire type or
+// kind stays "runtime".
+func TestTextReaderErrors(t *testing.T) {
+	out := runProg(t, prelude+`
+func kindOf(step as int) as string {
+    try {
+        if ($step == 0) {
+            protobuf.asText("int32", protobuf.varintField(1, 4294967296));
+        } elseif ($step == 1) {
+            protobuf.asText("double", protobuf.varintField(1, 1));
+        } elseif ($step == 2) {
+            protobuf.asText("uint128", protobuf.varintField(1, 1));
+        } else {
+            protobuf.asPackedText("fixed64", protobuf.bytesField(1, unhex("0102")));
+        }
+    } catch (e) {
+        return $e.kind;
+    }
+    return "none";
+}
+for (def i in 0..4) {
+    io.printf("%s\n", kindOf($i));
+}
+`)
+	if want := "protobuf\nruntime\nruntime\nprotobuf\n"; out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+}
+
+// TestFloatMakerRoundsToMaxFloat32: 3.4028235e38 (FLT_MAX as protoc prints it)
+// lies just above MaxFloat32 and rounds to it, as protoc writes it; only a
+// value that rounds to infinity is refused.
+func TestFloatMakerRoundsToMaxFloat32(t *testing.T) {
+	out := runProg(t, prelude+`
+io.printf("%s\n", hex(protobuf.encode([protobuf.floatField(1, 3.4028235e38)])));
+io.printf("%s\n", hex(protobuf.encode([protobuf.packedField("float", 2, [-3.4028235e38])])));
+io.printf("%s\n", protobuf.asText("float", protobuf.floatField(1, 3.4028235e38)));
+`)
+	if want := "0dffff7f7f\n1204ffff7fff\n3.4028235e+38\n"; out != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", out, want)
+	}
+	prog, err := parser.Parse(prelude + `protobuf.floatField(1, 3.5e38);`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := interpreter.New()
+	iolib.Install(in)
+	encodinglib.Install(in)
+	Install(in)
+	if err := in.Run(prog); err == nil || !strings.Contains(err.Error(), "outside the float32 range") {
+		t.Fatalf("3.5e38: got %v, want a float32 range error", err)
+	}
+}

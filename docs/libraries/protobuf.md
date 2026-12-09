@@ -42,7 +42,7 @@ unknown fields stay visible, so `decode(encode(f)) == f`.
 
 `value` holds a varint's 64 bits as an `int`: a negative `int32` / `int64`
 (a 10-byte varint) reads as that negative number, a `uint64` at or above 2^63
-reads negative (`asUint64` refuses it). The unused one of `value` / `data` is
+reads negative (`asUint64` refuses it; `asText` reads it). The unused one of `value` / `data` is
 `0` / empty. A nested message is `protobuf.decode($field.data)`, one level per
 call. A field that occurs more than once where the schema has one value
 (protobuf's "last one wins") is the last entry of `find`.
@@ -62,11 +62,13 @@ call. A field that occurs more than once where the schema has one value
 | `protobuf.asFloat(f)` / `asDouble(f)` | `float` | A fixed32 as `float`, a fixed64 as `double`; NaN or infinity is an error (Jennifer has neither). |
 | `protobuf.asString(f)` | `string` | A `"bytes"` field holding valid UTF-8. |
 | `protobuf.asPacked(kind, f)` | `list of int` / `float` / `bool` | A packed repeated scalar. A field of the scalar's own wire type (the unpacked form) reads as a one-element list, so `find` + `asPacked` reads either encoding. |
+| `protobuf.asText(kind, f)` | `string` | One field of scalar `kind` as exact text (below): every value its kind allows, including those `asUint64` / `asFloat` / `asDouble` refuse. |
+| `protobuf.asPackedText(kind, f)` | `list of string` | `asPacked`, each value as `asText` writes it. |
 | `protobuf.varintField(n, v)` | `protobuf.Field` | `int32 int64 uint32 uint64 enum`: `v` as is (negative: 10 bytes). |
 | `protobuf.sintField(n, v)` | `protobuf.Field` | `sint32` / `sint64` (zigzag). |
 | `protobuf.fixed32Field(n, v)` | `protobuf.Field` | `fixed32` (0 to 2^32 - 1) or `sfixed32` (from -2^31). |
 | `protobuf.fixed64Field(n, v)` | `protobuf.Field` | `fixed64` / `sfixed64` (raw bits). |
-| `protobuf.floatField(n, x)` / `doubleField(n, x)` | `protobuf.Field` | A finite `float`; `floatField` rounds to float32 and refuses a value beyond its range. |
+| `protobuf.floatField(n, x)` / `doubleField(n, x)` | `protobuf.Field` | A finite `float`; `floatField` rounds to the nearest float32 (`3.4028235e38` is the largest) and refuses a value that would round to an infinity. |
 | `protobuf.boolField(n, b)` | `protobuf.Field` | Varint `0` / `1`. |
 | `protobuf.stringField(n, s)` / `bytesField(n, b)` | `protobuf.Field` | Length-delimited. |
 | `protobuf.messageField(n, fields)` | `protobuf.Field` | A nested message: `encode(fields)` as the payload. |
@@ -148,9 +150,36 @@ try {
 
 | Kind | Raised for |
 |---|---|
-| `"protobuf"` | malformed wire data in `decode` / `decodeWith`, `readVarint`, `readDelimited` (above); a `"bytes"` field that is not UTF-8 (`asString`); a bool other than 0 / 1 (`asBool`, `asPacked`); a malformed packed payload or a value outside its 32-bit kind (`asPacked`) |
+| `"protobuf"` | malformed wire data in `decode` / `decodeWith`, `readVarint`, `readDelimited` (above); a `"bytes"` field that is not UTF-8 (`asString`); a bool other than 0 / 1 (`asBool`, `asPacked`, `asText`, `asPackedText`); a malformed packed payload or a value outside its 32-bit kind (`asPacked`, `asText`, `asPackedText`) |
 | `"limit"` | the field budget or a lower `maxFields` (above); the `asPacked` value cap |
-| `"runtime"` | misuse: a wrong argument, a field number or value out of range for a maker, an invalid `Field` given to `encode` or a reader; a reader on a field of another wire type; `first` with no such field; a well-formed value Jennifer cannot hold (a `uint64` / `fixed64` of 2^63 or more, a NaN or infinite float) |
+| `"runtime"` | misuse: a wrong argument, a field number or value out of range for a maker, an invalid `Field` given to `encode` or a reader; a reader on a field of another wire type; `first` with no such field; a well-formed value Jennifer cannot hold (a `uint64` / `fixed64` of 2^63 or more, a NaN or infinite float) in `asUint64`, `asFloat`, `asDouble` or `asPacked` |
+
+## Values Jennifer cannot hold
+
+Jennifer's `int` is signed 64-bit and its `float` has no NaN or infinity, so
+the typed readers refuse a `uint64` / `fixed64` of 2^63 or more and a
+non-finite `float` / `double`, as `binary`, `cbor` and `msgpack` do. The wire
+data is valid, so the value is not lost: `asText(kind, f)` and
+`asPackedText(kind, f)` give every value of every scalar kind as text, in
+ProtoJSON's number form.
+
+| Kind | Text |
+| --- | --- |
+| integer kinds | decimal digits; `uint64` / `fixed64` over their whole range (`"18446744073709551615"`) |
+| `bool` | `"true"` / `"false"` |
+| `float` / `double` | the shortest digits that read back as the same float32 / float64 (`"0.1"`, `"1e+30"`, `"-0"`); `"NaN"`, `"Infinity"`, `"-Infinity"` |
+
+```jennifer
+use protobuf;
+use io;
+
+def f as protobuf.Field init protobuf.varintField(1, -1); # uint64 max on the wire
+io.printf("%s\n", protobuf.asText("uint64", $f)); # 18446744073709551615
+```
+
+Writing such a value needs no text form: `varintField` / `fixed64Field` take
+the 64 bits as an `int` (2^64 - 1 is `-1`), and `fixed32Field` / `fixed64Field`
+write a NaN or infinity from its IEEE 754 bits.
 
 ## Scope
 

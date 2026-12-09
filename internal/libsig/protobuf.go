@@ -19,6 +19,8 @@ asFloat(protobuf.Field) float
 asDouble(protobuf.Field) float
 asString(protobuf.Field) string
 owned asPacked(string, protobuf.Field) list of int|list of float|list of bool
+owned asPackedText(string, protobuf.Field) list of string
+asText(string, protobuf.Field) string
 varintField(int, int) protobuf.Field
 sintField(int, int) protobuf.Field
 fixed32Field(int, int) protobuf.Field
