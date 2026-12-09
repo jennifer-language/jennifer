@@ -608,3 +608,22 @@ func testEvalRstDiagnosticsMatchItsParse() {
             "warning 1: eval-rst: Sections nest deeper than 6 heading levels; deeper ones render at level 6."
         ]);
 }
+
+# normalForm checks that a reader's tree is in the M31.8 normal form, also
+# after a JSON round trip, so trees read from the same text compare with ==.
+func normalForm(t as doctree.Node) {
+    testing.assertTrue(doctree.normalize($t) == $t);
+    testing.assertTrue(doctree.normalize(doctree.fromJson(doctree.toJson($t))) == $t);
+}
+
+func testNormalFormOfParsedTrees() {
+    def docs as list of string init [
+        "---\ntitle: T\n---\n# Title\n\nSome *emphasis* and \{abbr\}`HTML (HyperText)`.\n",
+        "```\{note\}\nAn admonition.\n```\n\n```\{code-block\} python\nx = 1\n```\n",
+        "(target)=\n## Section\n\nSee \{ref\}`target` and \{math\}`x^2`.\n",
+        "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n"
+    ];
+    for (def src in $docs) {
+        normalForm(parse($src));
+    }
+}

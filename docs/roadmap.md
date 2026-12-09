@@ -62,17 +62,28 @@ closed: a fixed kind list is what lets every renderer handle every tree.
 
 #### M31.1 - JSON form version 2 and its versioning rule
 
-**Planned.** M31.2, M31.3 and M31.4 change what a tree can hold, so the JSON
+**Done.** M31.2, M31.3 and M31.4 change what a tree can hold, so the JSON
 form gets a version rule before they land.
 
 - `fromJson` reads every version up to the current one; `toJson` writes the
-  current one. A newer version is refused with kind `"doctree"`.
-- Version 2 adds the root's metadata (M31.2), node positions (M31.4) and the
-  maths and underline kinds (M31.3).
+  oldest version that holds the tree, so a tree using nothing new still reads
+  on 0.29.0. A newer version is refused with kind `"doctree"`, and so is a
+  kind or member newer than the document's own version (`KIND_SINCE`,
+  `MEMBER_SINCE`).
+- Version 2 is what ships in 0.30.0: the root's metadata (M31.2), the maths
+  and underline kinds (M31.3), node positions (M31.4) and the `toc` and `ref`
+  kinds (M31.25). An entry that slips to 0.31.0 goes into version 3; since
+  `toJson` writes the oldest version that holds a tree, a tree without the new
+  kinds still reads on older interpreters. A kind is entered only with its
+  renderers, so a tree `fromJson` accepts always renders.
+- A new attribute rule (`KNOWN_ATTRS`) on an existing kind, such as M31.25's
+  `number`, applies to documents of its version on (`ATTR_SINCE`): an older
+  document whose attribute predates the rule still reads.
 - `docs/modules/doctree.md` states the rule: a new kind or field is a new
   version; a version is never changed after its release.
 - **Tests:** a version 1 document reads into an equal tree under version 2; a
-  version 3 document is refused.
+  version 3 document is refused. The per-kind refusal is tested with the
+  first version 2 kind.
 
 **Requires:** none.
 
@@ -146,9 +157,11 @@ reST document can become HTML or PDF, but not Markdown.
 
 #### M31.6 - capability tables and loss reports
 
-**Planned.** Every target drops something: ANSI images, HTML page breaks,
+**Done.** Every target drops something: ANSI images, HTML page breaks,
 Markdown admonitions, the docs deck comments and tracked changes. A
-converter can't tell before writing what will go missing.
+converter can't tell before writing what will go missing. The doctree
+renderers have their tables; the M31.5 writers and the docs deck add theirs
+when they land.
 
 - Each writer and renderer publishes a capability table: the kinds and
   attrs it expresses (`doctree.HTML_CAPS`, `markdown.WRITE_CAPS`, ...).
@@ -183,17 +196,19 @@ Markdown.
 
 #### M31.8 - transforms and the normal form
 
-**Planned.** Every caller writes its own recursive walk, and value semantics
+**Done.** Every caller writes its own recursive walk, and value semantics
 make in-place edits of nested nodes easy to get wrong.
 
 - `doctree.transform(tree, fn)`: post-order, `fn(Node) as Node` returns the
   replacement.
 - `doctree.normalize(tree)`: adjacent text joined, empty inline nodes removed,
-  whitespace in text as the readers produce it, so two trees compare with
-  `==`.
-- `doctree.textOf(node)`: the plain text of a subtree.
-- **Tests:** transform reaches every node once; normalize is idempotent and
-  makes the reader corpora compare equal after a JSON round trip.
+  text kept as written, so two trees compare with `==`. The markdown, reST
+  and MyST readers already produce normal trees.
+- `doctree.textOf(node)`: the plain text of a subtree, blocks on their own
+  lines, cells tab-separated.
+- **Tests:** transform reaches every node once, after its children; normalize
+  is idempotent; each reader's sample documents are normal, also after a JSON
+  round trip.
 
 **Requires:** none.
 

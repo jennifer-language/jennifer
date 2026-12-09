@@ -1009,14 +1009,23 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`doctree`** - the document tree `markdown rst myst` build, and its
   renderers. A `Node` (`kind`, `children`, `attrs`) is walked with `typeOf
   children text level attr get findAll has`. `render("html" | "xhtml" | "ansi",
-  doc)`, `renderHtml(doc, HtmlOptions{ allowRawHtml, xhtml})`; `renderPdf(doc,
+  doc)`, `renderHtml(doc, HtmlOptions{ allowRawHtml, xhtml, onLoss})`; `renderPdf(doc,
   opts) -> bytes`/`renderPdfDoc -> pdf.Document`/`layoutPdf ->
   PdfResult{doc, missing}`, `pdfDefaults()` -> `PdfOptions` (fonts, embedded
   faces `bodyFace`/... as `pdf.LoadedFont`, `images` keyed by URL from
   `pdf.loadImage`, metadata, ...); a char no font of its role has is drawn
   `unencodable` and listed in `missing` (`MissingGlyph`); `pageBreak()`.
   `toJson(doc) -> json.Value` / `fromJson(v as json.Value) -> Node` save and load a tree (text: `json.encode` / `json.decode`)
-  (`{"doctree":1,"root":...}`, every field; read strictly, kind `"doctree"`).
+  (`{"doctree":N,"root":...}`, every field; read strictly, kind `"doctree"`;
+  `fromJson` reads versions 1-2, `toJson` writes the oldest that holds the tree).
+  `transform(tree, fn as func(Node) as Node)` (post-order), `normalize(tree)`
+  (adjacent text joined, empty inlines dropped; reader trees are normal),
+  `textOf(node)` (plain text, blocks on lines, cells tab-separated).
+  `losses(tree, caps) -> list of Loss{pointer, kind, what}` (what: `"kind"`,
+  a field, `"attrs/<name>"`) against `Caps{name, kinds as map of string to
+  KindCaps{fields attrs attrPattern inner unwrapped}}`: `HTML_CAPS` (XHTML too)
+  `ANSI_CAPS PDF_CAPS`. `HtmlOptions`/`PdfOptions` `onLoss`: `"drop"`/`""`
+  (default) or `"refuse"` (kind `"doctree"`, names the first loss).
   Rendering caps: 200 levels, 500,000 nodes, heading level 1-6.
 - **`dot`** - Graphviz DOT text: `digraph(name)`/`graph(name)`, `node`/
   `attributedNode(g, id, attrs)`, `edge(g, src, dst)`/`attributedEdge`,

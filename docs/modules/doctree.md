@@ -50,6 +50,20 @@ Reading (walked like [`xml`](../libraries/xml.md) / [`html`](html.md)):
 | `doctree.get(node, sel)` | `Node` | First node matching a `/`-separated selector, or an empty node. |
 | `doctree.findAll(node, sel)` | `list of Node` | Every node matching the selector. |
 | `doctree.has(node, sel)` | `bool` | Whether any node matches. |
+| `doctree.textOf(node)` | `string` | The plain text, blocks on their own lines, cells tab-separated (see [Transforms](#transforms-and-the-normal-form)). |
+
+Transforming (see [Transforms](#transforms-and-the-normal-form)):
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `doctree.transform(tree, fn)` | `Node` | Every node replaced by `fn(node)`, children first. |
+| `doctree.normalize(tree)` | `Node` | Adjacent text joined, empty inline nodes removed, so equal content compares with `==`. |
+
+Checking what a target writes (see [Capabilities and losses](#capabilities-and-losses)):
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `doctree.losses(tree, caps)` | `list of Loss` | What `tree` has that the target of `caps` lacks (`HTML_CAPS`, `ANSI_CAPS`, `PDF_CAPS`, a writer's own), before anything is written. |
 
 Saving and loading (see [The JSON form](#the-json-form)):
 
@@ -167,6 +181,40 @@ io.printf("{doctree.render('html', $doc)}\n");
 `"lang"` (a fenced code block's language), `"align"` (a table cell), `"ordered"`
 (`"true"` / `"false"`, a list), and `"level"` (a heading). `render(format, doc)`
 renders a `"document"` node's children (or any single node as one block).
+
+### Transforms and the normal form
+
+`transform(tree, fn)` rebuilds a tree bottom-up: `fn`, a
+`func(Node) as Node`, gets every node once, after its children, and returns
+its replacement. The node it gets already holds its children's replacements,
+so a rewrite never walks the tree itself:
+
+```jennifer
+import "markdown.j" as markdown;
+import "doctree.j" as doctree;
+
+# Every heading one level down.
+func demote(n as doctree.Node) as doctree.Node {
+    if ($n.kind == "heading" and $n.level < 6) {
+        $n.level = $n.level + 1;
+    }
+    return $n;
+}
+
+def doc as doctree.Node init doctree.transform(markdown.parse("# A\n\nText.\n"), demote);
+```
+
+| Call | What it does |
+| ---- | ------------ |
+| `transform` | post-order; the result is not checked until it is written (`toJson`, a renderer) |
+| `normalize` | joins adjacent plain `text` nodes; removes a `text` of `""` and an inline container (`strong`, `span`, ...) with no children, attributes, `url` or `title`. Text is kept as written. Idempotent |
+| `textOf` | the text of `text`, `codespan`, `code` and an image's alt; `\n` for a `line_break` and between blocks, a tab between cells; nothing for raw HTML, note references, breaks and rules. `text` joins every leaf with nothing between |
+
+The markdown, reST and MyST readers produce trees in normal form, so two trees
+read from the same text, or one read back from its JSON form, compare equal
+with `==`. A hand-built or transformed tree may not be: normalize both sides
+before comparing. All three walks refuse a tree deeper than 200 nodes (kind
+`"limit"`).
 
 ### Limits
 
@@ -447,6 +495,81 @@ arguments for a program with a mutable top-level variable. `renderPdf` and
 metadata fields are PDF text strings, written as UTF-16 when not ASCII, so they
 keep every script whatever font the page uses.
 
+## Capabilities and losses
+
+Every target drops something: HTML has no page break, a terminal no picture,
+PDF no link. Each renderer publishes a capability table, a `Caps`, saying what
+it writes, and `losses` lists what a tree has that the target lacks, before
+anything is written:
+
+```jennifer
+def doc as doctree.Node init markdown.parse(
+    "# Notes\n\nSee [the site](https://example.org) for H~2~O.\n\n<!-- pagebreak -->\n");
+for (def l in doctree.losses($doc, doctree.PDF_CAPS)) {
+    io.printf("%s: %s %s\n", $l.pointer, $l.kind, $l.what);
+}
+# /root/children/1/children/1: link kind
+# /root/children/1/children/1: link url
+# /root/children/1/children/3: subscript kind
+```
+
+| Table | Renderer | What it loses |
+| ----- | -------- | ------------- |
+| `HTML_CAPS` | `renderHtml`, `render("html")`, `render("xhtml")` | `page_break`; an attribute off the allow-list (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`, `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`, `aria-*`, any case); every attribute of `document`, `text`, `line_break`, `html_inline`, `html_block` and `strong` to `superscript` |
+| `ANSI_CAPS` | `render("ansi")` | `html_block` and `page_break` with their content; the node, not its content, of `figure`, `legend`, `topic`, `container`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`; a heading's level, a code block's language, a link's or image's title, a note reference's URL, a note's `backref`; every attribute but those below |
+| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link`, `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`; any inline node inside an inline run, a heading, a table cell, a caption or a rubric (a definition term keeps line breaks, images and note references); a code block's language, a link's URL, an image's title, a note reference's URL, a note's `backref`; every attribute but those below |
+
+The ANSI and PDF renderers write only these attributes: a list's `start` and
+`enumtype`, a task item's `task` and `checked`, a table's `headerRows`, a
+cell's `colspan` and `rowspan`, a footnote's or citation's `label`. XHTML
+writes what HTML does, so `HTML_CAPS` is its table. Raw HTML counts as written
+by HTML: escaped unless `allowRawHtml` is set. A PDF image's `url` counts as
+written: it names the picture in `PdfOptions.images`, drawn for a paragraph
+that is that image alone.
+
+| Struct | Field | Meaning |
+| ------ | ----- | ------- |
+| `Caps` | `name` | the target, for messages (`"html"`, `"ansi"`, `"pdf"`) |
+| | `kinds` | `map of string to KindCaps`: each kind the target writes or unwraps; a kind not in it is dropped with its content |
+| `KindCaps` | `fields` | the `Node` fields written when set: `level`, `text`, `lang`, `ordered`, `url`, `title`, `align` |
+| | `attrs` | attribute names written, matched exactly |
+| | `attrPattern` | a regular expression; a matching attribute name is written too (`""` for none) |
+| | `inner` | when not empty, the only kinds a descendant keeps; any other is written as its text, so its kind is lost |
+| | `unwrapped` | the content is written, the node is not: its kind is a loss |
+| `Loss` | `pointer` | the node's JSON Pointer, as `toJson` writes it (`/root/children/3`) |
+| | `kind` | the node's kind |
+| | `what` | `"kind"` (the node), a field name, or `"attrs/"` and the attribute name (JSON Pointer escaped); `pointer + "/" + what` is the member in the JSON form |
+
+A field counts when it is not its zero value; an `align` of `"none"` and a
+fenced block's `info` equal to its `lang` hold nothing more and are not losses.
+Losses come in document order, a node's fields before its attributes (sorted),
+then its descendants. A dropped node is one loss; under an `inner` limit, a
+node that loses its kind reports only that. A table naming an unknown kind or
+field, or with a bad `attrPattern`, is a `"doctree"` error. The tables are
+checked by rendering every kind, field and attribute on its own: what a table
+lists changes the output, anything else does not.
+
+`HtmlOptions.onLoss` and `PdfOptions.onLoss` decide what a render does with
+the losses of its table:
+
+| `onLoss` | Effect |
+| -------- | ------ |
+| `"drop"`, `""` | write what the target can (the default; `pdfDefaults()` sets `"drop"`) |
+| `"refuse"` | a `"doctree"` error naming the first loss, before anything is written: `renderHtml: /root/children/2: html has no page_break (onLoss "refuse")`; `; N more` when there are others |
+| anything else | a `"doctree"` error |
+
+`render` always drops. For ANSI, check `losses($doc, doctree.ANSI_CAPS)` first.
+A writer in a deck publishes its own `Caps` the same way.
+
+Some losses depend on two members together and are not reported: an
+admonition with a `title` shows it in place of its kind on ANSI and PDF; on
+HTML, an attribute in `attrs` that the renderer also sets from a field
+(`title` on a link with a title, `align` on a cell with an alignment, `role`
+on a note reference) or that differs from another only in case is dropped;
+`start` and `enumtype` on an unordered list and `checked` without `task` are
+ignored everywhere; a PDF image without a picture in `images`, or not alone in
+its paragraph, is drawn as its `[alt]` text.
+
 ## The JSON form
 
 `toJson` turns a tree into a `json.Value`, keeping every field. Markdown is no
@@ -482,7 +605,8 @@ whose message names the node by its JSON Pointer
 
 | Rule | Detail |
 | ---- | ------ |
-| Format | an object of `doctree` (the version, `1`) and `root`, nothing else; malformed text is `json.decode`'s error, kind `"json"` |
+| Format | an object of `doctree` (the format version, an integer 1-2) and `root`, nothing else; malformed text is `json.decode`'s error, kind `"json"` |
+| Version | a kind or member newer than the document's version is refused, so a version 1 document holds version 1 kinds only |
 | Members | only the `Node` field names, each of its JSON type (`level` an integer, `ordered` a boolean, `attrs` an object of strings, `children` an array); `kind` required; a member at its zero value may be written or left out |
 | Kinds | the kinds [above](#the-node) and in [More kinds](#more-kinds); any other is refused |
 | Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the references hold none. `document`, `quote`, `admonition` and `topic` hold blocks only (ANSI and PDF lay them out block by block). `item`, `def_desc`, `cell`, footnotes, `container` and `legend` hold blocks and inline nodes |
@@ -500,6 +624,21 @@ per field it writes, one for `attrs` plus one per attribute, one for
 always decodes and reads back on the same binary (on `jennifer-tiny` a tree nests at most
 32 nodes), and a hand-built tree that breaks the rules is refused when it is
 written rather than when it is read.
+
+### Format versions
+
+| Version | Since | Adds |
+| ------- | ----- | ---- |
+| 1 | 0.29.0 | the kinds and members above |
+| 2 | 0.30.0 | nothing yet |
+
+`fromJson` reads every version up to the newest it knows and refuses a newer
+one. `toJson` writes the oldest version that holds the tree, so a tree using
+nothing newer still reads on an older interpreter. A new kind or member is a
+new version; a version never changes once released. A value rule added for an
+attribute applies to documents of its version and later: an older document
+whose attribute predates the rule still reads, and `toJson` checks a tree by
+the rules of the version it writes.
 
 ## See also
 

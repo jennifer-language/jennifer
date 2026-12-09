@@ -36,6 +36,21 @@ Milestone M31.
   shortest digits, which the typed readers refuse or cannot show (M31.18).
 - `json.scalar(x)` builds a `json.Value` from one scalar; also in `yaml`,
   `toml`, `cbor` and `msgpack` (M31.20).
+- `doctree.transform(tree, fn)` rebuilds a tree bottom-up, `fn` replacing
+  each node after its children; `doctree.normalize(tree)` joins adjacent text
+  and drops empty inline nodes, so equal content compares with `==` (the
+  readers' trees are already normal); `doctree.textOf(node)` is a subtree's
+  plain text with blocks on their own lines (M31.8).
+- `doctree` capability tables: `HTML_CAPS` (XHTML too), `ANSI_CAPS` and
+  `PDF_CAPS` say which kinds, fields and attributes each renderer writes, and
+  `doctree.losses(tree, caps)` lists what a tree would lose, as
+  `Loss{pointer, kind, what}`, before anything is written.
+  `HtmlOptions.onLoss` and `PdfOptions.onLoss` take `"refuse"` to throw on
+  the first loss; `"drop"` (the default) keeps today's output (M31.6).
+- The doctree JSON form has format versions: `fromJson` reads every version
+  up to 2 and refuses a newer one, and a kind or member newer than the
+  document's version; `toJson` writes the oldest version that holds the tree,
+  so a tree with nothing new still reads on 0.29.0 (M31.1).
 - Lint L121 (warning): a bare type name in a declaration that names no struct
   or enum of the file or what it includes, with `alias.T` suggested when one
   imported module exports the name. A deck's topic file linted alone resolves

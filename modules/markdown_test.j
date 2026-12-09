@@ -1940,3 +1940,24 @@ func testAuthorHelpersEscape() {
         toHtml(numbered(["a", "b", "c", "d", "e", "f", "g", "h", "i", "j\n- k"])),
         toHtml("1. a\n2. b\n3. c\n4. d\n5. e\n6. f\n7. g\n8. h\n9. i\n10. j\n    - k"));
 }
+
+# normalForm checks that a reader's tree is in the M31.8 normal form, also
+# after a JSON round trip, so trees read from the same text compare with ==.
+func normalForm(t as doctree.Node) {
+    testing.assertTrue(doctree.normalize($t) == $t);
+    testing.assertTrue(doctree.normalize(doctree.fromJson(doctree.toJson($t))) == $t);
+}
+
+func testNormalFormOfParsedTrees() {
+    def docs as list of string init [
+        "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and [a](https://x.dev \"t\").\n",
+        "- one\n- two\n  - nested\n\n1. a\n2. b\n\n- [x] done\n- [ ] open\n",
+        "> quote\n> more\n\n```go\nfunc main() \{\}\n```\n\n---\n\n<div>raw</div>\n",
+        "| a | b |\n|:--|--:|\n| 1 | 2 |\n\nText with a footnote[^1].\n\n[^1]: The note.\n",
+        "One  \nline two\\\nthree ![alt](img.png) <span>x</span> &amp; *a **b** c*\n",
+        "Term\n: Definition\n\n> [!NOTE]\n> An alert.\n"
+    ];
+    for (def src in $docs) {
+        normalForm(parse($src));
+    }
+}

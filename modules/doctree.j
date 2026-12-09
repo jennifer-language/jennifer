@@ -42,6 +42,8 @@ use encoding;
 use json;
 use meta;
 
+include "./doctree_caps.inc.j";
+
 /**
  * One element of a document tree. Its `kind` is a block - `"document"`,
  * `"heading"`, `"paragraph"`, `"code"`, `"list"` (of `"item"`s),
@@ -315,11 +317,182 @@ export func has(node as Node, selector as string) as bool {
     return len(findAll($node, $selector)) > 0;
 }
 
+# --- transforms and the normal form (M31.8) -------------------------
+
+# shell is `n` without its children: the fields a rebuilt node keeps.
+func shell(n as Node) as Node {
+    return Node{
+        kind: $n.kind,
+        level: $n.level,
+        text: $n.text,
+        lang: $n.lang,
+        ordered: $n.ordered,
+        url: $n.url,
+        title: $n.title,
+        align: $n.align,
+        attrs: $n.attrs,
+        children: []
+    };
+}
+
+func transformAt(n as Node, fn as func(Node) as Node, depth as int) as Node {
+    checkDepth($depth);
+    def out as Node init shell($n);
+    for (def c in $n.children) {
+        $out.children[] = transformAt($c, $fn, $depth + 1);
+    }
+    return $fn($out);
+}
+
+/**
+ * Rebuild a tree bottom-up. Every node is passed to `fn` once, after its
+ * children (post-order), and is replaced by what `fn` returns; the node `fn`
+ * sees already holds its children's replacements. Return the node unchanged
+ * to keep it. The result is not checked: `toJson` and the renderers check it
+ * when it is written.
+ * @param tree {Node} the tree
+ * @param fn {func(Node) as Node} the replacement of each node
+ * @return {Node} the rebuilt tree
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes
+ * @throws {Error} kind "result": `fn` returned something other than a `Node`
+ * @example
+ * func demote(n as doctree.Node) as doctree.Node {
+ *     if ($n.kind == "heading" and $n.level < 6) {
+ *         $n.level = $n.level + 1;
+ *     }
+ *     return $n;
+ * }
+ * def lower as doctree.Node init doctree.transform($doc, demote);
+ */
+export func transform(tree as Node, fn as func(Node) as Node) as Node {
+    return transformAt($tree, $fn, 1);
+}
+
+# plainTextNode reports whether `n` is a text node with nothing but its text.
+func plainTextNode(n as Node) as bool {
+    return $n.kind == "text" and len($n.attrs) == 0 and len($n.children) == 0 and
+        $n.level == 0 and $n.lang == "" and not $n.ordered and $n.url == "" and
+        $n.title == "" and $n.align == "";
+}
+
+# emptyInline reports whether `n` is an inline node that renders as nothing and
+# carries nothing: an empty text, or an inline container (`strong`, `span`,
+# ...) without children, attributes, target or title.
+func emptyInline(n as Node) as bool {
+    if (plainTextNode($n)) {
+        return $n.text == "";
+    }
+    if (not maps.has(KIND_MODEL, $n.kind) or KIND_MODEL[$n.kind] != "inline" or
+        KIND_CLASS[$n.kind] != "inline") {
+        return false;
+    }
+    return len($n.children) == 0 and len($n.attrs) == 0 and $n.url == "" and
+        $n.title == "" and $n.text == "";
+}
+
+func normalizeAt(n as Node, depth as int) as Node {
+    checkDepth($depth);
+    def out as Node init shell($n);
+    for (def c in $n.children) {
+        def k as Node init normalizeAt($c, $depth + 1);
+        if (emptyInline($k)) {
+            continue;
+        }
+        def last as int init len($out.children) - 1;
+        if ($last >= 0 and plainTextNode($k) and plainTextNode($out.children[$last])) {
+            $out.children[$last].text = $out.children[$last].text + $k.text;
+        } else {
+            $out.children[] = $k;
+        }
+    }
+    return $out;
+}
+
+/**
+ * The normal form of a tree, so two trees with the same content compare with
+ * `==`: adjacent plain `text` nodes are joined into one, and empty inline
+ * nodes are removed (a `text` of "", an inline container such as `strong` or
+ * `span` with no children, attributes, target or title). Text itself is kept
+ * as the readers wrote it. `normalize(normalize(t)) == normalize(t)`.
+ * @param tree {Node} the tree
+ * @return {Node} the tree in normal form
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes
+ * @example
+ * testing.assertTrue(doctree.normalize($a) == doctree.normalize($b));
+ */
+export func normalize(tree as Node) as Node {
+    return normalizeAt($tree, 1);
+}
+
+# textSep is what textOf puts between two adjacent children of `parent`: a tab
+# between cells, a newline next to any non-inline child, nothing between
+# inline nodes.
+func textSep(parent as Node, a as Node, b as Node) as string {
+    if ($parent.kind == "row") {
+        return "\t";
+    }
+    def inlineA as bool init maps.has(KIND_CLASS, $a.kind) and KIND_CLASS[$a.kind] == "inline";
+    def inlineB as bool init maps.has(KIND_CLASS, $b.kind) and KIND_CLASS[$b.kind] == "inline";
+    if ($inlineA and $inlineB) {
+        return "";
+    }
+    return "\n";
+}
+
+func textOfAt(n as Node, depth as int) as string {
+    checkDepth($depth);
+    match ($n.kind) {
+        when "line_break" { return "\n"; }
+        when "html_inline", "html_block", "page_break", "thematic_break",
+             "footnote_ref", "citation_ref" { return ""; }
+        when "text", "codespan", "code", "image" { return $n.text; }
+    }
+    def parts as list of string init [];
+    def i as int init 0;
+    for (def c in $n.children) {
+        if ($i > 0) {
+            $parts[] = textSep($n, $n.children[$i - 1], $c);
+        }
+        $parts[] = textOfAt($c, $depth + 1);
+        $i = $i + 1;
+    }
+    return strings.join($parts, "");
+}
+
+/**
+ * The plain text of a subtree, as a reader sees it: the text of `text`,
+ * `codespan` and `code` nodes and an image's alt text, a newline for a
+ * `line_break` and between blocks, a tab between the cells of a row. Raw HTML,
+ * note references, breaks and rules give nothing. `text` joins every leaf's
+ * text with nothing between; this one keeps the words of two blocks apart.
+ * @param node {Node} the subtree
+ * @return {string} its plain text
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes
+ * @example
+ * io.printf("%s\n", doctree.textOf(markdown.parse("# Title\n\nOne *two*.\n")));
+ * # Title
+ * # One two.
+ */
+export func textOf(node as Node) as string {
+    return textOfAt($node, 1);
+}
+
 # --- the JSON form (toJson / fromJson) ------------------------------
 
-# The format version: the `"doctree"` member of every JSON form. A reader
-# refuses any other, so a later change to `Node` cannot be misread.
-def const JSON_VERSION as int init 1;
+# The format version: the `"doctree"` member of every JSON form. `fromJson`
+# reads every version from 1 up to this one and refuses a newer one, so a later
+# change to `Node` cannot be misread; `toJson` writes the oldest version that
+# holds the tree. A new kind or member is a new version, entered in KIND_SINCE
+# or MEMBER_SINCE; a version is never changed after its release.
+def const JSON_VERSION as int init 2;
+# The version that introduced a kind or a node member; one not listed is
+# version 1.
+def const KIND_SINCE as map of string to int init {};
+def const MEMBER_SINCE as map of string to int init {};
+# The version that introduced a KNOWN_ATTRS rule ("kind name"); one not listed
+# is version 1. A rule applies to documents of its version and later only, so
+# an older document whose attribute predates the rule still reads.
+def const ATTR_SINCE as map of string to int init {};
 # Caps on a tree written or read as JSON: its nesting depth in nodes (the root is
 # depth 1) and its node count. Kind "limit" past either.
 def const MAX_JSON_DEPTH as int init 200;
@@ -471,9 +644,24 @@ def const KNOWN_ATTR_RULE as map of string to string init {
     "item checked": "true or false"
 };
 
-# checkAttrs refuses an attribute a renderer reads whose value it does not take.
-# The node's JSON Pointer is `parent` + `at`.
-func checkAttrs(n as Node, parent as string, at as string) {
+# sinceIn is the format version `table` (KIND_SINCE, MEMBER_SINCE, ATTR_SINCE)
+# gives `name`: 1 when it is not listed.
+func sinceIn(name as string, table as map of string to int) as int {
+    if (maps.has($table, $name)) {
+        return $table[$name];
+    }
+    return 1;
+}
+
+# attrRuleApplies reports whether the KNOWN_ATTRS rule `key` holds in a
+# document of format `version`, `since` giving each rule's version.
+func attrRuleApplies(key as string, version as int, since as map of string to int) as bool {
+    return maps.has(KNOWN_ATTRS, $key) and sinceIn($key, $since) <= $version;
+}
+
+# checkAttrs refuses an attribute a renderer reads whose value it does not take,
+# by the rules of format `version`. The node's JSON Pointer is `parent` + `at`.
+func checkAttrs(n as Node, parent as string, at as string, version as int) {
     for (def name in $n.attrs) {
         def v as string init $n.attrs[$name];
         def p as string init "/attrs/" + jsonPointerToken($name);
@@ -483,7 +671,9 @@ func checkAttrs(n as Node, parent as string, at as string) {
                 "align must be left, right, center or justify, got \"" + $v + "\"");
         }
         def key as string init $n.kind + " " + $name;
-        if (maps.has(KNOWN_ATTRS, $key) and not regex.matches(KNOWN_ATTRS[$key], $v)) {
+        if (attrRuleApplies($key, $version, ATTR_SINCE) and not regex.matches(
+            KNOWN_ATTRS[$key],
+            $v)) {
             jsonFail(
                 $parent + $at + $p,
                 "must be " + KNOWN_ATTR_RULE[$key] + ", got \"" + $v + "\"");
@@ -525,7 +715,7 @@ func childFits(model as string, cls as string, kind as string) as bool {
 # checkShape checks one node's own fields and its children's kinds (not their
 # subtrees). The node's JSON Pointer, for the message, is `parent` + `at`: the
 # two are joined only for a message, as a deep tree's pointers are long.
-func checkShape(n as Node, parent as string, at as string) {
+func checkShape(n as Node, parent as string, at as string, version as int) {
     if (not maps.has(KIND_MODEL, $n.kind)) {
         jsonFail($parent + $at, "unknown kind \"" + $n.kind + "\"");
     }
@@ -543,7 +733,7 @@ func checkShape(n as Node, parent as string, at as string) {
             "align must be left, right, center, none or empty, got \"" + $n.align + "\"");
     }
     if (len($n.attrs) > 0) {
-        checkAttrs($n, $parent, $at);
+        checkAttrs($n, $parent, $at, $version);
     }
     def model as string init KIND_MODEL[$n.kind];
     def i as int init 0;
@@ -578,11 +768,17 @@ func checkCaps(depth as int, budget as int) {
 }
 
 # checkTree checks every node under `n` (at `depth`, its JSON Pointer `parent`
-# + `at`) and returns how many there are; past `budget` nodes or
-# MAX_JSON_DEPTH it throws kind "limit".
-func checkTree(n as Node, parent as string, at as string, depth as int, budget as int) as int {
+# + `at`) by the rules of format `version` and returns how many there are; past
+# `budget` nodes or MAX_JSON_DEPTH it throws kind "limit".
+func checkTree(
+    n as Node,
+    parent as string,
+    at as string,
+    depth as int,
+    budget as int,
+    version as int) as int {
     checkCaps($depth, $budget);
-    checkShape($n, $parent, $at);
+    checkShape($n, $parent, $at, $version);
     def used as int init 1;
     if (len($n.children) == 0) {
         return $used;
@@ -590,7 +786,8 @@ func checkTree(n as Node, parent as string, at as string, depth as int, budget a
     def here as string init $parent + $at;
     def i as int init 0;
     for (def c in $n.children) {
-        $used = $used + checkTree($c, $here, "/children/{$i}", $depth + 1, $budget - $used);
+        $used = $used +
+            checkTree($c, $here, "/children/{$i}", $depth + 1, $budget - $used, $version);
         $i = $i + 1;
     }
     return $used;
@@ -601,6 +798,57 @@ func checkRootKind(kind as string) {
     if ($kind != "document" and maps.has(KIND_CLASS, $kind) and KIND_CLASS[$kind] == "placed") {
         jsonFail("/root", "a \"" + $kind + "\" node cannot be the root");
     }
+}
+
+# kindSince is the format version that introduced `kind`.
+func kindSince(kind as string) as int {
+    return sinceIn($kind, KIND_SINCE);
+}
+
+# memberSince is the format version that introduced the node member `name`.
+func memberSince(name as string) as int {
+    return sinceIn($name, MEMBER_SINCE);
+}
+
+# memberWritten reports whether `toJson` writes the member `name` of `n`: one
+# not at its zero value.
+func memberWritten(n as Node, name as string) as bool {
+    match ($name) {
+        when "level" { return $n.level != 0; }
+        when "text" { return $n.text != ""; }
+        when "lang" { return $n.lang != ""; }
+        when "ordered" { return $n.ordered; }
+        when "url" { return $n.url != ""; }
+        when "title" { return $n.title != ""; }
+        when "align" { return $n.align != ""; }
+        when "attrs" { return len($n.attrs) > 0; }
+        when "children" { return len($n.children) > 0; }
+    }
+    return true;
+}
+
+# formatVersion is the oldest format version that holds `n` and its subtree:
+# the newest of its kind's and its written members' versions. An attribute
+# never raises it: an older reader takes any attribute value.
+func formatVersion(n as Node) as int {
+    return formatVersionAt($n, 1);
+}
+
+func formatVersionAt(n as Node, depth as int) as int {
+    checkDepth($depth);
+    def v as int init kindSince($n.kind);
+    for (def name in MEMBER_SINCE) {
+        if (MEMBER_SINCE[$name] > $v and memberWritten($n, $name)) {
+            $v = MEMBER_SINCE[$name];
+        }
+    }
+    for (def c in $n.children) {
+        def cv as int init formatVersionAt($c, $depth + 1);
+        if ($cv > $v) {
+            $v = $cv;
+        }
+    }
+    return $v;
 }
 
 # The caps of `json.decode`, which `fromJson` reads through: the value nodes one
@@ -713,7 +961,8 @@ func nodeJson(n as Node) as json.Value {
 }
 
 /**
- * The tree as a JSON value: `{"doctree": 1, "root": NODE}`, each node an
+ * The tree as a JSON value: `{"doctree": VERSION, "root": NODE}`, VERSION the
+ * oldest format version that holds the tree, each node an
  * object with its `kind` and the fields it sets (a field at its zero value is
  * left out; `attrs` keys sorted), its children under `"children"`.
  * `json.encode` gives its text (one line), and `fromJson` reads it back to an
@@ -734,9 +983,11 @@ func nodeJson(n as Node) as json.Value {
  */
 export func toJson(doc as Node) as json.Value {
     checkRootKind($doc.kind);
-    checkTree($doc, "", "/root", 1, MAX_JSON_NODES);
+    # Checked by the rules of the version it is written as, so it reads back.
+    def version as int init formatVersion($doc);
+    checkTree($doc, "", "/root", 1, MAX_JSON_NODES, $version);
     checkJsonCaps($doc);
-    def out as json.Value init json.set(json.map(), "/doctree", JSON_VERSION);
+    def out as json.Value init json.set(json.map(), "/doctree", $version);
     return json.set($out, "/root", nodeJson($doc));
 }
 
@@ -788,7 +1039,12 @@ func readInt(v as json.Value, p as string, base as string) as int {
 # Its JSON Pointer, for a message, is `parent` + `at`, joined only when needed.
 # Each child is appended as it is read, so no subtree is copied again on the
 # way up.
-func readNode(v as json.Value, parent as string, at as string, depth as int) as Node {
+func readNode(
+    v as json.Value,
+    parent as string,
+    at as string,
+    depth as int,
+    version as int) as Node {
     checkDepth($depth);
     if (json.typeOf($v) != "map") {
         jsonFail($parent + $at, "a node must be an object, got " + json.typeOf($v));
@@ -799,6 +1055,13 @@ func readNode(v as json.Value, parent as string, at as string, depth as int) as 
         def p as string init "/" + $key;
         if (not maps.has(MEMBER_TYPE, $key)) {
             jsonFail($parent + $at, "unknown member \"" + $key + "\"");
+        }
+        def since as int init memberSince($key);
+        if ($since > $version) {
+            jsonFail(
+                $parent + $at,
+                "member \"" + $key + "\" needs format version {$since}, " +
+                    "the document is version {$version}");
         }
         def t as string init json.typeOf($v, $p);
         if ($t != MEMBER_TYPE[$key]) {
@@ -822,7 +1085,12 @@ func readNode(v as json.Value, parent as string, at as string, depth as int) as 
                 def here as string init $parent + $at;
                 for (def i as int init 0; $i < $count; $i = $i + 1) {
                     def kid as string init "/children/{$i}";
-                    $out.children[] = readNode(json.get($v, $kid), $here, $kid, $depth + 1);
+                    $out.children[] = readNode(
+                        json.get($v, $kid),
+                        $here,
+                        $kid,
+                        $depth + 1,
+                        $version);
                 }
             }
         }
@@ -830,7 +1098,14 @@ func readNode(v as json.Value, parent as string, at as string, depth as int) as 
     if (not $hasKind) {
         jsonFail($parent + $at, "a node needs a kind");
     }
-    checkShape($out, $parent, $at);
+    def kindVersion as int init kindSince($out.kind);
+    if ($kindVersion > $version) {
+        jsonFail(
+            $parent + $at,
+            "kind \"" + $out.kind + "\" needs format version {$kindVersion}, " +
+                "the document is version {$version}");
+    }
+    checkShape($out, $parent, $at, $version);
     return $out;
 }
 
@@ -845,9 +1120,10 @@ func jsonPointerToken(key as string) as string {
  * an unknown member or kind, a member of the wrong type, a child its parent
  * cannot hold (a `list` holds `item`s, a `paragraph` inline nodes, a `document`
  * blocks, ...), a `level` other than a heading's 1-6, an `align` or an
- * attribute a renderer reads with a value it does not take, or a format
- * version other than 1 is an error. Members at their zero value may be
- * written or left out.
+ * attribute a renderer reads with a value it does not take, a format
+ * version newer than this module reads (2), or a kind or member newer than
+ * the document's own version is an error. Every older version is read.
+ * Members at their zero value may be written or left out.
  * @param doc {json.Value} the JSON form
  * @return {Node} the tree
  * @throws {Error} kind "doctree": an integer past 64 bits, or a tree that
@@ -866,16 +1142,19 @@ export func fromJson(doc as json.Value) as Node {
             jsonFail("", "unknown member \"" + $key + "\"");
         }
     }
-    if (json.typeOf($doc, "/doctree") != "int" or
-        readInt($doc, "/doctree", "") != JSON_VERSION) {
-        jsonFail("/doctree", "format version must be {JSON_VERSION}");
+    if (json.typeOf($doc, "/doctree") != "int") {
+        jsonFail("/doctree", "format version must be an integer 1-{JSON_VERSION}");
+    }
+    def version as int init readInt($doc, "/doctree", "");
+    if ($version < 1 or $version > JSON_VERSION) {
+        jsonFail("/doctree", "format version must be 1-{JSON_VERSION}, got {$version}");
     }
     if (not json.has($doc, "/root")) {
         jsonFail("", "no root");
     }
     def root as json.Value init json.get($doc, "/root");
     countJson($root, 1, MAX_JSON_NODES);
-    def got as Node init readNode($root, "", "/root", 1);
+    def got as Node init readNode($root, "", "/root", 1, $version);
     checkRootKind($got.kind);
     return $got;
 }
@@ -2461,10 +2740,13 @@ func renderBlocks(blocks as list of Node, format as string) {
  *   input only). Default (zero value) is false: raw HTML is escaped.
  * @field xhtml {bool} write well-formed XHTML (void elements self-close, boolean
  *   attributes expand) instead of HTML
+ * @field onLoss {string} what to do with what HTML cannot write (`HTML_CAPS`):
+ *   "drop" (or "", the default) leaves it out, "refuse" throws before writing
  */
 export def struct HtmlOptions {
     allowRawHtml as bool,
-    xhtml as bool
+    xhtml as bool,
+    onLoss as string
 };
 
 /**
@@ -2473,12 +2755,15 @@ export def struct HtmlOptions {
  * @param doc {Node} the document (or block) node to render
  * @param opts {HtmlOptions} the render options
  * @return {string} the rendered HTML
- * @throws {Error} kind "doctree": a heading whose level is not 1-6
+ * @throws {Error} kind "doctree": a heading whose level is not 1-6, an `onLoss`
+ *   other than "", "drop" or "refuse", a loss under "refuse" (the first, by
+ *   its JSON Pointer)
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  */
 export func renderHtml(doc as Node, opts as HtmlOptions) as string {
     checkRender($doc, 1, MAX_JSON_NODES);
+    applyOnLoss("renderHtml", $opts.onLoss, $doc, HTML_CAPS);
     def blocks as list of Node init [$doc];
     if ($doc.kind == "document") {
         $blocks = $doc.children;
@@ -2612,6 +2897,9 @@ export func headingStyle(background as Fill) as HeadingStyle {
  * @field italicFallbacks {list of pdf.LoadedFont} the same for italic text
  * @field monoFallbacks {list of pdf.LoadedFont} the same for code
  * @field headingFallbacks {list of pdf.LoadedFont} the same for headings
+ * @field onLoss {string} what to do with what the PDF layout cannot write
+ *   (`PDF_CAPS`): "drop" (or "", the default) leaves it out, "refuse" throws
+ *   before laying anything out
  */
 export def struct PdfOptions {
     pageWidth as int,
@@ -2650,7 +2938,8 @@ export def struct PdfOptions {
     boldFallbacks as list of pdf.LoadedFont,
     italicFallbacks as list of pdf.LoadedFont,
     monoFallbacks as list of pdf.LoadedFont,
-    headingFallbacks as list of pdf.LoadedFont
+    headingFallbacks as list of pdf.LoadedFont,
+    onLoss as string
 };
 
 /**
@@ -2711,7 +3000,8 @@ export func pdfDefaults() as PdfOptions {
         boldFallbacks: $noFaces,
         italicFallbacks: $noFaces,
         monoFallbacks: $noFaces,
-        headingFallbacks: $noFaces
+        headingFallbacks: $noFaces,
+        onLoss: "drop"
     };
 }
 
@@ -5010,7 +5300,8 @@ func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
  *   `tablePad`, a page whose area inside the margins is under 72pt in width or
  *   height or lower than one body line, two images or two different faces
  *   under one resource name, a face without a name or named like a standard-14
- *   font, a heading whose level is not 1-6
+ *   font, a heading whose level is not 1-6, an `onLoss` other than "", "drop"
+ *   or "refuse", a loss under "refuse" (the first, by its JSON Pointer)
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000, nesting that leaves the text column under 72pt, a table too wide
  *   for the page, a table row taller than a page, a table whose grid needs
@@ -5019,6 +5310,7 @@ func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
 export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     checkPdfOptions($opts);
     checkRender($doc, 1, MAX_JSON_NODES);
+    applyOnLoss("renderPdf", $opts.onLoss, $doc, PDF_CAPS);
     # A light placement lookup (each image with its byte fields stripped) is
     # threaded through the layout: `drawImage` needs only the resource name, and
     # copying image bytes on every per-block Layout copy would be O(blocks *

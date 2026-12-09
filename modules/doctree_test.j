@@ -1373,6 +1373,209 @@ func testJsonFormIsCompact() {
     testing.assertTrue($p == nodeOf("paragraph"));
 }
 
+# Every version up to JSON_VERSION reads; a tree of version 1 kinds and members
+# reads the same from each, and toJson writes the oldest version that holds it
+# (M31.1).
+func testJsonReadsEveryVersion() {
+    testing.assertEqual(JSON_VERSION, 2);
+    def doc as Node init tEveryKind();
+    def v1 as json.Value init toJson($doc);
+    testing.assertEqual(json.asInt($v1, "/doctree"), 1);
+    testing.assertEqual(formatVersion($doc), 1);
+    def v2 as json.Value init json.set($v1, "/doctree", 2);
+    testing.assertTrue(fromJson($v1) == $doc);
+    testing.assertTrue(fromJson($v2) == $doc);
+    # Nothing is version 2 only yet: M31.2-M31.4 enter their kinds and members.
+    testing.assertEqual(len(KIND_SINCE), 0);
+    testing.assertEqual(len(MEMBER_SINCE), 0);
+    testing.assertEqual(len(ATTR_SINCE), 0);
+}
+
+# An attribute rule added in a later version holds for documents of that
+# version on, not for older ones, whose attribute may predate the rule.
+func testAttrRulesFollowTheVersion() {
+    def since as map of string to int init {"list start": 2};
+    testing.assertFalse(attrRuleApplies("list start", 1, $since));
+    testing.assertTrue(attrRuleApplies("list start", 2, $since));
+    testing.assertTrue(attrRuleApplies("table headerRows", 1, $since));
+    testing.assertFalse(attrRuleApplies("list colour", 2, $since));
+    testing.assertEqual(sinceIn("x", {}), 1);
+    testing.assertTrue(attrRuleApplies("list start", 1, ATTR_SINCE));
+    # A version 1 rule holds in every version.
+    testing.assertEqual(
+        jsonError('{"doctree":2,"root":{"kind":"list","attrs":{"start":"x"}}}'),
+        "doctree: doctree JSON: /root/attrs/start: must be a number of 1-9 digits, got \"x\"");
+}
+
+# --- transforms and the normal form (M31.8) ---
+
+# markSeen tags a node "seen" and, when every child was seen before it, "post";
+# a node passed twice throws.
+func markSeen(n as Node) as Node {
+    if (maps.has($n.attrs, "seen")) {
+        throw Error{kind: "test", message: "node passed twice"};
+    }
+    def post as bool init true;
+    for (def c in $n.children) {
+        if (not maps.has($c.attrs, "seen")) {
+            $post = false;
+        }
+    }
+    $n.attrs["seen"] = "1";
+    if ($post) {
+        $n.attrs["post"] = "1";
+    }
+    return $n;
+}
+
+# countTagged counts the nodes of `n` whose attrs hold `name`, and all nodes.
+func countTagged(n as Node, name as string) as list of int {
+    def out as list of int init [0, 1];
+    if (maps.has($n.attrs, $name)) {
+        $out[0] = 1;
+    }
+    for (def c in $n.children) {
+        def k as list of int init countTagged($c, $name);
+        $out[0] = $out[0] + $k[0];
+        $out[1] = $out[1] + $k[1];
+    }
+    return $out;
+}
+
+func testTransformVisitsEveryNodeOnceAfterItsChildren() {
+    def out as Node init transform(tEveryKind(), markSeen);
+    def seen as list of int init countTagged($out, "seen");
+    testing.assertEqual($seen[0], $seen[1]);
+    testing.assertTrue($seen[1] > 50);
+    testing.assertEqual(countTagged($out, "post")[0], $seen[1]);
+}
+
+func emphasisToStrong(n as Node) as Node {
+    if ($n.kind == "emphasis") {
+        $n.kind = "strong";
+    }
+    return $n;
+}
+
+func testTransformReplaces() {
+    def doc as Node init tDoc([tNode("paragraph", [tNode("emphasis", [tText("a")]), tText("b")])]);
+    def out as Node init transform($doc, emphasisToStrong);
+    testing.assertEqual(firstInlineKind($out), "strong");
+    # The input is a value: it is unchanged.
+    testing.assertEqual($doc.children[0].children[0].kind, "emphasis");
+    testing.assertEqual(render("html", $out), "<p><strong>a</strong>b</p>");
+}
+
+func firstInlineKind(n as Node) as string {
+    return $n.children[0].children[0].kind;
+}
+
+func keepNode(n as Node) as Node {
+    return $n;
+}
+
+func badResult(n as Node) {
+    return 1;
+}
+
+func transformTooDeep() {
+    transform(tNested(MAX_JSON_DEPTH + 1), keepNode);
+}
+
+func transformBadResult() {
+    transform(tPara("x"), badResult);
+}
+
+func testTransformRefuses() {
+    testing.assertThrows("transformTooDeep", "limit");
+    testing.assertThrows("transformBadResult", "result");
+    testing.assertTrue(transform(tNested(MAX_JSON_DEPTH), keepNode) == tNested(MAX_JSON_DEPTH));
+}
+
+func testNormalizeJoinsTextAndDropsEmptyInlines() {
+    def link as Node init tNode("link", []);
+    $link.url = "#a";
+    def anchor as Node init tNode("span", []);
+    $anchor.attrs = {"id": "here"};
+    def p as Node init tNode(
+        "paragraph",
+        [
+            tText("a"),
+            tText(""),
+            tNode("strong", [tText("")]),
+            tText("b"),
+            tNode("emphasis", []),
+            tText("c"),
+            $link,
+            $anchor,
+            tNode("line_break", []),
+            tText("d")
+        ]);
+    def n as Node init normalize(tDoc([$p]));
+    def kids as list of Node init $n.children[0].children;
+    testing.assertEqual(len($kids), 5);
+    testing.assertEqual($kids[0].text, "abc");
+    testing.assertEqual($kids[1].kind, "link");
+    testing.assertEqual($kids[2].kind, "span");
+    testing.assertEqual($kids[3].kind, "line_break");
+    testing.assertEqual($kids[4].text, "d");
+    testing.assertTrue(normalize($n) == $n);
+    # A text node with attributes is not plain text: it is neither joined nor dropped.
+    def marked as Node init tText("");
+    $marked.attrs = {"class": "x"};
+    def q as Node init normalize(tNode("paragraph", [tText("a"), $marked, tText("b")]));
+    testing.assertEqual(len($q.children), 3);
+    # The text is unchanged; the markup loses the empty elements.
+    testing.assertEqual(textOf($n), textOf($p));
+    testing.assertEqual(
+        render("html", $n),
+        "<p>abc<a href=\"#a\"></a><span id=\"here\"></span><br>d</p>");
+}
+
+func testNormalizeIsIdempotentOnEveryKind() {
+    def doc as Node init tEveryKind();
+    def n as Node init normalize($doc);
+    testing.assertTrue(normalize($n) == $n);
+    testing.assertTrue(fromJson(toJson($n)) == $n);
+    testing.assertEqual(render("html", $n), render("html", $doc));
+}
+
+func testTextOf() {
+    def cell1 as Node init tNode("cell", [tText("1")]);
+    def cell2 as Node init tNode("cell", [tText("2")]);
+    def doc as Node init tDoc([
+        tHeading(1, "Title"),
+        tNode(
+            "paragraph",
+            [
+                tText("One "),
+                tNode("emphasis", [tText("two")]),
+                tNode("line_break", []),
+                tText("three"),
+                tNode("footnote_ref", []),
+                tNode("html_inline", [])
+            ]),
+        tCode("x = 1"),
+        tNode("thematic_break", []),
+        tNode("table", [tNode("row", [$cell1, $cell2])])
+    ]);
+    testing.assertEqual(textOf($doc), "Title\nOne two\nthree\nx = 1\n\n1\t2");
+    testing.assertEqual(text($doc.children[1]), "One twothree");
+}
+
+func textOfTooDeep() {
+    textOf(tNested(MAX_JSON_DEPTH + 1));
+}
+
+func normalizeTooDeep() {
+    normalize(tNested(MAX_JSON_DEPTH + 1));
+}
+
+func testTreeWalksRefuseTooDeep() {
+    testing.assertThrows("textOfTooDeep", "limit");
+    testing.assertThrows("normalizeTooDeep", "limit");
+}
+
 # jsonError returns the kind and message fromJson throws for the decoded `s`,
 # "" if none.
 func jsonError(s as string) as string {
@@ -1393,8 +1596,13 @@ func testJsonRefusesMalformed() {
     def cases as list of list of string init [
         ['[]', "must be an object, got list"],
         ['{"doctree":1,"root":{"kind":"text"},"x":1}', "unknown member \"x\""],
-        ['{"doctree":2,"root":{"kind":"text"}}', "/doctree: format version must be 1"],
-        ['{"doctree":"1","root":{"kind":"text"}}', "/doctree: format version must be 1"],
+        ['{"doctree":3,"root":{"kind":"text"}}', "/doctree: format version must be 1-2, got 3"],
+        ['{"doctree":0,"root":{"kind":"text"}}', "/doctree: format version must be 1-2, got 0"],
+        ['{"doctree":-1,"root":{"kind":"text"}}', "/doctree: format version must be 1-2, got -1"],
+        [
+            '{"doctree":"1","root":{"kind":"text"}}',
+            "/doctree: format version must be an integer 1-2"
+        ],
         ['{"doctree":1}', "no root"],
         [wrap('"text"'), "/root: a node must be an object, got string"],
         [wrap('{"text":"x"}'), "/root: a node needs a kind"],
@@ -1492,7 +1700,13 @@ func fromJsonTooDeep() {
 # The node budget is the same code at any size: checked here with a budget of
 # 10 rather than by building MAX_JSON_NODES nodes.
 func toJsonTooMany() {
-    checkTree(tNode("paragraph", lists.replicate([tText("x")], 10)), "", "/root", 1, 10);
+    checkTree(
+        tNode("paragraph", lists.replicate([tText("x")], 10)),
+        "",
+        "/root",
+        1,
+        10,
+        JSON_VERSION);
 }
 func fromJsonTooMany() {
     countJson(
@@ -1503,7 +1717,7 @@ func fromJsonTooMany() {
 }
 # A node one past MAX_JSON_DEPTH, checked by starting the walk at that depth.
 func checkTreePastDepth() {
-    checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH + 1, 10);
+    checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH + 1, 10, JSON_VERSION);
 }
 func countJsonPastDepth() {
     countJson(json.get(toJson(tText("x")), "/root"), MAX_JSON_DEPTH + 1, 10);
@@ -1520,7 +1734,7 @@ func testJsonCaps() {
     testing.assertEqual(fromJson(toJson(tNested($deep))) == tNested($deep), true);
     def text as string init json.encode(toJson(tNested($deep)));
     testing.assertEqual(fromJson(json.decode($text)) == tNested($deep), true);
-    testing.assertEqual(checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH, 10), 1);
+    testing.assertEqual(checkTree(tText("x"), "", "/root", MAX_JSON_DEPTH, 10, JSON_VERSION), 1);
     testing.assertThrows("checkTreePastDepth", "limit");
     testing.assertThrows("countJsonPastDepth", "limit");
     testing.assertThrows("toJsonTooDeep", "limit");
@@ -1528,7 +1742,7 @@ func testJsonCaps() {
     testing.assertThrows("toJsonTooMany", "limit");
     testing.assertThrows("fromJsonTooMany", "limit");
     def nine as Node init tNode("paragraph", lists.replicate([tText("x")], 9));
-    testing.assertEqual(checkTree($nine, "", "/root", 1, 10), 10);
+    testing.assertEqual(checkTree($nine, "", "/root", 1, 10, JSON_VERSION), 10);
     testing.assertEqual(countJson(json.get(toJson($nine), "/root"), 1, 10), 10);
 }
 
@@ -1708,7 +1922,9 @@ func htmlHeadingZero() {
     render("html", tDoc([tHeading(0, "x")]));
 }
 func htmlHeadingSeven() {
-    renderHtml(tDoc([tHeading(7, "x")]), HtmlOptions{allowRawHtml: false, xhtml: false});
+    renderHtml(
+        tDoc([tHeading(7, "x")]),
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: ""});
 }
 func pdfHeadingZero() {
     def o as PdfOptions init pdfDefaults();
@@ -1839,4 +2055,697 @@ func testLayoutPdfChecksOptions() {
     }
     # The narrow page the column tests use still lays out.
     testing.assertEqual(len(layoutPdf(tDoc([tPara("a b")]), narrowPage()).doc.pages), 1);
+}
+
+# --- capability tables and losses (M31.6) ---
+use os;
+
+# The image URL the samples use; the PDF render is given a picture for it.
+def const LT_URL as string init "https://e.example/p.png";
+
+# The attributes each kind is tried with, and their values.
+def const LT_ATTRS as map of string to string init {
+    "id": "i1",
+    "class": "c1",
+    "title": "Ta",
+    "data-x": "dx",
+    "ARIA-label": "al",
+    "onclick": "x()",
+    "style": "color: red",
+    "info": "zq",
+    "start": "3",
+    "enumtype": "a",
+    "headerRows": "0",
+    "colspan": "2",
+    "rowspan": "2",
+    "task": "true",
+    "checked": "true",
+    "label": "7",
+    "backref": "r1",
+    "align": "center",
+    "zz": "1"
+};
+
+# The kinds that hold inline content, each tried with every inline kind inside.
+def const LT_HOLDERS as list of string init [
+    "heading",
+    "paragraph",
+    "def_term",
+    "def_desc",
+    "cell",
+    "item",
+    "line",
+    "caption",
+    "rubric",
+    "strong",
+    "emphasis",
+    "strikethrough",
+    "highlight",
+    "subscript",
+    "superscript",
+    "link",
+    "span",
+    "cite",
+    "abbr"
+];
+
+# ltCaps is the table of a target; XHTML is checked against HTML's.
+func ltCaps(target as string) as Caps {
+    match ($target) {
+        when "html", "xhtml" { return HTML_CAPS; }
+        when "ansi" { return ANSI_CAPS; }
+        else { return PDF_CAPS; }
+    }
+}
+
+# ltRender writes a tree to `target` as a string to compare: the markup, the
+# styled terminal text (colour forced on), or the PDF pages' content streams.
+func ltRender(target as string, doc as Node) as string {
+    match ($target) {
+        when "html" {
+            return renderHtml($doc, HtmlOptions{allowRawHtml: true, xhtml: false, onLoss: ""});
+        }
+        when "xhtml" {
+            return renderHtml($doc, HtmlOptions{allowRawHtml: true, xhtml: true, onLoss: ""});
+        }
+        when "ansi" { return render("ansi", $doc); }
+        else {
+            def o as PdfOptions init pdfDefaults();
+            $o.images = {LT_URL: pdf.loadImage("Pic", mdImgFixture())};
+            def parts as list of string init [];
+            for (def p in layoutPdf($doc, $o).doc.pages) {
+                $parts[] = $p.content;
+            }
+            return strings.join($parts, "\n%%page%%\n");
+        }
+    }
+}
+
+func ltNode(kind as string, kids as list of Node) as Node {
+    return tNode($kind, $kids);
+}
+
+func ltCell(s as string) as Node {
+    return ltNode("cell", [tText($s)]);
+}
+
+func ltImage() as Node {
+    def n as Node init nodeOf("image");
+    $n.text = "alt";
+    return $n;
+}
+
+func ltLeaf(kind as string, s as string) as Node {
+    def n as Node init nodeOf($kind);
+    $n.text = $s;
+    return $n;
+}
+
+# ltBase is a node of `kind` with content and no field it can leave unset.
+func ltBase(kind as string) as Node {
+    match ($kind) {
+        when "heading" {
+            def h as Node init ltNode("heading", [tText("x")]);
+            $h.level = 1;
+            return $h;
+        }
+        when "code", "text", "codespan" { return ltLeaf($kind, "x"); }
+        when "html_block", "html_inline" { return ltLeaf($kind, "<i>x</i>"); }
+        when "footnote_ref", "citation_ref" { return ltLeaf($kind, "1"); }
+        when "image" { return ltImage(); }
+        when "list" { return ltNode("list", [ltNode("item", [tText("x")])]); }
+        when "definition_list" {
+            return ltNode(
+                "definition_list",
+                [ltNode("def_term", [tText("x")]), ltNode("def_desc", [tText("y")])]);
+        }
+        when "table" {
+            return ltNode(
+                "table",
+                [
+                    ltNode("row", [ltCell("x"), ltCell("wide")]),
+                    ltNode("row", [ltCell("yyyy"), ltCell("z")])
+                ]);
+        }
+        when "row" { return ltNode("row", [ltCell("x"), ltCell("wide")]); }
+        when "quote", "admonition", "topic", "container" { return ltNode($kind, [tPara("x")]); }
+        when "footnote", "citation", "legend", "document" { return ltNode($kind, [tPara("x")]); }
+        when "thematic_break", "page_break", "line_break" { return nodeOf($kind); }
+        when "line_block" {
+            return ltNode(
+                "line_block",
+                [ltNode("line", [tText("a")]), ltNode("line", [tText("b")])]);
+        }
+        when "figure" { return ltNode("figure", [ltImage()]); }
+        else { return ltNode($kind, [tText("x")]); }
+    }
+}
+
+# ltInline wraps inline nodes in the run the samples put them in.
+func ltInline(ns as list of Node) as list of Node {
+    def out as list of Node init [tText("a ")];
+    for (def n in $ns) {
+        $out[] = $n;
+    }
+    $out[] = tText(" b");
+    return $out;
+}
+
+# ltPlace puts `n` (of kind `kind`) where it belongs in a document: an inline
+# node in a paragraph (an image alone, so the PDF draws it), a placed kind in
+# its parent, a block on its own.
+func ltPlace(kind as string, n as Node) as Node {
+    match ($kind) {
+        when "document" { return $n; }
+        when "image" { return tDoc([ltNode("paragraph", [$n])]); }
+        when "item" { return tDoc([ltNode("list", [$n])]); }
+        when "def_term" {
+            return tDoc([ltNode("definition_list", [$n, ltNode("def_desc", [tText("d")])])]);
+        }
+        when "def_desc" {
+            return tDoc([ltNode("definition_list", [ltNode("def_term", [tText("t")]), $n])]);
+        }
+        when "row" {
+            return tDoc([ltNode("table", [$n, ltNode("row", [ltCell("yyyy"), ltCell("z")])])]);
+        }
+        when "cell" {
+            return tDoc([
+                ltNode(
+                    "table",
+                    [
+                        ltNode("row", [$n, ltCell("wide")]),
+                        ltNode("row", [ltCell("yyyy"), ltCell("z")])
+                    ])
+            ]);
+        }
+        when "line" { return tDoc([ltNode("line_block", [$n, ltNode("line", [tText("l2")])])]); }
+        when "caption", "legend" { return tDoc([ltNode("figure", [ltImage(), $n])]); }
+    }
+    if (KIND_CLASS[$kind] == "inline") {
+        return tDoc([ltNode("paragraph", ltInline([$n]))]);
+    }
+    return tDoc([$n]);
+}
+
+# ltWithout is what a node of `kind` is without its kind: its content in the
+# plainest form (`paragraph` and `text`), for the kind test.
+func ltWithout(kind as string) as Node {
+    def base as Node init ltBase($kind);
+    match ($kind) {
+        when "paragraph", "thematic_break", "page_break", "html_block" { return tDoc([]); }
+        when "heading", "rubric" { return tDoc([tPara("x")]); }
+        when "code", "list", "quote", "admonition", "topic", "container", "footnote", "citation" {
+            return tDoc([tPara("x")]);
+        }
+        when "definition_list" { return tDoc([tPara("x"), tPara("y")]); }
+        when "table" { return tDoc([tPara("x"), tPara("wide"), tPara("yyyy"), tPara("z")]); }
+        when "line_block" { return tDoc([ltNode("paragraph", [tText("a"), tText("b")])]); }
+        when "figure" { return tDoc([ltNode("paragraph", [ltImage()])]); }
+        when "caption" { return tDoc([ltNode("figure", [ltImage(), tPara("x")])]); }
+        when "legend" { return tDoc([ltNode("figure", [ltImage(), tPara("x")])]); }
+        when "image" { return tDoc([tPara("alt")]); }
+        when "line_break", "text" { return tDoc([ltNode("paragraph", ltInline([]))]); }
+    }
+    return tDoc([ltNode("paragraph", ltInline(ltPlain($base)))]);
+}
+
+# ltEmpty is the document a sample sits in with the sample left out.
+func ltEmpty(kind as string) as Node {
+    if ($kind == "caption" or $kind == "legend") {
+        return tDoc([ltNode("figure", [ltImage()])]);
+    }
+    if (KIND_CLASS[$kind] == "inline" and $kind != "image") {
+        return tDoc([ltNode("paragraph", ltInline([]))]);
+    }
+    return tDoc([]);
+}
+
+# ltPlain is an inline node's content as text nodes.
+func ltPlain(n as Node) as list of Node {
+    if ($n.kind == "line_break") {
+        return [];
+    }
+    if (len($n.children) == 0) {
+        return [tText($n.text)];
+    }
+    return $n.children;
+}
+
+# ltLost counts the losses of `kind` in `doc` that are `what`.
+func ltLost(doc as Node, caps as Caps, kind as string, what as string) as int {
+    def count as int init 0;
+    for (def l in losses($doc, $caps)) {
+        if ($l.kind == $kind and $l.what == $what) {
+            $count = $count + 1;
+        }
+    }
+    return $count;
+}
+
+# ltWithField is `n` with `field` set to a value other than the base's.
+func ltWithField(n as Node, field as string) as Node {
+    match ($field) {
+        when "level" { $n.level = $n.level + 1; }
+        when "text" { $n.text = "zq"; }
+        when "lang" { $n.lang = "warning"; }
+        when "ordered" { $n.ordered = true; }
+        when "url" { $n.url = LT_URL; }
+        when "title" { $n.title = "Tq"; }
+        else { $n.align = "right"; }
+    }
+    return $n;
+}
+
+# ltAttrBase is the base a kind is tried with an attribute on: an ordered list
+# (`start` and `enumtype` number it), a task item for `checked`.
+func ltAttrBase(kind as string, name as string) as Node {
+    def n as Node init ltBase($kind);
+    if ($kind == "list") {
+        $n.ordered = true;
+    }
+    if ($kind == "item" and $name == "checked") {
+        $n.attrs["task"] = "true";
+    }
+    return $n;
+}
+
+# ltWithColour runs the checks of one target with terminal colour forced on,
+# so the ANSI renderer's styling shows, then puts FORCE_COLOR back.
+func ltCheck(target as string, part as string) as list of string {
+    def saved as string init os.getEnv("FORCE_COLOR");
+    def savedNo as string init os.getEnv("NO_COLOR");
+    os.setEnv("FORCE_COLOR", "1");
+    os.setEnv("NO_COLOR", "");
+    def bad as list of string init [];
+    try {
+        match ($part) {
+            when "kinds" { $bad = ltCheckKinds($target); }
+            when "fields" { $bad = ltCheckFields($target); }
+            when "attrs" { $bad = ltCheckAttrs($target); }
+            else { $bad = ltCheckInner($target); }
+        }
+    } catch (e) {
+        os.setEnv("FORCE_COLOR", $saved);
+        os.setEnv("NO_COLOR", $savedNo);
+        throw $e;
+    }
+    os.setEnv("FORCE_COLOR", $saved);
+    os.setEnv("NO_COLOR", $savedNo);
+    return $bad;
+}
+
+# ltVerdict is a mismatch between the output and the table, or "".
+func ltVerdict(target as string, what as string, same as bool, lost as bool) as string {
+    if ($same == $lost) {
+        return "";
+    }
+    if ($same) {
+        return $target + ": " + $what + " changes nothing, but the table writes it";
+    }
+    return $target + ": " + $what + " is written, but the table loses it";
+}
+
+# ltCheckKinds writes every kind and the same content without it: the output
+# is the same exactly when the table drops or unwraps the kind, and the
+# output is that of no node at all exactly when it drops it.
+func ltCheckKinds(target as string) as list of string {
+    def caps as Caps init ltCaps($target);
+    def bad as list of string init [];
+    for (def kind in KIND_MODEL) {
+        def withDoc as Node init ltPlace($kind, ltBase($kind));
+        def out as string init ltRender($target, $withDoc);
+        if (KIND_CLASS[$kind] == "placed" and $kind != "caption" and $kind != "legend") {
+            # A kind that only appears in its parent is written with it.
+            if (ltLost($withDoc, $caps, $kind, "kind") > 0) {
+                $bad[] = $target + ": " + $kind + " is lost";
+            }
+            continue;
+        }
+        def same as bool init $out == ltRender($target, ltWithout($kind));
+        def v as string init ltVerdict(
+            $target,
+            $kind,
+            $same,
+            ltLost($withDoc, $caps, $kind, "kind") > 0);
+        if ($v != "") {
+            $bad[] = $v;
+        }
+        def gone as bool init $out == ltRender($target, ltEmpty($kind));
+        if ($gone == maps.has($caps.kinds, $kind)) {
+            $bad[] = $target + ": " + $kind + " dropped is {$gone}, the table says otherwise";
+        }
+    }
+    return $bad;
+}
+
+# ltCheckFields sets each field on its own on every kind the table writes:
+# the output changes exactly when the table writes the field.
+func ltCheckFields(target as string) as list of string {
+    def caps as Caps init ltCaps($target);
+    def bad as list of string init [];
+    for (def kind in $caps.kinds) {
+        def base as Node init ltBase($kind);
+        def out as string init ltRender($target, ltPlace($kind, $base));
+        for (def f in CAP_FIELDS) {
+            def withDoc as Node init ltPlace($kind, ltWithField($base, $f));
+            def v as string init ltVerdict(
+                $target,
+                $kind + "." + $f,
+                ltRender($target, $withDoc) == $out,
+                ltLost($withDoc, $caps, $kind, $f) > 0);
+            if ($v != "") {
+                $bad[] = $v;
+            }
+        }
+    }
+    return $bad;
+}
+
+# ltCheckAttrs sets each of LT_ATTRS on its own on every kind the table
+# writes: the output changes exactly when the table writes the attribute.
+func ltCheckAttrs(target as string) as list of string {
+    def caps as Caps init ltCaps($target);
+    def bad as list of string init [];
+    for (def kind in $caps.kinds) {
+        for (def name in LT_ATTRS) {
+            def base as Node init ltAttrBase($kind, $name);
+            def with as Node init $base;
+            $with.attrs[$name] = LT_ATTRS[$name];
+            def withDoc as Node init ltPlace($kind, $with);
+            def v as string init ltVerdict(
+                $target,
+                $kind + " attribute " + $name,
+                ltRender($target, $withDoc) == ltRender($target, ltPlace($kind, $base)),
+                ltLost($withDoc, $caps, $kind, "attrs/" + $name) > 0);
+            if ($v != "") {
+                $bad[] = $v;
+            }
+        }
+    }
+    return $bad;
+}
+
+# ltCheckInner puts every inline kind inside every kind that holds inline
+# content: the output is that of its plain content exactly when the table
+# loses the inner node's kind there (`inner`, or the kind unwrapped).
+func ltCheckInner(target as string) as list of string {
+    def caps as Caps init ltCaps($target);
+    def bad as list of string init [];
+    for (def holder in LT_HOLDERS) {
+        if (not maps.has($caps.kinds, $holder)) {
+            continue;
+        }
+        for (def kind in KIND_CLASS) {
+            if (KIND_CLASS[$kind] != "inline" or $kind == "text") {
+                continue;
+            }
+            def inner as Node init ltBase($kind);
+            def with as Node init ltBase($holder);
+            $with.children = ltInline([$inner]);
+            def without as Node init $with;
+            $without.children = ltInline(ltPlain($inner));
+            def withDoc as Node init ltPlace($holder, $with);
+            def withoutDoc as Node init ltPlace($holder, $without);
+            def lost as int init ltLost($withDoc, $caps, $kind, "kind") -
+                ltLost($withoutDoc, $caps, $kind, "kind");
+            def v as string init ltVerdict(
+                $target,
+                $kind + " in " + $holder,
+                ltRender($target, $withDoc) == ltRender($target, $withoutDoc),
+                $lost > 0);
+            if ($v != "") {
+                $bad[] = $v;
+            }
+        }
+    }
+    return $bad;
+}
+
+# ltCheckAll runs every check of one target and lists the mismatches.
+func ltCheckAll(target as string) as string {
+    def bad as list of string init [];
+    for (def part in ["kinds", "fields", "attrs", "inner"]) {
+        for (def b in ltCheck($target, $part)) {
+            $bad[] = $b;
+        }
+    }
+    return strings.join($bad, "\n");
+}
+
+# Each table lists exactly what its renderer drops: every kind, every field
+# and attribute of every kind, and every inline kind inside every holder of
+# inline content is written, and the output changes exactly when the table
+# says the renderer writes it.
+func testHtmlCapsMatchRenderer() {
+    testing.assertEqual(ltCheckAll("html"), "");
+}
+
+# XHTML writes what HTML does, so HTML_CAPS is its table too.
+func testHtmlCapsMatchXhtml() {
+    testing.assertEqual(ltCheckAll("xhtml"), "");
+}
+
+func testAnsiCapsMatchRenderer() {
+    testing.assertEqual(ltCheckAll("ansi"), "");
+}
+
+func testPdfCapsMatchRenderer() {
+    testing.assertEqual(ltCheckAll("pdf"), "");
+}
+
+# losses names each node by its JSON Pointer, in document order, a node's own
+# losses before its descendants', fields before attributes (sorted, escaped).
+func testLossesPointersAndOrder() {
+    def s as Node init tNode("strong", [tText("x")]);
+    $s.attrs = {"id": "i", "a/b": "1"};
+    def link as Node init tNode("link", [$s]);
+    $link.url = "https://e.example/";
+    $link.title = "T";
+    def doc as Node init tDoc([tPara("a"), pageBreak(), tNode("paragraph", [$link])]);
+    testing.assertEqual(
+        losses($doc, HTML_CAPS),
+        [
+            Loss{pointer: "/root/children/1", kind: "page_break", what: "kind"},
+            Loss{
+                pointer: "/root/children/2/children/0/children/0",
+                kind: "strong",
+                what: "attrs/a~1b"
+            },
+            Loss{
+                pointer: "/root/children/2/children/0/children/0",
+                kind: "strong",
+                what: "attrs/id"
+            }
+        ]);
+    testing.assertEqual(
+        losses($doc, ANSI_CAPS),
+        [
+            Loss{pointer: "/root/children/1", kind: "page_break", what: "kind"},
+            Loss{pointer: "/root/children/2/children/0", kind: "link", what: "title"},
+            Loss{
+                pointer: "/root/children/2/children/0/children/0",
+                kind: "strong",
+                what: "attrs/a~1b"
+            },
+            Loss{
+                pointer: "/root/children/2/children/0/children/0",
+                kind: "strong",
+                what: "attrs/id"
+            }
+        ]);
+    # A tree the target writes whole has none; a root other than a document
+    # is /root.
+    testing.assertEqual(losses(tDoc([tPara("a")]), PDF_CAPS), []);
+    testing.assertEqual(
+        losses(pageBreak(), ANSI_CAPS),
+        [Loss{pointer: "/root", kind: "page_break", what: "kind"}]);
+}
+
+# A dropped node is one loss, its content with it; an unwrapped node's content
+# is checked; under a node that keeps only some kinds, any other descendant
+# loses its kind (and only that), at any depth.
+func testLossesDroppedUnwrappedAndInner() {
+    def onlyPara as Caps init Caps{
+        name: "t",
+        kinds: {
+            "document": KindCaps{
+                fields: [],
+                attrs: [],
+                attrPattern: "",
+                inner: [],
+                unwrapped: false
+            },
+            "paragraph": KindCaps{
+                fields: [],
+                attrs: [],
+                attrPattern: "",
+                inner: [],
+                unwrapped: false
+            },
+            "text": KindCaps{
+                fields: ["text"],
+                attrs: [],
+                attrPattern: "",
+                inner: [],
+                unwrapped: false
+            }
+        }
+    };
+    def q as Node init tNode("quote", [tNode("paragraph", [tNode("strong", [tText("x")])])]);
+    testing.assertEqual(
+        losses(tDoc([$q]), $onlyPara),
+        [Loss{pointer: "/root/children/0", kind: "quote", what: "kind"}]);
+    def sp as Node init tNode("span", [tNode("strikethrough", [tText("x")])]);
+    $sp.attrs = {"id": "i"};
+    testing.assertEqual(
+        losses(tDoc([tNode("paragraph", [$sp])]), ANSI_CAPS),
+        [
+            Loss{pointer: "/root/children/0/children/0", kind: "span", what: "kind"},
+            Loss{pointer: "/root/children/0/children/0", kind: "span", what: "attrs/id"}
+        ]);
+    def em as Node init tNode("emphasis", [tNode("codespan", [])]);
+    $em.children[0].text = "c";
+    $em.children[0].attrs = {"id": "i"};
+    def h as Node init tNode("heading", [tNode("strong", [$em]), tText("t")]);
+    $h.level = 1;
+    testing.assertEqual(
+        losses(tDoc([$h]), PDF_CAPS),
+        [
+            Loss{pointer: "/root/children/0/children/0", kind: "strong", what: "kind"},
+            Loss{pointer: "/root/children/0/children/0/children/0", kind: "emphasis", what: "kind"},
+            Loss{
+                pointer: "/root/children/0/children/0/children/0/children/0",
+                kind: "codespan",
+                what: "kind"
+            }
+        ]);
+}
+
+# An `align` of "none" holds no alignment, and a fenced block's `info` equal
+# to its `lang` adds nothing: neither is a loss. A longer `info` is.
+func testLossesIgnoreEmptyValues() {
+    def c as Node init ltCell("x");
+    $c.align = "none";
+    def code as Node init tCode("x");
+    $code.lang = "py";
+    $code.attrs = {"info": "py"};
+    def t as Node init tNode("table", [tNode("row", [$c])]);
+    testing.assertEqual(losses(tDoc([$t, $code]), HTML_CAPS), []);
+    $code.attrs = {"info": "py title=\"a.py\""};
+    testing.assertEqual(
+        losses(tDoc([$code]), HTML_CAPS),
+        [Loss{pointer: "/root/children/0", kind: "code", what: "attrs/info"}]);
+}
+
+func lossesWith(caps as Caps) {
+    losses(tDoc([tPara("a")]), $caps);
+}
+
+# A table naming a kind or field doctree does not know, or holding a pattern
+# that is not a regular expression, is refused; so is a tree a renderer
+# refuses.
+func testLossesChecksTableAndTree() {
+    def k as KindCaps init KindCaps{
+        fields: [],
+        attrs: [],
+        attrPattern: "",
+        inner: [],
+        unwrapped: false
+    };
+    def badKind as Caps init Caps{name: "t", kinds: {"para": $k}};
+    testing.assertThrowsArgs("lossesWith", [$badKind], "doctree");
+    def f as KindCaps init $k;
+    $f.fields = ["colour"];
+    testing.assertThrowsArgs("lossesWith", [Caps{name: "t", kinds: {"paragraph": $f}}], "doctree");
+    def i as KindCaps init $k;
+    $i.inner = ["txt"];
+    testing.assertThrowsArgs("lossesWith", [Caps{name: "t", kinds: {"paragraph": $i}}], "doctree");
+    def p as KindCaps init $k;
+    $p.attrPattern = "(";
+    testing.assertThrowsArgs("lossesWith", [Caps{name: "t", kinds: {"paragraph": $p}}], "doctree");
+    testing.assertThrowsArgs("lossesOf", [tDoc([tHeading(7, "x")])], "doctree");
+}
+
+func lossesOf(doc as Node) {
+    losses($doc, HTML_CAPS);
+}
+
+func htmlOnLoss(doc as Node, mode as string) {
+    renderHtml($doc, HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: $mode});
+}
+
+func pdfOnLoss(doc as Node, mode as string) {
+    def o as PdfOptions init pdfDefaults();
+    $o.onLoss = $mode;
+    renderPdf($doc, $o);
+}
+
+# renderHtml's onLoss: "" and "drop" leave out what HTML lacks, "refuse"
+# throws naming the first loss, any other value is refused.
+func testRenderHtmlOnLoss() {
+    def doc as Node init tDoc([tPara("a"), pageBreak(), pageBreak()]);
+    def dropped as string init renderHtml(
+        $doc,
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: ""});
+    testing.assertEqual($dropped, "<p>a</p>");
+    testing.assertEqual(
+        renderHtml($doc, HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "drop"}),
+        $dropped);
+    testing.assertThrowsArgs("htmlOnLoss", [$doc, "refuse"], "doctree");
+    def msg as string init "";
+    try {
+        htmlOnLoss($doc, "refuse");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "renderHtml: /root/children/1: html has no page_break (onLoss \"refuse\"; 1 more)");
+    testing.assertEqual(
+        renderHtml(
+            tDoc([tPara("a")]),
+            HtmlOptions{allowRawHtml: false, xhtml: true, onLoss: "refuse"}),
+        "<p>a</p>");
+    testing.assertThrowsArgs("htmlOnLoss", [tDoc([tPara("a")]), "Refuse"], "doctree");
+    testing.assertThrowsArgs("htmlOnLoss", [tDoc([tPara("a")]), "warn"], "doctree");
+}
+
+# The PDF renderers' onLoss: "drop" is pdfDefaults' and lays the tree out as
+# before, "refuse" throws before any layout, any other value is refused.
+func testRenderPdfOnLoss() {
+    testing.assertEqual(pdfDefaults().onLoss, "drop");
+    def raw as Node init tNode("html_block", []);
+    $raw.text = "<i>x</i>";
+    def s as Node init tNode("strong", [tText("b")]);
+    $s.attrs = {"id": "s"};
+    def doc as Node init tDoc([tPara("a"), tNode("paragraph", [$s]), $raw]);
+    def o as PdfOptions init pdfDefaults();
+    def dropped as bytes init renderPdf($doc, $o);
+    $o.onLoss = "";
+    testing.assertTrue(bytesEqual(renderPdf($doc, $o), $dropped));
+    testing.assertThrowsArgs("pdfOnLoss", [$doc, "refuse"], "doctree");
+    $o.onLoss = "refuse";
+    def msg as string init "";
+    try {
+        renderPdfDoc($doc, $o);
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "renderPdf: /root/children/1/children/0: pdf has no attribute \"id\" on a strong " +
+            "(onLoss \"refuse\"; 1 more)");
+    $msg = "";
+    try {
+        layoutPdf(tDoc([$raw]), $o);
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertEqual(
+        $msg,
+        "renderPdf: /root/children/0: pdf has no html_block (onLoss \"refuse\")");
+    testing.assertTrue(bytesEqual(
+        renderPdf(tDoc([tPara("a")]), $o),
+        renderPdf(tDoc([tPara("a")]), pdfDefaults())));
+    testing.assertThrowsArgs("pdfOnLoss", [tDoc([tPara("a")]), "keep"], "doctree");
 }

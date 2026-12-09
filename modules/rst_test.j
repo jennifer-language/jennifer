@@ -1414,3 +1414,24 @@ func testWideGridTableLinearTime() {
         "<table><tbody><tr><td>a</td><td rowspan=\"2\">b</td></tr>" +
             "<tr><td>c</td></tr></tbody></table>");
 }
+
+# normalForm checks that a reader's tree is in the M31.8 normal form, also
+# after a JSON round trip, so trees read from the same text compare with ==.
+func normalForm(t as doctree.Node) {
+    testing.assertTrue(doctree.normalize($t) == $t);
+    testing.assertTrue(doctree.normalize(doctree.fromJson(doctree.toJson($t))) == $t);
+}
+
+func testNormalFormOfParsedTrees() {
+    def docs as list of string init [
+        "Title\n=====\n\nSome *emphasis*, **strong**, ``code`` and `a <https://x.dev>`_.\n",
+        "- one\n- two\n\n  - nested\n\n#. a\n#. b\n",
+        "term\n   definition\n\n.. note::\n\n   An admonition.\n\n::\n\n   literal\n",
+        "Text [#]_ and [CIT]_.\n\n.. [#] A note.\n\n.. [CIT] A citation.\n",
+        "| line one\n| line two\n\n.. code:: python\n\n   x = 1\n\n----\n\nEnd.\n",
+        "=====  =====\nA      B\n=====  =====\n1      2\n=====  =====\n"
+    ];
+    for (def src in $docs) {
+        normalForm(parse($src));
+    }
+}
