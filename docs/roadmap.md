@@ -89,7 +89,7 @@ form gets a version rule before they land.
 
 #### M31.2 - document metadata on the tree
 
-**Planned.** Title, authors, date and language live beside the tree today
+**Done.** Title, authors, date and language live beside the tree today
 (`myst.frontMatter` returns the raw YAML, `rst.docinfo` a map), so a converter
 has to carry them by hand and HTML or PDF output can't use them.
 
@@ -98,8 +98,9 @@ has to carry them by hand and HTML or PDF output can't use them.
   for the rest.
 - myst fills it from front matter, rst from the title and docinfo, markdown
   from YAML front matter behind an option.
-- `renderHtml` writes `<title>`, `lang` and `<meta>` from it; `layoutPdf`
-  fills the PDF Info dictionary.
+- `renderHtml` with `HtmlOptions.standalone` writes a page with `<title>`,
+  `lang` and `<meta>` from it (a fragment has no head); `layoutPdf` fills the
+  PDF Info fields `PdfOptions` leaves empty.
 - **Tests:** each reader's metadata reaches HTML `<head>` and PDF Info; the
   JSON form round-trips it.
 
@@ -107,7 +108,7 @@ has to carry them by hand and HTML or PDF output can't use them.
 
 #### M31.3 - maths and underline kinds
 
-**Planned.** Maths is the largest content type without a kind: myst writes
+**Done.** Maths is the largest content type without a kind: myst writes
 `$x$` and `{math}` as code with class `math`, and grimoire and cantrip each
 keep a `mathml.j` to find it again. Underline has no kind, so the docs deck
 drops it.
@@ -119,14 +120,16 @@ drops it.
 - HTML writes the TeX source escaped in `<span class="math">` /
   `<div class="math">` for a client-side renderer (the grimoire-katex
   plugin); ANSI and PDF write the source in the code face.
-- **Tests:** reader output for each syntax; renderers escape TeX; grimoire and
-  cantrip drop their class-matching code.
+- **Tests:** reader output for each syntax; renderers escape TeX. grimoire
+  and cantrip had no class-matching code to drop: grimoire-katex reads the
+  Markdown source and both `mathml.j` find `<math>` elements; grimoire-katex
+  can move to the `math` nodes later.
 
 **Requires:** M31.1.
 
 #### M31.4 - source positions
 
-**Planned.** Error messages of tools that check a parsed document
+**Done.** Error messages of tools that check a parsed document
 (link checkers, linters, grimoire) can't point at a line, except in rst,
 which stores the line in `level`.
 
@@ -619,6 +622,9 @@ structure.
 
 **Planned.** grimoire and cantrip each build a contents list and number
 headings, figures and tables themselves; a converted document loses both.
+The `toc` and `ref` kinds are done (step 3, so they are in JSON version 2):
+rendering in HTML, ANSI and PDF, rst `.. contents::` and myst `{contents}` /
+`{ref}`. Numbering, `number` on `ref`, and PDF links remain.
 
 - A `toc` block kind: rendered as a contents list of the headings down to
   `attr "depth"`, with links (HTML anchors, PDF GoTo from M31.23); text

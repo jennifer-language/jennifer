@@ -1009,7 +1009,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`doctree`** - the document tree `markdown rst myst` build, and its
   renderers. A `Node` (`kind`, `children`, `attrs`) is walked with `typeOf
   children text level attr get findAll has`. `render("html" | "xhtml" | "ansi",
-  doc)`, `renderHtml(doc, HtmlOptions{ allowRawHtml, xhtml, onLoss})`; `renderPdf(doc,
+  doc)`, `renderHtml(doc, HtmlOptions{ allowRawHtml, xhtml, onLoss, standalone})`; `renderPdf(doc,
   opts) -> bytes`/`renderPdfDoc -> pdf.Document`/`layoutPdf ->
   PdfResult{doc, missing}`, `pdfDefaults()` -> `PdfOptions` (fonts, embedded
   faces `bodyFace`/... as `pdf.LoadedFont`, `images` keyed by URL from
@@ -1026,6 +1026,16 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   KindCaps{fields attrs attrPattern inner unwrapped}}`: `HTML_CAPS` (XHTML too)
   `ANSI_CAPS PDF_CAPS`. `HtmlOptions`/`PdfOptions` `onLoss`: `"drop"`/`""`
   (default) or `"refuse"` (kind `"doctree"`, names the first loss).
+  `Node` also has `line col` (source position, 1-based, 0 unknown; readers set
+  them on blocks; `normalize` zeroes them) and `meta as Meta{title subtitle
+  authors date lang keywords extra}` (document root only); `standalone` writes
+  a full page with a head from `meta`, `layoutPdf` fills empty Info fields
+  from it. Kinds `math` / `math_inline` (TeX in `text`; HTML `<div|span
+  class="math">` with `\[ \]` / `\( \)`), `underline`, `toc` (attrs `depth`
+  1-6, `title`: the headings as nested links, a `class` `title` heading left
+  out) and `ref` (`url` `"#id"`: its children or the target's title as a
+  link; a missing target is `#id` text). JSON v2 adds `line col meta` and
+  these kinds, and refuses `level` outside headings.
   Rendering caps: 200 levels, 500,000 nodes, heading level 1-6.
 - **`dot`** - Graphviz DOT text: `digraph(name)`/`graph(name)`, `node`/
   `attributedNode(g, id, attrs)`, `edge(g, src, dst)`/`attributedEdge`,
@@ -1167,7 +1177,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `at(logger, level, ...)`; `with(logger, fields)`; `fatal` exits 1.
 - **`markdown`** - CommonMark 0.31.2 + GFM tables, task lists, `~~strike~~`,
   footnotes, `~sub~ ^sup^`/`==mark==`, definition lists, GitHub alerts
-  (`admonition` nodes), `{#id .class}` attributes. `parse(md) -> doctree.Node`
+  (`admonition` nodes), `{#id .class}` attributes. `parse(md) -> doctree.Node`;
+  `parseWith(md, ParseOptions{math, frontMatter})` reads `$x$` / `$$...$$` maths
+  and a leading YAML block into `meta` (both off by default);
+  `frontMatterMeta(yaml) -> doctree.Meta` (kind `"markdown"` for a bad shape)
   (walk and render with `doctree.*`; no `markdown.render renderPdf`). Shortcuts:
   `toHtml(md)` (raw HTML escaped; `toHtmlWith(md, opts)` with `allowRawHtml` for
   trusted input), `toXhtml`, `toAnsi`, `toPdf`/`toPdfWith(md,
@@ -1215,7 +1228,9 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `allowRawHtml`, `csv-table` >20,000 cells `"limit"`, `eval-rst`). `parse`/
   `parseWith(src, Options{strict, allowRawHtml, noDollarMath, noColonFence})`,
   `toHtml toHtmlWith toXhtml toAnsi`, `check(src) -> list of Diagnostic`. Write
-  MyST as raw `'...'` (cooked strings interpolate `{...}`).
+  MyST as raw `'...'` (cooked strings interpolate `{...}`). Maths gives
+  `math` / `math_inline` nodes, `{ref}` a `ref`, `{contents}` a `toc` (a
+  `topic` with `:local:`); front matter fills `meta`.
 - **`ntp`** `[full]` - SNTP client: `query(host)` (port 123, 5
   s)/`queryWith(host, Options{port, timeoutMs})` (host without port) -> `Result{serverTime, offset,
   delay}`.Never sets the clock. No reply: `"timeout"`.
@@ -1294,7 +1309,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `toHtml toHtmlWith toXhtml toAnsi`, `title(doc)`, `docinfo(doc)`; lenient:
   `check(src) -> list of Diagnostic{severity, line, message}`, `Options{strict:
   true}` throws the first. Substitution past the node budget: `"limit"`. No file
-  I/O (`include` refused).
+  I/O (`include` refused). Blocks carry `line`/`col` (a footnote's line is no
+  longer in `level`); `meta` from the title, subtitle and docinfo. `:math:` /
+  `.. math::` give `math_inline` / `math`, `.. contents::` a `toc` (a `topic`
+  with `:local:`).
 - **`s3`** `[full]` - S3-compatible, SigV4, path-style. `connect(endpoint,
   region, accessKey, secretKey)`; `get put delete head copy listObjects` (+
   `objectKeys(xml)`, `isTruncated nextContinuationToken listObjectsFrom`,

@@ -592,10 +592,67 @@ func codeSpanText(s as string) {
     return $t;
 }
 
+# The characters the inline scan stops at; with maths on, `$` too.
+def const INLINE_SPECIAL as string init '[\\`*_~=^!\[\]<&\n]';
+def const INLINE_SPECIAL_MATH as string init '[\\`*_~=^!\[\]<&\n$]';
+
+# mathEnd is the index just past the inline maths that opens at `i` (a `$` or
+# `$$`), or -1 when it is not maths: `$` needs a non-space after it and its
+# closer, the next unescaped `$`, a non-space before it and no digit after;
+# `$$` closes at the next unescaped `$$`, with something between.
+func mathEnd(cs as list of string, i as int) as int {
+    def n as int init len($cs);
+    def w as int init 1;
+    if ($i + 1 < $n and $cs[$i + 1] == "$") {
+        $w = 2;
+    }
+    def body as int init $i + $w;
+    if ($body >= $n or $cs[$body] == "$" or ($w == 1 and isSpaceChar($cs[$body]))) {
+        return -1;
+    }
+    def j as int init $body;
+    while ($j < $n) {
+        if ($cs[$j] == "\\") {
+            $j = $j + 2;
+            continue;
+        }
+        if ($cs[$j] == "$") {
+            break;
+        }
+        $j = $j + 1;
+    }
+    if ($j >= $n) {
+        return -1;
+    }
+    if ($w == 2) {
+        if ($j + 1 < $n and $cs[$j + 1] == "$") {
+            return $j + 2;
+        }
+        return -1;
+    }
+    if (isSpaceChar($cs[$j - 1]) or ($j + 1 < $n and regex.matches('^[0-9]$', $cs[$j + 1]))) {
+        return -1;
+    }
+    return $j + 1;
+}
+
+# dollarRunEnd is the index just past the run of `$` at `i`.
+func dollarRunEnd(cs as list of string, i as int) as int {
+    def e as int init $i;
+    while ($e < len($cs) and $cs[$e] == "$") {
+        $e = $e + 1;
+    }
+    return $e;
+}
+
 # parseInline turns a block's raw text into inline nodes. `refs` holds the
-# document's link reference definitions.
-func parseInline(s as string, refs as map of string to list of string, line as int) {
-    if (not regex.matches('[\\`*_~=^!\[\]<&\n]', $s)) {
+# document's link reference definitions; `math` reads `$` maths.
+func parseInline(s as string, refs as map of string to list of string, line as int, math as bool) {
+    def special as string init INLINE_SPECIAL;
+    if ($math) {
+        $special = INLINE_SPECIAL_MATH;
+    }
+    if (not regex.matches($special, $s)) {
         if ($s == "") {
             return [];
         }
@@ -603,7 +660,7 @@ func parseInline(s as string, refs as map of string to list of string, line as i
     }
     def cs as list of string init strings.chars($s);
     def n as int init len($cs);
-    def ps as list of int init positionsOf($s, '[\\`*_~=^!\[\]<&\n]');
+    def ps as list of int init positionsOf($s, $special);
     def runs as Runs init backtickRuns($cs, $ps);
     # Backtick runs grouped by length, each list ascending, with a cursor per
     # length: closers are found in one forward pass however many openers fail.
@@ -688,6 +745,26 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             $cn.text = codeSpanText(strings.join($cs[$e..$close], ""));
             $sc.toks[] = nodeTok($cn);
             $i = $close + $l;
+            $buf = $i;
+            continue;
+        }
+        if ($c == "$") {
+            # Only met with maths on: INLINE_SPECIAL has no `$`.
+            def me as int init mathEnd($cs, $i);
+            if ($me < 0) {
+                # Not maths: the whole run of `$` is text.
+                $i = dollarRunEnd($cs, $i);
+                continue;
+            }
+            def w as int init 1;
+            if ($cs[$i + 1] == "$") {
+                $w = 2;
+            }
+            $sc = flush($sc, $buf, $i);
+            def mn as doctree.Node init nodeOf("math_inline");
+            $mn.text = strings.join($cs[$i + $w..$me - $w], "");
+            $sc.toks[] = nodeTok($mn);
+            $i = $me;
             $buf = $i;
             continue;
         }

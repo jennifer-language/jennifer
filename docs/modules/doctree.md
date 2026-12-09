@@ -29,7 +29,7 @@ Rendering:
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `doctree.render(format, doc)` | `string` | `format` is `"html"` / `"xhtml"` / `"ansi"`. A `"document"` node renders its children; any other node renders as one block. An unknown format is a catchable `"doctree"` error; see [Limits](#limits) for the rest. |
-| `doctree.renderHtml(doc, opts)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML. |
+| `doctree.renderHtml(doc, opts)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML, `standalone` a complete page with the document's `meta` in its head ([Standalone pages](#standalone-pages)). |
 | `doctree.renderPdf(doc, opts)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
 | `doctree.renderPdfDoc(doc, opts)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
 | `doctree.layoutPdf(doc, opts)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`); see [Fonts](#fonts-standard-14-and-embedded-truetype). |
@@ -86,6 +86,8 @@ Saving and loading (see [The JSON form](#the-json-form)):
 | `align` | `string` | a table cell's alignment |
 | `attrs` | `map of string to string` | `id`, `class` and kind-specific attributes |
 | `children` | `list of Node` | the child nodes |
+| `line` / `col` | `int` | where the node starts in the source, 1-based (0: unknown); see [Source positions](#source-positions) |
+| `meta` | `Meta` | the document's metadata; only a `document` root sets it ([Document metadata](#document-metadata)) |
 
 Block kinds: `"document"`, `"heading"`, `"paragraph"`, `"code"`, `"list"` /
 `"item"`, `"table"` / `"row"` / `"cell"`, `"quote"`, `"admonition"`,
@@ -120,6 +122,30 @@ Beyond the kinds `markdown.parse` builds, the renderers take these, which
 | `container` | blocks | `<div>` |
 | `footnote_ref` / `citation_ref` | the label as `text`, the target as `url` (`#id`) | `<a class="footnote-reference">[1]</a>` |
 | `span` / `cite` / `abbr` | inline (`abbr`'s expansion in `title`) | `<span>` / `<cite>` / `<abbr title>` |
+| `math` / `math_inline` | nothing; the TeX source in `text` | `<div class="math">\[...\]</div>` / `<span class="math">\(...\)</span>`, the source escaped |
+| `underline` | inline | `<u>` |
+| `toc` | nothing; optional `title`, `attr "depth"` (1-6, default 6) | `<nav class="toc" role="doc-toc">`, a `toc-title` paragraph, nested `<ul>` of links |
+| `ref` | inline (optional); the target as `url` (`#id`) | `<a href="#id">` |
+
+**Maths.** A block (`math`) or inline (`math_inline`) formula holds its TeX
+source, unrendered. HTML writes it escaped between the `\[` `\]` / `\(` `\)`
+delimiters that KaTeX's auto-render and MathJax find (the markup docutils
+writes for MathJax); ANSI and PDF write the source in the code face (a code
+block's indent and colour, a code span's; the PDF mono font). The readers
+build them from `$x$` and `$$...$$` (myst; markdown with
+`ParseOptions.math`), the `math` role and directive (myst, rst).
+
+**Contents and cross-references.** A `toc` lists every heading of the
+rendered tree whose level is at most its `depth`, nested by level (a deeper
+heading under the one before it, whatever levels it skips): HTML links each
+to its heading's `id` (a heading without one is listed as text), ANSI writes
+the titles indented two columns per level, PDF writes the list without links.
+A `ref` links to the node whose `id` its `url` names: its children, or, with
+none, the target's text (a heading's title, a figure's caption, a table's
+`title`, else the `#id`). A target not in the tree is written as the `#id`,
+plain. ANSI and PDF write the text without a link. Both are filled in from the
+whole tree passed to the renderer, in one walk; rendering one block of a
+document on its own sees only that block.
 
 **Blocks inside containers.** An `item`, `def_desc`, `cell` or footnote may hold
 blocks (paragraphs, code, nested lists, tables) as well as inline nodes. HTML
@@ -145,6 +171,48 @@ row (spans counted) and pad a shorter row with empty cells. The values these
 attributes take are listed under [The JSON form](#the-json-form); a renderer
 reads a malformed one as absent (a span as 1, `start` as 1) and a span past
 1000 as 1000.
+
+### Source positions
+
+The readers record where each block starts, so a tool that checks a parsed
+document (a link checker, a linter) can name the line. `line` and `col` are
+1-based; 0 means unknown, as in a hand-built node.
+
+| Reader | Sets them on | Column |
+| ------ | ------------ | ------ |
+| `markdown` | every block and placed node (`item`, `row`, `def_term`, `def_desc`, a footnote); a `cell`'s `line` only | the first non-blank character of its first line, tabs in the indentation counted to 4-column stops; a paragraph after link reference definitions starts on the line after them |
+| `rst` | every block and placed node; a field's or option's body where its text starts, a table row and cell at the cell's first column, a `line` at its bar, a section title at its overline when it has one | tabs expanded to 8-column stops; a `csv-table` cell has a line but no column |
+| `myst` | as `markdown`, in source lines and columns: front matter, `%` comments and the lines a `$$` block adds do not move them; a directive's own node starts at its fence, its body (an `eval-rst` body too) where it sits | as `markdown` |
+
+Inline nodes have no position. Positions are not content: `normalize` sets
+them to 0, `losses` never reports them, and a renderer ignores them. The JSON
+form keeps them (version 2).
+
+### Document metadata
+
+A `document` root's `meta` holds what a reader found about the document as
+a whole. It is a `Meta`; every field may be empty:
+
+| Field | Type | From `myst` / `markdown` front matter | From `rst` |
+| ----- | ---- | -------------------------------------- | ---------- |
+| `title` | `string` | `title` | the promoted document title |
+| `subtitle` | `string` | `subtitle` | the promoted subtitle |
+| `authors` | `list of string` | `author` or `authors` (a name, a list of names, or maps with a `name`) | the docinfo `Author` field, `Authors` (a list, or text split at `;`, else `,`) |
+| `date` | `string` | `date`, as YAML writes it | `Date` |
+| `lang` | `string` | `lang` or `language` | - |
+| `keywords` | `list of string` | `keywords` (a list, or one string split at commas) | `Keywords`, split as `Authors` |
+| `extra` | `map of string to string` | any other key with a scalar value, as text | any other docinfo field, under its lowercased name |
+
+`markdown` reads front matter only with `ParseOptions.frontMatter`, since `---`
+is a thematic break in CommonMark; `markdown.frontMatterMeta(yaml)` is the
+mapping on its own. A front-matter value that is a list or a map, other than
+those above, is left out: read `myst.frontMatter(src)` with `yaml` for it. A
+known key of the wrong shape is kind `"markdown"` (a `myst` diagnostic on
+line 1). `rst.docinfo` still returns every field as text.
+
+`renderHtml` with `standalone` writes it into the page's head
+([Standalone pages](#standalone-pages)), `layoutPdf` into the PDF Info
+dictionary ([PDF output](#pdf-output)); ANSI writes none of it.
 
 ## Reading and transforming a tree
 
@@ -207,13 +275,14 @@ def doc as doctree.Node init doctree.transform(markdown.parse("# A\n\nText.\n"),
 | Call | What it does |
 | ---- | ------------ |
 | `transform` | post-order; the result is not checked until it is written (`toJson`, a renderer) |
-| `normalize` | joins adjacent plain `text` nodes; removes a `text` of `""` and an inline container (`strong`, `span`, ...) with no children, attributes, `url` or `title`. Text is kept as written. Idempotent |
-| `textOf` | the text of `text`, `codespan`, `code` and an image's alt; `\n` for a `line_break` and between blocks, a tab between cells; nothing for raw HTML, note references, breaks and rules. `text` joins every leaf with nothing between |
+| `normalize` | joins adjacent plain `text` nodes; removes a `text` of `""` and an inline container (`strong`, `span`, ...) with no children, attributes, `url` or `title`; sets `line` and `col` to 0, as the normal form compares content. Text is kept as written. Idempotent |
+| `textOf` | the text of `text`, `codespan`, `code`, `math`, `math_inline` and an image's alt; `\n` for a `line_break` and between blocks, a tab between cells; nothing for raw HTML, note references, breaks, rules and a `toc`; a `ref`'s children. `text` joins every leaf with nothing between |
 
-The markdown, reST and MyST readers produce trees in normal form, so two trees
-read from the same text, or one read back from its JSON form, compare equal
-with `==`. A hand-built or transformed tree may not be: normalize both sides
-before comparing. All three walks refuse a tree deeper than 200 nodes (kind
+The markdown, reST and MyST readers produce trees in normal form but for
+their positions, so two trees read from the same text, or one read back from
+its JSON form, compare equal with `==`; the same content read from different
+text compares equal once both are normalized. A hand-built or transformed
+tree may not be normal: normalize both sides before comparing. All three walks refuse a tree deeper than 200 nodes (kind
 `"limit"`).
 
 ### Limits
@@ -226,6 +295,7 @@ stack or memory:
 | ----- | ---------- | ---- |
 | more than 200 nodes deep (the root is depth 1) or more than 500,000 nodes, the caps of the JSON form | `render`, `renderHtml`, `layoutPdf` / `renderPdfDoc` / `renderPdf` | `"limit"` |
 | a `heading` whose `level` is not 1-6 | the same | `"doctree"` |
+| a `toc` whose `depth` is not 1-6, a `ref` whose `url` is not `#` and an id | the same | `"doctree"` |
 | a table whose fixed-column grid needs more than 50,000 empty cells (the slots spans cover plus the padding of rows shorter than the widest) | `render("ansi")`, the PDF entry points | `"limit"` |
 | a table with more columns than the text column fits at 12 pt each (plus `tablePad`), checked before any cell is measured | the PDF entry points | `"limit"` |
 | a table row taller than a page (a row is never split across pages) | the PDF entry points | `"limit"` |
@@ -283,6 +353,38 @@ Output is compact (no newlines between block elements), which diffs and
 round-trips predictably; wrap it in your own formatter if you need indented
 source. A code block's content is escaped but never interpreted.
 
+### Standalone pages
+
+`render` and `renderHtml` write a fragment: the blocks, no `<html>` or
+`<head>`. With `HtmlOptions.standalone` set, `renderHtml` writes a complete
+page, its head built from the document's `meta`, every value escaped:
+
+```jennifer
+def o as doctree.HtmlOptions;
+$o.standalone = true;
+io.printf("%s", doctree.renderHtml(myst.parse("---\ntitle: Notes\nauthor: Ada\nlang: en\n---\nText.\n"), $o));
+# <!DOCTYPE html>
+# <html lang="en">
+# <head><meta charset="utf-8"><title>Notes</title><meta name="author" content="Ada"></head>
+# <body>
+# <p>Text.</p>
+# </body>
+# </html>
+```
+
+| `meta` field | In the page |
+| ------------ | ----------- |
+| `lang` | `<html lang>` (XHTML: also `xml:lang`); left out when empty |
+| `title` | `<title>`, empty when there is none |
+| `authors` | a `<meta name="author">` each |
+| `subtitle` | `<meta name="description">` |
+| `date` | `<meta name="dcterms.date">` |
+| `keywords` | `<meta name="keywords">`, joined with `, ` |
+| `extra` | not written |
+
+With `xhtml` as well, the page starts with an XML declaration and `<html>`
+declares the XHTML namespace, as an EPUB content document needs.
+
 ## ANSI output
 
 `render("ansi", doc)` renders for a terminal: headings and `**bold**` in bold, `*italic*`
@@ -334,7 +436,9 @@ def out as bytes init markdown.toPdfWith($md, $o);
 
 **Document metadata + bookmarks.** Set `title` / `author` / `subject` /
 `keywords` on `PdfOptions` to write the PDF Info dictionary (shown in a viewer's
-Document Properties). Set `bookmarkLevel` to add a navigation outline: every
+Document Properties). Each one left empty is taken from the document's `meta`:
+the title, the authors joined with `, `, the subtitle as the subject, the
+keywords joined with `, `. Set `bookmarkLevel` to add a navigation outline: every
 heading up to that level becomes a bookmark, nested by heading level:
 `bookmarkLevel = 2` bookmarks all `#` and `##` headings, `1` only `#`, `0` (the
 default) none.
@@ -515,13 +619,15 @@ for (def l in doctree.losses($doc, doctree.PDF_CAPS)) {
 
 | Table | Renderer | What it loses |
 | ----- | -------- | ------------- |
-| `HTML_CAPS` | `renderHtml`, `render("html")`, `render("xhtml")` | `page_break`; an attribute off the allow-list (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`, `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`, `aria-*`, any case); every attribute of `document`, `text`, `line_break`, `html_inline`, `html_block` and `strong` to `superscript` |
-| `ANSI_CAPS` | `render("ansi")` | `html_block` and `page_break` with their content; the node, not its content, of `figure`, `legend`, `topic`, `container`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`; a heading's level, a code block's language, a link's or image's title, a note reference's URL, a note's `backref`; every attribute but those below |
-| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link`, `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`; any inline node inside an inline run, a heading, a table cell, a caption or a rubric (a definition term keeps line breaks, images and note references); a code block's language, a link's URL, an image's title, a note reference's URL, a note's `backref`; every attribute but those below |
+| `HTML_CAPS` | `renderHtml`, `render("html")`, `render("xhtml")` | `page_break`; an attribute off the allow-list (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`, `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`, `aria-*`, any case); every attribute of `document`, `text`, `line_break`, `html_inline`, `html_block`, `strong` to `superscript` and `underline`; a document's `meta/extra`, and all of its `meta` in a fragment (written only by `standalone`) |
+| `ANSI_CAPS` | `render("ansi")` | `html_block` and `page_break` with their content; the node, not its content, of `figure`, `legend`, `topic`, `container`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `ref`; a heading's level, a code block's language, a link's or image's title, a note reference's URL, a note's `backref`, a document's `meta`; every attribute but those below |
+| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link`, `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `underline`, `ref`; any inline node inside an inline run, a heading, a table cell, a caption or a rubric (a definition term keeps line breaks, images and note references); a code block's language, a link's URL, an image's title, a note reference's URL, a note's `backref`, a document's `meta/date`, `meta/lang` and `meta/extra`; every attribute but those below |
 
 The ANSI and PDF renderers write only these attributes: a list's `start` and
 `enumtype`, a task item's `task` and `checked`, a table's `headerRows`, a
-cell's `colspan` and `rowspan`, a footnote's or citation's `label`. XHTML
+cell's `colspan` and `rowspan`, a footnote's or citation's `label`, a `toc`'s
+`depth`. A `ref`'s `url` counts as written everywhere: it picks the text
+shown, and a missing target shows it. XHTML
 writes what HTML does, so `HTML_CAPS` is its table. Raw HTML counts as written
 by HTML: escaped unless `allowRawHtml` is set. A PDF image's `url` counts as
 written: it names the picture in `PdfOptions.images`, drawn for a paragraph
@@ -531,7 +637,7 @@ that is that image alone.
 | ------ | ----- | ------- |
 | `Caps` | `name` | the target, for messages (`"html"`, `"ansi"`, `"pdf"`) |
 | | `kinds` | `map of string to KindCaps`: each kind the target writes or unwraps; a kind not in it is dropped with its content |
-| `KindCaps` | `fields` | the `Node` fields written when set: `level`, `text`, `lang`, `ordered`, `url`, `title`, `align` |
+| `KindCaps` | `fields` | the `Node` fields written when set: `level`, `text`, `lang`, `ordered`, `url`, `title`, `align`, and a document's `meta/title`, `meta/subtitle`, `meta/authors`, `meta/date`, `meta/lang`, `meta/keywords`, `meta/extra` (never `line` and `col`, which are not content) |
 | | `attrs` | attribute names written, matched exactly |
 | | `attrPattern` | a regular expression; a matching attribute name is written too (`""` for none) |
 | | `inner` | when not empty, the only kinds a descendant keeps; any other is written as its text, so its kind is lost |
@@ -592,7 +698,7 @@ def back as doctree.Node init doctree.fromJson(json.decode(fs.readString("doc.js
 The form is an object with the format version and the root node:
 
 ```json
-{"doctree":1,"root":{"kind":"document","children":[{"kind":"heading","level":1,"children":[{"kind":"text","text":"Title"}]},{"kind":"paragraph","children":[{"kind":"text","text":"Text."}]}]}}
+{"doctree":2,"root":{"kind":"document","children":[{"kind":"heading","line":1,"col":1,"level":1,"children":[{"kind":"text","text":"Title"}]},{"kind":"paragraph","line":3,"col":1,"children":[{"kind":"text","text":"Text."}]}]}}
 ```
 
 A node is an object with its `kind` and the `Node` fields it sets, under the
@@ -607,12 +713,13 @@ whose message names the node by its JSON Pointer
 | ---- | ------ |
 | Format | an object of `doctree` (the format version, an integer 1-2) and `root`, nothing else; malformed text is `json.decode`'s error, kind `"json"` |
 | Version | a kind or member newer than the document's version is refused, so a version 1 document holds version 1 kinds only |
-| Members | only the `Node` field names, each of its JSON type (`level` an integer, `ordered` a boolean, `attrs` an object of strings, `children` an array); `kind` required; a member at its zero value may be written or left out |
+| Members | only the `Node` field names, each of its JSON type (`level`, `line` and `col` integers, `ordered` a boolean, `attrs` an object of strings, `children` an array, `meta` an object); `kind` required; a member at its zero value may be written or left out |
+| Metadata | `meta` only on a `document`; only the `Meta` field names, each of its type (`authors` and `keywords` arrays of strings, `extra` an object of strings with no empty key, the rest strings); `toJson` leaves out a field at its zero value and sorts `extra`'s keys |
 | Kinds | the kinds [above](#the-node) and in [More kinds](#more-kinds); any other is refused |
-| Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the references hold none. `document`, `quote`, `admonition` and `topic` hold blocks only (ANSI and PDF lay them out block by block). `item`, `def_desc`, `cell`, footnotes, `container` and `legend` hold blocks and inline nodes |
+| Children | `list` holds `item`s, `table` `row`s, `row` `cell`s, `definition_list` `def_term` / `def_desc`, `line_block` `line`s and `line_block`s, `figure` blocks and inline nodes plus `caption` / `legend`. `heading`, `paragraph`, `rubric`, `def_term`, `caption`, `line` and the inline kinds hold inline nodes only; `text`, `codespan`, `code`, `math`, `math_inline`, `toc`, `image`, `line_break`, `html_inline`, `html_block`, `thematic_break`, `page_break` and the note references hold none. `document`, `quote`, `admonition` and `topic` hold blocks only (ANSI and PDF lay them out block by block). `item`, `def_desc`, `cell`, footnotes, `container` and `legend` hold blocks and inline nodes |
 | Placement | `item`, `row`, `cell`, `def_term`, `def_desc`, `line`, `caption` and `legend` appear only in their parent kind; `document` only as the root. Any other node may be the root |
-| Fields | a `heading`'s `level` is 1-6, another kind's not negative (rst keeps a source line there); an integer past 64 bits is refused; `align` is `left`, `right`, `center`, `none` or empty |
-| Attributes | an `align` in `attrs` (any case) is `left`, `right`, `center` or `justify`; on the kind that reads it, `start` (`list`) and `headerRows` (`table`) are 1-9 digits, `enumtype` (`list`) is `1`, `a`, `A`, `i` or `I`, `colspan` / `rowspan` (`cell`) are 1-1000, `task` / `checked` (`item`) are `true` or `false` |
+| Fields | a `heading`'s `level` is 1-6; another kind's is 0 from version 2 on (a version 1 document may hold a non-negative one, where 0.29.0's rst kept a source line); `line` and `col` are not negative; an integer past 64 bits is refused; `align` is `left`, `right`, `center`, `none` or empty; a `ref`'s `url` is `#` and an id |
+| Attributes | an `align` in `attrs` (any case) is `left`, `right`, `center` or `justify`; on the kind that reads it, `start` (`list`) and `headerRows` (`table`) are 1-9 digits, `enumtype` (`list`) is `1`, `a`, `A`, `i` or `I`, `colspan` / `rowspan` (`cell`) are 1-1000, `task` / `checked` (`item`) are `true` or `false`, `depth` (`toc`) is 1-6 |
 | Size | at most 200 nodes deep and 500,000 nodes (kind `"limit"`), within `json.decode`'s own caps |
 
 `toJson` checks the tree by the same rules before building, and refuses (kind
@@ -620,7 +727,8 @@ whose message names the node by its JSON Pointer
 to: 2,097,152 values or 1000 levels of nesting on `jennifer`, 262,144 and 64
 on `jennifer-tiny`. A node takes two values (its object and `kind`) plus one
 per field it writes, one for `attrs` plus one per attribute, one for
-`children`; it sits two levels below its parent. So `toJson`'s value, as text,
+`children`, one for `meta` plus one per field, author, keyword and `extra`
+entry it writes; it sits two levels below its parent. So `toJson`'s value, as text,
 always decodes and reads back on the same binary (on `jennifer-tiny` a tree nests at most
 32 nodes), and a hand-built tree that breaks the rules is refused when it is
 written rather than when it is read.
@@ -630,7 +738,7 @@ written rather than when it is read.
 | Version | Since | Adds |
 | ------- | ----- | ---- |
 | 1 | 0.29.0 | the kinds and members above |
-| 2 | 0.30.0 | nothing yet |
+| 2 | 0.30.0 | the `math`, `math_inline`, `underline`, `toc` and `ref` kinds; the `line`, `col` and `meta` members; a `level` only on a heading |
 
 `fromJson` reads every version up to the newest it knows and refuses a newer
 one. `toJson` writes the oldest version that holds the tree, so a tree using

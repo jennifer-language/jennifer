@@ -67,7 +67,9 @@ func tableFallback(lines as list of string, i as int, next as int, base as int, 
 
 # cellNode parses a cell's text lines (already cut out of the table) as body
 # blocks: dedented by their common indent, blank lines around them dropped.
-func cellNode(text as list of string, line as int, depth as int) {
+# The lines start on source line `line` at source column `col` (0-based; -1
+# when the text has no source column, as a CSV cell's).
+func cellNode(text as list of string, line as int, col as int, depth as int) {
     def minInd as int init -1;
     def first as int init -1;
     def last as int init -1;
@@ -85,6 +87,8 @@ func cellNode(text as list of string, line as int, depth as int) {
         }
     }
     def cell as doctree.Node init mk("cell");
+    $cell.line = $line;
+    $cell.col = $col + 1;
     if ($first < 0) {
         return $cell;
     }
@@ -96,7 +100,12 @@ func cellNode(text as list of string, line as int, depth as int) {
             $body[] = $text[$k][$minInd..];
         }
     }
-    $cell.children = compactCell(parseBlocks($body, $line + $first, $depth + 1, false));
+    # Unknown stays unknown: a block in the cell then has column 0.
+    def bodyCol as int init -1;
+    if ($col >= 0) {
+        $bodyCol = $col + $minInd;
+    }
+    $cell.children = compactCell(parseBlocks($body, $line + $first, $bodyCol, $depth + 1, false));
     return $cell;
 }
 
@@ -155,7 +164,7 @@ func tableOf(rows as list of doctree.Node, headerRows as int) {
 # Cells are found the way docutils finds them - from each top-left corner, scan
 # right along the top edge to a `+` from which an edge runs down, then left
 # along the bottom and back up - so a cell may span rows and columns.
-func gridTable(lines as list of string, i as int, base as int, depth as int) {
+func gridTable(lines as list of string, i as int, base as int, col as int, depth as int) {
     def n as int init len($lines);
     def j as int init $i;
     while ($j < $n and len($lines[$j]) > 0 and
@@ -213,7 +222,7 @@ func gridTable(lines as list of string, i as int, base as int, depth as int) {
             $base,
             "Malformed table: the cells do not fit together.");
     }
-    return oneStep(gridStructure($g, $cells, $headSep, $base + $i, $depth), $j);
+    return oneStep(gridStructure($g, $cells, $headSep, $base + $i, $col, $depth), $j);
 }
 
 # scanGrid finds every cell of a grid (docutils' GridTableParser.parse_table):
@@ -402,6 +411,7 @@ func gridStructure(
     cells as list of GridCell,
     headSep as int,
     line as int,
+    col as int,
     depth as int) {
     def rowB as list of bool init [];
     for (def r in 0..len($g.rows)) {
@@ -428,13 +438,20 @@ func gridStructure(
                 $rows[] = $row;
             }
             $row = mk("row");
+            # A row starts at its first cell's text.
+            $row.line = $line + $cell.top + 1;
+            $row.col = $col + $cell.left + 2;
             $cur = $rowIdx[$cell.top];
         }
         def text as list of string init [];
         for (def r in $cell.top + 1..$cell.bottom) {
             $text[] = strings.trimRight(strings.join($g.rows[$r][$cell.left + 1..$cell.right], ""));
         }
-        def node as doctree.Node init cellNode($text, $line + $cell.top + 1, $depth);
+        def node as doctree.Node init cellNode(
+            $text,
+            $line + $cell.top + 1,
+            $col + $cell.left + 1,
+            $depth);
         $row.children[] = spanCell(
             $node,
             $colIdx[$cell.right] - $colIdx[$cell.left],
@@ -470,7 +487,7 @@ func boundaryIndex(flags as list of bool) {
 # last column may run past its border. A line whose first column is blank
 # continues the row above, and a `-` line under a row groups its columns into
 # spanning cells.
-func simpleTable(lines as list of string, i as int, base as int, depth as int) {
+func simpleTable(lines as list of string, i as int, base as int, col as int, depth as int) {
     def n as int init len($lines);
     def end as int init -1;
     def seps as list of int init [];
@@ -563,7 +580,7 @@ func simpleTable(lines as list of string, i as int, base as int, depth as int) {
                 $base,
                 "Malformed table: text in a column margin.");
         }
-        $out[] = simpleRowNode($r, $cols, $base, $depth);
+        $out[] = simpleRowNode($r, $cols, $base, $col, $depth);
         if ($headSep >= 0 and $r.first < $headSep) {
             $headerRows = $headerRows + 1;
         }
@@ -676,15 +693,18 @@ func marginText(r as SimpleRow, cols as list of Span) {
     return false;
 }
 
-func simpleRowNode(r as SimpleRow, cols as list of Span, base as int, depth as int) {
+func simpleRowNode(r as SimpleRow, cols as list of Span, base as int, col as int, depth as int) {
     def row as doctree.Node init mk("row");
+    # A row starts at its first column.
+    $row.line = $base + $r.first;
+    $row.col = $col + $cols[0].start + 1;
     for (def gr in $r.groups) {
         def text as list of string init [];
         for (def l in $r.lines) {
             $text[] = groupText($l, $cols, $gr);
         }
         $row.children[] = spanCell(
-            cellNode($text, $base + $r.first, $depth),
+            cellNode($text, $base + $r.first, $col + $cols[$gr.start].start, $depth),
             $gr.stop - $gr.start,
             1);
     }

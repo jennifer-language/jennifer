@@ -80,6 +80,15 @@ Blocks:
   `#.`; definition lists with `: classifiers`; field lists; option lists.
 - **Docinfo**: a field list at the top (after any title) becomes the
   bibliographic `docinfo`; its `dedication` and `abstract` fields become topics.
+  The promoted title and subtitle and the docinfo fields also fill the root's
+  [`meta`](doctree.md#document-metadata): `Author` / `Authors` (a list, or
+  text split at `;`, else `,`) the authors, `Date` the date, `Keywords` the
+  keywords, any other field `extra` under its lowercased name.
+- **Positions**: every block node's `line` and `col` say where it starts
+  (tabs expanded to 8-column stops; see
+  [Source positions](doctree.md#source-positions)). A footnote's or
+  citation's source line is its `line`; 0.29.0 kept it in `level`, which now
+  stays 0 outside headings.
 - **Tables**: grid tables, with cells spanning rows and columns and a `+===+`
   line ending the header rows; simple tables, with multi-line rows (a line whose
   first column is blank continues the row), a `-` underline grouping a row's
@@ -97,7 +106,7 @@ Directives:
 | `attention`, `caution`, `danger`, `error`, `hint`, `important`, `note`, `tip`, `warning` | an `admonition` node, `lang` the kind: `<div class="admonition admonition-note">` |
 | `admonition:: Title` | an admonition with that title, its class from the title (`admonition-my-title`) |
 | `code` / `code-block` / `sourcecode` `[:: lang]` | a `code` block, `lang` lowercased (`class="language-python"`). Sphinx's options (`linenos`, `emphasize-lines`, `caption`, ...) are accepted and ignored |
-| `math` | each blank-line-separated block a `code` block with class `math` (TeX kept as written, for a client-side renderer) |
+| `math` | each blank-line-separated block a [`math`](doctree.md#more-kinds) node, the TeX kept as written (`<div class="math">\[...\]</div>`) |
 | `image:: uri` | a paragraph holding the image; `alt` (default: the URI), `width`, `height`, `scale`, `align` (an `align-*` class), `target` (a URI or `name_`, which links it) |
 | `figure:: uri` | a `figure`: the image, the first content paragraph as `caption`, the rest as `legend` (content opening with an empty `..` comment has no caption); the image options, `figclass`, `figwidth` |
 | `topic:: Title` / `sidebar:: Title` | a `topic` (a sidebar has class `sidebar`) |
@@ -106,7 +115,7 @@ Directives:
 | `container:: classes` / `compound` | a `container` with those classes (`compound`) |
 | `class:: names` | the classes go to each block of its content, or with no content to the next element |
 | `raw:: html` | an `html_block`: escaped unless `Options.allowRawHtml`; other formats are dropped |
-| `contents:: [Title]` | a `topic` (class `contents`) with a nested list of links to the sections; `depth`, `local` (only the current section's subsections). Top level only |
+| `contents:: [Title]` | a [`toc`](doctree.md#more-kinds) over the whole document, titled "Contents" by default; `depth` counts from the first section's level and the document title is listed too. With `local`, a `topic` (class `contents local`) of links to the current section's subsections. Top level only |
 | `list-table:: [Title]` | a table from a two-level bullet list; `header-rows`, `stub-columns` (class `stub`), `align`; the title is the `<caption>` |
 | `csv-table:: [Title]` | a table from inline CSV, parsed by [`csv`](csv.md); `header` (CSV for the header row), `header-rows`, `delim` (one character, `tab`, `space`), `quote`, `keepspace`, `stub-columns`, `align`. Short rows are padded |
 | substitution `replace` / `unicode` / `image` | see references below |
@@ -127,7 +136,8 @@ An image's or figure's options are checked as docutils checks them:
 | `align` | `left`, `center` or `right` (any case); `top`, `middle` or `bottom` for an image in a substitution definition |
 
 Inline: `*emphasis*`, `**strong**`, ` ``literal`` `, interpreted text with
-roles (`:emphasis:`, `:strong:`, `:literal:`, `:code:`, `:math:`, `:sub:`,
+roles (`:emphasis:`, `:strong:`, `:literal:`, `:code:`, `:math:` - a
+`math_inline` node, its TeX with the backslashes as written -, `:sub:`,
 `:sup:`, `:title-reference:` - the default -, `:abbreviation:`, `:pep:`,
 `:rfc:`), inline targets (`` _`name` ``) and backslash escapes, under rST's
 rules for where markup may start and end. An unknown role stays as text.

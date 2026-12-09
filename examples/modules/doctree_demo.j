@@ -28,6 +28,7 @@ import "../../modules/pdf.j" as pdf;
  */
 func node(kind as string, text as string, children as list of doctree.Node) {
     def attrs as map of string to string init {};
+    def noMeta as doctree.Meta;
     return doctree.Node{
         kind: $kind,
         level: 0,
@@ -38,7 +39,10 @@ func node(kind as string, text as string, children as list of doctree.Node) {
         title: "",
         align: "",
         attrs: $attrs,
-        children: $children
+        children: $children,
+        line: 0,
+        col: 0,
+        meta: $noMeta
     };
 }
 

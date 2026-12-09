@@ -69,13 +69,15 @@ def const CODE_OPTIONS as list of string init [
 ];
 
 # A directive block read apart. `content` is dedented; `contentLine` is the
-# source line of content[0]; `next` the first line after the block.
+# source line of content[0], `contentCol` the source column (0-based) its
+# lines are dedented to; `next` the first line after the block.
 def struct Directive {
     name as string,
     arg as string,
     options as map of string to string,
     content as list of string,
     contentLine as int,
+    contentCol as int,
     line as int,
     next as int
 };
@@ -95,6 +97,7 @@ func readDirective(
     $d.name = strings.lower($m.groups[0]);
     $d.line = $base + $i;
     $d.next = $blk.next;
+    $d.contentCol = $blk.col;
     def first as string init strings.trim($lines[$i][$m.end..]);
     def rest as list of string init $blk.lines[1..];
     def k as int init 0;
@@ -159,7 +162,7 @@ func trimmedContent(content as list of string) {
 }
 
 func contentBlocks(d as Directive, depth as int) {
-    return parseBlocks($d.content, $d.contentLine, $depth + 1, false);
+    return parseBlocks($d.content, $d.contentLine, $d.contentCol, $depth + 1, false);
 }
 
 func opt(d as Directive, name as string) {
@@ -400,7 +403,8 @@ func quoteDirective(lines as list of string, i as int, d as Directive, depth as 
             $indented[] = "  " + $l;
         }
     }
-    def q as Step init blockQuote($indented, 0, $d.contentLine, $depth);
+    # The two spaces added in front of each line are not in the source.
+    def q as Step init blockQuote($indented, 0, $d.contentLine, $d.contentCol - 2, $depth);
     def node as doctree.Node init withChildren("quote", []);
     for (def x in $q.nodes) {
         if ($x.kind == "quote") {
@@ -518,8 +522,7 @@ func codeDirective(lines as list of string, i as int, d as Directive) {
 }
 
 # mathDirective makes each blank-line-separated block of its content (and its
-# argument, if any) a code block with class `math`; the TeX source is kept as
-# written for a client-side renderer.
+# argument, if any) a `math` node; the TeX source is kept as written.
 func mathDirective(lines as list of string, i as int, d as Directive) {
     def blocks as list of string init [];
     if ($d.arg != "") {
@@ -548,9 +551,8 @@ func mathDirective(lines as list of string, i as int, d as Directive) {
     }
     def out as list of doctree.Node init [];
     for (def b in $blocks) {
-        def node as doctree.Node init mk("code");
+        def node as doctree.Node init mk("math");
         $node.text = $b;
-        $node.attrs = {"class": "math"};
         def st as Step init finish($d, $node, []);
         for (def x in $st.nodes) {
             $out[] = $x;
@@ -770,9 +772,9 @@ func contentsDirective(lines as list of string, i as int, d as Directive, depth 
 }
 
 # contentsPass replaces each rst_contents placeholder in the top-level blocks
-# with a `topic` (class `contents`) holding a nested list of links to the
-# sections - all of them, or with `:local:` those inside the section the
-# directive sits in. Runs after promote, so heading levels and ids are final.
+# with a `toc`, or with `:local:` a `topic` (class `contents local`) holding a
+# nested list of links to the sections inside the section the directive sits
+# in. Runs after promote, so heading levels and ids are final.
 func contentsPass(kids as list of doctree.Node) { # lint-disable: L205
     def out as list of doctree.Node init [];
     for (def k in 0..len($kids)) {
@@ -788,11 +790,15 @@ func contentsPass(kids as list of doctree.Node) { # lint-disable: L205
         if (maps.has($kids[$k].attrs, "depth")) {
             $maxDepth = convert.toInt($kids[$k].attrs["depth"]);
         }
+        def local as bool init maps.has($kids[$k].attrs, "local");
+        if (not $local) {
+            $out[] = tocNode($kids[$k], $entries, $maxDepth);
+            continue;
+        }
         def topic as doctree.Node init withChildren(
             "topic",
             [tocBuild($entries, 0, 1, $maxDepth).node]);
         $topic.title = $kids[$k].title;
-        def local as bool init maps.has($kids[$k].attrs, "local");
         if ($topic.title == "" and not $local) {
             $topic.title = "Contents";
         }
@@ -806,6 +812,30 @@ func contentsPass(kids as list of doctree.Node) { # lint-disable: L205
         $out[] = $topic;
     }
     return $out;
+}
+
+# tocNode is a contents placeholder over the whole document as a doctree
+# `toc`, which the renderers fill: its title ("Contents" by default), its id
+# and class, and `:depth:` (levels counted from the first section's) as the
+# deepest heading level listed. The renderers list the document title too.
+func tocNode(p as doctree.Node, entries as list of TocEntry, maxDepth as int) {
+    def toc as doctree.Node init mk("toc");
+    $toc.title = $p.title;
+    if ($toc.title == "") {
+        $toc.title = "Contents";
+    }
+    for (def k in maps.keys($p.attrs)) {
+        if ($k != "depth" and $k != "local") {
+            $toc.attrs[$k] = $p.attrs[$k];
+        }
+    }
+    if ($maxDepth > 0) {
+        def last as int init $entries[0].level + $maxDepth - 1;
+        if ($last < 6) {
+            $toc.attrs["depth"] = "{$last}";
+        }
+    }
+    return $toc;
 }
 
 # tocEntries lists the section headings a contents placeholder at index at
@@ -1080,7 +1110,8 @@ func csvTableDirective(lines as list of string, i as int, d as Directive, depth 
             if ($c < len($r)) {
                 $text = $r[$c];
             }
-            $row.children[] = cellNode(strings.split($text, "\n"), $d.contentLine, $depth);
+            # A CSV cell's text has no source column.
+            $row.children[] = cellNode(strings.split($text, "\n"), $d.contentLine, -1, $depth);
         }
         $rows[] = $row;
     }

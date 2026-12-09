@@ -44,6 +44,11 @@ names `doctree.` itself (to type a tree or walk / render it).
 
 For PDF, render the tree: `doctree.renderPdf(myst.parse(src), doctree.pdfDefaults())`.
 
+Every block node's `line` and `col` give its place in the source, as in
+[markdown](markdown.md#source-positions): front matter, comments and `$$`
+blocks do not move them, a directive's node starts at its fence and the nodes
+of its body (and of an `eval-rst` body) where they sit.
+
 `Options` (the zero value is the default):
 
 | Field | Meaning |
@@ -68,11 +73,11 @@ plus:
 | `:::{name} argument` ... `:::` | The same, in a colon fence (nest with more colons outside: `::::{note}` around `:::{tip}`). |
 | ``{name}`content` `` | A role. |
 | `(label)=` | A target: the next block (a heading, a paragraph, a figure, ...) gets the id `label`. |
-| ``{ref}`label` ``, ``{ref}`text <label>` `` | A link to a target, showing the target's title (a heading's text, a figure's caption, a table's title) unless text is given. `{numref}` and `{eq}` work alike (`{eq}` shows `(label)`); `[text](#label)` works too. |
+| ``{ref}`label` ``, ``{ref}`text <label>` `` | A [`ref`](doctree.md#more-kinds) to a target, showing the target's title (a heading's text, a figure's caption, a table's title, else the label) unless text is given. `{numref}` and `{eq}` are `link`s that work alike (`{eq}` shows `(label)`); `[text](#label)` works too. |
 | ``{doc}`path` `` | A link to another document, as written. |
 | `% comment` | A comment line, dropped. |
 | `+++` | A block break: a thematic break. |
-| `---` ... `---` at the top | Front matter, kept out of the document (see `frontMatter`). |
+| `---` ... `---` at the top | Front matter, kept out of the document (see `frontMatter`); its `title`, `subtitle`, `author` / `authors`, `date`, `lang` / `language`, `keywords` and other scalar keys fill the root's [`meta`](doctree.md#document-metadata). A list or map value under another key stays only in `frontMatter`'s YAML; a known key of the wrong shape is an error diagnostic on line 1. |
 | `$x^2$`, `$$ ... $$ (label)` | Dollar math: inline math and a math block (label optional). |
 
 Inline `$...$` follows the dollarmath rules, so prices stay text: an opening
@@ -86,7 +91,7 @@ followed by a digit (`$5 and $10` is not math).
 | `note`, `tip`, `hint`, `important`, `warning`, `caution`, `attention`, `danger`, `error`, `seealso` | an `admonition` (a first-line argument starts the content) |
 | `admonition` `Title` | an admonition with that title (class `admonition-<slug>`) |
 | `code`, `code-block`, `sourcecode`, `code-cell` `[lang]` | a `code` block; Sphinx's options (`linenos`, `emphasize-lines`, `caption`, ...) are accepted and ignored |
-| `math` | each blank-line-separated block a `code` block with class `math`; `:label:` makes it a target for `{eq}` |
+| `math` | each blank-line-separated block a [`math`](doctree.md#more-kinds) node; `:label:` makes it a target for `{eq}` |
 | `image` `uri` | a paragraph holding the image (`alt`, `width`, `height`, `scale`, `align`, `target`); `width`, `height`, `scale` and `align` are checked as in [rst](rst.md#supported-restructuredtext) (`align`: left, center or right), and an invalid value keeps the directive as code and is reported |
 | `figure` `uri` | a `figure`: the image, the first paragraph as `caption`, the rest as `legend` (the image options, `figclass`, `figwidth`) |
 | `topic` / `sidebar` `Title` | a `topic` |
@@ -97,7 +102,7 @@ followed by a digit (`$5 and $10` is not math).
 | `list-table` `[Caption]` | a table from a two-level bullet list (`header-rows`) |
 | `csv-table` `[Caption]` | a table from inline CSV (`header`, `header-rows`, `delim`) |
 | `raw` `html` | an `html_block`, escaped unless `allowRawHtml`; other formats are dropped |
-| `contents` / `toc` `[Title]` | a table of contents of the headings (`depth`, `local`); top level only |
+| `contents` / `toc` `[Title]` | a [`toc`](doctree.md#more-kinds) of the whole document, titled "Contents" by default, `depth` counted from the first heading's level; with `local`, a `topic` of links to the current section's subsections. Top level only |
 | `eval-rst` | its content read as reStructuredText by [`rst`](rst.md); rST's problems are reported at their lines |
 
 Every directive takes `:class:` and `:name:` (a target, as `(label)=`). An
@@ -112,7 +117,8 @@ literal block of their source and reported.
 | `emphasis`, `strong` | emphasis / strong |
 | `sub` / `subscript`, `sup` / `superscript` | sub / superscript |
 | `literal`, `code`, `samp`, `file`, `command` | a code span |
-| `kbd`, `math` | a code span with class `kbd` / `math` |
+| `kbd` | a code span with class `kbd` |
+| `math` | a `math_inline` node (as `$...$`) |
 | `abbr` | `` `CSS (Cascading Style Sheets)` `` -> `<abbr title>` |
 | `guilabel`, `menuselection` | a `span` with that class |
 | `pep`, `rfc` | a link to the PEP / RFC, checked as rST's `:pep:` / `:rfc:` (`rst.roleLink`); an invalid number is an error and the role stays as text |

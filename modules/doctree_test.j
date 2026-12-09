@@ -1384,10 +1384,19 @@ func testJsonReadsEveryVersion() {
     testing.assertEqual(formatVersion($doc), 1);
     def v2 as json.Value init json.set($v1, "/doctree", 2);
     testing.assertTrue(fromJson($v1) == $doc);
-    testing.assertTrue(fromJson($v2) == $doc);
+    # The footnote's level (rst's source line in 0.29.0) reads as version 1
+    # only (M31.4); without it, the tree reads the same as version 2.
+    testing.assertContains(
+        jsonError(json.encode($v2)),
+        "/root/children/12: only a heading has a level, got 12");
+    def plain as Node init $doc;
+    $plain.children[12].level = 0;
+    testing.assertTrue(fromJson(json.set(toJson($plain), "/doctree", 2)) == $plain);
     # Nothing is version 2 only yet: M31.2-M31.4 enter their kinds and members.
-    testing.assertEqual(len(KIND_SINCE), 0);
-    testing.assertEqual(len(MEMBER_SINCE), 0);
+    testing.assertEqual(
+        KIND_SINCE,
+        {"math": 2, "math_inline": 2, "underline": 2, "toc": 2, "ref": 2});
+    testing.assertEqual(MEMBER_SINCE, {"line": 2, "col": 2, "meta": 2});
     testing.assertEqual(len(ATTR_SINCE), 0);
 }
 
@@ -1924,7 +1933,7 @@ func htmlHeadingZero() {
 func htmlHeadingSeven() {
     renderHtml(
         tDoc([tHeading(7, "x")]),
-        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: ""});
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "", standalone: false});
 }
 func pdfHeadingZero() {
     def o as PdfOptions init pdfDefaults();
@@ -2083,6 +2092,7 @@ def const LT_ATTRS as map of string to string init {
     "label": "7",
     "backref": "r1",
     "align": "center",
+    "depth": "1",
     "zz": "1"
 };
 
@@ -2106,7 +2116,9 @@ def const LT_HOLDERS as list of string init [
     "link",
     "span",
     "cite",
-    "abbr"
+    "abbr",
+    "underline",
+    "ref"
 ];
 
 # ltCaps is the table of a target; XHTML is checked against HTML's.
@@ -2123,18 +2135,27 @@ func ltCaps(target as string) as Caps {
 func ltRender(target as string, doc as Node) as string {
     match ($target) {
         when "html" {
-            return renderHtml($doc, HtmlOptions{allowRawHtml: true, xhtml: false, onLoss: ""});
+            return renderHtml(
+                $doc,
+                HtmlOptions{allowRawHtml: true, xhtml: false, onLoss: "", standalone: true});
         }
         when "xhtml" {
-            return renderHtml($doc, HtmlOptions{allowRawHtml: true, xhtml: true, onLoss: ""});
+            return renderHtml(
+                $doc,
+                HtmlOptions{allowRawHtml: true, xhtml: true, onLoss: "", standalone: true});
         }
         when "ansi" { return render("ansi", $doc); }
         else {
             def o as PdfOptions init pdfDefaults();
             $o.images = {LT_URL: pdf.loadImage("Pic", mdImgFixture())};
             def parts as list of string init [];
-            for (def p in layoutPdf($doc, $o).doc.pages) {
+            def laid as pdf.Document init layoutPdf($doc, $o).doc;
+            for (def p in $laid.pages) {
                 $parts[] = $p.content;
+            }
+            # The Info dictionary, where a document's metadata goes.
+            for (def k in lists.sort(maps.keys($laid.info))) {
+                $parts[] = $k + "=" + $laid.info[$k];
             }
             return strings.join($parts, "\n%%page%%\n");
         }
@@ -2169,7 +2190,13 @@ func ltBase(kind as string) as Node {
             $h.level = 1;
             return $h;
         }
-        when "code", "text", "codespan" { return ltLeaf($kind, "x"); }
+        when "code", "text", "codespan", "math", "math_inline" { return ltLeaf($kind, "x"); }
+        when "toc" { return nodeOf("toc"); }
+        when "ref" {
+            def r as Node init ltNode("ref", [tText("x")]);
+            $r.url = "#t";
+            return $r;
+        }
         when "html_block", "html_inline" { return ltLeaf($kind, "<i>x</i>"); }
         when "footnote_ref", "citation_ref" { return ltLeaf($kind, "1"); }
         when "image" { return ltImage(); }
@@ -2199,6 +2226,26 @@ func ltBase(kind as string) as Node {
         when "figure" { return ltNode("figure", [ltImage()]); }
         else { return ltNode($kind, [tText("x")]); }
     }
+}
+
+# ltHeads are the headings a `toc` lists and a `ref` points at (`#t`): the
+# second one deeper, so a toc's depth shows.
+func ltHeads() as list of Node {
+    def t as Node init tHeading(1, "T");
+    $t.attrs = {"id": "t"};
+    def u as Node init tHeading(2, "U");
+    $u.attrs = {"id": "u"};
+    return [$t, $u];
+}
+
+# ltTargeted is `doc` with ltHeads in front.
+func ltTargeted(doc as Node) as Node {
+    def kids as list of Node init ltHeads();
+    for (def c in $doc.children) {
+        $kids[] = $c;
+    }
+    $doc.children = $kids;
+    return $doc;
 }
 
 # ltInline wraps inline nodes in the run the samples put them in.
@@ -2240,6 +2287,8 @@ func ltPlace(kind as string, n as Node) as Node {
         }
         when "line" { return tDoc([ltNode("line_block", [$n, ltNode("line", [tText("l2")])])]); }
         when "caption", "legend" { return tDoc([ltNode("figure", [ltImage(), $n])]); }
+        when "toc" { return ltTargeted(tDoc([$n])); }
+        when "ref" { return ltTargeted(tDoc([ltNode("paragraph", ltInline([$n]))])); }
     }
     if (KIND_CLASS[$kind] == "inline") {
         return tDoc([ltNode("paragraph", ltInline([$n]))]);
@@ -2265,6 +2314,9 @@ func ltWithout(kind as string) as Node {
         when "legend" { return tDoc([ltNode("figure", [ltImage(), tPara("x")])]); }
         when "image" { return tDoc([tPara("alt")]); }
         when "line_break", "text" { return tDoc([ltNode("paragraph", ltInline([]))]); }
+        when "math" { return tDoc([tPara("x")]); }
+        when "toc" { return ltTargeted(tDoc([])); }
+        when "ref" { return ltTargeted(tDoc([ltNode("paragraph", ltInline($base.children))])); }
     }
     return tDoc([ltNode("paragraph", ltInline(ltPlain($base)))]);
 }
@@ -2273,6 +2325,12 @@ func ltWithout(kind as string) as Node {
 func ltEmpty(kind as string) as Node {
     if ($kind == "caption" or $kind == "legend") {
         return tDoc([ltNode("figure", [ltImage()])]);
+    }
+    if ($kind == "toc") {
+        return ltTargeted(tDoc([]));
+    }
+    if ($kind == "ref") {
+        return ltTargeted(tDoc([ltNode("paragraph", ltInline([]))]));
     }
     if (KIND_CLASS[$kind] == "inline" and $kind != "image") {
         return tDoc([ltNode("paragraph", ltInline([]))]);
@@ -2309,9 +2367,22 @@ func ltWithField(n as Node, field as string) as Node {
         when "text" { $n.text = "zq"; }
         when "lang" { $n.lang = "warning"; }
         when "ordered" { $n.ordered = true; }
-        when "url" { $n.url = LT_URL; }
+        when "url" {
+            # A ref points at an id: one that is not in the tree.
+            $n.url = LT_URL;
+            if ($n.kind == "ref") {
+                $n.url = "#zq";
+            }
+        }
         when "title" { $n.title = "Tq"; }
-        else { $n.align = "right"; }
+        when "align" { $n.align = "right"; }
+        when "meta/title" { $n.meta.title = "Mt"; }
+        when "meta/subtitle" { $n.meta.subtitle = "Ms"; }
+        when "meta/authors" { $n.meta.authors = ["Ma"]; }
+        when "meta/date" { $n.meta.date = "2026-12-09"; }
+        when "meta/lang" { $n.meta.lang = "de"; }
+        when "meta/keywords" { $n.meta.keywords = ["mk"]; }
+        else { $n.meta.extra = {"mx": "1"}; }
     }
     return $n;
 }
@@ -2466,6 +2537,11 @@ func ltCheckInner(target as string) as list of string {
             $without.children = ltInline(ltPlain($inner));
             def withDoc as Node init ltPlace($holder, $with);
             def withoutDoc as Node init ltPlace($holder, $without);
+            if ($kind == "ref" and $holder != "ref") {
+                # The ref's target (a ref holder brings its own).
+                $withDoc = ltTargeted($withDoc);
+                $withoutDoc = ltTargeted($withoutDoc);
+            }
             def lost as int init ltLost($withDoc, $caps, $kind, "kind") -
                 ltLost($withoutDoc, $caps, $kind, "kind");
             def v as string init ltVerdict(
@@ -2671,7 +2747,9 @@ func lossesOf(doc as Node) {
 }
 
 func htmlOnLoss(doc as Node, mode as string) {
-    renderHtml($doc, HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: $mode});
+    renderHtml(
+        $doc,
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: $mode, standalone: false});
 }
 
 func pdfOnLoss(doc as Node, mode as string) {
@@ -2686,10 +2764,12 @@ func testRenderHtmlOnLoss() {
     def doc as Node init tDoc([tPara("a"), pageBreak(), pageBreak()]);
     def dropped as string init renderHtml(
         $doc,
-        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: ""});
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "", standalone: false});
     testing.assertEqual($dropped, "<p>a</p>");
     testing.assertEqual(
-        renderHtml($doc, HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "drop"}),
+        renderHtml(
+            $doc,
+            HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "drop", standalone: false}),
         $dropped);
     testing.assertThrowsArgs("htmlOnLoss", [$doc, "refuse"], "doctree");
     def msg as string init "";
@@ -2704,7 +2784,7 @@ func testRenderHtmlOnLoss() {
     testing.assertEqual(
         renderHtml(
             tDoc([tPara("a")]),
-            HtmlOptions{allowRawHtml: false, xhtml: true, onLoss: "refuse"}),
+            HtmlOptions{allowRawHtml: false, xhtml: true, onLoss: "refuse", standalone: false}),
         "<p>a</p>");
     testing.assertThrowsArgs("htmlOnLoss", [tDoc([tPara("a")]), "Refuse"], "doctree");
     testing.assertThrowsArgs("htmlOnLoss", [tDoc([tPara("a")]), "warn"], "doctree");
@@ -2748,4 +2828,582 @@ func testRenderPdfOnLoss() {
         renderPdf(tDoc([tPara("a")]), $o),
         renderPdf(tDoc([tPara("a")]), pdfDefaults())));
     testing.assertThrowsArgs("pdfOnLoss", [tDoc([tPara("a")]), "keep"], "doctree");
+}
+
+# --- source positions (M31.4) ---
+
+# ptPara is a paragraph read at `line`:`col`.
+func ptPara(s as string, line as int, col as int) as Node {
+    def p as Node init tPara($s);
+    $p.line = $line;
+    $p.col = $col;
+    return $p;
+}
+
+# Positions are JSON members of version 2: a tree that sets them writes
+# version 2 and reads back equal; a version 1 document may not hold them.
+func testPositionsInTheJsonForm() {
+    def doc as Node init tDoc([ptPara("a", 3, 5)]);
+    def v as json.Value init toJson($doc);
+    testing.assertEqual(
+        json.encode($v),
+        '{"doctree":2,"root":{"kind":"document","children":[{"kind":"paragraph","line":3,' +
+            '"col":5,"children":[{"kind":"text","text":"a"}]}]}}');
+    testing.assertTrue(fromJson($v) == $doc);
+    testing.assertEqual(json.asInt(toJson(tDoc([tPara("a")])), "/doctree"), 1);
+    testing.assertContains(
+        jsonError(wrap('{"kind":"paragraph","line":3}')),
+        "/root: member \"line\" needs format version 2, the document is version 1");
+    testing.assertContains(
+        jsonError('{"doctree":2,"root":{"kind":"paragraph","col":"3"}}'),
+        "/root/col: must be int, got string");
+    testing.assertContains(
+        jsonError('{"doctree":2,"root":{"kind":"paragraph","line":-1}}'),
+        "/root: line and col must not be negative, got -1:0");
+}
+
+# A level outside a heading is refused from version 2 on; version 1, which
+# rst wrote its source lines into, still reads it.
+func testLevelOnlyOnHeadingsFromVersion2() {
+    testing.assertEqual(jsonError(wrap('{"kind":"footnote","level":12}')), "");
+    testing.assertContains(
+        jsonError('{"doctree":2,"root":{"kind":"footnote","level":12}}'),
+        "/root: only a heading has a level, got 12");
+    # toJson checks by the version it writes: positions make it version 2.
+    def fn as Node init tNode("footnote", [ptPara("a", 1, 1)]);
+    $fn.level = 4;
+    testing.assertThrowsArgs("toJsonOf", [$fn], "doctree");
+    $fn.children[0].line = 0;
+    $fn.children[0].col = 0;
+    testing.assertEqual(json.asInt(toJson($fn), "/doctree"), 1);
+}
+
+func toJsonOf(n as Node) {
+    toJson($n);
+}
+
+# Positions are not content: normalize clears them, losses never reports them.
+func testPositionsAreNotContent() {
+    def a as Node init tDoc([ptPara("x", 1, 1), ptPara("y", 3, 1)]);
+    $a.line = 1;
+    $a.col = 1;
+    $a.children[0].children[0].line = 1;
+    $a.children[0].children[0].col = 1;
+    def b as Node init tDoc([tPara("x"), tPara("y")]);
+    testing.assertFalse($a == $b);
+    testing.assertTrue(normalize($a) == $b);
+    testing.assertTrue(normalize(normalize($a)) == normalize($a));
+    for (def caps in [HTML_CAPS, ANSI_CAPS, PDF_CAPS]) {
+        testing.assertEqual(losses($a, $caps), losses($b, $caps));
+    }
+    # transform keeps them.
+    testing.assertTrue(transform($a, keepNode) == $a);
+}
+
+# The JSON value count and nesting toJson checks count the positions.
+func testJsonCostCountsPositions() {
+    def doc as Node init tDoc([ptPara("a", 1, 1), ptPara("b", 3, 2)]);
+    def o as json.DecodeOptions;
+    $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
+    testing.assertEqual(json.typeOf(json.decodeWith(json.encode(toJson($doc)), $o)), "map");
+    $o.maxNodes = $o.maxNodes - 1;
+    testing.assertThrowsArgs("decodeWithOpts", [json.encode(toJson($doc)), $o], "limit");
+}
+
+func decodeWithOpts(s as string, o as json.DecodeOptions) {
+    json.decodeWith($s, $o);
+}
+
+# --- metadata (M31.2) ---
+
+# mtFull is metadata with every field set, text that needs escaping included.
+func mtFull() as Meta {
+    def m as Meta;
+    $m.title = "A <b> & \"c\"";
+    $m.subtitle = "Sub";
+    $m.authors = ["Ada", "Bob"];
+    $m.date = "2026-12-09";
+    $m.lang = "de";
+    $m.keywords = ["x", "y"];
+    $m.extra = {"version": "2", "draft": "true"};
+    return $m;
+}
+
+func mtDoc(m as Meta) as Node {
+    def d as Node init tDoc([tPara("a")]);
+    $d.meta = $m;
+    return $d;
+}
+
+# Metadata is a version 2 member of the root: zero fields left out, `extra`'s
+# keys sorted, read back equal.
+func testMetaInTheJsonForm() {
+    def doc as Node init mtDoc(mtFull());
+    def v as json.Value init toJson($doc);
+    testing.assertEqual(json.asInt($v, "/doctree"), 2);
+    testing.assertEqual(
+        json.encode(json.get($v, "/root/meta")),
+        '{"title":"A ' + "\\u003cb\\u003e \\u0026 " +
+            '\"c\"","subtitle":"Sub","authors":["Ada","Bob"],' +
+            '"date":"2026-12-09","lang":"de","keywords":["x","y"],' +
+            '"extra":{"draft":"true","version":"2"}}');
+    testing.assertTrue(fromJson($v) == $doc);
+    def t as Meta;
+    $t.title = "T";
+    testing.assertEqual(
+        json.encode(toJson(mtDoc($t))),
+        '{"doctree":2,"root":{"kind":"document","meta":{"title":"T"},' +
+            '"children":[{"kind":"paragraph","children":[{"kind":"text","text":"a"}]}]}}');
+    # An empty meta object is the zero value.
+    testing.assertTrue(
+        fromJson(json.decode('{"doctree":2,"root":{"kind":"document","meta":{}}}')) ==
+            tDoc([]));
+}
+
+# meta is read strictly, and only a document root holds it.
+func testMetaIsChecked() {
+    def cases as list of list of string init [
+        [
+            wrap('{"kind":"document","meta":{"title":"T"}}'),
+            "/root: member \"meta\" needs format version 2"
+        ],
+        ['{"doctree":2,"root":{"kind":"document","meta":[]}}', "/root/meta: must be map, got list"],
+        [
+            '{"doctree":2,"root":{"kind":"document","meta":{"author":"A"}}}',
+            "/root/meta: unknown member \"author\""
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"document","meta":{"title":1}}}',
+            "/root/meta/title: must be string, got int"
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"document","meta":{"authors":"A"}}}',
+            "/root/meta/authors: must be list, got string"
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"document","meta":{"keywords":["a",2]}}}',
+            "/root/meta/keywords/1: must be string, got int"
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"document","meta":{"extra":{"k":true}}}}',
+            "/root/meta/extra/k: an attribute must be a string, got bool"
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"document","meta":{"extra":{"":"v"}}}}',
+            "/root/meta/extra: a key must not be empty"
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"paragraph","meta":{"title":"T"}}}',
+            "/root: only a document has meta"
+        ],
+        [
+            '{"doctree":2,"root":{"kind":"document","children":[{"kind":"quote","meta":{"lang":"en"}}]}}',
+            "/root/children/0: only a document has meta"
+        ]
+    ];
+    for (def c in $cases) {
+        testing.assertContains(jsonError($c[0]), $c[1]);
+    }
+    def p as Node init tPara("a");
+    $p.meta.title = "T";
+    testing.assertThrowsArgs("toJsonOf", [tDoc([$p])], "doctree");
+}
+
+# Metadata adds to the JSON value count and nests its lists a level deeper.
+func testJsonCostCountsMeta() {
+    def doc as Node init mtDoc(mtFull());
+    def o as json.DecodeOptions;
+    $o.maxNodes = 2 + jsonCost($doc, 1, 1000);
+    testing.assertEqual(json.typeOf(json.decodeWith(json.encode(toJson($doc)), $o)), "map");
+    $o.maxNodes = $o.maxNodes - 1;
+    testing.assertThrowsArgs("decodeWithOpts", [json.encode(toJson($doc)), $o], "limit");
+    # A document with no children: its object is at level 2, the meta object
+    # at 3, the authors list at 4.
+    def bare as Node init tDoc([]);
+    $bare.meta.authors = ["A"];
+    testing.assertEqual(jsonCost($bare, 1, 4) > 0, true);
+    testing.assertThrowsArgs("jsonCostOf", [$bare, 3], "limit");
+}
+
+func jsonCostOf(n as Node, levels as int) {
+    jsonCost($n, 1, $levels);
+}
+
+func mtHtml(doc as Node, xhtml as bool, standalone as bool) as string {
+    return renderHtml(
+        $doc,
+        HtmlOptions{allowRawHtml: false, xhtml: $xhtml, onLoss: "", standalone: $standalone});
+}
+
+# A standalone page carries the metadata in its head, escaped; a fragment is
+# what it always was.
+func testStandaloneHtmlPage() {
+    def doc as Node init mtDoc(mtFull());
+    testing.assertEqual(mtHtml($doc, false, false), "<p>a</p>");
+    testing.assertEqual(
+        mtHtml($doc, false, true),
+        "<!DOCTYPE html>\n<html lang=\"de\">\n<head><meta charset=\"utf-8\">" +
+            "<title>A &lt;b&gt; &amp; \"c\"</title><meta name=\"author\" content=\"Ada\">" +
+            "<meta name=\"author\" content=\"Bob\"><meta name=\"description\" content=\"Sub\">" +
+            "<meta name=\"dcterms.date\" content=\"2026-12-09\">" +
+            "<meta name=\"keywords\" content=\"x, y\"></head>\n<body>\n<p>a</p>\n</body>\n</html>\n");
+    testing.assertEqual(
+        mtHtml($doc, true, true),
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n" +
+            "<html xmlns=\"http://www.w3.org/1999/xhtml\" lang=\"de\" xml:lang=\"de\">\n" +
+            "<head><meta charset=\"utf-8\" /><title>A &lt;b&gt; &amp; \"c\"</title>" +
+            "<meta name=\"author\" content=\"Ada\" /><meta name=\"author\" content=\"Bob\" />" +
+            "<meta name=\"description\" content=\"Sub\" />" +
+            "<meta name=\"dcterms.date\" content=\"2026-12-09\" />" +
+            "<meta name=\"keywords\" content=\"x, y\" /></head>\n<body>\n<p>a</p>\n</body>\n</html>\n");
+    # Without metadata: no lang, an empty title.
+    testing.assertEqual(
+        mtHtml(tDoc([tPara("a")]), false, true),
+        "<!DOCTYPE html>\n<html>\n<head><meta charset=\"utf-8\"><title></title></head>\n" +
+            "<body>\n<p>a</p>\n</body>\n</html>\n");
+    def m as Meta;
+    $m.authors = ["\"><script>x()</script>"];
+    testing.assertContains(
+        mtHtml(mtDoc($m), false, true),
+        "<meta name=\"author\" content=\"&quot;&gt;&lt;script&gt;x()&lt;/script&gt;\">");
+}
+
+func mtHtmlRefuse(doc as Node, standalone as bool) {
+    renderHtml(
+        $doc,
+        HtmlOptions{allowRawHtml: false, xhtml: false, onLoss: "refuse", standalone: $standalone});
+}
+
+# A fragment writes no metadata, so onLoss "refuse" refuses it there; a page
+# loses only `extra`.
+func testHtmlMetaLosses() {
+    def m as Meta;
+    $m.title = "T";
+    testing.assertThrowsArgs("mtHtmlRefuse", [mtDoc($m), false], "doctree");
+    mtHtmlRefuse(mtDoc($m), true);
+    testing.assertEqual(
+        losses(mtDoc(mtFull()), HTML_CAPS),
+        [Loss{pointer: "/root", kind: "document", what: "meta/extra"}]);
+    testing.assertEqual(
+        losses(mtDoc(mtFull()), PDF_CAPS),
+        [
+            Loss{pointer: "/root", kind: "document", what: "meta/date"},
+            Loss{pointer: "/root", kind: "document", what: "meta/lang"},
+            Loss{pointer: "/root", kind: "document", what: "meta/extra"}
+        ]);
+    testing.assertEqual(len(losses(mtDoc(mtFull()), ANSI_CAPS)), 7);
+}
+
+# layoutPdf fills the Info dictionary from the metadata where the options
+# leave a field empty; a field the options set wins.
+func testPdfInfoFromMeta() {
+    def info as map of string to string init layoutPdf(mtDoc(mtFull()), pdfDefaults()).doc.info;
+    testing.assertEqual($info["Title"], "A <b> & \"c\"");
+    testing.assertEqual($info["Author"], "Ada, Bob");
+    testing.assertEqual($info["Subject"], "Sub");
+    testing.assertEqual($info["Keywords"], "x, y");
+    def o as PdfOptions init pdfDefaults();
+    $o.title = "Mine";
+    $o.keywords = "k";
+    $info = layoutPdf(mtDoc(mtFull()), $o).doc.info;
+    testing.assertEqual($info["Title"], "Mine");
+    testing.assertEqual($info["Keywords"], "k");
+    testing.assertEqual($info["Author"], "Ada, Bob");
+    testing.assertFalse(maps.has(layoutPdf(tDoc([tPara("a")]), pdfDefaults()).doc.info, "Title"));
+}
+
+# --- maths and underline (M31.3) ---
+
+func tMath(kind as string, tex as string) as Node {
+    def n as Node init nodeOf($kind);
+    $n.text = $tex;
+    return $n;
+}
+
+# pdfText is every page's content stream of a tree laid out with the defaults.
+func pdfText(doc as Node) as string {
+    def parts as list of string init [];
+    for (def p in layoutPdf($doc, pdfDefaults()).doc.pages) {
+        $parts[] = $p.content;
+    }
+    return strings.join($parts, "\n");
+}
+
+# HTML writes the TeX source escaped, between the delimiters a client-side
+# renderer looks for, with the node's own id and class.
+func testMathHtmlEscapesTex() {
+    def block as Node init tMath("math", 'a<b & \frac{1}{2}');
+    $block.attrs = {"id": "eq1", "class": "big"};
+    def doc as Node init tDoc([
+        $block,
+        tNode("paragraph", [tText("so "), tMath("math_inline", "x<y"), tText(".")])
+    ]);
+    testing.assertEqual(
+        render("html", $doc),
+        "<div id=\"eq1\" class=\"math big\">\\[a&lt;b &amp; \\frac\{1\}\{2\}\\]</div>" +
+            "<p>so <span class=\"math\">\\(x&lt;y\\)</span>.</p>");
+    testing.assertContains(render("xhtml", $doc), "<span class=\"math\">\\(x&lt;y\\)</span>");
+}
+
+func testUnderlineHtmlAndAnsi() {
+    def u as Node init tNode("underline", [tText("u")]);
+    def doc as Node init tDoc([tNode("paragraph", [tText("a "), $u, tText(" b")])]);
+    testing.assertEqual(render("html", $doc), "<p>a <u>u</u> b</p>");
+    testing.assertEqual(plainAnsi($doc), "a u b");
+}
+
+# ANSI and PDF write the source in the code face: the terminal's code colour
+# and indent, the PDF's mono font.
+func testMathAnsiAndPdfUseTheCodeFace() {
+    def doc as Node init tDoc([
+        tMath("math", "x^2"),
+        tNode("paragraph", [tText("so "), tMath("math_inline", "y_1")])
+    ]);
+    testing.assertEqual(plainAnsi($doc), "    x^2\n\nso y_1");
+    def asCode as Node init tDoc([
+        tCode("x^2"),
+        tNode("paragraph", [tText("so "), ltLeaf("codespan", "y_1")])
+    ]);
+    testing.assertEqual(pdfText($doc), pdfText($asCode));
+    testing.assertEqual(len(losses($doc, PDF_CAPS)), 0);
+    testing.assertEqual(len(losses($doc, ANSI_CAPS)), 0);
+}
+
+# PDF has no underline: the text is set plainly and the kind is a loss.
+func testPdfUnwrapsUnderline() {
+    def doc as Node init tDoc([tNode("paragraph", [tNode("underline", [tText("u")])])]);
+    testing.assertEqual(pdfText($doc), pdfText(tDoc([tPara("u")])));
+    testing.assertEqual(
+        losses($doc, PDF_CAPS),
+        [Loss{pointer: "/root/children/0/children/0", kind: "underline", what: "kind"}]);
+    testing.assertEqual(len(losses($doc, HTML_CAPS)), 0);
+}
+
+func testTextOfMath() {
+    def doc as Node init tDoc([
+        tMath("math", "e=mc^2"),
+        tNode(
+            "paragraph",
+            [tText("a "), tMath("math_inline", "x"), tNode("underline", [tText("!")])])
+    ]);
+    testing.assertEqual(textOf($doc), "e=mc^2\na x!");
+}
+
+# A tree with a maths or underline node is version 2; version 1 refuses them.
+func testMathJsonIsVersion2() {
+    def doc as Node init tDoc([
+        tMath("math", "x"),
+        tNode("paragraph", [tMath("math_inline", "y"), tNode("underline", [tText("z")])])
+    ]);
+    def v as json.Value init toJson($doc);
+    testing.assertEqual(json.asInt($v, "/doctree"), 2);
+    testing.assertTrue(fromJson($v) == $doc);
+    testing.assertEqual(json.asInt(toJson(tDoc([tPara("x")])), "/doctree"), 1);
+    testing.assertEqual(
+        jsonError(wrap('{"kind":"document","children":[{"kind":"math","text":"x"}]}')),
+        "doctree: doctree JSON: /root/children/0: kind \"math\" needs format version 2, " +
+            "the document is version 1");
+    testing.assertContains(
+        jsonError(
+            '{"doctree":2,"root":{"kind":"document","children":[{"kind":"paragraph",' +
+                '"children":[{"kind":"math_inline","children":[{"kind":"text","text":"x"}]}]}]}}'),
+        "a \"math_inline\" node cannot hold a \"text\"");
+}
+
+# --- toc and ref (M31.25) ---
+
+func tIdHeading(level as int, s as string, id as string) as Node {
+    def h as Node init tHeading($level, $s);
+    if ($id != "") {
+        $h.attrs = {"id": $id};
+    }
+    return $h;
+}
+
+func tToc(title as string, depth as string) as Node {
+    def t as Node init nodeOf("toc");
+    $t.title = $title;
+    if ($depth != "") {
+        $t.attrs = {"depth": $depth};
+    }
+    return $t;
+}
+
+func tRef(url as string, kids as list of Node) as Node {
+    def r as Node init tNode("ref", $kids);
+    $r.url = $url;
+    return $r;
+}
+
+# A document with a contents list (down to level 2) before its headings; D
+# has no id, E is too deep.
+func tocDoc() as Node {
+    return tDoc([
+        tToc("Contents", "2"),
+        tIdHeading(1, "A *x*", "a"),
+        tIdHeading(2, "B", "b"),
+        tIdHeading(3, "E", "e"),
+        tIdHeading(2, "D", ""),
+        tIdHeading(1, "F", "f")
+    ]);
+}
+
+# HTML lists the headings of the whole document down to the depth as nested
+# links; a heading without an id is listed without one.
+func testTocHtml() {
+    testing.assertEqual(
+        render("html", tDoc([tocDoc().children[0]])),
+        "<nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Contents</p></nav>");
+    testing.assertContains(
+        render("html", tocDoc()),
+        "<nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Contents</p>" +
+            "<ul><li><a href=\"#a\">A *x*</a><ul><li><a href=\"#b\">B</a></li>" +
+            "<li>D</li></ul></li>" +
+            "<li><a href=\"#f\">F</a></li></ul></nav><h1 id=\"a\">");
+    # Without a depth every level is listed; a level skipped still nests.
+    def deep as Node init tocDoc();
+    $deep.children[0] = tToc("", "");
+    testing.assertContains(
+        render("html", $deep),
+        "<li><a href=\"#b\">B</a><ul><li><a href=\"#e\">E</a>");
+    def skip as Node init tDoc([
+        tToc("", ""),
+        tIdHeading(1, "A", "a"),
+        tIdHeading(3, "C", "c"),
+        tIdHeading(2, "B", "b")
+    ]);
+    testing.assertContains(
+        render("html", $skip),
+        "<nav class=\"toc\" role=\"doc-toc\"><ul><li><a href=\"#a\">A</a><ul>" +
+            "<li><a href=\"#c\">C</a></li><li><a href=\"#b\">B</a></li></ul></li></ul></nav>");
+}
+
+# A heading of class `title` (rst's document title) is a ref target but no
+# contents entry, as in docutils.
+func testTocSkipsDocumentTitle() {
+    def title as Node init tIdHeading(1, "Doc", "doc");
+    $title.attrs["class"] = "big title";
+    def doc as Node init tDoc([
+        $title,
+        tToc("", ""),
+        tIdHeading(2, "A", "a"),
+        tNode("paragraph", [tRef("#doc", [])])
+    ]);
+    def html as string init render("html", $doc);
+    testing.assertContains(
+        $html,
+        "<nav class=\"toc\" role=\"doc-toc\"><ul><li><a href=\"#a\">A</a></li></ul></nav>");
+    testing.assertContains($html, "<a href=\"#doc\">Doc</a>");
+    # "subtitle" or "titled" is not the title class.
+    $doc.children[0].attrs["class"] = "subtitle";
+    testing.assertContains(render("html", $doc), "<li><a href=\"#doc\">Doc</a>");
+}
+
+# ANSI writes the titles indented by level, PDF the list without links.
+func testTocAnsiAndPdf() {
+    testing.assertEqual(
+        strings.split(plainAnsi(tocDoc()), "\n\n")[0],
+        "Contents\nA *x*\n  B\n  D\nF");
+    def got as string init pdfText(tocDoc());
+    testing.assertContains($got, "/Helvetica-Bold 11 Tf\n54 727 Td\n(Contents) Tj");
+    testing.assertEqual(strings.count($got, "(D) Tj"), 2);
+    testing.assertEqual(strings.count($got, "(E) Tj"), 1);
+    # B nests under A, a level deeper.
+    testing.assertContains($got, "72 712 Td\n(A) Tj");
+    testing.assertContains($got, "90 697 Td\n(B) Tj");
+    testing.assertEqual(ltLost(tocDoc(), PDF_CAPS, "toc", "kind"), 0);
+}
+
+# A ref without children shows its target's text: a heading's title, a
+# figure's caption, a table's title, else its #id; with children it links
+# them. A target not in the tree is plain #id text.
+func testRefHtml() {
+    def fig as Node init tNode("figure", [ltImage(), tNode("caption", [tText("Cap")])]);
+    $fig.attrs = {"id": "fig"};
+    def tbl as Node init ltBase("table");
+    $tbl.title = "Tab";
+    $tbl.attrs = {"id": "tab"};
+    def para as Node init tPara("p");
+    $para.attrs = {"id": "p"};
+    def doc as Node init tDoc([
+        tNode(
+            "paragraph",
+            [
+                tRef("#a", []),
+                tText(","),
+                tRef("#fig", []),
+                tText(","),
+                tRef("#tab", []),
+                tText(","),
+                tRef("#p", []),
+                tText(","),
+                tRef("#a", [tText("see "), tNode("emphasis", [tText("A")])]),
+                tText(","),
+                tRef("#nope", [tText("x")])
+            ]),
+        tIdHeading(1, "Alpha", "a"),
+        $fig,
+        $tbl,
+        $para
+    ]);
+    testing.assertContains(
+        render("html", $doc),
+        "<p><a href=\"#a\">Alpha</a>,<a href=\"#fig\">Cap</a>,<a href=\"#tab\">Tab</a>," +
+            "<a href=\"#p\">#p</a>,<a href=\"#a\">see <em>A</em></a>,#nope</p>");
+    testing.assertTrue(strings.startsWith(plainAnsi($doc), "Alpha,Cap,Tab,#p,see A,#nope\n"));
+    testing.assertContains(pdfText($doc), "#nope");
+    testing.assertEqual(textOf(tNode("paragraph", [tRef("#a", [tText("t")])])), "t");
+}
+
+func renderBadRef() {
+    render("html", tDoc([tNode("paragraph", [tRef("a", [])])]));
+}
+func renderBareHash() {
+    render("ansi", tDoc([tNode("paragraph", [tRef("#", [])])]));
+}
+func pdfBadTocDepth() {
+    layoutPdf(tDoc([tToc("", "7")]), pdfDefaults());
+}
+
+# A renderer refuses a ref that does not point at an id and a toc depth that
+# is not a heading level, as the JSON form does.
+func testRendersCheckTocAndRef() {
+    testing.assertThrows("renderBadRef", "doctree");
+    testing.assertThrows("renderBareHash", "doctree");
+    testing.assertThrows("pdfBadTocDepth", "doctree");
+}
+
+func testTocAndRefJson() {
+    def doc as Node init tDoc([
+        tToc("T", "3"),
+        tIdHeading(1, "A", "a"),
+        tNode("paragraph", [tRef("#a", [])])
+    ]);
+    def v as json.Value init toJson($doc);
+    testing.assertEqual(json.asInt($v, "/doctree"), 2);
+    testing.assertTrue(fromJson($v) == $doc);
+    testing.assertEqual(
+        jsonError(wrap('{"kind":"toc"}')),
+        "doctree: doctree JSON: /root: kind \"toc\" needs format version 2, " +
+            "the document is version 1");
+    def cases as list of list of string init [
+        ['{"kind":"toc","attrs":{"depth":"7"}}', "/root/attrs/depth: must be a heading level 1-6"],
+        ['{"kind":"toc","attrs":{"depth":"0"}}', "/root/attrs/depth: must be a heading level 1-6"],
+        ['{"kind":"toc","children":[{"kind":"list"}]}', "a \"toc\" node cannot hold a \"list\""],
+        [
+            '{"kind":"paragraph","children":[{"kind":"ref"}]}',
+            "/root/children/0/url: a ref's url must be # and an id, got \"\""
+        ],
+        [
+            '{"kind":"paragraph","children":[{"kind":"ref","url":"x.html#a"}]}',
+            "a ref's url must be # and an id"
+        ]
+    ];
+    for (def c in $cases) {
+        testing.assertContains(jsonError('{"doctree":2,"root":' + $c[0] + '}'), $c[1]);
+    }
+    # Nothing else of toc and ref is checked: any title, any other attribute.
+    testing.assertEqual(
+        jsonError('{"doctree":2,"root":{"kind":"toc","title":"x","attrs":{"zz":"1"}}}'),
+        "");
 }

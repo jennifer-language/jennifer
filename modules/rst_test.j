@@ -516,7 +516,7 @@ func testDeepNestingMessageIsNotDoubled() {
     testing.assertEqual(strings.count($message, "nests too deep"), $expected);
     $message = "";
     try {
-        parseBlocks(["x"], 1, MAX_DEPTH + 1, true);
+        parseBlocks(["x"], 1, 0, MAX_DEPTH + 1, true);
     } catch (e) {
         testing.assertEqual($e.kind, "limit");
         $message = $e.message;
@@ -819,7 +819,7 @@ func testRoles() {
         "<p><em>e</em> <strong>s</strong> <code>l</code> <code>c</code> <sub>H</sub> " +
             "<sup>2</sup> " +
             "<cite>T</cite></p>");
-    testing.assertEqual(h(":math:`x^2`\n"), "<p><code class=\"math\">x^2</code></p>");
+    testing.assertEqual(h(":math:`x^2`\n"), "<p><span class=\"math\">\\(x^2\\)</span></p>");
 }
 
 func testPepRfcAndAbbr() {
@@ -1089,10 +1089,8 @@ func testCodeDirectives() {
 func testMathDirective() {
     testing.assertEqual(
         h(".. math::\n\n   a^2 + b^2 = c^2\n\n   x = y\n"),
-        "<pre class=\"math\"><code>a^2 + b^2 = c^2</code></pre><pre class=\"math\"><code>x = y</code></pre>");
-    testing.assertEqual(
-        h(".. math:: e = mc^2\n"),
-        "<pre class=\"math\"><code>e = mc^2</code></pre>");
+        "<div class=\"math\">\\[a^2 + b^2 = c^2\\]</div><div class=\"math\">\\[x = y\\]</div>");
+    testing.assertEqual(h(".. math:: e = mc^2\n"), "<div class=\"math\">\\[e = mc^2\\]</div>");
 }
 
 func testRawDirectiveIsGated() {
@@ -1181,12 +1179,13 @@ func testImageOptionValues() {
 func testContentsDirective() {
     testing.assertEqual(
         h("Title\n=====\n\n.. contents:: Table\n   :depth: 1\n\nOne\n---\n\nSub\n~~~\n\nTwo\n---\n"),
-        "<h1 id=\"title\" class=\"title\">Title</h1><aside class=\"topic contents\"><p class=\"topic-title\">Table</p>" +
-            "<ul><li><a href=\"#one\">One</a></li><li><a href=\"#two\">Two</a></li></ul></aside>" +
+        # The document title is not listed, as in docutils.
+        "<h1 id=\"title\" class=\"title\">Title</h1><nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Table</p>" +
+            "<ul><li><a href=\"#one\">One</a></li><li><a href=\"#two\">Two</a></li></ul></nav>" +
             "<h2 id=\"one\">One</h2><h3 id=\"sub\">Sub</h3><h2 id=\"two\">Two</h2>");
     testing.assertContains(
         h(".. contents::\n\nA\n=\n\nB\n-\n"),
-        "<p class=\"topic-title\">Contents</p><ul><li><a href=\"#a\">A</a><ul><li><a href=\"#b\">B</a></li></ul></li></ul>");
+        "<p class=\"toc-title\">Contents</p><ul><li><a href=\"#a\">A</a><ul><li><a href=\"#b\">B</a></li></ul></li></ul>");
 }
 
 func testLocalContents() {
@@ -1374,12 +1373,12 @@ func testSourceCapThrows() {
 
 # 50,001 paragraphs of one text node each: 100,002 nodes.
 func overBudgetParagraphs() {
-    parseBlocks(strings.split(strings.replicate("x\n\n", 50001), "\n"), 1, 0, true);
+    parseBlocks(strings.split(strings.replicate("x\n\n", 50001), "\n"), 1, 0, 0, true);
 }
 
 # One list of 34,000 items (item, paragraph, text): 102,001 nodes.
 func overBudgetList() {
-    parseBlocks(strings.split(strings.replicate("- x\n", 34000), "\n"), 1, 0, true);
+    parseBlocks(strings.split(strings.replicate("- x\n", 34000), "\n"), 1, 0, 0, true);
 }
 
 # The node budget is counted while blocks are parsed: both the document's
@@ -1418,8 +1417,19 @@ func testWideGridTableLinearTime() {
 # normalForm checks that a reader's tree is in the M31.8 normal form, also
 # after a JSON round trip, so trees read from the same text compare with ==.
 func normalForm(t as doctree.Node) {
-    testing.assertTrue(doctree.normalize($t) == $t);
-    testing.assertTrue(doctree.normalize(doctree.fromJson(doctree.toJson($t))) == $t);
+    # Positions are not content: the normal form clears them (M31.4), and the
+    # JSON form keeps them.
+    def plain as doctree.Node init doctree.transform($t, noPositions);
+    testing.assertTrue(doctree.normalize($t) == $plain);
+    def back as doctree.Node init doctree.fromJson(doctree.toJson($t));
+    testing.assertTrue($back == $t);
+    testing.assertTrue(doctree.normalize($back) == $plain);
+}
+
+func noPositions(n as doctree.Node) as doctree.Node {
+    $n.line = 0;
+    $n.col = 0;
+    return $n;
 }
 
 func testNormalFormOfParsedTrees() {
@@ -1434,4 +1444,267 @@ func testNormalFormOfParsedTrees() {
     for (def src in $docs) {
         normalForm(parse($src));
     }
+}
+
+# --- maths and underline (M31.3) ---
+
+# The role and the directive read into the maths kinds, the TeX source as
+# written; the directive's options reach the first node.
+func testMathReadsIntoMathKinds() {
+    def doc as doctree.Node init parse(
+        "See :math:`\\alpha_1`.\n\n.. math:: a\n   :class: big\n\n   b\n");
+    testing.assertEqual($doc.children[0].children[1].kind, "math_inline");
+    testing.assertEqual($doc.children[0].children[1].text, "\\alpha_1");
+    testing.assertEqual($doc.children[1].kind, "math");
+    testing.assertEqual($doc.children[1].text, "a");
+    testing.assertEqual($doc.children[1].attrs, {"class": "big"});
+    testing.assertEqual($doc.children[2].kind, "math");
+    testing.assertEqual($doc.children[2].text, "b");
+}
+
+# --- toc and ref (M31.25) ---
+use json;
+
+# `.. contents::` over the whole document is a toc, `:depth:` counted from the
+# first section's level; `:local:` keeps the topic of links it was.
+func testContentsIsAToc() {
+    def doc as doctree.Node init parse(
+        "Title\n=====\n\n.. contents:: In here\n   :depth: 2\n   :class: side\n\nOne\n---\n\nSub\n~~~\n");
+    def toc as doctree.Node init $doc.children[1];
+    testing.assertEqual($toc.kind, "toc");
+    testing.assertEqual($toc.title, "In here");
+    testing.assertEqual($toc.attrs, {"class": "side", "depth": "3"});
+    testing.assertEqual(json.asInt(doctree.toJson($doc), "/doctree"), 2);
+    def all as doctree.Node init parse(".. contents::\n\nA\n=\n");
+    testing.assertEqual($all.children[0].attrs, {});
+    def local as doctree.Node init parse("A\n=\n\n.. contents::\n   :local:\n\nB\n-\n");
+    testing.assertEqual($local.children[1].kind, "topic");
+}
+
+# --- source positions (M31.4) ---
+
+# The inline kinds, which carry no position.
+def const POS_INLINE as list of string init [
+    "text",
+    "codespan",
+    "strong",
+    "emphasis",
+    "strikethrough",
+    "highlight",
+    "subscript",
+    "superscript",
+    "link",
+    "image",
+    "line_break",
+    "html_inline",
+    "footnote_ref",
+    "citation_ref",
+    "span",
+    "cite",
+    "abbr",
+    "math_inline",
+    "underline",
+    "ref"
+];
+
+# positions lists every non-inline node under `n` as `kind line:col`, in
+# document order.
+func positions(n as doctree.Node) as list of string {
+    def out as list of string init [];
+    for (def c in $n.children) {
+        if (lists.contains(POS_INLINE, $c.kind)) {
+            continue;
+        }
+        $out[] = $c.kind + " {$c.line}:{$c.col}";
+        for (def p in positions($c)) {
+            $out[] = $p;
+        }
+    }
+    return $out;
+}
+
+def const POS_SRC as string init '=====
+Title
+=====
+
+Sub
+---
+
+:Author: Ada Lovelace
+:Authors: A; B
+:Date: 2026-12-09
+:Version: 1.0
+
+Para [1]_.
+
+- item one
+
+  more
+
+  * nested
+
+term
+   definition
+
+    quoted
+
+    -- Someone
+
+| line one
+|    indented
+
+.. note:: Note text
+
+   Body para.
+
++----+----+
+| a  | b  |
++----+----+
+
+=== ===
+x   y
+=== ===
+
+Lit::
+
+    code
+
+-a  option
+
+.. [1] The note.
+';
+
+# Every block kind starts where its first character is: a field's or an
+# option's body where its text starts, a table row and cell at the cell's
+# first column, a line at its `|`.
+func testBlockPositions() {
+    testing.assertEqual(
+        positions(parse(POS_SRC)),
+        [
+            "heading 1:1",
+            "paragraph 5:1",
+            "definition_list 8:1",
+            "def_term 8:1",
+            "def_desc 8:10",
+            "def_term 9:1",
+            "def_desc 9:11",
+            "def_term 10:1",
+            "def_desc 10:8",
+            "def_term 11:1",
+            "def_desc 11:11",
+            "paragraph 13:1",
+            "list 15:1",
+            "item 15:1",
+            "paragraph 15:3",
+            "paragraph 17:3",
+            "list 19:3",
+            "item 19:3",
+            "definition_list 21:1",
+            "def_term 21:1",
+            "def_desc 22:4",
+            "paragraph 22:4",
+            "quote 24:5",
+            "paragraph 24:5",
+            "paragraph 26:5",
+            "line_block 28:1",
+            "line 28:1",
+            "line_block 29:1",
+            "line 29:1",
+            "admonition 31:1",
+            "paragraph 31:4",
+            "paragraph 33:4",
+            "table 35:1",
+            "row 36:2",
+            "cell 36:2",
+            "cell 36:7",
+            "table 39:1",
+            "row 40:1",
+            "cell 40:1",
+            "cell 40:5",
+            "paragraph 43:1",
+            "code 45:5",
+            "definition_list 47:1",
+            "def_term 47:1",
+            "def_desc 47:5",
+            "footnote 49:1",
+            "paragraph 49:8"
+        ]);
+}
+
+# A footnote or citation keeps its source line in `line`, not `level` (which
+# 0.29.0 used), so the tree writes as JSON version 2; a version 1 document of
+# 0.29.0 with the line in `level` still reads.
+func testNoteLineIsAPosition() {
+    def doc as doctree.Node init parse("Text [1]_ [C]_.\n\n.. [1] One.\n.. [C] Two.\n");
+    testing.assertEqual($doc.children[1].kind, "footnote");
+    testing.assertEqual($doc.children[1].level, 0);
+    testing.assertEqual($doc.children[1].line, 3);
+    testing.assertEqual($doc.children[2].kind, "citation");
+    testing.assertEqual($doc.children[2].line, 4);
+    def v as json.Value init doctree.toJson($doc);
+    testing.assertEqual(json.asInt($v, "/doctree"), 2);
+    testing.assertTrue(doctree.fromJson($v) == $doc);
+    def old as doctree.Node init doctree.fromJson(json.decode(
+        '{"doctree":1,"root":{"kind":"document","children":[{"kind":"footnote","level":3,' +
+            '"attrs":{"label":"1"},"children":[{"kind":"paragraph","children":[{"kind":"text","text":"One."}]}]}]}}'));
+    testing.assertEqual($old.children[0].level, 3);
+    # A duplicate citation is still reported on its line.
+    def ds as list of Diagnostic init check(".. [C] One.\n\n.. [C] Two.\n");
+    testing.assertEqual($ds[0].line, 3);
+}
+
+# Content parsed on its own (a directive's body, a cell) is placed where it
+# sits in the source.
+func testNestedPositions() {
+    testing.assertEqual(
+        positions(parse("- item\n\n  .. note::\n\n     Inside.\n\n     - deep\n")),
+        [
+            "list 1:1",
+            "item 1:1",
+            "paragraph 1:3",
+            "admonition 3:3",
+            "paragraph 5:6",
+            "list 7:6",
+            "item 7:6"
+        ]);
+    testing.assertEqual(
+        positions(parse("+----+\n| - a|\n|    |\n| - b|\n+----+\n")),
+        ["table 1:1", "row 2:2", "cell 2:2", "list 2:3", "item 2:3", "item 4:3"]);
+}
+
+# --- metadata (M31.2) ---
+
+# The promoted title and subtitle and the docinfo fields fill the root's
+# meta; docinfo keeps working as before.
+func testMetaFromTitleAndDocinfo() {
+    def doc as doctree.Node init parse(POS_SRC);
+    testing.assertEqual($doc.meta.title, "Title");
+    testing.assertEqual($doc.meta.subtitle, "Sub");
+    testing.assertEqual($doc.meta.authors, ["Ada Lovelace", "A", "B"]);
+    testing.assertEqual($doc.meta.date, "2026-12-09");
+    testing.assertEqual($doc.meta.extra, {"version": "1.0"});
+    testing.assertEqual(docinfo($doc)["author"], "Ada Lovelace");
+    # A list of authors, keywords split at commas; no promoted title, none.
+    def late as doctree.Node init parse(
+        "Text\n\n:Authors: - Ada\n          - Bob\n:Keywords: x, y\n\nMore.\n");
+    testing.assertEqual($late.meta.title, "");
+    testing.assertEqual(len($late.meta.authors), 0);
+    def o as Options;
+    $o.noTitlePromotion = true;
+    testing.assertEqual(parseWith("Title\n=====\n\nText.\n", $o).meta.title, "");
+    def top as doctree.Node init parse("Title\n=====\n\n:Authors: - Ada\n          - Bob\n:Keywords: x, y\n");
+    testing.assertEqual($top.meta.authors, ["Ada", "Bob"]);
+    testing.assertEqual($top.meta.keywords, ["x", "y"]);
+}
+
+# The metadata reaches a standalone HTML page and the PDF Info dictionary.
+func testMetaReachesHtmlAndPdf() {
+    def doc as doctree.Node init parse("Title\n=====\n\n:Author: Ada\n\nText.\n");
+    def h as doctree.HtmlOptions;
+    $h.standalone = true;
+    def page as string init doctree.renderHtml($doc, $h);
+    testing.assertContains($page, "<title>Title</title><meta name=\"author\" content=\"Ada\">");
+    def info as map of string to string init doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info;
+    testing.assertEqual($info["Title"], "Title");
+    testing.assertEqual($info["Author"], "Ada");
 }

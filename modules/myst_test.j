@@ -33,7 +33,7 @@ func opts() {
 func testColonFenceBecomesBacktickFence() {
     def out as string init preprocess(':::{note} Title
 body
-:::', 1, opts());
+:::', 1, opts()).text;
     testing.assertContains($out, '```{note} Title');
     testing.assertContains($out, "body");
 }
@@ -144,8 +144,8 @@ x = 1
 $$ (eq-one)
 
 See {eq}`eq-one`.'),
-        "<pre id=\"eq-one\" class=\"math\"><code>x = 1</code></pre><p>See <a href=\"#eq-one\">(eq-one)</a>.</p>");
-    testing.assertEqual(h('Inline $a^2$.'), "<p>Inline <code class=\"math\">a^2</code>.</p>");
+        "<div id=\"eq-one\" class=\"math\">\\[x = 1\\]</div><p>See <a href=\"#eq-one\">(eq-one)</a>.</p>");
+    testing.assertEqual(h('Inline $a^2$.'), "<p>Inline <span class=\"math\">\\(a^2\\)</span>.</p>");
 }
 
 func testImageAndFigure() {
@@ -253,8 +253,8 @@ func testContents() {
 ## A
 
 ## B'),
-        "<h1 id=\"doc\">Doc</h1><aside class=\"topic contents\"><p class=\"topic-title\">Contents</p>" +
-            "<ul><li><a href=\"#doc\">Doc</a></li></ul></aside><h2 id=\"a\">A</h2><h2 id=\"b\">B</h2>");
+        "<h1 id=\"doc\">Doc</h1><nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Contents</p>" +
+            "<ul><li><a href=\"#doc\">Doc</a></li></ul></nav><h2 id=\"a\">A</h2><h2 id=\"b\">B</h2>");
 }
 
 func testUnknownDirectivesAndFilesAreReported() {
@@ -612,8 +612,19 @@ func testEvalRstDiagnosticsMatchItsParse() {
 # normalForm checks that a reader's tree is in the M31.8 normal form, also
 # after a JSON round trip, so trees read from the same text compare with ==.
 func normalForm(t as doctree.Node) {
-    testing.assertTrue(doctree.normalize($t) == $t);
-    testing.assertTrue(doctree.normalize(doctree.fromJson(doctree.toJson($t))) == $t);
+    # Positions are not content: the normal form clears them (M31.4), and the
+    # JSON form keeps them.
+    def plain as doctree.Node init doctree.transform($t, noPositions);
+    testing.assertTrue(doctree.normalize($t) == $plain);
+    def back as doctree.Node init doctree.fromJson(doctree.toJson($t));
+    testing.assertTrue($back == $t);
+    testing.assertTrue(doctree.normalize($back) == $plain);
+}
+
+func noPositions(n as doctree.Node) as doctree.Node {
+    $n.line = 0;
+    $n.col = 0;
+    return $n;
 }
 
 func testNormalFormOfParsedTrees() {
@@ -626,4 +637,260 @@ func testNormalFormOfParsedTrees() {
     for (def src in $docs) {
         normalForm(parse($src));
     }
+}
+
+# --- maths and underline (M31.3) ---
+
+# kindsOf lists the kinds of a document's blocks and of their children.
+func kindsOf(doc as doctree.Node) {
+    def out as list of string init [];
+    for (def b in $doc.children) {
+        $out[] = $b.kind;
+        for (def c in $b.children) {
+            $out[] = "  " + $c.kind;
+        }
+    }
+    return $out;
+}
+
+# Dollar maths, the role and the directive read into the maths kinds, the
+# TeX source as written.
+func testMathReadsIntoMathKinds() {
+    def doc as doctree.Node init parse('Let $a_1$ and {math}`\frac{1}{2}` and $$b$$.
+
+$$
+x = \alpha
+$$
+
+```{math}
+:label: eq-two
+y
+```');
+    testing.assertEqual(
+        kindsOf($doc),
+        [
+            "paragraph",
+            "  text",
+            "  math_inline",
+            "  text",
+            "  math_inline",
+            "  text",
+            "  math_inline",
+            "  text",
+            "math",
+            "math"
+        ]);
+    testing.assertEqual($doc.children[0].children[1].text, "a_1");
+    testing.assertEqual($doc.children[0].children[3].text, '\frac{1}{2}');
+    testing.assertEqual($doc.children[1].text, 'x = \alpha');
+    testing.assertEqual($doc.children[2].text, "y");
+    testing.assertEqual($doc.children[2].attrs, {"id": "eq-two"});
+    def o as Options init opts();
+    $o.noDollarMath = true;
+    testing.assertEqual(kindsOf(parseWith('Let $a$ cost.', $o)), ["paragraph", "  text"]);
+}
+
+# --- toc and ref (M31.25) ---
+use json;
+
+# `{contents}` over the whole document is a toc, its depth counted from the
+# first heading's level; `:local:` keeps the topic of links it was.
+func testContentsIsAToc() {
+    def doc as doctree.Node init parse('## Doc
+
+```{contents} In here
+:depth: 2
+:class: side
+```
+
+### A
+
+#### B');
+    def toc as doctree.Node init $doc.children[1];
+    testing.assertEqual($toc.kind, "toc");
+    testing.assertEqual($toc.title, "In here");
+    testing.assertEqual($toc.attrs, {"class": "side", "depth": "3"});
+    testing.assertEqual(
+        h('# A
+
+```{contents}
+```
+
+## B'),
+        "<h1 id=\"a\">A</h1><nav class=\"toc\" role=\"doc-toc\">" +
+            "<p class=\"toc-title\">Contents</p><ul><li><a href=\"#a\">A</a><ul>" +
+            "<li><a href=\"#b\">B</a></li></ul></li></ul></nav><h2 id=\"b\">B</h2>");
+    def local as doctree.Node init parse('# A
+
+```{contents}
+:local:
+```
+
+## B');
+    testing.assertEqual($local.children[1].kind, "topic");
+}
+
+# `{ref}` is a doctree ref: without a title the renderer shows the target's
+# text; a target without one (a labelled paragraph) gives the label.
+func testRefRoleIsARef() {
+    def doc as doctree.Node init parse('(sec)=
+# Section
+
+(para)=
+Text.
+
+See {ref}`sec`, {ref}`here <sec>`, {ref}`para`, {numref}`sec`.');
+    def p as doctree.Node init $doc.children[2];
+    testing.assertEqual($p.children[1].kind, "ref");
+    testing.assertEqual($p.children[1].url, "#sec");
+    testing.assertEqual(len($p.children[1].children), 0);
+    testing.assertEqual(doctree.text($p.children[3]), "here");
+    testing.assertEqual(doctree.text($p.children[5]), "para");
+    testing.assertEqual($p.children[7].kind, "link");
+    testing.assertEqual(
+        doctree.render("html", $doc),
+        "<h1 id=\"sec\">Section</h1><p id=\"para\">Text.</p><p>See <a href=\"#sec\">Section</a>, " +
+            "<a href=\"#sec\">here</a>, <a href=\"#para\">para</a>, " +
+            "<a href=\"#sec\">Section</a>.</p>");
+    testing.assertEqual(json.asInt(doctree.toJson($doc), "/doctree"), 2);
+}
+
+# --- source positions (M31.4) ---
+
+# The inline kinds, which carry no position.
+def const POS_INLINE as list of string init [
+    "text",
+    "codespan",
+    "strong",
+    "emphasis",
+    "strikethrough",
+    "highlight",
+    "subscript",
+    "superscript",
+    "link",
+    "image",
+    "line_break",
+    "html_inline",
+    "footnote_ref",
+    "citation_ref",
+    "span",
+    "cite",
+    "abbr",
+    "math_inline",
+    "underline",
+    "ref"
+];
+
+# positions lists every non-inline node under `n` as `kind line:col`, in
+# document order.
+func positions(n as doctree.Node) as list of string {
+    def out as list of string init [];
+    for (def c in $n.children) {
+        if (lists.contains(POS_INLINE, $c.kind)) {
+            continue;
+        }
+        $out[] = $c.kind + " {$c.line}:{$c.col}";
+        for (def p in positions($c)) {
+            $out[] = $p;
+        }
+    }
+    return $out;
+}
+
+# Positions are source lines and columns: front matter, `%` comments and the
+# lines a `$$` block adds do not move them; a directive's own node starts at
+# its fence, its body where it sits, an eval-rst body too.
+func testBlockPositions() {
+    def src as string init '---
+title: T
+---
+# Head
+
+% comment
+Para
+
+$$x$$
+
+- item
+
+  ```{note}
+  Inside *note*
+
+  - nested
+  ```
+
+:::{warning}
+Warn
+:::
+
+```{eval-rst}
+Para in rst
+
+* a
+```
+After
+';
+    testing.assertEqual(
+        positions(parse($src)),
+        [
+            "heading 4:1",
+            "paragraph 7:1",
+            "math 9:1",
+            "list 11:1",
+            "item 11:1",
+            "paragraph 11:3",
+            "admonition 13:3",
+            "paragraph 14:3",
+            "list 16:3",
+            "item 16:3",
+            "admonition 19:1",
+            "paragraph 20:1",
+            "paragraph 24:1",
+            "list 26:1",
+            "item 26:1",
+            "paragraph 28:1"
+        ]);
+}
+
+# --- metadata (M31.2) ---
+
+# Front matter fills the root's meta: the known keys, other scalars into
+# `extra`; a list or map value stays only in frontMatter's YAML.
+func testFrontMatterMeta() {
+    def src as string init "---\ntitle: Doc\nauthors:\n  - name: Ada\n    affiliation: X\n" +
+        "  - Bob\ndate: 2026-12-09\nlang: en\nkeywords: [a, b]\nversion: 3\n" +
+        "exports: [\{format: pdf\}]\n---\n# H\n";
+    def doc as doctree.Node init parse($src);
+    testing.assertEqual($doc.meta.title, "Doc");
+    testing.assertEqual($doc.meta.authors, ["Ada", "Bob"]);
+    testing.assertEqual($doc.meta.date, "2026-12-09");
+    testing.assertEqual($doc.meta.lang, "en");
+    testing.assertEqual($doc.meta.keywords, ["a", "b"]);
+    testing.assertEqual($doc.meta.extra, {"version": "3"});
+    testing.assertContains(frontMatter($src), "exports:");
+    def h as doctree.HtmlOptions;
+    $h.standalone = true;
+    testing.assertContains(doctree.renderHtml($doc, $h), "<html lang=\"en\">");
+    testing.assertEqual(
+        doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info["Author"],
+        "Ada, Bob");
+    testing.assertTrue(doctree.fromJson(doctree.toJson($doc)) == $doc);
+}
+
+func strictParse(src as string) {
+    def o as Options;
+    $o.strict = true;
+    parseWith($src, $o);
+}
+
+# Front matter of the wrong shape is a diagnostic on line 1 (strict: an
+# error); the document is read without the metadata.
+func testFrontMatterProblems() {
+    def src as string init "---\ntitle: [a]\n---\nText\n";
+    def ds as list of Diagnostic init check($src);
+    testing.assertEqual(len($ds), 1);
+    testing.assertEqual($ds[0].line, 1);
+    testing.assertContains($ds[0].message, "front matter: title must be a scalar");
+    testing.assertEqual(parse($src).meta.title, "");
+    testing.assertThrowsArgs("strictParse", [$src], "myst");
 }

@@ -254,14 +254,14 @@ func addNote(refs as Refs, c as doctree.Node) { # lint-disable: L205
             $refs = refDiag(
                 $refs,
                 "warning",
-                $c.level,
+                $c.line,
                 "Duplicate citation label: \"" + $name + "\".");
         } else {
             $refs.citations[$norm] = "citation-" + slugOf($name);
         }
         return $refs;
     }
-    $refs.footDefs[] = FootDef{key: $c.attrs["rst-key"], kind: $kind, name: $name, line: $c.level};
+    $refs.footDefs[] = FootDef{key: $c.attrs["rst-key"], kind: $kind, name: $name, line: $c.line};
     return $refs;
 }
 
@@ -521,7 +521,10 @@ func resolveNode(n as doctree.Node, refs as Refs, depth as int) {
         title: $n.title,
         align: $n.align,
         attrs: $attrs,
-        children: resolveKids($n.children, $refs, $depth)
+        children: resolveKids($n.children, $refs, $depth),
+        line: $n.line,
+        col: $n.col,
+        meta: $n.meta
     };
 }
 

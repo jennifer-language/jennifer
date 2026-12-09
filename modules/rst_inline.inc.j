@@ -570,8 +570,14 @@ func roleNode(role as string, raw as list of string) {
         }
         when "emphasis" { return gotScan(withChildren("emphasis", [textOf($content)]), 0); }
         when "strong" { return gotScan(withChildren("strong", [textOf($content)]), 0); }
-        when "literal", "code" { return gotScan(codeOf($content, ""), 0); }
-        when "math" { return gotScan(codeOf($content, "math"), 0); }
+        when "literal", "code" { return gotScan(codeOf($content), 0); }
+        when "math" {
+            # TeX as written: its backslashes are TeX's, not escapes (docutils
+            # restores them for this role too).
+            def mth as doctree.Node init mk("math_inline");
+            $mth.text = strings.join($raw, "");
+            return gotScan($mth, 0);
+        }
         when "subscript", "sub" { return gotScan(withChildren("subscript", [textOf($content)]), 0); }
         when "superscript", "sup" {
             return gotScan(withChildren("superscript", [textOf($content)]), 0);
@@ -583,12 +589,9 @@ func roleNode(role as string, raw as list of string) {
     return badScan(0, "error", "Unknown interpreted text role \"" + $role + "\".");
 }
 
-func codeOf(text as string, cls as string) {
+func codeOf(text as string) {
     def code as doctree.Node init mk("codespan");
     $code.text = $text;
-    if ($cls != "") {
-        $code.attrs = {"class": $cls};
-    }
     return $code;
 }
 

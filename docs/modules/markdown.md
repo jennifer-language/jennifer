@@ -27,6 +27,8 @@ Reading and rendering (Markdown text in):
 | Call                  | Returns  | Notes                                                            |
 | --------------------- | -------- | --------------------------------------------------------------- |
 | `markdown.parse(md)`  | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). |
+| `markdown.parseWith(md, opts)` | `doctree.Node` | `parse` with a `ParseOptions`: `math: true` reads TeX maths (see [Maths](#maths)), `frontMatter: true` a YAML front-matter block into the root's `meta` (see [Front matter](#front-matter)). |
+| `markdown.frontMatterMeta(yaml)` | `doctree.Meta` | The metadata a front-matter block's YAML gives; kind `"markdown"` for one of the wrong shape. |
 | `markdown.toHtml(md)` | `string` | Render to HTML: block elements concatenated, no indentation. Safe by default: raw HTML in the source is escaped. |
 | `markdown.toHtmlWith(md, opts)` | `string` | `toHtml` with an `HtmlOptions`; set `allowRawHtml: true` to pass raw HTML blocks through (trusted input only). |
 | `markdown.toXhtml(md)` | `string` | Render to well-formed XHTML (void elements self-close, boolean attributes expand, a table cell's alignment is `style="text-align: ..."` instead of `align`) - an XHTML / EPUB content document. Raw HTML is escaped, as `toHtml`. |
@@ -294,6 +296,41 @@ io.printf("%s\n", markdown.tablePretty($messy));
 Each column is padded to its widest cell (minimum three, so the delimiter
 keeps its dashes), data cells follow the column's alignment, and an escaped
 `\|` is preserved. It is idempotent.
+
+### Front matter
+
+`---` is a thematic break in CommonMark, so a YAML front-matter block is read
+only with `ParseOptions{frontMatter: true}` (`parseWith`): a first line
+`---`, the YAML, then a `---` or `...` line. Its keys fill the document root's
+[`meta`](doctree.md#document-metadata) (`title`, `subtitle`, `author` /
+`authors`, `date`, `lang` / `language`, `keywords`, other scalars into
+`extra`), and its lines stay blank, so every block keeps its source line. A
+first `---` with no closing line is read as Markdown. YAML that does not
+decode, a top level that is not a mapping, a known key of the wrong shape and
+both spellings of one key are kind `"markdown"`.
+
+### Source positions
+
+`parse` records where each block starts in its `line` and `col` (1-based,
+tabs in the indentation counted to 4-column stops; see
+[Source positions](doctree.md#source-positions)). A table cell has its row's
+line and no column; inline nodes have no position.
+
+### Maths
+
+`$` is ordinary text in CommonMark, so maths is read only with
+`ParseOptions{math: true}` (`parseWith`). The TeX is kept as written,
+backslashes and all, in a [`math` / `math_inline`](doctree.md#more-kinds)
+node:
+
+| Syntax | Becomes |
+| ------ | ------- |
+| `$x^2$` | `math_inline`. The opening `$` needs a non-space after it; the next unescaped `$` closes when a non-space precedes it and no digit follows, else the opening `$` is text, so `$5 and $10` stays text |
+| `$$x$$` inside a paragraph | `math_inline` |
+| a line starting with `$$` (up to three spaces in), up to a line of `$$` alone | `math`; text after the opening `$$` is its first line, `$$x$$` alone on a line is one line. Unclosed, it runs to the end of its container, as a code fence does |
+
+A code span or an escaped `\$` that starts first wins; emphasis characters
+inside maths are TeX. Inside, `\$` does not close the maths.
 
 ## Not supported
 

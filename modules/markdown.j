@@ -39,6 +39,7 @@ use convert;
 use lists;
 use maps;
 use math;
+use yaml;
 
 # positionsOf returns the rune index of every match of pattern in s, ascending.
 # pattern must match exactly one character: the positions are the running sum of
@@ -758,7 +759,8 @@ func resolveInline(
     n as doctree.Node,
     refs as map of string to list of string,
     depth as int,
-    count as int) {
+    count as int,
+    math as bool) {
     if ($depth > MAX_DOC_DEPTH) {
         mdLimit("document nesting too deep (over {MAX_DOC_DEPTH} levels)");
     }
@@ -770,13 +772,13 @@ func resolveInline(
     for (def c in $n.children) {
         if ($c.kind == "md_inline") {
             def added as int init -1;
-            for (def x in parseInline($c.text, $refs, $c.level)) {
+            for (def x in parseInline($c.text, $refs, $c.level, $math)) {
                 $added = $added + countNodes($x);
                 $kids[] = $x;
             }
             $total = addNodes($total, $added);
         } else {
-            def sub as Resolved init resolveInline($c, $refs, $depth + 1, $total);
+            def sub as Resolved init resolveInline($c, $refs, $depth + 1, $total, $math);
             $total = $sub.count;
             $kids[] = $sub.node;
         }
@@ -793,7 +795,10 @@ func resolveInline(
         title: $n.title,
         align: $n.align,
         attrs: $n.attrs,
-        children: $kids
+        children: $kids,
+        line: $n.line,
+        col: $n.col,
+        meta: $n.meta
     };
     return Resolved{node: $node, count: $total};
 }
@@ -852,7 +857,10 @@ func withKidsOf(n as doctree.Node, kids as list of doctree.Node) {
         title: $n.title,
         align: $n.align,
         attrs: $n.attrs,
-        children: $kids
+        children: $kids,
+        line: $n.line,
+        col: $n.col,
+        meta: $n.meta
     };
 }
 
@@ -864,7 +872,8 @@ func placeFootnotes(
     doc as doctree.Node,
     notes as map of string to doctree.Node,
     refs as map of string to list of string,
-    count as int) {
+    count as int,
+    math as bool) {
     def nt as Notes;
     $nt = numberRefs($doc, $nt);
     def bodies as list of doctree.Node init [];
@@ -872,7 +881,7 @@ func placeFootnotes(
     def k as int init 0;
     while ($k < len($nt.order)) {
         def key as string init $nt.order[$k];
-        def res as Resolved init resolveInline($notes[$key], $refs, 1, $total);
+        def res as Resolved init resolveInline($notes[$key], $refs, 1, $total, $math);
         $total = $res.count;
         def body as doctree.Node init $res.node;
         $nt = numberRefs($body, $nt);
@@ -954,25 +963,242 @@ func countNodes(n as doctree.Node) {
  *   left, right, center or justify (the message names the line)
  */
 export func parse(md as string) as doctree.Node {
+    def opts as ParseOptions;
+    return parseWith($md, $opts);
+}
+
+/**
+ * Options for `parseWith`. The zero value is what `parse` reads.
+ * @field math {bool} read TeX maths: `$...$` as a `math_inline` node and a
+ *   `$$` ... `$$` block as a `math` node. Off by default, since `$` is
+ *   ordinary text in CommonMark. An inline `$` opens when a non-space follows
+ *   it; the next unescaped `$` closes when a non-space precedes it and no
+ *   digit follows it, else the opening `$` is text (so `$5 and $10` stays
+ *   text). `$$...$$` inside a paragraph is inline too. A code span or a `\$`
+ *   before it wins; the TeX between is kept as written, backslashes and all.
+ *   A line starting with `$$` (indented up to three spaces) opens a block that
+ *   runs to a line of `$$` alone, as a code fence does; `$$x$$` on a line of
+ *   its own is a block of one line.
+ * @field frontMatter {bool} read a YAML front-matter block that opens the
+ *   document (a `---` line, the YAML, a `---` or `...` line) into the root's
+ *   `meta` (see `frontMatterMeta`) instead of as a thematic break and text.
+ *   Off by default, since `---` is a thematic break in CommonMark. A `---`
+ *   first line without a closing line is Markdown as usual.
+ */
+export def struct ParseOptions {
+    math as bool,
+    frontMatter as bool
+};
+
+/**
+ * Parse Markdown with explicit options; `parse` is this with the zero value.
+ * @param md {string} the Markdown source
+ * @param opts {ParseOptions} the parse options
+ * @return {doctree.Node} the document root node
+ * @throws {Error} as `parse`
+ */
+export func parseWith(md as string, opts as ParseOptions) as doctree.Node {
     if (len($md) > MAX_SOURCE) {
         mdLimit("document too large (over {MAX_SOURCE} characters)");
     }
-    def st as BP init blockParse($md);
+    def fmMeta as doctree.Meta;
+    def src as string init $md;
+    if ($opts.frontMatter) {
+        def fm as FrontMatter init splitFrontMatter($md);
+        if ($fm.found) {
+            $fmMeta = frontMatterMeta($fm.text);
+            $src = $fm.rest;
+        }
+    }
+    def st as BP init blockParse($src, $opts.math);
     def doc as doctree.Node init nodeOf("document");
+    $doc.meta = $fmMeta;
     $doc.children = $st.open[0].kids;
     def refs as map of string to list of string init $st.refs;
     for (def key in maps.keys($st.notes)) {
         $refs["^" + $key] = [$st.notes[$key].attrs["md-label"], ""];
     }
-    def res as Resolved init resolveInline($doc, $refs, 0, $st.nodes);
+    def res as Resolved init resolveInline($doc, $refs, 0, $st.nodes, $opts.math);
     $doc = $res.node;
     if (len($st.notes) > 0) {
-        $doc = placeFootnotes($doc, $st.notes, $refs, $res.count);
+        $doc = placeFootnotes($doc, $st.notes, $refs, $res.count, $opts.math);
     }
     if (countNodes($doc) > MAX_DOC_NODES) {
         mdLimit("document too large (over {MAX_DOC_NODES} nodes)");
     }
     return $doc;
+}
+
+# --- front matter (M31.2) --------------------------------------------
+
+# A front-matter block split off a source: its YAML, and the source with the
+# block's lines left blank, so every line keeps its number.
+def struct FrontMatter {
+    found as bool,
+    text as string,
+    rest as string
+};
+
+# splitFrontMatter finds the front-matter block that opens `md`: a first line
+# `---`, then the YAML up to a `---` or `...` line.
+func splitFrontMatter(md as string) as FrontMatter {
+    def none as FrontMatter init FrontMatter{found: false, text: "", rest: $md};
+    if (not strings.startsWith($md, "---")) {
+        return $none;
+    }
+    def lines as list of string init strings.split(
+        strings.replace(strings.replace($md, "\r\n", "\n"), "\r", "\n"),
+        "\n");
+    if (strings.trimRight($lines[0]) != "---") {
+        return $none;
+    }
+    for (def k in 1..len($lines)) {
+        def t as string init strings.trimRight($lines[$k]);
+        if ($t == "---" or $t == "...") {
+            def out as list of string init [];
+            for (def j in 0..$k + 1) {
+                $out[] = "";
+            }
+            for (def l in $lines[$k + 1..]) {
+                $out[] = $l;
+            }
+            return FrontMatter{
+                found: true,
+                text: strings.join($lines[1..$k], "\n"),
+                rest: strings.join($out, "\n")
+            };
+        }
+    }
+    return $none;
+}
+
+func fmFail(msg as string) {
+    throw Error{kind: "markdown", message: "front matter: " + $msg};
+}
+
+# The YAML types read as text: a scalar other than null.
+def const FM_SCALARS as list of string init ["string", "int", "float", "bool", "datetime"];
+
+# fmText is the scalar at `p` of `v` as text: a string as it is, any other
+# scalar as YAML writes it (`2026-12-09`, `1.5`, `true`).
+func fmText(v as yaml.Value, p as string) as string {
+    if (yaml.typeOf($v, $p) == "string") {
+        return yaml.asString($v, $p);
+    }
+    return strings.trim(yaml.encode(yaml.get($v, $p)));
+}
+
+# fmScalar is the text of the scalar member `p` of `v` (named `name` in a
+# message), "" for null; anything else is refused.
+func fmScalar(v as yaml.Value, p as string, name as string) as string {
+    def t as string init yaml.typeOf($v, $p);
+    if ($t == "null") {
+        return "";
+    }
+    if (not lists.contains(FM_SCALARS, $t)) {
+        fmFail($name + " must be a scalar, got " + $t);
+    }
+    return fmText($v, $p);
+}
+
+# fmNames reads `author` / `authors` or `keywords` (`name`): one scalar, or a
+# list whose items are scalars or, for authors, maps with a scalar `name`. A
+# keywords string is split at commas.
+func fmNames(v as yaml.Value, p as string, name as string, split as bool) as list of string {
+    def out as list of string init [];
+    def t as string init yaml.typeOf($v, $p);
+    if ($t == "null") {
+        return $out;
+    }
+    if (lists.contains(FM_SCALARS, $t)) {
+        if (not $split) {
+            return [fmText($v, $p)];
+        }
+        for (def part in strings.split(fmText($v, $p), ",")) {
+            if (strings.trim($part) != "") {
+                $out[] = strings.trim($part);
+            }
+        }
+        return $out;
+    }
+    if ($t != "list") {
+        fmFail($name + " must be a scalar or a list, got " + $t);
+    }
+    for (def i in 0..yaml.length($v, $p)) {
+        def ip as string init $p + "/{$i}";
+        def it as string init yaml.typeOf($v, $ip);
+        if (lists.contains(FM_SCALARS, $it)) {
+            $out[] = fmText($v, $ip);
+        } elseif ($it == "map" and not $split and
+            lists.contains(FM_SCALARS, yaml.typeOf($v, $ip + "/name"))) {
+            $out[] = fmText($v, $ip + "/name");
+        } else {
+            fmFail($name + "/{$i} must be a name, got " + $it);
+        }
+    }
+    return $out;
+}
+
+/**
+ * The document metadata a YAML front-matter block gives (the YAML between
+ * the `---` lines, without them), as `parseWith` with `frontMatter` and
+ * `myst.parse` read it. `title`, `subtitle` and `date` are scalars (a date
+ * kept as YAML writes it); `author` or `authors` one name or a list of names
+ * (an item may be a map with a `name`, as MyST writes authors); `lang` or
+ * `language` the language; `keywords` a list, or one string split at commas.
+ * Any other key with a scalar value goes into `extra` as text; one with a
+ * list or map value is left out (read the YAML itself for it). A null value
+ * counts as absent.
+ * @param yamlText {string} the front matter's YAML
+ * @return {doctree.Meta} the metadata
+ * @throws {Error} kind "markdown": YAML that does not decode or is not a
+ *   mapping, a known key of the wrong shape, both `author` and `authors` or
+ *   both `lang` and `language`
+ * @example
+ * def m as doctree.Meta init markdown.frontMatterMeta("title: Notes\nauthor: Ada\n");
+ */
+export func frontMatterMeta(yamlText as string) as doctree.Meta {
+    def m as doctree.Meta;
+    def v as yaml.Value;
+    try {
+        $v = yaml.decode($yamlText);
+    } catch (e) {
+        if ($e.kind != "yaml") {
+            throw $e;
+        }
+        fmFail($e.message);
+    }
+    def top as string init yaml.typeOf($v);
+    if ($top == "null") {
+        return $m;
+    }
+    if ($top != "map") {
+        fmFail("must be a mapping, got " + $top);
+    }
+    def keys as list of string init yaml.keys($v);
+    if (lists.contains($keys, "author") and lists.contains($keys, "authors")) {
+        fmFail("both author and authors");
+    }
+    if (lists.contains($keys, "lang") and lists.contains($keys, "language")) {
+        fmFail("both lang and language");
+    }
+    for (def key in $keys) {
+        def p as string init "/" + strings.replace(strings.replace($key, "~", "~0"), "/", "~1");
+        match ($key) {
+            when "title" { $m.title = fmScalar($v, $p, $key); }
+            when "subtitle" { $m.subtitle = fmScalar($v, $p, $key); }
+            when "date" { $m.date = fmScalar($v, $p, $key); }
+            when "lang", "language" { $m.lang = fmScalar($v, $p, $key); }
+            when "author", "authors" { $m.authors = fmNames($v, $p, $key, false); }
+            when "keywords" { $m.keywords = fmNames($v, $p, $key, true); }
+            else {
+                if ($key != "" and lists.contains(FM_SCALARS, yaml.typeOf($v, $p))) {
+                    $m.extra[$key] = fmText($v, $p);
+                }
+            }
+        }
+    }
+    return $m;
 }
 
 # alignOf returns the alignment for column `i`, or "none" past the list end.

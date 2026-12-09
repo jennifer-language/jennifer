@@ -351,8 +351,8 @@ func codeNodes(d as Directive) {
     return finish($d, $node, CODE_OPTIONS);
 }
 
-# mathNodes makes each blank-line-separated block of a math directive a code
-# block with class `math`; `:label:` labels the first one for `{eq}`.
+# mathNodes makes each blank-line-separated block of a math directive a `math`
+# node; `:label:` labels the first one for `{eq}`.
 func mathNodes(d as Directive) {
     def parts as list of string init [];
     def cur as list of string init [];
@@ -377,9 +377,8 @@ func mathNodes(d as Directive) {
     }
     def out as list of doctree.Node init [];
     for (def k in 0..len($parts)) {
-        def node as doctree.Node init mk("code");
+        def node as doctree.Node init mk("math");
         $node.text = $parts[$k];
-        $node.attrs = {"class": "math"};
         def dd as Directive init $d;
         if ($k > 0) {
             $dd.options = {};
@@ -721,8 +720,9 @@ func evalRst(d as Directive, opts as Options) {
     for (def pd in $res.diags) {
         $out[] = diagNode($pd.severity, $d.contentLine + $pd.line - 1, "eval-rst: " + $pd.message);
     }
+    # rst counts lines from the content's first; lowerKids moves the columns.
     for (def c in $res.doc.children) {
-        $out[] = $c;
+        $out[] = shifted($c, $d.contentLine - 1, 0);
     }
     return $out;
 }
@@ -788,10 +788,14 @@ func contentsPass(doc as doctree.Node) {
         if (maps.has($kids[$k].attrs, "depth")) {
             $maxDepth = convert.toInt($kids[$k].attrs["depth"]);
         }
+        def local as bool init maps.has($kids[$k].attrs, "local");
+        if (not $local) {
+            $out[] = tocNode($kids[$k], $entries, $maxDepth);
+            continue;
+        }
         def topic as doctree.Node init withChildren(
             "topic",
             [tocBuild($entries, 0, 1, $maxDepth).node]);
-        def local as bool init maps.has($kids[$k].attrs, "local");
         $topic.title = $kids[$k].title;
         if ($topic.title == "" and not $local) {
             $topic.title = "Contents";
@@ -805,6 +809,30 @@ func contentsPass(doc as doctree.Node) {
     def d2 as doctree.Node init $doc;
     $d2.children = $out;
     return $d2;
+}
+
+# tocNode is a contents placeholder over the whole document as a doctree
+# `toc`, which the renderers fill: its title ("Contents" by default), its id,
+# class and label, and `:depth:` (levels counted from the first entry's) as
+# the deepest heading level listed.
+func tocNode(p as doctree.Node, entries as list of TocEntry, maxDepth as int) {
+    def toc as doctree.Node init mk("toc");
+    $toc.title = $p.title;
+    if ($toc.title == "") {
+        $toc.title = "Contents";
+    }
+    for (def k in maps.keys($p.attrs)) {
+        if ($k != "depth" and $k != "local") {
+            $toc.attrs[$k] = $p.attrs[$k];
+        }
+    }
+    if ($maxDepth > 0) {
+        def last as int init $entries[0].level + $maxDepth - 1;
+        if ($last < 6) {
+            $toc.attrs["depth"] = "{$last}";
+        }
+    }
+    return $toc;
 }
 
 func tocEntries(kids as list of doctree.Node, at as int) {

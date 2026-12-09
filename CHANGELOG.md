@@ -24,6 +24,23 @@ Milestone M31.
   signature type, including code that never runs. It failed only when that
   declaration was reached (M31.15).
 
+- myst and rst read maths into the new `math` / `math_inline` kinds instead
+  of `code` / `codespan` with class `math`: HTML changes from
+  `<pre class="math"><code>x</code></pre>` and `<code class="math">x</code>`
+  to `<div class="math">\[x\]</div>` and `<span class="math">\(x\)</span>`
+  (M31.3).
+- myst `{contents}` and rst `.. contents::` without `:local:` give a `toc`
+  node, written as `<nav class="toc" role="doc-toc">` instead of
+  `<aside class="topic contents">`; myst `{ref}` gives a `ref` node (HTML
+  unchanged, ANSI without the URL) (M31.3, M31.25).
+- Parsed trees carry source positions, so their doctree JSON form is version
+  2, which 0.29.0 does not read. rst keeps a footnote's or citation's source
+  line in `line`, no longer in `level`; a version 2 document refuses a
+  `level` outside headings (M31.4).
+- `doctree.Node` gains `line`, `col` and `meta`, and `doctree.HtmlOptions`
+  gains `standalone`: a literal of either in a program run against a module
+  copy outside the system module directory must name them (M31.2, M31.4).
+
 ### Added
 
 - `s3.listObjectsWith(client, bucket, s3.ListOptions{prefix, delimiter,
@@ -41,6 +58,25 @@ Milestone M31.
   and drops empty inline nodes, so equal content compares with `==` (the
   readers' trees are already normal); `doctree.textOf(node)` is a subtree's
   plain text with blocks on their own lines (M31.8).
+- doctree source positions: `Node.line` and `Node.col` (1-based, 0 unknown),
+  set on block nodes by markdown, rst and myst; `normalize` clears them and
+  `losses` ignores them (M31.4).
+- doctree metadata: `Node.meta`, a `doctree.Meta` (title, subtitle, authors,
+  date, lang, keywords, extra) on the document root, filled by myst from
+  front matter, by rst from the title, subtitle and docinfo, and by markdown
+  from YAML front matter with `ParseOptions.frontMatter`
+  (`markdown.frontMatterMeta`). `HtmlOptions.standalone` writes a complete
+  page with `<html lang>`, `<title>` and `<meta>` from it; `layoutPdf` fills
+  the PDF Info fields `PdfOptions` leaves empty (M31.2).
+- doctree kinds `math` and `math_inline` (TeX in `text`; HTML for KaTeX
+  auto-render or MathJax, the code face in ANSI and PDF) and `underline`
+  (HTML `<u>`, ANSI underline; a loss in PDF). `markdown.parseWith(md,
+  markdown.ParseOptions{math: true})` reads `$x$`, `$$x$$` and `$$` blocks
+  (M31.3).
+- doctree kinds `toc`, a contents list of the document's headings down to
+  `attrs.depth` (the document title left out, as docutils does), and `ref`,
+  a cross-reference to `#id` showing its children or the target's title
+  (M31.25).
 - `doctree` capability tables: `HTML_CAPS` (XHTML too), `ANSI_CAPS` and
   `PDF_CAPS` say which kinds, fields and attributes each renderer writes, and
   `doctree.losses(tree, caps)` lists what a tree would lose, as
@@ -66,6 +102,7 @@ Milestone M31.
 
 ### Fixed
 
+- rst `:math:` keeps the TeX's backslashes (`\alpha` came out as `alpha`).
 - `jennifer debug`: `print` and `locals` in a spawned task see every global and
   every local around its `spawn`, as documented. A task copies only what its
   code reads (M30.7), so a global it never read printed `undefined name`;

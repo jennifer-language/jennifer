@@ -292,7 +292,12 @@ func preprocess(src as string, base as int, opts as Options) {
     def fenceCh as string init "";
     def fenceLen as int init 0;
     def listCols as list of int init [];
+    def starts as list of int init [];
+    def srcs as list of int init [];
     while ($i < $n) {
+        # Where source line i's output starts, for the line map.
+        $starts[] = len($out);
+        $srcs[] = $base + $i;
         def line as string init $lines[$i];
         def t as string init strings.trimLeft($line);
         def ind as string init $line[..len($line) - len($t)];
@@ -423,7 +428,92 @@ func preprocess(src as string, base as int, opts as Options) {
         }
         $i = $i + 1;
     }
-    return strings.join($out, "\n");
+    return Pre{text: strings.join($out, "\n"), base: $base, starts: $starts, srcs: $srcs};
+}
+
+# The markdown text preprocess writes and its line map: output line
+# `starts[k]` (0-based) is the first written for source line `srcs[k]`; a line
+# before the first start (front matter) is `base` plus its index.
+def struct Pre {
+    text as string,
+    base as int,
+    starts as list of int,
+    srcs as list of int
+};
+
+# srcLine is the source line of output line `line` (1-based): the line its
+# source line's output starts on, plus how far into that output it is, but
+# not past the next source line written.
+func srcLine(pre as Pre, line as int) as int {
+    def o as int init $line - 1;
+    def lo as int init 0;
+    def hi as int init len($pre.starts);
+    while ($lo < $hi) {
+        def mid as int init ($lo + $hi) // 2;
+        if ($pre.starts[$mid] <= $o) {
+            $lo = $mid + 1;
+        } else {
+            $hi = $mid;
+        }
+    }
+    if ($lo == 0) {
+        return $pre.base + $o;
+    }
+    def k as int init $lo - 1;
+    def at as int init $pre.srcs[$k] + $o - $pre.starts[$k];
+    if ($k + 1 < len($pre.srcs) and $at >= $pre.srcs[$k + 1]) {
+        return $pre.srcs[$k + 1] - 1;
+    }
+    return $at;
+}
+
+# lineMapped reports whether the map moves any line: a rewrite that wrote
+# more or fewer lines than it read, or a dropped comment line.
+func lineMapped(pre as Pre) as bool {
+    for (def k in 0..len($pre.starts)) {
+        if ($pre.srcs[$k] - $pre.base != $pre.starts[$k]) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# remapped is `n` with each position's line, a line of the markdown text
+# preprocess wrote, turned into its source line.
+func remapped(n as doctree.Node, pre as Pre) as doctree.Node {
+    if (len($n.children) == 0) {
+        if ($n.line > 0) {
+            $n.line = srcLine($pre, $n.line);
+        }
+        return $n;
+    }
+    def kids as list of doctree.Node init [];
+    for (def c in $n.children) {
+        $kids[] = remapped($c, $pre);
+    }
+    def out as doctree.Node init rebuilt($n, $n.attrs, $kids);
+    if ($out.line > 0) {
+        $out.line = srcLine($pre, $out.line);
+    }
+    return $out;
+}
+
+# shifted is `n` with every position moved `lines` down and `cols` right:
+# content parsed on its own (a directive's body, eval-rst) placed where it
+# sits in the source. A position not set stays unset.
+func shifted(n as doctree.Node, lines as int, cols as int) as doctree.Node {
+    def kids as list of doctree.Node init [];
+    for (def c in $n.children) {
+        $kids[] = shifted($c, $lines, $cols);
+    }
+    def out as doctree.Node init rebuilt($n, $n.attrs, $kids);
+    if ($out.line > 0) {
+        $out.line = $out.line + $lines;
+    }
+    if ($out.col > 0) {
+        $out.col = $out.col + $cols;
+    }
+    return $out;
 }
 
 func math2Max(a as int, b as int) {
@@ -462,6 +552,8 @@ func isBlockNode(n as doctree.Node) {
             "rubric",
             "container",
             "line_block",
+            "math",
+            "toc",
             "myst_contents"
         ],
         $n.kind);
@@ -539,7 +631,7 @@ func lowerKids(kids as list of doctree.Node, opts as Options, depth as int) {
         }
         def built as list of doctree.Node init [];
         if ($node.kind == "code" and regex.matches('^\{[^}]+\}$', $node.lang)) {
-            $built = directiveNodes($node, $opts, $depth);
+            $built = placedDirective(directiveNodes($node, $opts, $depth), $node.line, $node.col);
         } else {
             $built = [lowerNode($node, $opts, $depth)];
         }
@@ -566,6 +658,30 @@ func lowerKids(kids as list of doctree.Node, opts as Options, depth as int) {
     return $out;
 }
 
+# placedDirective places the nodes a directive written at `line`, `col`
+# built: its body was parsed on its own, dedented to the fence's column, so
+# the body's positions move `col - 1` right; a node without a position (the
+# directive's own) takes the fence's.
+func placedDirective(built as list of doctree.Node, line as int, col as int) {
+    def out as list of doctree.Node init [];
+    for (def b in $built) {
+        if ($b.kind == "myst_diag") {
+            $out[] = $b;
+            continue;
+        }
+        def n as doctree.Node init $b;
+        if ($col > 1) {
+            $n = shifted($b, 0, $col - 1);
+        }
+        if ($n.line == 0) {
+            $n.line = $line;
+            $n.col = $col;
+        }
+        $out[] = $n;
+    }
+    return $out;
+}
+
 func lowerNode(n as doctree.Node, opts as Options, depth as int) {
     if (len($n.children) == 0) {
         return $n;
@@ -586,7 +702,10 @@ func rebuilt(n as doctree.Node, attrs as map of string to string, kids as list o
         title: $n.title,
         align: $n.align,
         attrs: $attrs,
-        children: $kids
+        children: $kids,
+        line: $n.line,
+        col: $n.col,
+        meta: $n.meta
     };
 }
 
@@ -663,9 +782,9 @@ func roleNodes(name as string, content as string) {
             return [classed($k, "kbd")];
         }
         when "math" {
-            def mth as doctree.Node init mk("codespan");
+            def mth as doctree.Node init mk("math_inline");
             $mth.text = $content;
-            return [classed($mth, "math")];
+            return [$mth];
         }
         when "guilabel", "menuselection" { return [classed(spanOf("span", $content), $name)]; }
         when "abbr" {
@@ -729,8 +848,13 @@ func blocks(src as string, base as int, opts as Options, depth as int) {
             message: "myst: document nests too deep (over {MAX_DEPTH} directive levels)"
         };
     }
-    def md as string init preprocess($src, $base, $opts);
-    def doc as doctree.Node init markdown.parse($md);
+    def pre as Pre init preprocess($src, $base, $opts);
+    def doc as doctree.Node init markdown.parse($pre.text);
+    if (lineMapped($pre)) {
+        $doc = remapped($doc, $pre);
+    } elseif ($base != 1) {
+        $doc = shifted($doc, $base - 1, 0);
+    }
     return lowerKids($doc.children, $opts, $depth);
 }
 
@@ -843,6 +967,9 @@ func refLink(r as doctree.Node, labels as map of string to Target) {
         ];
     }
     def t as Target init $labels[$key];
+    if ($r.lang == "ref") {
+        return [refNode($r, $t)];
+    }
     def text as string init $r.title;
     if ($text == "") {
         $text = $t.title;
@@ -856,6 +983,20 @@ func refLink(r as doctree.Node, labels as map of string to Target) {
     def l as doctree.Node init withChildren("link", [textOf($text)]);
     $l.url = "#" + $t.id;
     return [$l];
+}
+
+# refNode is a `{ref}` to a known target as a doctree `ref`: with an explicit
+# title its text, else none when the renderer can show the target's own text
+# (a heading's title, a figure's caption, a table's title), else the label.
+func refNode(r as doctree.Node, t as Target) {
+    def out as doctree.Node init mk("ref");
+    $out.url = "#" + $t.id;
+    if ($r.title != "") {
+        $out.children = [textOf($r.title)];
+    } elseif ($t.title == "") {
+        $out.children = [textOf($r.text)];
+    }
+    return $out;
 }
 
 # --- diagnostics ----------------------------------------------------
@@ -941,7 +1082,22 @@ func run(src as string, opts as Options) {
     def labels as map of string to Target init {};
     $labels = collectLabels($doc, $labels);
     $doc = resolveRefs($doc, $labels);
-    def diags as list of Diagnostic init sortDiags(fillLines(gatherDiags($doc), $src));
+    def found as list of Diagnostic init [];
+    def fm as string init frontMatter($src);
+    if (strings.trim($fm) != "") {
+        try {
+            $doc.meta = markdown.frontMatterMeta($fm);
+        } catch (e) {
+            if ($e.kind != "markdown") {
+                throw $e;
+            }
+            $found[] = Diagnostic{severity: "error", line: 1, message: $e.message};
+        }
+    }
+    for (def d in gatherDiags($doc)) {
+        $found[] = $d;
+    }
+    def diags as list of Diagnostic init sortDiags(fillLines($found, $src));
     if (len($diags) > 0) {
         $doc = stripDiags($doc);
     }
@@ -1036,6 +1192,10 @@ export func toAnsi(src as string) as string {
 /**
  * The front matter of a document: the YAML between the `---` lines that open
  * it, without those lines, or "" when it has none. Decode it with `yaml`.
+ * `parse` reads its known keys and other scalar values into the root's
+ * `meta` (see `markdown.frontMatterMeta`); a list or map value under another
+ * key is only here. A known key of the wrong shape is an error diagnostic on
+ * line 1.
  * @param src {string} the MyST source
  * @return {string} the front matter's YAML text
  */

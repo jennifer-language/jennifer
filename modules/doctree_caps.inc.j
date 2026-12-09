@@ -18,8 +18,11 @@
 /**
  * What a target expresses of one node kind.
  * @field fields {list of string} the Node fields it writes when set: any of
- *   `"level"`, `"text"`, `"lang"`, `"ordered"`, `"url"`, `"title"`, `"align"`
- *   (`kind` and `children` are not fields here)
+ *   `"level"`, `"text"`, `"lang"`, `"ordered"`, `"url"`, `"title"`, `"align"`,
+ *   and a document's metadata `"meta/title"`, `"meta/subtitle"`,
+ *   `"meta/authors"`, `"meta/date"`, `"meta/lang"`, `"meta/keywords"`,
+ *   `"meta/extra"` (`kind` and `children` are not fields here, nor the
+ *   positions `line` and `col`, which are not content)
  * @field attrs {list of string} the attribute names it writes, matched exactly
  * @field attrPattern {string} a regular expression; an attribute whose name
  *   matches it is written too ("" for none). The HTML renderer's allow-list
@@ -75,7 +78,14 @@ def const CAP_FIELDS as list of string init [
     "ordered",
     "url",
     "title",
-    "align"
+    "align",
+    "meta/title",
+    "meta/subtitle",
+    "meta/authors",
+    "meta/date",
+    "meta/lang",
+    "meta/keywords",
+    "meta/extra"
 ];
 
 # The attribute names the HTML renderer writes from a node's `attrs` (see
@@ -125,14 +135,25 @@ func kcUnwrapped(fields as list of string, inner as list of string) as KindCaps 
  * (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`,
  * `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`,
  * `aria-*`) are written on every element but `document`, `text`,
- * `line_break`, `html_inline`, `html_block` and the six styled runs
- * (`strong` to `superscript`). Raw HTML counts as written: it is escaped unless
- * `allowRawHtml` is set. XHTML writes the same.
+ * `line_break`, `html_inline`, `html_block` and the seven styled runs
+ * (`strong` to `superscript`, `underline`). Raw HTML counts as written: it is escaped unless
+ * `allowRawHtml` is set. XHTML writes the same. A document's metadata, but for
+ * `extra`, is written by a standalone page (`HtmlOptions.standalone`); a
+ * fragment writes none of it, which `onLoss` "refuse" refuses.
  */
 export def const HTML_CAPS as Caps init Caps{
     name: "html",
     kinds: {
-        "document": kc([], []),
+        "document": kc(
+            [
+                "meta/title",
+                "meta/subtitle",
+                "meta/authors",
+                "meta/date",
+                "meta/lang",
+                "meta/keywords"
+            ],
+            []),
         "heading": kcHtml(["level"], []),
         "paragraph": kcHtml([], []),
         "code": kcHtml(["text", "lang"], []),
@@ -174,18 +195,24 @@ export def const HTML_CAPS as Caps init Caps{
         "citation_ref": kcHtml(["text", "url"], []),
         "span": kcHtml([], []),
         "cite": kcHtml([], []),
-        "abbr": kcHtml(["title"], [])
+        "abbr": kcHtml(["title"], []),
+        "math": kcHtml(["text"], []),
+        "toc": kcHtml(["title"], ["depth"]),
+        "math_inline": kcHtml(["text"], []),
+        "underline": kc([], []),
+        "ref": kcHtml(["url"], [])
     }
 };
 
 /**
  * What `render` with `"ansi"` expresses. It drops `html_block` and
  * `page_break`, writes the content of `figure`, `topic`, `container`,
- * `legend`, `subscript`, `superscript`, `span`, `abbr` and `html_inline`
- * without the node, and writes no attribute but a list's `start` /
+ * `legend`, `subscript`, `superscript`, `span`, `abbr`, `html_inline` and
+ * `ref` without the node, and writes no attribute but a list's `start` /
  * `enumtype`, a task item's `task` / `checked`, a table's `headerRows`, a
- * cell's spans and a note's `label`. A heading's level, a code block's
- * language, a link's or image's title and a note reference's URL are lost.
+ * cell's spans, a note's `label` and a `toc`'s `depth`. A heading's level, a code block's
+ * language, a link's or image's title, a note reference's URL and a
+ * document's metadata are lost.
  */
 export def const ANSI_CAPS as Caps init Caps{
     name: "ansi",
@@ -231,28 +258,38 @@ export def const ANSI_CAPS as Caps init Caps{
         "citation_ref": kc(["text"], []),
         "span": kcUnwrapped([], []),
         "cite": kc([], []),
-        "abbr": kcUnwrapped([], [])
+        "abbr": kcUnwrapped([], []),
+        "math": kc(["text"], []),
+        "toc": kc(["title"], ["depth"]),
+        "math_inline": kc(["text"], []),
+        "underline": kc([], []),
+        "ref": kcUnwrapped(["url"], [])
     }
 };
 
 /**
  * What `layoutPdf`, `renderPdfDoc` and `renderPdf` express. Inline runs are
  * set in one font each (`strong` bold, `emphasis` and `cite` italic,
- * `codespan` mono) and keep only the text of what they hold; a heading, a
+ * `codespan` and `math_inline` mono) and keep only the text of what they
+ * hold; a heading, a
  * table cell, a caption and a rubric keep only text, a definition term text,
  * line breaks, images and note references. `link`, `strikethrough`,
  * `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`,
- * `figure` and `container` are written as their content; `html_block` is
+ * `underline`, `ref`, `figure` and `container` are written as their content; `html_block` is
  * dropped. An image's `url` counts as written: it names the picture in
  * `PdfOptions.images`, drawn for a paragraph that is that image alone (else
  * its `[alt]` text). No attribute is written but a list's `start` /
  * `enumtype`, a task item's `task` / `checked`, a table's `headerRows`, a
- * cell's spans and a note's `label`.
+ * cell's spans, a note's `label` and a `toc`'s `depth`. A document's title,
+ * subtitle, authors
+ * and keywords go into the Info dictionary (Title, Subject, Author,
+ * Keywords) where `PdfOptions` leaves them empty; its date, language and
+ * `extra` are lost.
  */
 export def const PDF_CAPS as Caps init Caps{
     name: "pdf",
     kinds: {
-        "document": kc([], []),
+        "document": kc(["meta/title", "meta/subtitle", "meta/authors", "meta/keywords"], []),
         "heading": kcInner(["level"], [], ["text"]),
         "paragraph": kc([], []),
         "code": kc(["text"], []),
@@ -297,7 +334,12 @@ export def const PDF_CAPS as Caps init Caps{
         "citation_ref": kc(["text"], []),
         "span": kcUnwrapped([], ["text"]),
         "cite": kcInner([], [], ["text"]),
-        "abbr": kcUnwrapped([], ["text"])
+        "abbr": kcUnwrapped([], ["text"]),
+        "math": kc(["text"], []),
+        "toc": kc(["title"], ["depth"]),
+        "math_inline": kc(["text"], []),
+        "underline": kcUnwrapped([], ["text"]),
+        "ref": kcUnwrapped(["url"], ["text"])
     }
 };
 
@@ -343,7 +385,14 @@ func fieldSet(n as Node, field as string) as bool {
         when "ordered" { return $n.ordered; }
         when "url" { return $n.url != ""; }
         when "title" { return $n.title != ""; }
-        else { return $n.align != "" and $n.align != "none"; }
+        when "align" { return $n.align != "" and $n.align != "none"; }
+        when "meta/title" { return $n.meta.title != ""; }
+        when "meta/subtitle" { return $n.meta.subtitle != ""; }
+        when "meta/authors" { return len($n.meta.authors) > 0; }
+        when "meta/date" { return $n.meta.date != ""; }
+        when "meta/lang" { return $n.meta.lang != ""; }
+        when "meta/keywords" { return len($n.meta.keywords) > 0; }
+        else { return len($n.meta.extra) > 0; }
     }
 }
 

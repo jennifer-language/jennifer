@@ -27,7 +27,7 @@ import "./pdf.j" as pdf;
 
 func inlineOf(s as string) {
     def no as map of string to list of string init {};
-    return parseInline($s, $no, 1);
+    return parseInline($s, $no, 1, false);
 }
 
 def const MDIMGPNG as string init "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYGBQYBDBRCwMGiIMDFgQPSQAwgMFakXvt1IAAAAASUVORK5CYII=";
@@ -1689,7 +1689,7 @@ func wideTable(rows as int) {
 }
 
 func overBudgetBlocks() {
-    blockParse(wideTable(1990));
+    blockParse(wideTable(1990), false);
 }
 
 # One more paragraph whose inline markup pushes the document over the budget.
@@ -1712,7 +1712,7 @@ func testNodeBudgetCountedWhileParsing() {
 func testATightListCountsItsFinalNodes() {
     def src as string init strings.replicate("- x\n", 3400);
     testing.assertEqual(countNodes(parse($src)), 6802);
-    testing.assertEqual(blockParse($src).nodes, 6801);
+    testing.assertEqual(blockParse($src, false).nodes, 6801);
 }
 
 func overSourceCap() {
@@ -1944,8 +1944,19 @@ func testAuthorHelpersEscape() {
 # normalForm checks that a reader's tree is in the M31.8 normal form, also
 # after a JSON round trip, so trees read from the same text compare with ==.
 func normalForm(t as doctree.Node) {
-    testing.assertTrue(doctree.normalize($t) == $t);
-    testing.assertTrue(doctree.normalize(doctree.fromJson(doctree.toJson($t))) == $t);
+    # Positions are not content: the normal form clears them (M31.4), and the
+    # JSON form keeps them.
+    def plain as doctree.Node init doctree.transform($t, noPositions);
+    testing.assertTrue(doctree.normalize($t) == $plain);
+    def back as doctree.Node init doctree.fromJson(doctree.toJson($t));
+    testing.assertTrue($back == $t);
+    testing.assertTrue(doctree.normalize($back) == $plain);
+}
+
+func noPositions(n as doctree.Node) as doctree.Node {
+    $n.line = 0;
+    $n.col = 0;
+    return $n;
 }
 
 func testNormalFormOfParsedTrees() {
@@ -1960,4 +1971,252 @@ func testNormalFormOfParsedTrees() {
     for (def src in $docs) {
         normalForm(parse($src));
     }
+}
+
+# --- maths and underline (M31.3) ---
+
+func mathOn() as ParseOptions {
+    def o as ParseOptions;
+    $o.math = true;
+    return $o;
+}
+
+# mathKinds lists each inline node of a one-paragraph document as kind:text.
+func mathKinds(src as string) as list of string {
+    def out as list of string init [];
+    for (def c in parseWith($src, mathOn()).children[0].children) {
+        $out[] = $c.kind + ":" + doctree.text($c);
+    }
+    return $out;
+}
+
+# Maths is off by default: `$` is text, as CommonMark has it.
+func testDollarIsTextByDefault() {
+    testing.assertEqual(toHtml("$x$ and\n\n$$\ny\n$$\n"), "<p>$x$ and</p><p>$$ y $$</p>");
+}
+
+# Inline: an opening `$` needs a non-space after it, the next `$` closes when
+# a non-space precedes it and no digit follows; else the opener is text.
+func testInlineMathRules() {
+    testing.assertEqual(mathKinds('a $x^2$ b'), ["text:a ", "math_inline:x^2", "text: b"]);
+    testing.assertEqual(mathKinds('$5 and $10'), ['text:$5 and $10']);
+    testing.assertEqual(mathKinds('$ x$ y'), ['text:$ x$ y']);
+    testing.assertEqual(mathKinds('$x $ y'), ['text:$x $ y']);
+    testing.assertEqual(mathKinds('$x$1 $y$'), ['text:$x$1 ', "math_inline:y"]);
+    testing.assertEqual(mathKinds('x $$a+b$$ c'), ["text:x ", "math_inline:a+b", "text: c"]);
+    # TeX keeps its backslashes, and an escaped `$` inside does not close.
+    testing.assertEqual(mathKinds('$\alpha \$ \{x\}$'), ['math_inline:\alpha \$ \{x\}']);
+    # Emphasis characters inside are TeX, not markup.
+    testing.assertEqual(mathKinds('$a*b*c$ *d*'), ["math_inline:a*b*c", "text: ", "emphasis:d"]);
+    # An escaped `$` and a code span come first.
+    testing.assertEqual(mathKinds('\$x$ `$y$`'), ['text:$x$ ', 'codespan:$y$']);
+    testing.assertEqual(mathKinds('`a $b` c$'), ['codespan:a $b', 'text: c$']);
+}
+
+# Block: `$$` opens a fence that a `$$` line closes; text after the opener is
+# the first line, and `$$x$$` alone is one line.
+func testDisplayMath() {
+    def doc as doctree.Node init parseWith(
+        "$$\n\\frac\{1\}\{2\}\n  x\n$$\n\n  $$ a\nb\n$$\n\n$$c$$\n",
+        mathOn());
+    testing.assertEqual(len($doc.children), 3);
+    testing.assertEqual($doc.children[0].kind, "math");
+    testing.assertEqual($doc.children[0].text, '\frac{1}{2}' + "\n  x");
+    testing.assertEqual($doc.children[1].text, "a\nb");
+    testing.assertEqual($doc.children[2].text, "c");
+    testing.assertEqual(
+        doctree.render("html", parseWith("Text\n$$\nx<y\n$$\n", mathOn())),
+        "<p>Text</p><div class=\"math\">\\[x&lt;y\\]</div>");
+    # Unclosed, it runs to the end of its container, as a code fence does.
+    def open as doctree.Node init parseWith("> $$\n> x\n\nafter\n", mathOn());
+    testing.assertEqual($open.children[0].children[0].kind, "math");
+    testing.assertEqual($open.children[1].kind, "paragraph");
+}
+
+# --- source positions (M31.4) ---
+use json;
+
+# The inline kinds, which carry no position.
+def const POS_INLINE as list of string init [
+    "text",
+    "codespan",
+    "strong",
+    "emphasis",
+    "strikethrough",
+    "highlight",
+    "subscript",
+    "superscript",
+    "link",
+    "image",
+    "line_break",
+    "html_inline",
+    "footnote_ref",
+    "citation_ref",
+    "span",
+    "cite",
+    "abbr",
+    "math_inline",
+    "underline",
+    "ref"
+];
+
+# positions lists every non-inline node under `n` as `kind line:col`, in
+# document order.
+func positions(n as doctree.Node) as list of string {
+    def out as list of string init [];
+    for (def c in $n.children) {
+        if (lists.contains(POS_INLINE, $c.kind)) {
+            continue;
+        }
+        $out[] = $c.kind + " {$c.line}:{$c.col}";
+        for (def p in positions($c)) {
+            $out[] = $p;
+        }
+    }
+    return $out;
+}
+
+# Every block kind starts where its first character is (tabs in the
+# indentation expanded); a table cell's column is not tracked.
+func testBlockPositions() {
+    def src as string init "# Head\n\nPara one\ncontinued\n\n> quote\n> - item a\n" +
+        ">   more\n\n1. one\n2. two\n\n   para in two\n\n```py\ncode\n```\n\n    icode\n\n" +
+        "---\n\n  | a | b |\n  |---|---|\n  | 1 | 2 |\n\nTerm\n: Def\n\n> [!NOTE]\n> body\n\n" +
+        "[x]: http://e\nSetext\n======\n\nText[^1].\n\n[^1]: Note.\n\n<div>\nraw\n</div>\n\n" +
+        "- [ ] task\n\n<!-- pagebreak -->\n";
+    testing.assertEqual(
+        positions(parse($src)),
+        [
+            "heading 1:1",
+            "paragraph 3:1",
+            "quote 6:1",
+            "paragraph 6:3",
+            "list 7:3",
+            "item 7:3",
+            "list 10:1",
+            "item 10:1",
+            "paragraph 10:4",
+            "item 11:1",
+            "paragraph 11:4",
+            "paragraph 13:4",
+            "code 15:1",
+            "code 19:5",
+            "thematic_break 21:1",
+            "table 23:3",
+            "row 23:3",
+            "cell 23:0",
+            "cell 23:0",
+            "row 25:3",
+            "cell 25:0",
+            "cell 25:0",
+            "definition_list 27:1",
+            "def_term 27:1",
+            "def_desc 28:1",
+            "admonition 30:1",
+            "paragraph 31:3",
+            "heading 34:1",
+            "paragraph 37:1",
+            "html_block 41:1",
+            "list 45:1",
+            "item 45:1",
+            "page_break 47:1",
+            "footnote 39:1",
+            "paragraph 39:7"
+        ]);
+}
+
+# A paragraph's link reference definitions move it to the line after them; a
+# lazy continuation does not move it; a tab in the indentation counts to its
+# 4-column stop.
+func testPositionsAfterRefsAndTabs() {
+    testing.assertEqual(positions(parse("[a]: /x\n[b]: /y\nText\n")), ["paragraph 3:1"]);
+    testing.assertEqual(positions(parse("> a\nlazy\n")), ["quote 1:1", "paragraph 1:3"]);
+    testing.assertEqual(positions(parse("-\tx\n")), ["list 1:1", "item 1:1"]);
+    testing.assertEqual(
+        positions(parse("- a\n\n\t```\n\tx\n\t```\n")),
+        ["list 1:1", "item 1:1", "paragraph 1:3", "code 3:5"]);
+}
+
+# A tree read with positions writes JSON version 2 and reads back equal.
+func testPositionsSurviveJson() {
+    def doc as doctree.Node init parse("# A\n\n- b\n");
+    def v as json.Value init doctree.toJson($doc);
+    testing.assertEqual(json.asInt($v, "/doctree"), 2);
+    testing.assertEqual(json.asInt($v, "/root/children/1/line"), 3);
+    testing.assertTrue(doctree.fromJson(json.decode(json.encode($v))) == $doc);
+}
+
+# --- metadata (M31.2) ---
+
+func fmOn() as ParseOptions {
+    def o as ParseOptions;
+    $o.frontMatter = true;
+    return $o;
+}
+
+func fmParse(src as string) {
+    parseWith($src, fmOn());
+}
+
+# With frontMatter, an opening YAML block fills the root's meta and its lines
+# keep their numbers; without it, `---` is a thematic break as in CommonMark.
+func testFrontMatterOption() {
+    def src as string init "---\ntitle: Notes\nsubtitle: On things\nauthors:\n  - name: Ada\n" +
+        "  - Bob\ndate: 2026-12-09\nlanguage: de\nkeywords: a, b\nversion: 2\n" +
+        "draft: true\nnested: [1, 2]\n---\n# Head\n";
+    def doc as doctree.Node init parseWith($src, fmOn());
+    testing.assertEqual($doc.meta.title, "Notes");
+    testing.assertEqual($doc.meta.subtitle, "On things");
+    testing.assertEqual($doc.meta.authors, ["Ada", "Bob"]);
+    testing.assertEqual($doc.meta.date, "2026-12-09");
+    testing.assertEqual($doc.meta.lang, "de");
+    testing.assertEqual($doc.meta.keywords, ["a", "b"]);
+    testing.assertEqual($doc.meta.extra, {"version": "2", "draft": "true"});
+    testing.assertEqual(positions($doc), ["heading 14:1"]);
+    def plain as doctree.Node init parse($src);
+    testing.assertEqual($plain.children[0].kind, "thematic_break");
+    testing.assertEqual(len($plain.meta.authors), 0);
+    # No closing line: Markdown as usual. `...` closes too.
+    testing.assertEqual(parseWith("---\ntitle: x\n", fmOn()).children[0].kind, "thematic_break");
+    testing.assertEqual(parseWith("---\ntitle: x\n...\nText\n", fmOn()).meta.title, "x");
+    testing.assertEqual(parseWith("---\n---\nText\n", fmOn()).children[0].line, 3);
+}
+
+# Front matter is read strictly: YAML that does not decode, a top level that is
+# not a mapping, a known key of the wrong shape, two spellings of one key.
+func testFrontMatterIsChecked() {
+    for (def bad in [
+        "---\ntitle: [unclosed\n---\n",
+        "---\n- a\n---\n",
+        "---\ntitle: [a]\n---\n",
+        "---\nauthors: \{x: 1\}\n---\n",
+        "---\nauthors:\n  - [a]\n---\n",
+        "---\nkeywords: \{a: 1\}\n---\n",
+        "---\nauthor: A\nauthors: [B]\n---\n",
+        "---\nlang: en\nlanguage: de\n---\n"
+    ]) {
+        testing.assertThrowsArgs("fmParse", [$bad], "markdown");
+    }
+    testing.assertEqual(frontMatterMeta("author: Ada\n").authors, ["Ada"]);
+    testing.assertEqual(frontMatterMeta("").title, "");
+    testing.assertEqual(frontMatterMeta("title: ~\n").title, "");
+}
+
+# The metadata reaches a standalone HTML page's head and the PDF Info
+# dictionary, and the JSON form.
+func testFrontMatterReachesHtmlAndPdf() {
+    def doc as doctree.Node init parseWith(
+        "---\ntitle: A & B\nauthor: Ada\nlang: en\n---\nText\n",
+        fmOn());
+    def h as doctree.HtmlOptions;
+    $h.standalone = true;
+    def page as string init doctree.renderHtml($doc, $h);
+    testing.assertContains($page, "<html lang=\"en\">");
+    testing.assertContains($page, "<title>A &amp; B</title>");
+    testing.assertContains($page, "<meta name=\"author\" content=\"Ada\">");
+    testing.assertContains($page, "<body>\n<p>Text</p>\n</body>");
+    def info as map of string to string init doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info;
+    testing.assertEqual($info["Title"], "A & B");
+    testing.assertEqual($info["Author"], "Ada");
+    testing.assertTrue(doctree.fromJson(doctree.toJson($doc)) == $doc);
 }

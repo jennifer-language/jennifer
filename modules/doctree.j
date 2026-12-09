@@ -51,21 +51,25 @@ include "./doctree_caps.inc.j";
  * `"cell"`s), `"quote"`, `"admonition"`, `"thematic_break"`, `"html_block"`,
  * `"page_break"`, `"line_block"` (of `"line"`s), `"footnote"` / `"citation"`,
  * `"figure"` (an image, `"caption"`, `"legend"`), `"topic"`, `"rubric"`,
- * `"container"` - or an inline - `"text"`, `"codespan"`, `"strong"`, `"emphasis"`,
+ * `"container"`, `"math"` (TeX source), `"toc"` (a contents list) - or an
+ * inline - `"text"`, `"codespan"`, `"strong"`, `"emphasis"`,
  * `"strikethrough"`, `"highlight"`, `"subscript"`, `"superscript"`, `"link"`,
  * `"image"`, `"line_break"`, `"html_inline"`, `"footnote_ref"` / `"citation_ref"`,
- * `"span"`, `"cite"`, `"abbr"`. An `item`, `def_desc`, `cell`, footnote or
+ * `"span"`, `"cite"`, `"abbr"`, `"math_inline"`, `"underline"`, `"ref"` (a
+ * cross-reference to an `id`). An `item`, `def_desc`, `cell`, footnote or
  * admonition may hold blocks as well as inline nodes.
  * @field kind {string} the node kind
  * @field level {int} a heading's level (1-6); 0 otherwise
- * @field text {string} literal text (a `text` / `codespan` / `code` node, an
- *   `image`'s alt, a `footnote_ref` / `citation_ref`'s label); "" for a container
+ * @field text {string} literal text (a `text` / `codespan` / `code` node, the
+ *   TeX of a `math` / `math_inline`, an `image`'s alt, a `footnote_ref` /
+ *   `citation_ref`'s label); "" for a container
  *   (read its content with the `text` accessor)
  * @field lang {string} a fenced `code` block's language ("" if none)
  * @field ordered {bool} whether a `list` is ordered
- * @field url {string} a `link` / `image` target, or a note reference's `#id`
- * @field title {string} a `link` / `image` title, a `topic`'s title, or an
- *   `abbr`'s expansion ("" if none)
+ * @field url {string} a `link` / `image` target, or a note reference's or a
+ *   `ref`'s `#id`
+ * @field title {string} a `link` / `image` title, a `topic`'s or `toc`'s
+ *   title, or an `abbr`'s expansion ("" if none)
  * @field align {string} a table `cell`'s alignment ("left" / "right" / "center" / "")
  * @field attrs {map of string to string} extra named attributes: a heading /
  *   link / image / code's `{#id .class key="value"}` attribute list (`id` /
@@ -74,8 +78,14 @@ include "./doctree_caps.inc.j";
  *   `list`'s `start` (digits) and `enumtype` (`1` / `a` / `A` / `i` / `I`), a
  *   `table`'s `headerRows` (digits), a `cell`'s `colspan` / `rowspan` (1-1000),
  *   an `align` (`left` / `right` / `center` / `justify`), a footnote's `label`
- *   and `backref`. Read with `attr(node, name)`.
+ *   and `backref`, a `toc`'s `depth` (1-6). Read with `attr(node, name)`.
  * @field children {list of Node} the child nodes
+ * @field line {int} the 1-based source line the node starts on (0: unknown).
+ *   The readers set it on block nodes; it is not content: `normalize` clears it
+ * @field col {int} the 1-based column the node starts at on that line (0:
+ *   unknown)
+ * @field meta {Meta} the document's metadata (title, authors, ...); only a
+ *   `document` root may set it
  */
 export def struct Node {
     kind as string,
@@ -87,8 +97,41 @@ export def struct Node {
     title as string,
     align as string,
     attrs as map of string to string,
-    children as list of Node
+    children as list of Node,
+    line as int,
+    col as int,
+    meta as Meta
 };
+
+/**
+ * A document's metadata, held by its `document` root (`Node.meta`). The
+ * readers fill it from front matter (`myst`, `markdown` with
+ * `ParseOptions.frontMatter`) or the title and docinfo (`rst`); `renderHtml`
+ * with `standalone` writes it into the page's `<head>`, `layoutPdf` into the
+ * PDF Info dictionary. Every field may be left at its zero value.
+ * @field title {string} the document's title
+ * @field subtitle {string} its subtitle
+ * @field authors {list of string} its authors, in order
+ * @field date {string} its date, as written
+ * @field lang {string} its language (a BCP 47 tag such as `en` or `de-AT`)
+ * @field keywords {list of string} its keywords
+ * @field extra {map of string to string} any other metadata, as text
+ */
+export def struct Meta {
+    title as string,
+    subtitle as string,
+    authors as list of string,
+    date as string,
+    lang as string,
+    keywords as list of string,
+    extra as map of string to string
+};
+
+# metaSet reports whether `m` holds anything: a field not at its zero value.
+func metaSet(m as Meta) as bool {
+    return $m.title != "" or $m.subtitle != "" or len($m.authors) > 0 or $m.date != "" or
+        $m.lang != "" or len($m.keywords) > 0 or len($m.extra) > 0;
+}
 
 # treeFail throws a catchable doctree error.
 func treeFail(msg as string) {
@@ -331,7 +374,10 @@ func shell(n as Node) as Node {
         title: $n.title,
         align: $n.align,
         attrs: $n.attrs,
-        children: []
+        children: [],
+        line: $n.line,
+        col: $n.col,
+        meta: $n.meta
     };
 }
 
@@ -393,6 +439,9 @@ func emptyInline(n as Node) as bool {
 func normalizeAt(n as Node, depth as int) as Node {
     checkDepth($depth);
     def out as Node init shell($n);
+    # Positions say where content was read, not what it is.
+    $out.line = 0;
+    $out.col = 0;
     for (def c in $n.children) {
         def k as Node init normalizeAt($c, $depth + 1);
         if (emptyInline($k)) {
@@ -413,7 +462,9 @@ func normalizeAt(n as Node, depth as int) as Node {
  * `==`: adjacent plain `text` nodes are joined into one, and empty inline
  * nodes are removed (a `text` of "", an inline container such as `strong` or
  * `span` with no children, attributes, target or title). Text itself is kept
- * as the readers wrote it. `normalize(normalize(t)) == normalize(t)`.
+ * as the readers wrote it. Positions (`line`, `col`) are set to 0: the normal
+ * form compares content, not where it was read. `normalize(normalize(t)) ==
+ * normalize(t)`.
  * @param tree {Node} the tree
  * @return {Node} the tree in normal form
  * @throws {Error} kind "limit": a tree deeper than 200 nodes
@@ -444,8 +495,8 @@ func textOfAt(n as Node, depth as int) as string {
     match ($n.kind) {
         when "line_break" { return "\n"; }
         when "html_inline", "html_block", "page_break", "thematic_break",
-             "footnote_ref", "citation_ref" { return ""; }
-        when "text", "codespan", "code", "image" { return $n.text; }
+             "footnote_ref", "citation_ref", "toc" { return ""; }
+        when "text", "codespan", "code", "image", "math", "math_inline" { return $n.text; }
     }
     def parts as list of string init [];
     def i as int init 0;
@@ -461,9 +512,10 @@ func textOfAt(n as Node, depth as int) as string {
 
 /**
  * The plain text of a subtree, as a reader sees it: the text of `text`,
- * `codespan` and `code` nodes and an image's alt text, a newline for a
- * `line_break` and between blocks, a tab between the cells of a row. Raw HTML,
- * note references, breaks and rules give nothing. `text` joins every leaf's
+ * `codespan`, `code`, `math` and `math_inline` nodes (TeX source) and an
+ * image's alt text, a newline for a `line_break` and between blocks, a tab
+ * between the cells of a row. Raw HTML, note references, breaks, rules and a
+ * `toc` give nothing; a `ref` gives its children's text. `text` joins every leaf's
  * text with nothing between; this one keeps the words of two blocks apart.
  * @param node {Node} the subtree
  * @return {string} its plain text
@@ -487,11 +539,19 @@ export func textOf(node as Node) as string {
 def const JSON_VERSION as int init 2;
 # The version that introduced a kind or a node member; one not listed is
 # version 1.
-def const KIND_SINCE as map of string to int init {};
-def const MEMBER_SINCE as map of string to int init {};
+def const KIND_SINCE as map of string to int init {
+    "math": 2,
+    "math_inline": 2,
+    "underline": 2,
+    "toc": 2,
+    "ref": 2
+};
+def const MEMBER_SINCE as map of string to int init {"line": 2, "col": 2, "meta": 2};
 # The version that introduced a KNOWN_ATTRS rule ("kind name"); one not listed
 # is version 1. A rule applies to documents of its version and later only, so
-# an older document whose attribute predates the rule still reads.
+# an older document whose attribute predates the rule still reads. A rule on a
+# kind that came with the rule (`toc depth`) needs no entry: no older document
+# holds the kind.
 def const ATTR_SINCE as map of string to int init {};
 # Caps on a tree written or read as JSON: its nesting depth in nodes (the root is
 # depth 1) and its node count. Kind "limit" past either.
@@ -532,6 +592,8 @@ def const KIND_MODEL as map of string to string init {
     "topic": "block",
     "rubric": "inline",
     "container": "flow",
+    "math": "none",
+    "toc": "none",
     "text": "none",
     "codespan": "none",
     "strong": "inline",
@@ -548,7 +610,10 @@ def const KIND_MODEL as map of string to string init {
     "citation_ref": "none",
     "span": "inline",
     "cite": "inline",
-    "abbr": "inline"
+    "abbr": "inline",
+    "math_inline": "none",
+    "underline": "inline",
+    "ref": "inline"
 };
 
 # Each kind's class: "block", "inline", or "placed" for the kinds that only
@@ -582,6 +647,8 @@ def const KIND_CLASS as map of string to string init {
     "topic": "block",
     "rubric": "block",
     "container": "block",
+    "math": "block",
+    "toc": "block",
     "text": "inline",
     "codespan": "inline",
     "strong": "inline",
@@ -598,7 +665,10 @@ def const KIND_CLASS as map of string to string init {
     "citation_ref": "inline",
     "span": "inline",
     "cite": "inline",
-    "abbr": "inline"
+    "abbr": "inline",
+    "math_inline": "inline",
+    "underline": "inline",
+    "ref": "inline"
 };
 
 # The values a node's `align` may take ("none" is a Markdown column without one).
@@ -622,7 +692,7 @@ def const ATTR_ALIGNS as map of string to bool init {
 
 # The attributes a renderer reads as more than text, keyed "kind name", and
 # the pattern a value must match: a list's `start` and `enumtype`, a table's
-# `headerRows`, a cell's spans, a task item's flags.
+# `headerRows`, a cell's spans, a task item's flags, a contents list's depth.
 def const KNOWN_ATTRS as map of string to string init {
     "list start": '^[0-9]{1,9}$',
     "list enumtype": '^[1aAiI]$',
@@ -630,7 +700,8 @@ def const KNOWN_ATTRS as map of string to string init {
     "cell colspan": '^([1-9][0-9]{0,2}|1000)$',
     "cell rowspan": '^([1-9][0-9]{0,2}|1000)$',
     "item task": '^(true|false)$',
-    "item checked": '^(true|false)$'
+    "item checked": '^(true|false)$',
+    "toc depth": '^[1-6]$'
 };
 
 # What each KNOWN_ATTRS pattern means, for the message.
@@ -641,7 +712,8 @@ def const KNOWN_ATTR_RULE as map of string to string init {
     "cell colspan": "a number 1-1000",
     "cell rowspan": "a number 1-1000",
     "item task": "true or false",
-    "item checked": "true or false"
+    "item checked": "true or false",
+    "toc depth": "a heading level 1-6"
 };
 
 # sinceIn is the format version `table` (KIND_SINCE, MEMBER_SINCE, ATTR_SINCE)
@@ -692,7 +764,21 @@ def const MEMBER_TYPE as map of string to string init {
     "title": "string",
     "align": "string",
     "attrs": "map",
-    "children": "list"
+    "children": "list",
+    "line": "int",
+    "col": "int",
+    "meta": "map"
+};
+
+# The JSON type of each member of a node's `meta` object.
+def const META_TYPE as map of string to string init {
+    "title": "string",
+    "subtitle": "string",
+    "authors": "list",
+    "date": "string",
+    "lang": "string",
+    "keywords": "list",
+    "extra": "map"
 };
 
 func jsonFail(where as string, msg as string) {
@@ -712,6 +798,16 @@ func childFits(model as string, cls as string, kind as string) as bool {
     }
 }
 
+# refTarget reports whether `url` is what a `ref` points with: `#` and an id.
+func refTarget(url as string) as bool {
+    return len($url) > 1 and strings.startsWith($url, "#");
+}
+
+# refRule is the message for a `ref` whose `url` is not `#` and an id.
+func refRule(url as string) as string {
+    return "a ref's url must be # and an id, got \"" + $url + "\"";
+}
+
 # checkShape checks one node's own fields and its children's kinds (not their
 # subtrees). The node's JSON Pointer, for the message, is `parent` + `at`: the
 # two are joined only for a message, as a deep tree's pointers are long.
@@ -724,8 +820,19 @@ func checkShape(n as Node, parent as string, at as string, version as int) {
             jsonFail($parent + $at, "a heading's level must be 1-6, got {$n.level}");
         }
     } elseif ($n.level < 0) {
-        # rst keeps a source line in another kind's level.
         jsonFail($parent + $at, "level must not be negative, got {$n.level}");
+    } elseif ($n.level != 0 and $version >= 2) {
+        # Version 1 documents of 0.29.0 carry rst's source line there.
+        jsonFail($parent + $at, "only a heading has a level, got {$n.level}");
+    }
+    if ($n.line < 0 or $n.col < 0) {
+        jsonFail($parent + $at, "line and col must not be negative, got {$n.line}:{$n.col}");
+    }
+    if ($n.kind != "document" and metaSet($n.meta)) {
+        jsonFail($parent + $at, "only a document has meta");
+    }
+    if (len($n.meta.extra) > 0 and maps.has($n.meta.extra, "")) {
+        jsonFail($parent + $at + "/meta/extra", "a key must not be empty");
     }
     if (not maps.has(ALIGNS, $n.align)) {
         jsonFail(
@@ -734,6 +841,9 @@ func checkShape(n as Node, parent as string, at as string, version as int) {
     }
     if (len($n.attrs) > 0) {
         checkAttrs($n, $parent, $at, $version);
+    }
+    if ($n.kind == "ref" and not refTarget($n.url)) {
+        jsonFail($parent + $at + "/url", refRule($n.url));
     }
     def model as string init KIND_MODEL[$n.kind];
     def i as int init 0;
@@ -823,6 +933,9 @@ func memberWritten(n as Node, name as string) as bool {
         when "align" { return $n.align != ""; }
         when "attrs" { return len($n.attrs) > 0; }
         when "children" { return len($n.children) > 0; }
+        when "line" { return $n.line != 0; }
+        when "col" { return $n.col != 0; }
+        when "meta" { return metaSet($n.meta); }
     }
     return true;
 }
@@ -871,7 +984,7 @@ func jsonCost(n as Node, depth as int, levels as int) as int {
             $cost = $cost + 1;
         }
     }
-    for (def written in [$n.url != "", $n.title != "", $n.align != ""]) {
+    for (def written in [$n.url != "", $n.title != "", $n.align != "", $n.line != 0, $n.col != 0]) {
         if ($written) {
             $cost = $cost + 1;
         }
@@ -880,9 +993,17 @@ func jsonCost(n as Node, depth as int, levels as int) as int {
         $cost = $cost + 1 + len($n.attrs);
         $level = 2 * $depth + 1;
     }
+    if (metaSet($n.meta)) {
+        $cost = $cost + metaCost($n.meta);
+        # The meta object, its lists and its `extra` object one deeper.
+        $level = 2 * $depth + 1;
+        if (len($n.meta.authors) > 0 or len($n.meta.keywords) > 0 or len($n.meta.extra) > 0) {
+            $level = 2 * $depth + 2;
+        }
+    }
     if (len($n.children) > 0) {
         $cost = $cost + 1;
-        $level = 2 * $depth + 1;
+        $level = math.max($level, 2 * $depth + 1);
         for (def c in $n.children) {
             $cost = $cost + jsonCost($c, $depth + 1, $levels);
         }
@@ -893,6 +1014,23 @@ func jsonCost(n as Node, depth as int, levels as int) as int {
             message: "doctree JSON: tree nests deeper than json.decode reads back " +
                 "({$levels} levels)"
         };
+    }
+    return $cost;
+}
+
+# metaCost is how many JSON values a set `meta` member writes: its object, a
+# value per string set, a list or object plus its items.
+func metaCost(m as Meta) as int {
+    def cost as int init 1;
+    for (def s in [$m.title, $m.subtitle, $m.date, $m.lang]) {
+        if ($s != "") {
+            $cost = $cost + 1;
+        }
+    }
+    for (def count in [len($m.authors), len($m.keywords), len($m.extra)]) {
+        if ($count > 0) {
+            $cost = $cost + 1 + $count;
+        }
     }
     return $cost;
 }
@@ -922,6 +1060,12 @@ func checkJsonCaps(doc as Node) {
 # members (`json.map`, `json.list`), sharing the subtrees rather than copying.
 func nodeJson(n as Node) as json.Value {
     def v as json.Value init json.set(json.map(), "/kind", $n.kind);
+    if ($n.line != 0) {
+        $v = json.set($v, "/line", $n.line);
+    }
+    if ($n.col != 0) {
+        $v = json.set($v, "/col", $n.col);
+    }
     if ($n.level != 0) {
         $v = json.set($v, "/level", $n.level);
     }
@@ -943,6 +1087,9 @@ func nodeJson(n as Node) as json.Value {
     if ($n.align != "") {
         $v = json.set($v, "/align", $n.align);
     }
+    if (metaSet($n.meta)) {
+        $v = json.set($v, "/meta", metaJson($n.meta));
+    }
     if (len($n.attrs) > 0) {
         def kv as map of string to string init {};
         for (def k in lists.sort(maps.keys($n.attrs))) {
@@ -960,6 +1107,38 @@ func nodeJson(n as Node) as json.Value {
     return $v;
 }
 
+# metaJson is the JSON object of a document's metadata: the fields it sets,
+# `extra`'s keys sorted.
+func metaJson(m as Meta) as json.Value {
+    def v as json.Value init json.map();
+    if ($m.title != "") {
+        $v = json.set($v, "/title", $m.title);
+    }
+    if ($m.subtitle != "") {
+        $v = json.set($v, "/subtitle", $m.subtitle);
+    }
+    if (len($m.authors) > 0) {
+        $v = json.set($v, "/authors", json.list($m.authors));
+    }
+    if ($m.date != "") {
+        $v = json.set($v, "/date", $m.date);
+    }
+    if ($m.lang != "") {
+        $v = json.set($v, "/lang", $m.lang);
+    }
+    if (len($m.keywords) > 0) {
+        $v = json.set($v, "/keywords", json.list($m.keywords));
+    }
+    if (len($m.extra) > 0) {
+        def kv as map of string to string init {};
+        for (def k in lists.sort(maps.keys($m.extra))) {
+            $kv[$k] = $m.extra[$k];
+        }
+        $v = json.set($v, "/extra", json.map($kv));
+    }
+    return $v;
+}
+
 /**
  * The tree as a JSON value: `{"doctree": VERSION, "root": NODE}`, VERSION the
  * oldest format version that holds the tree, each node an
@@ -972,9 +1151,11 @@ func nodeJson(n as Node) as json.Value {
  * @param doc {Node} the tree (usually a `document`)
  * @return {json.Value} the JSON form
  * @throws {Error} kind "doctree": an unknown kind, a child its parent cannot
- *   hold, a kind that cannot be the root, a bad `level` or `align`, a malformed
+ *   hold, a kind that cannot be the root, a bad `level` or `align`, a
+ *   negative `line` or `col`, a `meta` outside the document root, a malformed
  *   attribute a renderer reads (`start`, `enumtype`, `headerRows`, `colspan`,
- *   `rowspan`, `task`, `checked`, `align`)
+ *   `rowspan`, `task`, `checked`, `align`, a `toc`'s `depth`), a `ref` whose
+ *   `url` is not `#` and an id
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000, or one whose JSON form passes a `json.decode` cap (2,097,152 values
  *   and 1000 levels; 262,144 and 64 on `jennifer-tiny`)
@@ -1000,6 +1181,47 @@ func readAttrs(v as json.Value, where as string) as map of string to string {
             jsonFail($where + $p, "an attribute must be a string, got " + json.typeOf($v, $p));
         }
         $out[$name] = json.asString($v, $p);
+    }
+    return $out;
+}
+
+# readStrings reads a list of strings at `where`.
+func readStrings(v as json.Value, where as string) as list of string {
+    def out as list of string init [];
+    def count as int init json.length($v);
+    for (def i as int init 0; $i < $count; $i = $i + 1) {
+        def p as string init "/{$i}";
+        if (json.typeOf($v, $p) != "string") {
+            jsonFail($where + $p, "must be string, got " + json.typeOf($v, $p));
+        }
+        $out[] = json.asString($v, $p);
+    }
+    return $out;
+}
+
+# readMeta reads a document's `meta` object (its JSON Pointer `where`): only
+# the Meta field names, each of its type, lists of strings, `extra` an object
+# of strings.
+func readMeta(v as json.Value, where as string) as Meta {
+    def out as Meta;
+    for (def key in json.keys($v)) {
+        def p as string init "/" + jsonPointerToken($key);
+        if (not maps.has(META_TYPE, $key)) {
+            jsonFail($where, "unknown member \"" + $key + "\"");
+        }
+        def t as string init json.typeOf($v, $p);
+        if ($t != META_TYPE[$key]) {
+            jsonFail($where + $p, "must be " + META_TYPE[$key] + ", got " + $t);
+        }
+        match ($key) {
+            when "title" { $out.title = json.asString($v, $p); }
+            when "subtitle" { $out.subtitle = json.asString($v, $p); }
+            when "authors" { $out.authors = readStrings(json.get($v, $p), $where + $p); }
+            when "date" { $out.date = json.asString($v, $p); }
+            when "lang" { $out.lang = json.asString($v, $p); }
+            when "keywords" { $out.keywords = readStrings(json.get($v, $p), $where + $p); }
+            when "extra" { $out.extra = readAttrs(json.get($v, $p), $where + $p); }
+        }
     }
     return $out;
 }
@@ -1080,6 +1302,9 @@ func readNode(
             when "title" { $out.title = json.asString($v, $p); }
             when "align" { $out.align = json.asString($v, $p); }
             when "attrs" { $out.attrs = readAttrs(json.get($v, $p), $parent + $at + $p); }
+            when "line" { $out.line = readInt($v, $p, $parent + $at); }
+            when "col" { $out.col = readInt($v, $p, $parent + $at); }
+            when "meta" { $out.meta = readMeta(json.get($v, $p), $parent + $at + $p); }
             when "children" {
                 def count as int init json.length($v, $p);
                 def here as string init $parent + $at;
@@ -1119,8 +1344,11 @@ func jsonPointerToken(key as string) as string {
  * `json.decode`, whose errors are kind "json"). The reading is strict:
  * an unknown member or kind, a member of the wrong type, a child its parent
  * cannot hold (a `list` holds `item`s, a `paragraph` inline nodes, a `document`
- * blocks, ...), a `level` other than a heading's 1-6, an `align` or an
- * attribute a renderer reads with a value it does not take, a format
+ * blocks, ...), a heading's `level` other than 1-6 (another kind's other
+ * than 0 from version 2 on), a negative `line` or `col`, a `meta` outside
+ * the `document` root or with a member of the wrong type, an `align` or an
+ * attribute a renderer reads with a value it does not take, a `ref` whose
+ * `url` is not `#` and an id, a format
  * version newer than this module reads (2), or a kind or member newer than
  * the document's own version is an error. Every older version is read.
  * Members at their zero value may be written or left out.
@@ -1157,6 +1385,221 @@ export func fromJson(doc as json.Value) as Node {
     def got as Node init readNode($root, "", "/root", 1, $version);
     checkRootKind($got.kind);
     return $got;
+}
+
+# --- generated content: contents lists and cross-references (M31.25) -
+
+# One heading a `toc` lists: its level, its `id` ("" for none), its text.
+def struct TocEntry {
+    level as int,
+    id as string,
+    title as string
+};
+
+# What `toc` and `ref` nodes need from the whole tree, gathered in one walk:
+# every heading in document order, and the text each `id` shows (a heading's
+# title, a figure's caption, a table's title; "" for another node).
+def struct GenIndex {
+    headings as list of TocEntry,
+    targets as map of string to string
+};
+
+# The items of one level of a contents list, and the entry after them.
+def struct TocBuilt {
+    items as list of Node,
+    next as int
+};
+
+# hasGenerated reports whether a subtree holds a `toc` or a `ref`: a read-only
+# walk, so a tree without either is rendered as it is, not rebuilt.
+func hasGenerated(n as Node) as bool {
+    if ($n.kind == "toc" or $n.kind == "ref") {
+        return true;
+    }
+    for (def c in $n.children) {
+        if (hasGenerated($c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+func blocksHaveGenerated(blocks as list of Node) as bool {
+    for (def b in $blocks) {
+        if (hasGenerated($b)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# lineText is a node's plain text on one line, its white space collapsed.
+func lineText(n as Node) as string {
+    return strings.trim(regex.replace('\s+', textOf($n), " "));
+}
+
+# targetText is the text a `ref` to `n` shows when it has no children.
+func targetText(n as Node) as string {
+    match ($n.kind) {
+        when "heading" { return lineText($n); }
+        when "table" { return $n.title; }
+        when "figure" {
+            for (def c in $n.children) {
+                if ($c.kind == "caption") {
+                    return lineText($c);
+                }
+            }
+        }
+    }
+    return "";
+}
+
+# isDocumentTitle reports whether `n` is a heading marked as the document's
+# title (class `title`, as rst marks its promoted title), which a `toc` leaves
+# out, as docutils does.
+func isDocumentTitle(n as Node) as bool {
+    if (not maps.has($n.attrs, "class")) {
+        return false;
+    }
+    return regex.matches('(^|\s)title(\s|$)', $n.attrs["class"]);
+}
+
+# indexInto adds `n` and its subtree to the index; of two nodes with one `id`
+# the first is the target. A document title is a target but no toc entry.
+func indexInto(gi as GenIndex, n as Node) as GenIndex {
+    if ($n.kind == "heading" and not isDocumentTitle($n)) {
+        def id as string init "";
+        if (maps.has($n.attrs, "id")) {
+            $id = $n.attrs["id"];
+        }
+        $gi.headings[] = TocEntry{level: $n.level, id: $id, title: lineText($n)};
+    }
+    if (maps.has($n.attrs, "id") and not maps.has($gi.targets, $n.attrs["id"])) {
+        $gi.targets[$n.attrs["id"]] = targetText($n);
+    }
+    for (def c in $n.children) {
+        $gi = indexInto($gi, $c);
+    }
+    return $gi;
+}
+
+# tocLabel is one entry of a contents list: a link to the heading when
+# `links` is set and the heading has an id, else its text.
+func tocLabel(e as TocEntry, links as bool) as Node {
+    if (not $links or $e.id == "") {
+        return textNode($e.title);
+    }
+    def l as Node init nodeOf("link");
+    $l.url = "#" + $e.id;
+    $l.children = [textNode($e.title)];
+    return $l;
+}
+
+# tocItems builds the items for the entries from `at` on that are deeper than
+# `parent`: an entry deeper than the one before it opens a nested list under
+# that one's item, whatever levels it skips.
+func tocItems(entries as list of TocEntry, at as int, parent as int, links as bool) as TocBuilt {
+    def out as TocBuilt init TocBuilt{items: [], next: $at};
+    while ($out.next < len($entries) and $entries[$out.next].level > $parent) {
+        def e as TocEntry init $entries[$out.next];
+        def item as Node init nodeOf("item");
+        $item.children = [tocLabel($e, $links)];
+        $out.next = $out.next + 1;
+        if ($out.next < len($entries) and $entries[$out.next].level > $e.level) {
+            def sub as TocBuilt init tocItems($entries, $out.next, $e.level, $links);
+            def nested as Node init nodeOf("list");
+            $nested.children = $sub.items;
+            $item.children[] = $nested;
+            $out.next = $sub.next;
+        }
+        $out.items[] = $item;
+    }
+    return $out;
+}
+
+# tocDepth is the deepest heading level a `toc` lists: its `depth`, else 6.
+# checkRender has refused any other value.
+func tocDepth(n as Node) as int {
+    if (maps.has($n.attrs, "depth")) {
+        return convert.toInt($n.attrs["depth"]);
+    }
+    return 6;
+}
+
+# resolvedToc is a `toc` holding its contents list (none for a document
+# without headings down to its depth), which the renderers draw.
+func resolvedToc(n as Node, gi as GenIndex, links as bool) as Node {
+    def depth as int init tocDepth($n);
+    def entries as list of TocEntry init [];
+    for (def e in $gi.headings) {
+        if ($e.level <= $depth) {
+            $entries[] = $e;
+        }
+    }
+    if (len($entries) > 0) {
+        def items as Node init nodeOf("list");
+        $items.children = tocItems($entries, 0, 0, $links).items;
+        $n.children = [$items];
+    }
+    return $n;
+}
+
+# resolvedRef is a `ref` holding what it shows: its children, else its
+# target's text (its `#id` for a target without one). A `ref` whose target is
+# not in the tree comes back with no `url` and its `#id` as text, which the
+# renderers write as plain text.
+func resolvedRef(n as Node, gi as GenIndex) as Node {
+    def id as string init $n.url[1..];
+    if (not maps.has($gi.targets, $id)) {
+        def missing as Node init nodeOf("ref");
+        $missing.children = [textNode($n.url)];
+        return $missing;
+    }
+    if (len($n.children) == 0) {
+        def shown as string init $gi.targets[$id];
+        if ($shown == "") {
+            $shown = $n.url;
+        }
+        $n.children = [textNode($shown)];
+    }
+    return $n;
+}
+
+func resolveAt(n as Node, gi as GenIndex, links as bool) as Node {
+    if ($n.kind == "toc") {
+        return resolvedToc($n, $gi, $links);
+    }
+    if (len($n.children) == 0) {
+        if ($n.kind == "ref") {
+            return resolvedRef($n, $gi);
+        }
+        return $n;
+    }
+    def out as Node init shell($n);
+    for (def c in $n.children) {
+        $out.children[] = resolveAt($c, $gi, $links);
+    }
+    if ($out.kind == "ref") {
+        return resolvedRef($out, $gi);
+    }
+    return $out;
+}
+
+# resolveGenerated fills in the `toc` and `ref` nodes of the top-level blocks
+# of a tree: each `toc` gets its contents list (of links when `links` is set),
+# each `ref` the text it shows. The renderers draw the result; it is not a
+# tree the JSON form takes. One index serves every node, and the tree is
+# rebuilt once.
+func resolveGenerated(blocks as list of Node, links as bool) as list of Node {
+    def gi as GenIndex init GenIndex{headings: [], targets: {}};
+    for (def b in $blocks) {
+        $gi = indexInto($gi, $b);
+    }
+    def out as list of Node init [];
+    for (def b in $blocks) {
+        $out[] = resolveAt($b, $gi, $links);
+    }
+    return $out;
 }
 
 # --- HTML helpers shared by the node renderer ----------------------
@@ -1292,7 +1735,9 @@ def const BLOCK_KINDS as list of string init [
     "figure",
     "topic",
     "rubric",
-    "container"
+    "container",
+    "math",
+    "toc"
 ];
 
 func isBlockKind(kind as string) {
@@ -1828,6 +2273,29 @@ func inlineNodeToHtml(n as Node, allowRaw as bool) {
         when "superscript" {
             return html.element("sup", [], inlineNodesToHtml($n.children, $allowRaw));
         }
+        when "underline" {
+            def under as list of html.Node init inlineNodesToHtml($n.children, $allowRaw);
+            return html.element("u", [], $under);
+        }
+        when "math_inline" {
+            # The TeX source, escaped, between `\(` and `\)`: the delimiters a
+            # client-side renderer (KaTeX's auto-render, MathJax) finds.
+            def mathAttrs as list of html.Attr init [html.attr("class", "math")];
+            def mathText as list of html.Node init [html.text("\\(" + $n.text + "\\)")];
+            return html.element("span", withNodeAttrs($mathAttrs, $n), $mathText);
+        }
+        when "ref" {
+            # Resolved by resolveGenerated: no url is a target not in the tree,
+            # written as the plain text it holds.
+            if ($n.url == "") {
+                return html.text(text($n));
+            }
+            def refAttrs as list of html.Attr init [html.attr("href", safeHref($n.url))];
+            return html.element(
+                "a",
+                withNodeAttrs($refAttrs, $n),
+                inlineNodesToHtml($n.children, $allowRaw));
+        }
         when "link" {
             def attrs as list of html.Attr init [];
             $attrs[] = html.attr("href", safeHref($n.url));
@@ -2142,6 +2610,29 @@ func nodeToHtml(n as Node, allowRaw as bool) {
         when "container" {
             return html.element("div", withNodeAttrs([], $n), mixedToHtml($n.children, $allowRaw));
         }
+        when "math" {
+            # The TeX source, escaped, between `\[` and `\]` (see math_inline).
+            def mathAttrs as list of html.Attr init [html.attr("class", "math")];
+            def mathText as list of html.Node init [html.text("\\[" + $n.text + "\\]")];
+            return html.element("div", withNodeAttrs($mathAttrs, $n), $mathText);
+        }
+        when "toc" {
+            # Its list was built by resolveGenerated.
+            def kids as list of html.Node init [];
+            if ($n.title != "") {
+                def titleAttrs as list of html.Attr init [html.attr("class", "toc-title")];
+                def titleText as list of html.Node init [html.text($n.title)];
+                $kids[] = html.element("p", $titleAttrs, $titleText);
+            }
+            for (def c in $n.children) {
+                $kids[] = nodeToHtml($c, $allowRaw);
+            }
+            def attrs as list of html.Attr init [
+                html.attr("class", "toc"),
+                html.attr("role", "doc-toc")
+            ];
+            return html.element("nav", withNodeAttrs($attrs, $n), $kids);
+        }
         when "admonition" {
             # The class names are the conventional ones, so a stylesheet written
             # for another generator's callouts already matches. Nothing here
@@ -2201,7 +2692,9 @@ func inlineNodeToAnsi(n as Node) {
         when "image" { return ansi.dim("[image] ") + $n.text + " (" + $n.url + ")"; }
         when "footnote_ref", "citation_ref" { return ansi.dim(noteLabel($n)); }
         when "cite" { return ansi.italic(inlineChildrenToAnsi($n.children)); }
-        when "span", "abbr" { return inlineChildrenToAnsi($n.children); }
+        when "span", "abbr", "ref" { return inlineChildrenToAnsi($n.children); }
+        when "underline" { return ansi.underline(inlineChildrenToAnsi($n.children)); }
+        when "math_inline" { return ansi.cyan($n.text); }
         else { return text($n); }
     }
 }
@@ -2437,12 +2930,38 @@ func figurePartToAnsi(c as Node) {
     return inlineNodeToAnsi($c);
 }
 
+# tocLinesAnsi adds the entries of a contents list to `lines`, each on its own
+# line, indented two columns per level under `pad`.
+func tocLinesAnsi(lines as list of string, entries as Node, pad as string) as list of string {
+    for (def item in $entries.children) {
+        for (def c in $item.children) {
+            if ($c.kind == "list") {
+                $lines = tocLinesAnsi($lines, $c, $pad + "  ");
+            } else {
+                $lines[] = $pad + inlineNodeToAnsi($c);
+            }
+        }
+    }
+    return $lines;
+}
+
 # nodeToAnsi renders one block Node to terminal text.
 func nodeToAnsi(n as Node) {
     match ($n.kind) {
         when "table" { return tableNodeToAnsi($n); }
         when "heading" { return ansi.bold(inlineChildrenToAnsi($n.children)); }
-        when "code" { return ansi.dim(indentLines($n.text, "    ")); }
+        when "code", "math" { return ansi.dim(indentLines($n.text, "    ")); }
+        when "toc" {
+            # Its list was built by resolveGenerated, of plain text.
+            def lines as list of string init [];
+            if ($n.title != "") {
+                $lines[] = ansi.bold($n.title);
+            }
+            for (def c in $n.children) {
+                $lines = tocLinesAnsi($lines, $c, "");
+            }
+            return strings.join($lines, "\n");
+        }
         when "list" { return listNodeToAnsi($n, 0); }
         when "definition_list" {
             def parts as list of string init [];
@@ -2569,6 +3088,15 @@ func terminalText(s as string) {
 # whether a raw `html_block` is emitted verbatim (trusted) or escaped (the safe
 # default) - see nodeToHtml's html_block arm.
 func htmlBlocksToString(blocks as list of Node, allowRaw as bool, xhtml as bool) {
+    if (blocksHaveGenerated($blocks)) {
+        return htmlNodesToString(resolveGenerated($blocks, true), $allowRaw, $xhtml);
+    }
+    return htmlNodesToString($blocks, $allowRaw, $xhtml);
+}
+
+# htmlNodesToString is htmlBlocksToString for blocks whose `toc` and `ref`
+# nodes are resolved.
+func htmlNodesToString(blocks as list of Node, allowRaw as bool, xhtml as bool) {
     def nodes as list of html.Node init [];
     for (def c in $blocks) {
         $nodes[] = nodeToHtml($c, $allowRaw);
@@ -2664,11 +3192,21 @@ func cellStyle(attrs as list of html.Attr) {
 # checkRender walks a tree before a renderer does: a tree deeper than
 # MAX_JSON_DEPTH nodes or of more than MAX_JSON_NODES is kind "limit" (the caps
 # of the JSON form), and a heading whose level is not 1-6 is kind "doctree"
-# (HTML has <h1> to <h6>, PDF six heading sizes). It returns the node count.
+# (HTML has <h1> to <h6>, PDF six heading sizes), and so are a `toc` whose
+# `depth` is not a heading level and a `ref` whose `url` is not `#` and an id,
+# as the JSON form refuses them. It returns the node count.
 func checkRender(n as Node, depth as int, budget as int) as int {
     checkCaps($depth, $budget);
     if ($n.kind == "heading" and ($n.level < 1 or $n.level > 6)) {
         treeFail("doctree: a heading's level must be 1-6, got {$n.level}");
+    }
+    if ($n.kind == "toc" and maps.has($n.attrs, "depth") and
+        not regex.matches(KNOWN_ATTRS["toc depth"], $n.attrs["depth"])) {
+        treeFail("doctree: a toc's depth must be " + KNOWN_ATTR_RULE["toc depth"] + ", got \"" +
+            $n.attrs["depth"] + "\"");
+    }
+    if ($n.kind == "ref" and not refTarget($n.url)) {
+        treeFail("doctree: " + refRule($n.url));
     }
     def used as int init 1;
     for (def c in $n.children) {
@@ -2690,7 +3228,8 @@ func checkRender(n as Node, depth as int, budget as int) as int {
  * @param doc {Node} the document (or block) node to render
  * @return {string} the rendered document
  * @throws {Error} kind "doctree": an unknown format, a heading whose level is
- *   not 1-6
+ *   not 1-6, a `toc` whose `depth` is not 1-6, a `ref` whose `url` is not `#`
+ *   and an id
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000; an ANSI table whose grid needs more than 50,000 empty cells
  */
@@ -2716,22 +3255,31 @@ func renderBlocks(blocks as list of Node, format as string) {
         return htmlBlocksToString($blocks, false, true);
     }
     if ($format == "ansi") {
-        def parts as list of string init [];
-        def first as bool init true;
-        for (def c in $blocks) {
-            if (not $first) {
-                $parts[] = "\n\n";
-            }
-            $first = false;
-            if (hasTerminalUnsafe($c)) {
-                $parts[] = nodeToAnsi(terminalSafe($c));
-            } else {
-                $parts[] = nodeToAnsi($c);
-            }
+        if (blocksHaveGenerated($blocks)) {
+            return ansiBlocksToString(resolveGenerated($blocks, false));
         }
-        return strings.join($parts, "");
+        return ansiBlocksToString($blocks);
     }
     treeFail("unknown render format \"" + $format + "\" (want \"html\", \"xhtml\", or \"ansi\")");
+}
+
+# ansiBlocksToString renders top-level blocks, their `toc` and `ref` nodes
+# resolved, to terminal text separated by blank lines.
+func ansiBlocksToString(blocks as list of Node) {
+    def parts as list of string init [];
+    def first as bool init true;
+    for (def c in $blocks) {
+        if (not $first) {
+            $parts[] = "\n\n";
+        }
+        $first = false;
+        if (hasTerminalUnsafe($c)) {
+            $parts[] = nodeToAnsi(terminalSafe($c));
+        } else {
+            $parts[] = nodeToAnsi($c);
+        }
+    }
+    return strings.join($parts, "");
 }
 
 /**
@@ -2742,33 +3290,117 @@ func renderBlocks(blocks as list of Node, format as string) {
  *   attributes expand) instead of HTML
  * @field onLoss {string} what to do with what HTML cannot write (`HTML_CAPS`):
  *   "drop" (or "", the default) leaves it out, "refuse" throws before writing
+ * @field standalone {bool} write a complete page instead of a fragment: the
+ *   doctype, `<html lang>`, a `<head>` with `<meta charset>`, `<title>` and
+ *   `<meta>` elements from the document's `meta`, and the content in `<body>`
  */
 export def struct HtmlOptions {
     allowRawHtml as bool,
     xhtml as bool,
-    onLoss as string
+    onLoss as string,
+    standalone as bool
 };
+
+# The XHTML namespace a standalone XHTML page declares.
+def const XHTML_NS as string init "http://www.w3.org/1999/xhtml";
+
+# metaElement is a `<meta name content>` element of a standalone page's head.
+func metaElement(name as string, content as string) as html.Node {
+    def none as list of html.Node init [];
+    return html.element("meta", [html.attr("name", $name), html.attr("content", $content)], $none);
+}
+
+# pageHead is the `<head>` of a standalone page for metadata `m`: the charset,
+# the title (empty when `m` has none), an `author` per author, the subtitle as
+# `description`, `dcterms.date` and `keywords` (joined with ", ").
+func pageHead(m as Meta) as html.Node {
+    def none as list of html.Node init [];
+    def kids as list of html.Node init [
+        html.element("meta", [html.attr("charset", "utf-8")], $none),
+        html.element("title", [], [html.text($m.title)])
+    ];
+    for (def a in $m.authors) {
+        $kids[] = metaElement("author", $a);
+    }
+    if ($m.subtitle != "") {
+        $kids[] = metaElement("description", $m.subtitle);
+    }
+    if ($m.date != "") {
+        $kids[] = metaElement("dcterms.date", $m.date);
+    }
+    if (len($m.keywords) > 0) {
+        $kids[] = metaElement("keywords", strings.join($m.keywords, ", "));
+    }
+    return html.element("head", [], $kids);
+}
+
+# htmlPage wraps a rendered fragment `body` in a standalone page for metadata
+# `m`: HTML, or XHTML with its namespace and `xml:lang`.
+func htmlPage(m as Meta, body as string, xhtml as bool) as string {
+    def attrs as list of html.Attr init [];
+    if ($xhtml) {
+        $attrs[] = html.attr("xmlns", XHTML_NS);
+    }
+    if ($m.lang != "") {
+        $attrs[] = html.attr("lang", $m.lang);
+        if ($xhtml) {
+            $attrs[] = html.Attr{name: "xml:lang", value: $m.lang, boolean: false};
+        }
+    }
+    # The open and close tags of an empty <html>, the page put between them.
+    def none as list of html.Node init [];
+    def frame as string init html.render(html.element("html", $attrs, $none));
+    def head as string init html.render(pageHead($m));
+    def prolog as string init "<!DOCTYPE html>\n";
+    if ($xhtml) {
+        $frame = html.renderXhtml(html.element("html", $attrs, $none));
+        $head = xmlSafe(html.renderXhtml(pageHead($m)));
+        $prolog = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" + $prolog;
+    }
+    def close as int init len($frame) - len("</html>");
+    return $prolog + $frame[..$close] + "\n" + $head + "\n<body>\n" + $body + "\n</body>\n" +
+        $frame[$close..] + "\n";
+}
+
+# htmlCapsFor is HTML_CAPS for a render: a fragment has no head, so it writes
+# none of a document's `meta`.
+func htmlCapsFor(standalone as bool) as Caps {
+    if ($standalone) {
+        return HTML_CAPS;
+    }
+    def caps as Caps init HTML_CAPS;
+    $caps.kinds["document"].fields = [];
+    return $caps;
+}
 
 /**
  * Render a document (or a single block) to HTML with explicit options. `render`
- * with `"html"` / `"xhtml"` is this with the default options.
+ * with `"html"` / `"xhtml"` is this with the default options. With
+ * `standalone` the result is a complete page whose head carries the
+ * document's `meta`, escaped: `<html lang>`, `<meta charset>`, `<title>`, an
+ * `author` per author, the subtitle as `description`, `dcterms.date` and
+ * `keywords`.
  * @param doc {Node} the document (or block) node to render
  * @param opts {HtmlOptions} the render options
  * @return {string} the rendered HTML
- * @throws {Error} kind "doctree": a heading whose level is not 1-6, an `onLoss`
- *   other than "", "drop" or "refuse", a loss under "refuse" (the first, by
- *   its JSON Pointer)
+ * @throws {Error} kind "doctree": a heading whose level is not 1-6, a `toc` or
+ *   `ref` as `render` refuses it, an `onLoss` other than "", "drop" or
+ *   "refuse", a loss under "refuse" (the first, by its JSON Pointer)
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  */
 export func renderHtml(doc as Node, opts as HtmlOptions) as string {
     checkRender($doc, 1, MAX_JSON_NODES);
-    applyOnLoss("renderHtml", $opts.onLoss, $doc, HTML_CAPS);
+    applyOnLoss("renderHtml", $opts.onLoss, $doc, htmlCapsFor($opts.standalone));
     def blocks as list of Node init [$doc];
     if ($doc.kind == "document") {
         $blocks = $doc.children;
     }
-    return htmlBlocksToString($blocks, $opts.allowRawHtml, $opts.xhtml);
+    def body as string init htmlBlocksToString($blocks, $opts.allowRawHtml, $opts.xhtml);
+    if (not $opts.standalone) {
+        return $body;
+    }
+    return htmlPage($doc.meta, $body, $opts.xhtml);
 }
 
 # --- PDF rendering, through pdf (exported) -----------------------
@@ -3603,6 +4235,10 @@ func collectChars(set as CharSet, n as Node) {
     $set = addChars($set, $n.title);
     $set = addChars($set, $n.lang);
     $set = addChars($set, strings.upper($n.lang));
+    if ($n.kind == "ref") {
+        # A ref whose target is missing draws its `#id`.
+        $set = addChars($set, $n.url);
+    }
     for (def k in $n.attrs) {
         $set = addChars($set, $n.attrs[$k]);
     }
@@ -3909,6 +4545,26 @@ func buildDoc(opts as PdfOptions) {
     return $doc;
 }
 
+# withMeta is `opts` with each empty Info field taken from the document's
+# metadata: the title, the authors and keywords joined with ", ", the subtitle
+# as the subject. A field the options set wins.
+func withMeta(opts as PdfOptions, m as Meta) as PdfOptions {
+    def out as PdfOptions init $opts;
+    if ($out.title == "") {
+        $out.title = $m.title;
+    }
+    if ($out.author == "") {
+        $out.author = strings.join($m.authors, ", ");
+    }
+    if ($out.subject == "") {
+        $out.subject = $m.subtitle;
+    }
+    if ($out.keywords == "") {
+        $out.keywords = strings.join($m.keywords, ", ");
+    }
+    return $out;
+}
+
 func newLayout(opts as PdfOptions) {
     return Layout{
         page: pdf.page($opts.pageWidth, $opts.pageHeight),
@@ -3978,7 +4634,7 @@ func roleForInline(node as Node) {
     match (typeOf($node)) {
         when "strong" { return "bold"; }
         when "emphasis", "cite" { return "italic"; }
-        when "codespan" { return "mono"; }
+        when "codespan", "math_inline" { return "mono"; }
         else { return "body"; }
     }
 }
@@ -5193,7 +5849,20 @@ func renderBlock(state as Layout, node as Node, depth as int) {
         }
         when "list" { $state = renderList($state, $node, $depth); }
         when "definition_list" { $state = renderDefList($state, $node); }
-        when "code" { $state = renderCode($state, $node); }
+        when "code", "math" { $state = renderCode($state, $node); }
+        when "toc" {
+            # Its list was built by resolveGenerated, of plain text: a PDF
+            # link needs M31.23's link annotations.
+            if ($node.title == "" and len(children($node)) == 0) {
+                return $state;
+            }
+            if ($node.title != "") {
+                $state = renderParagraph($state, wrapAll([textNode($node.title)], "strong"));
+            }
+            for (def c in children($node)) {
+                $state = renderList($state, $c, $depth);
+            }
+        }
         when "table" {
             # A table's `title` is a bold line above it.
             if ($node.title != "") {
@@ -5255,6 +5924,15 @@ def struct LaidOut {
 # was O(n^2) over a long book. The page NUMBER a bookmark references is
 # independent of when the page is attached.
 func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
+    if (blocksHaveGenerated($blocks)) {
+        return layoutNodes($state, resolveGenerated($blocks, false));
+    }
+    return layoutNodes($state, $blocks);
+}
+
+# layoutNodes is layoutBlocks for blocks whose `toc` and `ref` nodes are
+# resolved.
+func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
     def allPages as list of pdf.Page init [];
     def bks as list of pdf.OutlineEntry init [];
     def missing as list of MissingGlyph init [];
@@ -5288,7 +5966,10 @@ func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
  * drop the list.
  *
  * A `document` lays out its children; any other root is laid out as the one
- * block it is, as `render` does.
+ * block it is, as `render` does. The Info dictionary takes the `PdfOptions`
+ * metadata; each of `title`, `author`, `subject` and `keywords` left empty
+ * comes from the document's `meta` (the title, the authors and keywords
+ * joined with ", ", the subtitle).
  *
  * Every crossing into `pdf` that carries the document happens once per render:
  * the bookmarks, the embedded faces a page drew from, the images and the pages
@@ -5300,8 +5981,9 @@ func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
  *   `tablePad`, a page whose area inside the margins is under 72pt in width or
  *   height or lower than one body line, two images or two different faces
  *   under one resource name, a face without a name or named like a standard-14
- *   font, a heading whose level is not 1-6, an `onLoss` other than "", "drop"
- *   or "refuse", a loss under "refuse" (the first, by its JSON Pointer)
+ *   font, a heading whose level is not 1-6, a `toc` or `ref` as `render`
+ *   refuses it, an `onLoss` other than "", "drop" or "refuse", a loss under
+ *   "refuse" (the first, by its JSON Pointer)
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000, nesting that leaves the text column under 72pt, a table too wide
  *   for the page, a table row taller than a page, a table whose grid needs
@@ -5369,7 +6051,8 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     def allPages as list of pdf.Page init $out.pages;
     def bks as list of pdf.OutlineEntry init $out.bks;
     def missing as list of MissingGlyph init $out.missing;
-    def outdoc as pdf.Document init buildDoc($opts);
+    # The slim options: withMeta copies them, and buildDoc reads only the Info.
+    def outdoc as pdf.Document init buildDoc(withMeta($slim, $doc.meta));
     if (len($bks) > 0) {
         $outdoc = pdf.bookmarks($outdoc, $bks);
     }
