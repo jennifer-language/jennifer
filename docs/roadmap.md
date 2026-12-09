@@ -25,10 +25,20 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 ## M31 - 0.30.0
 
-The document model. `doctree` is the pivot of every document tool: markdown,
-rst and myst read into it, HTML, XHTML, ANSI and PDF render from it, its JSON
-form stores it, and `@deckyard/docs` maps DOCX, ODT and RTF onto it. What it
-lacks for converting any supported format into any other:
+The document model and the developer tooling around the language.
+
+| Theme | Entries |
+|---|---|
+| The document model: `doctree` as a conversion hub | M31.1-M31.10, M31.14, M31.23-M31.26 |
+| Tooling: rewrites, debugging and editing from the editor, a symbol index | M31.12, M31.13, M31.15, M31.21, M31.22 |
+| Removal of what 0.29.0 deprecated | M31.27 |
+| Runtime and stdlib fixes found by the decks | M31.11, M31.16-M31.20, M31.28 |
+| Tests that pass on a loaded CI runner | M31.29 |
+
+`doctree` is the pivot of every document tool: markdown, rst and myst read
+into it, HTML, XHTML, ANSI and PDF render from it, its JSON form stores it,
+and `@deckyard/docs` maps DOCX, ODT and RTF onto it. What it lacks for
+converting any supported format into any other:
 
 | Gap | Today |
 |---|---|
@@ -39,6 +49,10 @@ lacks for converting any supported format into any other:
 | Source positions | rst keeps a source line in a non-heading node's `level` |
 | Loss | each renderer and the docs deck drop what they can't express without saying so |
 | Transforms | every caller writes its own walk; no normal form for comparing trees |
+| PDF links | `renderPdf` makes no link clickable and has no internal targets |
+| Accessible PDF | no structure tree, no alt text, no PDF/UA or PDF/A |
+| Contents, numbering | grimoire and cantrip each generate them; a converted tree has neither |
+| Link checking | a broken `#id` or a duplicate `id` goes unnoticed |
 
 The model stays a document model. It does not absorb the Go value tree of
 `json` / `toml` / `yaml` (`internal/lib/doctree`, a different thing that
@@ -215,23 +229,31 @@ from 121,353 nodes.
 
 #### M31.11 - channel values move instead of copying
 
-**Planned.** `channel.send` deep-copies the value in, so the receiver owns
-it, and the value `channel.recv` returns is copied again where it is bound.
-A one-slot channel used as a shared cell pays both on every access: `csv`'s
+**Done.** `channel.send` deep-copied the value in, so the receiver owned it,
+and the value `channel.recv` returned was copied again where it was bound. A
+one-slot channel used as a shared cell paid both on every access: `csv`'s
 streaming reader keeps its `ReadState` in one so every copy of a `Reader`
-shares it, and takes it out and puts it back for each record, two copies of
-the whole state per row.
+shares it, and takes it out and puts it back in `readRow` and `readerEof`,
+four copies of the whole state per row.
 
-- **Send on last use:** apply M30.2's last-use moves (`markLastUseMoves`) to
-  `channel.send`: a local's last use as the sent value moves its backing.
-  Same conditions as M30.2 (bound once, named once, no loop or `try`
-  between the binding and the use).
-- **Receive owned:** the channel holds the only reference to a value it
-  delivers, so `recv` returns it as an owned result and the binding takes
-  it without a copy.
-
-Tests: the csv reader's allocations per row, and a send followed by a read
-of the variable keeping copy semantics.
+- **Send on last use:** `markLastUseMoves` (M30.2) marks `lib.send($ch, $v)`
+  as an expression statement when it is `$v`'s last use, under M30.2's
+  conditions (bound once by a written or private `def`, named once, nothing
+  after it, no loop or `try` between the binding and the use):
+  `QualifiedCallExpr.LastUseArg`. A builtin registered with
+  `RegisterNamespacedConsuming` (only `channel.send`) then gets the value
+  handed over (`BuiltinCtx.Moved`) and keeps it without the copy.
+- **Receive owned:** a delivered value is the channel's only reference, so
+  `recv`, `recvTimeout`, `select` and `selectTimeout` are registered owned
+  (M30.6) and their `libsig` lines carry `owned`.
+- **Measured** (`jennifer profile --allocs`, a 2,000-row file through
+  `csv.reader`): binding copies 6,007 -> 2,004, the 4,003 `ReadState` copies
+  (4.6 MiB) at `recv` gone; the two copies per row inside `send`, which the
+  profile does not see, are gone too.
+- **Tests:** the analysis per case (fresh, received, read after, loop, `try`,
+  parameter, sent twice, literal); value semantics of a write after the send,
+  a receiver changing what it got, the shared cell, a top-level variable and
+  a send from a loop.
 
 #### M31.12 - `jennifer fix`: rewrite code across a breaking change (was DRAFT#31)
 
@@ -287,70 +309,423 @@ launch only, and whether `setVariable` is offered.
 
 #### M31.14 - linear-time Markdown inline parsing
 
-**Planned.** The `markdown` module's inline parser is quadratic on some
-inputs, so a hostile or careless document of a few dozen KiB takes seconds
-to minutes. Measured in two review runs of the registry's README rendering
-(2026-12-07, two harnesses, so the columns are not one series):
+**Done.** The `markdown` module's inline parser looked quadratic on some
+inputs in two review runs of the registry's README rendering (2026-12-07).
+Measured again with the parser alone, every input but one was already linear
+with a large constant; the quadratic cost was in ordinary prose. Two causes:
 
-| Input (repeated) | 64 KiB | 262 KiB |
-|---|---|---|
-| `[a](` | 57 s | 16.6 s |
-| `` `a `` | 3.2 s | 6.1 s |
-| `*a ` | 1.4 s | 6.2 s |
-| `[` | 2.4 s | 4.6 s |
-| a table | 5.6 s | over `MAX_DOC_NODES` (200,000): kind `"limit"` |
+- **The scanner state copied per link.** `processEmphasis` ended in
+  `return retireFrom($sc, $bottom)`, and a `return f($v)` does not move its
+  argument as `$v = f($v)` does (M30.2), so every closed link copied the whole
+  inline scanner: its characters, its tokens so far, the delimiter stack.
+  A paragraph with a link per line was quadratic: 64 KiB took 7.6 s, 256 KiB
+  125 s.
+- **Text grown per unmatched delimiter.** `buildInline` flushed its pending
+  text at every delimiter token, so each unmatched `*` appended to the last
+  text node with `+`. It now flushes only when a node is added or the nesting
+  changes.
 
-The registry now renders a README at most once per text and stops a render
-after 2 s, but every other caller (grimoire, cantrip, `@deckyard/docs`,
-`myst` through the same inline code) is exposed.
+The delimiter stack, the backtick-run index and the bracket handling the entry
+asked for were already in place (`markdown_inline.inc.j`).
 
-- **Inline scanning in one pass:** link and image brackets, code spans and
-  emphasis delimiters resolved with the CommonMark delimiter-stack algorithm
-  (a stack of openers, each closer looked up once), not by rescanning the
-  rest of the line from every `[`, backtick or `*`.
-- **Unclosed openers cost nothing:** an unmatched `[` or backtick run falls
-  back to text without a search past what was already scanned (a per-length
-  index of backtick runs, as the spec's reference implementations keep).
-- **Tables:** cells parsed once per row; the node cap stays the guard.
-- **Tests:** the inputs above at 64 KiB and 1 MiB each finish within a fixed
-  multiple of a plain document of the same size; the CommonMark conformance
-  results do not change.
+| Input (repeated), parse time | 64 KiB | 256 KiB | 1 MiB |
+|---|---|---|---|
+| prose with a link, code and emphasis per line | 0.8 s (was 7.6 s) | 3.8 s (was 125 s) | 14.2 s |
+| `[a](` | 6.7 s | 24.2 s | 93 s |
+| `` `a `` | 1.0 s | 4.0 s | over `MAX_DOC_NODES`: kind `"limit"` |
+| `*a ` | 1.4 s | 6.1 s | 23.5 s |
+| `[` | 2.4 s | 7.0 s | 25.9 s |
+| a table | 2.2 s | 5.4 s | over `MAX_DOC_NODES`: kind `"limit"` |
 
-**Requires:** none. The same audit for `rst` and `myst` inline markup follows
-from the measurements, as its own entry if they show the same shape.
+The per-delimiter flush cost `*a ` 9.5 s at 256 KiB and 82 s at 1 MiB.
+`[a](` stays the slowest: each `](` scans its destination up to 32 levels of
+nested parentheses (cmark's cap), about 128 characters, before it fails.
+
+- **Tests:** `testLinksInOneParagraphLinearTime` (8 times the links take at
+  most 16 times as long; 64 times on the old parser) and
+  `testAdversarialInlineLinearTime` for the inputs above. All 652 CommonMark
+  0.31.2 examples render byte for byte as before, as does grimoire's build of
+  the docs book; the cantrip, myst and rst suites pass.
+- **rst and myst:** measured with the same shapes (prose, `*a `, ``` ``a ```,
+  `` `a < ``, `` `a`_ ``, `|a| `), both grow linearly: rst from 64 KiB to
+  256 KiB 3.1 times (prose) and 3.6 times (`*a `), myst from 16 KiB to 64 KiB
+  1.8 times; no entry needed.
 
 #### M31.15 - unknown type names in declarations
 
-**Planned.** Lint resolves a qualified type (`fastq.Read`) against its import
-(L114), but not a bare one. A declared type that names no struct or enum in
-scope passes lint, and the program starts; it fails only when that
-declaration is reached, so code no test runs keeps the error.
+**Done.** Lint resolved a qualified type (`fastq.Read`) against its import
+(L114), but not a bare one. A declared type that named no struct or enum in
+scope passed lint, and the program started; it failed only when that
+declaration was reached, so code no test runs kept the error.
 Typing 2,317 exported functions from their `@return` tags (L118, 2026-12-08)
 produced 23 such types, each a struct of an imported module written without
 its alias (`Read` for `fastq.Read`); the gates caught 13.
 
-| Position | Today |
+| Position | Before |
 |---|---|
 | return type `func f() as Read` | at the first call: `unknown struct type "Read"` |
 | parameter `func f(x as Read)` | at the first call: `argument 1 to "f" must be Read, got ...` |
 | struct field `inner as Read` | when a value is built: `field "inner" of struct "Box" expects Read, got ...` |
 | element type `list of Read`, `map of string to Read` | as the position it is in |
 
-- **L121 unknown-type (warning):** a bare type name that is neither a builtin
-  nor a struct or enum of the unit: the file, what it `include`s, and for a
-  file that is only included (a deck's `src/topics/`), the file that includes
-  it. When exactly one imported module exports the name, the message names
-  the qualified form (`` did you mean `fastq.Read`? ``).
-- **The interpreter resolves declared types at load:** every type name in a
-  signature, struct or `def` is resolved before the first statement runs; an
-  unknown one is a load error naming the type and its position, as a
-  syntax error is.
-- **Tests:** each position above with an unknown bare name reports L121 and
-  refuses to load; a topic file's names resolve through the file that
-  includes it; a qualified name keeps L114; a program whose only bad type is
-  in a function it never calls fails before printing anything.
+- **L121 unknown-type (warning)** (`internal/lint/unknowntype.go`): a bare
+  type name in a parameter, return, field, variant field, `def`, element or
+  `func` signature type that is neither `Error` nor a struct or enum of the
+  file and what it `include`s. When exactly one imported module exports the
+  name, the message names the qualified form (`` did you mean
+  `fastq.Read`? ``); a lower-case name may get a primitive (`strng`).
+- **Topic files:** linted alone, a file that a `.j` file in its directory or
+  the one above `include`s resolves names through that file's types
+  (`Config.UnitTypes`); an `.inc.j` fragment skips L121 with L107 / L108 /
+  L112.
+- **Load-time resolution:** `resolveDeclaredTypesOnce` returns the first
+  unresolvable declared type in source order, at the position the type is
+  written, and `Run` fails with it before the first statement. It was
+  best-effort, leaving the error to execution.
+- **Workspace sweep** (decks, apps, academy talks, website, rosetta,
+  `examples/`, `modules/`, with their vendor and system modules): no finding;
+  the 23 found while typing L118 were fixed then. Ten deck gates run green
+  on the new binary.
+- **Tests:** each position with and without the module hint, a name two
+  modules export, own structs, enums and `Error`; a topic file alone, through
+  its entry, and a fragment; load failures in uncalled functions, untaken
+  branches, a never-run spawn body, fields and signatures, before any output.
 
 **Requires:** none.
+
+#### M31.16 - `s3` listing by prefix and delimiter
+
+**Done.** `s3.listObjects` sent only `list-type=2`, so a caller after one
+folder (`@deckyard/cloudstorage`) read and filtered the whole bucket.
+`listObjectsWith(client, bucket, ListOptions{prefix, delimiter,
+continuationToken})` sends ListObjectsV2's `prefix`, `delimiter` and
+`continuation-token`, signed in canonical order; `commonPrefixes(xml)` reads
+the `<CommonPrefixes>` groups. `listObjects` and `listObjectsFrom` are it with
+the zero options and a token alone.
+
+- **Tests:** the query each call sends (encoding included) against a loopback
+  server; a filtered listing against the Go suite's SigV4-checking server;
+  `commonPrefixes` on entities and whitespace.
+
+#### M31.17 - `s3.getBytes` cap, and L104 on declared returns
+
+**Done.** `s3.getBytes` read any object into memory. It now reads at most
+64 MiB, as `webdav.get` and `http` do, and `getBytesWith(..., GetOptions{
+maxBytes})` sets the cap (`0` the default, `math.MAX_INT` none, negative
+`"s3"`); past it, `"limit"`. **Breaking** for objects above 64 MiB. `s3.get`
+(the text form) is unchanged.
+
+`throw s3.errorOf($r);` was L104: the check knew only local helpers whose
+every `return` builds an error. A call whose declared return type
+(`func f() as T`, M30.21) is an error struct now passes, for a function of the
+file and an export of a loaded module.
+
+- **Tests:** a body one byte over the cap is `"limit"`, one at it reads; a
+  negative cap is `"s3"`; lint cases for a module function declared as its
+  error struct, as another struct, undeclared, and a local declared one.
+
+#### M31.18 - `protobuf` values Jennifer cannot hold, as text
+
+**Done.** `asUint64` and `asPacked("uint64" / "fixed64", ...)` refuse 2^63
+and up, and `asFloat`, `asDouble` and `asPacked("float" / "double", ...)` a
+NaN or infinity: Jennifer's `int` is signed and its `float` finite, and
+`binary`, `cbor` and `msgpack` refuse the same values. The typed readers keep
+that rule. `asText(kind, f)` and `asPackedText(kind, f)` give every value of
+every scalar kind as text in ProtoJSON's number form: decimal digits over a
+kind's whole range, `"true"` / `"false"`, a float's shortest round-trip digits
+at its own width (`0.1` for a float32), `"NaN"`, `"Infinity"`, `"-Infinity"`.
+Malformed data stays `"protobuf"`. Found by `@deckyard/protobuf`, which read
+the raw bits itself.
+
+- **Tests:** uint64 max and 2^63, float32 0.1, NaN and -Inf, double +Inf and
+  -0, packed uint64 and double; error kinds for a malformed value, a wrong wire
+  type and an unknown kind.
+
+#### M31.19 - float32 writes round as IEEE 754 does
+
+**Done.** `binary.fromFloat(order, x, 4)` (and `fromFloats`, `setFloat`) and
+`protobuf.floatField` refused any magnitude above `MaxFloat32`, though
+round-to-nearest takes everything below `MaxFloat32` plus half an ulp
+(2^128 - 2^103) to `MaxFloat32`. `3.4028235e38`, FLT_MAX as C and protoc print
+it, was refused. Now only a value that rounds to an infinity is.
+
+- **Tests:** `3.4028235e38`, its negative and the float64 just below the
+  midpoint write `MaxFloat32`; the midpoint and 2^128 are refused; protobuf's
+  `floatField` and packed float write protoc's bytes.
+
+#### M31.20 - a scalar `json.Value`
+
+**Done.** `json.list` and `json.map` build containers; a single scalar as a
+`json.Value` took `json.get(json.list([x]), "/0")`. `scalar(x)` builds one,
+in the shared document surface, so `yaml`, `toml`, `cbor` and `msgpack` have
+it too; a list or map is refused.
+
+- **Tests:** each scalar type encodes as JSON; a list, a container handle and
+  a wrong argument count are refused.
+
+#### M31.21 - symbol index and API search site
+
+**Planned.** The docs book has the prose and a generated module API reference
+(`scripts/gen-module-docs.j`, from docblocks), but nothing finds a symbol by
+name: grimoire's search indexes sections. Libraries have no per-symbol
+documentation at all.
+
+| Part | Modules | Libraries |
+|---|---|---|
+| Signatures | docblocks (`docblock` module) | `internal/libsig` |
+| Descriptions | docblocks | prose tables in `docs/libraries/*.md` only |
+| Constants, structs, enums | docblocks | registered in the interpreter, undescribed |
+| Deprecated / removed | `@deprecated` | the L301 / L302 tables |
+
+- **`jennifer doc --json`:** a dev-tool subcommand (`!tinygo`, like `lint`)
+  that dumps the library side: every builtin's signature and summary, the
+  registered constants and structs with their types, deprecated and removed
+  names with their replacement and release.
+- **Summaries in `libsig`:** one line per builtin next to its signature.
+  `TestLibsigCoversInstalledBuiltins` refuses a builtin without one.
+- **`scripts/gen-symbols.j`:** runs `jennifer doc --json`, adds the bundled
+  modules through `docblock.parse`, and writes `symbols.json`: a format
+  version, the interpreter version, and one entry per function, constant,
+  struct, enum and type with its source (`lib:strings`, `module:csv`), kind,
+  signature, summary, full doc text, status and the link to its library's or
+  module's prose page (`docs/libraries/<lib>.md`, `docs/modules/<mod>.md`).
+  `gen-module-docs.j` renders from the same file, so the book and the site
+  cannot drift.
+- **Provided per tag:** `release.yml` attaches `jennifer-<tag>-symbols.json`
+  and its `.sha256` beside the manual and API PDFs; the packages install it
+  next to `JENNIFER.md` in `/usr/share/doc/jennifer/`, so local tools (REPL,
+  editors, an LSP) read the index of the installed version. `docs.yml`
+  generates it for `main` on every push.
+- **The site** (`api.jennifer-lang.dev`): a static site built by a Jennifer
+  program from the assets of every release plus `main`. Search in the
+  browser on the bare or qualified name and any part of it (`trim`,
+  `strings.tr`), filtered by kind and source; one page per library and
+  module, an anchor per symbol, the docblock text, since / deprecated /
+  removed, and the link to the prose page. Versions from 0.30.0 on; earlier
+  tags have no asset.
+- **Later:** third-party decks (`@deckyard`, `@skiffyard`) through the same
+  format, generated by their docs tooling or the registry at publish; a
+  `source` of `@scope/deck@version` keeps them apart.
+- **Tests:** the index covers every installed builtin and every exported
+  module symbol; the format version is checked by the site builder; a
+  builtin without a summary fails `TestLibsigCoversInstalledBuiltins`.
+
+**Requires:** none.
+
+#### M31.22 - `jennifer lsp`: a language server
+
+**Planned.** Editors get highlighting only (`editors/`: Vim, TextMate and
+VS Code, Sublime, Pygments, Chroma, highlight.js). `jennifer lsp` speaks the
+Language Server Protocol (JSON-RPC over stdio) from the default binary
+(`!tinygo`), as M31.13's `debug --dap` does: no separate install, no version
+skew, and no `pkg/` restructure, since it lives beside the parser and lint.
+
+| Feature | Built on |
+|---|---|
+| Diagnostics | parse errors and `lint` (on change; `.jennifer-lint` honoured) |
+| Formatting | `jennifer fmt` |
+| Document symbols, semantic tokens | the parser, the lexer |
+| Hover, signature help | `libsig`, docblocks, `symbols.json` (M31.21) |
+| Completion | library members from `libsig`, module exports, locals and struct fields from lint's scope walk and static typer |
+| Go to definition | functions, structs, enums and constants across `include` and `import` (sysmoddir, `-I`, vendor) |
+| References, rename | exact node ranges |
+| Code actions | L301 replacements through `jennifer fix` (M31.12) |
+
+- **Parser error recovery:** the parser stops at the first error, so a file
+  being typed would lose every diagnostic and symbol. It resynchronises at
+  statement and declaration boundaries and reports every error; `run` keeps
+  refusing a file with any.
+- **End positions on AST nodes**, shared with M31.12: ranges for
+  diagnostics, rename and references.
+- **Whole-file reparse** on each change; imported modules and a deck's
+  `vendor/` are cached and refreshed on save. Incremental parsing only if
+  measurement asks for it.
+- **Editors:** configuration for Neovim, Helix, Zed and Sublime in
+  `editors/`; the VS Code extension starts the server.
+- **Order:** recovery and end positions, then diagnostics, formatting,
+  symbols, hover, signature help, member completion and definition; then
+  local completion, references and rename; code actions once M31.12 lands.
+- **Tests:** a scripted client drives the server over stdio per request;
+  recovery on a corpus of truncated workspace files (every error found, the
+  symbols before and after the break kept); definitions across `import`,
+  `include` and `vendor/`.
+
+**Requires:** M31.21 (hover text for libraries); M31.12 (code actions).
+
+#### M31.23 - links in PDF output
+
+**Planned.** `pdf` has URI link annotations (running headers and footers use
+them), but `doctree.renderPdf` emits none: a link in the text is not
+clickable, and an internal target has nowhere to jump. Footnote references,
+cross-references and a contents list are dead text in grimoire's PDF manual.
+
+- `link` nodes with an external URL become URI annotations over every line
+  box of the link text (a link that wraps gets one rectangle per line).
+- A `#id` target becomes a GoTo action to a named destination: every node
+  with an `id` attr (headings, footnotes, figures, tables) records its page
+  and position during layout. `footnote_ref` / `citation_ref` and footnote
+  back links use the same mechanism.
+- URLs pass the same check as `renderHtml` (`html.safeUrl`); a `#id` with no
+  target is laid out as plain text and reported, as M31.26 reports it.
+- **Tests:** annotation rectangles of a wrapped link; a GoTo lands on the
+  target's page; footnote reference and back link resolve; an unsafe URL
+  gets no annotation.
+
+**Requires:** none.
+
+#### M31.24 - tagged PDF (PDF/UA)
+
+**Planned.** `renderPdf` writes untagged PDF: a screen reader and text
+extraction see positioned glyphs, without headings, lists, tables or reading
+order, and images have no alternative text. The tree has exactly that
+structure.
+
+- A structure tree (`StructTreeRoot`, marked content with MCIDs, `ParentTree`)
+  from the doctree: `H1`-`H6`, `P`, `L` / `LI` / `Lbl` / `LBody`, `Table` /
+  `TR` / `TH` / `TD` with spans, `BlockQuote`, `Code`, `Figure` with `Alt`
+  from the image's alt text, `Link` with its annotation (M31.23), `Note` for
+  footnotes; running headers and footers as artifacts.
+- `MarkInfo`, `Lang` from the document (M31.2), `DisplayDocTitle`, a tab
+  order following the structure, `ToUnicode` for every font.
+- An image without alt text is refused under `tagged: true` unless marked
+  decorative, since PDF/UA requires one.
+- **PDF/A** (`pdfa: "2b"`, later `"2u"`) as an option on top: every font
+  embedded (the standard 14 do not qualify, so a tree using them is
+  refused), XMP metadata from M31.2, an sRGB output intent, no encryption.
+- `tagged` is the default once verified; grimoire's manual is the first
+  user.
+- **Tests:** the structure tree of every kind; MCIDs match the content
+  stream; veraPDF (PDF/UA-1 and PDF/A-2b profiles) passes the reader
+  corpora and the manual, run in CI where available.
+
+**Requires:** M31.2 (language, metadata), M31.23 (link structure).
+
+#### M31.25 - generated contents and numbering
+
+**Planned.** grimoire and cantrip each build a contents list and number
+headings, figures and tables themselves; a converted document loses both.
+
+- A `toc` block kind: rendered as a contents list of the headings down to
+  `attr "depth"`, with links (HTML anchors, PDF GoTo from M31.23); text
+  writers (M31.5) write their format's directive (`.. contents::`,
+  `{contents}`) or refuse it.
+- `doctree.number(tree, opts)`: a transform (M31.8) that sets heading
+  numbers (`1.2.3`), figure and table numbers in `attrs` (`number`), with
+  options for the levels numbered and per-chapter restarts; renderers print
+  them.
+- Cross-references by `id`: a `ref` inline kind that renders as the target's
+  number or title (`see section 2.1`, `Figure 3`), resolved after numbering.
+- **Tests:** numbering with restarts; a `toc` and a `ref` in HTML and PDF;
+  grimoire and cantrip drop their own numbering code.
+
+**Requires:** M31.1 (the new kinds), M31.8.
+
+#### M31.26 - link and anchor checking
+
+**Planned.** A broken internal link or a duplicate `id` is found only by a
+reader clicking it; grimoire checks links its own way.
+
+- `doctree.checkLinks(tree)`: a list of `LinkIssue{pointer, line, col, what}`
+  for an internal `#id` with no target, a duplicate `id`, a `ref` or
+  footnote reference with no target, and an `id` that is not a valid
+  fragment. External URLs are not fetched; a caller does that with the
+  list `doctree.externalLinks(tree)` returns.
+- Positions from M31.4, so a tool reports `file:line:col`.
+- **Tests:** each issue kind; a clean corpus reports nothing; grimoire uses
+  it for its link check.
+
+**Requires:** M31.4, M31.25 (`ref`).
+
+#### M31.27 - remove what 0.29.0 deprecated
+
+**Planned.** 0.29.0 deprecated these for removal in 0.30.0 (M30.28's
+renames, M30.49, M30.53, the TLS option moves); L301 reports each with its
+replacement.
+
+| What | Removed | Use instead |
+|---|---|---|
+| `csv` | `parseWith`, `formatWith`, `formatSafeWith`, `readerWith`, `writerWith` | the `*Dialect` forms with `csv.dialect(delim)` |
+| `dot` | `nodeWith`, `edgeWith` | `attributedNode`, `attributedEdge` |
+| `ical` | `calendarWith` | the literal `ical.Calendar{prodid: ...}` |
+| `imap` | `appendWith` | `appendFlagged` |
+| `jsonrpc`, `mcp` | `clientWith`, `connectWith` | `client` / `connect` and `withHeader` |
+| `mqtt` | `connectWith` | `connect` with `Options.will` / `Options.resumeSession` |
+| `multipart` | `buildWith` | `buildBoundary` |
+| `oauth` | `authorizeWith`, `exchangeCodeWith` | `authorizeParams`, `exchangeCodeRaw` |
+| `soap` | `handleWith` | `handleUnderstood` |
+| `webapi` | `failWith` | `failFields` |
+| `websocket` | `connectOptions`; `Options.caCert`, `Options.skipVerify` | `connectWith`; `tlsOptions.caCert`, `tlsOptions.skipVerify` |
+| `http` | `Options.allowCrossOriginRedirect` | `allowInsecureCrossOriginRedirect` |
+| `channel` | `len` | `size` |
+| call shapes (M30.53) | `net.readAll(conn, maxBytes)`, the level of `compress.pack` / `stream`, the quality of `images.encode`, the filter of `resize` / `fit`, `decimal.div` with a scale, `decimal.round` with a mode | `readAllWith`, `packWith` / `streamWith`, the `images` `*With` forms, `divRound` / `divRoundWith`, `roundWith` |
+
+- **Removal:** the module functions and struct fields go; the builtins lose
+  the deprecated arity, so the old shape is an arity error. Each moves from
+  the L301 tables (`internal/libsig` `deprecate`,
+  `internal/lint/deprecated_shapes.go`, `deprecated_fields.go`) to L302,
+  which names the replacement and the release that removed it.
+- **Callers first:** the workspace's own callers are rewritten before the
+  removal, with `jennifer fix` (M31.12) where its rules cover them. Known
+  today: academy talks (`numbers`, `web-api`, `queues`, `email`,
+  `csv-sheets`) and `scripts/conventions-survey.j`; talks pinned to an older
+  release keep theirs until they move to 0.30.0.
+- **Docs:** the entries leave `JENNIFER.md`, `docs/libraries/*` and
+  `docs/modules/*`; CHANGELOG lists every removal under "Breaking changes".
+- **Tests:** each removed name and shape is an L302 finding with its
+  replacement and a run-time error; the module tests of the replacements
+  stay; `TestLibsigCoversInstalledBuiltins` passes with the shorter table.
+
+**Requires:** M31.12 (callers rewritten with it).
+
+#### M31.28 - `return f($v)` moves `$v`
+
+**Planned.** `$v = f($v, ...)` hands `$v` to `f` without a copy (MoveArg,
+`markMoveArgs`), but `return f($v, ...)` copies it, although `$v` is dead
+once the call starts. A mutate-and-return helper that tail-calls another one
+pays O(size of the value) per call: `processEmphasis` in `markdown_inline`
+copied the scanner state on every delimiter run that way, which made M31.14's
+parser quadratic until it was rewritten as `$sc = retireFrom($sc, ...);
+return $sc;`.
+
+- **The move:** in `return f(..., $v, ...)`, `$v` an owned local or a
+  parameter bound by move, named once in the statement, with no `try` in the
+  method that could read it after a throw, binds `f`'s parameter by move. The
+  same rule as MoveArg, applied to the return statement.
+- **Already free:** `return $v;` of an owned local reaches the caller without
+  a copy (`ReturnsOwned`). A call inside a returned literal is out of scope.
+- **Survey:** count the `return f($v, ...)` sites over `modules/`, the decks
+  and the apps, and drop workarounds like M31.14's where they only exist for
+  this.
+- **Tests:** the parser marks the argument (and not with a `try`, a second
+  mention, or a borrowed parameter); a copy counter shows a chain of 1,000
+  tail calls over a 10,000-element list copying it once, not 1,000 times;
+  value semantics hold when `f` throws and a caller's `try` reads its own
+  copy.
+
+#### M31.29 - timing-dependent tests on a loaded runner
+
+**Planned.** Tests that pass locally fail on GitHub's runners: two cores,
+`-covermode=atomic`, and the 386 job make every step slower and the
+scheduling noisier. Two known cases: `TestSampleAttributionMatchesMeasuredShare`
+compares a sampled CPU share with a measured one within 5 points, and
+`TestReplGuardSurvivesDiscardedRunningTask` relied on a 2-second sleep
+outlasting 40 REPL evaluations. About 50 Go test files and 13 module tests
+sleep, measure elapsed time or compare durations.
+
+- **Rule:** a test waits for an event, never for time. A task kept alive
+  blocks on a channel or a cancel; a "happens before" is a channel, not a
+  sleep; a deadline is a failure bound (seconds), never the thing checked.
+- **Statistical checks** (sampling shares, rate limits, backoff spacing)
+  allow a few attempts and pass when one is within bounds; a wrong result
+  fails every attempt.
+- **Duration bounds** check the lower bound exactly and the upper bound
+  loosely, scaled by `JENNIFER_TEST_SLOWDOWN` (CI sets it for the coverage
+  and 386 jobs).
+- **Sweep:** every `time.Sleep`, `time.Since` and duration comparison in
+  `*_test.go`, and every `time.sleep` in `modules/*_test.j`, rewritten to
+  the rule or noted as safe.
+- **Tests:** the suite passes ten times under `stress-ng --cpu` at twice the
+  core count with `-race`, and with `-cpu 1`.
 
 ## M32 - 0.31.0
 

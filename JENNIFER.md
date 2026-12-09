@@ -183,6 +183,8 @@ function value), `channel of T` (CSP channel between goroutines).
   (`net.Datagram{peer: $p}`, `os.Result{...}`) or of a struct from a module
   shipped with Jennifer (`jwt.Policy{iss: $i}`) may omit any field (zero value).
   An unknown or missing field is an error at load, not when the literal runs.
+  So is a declared type naming no struct or enum (a module's struct is
+  `alias.T`, never bare), in code that never runs too; lint L121.
 - **enum** (sum type): `def enum Shape { Circle { r as float }, Empty };` at top
   level. A value is one variant: `Shape.Circle{r: 2.0}` or payload-less
   `Shape.Empty` (cross-module: `alias.Shape.Circle{...}`). Value semantics +
@@ -692,7 +694,8 @@ call of a deprecated (L301) or removed (L302) name.
   error. Integer past int64 keeps its digits: `asInt` refuses, `asDecimal ->
   decimal.Decimal` reads it (also `yaml`; `toml` refuses at decode); `asFloat`
   refuses an int a float cannot hold. Build in one step: `json.list(xs)`/
-  `json.map(m)`, not a `set` per item. `encodeWith(v, EncodeOptions{indent
+  `json.map(m)`, not a `set` per item; one scalar: `json.scalar(x)` (also
+  `yaml toml cbor msgpack`). `encodeWith(v, EncodeOptions{indent
   sortKeys rawHtml canonical})`; `mergePatch(target, patch)` RFC 7386.
   `decodeWith(s, DecodeOptions{maxDepth, maxNodes})`only lowers caps (1000/2M);
   cap reached: `"limit"`. Same `decodeWith` in `toml`, `yaml`, `xml`, `asn1`
@@ -708,7 +711,9 @@ call of a deprecated (L301) or removed (L302) name.
   "bytes" "fixed32"`; nested: `decode($f.data)`), `decodeWith(b, DecodeOptions{maxFields})` (lower only), `encode(fields)`, `find`/
   `first(fields, n)`. Read `asSint` (zigzag/sfixed) `asUint64` (>= 2^63 throws)
   `asBool asFloat asDouble asString`, `asPacked(kind, f) -> list` (`"int32"
-  "sint64" "double" "bool"`/...); build `varintField sintField fixed32Field
+  "sint64" "double" "bool"`/...); exact text of any value (uint64 >= 2^63,
+  `"NaN"`, `"Infinity"`, shortest float32 digits): `asText(kind, f)`,
+  `asPackedText(kind, f) -> list of string`; build `varintField sintField fixed32Field
   fixed64Field floatField doubleField boolField stringField bytesField
   messageField packedField(kind, n, values)`. Framing: `varintBytes`,
   `readVarint(b, off) -> VarintRead{value, next}`, `delimited`,
@@ -1283,9 +1288,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   I/O (`include` refused).
 - **`s3`** `[full]` - S3-compatible, SigV4, path-style. `connect(endpoint,
   region, accessKey, secretKey)`; `get put delete head copy listObjects` (+
-  `objectKeys(xml)`, `isTruncated nextContinuationToken listObjectsFrom`) ->
-  `http.Response`; `getBytes putBytes`, `putWith`/`putBytesWith(...,
-  PutOptions{contentType, metadata})`; `createMultipartUpload uploadPart
+  `objectKeys(xml)`, `isTruncated nextContinuationToken listObjectsFrom`,
+  `listObjectsWith(c, bucket, ListOptions{prefix, delimiter,
+  continuationToken})` + `commonPrefixes(xml)`) -> `http.Response`; `getBytes`
+  (64 MiB cap) / `getBytesWith(..., GetOptions{maxBytes})` `putBytes`,
+  `putWith`/`putBytesWith(..., PutOptions{contentType, metadata})`; `createMultipartUpload uploadPart
   completeMultipartUpload abortMultipartUpload`; `errorOf(resp)` -> `S3Error`
   (`code`, `requestId`); `presign(client, method, bucket, key, expiresSeconds)`.
 - **`s3presign`** - `s3`'s `Client connect S3Error presign`, same names, no
