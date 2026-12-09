@@ -7,11 +7,11 @@ func init() {
 	add("channel", `
 make(int) channel of any
 send(channel of any, any) null
-recv(channel of any) any
-recvTimeout(channel of any, int) any
+owned recv(channel of any) any
+owned recvTimeout(channel of any, int) any
 close(channel of any) null
-select(list of channel of any) any
-selectTimeout(list of channel of any, int) any
+owned select(list of channel of any) any
+owned selectTimeout(list of channel of any, int) any
 size(channel of any) int
 len(channel of any) int
 capacity(channel of any) int

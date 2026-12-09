@@ -35,12 +35,15 @@ const LibraryName = "channel"
 // Install registers the channel builtins.
 func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "make", makeFn)
-	in.RegisterNamespaced(LibraryName, "send", sendFn)
-	in.RegisterNamespaced(LibraryName, "recv", recvFn)
-	in.RegisterNamespaced(LibraryName, "recvTimeout", recvTimeoutFn)
+	// send keeps its value: on the last use of a method local the call site
+	// hands it over, and the copy is skipped. A received value is the
+	// channel's only reference, so the receivers' results are owned (M31.11).
+	in.RegisterNamespacedConsuming(LibraryName, "send", 1, sendFn)
+	in.RegisterNamespacedOwned(LibraryName, "recv", recvFn)
+	in.RegisterNamespacedOwned(LibraryName, "recvTimeout", recvTimeoutFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)
-	in.RegisterNamespaced(LibraryName, "select", selectFn)
-	in.RegisterNamespaced(LibraryName, "selectTimeout", selectTimeoutFn)
+	in.RegisterNamespacedOwned(LibraryName, "select", selectFn)
+	in.RegisterNamespacedOwned(LibraryName, "selectTimeout", selectTimeoutFn)
 	in.RegisterNamespaced(LibraryName, "size", sizeFn("channel.size"))
 	// Deprecated (M30.49): channel.len; removed in 0.30.0.
 	in.RegisterNamespaced(LibraryName, "len", sizeFn("channel.len"))
@@ -114,7 +117,11 @@ func sendFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	if state.IsClosed() {
 		return runtime.Null(), closedErr("channel.send: send on a closed channel")
 	}
-	if err := state.Send(args[1].Copy(), ctx.Cancel.CancelSignal()); err != nil {
+	v := args[1]
+	if !ctx.Moved(1) {
+		v = v.Copy() // the sender keeps its value; the receiver gets its own
+	}
+	if err := state.Send(v, ctx.Cancel.CancelSignal()); err != nil {
 		if errors.Is(err, runtime.ErrChannelClosed) {
 			return runtime.Null(), closedErr("channel.send: send on a closed channel")
 		}

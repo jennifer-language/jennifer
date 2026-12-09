@@ -798,6 +798,14 @@ func markLastUseMoves(m *MethodDef) {
 				exprs = []Expr{st.Value}
 			case *ExprStmt:
 				exprs = []Expr{st.Expr}
+				// `lib.send($ch, $v);` on $v's last use: a builtin that keeps
+				// the value (channel.send, RegisterNamespacedConsuming) takes
+				// it without a copy (M31.11).
+				if c, ok := st.Expr.(*QualifiedCallExpr); ok && c.Callee == "send" && len(c.Args) == 2 && c.LastUseArg == 0 {
+					if v, ok := c.Args[1].(*VarExpr); ok && move(v, s, rest, here) {
+						c.LastUseArg = 2
+					}
+				}
 			case *IfStmt:
 				visit(st.Then.Stmts, rest, here)
 				for _, b := range st.ElseIfBodies {
