@@ -1818,6 +1818,29 @@ func testHeadingsAndTermsLinearTime() {
     }
 }
 
+# A paragraph with many links parses in linear time: closing a link handed the
+# whole scanner state to the delimiter pass by `return f($sc)`, which copied it
+# once per link (64 KiB of prose with a link per line took 7.6 s, 256 KiB 125 s).
+func testLinksInOneParagraphLinearTime() {
+    def small as int init parseMillis(strings.replicate("see [a](b) and ", 150));
+    def big as int init parseMillis(strings.replicate("see [a](b) and ", 1200));
+    testing.assertTrue($big < 16 * $small + 500);
+}
+
+# The adversarial inputs of the M31.14 measurements stay linear: unclosed
+# link tails, code spans, emphasis openers, brackets and table rows.
+func testAdversarialInlineLinearTime() {
+    for (def unit in ["[a](", "`a ", "*a ", "[", "| x | y |\n"]) {
+        def head as string init "";
+        if (strings.startsWith($unit, "|")) {
+            $head = "| a | b |\n|---|---|\n";
+        }
+        def small as int init parseMillisAny($head + strings.replicate($unit, 250));
+        def big as int init parseMillisAny($head + strings.replicate($unit, 2000));
+        testing.assertTrue($big < 16 * $small + 500);
+    }
+}
+
 # parseMillisAny is parseMillis for a source that may throw (any kind).
 func parseMillisAny(src as string) {
     def t0 as time.Time init time.now();

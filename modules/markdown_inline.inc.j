@@ -542,7 +542,11 @@ func processEmphasis(sc as IS, bottom as int) { # lint-disable: L205
             $cur = $sc.at;
         }
     }
-    return retireFrom($sc, $bottom);
+    # Assigned, not returned directly: `$sc = f($sc)` moves the scanner state
+    # into the call, while `return f($sc)` copied all of it, once per closed
+    # link, which made a paragraph with many links quadratic.
+    $sc = retireFrom($sc, $bottom);
+    return $sc;
 }
 
 # --- the scan -----------------------------------------------------------
@@ -999,17 +1003,24 @@ func buildInline(toks as list of Tok) {
             }
             continue;
         }
-        if (len($pend) > 0) {
-            $stk = flushText($stk, $d, $pend);
-            $pend = [];
-        }
         if ($t.kind == "node") {
+            if (len($pend) > 0) {
+                $stk = flushText($stk, $d, $pend);
+                $pend = [];
+            }
             $stk[$d - 1].children[] = $t.node;
             continue;
         }
         def pops as int init $t.closes;
         if ($t.kind == "close") {
             $pops = 1;
+        }
+        # Flush only when the stack top changes: a delimiter left unmatched is
+        # text and joins `pend`, so a run of them makes one join, where a flush
+        # per delimiter grew the last text node with `+`, quadratic in the run.
+        if ($pops > 0 and $d > 1 and len($pend) > 0) {
+            $stk = flushText($stk, $d, $pend);
+            $pend = [];
         }
         for (def q in 0..$pops) {
             if ($d <= 1) {
