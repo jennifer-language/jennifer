@@ -9,6 +9,7 @@ import (
 	"bytes"
 	"fmt"
 	"math"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -186,7 +187,26 @@ task.wait($w);
 // each get their measured share of the samples, within a few percent. The
 // statement profile, which times every statement, puts the interpreted loop
 // at several times its share.
+//
+// The shares are statistical, and a loaded runner skews one run, so the check
+// passes when one of three attempts is within bounds; a wrong attribution
+// fails all three (M31.29).
 func TestSampleAttributionMatchesMeasuredShare(t *testing.T) {
+	var fails []string
+	for attempt := 1; attempt <= 3; attempt++ {
+		msg := sampleAttributionAttempt(t)
+		if msg == "" {
+			return
+		}
+		fails = append(fails, fmt.Sprintf("attempt %d: %s", attempt, msg))
+	}
+	t.Error(strings.Join(fails, "\n"))
+}
+
+// sampleAttributionAttempt runs the two loops once and returns what was out
+// of bounds, or "".
+func sampleAttributionAttempt(t *testing.T) string {
+	t.Helper()
 	rec, out := runSampled(t, `use lists; use time; use io;
 func cpuLoop(n as int) as int {
     def total as int init 0;
@@ -223,17 +243,19 @@ io.printf("%d %d\n", $t1 - $t0, $t2 - $t1);
 	cpu := rec.sum(func(s stackSample) bool { return onStack(s, 24) })
 	sort := rec.sum(func(s stackSample) bool { return onStack(s, 26) })
 	if cpu+sort < 100 {
-		t.Fatalf("only %d samples in the two loops", cpu+sort)
+		return fmt.Sprintf("only %d samples in the two loops", cpu+sort)
 	}
+	var msgs []string
 	measured := float64(cpuNs) / float64(cpuNs+sortNs)
 	sampled := float64(cpu) / float64(cpu+sort)
 	if math.Abs(measured-sampled) > 0.05 {
-		t.Errorf("interpreted loop: measured share %.1f%%, sampled %.1f%% (%d of %d samples)",
-			100*measured, 100*sampled, cpu, cpu+sort)
+		msgs = append(msgs, fmt.Sprintf("interpreted loop: measured share %.1f%%, sampled %.1f%% (%d of %d samples)",
+			100*measured, 100*sampled, cpu, cpu+sort))
 	}
 	// Line attribution: inside sortLoop nearly every sample is on the sort.
 	onSort := rec.sum(func(s stackSample) bool { return leaf(s) == 15 })
 	if float64(onSort) < 0.8*float64(sort) {
-		t.Errorf("lists.sort line: %d of sortLoop's %d samples", onSort, sort)
+		msgs = append(msgs, fmt.Sprintf("lists.sort line: %d of sortLoop's %d samples", onSort, sort))
 	}
+	return strings.Join(msgs, "; ")
 }

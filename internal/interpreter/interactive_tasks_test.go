@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
+	channellib "jennifer-lang.dev/jennifer/internal/lib/channel"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
@@ -77,14 +78,16 @@ func TestReplGuardSurvivesDiscardedRunningTask(t *testing.T) {
 	mathlib.Install(in)
 	timelib.Install(in)
 	tasklib.Install(in)
+	channellib.Install(in)
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Park a task, then discard it while it is still running.
+	// Park a task on a channel, then discard it while it is still running.
+	// It runs until the test sends, however slow the machine (M31.29).
 	if _, err := evalRepl(t, in, cwd,
-		`use time; use task; def tk as task of int init spawn { time.sleep(time.fromMilliseconds(2000)); return 1; };`); err != nil {
+		`use task; use channel; def gate as channel of int init channel.make(1); def tk as task of int init spawn { return channel.recv($gate); };`); err != nil {
 		t.Fatalf("spawn: %v", err)
 	}
 	if _, err := evalRepl(t, in, cwd, `task.discard($tk);`); err != nil {
@@ -103,8 +106,8 @@ func TestReplGuardSurvivesDiscardedRunningTask(t *testing.T) {
 		t.Fatalf("method def: want live-task rejection, got %v", err)
 	}
 	// Once every task has finished, definitions are accepted again (the
-	// wait on $tk outlives the discarded sleep; the burst tasks are done).
-	if _, err := evalRepl(t, in, cwd, `def r as int init task.wait($tk);`); err != nil {
+	// send releases the parked task; the burst tasks are done).
+	if _, err := evalRepl(t, in, cwd, `channel.send($gate, 1); def r as int init task.wait($tk);`); err != nil {
 		t.Fatalf("wait: %v", err)
 	}
 	if _, err := evalRepl(t, in, cwd, `func foo() { return 2; }`); err != nil {
