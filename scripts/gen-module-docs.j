@@ -70,6 +70,22 @@ func entryModules() {
     return lists.sort($stems);
 }
 
+# withPartials returns a module's source with each `include "./x.inc.j";` line
+# replaced by that partial's source, so what a partial exports is documented
+# with its parent.
+func withPartials(src as string) {
+    def out as list of string init [];
+    for (def line in strings.split($src, "\n")) {
+        def t as string init strings.trim($line);
+        if (strings.startsWith($t, "include \"./") and strings.endsWith($t, ".inc.j\";")) {
+            $out[] = fs.readString(path.join(MODDIR, $t[11..len($t) - 2]));
+        } else {
+            $out[] = $line;
+        }
+    }
+    return strings.join($out, "\n");
+}
+
 # mdText escapes angle brackets so a literal placeholder like <token> in a
 # description is not parsed as an HTML tag (mdBook warns on unclosed ones).
 func mdText(s as string) {
@@ -509,7 +525,8 @@ func generate() {
     def summaries as map of string to string;
     def count as int init 0;
     for (def stem in $mods) {
-        def src as string init fs.readString(path.join(MODDIR, $stem + ".j"));
+        def file as string init path.join(MODDIR, $stem + ".j");
+        def src as string init withPartials(fs.readString($file));
         def doc as docblock.FileDoc init docblock.parse($src);
         $summaries[$stem] = $doc.module.summary;
         if ($doc.module.deprecated != "") {
