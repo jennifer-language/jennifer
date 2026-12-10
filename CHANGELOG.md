@@ -120,6 +120,24 @@ Milestone M31.
   call no rule can place is listed with its position, and Markdown
   `jennifer` blocks and docblock examples are shown for review, never
   written (M31.12).
+- `markdown.write`, `rst.write` and `myst.write` write a document tree back
+  as source that the module's reader reads as the same tree. Options cover
+  width, bullet, delimiters or heading characters, `onLoss` (`"refuse"` by
+  default) and an `extension` hook; each has a `WRITE_CAPS` table, and the
+  output is read back and compared before it is returned. `doctree.renderText`
+  (`TEXT_CAPS`) writes plain text with heading underlines, lists, tables and
+  wrapping. `doctree.fitTo` and `doctree.difference` are a writer's first and
+  last steps, for decks with writers of their own (M31.5).
+- `doctree.fromHtml(node, HtmlReadOptions{strict})` reads an `html.parse`
+  tree as a document: headings, paragraphs, lists, tables with spans, code,
+  figures, inline markup, links and images, and everything `renderHtml`
+  writes, which reads back to the same HTML. Scripts, styles and forms are
+  left out, URLs pass `html.safeUrl`, and `strict` refuses unknown elements
+  (M31.7).
+- doctree extensions: a `container` or `span` with class `x-<owner>-<name>`
+  and its data in `data-*` attributes. `doctree.extensionName` finds one,
+  `Caps.extensions` says what a target does with it, and the text writers
+  refuse it unless `onLoss` is `"drop"` or a hook writes it (M31.9).
 
 ### Changed
 

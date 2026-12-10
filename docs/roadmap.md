@@ -27,38 +27,9 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 The document model and the developer tooling around the language.
 
-| Theme | Entries |
-|---|---|
-| The document model: `doctree` as a conversion hub | M31.1-M31.10, M31.14, M31.23-M31.26 |
-| Tooling: rewrites, debugging and editing from the editor, a symbol index | M31.12, M31.13, M31.15, M31.21, M31.22, M31.30 |
-| Removal of what 0.29.0 deprecated | M31.27 |
-| Runtime and stdlib fixes found by the decks and apps | M31.11, M31.16-M31.20, M31.28, M31.31 |
-| Tests that pass on a loaded CI runner | M31.29 |
-
 `doctree` is the pivot of every document tool: markdown, rst and myst read
 into it, HTML, XHTML, ANSI and PDF render from it, its JSON form stores it,
-and `@deckyard/docs` maps DOCX, ODT and RTF onto it. What it lacks for
-converting any supported format into any other:
-
-| Gap | Today |
-|---|---|
-| Text writers | a tree renders to HTML, ANSI and PDF, but never back to Markdown, reST or MyST |
-| HTML reader | `html.parse` builds its own tree, not a doctree |
-| Metadata | `myst.frontMatter` and `rst.docinfo` return it beside the tree; renderers can't use it |
-| Maths | myst marks it as `code` / `codespan` with class `math`; grimoire and cantrip each carry a `mathml.j` |
-| Source positions | rst keeps a source line in a non-heading node's `level` |
-| Loss | each renderer and the docs deck drop what they can't express without saying so |
-| Transforms | every caller writes its own walk; no normal form for comparing trees |
-| PDF links | `renderPdf` makes no link clickable and has no internal targets |
-| Accessible PDF | no structure tree, no alt text, no PDF/UA or PDF/A |
-| Contents, numbering | grimoire and cantrip each generate them; a converted tree has neither |
-| Link checking | a broken `#id` or a duplicate `id` goes unnoticed |
-
-The model stays a document model. It does not absorb the Go value tree of
-`json` / `toml` / `yaml` (`internal/lib/doctree`, a different thing that
-shares the name), spreadsheets (`@deckyard/sheets` keeps its cell model and
-bridges tables) or slides (cantrip builds its deck from Markdown). Kinds stay
-closed: a fixed kind list is what lets every renderer handle every tree.
+and `@deckyard/docs` maps DOCX, ODT and RTF onto it.
 
 #### M31.1 - JSON form version 2 and its versioning rule
 
@@ -144,17 +115,29 @@ which stores the line in `level`.
 
 #### M31.5 - text writers: Markdown, reST, MyST, plain text
 
-**Planned.** The step that makes doctree a conversion hub: today a DOCX or
-reST document can become HTML or PDF, but not Markdown.
+**Done.** The step that makes doctree a conversion hub: a DOCX or reST
+document can now become Markdown, not only HTML or PDF.
 
-- `markdown.write(tree)`, `rst.write(tree)`, `myst.write(tree)` and
-  `doctree.renderText(tree)`, each with an options struct (line width,
-  bullet and emphasis characters, heading style).
-- A construct the target can't express is refused with kind `"doctree"`
-  naming the node's JSON Pointer, unless the caller accepts the loss
-  (M31.6). No writer guesses.
-- **Tests:** for each reader's test corpus and the docs tree,
-  `parse(write(t))` equals `normalize(t)` (M31.8); every refusal has a test.
+- `markdown.write(tree, opts)`, `rst.write(tree, opts)`, `myst.write(tree,
+  opts)` and `doctree.renderText(tree, opts)`, each with an options struct
+  (line width, bullet, emphasis or heading characters, `onLoss`, an
+  `extension` hook) and its own caps table (`WRITE_CAPS`, `TEXT_CAPS`).
+- Every writer starts from `doctree.fitTo`: a construct the target can't
+  express is refused with kind `"doctree"` naming the node's JSON Pointer in
+  the normal form, unless the caller accepts the loss (`onLoss: "drop"`).
+  Under `"refuse"` the writer reads its output back and compares it with
+  `doctree.difference`, so no write returns text that reads differently.
+- For trees from another format, members the target reader derives on its
+  own (reST section ids, the title's metadata, a Markdown code block's
+  `info`, `headerRows`) are not losses; for a reader's own trees the
+  equality is exact. `rst.WriteOptions` takes `headingChars`: reST has no
+  alternative emphasis characters.
+- **Tests:** every reader's corpus with each option both ways, and the docs
+  tree (243 pages through `markdown.write`, unwrapped and at width 40, and
+  `myst.write`) give `parse(write(t)) == normalize(t)`; every refusal has a
+  test; escaping fuzzed across paragraph, heading, cell, emphasis, link,
+  list and code contexts. `rst.write` refuses most docs pages, for real
+  reasons (code inside link text, nested inline markup).
 
 **Requires:** M31.6, M31.8.
 
@@ -181,19 +164,29 @@ when they land.
 
 #### M31.7 - HTML reader
 
-**Planned.** HTML is the most common input that can't reach the tree:
-`html.parse` builds `html.Node`, so a saved web page can't become DOCX or
+**Done.** HTML was the most common input that couldn't reach the tree:
+`html.parse` builds `html.Node`, so a saved web page couldn't become DOCX or
 Markdown.
 
-- `html.toDoctree(node)` maps the semantic elements (`h1`-`h6`, `p`, lists,
-  `dl`, tables with spans, `blockquote`, `pre` / `code`, `figure`, inline
-  emphasis, links, images, `br`, `hr`) and keeps `id`, `class` and `lang`.
-- Scripts, styles and forms are left out; a `div` or `span` becomes
-  `container` or `span`, keeping its class. A strict option refuses unknown
-  elements instead.
-- URLs pass `html.safeUrl`; the doctree caps apply.
-- **Tests:** `renderHtml(toDoctree(parse(h)))` is stable for the renderer's
-  own output; hostile input stays inside the caps.
+- `doctree.fromHtml(node, HtmlReadOptions{strict})`, in doctree because
+  doctree's renderer imports `html` (`html.toDoctree` would be an import
+  cycle), maps the semantic elements (`h1`-`h6`, `p`, lists with `start` /
+  `type` and task boxes, `dl`, tables with sections and spans,
+  `blockquote`, `pre` / `code`, `figure`, inline emphasis, links, images,
+  `br`, `hr`) and what `renderHtml` writes (maths, contents, notes,
+  admonitions, topics, rubrics, line blocks). It keeps the attributes the
+  HTML renderer writes, and a standalone page's `lang`, `<title>` and
+  `<meta>` become `meta`.
+- Scripts, styles, form controls and other non-content are left out; a
+  `div` or sectioning element becomes a `container`, a `span` a `span`,
+  keeping its class. `strict` refuses unknown or misplaced elements.
+  Malformed spans, `start` and `type` values are refused in either mode.
+- URLs pass `html.safeUrl`; the doctree caps apply (200 deep, 500,000
+  nodes), plus 4 MiB of text and spans up to 1000, kind `"limit"`.
+- **Tests:** `renderHtml(fromHtml(html.parse(h)))` is `h` for the
+  renderer's output of every kind and the readers' samples (an escaped
+  `html_block` reads back as a paragraph); hostile input stays inside the
+  caps.
 
 **Requires:** none.
 
@@ -217,15 +210,19 @@ make in-place edits of nested nodes easy to get wrong.
 
 #### M31.9 - extension through `container`, `span` and class
 
-**Planned.** Decks and tools that need their own constructs (a callout, a
-slide note, a form field) have no documented way to carry them through the
-tree, and unknown kinds are refused.
+**Done.** Decks and tools that need their own constructs (a callout, a slide
+note, a form field) have a documented way to carry them through the tree;
+unknown kinds are still refused.
 
 - The rule: a construct outside the kind list is a `container` (block) or
-  `span` (inline) with a class `x-<owner>-<name>` and its data in `attrs`.
-- Renderers write the class; text writers (M31.5) refuse it unless
-  `onLoss` is `"drop"`, or a caller-supplied hook writes it.
-- **Tests:** an extension node round-trips through JSON and HTML unchanged.
+  `span` (inline) with a class `x-<owner>-<name>` and its data in `data-*`
+  attributes. `doctree.extensionName(node)` finds it.
+- `Caps.extensions` says what a target does with one: `""` (a loss),
+  `"kind"` (written as the container or span it is: HTML, ANSI, PDF) or
+  `"whole"` (a hook writes it). Text writers (M31.5) refuse it unless
+  `onLoss` is `"drop"`, or the options' `extension` hook writes it.
+- **Tests:** an extension node round-trips through JSON, and through
+  `renderHtml` and `fromHtml` (M31.7), unchanged.
 
 **Requires:** M31.5, M31.6.
 
@@ -848,6 +845,30 @@ instead of 12.5 s, and a 1 MB chapter 16.8 s instead of 108 s.
   still copies an argument aliasing it.
 
 **Requires:** none.
+
+#### M31.32 - the Markdown reader keeps tabs in code and raw HTML
+
+**Planned.** `markdown.parse` turns a tab into spaces wherever it stands in
+a line's indentation, also where CommonMark keeps it literally: a tab is
+expanded only as far as it marks block structure (a list item's or quote's
+indent, the four columns of an indented code block).
+
+| Input | Today | CommonMark |
+|---|---|---|
+| fenced code line `\tx` | `    x` | `\tx` |
+| indented code line `    \tx` | `    x` | `\tx` |
+| HTML block line `\tx` | `    x` | `\tx` |
+| `> \tx` or a list item's `  \tx` inside a fence | `  x` | `  x` (a tab partly consumed by the indent; already right) |
+
+- Keep the tabs after the indent that block structure consumes; a tab
+  split by that indent still becomes the remaining spaces.
+- `markdown.write` (M31.5) then drops its two refusals of a tab indenting a
+  code or HTML line (`mwLeadTab`), and such text round-trips. MyST reads
+  through the same code.
+- **Tests:** the CommonMark spec's tab examples (1-11) pass; the four
+  cases above; `parse(write(t))` of code and HTML blocks with leading tabs.
+
+**Requires:** M31.5.
 
 ## M32 - 0.31.0
 

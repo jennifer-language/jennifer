@@ -1036,6 +1036,16 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   out) and `ref` (`url` `"#id"`: its children or the target's title as a
   link; a missing target is `#id` text). JSON v2 adds `line col meta` and
   these kinds, and refuses `level` outside headings.
+  `fromHtml(html.parse(h), HtmlReadOptions{strict})` -> document (renderHtml's
+  output reads back unchanged; scripts, styles, forms dropped; URLs via
+  `safeUrl`; strict: unknown element `"doctree"`; spans over 1000, 4 MiB text
+  `"limit"`). `renderText(doc, TextOptions{width bullet headingStyle onLoss})`
+  plain text (`TEXT_CAPS`; `onLoss` default refuse). Writers: `fitTo(tree,
+  caps, onLoss, where)` (normal form, losses refused or dropped),
+  `difference(want, got)` (pointer of the first difference or `""`).
+  Extensions: a `container` / `span` with class `x-<owner>-<name>`, data in
+  `data-*` attrs; `extensionName(node)`; `Caps.extensions` `""` (a loss),
+  `"kind"` (written as container/span) or `"whole"` (a hook writes it).
   Rendering caps: 200 levels, 500,000 nodes, heading level 1-6.
 - **`dot`** - Graphviz DOT text: `digraph(name)`/`graph(name)`, `node`/
   `attributedNode(g, id, attrs)`, `edge(g, src, dst)`/`attributedEdge`,
@@ -1185,7 +1195,12 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `toHtml(md)` (raw HTML escaped; `toHtmlWith(md, opts)` with `allowRawHtml` for
   trusted input), `toXhtml`, `toAnsi`, `toPdf`/`toPdfWith(md,
   doctree.PdfOptions)`. Authoring: `header style link bullets numbered codeBlock
-  table`, `tablePretty`.
+  table`, `tablePretty`. `write(tree, WriteOptions{width bullet emphasis strong
+  headingStyle onLoss extension})` -> Markdown that `parse` reads back as the
+  tree (`WRITE_CAPS`; a loss is `"doctree"` naming its pointer unless `onLoss`
+  `"drop"`; output is re-read and checked; maths / metadata need
+  `ParseOptions.math` / `frontMatter`). `rst.write` and `myst.write` the same
+  (`rst.WriteOptions` takes `headingChars`, no emphasis characters).
 - **`mcp`** `[full]` - Model Context Protocol (stateless JSON-RPC). Server:
   `server(name, version)`, `addTool(s, name, desc, inputSchema, handler)`/
   `addResource addPrompt` (handlers top-level `func NAME(arg as json.Value)`),
