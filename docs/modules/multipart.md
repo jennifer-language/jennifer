@@ -135,14 +135,6 @@ func show(contentType as string, body as bytes) {
   and backslash-escapes `\` and `"` inside the quoted parameter (and `parse`
   undoes `\"` / `\\`); RFC 7578 percent-encoding is not supported.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `multipart.buildWith(parts, boundary)` | `multipart.buildBoundary` | 0.30.0 |
-
 ## See also
 
 - [mime.md](mime.md) - email-style multipart and header encoding.

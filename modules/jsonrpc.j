@@ -163,17 +163,6 @@ export func withHeader(c as Client, name as string, value as string) as Client {
     return $c;
 }
 
-/**
- * `client` with extra request headers.
- * @param endpoint {string} the endpoint URL
- * @param headers {map of string to string} headers sent with every request
- * @return {Client} a configured client
- * @deprecated use `jsonrpc.client` and `jsonrpc.withHeader`; removed in 0.30.0
- */
-export func clientWith(endpoint as string, headers as map of string to string) as Client {
-    return Client{endpoint: $endpoint, headers: $headers, allowInsecureHttp: false};
-}
-
 # --- request building (private, pure) ------------------------------
 
 # buildEnvelope renders the shared head of a request or notification (the

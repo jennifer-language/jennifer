@@ -409,14 +409,6 @@ allocation. A server that closes the
 connection before the tagged completion (mid-line or mid-literal) is the
 generic kind `"closed"`, not an `ImapError`.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `imap.appendWith(session, folder, flags, msg)` | `imap.appendFlagged(session, folder, msg, flags)` (message before flags) | 0.30.0 |
-
 ## See also
 
 - [mime.md](mime.md) - parse a fetched message (`imap.fetchMessage` /

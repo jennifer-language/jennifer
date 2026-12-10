@@ -188,14 +188,6 @@ block.
   whose `id` does not echo it. It is a synchronous single-call client, so there
   is no in-flight pipelining to correlate across.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `jsonrpc.clientWith(endpoint, headers)` | `jsonrpc.client` and `jsonrpc.withHeader` | 0.30.0 |
-
 ## See also
 
 - [json.md](../libraries/json.md) - the value type params and results are built

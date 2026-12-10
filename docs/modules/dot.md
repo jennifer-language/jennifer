@@ -91,15 +91,6 @@ setter, or from `render` for a map passed to `attributedNode` / `attributedEdge`
 The builders (`digraph` / `graph` / `node*` / `edge*` / `*Attr`) validate
 attribute names as they go; fields filled directly are checked by `render`.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `dot.nodeWith(g, id, attrs)` | `dot.attributedNode` | 0.30.0 |
-| `dot.edgeWith(g, src, dst, attrs)` | `dot.attributedEdge` | 0.30.0 |
-
 ## Academy talks
 
 | Talk | What it shows |

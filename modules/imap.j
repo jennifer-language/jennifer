@@ -1849,25 +1849,6 @@ export func appendFlagged(
 }
 
 /**
- * `append` with initial flags.
- * @param session {Session} the open session
- * @param folder {string} the destination folder name
- * @param flags {string} the space-separated initial flags
- * @param message {string} the full RFC 5322 message
- * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap")
- * @deprecated use `imap.appendFlagged`, which takes the message before the
- *   flags; removed in 0.30.0
- */
-export func appendWith(
-    session as Session,
-    folder as string,
-    flags as string,
-    message as string) as null {
-    appendFlagged($session, $folder, $message, $flags);
-    return;
-}
-
-/**
  * Permanently remove every message flagged "\\Deleted" in the selected folder
  * (EXPUNGE). Sequence numbers shift as messages are removed, so mark all the
  * target messages with `addFlags(..., "\\Deleted")` first and call this once.

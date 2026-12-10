@@ -85,10 +85,6 @@ Addition, subtraction and multiplication are always exact. Division is not
   b, scale, decimal.RoundOptions{mode: "up"})` takes another mode:
   `divRoundWith(2, 3, 2, decimal.RoundOptions{mode: "up"})` is `0.67`.
 
-The trailing positional arguments, `div(a, b, scale[, mode])` and `round(d,
-scale, mode)`, are deprecated and removed in 0.30.0: a division that rounds is
-its own function, and a mode is an option.
-
 Division by zero is `Error{kind: "decimal"}` either way.
 
 ## Rounding modes

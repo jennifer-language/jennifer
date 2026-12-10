@@ -485,9 +485,8 @@ func decodeOk(fn as string, r as Response) {
  * relation types (`rel="prev next"`). `maxPages` bounds the walk so a
  * mis-behaving server cannot loop forever. A next link to another origin
  * (scheme, host or port) throws rather than ending the walk early, unless the
- * client's `options.allowInsecureCrossOriginRedirect` (or the deprecated
- * `allowCrossOriginRedirect`) is set: following it would send the client's
- * auth headers to a host the server named.
+ * client's `options.allowInsecureCrossOriginRedirect` is set: following it
+ * would send the client's auth headers to a host the server named.
  * @param c {Client} the client
  * @param path {string} the first page's path, joined onto the base URL
  * @param query {map of string to string} query parameters for the first page ({} for none)
@@ -555,9 +554,8 @@ func nextPage(c as Client, pageUrl as string, r as Response) {
         if ($scheme != "http" and $scheme != "https") {
             pageFail($r, "next link is not an http(s) URL");
         }
-        def crossOrigin as bool init $c.options.allowInsecureCrossOriginRedirect or
-            $c.options.allowCrossOriginRedirect;
-        if (not $crossOrigin and originOf($next) != originOf($pageUrl)) {
+        def crossOrigin as bool init originOf($next) != originOf($pageUrl);
+        if ($crossOrigin and not $c.options.allowInsecureCrossOriginRedirect) {
             pageFail($r, "next link points to another origin");
         }
     } catch (e) {

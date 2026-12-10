@@ -142,18 +142,6 @@ export func attributedNode(g as Graph, id as string, attrs as map of string to s
 }
 
 /**
- * Add a node with attributes.
- * @param g {Graph} the graph
- * @param id {string} the node id
- * @param attrs {map of string to string} the node's DOT attributes
- * @return {Graph} a copy with the node appended
- * @deprecated use `dot.attributedNode`; removed in 0.30.0
- */
-export func nodeWith(g as Graph, id as string, attrs as map of string to string) as Graph {
-    return attributedNode($g, $id, $attrs);
-}
-
-/**
  * Add a bare edge between two node ids.
  * @param g {Graph} the graph
  * @param src {string} the source node id
@@ -183,23 +171,6 @@ export func attributedEdge(
     attrs as map of string to string) as Graph {
     $g.edges[] = Edge{from: $src, to: $dst, attrs: $attrs};
     return $g;
-}
-
-/**
- * Add an edge with attributes.
- * @param g {Graph} the graph
- * @param src {string} the source node id
- * @param dst {string} the destination node id
- * @param attrs {map of string to string} the edge's DOT attributes
- * @return {Graph} a copy with the edge appended
- * @deprecated use `dot.attributedEdge`; removed in 0.30.0
- */
-export func edgeWith(
-    g as Graph,
-    src as string,
-    dst as string,
-    attrs as map of string to string) as Graph {
-    return attributedEdge($g, $src, $dst, $attrs);
 }
 
 /**

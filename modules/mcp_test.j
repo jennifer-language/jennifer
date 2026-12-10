@@ -662,12 +662,15 @@ func testHttpEventStreamWithoutResponse() {
     net.close($l);
 }
 
-# The deprecated connectWith builds the same client as connect + withHeader.
-func testConnectWithDeprecatedStillWorks() {
-    def h as map of string to string init {"X-Trace": "1"};
-    testing.assertEqual(
-        connectWith("http://h/mcp", $h),
-        withHeader(connect("http://h/mcp"), "X-Trace", "1"));
+# connectWith was removed in 0.30.0: calling it is an error.
+func testRemovedConnectWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("connectWith", [], "mcp");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"connectWith\" is not defined");
 }
 
 func stdioWithHeader() {

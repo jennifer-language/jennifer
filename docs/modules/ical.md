@@ -235,14 +235,6 @@ wrong instants.
 - **Fold width in octets.** Long lines fold at 75 octets on rune boundaries,
   never splitting a multi-byte character.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `ical.calendarWith(prodid)` | the literal `ical.Calendar{prodid: ...}` | 0.30.0 |
-
 ## See also
 
 - [time.md](../libraries/time.md) - the instant / duration types the dates use.

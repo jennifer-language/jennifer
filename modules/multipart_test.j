@@ -45,13 +45,15 @@ func testBuildExactBody() {
             "--B--\r\n");
 }
 
-# The deprecated buildWith still works, as buildBoundary does.
-func testDeprecatedBuildWith() {
-    def parts as list of Part init [field("a", "b")];
-    def old as Built init buildWith($parts, "B");
-    def form as Built init buildBoundary($parts, "B");
-    testing.assertEqual($old.contentType, $form.contentType);
-    testing.assertEqual($old.body, $form.body);
+# buildWith was removed in 0.30.0: calling it is an error.
+func testRemovedBuildWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("buildWith", [], "multipart");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"buildWith\" is not defined");
 }
 
 func testBuildFilePart() {

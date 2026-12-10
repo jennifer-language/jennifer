@@ -54,7 +54,7 @@ authoritative.
 | [`compress`](compress.md)`.discard(stream)`          | Drop a streaming compressor without returning output; releases its state. A no-op on a finalized or discarded stream. |
 | [`compress`](compress.md)`.finalize(stream)`         | Close a streaming compressor; returns all compressed `bytes`.                                                                      |
 | [`compress`](compress.md)`.pack(algo, b)` / `.packWith(algo, b, o)`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`/`"lzw"`; `PackOptions{level}` `"fast"`/`"default"`/`"best"` (also `streamWith`). |
-| [`compress`](compress.md)`.stream(algo [, level])`   | Start a streaming compressor -> `compress.Stream`.                                                                                 |
+| [`compress`](compress.md)`.stream(algo)` / `.streamWith(algo, o)` | Start a streaming compressor -> `compress.Stream`; `PackOptions{level}` as for `packWith`.                                  |
 | [`compress`](compress.md)`.unpack(algo, b)` / `.unpackWith(algo, b, o)` | Decompress `bytes`; output past 256 MiB, or `compress.UnpackOptions{maxBytes}` (`0` = default, `math.MAX_INT` = none), raises `Error{kind:"limit"}`. zlib / deflate refuse trailing bytes; gzip reads every member. |
 | [`compress`](compress.md)`.update(stream, b)`        | Feed one chunk into a streaming compressor.                                                                                        |
 | [`convert`](convert.md)`.fromCodepoint(n)`            | One-rune string for Unicode code point `n` (whole range, 1-4 UTF-8 bytes); errors on out-of-range / surrogate.                      |
@@ -88,7 +88,7 @@ authoritative.
 | [`crypto`](crypto.md)`.randInt(lo, hi)`               | Uniform crypto-grade int in the inclusive range `[lo, hi]` (rejection-sampled, unbiased; unseedable).                               |
 | [`decimal`](decimal.md)`.from(x)`                    | A `decimal.Decimal` from a decimal string, an `int`, or a `float` (by its shortest form: `0.1` -> `0.1`). |
 | [`decimal`](decimal.md)`.add(a, b)` / `.sub` / `.mul` | Exact arithmetic; operands may be Decimals, ints or decimal strings. |
-| [`decimal`](decimal.md)`.div(a, b[, scale[, mode]])` | Exact quotient, or an error when it has no finite decimal form; with `scale`, rounded to that many places. |
+| [`decimal`](decimal.md)`.div(a, b)` | Exact quotient, or an error when it has no finite decimal form (`divRound` takes a scale). |
 | [`decimal`](decimal.md)`.round(d, scale)` / `.roundWith(d, scale, o)` | Exactly `scale` places, `"half-even"` / by `RoundOptions{mode}`: `"half-up"` / `"half-down"` / `"up"` / `"down"` / `"ceiling"` / `"floor"`. |
 | [`decimal`](decimal.md)`.divRound(a, b, scale)` / `.divRoundWith(a, b, scale, o)` | The quotient at exactly `scale` places, `"half-even"` / by `RoundOptions{mode}` (`div(a, b)` is exact or throws). |
 | [`decimal`](decimal.md)`.compare(a, b)` / `.sign(d)` / `.scale(d)` / `.isInteger(d)` | Ordering (-1 / 0 / 1), sign, digits after the point, no fractional part. |

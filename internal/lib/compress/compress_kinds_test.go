@@ -62,7 +62,7 @@ func TestErrorKinds(t *testing.T) {
 			return err
 		}, ""},
 		{"pack unknown level", func() error {
-			_, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b("x"), str("max")})
+			_, err := packWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b("x"), packOpts("max")})
 			return err
 		}, ""},
 	}

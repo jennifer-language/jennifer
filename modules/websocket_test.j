@@ -206,20 +206,6 @@ func testCheckOptions() {
     testing.assertFalse(hasToken("keep-alive", "upgrade"));
 }
 
-func tlsBoth() {
-    def o as Options;
-    $o.skipVerify = true;
-    $o.tlsOptions.minVersion = "1.3";
-    connectWith("wss://127.0.0.1:1/", $o);
-}
-
-func tlsBothCaCert() {
-    def o as Options;
-    $o.caCert = encoding.encode("utf-8", "pem");
-    $o.tlsOptions.keyExchange = "hybrid";
-    tlsFor($o);
-}
-
 # A minVersion net refuses shows tlsOptions reaches net.connectWith: "runtime"
 # before the dial, not a refused connection.
 func tlsBadMinVersion() {
@@ -228,26 +214,40 @@ func tlsBadMinVersion() {
     connectWith("wss://127.0.0.1:1/", $o);
 }
 
-# Options.tlsOptions reaches the wss:// dial whole (minVersion, keyExchange);
-# caCert / skipVerify still map as before; both at once is refused before any
-# dial.
+# Options.tlsOptions reaches the wss:// dial.
 func testTlsOptions() {
-    def o as Options;
-    def zero as net.TLSOptions;
-    testing.assertEqual(tlsFor($o), $zero);
-    $o.skipVerify = true;
-    $o.caCert = encoding.encode("utf-8", "pem");
-    def mapped as net.TLSOptions init tlsFor($o);
-    testing.assertTrue($mapped.skipVerify);
-    testing.assertEqual($mapped.caCert, $o.caCert);
-    testing.assertEqual($mapped.minVersion, "");
-    def p as Options;
-    $p.tlsOptions.minVersion = "1.3";
-    $p.tlsOptions.keyExchange = "hybrid";
-    testing.assertEqual(tlsFor($p), $p.tlsOptions);
-    testing.assertThrows("tlsBoth", "websocket");
-    testing.assertThrows("tlsBothCaCert", "websocket");
     testing.assertThrows("tlsBadMinVersion", "runtime");
+}
+
+# connectOptions was removed in 0.30.0: calling it is an error.
+func testRemovedConnectOptions() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("connectOptions", [], "websocket");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"connectOptions\" is not defined");
+}
+
+# Options.caCert and Options.skipVerify were removed in 0.30.0 (tlsOptions
+# holds them): setting one is an error.
+func testRemovedTlsFields() {
+    def o as Options;
+    def msg as string init "set";
+    try {
+        $o.caCert = encoding.encode("utf-8", "pem");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "struct \"Options\" has no field \"caCert\"");
+    $msg = "set";
+    try {
+        $o.skipVerify = true;
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "struct \"Options\" has no field \"skipVerify\"");
 }
 
 # --- a raw server for the handshake and frame checks ---

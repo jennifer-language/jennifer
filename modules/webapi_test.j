@@ -514,3 +514,14 @@ func testFindRouteHeadUsesGetSpec() {
     testing.assertTrue($m.found);
     testing.assertEqual($m.spec, findRoute(buildApi(), "GET", "/v1/deck").spec);
 }
+
+# failWith was removed in 0.30.0: calling it is an error.
+func testRemovedFailWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("failWith", [], "webapi");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"failWith\" is not defined");
+}

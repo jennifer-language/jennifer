@@ -89,9 +89,6 @@ def banner as images.Image init images.resize($logo, 1200, 0);     # keep aspect
 def icon as images.Image init images.resizeWith($sprite, 64, 64, images.ResizeOptions{filter: "nearest"});
 ```
 
-The trailing positional arguments, `encode(format, img, quality)` and
-`resize` / `fit(img, w, h, filter)`, are deprecated and removed in 0.30.0.
-
 ## Editing pixels in bulk
 
 There is no `setPixel`: an image is immutable, so each call would copy the

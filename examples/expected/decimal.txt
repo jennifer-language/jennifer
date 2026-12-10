@@ -4,7 +4,7 @@ net 69.96 + tax 13.99 = 83.95
 1.0 == 1.00: true, scale of 1.00 is 2
 1 / 8 = 0.125
 10 / 3 at 4 places = 3.3333
-decimal: decimal.div: the quotient has no finite decimal form; pass a scale (and a rounding mode)
+decimal: decimal.div: the quotient has no finite decimal form; use decimal.divRound with a scale
 half-even  2.5 -> 2   -2.5 -> -2
 half-up    2.5 -> 3   -2.5 -> -3
 half-down  2.5 -> 2   -2.5 -> -2

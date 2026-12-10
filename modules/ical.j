@@ -176,18 +176,6 @@ export func calendar() as Calendar {
 }
 
 /**
- * A calendar with a caller-supplied `PRODID`.
- * @param prodid {string} the product identifier
- * @return {Calendar} the empty calendar
- * @deprecated use the literal `ical.Calendar{prodid: ...}`; removed in 0.30.0
- */
-export func calendarWith(prodid as string) as Calendar {
-    def evs as list of Event init [];
-    def tds as list of Todo init [];
-    return Calendar{prodid: $prodid, events: $evs, todos: $tds};
-}
-
-/**
  * An event. `DTSTAMP` defaults to the start; the optional fields
  * (`DESCRIPTION` / `LOCATION` / recurrence / organizer / attendees / alarms) are
  * empty until set with the `describe` / `locate` / `recur` / ... builders.

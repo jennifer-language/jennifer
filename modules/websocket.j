@@ -87,18 +87,13 @@ export def struct Conn {
  * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = the 30 s default; `math.MAX_INT` = none; negative throws "websocket")
  * @field headers {map of string to string} extra headers for the handshake request, such as an API key
  * @field protocols {list of string} the subprotocols to offer, in order of preference (`Sec-WebSocket-Protocol`)
- * @field caCert {bytes} deprecated, removed in 0.30.0: use `tlsOptions.caCert` (a PEM certificate to trust besides the system roots)
- * @field skipVerify {bool} deprecated, removed in 0.30.0: use `tlsOptions.skipVerify` (accept any certificate)
  * @field tlsOptions {net.TLSOptions} the TLS configuration for `wss://` (`caCert` for a private CA
- *   or a self-signed server, `skipVerify`, `minVersion`, `keyExchange`, ...); set together with
- *   the deprecated `caCert` or `skipVerify`, it throws "websocket"
+ *   or a self-signed server, `skipVerify`, `minVersion`, `keyExchange`, ...)
  */
 export def struct Options {
     timeoutMs as int,
     headers as map of string to string,
     protocols as list of string,
-    caCert as bytes,
-    skipVerify as bool,
     tlsOptions as net.TLSOptions
 };
 
@@ -380,23 +375,6 @@ func checkOptions(o as Options) {
     }
 }
 
-# tlsFor is the net.TLSOptions a wss:// connection dials with: tlsOptions, or
-# one built from the deprecated caCert and skipVerify (removed in 0.30.0). Both
-# at once is refused rather than merged, so no setting is silently dropped.
-func tlsFor(o as Options) as net.TLSOptions {
-    def zero as net.TLSOptions;
-    if ($o.tlsOptions == $zero) {
-        def tls as net.TLSOptions;
-        $tls.skipVerify = $o.skipVerify;
-        $tls.caCert = $o.caCert;
-        return $tls;
-    }
-    if (len($o.caCert) > 0 or $o.skipVerify) {
-        fail("set Options.tlsOptions or Options.caCert / skipVerify, not both");
-    }
-    return $o.tlsOptions;
-}
-
 # hasToken reports whether a comma-separated header value holds token
 # (case-insensitive), as "Connection: keep-alive, Upgrade" holds "upgrade".
 func hasToken(value as string, token as string) {
@@ -574,7 +552,6 @@ export func connectWith(url as string, options as Options) as Conn {
     }
     def t as Target init parseUrl($url);
     checkOptions($options);
-    def tls as net.TLSOptions init tlsFor($options);
     # Conn.timeoutMs 0 is no deadline (net's 0).
     def timeoutMs as int init $options.timeoutMs;
     if ($timeoutMs == 0) {
@@ -587,7 +564,11 @@ export func connectWith(url as string, options as Options) as Conn {
     if ($t.secure) {
         $socket = net.connectWith(
             $addr,
-            net.ConnectOptions{timeoutMs: HANDSHAKE_TIMEOUT_MS, tls: true, tlsOptions: $tls});
+            net.ConnectOptions{
+                timeoutMs: HANDSHAKE_TIMEOUT_MS,
+                tls: true,
+                tlsOptions: $options.tlsOptions
+            });
     } else {
         $socket = net.connectWith($addr, net.ConnectOptions{timeoutMs: HANDSHAKE_TIMEOUT_MS});
     }
@@ -602,18 +583,6 @@ export func connectWith(url as string, options as Options) as Conn {
     net.setWriteDeadline($socket, 0);
     net.setReadDeadline($socket, 0);
     return Conn{socket: $socket, timeoutMs: $timeoutMs, protocol: $chosen};
-}
-
-/**
- * Open a WebSocket connection with `Options`.
- * @param url {string} the ws:// or wss:// URL
- * @param options {Options} how to connect
- * @return {Conn} the open connection
- * @throws {Error} kind "websocket" as connectWith
- * @deprecated use `websocket.connectWith`; removed in 0.30.0
- */
-export func connectOptions(url as string, options as Options) as Conn {
-    return connectWith($url, $options);
 }
 
 # sendFrame writes one masked frame, bounded by the connection timeout.

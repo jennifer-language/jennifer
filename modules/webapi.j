@@ -1179,23 +1179,6 @@ export func failFields(
 }
 
 /**
- * `fail` with field-level `failures` detail.
- * @param ctx {web.Context} the request context
- * @param status {int} the HTTP status
- * @param message {string} the error message
- * @param failures {list of validate.Failure} the per-field failures
- * @deprecated use `webapi.failFields`; removed in 0.30.0
- */
-export func failWith(
-    ctx as web.Context,
-    status as int,
-    message as string,
-    failures as list of validate.Failure) as null {
-    failFields($ctx, $status, $message, $failures);
-    return;
-}
-
-/**
  * Send a `404` error envelope.
  * @param ctx {web.Context} the request context
  * @param message {string} the error message

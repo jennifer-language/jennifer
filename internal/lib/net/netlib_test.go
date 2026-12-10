@@ -665,7 +665,7 @@ func TestReadAllWholeBody(t *testing.T) {
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAll($c, 0);
+		def body as bytes init net.readAll($c);
 		net.close($c);
 		io.printf("%%d", len($body));
 	`, addr))
@@ -677,8 +677,8 @@ func TestReadAllWholeBody(t *testing.T) {
 	}
 }
 
-// TestReadAllCapRejects proves the maxBytes cap fails with a catchable error
-// rather than an unbounded allocation.
+// TestReadAllCapRejects proves readAllWith's maxBytes cap fails with a
+// catchable error rather than an unbounded allocation.
 func TestReadAllCapRejects(t *testing.T) {
 	addr := pickListenerAddr(t)
 	l, err := stdnet.Listen("tcp", addr)
@@ -697,17 +697,17 @@ func TestReadAllCapRejects(t *testing.T) {
 	_, runErr := runProg(t, fmt.Sprintf(`
 		use net;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAll($c, 100);
+		def body as bytes init net.readAllWith($c, net.ReadOptions{maxBytes: 100});
 	`, addr))
 	if runErr == nil || !strings.Contains(runErr.Error(), "exceeds the 100-byte limit") {
 		t.Fatalf("expected cap error, got %v", runErr)
 	}
 }
 
-// TestReadAllNegativeUnlimited proves a negative maxBytes is the explicit
-// "no limit" sentinel (OF-005): the default is now a finite 256 MiB cap, so
-// unlimited must be opted into.
-func TestReadAllNegativeUnlimited(t *testing.T) {
+// TestReadAllWithUnlimited proves maxBytes math.MAX_INT reads without a cap
+// (OF-005): the default is a finite 256 MiB cap, so unlimited must be opted
+// into.
+func TestReadAllWithUnlimited(t *testing.T) {
 	addr := pickListenerAddr(t)
 	l, err := stdnet.Listen("tcp", addr)
 	if err != nil {
@@ -726,7 +726,7 @@ func TestReadAllNegativeUnlimited(t *testing.T) {
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
 		def c as net.Conn init net.connect(%q);
-		def body as bytes init net.readAll($c, -1);
+		def body as bytes init net.readAllWith($c, net.ReadOptions{maxBytes: 9223372036854775807});
 		net.close($c);
 		io.printf("%%d", len($body));
 	`, addr))
@@ -734,7 +734,7 @@ func TestReadAllNegativeUnlimited(t *testing.T) {
 		t.Fatalf("run: %v", runErr)
 	}
 	if out != fmt.Sprintf("%d", len(payload)) {
-		t.Fatalf("readAll(-1) length = %s, want %d", out, len(payload))
+		t.Fatalf("readAllWith(MAX_INT) length = %s, want %d", out, len(payload))
 	}
 }
 
@@ -917,7 +917,7 @@ use encoding;
 		def c as net.Conn init net.connect(%q);
 		def timedOut as bool init false;
 		net.setIdleTimeout($c, 100);
-		try { net.readAll($c, 0); } catch (e) { $timedOut = true; }
+		try { net.readAll($c); } catch (e) { $timedOut = true; }
 		net.setIdleTimeout($c, 0);
 		def late as bytes init net.readBytes($c, 1);
 		net.close($c);

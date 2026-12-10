@@ -369,15 +369,6 @@ reading the file (`"limit"` for a file past `fs`'s read cap, `"timeout"`,
   interpreter one. Without the deck, `oauth.discover` with the provider's
   issuer URL covers most providers.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `oauth.authorizeWith(config, redirectUri, extra)` | `oauth.authorizeParams` | 0.30.0 |
-| `oauth.exchangeCodeWith(config, code, verifier, redirectUri)` | `oauth.exchangeCodeRaw` | 0.30.0 |
-
 ## See also
 
 - [sasl.md](sasl.md) - XOAUTH2, the use-a-token half.

@@ -37,13 +37,17 @@ func testNodeAndEdgeAttrs() {
     testing.assertTrue(strings.contains($out, '"p" -> "l" [label="calls"];'));
 }
 
-# The deprecated names still work, as their new forms do.
-func testDeprecatedWithForms() {
-    def old as Graph init nodeWith(digraph("g"), "p", {"shape": "box"});
-    $old = edgeWith($old, "p", "l", {"label": "x"});
-    def g as Graph init attributedNode(digraph("g"), "p", {"shape": "box"});
-    $g = attributedEdge($g, "p", "l", {"label": "x"});
-    testing.assertEqual(render($old), render($g));
+# nodeWith and edgeWith were removed in 0.30.0: calling one is an error.
+func testWithFormsRemoved() {
+    for (def name in ["nodeWith", "edgeWith"]) {
+        def msg as string init "defined";
+        try {
+            testing.assertThrowsArgs($name, [], "dot");
+        } catch (e) {
+            $msg = $e.message;
+        }
+        testing.assertContains($msg, "function \"{$name}\" is not defined");
+    }
 }
 
 func testDefaultBlocks() {

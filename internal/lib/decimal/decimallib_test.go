@@ -132,24 +132,54 @@ func TestDivision(t *testing.T) {
 		{[]Value{str("-3"), str("-0.6")}, "5"},
 		{[]Value{str("1"), str("-8")}, "-0.125"},
 		{[]Value{str("0"), str("7")}, "0"},
-		{[]Value{str("10"), str("3"), num(4)}, "3.3333"},
-		{[]Value{str("20"), str("3"), num(2)}, "6.67"},
-		{[]Value{str("-20"), str("3"), num(2)}, "-6.67"},
-		{[]Value{str("2"), str("3"), num(0), str("down")}, "0"},
-		{[]Value{str("1"), str("8"), num(2)}, "0.12"}, // 0.125 half-even
-		{[]Value{str("1"), str("8"), num(2), str("half-up")}, "0.13"},
-		{[]Value{str("1"), str("4"), num(4)}, "0.2500"},
 	}
 	for _, c := range divs {
 		if got := s(call(t, divFn, c.args...)); got != c.want {
 			t.Errorf("div%v = %s, want %s", c.args, got, c.want)
 		}
 	}
-	fails(t, "decimal", "no finite decimal form", divFn, str("1"), str("3"))
+	fails(t, "decimal", "no finite decimal form; use decimal.divRound with a scale", divFn, str("1"), str("3"))
 	fails(t, "decimal", "division by zero", divFn, str("1"), str("0.00"))
-	fails(t, "decimal", "division by zero", divFn, str("1"), str("0"), num(2))
-	fails(t, "runtime", "unknown rounding mode", divFn, str("1"), str("3"), num(2), str("nearest"))
-	fails(t, "runtime", "scale must be in", divFn, str("1"), str("3"), num(-1))
+}
+
+// roundOpts builds a decimal.RoundOptions with mode.
+func roundOpts(mode string) Value {
+	return runtime.NamespacedStructVal(LibraryName, "RoundOptions", []runtime.StructField{{Name: "mode", Value: str(mode)}})
+}
+
+func TestDivRound(t *testing.T) {
+	for _, c := range []struct {
+		a, b  string
+		scale int64
+		want  string
+	}{
+		{"10", "3", 4, "3.3333"},
+		{"20", "3", 2, "6.67"},
+		{"-20", "3", 2, "-6.67"},
+		{"1", "8", 2, "0.12"}, // 0.125 half-even
+		{"1", "4", 4, "0.2500"},
+	} {
+		if got := s(call(t, divRoundFn, str(c.a), str(c.b), num(c.scale))); got != c.want {
+			t.Errorf("divRound(%s, %s, %d) = %s, want %s", c.a, c.b, c.scale, got, c.want)
+		}
+	}
+	for _, c := range []struct {
+		a, b  string
+		scale int64
+		mode  string
+		want  string
+	}{
+		{"2", "3", 0, "down", "0"},
+		{"1", "8", 2, "half-up", "0.13"},
+		{"1", "8", 2, "", "0.12"}, // "" is half-even
+	} {
+		if got := s(call(t, divRoundWithFn, str(c.a), str(c.b), num(c.scale), roundOpts(c.mode))); got != c.want {
+			t.Errorf("divRoundWith(%s, %s, %d, %q) = %s, want %s", c.a, c.b, c.scale, c.mode, got, c.want)
+		}
+	}
+	fails(t, "decimal", "division by zero", divRoundFn, str("1"), str("0"), num(2))
+	fails(t, "runtime", "unknown rounding mode", divRoundWithFn, str("1"), str("3"), num(2), roundOpts("nearest"))
+	fails(t, "runtime", "scale must be in", divRoundFn, str("1"), str("3"), num(-1))
 }
 
 // Every mode against the classic table (Java's RoundingMode documentation),
@@ -167,8 +197,8 @@ func TestRoundingModes(t *testing.T) {
 	}
 	for m, outs := range want {
 		for i, in := range inputs {
-			if got := s(call(t, roundFn, str(in), num(0), str(m))); got != outs[i] {
-				t.Errorf("round(%s, 0, %s) = %s, want %s", in, m, got, outs[i])
+			if got := s(call(t, roundWithFn, str(in), num(0), roundOpts(m))); got != outs[i] {
+				t.Errorf("roundWith(%s, 0, %s) = %s, want %s", in, m, got, outs[i])
 			}
 		}
 	}

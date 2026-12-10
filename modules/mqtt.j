@@ -728,21 +728,6 @@ export func connect(opts as Options) as Client {
 }
 
 /**
- * Open a connection with an explicit Last-Will and clean-session flag.
- * @deprecated use `mqtt.connect` with `Options.will` / `Options.resumeSession`; removed in 0.30.0
- * @param opts {Options} the connection settings
- * @param will {Will} the Last-Will to register ("" topic disables it)
- * @param cleanSession {bool} false to resume a persistent session
- * @return {Client} the open client
- * @throws {MqttError} kind "mqtt" when the broker refuses the connection
- */
-export func connectWith(opts as Options, will as Will, cleanSession as bool) as Client {
-    $opts.will = $will;
-    $opts.resumeSession = not $cleanSession;
-    return connect($opts);
-}
-
-/**
  * Re-dial the broker and re-CONNECT with this client's stored settings, then
  * re-subscribe every tracked subscription. Returns a fresh Client the caller
  * reassigns (value semantics - the old handle is best-effort closed). Messages

@@ -59,10 +59,13 @@ func makeChan(t *testing.T, in *interpreter.Interpreter, capacity int64) runtime
 
 func TestInstallRegistersEveryBuiltin(t *testing.T) {
 	in := newLib(t)
-	for _, name := range []string{"make", "send", "recv", "recvTimeout", "close", "select", "selectTimeout", "len", "capacity"} {
+	for _, name := range []string{"make", "send", "recv", "recvTimeout", "close", "select", "selectTimeout", "size", "capacity"} {
 		if in.LookupNamespacedBuiltin("channel", name) == nil {
 			t.Errorf("channel.%s is not registered by Install", name)
 		}
+	}
+	if in.LookupNamespacedBuiltin("channel", "len") != nil {
+		t.Error("channel.len is registered; it was removed in 0.30.0 for channel.size")
 	}
 }
 
@@ -163,20 +166,20 @@ func TestCloseAndDoubleClose(t *testing.T) {
 	mustInvoke(t, in, "close", ch) // a second close does nothing (M29.46)
 }
 
-func TestLenTracksBuffer(t *testing.T) {
+func TestSizeTracksBuffer(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 3)
-	if got := mustInvoke(t, in, "len", ch); got.Int() != 0 {
-		t.Errorf("len of fresh channel = %d, want 0", got.Int())
+	if got := mustInvoke(t, in, "size", ch); got.Int() != 0 {
+		t.Errorf("size of fresh channel = %d, want 0", got.Int())
 	}
 	mustInvoke(t, in, "send", ch, runtime.IntVal(1))
 	mustInvoke(t, in, "send", ch, runtime.IntVal(2))
-	if got := mustInvoke(t, in, "len", ch); got.Int() != 2 {
-		t.Errorf("len after 2 sends = %d, want 2", got.Int())
+	if got := mustInvoke(t, in, "size", ch); got.Int() != 2 {
+		t.Errorf("size after 2 sends = %d, want 2", got.Int())
 	}
 	mustInvoke(t, in, "recv", ch)
-	if got := mustInvoke(t, in, "len", ch); got.Int() != 1 {
-		t.Errorf("len after 1 recv = %d, want 1", got.Int())
+	if got := mustInvoke(t, in, "size", ch); got.Int() != 1 {
+		t.Errorf("size after 1 recv = %d, want 1", got.Int())
 	}
 }
 
@@ -245,7 +248,7 @@ func TestNonChannelArgument(t *testing.T) {
 	wantErr(t, in, "send", "must be a channel", notCh, runtime.IntVal(1))
 	wantErr(t, in, "recv", "must be a channel", notCh)
 	wantErr(t, in, "close", "must be a channel", notCh)
-	wantErr(t, in, "len", "must be a channel", notCh)
+	wantErr(t, in, "size", "must be a channel", notCh)
 	wantErr(t, in, "capacity", "must be a channel", notCh)
 }
 
@@ -256,7 +259,7 @@ func TestUninitializedChannel(t *testing.T) {
 	uninit := runtime.Value{Kind: runtime.KindChannel} // Chan == nil
 	wantErr(t, in, "recv", "no state", uninit)
 	wantErr(t, in, "send", "no state", uninit, runtime.IntVal(1))
-	wantErr(t, in, "len", "no state", uninit)
+	wantErr(t, in, "size", "no state", uninit)
 	wantErr(t, in, "capacity", "no state", uninit)
 	wantErr(t, in, "close", "no state", uninit)
 }
@@ -268,7 +271,7 @@ func TestArityErrors(t *testing.T) {
 	wantErr(t, in, "send", "2 arguments", ch)        // missing value
 	wantErr(t, in, "recv", "1 argument")             // no args
 	wantErr(t, in, "close", "1 argument", ch, ch)    // too many
-	wantErr(t, in, "len", "1 argument")              // no args
+	wantErr(t, in, "size", "1 argument")             // no args
 	wantErr(t, in, "capacity", "1 argument", ch, ch) // too many
 	wantErr(t, in, "select", "1 argument")           // no args
 }

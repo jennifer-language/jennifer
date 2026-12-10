@@ -308,14 +308,6 @@ the version as `deprecated` with its `deprecatedSince` and `sunset`.
 
 See also: [`web`](web.md), [`validate`](validate.md), [`json`](../libraries/json.md).
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `webapi.failWith(ctx, status, message, failures)` | `webapi.failFields` | 0.30.0 |
-
 ## Academy talks
 
 | Talk | What it shows |

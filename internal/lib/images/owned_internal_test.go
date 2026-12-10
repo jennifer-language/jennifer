@@ -26,7 +26,7 @@ func TestOwnedResults(t *testing.T) {
 	}{
 		{"info", infoFn, []runtime.Value{png}, nil},
 		{"encode png", encodeFn, []runtime.Value{str("png"), img}, []runtime.Value{pix}},
-		{"encode jpeg", encodeFn, []runtime.Value{str("jpeg"), img, num(80)}, []runtime.Value{pix}},
+		{"encode jpeg", encodeWithFn, []runtime.Value{str("jpeg"), img, encodeOpts(num(80))}, []runtime.Value{pix}},
 		{"encode gif", encodeFn, []runtime.Value{str("gif"), img}, []runtime.Value{pix}},
 		{"pixels", pixelsFn, []runtime.Value{img}, []runtime.Value{pix}},
 		{"colorPixels", colorPixelsFn, []runtime.Value{img}, []runtime.Value{pix}},

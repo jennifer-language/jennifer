@@ -24,8 +24,7 @@ both binaries.
 | `compress.discard(stream)`        | `null`            | Drop a stream without flushing/returning output, releasing its state. On a finalized or discarded stream it does nothing, so `defer compress.discard($s);` is safe. |
 
 `PackOptions.level` is `"fast"`, `"default"` (also `""`, the zero value) or
-`"best"`. The positional level, `pack(algo, b, level)` and `stream(algo,
-level)`, is deprecated and removed in 0.30.0.
+`"best"`.
 
 **Output cap.** A few hundred kilobytes of compressed input can expand to
 gigabytes, so `unpack` stops as soon as the output passes a cap and raises a

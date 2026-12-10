@@ -267,17 +267,13 @@ func testPaginateCrossOriginNextThrows() {
     testing.assertEqual(walk({"/e": "<e2>; rel=next junk"}, "/e", 1, "127.0.0.1"), "rest 200 /e");
 }
 
-# allowInsecureCrossOriginRedirect, or the deprecated allowCrossOriginRedirect,
-# lets the walk follow a next link to another origin (localhost against
-# 127.0.0.1, the same server).
+# allowInsecureCrossOriginRedirect lets the walk follow a next link to another
+# origin (localhost against 127.0.0.1, the same server).
 func testPaginateCrossOriginNextWhenAllowed() {
     def links as map of string to string init {"/c": "<http://localhost:PORT/c2>; rel=next"};
     def o as http.Options;
     testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $o), "rest 200 /c");
     $o.allowInsecureCrossOriginRedirect = true;
     testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $o), "2 pages /c /c2");
-    def old as http.Options;
-    $old.allowCrossOriginRedirect = true;
-    testing.assertEqual(walkWith($links, "/c", 2, "127.0.0.1", $old), "2 pages /c /c2");
 }
 

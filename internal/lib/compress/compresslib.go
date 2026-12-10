@@ -234,16 +234,13 @@ func releaseReader(algo string, rc io.ReadCloser) {
 	}
 }
 
-// levelFor reads the optional level argument at args[idx]. Absent -> default
-// compression; otherwise a string in {fast, default, best}.
-func levelFor(fnName string, args []runtime.Value, idx int) (int, error) {
-	if len(args) <= idx {
-		return flate.DefaultCompression, nil
+// levelHint renders a removed positional level for the error that names
+// the options form.
+func levelHint(v runtime.Value) string {
+	if v.Kind == runtime.KindString {
+		return fmt.Sprintf("%q", v.Str())
 	}
-	if args[idx].Kind != runtime.KindString {
-		return 0, fmt.Errorf("%s: level must be string, got %s", fnName, args[idx].Kind)
-	}
-	return levelNamed(fnName, args[idx].Str())
+	return "..."
 }
 
 // levelNamed maps a level name to its flate level; "" is the default.
@@ -279,24 +276,23 @@ func packOptions(fnName string, o runtime.Value) (level int, named bool, err err
 	return level, name != "", err
 }
 
-// packFn implements `compress.pack(algo, bytes [, level]) -> bytes`.
+// packFn implements `compress.pack(algo, bytes) -> bytes` at the default
+// level; compress.packWith takes another.
 func packFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if len(args) < 2 || len(args) > 3 {
-		return runtime.Null(), fmt.Errorf("compress.pack expects 2 or 3 arguments (algo, bytes[, level]), got %d", len(args))
+	const fn = "compress.pack"
+	if len(args) == 3 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got 3; for a level, write compress.packWith(algo, bytes, compress.PackOptions{level: %s})", fn, levelHint(args[2]))
+	}
+	if len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (algo, bytes), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
-		return runtime.Null(), fmt.Errorf("compress.pack: algo must be string, got %s", args[0].Kind)
+		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
 	}
 	if args[1].Kind != runtime.KindBytes {
-		return runtime.Null(), fmt.Errorf("compress.pack: second argument must be bytes, got %s", args[1].Kind)
+		return runtime.Null(), fmt.Errorf("%s: second argument must be bytes, got %s", fn, args[1].Kind)
 	}
-	// The positional level is deprecated (0.29.0, removed in 0.30.0) for
-	// packWith's compress.PackOptions.
-	level, err := levelFor("compress.pack", args, 2)
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return packBytes("compress.pack", args[0].Str(), args[1].Bytes(), level, len(args) == 3)
+	return packBytes(fn, args[0].Str(), args[1].Bytes(), flate.DefaultCompression, false)
 }
 
 // packWithFn implements `compress.packWith(algo, bytes, compress.PackOptions)`.
@@ -535,21 +531,20 @@ func extractStreamID(fnName string, v runtime.Value) (int64, error) {
 	return 0, fmt.Errorf("%s: compress.Stream has no id field", fnName)
 }
 
-// streamFn implements `compress.stream(algo[, level]) -> compress.Stream`.
+// streamFn implements `compress.stream(algo) -> compress.Stream` at the
+// default level; compress.streamWith takes another.
 func streamFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
-	if len(args) < 1 || len(args) > 2 {
-		return runtime.Null(), fmt.Errorf("compress.stream expects 1 or 2 arguments (algo[, level]), got %d", len(args))
+	const fn = "compress.stream"
+	if len(args) == 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (algo), got 2; for a level, write compress.streamWith(algo, compress.PackOptions{level: %s})", fn, levelHint(args[1]))
+	}
+	if len(args) != 1 {
+		return runtime.Null(), fmt.Errorf("%s expects 1 argument (algo), got %d", fn, len(args))
 	}
 	if args[0].Kind != runtime.KindString {
-		return runtime.Null(), fmt.Errorf("compress.stream: algo must be string, got %s", args[0].Kind)
+		return runtime.Null(), fmt.Errorf("%s: algo must be string, got %s", fn, args[0].Kind)
 	}
-	// The positional level is deprecated (0.29.0, removed in 0.30.0) for
-	// streamWith's compress.PackOptions.
-	level, err := levelFor("compress.stream", args, 1)
-	if err != nil {
-		return runtime.Null(), err
-	}
-	return openStream("compress.stream", args[0].Str(), level)
+	return openStream(fn, args[0].Str(), flate.DefaultCompression)
 }
 
 // streamWithFn implements `compress.streamWith(algo, compress.PackOptions)`.

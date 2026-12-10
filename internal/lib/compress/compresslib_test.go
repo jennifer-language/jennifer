@@ -22,6 +22,24 @@ func pack(t *testing.T, args ...runtime.Value) runtime.Value {
 	}
 	return v
 }
+
+// packOpts builds a compress.PackOptions with level.
+func packOpts(level string) runtime.Value {
+	return runtime.NamespacedStructVal(LibraryName, "PackOptions", []runtime.StructField{
+		{Name: "level", Value: runtime.StringVal(level)},
+	})
+}
+
+// packAt calls compress.packWith at level.
+func packAt(t *testing.T, algo, data, level string) runtime.Value {
+	t.Helper()
+	v, err := packWithFn(runtime.BuiltinCtx{}, []runtime.Value{str(algo), b(data), packOpts(level)})
+	if err != nil {
+		t.Fatalf("packWith(%s, %q, %s): %v", algo, data, level, err)
+	}
+	return v
+}
+
 func unpack(t *testing.T, args ...runtime.Value) runtime.Value {
 	t.Helper()
 	v, err := unpackFn(runtime.BuiltinCtx{}, args)
@@ -54,11 +72,11 @@ func TestPackReusesWritersCleanly(t *testing.T) {
 		for _, level := range []string{"fast", "default", "best"} {
 			want := make([][]byte, len(inputs))
 			for i, in := range inputs {
-				want[i] = pack(t, str(algo), b(in), str(level)).Bytes()
+				want[i] = packAt(t, algo, in, level).Bytes()
 			}
 			for round := 0; round < 3; round++ {
 				for i, in := range inputs {
-					got := pack(t, str(algo), b(in), str(level))
+					got := packAt(t, algo, in, level)
 					if string(got.Bytes()) != string(want[i]) {
 						t.Fatalf("%s/%s round %d input %d: output differs from the first pack", algo, level, round, i)
 					}
@@ -112,12 +130,12 @@ func TestGzipMagicAndShrinks(t *testing.T) {
 
 func TestLevels(t *testing.T) {
 	data := strings.Repeat("abcabc", 400)
-	fast := pack(t, str("gzip"), b(data), str("fast"))
-	best := pack(t, str("gzip"), b(data), str("best"))
+	fast := packAt(t, "gzip", data, "fast")
+	best := packAt(t, "gzip", data, "best")
 	if len(best.Bytes()) > len(fast.Bytes()) {
 		t.Errorf("best (%d) should not exceed fast (%d)", len(best.Bytes()), len(fast.Bytes()))
 	}
-	if _, err := packFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b(data), str("turbo")}); err == nil {
+	if _, err := packWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("gzip"), b(data), packOpts("turbo")}); err == nil {
 		t.Error("expected an error for an unknown level")
 	}
 }

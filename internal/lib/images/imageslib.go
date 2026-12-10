@@ -365,11 +365,15 @@ func infoFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}), nil
 }
 
-// encodeFn implements `images.encode(format, img[, quality]) -> bytes`.
+// encodeFn implements `images.encode(format, img) -> bytes` at the default
+// quality; images.encodeWith takes another.
 func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.encode"
-	if len(args) != 2 && len(args) != 3 {
-		return runtime.Null(), fmt.Errorf("%s expects 2 or 3 arguments (format, image[, quality]), got %d", fn, len(args))
+	if len(args) == 3 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (format, image), got 3; for a quality, write images.encodeWith(format, image, images.EncodeOptions{quality: n})", fn)
+	}
+	if len(args) != 2 {
+		return runtime.Null(), fmt.Errorf("%s expects 2 arguments (format, image), got %d", fn, len(args))
 	}
 	format, err := stringArg(fn, args[0], "format")
 	if err != nil {
@@ -379,18 +383,7 @@ func encodeFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	if err != nil {
 		return runtime.Null(), err
 	}
-	// The positional quality is deprecated (0.29.0, removed in 0.30.0) for
-	// encodeWith's images.EncodeOptions.
-	quality := 0
-	if len(args) == 3 {
-		if quality, err = intArg(fn, args[2], "quality"); err != nil {
-			return runtime.Null(), err
-		}
-		if quality == 0 {
-			return runtime.Null(), fmt.Errorf("%s: quality must be in 1..100, got 0", fn)
-		}
-	}
-	return encodeImage(fn, format, m, quality)
+	return encodeImage(fn, format, m, 0)
 }
 
 // encodeWithFn implements `images.encodeWith(format, img, images.EncodeOptions)`:
@@ -730,15 +723,8 @@ func rectArgs(fn string, args []Value) (image.Rectangle, error) {
 	return image.Rect(n[0], n[1], x1, y1), nil
 }
 
-// filterArg reads the optional resampling filter name.
-func filterArg(fn string, args []Value, idx int) (kernel, error) {
-	if len(args) <= idx {
-		return catmullRom, nil
-	}
-	name, err := stringArg(fn, args[idx], "filter")
-	if err != nil {
-		return kernel{}, err
-	}
+// filterNamed maps a resampling filter name to its kernel.
+func filterNamed(fn, name string) (kernel, error) {
 	switch name {
 	case "nearest":
 		return nearest, nil
@@ -750,20 +736,27 @@ func filterArg(fn string, args []Value, idx int) (kernel, error) {
 	return kernel{}, fmt.Errorf("%s: unknown filter %q; known: \"nearest\", \"bilinear\", \"catmullrom\"", fn, name)
 }
 
-// resizeFn implements `images.resize(img, width, height[, filter])`. A 0
-// width or height is computed from the other, keeping the aspect ratio.
+// filterHint renders a removed positional filter for the error that names
+// the options form.
+func filterHint(v Value) string {
+	if v.Kind == runtime.KindString {
+		return fmt.Sprintf("%q", v.Str())
+	}
+	return "..."
+}
+
+// resizeFn implements `images.resize(img, width, height)` with the
+// default filter; images.resizeWith takes another. A 0 width or height is
+// computed from the other, keeping the aspect ratio.
 func resizeFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.resize"
-	if len(args) != 3 && len(args) != 4 {
-		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, width, height[, filter]), got %d", fn, len(args))
+	if len(args) == 4 {
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, width, height), got 4; for a filter, write images.resizeWith(image, width, height, images.ResizeOptions{filter: %s})", fn, filterHint(args[3]))
 	}
-	// The positional filter is deprecated (0.29.0, removed in 0.30.0) for
-	// resizeWith's images.ResizeOptions.
-	k, err := filterArg(fn, args, 3)
-	if err != nil {
-		return runtime.Null(), err
+	if len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, width, height), got %d", fn, len(args))
 	}
-	return resizeImage(ctx, fn, args, k)
+	return resizeImage(ctx, fn, args, catmullRom)
 }
 
 // resizeWithFn implements `images.resizeWith(img, width, height,
@@ -823,20 +816,18 @@ func boundArg(fn string, v Value, what string) (int, error) {
 	return intArg(fn, v, what)
 }
 
-// fitFn implements `images.fit(img, maxWidth, maxHeight[, filter])`: the
-// largest size inside the box that keeps the aspect ratio, never enlarging.
+// fitFn implements `images.fit(img, maxWidth, maxHeight)` with the default
+// filter (images.fitWith takes another): the largest size inside the box
+// that keeps the aspect ratio, never enlarging.
 func fitFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 	const fn = "images.fit"
-	if len(args) != 3 && len(args) != 4 {
-		return runtime.Null(), fmt.Errorf("%s expects 3 or 4 arguments (image, maxWidth, maxHeight[, filter]), got %d", fn, len(args))
+	if len(args) == 4 {
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, maxWidth, maxHeight), got 4; for a filter, write images.fitWith(image, maxWidth, maxHeight, images.ResizeOptions{filter: %s})", fn, filterHint(args[3]))
 	}
-	// The positional filter is deprecated (0.29.0, removed in 0.30.0) for
-	// fitWith's images.ResizeOptions.
-	k, err := filterArg(fn, args, 3)
-	if err != nil {
-		return runtime.Null(), err
+	if len(args) != 3 {
+		return runtime.Null(), fmt.Errorf("%s expects 3 arguments (image, maxWidth, maxHeight), got %d", fn, len(args))
 	}
-	return fitImage(ctx, fn, args, k)
+	return fitImage(ctx, fn, args, catmullRom)
 }
 
 // fitWithFn implements `images.fitWith(img, maxWidth, maxHeight,
@@ -867,7 +858,7 @@ func resizeOptions(fn string, o Value) (kernel, error) {
 			if f.Value.Str() == "" {
 				return catmullRom, nil
 			}
-			return filterArg(fn, []Value{f.Value}, 0)
+			return filterNamed(fn, f.Value.Str())
 		}
 	}
 	return catmullRom, nil

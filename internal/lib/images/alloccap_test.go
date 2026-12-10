@@ -101,13 +101,13 @@ func TestResampleStrips(t *testing.T) {
 func TestResampleBufferCapLimit(t *testing.T) {
 	src := call(t, createFn, num(100), num(100), col(red))
 	withResampleCells(t, 64, func() {
-		_, err := resizeFn(runtime.BuiltinCtx{}, []Value{src, num(99), num(99), str("bilinear")})
+		_, err := resizeWithFn(runtime.BuiltinCtx{}, []Value{src, num(99), num(99), resizeOpts(str("bilinear"))})
 		if err == nil || errorKind(t, err) != "limit" {
 			t.Fatalf("err = %v", err)
 		}
 	})
 	// The default cap passes the same resize.
-	if w, h := size(t, call(t, resizeFn, src, num(99), num(99), str("bilinear"))); w != 99 || h != 99 {
+	if w, h := size(t, call(t, resizeWithFn, src, num(99), num(99), resizeOpts(str("bilinear")))); w != 99 || h != 99 {
 		t.Fatalf("got %dx%d", w, h)
 	}
 }

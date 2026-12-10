@@ -251,18 +251,6 @@ func contentTypeOf(boundary as string) {
 }
 
 /**
- * Build a form body with an explicit boundary.
- * @param parts {list of Part} the parts
- * @param boundary {string} the boundary token (must not occur in any part body)
- * @return {Built} the Content-Type and encoded body
- * @throws {Error} kind `"multipart"` as buildBoundary
- * @deprecated use `multipart.buildBoundary`; removed in 0.30.0
- */
-export func buildWith(parts as list of Part, boundary as string) as Built {
-    return buildBoundary($parts, $boundary);
-}
-
-/**
  * Build a form body with a fresh random boundary.
  * @param parts {list of Part} the parts
  * @return {Built} the Content-Type and encoded body

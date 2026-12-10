@@ -296,14 +296,6 @@ io.printf("isError=%t text=%s\n",
   result explicitly. There is no structured (non-text) tool content and no
   resource subscription.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `mcp.connectWith(endpoint, headers)` | `mcp.connect` and `mcp.withHeader` | 0.30.0 |
-
 ## See also
 
 - [jsonrpc.md](jsonrpc.md) - the JSON-RPC 2.0 client / server MCP is built on.

@@ -749,6 +749,17 @@ func testHandleMalformed() {
     testing.assertContains(parseFault(parse($dtd.body)).reason, "DOCTYPE");
 }
 
+# handleWith was removed in 0.30.0: calling it is an error.
+func testRemovedHandleWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("handleWith", [], "soap");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"handleWith\" is not defined");
+}
+
 func testHandleMustUnderstand() {
     def block as xml.Value init xml.setText(xml.elementNS("urn:auth", "a:Token"), "t");
     $block = xml.setAttrNS($block, SOAP12_NS, "soap:mustUnderstand", "true");
@@ -758,8 +769,6 @@ func testHandleMustUnderstand() {
     testing.assertEqual(parseFault(parse($resp.body)).code, "MustUnderstand");
     $resp = handleUnderstood($text, "", addHandler, ["\{urn:auth\}Token"]);
     testing.assertEqual($resp.status, 200);
-    # The deprecated handleWith answers the same, through handleUnderstood.
-    testing.assertEqual(handleWith($text, "", addHandler, ["\{urn:auth\}Token"]).status, 200);
     # A block for role "none" is never processed, so it need not be understood.
     $block = xml.setAttrNS($block, SOAP12_NS, "soap:role", ROLE_NONE);
     testing.assertEqual(handle(envelope("1.2", [$block], [addOp()]), "", addHandler).status, 200);

@@ -9,7 +9,7 @@ func init() {
 decode(bytes) images.Image
 decodeWith(bytes, images.DecodeOptions) images.Image
 owned info(bytes) images.Info
-owned encode(string, images.Image, int?) bytes
+owned encode(string, images.Image) bytes
 owned encodeWith(string, images.Image, images.EncodeOptions) bytes
 create(int, int, images.Color?) images.Image
 fromPixels(int, int, bytes) images.Image
@@ -22,8 +22,8 @@ owned pixel(images.Image, int, int) images.Color
 owned rgb(int, int, int) images.Color
 owned hex(string) images.Color
 crop(images.Image, int, int, int, int) images.Image
-resize(images.Image, int, int, string?) images.Image
-fit(images.Image, int, int, string?) images.Image
+resize(images.Image, int, int) images.Image
+fit(images.Image, int, int) images.Image
 resizeWith(images.Image, int, int, images.ResizeOptions) images.Image
 fitWith(images.Image, int, int, images.ResizeOptions) images.Image
 rotate(images.Image, int) images.Image

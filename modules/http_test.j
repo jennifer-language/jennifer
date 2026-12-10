@@ -394,16 +394,68 @@ func testOriginComparison() {
         originOf("https://evil.example.net/a"));
 }
 
-# allowInsecureCrossOriginRedirect keeps the credentials across origins; the
-# deprecated allowCrossOriginRedirect still does until 0.30.0.
-func testCrossOriginAllowed() {
+# authSeen answers one request per head and reports, for each, whether it
+# carried an Authorization header.
+func authSeen(listener as net.Listener, heads as list of string) {
+    def seen as list of bool init [];
+    for (def h in $heads) {
+        def c as net.Conn init net.accept($listener);
+        def raw as bytes init readRequest($c);
+        def head as string init strings.lower(bytesToStr($raw, 0, headerEnd($raw)));
+        $seen[] = strings.contains($head, "\r\nauthorization:");
+        net.writeBytes($c, encoding.encode("utf-8", $h));
+        net.close($c);
+    }
+    return $seen;
+}
+
+# crossOriginAuth follows a redirect from 127.0.0.1 to localhost (another
+# origin, the same server) and returns which request carried Authorization.
+func crossOriginAuth(allow as bool) {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def port as string init strings.split(net.address($listener), ":")[1];
+    def server as task of list of bool init spawn {
+        return authSeen(
+            $listener,
+            [
+                "HTTP/1.1 302 Moved\r\nLocation: http://localhost:" + $port +
+                    "/b\r\nContent-Length: 0\r\n\r\n",
+                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n"
+            ]);
+    };
     def o as Options;
-    testing.assertFalse(crossOriginAllowed($o));
-    $o.allowInsecureCrossOriginRedirect = true;
-    testing.assertTrue(crossOriginAllowed($o));
-    def old as Options;
-    $old.allowCrossOriginRedirect = true;
-    testing.assertTrue(crossOriginAllowed($old));
+    $o.maxRedirects = 1;
+    $o.allowInsecureCrossOriginRedirect = $allow;
+    def r as Response init send(
+        "GET",
+        "http://127.0.0.1:" + $port + "/a",
+        {"Authorization": "Bearer t"},
+        "",
+        $o);
+    def seen as list of bool init task.wait($server);
+    net.close($listener);
+    testing.assertEqual($r.status, 200);
+    return $seen;
+}
+
+# A redirect to another origin drops the credentials unless
+# allowInsecureCrossOriginRedirect is set.
+func testCrossOriginRedirectCredentials() {
+    testing.assertEqual(crossOriginAuth(false), [true, false]);
+    testing.assertEqual(crossOriginAuth(true), [true, true]);
+}
+
+# Options.allowCrossOriginRedirect was removed in 0.30.0
+# (allowInsecureCrossOriginRedirect replaces it): setting it is an error.
+func testRemovedAllowCrossOriginRedirect() {
+    def o as Options;
+    def msg as string init "set";
+    try {
+        $o.allowCrossOriginRedirect = true;
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "struct \"Options\" has no field \"allowCrossOriginRedirect\"");
 }
 
 func testResolveLocationAbsolute() {

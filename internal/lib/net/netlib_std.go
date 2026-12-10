@@ -791,47 +791,31 @@ func tlsDialFailure(ctx runtime.BuiltinCtx, prefix string, err error) error {
 	return newNetError(ctx, op, failureReason(op, err), fmt.Sprintf("%s: %v", prefix, err))
 }
 
-// readAllFn implements `net.readAll(conn [, maxBytes]) ->
-// bytes`: read from the connection until EOF and return the whole remaining
-// stream as one bytes, grown once in a Go loop (32 KiB chunks) instead of the
-// per-byte interpreted accumulation a `.j` read-to-EOF loop pays. This is the
-// throughput fix for whole-body reads (an HTTP / S3 object download).
+// readAllFn implements `net.readAll(conn) -> bytes`: read from the
+// connection until EOF and return the whole remaining stream as one bytes,
+// grown once in a Go loop (32 KiB chunks) instead of the per-byte interpreted
+// accumulation a `.j` read-to-EOF loop pays. This is the throughput fix for
+// whole-body reads (an HTTP / S3 object download).
 //
-// maxBytes controls the ceiling: omitted or 0 uses the default 256 MiB cap
-// (matching net.readBytes / readN / recvFrom, so an attacker-shaped endless
-// stream is a catchable error, not an OOM of the recover-less interpreter); a
-// value > 0 sets an explicit cap; a *negative* value is the explicit "no limit"
-// sentinel for the rare trusted-peer case. The idle timeout of
-// net.setIdleTimeout re-arms the read deadline before each chunk; a trailing
-// idleTimeoutMs is refused, naming it.
+// The default 256 MiB cap (matching net.readBytes / readN / recvFrom) makes an
+// attacker-shaped endless stream a catchable error, not an OOM of the
+// recover-less interpreter; net.readAllWith sets another cap. The idle timeout
+// of net.setIdleTimeout re-arms the read deadline before each chunk.
 func readAllFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
-	if len(args) == 3 {
-		return runtime.Null(), errors.New("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
-	}
-	if len(args) < 1 || len(args) > 2 {
-		return runtime.Null(), fmt.Errorf("net.readAll expects 1 or 2 arguments (net.Conn[, maxBytes]), got %d", len(args))
+	switch len(args) {
+	case 1:
+	case 2:
+		return runtime.Null(), errors.New("net.readAll expects 1 argument (net.Conn), got 2; for a byte cap, write net.readAllWith(conn, net.ReadOptions{maxBytes: n})")
+	case 3:
+		return runtime.Null(), errors.New("net.readAll expects 1 argument (net.Conn), got 3; for an idle timeout, call net.setIdleTimeout(conn, ms) first")
+	default:
+		return runtime.Null(), fmt.Errorf("net.readAll expects 1 argument (net.Conn), got %d", len(args))
 	}
 	id, err := extractID("net.readAll", "Conn", args[0])
 	if err != nil {
 		return runtime.Null(), err
 	}
-	// Default finite cap; omitted or 0 keeps it, >0 overrides it, <0 disables it
-	// (the explicit unlimited sentinel). The positional cap is deprecated
-	// (0.29.0, removed in 0.30.0) for readAllWith's net.ReadOptions.
-	capped := true
-	maxBytes := int64(maxReadBytes)
-	if len(args) >= 2 {
-		if args[1].Kind != runtime.KindInt {
-			return runtime.Null(), fmt.Errorf("net.readAll: maxBytes must be int, got %s", args[1].Kind)
-		}
-		switch m := args[1].Int(); {
-		case m > 0:
-			maxBytes = m
-		case m < 0:
-			capped = false
-		}
-	}
-	return readAllConn(ctx, "net.readAll", id, maxBytes, capped)
+	return readAllConn(ctx, "net.readAll", id, int64(maxReadBytes), true)
 }
 
 // readAllWithFn implements `net.readAllWith(conn, net.ReadOptions) -> bytes`:

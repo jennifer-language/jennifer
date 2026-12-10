@@ -781,16 +781,11 @@ func testAuthorizeParamsAddsParameters() {
         }
         testing.assertEqual($msg, "authorize: an extra parameter may not set " + $k);
     }
-    # The deprecated authorizeWith builds the same URL, through authorizeParams.
-    def old as AuthRequest init authorizeWith($cfg, "http://127.0.0.1:1/cb", {"prompt": "consent"});
-    testing.assertTrue(strings.endsWith($old.url, "&code_challenge_method=S256&prompt=consent"));
 }
 
-# exchangeCodeRaw checks its parts before any request, as does the deprecated
-# exchangeCodeWith it replaces.
+# exchangeCodeRaw checks its parts before any request.
 func testExchangeCodeRawChecksParts() {
     testing.assertThrows("exchangeEmptyCode", "oauth");
-    testing.assertThrows("exchangeWithEmptyCode", "oauth");
 }
 func rawConfig() {
     return Config{
@@ -806,8 +801,18 @@ func rawConfig() {
 func exchangeEmptyCode() {
     exchangeCodeRaw(rawConfig(), "", strings.replicate("v", 43), "http://127.0.0.1:1/cb");
 }
-func exchangeWithEmptyCode() {
-    exchangeCodeWith(rawConfig(), "", strings.replicate("v", 43), "http://127.0.0.1:1/cb");
+
+# authorizeWith and exchangeCodeWith were removed in 0.30.0: calling one is an error.
+func testRemovedFunctions() {
+    for (def name in ["authorizeWith", "exchangeCodeWith"]) {
+        def msg as string init "defined";
+        try {
+            testing.assertThrowsArgs($name, [], "oauth");
+        } catch (e) {
+            $msg = $e.message;
+        }
+        testing.assertContains($msg, "function \"{$name}\" is not defined");
+    }
 }
 
 func testRedirectsAreCheckedStrictly() {

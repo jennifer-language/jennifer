@@ -670,21 +670,32 @@ func testConnectHonoursWillAndResumeSession() {
     net.close($listener);
 }
 
-# The deprecated connectWith copies its will and clean-session flag into the
-# options.
-func testConnectWithFillsTheOptions() {
+# A will with a clean session: the CONNECT carries both flags.
+func testConnectWillCleanSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of int init spawn {
         return brokerConnectFlags($listener);
     };
-    def will as Will init Will{topic: "w", payload: bytesOf([1]), qos: 1, retain: true};
-    def c as Client init connectWith(fakeOptions($listener), $will, true);
+    def o as Options init fakeOptions($listener);
+    $o.will = Will{topic: "w", payload: bytesOf([1]), qos: 1, retain: true};
+    def c as Client init connect($o);
     testing.assertTrue($c.cleanSession);
     testing.assertFalse($c.opts.resumeSession);
     testing.assertEqual($c.opts.will.topic, "w");
     disconnect($c);
     testing.assertEqual(task.wait($server), 0x2E);
     net.close($listener);
+}
+
+# connectWith was removed in 0.30.0: calling it is an error.
+func testRemovedConnectWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("connectWith", [], "mqtt");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"connectWith\" is not defined");
 }
 
 # The zero Options is a clean session with no will.

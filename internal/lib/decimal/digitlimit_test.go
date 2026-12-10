@@ -44,8 +44,8 @@ func TestDigitLimitRoundTrip(t *testing.T) {
 	roundTrip(t, "-99...9", call(t, fromFn, str("-"+nines)))
 	roundTrip(t, "0.99...9", call(t, fromFn, str("0."+nines)))
 	roundTrip(t, "0.00...1", call(t, fromFn, str("0."+strings.Repeat("0", maxDigits-1)+"1")))
-	roundTrip(t, "div(1, 3, max)", call(t, divFn, num(1), num(3), num(maxDigits)))
-	roundTrip(t, "div(-1, 7, max)", call(t, divFn, num(-1), num(7), num(maxDigits)))
+	roundTrip(t, "divRound(1, 3, max)", call(t, divRoundFn, num(1), num(3), num(maxDigits)))
+	roundTrip(t, "divRound(-1, 7, max)", call(t, divRoundFn, num(-1), num(7), num(maxDigits)))
 	roundTrip(t, "99...8 + 1", call(t, add, str(nines[1:]+"8"), num(1)))
 	roundTrip(t, "1e(half-1) * 9e(half)", call(t, mul, str(fmt.Sprintf("1e%d", half-1)), str(fmt.Sprintf("9e%d", half))))
 

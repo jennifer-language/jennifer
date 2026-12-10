@@ -459,12 +459,15 @@ func testCredentialsNeedHttps() {
     testing.assertTrue(hasCredentials({"Proxy-Authorization": "x"}));
 }
 
-# The deprecated clientWith builds the same client as client + withHeader.
-func testClientWithDeprecatedStillWorks() {
-    def h as map of string to string init {"X-Trace": "1"};
-    testing.assertEqual(
-        clientWith("http://h/rpc", $h),
-        withHeader(client("http://h/rpc"), "X-Trace", "1"));
+# clientWith was removed in 0.30.0: calling it is an error.
+func testRemovedClientWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("clientWith", [], "jsonrpc");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"clientWith\" is not defined");
 }
 
 # withHeader returns a changed copy and replaces a header of the same name in

@@ -51,7 +51,6 @@ A client is stateful: `connect`, subscribe / publish / receive, `disconnect`.
 | `mqtt.Client`                        | A live connection (from `connect`), carrying the settings and tracked subscriptions `reconnect` needs, and the queue of messages that arrived during an ack wait. |
 | `mqtt.Message`                       | A received message: `topic` (string), `payload` (bytes).              |
 | `mqtt.connect(opts)`                 | Open a connection (with `opts.will` and `opts.resumeSession`), send CONNECT, check the CONNACK. |
-| `mqtt.connectWith(opts, will, cleanSession)` | Deprecated, removed in 0.30.0: `connect` with `opts.will = will` and `opts.resumeSession = not cleanSession`. |
 | `mqtt.reconnect(client)`             | Re-dial, re-CONNECT with the stored settings, re-subscribe the tracked routes; returns a fresh `Client`. |
 | `mqtt.subscribe(client, topic)`      | Subscribe at QoS 0, wait for the SUBACK, track it; returns an updated `Client`. |
 | `mqtt.subscribeQos1(client, topic)`  | Subscribe requesting QoS 1 (parses the granted QoS), track it; returns an updated `Client`. |

@@ -23,7 +23,7 @@ Runnable: [`examples/modules/websocket_demo.j`](https://github.com/jennifer-lang
 
 ## Connecting
 
-`ws://` is a plain TCP connection; `wss://` is TLS (`net.connectTLS`). The port
+`ws://` is a plain TCP connection; `wss://` is TLS (`net.connectWith` with `tls: true`). The port
 defaults to 80 / 443 and may be overridden in the URL (`ws://host:9001/path`).
 
 | Call | Returns | |
@@ -31,7 +31,6 @@ defaults to 80 / 443 and may be overridden in the URL (`ws://host:9001/path`).
 | `websocket.connect(url)` | `Conn` | handshake with the zero `Options` (a 30 s receive timeout) |
 | `websocket.connectWith(url, websocket.Options)` | `Conn` | handshake with extra headers, subprotocols, TLS trust and a timeout |
 | `websocket.defaultOptions()` | `Options` | the zero `Options`, which is what `connect` uses |
-| `websocket.connectOptions(url, options)` | `Conn` | deprecated: `connectWith`; removed in 0.30.0 |
 
 A `Conn` has `socket` (the plain or TLS `net.Conn`), `timeoutMs` (the
 per-receive timeout, 0 for none) and `protocol` (the subprotocol the server chose).
@@ -55,12 +54,6 @@ refused: send credentials as a header instead.
 | `headers` | `map of string to string` | extra handshake headers, such as an API key |
 | `protocols` | `list of string` | subprotocols to offer (`Sec-WebSocket-Protocol`), preferred first |
 | `tlsOptions` | `net.TLSOptions` | the TLS configuration for `wss://` ([`net.TLSOptions`](../libraries/net.md#nettlsoptions)): `caCert` (PEM) to trust a private CA or a self-signed server, `skipVerify` (trusted LAN only: it exposes the connection to a man-in-the-middle), `minVersion`, `keyExchange` |
-| `caCert` | `bytes` | deprecated, removed in 0.30.0: use `tlsOptions.caCert` |
-| `skipVerify` | `bool` | deprecated, removed in 0.30.0: use `tlsOptions.skipVerify` |
-
-`jennifer lint` reports the deprecated `caCert` and `skipVerify` (L301). They
-still work until 0.30.0; set together with `tlsOptions`, `connectWith` throws
-`"websocket"`.
 
 A GraphQL subscription server, for example, wants an API key and the
 `graphql-transport-ws` subprotocol, and often runs on a self-signed

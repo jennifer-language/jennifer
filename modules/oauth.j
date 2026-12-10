@@ -1364,22 +1364,6 @@ export func authorizeParams(
     };
 }
 
-/**
- * `authorize` with more parameters for the authorization URL.
- * @param config {Config} the client settings (`authorizeUrl`, `clientId`, `scope`)
- * @param redirectUri {string} the redirect URI registered with the provider
- * @param extra {map of string to string} the added parameters
- * @return {AuthRequest} the sign-in in progress
- * @throws {OAuthError} kind "oauth" as `authorizeParams`
- * @deprecated use `oauth.authorizeParams`; removed in 0.30.0
- */
-export func authorizeWith(
-    config as Config,
-    redirectUri as string,
-    extra as map of string to string) as AuthRequest {
-    return authorizeParams($config, $redirectUri, $extra);
-}
-
 # queryParams decodes a redirect's query, refusing a parameter that repeats
 # (RFC 6749 section 3.1) or a malformed escape.
 func queryParams(q as string) {
@@ -1578,24 +1562,6 @@ export func exchangeCodeRaw(
     redirectUri as string) as Token {
     def params as map of string to string init codeParams($config, $code, $verifier, $redirectUri);
     return tokenRequest($config.tokenUrl, $params, $config.tlsOptions);
-}
-
-/**
- * `exchangeCode` with a verifier and redirect made elsewhere.
- * @param config {Config} the client settings (`tokenUrl`, `clientId`, optional `clientSecret`)
- * @param code {string} the authorization code
- * @param verifier {string} the PKCE code verifier
- * @param redirectUri {string} the redirect URI the sign-in used
- * @return {Token} the issued token
- * @throws {OAuthError} kind "oauth" as `exchangeCodeRaw`
- * @deprecated use `oauth.exchangeCodeRaw`; removed in 0.30.0
- */
-export func exchangeCodeWith(
-    config as Config,
-    code as string,
-    verifier as string,
-    redirectUri as string) as Token {
-    return exchangeCodeRaw($config, $code, $verifier, $redirectUri);
 }
 
 # codeParams builds the authorization-code token request, checking its parts.

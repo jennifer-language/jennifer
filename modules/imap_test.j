@@ -868,12 +868,15 @@ func testAppendFlaggedSendsFlags() {
     testing.assertEqual($got[2], "hi");
 }
 
-# The deprecated appendWith still sends the flags, through appendFlagged.
-func testAppendWithDeprecatedStillWorks() {
-    def d as Dialogue init dialogue(["<", "+ go ahead\r\n", "<", "JEN OK APPEND completed\r\n"]);
-    appendWith($d.session, "Sent", "\\Seen", "hi");
-    def got as list of string init finish($d);
-    testing.assertEqual($got[1], "JEN APPEND \"Sent\" (\\Seen) " + '{2}');
+# appendWith was removed in 0.30.0: calling it is an error.
+func testRemovedAppendWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("appendWith", [], "imap");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"appendWith\" is not defined");
 }
 
 # fetchAll closes the socket when a step after connect fails (a NO to SELECT):

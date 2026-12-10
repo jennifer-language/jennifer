@@ -334,18 +334,6 @@ and the caller converts with `convert.toInt` / `convert.toFloat`. For
 whole-file work, read with `fs.readString` (or slurp stdin) and hand the
 text to `parse`.
 
-## Deprecated
-
-Still working; `jennifer lint` reports a call (L301).
-
-| Call | Use instead | Removed in |
-| ---- | ----------- | ---------- |
-| `csv.parseWith(s, delim)` | `csv.parseDialect(s, csv.dialect(delim))` | 0.30.0 |
-| `csv.formatWith(rows, delim)` | `csv.formatDialect(rows, csv.dialect(delim))` | 0.30.0 |
-| `csv.formatSafeWith(rows, delim)` | `csv.formatSafeDialect(rows, csv.dialect(delim))` | 0.30.0 |
-| `csv.readerWith(file, delim)` | `csv.readerDialect(file, csv.dialect(delim))` | 0.30.0 |
-| `csv.writerWith(file, delim)` | `csv.writerDialect(file, csv.dialect(delim))` | 0.30.0 |
-
 ## See also
 
 - [strings.md](../libraries/strings.md) - `split` / `indexOf` / `join` /

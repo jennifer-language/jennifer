@@ -1400,25 +1400,6 @@ export func handle(body as string, action as string, handler as func) as Respons
 }
 
 /**
- * `handle` with the header blocks the handler processes.
- *
- * @param body {string} the HTTP request body
- * @param action {string} the SOAPAction (see `requestAction`)
- * @param handler {func} `func(req as Request)` returning the result element
- * @param understood {list of string} the header blocks the handler processes,
- *   by Clark name (`{ns}local`)
- * @return {Response} the response to send
- * @deprecated use `soap.handleUnderstood`; removed in 0.30.0
- */
-export func handleWith(
-    body as string,
-    action as string,
-    handler as func,
-    understood as list of string) as Response {
-    return handleUnderstood($body, $action, $handler, $understood);
-}
-
-/**
  * Answer a request body with `handler`, transport-agnostic, as the ultimate
  * receiver. Malformed XML or a Body without exactly one element is a Client /
  * Sender fault; an envelope in another namespace is a VersionMismatch fault;

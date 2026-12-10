@@ -80,20 +80,17 @@ func testTSVDelimiter() {
     testing.assertEqual($out, "a\tb\tc");
 }
 
-# The deprecated delimiter forms still work, as their Dialect forms do.
-func testDeprecatedWithForms() {
-    testing.assertEqual(parseWith("a\tb", "\t"), [["a", "b"]]);
-    testing.assertEqual(formatWith([["a", "b"]], "\t"), "a\tb");
-    testing.assertEqual(formatSafeWith([["=x", "b"]], "\t"), "'=x\tb");
-    def path as string init fs.makeTempFile("", "csv-", ".tsv");
-    defer fs.remove($path);
-    def w as Writer init writerWith(fs.open($path, "write"), "\t");
-    writeRow($w, ["a", "b\tc"]);
-    closeWriter($w);
-    testing.assertEqual(fs.readString($path), "a\t\"b\tc\"\r\n");
-    def r as Reader init readerWith(fs.open($path, "read"), "\t");
-    defer closeReader($r);
-    testing.assertEqual(readRow($r), ["a", "b\tc"]);
+# The delimiter forms were removed in 0.30.0: calling one is an error.
+func testWithFormsRemoved() {
+    for (def name in ["parseWith", "formatWith", "formatSafeWith", "readerWith", "writerWith"]) {
+        def msg as string init "defined";
+        try {
+            testing.assertThrowsArgs($name, [], "csv");
+        } catch (e) {
+            $msg = $e.message;
+        }
+        testing.assertContains($msg, "function \"{$name}\" is not defined");
+    }
 }
 
 func testToRecords() {

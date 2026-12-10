@@ -21,6 +21,15 @@ func str(s string) Value      { return runtime.StringVal(s) }
 func raw(b []byte) Value      { return runtime.BytesVal(b) }
 func col(c color.NRGBA) Value { return colorVal(c) }
 
+// encodeOpts / resizeOpts build the options of encodeWith and resizeWith /
+// fitWith.
+func encodeOpts(quality Value) Value {
+	return runtime.NamespacedStructVal(LibraryName, "EncodeOptions", []runtime.StructField{{Name: "quality", Value: quality}})
+}
+func resizeOpts(filter Value) Value {
+	return runtime.NamespacedStructVal(LibraryName, "ResizeOptions", []runtime.StructField{{Name: "filter", Value: filter}})
+}
+
 // call runs a builtin the way the interpreter would and fails on an error.
 func call(t *testing.T, fn runtime.Builtin, args ...Value) Value {
 	t.Helper()
@@ -150,7 +159,7 @@ func TestCodecsRoundTrip(t *testing.T) {
 	}
 
 	photo := call(t, createFn, num(32), num(32), col(color.NRGBA{200, 100, 50, 255}))
-	jpg := call(t, encodeFn, str("jpeg"), photo, num(95))
+	jpg := call(t, encodeWithFn, str("jpeg"), photo, encodeOpts(num(95)))
 	if got := at(t, call(t, decodeFn, jpg), 16, 16); diff(got, color.NRGBA{200, 100, 50, 255}) > 6 {
 		t.Errorf("jpeg pixel drifted to %v", got)
 	}
@@ -159,8 +168,8 @@ func TestCodecsRoundTrip(t *testing.T) {
 		t.Errorf("gif pixel = %v", got)
 	}
 	fails(t, encodeFn, "unknown format", str("bmp"), m)
-	fails(t, encodeFn, "only to \"jpeg\"", str("png"), m, num(50))
-	fails(t, encodeFn, "1..100", str("jpeg"), m, num(0))
+	fails(t, encodeWithFn, "only to \"jpeg\"", str("png"), m, encodeOpts(num(50)))
+	fails(t, encodeWithFn, "1..100", str("jpeg"), m, encodeOpts(num(101)))
 	fails(t, decodeFn, "images.decode", raw([]byte("not an image")))
 }
 
@@ -256,7 +265,7 @@ func TestResize(t *testing.T) {
 	src := call(t, createFn, num(40), num(20), col(blue))
 	for _, f := range []string{"nearest", "bilinear", "catmullrom"} {
 		for _, wh := range [][2]int{{10, 5}, {97, 31}, {1, 1}} {
-			out := call(t, resizeFn, src, num(wh[0]), num(wh[1]), str(f))
+			out := call(t, resizeWithFn, src, num(wh[0]), num(wh[1]), resizeOpts(str(f)))
 			if w, h := size(t, out); w != wh[0] || h != wh[1] {
 				t.Fatalf("%s: size %dx%d", f, w, h)
 			}
@@ -273,13 +282,13 @@ func TestResize(t *testing.T) {
 		t.Errorf("aspect from height: %dx%d", w, h)
 	}
 	fails(t, resizeFn, "only one may be 0", src, num(0), num(0))
-	fails(t, resizeFn, "unknown filter", src, num(5), num(5), str("lanczos"))
+	fails(t, resizeWithFn, "unknown filter", src, num(5), num(5), resizeOpts(str("lanczos")))
 }
 
 // Shrinking a 1-pixel checkerboard by 8 averages it to mid-gray rather than
 // aliasing to black or white: the widened kernel covers every source pixel.
 func TestResizeDoesNotAlias(t *testing.T) {
-	out := call(t, resizeFn, checker(64, 64), num(8), num(8), str("bilinear"))
+	out := call(t, resizeWithFn, checker(64, 64), num(8), num(8), resizeOpts(str("bilinear")))
 	for y := 0; y < 8; y++ {
 		for x := 0; x < 8; x++ {
 			if v := at(t, out, x, y).R; v < 118 || v > 137 {
@@ -299,7 +308,7 @@ func TestResizeNoTransparentBleed(t *testing.T) {
 	m := image.NewNRGBA(image.Rect(0, 0, 4, 1))
 	m.SetNRGBA(0, 0, red)
 	m.SetNRGBA(1, 0, red)
-	out := call(t, resizeFn, wrap(m, false), num(2), num(1), str("bilinear"))
+	out := call(t, resizeWithFn, wrap(m, false), num(2), num(1), resizeOpts(str("bilinear")))
 	for x := 0; x < 2; x++ {
 		got := at(t, out, x, 0)
 		if got.A == 0 || got.R != 255 || got.G != 0 || got.B != 0 {

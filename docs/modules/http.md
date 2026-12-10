@@ -148,7 +148,6 @@ def r as http.Response init http.send("GET", "https://example.com/", {}, "", $o)
 | `tlsOptions` | verify against the system roots | A [`net.TLSOptions`](../libraries/net.md#nettlsoptions), see [TLS](#tls-self-signed--private-ca). |
 | `allowInsecureCrossOriginRedirect` | false | Keep every header and the cookies across a cross-origin redirect. |
 | `allowInsecureRedirect` | false | Follow an `https://` to `http://` redirect. |
-| `allowCrossOriginRedirect` | false | Deprecated, removed in 0.30.0: the old name of `allowInsecureCrossOriginRedirect` (either set enables it; `jennifer lint` reports it, L301). |
 
 A negative number in any field throws
 `Error{kind: "http"}` before anything is sent. `connect` / `exchange` take the

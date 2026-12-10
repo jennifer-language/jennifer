@@ -830,7 +830,6 @@ def const MAX_BACKOFF_MS as int init 30000;
  * @field maxRetries {int} how many times to retry a 429 / 5xx (0 = none), with exponential backoff honouring `Retry-After`; any method is retried, a `POST` too
  * @field backoffMs {int} base backoff for the first retry (0 = 250ms), doubled each attempt and capped at 30s
  * @field tlsOptions {net.TLSOptions} TLS verification options for `https://` (zero = full verification against the system roots)
- * @field allowCrossOriginRedirect {bool} deprecated, removed in 0.30.0: use `allowInsecureCrossOriginRedirect` (either field set enables it)
  * @field allowInsecureRedirect {bool} follow a redirect from `https://` to plain `http://` (default false = throw `Error{kind: "http"}` instead of sending the next request in the clear)
  * @field allowInsecureCrossOriginRedirect {bool} keep every header and the cookies across a redirect to a different origin (default false = keep only content-negotiation, caching and range headers, and drop the cookies)
  */
@@ -841,17 +840,9 @@ export def struct Options {
     maxRetries as int,
     backoffMs as int,
     tlsOptions as net.TLSOptions,
-    allowCrossOriginRedirect as bool,
     allowInsecureRedirect as bool,
     allowInsecureCrossOriginRedirect as bool
 };
-
-# crossOriginAllowed reports whether an Options opts into keeping credentials
-# across origins: `allowInsecureCrossOriginRedirect`, or the deprecated
-# `allowCrossOriginRedirect` (removed in 0.30.0).
-func crossOriginAllowed(o as Options) {
-    return $o.allowInsecureCrossOriginRedirect or $o.allowCrossOriginRedirect;
-}
 
 # Limits is an Options' timeout, body cap and TLS settings as the wire code
 # takes them: `timeoutMs` 0 is no idle timeout, `limit` -1 no body cap.
@@ -1621,7 +1612,8 @@ func sendPolicy(
         # A redirect to a different origin drops every header that may carry a
         # credential and the cookie jar (whose entries are unscoped), unless the
         # caller explicitly opted into cross-origin credential forwarding.
-        if (not crossOriginAllowed($options) and originOf($nextUrl) != originOf($curUrl)) {
+        def crossOrigin as bool init originOf($nextUrl) != originOf($curUrl);
+        if ($crossOrigin and not $options.allowInsecureCrossOriginRedirect) {
             $curHeaders = stripCredentialHeaders($curHeaders);
             $jar = {};
         }

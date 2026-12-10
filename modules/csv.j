@@ -100,18 +100,6 @@ func checkDialect(d as Dialect) {
 # --- parse (exported) ----------------------------------------------
 
 /**
- * Parse CSV text with a single-character delimiter.
- * @param s {string} the CSV text to parse
- * @param delim {string} the single-character field delimiter
- * @return {list of list of string} the parsed rows of fields
- * @throws {Error} kind `"csv"` as parseDialect
- * @deprecated use `csv.parseDialect` with `csv.dialect(delim)`; removed in 0.30.0
- */
-export func parseWith(s as string, delim as string) as list of list of string {
-    return parseDialect($s, dialect($delim));
-}
-
-/**
  * Parse standard comma-delimited CSV and return its rows, each a list of string
  * fields. A quoted field may hold the delimiter, line breaks and doubled
  * quotes; a blank line is a record with one empty field; an empty input yields
@@ -129,18 +117,6 @@ export func parse(s as string) as list of list of string {
 }
 
 # --- format (exported) ---------------------------------------------
-
-/**
- * Join rows into text with a single-character delimiter.
- * @param rows {list of list of string} the rows of fields to format
- * @param delim {string} the single-character field delimiter
- * @return {string} the formatted delimiter-separated text
- * @throws {Error} kind `"csv"` as formatDialect
- * @deprecated use `csv.formatDialect` with `csv.dialect(delim)`; removed in 0.30.0
- */
-export func formatWith(rows as list of list of string, delim as string) as string {
-    return formatDialect($rows, dialect($delim));
-}
 
 /**
  * Join rows into standard comma-delimited CSV, quoting each field as needed.
@@ -455,18 +431,6 @@ export func formatSafeDialect(rows as list of list of string, d as Dialect) as s
         $safe[] = sanitizeRow($row);
     }
     return formatCore($safe, $d);
-}
-
-/**
- * Injection-safe format with a single-character delimiter.
- * @param rows {list of list of string} the rows of fields to format
- * @param delim {string} the single-character field delimiter
- * @return {string} the formatted, injection-neutralised text
- * @throws {Error} kind `"csv"` as formatSafeDialect
- * @deprecated use `csv.formatSafeDialect`; removed in 0.30.0
- */
-export func formatSafeWith(rows as list of list of string, delim as string) as string {
-    return formatSafeDialect($rows, dialect($delim));
 }
 
 /**
@@ -1435,19 +1399,6 @@ export func readerDialect(file as fs.File, d as Dialect) as Reader {
     return Reader{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
 }
 
-/**
- * Wrap an open, read-mode `fs.File` as a streaming reader with a custom
- * single-character delimiter.
- * @param file {fs.File} an open read-mode file handle
- * @param delim {string} the single-character field delimiter
- * @return {Reader} the reader
- * @throws {Error} kind `"csv"` on a bad delimiter
- * @deprecated use `csv.readerDialect`; removed in 0.30.0
- */
-export func readerWith(file as fs.File, delim as string) as Reader {
-    return readerDialect($file, dialect($delim));
-}
-
 # Chunk is readChunk's result: the text read, whether the file ended, and the
 # kind and message of a failed read ("" when it did not fail).
 def struct Chunk {
@@ -1701,19 +1652,6 @@ export func writerDialect(file as fs.File, d as Dialect) as Writer {
     def state as channel of WriteState init channel.make(1);
     channel.send($state, WriteState{width: $width, rows: 0});
     return Writer{file: $file, delim: $d.delimiter, state: $state, dialect: $d};
-}
-
-/**
- * Wrap an open write/append-mode `fs.File` as a streaming writer with a custom
- * single-character delimiter.
- * @param file {fs.File} an open write- or append-mode file handle
- * @param delim {string} the single-character field delimiter
- * @return {Writer} the writer
- * @throws {Error} kind `"csv"` on a bad delimiter
- * @deprecated use `csv.writerDialect`; removed in 0.30.0
- */
-export func writerWith(file as fs.File, delim as string) as Writer {
-    return writerDialect($file, dialect($delim));
 }
 
 /**

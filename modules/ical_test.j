@@ -127,11 +127,15 @@ func testCustomProdid() {
     testing.assertEqual(parse(encode($cal)).prodid, "-//Acme//Cal//EN");
 }
 
-# The deprecated calendarWith still builds what the literal builds.
-func testDeprecatedCalendarWith() {
-    testing.assertEqual(
-        calendarWith("-//Acme//Cal//EN"),
-        Calendar{prodid: "-//Acme//Cal//EN", events: [], todos: []});
+# calendarWith was removed in 0.30.0: calling it is an error.
+func testRemovedCalendarWith() {
+    def msg as string init "defined";
+    try {
+        testing.assertThrowsArgs("calendarWith", [], "ical");
+    } catch (e) {
+        $msg = $e.message;
+    }
+    testing.assertContains($msg, "function \"calendarWith\" is not defined");
 }
 
 # --- parse + round-trip (exported) ------------------------------------------

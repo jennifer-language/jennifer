@@ -970,19 +970,6 @@ export func withHeader(c as Client, name as string, value as string) as Client {
 }
 
 /**
- * `connect` with extra request headers.
- * @param endpoint {string} the MCP endpoint URL
- * @param headers {map of string to string} headers sent with every request
- * @return {Client} a configured client
- * @deprecated use `mcp.connect` and `mcp.withHeader`; removed in 0.30.0
- */
-export func connectWith(endpoint as string, headers as map of string to string) as Client {
-    def c as Client init connect($endpoint);
-    $c.rpc.headers = $headers;
-    return $c;
-}
-
-/**
  * Connect to an MCP server launched as a subprocess over **stdio** - the primary
  * MCP transport (a host runs the server and speaks newline-delimited JSON-RPC on
  * its stdin/stdout). `argv` is the server command line (program first). Because

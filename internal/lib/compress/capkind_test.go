@@ -23,7 +23,7 @@ func TestStreamCapIsKindLimit(t *testing.T) {
 	var err error
 	for i := 0; i <= maxStreams; i++ {
 		var s runtime.Value
-		if s, err = streamFn(runtime.BuiltinCtx{}, []runtime.Value{str("deflate"), str("fast")}); err != nil {
+		if s, err = streamWithFn(runtime.BuiltinCtx{}, []runtime.Value{str("deflate"), packOpts("fast")}); err != nil {
 			break
 		}
 		opened = append(opened, s)

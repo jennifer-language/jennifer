@@ -59,7 +59,7 @@ stays an ordinary identifier everywhere else (a field or parameter named
 | `channel.close(ch)` | `null` | Closes the channel so a draining receiver sees the end. A second `close` does nothing. |
 | `channel.select(chs)` | `T` | Fan-in: the next value from any of the channels; drops closed ones and throws `Error{kind: "closed"}` when all are closed and drained. |
 | `channel.selectTimeout(chs, ms)` | `T` | `select` waiting at most `ms` milliseconds: the next value, or a catchable `Error{kind: "timeout"}`. A timeout takes nothing; `0` polls. All closed and drained throws as `select`; `task.cancel` wakes it. |
-| `channel.size(ch)` | `int` | Number of values currently buffered. `channel.len` is its deprecated old name (removed in 0.30.0). |
+| `channel.size(ch)` | `int` | Number of values currently buffered. |
 | `channel.capacity(ch)` | `int` | The channel's buffer capacity (0 = unbuffered). |
 
 ## Value semantics

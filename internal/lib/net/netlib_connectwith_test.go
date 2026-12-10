@@ -249,8 +249,8 @@ func TestLookupTimesOut(t *testing.T) {
 }
 
 // TestRemovedTimeoutShapesRefused: the trailing timeouts removed in 0.29.0
-// are refused at once, naming the replacement, before any I/O; net.eof is
-// gone.
+// and readAll's positional cap removed in 0.30.0 are refused at once, naming
+// the replacement, before any I/O; net.eof is gone.
 func TestRemovedTimeoutShapesRefused(t *testing.T) {
 	addr := stalledListener(t)
 	for _, tc := range []struct{ body, want string }{
@@ -261,6 +261,7 @@ func TestRemovedTimeoutShapesRefused(t *testing.T) {
 		{fmt.Sprintf(`def o as net.TLSOptions; def c as net.Conn init net.connect(%q); net.startTLS($c, $o, 200);`, addr), "net.startTLSWith(conn"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readN($c, 4, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100, 200);`, addr), "net.setIdleTimeout(conn, ms)"},
+		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); net.readAll($c, 100);`, addr), "net.readAll expects 1 argument (net.Conn), got 2; for a byte cap, write net.readAllWith(conn, net.ReadOptions{maxBytes: n})"},
 		{fmt.Sprintf(`def c as net.Conn init net.connect(%q); def b as bool init net.eof($c);`, addr), "eof"},
 	} {
 		start := time.Now()

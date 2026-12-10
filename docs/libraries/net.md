@@ -26,7 +26,7 @@ io.printf("%s\n", encoding.decode("utf-8", $reply));
 | `net.listen(address)`            | `net.Listener`  | Bind and listen. `":0"` selects an ephemeral port.                                        |
 | `net.accept($listener)`          | `net.Conn`      | Blocking accept. Non-blocking use pairs with `spawn`.                                     |
 | `net.readBytes($conn, n)`        | `bytes`         | Blocks for at least one byte; returns what is available, capped at `n` (and at 64 KiB when nothing was buffered yet, so a large `n` costs no up-front buffer). Once the peer has closed it returns **empty** `bytes` (length 0), and keeps doing so (sticky EOF), which tells "peer closed" apart from "nothing yet". |
-| `net.readAll($conn)` | `bytes`         | Read until EOF and return the whole remaining stream as one `bytes`, under the default **256 MiB** cap (so a hostile endless stream is a catchable error of kind `"limit"`, not an OOM). See [Whole-stream reads](#whole-stream-reads). The positional cap `readAll($conn, maxBytes)` is deprecated, removed in 0.30.0: use `readAllWith`. |
+| `net.readAll($conn)` | `bytes`         | Read until EOF and return the whole remaining stream as one `bytes`, under the default **256 MiB** cap (so a hostile endless stream is a catchable error of kind `"limit"`, not an OOM). See [Whole-stream reads](#whole-stream-reads). |
 | `net.readAllWith($conn, o)` | `bytes`   | Same, with a `net.ReadOptions{maxBytes}`: `0` the default cap, a positive value its own cap, `math.MAX_INT` no cap; a negative value throws. |
 | `net.readN($conn, n)`            | `bytes`         | Read **exactly** `n` bytes (a length-prefixed frame). A peer that closes before `n` bytes is a catchable error of kind `"closed"`, never a truncated return. `n` above 256 MiB is an error of kind `"limit"`; the buffer grows as bytes arrive, so a large `n` costs nothing up front. In a spawned task, `task.cancel` ends a blocked `readBytes` / `readN` / `readAll` (and UDP `recvFrom`) at once with "task cancelled". A `readN` or `readAll` that times out puts the bytes it had read back in front of the stream, so a poll-with-timeout loop reads the frame whole on its next try. |
 | `net.writeBytes($conn, b)`       | `null`          | Blocking write of every byte.                                                             |
@@ -703,7 +703,7 @@ address or handle id in the message. A handler dispatches on the kind:
 | --- | --- |
 | `"timeout"` | A deadline (`setReadDeadline` / `setWriteDeadline`, the idle timeout, the connect, handshake or lookup deadline) passed: `net.readBytes: read timed out` |
 | `"closed"` | The handle was closed before or under the call, or the peer closed in the middle of a `readN` |
-| `"limit"` | A cap was reached: `readAll`'s `maxBytes`, a per-call count over 256 MiB (`readBytes` / `readN` / `recvFrom`), 4096 open connections, listeners, UDP sockets or descriptors (each kind counted on its own), or more than 253 descriptors in one `writeWithFds` |
+| `"limit"` | A cap was reached: `readAllWith`'s `maxBytes`, a per-call count over 256 MiB (`readBytes` / `readN` / `recvFrom`), 4096 open connections, listeners, UDP sockets or descriptors (each kind counted on its own), or more than 253 descriptors in one `writeWithFds` |
 | `"cancelled"` | `task.cancel` woke a read blocked in a spawned task |
 | `"net"` | The network failed; always a `net.NetError` (below) |
 | `"runtime"` | A bad argument (a negative `timeoutMs` too), a malformed address (`missing port in address`), or an option the socket does not support |

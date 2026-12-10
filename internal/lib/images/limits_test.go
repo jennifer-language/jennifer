@@ -45,7 +45,7 @@ func TestResampleBufferBounded(t *testing.T) {
 	src := call(t, createFn, num(1), num(16384), col(red))
 	var a, b goruntime.MemStats
 	goruntime.ReadMemStats(&a)
-	out := call(t, resizeFn, src, num(4096), num(1), str("bilinear"))
+	out := call(t, resizeWithFn, src, num(4096), num(1), resizeOpts(str("bilinear")))
 	goruntime.ReadMemStats(&b)
 	if got := b.TotalAlloc - a.TotalAlloc; got > 64<<20 {
 		t.Fatalf("resize allocated %d bytes", got)
@@ -93,7 +93,7 @@ func TestResamplePlanCompact(t *testing.T) {
 	src := call(t, createFn, num(1), num(1), col(red))
 	var a, b goruntime.MemStats
 	goruntime.ReadMemStats(&a)
-	out := call(t, resizeFn, src, num(4194304), num(1), str("bilinear"))
+	out := call(t, resizeWithFn, src, num(4194304), num(1), resizeOpts(str("bilinear")))
 	goruntime.ReadMemStats(&b)
 	// 16 MiB result + 48 MiB plan.
 	if got := b.TotalAlloc - a.TotalAlloc; got > 72<<20 {
