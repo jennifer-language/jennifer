@@ -1676,7 +1676,12 @@ func checkStructLitFields(c *checkCtx) {
 func (c *checkCtx) checkModuleLit(lit *parser.StructLit, mod *parser.Program) {
 	if lit.Enum == "" {
 		if sd := exportedStruct(mod, lit.Name); sd != nil {
-			c.reportLitFieldsAllowMissing(lit, sd.Fields, fmt.Sprintf("struct `%s.%s`", lit.NS, lit.Name), c.cfg.Bundled[lit.NS])
+			declared := sd.Fields
+			if stem, ok := bundledStems(c)[lit.NS]; ok {
+				// A removed field is L302's.
+				declared = append(append([]parser.StructField(nil), declared...), goneFields(stem, lit.Name)...)
+			}
+			c.reportLitFieldsAllowMissing(lit, declared, fmt.Sprintf("struct `%s.%s`", lit.NS, lit.Name), c.cfg.Bundled[lit.NS])
 		}
 		return
 	}
@@ -1733,7 +1738,7 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 func checkDeprecated(c *checkCtx) {
 	stems := bundledStems(c)
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
-		reportDeprecatedField(c, t, e, resolve, stems)
+		reportFixField(c, t, e, resolve, stems, false)
 		if reportDeprecatedExport(c, e) {
 			return
 		}
@@ -1765,7 +1770,7 @@ func removedShape(t *typer, lib string, qc *parser.QualifiedCallExpr, resolve fu
 			(qc.Callee == "printf" || qc.Callee == "sprintf" || qc.Callee == "eprintf")) {
 		return true
 	}
-	if removedDecoderShape(lib, qc) != "" || removedWaitShape(lib, qc) != "" || removedPinOnly(lib, qc) {
+	if removedDecoderShape(lib, qc) != "" || removedWaitShape(lib, qc) != "" || removedPinOnly(lib, qc) || goneShape(lib, qc) {
 		return true
 	}
 	if resolve == nil {
@@ -1880,8 +1885,15 @@ func checkRemoved(c *checkCtx) {
 	}
 	bundledStem := bundledStems(c)
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
+		reportFixField(c, t, e, resolve, bundledStem, true)
 		qc, ok := e.(*parser.QualifiedCallExpr)
 		if !ok {
+			return
+		}
+		// A function, builtin or call shape of the fix table removed in this
+		// release (M31.27): `jennifer fix` rewrites it.
+		if r := fixCallRule(c, t, bundledStem, qc); r != nil && r.Gone() {
+			c.report("L302", qc, r.Message(qc.Prefix)+" (`jennifer fix` rewrites it)")
 			return
 		}
 		if stem, ok := bundledStem[qc.Prefix]; ok {

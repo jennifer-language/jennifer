@@ -121,7 +121,6 @@ def const EXCEPTIONS as list of string init [
     "msgpack.map",
     "msgpack.list",
     "fs.list",
-    "channel.len",
     "os.spawn",
     "asn1.null",
     # a comparator, not options (design-decisions.md)

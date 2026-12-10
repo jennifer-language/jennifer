@@ -10,9 +10,10 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lint"
 )
 
-// L301 reports the call shapes deprecated in 0.29.0 (M30.53) with their
-// replacement, and leaves the base forms and the options forms alone.
-func TestDeprecatedShapes(t *testing.T) {
+// L302 reports the call shapes 0.29.0 deprecated (M30.53) and 0.30.0 removed
+// (M31.27) with their replacement and `jennifer fix`, L301 / L109 / L110
+// leave them to it, and the base forms and the options forms pass.
+func TestRemovedShapes(t *testing.T) {
 	cfg := lint.DefaultConfig()
 	cases := []struct {
 		name, src, want string
@@ -27,12 +28,14 @@ func TestDeprecatedShapes(t *testing.T) {
 		{"div mode", "use decimal;\ndef d as decimal.Decimal init decimal.div(1, 3, 2, \"up\");", "decimal.divRoundWith"},
 		{"round mode", "use decimal;\ndef d as decimal.Decimal init decimal.round(\"1.5\", 0, \"up\");", "decimal.roundWith"},
 		{"aliased", "use decimal as dec;\ndef d as dec.Decimal init dec.round(\"1.5\", 0, \"up\");", "dec.roundWith(d, scale, dec.RoundOptions"},
+		{"channel.len", "use channel;\ndef c as channel of int init channel.make(1);\ndef n as int init channel.len($c);", "`channel.len` was removed in 0.30.0; use `channel.size`"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			diags := lintSrcResolved(t, c.src, only("L301"), cfg)
-			if countID(diags, "L301") != 1 || !strings.Contains(diags[0].Message, c.want) {
-				t.Fatalf("got %v, want one L301 naming %q", diags, c.want)
+			diags := lintSrcResolved(t, c.src, only("L301", "L302", "L109", "L110", "L114"), cfg)
+			if len(diags) != 1 || diags[0].ID != "L302" || !strings.Contains(diags[0].Message, c.want) ||
+				!strings.Contains(diags[0].Message, "was removed in 0.30.0") {
+				t.Fatalf("got %v, want one L302 naming %q", diags, c.want)
 			}
 		})
 	}
@@ -44,8 +47,8 @@ func TestDeprecatedShapes(t *testing.T) {
 		"use decimal;\ndef d as decimal.Decimal init decimal.round(\"1.5\", 0);",
 		"use decimal;\ndef d as decimal.Decimal init decimal.divRoundWith(1, 3, 2, decimal.RoundOptions{mode: \"up\"});",
 	} {
-		if n := countID(lintSrcResolved(t, src, only("L301"), cfg), "L301"); n != 0 {
-			t.Errorf("%q: %d L301, want 0", src, n)
+		if diags := lintSrcResolved(t, src, only("L301", "L302", "L109", "L110"), cfg); len(diags) != 0 {
+			t.Errorf("%q: %v, want none", src, diags)
 		}
 	}
 }

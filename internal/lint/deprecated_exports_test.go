@@ -70,20 +70,19 @@ def d as int init m.detached();`
 	}
 }
 
-// TestDeprecatedStructField: L301 reports `http.Options.allowCrossOriginRedirect`
-// of the bundled module, named in a literal or read / set through a typed
-// value; the new field, and the same name in a module of the user's own, are
-// left alone.
-func TestDeprecatedStructField(t *testing.T) {
+// TestRemovedStructField: L302 reports `http.Options.allowCrossOriginRedirect`
+// of the bundled module (removed in 0.30.0), named in a literal or read / set
+// through a typed value, and L113 leaves the literal to it; the new field,
+// and the same name in a module of the user's own, are left alone.
+func TestRemovedStructField(t *testing.T) {
 	mod, err := parser.Parse(`export def struct Options {
     maxBytes as int,
-    allowCrossOriginRedirect as bool,
     allowInsecureCrossOriginRedirect as bool
 };`)
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "`h.Options.allowCrossOriginRedirect` is deprecated and removed in 0.30.0; use `allowInsecureCrossOriginRedirect`"
+	const want = "`h.Options.allowCrossOriginRedirect` was removed in 0.30.0; use `allowInsecureCrossOriginRedirect`"
 	cases := []struct {
 		name    string
 		src     string
@@ -101,9 +100,9 @@ func TestDeprecatedStructField(t *testing.T) {
 			cfg := lint.DefaultConfig()
 			cfg.Modules = map[string]*parser.Program{"h": mod}
 			cfg.Bundled = map[string]bool{"h": c.bundled}
-			diags := lintSrcResolved(t, "import \"http.j\" as h;\n"+c.src, only("L301"), cfg)
-			if len(diags) != c.want {
-				t.Fatalf("got %d L301, want %d: %v", len(diags), c.want, diags)
+			diags := lintSrcResolved(t, "import \"http.j\" as h;\n"+c.src, only("L301", "L302", "L113"), cfg)
+			if len(diags) != c.want || countID(diags, "L302") != c.want {
+				t.Fatalf("got %v, want %d L302", diags, c.want)
 			}
 			for _, d := range diags {
 				if d.Message != want {
@@ -114,17 +113,15 @@ func TestDeprecatedStructField(t *testing.T) {
 	}
 }
 
-// TestDeprecatedWebsocketTLSFields: L301 reports `websocket.Options.caCert` and
+// TestRemovedWebsocketTLSFields: L302 reports `websocket.Options.caCert` and
 // `skipVerify`, replaced by `tlsOptions`; `tlsOptions` itself is left alone.
-func TestDeprecatedWebsocketTLSFields(t *testing.T) {
+func TestRemovedWebsocketTLSFields(t *testing.T) {
 	mod, err := parser.Parse(`export def struct TLS {
     caCert as bytes,
     skipVerify as bool
 };
 export def struct Options {
     timeoutMs as int,
-    caCert as bytes,
-    skipVerify as bool,
     tlsOptions as TLS
 };`)
 	if err != nil {
@@ -135,10 +132,10 @@ export def struct Options {
 		want      []string
 	}{
 		{"literal", `def o as ws.Options init ws.Options{timeoutMs: 0, skipVerify: true};`,
-			[]string{"`ws.Options.skipVerify` is deprecated and removed in 0.30.0; use `tlsOptions.skipVerify`"}},
+			[]string{"`ws.Options.skipVerify` was removed in 0.30.0; use `tlsOptions.skipVerify`"}},
 		{"assignment", "def o as ws.Options;\n$o.caCert = $o.caCert;",
-			[]string{"`ws.Options.caCert` is deprecated and removed in 0.30.0; use `tlsOptions.caCert`",
-				"`ws.Options.caCert` is deprecated and removed in 0.30.0; use `tlsOptions.caCert`"}},
+			[]string{"`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert`",
+				"`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert`"}},
 		{"tlsOptions", "def o as ws.Options;\n$o.tlsOptions.skipVerify = true;", nil},
 	}
 	for _, c := range cases {
@@ -146,9 +143,9 @@ export def struct Options {
 			cfg := lint.DefaultConfig()
 			cfg.Modules = map[string]*parser.Program{"ws": mod}
 			cfg.Bundled = map[string]bool{"ws": true}
-			diags := lintSrcResolved(t, "import \"websocket.j\" as ws;\n"+c.src, only("L301"), cfg)
-			if len(diags) != len(c.want) {
-				t.Fatalf("got %d L301, want %d: %v", len(diags), len(c.want), diags)
+			diags := lintSrcResolved(t, "import \"websocket.j\" as ws;\n"+c.src, only("L301", "L302", "L113"), cfg)
+			if len(diags) != len(c.want) || countID(diags, "L302") != len(c.want) {
+				t.Fatalf("got %v, want %d L302", diags, len(c.want))
 			}
 			for i, d := range diags {
 				if d.Message != c.want[i] {

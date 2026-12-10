@@ -1466,7 +1466,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `http.post(url, ct, body, signedHeaders(body, secret))`.
 - **`websocket`** `[full]` - RFC 6455 client: `connect(url)`/`connectWith(url,
   Options{timeoutMs, headers, protocols, tlsOptions})` -> `Conn` (`tlsOptions` a
-  `net.TLSOptions`; `caCert`/`skipVerify` deprecated) (`Conn.protocol`); `send(c, text)`/
+  `net.TLSOptions`) (`Conn.protocol`); `send(c, text)`/
   `sendBytes`, `receive(c) -> Message{kind, text, data}`
   (text/binary/close/pong; pings answered, fragments joined), `ping close`.
 - **`zmq`** `[full]` - ZeroMQ (ZMTP 3.1) without libzmq;one socket per peer

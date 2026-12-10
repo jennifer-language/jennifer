@@ -29,7 +29,7 @@ func removedNetShape(t *typer, qc *parser.QualifiedCallExpr, resolve func(string
 	case qc.Callee == "startTLS" && (n == 3 || (n == 2 && intArg(1))):
 		return fmt.Sprintf("`%s.startTLS(..., timeoutMs)` %s; use `%s.startTLSWith(conn, %s.ConnectOptions{timeoutMs: ..., tlsOptions: ...})`", p, removed, p, p)
 	case qc.Callee == "readAll" && n == 3:
-		return fmt.Sprintf("`%s.readAll(conn, maxBytes, idleTimeoutMs)` %s; use `%s.setIdleTimeout(conn, ms)` before `%s.readAll(conn, maxBytes)`", p, removed, p, p)
+		return fmt.Sprintf("`%s.readAll(conn, maxBytes, idleTimeoutMs)` %s; use `%s.setIdleTimeout(conn, ms)` before `%s.readAllWith(conn, %s.ReadOptions{maxBytes: ...})`", p, removed, p, p, p)
 	case qc.Callee == "readN" && n == 3:
 		return fmt.Sprintf("`%s.readN(conn, n, idleTimeoutMs)` %s; use `%s.setIdleTimeout(conn, ms)` before `%s.readN(conn, n)`", p, removed, p, p)
 	}

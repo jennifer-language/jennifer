@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 
+	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
@@ -41,6 +42,9 @@ func checkUnknownMember(c *checkCtx) {
 				if _, removed := libsig.RemovedModuleFunc(stem, n.Callee); removed {
 					return
 				}
+				if r := fix.CallRule("", stem, n.Callee, len(n.Args)); r != nil && r.Gone() {
+					return
+				}
 			}
 			if exportedMethod(mod, n.Callee) == nil {
 				report(n, moduleWhat(mod, n.Callee, "function"), n.Prefix, n.Callee, moduleMethods(mod))
@@ -50,6 +54,9 @@ func checkUnknownMember(c *checkCtx) {
 		lib, ok := t.libCall(n.Prefix)
 		// A removed builtin gets L302, which names what replaces it.
 		if _, removed := libsig.Removed(lib, n.Callee); removed {
+			return
+		}
+		if r := fix.CallRule(lib, "", n.Callee, len(n.Args)); r != nil && r.Gone() {
 			return
 		}
 		if !ok || !libsig.HasLibrary(lib) || len(libsig.Lookup(lib, n.Callee)) > 0 {
