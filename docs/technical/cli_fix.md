@@ -1,0 +1,128 @@
+# Fixer (`cmd/jennifer/fix.go`, `internal/fix`)
+
+`jennifer fix <path>...` rewrites the uses of deprecated or removed APIs
+into their replacements, so code moves across a release that removes them
+(M31.12). The rules live in `internal/fix`; lint reads the same table, and
+`internal/lint/fixsites.go` finds the sites with lint's name resolution. A
+path is a file or a directory (its `.j` and `.md` files, outside `vendor/`
+and hidden directories). `-h` / `--help` prints the usage with the rule table.
+
+```text
+jennifer fix [--diff | -w] [--sysmoddir DIR] [-I DIR]... [--vendor DIR] <file|dir>...
+```
+
+| Flag | Effect |
+|---|---|
+| `--diff`, `-d` | The default: print a unified diff of the rewrites on stdout, write nothing. |
+| `-w`, `--write` | Write each rewritten file (atomically, keeping its mode; a read-only or hard-linked file is refused), then run `jennifer fmt -w` on it. |
+| `--sysmoddir`, `-I`, `--vendor` | Resolve `import`s as `run` does, so a prefix is known to name a bundled module. |
+
+stdout carries only the diff, so `jennifer fix dir | patch -p1` applies it;
+the listed sites, the review hunks and the manifest notes go to stderr.
+
+| Exit | Meaning |
+|---|---|
+| 0 | Nothing to rewrite, nothing listed. |
+| 1 | A rewrite is pending (`--diff`), or a site, a snippet or a manifest was listed for the reader. |
+| 2 | Bad flags, an unreadable file, a file that does not lex, parse or resolve, a malformed version pragma or `engines.jennifer`. |
+
+## Rules
+
+Each rule carries the release that deprecated the old form and added the
+replacement (`since`) and the release that removes the old form
+(`removed`). `jennifer fix -h` lists them. A rule stays in the table after
+the removal, so code written for an older release still moves:
+
+| State | Lint | Marked by |
+|---|---|---|
+| deprecated | L301 (info) | `removed` is a later release |
+| removed | L302 (warning), naming the replacement and `jennifer fix` | `removed` is in `removedReleases` (`internal/fix/rules.go`), the releases whose removals this interpreter has made |
+
+| Kind | Rewrite | Rules (0.29.0, removed in 0.30.0) |
+|---|---|---|
+| rename | the function's name; the arguments stay | `dot.nodeWith` / `edgeWith` -> `attributedNode` / `attributedEdge`, `multipart.buildWith` -> `buildBoundary`, `oauth.authorizeWith` / `exchangeCodeWith` -> `authorizeParams` / `exchangeCodeRaw`, `soap.handleWith` -> `handleUnderstood`, `webapi.failWith` -> `failFields`, `websocket.connectOptions` -> `connectWith`, `channel.len` -> `size`, `decimal.div(a, b, scale)` -> `divRound` |
+| options | the name, and the trailing argument into a field of an options literal | `net.readAll(c, n)` -> `readAllWith(c, net.ReadOptions{maxBytes: n})`, `compress.pack` / `stream` level -> `packWith` / `streamWith` with `PackOptions{level}`, `images.encode` quality -> `encodeWith` with `EncodeOptions{quality}`, `images.resize` / `fit` filter -> `resizeWith` / `fitWith` with `ResizeOptions{filter}`, `decimal.div` with a mode -> `divRoundWith`, `decimal.round` with a mode -> `roundWith`, both with `RoundOptions{mode}` |
+| snippet | the call replaced by code built from its arguments | `csv.parseWith(x, d)` (and `formatWith`, `formatSafeWith`, `readerWith`, `writerWith`) -> `csv.parseDialect(x, csv.dialect(d))`; `ical.calendarWith(p)` -> `ical.Calendar{prodid: p}`; `imap.appendWith(s, f, flags, msg)` -> `appendFlagged(s, f, msg, flags)`; `jsonrpc.clientWith(e, {...})` / `mcp.connectWith` -> `withHeader(client(e), name, value)` per header; `mqtt.connectWith(o, w, clean)` -> `connect(o)` with `will: w, resumeSession: not clean` added to the literal `o` |
+| field | a field of a bundled module's struct, in literals and accesses | `http.Options.allowCrossOriginRedirect` -> `allowInsecureCrossOriginRedirect`; `websocket.Options.caCert` / `skipVerify` -> `tlsOptions: net.TLSOptions{...}` in a literal, `.tlsOptions.caCert` in an access |
+
+A rewrite keeps the prefix the call is written with (`dec.round` stays
+`dec.`), edits only the call's own tokens, and keeps everything else,
+comments included, byte for byte. A deprecated call nested in another's
+argument is rewritten first; the outer one on the next pass.
+
+## Resolution
+
+Sites come from the parsed program, resolved as lint resolves them:
+
+| Name | Resolved through |
+|---|---|
+| a library prefix | `use NAME;` / `use NAME as ALIAS;` |
+| a module prefix | `import "x.j" [as ALIAS];` that resolves to the system module dir (a `./x.j` of the user's own, or another file named like a bundled module, is not one) |
+| a field access | the typer (`$o.caCert` where `$o` is certainly a `websocket.Options`) |
+| a test overlay `x_test.j` | the module `x.j` spliced in front, as `jennifer test` runs it; sites in `x.j` are left to fixing `x.j` |
+| an included file | its own `use` / `import`s plus those, and the types and top-level variables, of the file that `include`s it (in its directory or up to two above; a `_test.j` includer with its module spliced) |
+
+A call written in a string, a raw string or a comment is never a site. A
+call inside an interpolation slot (`"{csv.parseWith(...)}"`) is listed.
+Only qualified calls are sites: a module calling its own deprecated
+function bare is left to the removal.
+
+## Floors
+
+| Floor | Read from |
+|---|---|
+| the file's | `# pragma-jennifer-version: >=X.Y.Z [<A.B.C]` |
+| the deck's | `engines.jennifer` of the nearest `deck.toml`, `deck.yaml` or `deck.json` above the file |
+
+A rule applies while the higher of the two floors is below its `removed`
+release (code that needs that release cannot be using the old form). A
+pragma whose upper bound is at or below the rule's `since` pins the file
+below the replacement: its sites are listed, not rewritten. After a
+rewrite the pragma's floor is raised to the highest `since` of the rules
+applied (its upper bound kept); a file without a pragma gets
+`# pragma-jennifer-version: >=` that release in its header:
+
+| Header | The pragma goes |
+|---|---|
+| has other `# pragma-jennifer-` lines | before the first of them |
+| starts with a shebang or `# SPDX-` lines | after them, then a blank line |
+| neither | on the first line, then a blank line |
+
+A manifest below that floor is named on stderr and never edited.
+Markdown blocks are reviewed under every rule.
+
+The output of a run contains no deprecated form a rule rewrites, so a
+second run changes nothing.
+
+## Listed sites
+
+A site no rule can place is listed as `file:line:col: rule: reason`, never
+guessed:
+
+| Case | Why |
+|---|---|
+| wrong argument count | the call is broken already |
+| `imap.appendWith` whose flags and message both run code | swapping them changes which runs first |
+| `clientWith` / `connectWith` headers not a map literal, or two names equal but for letter case | there is no header list to unroll; `withHeader` would merge the pair |
+| `mqtt.connectWith` options not an `Options{...}` literal, or one already setting `will` / `resumeSession` | there is no literal to add the fields to |
+| `net.readAll` cap neither an integer literal nor a top-level integer constant; a negative one without `use math;` | a negative cap meant none, which `ReadOptions` spells `math.MAX_INT` |
+| `websocket.Options` literal without `use net;`, or also setting `tlsOptions` | `tlsOptions` is a `net.TLSOptions`; the two would have to be merged |
+| a comment inside the source a rewrite drops or moves | it would be lost |
+| inside an interpolation slot | the rewrite would put quotes and braces inside a string |
+
+## Snippets
+
+Code `fix` cannot run as a file is reviewed: the rules run over it and the
+result is printed on stderr as a diff labelled `(... review only)`; it is
+never written, `-w` included.
+
+| Snippet | Found as |
+|---|---|
+| Markdown block | a fenced block (```` ``` ```` or `~~~`) whose info string starts with `jennifer` |
+| docblock example | the lines after an `@example` tag of a `/** */` comment, to the next tag, without the ` * ` margin |
+
+A snippet is read with the namespaces the rules name (`csv`, `net`,
+`decimal`, ...) bound under their own names unless it declares them, and
+without scope resolution (it may use variables of the text around it). A
+snippet that does not parse is skipped, and listed when it names a
+deprecated function or field.

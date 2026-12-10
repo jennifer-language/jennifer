@@ -16,6 +16,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `astjson.go` | Hand-rolled AST -> JSON emitter. |
 | `fmt.go` | Token-level source formatter; comment + blank-line preservation. |
 | `lint.go` | `lint` subcommand: pipeline + config + suppression + JSON / human / GitHub rendering. |
+| `fix.go` | `fix` subcommand: per-file analysis (overlay splice, an included file's inherited names), floor gating and raise, diff or `-w` then `fmt`, Markdown block and docblock example review. |
 | `profile.go` | `profile` subcommand: table / pprof / trace output. |
 | `debug.go` | `debug` subcommand: the terminal debugger's commands, `/dev/tty` or `--commands FILE` input, the stop display. |
 | `profile_signal_unix.go` / `profile_signal_other.go` | Signals under `profile` (Unix): SIGINT / SIGTERM stop the program at its next loop checkpoint and write the report (as it stands after a grace period if no checkpoint comes); SIGUSR1 prints the diagnostics dump and, with `--out`, writes a snapshot to `FILE.<n>`. No-op elsewhere. |
@@ -30,7 +31,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `diag_unix.go` / `diag_other.go` | `kill -USR1` interpreter diagnostics dump (Unix); no-op elsewhere. |
 | `termrestore_unix.go` / `termrestore_other.go` | Restore a raw-mode terminal on a terminating signal (Unix); no-op elsewhere. |
 | `memlimit_std.go` / `memlimit_tinygo.go` | At startup, the Go soft memory limit: 90% of the machine or cgroup limit (`internal/memlimit`), unless `GOMEMLIMIT` is set; nothing on TinyGo. |
-| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
+| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `fix` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
 
 ### CLI tests
 
@@ -48,6 +49,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `redis_test.go` / `resque_test.go` | `redis` / `resque` integration tests against an in-process RESP server. |
 | `memcache_test.go` / `session_test.go` / `ratelimit_test.go` | `memcache` and its reference modules against an in-process memcached fake. |
 | `http_test.go` / `rest_test.go` / `oauth_test.go` | `http` client + `rest` / `oauth` against an in-process `net/http` server. |
+| `fix_test.go`, `testdata/fix/` | `jennifer fix`: the corpus (the academy talks' real callers and one call of every rule, each with its `.want` rewrite; `-update-fix` rewrites them), listed sites, floors, strings, aliases, includes and overlays, snippet review. |
 | other `*_test.go` | Further per-module integration tests (`web_test.go`, `mqtt_test.go`, `ldap_test.go`, ...) and CLI / interpreter-boundary tests (`lint_test.go`, `coverage_test.go`, `vendor_test.go`, `concurrent_dispatch_test.go`, `reentry_depth_test.go`, `funcvalue_home_test.go`, ...). |
 
 ## Lexer, preprocessor, module resolution (`internal/`)
@@ -213,7 +215,13 @@ interpreter.
 | `internal/lint/members.go` | L114 unknown-member: a `ns.name` checked against its library's signature table and registered constants / types, or its module's exported surface, with a "did you mean" hint. L115 unknown-library: each `use NAME;` checked against the installed library names. |
 | `internal/lint/returns.go` | L118 missing-return-type and L119 return-tag. |
 | `internal/lint/noeffect.go` | L120 no-effect: a statement that is only a name or a literal. |
-| `internal/lint/deprecated_exports.go`, `deprecated_fields.go` | L301 inputs: `@deprecated` tags of imported modules' exported functions; deprecated fields of bundled modules' structs. |
+| `internal/lint/deprecated_exports.go`, `deprecated_fields.go`, `deprecated_shapes.go` | L301 and L302 inputs: `@deprecated` tags of imported modules' exported functions; the fields of bundled modules' structs and the call shapes of `internal/fix`'s rule table, deprecated (L301) or removed (L302). |
+| `internal/lint/fixsites.go` | `FixSites`: the calls, literal fields and field accesses a `jennifer fix` rule matches, resolved as lint resolves them. |
+| `internal/fix/rules.go` | The `jennifer fix` rule table: each deprecated call, call shape or field with its kind, replacement, `since` and `removed` releases (and L301's message for a call shape). |
+| `internal/fix/plan.go` | Source positions to byte offsets, the per-rule edit planners, the reasons a site cannot be placed, `Apply`. |
+| `internal/fix/rewrite.go` | The rewrite loop: plan every site, apply the non-overlapping innermost edits, re-analyze until nothing more can be placed. |
+| `internal/fix/floor.go` | A file's floor: the version pragma, a deck manifest's `engines.jennifer` (TOML / YAML / JSON); rule gating and the pragma raise. |
+| `internal/fix/snippets.go`, `diff.go` | Markdown `jennifer` blocks and docblock `@example`s for review; the unified line diff (Myers). |
 | `internal/lint/removed_*.go` | L302 removed call shapes, one file per family (`crypto`, `decoders`, `net`, `rest_handles`, `rest_values`, `sql`, `waits`). |
 | `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type), one file per library, with the deprecated and removed builtins; read by `lint` (L109 / L110 / L111 / L114 / L301 / L302). `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |
 | `internal/lint/walk.go` | Flat AST walker for node-shape checks (L102 / L103 / L105 / L106 / L107 / L108 / L109 / L112 / L113 / L114 / L116 / L201 / L204). |

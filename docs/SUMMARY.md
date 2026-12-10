@@ -36,6 +36,7 @@
   - [Inspection](technical/cli_inspect.md)
   - [Formatter](technical/cli_fmt.md)
   - [Linter](technical/cli_lint.md)
+  - [Fixer](technical/cli_fix.md)
   - [Profiler](technical/cli_profile.md)
   - [Debugger](technical/cli_debug.md)
   - [Test runner](technical/cli_test.md)

@@ -8,6 +8,7 @@ jennifer tokens <file.j>   dump the lexer's token stream
 jennifer ast <file.j>      dump the preprocessed AST as JSON
 jennifer fmt [-w|-l] <file.j>...  format source per style-guide.md (-w rewrites in place, -l lists unformatted files)
 jennifer lint <file.j>...  report compile-legal but suspect patterns
+jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)
 jennifer profile <file.j>  run with the evaluator instrumented; write a profile
 jennifer debug <file.j>    run under the debugger: breakpoints, stepping, print
 jennifer test <file.j>     discover and run the file's test functions
@@ -22,9 +23,9 @@ jennifer help              show usage
 
 | Rule | Subcommands |
 |---|---|
-| `-h` / `--help` prints the subcommand's usage and exits 0 | `lint`, `profile`, `debug`, `test` (the others treat it as an unknown flag or file; `jennifer help` lists them all) |
+| `-h` / `--help` prints the subcommand's usage and exits 0 | `lint`, `fix`, `profile`, `debug`, `test` (the others treat it as an unknown flag or file; `jennifer help` lists them all) |
 | `-` as the file reads the source from stdin | `run`, `tokens`, `ast`, `lint`, `profile` (`fmt -` writes the formatted text to stdout; `debug` and `test --isolated` refuse it) |
-| A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
+| A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `fix`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
 | A flag whose value is optional takes `--flag=VALUE` only | `test --coverage=json` (`--coverage json` would read `json` as the file) |
 | A program that cannot be read, lexed or parsed exits 1; a usage or set-up error exits 2 | `run`, `profile` (`test` exits 2 for any runner error, its documented code; `debug` exits 2 when the file cannot be read) |
 
@@ -35,16 +36,16 @@ its flags after the file and passes no program arguments.
 ## Subcommand reference
 
 The `jennifer` binary bundles the interpreter with its development toolchain:
-REPL, formatter, linter, profiler, debugger, test runner, and token / AST
+REPL, formatter, linter, fixer, profiler, debugger, test runner, and token / AST
 inspection. Each subcommand has its own page. The development subcommands
-(`tokens`, `ast`, `fmt`, `lint`, `profile`, `debug`, `test`) and `serve` live in
+(`tokens`, `ast`, `fmt`, `lint`, `fix`, `profile`, `debug`, `test`) and `serve` live in
 the default `jennifer`
 binary only (the run-only `jennifer-tiny` build stubs them; `serve` runs a
 net-backed `web` app); `run`, `repl`, and `version` work in both binaries.
 
 `jennifer-tiny-dev` is for CI: `jennifer-tiny` built with the
 `tinygo_devtools` tag, so it has the constrained runtime (same stack, same
-caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `profile`,
+caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `fix`, `profile`,
 `debug` and `test`. Deck CI runs `jennifer-tiny-dev test` on a deck's overlays to
 check its `jennifer-tiny` claim. `serve` and `test --isolated` are not
 available there. The container images and the AUR `jennifer-git` package
@@ -59,6 +60,7 @@ carry it; the release archives and the other packages do not (see
 | `ast <file.j>`     | Dump the preprocessed AST as JSON.                      | [Inspection](cli_inspect.md)                              |
 | `fmt [-w\|-l] <file.j>...` | Format source per the style guide (stdout; `-w`/`--write` rewrites in place, `-l`/`--check` lists unformatted files). | [Formatter](cli_fmt.md)                    |
 | `lint <file.j>...` | Report compile-legal but suspect patterns.              | [Linter](cli_lint.md)                                     |
+| `fix [-w] <path>...` | Rewrite uses of deprecated APIs into their replacements (a diff; `-w` writes and formats). | [Fixer](cli_fix.md)                                       |
 | `profile <file.j>` | Run the program instrumented; per-statement or per-function hits and timings, or sampled shares (`--sample`). | [Profiler](cli_profile.md)                                |
 | `debug <file.j>`   | Run the program under a terminal debugger: breakpoints by line or function, step / next / finish, print, locals, stack, tasks, catch. | [Debugger](cli_debug.md)                                  |
 | `test <file.j>`    | Discover and run the file's test functions.             | [Test runner](cli_test.md)                                |

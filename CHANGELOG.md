@@ -15,6 +15,26 @@ Milestone M31.
 
 ### Breaking changes
 
+- What 0.29.0 deprecated is removed; lint reports each use as L302 with its
+  replacement, and `jennifer fix` rewrites it: `csv.parseWith` /
+  `formatWith` / `formatSafeWith` / `readerWith` / `writerWith` (the
+  `*Dialect` forms with `csv.dialect`), `dot.nodeWith` / `edgeWith`
+  (`attributedNode` / `attributedEdge`), `ical.calendarWith` (an
+  `ical.Calendar` literal), `imap.appendWith` (`appendFlagged`),
+  `jsonrpc.clientWith` / `mcp.connectWith` (`client` / `connect` and
+  `withHeader`), `mqtt.connectWith` (`connect` with `Options.will` /
+  `resumeSession`), `multipart.buildWith` (`buildBoundary`),
+  `oauth.authorizeWith` / `exchangeCodeWith` (`authorizeParams` /
+  `exchangeCodeRaw`), `soap.handleWith` (`handleUnderstood`),
+  `webapi.failWith` (`failFields`), `websocket.connectOptions`
+  (`connectWith`), the fields `websocket.Options.caCert` / `skipVerify`
+  (`tlsOptions`) and `http.Options.allowCrossOriginRedirect`
+  (`allowInsecureCrossOriginRedirect`), `channel.len` (`size`), and the
+  arities `net.readAll(conn, maxBytes)` (`readAllWith`), `compress.pack` /
+  `stream` with a level (`packWith` / `streamWith`), `images.encode` with a
+  quality (`encodeWith`), `images.resize` / `fit` with a filter
+  (`resizeWith` / `fitWith`), `decimal.div` with a scale (`divRound` /
+  `divRoundWith`) and `decimal.round` with a mode (`roundWith`) (M31.27).
 - `s3.getBytes` reads at most 64 MiB; a larger object throws `"limit"`.
   `s3.getBytesWith(client, bucket, key, s3.GetOptions{maxBytes})` sets the
   cap, `math.MAX_INT` lifts it (M31.17).
@@ -91,6 +111,15 @@ Milestone M31.
   or enum of the file or what it includes, with `alias.T` suggested when one
   imported module exports the name. A deck's topic file linted alone resolves
   names through the file that includes it (M31.15).
+- `jennifer fix <path>...` rewrites the uses of what 0.29.0 deprecated into
+  the replacements: renames, a trailing argument moved into its options
+  struct, and snippets (`csv.parseWith(x, d)` to `csv.parseDialect(x,
+  csv.dialect(d))`, `jsonrpc.clientWith` to `withHeader` per header, the
+  websocket TLS fields to `tlsOptions`). It prints a diff, or with `-w`
+  writes and formats the files and raises or adds their version pragma; a
+  call no rule can place is listed with its position, and Markdown
+  `jennifer` blocks and docblock examples are shown for review, never
+  written (M31.12).
 
 ### Changed
 

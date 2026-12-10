@@ -32,7 +32,7 @@ The document model and the developer tooling around the language.
 | The document model: `doctree` as a conversion hub | M31.1-M31.10, M31.14, M31.23-M31.26 |
 | Tooling: rewrites, debugging and editing from the editor, a symbol index | M31.12, M31.13, M31.15, M31.21, M31.22, M31.30 |
 | Removal of what 0.29.0 deprecated | M31.27 |
-| Runtime and stdlib fixes found by the decks | M31.11, M31.16-M31.20, M31.28 |
+| Runtime and stdlib fixes found by the decks and apps | M31.11, M31.16-M31.20, M31.28, M31.31 |
 | Tests that pass on a loaded CI runner | M31.29 |
 
 `doctree` is the pivot of every document tool: markdown, rst and myst read
@@ -275,32 +275,71 @@ four copies of the whole state per row.
 
 #### M31.12 - `jennifer fix`: rewrite code across a breaking change (was DRAFT#31)
 
-**Planned.** 0.30.0 removes what 0.29.0 deprecates (M30.53's tuning
-arguments, the websocket and module renames), and decks, apps and talks
-outside this repository still call some of it. L301 already names each
-replacement (`internal/lint/deprecated_shapes.go`, the `@deprecated`
-markers); `jennifer fix` turns those findings into rewrites, so its first
-real use is this release and its design is proven before 1.0.
+**Done.** `jennifer fix [--diff | -w] <file|dir>...` rewrites the uses of
+deprecated APIs into their replacements, so code moves across a release that
+removes them; its first use is 0.30.0's removal of what 0.29.0 deprecated
+(M31.27). Reference: [technical/cli_fix.md](technical/cli_fix.md).
 
-- **Rules per release:** rename a function, move arguments into an options
-  struct literal, or replace a call with a snippet. A rule applies only to
-  code whose floor (`# pragma-jennifer-version`, `engines.jennifer`) is below
-  the release that introduced it; `fix` raises the floor afterwards, so a
-  second run changes nothing.
-- **Resolved through the parser, not text:** namespaces from `use`, aliases
-  from `import ... as`, including what a test overlay and an `include`d file
-  inherit. Calls inside strings are never touched. Moving arguments needs
-  each node's end position (M31.30).
-- **Beyond code:** docblock examples and `jennifer` code blocks in Markdown,
-  reported separately for review.
-- **Output:** `--diff` by default, `-w` to write, then `jennifer fmt` on the
-  touched files. A call no rule can place (wrong arity, an ambiguous name)
-  is listed with its position, never guessed.
+- **One table** (`internal/fix/rules.go`): each rule names a library or
+  bundled-module function (with its argument count for a call shape) or a
+  struct field, its kind, its replacement, `since` (deprecated, replacement
+  available) and `removed`. L301 takes its call-shape and field findings
+  from the same table; a test keeps it covering every libsig deprecation and
+  every `@deprecated` function and deprecated field of the bundled modules.
+- **Rule kinds:** rename a function (`dot.nodeWith`, `channel.len`); move
+  the trailing argument into a field of an options literal
+  (`net.readAll(c, n)` to `readAllWith(c, net.ReadOptions{maxBytes: n})`);
+  replace the call with a snippet built from its arguments (`csv.parseWith`
+  to `parseDialect(x, csv.dialect(d))`, `jsonrpc.clientWith` to a
+  `withHeader` per entry of the header map, `mqtt.connectWith` to
+  `connect` with `will` and `resumeSession` added to the options literal);
+  rename or move a field in literals and typed accesses
+  (`websocket.Options.caCert` to `tlsOptions.caCert`). An edit touches only
+  the call's own tokens, keeps the prefix as written and every comment; a
+  call nested in another's argument goes first, the outer one on the next
+  pass.
+- **Resolved through the parser:** sites come from lint's typed walk
+  (`lint.FixSites`): `use ... as` aliases, `import` prefixes that resolve to
+  the system module dir (a `./x.j` named like a bundled module is not one),
+  a field access through the typer. A `_test.j` overlay is read with its
+  module spliced in front; an included file with the namespaces, types and
+  top-level variables of the file that includes it. Text in strings and
+  comments is never a site; a call in an interpolation slot is listed.
+- **Floors:** the file's `# pragma-jennifer-version` and the nearest deck
+  manifest's `engines.jennifer` (`deck.toml`, `deck.yaml`, `deck.json`). A
+  rule applies while the higher floor is below its `removed`; a pragma upper
+  bound at or below `since` pins the file, and its sites are listed. A
+  rewrite raises the pragma's floor to the highest `since` applied, keeping
+  its upper bound, or inserts `>=` it into the header of a file without one
+  (before its other pragmas, else after the shebang and SPDX lines); a
+  manifest below it is named on stderr, never edited. The output holds no form a rule
+  rewrites, so a second run changes nothing.
+- **Output:** a unified diff on stdout by default (`patch -p1` applies it);
+  `-w` writes atomically, then runs `fmt -w` on the file. Exit 0 nothing to
+  do, 1 a rewrite pending or a site listed, 2 a failure. Strict: a file that
+  does not lex, parse or resolve, or a malformed pragma or `engines.jennifer`,
+  is an error and nothing is written.
+- **Never guessed:** a site no rule can place is listed as
+  `file:line:col: rule: reason`: a wrong arity, a swap or move that would
+  change which call runs first, headers or options that are not a literal,
+  a `readAll` cap of unknown sign (a negative one meant none, now
+  `math.MAX_INT`), a needed `use net;` / `use math;` missing, a comment the
+  edit would drop.
+- **Snippets for review:** Markdown blocks whose info string starts with
+  `jennifer`, and docblock `@example` sections, are rewritten in memory and
+  shown on stderr as diffs marked "review only", never written. They are read
+  with the rules' namespaces bound by default and without scope resolution;
+  one that does not parse is listed only when it names a deprecated function
+  or field.
+- **Build:** a development subcommand: in `jennifer` and `jennifer-tiny-dev`,
+  stubbed in the run-only `jennifer-tiny`, as `lint` is.
 
-Tests: every 0.30.0 rule on a corpus taken from the workspace's own callers,
-idempotence, and the floor raise.
-
-**Requires:** M31.30 (end positions).
+Tests: every rule on a corpus of the academy talks' real callers plus one
+call of each rule, against `.want` files; the rewritten corpus has no lint
+finding of a call's arity, argument or literal types, or members;
+idempotence; the floor raise, gating and pinning; strings untouched; aliases
+and a user module named like a bundled one; an included file and an overlay;
+each listed case; malformed input; snippet review not written.
 
 #### M31.13 - Debug Adapter Protocol: debugging from the editor (was DRAFT#35)
 
@@ -659,9 +698,9 @@ reader clicking it; grimoire checks links its own way.
 
 #### M31.27 - remove what 0.29.0 deprecated
 
-**Planned.** 0.29.0 deprecated these for removal in 0.30.0 (M30.28's
-renames, M30.49, M30.53, the TLS option moves); L301 reports each with its
-replacement.
+**Done.** 0.29.0 deprecated these for removal in 0.30.0 (M30.28's
+renames, M30.49, M30.53, the TLS option moves); L302 reports each use with
+its replacement, and `jennifer fix` rewrites it.
 
 | What | Removed | Use instead |
 |---|---|---|
@@ -681,15 +720,18 @@ replacement.
 | call shapes (M30.53) | `net.readAll(conn, maxBytes)`, the level of `compress.pack` / `stream`, the quality of `images.encode`, the filter of `resize` / `fit`, `decimal.div` with a scale, `decimal.round` with a mode | `readAllWith`, `packWith` / `streamWith`, the `images` `*With` forms, `divRound` / `divRoundWith`, `roundWith` |
 
 - **Removal:** the module functions and struct fields go; the builtins lose
-  the deprecated arity, so the old shape is an arity error. Each moves from
-  the L301 tables (`internal/libsig` `deprecate`,
-  `internal/lint/deprecated_shapes.go`, `deprecated_fields.go`) to L302,
-  which names the replacement and the release that removed it.
-- **Callers first:** the workspace's own callers are rewritten before the
-  removal, with `jennifer fix` (M31.12) where its rules cover them. Known
-  today: academy talks (`numbers`, `web-api`, `queues`, `email`,
-  `csv-sheets`) and `scripts/conventions-survey.j`; talks pinned to an older
-  release keep theirs until they move to 0.30.0.
+  the deprecated arity, so the old shape is an arity error naming the
+  replacement. The rules stay in the `jennifer fix` table
+  (`internal/fix/rules.go`), which lint reads for both: a rule whose
+  `removed` release is in `removedReleases` is L302 (the replacement and
+  the release), any other L301. L113, L114, L109 and L110 leave a removed
+  form to L302.
+- **Callers first:** the workspace's callers were rewritten with `jennifer
+  fix` (M31.12) and by hand: the academy talks `csv-sheets`, `email`,
+  `imaging`, `numbers`, `queues` and `web-api` (rebased on 0.29.0), the
+  skiffyard decks `genotf` and `javaser`, `deck-oauthext`'s docs and
+  `scripts/conventions-survey.j`. The `release-0-26` talk keeps 0.26.0's
+  API.
 - **Docs:** the entries leave `JENNIFER.md`, `docs/libraries/*` and
   `docs/modules/*`; CHANGELOG lists every removal under "Breaking changes".
 - **Tests:** each removed name and shape is an L302 finding with its
@@ -779,6 +821,31 @@ where a token starts, and the parser stops at the first error.
   by deleting one token (never a panic, at least one error, the declarations
   before the break kept); a fuzz target over `ParseAll`; `Parse`'s messages
   unchanged; parse time within 5% of today on the module sources.
+
+**Requires:** none.
+
+#### M31.31 - a re-entering `spawn` keeps parameter borrow elsewhere
+
+**Planned.** One `spawn` body that can run arbitrary code (a func-value
+call, a callback builtin, `meta.callMain`) sets `spawnReentry` on the host
+for the whole run (`internal/interpreter/globalsafe.go`), and from then on
+no method's read-only parameters are borrowed while the entry program holds
+mutable globals (`interpreter.go`, the `GlobalSafe` check). The spawn need
+not run: grimoire imports a `pluginkit.work` it never calls, and
+`markdown.parse` of a 250 KB chapter with footnotes copies its `Notes` state
+25,601 times (3.0 GiB). The same build without that import takes 2.8 s
+instead of 12.5 s, and a 1 MB chapter 16.8 s instead of 108 s.
+
+- **Scope:** mark only what the re-entering spawn can reach: the globals
+  its body and the code it can call may write, so a method that reads none
+  of them keeps its borrow. A program whose spawns all stay within
+  `GlobalSafe` code is unaffected.
+- **Fallback:** where the reachable set is unknown (a func value from
+  outside the analysed unit), keep today's program-wide flag.
+- **Tests:** a program with an unused re-entering spawn borrows
+  `markdown.parse`'s parameters (copy counter unchanged against the same
+  program without it); a spawn that writes a global through a callback
+  still copies an argument aliasing it.
 
 **Requires:** none.
 
