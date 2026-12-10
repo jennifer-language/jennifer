@@ -263,6 +263,13 @@ Past either is a catchable `Error{kind: "limit"}`. On jennifer-tiny the
 interpreter's own nesting cap (64 value levels, two per element) throws
 `"limit"` first, near depth 31.
 
+## Reading into a document tree
+
+`doctree.fromHtml(html.parse(src), doctree.HtmlReadOptions{})` turns a parsed
+page into a `doctree` document, which renders to HTML, terminal text or PDF.
+It lives in `doctree`, as doctree's renderer builds on `html`; see
+[doctree.md](doctree.md) for the element mapping.
+
 ## Out of scope
 
 The parser handles the common real-world syntax listed under
