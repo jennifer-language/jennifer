@@ -1708,3 +1708,933 @@ func testMetaReachesHtmlAndPdf() {
     testing.assertEqual($info["Title"], "Title");
     testing.assertEqual($info["Author"], "Ada");
 }
+
+# --- writing reStructuredText (M31.5) ---
+
+# A Node literal names every field (the overlay runs as a module that does
+# not ship with Jennifer): the metadata of a node that has none.
+def const TW_META as doctree.Meta init doctree.Meta{
+    title: "",
+    subtitle: "",
+    authors: [],
+    date: "",
+    lang: "",
+    keywords: [],
+    extra: {}
+};
+import "./markdown.j" as markdown;
+
+# Sources whose trees the writer must write back as themselves: the normal
+# form corpus above and the other blocks, directives and roles `parse` reads.
+def const TW_SAMPLES as list of string init [
+    "Title\n=====\n\nSome *emphasis*, **strong**, ``code`` and `a <https://x.dev>`_.\n",
+    "- one\n- two\n\n  - nested\n\n#. a\n#. b\n",
+    "term\n   definition\n\n.. note::\n\n   An admonition.\n\n::\n\n   literal\n",
+    "Text [#]_ and [CIT]_.\n\n.. [#] A note.\n\n.. [CIT] A citation.\n",
+    "| line one\n| line two\n\n.. code:: python\n\n   x = 1\n\n----\n\nEnd.\n",
+    "=====  =====\nA      B\n=====  =====\n1      2\n=====  =====\n",
+    "Doc Title\n=========\n\nSubtitle\n--------\n\n:Author: Ada\n:Version: 1\n\nSection\n~~~~~~~\n\n" +
+        "Para :sub:`x` :abbr:`HTML (Hyper)` `cite` :math:`x^2` H\\ :sup:`2`\\ O.\n\n" +
+        "a. alpha\nb. beta\n\nii. two\niii. three\n\n- one\n\n  para two\n\n- two\n\n" +
+        "term : classifier\n   def one\n\n   def two\n",
+    ".. admonition:: Custom Title\n\n   Body.\n\n.. warning:: Inline body.\n\n.. image:: pic.png\n   :alt: Alt\n   :width: 10px\n\n" +
+        ".. figure:: fig.png\n   :figclass: wide\n\n   Caption *x*.\n\n   Legend.\n\n.. topic:: Topic T\n\n   Topic body.\n\n" +
+        ".. sidebar:: S\n\n   Side.\n\n.. rubric:: Rub\n\n.. container:: c1 c2\n\n   In container.\n\n" +
+        ".. math::\n\n   a = b\n\n.. raw:: html\n\n   <b>x</b>\n\n.. code::\n\n   no lang\n",
+    "+-----+-----+\n| a   | b   |\n+=====+=====+\n| 1   | two |\n|     |     |\n|     | x   |\n+-----+-----+\n\n" +
+        "| one\n|     nested\n| back\n\n:Field: value\n:Other: more\n\n- a\n\n..\n\n    quote\n\n    -- Who\n\n" +
+        "Text [1]_ and `link <http://x.y>`__ and *a*\\ b.\n\n.. [1] Note.\n",
+    "A\n=\n\nB\n=\n\nb1\n--\n\n.. contents:: Contents\n   :depth: 2\n\n.. epigraph::\n\n   Words.\n\n   -- Author\n\n" +
+        "Escapes \\*not\\* and \\`x\\` and a_b and \\|s\\| and 3. and x::\n\n.. compound::\n\n   Part.\n",
+    ".. note::\n   :class: extra\n\n   Note.\n\n.. figure:: f.png\n   :figwidth: 50%\n   :height: 3em\n   :class: pic\n\n.. rubric:: R\n   :class: rc\n\n" +
+        ".. math::\n   :class: m\n\n   x\n"
+];
+
+func twTree(src as string) as doctree.Node {
+    return doctree.normalize(parse($src));
+}
+
+func twDefault() as WriteOptions {
+    def o as WriteOptions;
+    return $o;
+}
+
+func twBack(t as doctree.Node, o as WriteOptions) as doctree.Node {
+    return twTree(write($t, $o));
+}
+
+func twNode(kind as string, kids as list of doctree.Node) as doctree.Node {
+    return doctree.Node{
+        kind: $kind,
+        children: $kids,
+        level: 0,
+        text: "",
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        attrs: {},
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+}
+
+func twText(s as string) as doctree.Node {
+    return doctree.Node{
+        kind: "text",
+        text: $s,
+        level: 0,
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        attrs: {},
+        children: [],
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+}
+
+func twPara(kids as list of doctree.Node) as doctree.Node {
+    return twNode("document", [twNode("paragraph", $kids)]);
+}
+
+func twRefusal(t as doctree.Node) as string {
+    try {
+        write($t, twDefault());
+    } catch (e) {
+        testing.assertEqual($e.kind, "doctree");
+        return $e.message;
+    }
+    return "";
+}
+
+# Every sample reads back as itself, with the options set either way.
+func testWriteRoundTripsSamples() {
+    def alt as WriteOptions init twDefault();
+    $alt.width = 10;
+    $alt.bullet = "*";
+    $alt.headingChars = "#*=-^~+";
+    for (def src in TW_SAMPLES) {
+        def t as doctree.Node init twTree($src);
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+        testing.assertTrue(twBack($t, $alt) == $t);
+    }
+}
+
+# A Markdown tree that reST can express reads back holding all of it; what the
+# reader adds of its own (section ids, the title's class and metadata, a
+# table's header rows, a code block without its info) is allowed.
+func testWriteMarkdownTree() {
+    def t as doctree.Node init doctree.normalize(markdown.parse(
+        "# T\n\nSome *x* and `c` and [l](http://a.b).\n\n## A\n\n- a\n- b\n\n```go\nx\n```\n\n" +
+            "| a | b |\n|---|---|\n| 1 | 2 |\n\n## B\n\n> q\n"));
+    def back as doctree.Node init twBack($t, twDefault());
+    testing.assertEqual(doctree.difference($t, $back), "");
+    testing.assertEqual($back.meta.title, "T");
+}
+
+# Text that markup could take reads back as text: the markup characters, an
+# enumerator, a field or an adornment at a line's start, `::` at its end.
+func testWriteEscapesText() {
+    def punct as list of string init strings.chars('!"#$%&()*+,-./:;<=>?@[\]^_`{|}~' + "'");
+    def texts as list of string init [
+        "1. not",
+        "a. not",
+        "iv) not",
+        "- not",
+        ":f: not",
+        ".. not",
+        "__ not",
+        "| not",
+        ">>> not",
+        "a::",
+        "name_ ref",
+        "[1]_",
+        "|s|",
+        ":r:`x`",
+        "+--+"
+    ];
+    for (def c in $punct) {
+        $texts[] = $c + "x";
+        $texts[] = "a" + $c + "b " + $c + " c" + $c + "d";
+    }
+    for (def s in $texts) {
+        def h as doctree.Node init twNode("heading", [twText($s)]);
+        $h.level = 1;
+        for (def d in [
+            twPara([twText($s)]),
+            twPara([twText("a "), twNode("emphasis", [twText($s)]), twText(" b")]),
+            twNode("document", [$h])
+        ]) {
+            def t as doctree.Node init doctree.normalize($d);
+            testing.assertEqual(doctree.difference($t, twBack($t, twDefault())), "");
+        }
+    }
+    testing.assertEqual(
+        write(twPara([twText("a"), twNode("emphasis", [twText("b")]), twText("c")]), twDefault()),
+        "a\\ *b*\\ c\n");
+}
+
+# What reST cannot express is refused, naming the node.
+func testWriteRefusals() {
+    testing.assertEqual(
+        twRefusal(twPara([twNode("strikethrough", [twText("x")])])),
+        "rst.write: /root/children/0/children/0: rst has no strikethrough (onLoss \"refuse\")");
+    def para as doctree.Node init twNode("paragraph", [twText("x")]);
+    def cases as map of string to doctree.Node init {
+        "a line end, tab or form feed": twPara([twText("a\tb")]),
+        "a URL or email address in text": twPara([twText("see https://x.dev")]),
+        "an emphasis of plain text": twPara([twNode("emphasis", [twNode("strong", [twText("x")])])]),
+        "a cite of plain text": twPara([twNode("cite", [twText(" x")])]),
+        "an abbreviation of plain text": twPara([twNode("abbr", [twText("a (b)")])]),
+        "a literal without spaces": twPara([
+            twText("a "),
+            doctree.Node{
+                kind: "codespan",
+                text: " x",
+                level: 0,
+                lang: "",
+                ordered: false,
+                url: "",
+                title: "",
+                align: "",
+                attrs: {},
+                children: [],
+                line: 0,
+                col: 0,
+                meta: TW_META
+            }
+        ]),
+        "math role cannot hold": twPara([
+            doctree.Node{
+                kind: "math_inline",
+                text: "a`b",
+                level: 0,
+                lang: "",
+                ordered: false,
+                url: "",
+                title: "",
+                align: "",
+                attrs: {},
+                children: [],
+                line: 0,
+                col: 0,
+                meta: TW_META
+            }
+        ]),
+        "a link of plain text": twPara([
+            doctree.Node{
+                kind: "link",
+                url: "a b",
+                children: [twText("x")],
+                level: 0,
+                text: "",
+                lang: "",
+                ordered: false,
+                title: "",
+                align: "",
+                attrs: {},
+                line: 0,
+                col: 0,
+                meta: TW_META
+            }
+        ]),
+        "a note label": twPara([
+            doctree.Node{
+                kind: "footnote_ref",
+                text: "a b",
+                level: 0,
+                lang: "",
+                ordered: false,
+                url: "",
+                title: "",
+                align: "",
+                attrs: {},
+                children: [],
+                line: 0,
+                col: 0,
+                meta: TW_META
+            }
+        ]),
+        "cannot start or end with a space": twPara([twText(" x")]),
+        "one repeated punctuation character": twPara([twText("\\\\")]),
+        "section titles at the top level only": twNode(
+            "document",
+            [
+                twNode(
+                    "quote",
+                    [
+                        doctree.Node{
+                            kind: "heading",
+                            level: 1,
+                            children: [twText("x")],
+                            text: "",
+                            lang: "",
+                            ordered: false,
+                            url: "",
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "code block's text": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "code",
+                    text: "  x",
+                    level: 0,
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "in lowercase and no class": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "code",
+                    lang: "Go",
+                    text: "x",
+                    level: 0,
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "math directive cannot hold": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "math",
+                    text: "a\n\nb",
+                    level: 0,
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "raw directive cannot keep": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "html_block",
+                    text: "  <b>",
+                    level: 0,
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "transitions at the top level only": twNode(
+            "document",
+            [
+                twNode(
+                    "quote",
+                    [
+                        doctree.Node{
+                            kind: "thematic_break",
+                            level: 0,
+                            text: "",
+                            lang: "",
+                            ordered: false,
+                            url: "",
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "this enumerator has no reST form": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "list",
+                    ordered: true,
+                    attrs: {"enumtype": "a", "start": "27"},
+                    children: [twNode("item", [twText("x")])],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a term is one line": twNode(
+            "document",
+            [
+                twNode(
+                    "definition_list",
+                    [twNode("def_term", [twText(" ")]), twNode("def_desc", [twText("d")])])
+            ]),
+        "field-list or docinfo only": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "definition_list",
+                    attrs: {"class": "x"},
+                    children: [
+                        twNode("def_term", [twText("t")]),
+                        twNode("def_desc", [twText("d")])
+                    ],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "epigraph, highlights or pull-quote": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "quote",
+                    attrs: {"class": "fancy"},
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a line of a line block": twNode(
+            "document",
+            [twNode("line_block", [twNode("line", [twText(" x")])])]),
+        "a reST table needs a row": twNode("document", [twNode("table", [])]),
+        "header rows leave no body row": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "table",
+                    attrs: {"headerRows": "1"},
+                    children: [twNode("row", [twNode("cell", [twText("a")])])],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "has the first row's cells": twNode(
+            "document",
+            [twNode("table", [twNode("row", [twNode("cell", [])]), twNode("row", [])])]),
+        "a section title is one line": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "heading",
+                    level: 1,
+                    children: [twText("x ")],
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "this admonition's kind and title": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "admonition",
+                    lang: "x",
+                    title: "Y",
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    ordered: false,
+                    url: "",
+                    align: "",
+                    attrs: {},
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "an admonition with content": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "admonition",
+                    lang: "note",
+                    level: 0,
+                    text: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a topic with a one-line title": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "topic",
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a rubric of one line": twNode("document", [twNode("rubric", [])]),
+        "a container's class reads back changed": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "container",
+                    attrs: {"class": "A_b"},
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a directive's class reads back changed": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "rubric",
+                    attrs: {"class": "A_b"},
+                    children: [twText("r")],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a figure directive opens with its image": twNode(
+            "document",
+            [twNode("figure", [twNode("caption", [twText("c")])])]),
+        "an image of a URL without spaces": twNode(
+            "document",
+            [
+                twNode(
+                    "paragraph",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "a b",
+                            text: "x",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "an image's alt text": twNode(
+            "document",
+            [
+                twNode(
+                    "paragraph",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "a",
+                            text: " x",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "an image's width, height and class only": twNode(
+            "document",
+            [
+                twNode(
+                    "paragraph",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "a",
+                            text: "a",
+                            attrs: {"class": "A_b"},
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "a figure directive cannot carry the attribute": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "figure",
+                    attrs: {"class": "A_b"},
+                    children: [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "an image, a caption and a legend": twNode(
+            "document",
+            [
+                twNode(
+                    "figure",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        },
+                        $para
+                    ])
+            ]),
+        "a container with content": twNode("document", [twNode("container", [])]),
+        "a contents list with a one-line title": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "toc",
+                    title: "a\nb",
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "no attribute of this paragraph": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "paragraph",
+                    attrs: {"class": "x"},
+                    children: [twText("p")],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "rst has no span here": twPara([
+            doctree.Node{
+                kind: "span",
+                attrs: {"class": "x"},
+                children: [twText("s")],
+                level: 0,
+                text: "",
+                lang: "",
+                ordered: false,
+                url: "",
+                title: "",
+                align: "",
+                line: 0,
+                col: 0,
+                meta: TW_META
+            }
+        ]),
+        "has no attribute \"task\" on an item": twNode(
+            "document",
+            [
+                twNode(
+                    "list",
+                    [
+                        doctree.Node{
+                            kind: "item",
+                            attrs: {"task": "true"},
+                            children: [twText("x")],
+                            level: 0,
+                            text: "",
+                            lang: "",
+                            ordered: false,
+                            url: "",
+                            title: "",
+                            align: "",
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "does not read back as written": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "heading",
+                    level: 2,
+                    children: [twText("x")],
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ])
+    };
+    for (def want in $cases) {
+        def got as string init twRefusal(doctree.normalize($cases[$want]));
+        if (not strings.contains($got, $want)) {
+            testing.assertEqual($got, $want);
+        }
+    }
+}
+
+func twWriteWith(o as WriteOptions) {
+    write(twPara([twText("x")]), $o);
+}
+
+func testWriteOptionsChecked() {
+    for (def k in 0..5) {
+        def bad as WriteOptions init twDefault();
+        match ($k) {
+            when 0 { $bad.width = -1; }
+            when 1 { $bad.bullet = "#"; }
+            when 2 { $bad.headingChars = "==-~^\"'"; }
+            when 3 { $bad.headingChars = "=-~^\"'a"; }
+            else { $bad.onLoss = "keep"; }
+        }
+        testing.assertThrowsArgs("twWriteWith", [$bad], "doctree");
+    }
+}
+
+# Under "drop" what reST lacks is left out; extensions (M31.9) are refused,
+# dropped, or written by the caller's hook.
+func twHook(n as doctree.Node) as string {
+    if ($n.kind == "span") {
+        return ":kbd:`" + doctree.text($n) + "`";
+    }
+    return ".. note:: " + doctree.text($n);
+}
+
+func testWriteDropAndExtensions() {
+    def box as doctree.Node init doctree.Node{
+        kind: "container",
+        attrs: {"class": "x-acme-callout", "data-tone": "warm"},
+        children: [twNode("paragraph", [twText("Hi")])],
+        level: 0,
+        text: "",
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+    def key as doctree.Node init doctree.Node{
+        kind: "span",
+        attrs: {"class": "x-acme-key"},
+        children: [twText("K")],
+        level: 0,
+        text: "",
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+    def t as doctree.Node init twNode(
+        "document",
+        [
+            $box,
+            twNode(
+                "paragraph",
+                [twText("a "), $key, twNode("strikethrough", [twText("s")]), twText(" b")])
+        ]);
+    testing.assertEqual(
+        twRefusal($t),
+        "rst.write: /root/children/0: rst has no extension container (onLoss \"refuse\"; 2 more)");
+    def o as WriteOptions init twDefault();
+    $o.onLoss = "drop";
+    testing.assertEqual(write($t, $o), "a  b\n");
+    $o.extension = twHook;
+    testing.assertEqual(write($t, $o), ".. note:: Hi\n\na :kbd:`K` b\n");
+}
+
+# The table lists what the writer writes: each kind, and each attribute it
+# names, occurs in a sample that reads back as itself.
+func testWriteCapsMatchWriter() {
+    def seen as map of string to bool init {};
+    for (def src in TW_SAMPLES) {
+        $seen = twCollect(twTree($src), $seen);
+    }
+    def missing as list of string init [];
+    for (def kind in WRITE_CAPS.kinds) {
+        if (not maps.has($seen, $kind)) {
+            $missing[] = $kind;
+        }
+        for (def a in WRITE_CAPS.kinds[$kind].attrs) {
+            if (not maps.has($seen, $kind + " " + $a) and $a != "info") {
+                $missing[] = $kind + " " + $a;
+            }
+        }
+    }
+    testing.assertEqual($missing, []);
+}
+
+func twCollect(n as doctree.Node, into as map of string to bool) as map of string to bool {
+    $into[$n.kind] = true;
+    for (def a in $n.attrs) {
+        $into[$n.kind + " " + $a] = true;
+    }
+    for (def c in $n.children) {
+        $into = twCollect($c, $into);
+    }
+    return $into;
+}

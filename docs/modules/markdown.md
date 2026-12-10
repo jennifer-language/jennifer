@@ -35,6 +35,7 @@ Reading and rendering (Markdown text in):
 | `markdown.toAnsi(md)` | `string` | Render to terminal text with `ansi` styling (self-suppressing). |
 | `markdown.toPdf(md)`  | `bytes`  | Lay the document out to a paginated PDF.                         |
 | `markdown.toPdfWith(md, opts)` | `bytes` | `toPdf` with a `doctree.PdfOptions` (page size, margins, fonts, metadata, bookmarks, images). |
+| `markdown.write(tree, opts)` | `string` | Write any `doctree` tree as Markdown that `parseWith` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
 
 The `to*` calls are shortcuts: `toHtml(md)` is `doctree.render("html",
 markdown.parse(md))`, `toPdfWith(md, opts)` is `doctree.renderPdf(markdown.parse(md), opts)`.
@@ -331,6 +332,56 @@ node:
 
 A code span or an escaped `\$` that starts first wins; emphasis characters
 inside maths are TeX. Inside, `\$` does not close the maths.
+
+## Writing a tree
+
+`write(tree, opts)` turns a tree (from `parse`, another reader, or built by
+hand) into Markdown; `parseWith` reads the result back as the same tree, so a
+DOCX, reST or MyST document can become Markdown. What Markdown cannot express
+is refused with a `"doctree"` error naming the node's JSON Pointer, or left
+out when `onLoss` is `"drop"`. Under `"refuse"` the output is read back before
+it is returned (see [doctree](doctree.md#writing-markdown-rest-and-myst)).
+
+```jennifer
+def o as markdown.WriteOptions;
+io.printf("%s", markdown.write(rst.parse("Some *text* and ``code``.\n\nA section\n=========\n\nB\n=\n"), $o));
+# Some *text* and `code`.
+#
+# # A section {id="a-section"}
+#
+# # B {id="b"}
+```
+
+| `WriteOptions` field | Default | Meaning |
+| -------------------- | ------- | ------- |
+| `width` | 0 | wrap paragraphs at the spaces of their text to this many columns; 0 writes a paragraph on one line |
+| `bullet` | `"-"` | `-`, `*` or `+`; a list right after another takes another bullet so the two stay apart |
+| `emphasis` | `"*"` | `*` or `_`; the other where the preferred one cannot open or close |
+| `strong` | `"**"` | `**` or `__`, with the same fallback |
+| `headingStyle` | `"atx"` | `"setext"` underlines levels 1 and 2 |
+| `onLoss` | `"refuse"` | `"drop"` leaves out what Markdown cannot express |
+| `extension` | none | `func(doctree.Node) as string`: writes an [extension node](doctree.md#extensions) as raw Markdown; output holding one is not read back |
+
+| Construct | Written as |
+| --------- | ---------- |
+| text | escaped: `\` before each character inline markup could take, an entity for a line end, for white space at a line's ends and for a first character that would open a block |
+| heading | ATX `#` (or setext), its attributes as `{key="value"}` |
+| code block | a backtick fence longer than any inside (tilde when the info holds a backtick), its `info` |
+| maths | `$...$` (`$$...$$` when the TeX starts or ends with a space), a `$$` block; read back with `ParseOptions.math` |
+| metadata | YAML front matter; read back with `ParseOptions.frontMatter` |
+| admonition | a GitHub alert, kinds `note`, `tip`, `important`, `warning`, `caution` |
+| footnote | `[^label]` and `[^label]: ...` |
+
+`WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks: an
+emphasis or other styled run no delimiter opens and closes where it stands
+(`a*(b)*c` has no Markdown form), a subscript or superscript holding a space,
+a code span holding a line end, a line break ending a paragraph or in an ATX
+heading or a cell, a table whose rows differ in length or whose cells in one
+column differ in alignment, a cell holding blocks, a loose list item holding
+bare inline content, a definition holding exactly one paragraph, a link in a
+link, an attribute value holding `"`, `{`, `}` or `$`, a tab indenting a line
+of a code block, maths or raw HTML (the reader expands it), and a
+front-matter `extra` key the reader gives a meaning of its own.
 
 ## Not supported
 

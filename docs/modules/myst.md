@@ -41,6 +41,7 @@ names `doctree.` itself (to type a tree or walk / render it).
 | `myst.toHtmlWith(src, opts)` | `string` | `toHtml` with an `Options`. |
 | `myst.toXhtml(src)` / `myst.toAnsi(src)` | `string` | XHTML; styled terminal text. |
 | `myst.frontMatter(src)` | `string` | The YAML between the opening `---` lines, or `""`; decode it with `yaml`. |
+| `myst.write(tree, opts)` | `string` | Write a `doctree` tree as MyST that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
 
 For PDF, render the tree: `doctree.renderPdf(myst.parse(src), doctree.pdfDefaults())`.
 
@@ -125,6 +126,27 @@ literal block of their source and reported.
 | `ref`, `numref`, `eq`, `doc`, `download`, `term` | a cross-reference (see Syntax) |
 
 An unknown role is kept as its source text and reported.
+
+## Writing a tree
+
+`write(tree, opts)` turns a tree into MyST that `parse` reads back as the same
+tree: CommonMark as [`markdown.write`](markdown.md#writing-a-tree) writes it
+(same options and refusals), and directives and roles for what CommonMark
+lacks. `$`, a `%` or `+++` opening a line and a colon fence are escaped.
+
+| Construct | Written as |
+| --------- | ---------- |
+| an `id` on a block | a `(label)=` target line before it |
+| admonition | a GitHub alert for the five alert kinds, else `{note}` and the other kinds, or `{admonition}` with the title |
+| figure, topic, sidebar, rubric, container, contents, epigraph | the directive of that name |
+| maths | `{math}` role and directive |
+| subscript, superscript, abbreviation, `kbd` code, `guilabel` / `menuselection` span, `ref` | `{sub}`, `{sup}`, `{abbr}`, `{kbd}`, `{guilabel}`, `{menuselection}`, `{ref}` |
+| metadata | YAML front matter |
+
+Refused besides what `WRITE_CAPS` lacks: text ending in `{name}` before a code
+span, and `(label)=` opening a paragraph (the reader takes both as markup
+whatever their escaping), an id that is not a valid label, a directive class
+the reader would rewrite.
 
 ## Not supported
 

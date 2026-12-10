@@ -2377,3 +2377,228 @@ func nameList(body as doctree.Node) as list of string {
     }
     return $out;
 }
+
+# --- writing a tree as reStructuredText (M31.5) -------------------------
+
+include "./rst_write.inc.j";
+
+# rwKc is what the writer expresses of one kind.
+func rwKc(fields as list of string, attrs as list of string) as doctree.KindCaps {
+    return doctree.KindCaps{
+        fields: $fields,
+        attrs: $attrs,
+        attrPattern: "",
+        inner: [],
+        unwrapped: false
+    };
+}
+
+/**
+ * What `write` expresses: the blocks and inline markup `parse` reads. A
+ * document's metadata is written through the title, subtitle and docinfo
+ * field list the tree holds (`parse` derives it from them); a heading writes
+ * its `id` and `title` class as `parse` gives them, a code block its
+ * language (or the `literal-block` class of a `::` block), a list its
+ * `start` and `enumtype`, a table its `headerRows`, the directives their
+ * classes. There is no strikethrough, highlight, underline, line break, raw
+ * inline HTML, cross-reference, page break, task item, cell span or
+ * alignment, link title or language.
+ */
+export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
+    name: "rst",
+    extensions: "",
+    kinds: {
+        "document": rwKc(
+            [
+                "meta/title",
+                "meta/subtitle",
+                "meta/authors",
+                "meta/date",
+                "meta/keywords",
+                "meta/extra"
+            ],
+            []),
+        "heading": rwKc(["level"], ["id", "class"]),
+        "paragraph": rwKc([], ["class", "id"]),
+        "code": rwKc(["text", "lang"], ["class", "info"]),
+        "list": rwKc(["ordered"], ["start", "enumtype"]),
+        "item": rwKc([], []),
+        "definition_list": rwKc([], ["class"]),
+        "def_term": rwKc([], []),
+        "def_desc": rwKc([], []),
+        "table": rwKc([], ["headerRows"]),
+        "row": rwKc([], []),
+        "cell": rwKc([], []),
+        "quote": rwKc([], ["class"]),
+        "admonition": rwKc(["lang", "title"], ["class"]),
+        "thematic_break": rwKc([], []),
+        "html_block": rwKc(["text"], []),
+        "line_block": rwKc([], []),
+        "line": rwKc([], []),
+        "footnote": rwKc([], ["label", "id", "backref"]),
+        "citation": rwKc([], ["label", "id"]),
+        "figure": rwKc([], ["class", "width"]),
+        "caption": rwKc([], []),
+        "legend": rwKc([], []),
+        "topic": rwKc(["title"], ["class"]),
+        "rubric": rwKc([], ["class"]),
+        "container": rwKc([], ["class"]),
+        "math": rwKc(["text"], ["class"]),
+        "toc": rwKc(["title"], ["depth"]),
+        "text": rwKc(["text"], []),
+        "codespan": rwKc(["text"], []),
+        "strong": rwKc([], []),
+        "emphasis": rwKc([], []),
+        "subscript": rwKc([], []),
+        "superscript": rwKc([], []),
+        "link": rwKc(["url"], []),
+        "image": rwKc(["text", "url"], ["width", "height", "class"]),
+        "footnote_ref": rwKc(["text", "url"], ["id"]),
+        "citation_ref": rwKc(["text", "url"], []),
+        "span": rwKc([], ["class"]),
+        "cite": rwKc([], []),
+        "abbr": rwKc(["title"], []),
+        "math_inline": rwKc(["text"], [])
+    }
+};
+
+/**
+ * Options for `write`. The zero value is the default.
+ * @field width {int} the line width paragraphs are wrapped to, at the spaces
+ *   of their text (0, the default: one line per paragraph)
+ * @field bullet {string} an unordered list's bullet: "-" (or "", the
+ *   default), "*" or "+"
+ * @field headingChars {string} the adornment of each section level, the
+ *   title's first: seven different punctuation characters ("" for the
+ *   default `=-~^"'+`); a document with a subtitle uses the second for it
+ *   and the rest from level 2 on
+ * @field onLoss {string} "refuse" (or "", the default): what reST cannot
+ *   express is a `"doctree"` error naming the node; "drop": it is left out
+ * @field extension {func(doctree.Node) as string} writes an extension node
+ *   (see `doctree.extensionName`), which is otherwise a loss: a block's reST
+ *   text or an inline's, used as it is. Output holding one is not read back
+ */
+export def struct WriteOptions {
+    width as int,
+    bullet as string,
+    headingChars as string,
+    onLoss as string,
+    extension as func(doctree.Node) as string
+};
+
+# rwHasExtension reports whether an extension node sits in the tree.
+func rwHasExtension(n as doctree.Node) as bool {
+    if (doctree.extensionName($n) != "") {
+        return true;
+    }
+    for (def c in $n.children) {
+        if (rwHasExtension($c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+func rwCheckOptions(o as WriteOptions) {
+    if ($o.width < 0) {
+        rstWriteFail("width must not be negative, got {$o.width}");
+    }
+    if (not lists.contains(["", "-", "*", "+"], $o.bullet)) {
+        rstWriteFail("bullet must be -, * or +, got \"" + $o.bullet + "\"");
+    }
+    if ($o.headingChars == "") {
+        return;
+    }
+    def cs as list of string init strings.chars($o.headingChars);
+    if (len($cs) != 7 or len(lists.unique($cs)) != 7) {
+        rstWriteFail("headingChars must be seven different characters, got \"" + $o.headingChars +
+            "\"");
+    }
+    for (def c in $cs) {
+        if (not strings.contains(ADORNMENT, $c)) {
+            rstWriteFail("headingChars must be punctuation, got \"" + $c + "\"");
+        }
+    }
+}
+
+func rstWriteFail(msg as string) {
+    throw Error{kind: "doctree", message: "rst.write: " + $msg};
+}
+
+/**
+ * Write a document tree (or a single block) as reStructuredText that `parse`
+ * reads back as the same tree. What reST cannot express (`WRITE_CAPS`, and
+ * shapes the table cannot say: inline markup holds plain text only, section
+ * titles stand at the top level, ...) is refused, or left out with `onLoss`
+ * "drop". Under "refuse" the output is read back before it is returned and
+ * must hold the whole tree; what the reader adds of its own (a section's
+ * `id`, the title class and metadata of a lone title, a table's
+ * `headerRows`) is allowed (`doctree.difference`). A tree `parse` built
+ * writes back as the tree itself.
+ * @param tree {doctree.Node} the document (or block) to write
+ * @param opts {WriteOptions} the options
+ * @return {string} the reST, ending in a newline (empty for an empty
+ *   document)
+ * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
+ *   construct reST cannot write, naming its JSON Pointer in the tree's normal
+ *   form, or output that reads back differently
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000
+ * @example
+ * def o as rst.WriteOptions;
+ * io.printf("%s", rst.write(markdown.parse("Some *text*.\n"), $o));
+ * # Some *text*.
+ */
+export func write(tree as doctree.Node, opts as WriteOptions) as string {
+    rwCheckOptions($opts);
+    def caps as doctree.Caps init WRITE_CAPS;
+    if ($opts.extension != null) {
+        $caps.extensions = "whole";
+    }
+    def t as doctree.Node init doctree.fitTo($tree, $caps, $opts.onLoss, "rst.write");
+    def ctx as RwCtx;
+    $ctx.refuse = $opts.onLoss != "drop";
+    $ctx.where = "rst.write";
+    $ctx.width = $opts.width;
+    $ctx.bullet = $opts.bullet;
+    $ctx.chars = $opts.headingChars;
+    if ($ctx.chars == "") {
+        $ctx.chars = RW_CHARS;
+    }
+    $ctx.hook = $opts.extension;
+    def out as string init "";
+    if ($t.kind == "document") {
+        def kids as list of doctree.Node init $t.children;
+        $ctx.subtitle = len($kids) > 1 and $kids[0].kind == "heading" and
+            $kids[1].kind == "paragraph" and attrOf($kids[1], "class") == "subtitle";
+        $out = rwBlocks($kids, $ctx, "/root", $opts.width, true);
+    } else {
+        $out = rwBlock($t, $ctx, "/root", $opts.width, true);
+    }
+    if ($out != "") {
+        $out = $out + "\n";
+    }
+    if (not $ctx.refuse or ($opts.extension != null and rwHasExtension($t))) {
+        return $out;
+    }
+    def want as doctree.Node init $t;
+    if ($t.kind != "document") {
+        def root as doctree.Node;
+        $root.kind = "document";
+        $root.children = [$t];
+        $want = $root;
+    }
+    def d as string init doctree.difference($want, doctree.normalize(parse($out)));
+    if ($d != "") {
+        rstWriteFail($d + ": does not read back as written (onLoss \"refuse\")");
+    }
+    return $out;
+}
+
+# attrOf is a node's attribute `name`, or "".
+func attrOf(n as doctree.Node, name as string) as string {
+    if (maps.has($n.attrs, $name)) {
+        return $n.attrs[$name];
+    }
+    return "";
+}

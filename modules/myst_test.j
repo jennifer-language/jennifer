@@ -894,3 +894,718 @@ func testFrontMatterProblems() {
     testing.assertEqual(parse($src).meta.title, "");
     testing.assertThrowsArgs("strictParse", [$src], "myst");
 }
+
+# --- writing MyST (M31.5) ---
+
+# A Node literal names every field (the overlay runs as a module that does
+# not ship with Jennifer): the metadata of a node that has none.
+def const TW_META as doctree.Meta init doctree.Meta{
+    title: "",
+    subtitle: "",
+    authors: [],
+    date: "",
+    lang: "",
+    keywords: [],
+    extra: {}
+};
+use fs;
+
+# Sources whose trees the writer must write back as themselves: the normal
+# form corpus above and the directives and roles `parse` reads.
+def const TW_SAMPLES as list of string init [
+    "---\ntitle: T\n---\n# Title\n\nSome *emphasis* and \{abbr\}`HTML (HyperText)`.\n",
+    "```\{note\}\nAn admonition.\n```\n\n```\{code-block\} python\nx = 1\n```\n",
+    "(target)=\n## Section\n\nSee \{ref\}`target` and \{math\}`x^2`.\n",
+    "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
+    "```\{figure\} img.png\n:alt: An image\n:width: 10px\n:figclass: wide\n\nThe caption.\n\nA legend.\n```\n\n```\{topic\} T\nBody.\n```\n\n```\{sidebar\} S\nSide.\n```\n",
+    "```\{admonition\} My title\n:class: extra\n\nBody *x*.\n```\n\n```\{container\} a b\nIn.\n```\n\n```\{rubric\} R\n```\n",
+    "H\{sub\}`2`O and x\{sup\}`2` \{kbd\}`Ctrl` \{guilabel\}`OK` and $x+1$\n\n$$\na = b\n$$\n\n% comment\n\n+++\n\nText 100% and \\$5.\n",
+    "(para)=\nA paragraph [^1].\n\n[^1]: Note.\n\n> [!TIP] Tip title\n> body\n\n```\{epigraph\}\nQuote.\n```\n\n```\{seealso\}\nOther.\n```\n",
+    "```\{contents\} Contents\n:depth: 2\n```\n\n# A\n\n## B\n\nSee \{ref\}`b-text <para2>`.\n\n(para2)=\nx\n"
+];
+
+func twTree(src as string) as doctree.Node {
+    return doctree.normalize(parse($src));
+}
+
+func twDefault() as WriteOptions {
+    def o as WriteOptions;
+    return $o;
+}
+
+func twBack(t as doctree.Node, o as WriteOptions) as doctree.Node {
+    return twTree(write($t, $o));
+}
+
+func twNode(kind as string, kids as list of doctree.Node) as doctree.Node {
+    return doctree.Node{
+        kind: $kind,
+        children: $kids,
+        level: 0,
+        text: "",
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        attrs: {},
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+}
+
+func twTextNode(s as string) as doctree.Node {
+    return doctree.Node{
+        kind: "text",
+        text: $s,
+        level: 0,
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        attrs: {},
+        children: [],
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+}
+
+func twRefusal(t as doctree.Node) as string {
+    try {
+        write($t, twDefault());
+    } catch (e) {
+        testing.assertEqual($e.kind, "doctree");
+        return $e.message;
+    }
+    return "";
+}
+
+# Every sample reads back as itself, with the options set either way.
+func testWriteRoundTripsSamples() {
+    def alt as WriteOptions init twDefault();
+    $alt.width = 12;
+    $alt.bullet = "+";
+    $alt.emphasis = "_";
+    $alt.strong = "__";
+    $alt.headingStyle = "setext";
+    for (def src in TW_SAMPLES) {
+        def t as doctree.Node init twTree($src);
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+        testing.assertTrue(twBack($t, $alt) == $t);
+    }
+}
+
+# A Markdown page reads back as itself through MyST too: `$`, `%` and the
+# other MyST markup in its text are escaped (run from the repository root;
+# skipped elsewhere).
+func testWriteRoundTripsDocs() {
+    for (def f in ["docs/modules/myst.md", "docs/modules/doctree.md"]) {
+        if (not fs.exists($f)) {
+            return;
+        }
+        def t as doctree.Node init doctree.normalize(markdown.parse(fs.readString($f)));
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+    }
+}
+
+# Text that MyST markup could take reads back as text: dollars, a comment or
+# block break at a line's start, a colon fence, a role's braces.
+func testWriteEscapesMystText() {
+    for (def s in [
+        "$x$",
+        "% not a comment",
+        "+++",
+        ":::\{note\}",
+        "\{x\} y",
+        "(t)= not",
+        "a $$b$$"
+    ]) {
+        def t as doctree.Node init doctree.normalize(twNode(
+            "document",
+            [twNode("paragraph", [twTextNode("q " + $s)])]));
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+        def at as doctree.Node init doctree.normalize(twNode(
+            "document",
+            [twNode("paragraph", [twTextNode($s)])]));
+        if (not strings.startsWith($s, "(")) {
+            testing.assertTrue(twBack($at, twDefault()) == $at);
+        }
+    }
+    testing.assertEqual(
+        write(twNode("document", [twNode("paragraph", [twTextNode("% x $y$")])]), twDefault()),
+        "&#37; x \\$y\\$\n");
+}
+
+# What MyST cannot express is refused, naming the node.
+func testWriteRefusals() {
+    def lb as doctree.Node init twNode("line_block", [twNode("line", [twTextNode("x")])]);
+    testing.assertEqual(
+        twRefusal(twNode("document", [$lb])),
+        "myst.write: /root/children/0: myst has no line_block (onLoss \"refuse\")");
+    def para as doctree.Node init twNode("paragraph", [twTextNode("x")]);
+    def cases as map of string to doctree.Node init {
+        "a code span after \{name\} as a role": twNode(
+            "document",
+            [
+                twNode(
+                    "paragraph",
+                    [
+                        twTextNode("a \{x\}"),
+                        doctree.Node{
+                            kind: "codespan",
+                            text: "y",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            url: "",
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "as a target": twNode("document", [twNode("paragraph", [twTextNode("(x)= y")])]),
+        "a MyST label cannot be this id": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "paragraph",
+                    attrs: {"id": "1 x"},
+                    children: [twTextNode("x")],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "this admonition's kind and title": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "admonition",
+                    lang: "custom",
+                    title: "Other",
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    ordered: false,
+                    url: "",
+                    align: "",
+                    attrs: {},
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a myst admonition needs content": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "admonition",
+                    lang: "danger",
+                    level: 0,
+                    text: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a topic directive needs a one-line title": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "topic",
+                    title: "a\nb",
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    align: "",
+                    attrs: {},
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a rubric directive holds one line": twNode(
+            "document",
+            [
+                twNode(
+                    "rubric",
+                    [
+                        doctree.Node{
+                            kind: "emphasis",
+                            children: [twTextNode("x")],
+                            level: 0,
+                            text: "",
+                            lang: "",
+                            ordered: false,
+                            url: "",
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "a container's class reads back changed": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "container",
+                    attrs: {"class": "A_b"},
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "epigraph, highlights or pull-quote": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "quote",
+                    attrs: {"class": "fancy"},
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a figure directive opens with its image": twNode(
+            "document",
+            [twNode("figure", [twNode("caption", [twTextNode("c")])])]),
+        "a code-block directive cannot hold": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "code",
+                    lang: "py",
+                    text: ":x: y",
+                    level: 0,
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a math directive cannot hold": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "math",
+                    text: "a\n\nb",
+                    level: 0,
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "info opens with \{": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "code",
+                    lang: "\{x\}",
+                    text: "y",
+                    attrs: {"info": "\{x\}"},
+                    level: 0,
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "myst writes a span of class guilabel": twNode(
+            "document",
+            [
+                twNode(
+                    "paragraph",
+                    [
+                        doctree.Node{
+                            kind: "span",
+                            attrs: {"class": "other"},
+                            children: [twTextNode("x")],
+                            level: 0,
+                            text: "",
+                            lang: "",
+                            ordered: false,
+                            url: "",
+                            title: "",
+                            align: "",
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "an abbreviation holds plain text only": twNode(
+            "document",
+            [twNode("paragraph", [twNode("abbr", [twNode("emphasis", [twTextNode("x")])])])]),
+        "a contents directive needs a one-line title": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "toc",
+                    title: "a\nb",
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    align: "",
+                    attrs: {},
+                    children: [],
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a directive's class reads back changed": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "rubric",
+                    attrs: {"class": "A_b"},
+                    children: [twTextNode("r")],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "this directive cannot carry the attribute": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "topic",
+                    title: "T",
+                    attrs: {"class": "plain"},
+                    children: [$para],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "a figure directive cannot carry the attribute": twNode(
+            "document",
+            [
+                doctree.Node{
+                    kind: "figure",
+                    attrs: {"class": "A_b"},
+                    children: [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ],
+                    level: 0,
+                    text: "",
+                    lang: "",
+                    ordered: false,
+                    url: "",
+                    title: "",
+                    align: "",
+                    line: 0,
+                    col: 0,
+                    meta: TW_META
+                }
+            ]),
+        "an image, a caption and a legend": twNode(
+            "document",
+            [
+                twNode(
+                    "figure",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        },
+                        $para
+                    ])
+            ]),
+        "a figure's alt text is one trimmed line": twNode(
+            "document",
+            [
+                twNode(
+                    "figure",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: " a",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "a figure's image carries width and height only": twNode(
+            "document",
+            [
+                twNode(
+                    "figure",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            attrs: {"k": "v"},
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "a figure's image needs a URL without spaces": twNode(
+            "document",
+            [
+                twNode(
+                    "figure",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            title: "t",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ]),
+        "a figure's legend follows its caption": twNode(
+            "document",
+            [
+                twNode(
+                    "figure",
+                    [
+                        doctree.Node{
+                            kind: "image",
+                            url: "u",
+                            text: "u",
+                            level: 0,
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            children: [],
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        },
+                        twNode("legend", [$para])
+                    ])
+            ]),
+        "a role cannot hold this text": twNode(
+            "document",
+            [twNode("paragraph", [twNode("subscript", [twTextNode("a\nb")])])]),
+        "a role holds plain text only": twNode(
+            "document",
+            [twNode("paragraph", [twNode("subscript", [twNode("emphasis", [twTextNode("a")])])])]),
+        "a reference shows plain text only": twNode(
+            "document",
+            [
+                twNode(
+                    "paragraph",
+                    [
+                        doctree.Node{
+                            kind: "ref",
+                            url: "#x",
+                            children: [twTextNode(" x")],
+                            level: 0,
+                            text: "",
+                            lang: "",
+                            ordered: false,
+                            title: "",
+                            align: "",
+                            attrs: {},
+                            line: 0,
+                            col: 0,
+                            meta: TW_META
+                        }
+                    ])
+            ])
+    };
+    for (def want in $cases) {
+        def got as string init twRefusal(doctree.normalize($cases[$want]));
+        if (not strings.contains($got, $want)) {
+            testing.assertEqual($got, $want);
+        }
+    }
+}
+
+# Under "drop" what MyST lacks is left out; extensions (M31.9) are refused,
+# dropped, or written by the caller's hook.
+func twHook(n as doctree.Node) as string {
+    return "<aside>" + doctree.text($n) + "</aside>";
+}
+
+func testWriteDropAndExtensions() {
+    def box as doctree.Node init doctree.Node{
+        kind: "container",
+        attrs: {"class": "x-acme-callout"},
+        children: [twNode("paragraph", [twTextNode("Hi")])],
+        level: 0,
+        text: "",
+        lang: "",
+        ordered: false,
+        url: "",
+        title: "",
+        align: "",
+        line: 0,
+        col: 0,
+        meta: TW_META
+    };
+    def t as doctree.Node init twNode(
+        "document",
+        [
+            $box,
+            twNode("line_block", [twNode("line", [twTextNode("l")])]),
+            twNode("paragraph", [twTextNode("a")])
+        ]);
+    testing.assertEqual(
+        twRefusal($t),
+        "myst.write: /root/children/0: myst has no extension container (onLoss \"refuse\"; 1 more)");
+    def o as WriteOptions init twDefault();
+    $o.onLoss = "drop";
+    testing.assertEqual(write($t, $o), "a\n");
+    def h as WriteOptions init twDefault();
+    $h.extension = twHook;
+    $h.onLoss = "drop";
+    testing.assertEqual(write($t, $h), "<aside>Hi</aside>\n\na\n");
+}
+
+# The table lists what the writer writes: each kind it lists occurs in a
+# sample that reads back as itself.
+func testWriteCapsMatchWriter() {
+    def seen as map of string to bool init {};
+    for (def src in TW_SAMPLES) {
+        $seen = twKinds(twTree($src), $seen);
+    }
+    $seen = twKinds(
+        twTree("Term\n: Def\n\n<div>x</div>\n\n<!-- pagebreak -->\n\n***\n\n**st** [l](u) ~~s~~ ==h== `c` ![i](p.png) <b>x</b> a  \nb\n"),
+        $seen);
+    def missing as list of string init [];
+    for (def kind in WRITE_CAPS.kinds) {
+        if (not maps.has($seen, $kind)) {
+            $missing[] = $kind;
+        }
+    }
+    testing.assertEqual($missing, []);
+}
+
+func twKinds(n as doctree.Node, into as map of string to bool) as map of string to bool {
+    $into[$n.kind] = true;
+    for (def c in $n.children) {
+        $into = twKinds($c, $into);
+    }
+    return $into;
+}

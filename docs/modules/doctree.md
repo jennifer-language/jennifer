@@ -37,6 +37,15 @@ Rendering:
 | `doctree.gray(level)` / `doctree.rgb(r, g, b)` / `doctree.noFill()` | `Fill` | A background colour (or none) for headings, table headers, code and quotes. |
 | `doctree.headingStyle(fill)` | `HeadingStyle` | One heading level's style, for `PdfOptions.headingStyles`. |
 | `doctree.pageBreak()` | `Node` | A page-break node; `renderPdf` starts the next content on a fresh page, HTML and ANSI ignore it. |
+| `doctree.renderText(doc, opts)` | `string` | Plain text with a `TextOptions` ([Plain text](#plain-text)). Refuses what plain text cannot show unless `onLoss` is `"drop"`. |
+
+Writing other markup (see [Writing Markdown, reST and MyST](#writing-markdown-rest-and-myst)):
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| [`markdown.write(tree, opts)`](markdown.md) | `string` | CommonMark that `markdown.parseWith` reads back as the tree. |
+| [`rst.write(tree, opts)`](rst.md) | `string` | reStructuredText that `rst.parse` reads back as the tree. |
+| [`myst.write(tree, opts)`](myst.md) | `string` | MyST that `myst.parse` reads back as the tree. |
 
 Reading (walked like [`xml`](../libraries/xml.md) / [`html`](html.md)):
 
@@ -63,7 +72,10 @@ Checking what a target writes (see [Capabilities and losses](#capabilities-and-l
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `doctree.losses(tree, caps)` | `list of Loss` | What `tree` has that the target of `caps` lacks (`HTML_CAPS`, `ANSI_CAPS`, `PDF_CAPS`, a writer's own), before anything is written. |
+| `doctree.losses(tree, caps)` | `list of Loss` | What `tree` has that the target of `caps` lacks (`HTML_CAPS`, `ANSI_CAPS`, `PDF_CAPS`, `TEXT_CAPS`, a writer's own), before anything is written. |
+| `doctree.fitTo(tree, caps, onLoss, where)` | `Node` | The tree a writer writes: `"refuse"` (or `""`) throws on the first loss, `"drop"` takes out what `caps` lacks; normal form either way. |
+| `doctree.difference(want, got)` | `string` | The JSON Pointer of the first member of `want` that `got` lacks or holds differently, `""` for none; what a reader adds is not a difference. |
+| `doctree.extensionName(node)` | `string` | The `x-<owner>-<name>` class of an extension `container` or `span`, else `""` ([Extensions](#extensions)). |
 
 Saving and loading (see [The JSON form](#the-json-form)):
 
@@ -71,6 +83,12 @@ Saving and loading (see [The JSON form](#the-json-form)):
 | ---- | ------- | ----- |
 | `doctree.toJson(doc)` | `json.Value` | The tree as JSON (`json.encode` gives one line of text). Refuses a tree `fromJson` would refuse. |
 | `doctree.fromJson(v as json.Value)` | `Node` | The tree back, checked strictly. Decode text with `json.decode` first. |
+
+Reading HTML (see [Reading HTML](#reading-html)):
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `doctree.fromHtml(node as html.Node, opts as HtmlReadOptions)` | `Node` | A document in normal form from an `html.parse` tree or one of its elements. `HtmlReadOptions{strict}`. |
 
 ## The `Node`
 
@@ -171,6 +189,31 @@ row (spans counted) and pad a shorter row with empty cells. The values these
 attributes take are listed under [The JSON form](#the-json-form); a renderer
 reads a malformed one as absent (a span as 1, `start` as 1) and a span past
 1000 as 1000.
+
+### Extensions
+
+A construct outside the kind list (a callout, a slide note, a form field) is
+a `container` (a block) or a `span` (inline) whose `class` holds
+`x-<owner>-<name>`, its data in `data-*` attributes. The kinds stay closed:
+an unknown kind is still refused.
+
+| Part | Rule |
+| ---- | ---- |
+| class | `x-`, the owner (the deck or tool defining it), `-`, the name: lowercase letters and digits, the name may hold more hyphens (`x-acme-callout`, `x-slides-speaker-note`); other classes may sit beside it |
+| data | `data-*` attributes, which HTML writes as they are; any other attribute is lost to HTML like on any node |
+| JSON | written and read like any `container` or `span` |
+| renderers | write it as the container or span it is, class and data with it (`Caps.extensions` `"kind"`) |
+| text writers | refuse it (`markdown.write: /root/children/0: markdown has no extension container`) unless `onLoss` is `"drop"` (left out with its content) or the options' `extension` hook writes it (`Caps.extensions` `"whole"`; the output is then not read back) |
+
+```jennifer
+def callout as doctree.Node init doctree.Node{
+    kind: "container",
+    attrs: {"class": "x-acme-callout", "data-tone": "warm"},
+    children: [$para]
+};
+io.printf("%s\n", doctree.render("html", $callout));
+# <div class="x-acme-callout" data-tone="warm"><p>Built by hand.</p></div>
+```
 
 ### Source positions
 
@@ -284,6 +327,41 @@ its JSON form, compare equal with `==`; the same content read from different
 text compares equal once both are normalized. A hand-built or transformed
 tree may not be normal: normalize both sides before comparing. All three walks refuse a tree deeper than 200 nodes (kind
 `"limit"`).
+
+### Reading HTML
+
+`doctree.fromHtml(html.parse(src), doctree.HtmlReadOptions{})` reads a page as
+a document in normal form. What `renderHtml` writes reads back as the node it
+came from, so rendering the result writes the same HTML (an escaped
+`html_block` is the exception: it is text between blocks and reads back as a
+paragraph).
+
+| HTML | Kind |
+| ---- | ---- |
+| `h1`-`h6`, `p`, `p.rubric` | `heading`, `paragraph`, `rubric` |
+| `ul` / `menu`, `ol` (`start`, `type`), `li` (a leading checkbox: a task item) | `list`, `item` |
+| `dl`, `dt`, `dd` | `definition_list`, `def_term`, `def_desc` |
+| `table` (`caption`, `thead` / `tbody` / `tfoot`), `tr`, `td` / `th` (`align`, `colspan`, `rowspan`) | `table` (`headerRows`: the `thead` rows, or the leading rows of `th` alone), `row`, `cell` |
+| `blockquote`, `pre` (`code.language-*`), `hr` | `quote`, `code`, `thematic_break` |
+| `figure`, `figcaption` | `figure`, `caption` (its first `p` or its inline content), `legend` |
+| `em` / `i`, `strong` / `b`, `s` / `del` / `strike`, `mark`, `sub`, `sup`, `u`, `code`, `cite`, `abbr`, `br` | the inline kinds |
+| `a` (href through `html.safeUrl`; none: a `span`), `img` (src through `safeUrl`) | `link`, `image` |
+| `div.math`, `span.math`, `nav.toc`, `aside.footnote` / `.citation`, `a.footnote-reference` / `.citation-reference`, `div.admonition`, `aside.topic`, `div.line-block` | `math`, `math_inline`, `toc`, `footnote` / `citation`, `footnote_ref` / `citation_ref`, `admonition`, `topic`, `line_block` |
+| `div`, `section`, `article`, `main`, `header`, `footer`, `address`, `aside`, `nav`; `span` | `container`; `span` (class kept, so an [extension](#extensions) survives) |
+| `script`, `style`, `template`, `iframe`, `object`, `embed`, `svg`, `video`, `audio`, `canvas`, form controls, `head` | left out with their content |
+| `html`, `body`, `form`, any other element | unwrapped (content kept); any other element is refused under `strict` |
+
+Each node keeps the attributes the HTML renderer writes (`id`, `class`,
+`lang`, `title`, `data-*`, `aria-*`, ...). A standalone page's `<html lang>`,
+`<title>` and `author` / `description` / `dcterms.date` / `keywords` `<meta>`
+elements become `meta`. `fromHtml` lives in doctree, not `html`, because
+doctree's renderer is built on `html`.
+
+| Error | Kind |
+| ----- | ---- |
+| with `strict`: an unknown element, one outside its parent, a block in inline content | `"doctree"` |
+| an `ol` `start` that is not a number, a `type` other than 1 / a / A / i / I, a `colspan` / `rowspan` that is not a number, a `colspan` of 0 | `"doctree"` |
+| HTML deeper than 200 levels, of more than 500,000 nodes or 4 MiB of text; a span over 1000; a `start` of more than 9 digits | `"limit"` |
 
 ### Limits
 
@@ -599,6 +677,54 @@ arguments for a program with a mutable top-level variable. `renderPdf` and
 metadata fields are PDF text strings, written as UTF-16 when not ASCII, so they
 keep every script whatever font the page uses.
 
+## Plain text
+
+`renderText(doc, opts)` writes a tree for people to read: blocks separated by
+a blank line, headings over a line of `=` (level 1), `-`, `~`, `^`, `"` or
+`'`, list markers and task boxes, nested content indented under its marker,
+quotes and admonitions after `> `, code and maths indented four columns,
+tables as ` | `-separated columns, a link's URL in angle brackets after it.
+`TEXT_CAPS` lists what it shows; anything else is refused unless `onLoss` is
+`"drop"`. There is no reader for the result.
+
+| `TextOptions` field | Default | Meaning |
+| ------------------- | ------- | ------- |
+| `width` | 0 | wrap paragraphs, items, notes and quotes at spaces to this many columns; 0 does not wrap |
+| `bullet` | `"-"` | an unordered list's bullet: `-`, `*`, `+` or `•` |
+| `headingStyle` | `"underline"` | `"plain"` writes the heading text alone (its level is lost) |
+| `onLoss` | `"refuse"` | `"drop"` leaves out what plain text cannot show |
+
+```jennifer
+def o as doctree.TextOptions;
+$o.width = 72;
+$o.onLoss = "drop";
+io.printf("%s", doctree.renderText(markdown.parse("# Hi\n\nSome *text*.\n"), $o));
+# Hi
+# ==
+#
+# Some text.
+```
+
+## Writing Markdown, reST and MyST
+
+`markdown.write`, `rst.write` and `myst.write` turn a tree back into source
+that their module's reader reads as the same tree: a tree a reader built
+writes back as itself (`normalize(parse(write(t))) == normalize(t)`). Each has
+a `WriteOptions` (line width, bullet, the delimiters or heading characters,
+`onLoss`, an `extension` hook) and a `WRITE_CAPS` table.
+
+| Step | What happens |
+| ---- | ------------ |
+| fit | `fitTo` with the writer's table: under `onLoss` `"refuse"` (the default) a loss is a `"doctree"` error naming the first, under `"drop"` it is left out |
+| write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup holding markup, a section title below the top level) is refused naming the node, or left out under `"drop"` |
+| check | under `"refuse"` the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/level: does not read back as written`) |
+
+Pointers name nodes of the tree's normal form. A reader may add what it
+derives (a heading's `id` in reST, a code block's `info` in Markdown, the
+metadata a lone reST title becomes); that is not a loss. Conversions between
+formats often need `"drop"`: Markdown has no line block, reST no
+strikethrough or nested inline markup.
+
 ## Capabilities and losses
 
 Every target drops something: HTML has no page break, a terminal no picture,
@@ -621,9 +747,10 @@ for (def l in doctree.losses($doc, doctree.PDF_CAPS)) {
 | ----- | -------- | ------------- |
 | `HTML_CAPS` | `renderHtml`, `render("html")`, `render("xhtml")` | `page_break`; an attribute off the allow-list (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`, `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`, `aria-*`, any case); every attribute of `document`, `text`, `line_break`, `html_inline`, `html_block`, `strong` to `superscript` and `underline`; a document's `meta/extra`, and all of its `meta` in a fragment (written only by `standalone`) |
 | `ANSI_CAPS` | `render("ansi")` | `html_block` and `page_break` with their content; the node, not its content, of `figure`, `legend`, `topic`, `container`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `ref`; a heading's level, a code block's language, a link's or image's title, a note reference's URL, a note's `backref`, a document's `meta`; every attribute but those below |
+| `TEXT_CAPS` | `renderText` | `html_block`, `page_break` and extensions with their content; the node, not its content, of the styled runs, `codespan`, `math_inline`, `html_inline`, `link`, `abbr`, `ref`, `caption`, `rubric`, `topic`, `figure`, `legend`, `container`; a heading's level with `headingStyle` `"plain"`, a code block's language, a link's or image's title, a document's `meta`; every attribute but those below |
 | `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link`, `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `underline`, `ref`; any inline node inside an inline run, a heading, a table cell, a caption or a rubric (a definition term keeps line breaks, images and note references); a code block's language, a link's URL, an image's title, a note reference's URL, a note's `backref`, a document's `meta/date`, `meta/lang` and `meta/extra`; every attribute but those below |
 
-The ANSI and PDF renderers write only these attributes: a list's `start` and
+The ANSI, PDF and text renderers write only these attributes: a list's `start` and
 `enumtype`, a task item's `task` and `checked`, a table's `headerRows`, a
 cell's `colspan` and `rowspan`, a footnote's or citation's `label`, a `toc`'s
 `depth`. A `ref`'s `url` counts as written everywhere: it picks the text
@@ -637,6 +764,7 @@ that is that image alone.
 | ------ | ----- | ------- |
 | `Caps` | `name` | the target, for messages (`"html"`, `"ansi"`, `"pdf"`) |
 | | `kinds` | `map of string to KindCaps`: each kind the target writes or unwraps; a kind not in it is dropped with its content |
+| | `extensions` | what the target makes of an [extension](#extensions): `""` a loss, dropped with its content (the text writers); `"kind"` written as the container or span it is (the renderers); `"whole"` written whole by a hook, nothing under it checked |
 | `KindCaps` | `fields` | the `Node` fields written when set: `level`, `text`, `lang`, `ordered`, `url`, `title`, `align`, and a document's `meta/title`, `meta/subtitle`, `meta/authors`, `meta/date`, `meta/lang`, `meta/keywords`, `meta/extra` (never `line` and `col`, which are not content) |
 | | `attrs` | attribute names written, matched exactly |
 | | `attrPattern` | a regular expression; a matching attribute name is written too (`""` for none) |
@@ -644,7 +772,7 @@ that is that image alone.
 | | `unwrapped` | the content is written, the node is not: its kind is a loss |
 | `Loss` | `pointer` | the node's JSON Pointer, as `toJson` writes it (`/root/children/3`) |
 | | `kind` | the node's kind |
-| | `what` | `"kind"` (the node), a field name, or `"attrs/"` and the attribute name (JSON Pointer escaped); `pointer + "/" + what` is the member in the JSON form |
+| | `what` | `"kind"` (the node), `"extension"` (an extension node, with its content), a field name, or `"attrs/"` and the attribute name (JSON Pointer escaped); `pointer + "/" + what` is the member in the JSON form |
 
 A field counts when it is not its zero value; an `align` of `"none"` and a
 fenced block's `info` equal to its `lang` hold nothing more and are not losses.
@@ -665,7 +793,8 @@ the losses of its table:
 | anything else | a `"doctree"` error |
 
 `render` always drops. For ANSI, check `losses($doc, doctree.ANSI_CAPS)` first.
-A writer in a deck publishes its own `Caps` the same way.
+A writer in a deck publishes its own `Caps` the same way and starts from
+`fitTo`. The text writers' `onLoss` defaults to `"refuse"`.
 
 Some losses depend on two members together and are not reported: an
 admonition with a `title` shows it in place of its kind on ANSI and PDF; on

@@ -1695,3 +1695,170 @@ export func tablePretty(md as string) as string {
     }
     return strings.join($out, "\n");
 }
+
+# --- writing a tree as Markdown (M31.5) -------------------------------
+
+include "./markdown_write.inc.j";
+
+# mwKc is what a writer expresses of one kind: `fields`, `attrs`, and the
+# attributes whose names match `pattern` ("" for none).
+func mwKc(
+    fields as list of string,
+    attrs as list of string,
+    pattern as string) as doctree.KindCaps {
+    return doctree.KindCaps{
+        fields: $fields,
+        attrs: $attrs,
+        attrPattern: $pattern,
+        inner: [],
+        unwrapped: false
+    };
+}
+
+/**
+ * What `write` expresses: CommonMark with the extensions `parse` reads. A
+ * heading, link or image writes any attribute (as an attribute list), a code
+ * block its language and `info`, a list its `start`, a task item its flags,
+ * a footnote and its references the label and ids `parse` gives them, a
+ * document's metadata as YAML front matter (read back with
+ * `ParseOptions.frontMatter`), maths as `$` / `$$` (read back with
+ * `ParseOptions.math`). There is no line block, citation, figure, topic,
+ * rubric, container, contents list, span, citation, abbreviation,
+ * underline or cross-reference, no table title or header-row count, and no
+ * attribute on any other node.
+ */
+export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
+    name: "markdown",
+    extensions: "",
+    kinds: {
+        "document": mwKc(
+            [
+                "meta/title",
+                "meta/subtitle",
+                "meta/authors",
+                "meta/date",
+                "meta/lang",
+                "meta/keywords",
+                "meta/extra"
+            ],
+            [],
+            ""),
+        "heading": mwKc(["level"], [], MW_ATTR_NAME),
+        "paragraph": mwKc([], [], ""),
+        "code": mwKc(["text", "lang"], ["info"], ""),
+        "list": mwKc(["ordered"], ["start"], ""),
+        "item": mwKc([], ["task", "checked"], ""),
+        "definition_list": mwKc([], [], ""),
+        "def_term": mwKc([], [], ""),
+        "def_desc": mwKc([], [], ""),
+        "table": mwKc([], [], ""),
+        "row": mwKc([], [], ""),
+        "cell": mwKc(["align"], [], ""),
+        "quote": mwKc([], [], ""),
+        "admonition": mwKc(["lang", "title"], [], ""),
+        "thematic_break": mwKc([], [], ""),
+        "html_block": mwKc(["text"], [], ""),
+        "page_break": mwKc([], [], ""),
+        "footnote": mwKc([], ["label", "id", "backref"], ""),
+        "math": mwKc(["text"], [], ""),
+        "text": mwKc(["text"], [], ""),
+        "codespan": mwKc(["text"], [], ""),
+        "strong": mwKc([], [], ""),
+        "emphasis": mwKc([], [], ""),
+        "strikethrough": mwKc([], [], ""),
+        "highlight": mwKc([], [], ""),
+        "subscript": mwKc([], [], ""),
+        "superscript": mwKc([], [], ""),
+        "link": mwKc(["url", "title"], [], MW_ATTR_NAME),
+        "image": mwKc(["text", "url", "title"], [], MW_ATTR_NAME),
+        "line_break": mwKc([], [], ""),
+        "html_inline": mwKc(["text"], [], ""),
+        "footnote_ref": mwKc(["text", "url"], ["id"], ""),
+        "math_inline": mwKc(["text"], [], "")
+    }
+};
+
+/**
+ * Options for `write`. The zero value is the default.
+ * @field width {int} the line width paragraphs are wrapped to, at the spaces
+ *   of their text (0, the default: one line per paragraph); a word longer
+ *   than the line stays whole
+ * @field bullet {string} an unordered list's bullet: "-" (or "", the
+ *   default), "*" or "+"; a list right after another takes another bullet so
+ *   the two stay apart
+ * @field emphasis {string} the emphasis delimiter: "*" (or "", the default)
+ *   or "_"; the other is used where the preferred one cannot open or close
+ * @field strong {string} the strong delimiter: "**" (or "", the default) or
+ *   "__", with the same fallback
+ * @field headingStyle {string} "atx" (or "", the default): `#` to `######`;
+ *   "setext": levels 1 and 2 underlined with `===` / `---` (the rest ATX)
+ * @field onLoss {string} "refuse" (or "", the default): what Markdown cannot
+ *   express is a `"doctree"` error naming the node; "drop": it is left out
+ * @field extension {func(doctree.Node) as string} writes an extension node
+ *   (see `doctree.extensionName`), which is otherwise a loss: a block's
+ *   Markdown text or an inline's, used as it is. Output holding one is not
+ *   read back
+ */
+export def struct WriteOptions {
+    width as int,
+    bullet as string,
+    emphasis as string,
+    strong as string,
+    headingStyle as string,
+    onLoss as string,
+    extension as func(doctree.Node) as string
+};
+
+# mwReread reads written Markdown back for the check that ends a write.
+func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
+    try {
+        return parseWith($src, ParseOptions{math: $math, frontMatter: $meta});
+    } catch (e) {
+        if ($e.kind != "markdown") {
+            throw $e;
+        }
+        throw Error{
+            kind: "doctree",
+            message: "markdown.write: the output does not read back: " + $e.message
+        };
+    }
+}
+
+/**
+ * Write a document tree (or a single block) as Markdown that `parseWith`
+ * reads back as the same tree. What Markdown cannot express (`WRITE_CAPS`,
+ * and shapes the table cannot say, such as an emphasis no delimiter can
+ * open where it stands) is refused, or left out with `onLoss` "drop". Every
+ * character of text that markup could take is escaped. Under "refuse" the
+ * output is read back before it is returned (with `ParseOptions.math` when
+ * the tree has maths and `frontMatter` when it has metadata) and must hold
+ * the whole tree; what the reader adds of its own, such as a code block's
+ * `info`, is allowed (`doctree.difference`). A tree `parse` built writes
+ * back as the tree itself.
+ * @param tree {doctree.Node} the document (or block) to write
+ * @param opts {WriteOptions} the options
+ * @return {string} the Markdown, ending in a newline (empty for an empty
+ *   document)
+ * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
+ *   construct Markdown cannot write, naming its JSON Pointer in the tree's
+ *   normal form (`markdown.write: /root/children/2: markdown has no
+ *   line_block (onLoss "refuse")`), or output that reads back differently
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000
+ * @example
+ * def o as markdown.WriteOptions;
+ * io.printf("%s", markdown.write(rst.parse("Some *text*.\n"), $o));
+ * # Some *text*.
+ */
+export func write(tree as doctree.Node, opts as WriteOptions) as string {
+    def o as MwOpts init MwOpts{
+        width: $opts.width,
+        bullet: $opts.bullet,
+        emphasis: $opts.emphasis,
+        strong: $opts.strong,
+        headingStyle: $opts.headingStyle,
+        onLoss: $opts.onLoss,
+        hook: $opts.extension
+    };
+    return mwWrite($tree, WRITE_CAPS, $o, false, "markdown.write");
+}

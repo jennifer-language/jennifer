@@ -1,0 +1,1709 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+# SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+# pragma-jennifer-version: >=0.29.0
+#
+# markdown_write.inc.j - the Markdown and MyST writer (M31.5). Included
+# (textual splice) into markdown.j and into myst.j, which share it: MyST is
+# CommonMark plus directives and roles, and `MwCtx.myst` switches the second
+# half on. It declares no `use` of its own and relies on the includer's
+# imports (`strings`, `regex`, `convert`, `lists`, `maps`, the `doctree`
+# alias) and on one function of the includer, `mwReread(src, math, meta)`,
+# which reads the written text back for the check that ends every write.
+# Private to its includer; every name here starts with `mw` so the two
+# includers' own names never clash with it.
+#
+# The writer is strict. A construct the target cannot express is refused
+# (kind "doctree", naming the node's JSON Pointer in the tree's normal form)
+# unless onLoss is "drop", in which case it is left out. What the capability
+# table cannot say (an emphasis CommonMark's flanking rules cannot delimit, a
+# loose list item holding bare inline content, ...) is checked here, and the
+# output is read back and compared with the tree (`doctree.difference`), so
+# no write returns text that reads back as something else.
+# lint-disable-file: L201
+
+# The options of a write, whichever module's options struct they came from.
+def struct MwOpts {
+    width as int,
+    bullet as string,
+    emphasis as string,
+    strong as string,
+    headingStyle as string,
+    onLoss as string,
+    hook as func(doctree.Node) as string
+};
+
+# The state of a write: read-only, passed down by value. `heading`, `cell`
+# and `link` say where inline content is written.
+def struct MwCtx {
+    myst as bool,
+    math as bool,
+    refuse as bool,
+    where as string,
+    o as MwOpts,
+    heading as bool,
+    cell as bool,
+    link as bool
+};
+
+# The marker of a place where a paragraph may wrap: a single space between two
+# words of a text node. A real U+E000 in text is written as an entity, so the
+# marker never stands for itself.
+def const MW_BREAK as string init "\uE000";
+# A stand-in for a neighbouring character not yet known: punctuation, so the
+# flanking rules see a delimiter there, and none of the delimiter characters.
+def const MW_PUNCT as string init "§";
+# The admonition kinds GitHub's alert syntax writes.
+def const MW_ALERTS as list of string init ["note", "tip", "important", "warning", "caution"];
+# The attribute names an attribute list (`{key="value"}`) can carry.
+def const MW_ATTR_NAME as string init '^[^\s"={}#.][^\s"={}]*$';
+# The characters a paragraph line may not start with: each would open a block
+# (or, with `%`, a MyST comment) there, so it is written as an entity.
+def const MW_LINE_START as string init '^[#>+\-:|0-9%]';
+# The white space a paragraph line, a heading or a cell is trimmed of.
+def const MW_SPACE as string init '^[\t\n\x0b\f\r\x{85}\pZ]$';
+# The front-matter keys `frontMatterMeta` gives a meaning of its own.
+def const MW_META_KEYS as list of string init [
+    "title",
+    "subtitle",
+    "date",
+    "lang",
+    "language",
+    "author",
+    "authors",
+    "keywords"
+];
+
+# --- failing -------------------------------------------------------------
+
+# mwLose refuses a construct (kind "doctree", under onLoss "refuse"); under
+# "drop" it returns and the caller leaves the node out.
+func mwLose(ctx as MwCtx, at as string, msg as string) {
+    if ($ctx.refuse) {
+        throw Error{
+            kind: "doctree",
+            message: $ctx.where + ": " + $at + ": " + $msg + " (onLoss \"refuse\")"
+        };
+    }
+}
+
+func mwFail(where as string, msg as string) {
+    throw Error{kind: "doctree", message: $where + ": " + $msg};
+}
+
+# --- characters ------------------------------------------------------------
+
+func mwIsSpace(c as string) as bool {
+    return $c == "" or regex.matches(MW_SPACE, $c);
+}
+
+func mwIsPunct(c as string) as bool {
+    return regex.matches('^[\pP\pS]$', $c);
+}
+
+func mwIsAlnum(c as string) as bool {
+    return regex.matches('^[\pL\pN]$', $c);
+}
+
+func mwEntity(c as string) as string {
+    return "&#" + convert.toString(convert.toCodepoint($c)) + ";";
+}
+
+func mwFirst(s as string) as string {
+    if ($s == "") {
+        return "";
+    }
+    return $s[..1];
+}
+
+func mwLast(s as string) as string {
+    if ($s == "") {
+        return "";
+    }
+    return $s[len($s) - 1..];
+}
+
+# mwEdges writes the white space at either end of `s` as entities: a
+# paragraph line, a heading, a cell and an emphasis lose it otherwise.
+func mwEdges(s as string) as string {
+    if ($s == "" or not (mwIsSpace(mwFirst($s)) or mwIsSpace(mwLast($s)))) {
+        return $s;
+    }
+    def cs as list of string init strings.chars($s);
+    def a as int init 0;
+    while ($a < len($cs) and mwIsSpace($cs[$a])) {
+        $cs[$a] = mwEntity($cs[$a]);
+        $a = $a + 1;
+    }
+    def b as int init len($cs) - 1;
+    while ($b >= $a and mwIsSpace($cs[$b])) {
+        $cs[$b] = mwEntity($cs[$b]);
+        $b = $b - 1;
+    }
+    return strings.join($cs, "");
+}
+
+# mwFixLine makes one written line read as text where it stands: white space
+# at its ends and a first character that would open a block become entities.
+func mwFixLine(line as string, myst as bool) as string {
+    def s as string init mwEdges($line);
+    if ($s == "" or not regex.matches(MW_LINE_START, $s)) {
+        return $s;
+    }
+    if ($s[..1] == "%" and not $myst) {
+        return $s;
+    }
+    return mwEntity($s[..1]) + $s[1..];
+}
+
+# mwFixLines is mwFixLine for every line of `s`.
+func mwFixLines(s as string, myst as bool) as string {
+    def out as list of string init [];
+    for (def line in strings.split($s, "\n")) {
+        $out[] = mwFixLine($line, $myst);
+    }
+    return strings.join($out, "\n");
+}
+
+# mwUnbreak turns every wrap marker back into a space.
+func mwUnbreak(s as string) as string {
+    if (not strings.contains($s, MW_BREAK)) {
+        return $s;
+    }
+    return strings.replace($s, MW_BREAK, " ");
+}
+
+# mwWrap wraps the lines of a paragraph at its wrap markers to `width`
+# columns (0: no wrapping); the markers left become spaces.
+func mwWrap(s as string, width as int) as string {
+    if ($width <= 0 or not strings.contains($s, MW_BREAK)) {
+        return mwUnbreak($s);
+    }
+    def out as list of string init [];
+    for (def line in strings.split($s, "\n")) {
+        def words as list of string init strings.split($line, MW_BREAK);
+        def cur as string init $words[0];
+        for (def w in $words[1..]) {
+            if (len($cur) + 1 + len($w) > $width) {
+                $out[] = $cur;
+                $cur = $w;
+            } else {
+                $cur = $cur + " " + $w;
+            }
+        }
+        $out[] = $cur;
+    }
+    return strings.join($out, "\n");
+}
+
+# mwIndent puts `first` before the first line of `s` and `rest` before every
+# other line that is not empty (an empty line stays empty).
+func mwIndent(s as string, first as string, rest as string) as string {
+    def lines as list of string init strings.split($s, "\n");
+    def out as list of string init [];
+    for (def k in 0..len($lines)) {
+        if ($k == 0) {
+            if ($lines[0] == "") {
+                $out[] = strings.trimRight($first);
+            } else {
+                $out[] = $first + $lines[0];
+            }
+        } elseif ($lines[$k] == "") {
+            $out[] = "";
+        } else {
+            $out[] = $rest + $lines[$k];
+        }
+    }
+    return strings.join($out, "\n");
+}
+
+# mwQuoteLines prefixes every line with "> " (">" alone on an empty one).
+func mwQuoteLines(s as string) as string {
+    def out as list of string init [];
+    for (def line in strings.split($s, "\n")) {
+        if ($line == "") {
+            $out[] = ">";
+        } else {
+            $out[] = "> " + $line;
+        }
+    }
+    return strings.join($out, "\n");
+}
+
+# --- text ------------------------------------------------------------------
+
+# mwText writes text so it reads back as itself: every character inline
+# markup could take is escaped, a line end is an entity, and a single space
+# between two words is a wrap marker.
+func mwText(s as string, ctx as MwCtx) as string {
+    def cs as list of string init strings.chars($s);
+    def n as int init len($cs);
+    def out as list of string init [];
+    for (def k in 0..$n) {
+        def c as string init $cs[$k];
+        def before as string init "";
+        def after as string init "";
+        if ($k > 0) {
+            $before = $cs[$k - 1];
+        }
+        if ($k + 1 < $n) {
+            $after = $cs[$k + 1];
+        }
+        match ($c) {
+            when "\\", "`", "*", "[", "]", "<", "&", "~", "^" { $out[] = "\\" + $c; }
+            when "_" {
+                if (mwIsAlnum($before) and mwIsAlnum($after)) {
+                    $out[] = $c;
+                } else {
+                    $out[] = "\\_";
+                }
+            }
+            when "=" {
+                if ($before == "=" or $after == "=" or $k == 0 or $k == $n - 1) {
+                    $out[] = "\\=";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "!" {
+                if ($k == $n - 1) {
+                    $out[] = "\\!";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "$" {
+                if ($ctx.math or $ctx.myst) {
+                    $out[] = "\\$";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when '{' {
+                if ($ctx.heading) {
+                    $out[] = "&#123;";
+                } else {
+                    $out[] = '\{';
+                }
+            }
+            when '}' {
+                if ($ctx.heading) {
+                    $out[] = "&#125;";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "#" {
+                if ($ctx.heading) {
+                    $out[] = "\\#";
+                } else {
+                    $out[] = $c;
+                }
+            }
+            when "\n", "\r", "\uE000" { $out[] = mwEntity($c); }
+            when " " {
+                if ($k > 0 and $k + 1 < $n and not mwIsSpace($before) and not mwIsSpace($after)) {
+                    $out[] = MW_BREAK;
+                } else {
+                    $out[] = $c;
+                }
+            }
+            else { $out[] = $c; }
+        }
+    }
+    return strings.join($out, "");
+}
+
+# mwEscapeIn escapes the characters `set` names with a backslash, `&` too (an
+# entity would be decoded), and writes a line end as an entity: a link's
+# destination or title, a fence's info string.
+func mwEscapeIn(s as string, set as string) as string {
+    def out as list of string init [];
+    for (def c in strings.chars($s)) {
+        if ($c == "\\" or $c == "&" or strings.contains($set, $c)) {
+            $out[] = "\\" + $c;
+        } elseif ($c == "\n" or $c == "\r" or $c == MW_BREAK) {
+            $out[] = mwEntity($c);
+        } else {
+            $out[] = $c;
+        }
+    }
+    return strings.join($out, "");
+}
+
+# mwTicks is a run of backticks one longer than the longest in `s` (at least
+# `least`).
+func mwTicks(s as string, least as int) as string {
+    def most as int init 0;
+    for (def m in regex.findAll('`+', $s)) {
+        if (len($m.text) > $most) {
+            $most = len($m.text);
+        }
+    }
+    if ($most + 1 > $least) {
+        return strings.replicate("`", $most + 1);
+    }
+    return strings.replicate("`", $least);
+}
+
+# mwCodeSpan writes text as a code span, or "" when no code span holds it: a
+# line end turns into a space, and the empty span does not exist.
+func mwCodeSpan(s as string) as string {
+    if ($s == "" or regex.matches('[\n\r\x{E000}]', $s)) {
+        return "";
+    }
+    def fence as string init mwTicks($s, 1);
+    def pad as bool init strings.startsWith($s, "`") or strings.endsWith($s, "`") or
+        (strings.startsWith($s, " ") and strings.endsWith($s, " ") and strings.trim($s) != "");
+    if ($pad) {
+        return $fence + " " + $s + " " + $fence;
+    }
+    return $fence + $s + $fence;
+}
+
+# --- attributes ------------------------------------------------------------
+
+# mwAttrList writes attributes as an attribute list, `{key="value" ...}` in
+# key order, or returns "" with `ok` false when one cannot be written.
+def struct MwAttrs {
+    ok as bool,
+    text as string,
+    bad as string
+};
+
+func mwAttrList(attrs as map of string to string) as MwAttrs {
+    def parts as list of string init [];
+    for (def k in lists.sort(maps.keys($attrs))) {
+        def v as string init $attrs[$k];
+        if (not regex.matches(MW_ATTR_NAME, $k) or regex.matches('["{}\n\r$\x{E000}]', $v)) {
+            return MwAttrs{ok: false, text: "", bad: $k};
+        }
+        $parts[] = $k + "=\"" + $v + "\"";
+    }
+    return MwAttrs{ok: true, text: '{' + strings.join($parts, " ") + '}', bad: ""};
+}
+
+# --- inline content ----------------------------------------------------------
+
+# mwEdgeOf is the character the written form of `n` starts with, as far as
+# the flanking rules care: a node's own markup, or the first character of a
+# text.
+func mwEdgeOf(n as doctree.Node, ctx as MwCtx) as string {
+    match ($n.kind) {
+        when "text" { return mwFirst(mwText($n.text, $ctx)); }
+        when "link" { return "["; }
+        when "image" { return "!"; }
+        when "line_break" { return "\\"; }
+        when "html_inline" { return mwFirst($n.text); }
+        when "footnote_ref" { return "["; }
+        when "codespan" { return "`"; }
+    }
+    return MW_PUNCT;
+}
+
+# mwInlines writes a run of inline nodes; `prev` and `next` are the
+# characters around the run (a space at a line's ends).
+func mwInlines(
+    ns as list of doctree.Node,
+    ctx as MwCtx,
+    prev as string,
+    next as string,
+    at as string) as string {
+    def out as list of string init [];
+    def last as string init $prev;
+    def n as int init len($ns);
+    for (def k in 0..$n) {
+        def after as string init $next;
+        if ($k + 1 < $n) {
+            $after = mwEdgeOf($ns[$k + 1], $ctx);
+        }
+        def piece as string init mwInline($ns, $k, $ctx, $last, $after, $at + "/children/{$k}");
+        if ($piece != "") {
+            $out[] = $piece;
+            $last = mwLast($piece);
+        }
+    }
+    return strings.join($out, "");
+}
+
+# mwDelims are the delimiters a styled run may take, the preferred first.
+func mwDelims(kind as string, ctx as MwCtx) as list of string {
+    match ($kind) {
+        when "emphasis" { if ($ctx.o.emphasis == "_") {
+            return ["_", "*"];
+        }
+        return ["*", "_"]; }
+        when "strong" { if ($ctx.o.strong == "__") {
+            return ["__", "**"];
+        }
+        return ["**", "__"]; }
+        when "strikethrough" { return ["~~"]; }
+        when "highlight" { return ["=="]; }
+        when "subscript" { return ["~"]; }
+        when "superscript" { return ["^"]; }
+    }
+    return [];
+}
+
+# mwFlanks applies CommonMark's flanking rules to a delimiter run of `c`
+# between `before` and `after`: whether it can open (`opening`) or close.
+func mwFlanks(c as string, before as string, after as string, opening as bool) as bool {
+    def bs as bool init mwIsSpace($before);
+    def as2 as bool init mwIsSpace($after);
+    def bp as bool init mwIsPunct($before);
+    def ap as bool init mwIsPunct($after);
+    def left as bool init not $as2 and (not $ap or $bs or $bp);
+    def right as bool init not $bs and (not $bp or $as2 or $ap);
+    if ($c == "_") {
+        if ($opening) {
+            return $left and (not $right or $bp);
+        }
+        return $right and (not $left or $ap);
+    }
+    if ($opening) {
+        return $left;
+    }
+    return $right;
+}
+
+# mwStyled writes a styled run between delimiters that open and close where
+# they stand and do not run into a neighbouring delimiter of the same
+# character.
+func mwStyled(
+    n as doctree.Node,
+    ctx as MwCtx,
+    prev as string,
+    next as string,
+    at as string) as string {
+    if ($n.kind == "subscript" or $n.kind == "superscript") {
+        if (len($n.children) != 1 or $n.children[0].kind != "text" or
+            regex.matches('[\s\pZ]', $n.children[0].text)) {
+            mwLose($ctx, $at, "markdown writes a " + $n.kind + " of text without spaces only");
+            return "";
+        }
+    }
+    def inner as string init mwEdges(mwInlines($n.children, $ctx, MW_PUNCT, MW_PUNCT, $at));
+    if ($inner == "") {
+        mwLose($ctx, $at, "an empty " + $n.kind + " cannot be written");
+        return "";
+    }
+    for (def d in mwDelims($n.kind, $ctx)) {
+        def c as string init $d[..1];
+        if ($prev == $c or $next == $c or mwFirst($inner) == $c or mwLast($inner) == $c) {
+            continue;
+        }
+        if (mwFlanks($c, $prev, mwFirst($inner), true) and
+            mwFlanks($c, mwLast($inner), $next, false)) {
+            return $d + $inner + $d;
+        }
+    }
+    mwLose($ctx, $at, "no delimiter of this " + $n.kind + " opens and closes where it stands");
+    return "";
+}
+
+# mwHasLink reports whether a link sits under `n`: links do not nest.
+func mwHasLink(n as doctree.Node) as bool {
+    for (def c in $n.children) {
+        if ($c.kind == "link" or mwHasLink($c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# mwTarget writes a link's or image's `(destination "title"){attrs}`.
+func mwTarget(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    def dest as string init "(<" + mwEscapeIn($n.url, "<>$") + ">";
+    if ($n.title != "") {
+        $dest = $dest + " \"" + mwEscapeIn($n.title, "\"$") + "\"";
+    }
+    $dest = $dest + ")";
+    if (len($n.attrs) == 0) {
+        return $dest;
+    }
+    def al as MwAttrs init mwAttrList($n.attrs);
+    if (not $al.ok) {
+        mwLose($ctx, $at + "/attrs/" + $al.bad, "an attribute list cannot hold this attribute");
+        return "";
+    }
+    return $dest + $al.text;
+}
+
+func mwLink(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    if ($ctx.link or mwHasLink($n)) {
+        mwLose($ctx, $at, "a link cannot hold a link");
+        return "";
+    }
+    def inner as MwCtx init $ctx;
+    $inner.link = true;
+    def target as string init mwTarget($n, $ctx, $at);
+    if ($target == "") {
+        return "";
+    }
+    return "[" + mwInlines($n.children, $inner, "[", "]", $at) + "]" + $target;
+}
+
+func mwImage(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    def target as string init mwTarget($n, $ctx, $at);
+    if ($target == "") {
+        return "";
+    }
+    return "![" + mwUnbreak(mwText($n.text, $ctx)) + "]" + $target;
+}
+
+# mwRole writes a MyST role, `{name}` and a code span.
+func mwRole(name as string, content as string, ctx as MwCtx, at as string) as string {
+    def span as string init mwCodeSpan($content);
+    if ($span == "") {
+        mwLose($ctx, $at, "a role cannot hold this text");
+        return "";
+    }
+    return '{' + $name + '}' + $span;
+}
+
+# mwPlainText is the text of a node holding one text node (or none), or
+# false in `ok`: a role's content is plain text.
+def struct MwPlain {
+    ok as bool,
+    text as string
+};
+
+func mwPlain(n as doctree.Node) as MwPlain {
+    if (len($n.children) == 0) {
+        return MwPlain{ok: true, text: ""};
+    }
+    if (len($n.children) == 1 and $n.children[0].kind == "text" and len($n.children[0].attrs) == 0) {
+        return MwPlain{ok: true, text: $n.children[0].text};
+    }
+    return MwPlain{ok: false, text: ""};
+}
+
+# mwMathInline writes inline maths: `$...$` (or `$$...$$` when the TeX starts
+# or ends with a space or a digit follows) in Markdown, the `{math}` role in
+# MyST.
+func mwMathInline(n as doctree.Node, ctx as MwCtx, next as string, at as string) as string {
+    if ($ctx.myst) {
+        return mwRole("math", $n.text, $ctx, $at);
+    }
+    def t as string init $n.text;
+    def bad as bool init $t == "" or regex.matches('[\n\r\x{E000}]', $t);
+    if (not $bad) {
+        # An unescaped `$` would close it.
+        def cs as list of string init strings.chars($t);
+        def k as int init 0;
+        while ($k < len($cs)) {
+            if ($cs[$k] == "\\") {
+                $k = $k + 2;
+                continue;
+            }
+            if ($cs[$k] == "$") {
+                $bad = true;
+            }
+            $k = $k + 1;
+        }
+        if (mwLast($t) == "\\") {
+            $bad = true;
+        }
+    }
+    if ($bad) {
+        mwLose($ctx, $at, "markdown maths cannot hold this TeX");
+        return "";
+    }
+    if (mwIsSpace(mwFirst($t)) or mwIsSpace(mwLast($t)) or regex.matches('^[0-9]$', $next)) {
+        return "$$" + $t + "$$";
+    }
+    return "$" + $t + "$";
+}
+
+# mwInline writes the inline node ns[k], between `prev` and `next`.
+func mwInline(
+    ns as list of doctree.Node,
+    k as int,
+    ctx as MwCtx,
+    prev as string,
+    next as string,
+    at as string) as string {
+    def n as doctree.Node init $ns[$k];
+    if ($ctx.o.hook != null and doctree.extensionName($n) != "") {
+        return mwHook($n, $ctx);
+    }
+    match ($n.kind) {
+        when "text" { return mwText($n.text, $ctx); }
+        when "strong", "emphasis", "strikethrough", "highlight" {
+            return mwStyled($n, $ctx, $prev, $next, $at);
+        }
+        when "subscript", "superscript" {
+            if ($ctx.myst) {
+                def pt as MwPlain init mwPlain($n);
+                if (not $pt.ok) {
+                    mwLose($ctx, $at, "a role holds plain text only");
+                    return "";
+                }
+                return mwRole(
+                    strings.replace(strings.replace($n.kind, "script", ""), "super", "sup"),
+                    $pt.text,
+                    $ctx,
+                    $at);
+            }
+            return mwStyled($n, $ctx, $prev, $next, $at);
+        }
+        when "codespan" {
+            if ($ctx.myst and $k > 0 and $ns[$k - 1].kind == "text" and
+                regex.matches('\{[A-Za-z][A-Za-z0-9_:+.-]*\}$', $ns[$k - 1].text)) {
+                mwLose($ctx, $at, 'myst reads a code span after {name} as a role');
+                return "";
+            }
+            if ($ctx.myst and maps.has($n.attrs, "class") and $n.attrs["class"] == "kbd") {
+                return mwRole("kbd", $n.text, $ctx, $at);
+            }
+            def span as string init mwCodeSpan($n.text);
+            if ($span == "") {
+                mwLose($ctx, $at, "a code span cannot hold this text");
+            }
+            return $span;
+        }
+        when "link" { return mwLink($n, $ctx, $at); }
+        when "image" { return mwImage($n, $ctx, $at); }
+        when "line_break" {
+            if ($ctx.cell or ($ctx.heading and $ctx.o.headingStyle != "setext") or $k == len($ns) -
+                1) {
+                mwLose($ctx, $at, "a line break cannot be written here");
+                return "";
+            }
+            return "\\\n";
+        }
+        when "html_inline" {
+            if (strings.contains($n.text, MW_BREAK)) {
+                mwLose($ctx, $at, "raw inline HTML cannot hold U+E000");
+                return "";
+            }
+            return $n.text;
+        }
+        when "footnote_ref" {
+            if (not regex.matches('^[^\]\s\x{E000}]+$', $n.text)) {
+                mwLose($ctx, $at, "a footnote label cannot hold this text");
+                return "";
+            }
+            return "[^" + $n.text + "]";
+        }
+        when "math_inline" { return mwMathInline($n, $ctx, $next, $at); }
+        when "abbr" {
+            def pa as MwPlain init mwPlain($n);
+            if (not $pa.ok or $pa.text == "") {
+                mwLose($ctx, $at, "an abbreviation holds plain text only");
+                return "";
+            }
+            if ($n.title == "") {
+                return mwRole("abbr", $pa.text, $ctx, $at);
+            }
+            return mwRole("abbr", $pa.text + " (" + $n.title + ")", $ctx, $at);
+        }
+        when "span" {
+            def ps as MwPlain init mwPlain($n);
+            def cls as string init doctree.attr($n, "class");
+            if (not $ps.ok or ($cls != "guilabel" and $cls != "menuselection") or len($n.attrs) != 1) {
+                mwLose($ctx, $at, "myst writes a span of class guilabel or menuselection only");
+                return "";
+            }
+            return mwRole($cls, $ps.text, $ctx, $at);
+        }
+        when "ref" {
+            def id as string init $n.url[1..];
+            if (len($n.children) == 0) {
+                return mwRole("ref", $id, $ctx, $at);
+            }
+            def pr as MwPlain init mwPlain($n);
+            if (not $pr.ok or strings.trim($pr.text) != $pr.text or $pr.text == "" or
+                regex.matches('[<>]', $pr.text)) {
+                mwLose($ctx, $at, "a reference shows plain text only");
+                return "";
+            }
+            return mwRole("ref", $pr.text + " <" + $id + ">", $ctx, $at);
+        }
+    }
+    mwLose($ctx, $at, "a " + $n.kind + " cannot be written here");
+    return "";
+}
+
+# mwHook writes an extension node through the caller's hook.
+func mwHook(n as doctree.Node, ctx as MwCtx) as string {
+    def f as func(doctree.Node) as string init $ctx.o.hook;
+    return $f($n);
+}
+
+# mwRun writes the inline content of a paragraph-like block: wrapped lines
+# whose starts and ends read as text.
+func mwRun(ns as list of doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    def raw as string init mwInlines($ns, $ctx, " ", " ", $at);
+    return mwFixLines(mwWrap($raw, $width), $ctx.myst);
+}
+
+# --- blocks ----------------------------------------------------------------
+
+# mwInnerWidth is the width left for content indented `used` columns.
+func mwInnerWidth(width as int, used as int) as int {
+    if ($width <= 0) {
+        return 0;
+    }
+    if ($width - $used < 20) {
+        return 20;
+    }
+    return $width - $used;
+}
+
+func mwIsInline(n as doctree.Node) as bool {
+    return lists.contains(
+        [
+            "text",
+            "codespan",
+            "strong",
+            "emphasis",
+            "strikethrough",
+            "highlight",
+            "subscript",
+            "superscript",
+            "link",
+            "image",
+            "line_break",
+            "html_inline",
+            "footnote_ref",
+            "citation_ref",
+            "span",
+            "cite",
+            "abbr",
+            "math_inline",
+            "underline",
+            "ref"
+        ],
+        $n.kind);
+}
+
+# mwBlocks writes blocks separated by blank lines. A run of inline nodes
+# among them is written as a paragraph (which reads back as one).
+func mwBlocks(ns as list of doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    def parts as list of string init [];
+    def prevList as string init "";
+    def alt as bool init false;
+    def run as list of doctree.Node init [];
+    def runAt as string init "";
+    def k as int init 0;
+    for (def b in $ns) {
+        def here as string init $at + "/children/{$k}";
+        $k = $k + 1;
+        if (mwIsInline($b)) {
+            if (len($run) == 0) {
+                $runAt = $here;
+            }
+            $run[] = $b;
+            continue;
+        }
+        if (len($run) > 0) {
+            $parts[] = mwRun($run, $ctx, $runAt, $width);
+            $run = [];
+            $prevList = "";
+        }
+        # Two lists of a kind in a row are told apart by their markers.
+        def kindNow as string init "";
+        if ($b.kind == "list") {
+            $kindNow = "u";
+            if ($b.ordered) {
+                $kindNow = "o";
+            }
+            if ($kindNow == $prevList) {
+                $alt = not $alt;
+            } else {
+                $alt = false;
+            }
+        }
+        $prevList = $kindNow;
+        def s as string init mwBlock($b, $ctx, $here, $width, $alt);
+        if ($s != "") {
+            $parts[] = $s;
+        }
+    }
+    if (len($run) > 0) {
+        $parts[] = mwRun($run, $ctx, $runAt, $width);
+    }
+    return strings.join($parts, "\n\n");
+}
+
+# mwLabel is the MyST target line that gives a block its `id`, or "" when it
+# has none. An id that is not a valid label would come back as a slug of it.
+func mwLabel(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    if (not $ctx.myst or not maps.has($n.attrs, "id")) {
+        return "";
+    }
+    def id as string init $n.attrs["id"];
+    if (not regex.matches('^[A-Za-z][A-Za-z0-9_:.-]*$', $id)) {
+        mwLose($ctx, $at + "/attrs/id", "a MyST label cannot be this id");
+        return "";
+    }
+    return "(" + $id + ")=\n\n";
+}
+
+# mwBlock writes one block. `alt` picks the other list marker.
+func mwBlock(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as bool) as string {
+    if (doctree.extensionName($n) != "" and $ctx.o.hook != null) {
+        return mwHook($n, $ctx);
+    }
+    if ($ctx.myst) {
+        if ($n.kind != "heading" and maps.has($n.attrs, "id")) {
+            def label as string init mwLabel($n, $ctx, $at);
+            def bare as doctree.Node init $n;
+            $bare.attrs = maps.without($n.attrs, ["id"]);
+            def body as string init mwBlockBody($bare, $ctx, $at, $width, $alt);
+            return $label + $body;
+        }
+    }
+    return mwBlockBody($n, $ctx, $at, $width, $alt);
+}
+
+func mwBlockBody(
+    n as doctree.Node,
+    ctx as MwCtx,
+    at as string,
+    width as int,
+    alt as bool) as string {
+    match ($n.kind) {
+        when "paragraph" {
+            if ($ctx.myst and len($n.children) > 0 and $n.children[0].kind == "text" and
+                regex.matches('^\(([^()\s][^()]*)\)=(?:\s+|$)', $n.children[0].text)) {
+                mwLose($ctx, $at, "myst reads (label)= opening a paragraph as a target");
+                return "";
+            }
+            return mwRun($n.children, $ctx, $at, $width);
+        }
+        when "heading" { return mwHeading($n, $ctx, $at); }
+        when "code" { return mwCode($n, $ctx, $at); }
+        when "math" { return mwMath($n, $ctx, $at); }
+        when "thematic_break" { return "***"; }
+        when "html_block" {
+            if (mwLeadTab($n.text)) {
+                mwLose($ctx, $at + "/text", "a tab indenting a line of HTML reads back as spaces");
+                return "";
+            }
+            return $n.text;
+        }
+        when "page_break" { return "<!-- pagebreak -->"; }
+        when "list" { return mwList($n, $ctx, $at, $width, $alt); }
+        when "definition_list" { return mwDefList($n, $ctx, $at, $width); }
+        when "table" { return mwTable($n, $ctx, $at); }
+        when "quote" {
+            if ($ctx.myst and maps.has($n.attrs, "class")) {
+                return mwDirective($n, $ctx, $at, $width);
+            }
+            return mwQuoteLines(mwBlocks($n.children, $ctx, $at, mwInnerWidth($width, 2)));
+        }
+        when "admonition" { return mwAdmonition($n, $ctx, $at, $width); }
+        when "footnote" { return mwFootnote($n, $ctx, $at, $width); }
+        when "figure", "topic", "rubric", "container", "toc" {
+            if ($ctx.myst) {
+                return mwDirective($n, $ctx, $at, $width);
+            }
+        }
+    }
+    mwLose($ctx, $at, "a " + $n.kind + " cannot be written here");
+    return "";
+}
+
+func mwHeading(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    def hc as MwCtx init $ctx;
+    $hc.heading = true;
+    def label as string init "";
+    def attrs as map of string to string init $n.attrs;
+    if ($ctx.myst and maps.has($attrs, "id") and
+        regex.matches('^[A-Za-z][A-Za-z0-9_:.-]*$', $attrs["id"])) {
+        $label = "(" + $attrs["id"] + ")=\n\n";
+        $attrs = maps.without($attrs, ["id"]);
+    }
+    def tail as string init "";
+    if (len($attrs) > 0) {
+        def al as MwAttrs init mwAttrList($attrs);
+        if (not $al.ok) {
+            mwLose($ctx, $at + "/attrs/" + $al.bad, "an attribute list cannot hold this attribute");
+            return "";
+        }
+        $tail = " " + $al.text;
+    }
+    def body as string init mwUnbreak(mwInlines($n.children, $hc, " ", " ", $at));
+    if ($ctx.o.headingStyle == "setext" and $n.level <= 2 and $body != "") {
+        def mark as string init "===";
+        if ($n.level == 2) {
+            $mark = "---";
+        }
+        return $label + mwFixLines($body, $ctx.myst) + $tail + "\n" + $mark;
+    }
+    $body = mwEdges($body);
+    if ($body == "") {
+        return $label + strings.replicate("#", $n.level) + $tail;
+    }
+    return $label + strings.replicate("#", $n.level) + " " + $body + $tail;
+}
+
+# mwFenceFor is a fence of `ch` longer than any run of it that opens a line
+# of `text` (at least three).
+func mwFenceFor(text as string, ch as string) as string {
+    def most as int init 2;
+    for (def line in strings.split($text, "\n")) {
+        def t as string init strings.trimLeft($line);
+        def k as int init 0;
+        while ($k < len($t) and $t[$k..$k + 1] == $ch) {
+            $k = $k + 1;
+        }
+        if ($k > $most) {
+            $most = $k;
+        }
+    }
+    return strings.replicate($ch, $most + 1);
+}
+
+# mwLeadTab reports whether a line of `text` has a tab in its indentation,
+# which the reader expands to spaces.
+func mwLeadTab(text as string) as bool {
+    return regex.matches('(?:^|\n) *\t', $text);
+}
+
+func mwFenced(fence as string, info as string, text as string) as string {
+    if ($text == "") {
+        return $fence + $info + "\n" + $fence;
+    }
+    return $fence + $info + "\n" + $text + "\n" + $fence;
+}
+
+func mwCode(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    if (mwLeadTab($n.text)) {
+        mwLose($ctx, $at + "/text", "a tab indenting a code line reads back as spaces");
+        return "";
+    }
+    def info as string init $n.lang;
+    def hasInfo as bool init maps.has($n.attrs, "info");
+    if ($hasInfo) {
+        $info = $n.attrs["info"];
+    }
+    if ($ctx.myst and $n.lang != "" and not $hasInfo) {
+        # A directive gives a code block a language without an info string.
+        if (strings.startsWith($n.text, ":") or strings.startsWith($n.text, "---") or
+            strings.trim($n.text) != $n.text and $n.text != "") {
+            mwLose($ctx, $at, "a code-block directive cannot hold this text");
+            return "";
+        }
+        return mwFenced(mwFenceFor($n.text, "`"), '{code-block} ' + $n.lang, $n.text);
+    }
+    if ($ctx.myst and strings.startsWith($info, '{')) {
+        mwLose($ctx, $at, 'myst reads a code block whose info opens with { as a directive');
+        return "";
+    }
+    def ch as string init "`";
+    if (strings.contains($info, "`")) {
+        $ch = "~";
+    }
+    if (regex.matches('[\n\r]', $info) or strings.trim($info) != $info) {
+        mwLose($ctx, $at, "a fence's info string cannot hold this");
+        return "";
+    }
+    def esc as string init mwEscapeIn($info, "");
+    return mwFenced(mwFenceFor($n.text, $ch), $esc, $n.text);
+}
+
+func mwMath(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    if (mwLeadTab($n.text)) {
+        mwLose($ctx, $at + "/text", "a tab indenting a line of TeX reads back as spaces");
+        return "";
+    }
+    if ($ctx.myst) {
+        if (regex.matches('(^|\n)[ \t]*(\n|$)', $n.text) or strings.startsWith($n.text, ":") or
+            strings.startsWith($n.text, "---")) {
+            mwLose($ctx, $at, "a math directive cannot hold this TeX");
+            return "";
+        }
+        return mwFenced(mwFenceFor($n.text, "`"), '{math}', $n.text);
+    }
+    for (def line in strings.split($n.text, "\n")) {
+        if (regex.matches('^\s*\$\$', $line)) {
+            mwLose($ctx, $at, "a $$ block cannot hold a line opening with $$");
+            return "";
+        }
+    }
+    if ($n.text == "") {
+        return "$$\n$$";
+    }
+    return "$$\n" + $n.text + "\n$$";
+}
+
+# mwHasPara reports whether a list item holds a paragraph (a loose list).
+func mwHasPara(n as doctree.Node) as bool {
+    for (def c in $n.children) {
+        if ($c.kind == "paragraph") {
+            return true;
+        }
+    }
+    return false;
+}
+
+# mwMarker is the marker of item `k` of a list.
+func mwMarker(n as doctree.Node, ctx as MwCtx, k as int, alt as bool) as string {
+    if ($n.ordered) {
+        def start as int init 1;
+        if (maps.has($n.attrs, "start")) {
+            $start = convert.toInt($n.attrs["start"]);
+        }
+        if ($alt) {
+            return "{$start + $k})";
+        }
+        return "{$start + $k}.";
+    }
+    def bullets as list of string init ["-", "*", "+"];
+    def b as string init $ctx.o.bullet;
+    if ($b == "") {
+        $b = "-";
+    }
+    if (not $alt) {
+        return $b;
+    }
+    for (def o in $bullets) {
+        if ($o != $b) {
+            return $o;
+        }
+    }
+    return $b;
+}
+
+# mwItem writes a list item's content under its marker.
+func mwItem(
+    item as doctree.Node,
+    ctx as MwCtx,
+    at as string,
+    width as int,
+    loose as bool) as string {
+    def taskMark as string init "";
+    if (doctree.attr($item, "task") == "true") {
+        $taskMark = "[ ]";
+        if (doctree.attr($item, "checked") == "true") {
+            $taskMark = "[x]";
+        }
+    }
+    def parts as list of string init [];
+    def k as int init 0;
+    def seenBlock as bool init false;
+    def run as list of doctree.Node init [];
+    def runAt as string init "";
+    for (def c in $item.children) {
+        def here as string init $at + "/children/{$k}";
+        $k = $k + 1;
+        if (mwIsInline($c)) {
+            if ($loose or $seenBlock) {
+                mwLose($ctx, $here, "this item's inline content cannot be written");
+                return "";
+            }
+            if (len($run) == 0) {
+                $runAt = $here;
+            }
+            $run[] = $c;
+            continue;
+        }
+        if (len($run) > 0) {
+            $parts[] = mwRun($run, $ctx, $runAt, $width);
+            $run = [];
+        }
+        $seenBlock = true;
+        def s as string init mwBlock($c, $ctx, $here, $width, false);
+        if ($s != "") {
+            $parts[] = $s;
+        }
+    }
+    if (len($run) > 0) {
+        $parts[] = mwRun($run, $ctx, $runAt, $width);
+    }
+    def sep as string init "\n";
+    if ($loose) {
+        $sep = "\n\n";
+    }
+    if ($taskMark != "") {
+        def startsText as bool init len($item.children) > 0 and
+            (mwIsInline($item.children[0]) or $item.children[0].kind == "paragraph");
+        if ($startsText) {
+            $parts[0] = $taskMark + " " + $parts[0];
+        } else {
+            $parts = lists.concat([$taskMark], $parts);
+        }
+    }
+    return strings.join($parts, $sep);
+}
+
+func mwList(n as doctree.Node, ctx as MwCtx, at as string, width as int, alt as bool) as string {
+    def loose as bool init false;
+    for (def item in $n.children) {
+        if (mwHasPara($item)) {
+            $loose = true;
+        }
+    }
+    def items as list of string init [];
+    def k as int init 0;
+    for (def item in $n.children) {
+        def marker as string init mwMarker($n, $ctx, $k, $alt);
+        def pad as string init strings.replicate(" ", len($marker) + 1);
+        def body as string init mwItem(
+            $item,
+            $ctx,
+            $at + "/children/{$k}",
+            mwInnerWidth($width, len($pad)),
+            $loose);
+        $items[] = mwIndent($body, $marker + " ", $pad);
+        $k = $k + 1;
+    }
+    if ($loose) {
+        return strings.join($items, "\n\n");
+    }
+    return strings.join($items, "\n");
+}
+
+func mwDefList(n as doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    def parts as list of string init [];
+    def k as int init 0;
+    for (def c in $n.children) {
+        def here as string init $at + "/children/{$k}";
+        $k = $k + 1;
+        if ($c.kind == "def_term") {
+            def term as string init mwRun($c.children, $ctx, $here, 0);
+            if (strings.contains($term, "\n") or $term == "") {
+                mwLose($ctx, $here, "a term is written on one line");
+                return "";
+            }
+            $parts[] = $term;
+            continue;
+        }
+        if (len($c.children) == 1 and $c.children[0].kind == "paragraph") {
+            mwLose(
+                $ctx,
+                $here,
+                "a definition holding one paragraph reads back as its inline content");
+            return "";
+        }
+        def body as string init mwBlocks($c.children, $ctx, $here, mwInnerWidth($width, 2));
+        $parts[] = mwIndent($body, ": ", "  ");
+    }
+    return strings.join($parts, "\n");
+}
+
+# mwAlign is a delimiter cell for an alignment.
+func mwAlign(align as string) as string {
+    match ($align) {
+        when "left" { return ":---"; }
+        when "right" { return "---:"; }
+        when "center" { return ":---:"; }
+    }
+    return "---";
+}
+
+func mwSameAlign(a as string, b as string) as bool {
+    def x as string init $a;
+    def y as string init $b;
+    if ($x == "none") {
+        $x = "";
+    }
+    if ($y == "none") {
+        $y = "";
+    }
+    return $x == $y;
+}
+
+func mwTable(n as doctree.Node, ctx as MwCtx, at as string) as string {
+    if (len($n.children) == 0 or len($n.children[0].children) == 0) {
+        mwLose($ctx, $at, "a table needs a header row with cells");
+        return "";
+    }
+    def cols as int init len($n.children[0].children);
+    def cc as MwCtx init $ctx;
+    $cc.cell = true;
+    def lines as list of string init [];
+    def r as int init 0;
+    for (def row in $n.children) {
+        def rowAt as string init $at + "/children/{$r}";
+        if (len($row.children) != $cols) {
+            mwLose($ctx, $rowAt, "every row of a markdown table has the header's cells");
+            return "";
+        }
+        def cells as list of string init [];
+        def c as int init 0;
+        for (def cell in $row.children) {
+            def cellAt as string init $rowAt + "/children/{$c}";
+            if (not mwSameAlign($cell.align, $n.children[0].children[$c].align)) {
+                mwLose($ctx, $cellAt + "/align", "a markdown table aligns whole columns");
+                return "";
+            }
+            for (def x in $cell.children) {
+                if (not mwIsInline($x)) {
+                    mwLose($ctx, $cellAt, "a markdown table cell holds inline content only");
+                    return "";
+                }
+            }
+            def s as string init mwEdges(mwUnbreak(mwInlines(
+                $cell.children,
+                $cc,
+                " ",
+                " ",
+                $cellAt)));
+            $cells[] = strings.replace($s, "|", "\\|");
+            $c = $c + 1;
+        }
+        $lines[] = "| " + strings.join($cells, " | ") + " |";
+        if ($r == 0) {
+            def delims as list of string init [];
+            for (def hc in $row.children) {
+                $delims[] = mwAlign($hc.align);
+            }
+            $lines[] = "| " + strings.join($delims, " | ") + " |";
+        }
+        $r = $r + 1;
+    }
+    return strings.join($lines, "\n");
+}
+
+func mwAdmonition(n as doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    if (lists.contains(MW_ALERTS, $n.lang) and len($n.attrs) == 0) {
+        if (strings.contains($n.title, "\n") or strings.trim($n.title) != $n.title) {
+            mwLose($ctx, $at + "/title", "an alert's title is one trimmed line");
+            return "";
+        }
+        def head as string init "[!" + strings.upper($n.lang) + "]";
+        if ($n.title != "") {
+            $head = $head + " " + $n.title;
+        }
+        def body as string init mwBlocks($n.children, $ctx, $at, mwInnerWidth($width, 2));
+        if ($body == "") {
+            return mwQuoteLines($head);
+        }
+        return mwQuoteLines($head + "\n\n" + $body);
+    }
+    if ($ctx.myst) {
+        return mwDirective($n, $ctx, $at, $width);
+    }
+    mwLose(
+        $ctx,
+        $at,
+        "markdown writes an alert of kind note, tip, important, warning or caution only");
+    return "";
+}
+
+func mwFootnote(n as doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    def label as string init doctree.attr($n, "label");
+    if (not regex.matches('^[^\]\s]+$', $label)) {
+        mwLose($ctx, $at + "/attrs/label", "a footnote label cannot hold this text");
+        return "";
+    }
+    def body as string init mwBlocks($n.children, $ctx, $at, mwInnerWidth($width, 4));
+    return mwIndent($body, "[^" + $label + "]: ", "    ");
+}
+
+# --- MyST directives -----------------------------------------------------
+
+# mwSlug is the slug the MyST reader makes of a title (`admonition` kinds).
+func mwSlug(title as string) as string {
+    def s as string init regex.replace('[^a-z0-9]+', strings.lower($title), "-");
+    $s = regex.replace('^[^a-z]+', $s, "");
+    $s = regex.replace('-+$', $s, "");
+    if ($s == "") {
+        return "section";
+    }
+    return $s;
+}
+
+# mwClassOk reports whether a class reads back as itself through a directive's
+# `:class:` (the reader lowercases each word and squeezes the rest to `-`).
+func mwClassOk(cls as string) as bool {
+    for (def w in strings.split($cls, " ")) {
+        if (not regex.matches('^[a-z](?:[a-z0-9-]*[a-z0-9])?$', $w) or strings.contains($w, "--")) {
+            return false;
+        }
+    }
+    return $cls != "";
+}
+
+# mwArgOk reports whether text is a directive argument that reads back as it is.
+func mwArgOk(s as string) as bool {
+    return $s != "" and strings.trim($s) == $s and not regex.matches('[\n\r`]', $s) and
+        not strings.contains($s, LINE_MARK_MW);
+}
+
+# The line mark myst.j stamps directive openers with: an argument holding it
+# would be cut.
+def const LINE_MARK_MW as string init "\uE001";
+
+# mwDirective writes a MyST directive for a block markdown lacks.
+func mwDirective(n as doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    def name as string init "";
+    def arg as string init "";
+    def options as list of string init [];
+    def body as string init "";
+    def allowed as list of string init [];
+    match ($n.kind) {
+        when "admonition" {
+            if ($n.title == "" and lists.contains(MW_DIRECTIVE_ADMONITIONS, $n.lang)) {
+                $name = $n.lang;
+            } elseif ($n.lang == "seealso" and $n.title == "See also") {
+                $name = "seealso";
+            } elseif ($n.title != "" and mwSlug($n.title) == $n.lang and mwArgOk($n.title)) {
+                $name = "admonition";
+                $arg = $n.title;
+            } else {
+                mwLose($ctx, $at, "myst cannot write this admonition's kind and title");
+                return "";
+            }
+            if (len($n.children) == 0) {
+                mwLose($ctx, $at, "a myst admonition needs content");
+                return "";
+            }
+            $body = mwBlocks($n.children, $ctx, $at, $width);
+            $allowed = ["class"];
+        }
+        when "topic" {
+            if (not mwArgOk($n.title)) {
+                mwLose($ctx, $at + "/title", "a topic directive needs a one-line title");
+                return "";
+            }
+            $name = "topic";
+            $arg = $n.title;
+            if (doctree.attr($n, "class") == "sidebar") {
+                $name = "sidebar";
+                $allowed = ["class"];
+            }
+            $body = mwBlocks($n.children, $ctx, $at, $width);
+        }
+        when "rubric" {
+            def pr as MwPlain init mwPlain($n);
+            if (not $pr.ok or not mwArgOk($pr.text)) {
+                mwLose($ctx, $at, "a rubric directive holds one line of plain text");
+                return "";
+            }
+            $name = "rubric";
+            $arg = $pr.text;
+            $allowed = ["class"];
+        }
+        when "container" {
+            $name = "container";
+            if (maps.has($n.attrs, "class")) {
+                $arg = $n.attrs["class"];
+                if (not mwClassOk($arg)) {
+                    mwLose($ctx, $at + "/attrs/class", "a container's class reads back changed");
+                    return "";
+                }
+            }
+            $body = mwBlocks($n.children, $ctx, $at, $width);
+            $allowed = ["class"];
+        }
+        when "quote" {
+            $name = doctree.attr($n, "class");
+            if (not lists.contains(["epigraph", "highlights", "pull-quote"], $name)) {
+                mwLose(
+                    $ctx,
+                    $at + "/attrs/class",
+                    "myst writes a quote of class epigraph, highlights or pull-quote only");
+                return "";
+            }
+            $body = mwBlocks($n.children, $ctx, $at, $width);
+            $allowed = ["class"];
+        }
+        when "toc" {
+            $name = "contents";
+            $arg = $n.title;
+            if ($arg != "" and not mwArgOk($arg)) {
+                mwLose($ctx, $at + "/title", "a contents directive needs a one-line title");
+                return "";
+            }
+            if (maps.has($n.attrs, "depth")) {
+                $options[] = ":depth: " + $n.attrs["depth"];
+            }
+            $allowed = ["depth"];
+        }
+        when "figure" { return mwFigure($n, $ctx, $at, $width); }
+    }
+    for (def k in lists.sort(maps.keys($n.attrs))) {
+        if (not lists.contains($allowed, $k)) {
+            mwLose($ctx, $at + "/attrs/" + $k, "this directive cannot carry the attribute");
+            return "";
+        }
+        if ($k == "class" and $n.kind != "container" and $n.kind != "quote" and $n.kind != "topic") {
+            if (not mwClassOk($n.attrs[$k])) {
+                mwLose($ctx, $at + "/attrs/class", "a directive's class reads back changed");
+                return "";
+            }
+            $options[] = ":class: " + $n.attrs[$k];
+        }
+    }
+    return mwDirectiveText($name, $arg, $options, $body);
+}
+
+# The admonition directives whose name is their kind, as myst.j lists them.
+def const MW_DIRECTIVE_ADMONITIONS as list of string init [
+    "attention",
+    "caution",
+    "danger",
+    "error",
+    "hint",
+    "important",
+    "note",
+    "tip",
+    "warning"
+];
+
+# mwDirectiveText assembles a directive in a backtick fence longer than any
+# fence of its content.
+func mwDirectiveText(
+    name as string,
+    arg as string,
+    options as list of string,
+    body as string) as string {
+    def head as string init '{' + $name + '}';
+    if ($arg != "") {
+        $head = $head + " " + $arg;
+    }
+    def inner as list of string init [];
+    for (def o in $options) {
+        $inner[] = $o;
+    }
+    if ($body != "") {
+        if (len($inner) > 0) {
+            $inner[] = "";
+        }
+        $inner[] = $body;
+    }
+    def text as string init strings.join($inner, "\n");
+    return mwFenced(mwFenceFor($text, "`"), $head, $text);
+}
+
+func mwFigure(n as doctree.Node, ctx as MwCtx, at as string, width as int) as string {
+    if (len($n.children) == 0 or $n.children[0].kind != "image") {
+        mwLose($ctx, $at, "a figure directive opens with its image");
+        return "";
+    }
+    def img as doctree.Node init $n.children[0];
+    if (not mwArgOk($img.url) or regex.matches('\s', $img.url) or $img.title != "") {
+        mwLose(
+            $ctx,
+            $at + "/children/0",
+            "a figure's image needs a URL without spaces and no title");
+        return "";
+    }
+    def options as list of string init [];
+    if ($img.text != $img.url) {
+        if (not mwArgOk($img.text)) {
+            mwLose($ctx, $at + "/children/0/text", "a figure's alt text is one trimmed line");
+            return "";
+        }
+        $options[] = ":alt: " + $img.text;
+    }
+    for (def k in lists.sort(maps.keys($img.attrs))) {
+        if (($k != "width" and $k != "height") or not mwArgOk($img.attrs[$k])) {
+            mwLose(
+                $ctx,
+                $at + "/children/0/attrs/" + $k,
+                "a figure's image carries width and height only");
+            return "";
+        }
+        $options[] = ":" + $k + ": " + $img.attrs[$k];
+    }
+    for (def k in lists.sort(maps.keys($n.attrs))) {
+        if ($k == "class" and mwClassOk($n.attrs[$k])) {
+            $options[] = ":figclass: " + $n.attrs[$k];
+        } elseif ($k == "width" and mwArgOk($n.attrs[$k])) {
+            $options[] = ":figwidth: " + $n.attrs[$k];
+        } else {
+            mwLose($ctx, $at + "/attrs/" + $k, "a figure directive cannot carry the attribute");
+            return "";
+        }
+    }
+    def parts as list of string init [];
+    def k as int init 1;
+    for (def c in $n.children[1..]) {
+        def here as string init $at + "/children/{$k}";
+        if ($c.kind == "caption" and $k == 1) {
+            $parts[] = mwRun($c.children, $ctx, $here, $width);
+        } elseif ($c.kind == "legend" and $k == len($n.children) - 1) {
+            if ($k == 1) {
+                mwLose($ctx, $here, "a figure's legend follows its caption");
+                return "";
+            }
+            $parts[] = mwBlocks($c.children, $ctx, $here, $width);
+        } else {
+            mwLose($ctx, $here, "a figure directive holds an image, a caption and a legend");
+            return "";
+        }
+        $k = $k + 1;
+    }
+    return mwDirectiveText("figure", $img.url, $options, strings.join($parts, "\n\n"));
+}
+
+# --- metadata -------------------------------------------------------------
+
+# mwYamlString writes a YAML double-quoted scalar.
+func mwYamlString(s as string) as string {
+    def out as list of string init ["\""];
+    def hex as string init "0123456789abcdef";
+    for (def c in strings.chars($s)) {
+        def cp as int init convert.toCodepoint($c);
+        if ($c == "\\" or $c == "\"") {
+            $out[] = "\\" + $c;
+        } elseif ($cp < 0x20 or $cp == 0x7f or ($cp >= 0x80 and $cp <= 0x9f) or $cp == 0x2028 or
+            $cp == 0x2029 or $cp == 0xfeff) {
+            $out[] = "\\u" + $hex[($cp >> 12) & 15..(($cp >> 12) & 15) + 1] +
+                $hex[($cp >> 8) & 15..(($cp >> 8) & 15) + 1] +
+                $hex[($cp >> 4) & 15..(($cp >> 4) & 15) + 1] +
+                $hex[$cp & 15..($cp & 15) + 1];
+        } else {
+            $out[] = $c;
+        }
+    }
+    $out[] = "\"";
+    return strings.join($out, "");
+}
+
+func mwYamlList(xs as list of string) as string {
+    def parts as list of string init [];
+    for (def x in $xs) {
+        $parts[] = mwYamlString($x);
+    }
+    return "[" + strings.join($parts, ", ") + "]";
+}
+
+# mwFrontMatter writes a document's metadata as YAML front matter.
+func mwFrontMatter(m as doctree.Meta, ctx as MwCtx) as string {
+    def lines as list of string init ["---"];
+    if ($m.title != "") {
+        $lines[] = "title: " + mwYamlString($m.title);
+    }
+    if ($m.subtitle != "") {
+        $lines[] = "subtitle: " + mwYamlString($m.subtitle);
+    }
+    if (len($m.authors) > 0) {
+        $lines[] = "authors: " + mwYamlList($m.authors);
+    }
+    if ($m.date != "") {
+        $lines[] = "date: " + mwYamlString($m.date);
+    }
+    if ($m.lang != "") {
+        $lines[] = "lang: " + mwYamlString($m.lang);
+    }
+    if (len($m.keywords) > 0) {
+        $lines[] = "keywords: " + mwYamlList($m.keywords);
+    }
+    for (def k in lists.sort(maps.keys($m.extra))) {
+        if (lists.contains(MW_META_KEYS, $k)) {
+            mwLose(
+                $ctx,
+                "/root/meta/extra/" + $k,
+                "front matter gives this key a meaning of its own");
+            continue;
+        }
+        $lines[] = mwYamlString($k) + ": " + mwYamlString($m.extra[$k]);
+    }
+    $lines[] = "---";
+    return strings.join($lines, "\n");
+}
+
+# --- the write -------------------------------------------------------------
+
+# mwHas reports whether a node of one of `kinds` sits in the tree.
+func mwHas(n as doctree.Node, kinds as list of string) as bool {
+    if (lists.contains($kinds, $n.kind)) {
+        return true;
+    }
+    for (def c in $n.children) {
+        if (mwHas($c, $kinds)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# mwHasExtension reports whether an extension node sits in the tree.
+func mwHasExtension(n as doctree.Node) as bool {
+    if (doctree.extensionName($n) != "") {
+        return true;
+    }
+    for (def c in $n.children) {
+        if (mwHasExtension($c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+func mwCheckOptions(o as MwOpts, where as string) {
+    if ($o.width < 0) {
+        mwFail($where, "width must not be negative, got {$o.width}");
+    }
+    if (not lists.contains(["", "-", "*", "+"], $o.bullet)) {
+        mwFail($where, "bullet must be -, * or +, got \"" + $o.bullet + "\"");
+    }
+    if (not lists.contains(["", "*", "_"], $o.emphasis)) {
+        mwFail($where, "emphasis must be * or _, got \"" + $o.emphasis + "\"");
+    }
+    if (not lists.contains(["", "**", "__"], $o.strong)) {
+        mwFail($where, "strong must be ** or __, got \"" + $o.strong + "\"");
+    }
+    if (not lists.contains(["", "atx", "setext"], $o.headingStyle)) {
+        mwFail($where, "headingStyle must be atx or setext, got \"" + $o.headingStyle + "\"");
+    }
+}
+
+# mwWrite is the whole write: fit the tree to `caps`, write it, read it back.
+func mwWrite(
+    tree as doctree.Node,
+    caps as doctree.Caps,
+    o as MwOpts,
+    myst as bool,
+    where as string) as string {
+    mwCheckOptions($o, $where);
+    def c as doctree.Caps init $caps;
+    if ($o.hook != null) {
+        $c.extensions = "whole";
+    }
+    def t as doctree.Node init doctree.fitTo($tree, $c, $o.onLoss, $where);
+    def ctx as MwCtx;
+    $ctx.myst = $myst;
+    $ctx.math = mwHas($t, ["math", "math_inline"]);
+    $ctx.refuse = $o.onLoss != "drop";
+    $ctx.where = $where;
+    $ctx.o = $o;
+    def blocks as list of doctree.Node init [$t];
+    if ($t.kind == "document") {
+        $blocks = $t.children;
+    }
+    def parts as list of string init [];
+    def none as doctree.Meta;
+    def meta as bool init $t.kind == "document" and $t.meta != $none;
+    if ($meta) {
+        $parts[] = mwFrontMatter($t.meta, $ctx);
+    }
+    def body as string init "";
+    if ($t.kind == "document") {
+        $body = mwBlocks($blocks, $ctx, "/root", $o.width);
+    } else {
+        $body = mwBlock($t, $ctx, "/root", $o.width, false);
+    }
+    if ($body != "") {
+        $parts[] = $body;
+    }
+    def out as string init strings.join($parts, "\n\n");
+    if ($out != "") {
+        $out = $out + "\n";
+    }
+    if (not $ctx.refuse or ($o.hook != null and mwHasExtension($t))) {
+        return $out;
+    }
+    def back as doctree.Node init mwReread($out, $ctx.math, $meta);
+    def want as doctree.Node init $t;
+    if ($t.kind != "document") {
+        def root as doctree.Node;
+        $root.kind = "document";
+        $root.children = [$t];
+        $want = $root;
+    }
+    def d as string init doctree.difference($want, doctree.normalize($back));
+    if ($d != "") {
+        throw Error{
+            kind: "doctree",
+            message: $where + ": " + $d + ": does not read back as written (onLoss \"refuse\")"
+        };
+    }
+    return $out;
+}

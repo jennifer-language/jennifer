@@ -48,10 +48,17 @@ export def struct KindCaps {
  * @field name {string} the target, for messages ("html", "ansi", "pdf", ...)
  * @field kinds {map of string to KindCaps} each kind the target writes (or
  *   unwraps), and what it expresses of it
+ * @field extensions {string} what the target makes of an extension node (a
+ *   `container` or `span` whose class names an `x-<owner>-<name>`
+ *   extension, see `extensionName`): "" (the zero value) a loss, dropped
+ *   with its content (the text writers); "kind" written as the container or
+ *   span it is (the renderers); "whole" written whole by a hook of the
+ *   caller, nothing under it checked (a text writer given one)
  */
 export def struct Caps {
     name as string,
-    kinds as map of string to KindCaps
+    kinds as map of string to KindCaps,
+    extensions as string
 };
 
 /**
@@ -60,8 +67,9 @@ export def struct Caps {
  *   (`/root`, `/root/children/3`, ...)
  * @field kind {string} the node's kind
  * @field what {string} what is lost, as a pointer relative to the node:
- *   `"kind"` (the node itself; its content may still be written), a field
- *   name (`"url"`, `"title"`, ...), or `"attrs/"` and the attribute's name
+ *   `"kind"` (the node itself; its content may still be written),
+ *   `"extension"` (an extension node, with its content), a field name
+ *   (`"url"`, `"title"`, ...), or `"attrs/"` and the attribute's name
  *   (escaped as in a JSON Pointer)
  */
 export def struct Loss {
@@ -143,6 +151,7 @@ func kcUnwrapped(fields as list of string, inner as list of string) as KindCaps 
  */
 export def const HTML_CAPS as Caps init Caps{
     name: "html",
+    extensions: "kind",
     kinds: {
         "document": kc(
             [
@@ -216,6 +225,7 @@ export def const HTML_CAPS as Caps init Caps{
  */
 export def const ANSI_CAPS as Caps init Caps{
     name: "ansi",
+    extensions: "kind",
     kinds: {
         "document": kc([], []),
         "heading": kc([], []),
@@ -288,6 +298,7 @@ export def const ANSI_CAPS as Caps init Caps{
  */
 export def const PDF_CAPS as Caps init Caps{
     name: "pdf",
+    extensions: "kind",
     kinds: {
         "document": kc(["meta/title", "meta/subtitle", "meta/authors", "meta/keywords"], []),
         "heading": kcInner(["level"], [], ["text"]),
@@ -344,8 +355,13 @@ export def const PDF_CAPS as Caps init Caps{
 };
 
 # checkCapsTable refuses a table naming a kind or field doctree does not know,
-# or holding a pattern that is not a regular expression.
+# holding a pattern that is not a regular expression, or an `extensions`
+# other than "", "kind" or "whole".
 func checkCapsTable(caps as Caps) {
+    if (not lists.contains(["", "kind", "whole"], $caps.extensions)) {
+        treeFail("doctree: capability table \"" + $caps.name + "\": extensions must be \"\", " +
+            "\"kind\" or \"whole\", got \"" + $caps.extensions + "\"");
+    }
     for (def kind in $caps.kinds) {
         if (not maps.has(KIND_MODEL, $kind)) {
             treeFail("doctree: capability table \"" + $caps.name + "\": unknown kind \"" + $kind +
@@ -460,6 +476,12 @@ func nodeLosses(
     def narrowed as bool init $limited;
     if ($limited and not lists.contains($keep, $n.kind)) {
         $out[] = Loss{pointer: $here, kind: $n.kind, what: "kind"};
+    } elseif ($caps.extensions != "kind" and extensionName($n) != "") {
+        if ($caps.extensions != "whole") {
+            # Dropped with its content: one loss.
+            $out[] = Loss{pointer: $here, kind: $n.kind, what: "extension"};
+        }
+        return $out;
     } elseif (not maps.has($caps.kinds, $n.kind)) {
         # Dropped with its content: one loss.
         $out[] = Loss{pointer: $here, kind: $n.kind, what: "kind"};
@@ -493,9 +515,10 @@ func treeLosses(tree as Node, caps as Caps) as list of Loss {
 
 /**
  * What a tree has that a target lacks, before anything is written: each node
- * whose kind the target drops or unwraps, each field it sets that the
- * target does not write, each attribute the target does not write. A dropped
- * node is one loss; an unwrapped node's content is checked as usual. Losses
+ * whose kind the target drops or unwraps, each extension node a target
+ * drops (`Caps.extensions`), each field it sets that the target does not
+ * write, each attribute the target does not write. A dropped node is one
+ * loss; an unwrapped node's content is checked as usual. Losses
  * come in document order, a node's own before its descendants', its fields
  * in `Node` order, its attributes sorted by name. A fenced block's `info`
  * equal to its `lang` is not a loss.
@@ -532,6 +555,9 @@ func lossText(l as Loss, target as string) as string {
     if ($l.what == "kind") {
         return $target + " has no " + $l.kind;
     }
+    if ($l.what == "extension") {
+        return $target + " has no extension " + $l.kind;
+    }
     if (strings.startsWith($l.what, "attrs/")) {
         return $target + " has no attribute \"" + $l.what[6..] + "\" on " + $on;
     }
@@ -558,4 +584,276 @@ func applyOnLoss(where as string, mode as string, doc as Node, caps as Caps) {
                 " (onLoss \"refuse\"" + $more + ")");
         }
     }
+}
+
+# --- extensions (M31.9) -------------------------------------------------
+
+# The class that marks an extension node: `x-`, the owner, `-`, the name, in
+# lowercase ASCII letters and digits (the name may hold further hyphens).
+def const EXTENSION_RE as string init '^x-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*$';
+
+/**
+ * The extension a node carries, or "". A construct outside the kind list is
+ * written as a `container` (a block) or a `span` (inline) whose `class`
+ * holds `x-<owner>-<name>` (lowercase letters and digits; the owner is the
+ * deck or tool that defines it), its data in `data-*` attributes, which the
+ * HTML renderer writes as they are. The renderers treat it as the container
+ * or span it is; the text writers refuse it unless their `onLoss` is "drop"
+ * or a hook of the caller writes it.
+ * @param node {Node} the node
+ * @return {string} the `x-...` class of a `container` or `span`, the first if
+ *   it has several; "" for any other node
+ * @example
+ * def callout as doctree.Node init doctree.Node{kind: "container",
+ *     attrs: {"class": "x-acme-callout", "data-tone": "warm"}, children: [$para]};
+ * doctree.extensionName($callout);   # "x-acme-callout"
+ */
+export func extensionName(node as Node) as string {
+    if (($node.kind != "container" and $node.kind != "span") or not maps.has($node.attrs, "class")) {
+        return "";
+    }
+    for (def c in strings.split($node.attrs["class"], " ")) {
+        if (regex.matches(EXTENSION_RE, $c)) {
+            return $c;
+        }
+    }
+    return "";
+}
+
+# --- fitting a tree to a target -----------------------------------------
+
+# zeroField clears one CAP_FIELDS member of `n`.
+func zeroField(n as Node, field as string) as Node {
+    match ($field) {
+        when "level" { $n.level = 0; }
+        when "text" { $n.text = ""; }
+        when "lang" { $n.lang = ""; }
+        when "ordered" { $n.ordered = false; }
+        when "url" { $n.url = ""; }
+        when "title" { $n.title = ""; }
+        when "align" { $n.align = ""; }
+        when "meta/title" { $n.meta.title = ""; }
+        when "meta/subtitle" { $n.meta.subtitle = ""; }
+        when "meta/authors" { $n.meta.authors = []; }
+        when "meta/date" { $n.meta.date = ""; }
+        when "meta/lang" { $n.meta.lang = ""; }
+        when "meta/keywords" { $n.meta.keywords = []; }
+        else { $n.meta.extra = {}; }
+    }
+    return $n;
+}
+
+# reducedAt is what the target writes of `n`: no node (a dropped kind or
+# extension), its content (an unwrapped kind, when `unwrap`; a leaf's is its
+# text), its plain text (under an ancestor that keeps only `keep`), or `n`
+# without the fields and attributes the target lacks.
+func reducedAt(
+    n as Node,
+    caps as Caps,
+    keep as list of string,
+    limited as bool,
+    unwrap as bool,
+    depth as int) as list of Node {
+    checkDepth($depth);
+    if ($limited and not lists.contains($keep, $n.kind)) {
+        return [textNode(textOf($n))];
+    }
+    if ($caps.extensions != "kind" and extensionName($n) != "") {
+        if ($caps.extensions == "whole") {
+            return [$n];
+        }
+        return [];
+    }
+    if (not maps.has($caps.kinds, $n.kind)) {
+        return [];
+    }
+    def kcs as KindCaps init $caps.kinds[$n.kind];
+    def out as Node init shell($n);
+    for (def f in CAP_FIELDS) {
+        if (fieldSet($out, $f) and not lists.contains($kcs.fields, $f)) {
+            $out = zeroField($out, $f);
+        }
+    }
+    def attrs as map of string to string init {};
+    for (def name in $n.attrs) {
+        if (($name == "info" and $n.attrs[$name] == $n.lang) or attrKept($kcs, $name)) {
+            $attrs[$name] = $n.attrs[$name];
+        }
+    }
+    $out.attrs = $attrs;
+    def inner as list of string init keptInner($keep, $limited, $kcs.inner);
+    def narrowed as bool init $limited or len($kcs.inner) > 0;
+    for (def c in $n.children) {
+        for (def k in reducedAt($c, $caps, $inner, $narrowed, $unwrap, $depth + 1)) {
+            $out.children[] = $k;
+        }
+    }
+    if (not $kcs.unwrapped or not $unwrap) {
+        return [$out];
+    }
+    if (len($out.children) == 0 and $out.text != "") {
+        # A leaf leaves its text.
+        return [textNode($out.text)];
+    }
+    return $out.children;
+}
+
+/**
+ * A tree as a writer writes it, for a writer of another module or a deck
+ * that has a capability table. The tree is checked as `losses` checks it;
+ * with `onLoss` "refuse" (or "") a loss is a `"doctree"` error naming the
+ * first, and the tree comes back in normal form (`normalize`); with "drop"
+ * what the target lacks is taken out first: a dropped kind or extension with
+ * its content, an unwrapped kind leaving its content, the fields and
+ * attributes the target does not write. The text writers start with it.
+ * @param tree {Node} the tree
+ * @param caps {Caps} the target's table
+ * @param onLoss {string} "refuse" (or "") or "drop"
+ * @param where {string} the writer, for messages (`markdown.write`)
+ * @return {Node} the tree the target writes, in normal form
+ * @throws {Error} kind "doctree": an `onLoss` other than "", "refuse" or
+ *   "drop"; a loss under "refuse" (`markdown.write: /root/children/2: markdown
+ *   has no page_break (onLoss "refuse")`); a tree `losses` refuses
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
+ *   500,000
+ */
+export func fitTo(tree as Node, caps as Caps, onLoss as string, where as string) as Node {
+    checkRender($tree, 1, MAX_JSON_NODES);
+    def mode as string init $onLoss;
+    if ($mode == "") {
+        $mode = "refuse";
+    }
+    applyOnLoss($where, $mode, $tree, $caps);
+    if ($mode == "refuse") {
+        return normalize($tree);
+    }
+    def kept as list of Node init reducedAt($tree, $caps, [], false, true, 1);
+    if (len($kept) == 1) {
+        return normalize($kept[0]);
+    }
+    def root as Node init shell($tree);
+    $root.children = $kept;
+    return normalize($root);
+}
+
+# metaDifference is the first member of `want`'s metadata `got` holds
+# differently ("" for none): a member `want` leaves empty may be set in `got`.
+func metaDifference(want as Meta, got as Meta) as string {
+    if ($want.title != "" and $want.title != $got.title) {
+        return "/meta/title";
+    }
+    if ($want.subtitle != "" and $want.subtitle != $got.subtitle) {
+        return "/meta/subtitle";
+    }
+    if (len($want.authors) > 0 and $want.authors != $got.authors) {
+        return "/meta/authors";
+    }
+    if ($want.date != "" and $want.date != $got.date) {
+        return "/meta/date";
+    }
+    if ($want.lang != "" and $want.lang != $got.lang) {
+        return "/meta/lang";
+    }
+    if (len($want.keywords) > 0 and $want.keywords != $got.keywords) {
+        return "/meta/keywords";
+    }
+    for (def k in $want.extra) {
+        if (not maps.has($got.extra, $k) or $got.extra[$k] != $want.extra[$k]) {
+            return "/meta/extra/" + jsonPointerToken($k);
+        }
+    }
+    return "";
+}
+
+# memberDifference is the first own member of `want` that `got` holds
+# differently, as a pointer relative to the node ("" for none).
+func memberDifference(want as Node, got as Node) as string {
+    if ($want.kind != $got.kind) {
+        return "/kind";
+    }
+    if ($want.level != $got.level) {
+        return "/level";
+    }
+    if ($want.text != $got.text) {
+        return "/text";
+    }
+    if ($want.lang != $got.lang) {
+        return "/lang";
+    }
+    if ($want.ordered != $got.ordered) {
+        return "/ordered";
+    }
+    if ($want.url != $got.url) {
+        return "/url";
+    }
+    if ($want.title != $got.title) {
+        return "/title";
+    }
+    def wa as string init $want.align;
+    def ga as string init $got.align;
+    if ($wa == "none") {
+        $wa = "";
+    }
+    if ($ga == "none") {
+        $ga = "";
+    }
+    if ($wa != $ga) {
+        return "/align";
+    }
+    for (def name in lists.sort(maps.keys($want.attrs))) {
+        if ($name == "info" and $want.attrs[$name] == $want.lang) {
+            # A fenced block's info equal to its language holds nothing more.
+            continue;
+        }
+        if (not maps.has($got.attrs, $name) or $got.attrs[$name] != $want.attrs[$name]) {
+            return "/attrs/" + jsonPointerToken($name);
+        }
+    }
+    return metaDifference($want.meta, $got.meta);
+}
+
+func differenceAt(want as Node, got as Node, at as string, depth as int) as string {
+    checkDepth($depth);
+    def own as string init memberDifference($want, $got);
+    if ($own != "") {
+        return $at + $own;
+    }
+    def n as int init len($want.children);
+    def m as int init len($got.children);
+    def k as int init 0;
+    while ($k < $n and $k < $m) {
+        def d as string init differenceAt(
+            $want.children[$k],
+            $got.children[$k],
+            $at + "/children/{$k}",
+            $depth + 1);
+        if ($d != "") {
+            return $d;
+        }
+        $k = $k + 1;
+    }
+    if ($n != $m) {
+        return $at + "/children/{$k}";
+    }
+    return "";
+}
+
+/**
+ * Where a tree read back from a writer's output differs from the tree
+ * written: the JSON Pointer of the first member of `want` (in document
+ * order, a node's own members before its children) that `got` lacks or holds
+ * differently, or "" when `got` holds all of `want`. What a reader adds of its
+ * own is not a difference: an attribute `want` does not have (a heading's
+ * `id`, a code block's `info`), a metadata member `want` leaves empty, a
+ * cell's `align` "none" where `want` has "". Nor is an `info` of `want` equal
+ * to its `lang` (as for `losses`). Positions are ignored; compare
+ * normal trees (`normalize`). The text writers check their output with it.
+ * @param want {Node} the tree that was written
+ * @param got {Node} the tree read back
+ * @return {string} the pointer of the first difference (`/root/children/2/text`,
+ *   `/root/children/3` for a child one tree lacks), or ""
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes
+ */
+export func difference(want as Node, got as Node) as string {
+    return differenceAt($want, $got, "/root", 1);
 }

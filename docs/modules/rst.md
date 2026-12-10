@@ -43,6 +43,7 @@ you write `doctree.` yourself, to type a tree or to walk or render it.
 | `rst.toXhtml(src)` | `string` | Well-formed XHTML (void elements self-close). |
 | `rst.toAnsi(src)` | `string` | Terminal text with `ansi` styling (self-suppressing). |
 | `rst.title(doc)` | `string` | The promoted document title's text, or `""`. |
+| `rst.write(tree, opts)` | `string` | Write a `doctree` tree as reST that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
 | `rst.docinfo(doc)` | `map of string to string` | The bibliographic fields (`:Author:`, `:Version:`, ...) keyed by lowercased name. |
 
 For PDF, render the tree: `doctree.renderPdf(rst.parse(src), doctree.pdfDefaults())`.
@@ -162,6 +163,39 @@ A reference to an unknown target stays as its source text and is reported by
 `check`; so are duplicate targets, mismatched anonymous references and
 undefined or circular substitutions. A `javascript:` (or other unsafe) target
 is filtered: the link renders with `href="#"`.
+
+## Writing a tree
+
+`write(tree, opts)` turns a tree into reStructuredText that `parse` reads back
+as the same tree. What reST cannot express is refused with a `"doctree"`
+error naming the node's JSON Pointer, or left out when `onLoss` is `"drop"`;
+under `"refuse"` the output is read back before it is returned, and what the
+reader derives on its own (a section's `id`, the class and metadata of a lone
+title, a table's `headerRows`) is allowed (see
+[doctree](doctree.md#writing-markdown-rest-and-myst)).
+
+| `WriteOptions` field | Default | Meaning |
+| -------------------- | ------- | ------- |
+| `width` | 0 | wrap paragraphs at the spaces of their text to this many columns; 0 writes a paragraph on one line |
+| `bullet` | `"-"` | `-`, `*` or `+` |
+| `headingChars` | `=-~^"'+` | seven different adornment characters, level 1 first; with a subtitle the second is the subtitle's and levels from 2 move one down |
+| `onLoss` | `"refuse"` | `"drop"` leaves out what reST cannot express |
+| `extension` | none | `func(doctree.Node) as string`: writes an [extension node](doctree.md#extensions) as raw reST; output holding one is not read back |
+
+| Construct | Written as |
+| --------- | ---------- |
+| section | the title over an underline; levels follow the order the characters first appear, so the first heading is level 1 and none skips a level |
+| inline markup | `*`, `**`, ``` `` ```, roles (`:sub:`, `:sup:`, `:abbr:`, `:math:`, `:literal:`), `` `text <url>`__ ``, with an escaped space (`\ `) where the context needs one |
+| code | `::` for a `literal-block`, `.. code:: lang` otherwise |
+| blocks | lists, definition and field lists, quotes with attributions, line blocks, grid tables, notes, and the directives `parse` reads |
+
+`WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks:
+inline markup holding markup or starting or ending with a space, text holding
+a tab or line end or a URL or email address (the reader links it), a
+paragraph starting or ending with a space or of one repeated punctuation
+character, a section title or transition below the top level, a code block,
+maths or raw HTML whose lines are all indented or end in spaces, an
+enumerator reST has no form for, cell spans.
 
 ## Not supported
 

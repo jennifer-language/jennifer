@@ -2126,6 +2126,7 @@ func ltCaps(target as string) as Caps {
     match ($target) {
         when "html", "xhtml" { return HTML_CAPS; }
         when "ansi" { return ANSI_CAPS; }
+        when "text" { return TEXT_CAPS; }
         else { return PDF_CAPS; }
     }
 }
@@ -2145,6 +2146,11 @@ func ltRender(target as string, doc as Node) as string {
                 HtmlOptions{allowRawHtml: true, xhtml: true, onLoss: "", standalone: true});
         }
         when "ansi" { return render("ansi", $doc); }
+        when "text" {
+            def t as TextOptions;
+            $t.onLoss = "drop";
+            return renderText($doc, $t);
+        }
         else {
             def o as PdfOptions init pdfDefaults();
             $o.images = {LT_URL: pdf.loadImage("Pic", mdImgFixture())};
@@ -2585,6 +2591,10 @@ func testAnsiCapsMatchRenderer() {
     testing.assertEqual(ltCheckAll("ansi"), "");
 }
 
+func testTextCapsMatchWriter() {
+    testing.assertEqual(ltCheckAll("text"), "");
+}
+
 func testPdfCapsMatchRenderer() {
     testing.assertEqual(ltCheckAll("pdf"), "");
 }
@@ -2642,6 +2652,7 @@ func testLossesPointersAndOrder() {
 # loses its kind (and only that), at any depth.
 func testLossesDroppedUnwrappedAndInner() {
     def onlyPara as Caps init Caps{
+        extensions: "",
         name: "t",
         kinds: {
             "document": KindCaps{
@@ -2728,17 +2739,26 @@ func testLossesChecksTableAndTree() {
         inner: [],
         unwrapped: false
     };
-    def badKind as Caps init Caps{name: "t", kinds: {"para": $k}};
+    def badKind as Caps init Caps{name: "t", extensions: "", kinds: {"para": $k}};
     testing.assertThrowsArgs("lossesWith", [$badKind], "doctree");
     def f as KindCaps init $k;
     $f.fields = ["colour"];
-    testing.assertThrowsArgs("lossesWith", [Caps{name: "t", kinds: {"paragraph": $f}}], "doctree");
+    testing.assertThrowsArgs(
+        "lossesWith",
+        [Caps{name: "t", extensions: "", kinds: {"paragraph": $f}}],
+        "doctree");
     def i as KindCaps init $k;
     $i.inner = ["txt"];
-    testing.assertThrowsArgs("lossesWith", [Caps{name: "t", kinds: {"paragraph": $i}}], "doctree");
+    testing.assertThrowsArgs(
+        "lossesWith",
+        [Caps{name: "t", extensions: "", kinds: {"paragraph": $i}}],
+        "doctree");
     def p as KindCaps init $k;
     $p.attrPattern = "(";
-    testing.assertThrowsArgs("lossesWith", [Caps{name: "t", kinds: {"paragraph": $p}}], "doctree");
+    testing.assertThrowsArgs(
+        "lossesWith",
+        [Caps{name: "t", extensions: "", kinds: {"paragraph": $p}}],
+        "doctree");
     testing.assertThrowsArgs("lossesOf", [tDoc([tHeading(7, "x")])], "doctree");
 }
 
@@ -3406,4 +3426,191 @@ func testTocAndRefJson() {
     testing.assertEqual(
         jsonError('{"doctree":2,"root":{"kind":"toc","title":"x","attrs":{"zz":"1"}}}'),
         "");
+}
+
+# --- plain text, fitting a tree, read-back differences (M31.5) ---
+
+func txOpts(width as int, onLoss as string) as TextOptions {
+    def o as TextOptions;
+    $o.width = $width;
+    $o.onLoss = $onLoss;
+    return $o;
+}
+
+# renderText lays blocks out as people read them: headings underlined by
+# level, lists with their markers, nested content under its marker, tables
+# as columns, paragraphs wrapped to the width.
+func testRenderTextLayout() {
+    def h1 as Node init tHeading(1, "Title");
+    def h2 as Node init tHeading(2, "Sub");
+    def ol as Node init tNode("list", [tNode("item", [tText("a")]), tNode("item", [tText("b")])]);
+    $ol.ordered = true;
+    $ol.attrs = {"start": "3", "enumtype": "a"};
+    def taskItem as Node init tNode("item", [tText("t")]);
+    $taskItem.attrs = {"task": "true", "checked": "true"};
+    def ul as Node init tNode(
+        "list",
+        [$taskItem, tNode("item", [tText("u"), tNode("list", [tNode("item", [tText("v")])])])]);
+    def link as Node init tNode("link", [tText("site")]);
+    $link.url = "https://x.dev";
+    def doc as Node init tDoc([
+        $h1,
+        $h2,
+        tNode(
+            "paragraph",
+            [tText("one two three four five "), tNode("strong", [tText("six")]), tText(" "), $link]),
+        $ol,
+        $ul,
+        tNode("quote", [tPara("q")]),
+        tCode("x := 1"),
+        tNode("table", [tRow(["a", "bb"]), tRow(["ccc", "d"])]),
+        nodeOf("thematic_break")
+    ]);
+    testing.assertEqual(
+        renderText($doc, txOpts(20, "drop")),
+        "Title\n=====\n\nSub\n---\n\none two three four\nfive six site\n<https://x.dev>\n\n" +
+            "c. a\nd. b\n\n- [x] t\n- u\n  - v\n\n> q\n\n    x := 1\n\n" +
+            "a   | bb\n----+---\nccc | d\n\n* * *\n");
+    def o as TextOptions init txOpts(0, "drop");
+    $o.bullet = "*";
+    $o.headingStyle = "plain";
+    testing.assertEqual(renderText(tDoc([$h1, $ul]), $o), "Title\n\n* [x] t\n* u\n  * v\n");
+    testing.assertEqual(renderText(tDoc([]), txOpts(0, "")), "");
+}
+
+func txRender(doc as Node, o as TextOptions) {
+    renderText($doc, $o);
+}
+
+# renderText refuses (by default) what plain text cannot show, naming it, and
+# a bad option.
+func testRenderTextRefuses() {
+    try {
+        renderText(tDoc([tNode("paragraph", [tNode("emphasis", [tText("x")])])]), txOpts(0, ""));
+        testing.assertTrue(false);
+    } catch (e) {
+        testing.assertEqual(
+            $e.message,
+            "renderText: /root/children/0/children/0: text has no emphasis (onLoss \"refuse\")");
+    }
+    testing.assertEqual(
+        renderText(
+            tDoc([tNode("paragraph", [tNode("emphasis", [tText("x")])])]),
+            txOpts(0, "drop")),
+        "x\n");
+    for (def k in 0..4) {
+        def bad as TextOptions init txOpts(0, "drop");
+        match ($k) {
+            when 0 { $bad.width = -1; }
+            when 1 { $bad.bullet = "x"; }
+            when 2 { $bad.headingStyle = "x"; }
+            else { $bad.onLoss = "keep"; }
+        }
+        testing.assertThrowsArgs("txRender", [tDoc([tPara("x")]), $bad], "doctree");
+    }
+}
+
+# fitTo returns the normal tree under "refuse" (refusing a loss), and under
+# "drop" the tree without what the target lacks.
+func testFitTo() {
+    def doc as Node init tDoc([
+        tNode("paragraph", [tText("a"), tText("b"), tNode("emphasis", [tText("c")])]),
+        pageBreak()
+    ]);
+    def back as Node init fitTo(
+        tDoc([tNode("paragraph", [tText("a"), tText("b")])]),
+        HTML_CAPS,
+        "",
+        "w");
+    testing.assertEqual($back, tDoc([tPara("ab")]));
+    testing.assertThrowsArgs("fitWith", [$doc, "refuse"], "doctree");
+    testing.assertThrowsArgs("fitWith", [$doc, "keep"], "doctree");
+    testing.assertEqual(
+        fitTo($doc, ANSI_CAPS, "drop", "w"),
+        tDoc([tNode("paragraph", [tText("ab"), tNode("emphasis", [tText("c")])])]));
+    testing.assertEqual(
+        fitTo(tDoc([tNode("paragraph", [tNode("span", [tText("s")])])]), ANSI_CAPS, "drop", "w"),
+        tDoc([tPara("s")]));
+}
+
+func fitWith(doc as Node, mode as string) {
+    fitTo($doc, ANSI_CAPS, $mode, "w");
+}
+
+# difference names the first member of the written tree the read-back tree
+# lacks; what a reader adds of its own is not one.
+func testDifference() {
+    def a as Node init tDoc([tHeading(1, "T"), tPara("x")]);
+    def b as Node init $a;
+    $b.children[0].attrs = {"id": "t"};
+    $b.meta.title = "T";
+    testing.assertEqual(difference($a, $b), "");
+    testing.assertEqual(difference($b, $a), "/root/meta/title");
+    def c as Node init $a;
+    $c.children[1].children[0].text = "y";
+    testing.assertEqual(difference($a, $c), "/root/children/1/children/0/text");
+    testing.assertEqual(difference($a, tDoc([tHeading(1, "T")])), "/root/children/1");
+    testing.assertEqual(
+        difference(tDoc([tPara("x")]), tDoc([tHeading(1, "x")])),
+        "/root/children/0/kind");
+    def code as Node init tCode("x");
+    $code.lang = "go";
+    $code.attrs = {"info": "go"};
+    def bare as Node init $code;
+    $bare.attrs = {};
+    testing.assertEqual(difference(tDoc([$code]), tDoc([$bare])), "");
+    def cell as Node init tNode("cell", []);
+    def none as Node init $cell;
+    $none.align = "none";
+    testing.assertEqual(difference($cell, $none), "");
+}
+
+# --- extensions (M31.9) ---
+
+func xCallout() as Node {
+    def box as Node init tNode("container", [tPara("Mind the gap.")]);
+    $box.attrs = {"class": "note x-acme-callout", "data-tone": "warm"};
+    return $box;
+}
+
+func testExtensionName() {
+    testing.assertEqual(extensionName(xCallout()), "x-acme-callout");
+    def span as Node init tNode("span", [tText("k")]);
+    $span.attrs = {"class": "x-acme-key-cap"};
+    testing.assertEqual(extensionName($span), "x-acme-key-cap");
+    for (def cls in ["x-acme", "X-acme-a", "x-_-a", "acme-callout", ""]) {
+        def n as Node init tNode("container", []);
+        $n.attrs = {"class": $cls};
+        testing.assertEqual(extensionName($n), "");
+    }
+    def p as Node init tPara("x");
+    $p.attrs = {"class": "x-acme-callout"};
+    testing.assertEqual(extensionName($p), "");
+}
+
+# An extension node round-trips through JSON unchanged, and the HTML renderer
+# writes it as the container or span it is, its class and data attributes
+# with it; HTML does not lose it, a text writer's table does.
+func testExtensionThroughJsonAndHtml() {
+    def span as Node init tNode("span", [tText("K")]);
+    $span.attrs = {"class": "x-acme-key", "data-key": "k"};
+    def doc as Node init tDoc([xCallout(), tNode("paragraph", [tText("Press "), $span])]);
+    testing.assertTrue(fromJson(json.decode(json.encode(toJson($doc)))) == $doc);
+    testing.assertEqual(
+        render("html", $doc),
+        "<div class=\"note x-acme-callout\" data-tone=\"warm\"><p>Mind the gap.</p></div>" +
+            "<p>Press <span class=\"x-acme-key\" data-key=\"k\">K</span></p>");
+    testing.assertEqual(losses($doc, HTML_CAPS), []);
+    testing.assertEqual(
+        losses($doc, TEXT_CAPS),
+        [
+            Loss{pointer: "/root/children/0", kind: "container", what: "extension"},
+            Loss{pointer: "/root/children/1/children/1", kind: "span", what: "extension"}
+        ]);
+    def whole as Caps init TEXT_CAPS;
+    $whole.extensions = "whole";
+    testing.assertEqual(losses($doc, $whole), []);
+    def bad as Caps init TEXT_CAPS;
+    $bad.extensions = "yes";
+    testing.assertThrowsArgs("lossesWith", [$bad], "doctree");
 }

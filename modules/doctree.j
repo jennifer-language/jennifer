@@ -43,6 +43,8 @@ use json;
 use meta;
 
 include "./doctree_caps.inc.j";
+include "./doctree_html.inc.j";
+include "./doctree_text.inc.j";
 
 /**
  * One element of a document tree. Its `kind` is a block - `"document"`,
