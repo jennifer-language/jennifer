@@ -120,8 +120,9 @@ Recursive descent with precedence climbing for binary operators. Of the two
 grammar files, the [PEG](grammar_peg.md) mirrors the code more closely, down
 to which `case` order and peeks are load-bearing.
 
-The exported entry points (`Parse`, `ParseTokens`) return a raw
-`*Program` without running the scope-analysis pass; `parser.Resolve(prog)`
+The exported entry points (`Parse`, `ParseTokens`, and the recovering
+`ParseAll`, `ParseAllTokens`, see [error recovery](#error-recovery)) return
+a raw `*Program` without running the scope-analysis pass; `parser.Resolve(prog)`
 runs it (`Interpreter.Run` calls it). Keeping the two apart lets grammar
 tests check parse trees without scope context for every fragment; see
 [scope analysis](#scope-analysis).
@@ -186,9 +187,60 @@ tests check parse trees without scope context for every fragment; see
 | `StructLitField`        | -    | `Name`, `Expr` (one named field in a struct literal)                                                       |
 | `FieldAccessExpr`       | expr | `Target Expr`, `Field` - `$p.field`, chainable with `IndexExpr`                                    |
 
-Every node embeds a `pos{File, Line, Col}` for error reporting and exposes
-it via `Node.Pos()` (line/col) and `Node.Filename()` (file path). The file
-is populated from the originating token so cross-file diagnostics work.
+Every node embeds a `pos` for error reporting and exposes it via
+`Node.Pos()` (line/col) and `Node.Filename()` (file path). The file is
+populated from the originating token so cross-file diagnostics work.
+
+### Node ranges
+
+`Node.Start()` and `Node.End()` delimit a node's source text, the half-open
+range `[Start, End)`, in the units of `Pos` (1-based lines, columns in
+runes). `pos` stores the range as four `int32`s, two ints' worth per node.
+
+| Node | `Start` | `End` (just past) | `Pos` |
+| ---- | ------- | ----------------- | ----- |
+| statement | first token | its `;`, or the `}` of its last block | first token |
+| `Block`, `MethodDef`, `MatchArm` | `{` / `func` / `when` | closing `}` | same as `Start` |
+| exported declaration | `export` | its `;` or `}` | `func` / `def` |
+| `BinaryExpr`, `RangeExpr` | left operand's `Start` | right operand's `End` | left operand's `Pos` |
+| `IndexExpr`, `SliceExpr`, `FieldAccessExpr`, `CallValueExpr` | target's `Start` | `]`, field name, `)` | the `[`, `.` or `(` |
+| parenthesized expression | `(` | `)` | unchanged (parentheses are not a node) |
+| most negative int literal | `-` | last digit | first digit |
+| `Program` | 1:1 | end of input | 1:1 |
+| `PreEval` (runtime only) | `Pos` | `Pos` (empty) | where it was made |
+
+The parser sets an end where a node is complete, from the end of the last
+token consumed (`close` in `recover.go`): on return from `parseStatement`,
+`parseBlock`, each top-level declaration and `parseExpr`, at each step of the
+postfix loop and each operator step. `close` fills only an unset end, so the
+innermost completion point wins. A folded literal copies the folded node's
+`pos`, range included. Tokens carry their own end (`Token.EndLine` /
+`EndCol`, see [Lexer > Position tracking](lexer.md#position-tracking)).
+
+### Error recovery
+
+`Parse` and `ParseTokens` stop at the first error. `ParseAll(source)` and
+`ParseAllTokens(toks, lexErrs...)` record each error and resynchronise; `jennifer
+lint` uses them. The program they return holds everything that parsed, and
+their first error is the one `Parse` returns, with the same text.
+
+| Situation | Recovery |
+| --------- | -------- |
+| lex error | `lexer.TokenizeRecover` drops the rest of the line the token started on and lexes on; an unterminated string or comment ends at its line end |
+| error in a statement | the statement is dropped; skip to the next `;`, or to the `}` that closes the block, at brace depth 0 (seeded with the braces the statement left open; parentheses and brackets hold no statements and do not count, so `f(a b;` ends at its `;`) |
+| error in a top-level declaration | the declaration is dropped; skip as above, or to the next `func`, `def`, `use`, `import`, `include` or `export` at depth 0 |
+| `}` closing back to depth 0 | stop after it when a `;` (consumed) or a statement start follows: the end of an `if`, `while`, `match` |
+| statement keyword first on its line | stop before it |
+| error at a line's first token, the statement's brackets all closed | stop at once: the usual missing `;` keeps the next statement |
+| `func`, `export`, `use` or `import` at a statement start in a block | the error `Parse` reports there; the block and every enclosing one end, the top level takes the declaration |
+| end of input inside a block | one error; the blocks end with what they hold and the function is kept |
+| error at the position of the one before | dropped (a cascade) |
+| more than 100 errors | one `too many errors`, then the parse stops |
+
+Every resync consumes at least one token, so recovery always ends.
+`TestParseAllCorpusMutations` breaks workspace sources (`testdata/corpus`)
+by truncation and by deleting a token; `FuzzParseAll` checks that `ParseAll`
+never panics and agrees with `Parse`.
 
 `Sprint(node)` produces a stable textual representation used by tests.
 

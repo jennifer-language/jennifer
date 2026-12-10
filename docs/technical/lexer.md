@@ -108,10 +108,28 @@ tokens at entry; the formatter walks the raw lexer stream. See
 
 Every token records `Line` and `Col` (both 1-based) and `File` (the absolute
 path supplied to `TokenizeWithFile`, or `""` for unattributed input). The
-`advance()` helper bumps `line` on `\n` and otherwise bumps `col`. `File`
-flows from the token to the AST node (every node embeds `pos{File, Line,
-Col}`), so errors raised inside an imported `.j` still point at the
-imported file - see [Interpreter > Errors and positions](interpreter.md#errors-and-positions-cross-file).
+`advance()` helper bumps `line` on `\n` and otherwise bumps `col`, once per
+rune (a tab or a multi-byte character is one column). `EndLine` / `EndCol`
+are the position just past the token's last character, in the same units:
+`Next` stamps them from the lexer's position once the token is read, so a
+multi-line string or block comment ends on a later line, and `TOKEN_EOF`
+ends where it starts. `File` flows from the token to the AST node (every
+node embeds `pos`, which also holds the node's range, see
+[Grammar > Node ranges](grammar.md#node-ranges)), so errors raised inside an
+imported `.j` still point at the imported file - see
+[Interpreter > Errors and positions](interpreter.md#errors-and-positions-cross-file).
+
+## Error recovery
+
+`TokenizeWithFile` stops at the first lex error. `TokenizeRecover(source,
+file)` records it, drops the rest of the line the failed token (or block
+comment) started on, and lexes on from the next line, so an unterminated
+string or comment ends at the end of its line. It returns every token lexed
+without error (ending in `TOKEN_EOF`) and the errors; the first is the one
+`TokenizeWithFile` returns. A source that is not UTF-8, or holds a bare
+carriage return, is reported and lexed anyway. It stops after
+`MaxRecoverErrors` (101) errors or at the token budget.
+`parser.ParseAll` and `jennifer lint` use it.
 
 ## Keywords
 

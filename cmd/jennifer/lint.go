@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
@@ -102,15 +103,17 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 	// that says why the file couldn't be checked. Keep the raw token stream
 	// (trivia intact) for the suppression pass; preproc.Process compacts trivia
 	// out of its input in place, so hand it a copy.
-	rawTokens, err := lexer.TokenizeWithFile(src, absPath)
-	if err != nil {
-		return []lint.Diagnostic{sourceErrorDiag("L001", err, absPath)}, src, absPath, false
-	}
+	//
+	// Lexing and parsing recover from errors, so a broken file reports every
+	// lex error (L001) and parse error (L002) it has, not just the first; a
+	// preprocess error (L003) still stops the file.
+	rawTokens, lexErrs := lexer.TokenizeRecover(src, absPath)
 	procInput := make([]lexer.Token, len(rawTokens))
 	copy(procInput, rawTokens)
 	tokens, err := preproc.Process(procInput, baseDir, absPath)
 	if err != nil {
-		return []lint.Diagnostic{sourceErrorDiag("L003", err, absPath)}, src, absPath, false
+		diags := lexErrorDiags(lexErrs, absPath)
+		return append(diags, sourceErrorDiag("L003", err, absPath)), src, absPath, false
 	}
 	// White-box module overlay: linting `MODULE_test.j` splices the sibling
 	// `MODULE.j` in front of the test file - exactly as `jennifer test` does - so
@@ -130,9 +133,9 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 			tokens = spliceTokens(baseToks, tokens)
 		}
 	}
-	prog, err := parser.ParseTokens(tokens)
-	if err != nil {
-		return []lint.Diagnostic{sourceErrorDiag("L002", err, absPath)}, src, absPath, false
+	prog, parseErrs := parser.ParseAllTokens(tokens, lexErrs...)
+	if len(parseErrs) > 0 {
+		return parseErrorDiags(parseErrs, absPath), src, absPath, false
 	}
 	// Scope analysis is where undefined names, shadowing and enum-match
 	// checking (variant names, duplicate coverage, exhaustiveness) live. Without
@@ -395,6 +398,52 @@ func sourceErrorDiag(id string, err error, absPath string) lint.Diagnostic {
 		}
 	}
 	return lint.SourceErrorDiagnostic(id, file, line, col, stripPositionPrefix(err.Error(), file, line, col))
+}
+
+// lexErrorDiags turns the recovering lexer's errors into L001 findings.
+func lexErrorDiags(errs []*lexer.LexError, absPath string) []lint.Diagnostic {
+	var diags []lint.Diagnostic
+	for _, e := range errs {
+		diags = append(diags, sourceErrorDiag("L001", e, absPath))
+	}
+	return diags
+}
+
+// parseErrorDiags turns a recovering parse's errors into findings in source
+// order (by file in order of appearance, then position): L001 for a lex error,
+// L002 for a parse error. The "too many errors" that ends a capped list stays
+// last.
+func parseErrorDiags(errs []*parser.ParseError, absPath string) []lint.Diagnostic {
+	n := len(errs)
+	if n > parser.MaxErrors {
+		n = parser.MaxErrors
+	}
+	head := append([]*parser.ParseError(nil), errs[:n]...)
+	fileOrder := map[string]int{}
+	for _, e := range head {
+		if _, ok := fileOrder[e.File]; !ok {
+			fileOrder[e.File] = len(fileOrder)
+		}
+	}
+	sort.SliceStable(head, func(i, j int) bool {
+		a, b := head[i], head[j]
+		if a.File != b.File {
+			return fileOrder[a.File] < fileOrder[b.File]
+		}
+		if a.Line != b.Line {
+			return a.Line < b.Line
+		}
+		return a.Col < b.Col
+	})
+	var diags []lint.Diagnostic
+	for _, e := range append(head, errs[n:]...) {
+		id := "L002"
+		if e.Lex {
+			id = "L001"
+		}
+		diags = append(diags, sourceErrorDiag(id, e, absPath))
+	}
+	return diags
 }
 
 // stripPositionPrefix drops the leading "FILE:LINE:COL: " that lexer / parser /

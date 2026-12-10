@@ -30,7 +30,7 @@ The document model and the developer tooling around the language.
 | Theme | Entries |
 |---|---|
 | The document model: `doctree` as a conversion hub | M31.1-M31.10, M31.14, M31.23-M31.26 |
-| Tooling: rewrites, debugging and editing from the editor, a symbol index | M31.12, M31.13, M31.15, M31.21, M31.22 |
+| Tooling: rewrites, debugging and editing from the editor, a symbol index | M31.12, M31.13, M31.15, M31.21, M31.22, M31.30 |
 | Removal of what 0.29.0 deprecated | M31.27 |
 | Runtime and stdlib fixes found by the decks | M31.11, M31.16-M31.20, M31.28 |
 | Tests that pass on a loaded CI runner | M31.29 |
@@ -290,7 +290,7 @@ real use is this release and its design is proven before 1.0.
 - **Resolved through the parser, not text:** namespaces from `use`, aliases
   from `import ... as`, including what a test overlay and an `include`d file
   inherit. Calls inside strings are never touched. Moving arguments needs
-  each node's end position, which the AST does not record today.
+  each node's end position (M31.30).
 - **Beyond code:** docblock examples and `jennifer` code blocks in Markdown,
   reported separately for review.
 - **Output:** `--diff` by default, `-w` to write, then `jennifer fmt` on the
@@ -299,6 +299,8 @@ real use is this release and its design is proven before 1.0.
 
 Tests: every 0.30.0 rule on a corpus taken from the workspace's own callers,
 idempotence, and the floor raise.
+
+**Requires:** M31.30 (end positions).
 
 #### M31.13 - Debug Adapter Protocol: debugging from the editor (was DRAFT#35)
 
@@ -549,12 +551,9 @@ skew, and no `pkg/` restructure, since it lives beside the parser and lint.
 | References, rename | exact node ranges |
 | Code actions | L301 replacements through `jennifer fix` (M31.12) |
 
-- **Parser error recovery:** the parser stops at the first error, so a file
-  being typed would lose every diagnostic and symbol. It resynchronises at
-  statement and declaration boundaries and reports every error; `run` keeps
-  refusing a file with any.
-- **End positions on AST nodes**, shared with M31.12: ranges for
-  diagnostics, rename and references.
+- **Parser error recovery and end positions** (M31.30): every error of a
+  file being typed, with the symbols around it kept; ranges for diagnostics,
+  rename and references.
 - **Whole-file reparse** on each change; imported modules and a deck's
   `vendor/` are cached and refreshed on save. Incremental parsing only if
   measurement asks for it.
@@ -568,7 +567,8 @@ skew, and no `pkg/` restructure, since it lives beside the parser and lint.
   symbols before and after the break kept); definitions across `import`,
   `include` and `vendor/`.
 
-**Requires:** M31.21 (hover text for libraries); M31.12 (code actions).
+**Requires:** M31.30 (recovery, ranges); M31.21 (hover text for libraries);
+M31.12 (code actions).
 
 #### M31.23 - links in PDF output
 
@@ -747,6 +747,40 @@ sleep, measure elapsed time or compare durations.
   the rule or noted as safe.
 - **Tests:** the suite passes ten times under `stress-ng --cpu` at twice the
   core count with `-race`, and with `-cpu 1`.
+
+#### M31.30 - parser foundation: end positions and error recovery
+
+**Done.** `jennifer fix` (M31.12) moves arguments and needs where each
+node ends; the language server (M31.22) needs ranges and every error of a
+file being typed. The AST records only where a node starts, the lexer only
+where a token starts, and the parser stops at the first error.
+
+- **Token ends:** each token records where it ends (the position just past
+  its last character, in the unit `Col` already counts), including multi-line
+  strings.
+- **Node ends:** every AST node answers `Start()` and `End()`, the range of
+  its source text; a statement's end includes its `;`, a block's its `}`.
+  `Start` is new because `Pos` points at the operator of a binary, index or
+  call node, and error columns stay where they are.
+- **Recovery:** `parser.ParseAll(source)` returns the program and every
+  error. After an error inside a block it skips to the next `;` or the `}`
+  closing the block, counting braces only (a `)` never closes a `{`, and
+  counting parentheses made an unclosed `(` swallow the statements after
+  it); at the top level to the next declaration (`func`, `def`, `use`,
+  `import`, `include`, `export`). The
+  half-parsed statement is dropped; everything before and after is kept. At
+  most 100 errors, then one "too many errors". A lexer error skips to the end
+  of its line and lexing continues.
+- **Unchanged:** `Parse` still returns the first error with the same message,
+  so `run`, `test`, `fmt` and the checker refuse a broken file as before.
+  `jennifer lint` reports every parse error of a file instead of the first.
+- **Tests:** the source text of each node kind's range, by a table over the
+  grammar; recovery over a corpus of workspace files broken by truncation and
+  by deleting one token (never a panic, at least one error, the declarations
+  before the break kept); a fuzz target over `ParseAll`; `Parse`'s messages
+  unchanged; parse time within 5% of today on the module sources.
+
+**Requires:** none.
 
 ## M32 - 0.31.0
 

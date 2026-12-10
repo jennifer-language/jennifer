@@ -257,7 +257,13 @@ type Token struct {
 	Parts []StringPart
 	Line  int
 	Col   int
-	File  string
+	// EndLine / EndCol are the position just past the token's last character,
+	// in the same units as Line / Col (1-based lines, columns in runes). A
+	// multi-line string or block comment ends on a later line than it starts;
+	// TOKEN_EOF ends where it starts.
+	EndLine int
+	EndCol  int
+	File    string
 }
 
 func (t Token) String() string {

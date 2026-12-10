@@ -55,7 +55,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | File | Description |
 | ---- | ----------- |
 | `lexer/token.go` | Token type definitions (incl. trivia tokens). |
-| `lexer/lexer.go` | Scanner with optional file tagging; nested block comments. |
+| `lexer/lexer.go` | Scanner with optional file tagging; nested block comments; token end positions; `TokenizeRecover`. |
 | `lexer/lexer_test.go` | Lexer tests. |
 | `preproc/preproc.go` | File-import preprocessor; trivia stripping. |
 | `preproc/preproc_test.go` | Preprocessor tests. |
@@ -70,11 +70,13 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | File | Description |
 | ---- | ----------- |
 | `ast.go` | AST node types + `Sprint` (incl. namespaced struct types). |
-| `parser.go` | Recursive-descent parser; namespaced struct literals. |
+| `parser.go` | Recursive-descent parser; namespaced struct literals; `ParseAll` / `ParseAllTokens`. |
+| `recover.go` | Node ranges (setting a node's end where it is complete) and error recovery (resync after an error, the error cap). |
 | `resolver.go` | Parse-time scope / slot resolution; undefined-variable + shadowing errors; enum `match` patterns + exhaustiveness; borrowable-parameter / local and move-on-last-use marking. |
 | `fold.go` | Parse-time constant folding of literal-only subtrees. |
 | `ownership.go` | Ownership analysis run from `Resolve`: which functions return solely owned values (`ReturnsOwned`) and which `$v = f($v, ...)` calls move their argument (`MoveArg`). |
 | `parser_test.go` / `fold_test.go` / `ownership_test.go` / `borrow_test.go` | Parser, constant-folding (incl. "runtime error stays runtime"), ownership, and borrow-analysis tests. |
+| `ranges_test.go` / `recover_test.go` | Node-range table over every node kind and range invariants; recovery cases, a corpus of workspace sources broken by truncation and token deletion (`testdata/corpus`), `FuzzParseAll`. |
 
 ## Runtime (`internal/runtime/`)
 

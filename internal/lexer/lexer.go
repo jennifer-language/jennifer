@@ -26,6 +26,12 @@ type Lexer struct {
 	line int
 	col  int
 	file string
+	// tokPos / tokLine / tokCol mark where the token (or block comment) being
+	// read began, so the recovering tokenizer can drop the rest of its line
+	// after a lex error.
+	tokPos  int
+	tokLine int
+	tokCol  int
 }
 
 func New(source string) *Lexer {
@@ -133,10 +139,86 @@ func TokenizeAt(source, file string, line, col int) ([]Token, error) {
 	return l.tokenizeAll()
 }
 
+// MaxRecoverErrors bounds the errors TokenizeRecover collects; it stops lexing
+// after that many (the parser's ParseAll reports "too many errors" past 100).
+const MaxRecoverErrors = 101
+
+// TokenizeRecover lexes source like TokenizeWithFile but does not stop at the
+// first lex error: it records the error, drops the rest of the line the failed
+// token (or block comment) starts on, and lexes on from the next line. So an
+// unterminated string or comment ends at the end of its line. The returned
+// stream always ends with TOKEN_EOF and holds every token lexed without error;
+// errs is empty for a source TokenizeWithFile accepts, and its first entry is
+// the error TokenizeWithFile returns. A source that is not valid UTF-8, or has
+// a bare carriage return, is reported and then lexed anyway. Lexing stops after
+// MaxRecoverErrors errors or at the token budget.
+func TokenizeRecover(source, file string) (toks []Token, errs []*LexError) {
+	source = strings.TrimPrefix(source, "\uFEFF")
+	if err := checkSource(source, file); err != nil {
+		errs = append(errs, err.(*LexError))
+	}
+	l := NewWithFile(source, file)
+	toks = make([]Token, 0, l.tokenCapHint())
+	for {
+		tok, err := l.Next()
+		if err != nil {
+			le, ok := err.(*LexError)
+			if !ok {
+				le = &LexError{File: file, Msg: err.Error(), Line: l.tokLine, Col: l.tokCol}
+			}
+			errs = append(errs, le)
+			if len(errs) >= MaxRecoverErrors {
+				break
+			}
+			l.skipLineFrom(l.tokPos, l.tokLine, l.tokCol)
+			continue
+		}
+		if l.file != "" {
+			tok.File = l.file
+		}
+		if len(toks) >= maxTokens {
+			errs = append(errs, &LexError{
+				File: tok.File,
+				Msg:  fmt.Sprintf("token budget exceeded (over %d tokens); the source file is too large to lex", maxTokens),
+				Line: tok.Line, Col: tok.Col,
+			})
+			break
+		}
+		toks = append(toks, tok)
+		if tok.Type == TOKEN_EOF {
+			return toks, errs
+		}
+	}
+	// Stopped early: close the stream with an EOF at the current position.
+	toks = append(toks, Token{Type: TOKEN_EOF, Line: l.line, Col: l.col, EndLine: l.line, EndCol: l.col, File: file})
+	return toks, errs
+}
+
+// tokenCapHint sizes the token slice up front: source code runs at about one
+// token per 4 to 8 characters (the bundled modules: 0.15 per character, at most
+// 0.25), so one allocation of a quarter of the length nearly always holds the
+// stream, where growing by appending copied it about log2(n) times.
+func (l *Lexer) tokenCapHint() int {
+	return min(len(l.src)/4+16, maxTokens+1)
+}
+
+// skipLineFrom rewinds to a failed token's start and skips to the end of that
+// line (the newline itself is left for the trivia scan). The token's first
+// character is never a newline, so this always moves past it.
+func (l *Lexer) skipLineFrom(pos, line, col int) {
+	l.pos, l.line, l.col = pos, line, col
+	if l.pos < len(l.src) {
+		l.advance()
+	}
+	for l.pos < len(l.src) && l.src[l.pos] != '\n' {
+		l.advance()
+	}
+}
+
 // tokenizeAll drives Next to completion, tagging tokens with the lexer's file and
 // enforcing the token budget. Shared by TokenizeWithFile and TokenizeAt.
 func (l *Lexer) tokenizeAll() ([]Token, error) {
-	var out []Token
+	out := make([]Token, 0, l.tokenCapHint())
 	for {
 		tok, err := l.Next()
 		if err != nil {
@@ -173,6 +255,15 @@ func (l *Lexer) tokenizeAll() ([]Token, error) {
 // line 1 produces TOKEN_COMMENT_SHEBANG so `jennifer fmt` can re-emit
 // it verbatim at the file head.
 func (l *Lexer) Next() (Token, error) {
+	tok, err := l.next()
+	if err == nil {
+		tok.EndLine, tok.EndCol = l.line, l.col
+	}
+	return tok, err
+}
+
+// next reads one token; Next stamps its end position.
+func (l *Lexer) next() (Token, error) {
 	if tok, ok, err := l.nextTrivia(); err != nil {
 		return Token{}, err
 	} else if ok {
@@ -184,6 +275,7 @@ func (l *Lexer) Next() (Token, error) {
 
 	startLine, startCol := l.line, l.col
 	startPos := l.pos
+	l.tokPos, l.tokLine, l.tokCol = startPos, startLine, startCol
 	ch := l.src[l.pos]
 
 	switch {
@@ -413,6 +505,7 @@ func (l *Lexer) readLineComment() Token {
 // `/*` so the message points at where the user meant to start.
 func (l *Lexer) readBlockComment() (Token, bool, error) {
 	startLine, startCol := l.line, l.col
+	l.tokPos, l.tokLine, l.tokCol = l.pos, startLine, startCol
 	var b strings.Builder
 	b.WriteRune('/')
 	b.WriteRune('*')

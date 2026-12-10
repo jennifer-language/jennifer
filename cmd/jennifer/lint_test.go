@@ -326,3 +326,31 @@ func TestLintSeesIntoAModuleThisBuildCannotRun(t *testing.T) {
 		}
 	}
 }
+
+// TestLintReportsEveryParseError: a broken file gets one finding per lex and
+// parse error, in source order, not just the first.
+func TestLintReportsEveryParseError(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "broken.j")
+	src := "use io;\n\nfunc main() {\n    def x as int init 1\n    io.println($x);\n    print(1, 2;\n}\n\nfunc other() {\n    def s as string init 'abc\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	diags, _, _, failed := lintComputeDiags(path, lintOptions{})
+	if failed {
+		t.Fatal("lint invocation failed")
+	}
+	var got []string
+	for _, d := range diags {
+		got = append(got, fmt.Sprintf("%s %d:%d %s", d.ID, d.Line, d.Col, d.Message))
+	}
+	want := []string{
+		`L002 5:5 expected SEMI to terminate define, got IDENT ("io")`,
+		`L002 6:15 expected RPAREN to close call argument list, got SEMI (";")`,
+		`L001 10:26 unterminated string literal`,
+		`L002 11:1 unexpected token RBRACE ("}") in expression`,
+	}
+	if strings.Join(got, "\n") != strings.Join(want, "\n") {
+		t.Errorf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}

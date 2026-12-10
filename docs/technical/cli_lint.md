@@ -91,6 +91,26 @@ couldn't be checked. `stripPositionPrefix` peels the `FILE:LINE:COL:`
 that the pipeline errors embed, since the finding carries those as
 fields.
 
+Lexing and parsing recover (`lexer.TokenizeRecover`,
+`parser.ParseAllTokens`; see [Grammar > Error recovery](grammar.md#error-recovery)),
+so a broken file reports every error it has, not only the first:
+
+| Finding | Source | How many |
+| ------- | ------ | -------- |
+| `L001` | lex error | every one; the rest of its line is dropped |
+| `L002` | parse error | every one, after resynchronising; then one `too many errors` past 100 (lex and parse errors together) |
+| `L003` | preprocess error | the first; it ends the file's findings, after any `L001` |
+| `L002` | resolve error | the first, only when the file parsed |
+
+The `L001` and `L002` findings are listed in source order (by file in order
+of appearance, then position). The checks run only on a file with no source
+error.
+
+```text
+broken.j:5:5: error: expected SEMI to terminate define, got IDENT ("io") [L002]
+broken.j:6:15: error: expected RPAREN to close call argument list, got SEMI (";") [L002]
+```
+
 ## Module-overlay splice
 
 Linting a `MODULE_test.j` white-box overlay

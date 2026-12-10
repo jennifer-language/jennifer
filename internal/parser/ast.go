@@ -9,9 +9,20 @@ import (
 )
 
 // Node is the root interface for all AST nodes. Pos returns the source line/col
-// where the node starts; Filename returns the source file (or "" if unknown).
+// a diagnostic about the node points at (for an operator or postfix node that is
+// its operator or its left operand, not always its first character); Filename
+// returns the source file (or "" if unknown).
+//
+// Start and End delimit the node's source text, the half-open range
+// [Start, End): Start is its first character, End the position just past its
+// last token (a statement's `;`, a block's or a function's closing `}`). Both
+// count like Pos: 1-based lines, columns in runes. A parenthesized expression's
+// range includes its parentheses. A node the parser did not build from source
+// (a PreEval) has an empty range at Pos.
 type Node interface {
 	Pos() (line, col int)
+	Start() (line, col int)
+	End() (line, col int)
 	Filename() string
 	astNode()
 }
@@ -26,16 +37,51 @@ type Expr interface {
 	exprNode()
 }
 
-// pos carries source position; embedded into every node.
+// pos carries source position; embedded into every node. Line / Col is the
+// diagnostic anchor (Pos); the int32 pairs are the node's source range (Start,
+// End), zero until the parser sets them. Four int32s keep the range to the
+// size of two ints per node.
 type pos struct {
 	File string
 	Line int
 	Col  int
+
+	startLine, startCol int32
+	endLine, endCol     int32
 }
 
 func (p pos) Pos() (int, int)  { return p.Line, p.Col }
 func (p pos) Filename() string { return p.File }
 func (p pos) astNode()         {}
+
+// Start is the first character of the node's source text; Pos when unset.
+func (p pos) Start() (int, int) {
+	if p.startLine == 0 {
+		return p.Line, p.Col
+	}
+	return int(p.startLine), int(p.startCol)
+}
+
+// End is the position just past the node's last token; Pos when unset.
+func (p pos) End() (int, int) {
+	if p.endLine == 0 {
+		return p.Line, p.Col
+	}
+	return int(p.endLine), int(p.endCol)
+}
+
+func (p *pos) setStart(line, col int) { p.startLine, p.startCol = clamp32(line), clamp32(col) }
+func (p *pos) setEnd(line, col int)   { p.endLine, p.endCol = clamp32(line), clamp32(col) }
+func (p *pos) hasEnd() bool           { return p.endLine != 0 }
+
+// clamp32 narrows a line or column to int32, saturating: no source the
+// interpreter accepts comes near the limit.
+func clamp32(n int) int32 {
+	if n > 1<<31-1 {
+		return 1<<31 - 1
+	}
+	return int32(n)
+}
 
 // TypeKind tags the static kind of a declared type. Primitive kinds
 // (TypeInt..TypeNull) don't need any payload; compound kinds (TypeList,

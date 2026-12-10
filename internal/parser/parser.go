@@ -19,13 +19,20 @@ type ParseError struct {
 	File string
 	Line int
 	Col  int
+	// Lex marks a lexer error ParseAll reports alongside the parse errors; its
+	// text reads "lex error at ...", exactly as the *lexer.LexError's.
+	Lex bool
 }
 
 func (e *ParseError) Error() string {
-	if e.File != "" {
-		return fmt.Sprintf("parse error at %s:%d:%d: %s", e.File, e.Line, e.Col, e.Msg)
+	kind := "parse"
+	if e.Lex {
+		kind = "lex"
 	}
-	return fmt.Sprintf("parse error at %d:%d: %s", e.Line, e.Col, e.Msg)
+	if e.File != "" {
+		return fmt.Sprintf("%s error at %s:%d:%d: %s", kind, e.File, e.Line, e.Col, e.Msg)
+	}
+	return fmt.Sprintf("%s error at %d:%d: %s", kind, e.Line, e.Col, e.Msg)
 }
 
 // Position implements the positioned-error interface used by the CLI.
@@ -63,6 +70,46 @@ func ParseTokens(toks []lexer.Token) (*Program, error) {
 	}
 	p := &parser{tokens: stripped}
 	return p.parseProgram()
+}
+
+// MaxErrors is how many errors ParseAll and ParseAllTokens report; past it
+// they add one "too many errors" error and stop.
+const MaxErrors = 100
+
+// ParseAll parses source like Parse but does not stop at the first error: it
+// records each lex and parse error and resynchronises (see recover.go), so the
+// program holds every declaration and statement that parsed. errs is empty
+// exactly when Parse succeeds; otherwise its first entry has the text of the
+// error Parse returns. Lex errors come first, then parse errors, each group in
+// source order. At most MaxErrors errors, then one "too many errors". The
+// program is never nil. Like Parse, it does not run Resolve.
+func ParseAll(source string) (*Program, []*ParseError) {
+	toks, lexErrs := lexer.TokenizeRecover(source, "")
+	return parseAllTokens(stripTriviaInPlace(toks), lexErrs)
+}
+
+// ParseAllTokens is ParseAll over an already-lexed token stream: typically
+// lexer.TokenizeRecover's, then the preprocessor's. lexErrs, the errors
+// TokenizeRecover reported, are returned first (as ParseErrors with Lex set)
+// and count toward the cap.
+func ParseAllTokens(toks []lexer.Token, lexErrs ...*lexer.LexError) (*Program, []*ParseError) {
+	return parseAllTokens(stripTrivia(toks), lexErrs)
+}
+
+func parseAllTokens(toks []lexer.Token, lexErrs []*lexer.LexError) (*Program, []*ParseError) {
+	p := &parser{tokens: toks, recovering: true}
+	for _, le := range lexErrs {
+		p.recordErr(le)
+	}
+	if p.halted {
+		// The lexer filled the cap: parse on for the program, record no more.
+		p.halted, p.muted = false, true
+	}
+	if len(toks) == 0 || toks[len(toks)-1].Type != lexer.TOKEN_EOF {
+		p.recordErr(&ParseError{Msg: "token stream must be non-empty and end with EOF"})
+		return &Program{pos: pos{Line: 1, Col: 1}}, p.errs
+	}
+	return p.parseAll()
 }
 
 func isTrivia(t lexer.TokenType) bool {
@@ -158,6 +205,20 @@ type parser struct {
 	// `{` is unambiguous - so `when (Point{x:1})` and `when f(Rec{n:1})` still
 	// work. Mirrors Go's `exprLev` composite-literal rule.
 	noStructLit bool
+
+	// Error recovery, set only by ParseAll / ParseAllTokens (recover.go).
+	// recovering turns a statement's or declaration's error into a recorded
+	// error and a resync instead of a return. unwind is set when a block ends
+	// without its `}` (at EOF, or at a keyword only the top level takes):
+	// every enclosing block then returns what it holds, and errors on the way
+	// out are not recorded, until the top level clears it. halted is set at
+	// the error cap and stops the parse; muted drops further errors (the
+	// lexer already filled the cap).
+	recovering bool
+	errs       []*ParseError
+	unwind     bool
+	halted     bool
+	muted      bool
 }
 
 // allowStructLit clears noStructLit for the rest of the calling function
@@ -265,71 +326,100 @@ func isReservedWordToken(t lexer.Token) bool {
 func (p *parser) parseProgram() (*Program, error) {
 	prog := &Program{pos: pos{Line: 1, Col: 1}}
 	for {
-		t := p.peek()
-		switch t.Type {
-		case lexer.TOKEN_EOF:
+		if t := p.peek(); t.Type == lexer.TOKEN_EOF {
+			prog.setEnd(t.Line, t.Col)
 			return prog, nil
-		case lexer.TOKEN_USE:
-			// Library import (`use NAME;`). An `include` is spliced away by
-			// the preprocessor; a module `import` is the case below.
-			imp, err := p.parseImport()
-			if err != nil {
-				return nil, err
-			}
-			prog.Imports = append(prog.Imports, imp)
-		case lexer.TOKEN_IMPORT:
-			// `import "path.j" [as NAME];` - a module import (the preprocessor
-			// passes it through; the interpreter's loader resolves and runs it).
-			m, err := p.parseModuleImport()
-			if err != nil {
-				return nil, err
-			}
-			prog.ModuleImports = append(prog.ModuleImports, m)
-		case lexer.TOKEN_EXPORT:
-			// `export` publishes a module's `def const` / `def struct` /
-			// `def enum` / `func`. It is only valid at the top level in front
-			// of one of those four forms; anything else is a parse error.
-			if err := p.parseExported(prog); err != nil {
-				return nil, err
-			}
-		case lexer.TOKEN_FUNC:
-			// `func NAME() { ... }` - methods are hoisted so they can be
-			// called regardless of textual order.
-			m, err := p.parseMethodDef()
-			if err != nil {
-				return nil, err
-			}
-			prog.Methods = append(prog.Methods, m)
-		case lexer.TOKEN_DEFINE:
-			// `def struct Name { ... };` is top-level only and hoisted
-			// alongside methods. Plain `def NAME as T ...;` falls through
-			// to parseStatement. Two-token lookahead distinguishes them.
-			if p.peekN(1).Type == lexer.TOKEN_STRUCT {
-				sd, err := p.parseStructDef()
-				if err != nil {
-					return nil, err
-				}
-				prog.Structs = append(prog.Structs, sd)
-				continue
-			}
-			if p.peekN(1).Type == lexer.TOKEN_ENUM {
-				ed, err := p.parseEnumDef()
-				if err != nil {
-					return nil, err
-				}
-				prog.Enums = append(prog.Enums, ed)
-				continue
-			}
-			fallthrough
-		default:
-			// Any other top-level statement: def / assign / if / while / for / expr.
-			st, err := p.parseStatement()
-			if err != nil {
-				return nil, err
-			}
-			prog.TopLevel = append(prog.TopLevel, st)
 		}
+		if p.halted {
+			eof := p.tokens[len(p.tokens)-1]
+			prog.setEnd(eof.Line, eof.Col)
+			return prog, nil
+		}
+		start, snap := p.pos, p.snapshot()
+		if err := p.parseTopDecl(prog); err != nil {
+			if !p.recovering {
+				return nil, err
+			}
+			p.restore(snap)
+			if !p.unwind {
+				p.recordErr(err)
+			}
+			p.unwind = false
+			p.sync(start, true)
+		}
+		p.unwind = false
 	}
+}
+
+// parseTopDecl parses one top-level declaration or statement and appends it to
+// prog, its range set.
+func (p *parser) parseTopDecl(prog *Program) error {
+	t := p.peek()
+	switch t.Type {
+	case lexer.TOKEN_USE:
+		// Library import (`use NAME;`). An `include` is spliced away by
+		// the preprocessor; a module `import` is the case below.
+		imp, err := p.parseImport()
+		if err != nil {
+			return err
+		}
+		p.close(imp)
+		prog.Imports = append(prog.Imports, imp)
+	case lexer.TOKEN_IMPORT:
+		// `import "path.j" [as NAME];` - a module import (the preprocessor
+		// passes it through; the interpreter's loader resolves and runs it).
+		m, err := p.parseModuleImport()
+		if err != nil {
+			return err
+		}
+		p.close(m)
+		prog.ModuleImports = append(prog.ModuleImports, m)
+	case lexer.TOKEN_EXPORT:
+		// `export` publishes a module's `def const` / `def struct` /
+		// `def enum` / `func`. It is only valid at the top level in front
+		// of one of those four forms; anything else is a parse error.
+		return p.parseExported(prog)
+	case lexer.TOKEN_FUNC:
+		// `func NAME() { ... }` - methods are hoisted so they can be
+		// called regardless of textual order.
+		m, err := p.parseMethodDef()
+		if err != nil {
+			return err
+		}
+		p.close(m)
+		prog.Methods = append(prog.Methods, m)
+	case lexer.TOKEN_DEFINE:
+		// `def struct Name { ... };` is top-level only and hoisted
+		// alongside methods. Plain `def NAME as T ...;` falls through
+		// to parseStatement. Two-token lookahead distinguishes them.
+		if p.peekN(1).Type == lexer.TOKEN_STRUCT {
+			sd, err := p.parseStructDef()
+			if err != nil {
+				return err
+			}
+			p.close(sd)
+			prog.Structs = append(prog.Structs, sd)
+			return nil
+		}
+		if p.peekN(1).Type == lexer.TOKEN_ENUM {
+			ed, err := p.parseEnumDef()
+			if err != nil {
+				return err
+			}
+			p.close(ed)
+			prog.Enums = append(prog.Enums, ed)
+			return nil
+		}
+		fallthrough
+	default:
+		// Any other top-level statement: def / assign / if / while / for / expr.
+		st, err := p.parseStatement()
+		if err != nil {
+			return err
+		}
+		prog.TopLevel = append(prog.TopLevel, st)
+	}
+	return nil
 }
 
 // parseImport parses a `use NAME;` or `use NAME as ALIAS;` library import.
@@ -496,6 +586,7 @@ func (p *parser) parseExported(prog *Program) error {
 			return err
 		}
 		m.Exported = true
+		p.closeExported(m, exp)
 		prog.Methods = append(prog.Methods, m)
 		return nil
 	case p.peek().Type == lexer.TOKEN_DEFINE && p.peekN(1).Type == lexer.TOKEN_STRUCT:
@@ -504,6 +595,7 @@ func (p *parser) parseExported(prog *Program) error {
 			return err
 		}
 		sd.Exported = true
+		p.closeExported(sd, exp)
 		prog.Structs = append(prog.Structs, sd)
 		return nil
 	case p.peek().Type == lexer.TOKEN_DEFINE && p.peekN(1).Type == lexer.TOKEN_ENUM:
@@ -512,6 +604,7 @@ func (p *parser) parseExported(prog *Program) error {
 			return err
 		}
 		ed.Exported = true
+		p.closeExported(ed, exp)
 		prog.Enums = append(prog.Enums, ed)
 		return nil
 	case p.peek().Type == lexer.TOKEN_DEFINE && p.peekN(1).Type == lexer.TOKEN_CONST:
@@ -524,6 +617,7 @@ func (p *parser) parseExported(prog *Program) error {
 			return &ParseError{Msg: "only `def const`, `def struct`, `def enum`, and `func` can be exported", File: exp.File, Line: exp.Line, Col: exp.Col}
 		}
 		d.Exported = true
+		p.closeExported(d, exp)
 		prog.TopLevel = append(prog.TopLevel, st)
 		return nil
 	default:
@@ -715,19 +809,66 @@ func (p *parser) parseBlock() (*Block, error) {
 	defer func() { p.stmtDepth-- }()
 	block := &Block{pos: pos{File: lb.File, Line: lb.Line, Col: lb.Col}}
 	for !p.check(lexer.TOKEN_RBRACE) && !p.check(lexer.TOKEN_EOF) {
+		if p.recovering {
+			if p.unwind || p.halted {
+				p.close(block)
+				return block, nil
+			}
+			if topLevelOnly(p.peek().Type) {
+				// A declaration keyword inside a block: the block (and every
+				// enclosing one) was left unclosed. Report what Parse reports
+				// there, then let the top level take the declaration.
+				if _, err := p.parseStatement(); err != nil {
+					p.recordErr(err)
+				}
+				p.unwind = true
+				p.close(block)
+				return block, nil
+			}
+		}
+		start, snap := p.pos, p.snapshot()
 		st, err := p.parseStatement()
 		if err != nil {
-			return nil, err
+			if !p.recovering {
+				return nil, err
+			}
+			p.restore(snap)
+			if p.unwind || p.halted {
+				p.close(block)
+				return block, nil
+			}
+			p.recordErr(err)
+			p.sync(start, false)
+			continue
 		}
 		block.Stmts = append(block.Stmts, st)
 	}
 	if _, err := p.expect(lexer.TOKEN_RBRACE, "to end block"); err != nil {
-		return nil, err
+		if !p.recovering {
+			return nil, err
+		}
+		// Only at EOF: the loop above runs to a `}` or the end.
+		if !p.unwind {
+			p.recordErr(err)
+		}
+		p.unwind = true
 	}
+	p.close(block)
 	return block, nil
 }
 
+// parseStatement parses one statement and sets its range: everything it
+// consumed, through its `;` or closing `}`.
 func (p *parser) parseStatement() (Stmt, error) {
+	st, err := p.parseStatementBody()
+	if err != nil {
+		return nil, err
+	}
+	p.close(st)
+	return st, nil
+}
+
+func (p *parser) parseStatementBody() (Stmt, error) {
 	switch p.peek().Type {
 	case lexer.TOKEN_DEFINE:
 		return p.parseDefineLike()
@@ -1109,7 +1250,7 @@ func (p *parser) parseAppend(vref lexer.Token, target Expr) (Stmt, bool, error) 
 // any occurrence is an unambiguous append and must be followed by `=`.
 func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 	vref, _ := p.match(lexer.TOKEN_VARREF)
-	var target Expr = &VarExpr{pos: pos{File: vref.File, Line: vref.Line, Col: vref.Col}, Name: vref.Lexeme, Depth: -1, Slot: -1}
+	var target Expr = p.closeExpr(&VarExpr{pos: pos{File: vref.File, Line: vref.Line, Col: vref.Col}, Name: vref.Lexeme, Depth: -1, Slot: -1})
 	// Consume any mix of `[expr]` and `.field` suffixes, each charged against
 	// exprDepth as in parsePrimary, which releases the charge when the chain is
 	// done; so is it here, before the rest of an expression statement, an
@@ -1142,11 +1283,12 @@ func (p *parser) tryParseIndexAssign() (Stmt, bool, error) {
 			if err != nil {
 				return nil, false, err
 			}
-			target = &FieldAccessExpr{
+			fa := &FieldAccessExpr{
 				pos:    pos{File: dot.File, Line: dot.Line, Col: dot.Col},
 				Target: target,
 				Field:  name.Lexeme,
 			}
+			target = p.closeFrom(fa, target)
 			continue
 		}
 		break
@@ -1314,7 +1456,9 @@ func (p *parser) parseMatch() (Stmt, error) {
 			// BindSlot starts at the -1 "no resolved slot" sentinel so an arm the
 			// resolver never rewrites (a spawn body, which is deliberately left
 			// unresolved) binds its payload by name instead of writing slot 0.
-			stmt.Arms = append(stmt.Arms, MatchArm{pos: pos{File: wt.File, Line: wt.Line, Col: wt.Col}, Values: values, Body: body, BindSlot: -1})
+			arm := MatchArm{pos: pos{File: wt.File, Line: wt.Line, Col: wt.Col}, Values: values, Body: body, BindSlot: -1}
+			arm.setEnd(p.prevEnd())
+			stmt.Arms = append(stmt.Arms, arm)
 		} else if p.check(lexer.TOKEN_ELSE) {
 			if seenElse {
 				t := p.peek()
@@ -1358,12 +1502,14 @@ func (p *parser) parseFor() (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.close(s)
 		initStmt = s
 	} else if p.check(lexer.TOKEN_VARREF) && p.peekN(1).Type == lexer.TOKEN_ASSIGN {
 		s, err := p.parseAssign(true) // consumes `;`
 		if err != nil {
 			return nil, err
 		}
+		p.close(s)
 		initStmt = s
 	} else if !p.check(lexer.TOKEN_SEMI) {
 		t := p.peek()
@@ -1390,6 +1536,7 @@ func (p *parser) parseFor() (Stmt, error) {
 		if err != nil {
 			return nil, err
 		}
+		p.close(s)
 		step = s
 	} else if !p.check(lexer.TOKEN_RPAREN) {
 		t := p.peek()
@@ -1729,7 +1876,11 @@ func (p *parser) parseExpr() (Expr, error) {
 	p.exprDepth++
 	e, err := p.parseRange()
 	p.exprDepth--
-	return e, err
+	if err != nil {
+		return nil, err
+	}
+	p.close(e)
+	return e, nil
 }
 
 // deepenExpr charges one operator level against exprDepth, erroring at the cap.
@@ -1774,7 +1925,9 @@ func (p *parser) parseRange() (Expr, error) {
 		return nil, &ParseError{Msg: "range `..` is non-associative; write `a..b`, not `a..b..c`", File: t.File, Line: t.Line, Col: t.Col}
 	}
 	l, c := lo.Pos()
-	return &RangeExpr{pos: pos{File: lo.Filename(), Line: l, Col: c}, Lo: lo, Hi: hi}, nil
+	r := &RangeExpr{pos: pos{File: lo.Filename(), Line: l, Col: c}, Lo: lo, Hi: hi}
+	p.closeFrom(r, lo)
+	return r, nil
 }
 
 // parseBracketSuffix parses one `[...]` suffix after `target`: a plain index
@@ -1805,12 +1958,16 @@ func (p *parser) parseBracketSuffix(target Expr) (Expr, error) {
 		if _, err := p.expect(lexer.TOKEN_RBRACKET, "to close slice expression"); err != nil {
 			return nil, err
 		}
-		return &SliceExpr{pos: pos{File: bra.File, Line: bra.Line, Col: bra.Col}, Target: target, Lo: lo, Hi: hi}, nil
+		se := &SliceExpr{pos: pos{File: bra.File, Line: bra.Line, Col: bra.Col}, Target: target, Lo: lo, Hi: hi}
+		p.closeFrom(se, target)
+		return se, nil
 	}
 	if _, err := p.expect(lexer.TOKEN_RBRACKET, "to close index expression"); err != nil {
 		return nil, err
 	}
-	return &IndexExpr{pos: pos{File: bra.File, Line: bra.Line, Col: bra.Col}, Target: target, Index: lo}, nil
+	ie := &IndexExpr{pos: pos{File: bra.File, Line: bra.Line, Col: bra.Col}, Target: target, Index: lo}
+	p.closeFrom(ie, target)
+	return ie, nil
 }
 
 // Precedence (lowest to highest):
@@ -1834,8 +1991,7 @@ func (p *parser) parseOr() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: OpOr, Left: left, Right: right}
+		left = p.binary(OpOr, left, right)
 	}
 	return left, nil
 }
@@ -1856,8 +2012,7 @@ func (p *parser) parseAnd() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: OpAnd, Left: left, Right: right}
+		left = p.binary(OpAnd, left, right)
 	}
 	return left, nil
 }
@@ -1879,7 +2034,7 @@ func (p *parser) parseNot() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &UnaryExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Op: OpNot, Operand: operand}, nil
+		return p.closeExpr(&UnaryExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Op: OpNot, Operand: operand}), nil
 	}
 	return p.parseComparison()
 }
@@ -1936,8 +2091,7 @@ func (p *parser) parseComparison() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: op, Left: left, Right: right}
+		left = p.binary(op, left, right)
 	}
 }
 
@@ -1957,8 +2111,7 @@ func (p *parser) parseBitOr() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: OpBitOr, Left: left, Right: right}
+		left = p.binary(OpBitOr, left, right)
 	}
 	return left, nil
 }
@@ -1979,8 +2132,7 @@ func (p *parser) parseBitXor() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: OpBitXor, Left: left, Right: right}
+		left = p.binary(OpBitXor, left, right)
 	}
 	return left, nil
 }
@@ -2001,8 +2153,7 @@ func (p *parser) parseBitAnd() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: OpBitAnd, Left: left, Right: right}
+		left = p.binary(OpBitAnd, left, right)
 	}
 	return left, nil
 }
@@ -2032,8 +2183,7 @@ func (p *parser) parseShift() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: op, Left: left, Right: right}
+		left = p.binary(op, left, right)
 	}
 }
 
@@ -2063,8 +2213,7 @@ func (p *parser) parseAdd() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: op, Left: left, Right: right}
+		left = p.binary(op, left, right)
 	}
 }
 
@@ -2098,8 +2247,7 @@ func (p *parser) parseMul() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		l, c := left.Pos()
-		left = &BinaryExpr{pos: pos{File: left.Filename(), Line: l, Col: c}, Op: op, Left: left, Right: right}
+		left = p.binary(op, left, right)
 	}
 }
 
@@ -2305,9 +2453,11 @@ func (p *parser) parseQualifiedTail(prefix lexer.Token) (Expr, error) {
 		// continues any further `.field` / `[i]` chain.
 		if isValidConstName(prefix.Lexeme) {
 			base := pos{File: prefix.File, Line: prefix.Line, Col: prefix.Col}
+			ref := &ConstRefExpr{pos: base, Name: prefix.Lexeme, Depth: -1, Slot: -1}
+			ref.setEnd(tokenEnd(prefix))
 			return &FieldAccessExpr{
 				pos:    base,
-				Target: &ConstRefExpr{pos: base, Name: prefix.Lexeme, Depth: -1, Slot: -1},
+				Target: ref,
 				Field:  name.Lexeme,
 			}, nil
 		}
@@ -2347,7 +2497,9 @@ func (p *parser) parseUnaryMinus() (Expr, error) {
 		// truly out-of-range magnitude still errors in parsePrimaryAtom).
 		if p.peek().Type == lexer.TOKEN_INT {
 			if lit := p.foldMostNegativeInt(); lit != nil {
-				return lit, nil
+				// The literal's range takes in its `-`; Pos stays on the digits.
+				lit.setStart(t.Line, t.Col)
+				return p.closeExpr(lit), nil
 			}
 		}
 		if err := p.deepenExpr(); err != nil {
@@ -2358,7 +2510,7 @@ func (p *parser) parseUnaryMinus() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &UnaryExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Op: OpNeg, Operand: operand}, nil
+		return p.closeExpr(&UnaryExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Op: OpNeg, Operand: operand}), nil
 	}
 	if t, ok := p.match(lexer.TOKEN_BIT_NOT); ok {
 		if err := p.deepenExpr(); err != nil {
@@ -2369,7 +2521,7 @@ func (p *parser) parseUnaryMinus() (Expr, error) {
 		if err != nil {
 			return nil, err
 		}
-		return &UnaryExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Op: OpBitNot, Operand: operand}, nil
+		return p.closeExpr(&UnaryExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Op: OpBitNot, Operand: operand}), nil
 	}
 	return p.parsePrimary()
 }
@@ -2378,7 +2530,7 @@ func (p *parser) parseUnaryMinus() (Expr, error) {
 // IntLit(math.MinInt64) when its magnitude is exactly 2^63 (the only value that
 // is out of range as a positive literal but in range once negated). Returns nil
 // without consuming for any other magnitude, so the caller's normal path runs.
-func (p *parser) foldMostNegativeInt() Expr {
+func (p *parser) foldMostNegativeInt() *IntLit {
 	t := p.peek()
 	lex := t.Lexeme
 	base := 10
@@ -2420,6 +2572,8 @@ func (p *parser) parsePrimary() (Expr, error) {
 	saved := p.exprDepth
 	defer func() { p.exprDepth = saved }()
 	for {
+		// The atom, or the suffix just built, is complete: set its range.
+		p.close(e)
 		switch p.peek().Type {
 		case lexer.TOKEN_LBRACKET, lexer.TOKEN_DOT, lexer.TOKEN_LPAREN:
 			if err := p.deepenExpr(); err != nil {
@@ -2454,11 +2608,12 @@ func (p *parser) parsePrimary() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			e = &FieldAccessExpr{
+			fa := &FieldAccessExpr{
 				pos:    pos{File: dot.File, Line: dot.Line, Col: dot.Col},
 				Target: e,
 				Field:  name.Lexeme,
 			}
+			e = p.closeFrom(fa, e)
 		case lexer.TOKEN_LPAREN:
 			// A postfix `(...)` on a value expression is a call through a function
 			// value: `$f(x)`, `$fns[0](x)`, `makeAdder(1)(2)`. A named-method call
@@ -2470,7 +2625,7 @@ func (p *parser) parsePrimary() (Expr, error) {
 			if err != nil {
 				return nil, err
 			}
-			e = &CallValueExpr{pos: pos{File: lp.File, Line: lp.Line, Col: lp.Col}, Callee: e, Args: args}
+			e = p.closeFrom(&CallValueExpr{pos: pos{File: lp.File, Line: lp.Line, Col: lp.Col}, Callee: e, Args: args}, e)
 		default:
 			return e, nil
 		}
@@ -2634,7 +2789,7 @@ func (p *parser) parsePrimaryAtom() (Expr, error) {
 		// Manufacture a synthetic IDENT token for the qualified-tail
 		// parser; its Lexeme is what becomes the QualifiedCall's
 		// Prefix string.
-		ident := lexer.Token{Type: lexer.TOKEN_IDENT, Lexeme: "task", File: t.File, Line: t.Line, Col: t.Col}
+		ident := lexer.Token{Type: lexer.TOKEN_IDENT, Lexeme: "task", File: t.File, Line: t.Line, Col: t.Col, EndLine: t.EndLine, EndCol: t.EndCol}
 		return p.parseQualifiedTail(ident)
 	case lexer.TOKEN_VARREF:
 		p.advance()
@@ -2690,8 +2845,15 @@ func (p *parser) parsePrimaryAtom() (Expr, error) {
 			return nil, err
 		}
 		restore()
-		if _, err := p.expect(lexer.TOKEN_RPAREN, "to close grouped expression"); err != nil {
+		rp, err := p.expect(lexer.TOKEN_RPAREN, "to close grouped expression")
+		if err != nil {
 			return nil, err
+		}
+		// Parentheses are not a node: the grouped expression's range takes
+		// them in, so a range is always balanced text (Pos is unchanged).
+		if r, ok := e.(ranged); ok {
+			r.setStart(t.Line, t.Col)
+			r.setEnd(tokenEnd(rp))
 		}
 		return e, nil
 	case lexer.TOKEN_LBRACKET:

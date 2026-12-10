@@ -543,6 +543,9 @@ func emitNullField(b *bytes.Buffer, key string, indent int) {
 	emitField(b, key, "null", indent)
 }
 
+// emitTypeAndPos writes the node's type tag, file and position: line and col
+// are Pos (the operator of a binary, index or call node), startLine to endCol
+// the node's source span, its end just past the last token (M31.30).
 func emitTypeAndPos(b *bytes.Buffer, kind string, n parser.Node, indent int) {
 	line, col := n.Pos()
 	emitStringField(b, "type", kind, indent)
@@ -551,6 +554,12 @@ func emitTypeAndPos(b *bytes.Buffer, kind string, n parser.Node, indent int) {
 	}
 	emitField(b, "line", strconv.Itoa(line), indent)
 	emitField(b, "col", strconv.Itoa(col), indent)
+	sl, sc := n.Start()
+	el, ec := n.End()
+	emitField(b, "startLine", strconv.Itoa(sl), indent)
+	emitField(b, "startCol", strconv.Itoa(sc), indent)
+	emitField(b, "endLine", strconv.Itoa(el), indent)
+	emitField(b, "endCol", strconv.Itoa(ec), indent)
 }
 
 // emitNodeField writes a "key": <object> pair for a single node value.

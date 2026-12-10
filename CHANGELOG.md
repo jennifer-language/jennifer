@@ -100,6 +100,17 @@ Milestone M31.
   as a shared cell (the `csv` streaming reader) copies its state no more:
   four copies of the reader state per row are gone (M31.11).
 
+- `jennifer lint` reports every lex and parse error of a file (L001, L002)
+  in source order instead of the first; past 100 errors one "too many
+  errors" ends the list. `run`, `test`, `fmt` and `check` refuse a broken
+  file with the same first error as before (M31.30).
+- Tokens and AST nodes record where they end, and `parser.ParseAll`
+  recovers from errors, for `jennifer fix` and the language server.
+  `jennifer ast` writes each node's span as `startLine`, `startCol`,
+  `endLine` and `endCol`. The
+  lexer sizes its token list up front: parsing the bundled modules
+  allocates about 40% less memory (M31.30).
+
 ### Fixed
 
 - rst `:math:` keeps the TeX's backslashes (`\alpha` came out as `alpha`).

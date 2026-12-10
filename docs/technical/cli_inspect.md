@@ -60,8 +60,9 @@ trivia tokens (`COMMENT_LINE`, `COMMENT_BLOCK`, `BLANK_LINE`, and
 
 `ast` runs lex, preproc, parse and scope resolution (`parser.Resolve`)
 and writes the AST as two-space-indented JSON. A resolve error is reported
-as `run` would report it, and nothing is dumped. Every node carries `type`, `file`, `line`, `col`, plus its
-node-specific fields:
+as `run` would report it, and nothing is dumped. Every node carries `type`,
+`file`, `line`, `col`, its source span `startLine`, `startCol`, `endLine`,
+`endCol`, plus its node-specific fields:
 
 ```text
 $ jennifer ast snippet.j
@@ -100,7 +101,9 @@ $ jennifer ast snippet.j
         "args": [
           { "type": "StringLit", "line": 3, "col": 11, "value": "%d\n" },
           {
-            "type": "BinaryExpr", "line": 3, "col": 19, "op": "+",
+            "type": "BinaryExpr", "line": 3, "col": 19,
+            "startLine": 3, "startCol": 19, "endLine": 3, "endCol": 25,
+            "op": "+",
             "left":  { "type": "VarExpr", "line": 3, "col": 19, "name": "x" },
             "right": { "type": "IntLit",  "line": 3, "col": 24, "value": 1 }
           }
@@ -111,8 +114,15 @@ $ jennifer ast snippet.j
 }
 ```
 
-Each node also carries a `file` field (the resolved absolute source path),
-elided above for width. Because preproc runs before the parse, any
+Each node also carries a `file` field (the resolved absolute source path)
+and its span, both elided above for width except the `BinaryExpr`'s span.
+
+| Fields | Meaning |
+|---|---|
+| `line`, `col` | The position diagnostics report: the node's start, except a suffix's `.`, `[` or `(` (field access, index, slice, call of a value) and a binary expression's left operand's position |
+| `startLine`, `startCol` | The node's first character |
+| `endLine`, `endCol` | Just past the node's last token (1-based, columns in runes) |
+ Because preproc runs before the parse, any
 `include`d file is already spliced; `import`ed modules are not loaded (the
 interpreter does that at run time). Resolution turns a `when Circle(c)` arm
 into its variant / binder pattern. The tree is what the interpreter walks: `$x + 1` as a `BinaryExpr`
