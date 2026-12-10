@@ -1,0 +1,103 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+# SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+# pragma-jennifer-version: >=0.26.0
+
+# One call of every `jennifer fix` rule (M31.12), and the sites no rule can
+# place. Not run: only rewritten and compared with rules.want.
+
+use io;
+use fs;
+use net;
+use math;
+use channel;
+use compress;
+use images;
+use decimal as dec;
+import "csv.j";
+import "dot.j";
+import "ical.j";
+import "imap.j";
+import "jsonrpc.j";
+import "mcp.j";
+import "mqtt.j";
+import "multipart.j";
+import "oauth.j";
+import "soap.j";
+import "web.j";
+import "webapi.j";
+import "validate.j";
+import "websocket.j";
+import "http.j";
+
+def const NO_CAP as int init -1;
+def const CAP as int init 4096;
+
+func read(name as string) as string {
+    return $name;
+}
+
+func handler(req as soap.Request) {
+    return $req.body;
+}
+
+func calls(c as net.Conn, s as imap.Session, ctx as web.Context, cfg as oauth.Config, f as fs.File) {
+    def rows as list of list of string init csv.parseDialect("a;b\n1;2", csv.dialect(";"));
+    def text as string init csv.formatDialect($rows, csv.dialect(";"));
+    $text = csv.formatSafeDialect($rows, csv.dialect("\t"));
+    def r as csv.Reader init csv.readerDialect($f, csv.dialect(";"));
+    def w as csv.Writer init csv.writerDialect($f, csv.dialect(";"));
+    # nested: the inner call is rewritten first, the outer on the next pass
+    $text = csv.formatDialect(csv.parseDialect($text, csv.dialect(";")), csv.dialect(","));
+    def g as dot.Graph init dot.digraph("g");
+    $g = dot.attributedNode($g, "a", {"shape": "box"});
+    $g = dot.attributedEdge($g, "a", "b", {"label": "x"});
+    def cal as ical.Calendar init ical.Calendar{prodid: "-//example//EN"};
+    imap.appendFlagged($s, "Sent", $text, "\\Seen");
+    def rpc as jsonrpc.Client init jsonrpc.withHeader(jsonrpc.withHeader(jsonrpc.client("https://rpc.example/api"), "Authorization", "Bearer t"), "X-Trace", "1");
+    def m as mcp.Client init mcp.connect("https://mcp.example/mcp");
+    def opts as mqtt.Options init mqtt.Options{host: "h", port: 1883};
+    def will as mqtt.Will init mqtt.Will{topic: "status/#"};
+    def mc as mqtt.Client init mqtt.connect(mqtt.Options{host: "h", port: 1883, will: $will, resumeSession: true});
+    $mc = mqtt.connect(mqtt.Options{will: $will});
+    def parts as list of multipart.Part init [];
+    def built as multipart.Built init multipart.buildBoundary($parts, "XyZ");
+    def req as oauth.AuthRequest init oauth.authorizeParams($cfg, "https://app/cb", {"prompt": "consent"});
+    def tok as oauth.Token init oauth.exchangeCodeRaw($cfg, "code", "verifier", "https://app/cb");
+    def resp as soap.Response init soap.handleUnderstood("<x/>", "urn:a", handler, ["\{urn:auth\}Token"]);
+    def fails as list of validate.Failure init [];
+    webapi.failFields($ctx, 422, "invalid order", $fails);
+    def ws as websocket.Conn init websocket.connectWith("wss://x/", websocket.Options{tlsOptions: net.TLSOptions{caCert: fs.readBytes("ca.pem"), skipVerify: false}});
+    def wo as websocket.Options init websocket.Options{timeoutMs: 100, tlsOptions: net.TLSOptions{skipVerify: true}};
+    $wo.tlsOptions.caCert = fs.readBytes("ca.pem");
+    def ho as http.Options init http.Options{allowInsecureCrossOriginRedirect: true};
+    $ho.allowInsecureCrossOriginRedirect = false;
+    def ch as channel of int init channel.make(4);
+    def n as int init channel.size($ch);
+    def b as bytes init net.readAllWith($c, net.ReadOptions{maxBytes: 100});
+    $b = net.readAllWith($c, net.ReadOptions{maxBytes: math.MAX_INT});
+    $b = net.readAllWith($c, net.ReadOptions{maxBytes: CAP});
+    $b = net.readAll($c);
+    $b = compress.packWith("gzip", $b, compress.PackOptions{level: "best"});
+    def st as compress.Stream init compress.streamWith("gzip", compress.PackOptions{level: "fast"});
+    def img as images.Image init images.create(4, 4);
+    $b = images.encodeWith("jpeg", $img, images.EncodeOptions{quality: 85});
+    $img = images.resizeWith($img, 2, 2, images.ResizeOptions{filter: "nearest"});
+    $img = images.fitWith($img, 2, 2, images.ResizeOptions{filter: "bilinear"});
+    def d as dec.Decimal init dec.divRound(1, 3, 2);
+    $d = dec.divRoundWith(1, 3, 2, dec.RoundOptions{mode: "up"});
+    $d = dec.roundWith($d, 1, dec.RoundOptions{mode: "down"});
+    $d = dec.div(1, 4);
+}
+
+func unplaceable(c as net.Conn, s as imap.Session, h as map of string to string, opts as mqtt.Options, will as mqtt.Will, cap as int) {
+    imap.appendWith($s, "Sent", read("flags"), read("msg"));
+    def rpc as jsonrpc.Client init jsonrpc.clientWith("https://rpc.example/api", $h);
+    $rpc = jsonrpc.clientWith("https://rpc.example/api", {"A": "1", "a": "2"});
+    def mc as mqtt.Client init mqtt.connectWith($opts, $will, true);
+    $mc = mqtt.connectWith(mqtt.Options{host: "h", resumeSession: true}, $will, true);
+    def b as bytes init net.readAll($c, $cap);
+    def g as dot.Graph init dot.nodeWith(dot.digraph("g"), "a");
+    io.printf("%s\n", "csv.parseWith($t, \";\") in a string stays");
+    io.printf("%v\n", 'dot.nodeWith($g, "a", {}) in a raw string stays');
+    io.printf("%v\n", "interpolated: {csv.parseWith("a;b", ";")}");
+}

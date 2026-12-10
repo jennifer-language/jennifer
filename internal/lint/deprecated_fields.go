@@ -4,32 +4,22 @@
 package lint
 
 import (
-	"fmt"
-
+	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
-// deprecatedField is a field of a bundled module's struct kept for one release
-// under its old name.
-type deprecatedField struct {
-	stem, structName, field string
-	instead, removed        string
-}
-
-// deprecatedFields lists the renamed fields L301 reports.
-var deprecatedFields = []deprecatedField{
-	{"http", "Options", "allowCrossOriginRedirect", "`allowInsecureCrossOriginRedirect`", "0.30.0"},
-	{"websocket", "Options", "caCert", "`tlsOptions.caCert`", "0.30.0"},
-	{"websocket", "Options", "skipVerify", "`tlsOptions.skipVerify`", "0.30.0"},
-}
-
-// reportDeprecatedField reports (L301) a deprecated field of a bundled
-// module's struct, named in a literal (`http.Options{allowCrossOriginRedirect:
-// true}`) or read / set through a value the typer knows has that struct type
-// (`$o.allowCrossOriginRedirect = true`). stems maps an import prefix of a
-// bundled module to its file stem, so a module of the user's own with the same
-// name is left alone.
-func reportDeprecatedField(c *checkCtx, t *typer, e parser.Expr, resolve func(string) *binding, stems map[string]string) {
+// reportFixField reports a field of a bundled module's struct that the fix
+// table names, in a literal (`http.Options{allowCrossOriginRedirect: true}`)
+// or read / set through a value the typer knows has that struct type
+// (`$o.allowCrossOriginRedirect = true`): with gone unset a deprecated field
+// (L301), with it set a removed one (L302). stems maps an import prefix of a
+// bundled module to its file stem, so a module of the user's own with the
+// same name is left alone.
+func reportFixField(c *checkCtx, t *typer, e parser.Expr, resolve func(string) *binding, stems map[string]string, gone bool) {
+	id := "L301"
+	if gone {
+		id = "L302"
+	}
 	switch n := e.(type) {
 	case *parser.StructLit:
 		if n.NS == "" || n.Enum != "" {
@@ -40,8 +30,8 @@ func reportDeprecatedField(c *checkCtx, t *typer, e parser.Expr, resolve func(st
 			return
 		}
 		for _, f := range n.Fields {
-			if d, ok := lookupDeprecatedField(stem, n.Name, f.Name); ok {
-				c.reportAt("L301", f.File, f.Line, f.Col, deprecatedFieldMsg(n.NS, d))
+			if r := fix.FieldRule(stem, n.Name, f.Name); r != nil && r.Gone() == gone {
+				c.reportAt(id, f.File, f.Line, f.Col, r.Message(n.NS))
 			}
 		}
 	case *parser.FieldAccessExpr:
@@ -53,21 +43,20 @@ func reportDeprecatedField(c *checkCtx, t *typer, e parser.Expr, resolve func(st
 		if !ok {
 			return
 		}
-		if d, ok := lookupDeprecatedField(stem, st.StructName, n.Field); ok {
-			c.report("L301", n, deprecatedFieldMsg(st.StructNS, d))
+		if r := fix.FieldRule(stem, st.StructName, n.Field); r != nil && r.Gone() == gone {
+			c.report(id, n, r.Message(st.StructNS))
 		}
 	}
 }
 
-func lookupDeprecatedField(stem, structName, field string) (deprecatedField, bool) {
-	for _, d := range deprecatedFields {
-		if d.stem == stem && d.structName == structName && d.field == field {
-			return d, true
+// goneFields are the fields of a bundled module's struct the fix table marks
+// removed, which L113 leaves to L302.
+func goneFields(stem, structName string) []parser.StructField {
+	var out []parser.StructField
+	for _, r := range fix.Rules {
+		if r.Field != "" && r.Module == stem && r.Name == structName && r.Gone() {
+			out = append(out, parser.StructField{Name: r.Field})
 		}
 	}
-	return deprecatedField{}, false
-}
-
-func deprecatedFieldMsg(prefix string, d deprecatedField) string {
-	return fmt.Sprintf("`%s.%s.%s` is deprecated and removed in %s; use %s", prefix, d.structName, d.field, d.removed, d.instead)
+	return out
 }

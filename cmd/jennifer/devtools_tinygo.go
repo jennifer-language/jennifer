@@ -15,12 +15,12 @@ import (
 // with the real listing in dump.go; the run-only TinyGo build points at the
 // default binary rather than advertising commands it only rejects.
 func printDevUsage(w io.Writer) {
-	fmt.Fprintln(w, "  (tokens, ast, fmt, lint, profile, debug, test, serve: use the default `jennifer` binary)")
+	fmt.Fprintln(w, "  (tokens, ast, fmt, lint, fix, profile, debug, test, serve: use the default `jennifer` binary)")
 }
 
 // The constrained TinyGo build is a run-only interpreter: it executes
 // Jennifer source (`run`, `repl`) but omits the development subcommands
-// (`tokens`, `ast`, `fmt`, `lint`, `profile`, `test`). Those pull in the
+// (`tokens`, `ast`, `fmt`, `lint`, `fix`, `profile`, `test`). Those pull in the
 // lexer-dump, AST-JSON, formatter, lint, profiler and test-runner machinery
 // that add weight the minimal-footprint `jennifer-tiny` binary (embedded
 // systems, minimal containers) has no use for. Each is stubbed here to a
@@ -44,6 +44,7 @@ func dumpTokens(string) int        { return devToolUnavailable("tokens") }
 func dumpAST(string) int           { return devToolUnavailable("ast") }
 func runFmt(args []string) int     { return devToolUnavailable("fmt") }
 func runLint(args []string) int    { return devToolUnavailable("lint") }
+func runFix(args []string) int     { return devToolUnavailable("fix") }
 func runProfile(args []string) int { return devToolUnavailable("profile") }
 func runDebug(args []string) int   { return devToolUnavailable("debug") }
 func runTest(args []string) int    { return devToolUnavailable("test") }

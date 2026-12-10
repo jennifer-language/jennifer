@@ -206,14 +206,30 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 var includeDirectiveRE = regexp.MustCompile(`(?m)^\s*include\s+"([^"]+)"\s*;`)
 
 // includerTypes returns the struct and enum names of the unit a file belongs
-// to when it is only included: a `.j` file in its own directory or the one
-// above (a deck's `src/<deck>.j` over `src/topics/`) that `include`s it. Linted
-// alone, such a file names the unit's types bare, and L121 resolves them
-// through these (M31.15). nil when no such file includes it, or its unit does
-// not parse.
+// to when it is only included (see findIncluder). Linted alone, such a file
+// names the unit's types bare, and L121 resolves them through these (M31.15).
+// nil when no such file includes it, or its unit does not parse.
 func includerTypes(absPath string) []string {
-	dir := filepath.Dir(absPath)
-	for _, d := range []string{dir, filepath.Dir(dir)} {
+	prog, _ := includerProgram(absPath)
+	if prog == nil {
+		return nil
+	}
+	var names []string
+	for _, sd := range prog.Structs {
+		names = append(names, sd.Name)
+	}
+	for _, ed := range prog.Enums {
+		names = append(names, ed.Name)
+	}
+	return names
+}
+
+// findIncluder returns the file that `include`s absPath: a `.j` file in its
+// own directory or up to levels directories above (a deck's `src/<deck>.j`
+// over `src/topics/`), and that file's directory; "" when there is none.
+func findIncluder(absPath string, levels int) (string, string) {
+	d := filepath.Dir(absPath)
+	for i := 0; i <= levels; i, d = i+1, filepath.Dir(d) {
 		cands, _ := filepath.Glob(filepath.Join(d, "*.j"))
 		for _, cand := range cands {
 			if cand == absPath {
@@ -223,39 +239,41 @@ func includerTypes(absPath string) []string {
 			if err != nil {
 				continue
 			}
-			includes := false
 			for _, m := range includeDirectiveRE.FindAllStringSubmatch(string(src), -1) {
 				if filepath.Clean(filepath.Join(d, m[1])) == absPath {
-					includes = true
-					break
+					return cand, d
 				}
 			}
-			if !includes {
-				continue
-			}
-			toks, err := lexer.TokenizeWithFile(string(src), cand)
-			if err != nil {
-				return nil
-			}
-			toks, err = preproc.Process(toks, d, cand)
-			if err != nil {
-				return nil
-			}
-			prog, err := parser.ParseTokens(toks)
-			if err != nil {
-				return nil
-			}
-			var names []string
-			for _, sd := range prog.Structs {
-				names = append(names, sd.Name)
-			}
-			for _, ed := range prog.Enums {
-				names = append(names, ed.Name)
-			}
-			return names
 		}
 	}
-	return nil
+	return "", ""
+}
+
+// includerProgram parses the unit that includes absPath (see findIncluder)
+// and returns it with its directory; nil when no file includes it or the
+// unit does not parse.
+func includerProgram(absPath string) (*parser.Program, string) {
+	cand, d := findIncluder(absPath, 1)
+	if cand == "" {
+		return nil, ""
+	}
+	src, err := os.ReadFile(cand)
+	if err != nil {
+		return nil, ""
+	}
+	toks, err := lexer.TokenizeWithFile(string(src), cand)
+	if err != nil {
+		return nil, ""
+	}
+	toks, err = preproc.Process(toks, d, cand)
+	if err != nil {
+		return nil, ""
+	}
+	prog, err := parser.ParseTokens(toks)
+	if err != nil {
+		return nil, ""
+	}
+	return prog, d
 }
 
 // isIncludeFragment reports whether path names an include fragment: a part of a
@@ -343,6 +361,10 @@ func constType(v runtime.Value) (parser.Type, bool) {
 	return parser.Type{}, false
 }
 
+// lintModuleCache, when set, keeps the modules lintModules parsed by path
+// across files: `jennifer fix` analyzes each file several times.
+var lintModuleCache map[string]*parser.Program
+
 // lintModules resolves and parses each `import`ed module the way `run` would
 // (relative to the program's directory, then the system module dir and any -I
 // dirs, `@` decks under the vendor root), keyed by the prefix the import binds,
@@ -368,13 +390,19 @@ func lintModules(prog *parser.Program, baseDir string, opts lintOptions) (map[st
 			continue
 		}
 		mp := byPath[path]
+		if mp == nil && lintModuleCache != nil {
+			mp = lintModuleCache[path]
+		}
 		if mp == nil {
 			mp, err = loadModuleProgramWith(path, false)
 			if err != nil {
 				continue
 			}
-			byPath[path] = mp
+			if lintModuleCache != nil {
+				lintModuleCache[path] = mp
+			}
 		}
+		byPath[path] = mp
 		alias := mi.AsName
 		if alias == "" {
 			alias = strings.TrimSuffix(filepath.Base(mi.Path), ".j")
