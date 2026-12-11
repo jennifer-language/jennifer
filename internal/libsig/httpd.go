@@ -5,30 +5,30 @@ package libsig
 
 func init() {
 	add("httpd", `
-listen(string) httpd.Server
-listenWith(string, httpd.Options) httpd.Server
-setMaxBufferBudget(int) null
-setMaxBufferBudgetFromRAM(int|float) int
-address(httpd.Server) string
-maxInFlight(httpd.Server) int
-shutdown(httpd.Server) null
-accept(httpd.Server) httpd.Request
-method(httpd.Request) string
-path(httpd.Request) string
-query(httpd.Request, string) string
-rawQuery(httpd.Request) string
-header(httpd.Request, string) string
-host(httpd.Request) string
-body(httpd.Request) bytes
-remoteAddr(httpd.Request) string
-isOpen(httpd.Request) bool
-timedOut(httpd.Request) bool
-requestValue(httpd.Request, string) string
-setRequestValue(httpd.Request, string, string) null
-setHeader(httpd.Request, string, string) null
-etag(httpd.Request, string) bool
-respond(httpd.Request, int, string|bytes) null
-serveFile(httpd.Request, string) null
-serveDir(httpd.Request, string) null
+listen(string) httpd.Server -- Starts an HTTP server listening on the TCP address or "unix:" socket path.
+listenWith(string, httpd.Options) httpd.Server -- Starts an HTTP server on the address with the options: limits, HTTPS certificate and key, TLS settings, ETags.
+setMaxBufferBudget(int) null -- Sets the process-wide memory budget in bytes that listenWith enforces (default 4 GiB).
+setMaxBufferBudgetFromRAM(int|float) int -- Sets the memory budget to the fraction of the detected RAM or cgroup limit and returns the bytes set.
+address(httpd.Server) string -- Returns the address the server is bound to, with the chosen port for ":0".
+maxInFlight(httpd.Server) int -- Returns the server's limit on requests in flight.
+shutdown(httpd.Server) null -- Drains the server gracefully: stops accepting, gives accepted requests 5 s to finish, then closes the rest.
+accept(httpd.Server) httpd.Request -- Blocks for the next request; throws "closed" once the server is shut down.
+method(httpd.Request) string -- Returns the request method, such as "GET".
+path(httpd.Request) string -- Returns the decoded URL path of the request.
+query(httpd.Request, string) string -- Returns the decoded query parameter of that name, or "" if absent.
+rawQuery(httpd.Request) string -- Returns the query string as sent, still percent-encoded and without the "?", or "" if none.
+header(httpd.Request, string) string -- Returns the request header (case-insensitive name), repeated lines joined, or "" if absent.
+host(httpd.Request) string -- Returns the host the client asked for, from the request line or the Host header.
+body(httpd.Request) bytes -- Returns the buffered request body.
+remoteAddr(httpd.Request) string -- Returns the client address as host:port.
+isOpen(httpd.Request) bool -- Reports whether the request still awaits its answer.
+timedOut(httpd.Request) bool -- Reports whether the server answered the request itself with 503 because the respond timeout passed.
+requestValue(httpd.Request, string) string -- Returns the request-scoped note stored under the key, or "" if unset.
+setRequestValue(httpd.Request, string, string) null -- Stores a request-scoped note under the key; it is never sent to the client.
+setHeader(httpd.Request, string, string) null -- Sets a response header before respond; an invalid name or value is an error.
+etag(httpd.Request, string) bool -- Sets the ETag and returns true after answering 304 (or 412) when If-None-Match matches it, else false.
+respond(httpd.Request, int, string|bytes) null -- Sends the response with the final status (200 to 999) and the string or bytes body.
+serveFile(httpd.Request, string) null -- Answers the request with the file at the path, handling content type and range requests.
+serveDir(httpd.Request, string) null -- Answers the request with the file under the root matching the request path, never escaping the root.
 `)
 }

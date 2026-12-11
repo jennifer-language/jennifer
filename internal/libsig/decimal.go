@@ -6,25 +6,25 @@ package libsig
 func init() {
 	addDataKind("decimal", "decimal")
 	add("decimal", `
-from(string|int|float) decimal.Decimal
-add(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal
-sub(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal
-mul(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal
-div(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal
-neg(decimal.Decimal|int|string) decimal.Decimal
-abs(decimal.Decimal|int|string) decimal.Decimal
-normalize(decimal.Decimal|int|string) decimal.Decimal
-round(decimal.Decimal|int|string, int) decimal.Decimal
-roundWith(decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal
-divRound(decimal.Decimal|int|string, decimal.Decimal|int|string, int) decimal.Decimal
-divRoundWith(decimal.Decimal|int|string, decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal
-pow(decimal.Decimal|int|string, int) decimal.Decimal
-sum(list of any) decimal.Decimal
-compare(decimal.Decimal|int|string, decimal.Decimal|int|string) int
-sign(decimal.Decimal|int|string) int
-scale(decimal.Decimal|int|string) int
-isInteger(decimal.Decimal|int|string) bool
-toInt(decimal.Decimal|int|string) int
-toFloat(decimal.Decimal|int|string) float
+from(string|int|float) decimal.Decimal -- Returns a decimal.Decimal from a decimal string, an int, or a float by its shortest printed form.
+add(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal -- Returns the exact sum, with the larger of the two scales.
+sub(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal -- Returns the exact difference, with the larger of the two scales.
+mul(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal -- Returns the exact product, whose scale is the sum of the two scales.
+div(decimal.Decimal|int|string, decimal.Decimal|int|string) decimal.Decimal -- Returns the exact quotient; throws kind "decimal" when it has no finite decimal form or the divisor is 0.
+neg(decimal.Decimal|int|string) decimal.Decimal -- Returns the negated value.
+abs(decimal.Decimal|int|string) decimal.Decimal -- Returns the absolute value.
+normalize(decimal.Decimal|int|string) decimal.Decimal -- Returns the value with trailing zeros after the point removed.
+round(decimal.Decimal|int|string, int) decimal.Decimal -- Returns the value at exactly the given scale, rounded half-even or padded with zeros.
+roundWith(decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal -- Returns the value at exactly the given scale, rounded by the mode in decimal.RoundOptions.
+divRound(decimal.Decimal|int|string, decimal.Decimal|int|string, int) decimal.Decimal -- Returns the quotient at exactly the given scale, rounded half-even; throws for a zero divisor.
+divRoundWith(decimal.Decimal|int|string, decimal.Decimal|int|string, int, decimal.RoundOptions) decimal.Decimal -- Returns the quotient at exactly the given scale, rounded by the mode in decimal.RoundOptions.
+pow(decimal.Decimal|int|string, int) decimal.Decimal -- Returns the value raised to a non-negative int power, exactly.
+sum(list of any) decimal.Decimal -- Returns the exact sum of a list of operands, 0 for an empty list.
+compare(decimal.Decimal|int|string, decimal.Decimal|int|string) int -- Returns -1, 0 or 1 as the first value is less than, equal to or greater than the second.
+sign(decimal.Decimal|int|string) int -- Returns -1, 0 or 1 with the sign of the value.
+scale(decimal.Decimal|int|string) int -- Returns the number of digits after the decimal point.
+isInteger(decimal.Decimal|int|string) bool -- Reports whether the value has no fractional part (3.000 counts as an integer).
+toInt(decimal.Decimal|int|string) int -- Returns the value as an int; throws for a fractional value or one that does not fit.
+toFloat(decimal.Decimal|int|string) float -- Returns the nearest float; throws for a value past the float range.
 `)
 }

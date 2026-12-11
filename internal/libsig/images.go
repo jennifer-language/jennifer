@@ -6,32 +6,32 @@ package libsig
 func init() {
 	addDataKind("images", "images")
 	add("images", `
-decode(bytes) images.Image
-decodeWith(bytes, images.DecodeOptions) images.Image
-owned info(bytes) images.Info
-owned encode(string, images.Image) bytes
-owned encodeWith(string, images.Image, images.EncodeOptions) bytes
-create(int, int, images.Color?) images.Image
-fromPixels(int, int, bytes) images.Image
-owned pixels(images.Image) bytes
-owned colorPixels(images.Image) bytes
-owned alphaPixels(images.Image) bytes
-width(images.Image) int
-height(images.Image) int
-owned pixel(images.Image, int, int) images.Color
-owned rgb(int, int, int) images.Color
-owned hex(string) images.Color
-crop(images.Image, int, int, int, int) images.Image
-resize(images.Image, int, int) images.Image
-fit(images.Image, int, int) images.Image
-resizeWith(images.Image, int, int, images.ResizeOptions) images.Image
-fitWith(images.Image, int, int, images.ResizeOptions) images.Image
-rotate(images.Image, int) images.Image
-flip(images.Image, string) images.Image
-grayscale(images.Image) images.Image
-threshold(images.Image, int) images.Image
-dither(images.Image) images.Image
-fill(images.Image, int, int, int, int, images.Color) images.Image
-draw(images.Image, images.Image, int, int) images.Image
+decode(bytes) images.Image -- Decodes PNG, JPEG or GIF bytes (format detected, first GIF frame), refusing images over the default pixel cap.
+decodeWith(bytes, images.DecodeOptions) images.Image -- Decodes PNG, JPEG or GIF bytes with the pixel cap of the options.
+owned info(bytes) images.Info -- Returns the format and size from the image header alone, without decoding the pixels.
+owned encode(string, images.Image) bytes -- Encodes the image as "png", "jpeg" (quality 90) or "gif".
+owned encodeWith(string, images.Image, images.EncodeOptions) bytes -- Encodes the image in the format with the quality of the options.
+create(int, int, images.Color?) images.Image -- Returns a new image of the width and height filled with the color, transparent by default.
+fromPixels(int, int, bytes) images.Image -- Builds an image of the width and height from raw RGBA bytes, 4 per pixel, row by row.
+owned pixels(images.Image) bytes -- Returns a copy of the raw RGBA bytes of the image, row by row from the top left.
+owned colorPixels(images.Image) bytes -- Returns the RGB bytes of the image, 3 per pixel, alpha left out.
+owned alphaPixels(images.Image) bytes -- Returns the alpha byte of each pixel of the image, row by row.
+width(images.Image) int -- Returns the width of the image in pixels.
+height(images.Image) int -- Returns the height of the image in pixels.
+owned pixel(images.Image, int, int) images.Color -- Returns the color of the pixel at x, y; a position outside the image is an error.
+owned rgb(int, int, int) images.Color -- Returns an opaque color from red, green and blue channels 0 to 255.
+owned hex(string) images.Color -- Parses a "#rgb", "#rrggbb" or "#rrggbbaa" color, opaque without alpha.
+crop(images.Image, int, int, int, int) images.Image -- Returns the rectangle at x, y of the width and height, which must lie inside the image.
+resize(images.Image, int, int) images.Image -- Scales the image to exactly the width and height; 0 for one keeps the aspect ratio.
+fit(images.Image, int, int) images.Image -- Scales the image down to fit the box keeping the aspect ratio, never enlarging it.
+resizeWith(images.Image, int, int, images.ResizeOptions) images.Image -- Scales the image as resize does, with the filter of the options.
+fitWith(images.Image, int, int, images.ResizeOptions) images.Image -- Scales the image down as fit does, with the filter of the options.
+rotate(images.Image, int) images.Image -- Rotates the image clockwise by a multiple of 90 degrees, counter-clockwise when negative.
+flip(images.Image, string) images.Image -- Mirrors the image "horizontal" (left-right) or "vertical" (top-bottom).
+grayscale(images.Image) images.Image -- Converts the image to luminance (Rec. 601 weights), keeping alpha.
+threshold(images.Image, int) images.Image -- Converts the image to black and white, luminance at or above the level (0 to 256) becoming white.
+dither(images.Image) images.Image -- Converts the image to black and white by Floyd-Steinberg error diffusion.
+fill(images.Image, int, int, int, int, images.Color) images.Image -- Paints the rectangle at x, y of the width and height with the color, clipped and alpha-blended.
+draw(images.Image, images.Image, int, int) images.Image -- Composites the source image over the destination with its top left at x, y, clipped and alpha-blended.
 `)
 }

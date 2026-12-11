@@ -6,35 +6,35 @@ package libsig
 func init() {
 	addDataKind("xml", "xml")
 	add("xml", `
-decode(string) xml.Value
-decodeWith(string, xml.DecodeOptions) xml.Value
-encode(xml.Value) string
-encodePretty(xml.Value) string
-typeOf(xml.Value) string
-tag(xml.Value) string
-text(xml.Value) string
-attr(xml.Value, string) string
-hasAttr(xml.Value, string) bool
-owned attrs(xml.Value) list of string
-owned children(xml.Value) list of xml.Value
-get(xml.Value, string, map of string to string?) xml.Value
-owned findAll(xml.Value, string, map of string to string?) list of xml.Value
-has(xml.Value, string, map of string to string?) bool
-localName(xml.Value) string
-namespace(xml.Value) string
-lookupPrefix(xml.Value, string) string
-attrNS(xml.Value, string, string) string
-hasAttrNS(xml.Value, string, string) bool
-element(string) xml.Value
-elementNS(string, string) xml.Value
-setAttr(xml.Value, string, string) xml.Value
-setAttrNS(xml.Value, string, string, string) xml.Value
-setText(xml.Value, string) xml.Value
-append(xml.Value, xml.Value) xml.Value
-reader(string|bytes) xml.Reader
-readerWith(string|bytes, xml.DecodeOptions) xml.Reader
-next(xml.Reader) xml.Event
-nextElement(xml.Reader, string, map of string to string?) xml.Event
-close(xml.Reader) null
+decode(string) xml.Value -- Parses an XML document into its root element; malformed or not namespace-well-formed XML throws kind "xml" with line and column.
+decodeWith(string, xml.DecodeOptions) xml.Value -- Parses an XML document under an xml.DecodeOptions: lower depth and node caps, and prefix bindings in scope at the root.
+encode(xml.Value) string -- Serializes the element as compact XML text.
+encodePretty(xml.Value) string -- Serializes the element with 2-space indentation, keeping an element with text inline so its character data stays exact.
+typeOf(xml.Value) string -- Returns "element" or "text" for the node.
+tag(xml.Value) string -- Returns the element's tag name as written, prefix included; a text node throws.
+text(xml.Value) string -- Returns the concatenated character data of the element's direct text children, or a text node's own string.
+attr(xml.Value, string) string -- Returns the value of the named attribute; an absent attribute throws.
+hasAttr(xml.Value, string) bool -- Reports whether the element has the named attribute.
+owned attrs(xml.Value) list of string -- Returns the element's attribute names in document order.
+owned children(xml.Value) list of xml.Value -- Returns the element children of the node, text children excluded.
+get(xml.Value, string, map of string to string?) xml.Value -- Returns the first element matching the path, with an optional prefix-to-URI map; no match throws.
+owned findAll(xml.Value, string, map of string to string?) list of xml.Value -- Returns every element matching the path, with an optional prefix-to-URI map; an empty list when none match.
+has(xml.Value, string, map of string to string?) bool -- Reports whether the path matches at least one element, with an optional prefix-to-URI map; a malformed path throws.
+localName(xml.Value) string -- Returns the element's tag name without its prefix.
+namespace(xml.Value) string -- Returns the element's namespace URI, or "" for none.
+lookupPrefix(xml.Value, string) string -- Returns the namespace URI the prefix is bound to at the element; an unbound prefix throws.
+attrNS(xml.Value, string, string) string -- Returns the attribute with the namespace URI and local name, whatever its prefix; an absent attribute throws.
+hasAttrNS(xml.Value, string, string) bool -- Reports whether the element has the attribute with the namespace URI and local name.
+element(string) xml.Value -- Returns a new empty namespace-unaware element with the name as written.
+elementNS(string, string) xml.Value -- Returns a new empty element in the namespace URI ("" for none) with the qualified name.
+setAttr(xml.Value, string, string) xml.Value -- Returns a copy of the element with the named attribute added or updated.
+setAttrNS(xml.Value, string, string, string) xml.Value -- Returns a copy of the element with the attribute of the namespace URI and qualified name added or updated.
+setText(xml.Value, string) xml.Value -- Returns a copy of the element with its children replaced by one text node.
+append(xml.Value, xml.Value) xml.Value -- Returns a copy of the parent element with the child element appended.
+reader(string|bytes) xml.Reader -- Returns a streaming reader over the XML document that yields one event at a time.
+readerWith(string|bytes, xml.DecodeOptions) xml.Reader -- Returns a streaming reader over the XML document under an xml.DecodeOptions, as decodeWith takes it.
+next(xml.Reader) xml.Event -- Returns the reader's next event: "start", "text" or "end", then "eof" on every later call.
+nextElement(xml.Reader, string, map of string to string?) xml.Event -- Skips to the next element matching the path step at any depth and returns it whole as an "element" event, or "eof".
+close(xml.Reader) null -- Drops the reader's input early; a later call other than close throws kind "closed".
 `)
 }

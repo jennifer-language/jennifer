@@ -4,6 +4,8 @@
 package stdlib
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
@@ -15,8 +17,9 @@ import (
 // `jennifer lint` reads (internal/libsig) in lock-step with what InstallAll
 // registers: every line parses, every installed builtin has a signature, every
 // signature names an installed builtin, every library struct type a signature
-// mentions is registered, and a line is `owned` exactly when its builtin is
-// registered with RegisterNamespacedOwned.
+// mentions is registered, a line is `owned` exactly when its builtin is
+// registered with RegisterNamespacedOwned, and every builtin has a one-line
+// summary (M31.21) of the shape checkSummary asks for.
 func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 	for _, err := range libsig.Errors() {
 		t.Error(err)
@@ -31,6 +34,10 @@ func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 		installed[k.NS][k.Name] = true
 		if libsig.Lookup(k.NS, k.Name) == nil {
 			t.Errorf("no libsig signature for %s.%s", k.NS, k.Name)
+		} else if sum := libsig.Summary(k.NS, k.Name); sum == "" {
+			t.Errorf("no libsig summary for %s.%s (append ` -- <one line>` to its signature)", k.NS, k.Name)
+		} else if msg := checkSummary(sum); msg != "" {
+			t.Errorf("libsig summary of %s.%s %s: %q", k.NS, k.Name, msg, sum)
 		}
 		if in.NSOwned[k] != libsig.Owned(k.NS, k.Name) {
 			t.Errorf("%s.%s: RegisterNamespacedOwned %v, libsig `owned` %v", k.NS, k.Name, in.NSOwned[k], libsig.Owned(k.NS, k.Name))
@@ -79,4 +86,28 @@ func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 			}
 		}
 	}
+}
+
+// maxSummary is the longest summary a builtin may have: one line, short
+// enough for a hover or a search result.
+const maxSummary = 160
+
+// checkSummary reports what is wrong with a libsig summary, or "": it starts
+// with an upper-case letter, ends with a full stop, fits maxSummary, and is
+// plain ASCII text without a tab (no typographic dashes or quotes).
+func checkSummary(s string) string {
+	switch {
+	case len(s) > maxSummary:
+		return fmt.Sprintf("is longer than %d bytes", maxSummary)
+	case s[0] < 'A' || s[0] > 'Z':
+		return "does not start with an upper-case letter"
+	case !strings.HasSuffix(s, "."):
+		return "does not end with a full stop"
+	}
+	for _, r := range s {
+		if r < ' ' || r > '~' {
+			return fmt.Sprintf("holds %q (plain ASCII only)", r)
+		}
+	}
+	return ""
 }

@@ -5,10 +5,10 @@ package libsig
 
 func init() {
 	add("meta", `
-hasCapability(string) bool
-call(string, any...) any
-defined(string) bool
-callMain(string, any...) any
-definedMain(string) bool
+hasCapability(string) bool -- Reports whether this build includes the named host capability; an unknown name is an error.
+call(string, any...) any -- Calls the named top-level function of the calling program or module with the arguments, checking arity and types.
+defined(string) bool -- Reports whether the calling program or module defines a function of that name.
+callMain(string, any...) any -- Calls the named function of the entry program with the arguments, checking arity and types.
+definedMain(string) bool -- Reports whether the entry program defines a function of that name.
 `)
 }

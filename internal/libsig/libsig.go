@@ -19,7 +19,7 @@
 //
 // Line grammar (blank lines and `#` comments are skipped):
 //
-//	name(T1, T2?, T3...) R
+//	name(T1, T2?, T3...) R -- summary
 //
 // Each T is a type in Jennifer's own syntax (`int`, `list of string`, `map of
 // string to int`, `time.Time`, `Error`, `func`), `any` for "any value", or
@@ -34,6 +34,11 @@
 // without a copy. The coverage test keeps the two in step. A builtin whose accepted
 // shapes cannot be one line (it dispatches on its first argument) gets one
 // line per shape; a call is accepted when any line accepts it.
+//
+// The text after ` -- ` is the builtin's one-line summary (M31.21), what
+// `jennifer doc --json`, the symbol index and editor hover show. Every builtin
+// has one on at least one of its lines (the coverage test refuses a builtin
+// without); a `#` inside the summary is text, not a comment.
 //
 // A signature must never be stricter than the builtin: lint reports a call
 // only when no line could accept it, so an over-narrow type would turn a
@@ -64,6 +69,11 @@ type Sig struct {
 	Ret    []parser.Type
 	// Owned is the line's `owned` marker.
 	Owned bool
+	// Summary is the line's text after ` -- `; empty when the line has none.
+	Summary string
+	// Text is the signature as written, `name(params) ret`, without the
+	// `owned` marker, the summary and any comment.
+	Text string
 }
 
 // Accepts reports whether a call with n arguments fits this shape's arity.
@@ -151,11 +161,18 @@ func load() {
 			fns := map[string][]Sig{}
 			for _, text := range texts {
 				for n, line := range strings.Split(text, "\n") {
+					line = strings.TrimSpace(line)
+					if line == "" || line[0] == '#' {
+						continue
+					}
+					line, summary, hasSummary := strings.Cut(line, " -- ")
 					if i := strings.IndexByte(line, '#'); i >= 0 {
 						line = line[:i]
 					}
 					line = strings.TrimSpace(line)
-					if line == "" {
+					summary = strings.TrimSpace(summary)
+					if hasSummary && summary == "" {
+						errs = append(errs, fmt.Errorf("libsig %s line %d: %q: empty summary after ` -- `", lib, n+1, line))
 						continue
 					}
 					name, sig, err := parseLine(lib, line)
@@ -163,6 +180,8 @@ func load() {
 						errs = append(errs, fmt.Errorf("libsig %s line %d: %q: %v", lib, n+1, line, err))
 						continue
 					}
+					sig.Summary = summary
+					sig.Text = strings.TrimSpace(strings.TrimPrefix(line, "owned "))
 					fns[name] = append(fns[name], sig)
 				}
 			}
@@ -178,6 +197,17 @@ func load() {
 func Lookup(lib, name string) []Sig {
 	load()
 	return table[lib][name]
+}
+
+// Summary returns the one-line summary of `lib.name`: the first of its lines
+// that carries one, or "" for a name the table does not list.
+func Summary(lib, name string) string {
+	for _, s := range Lookup(lib, name) {
+		if s.Summary != "" {
+			return s.Summary
+		}
+	}
+	return ""
 }
 
 // errorStructs names the library structs that are Error-shaped (string `kind`
@@ -472,6 +502,31 @@ func removeAPI(lib, name, instead, release string) {
 func Removed(lib, name string) (Removal, bool) {
 	r, ok := removals[lib+"."+name]
 	return r, ok
+}
+
+// RemovedNames lists every removed builtin as "lib.name", sorted.
+func RemovedNames() []string {
+	return sortedKeys(removals)
+}
+
+// RemovedModules lists every module removed from the bundle, sorted.
+func RemovedModules() []string {
+	return sortedKeys(moduleRemovals)
+}
+
+// RemovedModuleFuncs lists every removed function of a bundled module as
+// "module.name", sorted.
+func RemovedModuleFuncs() []string {
+	return sortedKeys(moduleFuncRemovals)
+}
+
+func sortedKeys(m map[string]Removal) []string {
+	out := make([]string, 0, len(m))
+	for k := range m {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
 }
 
 var (
