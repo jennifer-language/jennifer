@@ -25,7 +25,7 @@
 # silently ignores -X. The floor is 0.43.0 now (Go 1.27 needs it); codegen
 # works identically on every toolchain.
 
-.PHONY: build build-tinygo build-tinygo-dev build-go test clean version gen-version docker
+.PHONY: build build-tinygo build-tinygo-dev build-go symbols test clean version gen-version docker
 
 # Default: build both binaries so the user always has both variants
 # side by side for local A/B comparison.
@@ -102,11 +102,19 @@ build-tinygo: gen-version
 build-tinygo-dev: gen-version
 	sh scripts/build-tinygo.sh jennifer-tiny-dev ./cmd/jennifer $(TINYGO_FLAGS) -tags tinygo_devtools
 
+# The symbol index (M31.21) of the interpreter already built (`make build-go`;
+# no rebuild, so a packager's flags stay): symbols.json at the root, which the
+# packages install next to JENNIFER.md. Its builtins come from `./jennifer doc
+# --json`, its modules from this tree's modules/.
+symbols:
+	@test -x ./jennifer || { echo "make symbols: build ./jennifer first (make build-go)" >&2; exit 2; }
+	JENNIFER=./jennifer JENNIFER_SYSMODDIR=$(CURDIR)/modules ./jennifer run scripts/gen-symbols.j symbols.json
+
 test:
 	go test ./...
 
 clean:
-	rm -f jennifer jennifer-tiny jennifer-tiny-dev internal/version/version_gen.go
+	rm -f jennifer jennifer-tiny jennifer-tiny-dev symbols.json internal/version/version_gen.go
 
 # Install prefix the binaries are built for (M29.4): the system module
 # directory defaults to $(PREFIX)/share/jennifer/modules, the docs to
