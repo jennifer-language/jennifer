@@ -23,8 +23,11 @@
  * embeds an `images.Image` directly. Text layout -
  * `measureText` width measurement (standard-14 AFM metrics + embedded-font
  * advances), `wrapText` word-wrap, and `textBlock` wrapped / aligned paragraphs
- * (left / right / center / justify) - flows text into a column. Object numbers
- * are assigned dynamically. Pure Jennifer (over the `font` module and the `images`
+ * (left / right / center / justify) - flows text into a column. Links open a
+ * URI (`link`) or jump to a named destination (`goTo`, `destinations`). A
+ * document can be tagged (`structure`, `beginTag` / `endTag`) and claim
+ * PDF/UA-1 and PDF/A-2b (`conformance`). Object numbers are assigned
+ * dynamically. Pure Jennifer (over the `font` module and the `images`
  * library); both binaries.
  *
  * Coordinates are in PDF points (1/72 inch), origin bottom-left, y upward.
@@ -49,8 +52,11 @@ use encoding;
 use regex;
 use images;
 use meta;
+use hash;
 import "./font.j" as font;
 include "./pdf_afm.inc.j";
+include "./pdf_tags.inc.j";
+include "./pdf_srgb.inc.j";
 
 /**
  * A loaded, embeddable font: a resource name (referenced in `textUnicode`) and
@@ -136,7 +142,9 @@ export def struct OutlineEntry {
  * @field left {string} left-aligned slot (may use %page% / %pages%)
  * @field center {string} centre-aligned slot
  * @field right {string} right-aligned slot
- * @field font {string} a standard-14 font name
+ * @field font {string} a standard-14 font name, or the resource name of an
+ *   embedded font registered on the document (`addFont`), which a document
+ *   claiming PDF/UA or PDF/A needs
  * @field size {int} the point size
  * @field margin {int} distance from the page edge, in points
  * @field border {bool} draw a separating rule
@@ -177,6 +185,17 @@ export def struct PageLabel {
  * @field footer {PageLabel} the running footer (drawn when footerOn)
  * @field headerOn {bool} whether a header has been set
  * @field footerOn {bool} whether a footer has been set
+ * @field dests {list of NamedDest} the named destinations a `GoTo` link
+ *   jumps to, added with `destinations`
+ * @field structure {list of StructElem} the structure tree's elements (set
+ *   with `structure`; empty: an untagged document)
+ * @field structKids {list of StructKid} the elements' children, in reading
+ *   order
+ * @field lang {string} the document's language, a BCP 47 tag ("" for none;
+ *   `setLang`)
+ * @field pdfua {bool} whether the document claims PDF/UA-1 (`conformance`)
+ * @field pdfa {string} the PDF/A level it claims: "2b", or "" for none
+ *   (`conformance`)
  */
 export def struct Document {
     pages as list of Page,
@@ -187,25 +206,55 @@ export def struct Document {
     header as PageLabel,
     footer as PageLabel,
     headerOn as bool,
-    footerOn as bool
+    footerOn as bool,
+    dests as list of NamedDest,
+    structure as list of StructElem,
+    structKids as list of StructKid,
+    lang as string,
+    pdfua as bool,
+    pdfa as string
 };
 
 /**
- * A link annotation: a clickable rectangle on a page that opens a URI. The rect
- * is given in PDF points by its lower-left corner and its size; the border is
- * drawn invisibly, so only the underlying text (or graphic) shows.
+ * A named destination: a position on a page that an internal link (`goTo`)
+ * jumps to by name, and a viewer opens for `file.pdf#name`. Added with
+ * `destinations`.
+ * @field name {string} the destination's name (any text, 1-32767 bytes of
+ *   UTF-8)
+ * @field page {int} the 0-based page index
+ * @field y {int} the y coordinate brought to the top of the view, in PDF
+ *   points (origin bottom-left)
+ */
+export def struct NamedDest {
+    name as string,
+    page as int,
+    y as int
+};
+
+# The longest destination name, in bytes of UTF-8: the longest string a PDF
+# reader has to accept (ISO 32000-1, Annex C).
+def const MAX_DEST_NAME as int init 32767;
+
+/**
+ * A link annotation: a clickable rectangle on a page that opens a URI or, with
+ * `dest` set, jumps to a named destination of the document. The rect is given
+ * in PDF points by its lower-left corner and its size; the border is drawn
+ * invisibly, so only the underlying text (or graphic) shows.
  * @field x {int} lower-left x of the clickable rectangle
  * @field y {int} lower-left y of the clickable rectangle
  * @field width {int} rectangle width in points
  * @field height {int} rectangle height in points
- * @field uri {string} the URI the link opens
+ * @field uri {string} the URI the link opens ("" with `dest` set)
+ * @field dest {string} the named destination the link jumps to ("" = a URI
+ *   link)
  */
 export def struct LinkAnnot {
     x as int,
     y as int,
     width as int,
     height as int,
-    uri as string
+    uri as string,
+    dest as string
 };
 
 /**
@@ -236,7 +285,10 @@ export def struct Page {
  * `Text` (a standard-font string, like `text`), `TextUnicode` (an embedded-font
  * string, like `textUnicode`), `Line`, `Rect` (stroked or filled), `Color` (sets
  * the stroke + fill colour for subsequent ops), `Image` (draws a loaded image,
- * like `drawImage`), `Link` (a URI rectangle, like `link`) and `Glyphs`
+ * like `drawImage`), `Link` (a URI rectangle, like `link`), `GoTo` (a
+ * rectangle jumping to a named destination, like `goTo`), `BeginTag`,
+ * `BeginArtifact` and `EndTag` (marked content, like `beginTag`,
+ * `beginArtifact` and `endTag`) and `Glyphs`
  * (glyph ids already mapped in an embedded font, like `textGlyphs`). Build a list of
  * these and apply them in order with `draw`, which builds the content stream
  * once instead of once per op - so drawing N elements is O(N) rather than
@@ -257,7 +309,11 @@ export def enum DrawOp {
     Rect{x as int, y as int, width as int, height as int, filled as bool},
     Color{red as int, green as int, blue as int},
     Image{img as Image, x as int, y as int, width as int, height as int},
-    Link{x as int, y as int, width as int, height as int, uri as string}
+    Link{x as int, y as int, width as int, height as int, uri as string},
+    GoTo{x as int, y as int, width as int, height as int, dest as string},
+    BeginTag{tag as string, mcid as int},
+    BeginArtifact,
+    EndTag
 };
 
 # GlyphRun is the shared result of laying out a unicode string: the hex glyph ids
@@ -381,6 +437,7 @@ export func document() as Document {
     def noFonts as list of LoadedFont init [];
     def noImages as list of Image init [];
     def noOutline as list of OutlineEntry init [];
+    def noDests as list of NamedDest init [];
     def blank as PageLabel init pageLabel();
     return Document{
         pages: [],
@@ -391,7 +448,13 @@ export func document() as Document {
         header: $blank,
         footer: $blank,
         headerOn: false,
-        footerOn: false
+        footerOn: false,
+        dests: $noDests,
+        structure: [],
+        structKids: [],
+        lang: "",
+        pdfua: false,
+        pdfa: ""
     };
 }
 
@@ -599,8 +662,73 @@ export func link(
     width as int,
     height as int,
     uri as string) as Page {
-    $pg.annots[] = LinkAnnot{x: $x, y: $y, width: $width, height: $height, uri: $uri};
+    $pg.annots[] = LinkAnnot{x: $x, y: $y, width: $width, height: $height, uri: $uri, dest: ""};
     return $pg;
+}
+
+/**
+ * Add an internal link: a clickable rectangle (lower-left `x`, `y`, plus
+ * `width` / `height`, in PDF points) that jumps to the named destination
+ * `dest`, added to the document with `destinations`. `render` refuses a link
+ * to a name the document does not define.
+ * @param pg {Page} the page
+ * @param x {int} lower-left x of the clickable rectangle
+ * @param y {int} lower-left y of the clickable rectangle
+ * @param width {int} rectangle width in points
+ * @param height {int} rectangle height in points
+ * @param dest {string} the destination's name
+ * @return {Page} the page with the link recorded
+ * @throws {Error} kind "pdf" for an empty `dest`
+ */
+export func goTo(
+    pg as Page,
+    x as int,
+    y as int,
+    width as int,
+    height as int,
+    dest as string) as Page {
+    if ($dest == "") {
+        fail("goTo: the destination name is empty");
+    }
+    $pg.annots[] = LinkAnnot{x: $x, y: $y, width: $width, height: $height, uri: "", dest: $dest};
+    return $pg;
+}
+
+/**
+ * Add named destinations to the document, in order: the positions `goTo`
+ * links jump to by name (and a viewer opens for `file.pdf#name`).
+ * @param doc {Document} the document
+ * @param dests {list of NamedDest} the destinations
+ * @return {Document} a copy with the destinations added
+ * @throws {Error} kind "pdf" for an empty name or one over 32767 bytes, a
+ *   name the document (or the list) already holds, or a negative page;
+ *   `render` throws "pdf" for a page index past the document's last page
+ */
+export func destinations(doc as Document, dests as list of NamedDest) as Document {
+    def seen as map of string to bool init {};
+    for (def d in $doc.dests) {
+        $seen[$d.name] = true;
+    }
+    for (def d in $dests) {
+        if ($d.name == "") {
+            fail("destinations: a destination name is empty");
+        }
+        if (len(encoding.encode("utf-8", $d.name)) > MAX_DEST_NAME) {
+            fail("destinations: a destination name is over " + convert.toString(MAX_DEST_NAME) +
+                " bytes");
+        }
+        if (maps.has($seen, $d.name)) {
+            fail("destinations: two destinations are named '" + $d.name + "'");
+        }
+        if ($d.page < 0) {
+            fail("destinations: page must be >= 0, got {$d.page} for '" + $d.name + "'");
+        }
+        $seen[$d.name] = true;
+    }
+    for (def d in $dests) {
+        $doc.dests[] = $d;
+    }
+    return $doc;
 }
 
 /**
@@ -668,9 +796,26 @@ export func draw(pg as Page, ops as list of DrawOp) as Page {
                     y: $lk.y,
                     width: $lk.width,
                     height: $lk.height,
-                    uri: $lk.uri
+                    uri: $lk.uri,
+                    dest: ""
                 };
             }
+            when GoTo(gt) {
+                if ($gt.dest == "") {
+                    fail("draw: a GoTo destination name is empty");
+                }
+                $pg.annots[] = LinkAnnot{
+                    x: $gt.x,
+                    y: $gt.y,
+                    width: $gt.width,
+                    height: $gt.height,
+                    uri: "",
+                    dest: $gt.dest
+                };
+            }
+            when BeginTag(bt) { $parts[] = tagChunk($bt.tag, $bt.mcid); }
+            when BeginArtifact { $parts[] = ARTIFACT_CHUNK; }
+            when EndTag { $parts[] = END_CHUNK; }
         }
     }
     $pg.content = strings.join($parts, "");
@@ -2586,18 +2731,100 @@ func uriAscii(uri as string) {
     return strings.join($out, "");
 }
 
-func annotsArray(pg as Page) {
+func annotsArray(pg as Page, printFlag as bool) {
     if (len($pg.annots) == 0) {
         return "";
+    }
+    def flag as string init "";
+    if ($printFlag) {
+        $flag = " /F 4";
     }
     def parts as list of string init [];
     for (def a in $pg.annots) {
         $parts[] = "<< /Type /Annot /Subtype /Link /Rect [{$a.x} {$a.y} " +
             "{$a.x + $a.width} {$a.y + $a.height}" +
-            "] /Border [0 0 0] /A << /Type /Action /S /URI /URI (" +
-            escapeString(uriAscii($a.uri)) + ") >> >>";
+            "] /Border [0 0 0]" + $flag + " /A " + annotAction($a) + " >>";
     }
     return " /Annots [" + strings.join($parts, " ") + "]";
+}
+
+# annotObj is the body of a tagged document's link annotation object: printed
+# (/F 4), tied to its Link element (/StructParent) and described by the
+# element's alternative text, else by its target (/Contents).
+func annotObj(a as LinkAnnot, key as int, alt as string) {
+    def contents as string init $alt;
+    if ($contents == "") {
+        $contents = $a.uri + $a.dest;
+    }
+    return "<< /Type /Annot /Subtype /Link /Rect [{$a.x} {$a.y} " +
+        "{$a.x + $a.width} {$a.y + $a.height}] /Border [0 0 0] /F 4 /StructParent {$key}" +
+        " /Contents " + textString($contents) + " /A " + annotAction($a) + " >>";
+}
+
+# annotAction is a link annotation's action dictionary: a GoTo to its named
+# destination, else a URI action.
+func annotAction(a as LinkAnnot) {
+    if ($a.dest != "") {
+        return "<< /Type /Action /S /GoTo /D " + destHex($a.dest) + " >>";
+    }
+    return "<< /Type /Action /S /URI /URI (" + escapeString(uriAscii($a.uri)) + ") >>";
+}
+
+# destHex is a destination name as a PDF hex string of its UTF-8 bytes, the
+# form a name tree key and a GoTo action's /D take whatever the name holds.
+# Hex digits sort as the bytes they stand for, so the name tree sorts these.
+func destHex(name as string) {
+    return "<" + encoding.toText("hex", encoding.encode("utf-8", $name)) + ">";
+}
+
+# checkDests vets the named destinations and the links to them, since a
+# caller can edit a Document's fields after `destinations` checked them: each
+# name is set, at most MAX_DEST_NAME bytes and unique, each page exists, each
+# GoTo link names a destination the document holds and no link is both a URI
+# and a GoTo.
+func checkDests(doc as Document) {
+    def names as map of string to bool init {};
+    for (def d in $doc.dests) {
+        if ($d.name == "" or len(encoding.encode("utf-8", $d.name)) > MAX_DEST_NAME) {
+            fail("render: a destination name is empty or over " +
+                convert.toString(MAX_DEST_NAME) + " bytes");
+        }
+        if (maps.has($names, $d.name)) {
+            fail("render: two destinations are named '" + $d.name + "'");
+        }
+        if ($d.page < 0 or $d.page >= len($doc.pages)) {
+            fail("render: destination '" + $d.name + "' points at page {$d.page}, " +
+                "the document has " + convert.toString(len($doc.pages)) + " pages");
+        }
+        $names[$d.name] = true;
+    }
+    def p as int init 0;
+    for (def pg in $doc.pages) {
+        for (def a in $pg.annots) {
+            if ($a.dest != "" and $a.uri != "") {
+                fail("render: a link on page {$p + 1} has both a URI and a destination");
+            }
+            if ($a.dest != "" and not maps.has($names, $a.dest)) {
+                fail("render: a link on page {$p + 1} jumps to '" + $a.dest +
+                    "', which the document has no destination for");
+            }
+        }
+        $p = $p + 1;
+    }
+}
+
+# destTree is the body of the name tree of the named destinations: one leaf
+# holding every name, sorted by its bytes, with its explicit destination.
+func destTree(dests as list of NamedDest, pageNum as list of int) {
+    def byKey as map of string to string init {};
+    for (def d in $dests) {
+        $byKey[destHex($d.name)] = "[{$pageNum[$d.page]} 0 R /XYZ null {$d.y} null]";
+    }
+    def parts as list of string init [];
+    for (def k in lists.sort(maps.keys($byKey))) {
+        $parts[] = $k + " " + $byKey[$k];
+    }
+    return "<< /Names [" + strings.join($parts, " ") + "] >>";
 }
 
 # substPage fills the %page% / %pages% placeholders of a header / footer slot.
@@ -2621,7 +2848,13 @@ func slotLink(pg as Page, x as int, w as int, baseline as int, size as int, uri 
     return link($pg, $x, $baseline - $size // 4, $w, $size + $size // 4, $uri);
 }
 
-func drawLabel(pg as Page, label as PageLabel, pageNr as int, total as int, isHeader as bool) {
+func drawLabel(
+    pg as Page,
+    label as PageLabel,
+    pageNr as int,
+    total as int,
+    isHeader as bool,
+    fonts as list of LoadedFont) {
     def baseline as int init $label.margin;
     if ($isHeader) {
         $baseline = $pg.height - $label.margin;
@@ -2629,26 +2862,42 @@ func drawLabel(pg as Page, label as PageLabel, pageNr as int, total as int, isHe
     def left as string init substPage($label.left, $pageNr, $total);
     def center as string init substPage($label.center, $pageNr, $total);
     def right as string init substPage($label.right, $pageNr, $total);
+    # The label's font: a standard-14 one, or an embedded font by its name.
+    def face as LoadedFont;
+    def embedded as bool init not isStandardFont($label.font);
+    if ($embedded) {
+        def found as bool init false;
+        for (def lf in $fonts) {
+            if ($lf.name == $label.font) {
+                $face = $lf;
+                $found = true;
+            }
+        }
+        if (not $found) {
+            fail("render: the running header or footer font '" + $label.font +
+                "' is neither a standard-14 font nor an embedded font of the document");
+        }
+    }
     # Set the label colour explicitly (the body content may have left a different
     # fill / stroke colour), then restore black afterwards.
     $pg = color($pg, $label.red, $label.green, $label.blue);
     if (len($left) > 0) {
-        $pg = text($pg, $label.margin, $baseline, $label.font, $label.size, $left);
+        $pg = labelText($pg, $label, $embedded, $face, $label.margin, $baseline, $left);
         if ($label.leftUri != "") {
-            def lw as int init math.round(measureText($label.font, $label.size, $left));
+            def lw as int init labelWidth($label, $embedded, $face, $left);
             $pg = slotLink($pg, $label.margin, $lw, $baseline, $label.size, $label.leftUri);
         }
     }
     if (len($center) > 0) {
-        def cw as int init math.round(measureText($label.font, $label.size, $center));
+        def cw as int init labelWidth($label, $embedded, $face, $center);
         def cx as int init ($pg.width - $cw) // 2;
-        $pg = text($pg, $cx, $baseline, $label.font, $label.size, $center);
+        $pg = labelText($pg, $label, $embedded, $face, $cx, $baseline, $center);
         $pg = slotLink($pg, $cx, $cw, $baseline, $label.size, $label.centerUri);
     }
     if (len($right) > 0) {
-        def rw as int init math.round(measureText($label.font, $label.size, $right));
+        def rw as int init labelWidth($label, $embedded, $face, $right);
         def rx as int init $pg.width - $label.margin - $rw;
-        $pg = text($pg, $rx, $baseline, $label.font, $label.size, $right);
+        $pg = labelText($pg, $label, $embedded, $face, $rx, $baseline, $right);
         $pg = slotLink($pg, $rx, $rw, $baseline, $label.size, $label.rightUri);
     }
     if ($label.border) {
@@ -2663,13 +2912,48 @@ func drawLabel(pg as Page, label as PageLabel, pageNr as int, total as int, isHe
     return $pg;
 }
 
+# labelText draws one slot of a label in its standard-14 or embedded font.
+func labelText(
+    pg as Page,
+    label as PageLabel,
+    embedded as bool,
+    face as LoadedFont,
+    x as int,
+    baseline as int,
+    str as string) {
+    if ($embedded) {
+        return textUnicode($pg, $x, $baseline, $face, $label.size, $str);
+    }
+    return text($pg, $x, $baseline, $label.font, $label.size, $str);
+}
+
+# labelWidth is the width of one slot's text in the label's font, in whole
+# points.
+func labelWidth(label as PageLabel, embedded as bool, face as LoadedFont, str as string) {
+    if ($embedded) {
+        return math.round(measureTextUnicode($face, $label.size, $str));
+    }
+    return math.round(measureText($label.font, $label.size, $str));
+}
+
 # applyHeadersFooters bakes the running header / footer onto every page just before
 # serialization, once the total page count is known. Drawing through `text` / `line`
 # registers the label font in each page's resources, so the later font collection
-# sees it. A no-op when neither is set.
+# sees it. A no-op when neither is set. In a tagged document each label is a
+# pagination artifact, and a label link (which no structure element could
+# claim) is refused.
 func applyHeadersFooters(doc as Document) {
     if (not $doc.headerOn and not $doc.footerOn) {
         return $doc;
+    }
+    def tagged as bool init len($doc.structure) > 0;
+    if ($tagged) {
+        for (def lbl in [$doc.header, $doc.footer]) {
+            if ($lbl.leftUri != "" or $lbl.centerUri != "" or $lbl.rightUri != "") {
+                fail("render: a running header or footer link cannot be tagged; a tagged " +
+                    "document has no link outside its structure");
+            }
+        }
     }
     def total as int init len($doc.pages);
     def out as list of Page init [];
@@ -2677,10 +2961,22 @@ func applyHeadersFooters(doc as Document) {
     while ($p < $total) {
         def pg as Page init $doc.pages[$p];
         if ($doc.headerOn) {
-            $pg = drawLabel($pg, $doc.header, $p + 1, $total, true);
+            if ($tagged) {
+                $pg.content = $pg.content + "/Artifact <</Type /Pagination /Subtype /Header>> BDC\n";
+            }
+            $pg = drawLabel($pg, $doc.header, $p + 1, $total, true, $doc.embedded);
+            if ($tagged) {
+                $pg.content = $pg.content + END_CHUNK;
+            }
         }
         if ($doc.footerOn) {
-            $pg = drawLabel($pg, $doc.footer, $p + 1, $total, false);
+            if ($tagged) {
+                $pg.content = $pg.content + "/Artifact <</Type /Pagination /Subtype /Footer>> BDC\n";
+            }
+            $pg = drawLabel($pg, $doc.footer, $p + 1, $total, false, $doc.embedded);
+            if ($tagged) {
+                $pg.content = $pg.content + END_CHUNK;
+            }
         }
         $out[] = $pg;
         $p = $p + 1;
@@ -2754,7 +3050,7 @@ func validColorSpace(cs as string) {
  * with an embedded FontFile2 and a ToUnicode map. Registered images become image
  * XObjects (with a soft-mask XObject when they carry alpha). An outline (bookmarks)
  * is emitted when the document has any, with the catalog set to open the bookmark
- * panel. Objects are numbered dynamically, so any mix of pages, fonts, images, and
+ * panel, and the named destinations as the catalog's `/Dests` name tree. Objects are numbered dynamically, so any mix of pages, fonts, images, and
  * resources references correctly.
  * @param doc {Document} the document to render
  * @return {bytes} the PDF file contents
@@ -2765,6 +3061,10 @@ func validColorSpace(cs as string) {
  *   font or image name that is malformed or repeated, an embedded font named like
  *   a standard-14 font, or an image colour space, filter or decode array that
  *   loadImage / imageFrom do not write
+ * @throws {Error} kind "pdf" for a destination name that is empty, over 32767
+ *   bytes or repeated, a destination past the last page, a link to a name the
+ *   document has no destination for, or a link with both a URI and a
+ *   destination
  */
 export func render(doc as Document) as bytes {
     if (len($doc.pages) == 0) {
@@ -2778,6 +3078,15 @@ export func render(doc as Document) as bytes {
     }
     $doc = applyHeadersFooters($doc);
     checkResources($doc);
+    checkDests($doc);
+    checkLang($doc.lang, "render");
+    checkClaims($doc);
+    def tagged as bool init len($doc.structure) > 0;
+    def plan as TagPlan;
+    if ($tagged) {
+        $plan = tagPlan($doc);
+    }
+    def claims as bool init $doc.pdfua or $doc.pdfa != "";
     def numPages as int init len($doc.pages);
     def fontNames as list of string init collectFonts($doc);
     def numFonts as int init len($fontNames);
@@ -2855,6 +3164,48 @@ export func render(doc as Document) as bytes {
             $oi = $oi + 1;
         }
     }
+    # the named destinations: one name tree leaf
+    def destsNum as int init 0;
+    if (len($doc.dests) > 0) {
+        $destsNum = $next;
+        $next = $next + 1;
+    }
+    # a tagged document: the StructTreeRoot, the ParentTree, one object per
+    # element, one per link annotation (per page, in order)
+    def structRoot as int init 0;
+    def parentTreeNum as int init 0;
+    def elemNum as list of int init [];
+    def annotNum as list of list of int init [];
+    def annotCount as int init 0;
+    if ($tagged) {
+        $structRoot = $next;
+        $parentTreeNum = $next + 1;
+        $next = $next + 2;
+        for (def se in $doc.structure) {
+            $elemNum[] = $next;
+            $next = $next + 1;
+        }
+        for (def pg in $doc.pages) {
+            def nums as list of int init [];
+            for (def a in $pg.annots) {
+                $nums[] = $next;
+                $next = $next + 1;
+            }
+            $annotNum[] = $nums;
+            $annotCount = $annotCount + len($nums);
+        }
+    }
+    # a conformance claim: the XMP metadata, and PDF/A's output profile
+    def metaNum as int init 0;
+    def iccNum as int init 0;
+    if ($claims) {
+        $metaNum = $next;
+        $next = $next + 1;
+    }
+    if ($doc.pdfa != "") {
+        $iccNum = $next;
+        $next = $next + 1;
+    }
     def totalObjs as int init $next - 1;
 
     # Output is assembled as a list of byte segments joined once at the end
@@ -2882,6 +3233,22 @@ export func render(doc as Document) as bytes {
     def catExtra as string init "";
     if ($hasOutline) {
         $catExtra = " /Outlines {$outlineRoot} 0 R /PageMode /UseOutlines";
+    }
+    if ($destsNum > 0) {
+        $catExtra = $catExtra + " /Names << /Dests {$destsNum} 0 R >>";
+    }
+    if ($tagged) {
+        $catExtra = $catExtra + " /StructTreeRoot {$structRoot} 0 R /MarkInfo << /Marked true >>" +
+            " /ViewerPreferences << /DisplayDocTitle true >>";
+    }
+    if ($doc.lang != "") {
+        $catExtra = $catExtra + " /Lang " + textString($doc.lang);
+    }
+    if ($claims) {
+        $catExtra = $catExtra + " /Metadata {$metaNum} 0 R";
+    }
+    if ($iccNum > 0) {
+        $catExtra = $catExtra + outputIntent($iccNum);
     }
     $segs[] = strChunk("1 0 obj\n<< /Type /Catalog /Pages 2 0 R" + $catExtra + " >>\nendobj\n");
 
@@ -2925,10 +3292,21 @@ export func render(doc as Document) as bytes {
             }
             $res = $res + " /XObject << " + $xobjDict + ">>";
         }
+        def annots as string init annotsArray($pg, $doc.pdfa != "");
+        if ($tagged) {
+            $annots = " /StructParents {$p} /Tabs /S";
+            if (len($pg.annots) > 0) {
+                def refs as list of string init [];
+                for (def an in $annotNum[$p]) {
+                    $refs[] = "{$an} 0 R";
+                }
+                $annots = $annots + " /Annots [" + strings.join($refs, " ") + "]";
+            }
+        }
         $offsets[] = len($segs);
         $segs[] = strChunk(convert.toString($pageNum[$p]) +
             " 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {$pg.width} {$pg.height}" +
-            "] /Resources << " + $res + " >> /Contents {$contentNum[$p]} 0 R" + annotsArray($pg) +
+            "] /Resources << " + $res + " >> /Contents {$contentNum[$p]} 0 R" + $annots +
             " >>\nendobj\n");
 
         def comp as bytes init compress.pack("zlib", encoding.encode("utf-8", $pg.content));
@@ -3082,6 +3460,69 @@ export func render(doc as Document) as bytes {
         }
     }
 
+    # the named destinations' name tree
+    if ($destsNum > 0) {
+        $offsets[] = len($segs);
+        $segs[] = strChunk("{$destsNum} 0 obj\n" + destTree($doc.dests, $pageNum) +
+            "\nendobj\n");
+    }
+
+    # the structure tree: its root, the ParentTree, the elements, then the
+    # link annotations, in object-number order
+    if ($tagged) {
+        def rootRefs as list of string init [];
+        for (def r in $plan.roots) {
+            $rootRefs[] = "{$elemNum[$r]} 0 R";
+        }
+        $offsets[] = len($segs);
+        $segs[] = strChunk("{$structRoot} 0 obj\n<< /Type /StructTreeRoot /K [" +
+            strings.join($rootRefs, " ") + "] /ParentTree {$parentTreeNum} 0 R" +
+            " /ParentTreeNextKey {$numPages + $annotCount} >>\nendobj\n");
+        $offsets[] = len($segs);
+        $segs[] = strChunk("{$parentTreeNum} 0 obj\n" + parentTreeObj($plan, $elemNum) +
+            "\nendobj\n");
+        def ei2 as int init 0;
+        while ($ei2 < len($doc.structure)) {
+            $offsets[] = len($segs);
+            $segs[] = strChunk("{$elemNum[$ei2]} 0 obj\n" +
+                structElemObj($doc, $plan, $ei2, $elemNum, $structRoot, $pageNum, $annotNum) +
+                "\nendobj\n");
+            $ei2 = $ei2 + 1;
+        }
+        def key as int init $numPages;
+        def ap as int init 0;
+        for (def pg in $doc.pages) {
+            def ai as int init 0;
+            for (def a in $pg.annots) {
+                def owner as int init $plan.annots[$ap][$ai];
+                $offsets[] = len($segs);
+                $segs[] = strChunk("{$annotNum[$ap][$ai]} 0 obj\n" +
+                    annotObj($a, $key, $doc.structure[$owner].alt) + "\nendobj\n");
+                $key = $key + 1;
+                $ai = $ai + 1;
+            }
+            $ap = $ap + 1;
+        }
+    }
+
+    # the XMP metadata (uncompressed, as PDF/A requires) and the output profile
+    if ($claims) {
+        def xmp as bytes init encoding.encode("utf-8", xmpPacket($doc));
+        $offsets[] = len($segs);
+        $segs[] = strChunk("{$metaNum} 0 obj\n<< /Type /Metadata /Subtype /XML /Length " +
+            convert.toString(len($xmp)) + " >>\nstream\n");
+        $segs[] = $xmp;
+        $segs[] = strChunk("\nendstream\nendobj\n");
+    }
+    if ($iccNum > 0) {
+        def icc as bytes init compress.pack("zlib", srgbProfile());
+        $offsets[] = len($segs);
+        $segs[] = strChunk("{$iccNum} 0 obj\n<< /N 3 /Length " + convert.toString(len($icc)) +
+            " /Filter /FlateDecode >>\nstream\n");
+        $segs[] = $icc;
+        $segs[] = strChunk("\nendstream\nendobj\n");
+    }
+
     # Resolve each object's recorded SEGMENT index to a byte offset. segOff[i] is
     # the byte offset of segment i (prefix sum of segment lengths); segOff[len] is
     # the total content length, which is where the xref table starts. All content
@@ -3117,6 +3558,13 @@ export func render(doc as Document) as bytes {
     def trailerInfo as string init "";
     if ($hasInfo) {
         $trailerInfo = " /Info {$infoNum} 0 R";
+    }
+    # A conformance claim carries the file identifier, here a digest of the
+    # body, so the output stays the same bytes run to run.
+    if ($claims) {
+        def digest as bytes init hash.compute("sha256", binary.join($segs));
+        def id as string init encoding.toText("hex", $digest[..16]);
+        $trailerInfo = $trailerInfo + " /ID [<" + $id + "> <" + $id + ">]";
     }
     $segs[] = strChunk("trailer\n<< /Size {$totalObjs + 1} /Root 1 0 R" +
         $trailerInfo +

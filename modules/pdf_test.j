@@ -792,7 +792,7 @@ func testDrawLabelPlacesAlignedText() {
     $f.left = "sample.pdf";
     $f.center = "page %page%/%pages%";
     $f.right = "(c) 2026 J Team";
-    def pg as Page init drawLabel(page(612, 792), $f, 13, 108, false);
+    def pg as Page init drawLabel(page(612, 792), $f, 13, 108, false, []);
     testing.assertTrue(strings.contains($pg.content, "sample.pdf"));
     testing.assertTrue(strings.contains($pg.content, "page 13/108"));
     # the parens of "(c)" are PDF-escaped in the content stream
@@ -804,9 +804,9 @@ func testDrawLabelPlacesAlignedText() {
 func testDrawLabelBorderAddsStroke() {
     def f as PageLabel init pageLabel();
     $f.center = "x";
-    def plain as Page init drawLabel(page(612, 792), $f, 1, 1, false);
+    def plain as Page init drawLabel(page(612, 792), $f, 1, 1, false, []);
     $f.border = true;
-    def ruled as Page init drawLabel(page(612, 792), $f, 1, 1, false);
+    def ruled as Page init drawLabel(page(612, 792), $f, 1, 1, false, []);
     testing.assertTrue(len($ruled.content) > len($plain.content));
     testing.assertTrue(strings.contains($ruled.content, " l\nS\n"));
 }

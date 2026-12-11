@@ -58,7 +58,9 @@ The variants mirror the per-op functions: `DrawOp.Text` / `DrawOp.TextUnicode`
 (embedded font), `DrawOp.Glyphs` (glyph ids already mapped in an embedded font,
 like `textGlyphs`), `DrawOp.Line`, `DrawOp.Rect` (`filled`), `DrawOp.Color` (sets
 the colour for ops after it), `DrawOp.Image` (an image already registered with
-`addImage`), and `DrawOp.Link`.
+`addImage`), `DrawOp.Link`, `DrawOp.GoTo`, and `DrawOp.BeginTag` /
+`DrawOp.BeginArtifact` / `DrawOp.EndTag` (marked content, see
+[Tagged PDF](#tagged-pdf-pdfua-and-pdfa)).
 
 | Call | Returns | |
 | ---- | ------- | - |
@@ -86,6 +88,12 @@ the colour for ops after it), `DrawOp.Image` (an image already registered with
 | `pdf.line(pg, fromX, fromY, toX, toY)` | `Page` | draw a stroked line |
 | `pdf.rect(pg, x, y, width, height, filled)` | `Page` | draw a rectangle (fill or stroke) |
 | `pdf.link(pg, x, y, width, height, uri)` | `Page` | a clickable link annotation (`/Link` + `/URI`); an invisible rect over drawn text makes it a hyperlink; a non-ASCII URI is percent-encoded |
+| `pdf.goTo(pg, x, y, width, height, dest)` | `Page` | a link annotation that jumps to the named destination `dest` (see [Internal links](#internal-links-and-named-destinations)) |
+| `pdf.destinations(doc, dests)` | `Document` | add a `list of NamedDest` (`name`, `page`, `y`) |
+| `pdf.beginTag(pg, tag, mcid)` / `pdf.beginArtifact(pg)` / `pdf.endTag(pg)` | `Page` | begin a marked-content sequence of a structure type with its MCID, begin an artifact, end either |
+| `pdf.structure(doc, elems, kids)` | `Document` | set the structure tree: a `list of StructElem` and their children in reading order, a `list of StructKid` |
+| `pdf.setLang(doc, lang)` | `Document` | the document's language (`/Lang`), a BCP 47 tag |
+| `pdf.conformance(doc, ua, a)` | `Document` | claim PDF/UA-1 (`ua`) and / or PDF/A-2b (`a` `"2b"`) |
 | `pdf.color(pg, red, green, blue)` | `Page` | set fill + stroke colour for what follows (each 0-255, else `pdf` error; also for `DrawOp.Color`) |
 | `pdf.draw(pg, ops)` | `Page` | apply a `list of DrawOp` in order (batch form of the per-op draws; see below) |
 | `pdf.addPage(doc, pg)` | `Document` | append a page |
@@ -107,7 +115,9 @@ font's own metrics - and each may contain `%page%` (the 1-based page number) and
 `%pages%` (the total). The tokens are percent-delimited (not braces) so they do not
 collide with Jennifer's `{expr}` string interpolation. `border` draws a thin rule
 under a header / over a footer; `margin` is the inset from the page edge; `font` /
-`size` / `red` / `green` / `blue` style the text.
+`size` / `red` / `green` / `blue` style the text. `font` is a standard-14 name or
+the resource name of an embedded font registered with `addFont` (which a
+document claiming PDF/UA or PDF/A needs).
 
 ```jennifer
 import "pdf.j" as pdf;
@@ -387,12 +397,92 @@ A title may hold any script - see the note under [Metadata](#metadata). A German
 heading keeps its umlauts in the sidebar even when the page it points at is drawn
 in a standard-14 font.
 
+## Internal links and named destinations
+
+A named destination is a position (`page`, 0-based, and the `y` brought to the
+top of the view) under a name; `pdf.destinations(doc, dests)` adds a `list of
+NamedDest`. `pdf.goTo(pg, x, y, width, height, dest)` (or `DrawOp.GoTo`) puts a
+link annotation over a rectangle that jumps there, and a viewer opens
+`file.pdf#name` at it too. `render` writes the destinations as the catalog's
+`/Dests` name tree, each name as the hex string of its UTF-8 bytes, so a name
+holds any script.
+
+| Refused (`Error{kind: "pdf"}`) | By |
+| ------------------------------ | -- |
+| an empty name, one over 32767 bytes, a name the document or the list already holds, a negative page | `destinations` (and `render`, since `Document.dests` is a plain field) |
+| an empty `dest` | `goTo`, `draw` |
+| a destination past the last page, a link to a name the document does not define, a `LinkAnnot` with both `uri` and `dest` | `render` |
+
+```jennifer
+import "pdf.j" as pdf;
+
+def p1 as pdf.Page init pdf.text(pdf.page(612, 792), 72, 720, "Helvetica", 12, "See the results");
+$p1 = pdf.goTo($p1, 72, 716, 90, 16, "results");
+def doc as pdf.Document init pdf.addPages(pdf.document(), [$p1, pdf.page(612, 792)]);
+$doc = pdf.destinations($doc, [pdf.NamedDest{name: "results", page: 1, y: 738}]);
+def out as bytes init pdf.render($doc);
+```
+
+## Tagged PDF (PDF/UA) and PDF/A
+
+A tagged document carries a structure tree: elements (`StructElem`: a standard
+structure type from `STRUCT_TAGS`, alt text, an ID, a language, the attributes
+`Scope`, `RowSpan`, `ColSpan`, `ListNumbering`) and, in reading order, their
+children (`StructKid`): another element (after its parent in the list), a
+marked-content sequence of a page by its MCID, or a link annotation by its
+index in the page's `annots`. Content is marked with `beginTag(pg, tag, mcid)`
+... `endTag(pg)`; what is not content (a rule, a background, a page number) with
+`beginArtifact(pg)` ... `endTag(pg)`.
+
+```jennifer
+import "pdf.j" as pdf;
+
+def f as pdf.LoadedFont init pdf.loadFont("Body", $ttf);
+def pg as pdf.Page init pdf.beginTag(pdf.page(612, 792), "P", 0);
+$pg = pdf.endTag(pdf.textUnicode($pg, 72, 720, $f, 12, "Hello"));
+def doc as pdf.Document init pdf.addFont(pdf.addPage(pdf.document(), $pg), $f);
+$doc = pdf.structure(
+    $doc,
+    [
+        pdf.StructElem{tag: "Document", alt: "", id: "", lang: "", attrs: {}},
+        pdf.StructElem{tag: "P", alt: "", id: "", lang: "", attrs: {}}
+    ],
+    [
+        pdf.StructKid{elem: 0, kind: "elem", ref: 1, page: 0},
+        pdf.StructKid{elem: 1, kind: "mcid", ref: 0, page: 0}
+    ]);
+$doc = pdf.conformance(pdf.setLang(pdf.info($doc, "Title", "Hello"), "en"), true, "2b");
+def out as bytes init pdf.render($doc);
+```
+
+`render` writes for a tagged document the StructTreeRoot, one object per
+element, the ParentTree, `MarkInfo`, `DisplayDocTitle`, and per page
+`StructParents` and `/Tabs /S`; each link annotation becomes an object of its
+own with `/StructParent`, `/F 4` (printed) and `/Contents` (its element's alt
+text, else its target). A running header or footer is a pagination artifact.
+
+| Claim (`conformance`) | `render` writes | `render` refuses (`Error{kind: "pdf"}`) |
+| --------------------- | --------------- | --------------------------------------- |
+| a structure tree (`structure`) | the above | an MCID a page begins that no element claims or two claim, MCIDs on a page not running 0, 1, 2, ..., a claimed MCID or annotation the page does not have, an annotation no `Link` claims, a running header or footer link |
+| PDF/UA-1 (`ua`) | XMP metadata with the title and `pdfuaid:part` 1 | no structure tree, no `Title`, no language; a standard-14 font on any page (header and footer included) |
+| PDF/A-2b (`a` `"2b"`) | XMP metadata mirroring every Info entry (a PDF date as an XMP date), the sRGB output intent with an embedded ICC profile, a file identifier (a digest of the file, so the output stays reproducible), `/F 4` on every link | a standard-14 font, a CMYK image, a malformed `CreationDate` / `ModDate`, an Info value XML cannot hold |
+
+Both claims together add the XMP extension schema PDF/A needs for the PDF/UA
+property. The ICC profile is `sRGB-v4.icc` from
+[Compact ICC Profiles](https://github.com/saucecontrol/Compact-ICC-Profiles)
+(ICC version 4.2, 480 bytes), dedicated to the public domain under CC0-1.0.
+`structure` refuses an unknown tag, attribute or value, a malformed language
+tag, a child out of range or before its parent, an element with two parents
+(`Error{kind: "pdf"}`), and more than 4,000,000 elements or children
+(`"limit"`).
+
 ## Rendering
 
 `render(doc)` produces a complete PDF 1.7 file as `bytes`: a catalog, a page
 tree, one page dict + one FlateDecode-compressed content stream per page, the
 shared font objects, the image XObjects (each with a soft-mask XObject when it
-carries alpha), an Info dictionary when any metadata is set, a cross-reference
+carries alpha), an Info dictionary when any metadata is set, the named
+destinations' name tree when there are any, a cross-reference
 table with correct byte offsets, and the trailer. Object numbers are assigned
 dynamically, so any mix of pages, fonts, and images cross-references correctly.
 Write it with `fs.writeBytes`, return it from an `httpd` handler, or attach it
@@ -429,6 +519,8 @@ builds.
   justify column flow via `measureText` / `wrapText` / `textBlock`. No automatic
   pagination or clipping (you place each block); tab stops, hyphenation, and
   mixed inline runs are out of scope.
+- **Tagged PDF, PDF/UA-1 and PDF/A-2b** via `structure`, `beginTag` and
+  `conformance`; no other PDF/A level, no encryption.
 - **A writer, not a reader.** It generates PDFs; it does not parse them.
 
 ## See also
