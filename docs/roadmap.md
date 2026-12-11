@@ -608,88 +608,103 @@ M31.12 (code actions).
 
 #### M31.23 - links in PDF output
 
-**Planned.** `pdf` has URI link annotations (running headers and footers use
-them), but `doctree.renderPdf` emits none: a link in the text is not
-clickable, and an internal target has nowhere to jump. Footnote references,
-cross-references and a contents list are dead text in grimoire's PDF manual.
+**Done.** `doctree.renderPdf` made no link clickable: footnote references,
+cross-references and a contents list were dead text in grimoire's PDF
+manual.
 
-- `link` nodes with an external URL become URI annotations over every line
-  box of the link text (a link that wraps gets one rectangle per line).
-- A `#id` target becomes a GoTo action to a named destination: every node
-  with an `id` attr (headings, footnotes, figures, tables) records its page
-  and position during layout. `footnote_ref` / `citation_ref` and footnote
-  back links use the same mechanism.
-- URLs pass the same check as `renderHtml` (`html.safeUrl`); a `#id` with no
-  target is laid out as plain text and reported, as M31.26 reports it.
-- **Tests:** annotation rectangles of a wrapped link; a GoTo lands on the
-  target's page; footnote reference and back link resolve; an unsafe URL
-  gets no annotation.
+- A `link` with a URL that passes `html.safeUrl` becomes a URI annotation
+  over every line box of its text (a wrapped link gets one rectangle per
+  line).
+- Every node with an `id` is a named destination where its first line
+  lands (`pdf.destinations`, `NamedDest`; the first of two equal ids wins).
+  A `#id` link, a `ref`, `footnote_ref` / `citation_ref`, a note's back
+  link and `toc` entries are GoTo links to it (`pdf.goTo`,
+  `LinkAnnot.dest`).
+- A `#id` with no target is laid out as plain text and listed in
+  `PdfResult.unresolved` as `LinkIssue` (M31.26).
+- Headings, figures and tables print their `number` (M31.25).
+- Links keep the colour of the text around them; links inside headings and
+  table cells stay plain text.
+- **Tests:** rectangles of a wrapped link; GoTo lands on the target's page;
+  footnote reference and back link resolve; an unsafe URL gets no
+  annotation; untagged content streams are unchanged.
 
 **Requires:** none.
 
 #### M31.24 - tagged PDF (PDF/UA)
 
-**Planned.** `renderPdf` writes untagged PDF: a screen reader and text
-extraction see positioned glyphs, without headings, lists, tables or reading
-order, and images have no alternative text. The tree has exactly that
-structure.
+**Done**, opt-in. `renderPdf` wrote untagged PDF: a screen reader and text
+extraction saw positioned glyphs, without headings, lists, tables or reading
+order, and images had no alternative text.
 
-- A structure tree (`StructTreeRoot`, marked content with MCIDs, `ParentTree`)
-  from the doctree: `H1`-`H6`, `P`, `L` / `LI` / `Lbl` / `LBody`, `Table` /
-  `TR` / `TH` / `TD` with spans, `BlockQuote`, `Code`, `Figure` with `Alt`
-  from the image's alt text, `Link` with its annotation (M31.23), `Note` for
-  footnotes; running headers and footers as artifacts.
-- `MarkInfo`, `Lang` from the document (M31.2), `DisplayDocTitle`, a tab
-  order following the structure, `ToUnicode` for every font.
-- An image without alt text is refused under `tagged: true` unless marked
-  decorative, since PDF/UA requires one.
-- **PDF/A** (`pdfa: "2b"`, later `"2u"`) as an option on top: every font
-  embedded (the standard 14 do not qualify, so a tree using them is
-  refused), XMP metadata from M31.2, an sRGB output intent, no encryption.
-- `tagged` is the default once verified; grimoire's manual is the first
-  user.
-- **Tests:** the structure tree of every kind; MCIDs match the content
-  stream; veraPDF (PDF/UA-1 and PDF/A-2b profiles) passes the reader
-  corpora and the manual, run in CI where available.
+- `PdfOptions.tagged` writes a structure tree (`StructTreeRoot`, MCIDs,
+  `ParentTree`) from the doctree: `H1`-`H6`, `P`, `L` / `LI` / `Lbl` /
+  `LBody`, `Table` / `TR` / `TH` / `TD` with spans, `BlockQuote`, `Code`,
+  `Formula` (alt: the TeX), `Figure` with `Alt`, `Caption`, `Link` with its
+  annotations, `Note` for footnotes; fills, rules, running headers and
+  footers and decorative images are artifacts. `MarkInfo`, `Lang` from
+  `meta.lang`, `DisplayDocTitle`, `/Tabs /S`. The pdf module's API:
+  `structure`, `StructElem`, `StructKid`, `beginTag` / `beginArtifact` /
+  `endTag`, `setLang`, `conformance`.
+- Refused under `tagged`, naming the node: an image without alt text that
+  is not `decorative="true"`, a first heading other than level 1 or a
+  skipped level, a missing title or `meta.lang`, and any standard-14 font:
+  PDF/UA-1 (ISO 14289-1, 7.21.4.1) requires every font embedded, so
+  embedding also gives every glyph its `ToUnicode`.
+- `PdfOptions.pdfa: "2b"` adds PDF/A-2b: XMP metadata from `meta`, an sRGB
+  output intent (Compact ICC Profiles' `sRGB-v4.icc`, CC0-1.0), a file
+  `/ID`, no encryption, no CMYK images.
+- `tagged` stays off by default: the defaults are standard-14 fonts, which
+  tagged output refuses. "2u" is not implemented.
+- **Tests:** the structure of every kind; MCIDs claimed once per page;
+  nothing left unmarked. veraPDF 1.30.4 (`ua1`, `2b`) passes the readers'
+  samples, docs pages and grimoire's manual with embedded faces, run by
+  hand; CI does not run it yet.
 
 **Requires:** M31.2 (language, metadata), M31.23 (link structure).
 
 #### M31.25 - generated contents and numbering
 
-**Planned.** grimoire and cantrip each build a contents list and number
-headings, figures and tables themselves; a converted document loses both.
-The `toc` and `ref` kinds are done (step 3, so they are in JSON version 2):
-rendering in HTML, ANSI and PDF, rst `.. contents::` and myst `{contents}` /
-`{ref}`. Numbering, `number` on `ref`, and PDF links remain.
+**Done.** grimoire and cantrip built contents and numbers themselves; a
+converted document lost both.
 
-- A `toc` block kind: rendered as a contents list of the headings down to
-  `attr "depth"`, with links (HTML anchors, PDF GoTo from M31.23); text
-  writers (M31.5) write their format's directive (`.. contents::`,
-  `{contents}`) or refuse it.
-- `doctree.number(tree, opts)`: a transform (M31.8) that sets heading
-  numbers (`1.2.3`), figure and table numbers in `attrs` (`number`), with
-  options for the levels numbered and per-chapter restarts; renderers print
-  them.
-- Cross-references by `id`: a `ref` inline kind that renders as the target's
-  number or title (`see section 2.1`, `Figure 3`), resolved after numbering.
-- **Tests:** numbering with restarts; a `toc` and a `ref` in HTML and PDF;
-  grimoire and cantrip drop their own numbering code.
+- `doctree.number(tree, NumberOptions{firstLevel, lastLevel, perChapter})`:
+  a transform setting `attrs["number"]` on headings (`1.2.3`, a skipped
+  level counts as 0), captioned figures and titled tables (`3`, or `2.3`
+  per chapter). Idempotent; any other `number` on those kinds is replaced.
+  `firstLevel` 0 is the shallowest heading level below a document title.
+- Renderers print the numbers ("1.2 Title", "Figure 3: Caption", "Table 2:
+  Title"; HTML in `<span class="number">`, which `fromHtml` reads back),
+  `toc` entries show them, and a `ref` without text to a numbered target
+  shows "Section 1.2", "Figure 3" or "Table 2".
+- Text writers: rst and myst write `toc` as their contents directive,
+  markdown refuses it; markdown and myst keep a heading's number as an
+  attribute, figure and table numbers are a loss in all three.
+- grimoire numbers its SUMMARY outline, not headings; `doctree.number`
+  gives the same numbers on five books but is no simplification there.
+  cantrip numbers only slides.
+- **Tests:** numbering with restarts and skipped levels; `toc` and `ref` in
+  HTML, ANSI, text and PDF; HTML round trip of a numbered tree.
 
 **Requires:** M31.1 (the new kinds), M31.8.
 
 #### M31.26 - link and anchor checking
 
-**Planned.** A broken internal link or a duplicate `id` is found only by a
-reader clicking it; grimoire checks links its own way.
+**Done.** A broken internal link or a duplicate `id` was found only by a
+reader clicking it.
 
-- `doctree.checkLinks(tree)`: a list of `LinkIssue{pointer, line, col, what}`
-  for an internal `#id` with no target, a duplicate `id`, a `ref` or
-  footnote reference with no target, and an `id` that is not a valid
-  fragment. External URLs are not fetched; a caller does that with the
-  list `doctree.externalLinks(tree)` returns.
+- `doctree.checkLinks(tree)` lists `LinkIssue{pointer, line, col, kind, id,
+  what}`: `"missing"` (a `#id` link, `ref`, note reference or back link
+  with no target), `"duplicate"` (a later node with an earlier node's
+  `id`) and `"fragment"` (an `id` that is not a valid URL fragment).
+  `what` is a code, never prose.
+- `doctree.externalLinks(tree)` lists the link and image URLs that leave
+  the document as `ExternalLink{pointer, line, col, kind, url}`; nothing is
+  fetched.
 - Positions from M31.4, so a tool reports `file:line:col`.
-- **Tests:** each issue kind; a clean corpus reports nothing; grimoire uses
-  it for its link check.
+- grimoire's 262 docs pages check clean once grimoire's heading ids are set
+  on the tree; grimoire switches when it can require 0.30.0.
+- **Tests:** each issue kind; a clean corpus reports nothing.
 
 **Requires:** M31.4, M31.25 (`ref`).
 

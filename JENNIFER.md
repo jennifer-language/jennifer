@@ -1046,6 +1046,16 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   Extensions: a `container` / `span` with class `x-<owner>-<name>`, data in
   `data-*` attrs; `extensionName(node)`; `Caps.extensions` `""` (a loss),
   `"kind"` (written as container/span) or `"whole"` (a hook writes it).
+  `number(tree, NumberOptions{firstLevel lastLevel perChapter})` sets
+  `attrs.number` on headings (`1.2`), captioned figures, titled tables;
+  renderers print "1.2 Title" / "Figure 3: ..." / "Table 2: ..."; a textless
+  `ref` shows "Section 1.2". `checkLinks(tree) -> list of LinkIssue{pointer
+  line col kind id what}` (`"missing" "duplicate" "fragment"`),
+  `externalLinks(tree) -> list of ExternalLink{pointer line col kind url}`.
+  PDF: links clickable (URI, `#id` GoTo to a destination per node `id`),
+  `PdfResult.unresolved`; `PdfOptions.tagged` (PDF/UA-1: image alt or
+  `decorative="true"`, h1 first, no skipped level, title, `meta.lang`) and
+  `pdfa: "2b"` refuse standard-14 fonts.
   Rendering caps: 200 levels, 500,000 nodes, heading level 1-6.
 - **`dot`** - Graphviz DOT text: `digraph(name)`/`graph(name)`, `node`/
   `attributedNode(g, id, attrs)`, `edge(g, src, dst)`/`attributedEdge`,
@@ -1282,7 +1292,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   DrawOp.Glyphs`. Images: `loadImage addImage drawImage` (PNG, JPEG, GIF),
   `imageFrom(name, images.Image)`. Layout: `measureText measureTextUnicode`,
   `wrapText`, `textBlock(pg, x, y, width, font, size, leading, str, align)`/
-  `textBlockUnicode` (left/right/center/justify).
+  `textBlockUnicode` (left/right/center/justify). Links: `goTo(pg, x, y, w,
+  h, dest)` + `destinations(doc, list of NamedDest)`. Tagged:
+  `structure(doc, elems, kids)`, `beginTag beginArtifact endTag`, `setLang`,
+  `conformance(doc, ua, "2b")`.
 - **`plot`** - SVG charts. `chart(series, opts)` over `series(name, xs, ys)`
   (`mark` line/points/both/area, `dash`, `yErr`, `shape`); `line scatter`/
   `bar(labels, values, opts)`/`histogram(data, bins, opts)`/`bars`

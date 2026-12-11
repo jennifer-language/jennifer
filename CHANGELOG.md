@@ -138,6 +138,33 @@ Milestone M31.
   and its data in `data-*` attributes. `doctree.extensionName` finds one,
   `Caps.extensions` says what a target does with it, and the text writers
   refuse it unless `onLoss` is `"drop"` or a hook writes it (M31.9).
+- `doctree.renderPdf` makes links clickable: a URL that passes
+  `html.safeUrl` is a URI annotation over each line of the link, and a
+  `#id` link, `ref`, note reference, note back link or contents entry is a
+  GoTo to a named destination, one per node `id`. `PdfResult.unresolved`
+  lists `#id` targets that land nowhere. In `pdf`: `goTo`, `destinations`,
+  `NamedDest`, `DrawOp.GoTo`, `LinkAnnot.dest` (M31.23).
+- `PdfOptions.tagged` writes tagged PDF claiming PDF/UA-1: a structure tree
+  with headings, lists, tables, figures with alt text, formulas, notes and
+  links, artifacts for decoration and running headers, and the document's
+  language. `PdfOptions.pdfa: "2b"` claims PDF/A-2b (XMP metadata, sRGB
+  output intent). Both need embedded fonts and refuse the standard 14;
+  tagged output refuses an image without alt text (unless
+  `decorative="true"`) and skipped heading levels. Off by default. In
+  `pdf`: `structure`, `StructElem`, `StructKid`, `beginTag`,
+  `beginArtifact`, `endTag`, `setLang`, `conformance` (M31.24).
+- `doctree.number(tree, NumberOptions{firstLevel, lastLevel, perChapter})`
+  numbers headings (`1.2.3`), captioned figures and titled tables in
+  `attrs["number"]`. Every renderer prints the numbers ("1.2 Title",
+  "Figure 3: ...", "Table 2: ..."; HTML in `<span class="number">`, which
+  `fromHtml` reads back), contents entries show them, and a `ref` without
+  text to a numbered target shows "Section 1.2", "Figure 3" or "Table 2"
+  (M31.25).
+- `doctree.checkLinks(tree)` lists `LinkIssue{pointer, line, col, kind, id,
+  what}` for targets that do not exist (`"missing"`), duplicate ids
+  (`"duplicate"`) and ids that are not URL fragments (`"fragment"`);
+  `doctree.externalLinks(tree)` lists the URLs that leave the document,
+  with positions, fetching nothing (M31.26).
 
 ### Changed
 
