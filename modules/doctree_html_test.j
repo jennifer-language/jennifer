@@ -702,3 +702,170 @@ func testExtensionThroughHtml() {
     testing.assertEqual(toHtml($doc), $h);
     testing.assertTrue(read(toHtml($doc)) == $doc);
 }
+
+# --- numbers (M31.25) ---
+
+func numH(level as int, s as string, id as string) as doctree.Node {
+    def x as doctree.Node init n("heading", []);
+    if ($s != "") {
+        $x.children = [t($s)];
+    }
+    $x.level = $level;
+    if ($id != "") {
+        $x.attrs = {"id": $id};
+    }
+    return $x;
+}
+
+func numImg() as doctree.Node {
+    def x as doctree.Node;
+    $x.kind = "image";
+    $x.text = "pic";
+    $x.url = "p.png";
+    return $x;
+}
+
+# numFig is a figure with a caption of `kids` (none when `captioned` is
+# false) and a legend when `legend` is set.
+func numFig(captioned as bool, kids as list of doctree.Node, legend as bool) as doctree.Node {
+    def x as doctree.Node init n("figure", [numImg()]);
+    if ($captioned) {
+        $x.children[] = n("caption", $kids);
+    }
+    if ($legend) {
+        $x.children[] = n("legend", [n("paragraph", [t("Leg")])]);
+    }
+    return $x;
+}
+
+func numTab(title as string) as doctree.Node {
+    def x as doctree.Node init n("table", [n("row", [n("cell", [t("c")])])]);
+    $x.title = $title;
+    return $x;
+}
+
+func numOpts(perChapter as bool) as doctree.NumberOptions {
+    def o as doctree.NumberOptions;
+    $o.perChapter = $perChapter;
+    return $o;
+}
+
+# A tree with every numbered kind: headings of three levels (one with inline
+# markup, one empty), captioned figures (one with an empty caption, one with
+# a legend), titled tables, and an uncaptioned figure and untitled table
+# number() leaves alone; a contents list over them.
+func numTree() as doctree.Node {
+    def em as doctree.Node init numH(2, "Sub ", "");
+    $em.children[] = n("emphasis", [t("em")]);
+    return n(
+        "document",
+        [
+            n("toc", []),
+            numH(1, "One", "one"),
+            numFig(true, [t("First "), n("emphasis", [t("cap")])], false),
+            $em,
+            numTab("T1"),
+            numH(3, "Deep", ""),
+            numFig(true, [], true),
+            numFig(false, [], false),
+            numTab(""),
+            numH(1, "", ""),
+            numH(1, "Two", "two"),
+            numFig(true, [t("Second")], true),
+            numTab("T2")
+        ]);
+}
+
+# A numbered tree's HTML reads back as the numbered tree, so it renders the
+# same HTML, numbered through the document and per chapter; the contents
+# list reads back as the same toc.
+func testNumberedHtmlRoundTrip() {
+    for (def per in [false, true]) {
+        def x as doctree.Node init doctree.number(numTree(), numOpts($per));
+        def h as string init toHtml($x);
+        testing.assertContains($h, "<span class=\"number\">");
+        testing.assertTrue(read($h) == doctree.normalize($x));
+        testing.assertEqual(again($h), $h);
+        stable($x);
+    }
+    def per as doctree.Node init read(toHtml(doctree.number(numTree(), numOpts(true))));
+    testing.assertEqual(doctree.attr($per.children[11], "number"), "3.1");
+    testing.assertTrue($per.children[0] == n("toc", []));
+}
+
+# Numbering a tree read back from numbered HTML gives the same tree: the
+# labels are numbers again, not text a second number goes in front of.
+func testNumberingReadHtmlDoesNotDouble() {
+    def x as doctree.Node init doctree.number(numTree(), numOpts(false));
+    def back as doctree.Node init read(toHtml($x));
+    testing.assertTrue(doctree.number($back, numOpts(false)) == $back);
+    testing.assertEqual(toHtml(doctree.number($back, numOpts(false))), toHtml($x));
+    testing.assertEqual(toHtml(doctree.number(read(toHtml($x)), numOpts(false))), toHtml($x));
+}
+
+# Both caption forms: a label and a colon before the caption, and a label
+# alone, which is a number with no caption (a hand-numbered figure or table).
+func testNumberLabelForms() {
+    def fig as doctree.Node init first(
+        "<figure><img src=\"p.png\" alt=\"pic\"><figcaption><p><span class=\"number\">" +
+            "Figure 2.3:</span> Cap</p></figcaption></figure>");
+    testing.assertEqual(doctree.attr($fig, "number"), "2.3");
+    testing.assertTrue($fig.children[1] == n("caption", [t("Cap")]));
+    def bare as doctree.Node init first(
+        "<figure><img src=\"p.png\" alt=\"pic\"><figcaption><p><span class=\"number\">" +
+            "Figure 4</span></p></figcaption></figure>");
+    testing.assertEqual(doctree.attr($bare, "number"), "4");
+    testing.assertEqual(len($bare.children), 1);
+    def tab as doctree.Node init first(
+        "<table><caption><span class=\"number\">Table 2:</span> Title</caption>" +
+            "<tbody><tr><td>c</td></tr></tbody></table>");
+    testing.assertEqual(doctree.attr($tab, "number"), "2");
+    testing.assertEqual($tab.title, "Title");
+    def tbare as doctree.Node init first(
+        "<table><caption><span class=\"number\">Table 5</span></caption>" +
+            "<tbody><tr><td>c</td></tr></tbody></table>");
+    testing.assertEqual(doctree.attr($tbare, "number"), "5");
+    testing.assertEqual($tbare.title, "");
+    def h as doctree.Node init first("<h2 id=\"x\"><span class=\"number\">1.2</span> Title</h2>");
+    testing.assertEqual($h.attrs, {"id": "x", "number": "1.2"});
+    testing.assertTrue($h.children == [t("Title")]);
+}
+
+# Only the renderer's exact form is a number: any other shape stays a span
+# (or the caption's text), in either mode.
+func testNumberLabelLookalikes() {
+    for (def src in [
+        "<h2><span class=\"number\">1</span>Title</h2>",
+        "<h2><span class=\"number extra\">1</span> Title</h2>",
+        "<h2><span class=\"extra number\">1</span> Title</h2>",
+        "<h2><span class=\"number\" title=\"t\">1</span> Title</h2>",
+        "<h2><span class=\"number\"><em>1</em></span> Title</h2>",
+        "<h2>A <span class=\"number\">1</span> Title</h2>",
+        "<h2><span class=\"number\"></span> Title</h2>"
+    ]) {
+        testing.assertEqual(doctree.attr(first($src), "number"), "");
+        testing.assertEqual(doctree.attr(readStrict($src).children[0], "number"), "");
+        testing.assertEqual(again($src), $src);
+    }
+    for (def cap in [
+        "<span class=\"number\">Fig. 3:</span> Cap",
+        "<span class=\"number\">Figure 3</span> Cap",
+        "<span class=\"number\">Figure :</span> Cap",
+        "<span class=\"number\">Figure 3:</span>Cap",
+        "<span class=\"number\">Table 3:</span> Cap"
+    ]) {
+        def src as string init "<figure><img src=\"p.png\" alt=\"pic\"><figcaption><p>" + $cap +
+            "</p></figcaption></figure>";
+        testing.assertEqual(doctree.attr(first($src), "number"), "");
+        testing.assertEqual(again($src), $src);
+    }
+    for (def cap in [
+        "<span class=\"number\">Table 2:</span>",
+        "<span class=\"number\">Table 2</span> Title",
+        "<span class=\"number\">Figure 2:</span> Title"
+    ]) {
+        def src as string init "<table><caption>" + $cap +
+            "</caption><tbody><tr><td>c</td></tr></tbody></table>";
+        testing.assertEqual(doctree.attr(first($src), "number"), "");
+    }
+}

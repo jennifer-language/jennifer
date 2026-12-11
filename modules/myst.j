@@ -1235,8 +1235,10 @@ func mwKc(
  * containers, contents lists, epigraphs, abbreviations, `{sub}` / `{sup}`,
  * `{kbd}`, `{guilabel}` / `{menuselection}` spans and `{ref}`
  * cross-references. Any block writes its `id` as a `(label)=` target (an id
- * the reader would not take as it is, a slug of it, is refused). There is no
- * line block, citation, cite, underline, table title or header-row count.
+ * the reader would not take as it is, a slug of it, is refused). A heading's
+ * `number` (`doctree.number`) is written in its attribute list, as Markdown
+ * does. There is no line block, citation, cite, underline, table title or
+ * header-row count, and no figure or table `number`.
  */
 export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
     name: "myst",

@@ -32,7 +32,7 @@ Rendering:
 | `doctree.renderHtml(doc, opts)` | `string` | HTML with an `HtmlOptions`: `allowRawHtml` passes `html_block` nodes through (trusted input only), `xhtml` writes XHTML, `standalone` a complete page with the document's `meta` in its head ([Standalone pages](#standalone-pages)). |
 | `doctree.renderPdf(doc, opts)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
 | `doctree.renderPdfDoc(doc, opts)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
-| `doctree.layoutPdf(doc, opts)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`); see [Fonts](#fonts-standard-14-and-embedded-truetype). |
+| `doctree.layoutPdf(doc, opts)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`; see [Fonts](#fonts-standard-14-and-embedded-truetype)) and of the internal links that lead nowhere (`unresolved`, a `list of LinkIssue`; see [Links](#links-in-pdf-output)). |
 | `doctree.pdfDefaults()` | `PdfOptions` | US Letter, 54-pt margins, Helvetica / Courier; copy it and tweak the fields. |
 | `doctree.gray(level)` / `doctree.rgb(r, g, b)` / `doctree.noFill()` | `Fill` | A background colour (or none) for headings, table headers, code and quotes. |
 | `doctree.headingStyle(fill)` | `HeadingStyle` | One heading level's style, for `PdfOptions.headingStyles`. |
@@ -67,6 +67,14 @@ Transforming (see [Transforms](#transforms-and-the-normal-form)):
 | ---- | ------- | ----- |
 | `doctree.transform(tree, fn)` | `Node` | Every node replaced by `fn(node)`, children first. |
 | `doctree.normalize(tree)` | `Node` | Adjacent text joined, empty inline nodes removed, so equal content compares with `==`. |
+| `doctree.number(tree, opts)` | `Node` | Headings, captioned figures and titled tables numbered in `attrs["number"]`, with a `NumberOptions` ([Numbering](#numbering)). |
+
+Checking links (see [Link checking](#link-checking)):
+
+| Call | Returns | Notes |
+| ---- | ------- | ----- |
+| `doctree.checkLinks(tree)` | `list of LinkIssue` | Internal references with no target, duplicate ids, ids that are not URL fragments, with positions. |
+| `doctree.externalLinks(tree)` | `list of ExternalLink` | Every link and image URL that leaves the document, for the caller to check; nothing is fetched. |
 
 Checking what a target writes (see [Capabilities and losses](#capabilities-and-losses)):
 
@@ -158,8 +166,11 @@ rendered tree whose level is at most its `depth`, nested by level (a deeper
 heading under the one before it, whatever levels it skips): HTML links each
 to its heading's `id` (a heading without one is listed as text), ANSI writes
 the titles indented two columns per level, PDF writes the list without links.
+An entry of a numbered heading starts with its number (`1.2 Title`, see
+[Numbering](#numbering)).
 A `ref` links to the node whose `id` its `url` names: its children, or, with
-none, the target's text (a heading's title, a figure's caption, a table's
+none, the target's label when it is numbered (`Section 1.2`, `Figure 3`,
+`Table 2`), else its text (a heading's title, a figure's caption, a table's
 `title`, else the `#id`). A target not in the tree is written as the `#id`,
 plain. ANSI and PDF write the text without a link. Both are filled in from the
 whole tree passed to the renderer, in one walk; rendering one block of a
@@ -328,6 +339,89 @@ text compares equal once both are normalized. A hand-built or transformed
 tree may not be normal: normalize both sides before comparing. All three walks refuse a tree deeper than 200 nodes (kind
 `"limit"`).
 
+### Numbering
+
+`number(tree, NumberOptions{firstLevel, lastLevel, perChapter})` sets
+`attrs["number"]` on headings, figures and tables; every renderer prints it,
+and a `toc` and a `ref` show it.
+
+```jennifer
+def o as doctree.NumberOptions;
+$o.perChapter = true;
+def book as doctree.Node init doctree.number(rst.parse($src), $o);
+# Headings "1", "1.1", ...; figures and tables "1.1", "1.2", "2.1", ...
+```
+
+| Option | Zero value | Meaning |
+| ------ | ---------- | ------- |
+| `firstLevel` | the shallowest heading level but a document title | the level whose numbers have one part; headings above it are not numbered and do not restart the numbers under them |
+| `lastLevel` | 6 | the deepest level numbered; deeper headings are counted, not numbered |
+| `perChapter` | false: 1, 2, ... through the document | figures and tables restart at each heading of `firstLevel`, numbered `chapter.n` (`0.n` before the first chapter) |
+
+| Node | Numbered when | Number |
+| ---- | ------------- | ------ |
+| `heading` | its level is `firstLevel` to `lastLevel` and it is not a document title (class `title`, as rst marks it) | dotted, one part per level from `firstLevel`: `1`, `1.2`, `1.2.3`; a skipped level counts as 0 (`1.0.1`) |
+| `figure` | it holds a `caption` | `3`, or `2.3` per chapter |
+| `table` | it has a `title` | `2`, or `2.1` per chapter |
+
+The walk is in document order, nested blocks included (a figure in a quote
+counts). Any other `number` on a heading, figure or table is removed, so
+numbering a numbered tree gives the same tree; one on another kind is left
+alone. A bad option is kind `"doctree"`; a tree the renderers refuse is
+refused (kind `"doctree"` or `"limit"`).
+
+How the renderers print a number N:
+
+| Node | Plain text (ANSI, `renderText`) | HTML |
+| ---- | ------------------------------------ | ---- |
+| heading | `N Title` | `<h2><span class="number">N</span> Title</h2>` |
+| figure | `Figure N: Caption`; no caption: `Figure N` | `<figcaption><p><span class="number">Figure N:</span> Caption</p>` |
+| table | `Table N: Title`; no title: `Table N` | `<caption><span class="number">Table N:</span> Title</caption>` |
+| `toc` entry | `N Title` | `<a href="#id"><span class="number">N</span> Title</a>` |
+| `ref` without children | `Section N`, `Figure N`, `Table N` | the same text in the `<a>` |
+
+A `number` may be set by hand (`## Appendix {number="A"}` in Markdown); it
+is printed as written. The text writers keep a heading's number where their
+format can: `markdown.write` and `myst.write` write it in the heading's
+attribute list (`# One {number="1"}`), which reads back; `rst.write` cannot,
+and a figure's or table's number is a loss in all three (refused, or dropped
+with `onLoss: "drop"`).
+
+### Link checking
+
+`checkLinks(tree)` finds broken internal links and anchors without fetching
+anything; `externalLinks(tree)` lists the URLs that leave the document for the
+caller to check.
+
+```jennifer
+for (def i in doctree.checkLinks(markdown.parse($src))) {
+    io.printf("%s:%d:%d: %s %s #%s\n", $file, $i.line, $i.col, $i.kind, $i.what, $i.id);
+}
+```
+
+| `what` | Reported for |
+| ------ | ------------ |
+| `"missing"` | a `link` to `#id`, a `ref`, a `footnote_ref` / `citation_ref`, or a footnote's / citation's `backref` whose id no node holds |
+| `"duplicate"` | an `id` an earlier node holds too (the first is the target) |
+| `"fragment"` | an `id` that is not a URL fragment as written: empty, or holding white space, a control character, a backtick or one of `"#%<>[\]^{|}` |
+
+| Struct | Field | Meaning |
+| ------ | ----- | ------- |
+| `LinkIssue` | `pointer` | the node's JSON Pointer as `toJson` writes it |
+| | `line`, `col` | the node's source position, else its nearest positioned ancestor's (the readers position blocks, so a link reports its paragraph's); 0 for unknown |
+| | `kind` | the node's kind |
+| | `id` | the id concerned: the one a reference names (its `#` removed, percent-escapes decoded) or the node's own |
+| | `what` | `"missing"`, `"duplicate"` or `"fragment"` |
+| `ExternalLink` | `pointer`, `line`, `col` | as for `LinkIssue` |
+| | `kind` | `"link"` or `"image"` |
+| | `url` | the URL as written: any but `""` and a `#fragment`, relative paths included |
+
+A link's fragment is compared with its escapes decoded (`#caf%C3%A9` reaches
+the id `café`); a bare `#` is not checked. The issues come in document order,
+the ids' first, then the references'. Both walks refuse what the renderers
+refuse: kind `"limit"` past 200 levels or 500,000 nodes, `"doctree"` for a
+malformed tree.
+
 ### Reading HTML
 
 `doctree.fromHtml(html.parse(src), doctree.HtmlReadOptions{})` reads a page as
@@ -344,6 +438,7 @@ paragraph).
 | `table` (`caption`, `thead` / `tbody` / `tfoot`), `tr`, `td` / `th` (`align`, `colspan`, `rowspan`) | `table` (`headerRows`: the `thead` rows, or the leading rows of `th` alone), `row`, `cell` |
 | `blockquote`, `pre` (`code.language-*`), `hr` | `quote`, `code`, `thematic_break` |
 | `figure`, `figcaption` | `figure`, `caption` (its first `p` or its inline content), `legend` |
+| a first `<span class="number">` as [Numbering](#numbering) writes it: `N ` in an `h1`-`h6`, `Figure N: ` / `Figure N` in a caption, `Table N: ` / `Table N` in a `<caption>` | the node's `number`, the label and its space taken out of the content; a label alone is no caption or title. Any other shape stays a `span` |
 | `em` / `i`, `strong` / `b`, `s` / `del` / `strike`, `mark`, `sub`, `sup`, `u`, `code`, `cite`, `abbr`, `br` | the inline kinds |
 | `a` (href through `html.safeUrl`; none: a `span`), `img` (src through `safeUrl`) | `link`, `image` |
 | `div.math`, `span.math`, `nav.toc`, `aside.footnote` / `.citation`, `a.footnote-reference` / `.citation-reference`, `div.admonition`, `aside.topic`, `div.line-block` | `math`, `math_inline`, `toc`, `footnote` / `citation`, `footnote_ref` / `citation_ref`, `admonition`, `topic`, `line_block` |
@@ -589,6 +684,39 @@ argument) must be unique across the map; a duplicate is a kind `"doctree"`
 error. Registration order follows the map's insertion order (a language
 guarantee), so output stays byte-identical run to run.
 
+### Links in PDF output
+
+Links are clickable, and every `id` is a place to jump to:
+
+| In the tree | In the PDF |
+| ----------- | ---------- |
+| a `link` to a URL that passes `html.safeUrl` (as `renderHtml` takes it: `http`, `https`, `mailto`, relative) | a URI link annotation over its words, one rectangle per line it is on |
+| a `link` to `#id`, a `ref`, a `footnote_ref` / `citation_ref` | a GoTo link annotation to the named destination `id` (percent-escapes decoded) |
+| a footnote's or citation's `backref` | a GoTo from the note's label back to the reference |
+| a `toc` | its entries, each a GoTo to its heading |
+| any node with an `id` (but the document) | a named destination `id`: the page and the top of the first line the node places; a viewer opens `file.pdf#id` there |
+
+A link inside `strong`, `emphasis` or another inline run is a link too, drawn
+in the run's font; one inside a heading or a table cell, which draw plain
+text, is not. A URL `safeUrl` refuses gets no annotation. Of two nodes with
+one `id` the first is the target. A `#id` whose id is on no node the layout
+placed (none in the tree, or one inside a dropped `html_block`) is laid out
+as plain text and reported in `PdfResult.unresolved`, one `LinkIssue` per
+reference as `checkLinks` reports it (`what` `"missing"`, with the node's
+pointer and source position):
+
+```jennifer
+def res as doctree.PdfResult init doctree.layoutPdf($tree, doctree.pdfDefaults());
+for (def u in $res.unresolved) {
+    io.printf("%d:%d: no target #%s\n", $u.line, $u.col, $u.id);
+}
+```
+
+The link text keeps the colour of the text around it. A heading's, figure's
+or table's `number` attribute ([Numbering](#numbering)) is printed as HTML
+prints it: `1.2 Title`, `Figure 3: caption` (or `Figure 3` after a figure
+without a caption), `Table 2: title`.
+
 **Running headers / footers (page numbers).** `toPdf` / `renderPdf` return
 `bytes`, but `pdf`'s running header / footer take a `pdf.Document`. Use
 `doctree.renderPdfDoc` to get the laid-out document, attach the footer with
@@ -652,8 +780,8 @@ fs.writeBytes("book.pdf", pdf.render($res.doc));
 **What could not be drawn.** A character no font of its role has is drawn as
 `unencodable` (default `"?"`; only the part of it the role can draw) and
 reported, never dropped silently. `layoutPdf` returns a `PdfResult`: `doc`, the
-`pdf.Document`, and `missing`, one `MissingGlyph` per such character in layout
-order:
+`pdf.Document`, `unresolved` ([Links](#links-in-pdf-output)) and `missing`, one
+`MissingGlyph` per such character in layout order:
 
 | Field | Meaning |
 | ----- | ------- |
@@ -676,6 +804,78 @@ arguments for a program with a mutable top-level variable. `renderPdf` and
 `renderPdfDoc` lay out the same way and drop the list. Bookmarks and the
 metadata fields are PDF text strings, written as UTF-16 when not ASCII, so they
 keep every script whatever font the page uses.
+
+### Tagged PDF (PDF/UA) and PDF/A
+
+`PdfOptions.tagged` (off by default) writes tagged PDF claiming PDF/UA-1: a
+structure tree of the document that a screen reader and text extraction
+follow, with the reading order of the tree.
+
+| In the tree | Structure element |
+| ----------- | ----------------- |
+| `document` | `Document` (the root) |
+| `heading` | `H1` to `H6` |
+| `paragraph`, `rubric`, a `line`, a definition term | `P` |
+| `list`, `item` | `L` (`ListNumbering` `Decimal`, `LowerAlpha`, ... or `Disc`), `LI` holding `Lbl` (the marker) and `LBody` |
+| `table`, `row`, `cell` | `Table`, `TR`, `TH` (header rows, `Scope` `Column`) / `TD` with `RowSpan` / `ColSpan`; a slot a span covers is no cell; the title is a `Caption` |
+| `quote` | `BlockQuote` |
+| `code` / `math` | `Code` / `Formula` (alt text: the TeX source) |
+| `figure`, its `caption`, its `legend` | `Div` holding the picture, a `Caption` and a `Div` |
+| a drawn `image` | `Figure` with the image's alt text |
+| a `link` that is a link, a `ref`, a note reference | `Link`, holding its text and its annotation (one per line), with the text as alt text and the annotation's `/Contents` |
+| `footnote`, `citation` | `Note` (with an `/ID`) holding its label as `Lbl` (a `Link` when it leads back) and its content |
+| `definition_list`, `toc`, `admonition`, `topic`, `line_block`, `container` | `Div` |
+| `thematic_break`, fills, borders, the table grid, a decorative picture | artifacts |
+
+The document also gets `MarkInfo`, its language (`meta.lang`) as the catalog's
+`/Lang`, the viewer preference `DisplayDocTitle`, a tab order following the
+structure on every page, and XMP metadata carrying the title and the PDF/UA
+identification. A running header or footer added with `pdf.setHeader` /
+`pdf.setFooter` is a pagination artifact; a header or footer link is refused,
+as a tagged document has no link outside its structure.
+
+`PdfOptions.pdfa` `"2b"` claims PDF/A-2b, tagged or not: the XMP metadata
+mirrors the Info dictionary, the sRGB output intent embeds an ICC profile, the
+trailer carries a file identifier (a digest of the file, so the output stays
+the same bytes), and a CMYK image is refused.
+
+| Refused (kind `"doctree"`) | When |
+| -------------------------- | ---- |
+| an `image` with empty alt text that is not marked decorative (`attrs` `decorative` `"true"`), a decorative one with alt text, a `decorative` other than `"true"` / `"false"` | `tagged` |
+| a first heading of a level other than 1, a heading more than one level below the one before | `tagged` (PDF/UA does not allow a skipped level) |
+| no title (`PdfOptions.title` and `meta.title` empty), no `meta.lang` or one that is not a BCP 47 tag | `tagged` |
+| text drawn in a standard-14 font | `tagged` or `pdfa`: both embed every font, so every role the document uses needs an embedded face ([Fonts](#fonts-standard-14-and-embedded-truetype)), and a running header or footer an embedded font (`PageLabel.font` naming it) |
+| a `pdfa` other than `""` or `"2b"` | always |
+
+A picture that is decoration rather than content carries the attribute
+`decorative` `"true"` and no alt text: in Markdown `![](rule.png){decorative="true"}`,
+or set by the caller:
+
+```jennifer
+func decorate(n as doctree.Node) as doctree.Node {
+    if ($n.kind == "image" and $n.url == "rule.png") {
+        def m as doctree.Node init $n;
+        $m.text = "";
+        $m.attrs["decorative"] = "true";
+        return $m;
+    }
+    return $n;
+}
+def o as doctree.PdfOptions init doctree.pdfDefaults();
+$o.bodyFace = pdf.loadFont("Body", fs.readBytes("DejaVuSans.ttf"));
+$o.boldFace = pdf.loadFont("Bold", fs.readBytes("DejaVuSans-Bold.ttf"));
+$o.italicFace = pdf.loadFont("Italic", fs.readBytes("DejaVuSans-Oblique.ttf"));
+$o.monoFace = pdf.loadFont("Mono", fs.readBytes("DejaVuSansMono.ttf"));
+$o.headingFace = $o.boldFace;
+$o.tagged = true;
+$o.pdfa = "2b";
+def tree as doctree.Node init doctree.transform(markdown.parse($md), decorate);
+$tree.meta.lang = "en";
+def out as bytes init doctree.renderPdf($tree, $o);
+```
+
+The rendered files pass veraPDF's PDF/UA-1 and PDF/A-2b profiles for the
+reader samples and this repository's documentation.
 
 ## Plain text
 
@@ -728,7 +928,7 @@ strikethrough or nested inline markup.
 ## Capabilities and losses
 
 Every target drops something: HTML has no page break, a terminal no picture,
-PDF no link. Each renderer publishes a capability table, a `Caps`, saying what
+PDF no subscript. Each renderer publishes a capability table, a `Caps`, saying what
 it writes, and `losses` lists what a tree has that the target lacks, before
 anything is written:
 
@@ -739,7 +939,6 @@ for (def l in doctree.losses($doc, doctree.PDF_CAPS)) {
     io.printf("%s: %s %s\n", $l.pointer, $l.kind, $l.what);
 }
 # /root/children/1/children/1: link kind
-# /root/children/1/children/1: link url
 # /root/children/1/children/3: subscript kind
 ```
 
@@ -748,12 +947,15 @@ for (def l in doctree.losses($doc, doctree.PDF_CAPS)) {
 | `HTML_CAPS` | `renderHtml`, `render("html")`, `render("xhtml")` | `page_break`; an attribute off the allow-list (`id`, `class`, `title`, `width`, `height`, `align`, `dir`, `lang`, `role`, `target`, `rel`, `colspan`, `rowspan`, `scope`, `headers`, `data-*`, `aria-*`, any case); every attribute of `document`, `text`, `line_break`, `html_inline`, `html_block`, `strong` to `superscript` and `underline`; a document's `meta/extra`, and all of its `meta` in a fragment (written only by `standalone`) |
 | `ANSI_CAPS` | `render("ansi")` | `html_block` and `page_break` with their content; the node, not its content, of `figure`, `legend`, `topic`, `container`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `ref`; a heading's level, a code block's language, a link's or image's title, a note reference's URL, a note's `backref`, a document's `meta`; every attribute but those below |
 | `TEXT_CAPS` | `renderText` | `html_block`, `page_break` and extensions with their content; the node, not its content, of the styled runs, `codespan`, `math_inline`, `html_inline`, `link`, `abbr`, `ref`, `caption`, `rubric`, `topic`, `figure`, `legend`, `container`; a heading's level with `headingStyle` `"plain"`, a code block's language, a link's or image's title, a document's `meta`; every attribute but those below |
-| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link`, `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `underline`, `ref`; any inline node inside an inline run, a heading, a table cell, a caption or a rubric (a definition term keeps line breaks, images and note references); a code block's language, a link's URL, an image's title, a note reference's URL, a note's `backref`, a document's `meta/date`, `meta/lang` and `meta/extra`; every attribute but those below |
+| `PDF_CAPS` | `layoutPdf`, `renderPdfDoc`, `renderPdf` | `html_block` with its content; the node of `figure`, `container`, `link` (its URL is written as a link annotation), `strikethrough`, `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`, `underline`; any inline node inside a heading, a table cell or a link, and inside an inline run, a caption or a rubric any but a `ref` or a note reference (a definition term also keeps line breaks and images); a code block's language, an image's title, a document's `meta/date`, `meta/lang` and `meta/extra`; every attribute but those below and `id` (a named destination) |
 
 The ANSI, PDF and text renderers write only these attributes: a list's `start` and
 `enumtype`, a task item's `task` and `checked`, a table's `headerRows`, a
 cell's `colspan` and `rowspan`, a footnote's or citation's `label`, a `toc`'s
-`depth`. A `ref`'s `url` counts as written everywhere: it picks the text
+`depth`, and a heading's, figure's or table's `number`,
+which HTML writes too though it is off the allow-list: it is printed as text
+([Numbering](#numbering)). PDF also writes every node's `id` and a note's
+`backref` ([Links](#links-in-pdf-output)). A `ref`'s `url` counts as written everywhere: it picks the text
 shown, and a missing target shows it. XHTML
 writes what HTML does, so `HTML_CAPS` is its table. Raw HTML counts as written
 by HTML: escaped unless `allowRawHtml` is set. A PDF image's `url` counts as

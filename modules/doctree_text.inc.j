@@ -13,7 +13,9 @@
  * them (`TextOptions.headingStyle` "plain" loses it); lists, task items,
  * definition lists, tables (with spans and header rows), quotes,
  * admonitions, rules, line blocks, notes, code, maths and contents lists
- * keep their shape; an image writes its alt text and URL. These keep their
+ * keep their shape; an image writes its alt text and URL. A heading's,
+ * figure's or table's `number` is written in front of its text, caption or
+ * title ("1.2 Title", "Figure 3: ...", "Table 2: ..."). These keep their
  * content (and the fields listed) but lose their kind: the styled runs
  * (`strong` to `underline`, `cite`, `span`), `codespan`, `math_inline` and
  * raw inline HTML (their text), `link` (its URL in angle brackets after its
@@ -28,7 +30,7 @@ export def const TEXT_CAPS as Caps init Caps{
     extensions: "",
     kinds: {
         "document": kc([], []),
-        "heading": kc(["level"], []),
+        "heading": kc(["level"], ["number"]),
         "paragraph": kc([], []),
         "code": kc(["text"], []),
         "list": kc(["ordered"], ["start", "enumtype"]),
@@ -36,7 +38,7 @@ export def const TEXT_CAPS as Caps init Caps{
         "definition_list": kc([], []),
         "def_term": kc([], []),
         "def_desc": kc([], []),
-        "table": kc(["title"], ["headerRows"]),
+        "table": kc(["title"], ["headerRows", "number"]),
         "row": kc([], []),
         "cell": kc(["align"], ["colspan", "rowspan"]),
         "quote": kc([], []),
@@ -46,7 +48,13 @@ export def const TEXT_CAPS as Caps init Caps{
         "line": kc([], []),
         "footnote": kc([], ["label"]),
         "citation": kc([], ["label"]),
-        "figure": kcUnwrapped([], []),
+        "figure": KindCaps{
+            fields: [],
+            attrs: ["number"],
+            attrPattern: "",
+            inner: [],
+            unwrapped: true
+        },
         "caption": kcUnwrapped([], []),
         "legend": kcUnwrapped([], []),
         "topic": kcUnwrapped(["title"], []),
@@ -321,7 +329,7 @@ func textBlock(n as Node, opts as TextOptions, width as int) as string {
     match ($n.kind) {
         when "paragraph", "caption", "rubric" { return textWrap(textInline($n.children), $width); }
         when "heading" {
-            def t as string init textInline($n.children);
+            def t as string init numberedText(numberOf($n), textInline($n.children));
             if ($opts.headingStyle == "plain") {
                 return $t;
             }
@@ -369,13 +377,23 @@ func textBlock(n as Node, opts as TextOptions, width as int) as string {
             return $n.title + "\n\n" + $body;
         }
         when "figure" {
+            # The number's label opens the first caption, or is a paragraph of
+            # its own after the figure.
             def parts as list of string init [];
+            def label as string init captionLabel($n, hasCaption($n));
             for (def c in $n.children) {
                 if ($c.kind == "legend") {
                     $parts[] = textBlocks($c.children, $opts, $width);
+                } elseif ($c.kind == "caption" and $label != "") {
+                    $c.children = numberedInline($label, $c.children);
+                    $label = "";
+                    $parts[] = textBlocks([$c], $opts, $width);
                 } else {
                     $parts[] = textBlocks([$c], $opts, $width);
                 }
+            }
+            if ($label != "") {
+                $parts[] = $label;
             }
             return strings.join($parts, "\n\n");
         }
@@ -489,8 +507,9 @@ func textCell(cell as Node) as string {
 # header rows and its title above it; spanning cells are laid out on a grid
 # first, a span keeping its text in its first slot.
 func textTable(n as Node) as string {
+    def title as string init numberedText(captionLabel($n, $n.title != ""), $n.title);
     if (len($n.children) == 0) {
-        return $n.title;
+        return $title;
     }
     gridWidth($n);
     def t as Node init $n;
@@ -511,8 +530,8 @@ func textTable(n as Node) as string {
         }
     }
     def lines as list of string init [];
-    if ($n.title != "") {
-        $lines[] = $n.title;
+    if ($title != "") {
+        $lines[] = $title;
     }
     def heads as int init headerRowCount($n);
     def r as int init 0;

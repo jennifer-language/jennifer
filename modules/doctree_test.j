@@ -143,7 +143,11 @@ func testPackLinesRespectsWidth() {
             tight: false,
             role: "body",
             lost: "",
-            carried: []
+            carried: [],
+            uri: "",
+            dest: "",
+            link: 0,
+            anchors: []
         },
         IWord{
             text: "bbbb",
@@ -153,7 +157,11 @@ func testPackLinesRespectsWidth() {
             tight: false,
             role: "body",
             lost: "",
-            carried: []
+            carried: [],
+            uri: "",
+            dest: "",
+            link: 0,
+            anchors: []
         },
         IWord{
             text: "cccc",
@@ -163,7 +171,11 @@ func testPackLinesRespectsWidth() {
             tight: false,
             role: "body",
             lost: "",
-            carried: []
+            carried: [],
+            uri: "",
+            dest: "",
+            link: 0,
+            anchors: []
         }
     ];
     # A wide column fits all three on one line.
@@ -224,7 +236,11 @@ func testPackLinesKeepsGluedWordsTogether() {
             tight: false,
             role: "body",
             lost: "",
-            carried: []
+            carried: [],
+            uri: "",
+            dest: "",
+            link: 0,
+            anchors: []
         },
         IWord{
             text: "bbbb",
@@ -234,7 +250,11 @@ func testPackLinesKeepsGluedWordsTogether() {
             tight: false,
             role: "body",
             lost: "",
-            carried: []
+            carried: [],
+            uri: "",
+            dest: "",
+            link: 0,
+            anchors: []
         },
         IWord{
             text: ",",
@@ -244,7 +264,11 @@ func testPackLinesKeepsGluedWordsTogether() {
             tight: false,
             role: "body",
             lost: "",
-            carried: []
+            carried: [],
+            uri: "",
+            dest: "",
+            link: 0,
+            anchors: []
         }
     ];
     # Room for "aaaa bbbb" but not the comma after it.
@@ -2090,9 +2114,10 @@ def const LT_ATTRS as map of string to string init {
     "task": "true",
     "checked": "true",
     "label": "7",
-    "backref": "r1",
+    "backref": "u",
     "align": "center",
     "depth": "1",
+    "number": "9",
     "zz": "1"
 };
 
@@ -2158,6 +2183,15 @@ func ltRender(target as string, doc as Node) as string {
             def laid as pdf.Document init layoutPdf($doc, $o).doc;
             for (def p in $laid.pages) {
                 $parts[] = $p.content;
+                # Its links (M31.23).
+                for (def a in $p.annots) {
+                    $parts[] = "annot {$a.x} {$a.y} {$a.width} {$a.height} " + $a.uri + " " +
+                        $a.dest;
+                }
+            }
+            # The named destinations every id becomes.
+            for (def d in $laid.dests) {
+                $parts[] = "dest " + $d.name + " {$d.page} {$d.y}";
             }
             # The Info dictionary, where a document's metadata goes.
             for (def k in lists.sort(maps.keys($laid.info))) {
@@ -2296,6 +2330,23 @@ func ltPlace(kind as string, n as Node) as Node {
         when "toc" { return ltTargeted(tDoc([$n])); }
         when "ref" { return ltTargeted(tDoc([ltNode("paragraph", ltInline([$n]))])); }
     }
+    if (lists.contains(LT_TARGETED, $kind)) {
+        return ltTargeted(ltPlaceAt($kind, $n));
+    }
+    return ltPlaceAt($kind, $n);
+}
+
+# The kinds whose samples sit after ltHeads, so a note reference's `#u` and
+# a note's `backref` `u` have a target.
+def const LT_TARGETED as list of string init [
+    "footnote_ref",
+    "citation_ref",
+    "footnote",
+    "citation"
+];
+
+# ltPlaceAt places an inline node in a paragraph, a block on its own.
+func ltPlaceAt(kind as string, n as Node) as Node {
     if (KIND_CLASS[$kind] == "inline") {
         return tDoc([ltNode("paragraph", ltInline([$n]))]);
     }
@@ -2305,6 +2356,13 @@ func ltPlace(kind as string, n as Node) as Node {
 # ltWithout is what a node of `kind` is without its kind: its content in the
 # plainest form (`paragraph` and `text`), for the kind test.
 func ltWithout(kind as string) as Node {
+    if (lists.contains(LT_TARGETED, $kind)) {
+        return ltTargeted(ltWithoutAt($kind));
+    }
+    return ltWithoutAt($kind);
+}
+
+func ltWithoutAt(kind as string) as Node {
     def base as Node init ltBase($kind);
     match ($kind) {
         when "paragraph", "thematic_break", "page_break", "html_block" { return tDoc([]); }
@@ -2329,6 +2387,13 @@ func ltWithout(kind as string) as Node {
 
 # ltEmpty is the document a sample sits in with the sample left out.
 func ltEmpty(kind as string) as Node {
+    if (lists.contains(LT_TARGETED, $kind)) {
+        return ltTargeted(ltEmptyAt($kind));
+    }
+    return ltEmptyAt($kind);
+}
+
+func ltEmptyAt(kind as string) as Node {
     if ($kind == "caption" or $kind == "legend") {
         return tDoc([ltNode("figure", [ltImage()])]);
     }
@@ -2374,10 +2439,14 @@ func ltWithField(n as Node, field as string) as Node {
         when "lang" { $n.lang = "warning"; }
         when "ordered" { $n.ordered = true; }
         when "url" {
-            # A ref points at an id: one that is not in the tree.
+            # A ref points at an id: one that is not in the tree; a note
+            # reference at one that is (ltPlace puts ltHeads in front).
             $n.url = LT_URL;
             if ($n.kind == "ref") {
                 $n.url = "#zq";
+            }
+            if ($n.kind == "footnote_ref" or $n.kind == "citation_ref") {
+                $n.url = "#u";
             }
         }
         when "title" { $n.title = "Tq"; }
@@ -2817,7 +2886,8 @@ func testRenderPdfOnLoss() {
     def raw as Node init tNode("html_block", []);
     $raw.text = "<i>x</i>";
     def s as Node init tNode("strong", [tText("b")]);
-    $s.attrs = {"id": "s"};
+    # A class is not written (an id is: a named destination, M31.23).
+    $s.attrs = {"class": "s"};
     def doc as Node init tDoc([tPara("a"), tNode("paragraph", [$s]), $raw]);
     def o as PdfOptions init pdfDefaults();
     def dropped as bytes init renderPdf($doc, $o);
@@ -2833,7 +2903,7 @@ func testRenderPdfOnLoss() {
     }
     testing.assertEqual(
         $msg,
-        "renderPdf: /root/children/1/children/0: pdf has no attribute \"id\" on a strong " +
+        "renderPdf: /root/children/1/children/0: pdf has no attribute \"class\" on a strong " +
             "(onLoss \"refuse\"; 1 more)");
     $msg = "";
     try {

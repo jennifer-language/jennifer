@@ -1547,7 +1547,9 @@ func testManyOpenersStayLinear() {
 # --- PDF fonts ---
 
 # The standard-14 path is byte-identical to the renderer before embedded faces
-# and the batched calls into pdf: the digest was taken from that version.
+# and the batched calls into pdf: the digest was taken from that version, and
+# retaken when links (M31.23) added the link annotations and the named
+# destinations; every content stream stayed as it was.
 func testPdfStandard14Golden() {
     def md as string init "# Titel über → Greek α\n\nA **bold** and *italic* run with " +
         "`code`, a [link](https://x.y) and → arrows, ñ and 日本 text that wraps " +
@@ -1570,7 +1572,7 @@ func testPdfStandard14Golden() {
     def out as bytes init toPdfWith($md, $o);
     testing.assertEqual(
         encoding.toText("hex", hash.compute("sha256", pdfCanonical($out))),
-        "b5b43a748d59bdaa7eaef1a92a6cd4f61dd24e15b92228e55c7aba9375997c4f");
+        "8c7f6b032c17631c520483e3cb7bc67c2c762c5bde45dbb1a9854432ae3a3b4d");
 }
 
 # pdfCanonical is a PDF with every FlateDecode stream inflated and every

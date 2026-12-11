@@ -1722,10 +1722,11 @@ func mwKc(
  * a footnote and its references the label and ids `parse` gives them, a
  * document's metadata as YAML front matter (read back with
  * `ParseOptions.frontMatter`), maths as `$` / `$$` (read back with
- * `ParseOptions.math`). There is no line block, citation, figure, topic,
- * rubric, container, contents list, span, citation, abbreviation,
+ * `ParseOptions.math`). A heading's `number` (`doctree.number`) is one of
+ * its attributes and reads back. There is no line block, citation, figure,
+ * topic, rubric, container, contents list, span, citation, abbreviation,
  * underline or cross-reference, no table title or header-row count, and no
- * attribute on any other node.
+ * attribute on any other node (a table's `number` among them).
  */
 export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
     name: "markdown",

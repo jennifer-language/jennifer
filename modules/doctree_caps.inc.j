@@ -147,7 +147,9 @@ func kcUnwrapped(fields as list of string, inner as list of string) as KindCaps 
  * (`strong` to `superscript`, `underline`). Raw HTML counts as written: it is escaped unless
  * `allowRawHtml` is set. XHTML writes the same. A document's metadata, but for
  * `extra`, is written by a standalone page (`HtmlOptions.standalone`); a
- * fragment writes none of it, which `onLoss` "refuse" refuses.
+ * fragment writes none of it, which `onLoss` "refuse" refuses. A heading's,
+ * figure's or table's `number` is printed in front of its text, caption or
+ * title, in a `<span class="number">`.
  */
 export def const HTML_CAPS as Caps init Caps{
     name: "html",
@@ -163,7 +165,7 @@ export def const HTML_CAPS as Caps init Caps{
                 "meta/keywords"
             ],
             []),
-        "heading": kcHtml(["level"], []),
+        "heading": kcHtml(["level"], ["number"]),
         "paragraph": kcHtml([], []),
         "code": kcHtml(["text", "lang"], []),
         "list": kcHtml(["ordered"], ["start", "enumtype"]),
@@ -171,7 +173,7 @@ export def const HTML_CAPS as Caps init Caps{
         "definition_list": kcHtml([], []),
         "def_term": kcHtml([], []),
         "def_desc": kcHtml([], []),
-        "table": kcHtml(["title"], ["headerRows"]),
+        "table": kcHtml(["title"], ["headerRows", "number"]),
         "row": kcHtml([], []),
         "cell": kcHtml(["align"], []),
         "quote": kcHtml([], []),
@@ -182,7 +184,7 @@ export def const HTML_CAPS as Caps init Caps{
         "line": kcHtml([], []),
         "footnote": kcHtml([], ["label", "backref"]),
         "citation": kcHtml([], ["label", "backref"]),
-        "figure": kcHtml([], []),
+        "figure": kcHtml([], ["number"]),
         "caption": kcHtml([], []),
         "legend": kcHtml([], []),
         "topic": kcHtml(["title"], []),
@@ -219,7 +221,8 @@ export def const HTML_CAPS as Caps init Caps{
  * `legend`, `subscript`, `superscript`, `span`, `abbr`, `html_inline` and
  * `ref` without the node, and writes no attribute but a list's `start` /
  * `enumtype`, a task item's `task` / `checked`, a table's `headerRows`, a
- * cell's spans, a note's `label` and a `toc`'s `depth`. A heading's level, a code block's
+ * cell's spans, a note's `label`, a `toc`'s `depth` and the `number` of a
+ * heading, figure or table (printed in front of its text). A heading's level, a code block's
  * language, a link's or image's title, a note reference's URL and a
  * document's metadata are lost.
  */
@@ -228,7 +231,7 @@ export def const ANSI_CAPS as Caps init Caps{
     extensions: "kind",
     kinds: {
         "document": kc([], []),
-        "heading": kc([], []),
+        "heading": kc([], ["number"]),
         "paragraph": kc([], []),
         "code": kc(["text"], []),
         "list": kc(["ordered"], ["start", "enumtype"]),
@@ -236,7 +239,7 @@ export def const ANSI_CAPS as Caps init Caps{
         "definition_list": kc([], []),
         "def_term": kc([], []),
         "def_desc": kc([], []),
-        "table": kc(["title"], ["headerRows"]),
+        "table": kc(["title"], ["headerRows", "number"]),
         "row": kc([], []),
         "cell": kc(["align"], ["colspan", "rowspan"]),
         "quote": kc([], []),
@@ -246,7 +249,13 @@ export def const ANSI_CAPS as Caps init Caps{
         "line": kc([], []),
         "footnote": kc([], ["label"]),
         "citation": kc([], ["label"]),
-        "figure": kcUnwrapped([], []),
+        "figure": KindCaps{
+            fields: [],
+            attrs: ["number"],
+            attrPattern: "",
+            inner: [],
+            unwrapped: true
+        },
         "caption": kc([], []),
         "legend": kcUnwrapped([], []),
         "topic": kcUnwrapped(["title"], []),
@@ -277,80 +286,104 @@ export def const ANSI_CAPS as Caps init Caps{
     }
 };
 
+# The kinds a PDF inline run keeps inside it: its text and the links in it.
+def const PDF_LINKED as list of string init ["text", "ref", "footnote_ref", "citation_ref"];
+
+# pdfUnwrapped is a kind the PDF layout writes as its content, with the
+# attributes `attrs`, its descendants keeping only the kinds `inner`.
+func pdfUnwrapped(attrs as list of string, inner as list of string) as KindCaps {
+    return KindCaps{fields: [], attrs: $attrs, attrPattern: "", inner: $inner, unwrapped: true};
+}
+
 /**
  * What `layoutPdf`, `renderPdfDoc` and `renderPdf` express. Inline runs are
  * set in one font each (`strong` bold, `emphasis` and `cite` italic,
  * `codespan` and `math_inline` mono) and keep only the text of what they
- * hold; a heading, a
- * table cell, a caption and a rubric keep only text, a definition term text,
- * line breaks, images and note references. `link`, `strikethrough`,
- * `highlight`, `subscript`, `superscript`, `span`, `abbr`, `html_inline`,
- * `underline`, `ref`, `figure` and `container` are written as their content; `html_block` is
- * dropped. An image's `url` counts as written: it names the picture in
+ * hold, but for the links in them (a `link`, a `ref`, a note reference); a
+ * heading, a table cell and a link keep only text, a caption, a rubric and a
+ * definition term text, links, line breaks (a term), images and note
+ * references. A `link` with a safe URL or a `#id` that lands, a `ref` and a
+ * note reference are links. `strikethrough`, `highlight`, `subscript`,
+ * `superscript`, `span`, `abbr`, `html_inline`, `underline`, `figure` and
+ * `container` are written as their content; `html_block` is dropped. An
+ * image's `url` counts as written: it names the picture in
  * `PdfOptions.images`, drawn for a paragraph that is that image alone (else
- * its `[alt]` text). No attribute is written but a list's `start` /
+ * its `[alt]` text). Every node's `id` becomes a named destination (but the
+ * document's). No other attribute is written but a list's `start` /
  * `enumtype`, a task item's `task` / `checked`, a table's `headerRows`, a
- * cell's spans, a note's `label` and a `toc`'s `depth`. A document's title,
- * subtitle, authors
- * and keywords go into the Info dictionary (Title, Subject, Author,
- * Keywords) where `PdfOptions` leaves them empty; its date, language and
- * `extra` are lost.
+ * cell's spans, a note's `label` and `backref`, a `toc`'s `depth` and the
+ * `number` of a heading, figure or table (printed in front of its text). A
+ * document's title, subtitle, authors and keywords go into the Info
+ * dictionary (Title, Subject, Author, Keywords) where `PdfOptions` leaves
+ * them empty; its date, language and `extra` are lost.
  */
 export def const PDF_CAPS as Caps init Caps{
     name: "pdf",
     extensions: "kind",
     kinds: {
         "document": kc(["meta/title", "meta/subtitle", "meta/authors", "meta/keywords"], []),
-        "heading": kcInner(["level"], [], ["text"]),
-        "paragraph": kc([], []),
-        "code": kc(["text"], []),
-        "list": kc(["ordered"], ["start", "enumtype"]),
-        "item": kc([], ["task", "checked"]),
-        "definition_list": kc([], []),
+        "heading": kcInner(["level"], ["id", "number"], ["text"]),
+        "paragraph": kc([], ["id"]),
+        "code": kc(["text"], ["id"]),
+        "list": kc(["ordered"], ["id", "start", "enumtype"]),
+        "item": kc([], ["id", "task", "checked"]),
+        "definition_list": kc([], ["id"]),
         "def_term": kcInner(
             [],
-            [],
-            ["text", "line_break", "image", "footnote_ref", "citation_ref"]),
-        "def_desc": kc([], []),
-        "table": kc(["title"], ["headerRows"]),
-        "row": kc([], []),
-        "cell": kcInner(["align"], ["colspan", "rowspan"], ["text"]),
-        "quote": kc([], []),
-        "admonition": kc(["lang", "title"], []),
-        "thematic_break": kc([], []),
-        "page_break": kc([], []),
-        "line_block": kc([], []),
-        "line": kc([], []),
-        "footnote": kc([], ["label"]),
-        "citation": kc([], ["label"]),
-        "figure": kcUnwrapped([], []),
-        "caption": kcInner([], [], ["text"]),
-        "legend": kc([], []),
-        "topic": kc(["title"], []),
-        "rubric": kcInner([], [], ["text"]),
-        "container": kcUnwrapped([], []),
-        "text": kc(["text"], []),
-        "codespan": kc(["text"], []),
-        "strong": kcInner([], [], ["text"]),
-        "emphasis": kcInner([], [], ["text"]),
-        "strikethrough": kcUnwrapped([], ["text"]),
-        "highlight": kcUnwrapped([], ["text"]),
-        "subscript": kcUnwrapped([], ["text"]),
-        "superscript": kcUnwrapped([], ["text"]),
-        "link": kcUnwrapped([], ["text"]),
-        "image": kc(["text", "url"], []),
-        "line_break": kc([], []),
-        "html_inline": kcUnwrapped(["text"], []),
-        "footnote_ref": kc(["text"], []),
-        "citation_ref": kc(["text"], []),
-        "span": kcUnwrapped([], ["text"]),
-        "cite": kcInner([], [], ["text"]),
-        "abbr": kcUnwrapped([], ["text"]),
-        "math": kc(["text"], []),
-        "toc": kc(["title"], ["depth"]),
-        "math_inline": kc(["text"], []),
-        "underline": kcUnwrapped([], ["text"]),
-        "ref": kcUnwrapped(["url"], ["text"])
+            ["id"],
+            ["text", "line_break", "image", "footnote_ref", "citation_ref", "ref"]),
+        "def_desc": kc([], ["id"]),
+        "table": kc(["title"], ["id", "headerRows", "number"]),
+        "row": kc([], ["id"]),
+        "cell": kcInner(["align"], ["id", "colspan", "rowspan"], ["text"]),
+        "quote": kc([], ["id"]),
+        "admonition": kc(["lang", "title"], ["id"]),
+        "thematic_break": kc([], ["id"]),
+        "page_break": kc([], ["id"]),
+        "line_block": kc([], ["id"]),
+        "line": kc([], ["id"]),
+        "footnote": kc([], ["id", "label", "backref"]),
+        "citation": kc([], ["id", "label", "backref"]),
+        "figure": pdfUnwrapped(["id", "number"], []),
+        "caption": kcInner([], ["id"], PDF_LINKED),
+        "legend": kc([], ["id"]),
+        "topic": kc(["title"], ["id"]),
+        "rubric": kcInner([], ["id"], PDF_LINKED),
+        "container": pdfUnwrapped(["id"], []),
+        "text": kc(["text"], ["id"]),
+        "codespan": kc(["text"], ["id"]),
+        "strong": kcInner([], ["id"], PDF_LINKED),
+        "emphasis": kcInner([], ["id"], PDF_LINKED),
+        "strikethrough": pdfUnwrapped(["id"], PDF_LINKED),
+        "highlight": pdfUnwrapped(["id"], PDF_LINKED),
+        "subscript": pdfUnwrapped(["id"], PDF_LINKED),
+        "superscript": pdfUnwrapped(["id"], PDF_LINKED),
+        "link": KindCaps{
+            fields: ["url"],
+            attrs: ["id"],
+            attrPattern: "",
+            inner: ["text"],
+            unwrapped: true
+        },
+        "image": kc(["text", "url"], ["id"]),
+        "line_break": kc([], ["id"]),
+        "html_inline": KindCaps{
+            fields: ["text"],
+            attrs: ["id"],
+            attrPattern: "",
+            inner: [],
+            unwrapped: true
+        },
+        "footnote_ref": kc(["text", "url"], ["id"]),
+        "citation_ref": kc(["text", "url"], ["id"]),
+        "span": pdfUnwrapped(["id"], PDF_LINKED),
+        "cite": kcInner([], ["id"], PDF_LINKED),
+        "abbr": pdfUnwrapped(["id"], PDF_LINKED),
+        "math": kc(["text"], ["id"]),
+        "toc": kc(["title"], ["id", "depth"]),
+        "math_inline": kc(["text"], ["id"]),
+        "underline": pdfUnwrapped(["id"], PDF_LINKED),
+        "ref": kcInner(["url"], ["id"], ["text"])
     }
 };
 

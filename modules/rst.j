@@ -2400,9 +2400,11 @@ func rwKc(fields as list of string, attrs as list of string) as doctree.KindCaps
  * its `id` and `title` class as `parse` gives them, a code block its
  * language (or the `literal-block` class of a `::` block), a list its
  * `start` and `enumtype`, a table its `headerRows`, the directives their
- * classes. There is no strikethrough, highlight, underline, line break, raw
- * inline HTML, cross-reference, page break, task item, cell span or
- * alignment, link title or language.
+ * classes, a contents list its title and `depth` (`.. contents::`). There is
+ * no strikethrough, highlight, underline, line break, raw inline HTML,
+ * cross-reference, page break, task item, cell span or alignment, link title
+ * or language, and no `number` (`doctree.number`) on a heading, figure or
+ * table.
  */
 export def const WRITE_CAPS as doctree.Caps init doctree.Caps{
     name: "rst",

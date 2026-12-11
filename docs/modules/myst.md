@@ -142,6 +142,7 @@ lacks. `$`, a `%` or `+++` opening a line and a colon fence are escaped.
 | maths | `{math}` role and directive |
 | subscript, superscript, abbreviation, `kbd` code, `guilabel` / `menuselection` span, `ref` | `{sub}`, `{sup}`, `{abbr}`, `{kbd}`, `{guilabel}`, `{menuselection}`, `{ref}` |
 | metadata | YAML front matter |
+| a heading's [`number`](doctree.md#numbering) | in its attribute list, as Markdown writes it; a figure's or table's is a loss |
 
 Refused besides what `WRITE_CAPS` lacks: text ending in `{name}` before a code
 span, and `(label)=` opening a paragraph (the reader takes both as markup

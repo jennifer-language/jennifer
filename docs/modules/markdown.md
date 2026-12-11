@@ -365,7 +365,7 @@ io.printf("%s", markdown.write(rst.parse("Some *text* and ``code``.\n\nA section
 | Construct | Written as |
 | --------- | ---------- |
 | text | escaped: `\` before each character inline markup could take, an entity for a line end, for white space at a line's ends and for a first character that would open a block |
-| heading | ATX `#` (or setext), its attributes as `{key="value"}` |
+| heading | ATX `#` (or setext), its attributes as `{key="value"}`, a [`number`](doctree.md#numbering) among them |
 | code block | a backtick fence longer than any inside (tilde when the info holds a backtick), its `info` |
 | maths | `$...$` (`$$...$$` when the TeX starts or ends with a space), a `$$` block; read back with `ParseOptions.math` |
 | metadata | YAML front matter; read back with `ParseOptions.frontMatter` |
@@ -381,7 +381,8 @@ column differ in alignment, a cell holding blocks, a loose list item holding
 bare inline content, a definition holding exactly one paragraph, a link in a
 link, an attribute value holding `"`, `{`, `}` or `$`, a tab indenting a line
 of a code block, maths or raw HTML (the reader expands it), and a
-front-matter `extra` key the reader gives a meaning of its own.
+front-matter `extra` key the reader gives a meaning of its own. A contents
+list (`toc`) and a table's `number` are losses.
 
 ## Not supported
 

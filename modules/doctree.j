@@ -45,6 +45,10 @@ use meta;
 include "./doctree_caps.inc.j";
 include "./doctree_html.inc.j";
 include "./doctree_text.inc.j";
+include "./doctree_number.inc.j";
+include "./doctree_links.inc.j";
+include "./doctree_pdf_links.inc.j";
+include "./doctree_pdf_tags.inc.j";
 
 /**
  * One element of a document tree. Its `kind` is a block - `"document"`,
@@ -1391,11 +1395,13 @@ export func fromJson(doc as json.Value) as Node {
 
 # --- generated content: contents lists and cross-references (M31.25) -
 
-# One heading a `toc` lists: its level, its `id` ("" for none), its text.
+# One heading a `toc` lists: its level, its `id` ("" for none), its text,
+# its number ("" for none).
 def struct TocEntry {
     level as int,
     id as string,
-    title as string
+    title as string,
+    number as string
 };
 
 # What `toc` and `ref` nodes need from the whole tree, gathered in one walk:
@@ -1440,8 +1446,13 @@ func lineText(n as Node) as string {
     return strings.trim(regex.replace('\s+', textOf($n), " "));
 }
 
-# targetText is the text a `ref` to `n` shows when it has no children.
+# targetText is the text a `ref` to `n` shows when it has no children: a
+# numbered target's label (refLabel), else its title.
 func targetText(n as Node) as string {
+    def label as string init refLabel($n);
+    if ($label != "") {
+        return $label;
+    }
     match ($n.kind) {
         when "heading" { return lineText($n); }
         when "table" { return $n.title; }
@@ -1474,7 +1485,12 @@ func indexInto(gi as GenIndex, n as Node) as GenIndex {
         if (maps.has($n.attrs, "id")) {
             $id = $n.attrs["id"];
         }
-        $gi.headings[] = TocEntry{level: $n.level, id: $id, title: lineText($n)};
+        $gi.headings[] = TocEntry{
+            level: $n.level,
+            id: $id,
+            title: lineText($n),
+            number: numberOf($n)
+        };
     }
     if (maps.has($n.attrs, "id") and not maps.has($gi.targets, $n.attrs["id"])) {
         $gi.targets[$n.attrs["id"]] = targetText($n);
@@ -1486,15 +1502,17 @@ func indexInto(gi as GenIndex, n as Node) as GenIndex {
 }
 
 # tocLabel is one entry of a contents list: a link to the heading when
-# `links` is set and the heading has an id, else its text.
-func tocLabel(e as TocEntry, links as bool) as Node {
+# `links` is set and the heading has an id, else its text; its number in
+# front (numberedInline).
+func tocLabel(e as TocEntry, links as bool) as list of Node {
+    def shown as list of Node init numberedInline($e.number, [textNode($e.title)]);
     if (not $links or $e.id == "") {
-        return textNode($e.title);
+        return $shown;
     }
     def l as Node init nodeOf("link");
     $l.url = "#" + $e.id;
-    $l.children = [textNode($e.title)];
-    return $l;
+    $l.children = $shown;
+    return [$l];
 }
 
 # tocItems builds the items for the entries from `at` on that are deeper than
@@ -1505,7 +1523,7 @@ func tocItems(entries as list of TocEntry, at as int, parent as int, links as bo
     while ($out.next < len($entries) and $entries[$out.next].level > $parent) {
         def e as TocEntry init $entries[$out.next];
         def item as Node init nodeOf("item");
-        $item.children = [tocLabel($e, $links)];
+        $item.children = tocLabel($e, $links);
         $out.next = $out.next + 1;
         if ($out.next < len($entries) and $entries[$out.next].level > $e.level) {
             def sub as TocBuilt init tocItems($entries, $out.next, $e.level, $links);
@@ -2436,10 +2454,18 @@ func tableNodeToHtml(n as Node, allowRaw as bool) {
         $r = $r + 1;
     }
     def parts as list of html.Node init [];
-    # A table's `title` (an rST list-table / csv-table title) is its caption.
-    if ($n.title != "") {
-        def capText as list of html.Node init [html.text($n.title)];
-        $parts[] = html.element("caption", [], $capText);
+    # A table's `title` (an rST list-table / csv-table title) is its caption,
+    # after its number's label.
+    def capLabel as string init captionLabel($n, $n.title != "");
+    if ($n.title != "" or $capLabel != "") {
+        def capNodes as list of Node init [];
+        if ($n.title != "") {
+            $capNodes = [textNode($n.title)];
+        }
+        $parts[] = html.element(
+            "caption",
+            [],
+            inlineNodesToHtml(numberedInline($capLabel, $capNodes), false));
     }
     # A table declared without a header (`headerRows` "0") has no <thead>.
     if ($headRows > 0) {
@@ -2504,13 +2530,19 @@ func noteToHtml(n as Node, allowRaw as bool) {
 func figureToHtml(n as Node, allowRaw as bool) {
     def kids as list of html.Node init [];
     def capKids as list of html.Node init [];
+    # The number's label opens the first caption, or is one of its own.
+    def label as string init captionLabel($n, hasCaption($n));
+    if ($label != "" and not hasCaption($n)) {
+        $capKids[] = html.element("p", [], inlineNodesToHtml(numberSpan($label, false), false));
+    }
     for (def c in $n.children) {
         match ($c.kind) {
             when "caption" {
                 $capKids[] = html.element(
                     "p",
                     withNodeAttrs([], $c),
-                    inlineNodesToHtml($c.children, $allowRaw));
+                    inlineNodesToHtml(numberedInline($label, $c.children), $allowRaw));
+                $label = "";
             }
             when "legend" {
                 def legAttrs as list of html.Attr init [html.attr("class", "legend")];
@@ -2539,7 +2571,10 @@ func nodeToHtml(n as Node, allowRaw as bool) {
     match ($n.kind) {
         when "heading" {
             def tag as string init "h{$n.level}";
-            return html.element($tag, mdAttrsToHtml($n), inlineNodesToHtml($n.children, $allowRaw));
+            return html.element(
+                $tag,
+                mdAttrsToHtml($n),
+                inlineNodesToHtml(numberedInline(numberOf($n), $n.children), $allowRaw));
         }
         when "paragraph" {
             return html.element(
@@ -2783,10 +2818,11 @@ func tableNodeToAnsi(n as Node) {
     # Spanning cells are laid out on a plain grid first: the terminal draws
     # fixed columns, so a span keeps its text in its first slot. The table is
     # passed on (borrowed), not copied into a local.
+    def title as string init numberedText(captionLabel($n, $n.title != ""), $n.title);
     if (hasSpans($n)) {
-        return gridToAnsi(gridTable($n), $n.title);
+        return gridToAnsi(gridTable($n), $title);
     }
-    return gridToAnsi($n, $n.title);
+    return gridToAnsi($n, $title);
 }
 
 # gridToAnsi draws a span-free table as text rows under a bold title.
@@ -2936,11 +2972,19 @@ func figurePartToAnsi(c as Node) {
 # line, indented two columns per level under `pad`.
 func tocLinesAnsi(lines as list of string, entries as Node, pad as string) as list of string {
     for (def item in $entries.children) {
+        # An entry's inline nodes (a number, its title) share its line.
+        def label as list of Node init [];
+        for (def c in $item.children) {
+            if ($c.kind != "list") {
+                $label[] = $c;
+            }
+        }
+        if (len($label) > 0) {
+            $lines[] = $pad + inlineChildrenToAnsi($label);
+        }
         for (def c in $item.children) {
             if ($c.kind == "list") {
                 $lines = tocLinesAnsi($lines, $c, $pad + "  ");
-            } else {
-                $lines[] = $pad + inlineNodeToAnsi($c);
             }
         }
     }
@@ -2951,7 +2995,9 @@ func tocLinesAnsi(lines as list of string, entries as Node, pad as string) as li
 func nodeToAnsi(n as Node) {
     match ($n.kind) {
         when "table" { return tableNodeToAnsi($n); }
-        when "heading" { return ansi.bold(inlineChildrenToAnsi($n.children)); }
+        when "heading" {
+            return ansi.bold(inlineChildrenToAnsi(numberedInline(numberOf($n), $n.children)));
+        }
         when "code", "math" { return ansi.dim(indentLines($n.text, "    ")); }
         when "toc" {
             # Its list was built by resolveGenerated, of plain text.
@@ -3011,9 +3057,19 @@ func nodeToAnsi(n as Node) {
             return ansi.dim($label) + $body[len($label)..];
         }
         when "figure" {
+            # The number's label opens the first caption, or is a line of its
+            # own after the figure.
             def parts as list of string init [];
+            def label as string init captionLabel($n, hasCaption($n));
             for (def c in $n.children) {
+                if ($c.kind == "caption" and $label != "") {
+                    $c.children = numberedInline($label, $c.children);
+                    $label = "";
+                }
                 $parts[] = figurePartToAnsi($c);
+            }
+            if ($label != "") {
+                $parts[] = ansi.italic($label);
             }
             return strings.join($parts, "\n");
         }
@@ -3534,6 +3590,9 @@ export func headingStyle(background as Fill) as HeadingStyle {
  * @field onLoss {string} what to do with what the PDF layout cannot write
  *   (`PDF_CAPS`): "drop" (or "", the default) leaves it out, "refuse" throws
  *   before laying anything out
+ * @field tagged {bool} write tagged PDF claiming PDF/UA-1: a structure tree
+ *   of the document, alt text, the language (default false)
+ * @field pdfa {string} claim PDF/A: "2b", or "" (the default) for none
  */
 export def struct PdfOptions {
     pageWidth as int,
@@ -3573,7 +3632,9 @@ export def struct PdfOptions {
     italicFallbacks as list of pdf.LoadedFont,
     monoFallbacks as list of pdf.LoadedFont,
     headingFallbacks as list of pdf.LoadedFont,
-    onLoss as string
+    onLoss as string,
+    tagged as bool,
+    pdfa as string
 };
 
 /**
@@ -3635,7 +3696,9 @@ export func pdfDefaults() as PdfOptions {
         italicFallbacks: $noFaces,
         monoFallbacks: $noFaces,
         headingFallbacks: $noFaces,
-        onLoss: "drop"
+        onLoss: "drop",
+        tagged: false,
+        pdfa: ""
     };
 }
 
@@ -3664,15 +3727,20 @@ export def struct MissingGlyph {
 };
 
 /**
- * What `layoutPdf` returns: the laid-out document and the characters it could
- * not draw.
+ * What `layoutPdf` returns: the laid-out document, the characters it could
+ * not draw and the internal links that lead nowhere.
  * @field doc {pdf.Document} the laid-out document, not yet serialised
  * @field missing {list of MissingGlyph} every character drawn as the
  *   `unencodable` substitute, in layout order (empty when nothing was lost)
+ * @field unresolved {list of LinkIssue} every `#id` link, `ref`, note
+ *   reference or note back link whose id is on no node the layout placed,
+ *   as `checkLinks` reports it (`what` `"missing"`), in document order; its
+ *   text is laid out as plain text
  */
 export def struct PdfResult {
     doc as pdf.Document,
-    missing as list of MissingGlyph
+    missing as list of MissingGlyph,
+    unresolved as list of LinkIssue
 };
 
 # --- fonts: standard-14 names and embedded faces -------------------
@@ -4405,7 +4473,9 @@ func usedFaces(faces as list of pdf.LoadedFont, pages as list of pdf.Page) {
 # word before it, and a line never breaks between them. `tight` marks a piece of a
 # CJK run in an embedded face: no space before it, but a line may break there.
 # `role` is the word's font role and `lost` the source word when some of its
-# characters cannot be drawn (for the report), else "".
+# characters cannot be drawn (for the report), else "". A word of a link
+# carries the link's number (`link`, 0 for none) and its `uri` or `dest`;
+# `anchors` are the ids that land at the word's line.
 def struct IWord {
     text as string,
     font as string,
@@ -4414,7 +4484,11 @@ def struct IWord {
     tight as bool,
     role as string,
     lost as string,
-    carried as list of LostRun
+    carried as list of LostRun,
+    uri as string,
+    dest as string,
+    link as int,
+    anchors as list of string
 };
 
 # Source words dropped whole in one font and role, reported with a word drawn
@@ -4433,7 +4507,12 @@ def struct LostRun {
 # whole growing `pdf.Document` at every render-function boundary. `pageNo` is
 # the count of finished pages (the 0-based index of the page being built, what
 # a bookmark points at); `bks` collects any bookmarks the subtree produced and
-# `missing` any characters it could not draw. `kit` holds the fonts.
+# `missing` any characters it could not draw. `kit` holds the fonts. `anchors`
+# are the ids waiting for the next line placed, `dests` the destinations they
+# became. A tagged layout (`opts.tagged`) adds the structure elements and
+# children of the block being laid out (`elems`, `kids`; `elemBase` is the
+# index of the first), the open elements (`stack`, their tags in `tagStack`),
+# the next MCID on the page and whether marked content is begun (`marked`).
 def struct Layout {
     page as pdf.Page,
     y as int,
@@ -4448,7 +4527,16 @@ def struct Layout {
     # light copy keeps the per-block Layout deep-copy off the image bytes.
     placements as map of string to pdf.Image,
     kit as FontKit,
-    missing as list of MissingGlyph
+    missing as list of MissingGlyph,
+    anchors as list of string,
+    dests as list of pdf.NamedDest,
+    elems as list of pdf.StructElem,
+    kids as list of pdf.StructKid,
+    elemBase as int,
+    stack as list of int,
+    tagStack as list of string,
+    mcid as int,
+    marked as bool
 };
 
 # roundPt rounds a measured (float) width to whole points for integer placement.
@@ -4579,7 +4667,16 @@ func newLayout(opts as PdfOptions) {
         bks: [],
         placements: {},
         kit: plainKit($opts),
-        missing: []
+        missing: [],
+        anchors: [],
+        dests: [],
+        elems: [],
+        kids: [],
+        elemBase: 0,
+        stack: [],
+        tagStack: [],
+        mcid: 0,
+        marked: false
     };
 }
 
@@ -4612,6 +4709,8 @@ func drawOn(state as Layout, ops as list of pdf.DrawOp) {
 # to fold into the document) and starts a fresh one, preserving the current
 # indent (x / width) so a block split across a page break keeps its column.
 func flushPage(state as Layout) {
+    $state = markEnd($state);
+    $state.mcid = 0;
     $state.done[] = $state.page;
     $state.page = pdf.page($state.opts.pageWidth, $state.opts.pageHeight);
     $state.y = $state.opts.pageHeight - $state.opts.margin;
@@ -4678,9 +4777,15 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
     # reported with the next word drawn, else the last one, each run under
     # the font and role it was dropped in.
     def pending as list of LostRun init [];
-    for (def n in $nodes) {
+    # Ids of runs that drew no word, for the next word drawn.
+    def anchors as list of string init [];
+    def split as IRuns init inlineRuns($nodes, $forceRole, IRuns{runs: [], seq: 0, anchors: []});
+    for (def ir in $split.runs) {
+        for (def a in $ir.anchors) {
+            $anchors[] = $a;
+        }
         # A hard line break is a sentinel word packLines turns into a line end.
-        if (typeOf($n) == "line_break") {
+        if ($ir.brk) {
             $out[] = IWord{
                 text: "\n",
                 font: $bodyKey,
@@ -4689,17 +4794,18 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
                 tight: false,
                 role: "body",
                 lost: "",
-                carried: []
+                carried: [],
+                uri: "",
+                dest: "",
+                link: 0,
+                anchors: []
             };
             $joined = false;
             continue;
         }
-        def role as string init roleForInline($n);
-        if ($forceRole != "") {
-            $role = $forceRole;
-        }
+        def role as string init $ir.role;
         def f as string init fontKey($kit, $role);
-        def raw as string init inlineText($n);
+        def raw as string init $ir.text;
         def t as string init drawable($kit, $f, $raw);
         def parts as list of string init strings.split($t, " ");
         # The source words, named in the report for a word that lost a
@@ -4746,10 +4852,15 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
                     tight: $q > 0,
                     role: $role,
                     lost: $lost,
-                    carried: $carried
+                    carried: $carried,
+                    uri: $ir.uri,
+                    dest: $ir.dest,
+                    link: $ir.link,
+                    anchors: $anchors
                 };
                 $lost = "";
                 $carried = [];
+                $anchors = [];
             }
         }
         if (len($t) > 0) {
@@ -4780,7 +4891,42 @@ func inlineWordsAs(nodes as list of Node, kit as FontKit, forceRole as string) {
                 tight: false,
                 role: $pending[0].role,
                 lost: $pending[0].text,
-                carried: $pending[1..]
+                carried: $pending[1..],
+                uri: "",
+                dest: "",
+                link: 0,
+                anchors: []
+            };
+        }
+    }
+    # Ids no word was drawn after land with the last word, or with an empty
+    # one when the content draws nothing.
+    for (def a in $split.anchors) {
+        $anchors[] = $a;
+    }
+    if (len($anchors) > 0) {
+        def last as int init len($out) - 1;
+        while ($last >= 0 and $out[$last].text == "\n") {
+            $last = $last - 1;
+        }
+        if ($last >= 0) {
+            for (def a in $anchors) {
+                $out[$last].anchors[] = $a;
+            }
+        } else {
+            $out[] = IWord{
+                text: "",
+                font: $bodyKey,
+                width: 0.0,
+                glue: false,
+                tight: false,
+                role: "body",
+                lost: "",
+                carried: [],
+                uri: "",
+                dest: "",
+                link: 0,
+                anchors: $anchors
             };
         }
     }
@@ -4868,6 +5014,7 @@ func measureWords(words as list of IWord, size as int, maxWidth as int, kit as F
                 $p.tight = true;
                 $p.lost = "";
                 $p.carried = [];
+                $p.anchors = [];
             }
             $first = false;
             $out[] = $p;
@@ -4938,26 +5085,79 @@ def struct Packed {
 };
 
 # placeInlineLines draws already-packed styled lines at the current pen, advancing y
-# and paginating per line. The words of a page go to `pdf` in one batch.
+# and paginating per line. The words of a page go to `pdf` in one batch. A link
+# gets one annotation per line it is on, over its words there; the ids queued
+# and those of the line's words land at the line.
 func placeInlineLines(state as Layout, lines as Packed, size as int) {
     def lh as int init lineH($size);
     def sp as int init roundPt(measureK($state.kit, fontKey($state.kit, "body"), $size, " "));
     def ops as list of pdf.DrawOp init [];
+    # Tagged: the link whose Link element is open (0: none) and the element.
+    def tagged as bool init $state.opts.tagged;
+    def openLink as int init 0;
+    def linkElem as int init -1;
     for (def line in $lines.lines) {
         if (needsBreak($state, $lh)) {
             $state = drawOn($state, $ops);
             $ops = [];
             $state = flushPage($state);
         }
+        if (len($state.anchors) > 0) {
+            $state = landAnchors($state);
+        }
         def baseline as int init $state.y - $size;
         def cx as int init $state.x;
         def first as bool init true;
+        # The link being drawn (0: none), where its piece on this line starts
+        # and ends, and one of its words.
+        def cur as int init 0;
+        def x0 as int init 0;
+        def x1 as int init 0;
+        def lw as IWord;
         for (def w in $line) {
             if (not $first and not $w.glue and not $w.tight) {
                 $cx = $cx + $sp;
             }
             $first = false;
+            if ($w.link != $cur) {
+                if ($cur != 0 and $tagged) {
+                    $state = drawOn($state, $ops);
+                    $ops = [];
+                    def kid as pdf.StructKid init annotKid($state, $linkElem);
+                    $state = drawOn($state, [linkOp($lw, $x0, $x1, $baseline, $size)]);
+                    $state.kids[] = $kid;
+                } elseif ($cur != 0) {
+                    $ops[] = linkOp($lw, $x0, $x1, $baseline, $size);
+                }
+                $cur = $w.link;
+                $x0 = $cx;
+                $lw = $w;
+            }
+            # Tagged: a link's words are the content of its Link element.
+            if ($tagged and $w.link != $openLink) {
+                $state = drawOn($state, $ops);
+                $ops = [];
+                if ($openLink != 0) {
+                    $state = tagClose($state);
+                }
+                $openLink = $w.link;
+                if ($openLink != 0) {
+                    $linkElem = nextElem($state);
+                    $state = tagOpen($state, "Link");
+                }
+            }
             if ($w.text != "") {
+                if ($tagged) {
+                    $state = markBegin($state);
+                }
+                if ($openLink != 0) {
+                    # The alt text is the source's, characters the font lacks too.
+                    def said as string init $w.text;
+                    if ($w.lost != "") {
+                        $said = $w.lost;
+                    }
+                    $state = addAlt($state, $linkElem, $said, $w.glue or $w.tight);
+                }
                 $ops = addTextOps($ops, $state.kit, $w.font, $cx, $baseline, $size, $w.text);
             }
             for (def run in $w.carried) {
@@ -4966,11 +5166,27 @@ func placeInlineLines(state as Layout, lines as Packed, size as int) {
             if ($w.lost != "") {
                 $state = noteLost($state, $w.font, $w.role, $w.lost, $baseline);
             }
+            for (def a in $w.anchors) {
+                $state.dests[] = pdf.NamedDest{name: $a, page: $state.pageNo, y: $state.y};
+            }
             $cx = $cx + roundPt($w.width);
+            $x1 = $cx;
+        }
+        if ($cur != 0 and $tagged) {
+            $state = drawOn($state, $ops);
+            $ops = [];
+            def kid as pdf.StructKid init annotKid($state, $linkElem);
+            $state = drawOn($state, [linkOp($lw, $x0, $x1, $baseline, $size)]);
+            $state.kids[] = $kid;
+        } elseif ($cur != 0) {
+            $ops[] = linkOp($lw, $x0, $x1, $baseline, $size);
         }
         $state.y = $state.y - $lh;
     }
     $state = drawOn($state, $ops);
+    if ($openLink != 0) {
+        $state = tagClose($state);
+    }
     return $state;
 }
 
@@ -4993,6 +5209,8 @@ func placePlainLines(
             $ops = [];
             $state = flushPage($state);
         }
+        $state = landAnchors($state);
+        $state = markBegin($state);
         def baseline as int init $state.y - $size;
         def x as int init $state.x + $xOffset;
         $ops = addTextOps($ops, $state.kit, $font, $x, $baseline, $size, $lines[$i]);
@@ -5024,7 +5242,8 @@ func renderHeading(state as Layout, node as Node) {
         $state = flushPage($state);
     }
     def size as int init headingSize($lvl, $state.opts);
-    def raw as string init text($node);
+    # A number `number` set is printed in front of the text, as HTML does.
+    def raw as string init numberedText(numberOf($node), text($node));
     def font as string init fontKey($state.kit, "heading");
     def htext as string init drawable($state.kit, $font, $raw);
     def lines as list of string init wrapK($state.kit, $font, $size, $htext, $state.width);
@@ -5032,6 +5251,12 @@ func renderHeading(state as Layout, node as Node) {
     if (needsBreak($state, $blockH)) {
         $state = flushPage($state);
     }
+    # The heading's ids (renderBlock queued its own) and those of the inline
+    # nodes it draws as text land at its first line.
+    for (def c in children($node)) {
+        $state = pendTree($state, $c);
+    }
+    $state = landAnchors($state);
     # Record a bookmark for this heading when its level is within the option's
     # bookmark depth. The page it lands on is the one being built (`pageNo`, its
     # 0-based index once added), and `y` is already in PDF coordinates.
@@ -5047,8 +5272,10 @@ func renderHeading(state as Layout, node as Node) {
     }
     # Optional shaded background bar behind the heading (drawn before the text; the
     # colour is reset to black so the text and later content stay black).
+    $state = tagOpen($state, "H{$lvl}");
     def bg as Fill init headingBg($state.opts, $lvl);
     if ($bg.on) {
+        $state = artifactBegin($state);
         $state.page = fillRect(
             $state.page,
             $state.x - 3,
@@ -5056,6 +5283,7 @@ func renderHeading(state as Layout, node as Node) {
             $state.width + 6,
             $blockH + 2,
             $bg);
+        $state = artifactEnd($state);
     }
     # The heading names any character it could not draw at its first line.
     def lost as list of string init [];
@@ -5063,6 +5291,7 @@ func renderHeading(state as Layout, node as Node) {
         $lost[] = $raw;
     }
     $state = placePlainLines($state, $lines, $font, $size, 0, "heading", $lost);
+    $state = tagClose($state);
     return $state;
 }
 
@@ -5070,7 +5299,9 @@ func renderParagraph(state as Layout, node as Node) {
     def size as int init $state.opts.bodySize;
     def words as list of IWord init inlineWords(children($node), $state.kit);
     def lines as Packed init Packed{lines: packLines($words, $size, $state.width, $state.kit)};
+    $state = tagOpen($state, "P");
     $state = placeInlineLines($state, $lines, $size);
+    $state = tagClose($state);
     return $state;
 }
 
@@ -5080,15 +5311,20 @@ func renderDefList(state as Layout, node as Node) {
     def indent as int init 18;
     for (def c in children($node)) {
         def size as int init $state.opts.bodySize;
+        $state = pendIds($state, $c);
         if (typeOf($c) == "def_term") {
             def words as list of IWord init inlineWordsAs(children($c), $state.kit, "bold");
             def lines as Packed init Packed{
                 lines: packLines($words, $size, $state.width, $state.kit)
             };
+            $state = tagOpen($state, "P");
             $state = placeInlineLines($state, $lines, $size);
+            $state = tagClose($state);
         } elseif (hasBlockChild($c)) {
             # A description holding blocks lays them out in the indented column.
+            $state = tagOpen($state, "Div");
             $state = renderBlocksIn($state, children($c), $indent, 0);
+            $state = tagClose($state);
         } else {
             def savedX as int init $state.x;
             def savedW as int init $state.width;
@@ -5099,7 +5335,9 @@ func renderDefList(state as Layout, node as Node) {
             def lines as Packed init Packed{
                 lines: packLines($words, $size, $state.width, $state.kit)
             };
+            $state = tagOpen($state, "P");
             $state = placeInlineLines($state, $lines, $size);
+            $state = tagClose($state);
             $state.x = $savedX;
             $state.width = $savedW;
         }
@@ -5141,6 +5379,8 @@ func renderCode(state as Layout, node as Node) {
         if (needsBreak($state, $blockH)) {
             $state = flushPage($state);
         }
+        $state = landAnchors($state);
+        $state = artifactBegin($state);
         def top as int init $state.y + 4;
         if ($fill.on) {
             $state.page = fillRect(
@@ -5160,8 +5400,19 @@ func renderCode(state as Layout, node as Node) {
                 $blockH,
                 $border);
         }
+        $state = artifactEnd($state);
+    }
+    # Tagged: a code block is Code, a maths block a Formula whose alt text is
+    # its TeX source.
+    if ($node.kind == "math") {
+        def f as pdf.StructElem init tagElem("Formula");
+        $f.alt = text($node);
+        $state = tagOpenElem($state, $f);
+    } else {
+        $state = tagOpen($state, "Code");
     }
     $state = placePlainLines($state, $lines, $mono, $size, 6, "mono", $lost);
+    $state = tagClose($state);
     return $state;
 }
 
@@ -5170,9 +5421,15 @@ func renderList(state as Layout, node as Node, depth as int) {
     def markerW as int init 18;
     def idx as int init smallIntAttr($node, "start", 1);
     def et as string init listEnumType($node);
+    # Tagged: L, each item an LI of its marker (Lbl) and its content (LBody).
+    def l as pdf.StructElem init tagElem("L");
+    $l.attrs = {"ListNumbering": listNumbering($node)};
+    $state = tagOpenElem($state, $l);
     for (def item in children($node)) {
         def marker as string init "-";
         def mw as int init $markerW;
+        $state = pendIds($state, $item);
+        $state = tagOpen($state, "LI");
         if ($ordered) {
             $marker = enumMarker($et, $idx) + ".";
             # A marker wider than the column ("100.", "xxxviii.") widens it so it
@@ -5201,8 +5458,13 @@ func renderList(state as Layout, node as Node, depth as int) {
             if (needsBreak($state, lineH($state.opts.bodySize))) {
                 $state = flushPage($state);
             }
+            $state = tagOpen($state, "Lbl");
             $state = drawMarker($state, $marker);
+            $state = tagClose($state);
+            $state = tagOpen($state, "LBody");
             $state = renderBlocksIn($state, children($item), $mw, $depth);
+            $state = tagClose($state);
+            $state = tagClose($state);
             $idx = $idx + 1;
             continue;
         }
@@ -5220,7 +5482,10 @@ func renderList(state as Layout, node as Node, depth as int) {
         if (needsBreak($state, lineH($state.opts.bodySize))) {
             $state = flushPage($state);
         }
+        $state = tagOpen($state, "Lbl");
         $state = drawMarker($state, $marker);
+        $state = tagClose($state);
+        $state = tagOpen($state, "LBody");
         # Item text flows in a column indented past the marker, starting on that line.
         def savedX as int init $state.x;
         def savedW as int init $state.width;
@@ -5232,24 +5497,32 @@ func renderList(state as Layout, node as Node, depth as int) {
             lines: packLines($words, $state.opts.bodySize, $state.width, $state.kit)
         };
         if (len($lines.lines) == 0) {
+            $state = landAnchors($state);
             $state.y = $state.y - lineH($state.opts.bodySize);
         } else {
             def bodySize as int init $state.opts.bodySize;
+            $state = tagOpen($state, "P");
             $state = placeInlineLines($state, $lines, $bodySize);
+            $state = tagClose($state);
         }
         for (def nl in $nested) {
             $state = renderList($state, $nl, $depth + 1);
         }
+        $state = tagClose($state);
+        $state = tagClose($state);
         $state.x = $savedX;
         $state.width = $savedW;
         $idx = $idx + 1;
     }
+    $state = tagClose($state);
     return $state;
 }
 
 # drawMarker draws a list marker or a note label in the body font at the pen's
 # first baseline (the pen does not move: the item's text follows on that line).
 func drawMarker(state as Layout, marker as string) {
+    $state = landAnchors($state);
+    $state = markBegin($state);
     def body as string init fontKey($state.kit, "body");
     def size as int init $state.opts.bodySize;
     def baseline as int init $state.y - $size;
@@ -5468,6 +5741,12 @@ func renderGrid(state as Layout, t as Node, ncols as int) {
     def size as int init $state.opts.bodySize;
     def pad as int init $state.opts.tablePad;
     def lh as int init cellLineH($size);
+    # Tagged: the grid slots a spanning cell covers, which are no cell.
+    def tagged as bool init $state.opts.tagged;
+    def covered as map of string to bool init {};
+    if ($tagged) {
+        $covered = coveredSlots($t);
+    }
     def edges as list of int init columnEdges(
         $t.children,
         $ncols,
@@ -5503,19 +5782,31 @@ func renderGrid(state as Layout, t as Node, ncols as int) {
         if (needsBreak($state, $rowH)) {
             $state = flushPage($state);
         }
+        # The row's ids and those of its cells land at its top.
+        $state = pendTree($state, $row);
+        $state = landAnchors($state);
         def rowTop as int init $state.y;
         def rowBot as int init $state.y - $rowH;
         # Optional shaded background behind the header row (drawn first, then the cell
         # text and grid on top; colour reset to black).
+        $state = tagOpen($state, "TR");
         if ($r < $headRows and $state.opts.tableHeaderFill.on) {
             def hf as Fill init $state.opts.tableHeaderFill;
+            $state = artifactBegin($state);
             $state.page = fillRect($state.page, $state.x, $rowBot, $state.width, $rowH, $hf);
+            $state = artifactEnd($state);
         }
         # Cell text, aligned per the column's markdown alignment, then the grid,
-        # handed to `pdf` as one batch per row.
+        # handed to `pdf` as one batch per row (tagged: one per cell, each cell
+        # a TH or TD but a slot a span covers).
         def ops as list of pdf.DrawOp init [];
         def c as int init 0;
         while ($c < $ncols) {
+            def cov as bool init $tagged and maps.has($covered, "{$r} {$c}");
+            if ($tagged and not $cov) {
+                $state = tagOpenElem($state, cellElem($row, $c, $r < $headRows));
+                $state = markBegin($state);
+            }
             def align as string init "left";
             if ($c < len($row.children)) {
                 $align = attr($row.children[$c], "align");
@@ -5530,6 +5821,9 @@ func renderGrid(state as Layout, t as Node, ncols as int) {
             def colW as int init $edges[$c + 1] - $edges[$c];
             def ly as int init $rowTop - $pad - $size;
             for (def ln in $rc.lines[$c]) {
+                if ($cov) {
+                    break;
+                }
                 def lx as int init cellX(
                     $cellLeft,
                     $colW,
@@ -5541,6 +5835,11 @@ func renderGrid(state as Layout, t as Node, ncols as int) {
                     $ln);
                 $ops = addTextOps($ops, $state.kit, $font, $lx, $ly, $size, $ln);
                 $ly = $ly - $lh;
+            }
+            if ($tagged and not $cov) {
+                $state = drawOn($state, $ops);
+                $ops = [];
+                $state = tagClose($state);
             }
             $c = $c + 1;
         }
@@ -5561,7 +5860,10 @@ func renderGrid(state as Layout, t as Node, ncols as int) {
             $ops[] = pdf.DrawOp.Line{fromX: $vx, fromY: $rowTop, toX: $vx, toY: $rowBot};
             $vc = $vc + 1;
         }
+        $state = artifactBegin($state);
         $state = drawOn($state, $ops);
+        $state = artifactEnd($state);
+        $state = tagClose($state);
         $state.y = $rowBot;
         $r = $r + 1;
     }
@@ -5606,6 +5908,8 @@ func renderQuote(state as Layout, node as Node, depth as int) {
     def rule as Fill init $state.opts.quoteRule;
     def top as int init $state.y + 2;
     def startPage as int init $state.pageNo;
+    # Tagged: renderBlock opened the quote's element, which ended any marked
+    # content, so the background spliced in here sits outside all of it.
     def startLen as int init len($state.page.content);
     $state.x = $savedX + $indent;
     $state.width = $savedW - $indent;
@@ -5630,7 +5934,12 @@ func renderQuote(state as Layout, node as Node, depth as int) {
             $bg = fillRect($bg, $savedX, $top - $blockH, 3, $blockH, $rule);
         }
         def c as string init $state.page.content;
-        $state.page.content = $c[..$startLen] + $bg.content + $c[$startLen..];
+        def paint as string init $bg.content;
+        if ($state.opts.tagged) {
+            $paint = pdf.beginArtifact(pdf.page(1, 1)).content + $paint +
+                pdf.endTag(pdf.page(1, 1)).content;
+        }
+        $state.page.content = $c[..$startLen] + $paint + $c[$startLen..];
     }
     return $state;
 }
@@ -5659,7 +5968,9 @@ func renderRule(state as Layout) {
     if (needsBreak($state, $h)) {
         $state = flushPage($state);
     }
+    $state = landAnchors($state);
     def midY as int init $state.y - $h // 2;
+    $state = artifactBegin($state);
     $state.page = fillRect(
         $state.page,
         $state.x,
@@ -5667,6 +5978,7 @@ func renderRule(state as Layout) {
         $state.width,
         1,
         Fill{on: true, r: 128, g: 128, b: 128});
+    $state = artifactEnd($state);
     $state.y = $state.y - $h;
     return $state;
 }
@@ -5705,8 +6017,25 @@ func renderImage(state as Layout, node as Node) {
     if (needsBreak($state, $h)) {
         $state = flushPage($state);
     }
+    $state = pendIds($state, $node);
+    $state = landAnchors($state);
+    # Tagged: a Figure with the image's alt text, or an artifact when the image
+    # is decorative.
+    if (decorative($node)) {
+        $state = artifactBegin($state);
+    } else {
+        def fig as pdf.StructElem init tagElem("Figure");
+        $fig.alt = $node.text;
+        $state = tagOpenElem($state, $fig);
+        $state = markBegin($state);
+    }
     # drawImage places by the lower-left corner; $state.y is the current top.
     $state.page = pdf.drawImage($state.page, $img, $state.x, $state.y - $h, $w, $h);
+    if (decorative($node)) {
+        $state = artifactEnd($state);
+    } else {
+        $state = tagClose($state);
+    }
     $state.y = $state.y - $h;
     return $state;
 }
@@ -5758,20 +6087,26 @@ func wrapAll(ns as list of Node, kind as string) {
 func renderLineBlock(state as Layout, node as Node) {
     for (def c in children($node)) {
         if (typeOf($c) == "line_block") {
+            $state = pendIds($state, $c);
+            $state = tagOpen($state, "Div");
             def savedX as int init $state.x;
             def savedW as int init $state.width;
             $state.x = $savedX + 18;
             $state.width = $savedW - 18;
             checkColumn($state.width);
             $state = renderLineBlock($state, $c);
+            $state = tagClose($state);
             $state.x = $savedX;
             $state.width = $savedW;
         } elseif (len(children($c)) == 0) {
             if (needsBreak($state, lineH($state.opts.bodySize))) {
                 $state = flushPage($state);
             }
+            $state = pendIds($state, $c);
+            $state = landAnchors($state);
             $state.y = $state.y - lineH($state.opts.bodySize);
         } else {
+            $state = pendIds($state, $c);
             def para as Node init nodeOf("paragraph");
             $para.children = children($c);
             $state = renderParagraph($state, $para);
@@ -5781,44 +6116,84 @@ func renderLineBlock(state as Layout, node as Node) {
 }
 
 # renderNote draws a footnote or citation: its bracketed label hanging in the
-# margin of the first line, the note's content in the column past it.
+# margin of the first line, the note's content in the column past it. A note
+# with a `backref` makes its label a link back to that reference.
 func renderNote(state as Layout, node as Node, depth as int) {
     def raw as string init noteLabel($node);
     def body as string init fontKey($state.kit, "body");
     def size as int init $state.opts.bodySize;
-    def lw as int init roundPt(measureK(
+    def labelW as int init roundPt(measureK(
         $state.kit,
         $body,
         $size,
-        drawable($state.kit, $body, $raw))) + 6;
+        drawable($state.kit, $body, $raw)));
+    def lw as int init $labelW + 6;
     if ($lw < 24) {
         $lw = 24;
     }
     if (needsBreak($state, lineH($state.opts.bodySize))) {
         $state = flushPage($state);
     }
+    # Tagged: a Note (with an ID, as PDF/UA asks) whose label is its Lbl, a
+    # Link when it leads back.
+    def note as pdf.StructElem init tagElem("Note");
+    $note.id = "note" + convert.toString(nextElem($state));
+    $state = tagOpenElem($state, $note);
+    $state = tagOpen($state, "Lbl");
+    def back as string init attr($node, "backref");
+    def linkElem as int init nextElem($state);
+    if ($back != "") {
+        def le as pdf.StructElem init tagElem("Link");
+        $le.alt = $raw;
+        $state = tagOpenElem($state, $le);
+    }
     $state = drawMarker($state, $raw);
+    if ($back != "") {
+        def baseline as int init $state.y - $size;
+        def lbl as IWord;
+        $lbl.dest = $back;
+        def kid as pdf.StructKid init annotKid($state, $linkElem);
+        $state = drawOn($state, [linkOp($lbl, $state.x, $state.x + $labelW, $baseline, $size)]);
+        if ($state.opts.tagged) {
+            $state.kids[] = $kid;
+        }
+        $state = tagClose($state);
+    }
+    $state = tagClose($state);
     if (len(children($node)) == 0) {
         $state.y = $state.y - lineH($state.opts.bodySize);
+        $state = tagClose($state);
         return $state;
     }
     $state = renderBlocksIn($state, children($node), $lw, $depth);
+    $state = tagClose($state);
     return $state;
 }
 
 # renderFigure draws a figure: the picture (or its [alt] text), the caption in
-# italics, then the legend.
+# italics, then the legend. A figure's `number` opens its first caption
+# ("Figure 3: ..."), or is a caption line of its own after the figure.
 func renderFigure(state as Layout, node as Node, depth as int) {
+    def label as string init captionLabel($node, hasCaption($node));
     for (def c in children($node)) {
         match (typeOf($c)) {
             when "image" { $state = renderImage($state, $c); }
             when "caption" {
                 $state.y = $state.y - blockGap($state.opts) // 2;
-                $state = renderParagraph($state, wrapAll(children($c), "emphasis"));
+                $state = pendIds($state, $c);
+                $state = tagOpen($state, "Caption");
+                $state = renderParagraph(
+                    $state,
+                    wrapAll(numberedInline($label, children($c)), "emphasis"));
+                $state = tagClose($state);
+                $label = "";
             }
             when "legend" {
                 $state.y = $state.y - blockGap($state.opts) // 2;
+                $state = pendIds($state, $c);
+                $state = tagOpen($state, "Div");
                 $state = renderBlocksIn($state, children($c), 0, $depth);
+                $state = tagClose($state);
             }
             else {
                 if (isBlockKind(typeOf($c))) {
@@ -5831,10 +6206,32 @@ func renderFigure(state as Layout, node as Node, depth as int) {
             }
         }
     }
+    if ($label != "") {
+        $state.y = $state.y - blockGap($state.opts) // 2;
+        $state = tagOpen($state, "Caption");
+        $state = renderParagraph($state, wrapAll([textNode($label)], "emphasis"));
+        $state = tagClose($state);
+    }
     return $state;
 }
 
 func renderBlock(state as Layout, node as Node, depth as int) {
+    # The block's id lands with the first line it places.
+    $state = pendIds($state, $node);
+    # Tagged: the element of a block whose renderer opens none of its own.
+    def tag as string init blockTag($node.kind);
+    if ($tag != "" and $state.opts.tagged) {
+        $state = tagOpen($state, $tag);
+        $state = renderBlockKind($state, $node, $depth);
+        $state = tagClose($state);
+        return $state;
+    }
+    $state = renderBlockKind($state, $node, $depth);
+    return $state;
+}
+
+# renderBlockKind dispatches one block node and leaves a gap after it.
+func renderBlockKind(state as Layout, node as Node, depth as int) {
     match (typeOf($node)) {
         when "heading" { $state = renderHeading($state, $node); }
         when "paragraph" {
@@ -5853,8 +6250,8 @@ func renderBlock(state as Layout, node as Node, depth as int) {
         when "definition_list" { $state = renderDefList($state, $node); }
         when "code", "math" { $state = renderCode($state, $node); }
         when "toc" {
-            # Its list was built by resolveGenerated, of plain text: a PDF
-            # link needs M31.23's link annotations.
+            # Its list was built by resolveGenerated, of links to the
+            # headings' destinations.
             if ($node.title == "" and len(children($node)) == 0) {
                 return $state;
             }
@@ -5866,9 +6263,15 @@ func renderBlock(state as Layout, node as Node, depth as int) {
             }
         }
         when "table" {
-            # A table's `title` is a bold line above it.
-            if ($node.title != "") {
-                $state = renderParagraph($state, wrapAll([textNode($node.title)], "strong"));
+            # A table's `title` is a bold line above it, after its `number`
+            # ("Table 2: ...", or the label alone).
+            def title as string init numberedText(
+                captionLabel($node, $node.title != ""),
+                $node.title);
+            if ($title != "") {
+                $state = tagOpen($state, "Caption");
+                $state = renderParagraph($state, wrapAll([textNode($title)], "strong"));
+                $state = tagClose($state);
             }
             $state = renderTable($state, $node);
         }
@@ -5911,12 +6314,14 @@ func renderBlock(state as Layout, node as Node, depth as int) {
 
 # --- entry points ---------------------------------------------------
 
-# What layoutBlocks hands back: every page (the last one included), bookmark
-# and report entry of the layout.
+# What layoutBlocks hands back: every page (the last one included), bookmark,
+# report entry and destination of the layout.
 def struct LaidOut {
     pages as list of pdf.Page,
     bks as list of pdf.OutlineEntry,
-    missing as list of MissingGlyph
+    missing as list of MissingGlyph,
+    dests as list of pdf.NamedDest,
+    tags as TagTree
 };
 
 # layoutBlocks lays out the top-level blocks. Every finalised page, bookmark and
@@ -5927,7 +6332,7 @@ def struct LaidOut {
 # independent of when the page is attached.
 func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
     if (blocksHaveGenerated($blocks)) {
-        return layoutNodes($state, resolveGenerated($blocks, false));
+        return layoutNodes($state, resolveGenerated($blocks, true));
     }
     return layoutNodes($state, $blocks);
 }
@@ -5938,8 +6343,23 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
     def allPages as list of pdf.Page init [];
     def bks as list of pdf.OutlineEntry init [];
     def missing as list of MissingGlyph init [];
+    def dests as list of pdf.NamedDest init [];
+    def tags as TagTree init TagTree{elems: [], kids: []};
     for (def block in $blocks) {
         $state = renderBlock($state, $block, 0);
+        for (def d in $state.dests) {
+            $dests[] = $d;
+        }
+        $state.dests = [];
+        for (def e in $state.elems) {
+            $tags.elems[] = $e;
+        }
+        for (def k in $state.kids) {
+            $tags.kids[] = $k;
+        }
+        $state.elemBase = $state.elemBase + len($state.elems);
+        $state.elems = [];
+        $state.kids = [];
         for (def p in $state.done) {
             $allPages[] = $p;
         }
@@ -5953,8 +6373,20 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
         }
         $state.missing = [];
     }
+    # Ids after the last line placed land where the layout ended.
+    $state = landAnchors($state);
+    for (def d in $state.dests) {
+        $dests[] = $d;
+    }
+    $state = markEnd($state);
+    for (def e in $state.elems) {
+        $tags.elems[] = $e;
+    }
+    for (def k in $state.kids) {
+        $tags.kids[] = $k;
+    }
     $allPages[] = $state.page;
-    return LaidOut{pages: $allPages, bks: $bks, missing: $missing};
+    return LaidOut{pages: $allPages, bks: $bks, missing: $missing, dests: $dests, tags: $tags};
 }
 
 /**
@@ -5973,6 +6405,14 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
  * comes from the document's `meta` (the title, the authors and keywords
  * joined with ", ", the subtitle).
  *
+ * Links are clickable: a URL `html.safeUrl` passes is a URI annotation over
+ * every line of its text, a `#id` (a link, a `ref`, a note reference, a
+ * note's back link, a `toc` entry) a GoTo to the named destination every
+ * node with an `id` becomes; one whose id is on no node placed is plain text,
+ * listed in `unresolved`. With `tagged` the document is tagged PDF claiming
+ * PDF/UA-1 (a structure tree, marked content, alt text, the language); with
+ * `pdfa` "2b" it claims PDF/A-2b. Both embed every font.
+ *
  * Every crossing into `pdf` that carries the document happens once per render:
  * the bookmarks, the embedded faces a page drew from, the images and the pages
  * are each handed over as one list at the end.
@@ -5985,7 +6425,12 @@ func layoutNodes(state as Layout, blocks as list of Node) as LaidOut {
  *   under one resource name, a face without a name or named like a standard-14
  *   font, a heading whose level is not 1-6, a `toc` or `ref` as `render`
  *   refuses it, an `onLoss` other than "", "drop" or "refuse", a loss under
- *   "refuse" (the first, by its JSON Pointer)
+ *   "refuse" (the first, by its JSON Pointer), a `pdfa` other than "" or
+ *   "2b"; with `tagged`: an image without alt text that is not decorative, a
+ *   decorative one with alt text, a `decorative` other than "true" or
+ *   "false", a first heading not of level 1, a skipped heading level, no
+ *   title, no `meta.lang` (by their JSON Pointer); with `tagged` or `pdfa`:
+ *   text drawn in a standard-14 font
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000, nesting that leaves the text column under 72pt, a table too wide
  *   for the page, a table row taller than a page, a table whose grid needs
@@ -5995,6 +6440,7 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     checkPdfOptions($opts);
     checkRender($doc, 1, MAX_JSON_NODES);
     applyOnLoss("renderPdf", $opts.onLoss, $doc, PDF_CAPS);
+    checkTagged($doc, $opts);
     # A light placement lookup (each image with its byte fields stripped) is
     # threaded through the layout: `drawImage` needs only the resource name, and
     # copying image bytes on every per-block Layout copy would be O(blocks *
@@ -6042,6 +6488,8 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     if (len($setup.faces) > 0) {
         $state.kit = buildKit($slim, $setup, $doc);
     }
+    # Tagged: the structure tree's root.
+    $state = tagOpen($state, "Document");
     # A document lays out its children; any other root is laid out as the one
     # block it is, as `render` does.
     def out as LaidOut;
@@ -6050,7 +6498,12 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
     } else {
         $out = layoutBlocks($state, [$doc]);
     }
-    def allPages as list of pdf.Page init $out.pages;
+    # The first destination of each name is the target; a GoTo to a name
+    # that never landed is taken off its page and reported.
+    def ds as DestSet init uniqueDests($out.dests);
+    def pruned as Pruned init pruneLinks($out.pages, $ds.names);
+    def allPages as list of pdf.Page init $pruned.pages;
+    checkEmbedded($allPages, $opts);
     def bks as list of pdf.OutlineEntry init $out.bks;
     def missing as list of MissingGlyph init $out.missing;
     # The slim options: withMeta copies them, and buildDoc reads only the Info.
@@ -6068,7 +6521,16 @@ export func layoutPdf(doc as Node, opts as PdfOptions) as PdfResult {
         $outdoc = pdf.addImages($outdoc, $imgs);
     }
     $outdoc = pdf.addPages($outdoc, $allPages);
-    return PdfResult{doc: $outdoc, missing: $missing};
+    if (len($ds.dests) > 0) {
+        $outdoc = pdf.destinations($outdoc, $ds.dests);
+    }
+    if ($opts.tagged) {
+        def tags as TagTree init prunedTags($out.tags, $pruned.moved);
+        $outdoc = pdf.structure($outdoc, $tags.elems, $tags.kids);
+        $outdoc = pdf.setLang($outdoc, $doc.meta.lang);
+    }
+    $outdoc = pdf.conformance($outdoc, $opts.tagged, $opts.pdfa);
+    return PdfResult{doc: $outdoc, missing: $missing, unresolved: unresolvedLinks($doc, $ds.names)};
 }
 
 /**

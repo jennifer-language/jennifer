@@ -504,6 +504,11 @@ func fhBlock(tag as string, n as html.Node, ctx as FhCtx) as Node {
             $h.level = convert.toInt($tag[1..2]);
             $h.attrs = fhAttrs($n, [], []);
             $h.children = fhInlineKids($n, $ctx);
+            def num as FhNumbered init fhNumbered($h.children, "", false);
+            if ($num.number != "") {
+                $h.attrs["number"] = $num.number;
+                $h.children = $num.rest;
+            }
             return $h;
         }
         when "p" {
@@ -810,7 +815,17 @@ func fhTable(n as html.Node, ctx as FhCtx) as Node {
             $loose = [];
         }
         match ($tag) {
-            when "caption" { $t.title = fhPlain($c); }
+            when "caption" {
+                $t.title = fhPlain($c);
+                def num as FhNumbered init fhNumbered(fhInlineKids($c, $ctx), "Table ", false);
+                if ($num.number != "") {
+                    $t.attrs["number"] = $num.number;
+                    $t.title = "";
+                    for (def r in $num.rest) {
+                        $t.title = $t.title + $r.text;
+                    }
+                }
+            }
             when "thead" {
                 $hasHead = true;
                 for (def r in fhRows(fhSectionRows($c, $ctx), $ctx)) {
@@ -1040,8 +1055,85 @@ func fhFigure(n as html.Node, ctx as FhCtx) as Node {
             }
         }
     }
+    # The renderer's number label opens the first caption, or is a caption
+    # of its own when the figure has none.
+    def k as int init 0;
+    while ($k < len($kids) and $kids[$k].kind != "caption") {
+        $k = $k + 1;
+    }
+    if ($k < len($kids)) {
+        def num as FhNumbered init fhNumbered($kids[$k].children, "Figure ", true);
+        if ($num.number != "" and $num.captioned) {
+            $fig.attrs["number"] = $num.number;
+            $kids[$k].children = $num.rest;
+        } elseif ($num.number != "" and len($kids[$k].attrs) == 0) {
+            $fig.attrs["number"] = $num.number;
+            def kept as list of Node init [];
+            for (def i in 0..len($kids)) {
+                if ($i != $k) {
+                    $kept[] = $kids[$i];
+                }
+            }
+            $kids = $kept;
+        }
+    }
     $fig.children = fhFlow($kids);
     return $fig;
+}
+
+# What a leading number label of the renderer's reads as: the number ("" for
+# no label), the content after the label and its space, and whether the label
+# came with a colon (a caption follows it).
+def struct FhNumbered {
+    number as string,
+    rest as list of Node,
+    captioned as bool
+};
+
+# fhNumbered reads the label renderHtml writes in front of a numbered node's
+# content: a first `<span class="number">` holding text alone, then one space
+# and the content. A heading's label is its number (`prefix` ""); a
+# caption's is `prefix` and the number, with a colon when a caption follows
+# (an empty one when `emptyAfterColon`), without one when the label stands
+# alone. Any other shape is no label: the span stays a span.
+func fhNumbered(ns as list of Node, prefix as string, emptyAfterColon as bool) as FhNumbered {
+    def none as FhNumbered init FhNumbered{number: "", rest: $ns, captioned: false};
+    if (len($ns) == 0) {
+        return $none;
+    }
+    def s as Node init $ns[0];
+    if ($s.kind != "span" or len($s.attrs) != 1 or attr($s, "class") != "number" or
+        len($s.children) != 1 or not plainTextNode($s.children[0]) or $s.children[0].text == "") {
+        return $none;
+    }
+    def label as string init $s.children[0].text;
+    def rest as list of Node init $ns[1..];
+    def followed as bool init len($rest) > 0;
+    if ($followed) {
+        if (not plainTextNode($rest[0]) or not strings.startsWith($rest[0].text, " ")) {
+            return $none;
+        }
+        $rest[0].text = $rest[0].text[1..];
+        if ($rest[0].text == "") {
+            $rest = $rest[1..];
+        }
+    }
+    if ($prefix == "") {
+        return FhNumbered{number: $label, rest: $rest, captioned: $followed};
+    }
+    if (not strings.startsWith($label, $prefix)) {
+        return $none;
+    }
+    def num as string init $label[len($prefix)..];
+    def colon as bool init strings.endsWith($num, ":");
+    if ($colon) {
+        $num = $num[..len($num) - 1];
+    }
+    if ($num == "" or ($colon and not $followed and not $emptyAfterColon) or
+        (not $colon and $followed)) {
+        return $none;
+    }
+    return FhNumbered{number: $num, rest: $rest, captioned: $colon};
 }
 
 func fhFigcaption(fc as html.Node, ctx as FhCtx) as list of Node {
@@ -1329,7 +1421,7 @@ func fhTocEntries(gi as GenIndex, depth as int) as int {
 func fhTocDepths(n as Node, gi as GenIndex) as Node {
     if ($n.kind == "toc") {
         def depth as int init 0;
-        for (def d in 1..6) {
+        for (def d in 1..7) {
             if (fhTocEntries($gi, $d) == $n.level) {
                 $depth = $d;
             }
