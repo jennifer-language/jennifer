@@ -1,8 +1,8 @@
 {
   "name": "jennifer",
   "displayName": "Jennifer",
-  "description": "Syntax highlighting for the Jennifer programming language (.j).",
-  "version": "0.2.0",
+  "description": "Syntax highlighting, the language server (jennifer lsp) and debugging (jennifer debug --dap) for the Jennifer programming language (.j).",
+  "version": "0.3.0",
   "publisher": "jennifer-lang",
   "license": "LGPL-3.0-only",
   "author": {
@@ -22,12 +22,24 @@
     "vscode": "^1.60.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Debuggers",
+    "Formatters",
+    "Linters"
   ],
   "keywords": [
     "jennifer",
     "syntax",
-    "highlighting"
+    "highlighting",
+    "lsp",
+    "debug"
+  ],
+  "main": "./extension.js",
+  "activationEvents": [
+    "onLanguage:jennifer",
+    "onDebugResolve:jennifer",
+    "onDebugInitialConfigurations",
+    "onDebugDynamicConfigurations:jennifer"
   ],
   "contributes": {
     "languages": [
@@ -50,6 +62,144 @@
         "scopeName": "source.jennifer",
         "path": "./syntaxes/jennifer.tmLanguage.json"
       }
+    ],
+    "breakpoints": [
+      {
+        "language": "jennifer"
+      }
+    ],
+    "configuration": {
+      "title": "Jennifer",
+      "properties": {
+        "jennifer.path": {
+          "type": "string",
+          "default": "jennifer",
+          "description": "The jennifer interpreter (the default binary, not jennifer-tiny) that runs the language server (jennifer lsp) and the debug adapter (jennifer debug --dap)."
+        },
+        "jennifer.server.enabled": {
+          "type": "boolean",
+          "default": true,
+          "description": "Start the language server (jennifer lsp)."
+        },
+        "jennifer.server.args": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra arguments after `jennifer lsp`."
+        },
+        "jennifer.server.sysmoddir": {
+          "type": "string",
+          "default": "",
+          "description": "The system module directory, as --sysmoddir (empty: JENNIFER_SYSMODDIR or the build default)."
+        },
+        "jennifer.server.include": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "default": [],
+          "description": "Extra module search directories, as -I."
+        },
+        "jennifer.server.vendor": {
+          "type": "string",
+          "default": "",
+          "description": "The vendor directory for @scope/package imports, as --vendor (empty: the nearest vendor/ above the file)."
+        }
+      }
+    },
+    "debuggers": [
+      {
+        "type": "jennifer",
+        "label": "Jennifer",
+        "languages": [
+          "jennifer"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "required": [
+              "program"
+            ],
+            "properties": {
+              "program": {
+                "type": "string",
+                "description": "The .j file to debug."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "The program's arguments (os.ARGS after the file)."
+              },
+              "cwd": {
+                "type": "string",
+                "description": "The program's working directory."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "description": "Environment variables set for the program."
+              },
+              "stopOnEntry": {
+                "type": "boolean",
+                "default": false,
+                "description": "Stop at the program's first statement."
+              },
+              "noDebug": {
+                "type": "boolean",
+                "default": false,
+                "description": "Run without breakpoints or stops."
+              },
+              "sysmoddir": {
+                "type": "string",
+                "description": "The system module directory (default: the interpreter's)."
+              },
+              "includes": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "default": [],
+                "description": "Directories added to the module search path (-I)."
+              },
+              "vendor": {
+                "type": "string",
+                "description": "The vendor root for @scope/package imports."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "jennifer",
+            "request": "launch",
+            "name": "Debug the current file",
+            "program": "${file}",
+            "cwd": "${workspaceFolder}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Jennifer: Launch",
+            "description": "Debug a Jennifer program",
+            "body": {
+              "type": "jennifer",
+              "request": "launch",
+              "name": "Debug ${1:program}",
+              "program": "^\"\\${workspaceFolder}/${1:main.j}\"",
+              "cwd": "^\"\\${workspaceFolder}\""
+            }
+          }
+        ]
+      }
     ]
+  },
+  "dependencies": {
+    "vscode-languageclient": "9.0.1"
   }
 }

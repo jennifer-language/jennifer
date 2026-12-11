@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+# SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+#
+# No tree-sitter grammar exists for Jennifer yet: Zed shows `.j` files as
+# plain text, and the language server's semantic tokens colour them when
+# "semantic_tokens" is enabled in Zed's settings.
+
+name = "Jennifer"
+path_suffixes = ["j"]
+line_comments = ["# "]
+block_comment = ["/*", "*/"]
+tab_size = 4

@@ -1,0 +1,50 @@
+{
+  "type": "object",
+  "required": ["request", "program"],
+  "properties": {
+    "request": {
+      "type": "string",
+      "enum": ["launch"],
+      "description": "jennifer debug --dap launches the program; attach is not supported."
+    },
+    "program": {
+      "type": "string",
+      "description": "The .j file to debug."
+    },
+    "args": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "The program's arguments."
+    },
+    "cwd": {
+      "type": "string",
+      "description": "The program's working directory."
+    },
+    "env": {
+      "type": "object",
+      "additionalProperties": { "type": "string" },
+      "description": "Environment variables set for the program."
+    },
+    "stopOnEntry": {
+      "type": "boolean",
+      "description": "Stop at the program's first statement."
+    },
+    "noDebug": {
+      "type": "boolean",
+      "description": "Run without breakpoints or stops."
+    },
+    "sysmoddir": {
+      "type": "string",
+      "description": "The system module directory (default: the interpreter's)."
+    },
+    "includes": {
+      "type": "array",
+      "items": { "type": "string" },
+      "description": "Directories added to the module search path (-I)."
+    },
+    "vendor": {
+      "type": "string",
+      "description": "The vendor root for @scope/package imports."
+    }
+  }
+}

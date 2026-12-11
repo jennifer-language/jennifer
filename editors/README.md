@@ -9,6 +9,21 @@ These files track the language spec (see [`../JENNIFER.md`](../JENNIFER.md) and
 `docs/technical/grammar.md`). Jennifer is pre-1.0, so the grammar can still
 change; if highlighting looks stale, check for an updated file here.
 
+## Language server
+
+`jennifer lsp` (the default binary) is a Language Server Protocol server:
+diagnostics, formatting, symbols, semantic tokens, hover, signature help,
+completion, definition, references, rename and `jennifer fix` code actions
+([docs/technical/cli_lsp.md](../docs/technical/cli_lsp.md)).
+
+| Editor | File |
+|---|---|
+| VS Code | [`vscode/`](vscode/) (`npm install` first; the extension starts the server) |
+| Neovim | [`neovim/jennifer.lua`](neovim/jennifer.lua) |
+| Helix | [`helix/languages.toml`](helix/languages.toml) |
+| Zed | [`zed/`](zed/) (a dev extension) |
+| Sublime Text | [`sublime/LSP-jennifer.sublime-settings`](sublime/LSP-jennifer.sublime-settings) (with the LSP package) |
+
 ## Vim / Neovim (true drop-in)
 
 Copy the two files into your runtime path:
@@ -134,6 +149,21 @@ Two checks, both run from `pygments/`:
   lexer (`jennifer tokens`): no Error token, and every interpreter token
   starts a Pygments token of a matching class. The interpreter is `BIN`, else
   `$JENNIFER`, else `jennifer` on `PATH`.
+
+## Debugging (`jennifer debug --dap`)
+
+The interpreter is its own debug adapter: `jennifer debug --dap` speaks the
+Debug Adapter Protocol on stdio (default binary only). Each editor needs only
+to start it:
+
+| Editor | Files | Setup |
+| --- | --- | --- |
+| VS Code | `vscode/` (`extension.js`, the `debuggers` contribution in `package.json`) | Install the extension as above; <kbd>F5</kbd> in a `.j` file. |
+| Zed | `zed/` (a Rust debug adapter extension), `zed/debug.json` | **zed: install dev extension** on `zed/`, then copy `debug.json` to `.zed/debug.json`. |
+| Helix | `helix/languages.toml` | Append it to `~/.config/helix/languages.toml`; `:debug-start launch main.j`. |
+
+Neovim's nvim-dap needs only an adapter entry; it and the launch arguments are
+in [`docs/technical/cli_debug.md`](../docs/technical/cli_debug.md#editor-setup).
 
 ## A note on `.j` and GitHub
 

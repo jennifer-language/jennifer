@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: LGPL-3.0-only
+# SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
+#
+# Jennifer for Helix: append to ~/.config/helix/languages.toml (or a
+# project's .helix/languages.toml). It sets up the language server (`jennifer
+# lsp`: diagnostics, formatting, navigation, completion, code actions) and the
+# debugger (`jennifer debug --dap`). Helix highlights from tree-sitter grammars
+# only and Jennifer has none yet, so there is no highlighting.
+
+[[language]]
+name = "jennifer"
+scope = "source.jennifer"
+file-types = ["j"]
+shebangs = ["jennifer"]
+roots = ["deck.toml", "deck.yaml", "deck.json"]
+comment-token = "#"
+block-comment-tokens = { start = "/*", end = "*/" }
+indent = { tab-width = 4, unit = "    " }
+language-servers = ["jennifer-lsp"]
+auto-format = false
+
+[language.debugger]
+name = "jennifer"
+transport = "stdio"
+command = "jennifer"
+args = ["debug", "--dap"]
+
+[[language.debugger.templates]]
+name = "launch"
+request = "launch"
+completion = [{ name = "program", completion = "filename", default = "." }]
+args = { program = "{0}" }
+
+[[language.debugger.templates]]
+name = "launch (stop on entry)"
+request = "launch"
+completion = [{ name = "program", completion = "filename", default = "." }]
+args = { program = "{0}", stopOnEntry = true }
+
+[language-server.jennifer-lsp]
+command = "jennifer"
+args = ["lsp"]
+# Module resolution, as `jennifer lint` takes it (all optional):
+# config = { sysmoddir = "/usr/share/jennifer/modules", include = [], vendor = "" }

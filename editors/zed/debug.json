@@ -1,0 +1,11 @@
+[
+  {
+    "label": "Jennifer: debug the current file",
+    "adapter": "Jennifer",
+    "request": "launch",
+    "program": "$ZED_FILE",
+    "cwd": "$ZED_WORKTREE_ROOT",
+    "args": [],
+    "stopOnEntry": false
+  }
+]
