@@ -163,26 +163,14 @@ func (fx *fixer) fixFile(path string) int {
 		fx.notef("%s:%d:%d: %s: %s", path, n.Line, n.Col, n.Rule, n.Reason)
 		code = fixExitPending
 	}
-	text := res.Text
-	if len(res.Applied) > 0 {
-		need := fix.Need(res.Applied)
-		switch {
-		case floor.PragmaLine == 0:
-			text = fix.InsertPragma(text, need)
-		case fix.Below(floor.Pragma, need):
-			if text, err = fix.RaisePragma(text, floor.PragmaLine, need, floor.PragmaMax); err != nil {
-				fx.notef("%s: %v", path, err)
-				return fixExitFailure
-			}
-		}
-		if floor.Manifest != "" && fix.Below(floor.Deck, need) {
-			verb := "raise"
-			if floor.Deck == "" {
-				verb = "set"
-			}
-			fx.notef("%s: the rewrite needs %s; %s engines.jennifer in %s to \">=%s\"", path, need, verb, floor.Manifest, need)
-			code = fixExitPending
-		}
+	text, manifest, err := fixRaiseFloor(res.Text, floor, res.Applied)
+	if err != nil {
+		fx.notef("%s: %v", path, err)
+		return fixExitFailure
+	}
+	if manifest != "" {
+		fx.notef("%s: %s", path, manifest)
+		code = fixExitPending
 	}
 	if c := fx.reviewDocExamples(path, absPath, baseDir, text, floor, inh); c > code {
 		code = c
@@ -203,6 +191,32 @@ func (fx *fixer) fixFile(path string) int {
 		return fixExitFailure
 	}
 	return code
+}
+
+// fixRaiseFloor raises text's version pragma to the release the applied
+// rules need, or inserts one, and names a deck manifest below it (never
+// edited); `jennifer fix` and the language server's code actions share it.
+func fixRaiseFloor(text string, floor fix.Floor, applied []*fix.Rule) (out, manifest string, err error) {
+	if len(applied) == 0 {
+		return text, "", nil
+	}
+	need := fix.Need(applied)
+	switch {
+	case floor.PragmaLine == 0:
+		text = fix.InsertPragma(text, need)
+	case fix.Below(floor.Pragma, need):
+		if text, err = fix.RaisePragma(text, floor.PragmaLine, need, floor.PragmaMax); err != nil {
+			return "", "", err
+		}
+	}
+	if floor.Manifest != "" && fix.Below(floor.Deck, need) {
+		verb := "raise"
+		if floor.Deck == "" {
+			verb = "set"
+		}
+		manifest = fmt.Sprintf("the rewrite needs %s; %s engines.jennifer in %s to \">=%s\"", need, verb, floor.Manifest, need)
+	}
+	return text, manifest, nil
 }
 
 // writeFixed writes text over path atomically, keeping its mode; a symlink

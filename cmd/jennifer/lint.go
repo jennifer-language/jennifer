@@ -97,7 +97,42 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 	if !loaded {
 		return nil, src, absPath, true // IO / bad extension: an invocation failure
 	}
+	run := lintText(src, absPath, baseDir, opts)
+	if run.err != nil {
+		// A bad --checks / .jennifer-lint is an invocation problem with no
+		// source position, so it stays a stderr exit-2 failure.
+		fmt.Fprintf(os.Stderr, "jennifer lint: %s\n", run.err.Error())
+		return nil, src, absPath, true
+	}
+	if run.checked && isIncludeFragment(absPath) {
+		fmt.Fprintf(os.Stderr, "jennifer lint: note: %s is an include fragment; names it takes from the file that includes it are not checked (L107 / L108 / L112 / L121) - lint that file\n", path)
+	}
+	return run.diags, src, absPath, false
+}
 
+// lintRun is what lintText found in one source.
+type lintRun struct {
+	diags []lint.Diagnostic
+	// raw is the file's own token stream, trivia kept; lexErrs its lex errors.
+	raw     []lexer.Token
+	lexErrs []*lexer.LexError
+	// prog is the parsed program (includes expanded, a test overlay's module
+	// spliced in front), partial when the parse recovered from errors; nil
+	// when the preprocessor failed. checked is set when it parsed and
+	// resolved and the checks ran with cfg.
+	prog *parser.Program
+	// unit is the token stream prog was parsed from.
+	unit    []lexer.Token
+	checked bool
+	cfg     lint.Config
+	// err is an invocation failure: a bad --checks or `.jennifer-lint`.
+	err error
+}
+
+// lintText checks src as the file absPath (in baseDir): `jennifer lint` and
+// the language server (lsp.go) share it.
+func lintText(src, absPath, baseDir string, opts lintOptions) lintRun {
+	var run lintRun
 	// Lex / preprocess / parse errors are format-honest source findings (L0nn),
 	// not stderr bail-outs, so a --format=json pipeline always gets valid output
 	// that says why the file couldn't be checked. Keep the raw token stream
@@ -108,12 +143,14 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 	// lex error (L001) and parse error (L002) it has, not just the first; a
 	// preprocess error (L003) still stops the file.
 	rawTokens, lexErrs := lexer.TokenizeRecover(src, absPath)
+	run.raw, run.lexErrs = rawTokens, lexErrs
 	procInput := make([]lexer.Token, len(rawTokens))
 	copy(procInput, rawTokens)
 	tokens, err := preproc.Process(procInput, baseDir, absPath)
 	if err != nil {
 		diags := lexErrorDiags(lexErrs, absPath)
-		return append(diags, sourceErrorDiag("L003", err, absPath)), src, absPath, false
+		run.diags = append(diags, sourceErrorDiag("L003", err, absPath))
+		return run
 	}
 	// White-box module overlay: linting `MODULE_test.j` splices the sibling
 	// `MODULE.j` in front of the test file - exactly as `jennifer test` does - so
@@ -134,8 +171,10 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 		}
 	}
 	prog, parseErrs := parser.ParseAllTokens(tokens, lexErrs...)
+	run.prog, run.unit = prog, tokens
 	if len(parseErrs) > 0 {
-		return parseErrorDiags(parseErrs, absPath), src, absPath, false
+		run.diags = parseErrorDiags(parseErrs, absPath)
+		return run
 	}
 	// Scope analysis is where undefined names, shadowing and enum-match
 	// checking (variant names, duplicate coverage, exhaustiveness) live. Without
@@ -143,7 +182,8 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 	// what a pre-commit check is for. Cross-module enum matches still need the
 	// modules loaded, so those are reported by `run` / `test`, not here.
 	if err := parser.Resolve(prog); err != nil {
-		return []lint.Diagnostic{sourceErrorDiag("L002", err, absPath)}, src, absPath, false
+		run.diags = []lint.Diagnostic{sourceErrorDiag("L002", err, absPath)}
+		return run
 	}
 
 	// A finding can anchor to an `include`d file (its path rides on the spliced
@@ -157,7 +197,7 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 			continue
 		}
 		seenFile[t.File] = true
-		incSrc, rerr := os.ReadFile(t.File)
+		incSrc, rerr := lintReadFile(t.File)
 		if rerr != nil {
 			continue
 		}
@@ -171,23 +211,20 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 	dotfile, hasDotfile := findDotfile(baseDir)
 	enabled, err := lint.ResolveSelection(opts.checks, opts.hasChecks, dotfile, hasDotfile)
 	if err != nil {
-		// A bad --checks / .jennifer-lint is an invocation problem with no
-		// source position, so it stays a stderr exit-2 failure.
-		fmt.Fprintf(os.Stderr, "jennifer lint: %s\n", err.Error())
-		return nil, src, absPath, true
+		run.err = err
+		return run
 	}
 
 	if isIncludeFragment(absPath) {
 		enabled = withoutFragmentChecks(enabled)
-		fmt.Fprintf(os.Stderr, "jennifer lint: note: %s is an include fragment; names it takes from the file that includes it are not checked (L107 / L108 / L112 / L121) - lint that file\n", path)
 	}
 
 	cfg := lint.DefaultConfig()
 	cfg.Modules, cfg.Bundled = lintModules(prog, baseDir, opts)
-	cfg.DeprecatedExports = lint.ModuleDeprecations(cfg.Modules, os.ReadFile)
+	cfg.DeprecatedExports = lint.ModuleDeprecations(cfg.Modules, lintReadFile)
 	cfg.LibStructs, cfg.LibConsts, cfg.Libraries = lintLibSurface()
 	cfg.UnitTypes = includerTypes(absPath)
-	diags = lint.Check(prog, suppressTokens, src, absPath, enabled, cfg)
+	diags := lint.Check(prog, suppressTokens, src, absPath, enabled, cfg)
 	if len(baseFiles) > 0 {
 		// Drop findings that landed in the spliced base module (or its includes);
 		// they belong to `lint MODULE.j`, not to linting the overlay.
@@ -199,17 +236,55 @@ func lintComputeDiags(path string, opts lintOptions) (diags []lint.Diagnostic, s
 		}
 		diags = kept
 	}
-	return diags, src, absPath, false
+	run.diags, run.checked, run.cfg = diags, true, cfg
+	return run
 }
 
 // includeDirectiveRE matches an `include "path";` directive.
 var includeDirectiveRE = regexp.MustCompile(`(?m)^\s*include\s+"([^"]+)"\s*;`)
+
+// lintFileCache, when set, keeps the files lintText reads besides its own
+// source (included files for their `# lint-disable` directives, imported
+// modules for their docblocks), for the language server.
+var lintFileCache map[string][]byte
+
+// lintReadFile is os.ReadFile through lintFileCache.
+func lintReadFile(path string) ([]byte, error) {
+	if lintFileCache == nil {
+		return os.ReadFile(path)
+	}
+	if b, ok := lintFileCache[path]; ok {
+		return b, nil
+	}
+	b, err := os.ReadFile(path)
+	if err == nil {
+		lintFileCache[path] = b
+	}
+	return b, err
+}
+
+// lintIncluderCache, when set, keeps includerTypes' answer per file: the
+// language server checks a file on every change, and the search reads every
+// `.j` file around it.
+var lintIncluderCache map[string][]string
 
 // includerTypes returns the struct and enum names of the unit a file belongs
 // to when it is only included (see findIncluder). Linted alone, such a file
 // names the unit's types bare, and L121 resolves them through these (M31.15).
 // nil when no such file includes it, or its unit does not parse.
 func includerTypes(absPath string) []string {
+	if lintIncluderCache != nil {
+		if names, ok := lintIncluderCache[absPath]; ok {
+			return names
+		}
+		names := includerTypesUncached(absPath)
+		lintIncluderCache[absPath] = names
+		return names
+	}
+	return includerTypesUncached(absPath)
+}
+
+func includerTypesUncached(absPath string) []string {
 	prog, _ := includerProgram(absPath)
 	if prog == nil {
 		return nil

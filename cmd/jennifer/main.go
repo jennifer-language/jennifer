@@ -112,8 +112,12 @@ func main() {
 		os.Exit(exitChecked("lint", runLint(os.Args[2:])))
 	case "fix":
 		os.Exit(exitChecked("fix", runFix(os.Args[2:])))
+	case "doc":
+		os.Exit(exitChecked("doc", runDoc(os.Args[2:])))
 	case "profile":
 		os.Exit(exitChecked("profile", runProfile(os.Args[2:])))
+	case "lsp":
+		os.Exit(exitChecked("lsp", runLSP(os.Args[2:])))
 	case "debug":
 		os.Exit(exitChecked("debug", runDebug(os.Args[2:])))
 	case "test":

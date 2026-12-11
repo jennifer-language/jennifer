@@ -42,6 +42,7 @@ type debugOptions struct {
 	vendor    string
 	includes  []string
 	showHelp  bool
+	dap       bool
 }
 
 // runDebug implements `jennifer debug [flags] <file.j> [args...]`, the
@@ -58,6 +59,9 @@ func runDebugTo(args []string, cmdOut, progOut io.Writer) int {
 	if opts.showHelp {
 		debugUsage(os.Stdout)
 		return 0
+	}
+	if opts.dap {
+		return runDAPStdio()
 	}
 	if opts.path == "-" {
 		fmt.Fprintln(os.Stderr, "jennifer debug: the program must be a file (the debugger shows its source)")
@@ -668,6 +672,15 @@ func parseDebugArgs(args []string) (debugOptions, bool) {
 			opts.showHelp = true
 			return opts, true
 		}
+		if a == "--dap" {
+			// The program and its settings come in the launch request.
+			if len(args) != 1 {
+				fmt.Fprintln(os.Stderr, "jennifer debug: --dap takes no other arguments (the editor's launch request names the program)")
+				return opts, false
+			}
+			opts.dap = true
+			return opts, true
+		}
 		if a == "-" || !strings.HasPrefix(a, "-") {
 			break
 		}
@@ -709,6 +722,7 @@ func parseDebugArgs(args []string) (debugOptions, bool) {
 
 func debugUsage(w *os.File) {
 	fmt.Fprintln(w, "usage: jennifer debug [--commands FILE] [--sysmoddir D] [-I DIR] [--vendor DIR] <file.j> [args...]")
+	fmt.Fprintln(w, "       jennifer debug --dap")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Run the program under the debugger: breakpoints by line or function, step / next /")
 	fmt.Fprintln(w, "finish, print an expression, the locals, the stack and the tasks. The session")
@@ -721,6 +735,8 @@ func debugUsage(w *os.File) {
 	fmt.Fprintln(w, "  --sysmoddir D    system module directory for bare imports (default: built-in)")
 	fmt.Fprintln(w, "  -I DIR           add DIR to the module search path (repeatable)")
 	fmt.Fprintln(w, "  --vendor DIR     vendor root for @scope/package imports")
+	fmt.Fprintln(w, "  --dap            serve the Debug Adapter Protocol on stdin / stdout for an editor")
+	fmt.Fprintln(w, "                   (the launch request names the program; default binary only)")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Ctrl-C while the program runs stops it at the next statement any task reaches.")
 	fmt.Fprintln(w, "The exit status is the program's; ending the session before it finished gives 1.")
