@@ -250,7 +250,8 @@ jobs:
           scripts/docblock-check.sh modules/
 
       - name: Smoke-check the module API doc generator
-        # The API reference (docs/api/) is generated at publish time by docs.yml,
+        # The symbol index (docs/api/symbols.json, scripts/gen-symbols.j) and the
+        # API reference rendered from it (docs/api/) are generated at publish time by docs.yml,
         # not committed (see .gitignore), so there is nothing to diff here. Instead
         # run the generator against ./jennifer (from `make build` above) to catch a
         # crash - a module whose doc comments break docblock.parse, or a generator
@@ -260,6 +261,7 @@ jobs:
         # single-file API PDF is built by Grimoire from this Markdown at deploy
         # time; the markdown.toPdf render path is covered by the module overlays.)
         run: |
+          JENNIFER=./jennifer ./jennifer run --sysmoddir=modules scripts/gen-symbols.j
           ./jennifer run scripts/gen-module-docs.j
           git checkout -- docs/SUMMARY.md
 
@@ -301,6 +303,14 @@ jobs:
                    scripts/build-deb.sh .github/workflows/release.yml; do
             grep -q 'share/jennifer/modules' "$f" \
               || { echo "::error file=$f::does not install modules into share/jennifer/modules"; exit 1; }
+          done
+          # The symbol index (M31.21) installs next to JENNIFER.md everywhere.
+          for f in packaging/arch/PKGBUILD-bin packaging/arch/PKGBUILD-git \
+                   scripts/build-deb.sh .github/workflows/release.yml \
+                   packaging/docker/Dockerfile packaging/homebrew/jennifer.rb \
+                   packaging/windows/jennifer.iss; do
+            grep -q 'symbols.json' "$f" \
+              || { echo "::error file=$f::does not install the symbol index symbols.json"; exit 1; }
           done
           stage="$(mktemp -d)/modules"
           mkdir -p "$stage"

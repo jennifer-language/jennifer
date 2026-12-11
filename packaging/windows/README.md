@@ -23,8 +23,8 @@ and the registry root follows the mode.
 
 ## What it does
 
-- Installs `jennifer.exe` (plus `README.md`, `JENNIFER.md`, `LICENSE.txt`,
-  `UNSUPPORTED.txt`) to `{app}` (Program Files for all-users,
+- Installs `jennifer.exe` (plus `README.md`, `JENNIFER.md`, `symbols.json`,
+  `LICENSE.txt`, `UNSUPPORTED.txt`) to `{app}` (Program Files for all-users,
   `%LOCALAPPDATA%\Programs\Jennifer` per-user).
 - Bundles the Jennifer-coded system modules (`modules/*.j`, minus `*_test.j`)
   under `{app}\share\jennifer\modules\` and sets `JENNIFER_SYSMODDIR` to that
@@ -55,10 +55,13 @@ first time (then reuses it), compiles this `.iss`, and writes
 `APP_VERSION` / `WINEPREFIX` / `ISCC` / `INNO_VERSION` overrides.
 
 **Manually, or on Windows** - needs Inno Setup 6.3+ (`iscc` / `ISCC.exe`). Build
-`jennifer.exe` at the repo root first (the `.iss` references `..\..\jennifer.exe`):
+`jennifer.exe` and `symbols.json` at the repo root first (the `.iss` references
+`..\..\jennifer.exe` and `..\..\symbols.json`):
 
 ```
 go build -trimpath -ldflags="-s -w" -o jennifer.exe ./cmd/jennifer
+set JENNIFER=jennifer.exe
+jennifer.exe run --sysmoddir=modules scripts/gen-symbols.j symbols.json
 ISCC.exe /DAppVersion=0.20.0 packaging\windows\jennifer.iss
 ```
 

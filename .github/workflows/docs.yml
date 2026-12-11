@@ -11,6 +11,11 @@
 # is not published (no /dev/; `dev` defaults to false). A pull request builds
 # the site and runs the checks but never publishes.
 #
+# On every push to `main` the `symbols` job writes the symbol index of `main`
+# (scripts/gen-symbols.j, M31.21) and keeps it as the workflow artifact
+# `jennifer-main-symbols`; the API search site (scripts/gen-api-site.j) builds
+# from it and the `jennifer-<tag>-symbols.json` asset of every release.
+#
 # `uses` and `image` are pinned to the same Grimoire release; move both
 # together. `prepare` needs Grimoire 0.5.0 or later.
 #
@@ -23,6 +28,7 @@ name: docs
 on:
   push:
     tags: ["[0-9]+.[0-9]+.[0-9]+"]
+    branches: [main]
   pull_request:
   # Republishes the latest release: after a Pages outage, or when only the
   # Grimoire pin moved.
@@ -33,8 +39,9 @@ permissions:
 
 jobs:
   pages:
-    # Publishes to GitHub; skipped on the project's Forgejo, which runs this too.
-    if: github.server_url == 'https://github.com'
+    # Publishes to GitHub; skipped on the project's Forgejo, which runs this too,
+    # and on a push to `main`, which only refreshes the symbol index.
+    if: github.server_url == 'https://github.com' && (github.event_name != 'push' || github.ref_type == 'tag')
     # A called workflow can narrow what it is given but never widen it, so the
     # Pages deployment permissions are granted here.
     permissions:
@@ -54,9 +61,11 @@ jobs:
       # runner's Go fetches the go.mod toolchain if it is older.
       #
       # - docs/api/ and the "Module API Reference" region of docs/SUMMARY.md come
-      #   from each module's doc comments, and docs/technical/coverage.md and the
-      #   SUMMARY "coverage" region from `go test -cover` and `jennifer test
-      #   --coverage`. Neither is committed (gitignored).
+      #   from each module's doc comments through the symbol index
+      #   docs/api/symbols.json (published beside the API pages), and
+      #   docs/technical/coverage.md and the SUMMARY "coverage" region from
+      #   `go test -cover` and `jennifer test --coverage`. Neither is committed
+      #   (gitignored).
       # - The standalone module API reference PDF, rendered from docs/api/ by
       #   grimoire-api.toml (`src = "docs/api"`) in the build image, lands in
       #   docs/api/, so the site build copies it beside the API pages, where the
@@ -67,6 +76,7 @@ jobs:
       #   copied through to /jennifer/ like any non-Markdown file.
       prepare: |
         go build -o jennifer ./cmd/jennifer
+        JENNIFER=./jennifer ./jennifer run scripts/gen-symbols.j
         ./jennifer run scripts/gen-module-docs.j
         JENNIFER=./jennifer sh scripts/gen-coverage-docs.sh
         docker run --rm --user "$(id -u):$(id -g)" -v "$PWD:/work" -w /work \
@@ -80,3 +90,36 @@ jobs:
         test -s "$SITE/api/jennifer-module-api.pdf"
         grep -q 'name="go-import" content="jennifer-lang.dev/jennifer git ' "$SITE/jennifer/index.html"
         test -f "$SITE/api/index.html"
+        test -s "$SITE/api/symbols.json"
+
+  symbols:
+    # The symbol index of `main`, for the API search site.
+    if: github.server_url == 'https://github.com' && github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          # scripts/version.sh describes the commit from the tags.
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Generate the symbol index
+        run: |
+          set -eu
+          ./scripts/gen-version.sh
+          go build -o jennifer ./cmd/jennifer
+          JENNIFER=./jennifer JENNIFER_SYSMODDIR="$PWD/modules" ./jennifer run scripts/gen-symbols.j symbols/jennifer-main-symbols.json
+          (cd symbols && sha256sum jennifer-main-symbols.json > jennifer-main-symbols.json.sha256)
+
+      - name: Upload the symbol index
+        uses: actions/upload-artifact@v7
+        with:
+          name: jennifer-main-symbols
+          path: symbols/
+          retention-days: 90

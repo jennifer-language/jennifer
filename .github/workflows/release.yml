@@ -174,6 +174,20 @@ jobs:
           done
           ./jennifer version -v
 
+      - name: Generate the symbol index
+        # symbols.json (M31.21): every builtin and module symbol of this tag,
+        # packaged beside JENNIFER.md and, from the amd64 row, attached to the
+        # release as jennifer-<tag>-symbols.json. It describes the source, not
+        # the arch, so a host build of the same stamped version writes it and
+        # the cross-compiled rows need no emulation.
+        run: |
+          set -eu
+          go build -o "$RUNNER_TEMP/jennifer-host" ./cmd/jennifer
+          JENNIFER="$RUNNER_TEMP/jennifer-host" JENNIFER_SYSMODDIR="$PWD/modules" \
+            "$RUNNER_TEMP/jennifer-host" run scripts/gen-symbols.j symbols.json
+          grep -q "\"version\": \"${GITHUB_REF_NAME}\"" symbols.json \
+            || { echo "::error::symbols.json does not record version ${GITHUB_REF_NAME}"; exit 1; }
+
       - name: Name resolution against a loopback DNS fake (no network)
         # M29.5 on every arch: net.lookupWith with dnsServers asks a DNS
         # server written in Jennifer on loopback UDP, and JENNIFER_HOSTS routes
@@ -283,8 +297,14 @@ jobs:
           done
           cp README.md "$STAGE/" 2>/dev/null || true
           cp JENNIFER.md "$STAGE/" 2>/dev/null || true
+          cp symbols.json "$STAGE/"
           tar -czf "dist/${STAGE}.tar.gz" "$STAGE"
           (cd dist && sha256sum "${STAGE}.tar.gz" > "${STAGE}.tar.gz.sha256")
+          # The symbol index as a release asset of its own, once (amd64 row).
+          if [ "${{ matrix.arch }}" = amd64 ]; then
+            cp symbols.json "dist/jennifer-${TAG}-symbols.json"
+            (cd dist && sha256sum "jennifer-${TAG}-symbols.json" > "jennifer-${TAG}-symbols.json.sha256")
+          fi
 
       - name: Build Debian .deb
         # One .deb per Debian arch: the armv7 row builds none (armhf is armv6).
@@ -315,6 +335,7 @@ jobs:
             dist/*.tar.gz
             dist/*.deb
             dist/*.ipk
+            dist/*-symbols.json
             dist/*.sha256
           retention-days: 7
 
@@ -445,6 +466,13 @@ jobs:
       - name: Native smoke test
         run: ./jennifer.exe run examples/hello.j
 
+      - name: Generate the symbol index
+        # symbols.json (M31.21), installed beside JENNIFER.md.
+        run: |
+          $env:JENNIFER = "$PWD\jennifer.exe"
+          $env:JENNIFER_SYSMODDIR = "$PWD\modules"
+          ./jennifer.exe run scripts/gen-symbols.j symbols.json
+
       - name: Install Inno Setup
         run: choco install innosetup --no-progress -y
 
@@ -566,7 +594,7 @@ jobs:
         run: |
           mkdir -p release
           find artifacts -type f \
-              \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.deb' -o -name '*.ipk' -o -name '*.sha256' -o -name '*.exe' \) \
+              \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.deb' -o -name '*.ipk' -o -name '*.sha256' -o -name '*.exe' -o -name '*-symbols.json' \) \
               -exec cp {} release/ \;
           # One .deb per Debian arch (armhf: the armv6 binary, not armv7).
           dups=$(ls release/*.deb | sed 's/.*_//' | sort | uniq -d)
@@ -612,11 +640,13 @@ jobs:
       - name: Build the module API reference PDF (Grimoire)
         # The single-file module API reference as one PDF, built by Grimoire from
         # the docs/api/ Markdown (generated from each module's doc comments by
-        # scripts/gen-module-docs.j) - grimoire-api.toml renders only api/. Reuses
+        # scripts/gen-module-docs.j from the symbol index gen-symbols.j writes) -
+        # grimoire-api.toml renders only api/. Reuses
         # the ./jennifer built above and the Grimoire checkout, then copies the PDF
         # into the release directory to ship it as an asset.
         run: |
           set -eu
+          JENNIFER=./jennifer ./jennifer run scripts/gen-symbols.j
           ./jennifer run scripts/gen-module-docs.j
           ./jennifer run --sysmoddir=modules .grimoire/bin/grimoire pdf -c grimoire-api.toml --out "$RUNNER_TEMP/apipdf"
           cp "$RUNNER_TEMP/apipdf/jennifer-module-api.pdf" release/jennifer-module-api.pdf
@@ -730,6 +760,7 @@ jobs:
             done
             [ -e release/jennifer-manual.pdf ] && echo "- \`jennifer-manual.pdf\` - the full documentation as a single PDF."
             [ -e release/jennifer-module-api.pdf ] && echo "- \`jennifer-module-api.pdf\` - the module API reference as a single PDF."
+            [ -e "release/jennifer-${TAG}-symbols.json" ] && echo "- \`jennifer-${TAG}-symbols.json\` - the symbol index: every builtin and module symbol with its signature and summary (also installed as \`/usr/share/doc/jennifer/symbols.json\`)."
             echo
             echo "Artifacts named \`-UNSUPPORTED\` are best-effort macOS / Windows / Android builds (standard \`jennifer\` only, no TinyGo, unsigned, no support); see \`docs/user-guide/installing.md\`. The \`*-setup.exe\` is the same unsupported Windows build wrapped in an installer (PATH, \`.j\` association, bundled modules). Any of these may be missing if that build failed - it does not block the Linux release."
           } > release_notes.md
@@ -770,3 +801,4 @@ jobs:
             release/coverage-summary.txt
             release/jennifer-manual.pdf
             release/jennifer-module-api.pdf
+            release/*-symbols.json

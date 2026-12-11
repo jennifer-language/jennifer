@@ -69,6 +69,7 @@ Source: "{#RepoRoot}\jennifer.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\docs\favicon.ico"; DestDir: "{app}"; DestName: "jennifer.ico"; Flags: ignoreversion
 Source: "{#RepoRoot}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\JENNIFER.md"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#RepoRoot}\symbols.json"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\packaging\UNSUPPORTED.txt"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#RepoRoot}\packaging\debian\copyright"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 ; Jennifer-coded system modules (importable via the bundled JENNIFER_SYSMODDIR),

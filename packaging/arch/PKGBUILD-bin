@@ -99,4 +99,6 @@ package() {
 
     # Language reference for coding assistants (also a human quick-reference).
     install -Dm644 JENNIFER.md "$pkgdir/usr/share/doc/jennifer/JENNIFER.md"
+    # The symbol index (M31.21): every builtin and module symbol, for local tools.
+    install -Dm644 symbols.json "$pkgdir/usr/share/doc/jennifer/symbols.json"
 }

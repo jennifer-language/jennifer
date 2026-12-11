@@ -37,7 +37,12 @@ class Jennifer < Formula
     # bare `import "name.j";` resolves against the baked path with no env var.
     (share/"jennifer/modules").install Dir["modules/*.j"].grep_v(/_test\.j$/)
 
-    doc.install "README.md", "JENNIFER.md"
+    # The symbol index (M31.21) of the interpreter just built, next to JENNIFER.md.
+    with_env(JENNIFER: bin/"jennifer", JENNIFER_SYSMODDIR: buildpath/"modules") do
+      system bin/"jennifer", "run", "scripts/gen-symbols.j", "symbols.json"
+    end
+
+    doc.install "README.md", "JENNIFER.md", "symbols.json"
   end
 
   test do

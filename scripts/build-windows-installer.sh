@@ -64,6 +64,14 @@ echo ">> building windows/amd64 jennifer.exe"
 GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
     go build -trimpath -ldflags="-s -w" -o "$repo/jennifer.exe" ./cmd/jennifer
 
+# --- the symbol index (symbols.json, M31.21), from a host build of the same version ---
+echo ">> writing symbols.json"
+host="$(mktemp -d)"
+cleanup_files+=("$repo/symbols.json" "$host/jennifer")
+go build -o "$host/jennifer" ./cmd/jennifer
+(cd "$repo" && JENNIFER="$host/jennifer" JENNIFER_SYSMODDIR="$repo/modules" \
+    "$host/jennifer" run scripts/gen-symbols.j symbols.json)
+
 # --- locate / provision the Inno Setup compiler ------------------------------
 if [ -n "${ISCC:-}" ]; then
     echo ">> using native Inno Setup: $ISCC"

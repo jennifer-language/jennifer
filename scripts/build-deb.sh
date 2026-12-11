@@ -27,6 +27,8 @@
 #   ./jennifer       - standard Go binary (default, full-featured)
 #   ./jennifer-tiny  - TinyGo binary (constrained; no os/exec, no net);
 #                      optional, absent where TinyGo has no target (riscv64)
+#   ./symbols.json   - the symbol index of ./jennifer's version (`make symbols`,
+#                      scripts/gen-symbols.j)
 #
 # Output:
 #   <out-dir>/jennifer_<version>_<arch>.deb
@@ -58,6 +60,10 @@ fi
 
 if [ ! -f ./jennifer ]; then
     echo "missing required input: ./jennifer" >&2
+    exit 2
+fi
+if [ ! -f ./symbols.json ]; then
+    echo "missing required input: ./symbols.json (make symbols)" >&2
     exit 2
 fi
 # jennifer-tiny ships where TinyGo builds for the architecture.
@@ -134,6 +140,8 @@ done
 
 # Language reference for coding assistants (also a human quick-reference).
 install -m 0644 "$REPO_ROOT/JENNIFER.md" "$STAGE/usr/share/doc/jennifer/JENNIFER.md"
+# The symbol index (M31.21): every builtin and module symbol, for local tools.
+install -m 0644 ./symbols.json "$STAGE/usr/share/doc/jennifer/symbols.json"
 
 # Documentation: copyright (required) + changelog (Debian compresses
 # the upstream changelog with gzip).

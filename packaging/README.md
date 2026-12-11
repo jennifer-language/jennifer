@@ -37,7 +37,9 @@ Two more assets ship in the packages but live outside `packaging/`
 `editors/vim/` installs to `usr/share/vim/vimfiles/{syntax,ftdetect}/`
 (on Vim's default runtimepath, so `.j` highlights with no setup), and
 the root `JENNIFER.md` language reference installs to
-`usr/share/doc/jennifer/`.
+`usr/share/doc/jennifer/`, and beside it `symbols.json`, the symbol index of
+the packaged version (`make symbols`, `scripts/gen-symbols.j`): every builtin
+and module symbol with its signature and summary, for local tools.
 
 The actual `.deb` is built by `scripts/build-deb.sh` and the OpenWrt
 `.ipk` by `scripts/build-ipk.sh` (both invoked by
