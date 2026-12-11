@@ -3,7 +3,10 @@
 
 package lexer
 
-import "fmt"
+import (
+	"fmt"
+	"sort"
+)
 
 type TokenType int
 
@@ -327,4 +330,20 @@ var keywords = map[string]TokenType{
 func lookupKeyword(ident string) (TokenType, bool) {
 	tt, ok := keywords[ident]
 	return tt, ok
+}
+
+// Keywords returns every reserved word, sorted (the language server's
+// keyword completion).
+func Keywords() []string {
+	out := make([]string, 0, len(keywords))
+	for k := range keywords {
+		out = append(out, k)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// IsKeyword reports whether t is a reserved word's token.
+func IsKeyword(t TokenType) bool {
+	return t >= TOKEN_DEFINE && t <= TOKEN_EXPORT && t != TOKEN_DIV
 }

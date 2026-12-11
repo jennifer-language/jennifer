@@ -21,6 +21,11 @@ type binding struct {
 	used       bool
 	reportable bool
 	caught     bool // a catch binding: holds whatever was thrown
+	// decl is the node that declares a binding other than a `def` (the
+	// method of a parameter, with param its index; the for-each, catch or
+	// match statement), for the language server's index (ide.go).
+	decl  parser.Node
+	param int
 }
 
 // sframe is one scope frame. isGlobal marks the single top-level frame, whose
@@ -29,6 +34,7 @@ type sframe struct {
 	vars     map[string]*binding
 	order    []*binding // declaration order, for stable reporting
 	isGlobal bool
+	owner    parser.Node // the node whose source range the frame covers; nil for the global frame
 }
 
 // scoped drives the scope-aware traversal. Callers set the hooks they need;
@@ -47,6 +53,8 @@ type scoped struct {
 	onRef func(b *binding)
 	// onThrow inspects a throw with a resolver for the current scope (L104).
 	onThrow func(t *parser.ThrowStmt, resolve func(string) *binding)
+	// onPush fires as a frame enters scope (ide.go's index).
+	onPush func(f *sframe)
 	// onPop fires as a frame leaves scope, after its subtree is walked, so a
 	// check can inspect never-used bindings (L101).
 	onPop func(f *sframe)
@@ -61,8 +69,16 @@ type scoped struct {
 }
 
 func (s *scoped) push(isGlobal bool) *sframe {
-	f := &sframe{vars: map[string]*binding{}, isGlobal: isGlobal}
+	return s.pushFor(isGlobal, nil)
+}
+
+// pushFor pushes a frame covering owner's source range.
+func (s *scoped) pushFor(isGlobal bool, owner parser.Node) *sframe {
+	f := &sframe{vars: map[string]*binding{}, isGlobal: isGlobal, owner: owner}
 	s.stack = append(s.stack, f)
+	if s.onPush != nil {
+		s.onPush(f)
+	}
 	return f
 }
 
@@ -146,10 +162,10 @@ func (s *scoped) program(p *parser.Program) {
 // method walks one method: a params frame, then the body block (its own
 // frame). Params are declared non-reportable (L101 targets `def`, not params).
 func (s *scoped) method(m *parser.MethodDef) {
-	s.push(false)
+	s.pushFor(false, m)
 	for i := range m.Params {
 		p := &m.Params[i]
-		s.declare(&binding{name: p.Name, typ: p.Type})
+		s.declare(&binding{name: p.Name, typ: p.Type, decl: m, param: i})
 	}
 	s.block(m.Body)
 	s.pop()
@@ -160,7 +176,7 @@ func (s *scoped) block(b *parser.Block) {
 	if b == nil {
 		return
 	}
-	s.push(false)
+	s.pushFor(false, b)
 	s.stmts(b.Stmts)
 	s.pop()
 }
@@ -220,11 +236,15 @@ func (s *scoped) doStmt(st parser.Stmt) {
 			for _, v := range arm.Values {
 				s.doExpr(v)
 			}
-			s.push(false)
+			var owner parser.Node
+			if arm.Body != nil {
+				owner = arm.Body
+			}
+			s.pushFor(false, owner)
 			if arm.Bind != "" {
 				// A variant-pattern binder (`when V(bind)`), non-reportable
 				// like a catch / for-each variable.
-				s.declare(&binding{name: arm.Bind})
+				s.declare(&binding{name: arm.Bind, decl: n, param: i})
 			}
 			if arm.Body != nil {
 				s.stmts(arm.Body.Stmts)
@@ -238,7 +258,7 @@ func (s *scoped) doStmt(st parser.Stmt) {
 	case *parser.ForStmt:
 		// The C-style for header gets its own frame (Init binds there),
 		// then the body is a nested frame.
-		s.push(false)
+		s.pushFor(false, n)
 		s.doStmt(n.Init)
 		s.doExpr(n.Cond)
 		s.doStmt(n.Step)
@@ -246,9 +266,9 @@ func (s *scoped) doStmt(st parser.Stmt) {
 		s.pop()
 	case *parser.ForEachStmt:
 		// Iterator and body share one frame; the iterator is non-reportable.
-		s.push(false)
+		s.pushFor(false, n)
 		s.doExpr(n.Coll)
-		it := &binding{name: n.VarName}
+		it := &binding{name: n.VarName, decl: n}
 		if s.iterType != nil {
 			it.typ = s.iterType(n.Coll, s.resolve)
 		}
@@ -285,8 +305,12 @@ func (s *scoped) doStmt(st parser.Stmt) {
 		if n.Body != nil {
 			s.stmtsInEnclosing(n.Body.Stmts)
 		}
-		s.push(false)
-		s.declare(&binding{name: n.CatchName, typ: parser.Type{}, caught: true})
+		var owner parser.Node
+		if n.CatchBody != nil {
+			owner = n.CatchBody
+		}
+		s.pushFor(false, owner)
+		s.declare(&binding{name: n.CatchName, typ: parser.Type{}, caught: true, decl: n})
 		if n.CatchBody != nil {
 			s.stmts(n.CatchBody.Stmts)
 		}
@@ -359,7 +383,7 @@ func (s *scoped) doExpr(e parser.Expr) {
 		// outer bindings used (the spawn captures the enclosing scope), but
 		// bindings declared inside are non-reportable (spawnDepth > 0).
 		s.spawnDepth++
-		s.push(false)
+		s.pushFor(false, n)
 		s.stmts(n.Body)
 		s.pop()
 		s.spawnDepth--

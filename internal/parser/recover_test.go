@@ -106,6 +106,15 @@ func TestParseAllCases(t *testing.T) {
 			body:    "ExprStmt(Call(g))",
 		},
 		{
+			// `as func ...` is a type, so the broken `def` reads on into the
+			// next line's function; recovery goes back to that line.
+			name:    "a declaration broken off before its type keeps the next function",
+			src:     "def const MAX as\n\nfunc f(a as int) {\n  g();\n}\nfunc h() {}\n",
+			errs:    []string{"parse error at 3:6: expected INIT (constants require an `init` initializer), got IDENT (\"f\")"},
+			methods: []string{"f", "h"},
+			body:    "ExprStmt(Call(g))",
+		},
+		{
 			name:    "error in a match arm value drops the match only",
 			src:     "func f() {\n  match ($x) {\n    when 1 2 { a(); }\n    else { b(); }\n  }\n  c();\n}\n",
 			errs:    []string{`parse error at 3:12: expected LBRACE to begin block, got INT ("2")`},

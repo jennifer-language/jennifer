@@ -234,10 +234,28 @@ func (p *parser) firstOnLine(i int) bool {
 // If neither the statement nor the skip consumed a token, one token is
 // skipped (in a block, not its closing `}`), so the caller always advances.
 func (p *parser) sync(start int, top bool) {
+	if top && p.rewind(start) {
+		return
+	}
 	p.skip(start, top)
 	if p.pos == start && !p.check(lexer.TOKEN_EOF) && (top || !p.check(lexer.TOKEN_RBRACE)) {
 		p.advance()
 	}
+}
+
+// rewind moves back to the first declaration keyword that starts a line
+// inside a failed top-level declaration, so the declaration there is kept: a
+// declaration broken off before its end (`def const X as` with the type not
+// yet typed) reads on into the next one (`as func ...` is a type), and
+// skipping forward would drop it. It reports whether it moved.
+func (p *parser) rewind(start int) bool {
+	for i := start + 1; i < p.pos && i < len(p.tokens); i++ {
+		if declStart(p.tokens[i].Type) && p.firstOnLine(i) {
+			p.pos = i
+			return true
+		}
+	}
+	return false
 }
 
 // skip is sync without the progress guarantee.
