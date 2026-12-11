@@ -105,10 +105,17 @@ func TestReplGuardSurvivesDiscardedRunningTask(t *testing.T) {
 	if _, err := evalRepl(t, in, cwd, `func foo() { return 2; }`); err == nil || !strings.Contains(err.Error(), "task") {
 		t.Fatalf("method def: want live-task rejection, got %v", err)
 	}
-	// Once every task has finished, definitions are accepted again (the
-	// send releases the parked task; the burst tasks are done).
+	// Once every task has finished, definitions are accepted again: the
+	// send releases the parked task, and the burst tasks are waited for
+	// too, since a loaded runner may not have run them yet.
 	if _, err := evalRepl(t, in, cwd, `channel.send($gate, 1); def r as int init task.wait($tk);`); err != nil {
 		t.Fatalf("wait: %v", err)
+	}
+	for i := 0; i < 40; i++ {
+		name := fmt.Sprintf("q%c%c", 'a'+i/26, 'a'+i%26)
+		if _, err := evalRepl(t, in, cwd, fmt.Sprintf(`task.wait($%s);`, name)); err != nil {
+			t.Fatalf("burst wait %d: %v", i, err)
+		}
 	}
 	if _, err := evalRepl(t, in, cwd, `func foo() { return 2; }`); err != nil {
 		t.Fatalf("redefine after wait: %v", err)
