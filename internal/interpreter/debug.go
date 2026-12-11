@@ -140,6 +140,10 @@ type Var struct {
 	Type  string // declared type, "" when not known
 	Value string // Display form, strings quoted; "" when Moved
 	Moved bool   // the value was taken by a move and is no longer this variable's
+	// Raw is the value itself (zero when Moved), for a front end that shows
+	// a compound value's parts. It shares the task's backing: read it only
+	// while the task is stopped, never change it.
+	Raw runtime.Value
 }
 
 // TaskInfo describes a task for Debugger.Tasks.
@@ -211,6 +215,16 @@ type Debugger struct {
 	// OnResolve, if set, is told of a pending breakpoint that resolved as
 	// its module loaded, on the goroutine loading it.
 	OnResolve func(Breakpoint)
+	// BreakFilter, if set, decides whether a task that reached a breakpoint
+	// stops: false runs the statement on as if there were no breakpoint (a
+	// step in progress still stops there). It runs on the task's goroutine
+	// with the turn held, before OnStop, and may read the Stop (Eval for a
+	// condition or a logpoint).
+	BreakFilter func(*Stop) bool
+	// CatchFilter, if set, decides whether a thrown error the catch setting
+	// selected stops the task: kind is the error's kind, handled whether a
+	// try on the task's stack encloses the statement that threw.
+	CatchFilter func(kind string, handled bool) bool
 
 	turn sync.Mutex // held by the task in OnStop
 
@@ -803,7 +817,33 @@ func (d *Debugger) checkCatch(dc *dbgChain, err error) {
 	}
 	d.seen[err] = true
 	d.mu.Unlock()
-	d.stop(dc, StopCatch, 0, err)
+	handled := dc.handled()
+	if d.CatchFilter != nil && !d.CatchFilter(kind, handled) {
+		return
+	}
+	d.waitTurn(dc)
+	st := d.newStop(dc, StopCatch, 0, err)
+	st.Handled = handled
+	d.paused(dc, st)
+}
+
+// handled reports whether a try on the chain's stack encloses its innermost
+// statement: the statement below the try on the stack is in its body, not
+// its catch block. A catch takes every error, so such an error is caught.
+func (dc *dbgChain) handled() bool {
+	for k := dc.n - 2; k >= 0; k-- {
+		t, ok := dc.stack[k].stmt.(*parser.TryStmt)
+		if !ok || t.Body == nil {
+			continue
+		}
+		inner := dc.stack[k+1].stmt
+		for _, s := range t.Body.Stmts {
+			if s == inner {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // block parks a task for good: the session has ended.
@@ -815,7 +855,14 @@ func (d *Debugger) block() {
 // while another is stopped waits for its turn.
 func (d *Debugger) stop(dc *dbgChain, reason StopReason, bp int, err error) {
 	d.waitTurn(dc)
-	d.paused(dc, reason, bp, err)
+	d.paused(dc, d.newStop(dc, reason, bp, err))
+}
+
+// newStop describes the task stopping now. Call with the turn held.
+func (d *Debugger) newStop(dc *dbgChain, reason StopReason, bp int, err error) *Stop {
+	st := &Stop{Reason: reason, Breakpoint: bp, Err: err, Task: dc.task.id, d: d, dc: dc}
+	st.frames = dc.frames()
+	return st
 }
 
 // stopBreak stops the task at breakpoint statement s. The breakpoint is looked
@@ -829,7 +876,17 @@ func (d *Debugger) stopBreak(dc *dbgChain, s parser.Stmt) bool {
 		d.turn.Unlock()
 		return false
 	}
-	d.paused(dc, StopBreakpoint, id, nil)
+	st := d.newStop(dc, StopBreakpoint, id, nil)
+	if d.BreakFilter != nil {
+		dc.task.status.Store(taskPaused)
+		if !d.BreakFilter(st) {
+			st.dc = nil
+			dc.task.status.Store(taskRunning)
+			d.turn.Unlock()
+			return false
+		}
+	}
+	d.paused(dc, st)
 	return true
 }
 
@@ -845,11 +902,9 @@ func (d *Debugger) waitTurn(dc *dbgChain) {
 
 // paused reports the stop to OnStop and releases the turn when the task
 // resumes. Call with the turn held.
-func (d *Debugger) paused(dc *dbgChain, reason StopReason, bp int, err error) {
+func (d *Debugger) paused(dc *dbgChain, st *Stop) {
 	t := dc.task
 	t.status.Store(taskPaused)
-	st := &Stop{Reason: reason, Breakpoint: bp, Err: err, Task: t.id, d: d, dc: dc}
-	st.frames = dc.frames()
 	mode := ResumeContinue
 	if d.OnStop != nil {
 		mode = d.OnStop(st)
@@ -893,6 +948,9 @@ type Stop struct {
 	Breakpoint int   // StopBreakpoint: the breakpoint's ID
 	Err        error // StopCatch: the error thrown
 	Task       int   // the task's ID (1 is the main task)
+	// Handled (StopCatch): a try on the task's stack encloses the statement
+	// that threw, so the error is caught there.
+	Handled bool
 
 	d      *Debugger
 	dc     *dbgChain
@@ -923,6 +981,10 @@ func (s *Stop) moved(e dbgEntry) []string {
 
 // debugValueLimit caps a value's shown form; longer ones are cut with a note.
 const debugValueLimit = 4096
+
+// ShowValue is a value's form in the debugger: Display, with a string quoted
+// so it reads apart from a number, cut after 4096 bytes.
+func ShowValue(v runtime.Value) string { return showValue(v) }
 
 // showValue is a value's form in the debugger: Display, with a string quoted
 // so it reads apart from a number.
@@ -959,7 +1021,43 @@ func (s *Stop) Locals(n int) ([]Var, error) {
 		}
 		envs = append(envs, cur)
 	}
-	moved := s.moved(e)
+	return listVars(envs, s.moved(e)), nil
+}
+
+// IsTopLevel reports whether frame n runs a program's or a module's top
+// level, whose Locals are its globals.
+func (s *Stop) IsTopLevel(n int) bool {
+	e, err := s.frame(n)
+	return err == nil && e.info != nil && e.info.fn.name == "<top level>"
+}
+
+// Globals lists the globals frame n sees: its program's or module's (a
+// spawned task's own copy of them). A global the program's top level has
+// moved out shows as moved when the outermost frame is that top level.
+func (s *Stop) Globals(n int) ([]Var, error) {
+	e, err := s.frame(n)
+	if err != nil {
+		return nil, err
+	}
+	root := e.env
+	for root != nil && root != root.root && root.parent != nil {
+		root = root.parent
+	}
+	if root == nil {
+		return nil, nil
+	}
+	var moved []string
+	if s.dc.n > 0 {
+		if out := s.dc.stack[0]; out.in == e.in && out.info != nil && out.info.fn.name == "<top level>" {
+			moved = s.moved(out)
+		}
+	}
+	return listVars([]*Environment{root}, moved), nil
+}
+
+// listVars lists the bindings of envs (innermost first), outermost scope
+// first; an inner binding replaces an outer one of the same name.
+func listVars(envs []*Environment, moved []string) []Var {
 	var out []Var
 	at := map[string]int{}
 	add := func(b Binding, name string) {
@@ -980,6 +1078,7 @@ func (s *Stop) Locals(n int) ([]Var, error) {
 		}
 		if !v.Moved {
 			v.Value = showValue(b.Value)
+			v.Raw = b.Value
 		}
 		if k, ok := at[name]; ok {
 			out[k] = v // the inner frame's copy (a spawn body's captured local)
@@ -1002,7 +1101,7 @@ func (s *Stop) Locals(n int) ([]Var, error) {
 			add(cur.vars[name], name)
 		}
 	}
-	return out, nil
+	return out
 }
 
 // pureBuiltins are the library functions `print` may call, by library: each
@@ -1078,35 +1177,55 @@ func printAllows(lib, name string) bool {
 // REPL would there, and returns the value's form. It refuses an expression
 // that could change state (see pureBuiltins) or reads a variable whose value
 // was moved out. A failing evaluation is an error; the task is unaffected.
-func (s *Stop) Eval(n int, src string) (out string, err error) {
-	e, err := s.frame(n)
+func (s *Stop) Eval(n int, src string) (string, error) {
+	v, err := s.EvalValue(n, src)
 	if err != nil {
 		return "", err
 	}
+	return showValue(v), nil
+}
+
+// ParseExpr parses the expression src as Eval does, without evaluating it:
+// a front end checks a breakpoint condition with it when it is set.
+func ParseExpr(src string) (parser.Expr, error) {
 	src = strings.TrimSpace(src)
 	if src == "" {
-		return "", fmt.Errorf("print needs an expression")
+		return nil, fmt.Errorf("print needs an expression")
 	}
 	if !strings.HasSuffix(src, ";") {
 		src += ";"
 	}
 	prog, perr := parser.Parse(src)
 	if perr != nil {
-		return "", perr
+		return nil, perr
 	}
 	if len(prog.TopLevel) != 1 || len(prog.Methods)+len(prog.Structs)+len(prog.Enums)+len(prog.Imports)+len(prog.ModuleImports) > 0 {
-		return "", fmt.Errorf("print takes one expression")
+		return nil, fmt.Errorf("print takes one expression")
 	}
 	es, ok := prog.TopLevel[0].(*parser.ExprStmt)
 	if !ok {
-		return "", fmt.Errorf("print takes an expression, not a statement (the debugger does not change the program's state)")
+		return nil, fmt.Errorf("print takes an expression, not a statement (the debugger does not change the program's state)")
 	}
-	if err := e.in.checkPrintable(es.Expr, s.moved(e)); err != nil {
-		return "", err
+	return es.Expr, nil
+}
+
+// EvalValue is Eval returning the value itself. Like Var.Raw, it may share
+// the task's backing: read it only while the task is stopped.
+func (s *Stop) EvalValue(n int, src string) (out runtime.Value, err error) {
+	e, err := s.frame(n)
+	if err != nil {
+		return runtime.Value{}, err
+	}
+	expr, err := ParseExpr(src)
+	if err != nil {
+		return runtime.Value{}, err
+	}
+	if err := e.in.checkPrintable(expr, s.moved(e)); err != nil {
+		return runtime.Value{}, err
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			out, err = "", fmt.Errorf("internal error evaluating the expression: %v", r)
+			out, err = runtime.Value{}, fmt.Errorf("internal error evaluating the expression: %v", r)
 		}
 	}()
 	// A frame of its own on a chain of its own: what the evaluation allocates
@@ -1125,7 +1244,7 @@ func (s *Stop) Eval(n int, src string) (out string, err error) {
 	evalEnv.depth = evalChain
 	evalEnv.chainBytes = new(int64)
 	defer releaseBlockEnv(evalEnv)
-	v, verr := e.in.evalExpr(es.Expr, evalEnv)
+	v, verr := e.in.evalExpr(expr, evalEnv)
 	if verr != nil {
 		// The position is in the typed expression, not the program: leave it
 		// out, keep the kind when it says more than "runtime".
@@ -1133,9 +1252,9 @@ func (s *Stop) Eval(n int, src string) (out string, err error) {
 		if kind != "runtime" {
 			msg += fmt.Sprintf(" (kind %q)", kind)
 		}
-		return "", fmt.Errorf("%s", msg)
+		return runtime.Value{}, fmt.Errorf("%s", msg)
 	}
-	return showValue(v), nil
+	return v, nil
 }
 
 // checkPrintable refuses an expression print must not evaluate: one that

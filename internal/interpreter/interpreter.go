@@ -433,6 +433,13 @@ func (i *Interpreter) isObjectType(ns, name string) bool {
 	return i.objectTypes[nsKey{NS: ns, Name: name}]
 }
 
+// IsObjectType reports whether (ns, name) names a registered opaque object
+// type (json.Value) rather than an ordinary namespaced struct; `jennifer doc`
+// lists the two kinds apart.
+func (i *Interpreter) IsObjectType(ns, name string) bool {
+	return i.isObjectType(ns, name)
+}
+
 // LookupNamespacedBuiltin returns the registered builtin for
 // (namespace, name) or nil if none is registered. Test-only convenience
 // so libraries with namespaced builtins can be exercised end-to-end
