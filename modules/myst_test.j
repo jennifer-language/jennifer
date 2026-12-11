@@ -983,6 +983,32 @@ func twRefusal(t as doctree.Node) as string {
     return "";
 }
 
+# twLeaf is a code, html_block or math node of `text` in language `lang`.
+func twLeaf(kind as string, text as string, lang as string) as doctree.Node {
+    def n as doctree.Node init twNode($kind, []);
+    $n.text = $text;
+    $n.lang = $lang;
+    return $n;
+}
+
+# Code, HTML and TeX lines indented by tabs write and read back as they were,
+# also as a math directive and inside a list item.
+func testWriteRoundTripsLeadingTabs() {
+    def leaves as list of doctree.Node init [
+        twLeaf("code", "\tx\n  \ty", ""),
+        twLeaf("html_block", "<div>\n\tx</div>", ""),
+        twLeaf("math", "\tx \\\\\n\t\ty", "")
+    ];
+    for (def leaf in $leaves) {
+        def item as doctree.Node init twNode("item", [$leaf]);
+        def lst as doctree.Node init twNode("list", [$item]);
+        for (def t in [twNode("document", [$leaf]), twNode("document", [$lst])]) {
+            def n as doctree.Node init doctree.normalize($t);
+            testing.assertTrue(twBack($n, twDefault()) == $n);
+        }
+    }
+}
+
 # Every sample reads back as itself, with the options set either way.
 func testWriteRoundTripsSamples() {
     def alt as WriteOptions init twDefault();

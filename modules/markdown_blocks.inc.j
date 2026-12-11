@@ -209,6 +209,42 @@ func expandLead(s as string, col as int) {
     return strings.join($out, "") + strings.join($cs[$k..], "");
 }
 
+# rawFrom is the source line `raw` from column `c` on, its tabs as written: a
+# code or HTML line keeps a tab that block structure did not consume. A tab
+# that column `c` splits becomes the spaces left of it (CommonMark). `c` counts
+# the columns the parser consumed, tabs at 4-column stops.
+func rawFrom(raw as string, c as int) as string {
+    if (not strings.contains($raw, "\t")) {
+        return $raw[math.min($c, len($raw))..];
+    }
+    def cs as list of string init strings.chars($raw);
+    def col as int init 0;
+    def k as int init 0;
+    while ($k < len($cs) and $col < $c) {
+        if ($cs[$k] == "\t") {
+            def w as int init 4 - ($col % 4);
+            if ($col + $w > $c) {
+                return strings.replicate(" ", $col + $w - $c) + strings.join($cs[$k + 1..], "");
+            }
+            $col = $col + $w;
+        } else {
+            $col = $col + 1;
+        }
+        $k = $k + 1;
+    }
+    return strings.join($cs[$k..], "");
+}
+
+# leafText is a code or HTML line: `rest` (the line from column `col` on)
+# less up to `n` spaces of indentation, taken from `raw` so its tabs stay. A
+# blank line a list item emptied stays empty.
+func leafText(raw as string, col as int, rest as string, n as int) as string {
+    if ($rest == "") {
+        return "";
+    }
+    return rawFrom($raw, $col + math.min(indentOf($rest), $n));
+}
+
 # dropCols removes up to n leading spaces.
 func dropCols(s as string, n as int) {
     def k as int init 0;
@@ -314,8 +350,8 @@ func htmlEnds(kind as int, line as string) {
 }
 
 # listMarker reads a list item marker (`-`, `*`, `+`, `1.`, `1)`) at the start
-# of `rest` (up to three spaces in).
-func listMarker(rest as string) {
+# of `rest` (up to three spaces in), which starts at column `col` of its line.
+func listMarker(rest as string, col as int) {
     def none as ListScan init ListScan{
         ok: false,
         ordered: false,
@@ -345,7 +381,7 @@ func listMarker(rest as string) {
         $out.start = convert.toInt($m.groups[1]);
         $mlen = len($m.groups[1]) + 1;
     }
-    def after as string init expandLead($t[$mlen..], $ind + $mlen);
+    def after as string init expandLead($t[$mlen..], $col + $ind + $mlen);
     if (isBlankLine($after)) {
         $out.empty = true;
         $out.offset = $ind + $mlen + 1;
@@ -385,7 +421,7 @@ func startsBlock(rest as string) {
     if (strings.startsWith($t, "<")) {
         $h = htmlStart($t);
     }
-    return ($h > 0 and $h < 7) or listMarker($rest).ok;
+    return ($h > 0 and $h < 7) or listMarker($rest, 0).ok;
 }
 
 # --- the stack ------------------------------------------------------
@@ -967,14 +1003,16 @@ func blockParse(src as string, math as bool) {
     }
     for (def line in $lines) {
         $st.line = $st.line + 1;
-        $st = blockLine($st, expandLead($line, 0));
+        $st = blockLine($st, expandLead($line, 0), $line);
     }
     $st = closeTo($st, 0);
     return $st;
 }
 
-# blockLine adds one source line to the tree.
-func blockLine(st as BP, line as string) { # lint-disable: L205
+# blockLine adds one source line to the tree: `line` with the tabs of its
+# indentation expanded, `source` as written. `$rest` is always `line` from
+# column `$col` on, so a code or HTML leaf takes its text from `source` there.
+func blockLine(st as BP, line as string, source as string) { # lint-disable: L205
     def rest as string init $line;
     def col as int init 0;
     def top as int init $st.depth - 1;
@@ -1040,7 +1078,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 $st = closeTop($st);
                 return $st;
             }
-            $st.open[$leaf].lines[] = dropCols($rest, $st.open[$leaf].fenceIndent);
+            $st.open[$leaf].lines[] = leafText($source, $col, $rest, $st.open[$leaf].fenceIndent);
             return $st;
         }
         if ($lk == "html") {
@@ -1049,7 +1087,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 $st.open[$st.depth - 1].blank = true;
                 return $st;
             }
-            $st.open[$leaf].lines[] = $rest;
+            $st.open[$leaf].lines[] = leafText($source, $col, $rest, 0);
             if (htmlEnds($st.open[$leaf].htmlType, $rest)) {
                 $st = closeTop($st);
             }
@@ -1057,12 +1095,12 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
         }
         if ($lk == "icode") {
             if ($blank) {
-                $st.open[$leaf].lines[] = dropCols($rest, 4);
+                $st.open[$leaf].lines[] = leafText($source, $col, $rest, 4);
                 $st.open[$leaf].blank = true;
                 return $st;
             }
             if (indentOf($rest) >= 4) {
-                $st.open[$leaf].lines[] = $rest[4..];
+                $st.open[$leaf].lines[] = rawFrom($source, $col + 4);
                 $st.open[$leaf].blank = false;
                 return $st;
             }
@@ -1090,7 +1128,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
             }
             $st = prepare($st, $container, "icode");
             def ic as OB init newOB("icode");
-            $ic.lines = [$rest[4..]];
+            $ic.lines = [rawFrom($source, $col + 4)];
             $ic.col = $col + $ind + 1;
             $st = pushBlock($st, $ic);
             return $st;
@@ -1173,7 +1211,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
                 $st = prepare($st, $container, "html");
                 def ho as OB init newOB("html");
                 $ho.htmlType = $ht;
-                $ho.lines = [$rest];
+                $ho.lines = [leafText($source, $col, $rest, 0)];
                 $ho.col = $col + $ind + 1;
                 $st = pushBlock($st, $ho);
                 if (htmlEnds($ht, $rest)) {
@@ -1256,7 +1294,7 @@ func blockLine(st as BP, line as string) { # lint-disable: L205
             $paraMatched = false;
             continue;
         }
-        def lm as ListScan init listMarker($rest);
+        def lm as ListScan init listMarker($rest, $col);
         # Only a list's first item is limited when it interrupts a paragraph;
         # a sibling of an open list's items is not.
         def sibling as bool init $st.open[$container].kind == "list";

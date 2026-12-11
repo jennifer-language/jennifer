@@ -84,9 +84,9 @@ func testLineClassifiers() {
     testing.assertEqual(fenceOpen("```py"), "```");
     testing.assertEqual(fenceOpen("~~~~"), "~~~~");
     testing.assertEqual(fenceOpen("``` a`b"), "");
-    testing.assertTrue(listMarker("1) x").ordered);
-    testing.assertEqual(listMarker("- x").offset, 2);
-    testing.assertFalse(listMarker("-x").ok);
+    testing.assertTrue(listMarker("1) x", 0).ordered);
+    testing.assertEqual(listMarker("- x", 0).offset, 2);
+    testing.assertFalse(listMarker("-x", 0).ok);
     testing.assertEqual(htmlStart("<div>"), 6);
     testing.assertEqual(htmlStart("<!-- c -->"), 2);
     testing.assertEqual(htmlStart("<span>"), 7);
@@ -2139,6 +2139,85 @@ func testPositionsAfterRefsAndTabs() {
         ["list 1:1", "item 1:1", "paragraph 1:3", "code 3:5"]);
 }
 
+# The CommonMark spec's tab examples (1-11): a tab is expanded only as far as
+# block structure consumes it.
+func testSpecTabExamples() {
+    testing.assertEqual(toHtml("\tfoo\tbaz\t\tbim\n"), "<pre><code>foo\tbaz\t\tbim</code></pre>");
+    testing.assertEqual(toHtml("  \tfoo\tbaz\t\tbim\n"), "<pre><code>foo\tbaz\t\tbim</code></pre>");
+    testing.assertEqual(toHtml("    a\ta\n    ὐ\ta\n"), "<pre><code>a\ta\nὐ\ta</code></pre>");
+    testing.assertEqual(toHtml("  - foo\n\n\tbar\n"), "<ul><li><p>foo</p><p>bar</p></li></ul>");
+    testing.assertEqual(
+        toHtml("- foo\n\n\t\tbar\n"),
+        "<ul><li><p>foo</p><pre><code>  bar</code></pre></li></ul>");
+    testing.assertEqual(
+        toHtml(">\t\tfoo\n"),
+        "<blockquote><pre><code>  foo</code></pre></blockquote>");
+    testing.assertEqual(toHtml("-\t\tfoo\n"), "<ul><li><pre><code>  foo</code></pre></li></ul>");
+    testing.assertEqual(toHtml("    foo\n\tbar\n"), "<pre><code>foo\nbar</code></pre>");
+    testing.assertEqual(
+        toHtml(" - foo\n   - bar\n\t - baz\n"),
+        "<ul><li>foo<ul><li>bar<ul><li>baz</li></ul></li></ul></li></ul>");
+    testing.assertEqual(toHtml("#\tFoo\n"), "<h1>Foo</h1>");
+    testing.assertEqual(toHtml("*\t*\t*\t\n"), "<hr>");
+}
+
+# Code and HTML lines keep a tab after the indentation block structure
+# consumes; a tab that indentation splits leaves its remaining spaces.
+func testTabsStayInCodeAndHtml() {
+    testing.assertEqual(parse("```\n\tx\n```\n").children[0].text, "\tx");
+    testing.assertEqual(parse("    \tx\n").children[0].text, "\tx");
+    testing.assertEqual(parse("<div>\n\tx\n</div>\n").children[0].text, "<div>\n\tx\n</div>");
+    testing.assertEqual(parse(">\t<div>\n").children[0].children[0].text, "  <div>");
+    testing.assertEqual(parse("> ```\n>\tx\n").children[0].children[0].text, "  x");
+    testing.assertEqual(
+        parse("- ```\n  \tx\n  ```\n").children[0].children[0].children[0].text,
+        "\tx");
+    testing.assertEqual(
+        parse("- a\n\n\t```\n\t\tx\n\t```\n").children[0].children[0].children[1].text,
+        "\tx");
+    testing.assertEqual(parse("```\n\t\n```\n").children[0].text, "\t");
+    # A list marker inside a quote counts its tab stops from the line's start.
+    testing.assertEqual(
+        toHtml("> -\t\tfoo\n"),
+        "<blockquote><ul><li><pre><code>foo</code></pre></li></ul></blockquote>");
+    testing.assertEqual(
+        parseWith("$$\n\tx\n$$\n", ParseOptions{math: true, frontMatter: false}).children[0].text,
+        "\tx");
+}
+
+# twTabNode is a code, html_block or math node of `text`.
+func twTabNode(kind as string, text as string) as doctree.Node {
+    def n as doctree.Node init twKind($kind, []);
+    $n.text = $text;
+    return $n;
+}
+
+# Code, HTML and TeX lines indented by tabs write and read back as they were,
+# at the top level and inside a list item and a quote.
+func testWriteRoundTripsLeadingTabs() {
+    def alt as WriteOptions init twDefault();
+    $alt.onLoss = "refuse";
+    $alt.bullet = "*";
+    def leaves as list of doctree.Node init [
+        twTabNode("code", "\tx\n  \ty\n\t\tz"),
+        twTabNode("html_block", "<div>\n\tx</div>"),
+        twTabNode("math", "\tx \\\\\n\t\ty")
+    ];
+    for (def leaf in $leaves) {
+        def item as doctree.Node init twKind("item", [$leaf]);
+        def trees as list of doctree.Node init [
+            twKind("document", [$leaf]),
+            twKind("document", [twKind("list", [$item])]),
+            twKind("document", [twKind("quote", [$leaf])])
+        ];
+        for (def t in $trees) {
+            def n as doctree.Node init doctree.normalize($t);
+            testing.assertTrue(twBack($n, twDefault(), true, false) == $n);
+            testing.assertTrue(twBack($n, $alt, true, false) == $n);
+        }
+    }
+}
+
 # A tree read with positions writes JSON version 2 and reads back equal.
 func testPositionsSurviveJson() {
     def doc as doctree.Node init parse("# A\n\n- b\n");
@@ -2736,25 +2815,6 @@ func testWriteRefusals() {
                     meta: TW_META
                 }
             ]),
-        "a tab indenting a code line": twKind(
-            "document",
-            [
-                doctree.Node{
-                    kind: "code",
-                    text: "\tx",
-                    level: 0,
-                    lang: "",
-                    ordered: false,
-                    url: "",
-                    title: "",
-                    align: "",
-                    attrs: {},
-                    children: [],
-                    line: 0,
-                    col: 0,
-                    meta: TW_META
-                }
-            ]),
         "a fence's info string": twKind(
             "document",
             [
@@ -2841,44 +2901,6 @@ func testWriteRefusals() {
             },
             twText(" x")
         ]),
-        "a tab indenting a line of HTML": twKind(
-            "document",
-            [
-                doctree.Node{
-                    kind: "html_block",
-                    text: "<div>\n\tx</div>",
-                    level: 0,
-                    lang: "",
-                    ordered: false,
-                    url: "",
-                    title: "",
-                    align: "",
-                    attrs: {},
-                    children: [],
-                    line: 0,
-                    col: 0,
-                    meta: TW_META
-                }
-            ]),
-        "a tab indenting a line of TeX": twKind(
-            "document",
-            [
-                doctree.Node{
-                    kind: "math",
-                    text: "\tx",
-                    level: 0,
-                    lang: "",
-                    ordered: false,
-                    url: "",
-                    title: "",
-                    align: "",
-                    attrs: {},
-                    children: [],
-                    line: 0,
-                    col: 0,
-                    meta: TW_META
-                }
-            ]),
         "a table needs a header row": twKind("document", [twKind("table", [twKind("row", [])])]),
         "raw inline HTML cannot hold U+E000": twPara([
             doctree.Node{

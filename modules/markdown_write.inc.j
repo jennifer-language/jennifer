@@ -876,13 +876,7 @@ func mwBlockBody(
         when "code" { return mwCode($n, $ctx, $at); }
         when "math" { return mwMath($n, $ctx, $at); }
         when "thematic_break" { return "***"; }
-        when "html_block" {
-            if (mwLeadTab($n.text)) {
-                mwLose($ctx, $at + "/text", "a tab indenting a line of HTML reads back as spaces");
-                return "";
-            }
-            return $n.text;
-        }
+        when "html_block" { return $n.text; }
         when "page_break" { return "<!-- pagebreak -->"; }
         when "list" { return mwList($n, $ctx, $at, $width, $alt); }
         when "definition_list" { return mwDefList($n, $ctx, $at, $width); }
@@ -956,12 +950,6 @@ func mwFenceFor(text as string, ch as string) as string {
     return strings.replicate($ch, $most + 1);
 }
 
-# mwLeadTab reports whether a line of `text` has a tab in its indentation,
-# which the reader expands to spaces.
-func mwLeadTab(text as string) as bool {
-    return regex.matches('(?:^|\n) *\t', $text);
-}
-
 func mwFenced(fence as string, info as string, text as string) as string {
     if ($text == "") {
         return $fence + $info + "\n" + $fence;
@@ -970,10 +958,6 @@ func mwFenced(fence as string, info as string, text as string) as string {
 }
 
 func mwCode(n as doctree.Node, ctx as MwCtx, at as string) as string {
-    if (mwLeadTab($n.text)) {
-        mwLose($ctx, $at + "/text", "a tab indenting a code line reads back as spaces");
-        return "";
-    }
     def info as string init $n.lang;
     def hasInfo as bool init maps.has($n.attrs, "info");
     if ($hasInfo) {
@@ -1005,10 +989,6 @@ func mwCode(n as doctree.Node, ctx as MwCtx, at as string) as string {
 }
 
 func mwMath(n as doctree.Node, ctx as MwCtx, at as string) as string {
-    if (mwLeadTab($n.text)) {
-        mwLose($ctx, $at + "/text", "a tab indenting a line of TeX reads back as spaces");
-        return "";
-    }
     if ($ctx.myst) {
         if (regex.matches('(^|\n)[ \t]*(\n|$)', $n.text) or strings.startsWith($n.text, ":") or
             strings.startsWith($n.text, "---")) {

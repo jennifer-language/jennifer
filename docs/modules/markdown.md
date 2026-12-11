@@ -379,9 +379,8 @@ a code span holding a line end, a line break ending a paragraph or in an ATX
 heading or a cell, a table whose rows differ in length or whose cells in one
 column differ in alignment, a cell holding blocks, a loose list item holding
 bare inline content, a definition holding exactly one paragraph, a link in a
-link, an attribute value holding `"`, `{`, `}` or `$`, a tab indenting a line
-of a code block, maths or raw HTML (the reader expands it), and a
-front-matter `extra` key the reader gives a meaning of its own. A contents
+link, an attribute value holding `"`, `{`, `}` or `$`, and a front-matter
+`extra` key the reader gives a meaning of its own. A contents
 list (`toc`) and a table's `number` are losses.
 
 ## Not supported
@@ -396,7 +395,9 @@ list (`toc`) and a table's `number` are losses.
   stay as written.
 - A code block's text has no final newline (`<pre><code>x</code></pre>`).
 - Tabs inside a line are kept as they are; only the indentation's tabs count as
-  4-column stops.
+  4-column stops. Code, maths and raw HTML lines keep the tabs that block
+  structure does not consume (CommonMark); a tab the indentation splits
+  leaves its remaining columns as spaces.
 
 ## PDF output
 
