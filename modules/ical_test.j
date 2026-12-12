@@ -814,10 +814,19 @@ func rdateParseMillis(n as int) {
 
 # Each RDATE / EXDATE line is appended in place (a concat per line was
 # quadratic: 20000 lines took 50 s).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testParseRdatesLinear() {
-    def small as int init rdateParseMillis(1500);
-    def big as int init rdateParseMillis(6000);
-    testing.assertTrue($big < 8 * $small + 300);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init rdateParseMillis(1500);
+        def big as int init rdateParseMillis(6000);
+        if ($big < 8 * $small + 300) {
+            break;
+        }
+        $tries[] = "1500 in {$small} ms, 6000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
 # exdateMillis expands n daily occurrences with n EXDATEs that never match.
@@ -836,10 +845,19 @@ func exdateMillis(n as int) {
 }
 
 # The EXDATEs are a set built once, not scanned per step (steps x EXDATEs).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testOccurrencesExdatesLinear() {
-    def small as int init exdateMillis(500);
-    def big as int init exdateMillis(2000);
-    testing.assertTrue($big < 8 * $small + 300);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init exdateMillis(500);
+        def big as int init exdateMillis(2000);
+        if ($big < 8 * $small + 300) {
+            break;
+        }
+        $tries[] = "500 in {$small} ms, 2000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
 # charsMillis is the time strings.chars takes over `v`: a native linear pass,
@@ -861,15 +879,23 @@ func testFoldAndUnescapeAvoidPerCharacterScan() {
         $repeats = 15000;
     }
     def v as string init "X:" + strings.replicate("abc def ghi é ", $repeats);
-    def base as int init charsMillis($v);
-    def t0 as int init time.unixMilliseconds(time.now());
-    def folded as string init fold($v);
-    def foldMs as int init time.unixMilliseconds(time.now()) - $t0;
-    $t0 = time.unixMilliseconds(time.now());
-    def plain as string init unescapeText($v);
-    def unescMs as int init time.unixMilliseconds(time.now()) - $t0;
-    testing.assertEqual(unfold($folded), $v);
-    testing.assertEqual($plain, $v);
-    testing.assertTrue($foldMs < 5 * $base + 100);
-    testing.assertTrue($unescMs < 5 * $base + 100);
+    # Up to three attempts (timing is noisy on a loaded machine); a scan per
+    # character fails all three.
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def base as int init charsMillis($v);
+        def t0 as int init time.unixMilliseconds(time.now());
+        def folded as string init fold($v);
+        def foldMs as int init time.unixMilliseconds(time.now()) - $t0;
+        $t0 = time.unixMilliseconds(time.now());
+        def plain as string init unescapeText($v);
+        def unescMs as int init time.unixMilliseconds(time.now()) - $t0;
+        testing.assertEqual(unfold($folded), $v);
+        testing.assertEqual($plain, $v);
+        if ($foldMs < 5 * $base + 100 and $unescMs < 5 * $base + 100) {
+            break;
+        }
+        $tries[] = "chars {$base} ms, fold {$foldMs} ms, unescape {$unescMs} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }

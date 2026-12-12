@@ -17,6 +17,7 @@ import (
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // runProg parses + runs a Jennifer program with io + task + fs
@@ -37,6 +38,7 @@ func runProg(t *testing.T, src string) (string, error) {
 	tasklib.Install(in)
 	timelib.Install(in)
 	fslib.Install(in)
+	testslow.InstallProbe(in)
 	runErr := in.Run(prog)
 	// Drain any lingering unwaited tasks (fs+spawn tests below spawn
 	// off filesystem work; loud-fail complaints noise up the output).

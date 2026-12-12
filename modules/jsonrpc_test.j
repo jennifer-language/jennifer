@@ -16,7 +16,7 @@ use json;
 use net;
 use task;
 use convert;
-use time;
+use channel;
 
 # --- handler functions `handle` dispatches to (named in the requests) --------
 
@@ -250,11 +250,17 @@ func testARefusedConnectionIsANetError() {
     }
 }
 
-# Accept one request and answer it as told: "short" promises more body than
-# it sends and closes, "silent" says nothing until the client is gone.
-func misbehave(l as net.Listener, how as string) {
+# Accept one request, report it on `arrived`, and answer it as told: "short"
+# promises more body than it sends and closes, "silent" says nothing until
+# `release` says the client is gone.
+func misbehave(
+    l as net.Listener,
+    how as string,
+    arrived as channel of bool,
+    release as channel of bool) {
     def conn as net.Conn init net.accept($l);
     net.readBytes($conn, 65536);
+    channel.send($arrived, true);
     if ($how == "short") {
         net.writeBytes(
             $conn,
@@ -262,7 +268,7 @@ func misbehave(l as net.Listener, how as string) {
                 "utf-8",
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n\{"));
     } else {
-        time.sleep(time.fromMilliseconds(1500));
+        channel.recvTimeout($release, 30000);
     }
     net.close($conn);
     return 0;
@@ -274,8 +280,10 @@ func misbehave(l as net.Listener, how as string) {
 func testGenericKindsPassOn() {
     def l as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($l);
+    def arrived as channel of bool init channel.make(2);
+    def release as channel of bool init channel.make(1);
     def t as task of int init spawn {
-        return misbehave($l, "short");
+        return misbehave($l, "short", $arrived, $release);
     };
     try {
         call(client("http://" + $addr + "/rpc"), "add", json.list());
@@ -284,13 +292,15 @@ func testGenericKindsPassOn() {
         testing.assertEqual($e.kind, "closed");
     }
     task.wait($t);
+    channel.recvTimeout($arrived, 30000);
     $t = spawn {
-        return misbehave($l, "silent");
+        return misbehave($l, "silent", $arrived, $release);
     };
     def c as task of json.Value init spawn {
         return call(client("http://" + $addr + "/rpc"), "add", json.list());
     };
-    time.sleep(time.fromMilliseconds(200));
+    # cancel once the request is out: the call waits for the reply
+    channel.recvTimeout($arrived, 30000);
     task.cancel($c);
     try {
         task.wait($c);
@@ -298,6 +308,7 @@ func testGenericKindsPassOn() {
     } catch (e) {
         testing.assertEqual($e.kind, "cancelled");
     }
+    channel.send($release, true);
     task.wait($t);
     net.close($l);
 }

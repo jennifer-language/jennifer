@@ -19,6 +19,7 @@ import (
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // M29.45: os.waitTimeout / waitBytesTimeout bound os.wait; os.spawnWith takes
@@ -55,7 +56,9 @@ func spawnOpts(stdout, stderr string) runtime.Value {
 func TestWaitTimeoutLeavesProcessRunning(t *testing.T) {
 	skipIfNotLinux(t)
 	ctx := runtime.BuiltinCtx{}
-	p, err := spawnFn(ctx, []runtime.Value{stringList("sh", "-c", "sleep 0.3; echo done")})
+	// The child runs until the test creates the gate file, not for a set time.
+	gate := filepath.Join(t.TempDir(), "gate")
+	p, err := spawnFn(ctx, []runtime.Value{stringList("sh", "-c", "while [ ! -e "+gate+" ]; do sleep 0.01; done; echo done")})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +67,7 @@ func TestWaitTimeoutLeavesProcessRunning(t *testing.T) {
 	if kindOf(err) != "timeout" || !strings.Contains(err.Error(), "os.waitTimeout: the process did not exit within 50 ms") {
 		t.Fatalf("err = %v (kind %q), want a timeout", err, kindOf(err))
 	}
-	if took := time.Since(start); took < 40*time.Millisecond || took > 250*time.Millisecond {
+	if took := time.Since(start); took < 50*time.Millisecond || took > testslow.Scale(250*time.Millisecond) {
 		t.Errorf("took %v, want about 50 ms", took)
 	}
 	if _, err := waitBytesTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(0)}); kindOf(err) != "timeout" {
@@ -73,7 +76,10 @@ func TestWaitTimeoutLeavesProcessRunning(t *testing.T) {
 	if polled, _ := pollFn(ctx, []runtime.Value{p}); polled.Bool() {
 		t.Error("process finished early; the test needs it running")
 	}
-	r, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(10000)})
+	if err := stdos.WriteFile(gate, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	r, err := waitTimeoutFn(ctx, []runtime.Value{p, runtime.IntVal(testslow.Scale(10 * time.Second).Milliseconds())})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -122,13 +128,13 @@ func TestWaitTimeoutArguments(t *testing.T) {
 // with "task cancelled"; the process keeps running and is killed after.
 func TestWaitTimeoutCancel(t *testing.T) {
 	skipIfNotLinux(t)
-	prog, err := parser.Parse(`use io; use os; use task; use time;
+	prog, err := parser.Parse(`use io; use os; use task; use probe;
 def p as os.Process init os.spawn(["sleep", "30"]);
 def t as task of string init spawn {
     try { def r as os.Result init os.waitTimeout($p, 3600000); } catch (e) { return $e.message; }
     return "returned";
 };
-time.sleep(time.fromMilliseconds(30));
+probe.parked("lib/os.waitTimeoutFn", 1);
 task.cancel($t);
 io.printf("%s;%t", task.wait($t), os.poll($p));
 os.kill($p);
@@ -143,6 +149,7 @@ def r as os.Result init os.wait($p);`)
 	tasklib.Install(in)
 	timelib.Install(in)
 	Install(in)
+	testslow.InstallProbe(in)
 	done := make(chan error, 1)
 	go func() { done <- in.Run(prog) }()
 	select {
@@ -150,7 +157,7 @@ def r as os.Result init os.wait($p);`)
 		if err != nil {
 			t.Fatalf("run: %v", err)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(15 * time.Second)):
 		t.Fatal("blocked")
 	}
 	if buf.String() != "task cancelled;false" {

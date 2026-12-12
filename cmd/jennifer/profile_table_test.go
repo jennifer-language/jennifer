@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // writeProg writes src as main.j in a fresh directory and returns its path.
@@ -108,7 +110,9 @@ for (def k in 0..10) {
 	if err1 != nil || err2 != nil {
 		t.Fatalf("bad row %q", f)
 	}
-	if wait < 900*time.Millisecond || self > 100*time.Millisecond {
+	// Ten 100 ms sleeps: the wait has an exact floor (900 ms leaves room for
+	// the table's rounding); the self bound is a loose upper one.
+	if wait < 900*time.Millisecond || self > testslow.Scale(100*time.Millisecond) {
 		t.Errorf("want ~1s of wait and little self, got self %v wait %v\n%s", self, wait, out)
 	}
 	// --by=function carries the wait too.

@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // stringList builds a Jennifer list-of-string Value (with no element
@@ -415,7 +416,7 @@ func TestKillTerminatesProcess(t *testing.T) {
 	select {
 	case <-done:
 		// ok
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("wait did not return after kill")
 	}
 }
@@ -466,20 +467,22 @@ func TestRunRejectsNonStringArgv(t *testing.T) {
 }
 
 // TestRunReturnsPromptlyWhenChildBackgrounds pins os.run must not block
-// until a backgrounded grandchild exits. `sh` forks a 30s sleep that inherits
-// the stdout pipe, then exits 0; run must return within the WaitDelay grace
-// (~0.5s), not after 30s, with the process's own output and exit code.
+// until a backgrounded grandchild exits. `sh` forks a sleep three times the
+// bound that inherits the stdout pipe, then exits 0; run must return within
+// the WaitDelay grace (~0.5s), not when the sleep ends, with the process's own
+// output and exit code.
 func TestRunReturnsPromptlyWhenChildBackgrounds(t *testing.T) {
 	skipIfNotLinux(t)
+	bound := testslow.Scale(10 * time.Second)
 	start := time.Now()
 	v, err := runFn(runtime.BuiltinCtx{}, []runtime.Value{
-		stringList("/bin/sh", "-c", "sleep 30 & echo hi"),
+		stringList("/bin/sh", "-c", fmt.Sprintf("sleep %d & echo hi", int(3*bound.Seconds()))),
 	})
 	elapsed := time.Since(start)
 	if err != nil {
 		t.Fatalf("err: %v", err)
 	}
-	if elapsed > 10*time.Second {
+	if elapsed > bound {
 		t.Fatalf("os.run blocked on the backgrounded child: took %v", elapsed)
 	}
 	out, code := resultStdout(v)

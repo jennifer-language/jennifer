@@ -13,6 +13,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // These tests call the builtins directly, so an aliased result shows even
@@ -126,7 +127,7 @@ func TestJoinLimit(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "exceeds the") {
 		t.Fatalf("got %v, want a size-limit error", err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > testslow.Scale(2*time.Second) {
 		t.Fatalf("join took %v to refuse", d)
 	}
 	// Parts alone past the limit.

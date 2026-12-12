@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // rawExchange sends a raw request and returns the status and body.
@@ -28,7 +29,7 @@ func rawExchange(t *testing.T, addr, req string) (int, string) {
 	}
 	defer c.Close()
 	fmt.Fprint(c, req)
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(3 * time.Second)))
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatalf("read response: %v", err)

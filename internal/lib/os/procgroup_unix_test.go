@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // M29.57: os.SpawnOptions.group and os.signal.
@@ -25,7 +26,7 @@ var groupOpt = runtime.StructField{Name: "group", Value: runtime.BoolVal(true)}
 // waitForFile polls until path exists and returns its trimmed content.
 func waitForFile(t *testing.T, path string) string {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testslow.Scale(5 * time.Second))
 	for time.Now().Before(deadline) {
 		if b, err := stdos.ReadFile(path); err == nil && strings.HasSuffix(string(b), "\n") {
 			return strings.TrimSpace(string(b))
@@ -53,10 +54,10 @@ func alive(pid int) bool {
 	return true
 }
 
-// awaitDead polls until pid is gone, failing after 5 s.
+// awaitDead polls until pid is gone; the deadline only bounds a failure.
 func awaitDead(t *testing.T, pid int) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testslow.Scale(5 * time.Second))
 	for time.Now().Before(deadline) {
 		if !alive(pid) {
 			return
@@ -114,6 +115,9 @@ func TestSignalGroupKillsBackgroundChild(t *testing.T) {
 	if _, err := waitFn(ctx, []runtime.Value{p}); err != nil {
 		t.Fatal(err)
 	}
+	// A negative check with no event to wait for: a wrong group kill is
+	// already sent when os.signal returns, and the sleep lets it land. Load
+	// can only hide a wrong kill, never fail a right one.
 	time.Sleep(50 * time.Millisecond)
 	if !alive(bg) {
 		t.Fatal("without group the background child died too")

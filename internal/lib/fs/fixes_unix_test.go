@@ -14,6 +14,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // fs.close on a handle a task is blocked reading (a FIFO with no data) wakes
@@ -23,11 +25,14 @@ func TestCloseWakesBlockedRead(t *testing.T) {
 	if err := syscall.Mkfifo(pipe, 0o600); err != nil {
 		t.Skip("mkfifo:", err)
 	}
-	// Hold the write end open (no data) so the reader blocks, not sees EOF.
+	// Hold the write end open (no data) until the test ends, so the reader
+	// blocks, not sees EOF.
+	release := make(chan struct{})
+	defer close(release)
 	go func() {
 		w, err := os.OpenFile(pipe, os.O_WRONLY, 0)
 		if err == nil {
-			time.Sleep(5 * time.Second)
+			<-release
 			w.Close()
 		}
 	}()
@@ -36,18 +41,18 @@ func TestCloseWakesBlockedRead(t *testing.T) {
 	var err error
 	go func() {
 		defer close(done)
-		out, err = runProg(t, fmt.Sprintf(`use io; use fs; use task; use time;
+		out, err = runProg(t, fmt.Sprintf(`use io; use fs; use task; use probe;
 def f as fs.File init fs.open(%q, "read");
 def r as task of string init spawn {
     try { return fs.readLine($f); } catch (e) { return $e.kind; }
 };
-time.sleep(time.fromMilliseconds(200)); # let the read block first
+probe.parked("lib/fs.readLineFn", 1);
 fs.close($f);
 io.printf("%%s\n", task.wait($r));`, pipe))
 	}()
 	select {
 	case <-done:
-	case <-time.After(4 * time.Second):
+	case <-time.After(testslow.Scale(15 * time.Second)):
 		t.Fatal("fs.close did not wake the blocked read")
 	}
 	if err != nil {

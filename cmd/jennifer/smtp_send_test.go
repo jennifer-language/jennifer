@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // fakeSMTP accepts one connection and speaks a minimal SMTP dialogue, capturing
@@ -106,7 +108,7 @@ smtp.send($o, "from@example.com", $rcpts, "Subject: Hi\r\n\r\nthe body\r\n.hidde
 				t.Errorf("captured message missing %q; got:\n%s", want, got)
 			}
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("timed out waiting for the SMTP server to capture the message")
 	}
 }
@@ -155,7 +157,7 @@ smtp.close($s);`, smtpMod, filepath.Join(filepath.Dir(smtpMod), "transport.j"), 
 				t.Errorf("captured payload missing %q; got:\n%s", want, got)
 			}
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("timed out waiting for the SMTP server to capture both messages")
 	}
 }
@@ -259,7 +261,7 @@ smtp.send($o, "from@example.com", $rcpts, "Subject: Big\r\n\r\nthe body\r\n");`,
 		if !strings.Contains(got, "the body") {
 			t.Errorf("captured message missing body; got:\n%s", got)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("timed out waiting for the SMTP server to capture the message")
 	}
 }

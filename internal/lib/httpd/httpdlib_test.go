@@ -26,6 +26,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/memlimit"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // sha256Tag is the quoted strong ETag contentEtag produces for the given bytes.
@@ -86,6 +88,49 @@ func serveOnce(srv Value, handler func(req Value)) {
 		}
 		handler(req)
 	}()
+}
+
+// waitFor polls cond until it holds; the scaled deadline is only a failure
+// bound.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(testslow.Scale(10 * time.Second))
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("gave up waiting for %s", what)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
+// waitParked waits until n goroutines the test started are parked in fn,
+// their state starting with state ("select", "chan receive").
+func waitParked(t *testing.T, state, fn string, n int) {
+	t.Helper()
+	waitFor(t, fmt.Sprintf("%d goroutine(s) parked in %s", n, fn), func() bool {
+		return countParked(state, fn, t.Name()) >= n
+	})
+}
+
+func countParked(state, fn, creator string) int {
+	buf := make([]byte, 1<<16)
+	for {
+		k := goruntime.Stack(buf, true)
+		if k < len(buf) {
+			buf = buf[:k]
+			break
+		}
+		buf = make([]byte, 2*len(buf))
+	}
+	n := 0
+	for _, g := range strings.Split(string(buf), "\n\n") {
+		header, frames, _ := strings.Cut(g, "\n")
+		if strings.Contains(header, "["+state) && strings.Contains(frames, "."+fn+"(") &&
+			strings.Contains(frames, "."+creator+" in goroutine") {
+			n++
+		}
+	}
+	return n
 }
 
 func TestRespondRoundTrip(t *testing.T) {
@@ -251,8 +296,7 @@ func TestShutdownUnblocksAccept(t *testing.T) {
 		_, err := acceptFn(noCtx, []Value{srv})
 		done <- err
 	}()
-	// Give the accept goroutine time to park on the channel.
-	time.Sleep(20 * time.Millisecond)
+	waitParked(t, "select", "acceptFn", 1)
 	if _, err := shutdownFn(noCtx, []Value{srv}); err != nil {
 		t.Fatalf("shutdown: %v", err)
 	}
@@ -261,7 +305,7 @@ func TestShutdownUnblocksAccept(t *testing.T) {
 		if err == nil {
 			t.Error("expected the parked accept to error on shutdown")
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(testslow.Scale(2 * time.Second)):
 		t.Error("accept did not unblock on shutdown")
 	}
 }
@@ -735,10 +779,12 @@ func TestUnansweredRequestTimesOut(t *testing.T) {
 	srv, addr := startServer(t)
 	defer shutdownFn(noCtx, []Value{srv})
 
-	// Accept the request but deliberately never respond.
+	// Accept the request but deliberately never respond. Parked before the
+	// request is sent, so the respond timer answers, not the admit timer.
 	go func() {
 		_, _ = acceptFn(noCtx, []Value{srv})
 	}()
+	waitParked(t, "select", "acceptFn", 1)
 
 	resp, err := http.Get("http://" + addr + "/")
 	if err != nil {
@@ -770,7 +816,7 @@ func TestSlowBodyTimesOut(t *testing.T) {
 	defer c.Close()
 	fmt.Fprintf(c, "POST / HTTP/1.1\r\nHost: %s\r\nContent-Length: 1000\r\n\r\npartial", addr)
 
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatalf("read response: %v", err)
@@ -816,15 +862,20 @@ func TestSlowBodiesDoNotBlockOtherRequests(t *testing.T) {
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
 	addr := addrV.Str()
+	st, err := resolveServer("test", srv.Fields()[0].Value.Int())
+	if err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i < 6; i++ {
 		c := trickle(t, addr, 60000)
 		defer c.Close()
 	}
-	time.Sleep(100 * time.Millisecond) // let the trickling handlers start reading
+	// Each trickling handler reserves its first chunk on entering the body read.
+	waitFor(t, "6 trickling handlers reading", func() bool { return st.buffered.Load() >= 6*minBodyChunk })
 	serveOnce(srv, func(req Value) {
 		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
-	client := &http.Client{Timeout: 3 * time.Second}
+	client := &http.Client{Timeout: testslow.Scale(3 * time.Second)}
 	resp, err := client.Get("http://" + addr + "/health")
 	if err != nil {
 		t.Fatalf("GET with slow uploads pending: %v", err)
@@ -845,17 +896,18 @@ func TestBodyTimeoutOption(t *testing.T) {
 	}
 	defer shutdownFn(noCtx, []Value{srv})
 	addrV, _ := addressFn(noCtx, []Value{srv})
+	start := time.Now()
 	c := trickle(t, addrV.Str(), 1000)
 	defer c.Close()
-	start := time.Now()
-	c.SetReadDeadline(time.Now().Add(5 * time.Second))
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatalf("read response: %v", err)
 	}
 	resp.Body.Close()
-	if resp.StatusCode != http.StatusRequestTimeout || time.Since(start) > 2*time.Second {
-		t.Errorf("status = %d after %v, want 408 near 150 ms", resp.StatusCode, time.Since(start))
+	took := time.Since(start)
+	if resp.StatusCode != http.StatusRequestTimeout || took < 150*time.Millisecond || took > testslow.Scale(2*time.Second) {
+		t.Errorf("status = %d after %v, want 408 near 150 ms", resp.StatusCode, took)
 	}
 	if _, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValBody(0, 0, -1)}); err == nil ||
 		!strings.Contains(err.Error(), "bodyTimeoutMs") {
@@ -881,12 +933,7 @@ func TestBodyBufferBudget(t *testing.T) {
 	}
 	c := trickle(t, addr, 900)
 	defer c.Close()
-	for i := 0; st.buffered.Load() == 0; i++ {
-		if i > 200 {
-			t.Fatal("trickling upload never reserved a buffer")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitFor(t, "the trickling upload to reserve a buffer", func() bool { return st.buffered.Load() != 0 })
 	resp, err := http.Post("http://"+addr+"/", "text/plain", strings.NewReader(strings.Repeat("x", 600)))
 	if err != nil {
 		t.Fatalf("POST: %v", err)
@@ -897,12 +944,7 @@ func TestBodyBufferBudget(t *testing.T) {
 		t.Errorf("status = %d (Retry-After %q), want 503 with Retry-After", resp.StatusCode, resp.Header.Get("Retry-After"))
 	}
 	c.Close()
-	for i := 0; st.buffered.Load() != 0; i++ {
-		if i > 200 {
-			t.Fatalf("budget not returned: %d bytes still held", st.buffered.Load())
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitFor(t, "the budget to be returned", func() bool { return st.buffered.Load() == 0 })
 }
 
 // A request that is never pulled off the accept queue (the program is stuck
@@ -987,16 +1029,22 @@ func assertStalledWriteAborted(t *testing.T, srv Value, addr, what string) {
 	defer c.Close()
 	fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: %s\r\n\r\n", addr)
 
-	// Do NOT read while the server writes: the kernel buffers fill (~36 MiB)
-	// and the write blocks. Past the write timeout the deadline must fire, aborting
-	// the write and closing the connection. Wait well past the deadline, then
-	// drain: with the fix the socket holds the buffered prefix followed by EOF
-	// (server closed), so the drain finishes fast. Without it the server is
-	// still blocked in w.Write, the connection stays open, and the drain blocks
-	// on the read deadline instead.
-	time.Sleep(1500 * time.Millisecond) // >> the write timeout
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
-	start := time.Now()
+	// Do NOT read while the server writes (beyond one byte showing the write
+	// has begun): the kernel buffers fill (~36 MiB) and the write blocks. Past
+	// the write timeout the deadline must fire, aborting the write, ending the
+	// handler and freeing its admission slot. Without it the handler stays in
+	// w.Write and keeps the slot for as long as the client does not read.
+	st, err := resolveServer("test", srv.Fields()[0].Value.Int())
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
+	if _, err := c.Read(make([]byte, 1)); err != nil {
+		t.Fatalf("first byte: %v", err)
+	}
+	waitFor(t, what+" to abort the stalled write and free the slot", func() bool { return len(st.sem) == 0 })
+	// The socket now holds the buffered prefix followed by EOF.
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	buf := make([]byte, 64<<10)
 	var readErr error
 	for {
@@ -1005,12 +1053,8 @@ func assertStalledWriteAborted(t *testing.T, srv Value, addr, what string) {
 			break
 		}
 	}
-	elapsed := time.Since(start)
 	if os.IsTimeout(readErr) {
-		t.Errorf("%s did not abort the stalled write: drain hit the read deadline after %v (connection stayed open)", what, elapsed)
-	}
-	if elapsed > 2*time.Second {
-		t.Errorf("drain ran %v (want fast EOF); server likely did not close", elapsed)
+		t.Errorf("%s: the drain hit the read deadline (connection stayed open)", what)
 	}
 }
 
@@ -1047,13 +1091,13 @@ func TestIdleKeepAliveTimesOut(t *testing.T) {
 	resp.Body.Close()
 
 	// The idle connection must be closed by the server well inside this bound.
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	start := time.Now()
 	_, readErr := br.Read(make([]byte, 1))
 	if os.IsTimeout(readErr) {
 		t.Errorf("idle connection was not closed: read hit its deadline after %v", time.Since(start))
 	}
-	if elapsed := time.Since(start); elapsed > 2*time.Second {
+	if elapsed := time.Since(start); elapsed > testslow.Scale(2*time.Second) {
 		t.Errorf("idle close took %v (want ~idleTimeout)", elapsed)
 	}
 }
@@ -1269,7 +1313,9 @@ func TestServeDirEtag(t *testing.T) {
 // and httpd.isOpen tells it the request is no longer waiting.
 func TestRespondTimeoutOption(t *testing.T) {
 	ResetForTest()
-	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, 150)})
+	// Long enough that the handler reads isOpen / timedOut before it passes.
+	respond := testslow.Scale(500 * time.Millisecond)
+	srv, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsValRespond(0, 0, respond.Milliseconds())})
 	if err != nil {
 		t.Fatalf("listenWith: %v", err)
 	}
@@ -1282,6 +1328,7 @@ func TestRespondTimeoutOption(t *testing.T) {
 		err                           error
 	}
 	got := make(chan late, 1)
+	answered := make(chan struct{})
 	go func() {
 		req, err := acceptFn(noCtx, []Value{srv})
 		if err != nil {
@@ -1290,7 +1337,7 @@ func TestRespondTimeoutOption(t *testing.T) {
 		}
 		before, _ := isOpenFn(noCtx, []Value{req})
 		tBefore, _ := timedOutFn(noCtx, []Value{req})
-		time.Sleep(400 * time.Millisecond) // past the 150 ms deadline
+		<-answered // the client has its 503: the deadline has passed
 		after, _ := isOpenFn(noCtx, []Value{req})
 		tAfter, _ := timedOutFn(noCtx, []Value{req})
 		_, rerr := respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("late")})
@@ -1304,11 +1351,12 @@ func TestRespondTimeoutOption(t *testing.T) {
 	}
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
+	close(answered)
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Errorf("status = %d, want 503", resp.StatusCode)
 	}
-	if took := time.Since(start); took > 2*time.Second {
-		t.Errorf("answered after %v; the per-server 150 ms deadline was not used", took)
+	if took := time.Since(start); took < respond || took > respond+testslow.Scale(2*time.Second) {
+		t.Errorf("answered after %v; the per-server %v deadline was not used", took, respond)
 	}
 	l := <-got
 	if !l.openBefore || l.openAfter {
@@ -1339,7 +1387,7 @@ func rawRequest(t *testing.T, addr, requestLine string) int {
 	}
 	defer c.Close()
 	fmt.Fprintf(c, "%s\r\nHost: x\r\nConnection: close\r\n\r\n", requestLine)
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(3 * time.Second)))
 	resp, err := http.ReadResponse(bufio.NewReader(c), nil)
 	if err != nil {
 		t.Fatalf("%s: read response: %v", requestLine, err)
@@ -1374,12 +1422,7 @@ func TestBodilessRequestServedWhenBudgetFull(t *testing.T) {
 	st, _ := resolveServer("test", srv.Fields()[0].Value.Int())
 	c := trickle(t, addrV.Str(), 900)
 	defer c.Close()
-	for i := 0; st.buffered.Load() == 0; i++ {
-		if i > 200 {
-			t.Fatal("trickling upload never reserved a buffer")
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	waitFor(t, "the trickling upload to reserve a buffer", func() bool { return st.buffered.Load() != 0 })
 	serveOnce(srv, func(req Value) {
 		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("ok")})
 	})
@@ -1593,7 +1636,7 @@ func TestListenTLSUnixSocket(t *testing.T) {
 	serveOnce(srv, func(req Value) {
 		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("tls")})
 	})
-	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+	client := &http.Client{Timeout: testslow.Scale(3 * time.Second), Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", sock)
@@ -1629,19 +1672,22 @@ func TestShutdownClosesBusyConnections(t *testing.T) {
 	defer c.Close()
 	fmt.Fprintf(c, "GET / HTTP/1.1\r\nHost: x\r\n\r\n")
 	one := make([]byte, 1)
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(3 * time.Second)))
 	if _, err := c.Read(one); err != nil {
 		t.Fatalf("first byte: %v", err)
 	}
 	start := time.Now()
 	shutdownFn(noCtx, []Value{srv})
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > testslow.Scale(2*time.Second) {
 		t.Errorf("shutdown took %v", d)
 	}
-	c.SetReadDeadline(time.Now().Add(3 * time.Second))
-	n, _ := io.Copy(io.Discard, c)
+	c.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
+	n, err := io.Copy(io.Discard, c)
 	if n >= size {
 		t.Errorf("received the whole %d-byte download after shutdown", n)
+	}
+	if os.IsTimeout(err) {
+		t.Errorf("connection still open after shutdown (%d bytes read)", n)
 	}
 }
 
@@ -1722,11 +1768,17 @@ func TestContentEtagConcurrentMissesHashOnce(t *testing.T) {
 	var hashes sync.WaitGroup
 	var mu sync.Mutex
 	count := 0
+	hashing := make(chan struct{}, 8)
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
 	etagHashHook = func() {
 		mu.Lock()
 		count++
 		mu.Unlock()
-		time.Sleep(100 * time.Millisecond)
+		hashing <- struct{}{}
+		<-release
 	}
 	defer func() { etagHashHook = nil }()
 	tags := make([]string, 8)
@@ -1737,6 +1789,14 @@ func TestContentEtagConcurrentMissesHashOnce(t *testing.T) {
 			tags[i] = contentEtag(fpath)
 		}(i)
 	}
+	// Hold the first hash until the other 7 wait on its flight.
+	select {
+	case <-hashing:
+	case <-time.After(testslow.Scale(10 * time.Second)):
+		t.Fatal("no goroutine started hashing")
+	}
+	waitParked(t, "chan receive", "fileEtag", 7)
+	unblock()
 	hashes.Wait()
 	for i, tag := range tags {
 		if tag != sha256Tag(data) {

@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // rr appends one resource record: owner (wire form), type, class IN, TTL 0,
@@ -100,7 +102,7 @@ func TestHostsNameWithSearchDomain(t *testing.T) {
 	f := startFakeDNS(t)
 	h := parseHosts([]byte("10.9.9.9 myhost\n2001:db8::9 myhost\n10.8.8.8 other\n"))
 	for _, name := range []string{"myhost.corp.example", "MyHost.lan"} {
-		_ = answerQuery(buildQuery(9, name, typeA), []string{f.addr}, h, false, time.Now().Add(2*time.Second))
+		_ = answerQuery(buildQuery(9, name, typeA), []string{f.addr}, h, false, time.Now().Add(testslow.Scale(2*time.Second)))
 	}
 	f.mu.Lock()
 	if want := []string{"myhost.corp.example", "myhost.lan"}; !reflect.DeepEqual(lowerAll(f.queries), want) {

@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestHttpOneShotNonClosingServer is the regression test for the one-shot
@@ -51,6 +53,8 @@ func TestHttpOneShotNonClosingServer(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer ln.Close()
+			hold := make(chan struct{})
+			defer close(hold)
 			go func() {
 				for {
 					c, err := ln.Accept()
@@ -59,7 +63,7 @@ func TestHttpOneShotNonClosingServer(t *testing.T) {
 					}
 					go func(c net.Conn) {
 						// Drain the request head, reply with correct framing, then
-						// DELIBERATELY hold the socket open past the test window
+						// DELIBERATELY hold the socket open until the test ends
 						// (ignore Connection: close) - the behaviour a Cisco
 						// appliance / a keep-alive proxy shows. If framing works
 						// the client has already returned.
@@ -75,7 +79,7 @@ func TestHttpOneShotNonClosingServer(t *testing.T) {
 							}
 						}
 						fmt.Fprint(c, tc.reply)
-						time.Sleep(30 * time.Second)
+						<-hold
 						c.Close()
 					}(c)
 				}
@@ -87,9 +91,9 @@ func TestHttpOneShotNonClosingServer(t *testing.T) {
 			}
 			dir := t.TempDir()
 			url := "http://" + ln.Addr().String() + "/x"
-			// A generous 5s idle timeout: if the fix works the request returns in
-			// milliseconds; if it does not it blocks and the select below fires
-			// first, failing the test as a hang rather than a caught timeout.
+			// A 5s idle timeout: if the fix works the request returns in
+			// milliseconds; if it does not, the timeout throws and the program
+			// fails. The select below only bounds a hang.
 			prog := fmt.Sprintf(`use testing;
 import %q as http;
 def o as http.Options;
@@ -112,7 +116,7 @@ testing.assertEqual($r.body, %q);`, httpMod, url, body)
 				if code != testExitPass {
 					t.Fatalf("one-shot request against non-closing %s server failed with code %d", tc.name, code)
 				}
-			case <-time.After(3 * time.Second):
+			case <-time.After(testslow.Scale(20 * time.Second)):
 				t.Fatalf("one-shot request against non-closing %s server hung (response framing ignored)", tc.name)
 			}
 		})

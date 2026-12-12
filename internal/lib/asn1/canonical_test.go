@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 func decodeHex(t *testing.T, h string) (runtime.Value, error) {
@@ -112,7 +113,7 @@ func TestEqualityOverSharedChildren(t *testing.T) {
 		if !eq {
 			t.Fatal("equal values compare unequal")
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("equality is exponential in the depth")
 	}
 }

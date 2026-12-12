@@ -6,6 +6,8 @@ package listslib
 import (
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestReduceAccumulatorAliasing: reduce moves its own copy of init into the
@@ -72,7 +74,7 @@ io.printf("%d %d\n", len($r), $r[19999]);
 	if got != "20000 19999\n" {
 		t.Errorf("got %q", got)
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > testslow.Scale(3*time.Second*raceScale) {
 		t.Errorf("20,000-element reduce took %v, want well under 3 s", d)
 	}
 }

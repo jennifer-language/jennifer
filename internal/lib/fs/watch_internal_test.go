@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 func TestDiffSnap(t *testing.T) {
@@ -89,17 +90,18 @@ func TestWatcherDetectsChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The change is seen by mtime alone (same size): date the baseline back
+	// so the rewrite differs however coarse the clock.
+	backdate(t, target)
 	w := &watcher{root: dir, events: make(chan watchEvent, watchBuffer), done: make(chan struct{})}
 	go w.run(20*time.Millisecond, scanTree(dir))
 	defer w.stop()
 
-	// Let the initial snapshot settle, then modify the file.
-	time.Sleep(60 * time.Millisecond)
 	if err := os.WriteFile(target, []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	deadline := time.After(3 * time.Second)
+	deadline := time.After(testslow.Scale(5 * time.Second))
 	for {
 		select {
 		case e := <-w.events:
@@ -119,6 +121,7 @@ func TestWatchBuiltinSurface(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	backdate(t, filepath.Join(dir, "a.txt"))
 
 	v, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(20)})
 	if err != nil {
@@ -129,12 +132,11 @@ func TestWatchBuiltinSurface(t *testing.T) {
 	}
 
 	// Make a change and wait for the poller to enqueue an event.
-	time.Sleep(60 * time.Millisecond)
 	if err := os.WriteFile(filepath.Join(dir, "a.txt"), []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	has := false
-	for i := 0; i < 200 && !has; i++ {
+	for deadline := time.Now().Add(testslow.Scale(5 * time.Second)); !has && time.Now().Before(deadline); {
 		hv, herr := watchHasEventFn(runtime.BuiltinCtx{}, []Value{v})
 		if herr != nil {
 			t.Fatal(herr)
@@ -182,5 +184,15 @@ func TestWatchRefusesInterval(t *testing.T) {
 	watchMu.Unlock()
 	if after != before {
 		t.Errorf("a rejected watch must not register a watcher: before=%d after=%d", before, after)
+	}
+}
+
+// backdate sets path's mtime an hour back, so a later write changes it
+// whatever the file system's timestamp resolution.
+func backdate(t *testing.T, path string) {
+	t.Helper()
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, old, old); err != nil {
+		t.Fatal(err)
 	}
 }

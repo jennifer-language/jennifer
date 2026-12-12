@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // typedDriver returns the Go types go-sql-driver/mysql produces beyond the
@@ -145,8 +146,8 @@ func TestBeginPrepareBoundedByQueryTimeout(t *testing.T) {
 			if err == nil {
 				t.Errorf("%s: expected a timeout error with the pool exhausted", name)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: still waiting for a pool connection after 5 s", name)
+		case <-time.After(testslow.Scale(5 * time.Second)):
+			t.Fatalf("%s: still waiting for a pool connection", name)
 		}
 	}
 	ResetForTest()
@@ -216,8 +217,8 @@ func TestOpenPingBoundedByQueryTimeout(t *testing.T) {
 			if errKind(err) != "timeout" {
 				t.Errorf("%s: open against a silent server: %v, want kind timeout", name, err)
 			}
-		case <-time.After(5 * time.Second):
-			t.Fatalf("%s: open still pinging a silent server after 5 s", name)
+		case <-time.After(testslow.Scale(5 * time.Second)):
+			t.Fatalf("%s: open still pinging a silent server", name)
 		}
 	}
 	ResetForTest()

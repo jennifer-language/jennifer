@@ -8,6 +8,7 @@ package main
 import (
 	"bufio"
 	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +17,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // profileBinary builds the jennifer binary for a signal test, which needs a
@@ -66,7 +69,7 @@ func startProfiled(t *testing.T, src string) (*exec.Cmd, string) {
 	}()
 	select {
 	case <-ready:
-	case <-time.After(20 * time.Second):
+	case <-time.After(testslow.Scale(20 * time.Second)):
 		t.Fatal("program never printed ready")
 	}
 	return cmd, out
@@ -87,7 +90,7 @@ func exitCode(t *testing.T, cmd *exec.Cmd) int {
 			t.Fatal(err)
 		}
 		return 0
-	case <-time.After(20 * time.Second):
+	case <-time.After(testslow.Scale(20 * time.Second)):
 		t.Fatal("profiled program did not exit")
 		return -1
 	}
@@ -163,7 +166,9 @@ while (true) {
 
 // A compute loop stopped with SIGINT unwinds at its next loop checkpoint, so
 // the loop statement itself (still running when the signal came) is in the
-// report; SIGUSR1 twice writes two snapshots, the second a superset.
+// report; SIGUSR1 twice writes two snapshots, the second a superset. The
+// program prints ready inside the loop, after its first work call, so every
+// signal lands while the loop runs.
 func TestProfileSigusr1SnapshotsAndSigint(t *testing.T) {
 	cmd, out := startProfiled(t, `use io;
 use time;
@@ -173,19 +178,21 @@ func work(n as int) {
     return $t;
 }
 def total as int init 0;
-io.printf("ready\n");
+def first as bool init true;
 while (true) {
     $total = $total + work(100);
+    if ($first) { io.printf("ready\n"); $first = false; }
     time.sleep(time.fromMilliseconds(2));
 }
 `)
 	for n := 1; n <= 2; n++ {
-		time.Sleep(200 * time.Millisecond)
 		if err := cmd.Process.Signal(syscall.SIGUSR1); err != nil {
 			t.Fatal(err)
 		}
 		snap := out + "." + strconv.Itoa(n)
-		deadline := time.Now().Add(10 * time.Second)
+		// Polls for the file the signal writes; the deadline only bounds a
+		// failure.
+		deadline := time.Now().Add(testslow.Scale(10 * time.Second))
 		for {
 			if data, err := os.ReadFile(snap); err == nil && strings.Contains(string(data), "statement executions") {
 				break
@@ -225,9 +232,11 @@ while (true) {
 }
 
 // A program that catches SIGINT itself keeps it: it is not cut short, ends
-// on its own terms, and the report is written at its exit.
+// on its own terms, and the report is written at its exit. Its sleep after the
+// signal outlasts profileStopGrace, so a stop forced at the grace would show;
+// a loaded machine only lengthens it.
 func TestProfileProgramCatchingSigintKeepsIt(t *testing.T) {
-	cmd, out := startProfiled(t, `use io;
+	cmd, out := startProfiled(t, fmt.Sprintf(`use io;
 use os;
 use time;
 os.catchSignal("int");
@@ -236,9 +245,9 @@ while (not os.gotSignal("int")) {
     time.sleep(time.fromMilliseconds(5));
 }
 io.printf("caught\n");
-time.sleep(time.fromMilliseconds(1500));
+time.sleep(time.fromMilliseconds(%d));
 exit 3;
-`)
+`, (profileStopGrace+500*time.Millisecond).Milliseconds()))
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}

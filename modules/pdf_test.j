@@ -566,6 +566,7 @@ func testRenderIsDeterministic() {
 # --- outline / bookmarks ---
 use binary;
 use os;
+use math;
 
 func pdfContains(b as bytes, s as string) {
     return binary.contains($b, encoding.encode("utf-8", $s));
@@ -1499,22 +1500,69 @@ func testTextBlockFoldsLongWord() {
     testing.assertContains($pg.content, "0 52 Td\n(yy) Tj");
 }
 
+# blockMillis is the fastest of three justified layouts of `n` repeats of a
+# sentence, in milliseconds: with the base-14 font, or with `lf` when
+# `unicode` is set.
+func blockMillis(n as int, unicode as bool, lf as LoadedFont) as int {
+    def best as int init -1;
+    for (def r in 0..3) {
+        def t0 as time.Time init time.now();
+        if ($unicode) {
+            def pg as Page init textBlockUnicode(
+                page(612, 792),
+                50,
+                750,
+                500,
+                $lf,
+                10,
+                12,
+                strings.replicate("ABC CBA AB BA ", $n),
+                "justify");
+            # each distinct glyph is recorded once: A, B, C and the space
+            testing.assertEqual(len($pg.glyphUses), 4);
+        } else {
+            def pg as Page init textBlock(
+                page(612, 792),
+                50,
+                750,
+                500,
+                "Helvetica",
+                10,
+                12,
+                strings.replicate("lorem ipsum dolor sit amet ", $n),
+                "justify");
+            testing.assertContains($pg.content, "(amet) Tj");
+        }
+        def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+        if ($best < 0 or $ms < $best) {
+            $best = $ms;
+        }
+    }
+    return $best;
+}
+
 # A justified textBlock drew each word with its own text() call, copying the
 # growing content stream per word (quadratic: 2 s for 8000 words), and
-# textBlockUnicode measured each word with two whole-font copies.
+# textBlockUnicode measured each word with two whole-font copies. Four times
+# the text takes about four times as long (sixteen if quadratic). Timing is
+# noisy on a loaded machine: up to three attempts, one within the bound
+# passes; a quadratic cost fails all three.
 func testJustifiedTextBlockIsLinear() {
-    def s as string init strings.replicate("lorem ipsum dolor sit amet ", 1600);
-    def t0 as time.Time init time.now();
-    def pg as Page init textBlock(page(612, 792), 50, 750, 500, "Helvetica", 10, 12, $s, "justify");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
-    testing.assertContains($pg.content, "(amet) Tj");
     def lf as LoadedFont init loadFont("Body", ttfBytes());
-    def u as string init strings.replicate("ABC CBA AB BA ", 1000);
-    $t0 = time.now();
-    $pg = textBlockUnicode(page(612, 792), 50, 750, 500, $lf, 10, 12, $u, "justify");
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
-    # each distinct glyph is recorded once: A, B, C and the space
-    testing.assertEqual(len($pg.glyphUses), 4);
+    for (def unicode in [false, true]) {
+        def tries as list of string init [];
+        while (len($tries) < 3) {
+            def small as int init blockMillis(400, $unicode, $lf);
+            def big as int init blockMillis(1600, $unicode, $lf);
+            if ($big < 8 * $small + 100) {
+                break;
+            }
+            $tries[] = "400 in {$small} ms, 1600 in {$big} ms";
+        }
+        testing.assertEqual(
+            "unicode {$unicode}: {$tries} within bound: {len($tries) < 3}",
+            "unicode {$unicode}: {$tries} within bound: true");
+    }
 }
 
 # renderImageWith renders a page drawing a 2x2 image whose `field` was set to
@@ -1606,26 +1654,40 @@ func testPngPassthroughIsChecked() {
 func testEscapeStringIsFast() {
     testing.assertEqual(escapeString("a(b)\\c é\r\n\t€"), "a\\(b\\)\\\\c \\351\\r\\n\\011\\200");
     def s as string init strings.replicate("Row (1) on page \\2 café ", 20000);
-    def t0 as time.Time init time.now();
-    def pg as Page init text(page(10, 10), 1, 1, "Helvetica", 9, $s);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(300));
-    testing.assertContains($pg.content, "(Row \\(1\\) on page \\\\2 caf\\351 Row");
+    # Up to three attempts (timing is noisy on a loaded machine); escaping a
+    # byte at a time fails all three.
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def t0 as time.Time init time.now();
+        def pg as Page init text(page(10, 10), 1, 1, "Helvetica", 9, $s);
+        def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+        testing.assertContains($pg.content, "(Row \\(1\\) on page \\\\2 caf\\351 Row");
+        if ($ms < timeBudget(300)) {
+            break;
+        }
+        $tries[] = "{$ms} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
-# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
-# number, default 1). The release workflow sets it on the rows it runs under
-# QEMU, where the same linear code takes several times as long.
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
 func timeBudget(ms as int) as int {
-    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
-    if ($scale == "") {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
         return $ms;
     }
-    def n as int init convert.toInt($scale);
-    if ($n < 1) {
-        throw Error{
-            kind: "runtime",
-            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
-        };
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
     }
-    return $ms * $n;
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

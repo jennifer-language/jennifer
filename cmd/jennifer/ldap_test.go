@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestLdapDirectory drives the Jennifer LDAP client against the Jennifer LDAP
@@ -98,7 +100,7 @@ func testDirectoryRoundTrip() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("client<->server round-trip hung")
 	}
 }
@@ -188,7 +190,7 @@ func testWriteOps() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("write-op round-trip hung")
 	}
 }
@@ -268,7 +270,7 @@ func testServerSurvivesMalformed() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("server robustness round-trip hung")
 	}
 }

@@ -27,6 +27,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 var noCtx = runtime.BuiltinCtx{}
@@ -762,7 +763,7 @@ func TestInheritedFdChild(t *testing.T) {
 // A real service behind a socket file: Docker's GET /_ping, read only.
 func TestDockerPing(t *testing.T) {
 	const sock = "/var/run/docker.sock"
-	if c, err := stdnet.DialTimeout("unix", sock, time.Second); err != nil {
+	if c, err := stdnet.DialTimeout("unix", sock, testslow.Scale(time.Second)); err != nil {
 		t.Skipf("no usable %s: %v", sock, err)
 	} else {
 		_ = c.Close()

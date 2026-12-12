@@ -527,6 +527,16 @@ func testSubscribeErrorReplyThrows() {
     net.close($listener);
 }
 
+# waitHeld returns once another task has taken the session's read state (a
+# receiver then blocks on the socket holding it); 10 s is the failure bound.
+func waitHeld(s as Session) {
+    def deadline as time.Time init time.add(time.now(), time.fromSeconds(10));
+    while (channel.size($s.pubsub) > 0) {
+        testing.assertTrue(time.before(time.now(), $deadline));
+        time.sleep(time.fromMilliseconds(1));
+    }
+}
+
 # A receive loop in another task holds the socket while a psubscribe waits: the
 # receiver reads the barrier reply and hands it over, and still gets the
 # message after it.
@@ -541,7 +551,8 @@ func testSubscribeWhileAnotherTaskReceives() {
             $srv,
             b("*3\r\n$10\r\npsubscribe\r\n$6\r\nnews.*\r\n:1\r\n" +
                 "*2\r\n$4\r\npong\r\n${len($token)}\r\n{$token}\r\n"));
-        time.sleep(time.fromMilliseconds(100));
+        # Not held back until psubscribe returns: the receiver may take the
+        # read state back first and wait on the socket for this message.
         net.writeBytes($srv, b(encodeCommand(["pmessage", "news.*", "news.tech", "hi"])));
         net.readBytes($srv, 1);
         net.close($srv);
@@ -553,7 +564,7 @@ func testSubscribeWhileAnotherTaskReceives() {
         def m as Message init receiveMessage($s);
         return "{$m.kind} {$m.pattern} {$m.channel} {$m.payload}";
     };
-    time.sleep(time.fromMilliseconds(50));
+    waitHeld($s);
     psubscribe($s, ["news.*"]);
     testing.assertEqual(task.wait($receiver), "pmessage news.* news.tech hi");
     net.close($s.conn);
@@ -564,16 +575,14 @@ func testSubscribeWhileAnotherTaskReceives() {
 # ---- a session out of step is closed ----
 
 # serveEach accepts one connection and answers each command it reads with the
-# next of `replies`, after `pauseMs`. A client that has closed the connection
-# ends it early.
-func serveEach(listener as net.Listener, replies as list of bytes, pauseMs as int) {
+# next of `replies`. A client that has closed the connection ends it early.
+func serveEach(listener as net.Listener, replies as list of bytes) {
     def srv as net.Conn init net.accept($listener);
     try {
         for (def r in $replies) {
             if (len(net.readBytes($srv, 4096)) == 0) {
                 break;
             }
-            time.sleep(time.fromMilliseconds($pauseMs));
             net.writeBytes($srv, $r);
         }
         net.readBytes($srv, 1);
@@ -583,7 +592,32 @@ func serveEach(listener as net.Listener, replies as list of bytes, pauseMs as in
     net.close($srv);
 }
 
-# scripted opens a session to a serveEach server.
+# serveLate accepts one connection, reads a command, and answers it with
+# `reply` only once `release` says the client gave up on it; `answered` then
+# reports the late reply on the wire. It ends when the client closes.
+func serveLate(
+    listener as net.Listener,
+    reply as bytes,
+    release as channel of bool,
+    answered as channel of bool) {
+    def srv as net.Conn init net.accept($listener);
+    try {
+        net.readBytes($srv, 4096);
+        channel.recvTimeout($release, 30000);
+        net.writeBytes($srv, $reply);
+    } catch (e) { # lint-disable: L103
+        # the client closed the connection
+    }
+    channel.send($answered, true);
+    try {
+        net.readBytes($srv, 1);
+    } catch (e) { # lint-disable: L103
+        # the client closed the connection
+    }
+    net.close($srv);
+}
+
+# scripted opens a session to a serveEach or serveLate server.
 func scripted(listener as net.Listener, timeoutMs as int) as Session {
     return newSession(
         net.connectWith(net.address($listener), net.ConnectOptions{timeoutMs: 2000}),
@@ -595,8 +629,10 @@ func scripted(listener as net.Listener, timeoutMs as int) as Session {
 # the next call throws kind "closed".
 func testATimeoutClosesTheSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
+    def answered as channel of bool init channel.make(1);
     def server as task of null init spawn {
-        serveEach($listener, [b("$1\r\nA\r\n"), b("$1\r\nB\r\n")], 500);
+        serveLate($listener, b("$1\r\nA\r\n"), $release, $answered);
     };
     def s as Session init scripted($listener, 200);
     try {
@@ -605,7 +641,8 @@ func testATimeoutClosesTheSession() {
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
     }
-    time.sleep(time.fromMilliseconds(500));
+    channel.send($release, true);
+    channel.recvTimeout($answered, 30000);
     try {
         def v as string init get($s, "b");
         throw Error{kind: "missed", message: "a closed session answered " + $v};
@@ -620,8 +657,10 @@ func testATimeoutClosesTheSession() {
 # The byte reader closes the session on a timeout too.
 func testABytesTimeoutClosesTheSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
+    def answered as channel of bool init channel.make(1);
     def server as task of null init spawn {
-        serveEach($listener, [b("$1\r\nA\r\n"), b("$1\r\nB\r\n")], 500);
+        serveLate($listener, b("$1\r\nA\r\n"), $release, $answered);
     };
     def s as Session init scripted($listener, 200);
     try {
@@ -630,7 +669,8 @@ func testABytesTimeoutClosesTheSession() {
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
     }
-    time.sleep(time.fromMilliseconds(500));
+    channel.send($release, true);
+    channel.recvTimeout($answered, 30000);
     try {
         def v as bytes init getBytes($s, "b");
         throw Error{kind: "missed", message: "a closed session answered {len($v)} bytes"};
@@ -646,9 +686,10 @@ func testABytesTimeoutClosesTheSession() {
 # before any byte arrived leaves the session usable.
 func testAnIdleReceiveTimeoutKeepsTheSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
     def server as task of null init spawn {
         def srv as net.Conn init net.accept($listener);
-        time.sleep(time.fromMilliseconds(400));
+        channel.recvTimeout($release, 30000);
         net.writeBytes($srv, b(push3("message", "news", "late")));
         net.readBytes($srv, 1);
         net.close($srv);
@@ -660,6 +701,7 @@ func testAnIdleReceiveTimeoutKeepsTheSession() {
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
     }
+    channel.send($release, true);
     $s.timeoutMs = 2000;
     testing.assertEqual(receiveMessage($s).payload, "late");
     net.close($s.conn);
@@ -705,7 +747,7 @@ func testMalformedBytesReplyClosesTheSession() {
     for (def w in ["$-2\r\n", "_\r\n", "$1\r\nxyz\r\n", ":1x\r\n"]) {
         def listener as net.Listener init net.listen("127.0.0.1:0");
         def server as task of null init spawn {
-            serveEach($listener, [b($w), b("+PONG\r\n")], 0);
+            serveEach($listener, [b($w), b("+PONG\r\n")]);
         };
         def s as Session init scripted($listener, 2000);
         try {
@@ -730,7 +772,7 @@ func testMalformedBytesReplyClosesTheSession() {
 func testMalformedReplyClosesTheSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of null init spawn {
-        serveEach($listener, [b("*2\r\n:1\r\n_\r\n:2\r\n"), b("+PONG\r\n")], 0);
+        serveEach($listener, [b("*2\r\n:1\r\n_\r\n:2\r\n"), b("+PONG\r\n")]);
     };
     def s as Session init scripted($listener, 2000);
     try {
@@ -757,8 +799,7 @@ func testANonUtf8ValueKeepsTheSession() {
     def server as task of null init spawn {
         serveEach(
             $listener,
-            [binary.join([b("*2\r\n$2\r\n"), raw([255, 254]), b("\r\n+x\r\n")]), b("+PONG\r\n")],
-            0);
+            [binary.join([b("*2\r\n$2\r\n"), raw([255, 254]), b("\r\n+x\r\n")]), b("+PONG\r\n")]);
     };
     def s as Session init scripted($listener, 2000);
     try {

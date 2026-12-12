@@ -8,6 +8,7 @@ package seriallib_test
 import (
 	"bytes"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -20,11 +21,14 @@ import (
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
-// runSerialTasks is runSerial with the task and time libraries, for tests that
-// spawn readers and cancel them.
-func runSerialTasks(t *testing.T, src string) (string, error) {
+// runSerialTasks is runSerial with the task and time libraries and the probe,
+// for tests that spawn readers and cancel them. probe.write(s) writes s to
+// master, so the program orders the bytes after its own steps.
+func runSerialTasks(t *testing.T, src string, master ...*os.File) (string, error) {
 	t.Helper()
 	seriallib.ResetForTest()
 	prog, err := parser.Parse(src)
@@ -40,6 +44,13 @@ func runSerialTasks(t *testing.T, src string) (string, error) {
 	tasklib.Install(in)
 	timelib.Install(in)
 	seriallib.Install(in)
+	testslow.InstallProbe(in)
+	if len(master) > 0 {
+		in.RegisterNamespaced("probe", "write", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
+			_, err := master[0].WriteString(args[0].Str())
+			return runtime.Null(), err
+		})
+	}
 	rerr := in.Run(prog)
 	return buf.String(), rerr
 }
@@ -50,23 +61,20 @@ func runSerialTasks(t *testing.T, src string) (string, error) {
 func TestReadDeadline(t *testing.T) {
 	master, slave := openPTY(t)
 	defer master.Close()
-	go func() {
-		time.Sleep(600 * time.Millisecond)
-		_, _ = master.Write([]byte("Z"))
-	}()
 	start := time.Now()
 	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use convert;
-use encoding; use time;
+use encoding; use time; use probe;
 def p as serial.Port init serial.open(%q, 9600);
-serial.setReadDeadline($p, 150);
 def t0 as time.Time init time.now();
+serial.setReadDeadline($p, 150);
 try { serial.read($p, 4); } catch (e) { io.printf("%%s %%s;", $e.kind, $e.message); }
 def took as int init time.milliseconds(time.sub(time.now(), $t0));
-io.printf("%%v;", $took < 1000);
+io.printf("%%v;", $took >= 150 and $took < %d);
 try { serial.read($p, 4); } catch (e) { io.printf("%%s;", $e.kind); }
 serial.setReadDeadline($p, 0);
+probe.write("Z");
 io.printf("[%%s]", encoding.decode("utf-8", serial.read($p, 4)));
-serial.close($p);`, slave))
+serial.close($p);`, slave, testslow.Scale(time.Second).Milliseconds()), master)
 	if err != nil {
 		t.Fatalf("run: %v (out=%q)", err, out)
 	}
@@ -74,8 +82,8 @@ serial.close($p);`, slave))
 	if out != want {
 		t.Errorf("got %q, want %q", out, want)
 	}
-	if time.Since(start) > 5*time.Second {
-		t.Errorf("took %v", time.Since(start))
+	if d := time.Since(start); d > testslow.Scale(5*time.Second) {
+		t.Errorf("took %v", d)
 	}
 }
 
@@ -109,24 +117,21 @@ try { serial.setReadDeadline($p, 10); } catch (e) { io.printf("closed handle"); 
 func TestCancelWakesRead(t *testing.T) {
 	master, slave := openPTY(t)
 	defer master.Close()
-	go func() {
-		time.Sleep(900 * time.Millisecond)
-		_, _ = master.Write([]byte("A"))
-	}()
 	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use convert;
-use encoding; use task; use time;
+use encoding; use task; use time; use probe;
 def p as serial.Port init serial.open(%q, 9600);
 def reader as task of string init spawn {
     try { serial.read($p, 4); } catch (e) { return $e.message; }
     return "read returned";
 };
-time.sleep(time.fromMilliseconds(100));
+probe.parked("lib/serial.readFn", 1);
 def t0 as time.Time init time.now();
 task.cancel($reader);
 io.printf("%%s;", task.wait($reader));
-io.printf("%%v;", time.milliseconds(time.sub(time.now(), $t0)) < 500);
+io.printf("%%v;", time.milliseconds(time.sub(time.now(), $t0)) < %d);
+probe.write("A");
 io.printf("[%%s]", encoding.decode("utf-8", serial.read($p, 4)));
-serial.close($p);`, slave))
+serial.close($p);`, slave, testslow.Scale(500*time.Millisecond).Milliseconds()), master)
 	if err != nil {
 		t.Fatalf("run: %v (out=%q)", err, out)
 	}
@@ -140,13 +145,13 @@ serial.close($p);`, slave))
 func TestCloseIsKindClosed(t *testing.T) {
 	master, slave := openPTY(t)
 	defer master.Close()
-	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use task; use time;
+	out, err := runSerialTasks(t, fmt.Sprintf(`use serial; use io; use task; use probe;
 def p as serial.Port init serial.open(%q, 9600);
 def reader as task of string init spawn {
     try { serial.read($p, 4); } catch (e) { return $e.kind + " " + $e.message; }
     return "read returned";
 };
-time.sleep(time.fromMilliseconds(100));
+probe.parked("lib/serial.readFn", 1);
 serial.close($p);
 io.printf("%%s", task.wait($reader));`, slave))
 	if err != nil {

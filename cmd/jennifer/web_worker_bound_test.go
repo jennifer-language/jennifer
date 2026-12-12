@@ -14,8 +14,10 @@ import (
 // frees a request's slot when it answers 503 after the respond timeout, while
 // the worker handling it keeps running; without the bound, slow handlers under
 // load kept accepting and spawning workers past the limit. Here the server
-// allows 2 in flight with a 100 ms respond timeout, and 8 requests hit an 800 ms
-// handler: no more than 2 handlers may ever run concurrently.
+// allows 2 in flight with a 100 ms respond timeout, and 8 requests hit a
+// handler that blocks until the peak has been read: no more than 2 handlers
+// may ever run concurrently. The program reads the peak once all 8 requests
+// were answered (503) and at least one handler has signalled that it runs.
 func TestWebWorkersBoundedByMaxInFlight(t *testing.T) {
 	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
 	if err != nil {
@@ -28,19 +30,28 @@ func TestWebWorkersBoundedByMaxInFlight(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 use httpd;
 use task;
-use time;
+use channel;
 use kv;
 import %q as web;
 import %q as http;
 
 def store as kv.Store init kv.open();
+def const STARTED as channel of bool init channel.make(8);
+def const RELEASE as channel of bool init channel.make(0);
 
 func slow(ctx as web.Context) {
     def n as int init kv.incr($store, "active", 1);
     if (kv.incr($store, "peak", 0) < $n) {
         kv.set($store, "peak", "{$n}", 0);
     }
-    time.sleep(time.fromMilliseconds(800));
+    channel.send(STARTED, true);
+    try {
+        channel.recv(RELEASE);
+    } catch (e) {
+        if ($e.kind != "closed") {
+            throw $e;
+        }
+    }
     kv.incr($store, "active", -1);
     web.text($ctx, 200, "done");
 }
@@ -58,10 +69,10 @@ for (def i in 0..8) {
     $reqs[] = spawn { return http.get("http://" + $addr + "/slow", {}); };
 }
 task.waitAll($reqs);
-# Let every worker that started finish before reading the peak.
-time.sleep(time.fromMilliseconds(1200));
+channel.recv(STARTED);
 testing.assertTrue(kv.incr($store, "peak", 0) <= 2);
 testing.assertTrue(kv.incr($store, "peak", 0) >= 1);
+channel.close(RELEASE);
 httpd.shutdown($srv);
 task.wait($server);
 `, webMod, httpMod)

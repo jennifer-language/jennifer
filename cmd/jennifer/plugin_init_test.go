@@ -8,10 +8,12 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // runFileWithin runs a program file and returns its exit code and stderr,
-// failing the test if it has not finished after d (a deadlocked load).
+// failing the test if it has not finished after d, scaled (a deadlocked load).
 func runFileWithin(t *testing.T, path string, d time.Duration) (int, string) {
 	t.Helper()
 	code, timedOut := 0, false
@@ -20,7 +22,7 @@ func runFileWithin(t *testing.T, path string, d time.Duration) (int, string) {
 		go func() { done <- runFile(path, nil, "") }()
 		select {
 		case code = <-done:
-		case <-time.After(d):
+		case <-time.After(testslow.Scale(d)):
 			timedOut = true
 		}
 	})

@@ -27,6 +27,7 @@ import (
 	netlib "jennifer-lang.dev/jennifer/internal/lib/net"
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // runProg parses + runs a Jennifer program with io + task + fs +
@@ -639,7 +640,7 @@ func TestConnectTimeoutDoesNotBlockForever(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected a dial error to a blackhole address")
 	}
-	if elapsed > 8*time.Second {
+	if elapsed > testslow.Scale(8*time.Second) {
 		t.Fatalf("connect blocked %v despite a 400ms timeout", elapsed)
 	}
 }
@@ -859,28 +860,35 @@ func TestReadNRestoresDeadlineAfterIdle(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer l.Close()
+	// The idle timeout also bounds how late "AB" may arrive.
+	idle := testslow.Scale(150 * time.Millisecond)
 	go func() {
 		c, aErr := l.Accept()
 		if aErr != nil {
 			return
 		}
+		defer c.Close()
 		_, _ = c.Write([]byte("AB"))
+		// The client's go-ahead comes after readN; stay quiet well past the
+		// idle deadline a leak would have left armed.
+		if _, err := c.Read(make([]byte, 1)); err != nil {
+			return
+		}
 		time.Sleep(400 * time.Millisecond)
 		_, _ = c.Write([]byte("Z"))
-		time.Sleep(200 * time.Millisecond)
-		c.Close()
 	}()
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
 use encoding;
 		def c as net.Conn init net.connect(%q);
-		net.setIdleTimeout($c, 150);
+		net.setIdleTimeout($c, %d);
 		def first as bytes init net.readN($c, 2);
 		net.setIdleTimeout($c, 0);
+		net.writeBytes($c, encoding.encode("utf-8", "."));
 		def second as bytes init net.readBytes($c, 1);
 		net.close($c);
 		io.printf("%%s%%s", encoding.decode("utf-8", $first), encoding.decode("utf-8", $second));
-	`, addr))
+	`, addr, idle.Milliseconds()))
 	if runErr != nil {
 		t.Fatalf("run: %v (a stale idle deadline leaking out of readN shows up here as a spurious timeout)", runErr)
 	}
@@ -905,11 +913,14 @@ func TestReadAllIdleTimeoutRecoverable(t *testing.T) {
 		if aErr != nil {
 			return
 		}
-		// Quiet past readAll's 100ms idle window, then send.
+		defer c.Close()
+		// Quiet until the client's go-ahead after the caught timeout, then well
+		// past the 100ms idle window a leak would have left armed.
+		if _, err := c.Read(make([]byte, 1)); err != nil {
+			return
+		}
 		time.Sleep(400 * time.Millisecond)
 		_, _ = c.Write([]byte("Q"))
-		time.Sleep(200 * time.Millisecond)
-		c.Close()
 	}()
 	out, runErr := runProg(t, fmt.Sprintf(`
 		use io; use net; use convert;
@@ -919,6 +930,7 @@ use encoding;
 		net.setIdleTimeout($c, 100);
 		try { net.readAll($c); } catch (e) { $timedOut = true; }
 		net.setIdleTimeout($c, 0);
+		net.writeBytes($c, encoding.encode("utf-8", "."));
 		def late as bytes init net.readBytes($c, 1);
 		net.close($c);
 		io.printf("%%t/%%s", $timedOut, encoding.decode("utf-8", $late));

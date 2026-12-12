@@ -207,11 +207,11 @@ jobs:
         # loopback up. A failure fails the row, so a 32-bit or riscv64
         # regression blocks the release.
         # The rows that run under QEMU are several times slower: the overlays'
-        # wall-clock limits (`timeBudget`) are scaled for them.
+        # wall-clock limits (`timeBudget`, `testslow.Scale`) are scaled for them.
         run: |
           set -u
           if [ -n "$ROW_QEMU_CPU" ]; then export QEMU_CPU="$ROW_QEMU_CPU"; fi
-          if [ "$ROW_NATIVE" != true ]; then export JENNIFER_TEST_TIME_SCALE=10; fi
+          if [ "$ROW_NATIVE" != true ]; then export JENNIFER_TEST_SLOWDOWN=10; fi
           rc=0
           for t in modules/*_test.j; do
             if ! JENNIFER_SYSMODDIR="$PWD/modules" ./jennifer test "$t" > "$RUNNER_TEMP/overlay.log" 2>&1; then
@@ -237,6 +237,8 @@ jobs:
         # fails this build row, and the release job gates on
         # `needs.build.result == 'success'`, so failing code never publishes.
         if: matrix.arch == 'amd64'
+        env:
+          JENNIFER_TEST_SLOWDOWN: "3" # coverage slows every step (M31.29)
         run: |
           set -o pipefail
           go install github.com/jstemmer/go-junit-report/v2@v2.1.0

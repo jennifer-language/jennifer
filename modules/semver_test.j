@@ -607,25 +607,29 @@ func testRangeAndSortCostScaleWithParsing() {
     for (def i in 0..8000) {
         $strs[] = "{$i % 7}.{$i % 13}.{$i % 5}-rc.{$i % 11}";
     }
-    def vs as list of Version init [];
-    def t0 as time.Time init time.now();
-    for (def s in $strs) {
-        $vs[] = parse($s);
+    # Up to three attempts (timing is noisy on a loaded machine); a range
+    # parsed per version or a key per comparison fails all three.
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def vs as list of Version init [];
+        def t0 as time.Time init time.now();
+        for (def s in $strs) {
+            $vs[] = parse($s);
+        }
+        def base as int init time.milliseconds(time.sub(time.now(), $t0));
+        $t0 = time.now();
+        maxSatisfying($strs, ">=1.2.3-rc.1 <5.0.0 || ^6.1.0-rc.0 || ~0.3.1 >0.3.2-rc.4");
+        def maxMs as int init time.milliseconds(time.sub(time.now(), $t0));
+        $t0 = time.now();
+        def sorted as list of Version init sort($vs);
+        def sortMs as int init time.milliseconds(time.sub(time.now(), $t0));
+        testing.assertEqual(len($sorted), 8000);
+        if ($maxMs < 4 * $base + 200 and $sortMs < 2 * $base + 200) {
+            break;
+        }
+        $tries[] = "parsing {$base} ms, maxSatisfying {$maxMs} ms, sort {$sortMs} ms";
     }
-    def base as int init time.milliseconds(time.sub(time.now(), $t0));
-    $t0 = time.now();
-    maxSatisfying($strs, ">=1.2.3-rc.1 <5.0.0 || ^6.1.0-rc.0 || ~0.3.1 >0.3.2-rc.4");
-    def maxMs as int init time.milliseconds(time.sub(time.now(), $t0));
-    $t0 = time.now();
-    def sorted as list of Version init sort($vs);
-    def sortMs as int init time.milliseconds(time.sub(time.now(), $t0));
-    testing.assertEqual(len($sorted), 8000);
-    testing.assertEqual(
-        "maxSatisfying {$maxMs} ms, parsing {$base} ms: {$maxMs < 4 * $base + 200}",
-        "maxSatisfying {$maxMs} ms, parsing {$base} ms: true");
-    testing.assertEqual(
-        "sort {$sortMs} ms, parsing {$base} ms: {$sortMs < 2 * $base + 200}",
-        "sort {$sortMs} ms, parsing {$base} ms: true");
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
 # sort agrees with compare on identifiers of every kind.

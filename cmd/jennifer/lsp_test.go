@@ -17,6 +17,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // lspClient drives a server over a pair of pipes with the protocol's framing,
@@ -35,7 +37,7 @@ type lspClient struct {
 
 // lspTimeout bounds every wait: a hung server fails the test instead of
 // blocking it.
-const lspTimeout = 20 * time.Second
+var lspTimeout = testslow.Scale(20 * time.Second)
 
 func startLSP(t *testing.T, init map[string]any) *lspClient {
 	t.Helper()
@@ -280,7 +282,7 @@ func TestLSPInitializeAndShutdown(t *testing.T) {
 	outR, outW := io.Pipe()
 	s := newLSPServer(inR, outW, io.Discard, lintOptions{})
 	done := make(chan int, 1)
-	go func() { done <- s.serve(); outW.Close() }()
+	go func(w *io.PipeWriter) { done <- s.serve(); w.Close() }(outW)
 	r := bufio.NewReader(outR)
 	send := func(m string) {
 		io.WriteString(inW, fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(m), m))
@@ -350,7 +352,7 @@ func TestLSPProtocolErrors(t *testing.T) {
 	outR, outW := io.Pipe()
 	s := newLSPServer(inR, outW, io.Discard, lintOptions{})
 	done := make(chan int, 1)
-	go func() { done <- s.serve(); outW.Close() }()
+	go func(w *io.PipeWriter) { done <- s.serve(); w.Close() }(outW)
 	r := bufio.NewReader(outR)
 	send := func(m string) {
 		io.WriteString(inW, fmt.Sprintf("Content-Length: %d\r\n\r\n%s", len(m), m))

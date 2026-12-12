@@ -16,6 +16,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // addBus registers f as an open bus without the I2C_SLAVE ioctl.
@@ -118,7 +119,7 @@ func TestReadRegIsOneUnit(t *testing.T) {
 	}
 	buf := make([]byte, 4)
 	for i := 0; i < 2; i++ {
-		if err := peer.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		if err := peer.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second))); err != nil {
 			t.Fatal(err)
 		}
 		n, err := peer.Read(buf)
@@ -126,6 +127,13 @@ func TestReadRegIsOneUnit(t *testing.T) {
 			t.Fatalf("transaction %d: read %d bytes, %v", i, n, err)
 		}
 		// Another pointer write must not arrive before this one is answered.
+		// Once both calls are blocked (one on the reply, one behind it), a
+		// wrong second write is already in the socket.
+		if i == 0 {
+			if err := testslow.AwaitParked("lib/i2c.readRegFn", 2); err != nil {
+				t.Fatal(err)
+			}
+		}
 		_ = peer.SetReadDeadline(time.Now().Add(100 * time.Millisecond))
 		if n, err := peer.Read(buf); err == nil {
 			t.Fatalf("transaction %d: %d more pointer byte(s) before the reply", i, n)

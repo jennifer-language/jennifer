@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"jennifer-lang.dev/jennifer/internal/testslow"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
 
@@ -269,14 +270,14 @@ func TestQueryLoopbackFake(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer silent.Close()
+	start := time.Now()
 	tctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
 	defer cancel()
-	start := time.Now()
 	if _, err := Query(tctx, []string{silent.LocalAddr().String()}, "example.test"); !errors.As(err, &dnsErr) || !dnsErr.IsTimeout {
 		t.Errorf("silent server: %v", err)
 	}
-	if time.Since(start) > 3*time.Second {
-		t.Errorf("the deadline was not kept: %v", time.Since(start))
+	if took := time.Since(start); took < 300*time.Millisecond || took > testslow.Scale(3*time.Second) {
+		t.Errorf("the deadline was not kept: %v", took)
 	}
 }
 
@@ -305,7 +306,7 @@ func TestStubResolver(t *testing.T) {
 	}
 	r := &net.Resolver{}
 	Install(r, c)
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testslow.Scale(10*time.Second))
 	defer cancel()
 
 	if got, err := r.LookupHost(ctx, "example.test"); err != nil || !containsString(got, "192.0.2.7") {
@@ -345,7 +346,7 @@ func TestStubMissingFile(t *testing.T) {
 	}
 	r := &net.Resolver{}
 	Install(r, c)
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), testslow.Scale(5*time.Second))
 	defer cancel()
 	_, err := r.LookupHost(ctx, "example.test")
 	if err == nil || !strings.Contains(err.Error(), "JENNIFER_RESOLV_CONF names \"/nonexistent/resolv.conf\"") {

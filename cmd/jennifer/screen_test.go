@@ -4,11 +4,15 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestScreenModule drives the screen module through the real import path: build
@@ -66,9 +70,11 @@ func TestScreenNextKeyLoneEscape(t *testing.T) {
 	}
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`use testing;
+use io;
 import %q as screen;
 
 testing.assertEqual(screen.nextKey().name, "escape");
+io.printf("escape\n");
 def k as screen.Key init screen.nextKey();
 testing.assertEqual($k.name, "char");
 testing.assertEqual($k.char, "x");
@@ -83,16 +89,36 @@ testing.assertEqual(screen.nextKey().name, "eof");
 	if err != nil {
 		t.Fatal(err)
 	}
-	oldStdin := os.Stdin
-	os.Stdin = r
-	defer func() { os.Stdin = oldStdin; r.Close() }()
+	outR, outW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldStdin, oldStdout := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = r, outW
+	defer func() { os.Stdin, os.Stdout = oldStdin, oldStdout; r.Close(); outR.Close() }()
+	// The rest follows only once the program has decoded the lone Escape (its
+	// "escape" line), so the Escape wait has passed whatever the load.
 	go func() {
-		defer w.Close()
 		_, _ = w.Write([]byte{27})
-		time.Sleep(300 * time.Millisecond) // well past the Escape wait
-		_, _ = w.Write([]byte("x\x1b[A"))
+		sc := bufio.NewScanner(outR)
+		for sc.Scan() {
+			if sc.Text() == "escape" {
+				_, _ = w.Write([]byte("x\x1b[A"))
+				break
+			}
+		}
+		w.Close()
+		_, _ = io.Copy(io.Discard, outR)
 	}()
-	if code := runFile(progPath, nil, ""); code != 0 {
-		t.Fatalf("key program exited %d", code)
+	done := make(chan int, 1)
+	go func() { done <- runFile(progPath, nil, "") }()
+	select {
+	case code := <-done:
+		outW.Close()
+		if code != 0 {
+			t.Fatalf("key program exited %d", code)
+		}
+	case <-time.After(testslow.Scale(10 * time.Second)):
+		t.Fatal("key program hung")
 	}
 }

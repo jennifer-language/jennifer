@@ -22,6 +22,8 @@ import (
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // stackSample is one RecordSamples call: the stack's lines, outermost first.
@@ -107,6 +109,11 @@ func runSampled(t *testing.T, src string) (*stackRecorder, string) {
 	}()
 	in.SetProfiler(&waitRecorder{}, false, false, false)
 	in.SetSampler(rec, &tick)
+	// probe.ticks() reads the sampling clock, for loops that run a number of
+	// ticks rather than of milliseconds.
+	in.RegisterNamespaced("probe", "ticks", func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error) {
+		return runtime.IntVal(tick.Load()), nil
+	})
 	runErr := in.Run(prog)
 	close(done)
 	wg.Wait()
@@ -118,13 +125,20 @@ func runSampled(t *testing.T, src string) (*stackRecorder, string) {
 
 // Every running task is sampled: three spawned workers each get their own
 // stacks, rooted at the spawn body's statement and ending in the worker's
-// loop, while the main task's samples sit in task.waitAll as waits.
+// loop, while the main task's samples sit in task.waitAll as waits. The
+// workers spin for 150 clock ticks, not 150 ms: a starved clock (one P, a
+// loaded runner) ticks late but as often. The split stays statistical, so
+// one of three attempts must pass.
 func TestSampleStacksAcrossTasks(t *testing.T) {
-	rec, _ := runSampled(t, `use task; use time;
-func spin(ms as int) as int {
-    def deadline as int init time.unixMilliseconds(time.now()) + $ms;
+	testslow.Attempts(t, 3, func() string { return sampleStacksAttempt(t) })
+}
+
+func sampleStacksAttempt(t *testing.T) string {
+	rec, _ := runSampled(t, `use task; use probe;
+func spin(ticks as int) as int {
+    def deadline as int init probe.ticks() + $ticks;
     def n as int init 0;
-    while (time.unixMilliseconds(time.now()) < $deadline) {
+    while (probe.ticks() < $deadline) {
         $n = $n + 1;
     }
     return $n;
@@ -139,33 +153,42 @@ task.waitAll($ts);
 	mainWait := rec.sum(func(s stackSample) bool { return s.wait && len(s.lines) == 1 && s.lines[0] == 12 })
 	stray := rec.sum(func(s stackSample) bool { return s.wait && leaf(s) != 12 })
 	if mainWait < 50 {
-		t.Fatalf("main task: %d wait samples in task.waitAll, want about 150", mainWait)
+		return fmt.Sprintf("main task: %d wait samples in task.waitAll, want about 150", mainWait)
 	}
+	var msgs []string
 	// Each tick samples every live task, so the three workers together get
 	// about three samples for each of the main task's.
 	if workers < 2*mainWait {
-		t.Errorf("workers got %d samples, main %d: each task should be sampled", workers, mainWait)
+		msgs = append(msgs, fmt.Sprintf("workers got %d samples, main %d: each task should be sampled", workers, mainWait))
 	}
 	if stray != 0 {
-		t.Errorf("%d wait samples outside task.waitAll", stray)
+		msgs = append(msgs, fmt.Sprintf("%d wait samples outside task.waitAll", stray))
 	}
+	return strings.Join(msgs, "; ")
 }
 
 // Samples taken inside a blocking builtin (blockingBuiltins) are waits, on
 // the statement calling it; a builtin that computes (lists.sort) and an
-// interpreted loop are running samples.
+// interpreted loop are running samples. The sort loop runs 100 clock ticks, not
+// 100 ms: on one starved P the clock ticks late but as often (M31.29). The
+// counts stay statistical, so one of three attempts must pass.
 func TestSampleWaitsApart(t *testing.T) {
-	rec, _ := runSampled(t, `use time; use channel; use task; use lists;
+	testslow.Attempts(t, 3, func() string { return sampleWaitsAttempt(t) })
+}
+
+func sampleWaitsAttempt(t *testing.T) string {
+	rec, _ := runSampled(t, `use time; use channel; use task; use lists; use probe;
 time.sleep(time.fromMilliseconds(100));
 def c as channel of int init channel.make(1);
 def w as task of int init spawn { time.sleep(time.fromMilliseconds(100)); channel.send($c, 1); return 0; };
 def got as int init channel.recv($c);
 def xs as list of int init [];
 for (def j in 0..20000) { $xs[] = ($j * 7919) % 100003; }
-def deadline as int init time.unixMilliseconds(time.now()) + 100;
-while (time.unixMilliseconds(time.now()) < $deadline) { def ys as list of int init lists.sort($xs); }
+def deadline as int init probe.ticks() + 100;
+while (probe.ticks() < $deadline) { def ys as list of int init lists.sort($xs); }
 task.wait($w);
 `)
+	var msgs []string
 	for _, c := range []struct {
 		line int
 		what string
@@ -173,14 +196,15 @@ task.wait($w);
 		wait := rec.sum(func(s stackSample) bool { return s.wait && leaf(s) == c.line })
 		busy := rec.sum(func(s stackSample) bool { return !s.wait && leaf(s) == c.line })
 		if wait < 50 || busy > wait/4 {
-			t.Errorf("line %d (%s): %d wait and %d running samples, want about 100 wait", c.line, c.what, wait, busy)
+			msgs = append(msgs, fmt.Sprintf("line %d (%s): %d wait and %d running samples, want about 100 wait", c.line, c.what, wait, busy))
 		}
 	}
 	sortBusy := rec.sum(func(s stackSample) bool { return !s.wait && onStack(s, 9) })
 	sortWait := rec.sum(func(s stackSample) bool { return s.wait && onStack(s, 9) })
 	if sortBusy < 50 || sortWait != 0 {
-		t.Errorf("line 9 (lists.sort loop): %d running and %d wait samples, want about 100 running", sortBusy, sortWait)
+		msgs = append(msgs, fmt.Sprintf("line 9 (lists.sort loop): %d running and %d wait samples, want about 100 running", sortBusy, sortWait))
 	}
+	return strings.Join(msgs, "; ")
 }
 
 // The roadmap's check (M30.22): an interpreted loop and a builtin-bound loop
@@ -192,15 +216,7 @@ task.wait($w);
 // passes when one of three attempts is within bounds; a wrong attribution
 // fails all three (M31.29).
 func TestSampleAttributionMatchesMeasuredShare(t *testing.T) {
-	var fails []string
-	for attempt := 1; attempt <= 3; attempt++ {
-		msg := sampleAttributionAttempt(t)
-		if msg == "" {
-			return
-		}
-		fails = append(fails, fmt.Sprintf("attempt %d: %s", attempt, msg))
-	}
-	t.Error(strings.Join(fails, "\n"))
+	testslow.Attempts(t, 3, func() string { return sampleAttributionAttempt(t) })
 }
 
 // sampleAttributionAttempt runs the two loops once and returns what was out

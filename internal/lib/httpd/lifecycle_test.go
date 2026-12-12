@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // A zero-value httpd.Server / httpd.Request (id 0) is refused, not resolved to
@@ -82,12 +83,24 @@ func TestShutdownGraceForAcceptedRequest(t *testing.T) {
 		res <- result{status: resp.StatusCode, body: string(b)}
 	}()
 	req := <-accepted
+	st, err := resolveServer("test", srv.Fields()[0].Value.Int())
+	if err != nil {
+		t.Fatal(err)
+	}
 	shut := make(chan struct{})
 	go func() {
 		defer close(shut)
 		_, _ = shutdownFn(noCtx, []Value{srv})
 	}()
-	time.Sleep(300 * time.Millisecond)
+	// Answer once shutdown has begun, inside its 5 s grace.
+	waitFor(t, "shutdown to begin", func() bool {
+		select {
+		case <-st.closing:
+			return true
+		default:
+			return false
+		}
+	})
 	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("late but in grace")}); err != nil {
 		t.Errorf("respond during the grace period: %v", err)
 	}
@@ -97,7 +110,7 @@ func TestShutdownGraceForAcceptedRequest(t *testing.T) {
 	}
 	select {
 	case <-shut:
-	case <-time.After(3 * time.Second):
+	case <-time.After(testslow.Scale(3 * time.Second)):
 		t.Error("shutdown did not return after the request was answered")
 	}
 }
@@ -114,7 +127,7 @@ func TestShutdownGraceExpires(t *testing.T) {
 	accepted := make(chan Value, 1)
 	serveOnce(srv, func(req Value) { accepted <- req })
 	go func() {
-		c := &http.Client{Timeout: 3 * time.Second}
+		c := &http.Client{Timeout: testslow.Scale(3 * time.Second)}
 		if resp, err := c.Get("http://" + addr + "/"); err == nil {
 			resp.Body.Close()
 		}
@@ -122,20 +135,13 @@ func TestShutdownGraceExpires(t *testing.T) {
 	req := <-accepted
 	start := time.Now()
 	_, _ = shutdownFn(noCtx, []Value{srv})
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d < shutdownGrace || d > testslow.Scale(2*time.Second) {
 		t.Errorf("shutdown took %v with a 200 ms grace", d)
 	}
-	deadline := time.Now().Add(2 * time.Second)
-	for {
+	waitFor(t, "the request to close after the grace period", func() bool {
 		v, _ := isOpenFn(noCtx, []Value{req})
-		if !v.Bool() {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("request still open 2 s after the grace period")
-		}
-		time.Sleep(10 * time.Millisecond)
-	}
+		return !v.Bool()
+	})
 	if _, err := respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("x")}); err == nil {
 		t.Error("respond after the grace period succeeded")
 	}
@@ -167,7 +173,7 @@ func TestDirListingHidesDotfiles(t *testing.T) {
 	addrV, _ := addressFn(noCtx, []Value{srv})
 	get := func(p string) (int, string) {
 		t.Helper()
-		c := &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+		c := &http.Client{Timeout: testslow.Scale(3 * time.Second), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 		resp, err := c.Get("http://" + addrV.Str() + p)
 		if err != nil {
 			t.Fatalf("GET %s: %v", p, err)

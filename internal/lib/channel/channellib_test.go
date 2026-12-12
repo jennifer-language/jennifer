@@ -5,6 +5,7 @@ package channellib
 
 import (
 	"errors"
+	goruntime "runtime"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +14,30 @@ import (
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
+
+// waitParked waits until a goroutine with fn on its stack is parked on a Go
+// channel operation (state "chan ..." or "select"). The deadline only bounds
+// a failure.
+func waitParked(t *testing.T, fn string) {
+	t.Helper()
+	deadline := time.Now().Add(testslow.Scale(5 * time.Second))
+	buf := make([]byte, 1<<20)
+	for {
+		n := goruntime.Stack(buf, true)
+		for _, g := range strings.Split(string(buf[:n]), "\n\n") {
+			hdr, _, _ := strings.Cut(g, "\n")
+			if strings.Contains(g, fn) && (strings.Contains(hdr, "[chan ") || strings.Contains(hdr, "[select")) {
+				return
+			}
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no goroutine parked in %s", fn)
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
 
 func newLib(t *testing.T) *interpreter.Interpreter {
 	t.Helper()
@@ -347,14 +371,14 @@ func TestSelectWakesOnLaterSend(t *testing.T) {
 		}
 		got <- v
 	}()
-	time.Sleep(20 * time.Millisecond)
+	waitParked(t, "lib/channel.selectRecv")
 	mustInvoke(t, in, "send", b, runtime.IntVal(7))
 	select {
 	case v := <-got:
 		if v.Int() != 7 {
 			t.Errorf("select returned %d, want 7", v.Int())
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("select was not woken by a later send")
 	}
 }
@@ -371,17 +395,14 @@ func TestCloseWakesBlockedSender(t *testing.T) {
 		_, err := invoke(t, in, "send", ch, runtime.IntVal(1))
 		errc <- err
 	}()
-	for !ch.Chan().HasPendingSend() {
-		time.Sleep(time.Millisecond)
-	}
-	time.Sleep(10 * time.Millisecond) // let the sender park
+	waitParked(t, "(*ChannelState).Send")
 	mustInvoke(t, in, "close", ch)
 	select {
 	case err := <-errc:
 		if err == nil || !strings.Contains(err.Error(), "send on a closed channel") {
 			t.Errorf("send error = %v, want send on a closed channel", err)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("blocked send was not woken by close")
 	}
 	wantErr(t, in, "recv", "closed", ch)

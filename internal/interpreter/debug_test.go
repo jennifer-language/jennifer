@@ -19,6 +19,7 @@ import (
 	stringslib "jennifer-lang.dev/jennifer/internal/lib/strings"
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 const dbgFile = "/dbg/prog.j"
@@ -421,7 +422,7 @@ io.printf("%d\n", task.wait($a) + task.wait($b));
 		if len(seen) == 1 {
 			// The other task reaches the breakpoint while this one is stopped,
 			// and waits.
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(testslow.Scale(5 * time.Second))
 			for time.Now().Before(deadline) && !sawWaiting {
 				for _, ti := range dbg.Tasks() {
 					if ti.State == "waiting" && ti.ID != st.Task && ti.Line == 4 {
@@ -478,7 +479,7 @@ io.printf("%d\n", task.wait($a) + task.wait($b));
 	}, func(st *interpreter.Stop) interpreter.StepMode {
 		stops = append(stops, fmt.Sprintf("task %d %v bp %d", st.Task, st.Reason, st.Breakpoint))
 		if len(stops) == 1 {
-			deadline := time.Now().Add(5 * time.Second)
+			deadline := time.Now().Add(testslow.Scale(5 * time.Second))
 			for time.Now().Before(deadline) && !sawWaiting {
 				for _, ti := range dbg.Tasks() {
 					if ti.State == "waiting" && ti.ID != st.Task && ti.Line == 4 {
@@ -536,7 +537,15 @@ while (true) {
 	}
 	in.SetDebugger(d)
 	go func() { _ = in.Run(prog) }() // never returns: the session ends
-	time.Sleep(10 * time.Millisecond)
+	// Wait until the loop runs, so no statement leaves a pause pending.
+	for deadline := time.Now().Add(testslow.Scale(5 * time.Second)); ; time.Sleep(time.Millisecond) {
+		if ts := d.Tasks(); len(ts) > 0 && ts[0].Line == 3 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the loop never ran")
+		}
+	}
 	if d.PausePending() {
 		t.Fatal("a pause pending before any was asked for")
 	}
@@ -546,12 +555,12 @@ while (true) {
 		if got != "true true" {
 			t.Errorf("stop %q", got)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("the pause did not stop the loop")
 	}
 	select {
 	case <-d.Done():
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("ResumeKill did not end the session")
 	}
 }

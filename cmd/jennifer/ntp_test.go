@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // ntpTimestamp encodes a Unix second as an 8-byte NTP timestamp (seconds since
@@ -97,13 +99,13 @@ use testing;
 def const PORT as int init %d;
 
 func testTimeout() {
-    def threw as bool init false;
+    def kind as string init "";
     try {
         ntp.queryWith("127.0.0.1", ntp.Options{port: PORT, timeoutMs: 300});
     } catch (e) {
-        $threw = true;
+        $kind = $e.kind;
     }
-    testing.assertTrue($threw);
+    testing.assertEqual($kind, "timeout");
 }
 `, ntpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
@@ -125,7 +127,7 @@ func testTimeout() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("ntp.queryWith did not time out (UDP receive deadline not honoured)")
 	}
 }

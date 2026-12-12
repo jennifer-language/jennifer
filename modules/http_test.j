@@ -17,6 +17,8 @@ use io;
 use os;
 use fs;
 use convert;
+use math;
+use channel;
 
 # --- test helpers: the parsing pieces of http.j put together over a whole
 # response held in memory, as the tests below feed them ---
@@ -799,10 +801,14 @@ func testRetryDelayNoOverflow() {
 func testExchangeAfterTimeoutReconnects() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
+    # timedOut: the client gave up on the first exchange; answered: the late
+    # answer is on the wire.
+    def timedOutCh as channel of bool init channel.make(1);
+    def answered as channel of bool init channel.make(1);
     def server as task of null init spawn {
         def first as net.Conn init net.accept($listener);
         net.readBytes($first, 4096);
-        time.sleep(time.fromMilliseconds(500));
+        channel.recvTimeout($timedOutCh, 30000);
         try {
             net.writeBytes(
                 $first,
@@ -810,6 +816,7 @@ func testExchangeAfterTimeoutReconnects() {
         } catch (e) { # lint-disable: L103
             # the client has closed this socket
         }
+        channel.send($answered, true);
         def second as net.Conn init net.accept($listener);
         net.readBytes($second, 4096);
         net.writeBytes(
@@ -827,8 +834,9 @@ func testExchangeAfterTimeoutReconnects() {
     } catch (e) {
         $timedOut = true;
     }
+    channel.send($timedOutCh, true);
     testing.assertTrue($timedOut);
-    time.sleep(time.fromMilliseconds(500));
+    channel.recvTimeout($answered, 30000);
     def x as Exchange init exchange($s, "GET", "/two", {}, "");
     testing.assertEqual($x.response.body, "second");
     close($x.session);
@@ -1085,10 +1093,14 @@ func testSendDigestBasicOnlyIsReturned() {
 # A Retry-After date 10 s ahead, in each of the three HTTP-date forms, is a
 # wait of about 10 s; the obsolete forms read as the IMF-fixdate does.
 func testRetryAfterHttpDate() {
-    def at as time.Time init time.add(time.utc(), time.fromSeconds(10));
+    def made as time.Time init time.utc();
+    def at as time.Time init time.add($made, time.fromSeconds(10));
     def imf as string init time.format($at, "%a, %d %b %Y %H:%M:%S GMT");
     def ms as int init retryAfterMs($imf);
-    testing.assertTrue($ms > 8000 and $ms <= 10000);
+    # The wait shrinks by the time spent since `made`: on a loaded machine
+    # that is no fixed amount, so the lower bound takes it off exactly.
+    def spent as int init time.milliseconds(time.sub(time.utc(), $made));
+    testing.assertTrue($ms > 8000 - $spent and $ms <= 10000);
     def rfc850 as string init time.format($at, "%A, %d-%b-") +
         time.format($at, "%Y")[2..4] + time.format($at, " %H:%M:%S GMT");
     testing.assertEqual(httpDateStamp($rfc850), httpDateStamp($imf));
@@ -1106,7 +1118,8 @@ func testRetryAfterHttpDate() {
         body: $eb
     };
     def delay as int init retryDelayMs($r, 0, 100);
-    testing.assertTrue($delay > 8000 and $delay <= 10000);
+    $spent = time.milliseconds(time.sub(time.utc(), $made));
+    testing.assertTrue($delay > 8000 - $spent and $delay <= 10000);
 }
 
 # The examples of RFC 9110 5.6.7, and a two-digit year read within 50 years.
@@ -1422,8 +1435,8 @@ func cleartextNoScheme() {
 # serveIdleClose answers one request on each of two connections: the first
 # with `first`, after which it closes the socket while the client holds it
 # idle (a keep-alive timeout), the second with "two". It returns the request
-# lines it saw.
-func serveIdleClose(listener as net.Listener, accepts as int) {
+# lines it saw. Each close is reported on `closed`.
+func serveIdleClose(listener as net.Listener, accepts as int, closed as channel of bool) {
     def seen as list of string init [];
     for (def i in 0..$accepts) {
         def c as net.Conn init net.accept($listener);
@@ -1436,8 +1449,8 @@ func serveIdleClose(listener as net.Listener, accepts as int) {
         net.writeBytes(
             $c,
             encoding.encode("utf-8", "HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\n" + $body));
-        time.sleep(time.fromMilliseconds(50));
         net.close($c);
+        channel.send($closed, true);
     }
     return $seen;
 }
@@ -1447,13 +1460,14 @@ func serveIdleClose(listener as net.Listener, accepts as int) {
 func staleExchange(method as string, headers as map of string to string, accepts as int) {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
+    def closed as channel of bool init channel.make($accepts);
     def server as task of list of string init spawn {
-        return serveIdleClose($listener, $accepts);
+        return serveIdleClose($listener, $accepts, $closed);
     };
     def s as Session init connect("http://" + $addr, defaultOptions());
     def x as Exchange init exchange($s, "GET", "/a", {}, "");
     $s = $x.session;
-    time.sleep(time.fromMilliseconds(250));
+    channel.recvTimeout($closed, 30000);
     def got as string init "";
     try {
         $x = exchange($s, $method, "/b", $headers, "");
@@ -1758,6 +1772,22 @@ func serveFrames(listener as net.Listener, frames as list of string, pauseMs as 
     return $req;
 }
 
+# serveHeld accepts one connection, reads the request, writes `frames`, and
+# keeps the connection open until `release` says so.
+func serveHeld(listener as net.Listener, frames as list of string, release as channel of bool) {
+    def c as net.Conn init net.accept($listener);
+    readRequest($c);
+    try {
+        for (def f in $frames) {
+            net.writeBytes($c, encoding.encode("utf-8", $f));
+        }
+    } catch (e) { # lint-disable: L103
+        # the client closed early
+    }
+    channel.recvTimeout($release, 30000);
+    net.close($c);
+}
+
 # StreamRun is what a streamed read saw: the status, each piece, and the error
 # kind it ended with ("" when it ended with done).
 def struct StreamRun {
@@ -1938,8 +1968,9 @@ func testStreamCaps() {
 func testStreamIdleTimeout() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
-    def server as task of bytes init spawn {
-        return serveFrames($listener, [CHUNKED_HEAD + "1\r\na\r\n", "1\r\nb\r\n"], 400);
+    def release as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        serveHeld($listener, [CHUNKED_HEAD + "1\r\na\r\n"], $release);
     };
     def o as Options;
     $o.timeoutMs = 150;
@@ -1958,6 +1989,7 @@ func testStreamIdleTimeout() {
     } catch (e) {
         $kind = $e.kind;
     }
+    channel.send($release, true);
     task.wait($server);
     net.close($listener);
     testing.assertEqual($kind, "timeout");
@@ -1968,14 +2000,18 @@ func testStreamIdleTimeout() {
 func testStreamClosedFromAnotherTask() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
-    def server as task of bytes init spawn {
-        return serveFrames($listener, [CHUNKED_HEAD + "2\r\nhi\r\n", "2\r\nzz\r\n0\r\n\r\n"], 600);
+    def release as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        serveHeld($listener, [CHUNKED_HEAD + "2\r\nhi\r\n"], $release);
     };
     def s as Stream init openStream("GET", "http://" + $addr + "/", {}, "", defaultOptions());
     def r as StreamRead init readStream($s);
     $s = $r.stream;
     testing.assertEqual(encoding.decode("utf-8", $r.data), "hi");
     def shared as Stream init $s;
+    # The server sends nothing more, so the read blocks until the close. The
+    # pause aims the close at a read already blocked; a close that lands first
+    # ends the read with "closed" all the same.
     def closer as task of null init spawn {
         time.sleep(time.fromMilliseconds(100));
         closeStream($shared);
@@ -1989,6 +2025,7 @@ func testStreamClosedFromAnotherTask() {
     task.wait($closer);
     closeStream($s);
     closeStream($s);
+    channel.send($release, true);
     task.wait($server);
     net.close($listener);
     testing.assertEqual($kind, "closed");
@@ -2335,35 +2372,80 @@ func testFailedWriteClosesSessionSocket() {
 
 # ---- W-3: repeated headers are joined once ----
 
-# 40,000 repeated lines took about 5 s here (15 s in a whole response) when
-# each was appended to the joined string; collected in a list and joined once
-# they take well under a second.
-func testRepeatedHeadersLinear() {
+# headersMillis is the fastest of three parseHeaders runs over `n` repeated
+# Set-Cookie lines, in milliseconds.
+func headersMillis(n as int) as int {
     def lines as list of string init ["HTTP/1.1 200 OK"];
-    for (def i in 0..40000) {
+    for (def i in 0..$n) {
         $lines[] = "Set-Cookie: c{$i}=v";
     }
     $lines[] = "X-One: 1";
-    def t0 as time.Time init time.now();
-    def headers as map of string to string init parseHeaders($lines);
-    def ms as int init time.milliseconds(time.sub(time.now(), $t0));
-    testing.assertTrue($ms < timeBudget(2000));
-    testing.assertTrue(strings.startsWith($headers["set-cookie"], "c0=v, c1=v, c2=v"));
-    testing.assertTrue(strings.endsWith($headers["set-cookie"], "c39999=v"));
-    testing.assertEqual($headers["x-one"], "1");
+    def best as int init -1;
+    for (def r in 0..3) {
+        def t0 as time.Time init time.now();
+        def headers as map of string to string init parseHeaders($lines);
+        def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+        testing.assertTrue(strings.startsWith($headers["set-cookie"], "c0=v, c1=v, c2=v"));
+        testing.assertTrue(strings.endsWith($headers["set-cookie"], "c{$n - 1}=v"));
+        testing.assertEqual($headers["x-one"], "1");
+        if ($best < 0 or $ms < $best) {
+            $best = $ms;
+        }
+    }
+    return $best;
+}
+
+# 40,000 repeated lines took about 5 s here (15 s in a whole response) when
+# each was appended to the joined string; collected in a list and joined once,
+# eight times the lines take about eight times as long (64 if quadratic).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
+func testRepeatedHeadersLinear() {
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init headersMillis(5000);
+        def big as int init headersMillis(40000);
+        if ($big < 16 * $small + 100) {
+            break;
+        }
+        $tries[] = "5000 in {$small} ms, 40000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}
+
+# jarMillis is the fastest of three jarHeader runs over a jar of `n` cookies,
+# in milliseconds.
+func jarMillis(n as int) as int {
+    def jar as map of string to string init {};
+    for (def i in 0..$n) {
+        $jar = jarAdd($jar, "c{$i}=v; Path=/");
+    }
+    def best as int init -1;
+    for (def r in 0..3) {
+        def t0 as time.Time init time.now();
+        def h as string init jarHeader($jar);
+        def ms as int init time.milliseconds(time.sub(time.now(), $t0));
+        testing.assertTrue(strings.startsWith($h, "c0=v; c1=v"));
+        testing.assertEqual(len(strings.split($h, "; ")), $n);
+        if ($best < 0 or $ms < $best) {
+            $best = $ms;
+        }
+    }
+    return $best;
 }
 
 # The cookie header of a redirect chain is joined once too.
 func testJarHeaderLinear() {
-    def jar as map of string to string init {};
-    for (def i in 0..40000) {
-        $jar = jarAdd($jar, "c{$i}=v; Path=/");
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init jarMillis(5000);
+        def big as int init jarMillis(40000);
+        if ($big < 16 * $small + 100) {
+            break;
+        }
+        $tries[] = "5000 in {$small} ms, 40000 in {$big} ms";
     }
-    def t0 as time.Time init time.now();
-    def h as string init jarHeader($jar);
-    testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(2000));
-    testing.assertTrue(strings.startsWith($h, "c0=v; c1=v"));
-    testing.assertEqual(len(strings.split($h, "; ")), 40000);
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
 # ---- W-4: the chunks of a chunked body are capped ----
@@ -2440,20 +2522,24 @@ func testHeadTerminatorSplitAcrossReads() {
     }
 }
 
-# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
-# number, default 1). The release workflow sets it on the rows it runs under
-# QEMU, where the same linear code takes several times as long.
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
 func timeBudget(ms as int) as int {
-    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
-    if ($scale == "") {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
         return $ms;
     }
-    def n as int init convert.toInt($scale);
-    if ($n < 1) {
-        throw Error{
-            kind: "runtime",
-            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
-        };
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
     }
-    return $ms * $n;
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

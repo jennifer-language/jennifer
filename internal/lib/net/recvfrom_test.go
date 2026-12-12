@@ -10,6 +10,8 @@ import (
 	"runtime"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestRecvFromReusesBuffer proves net.recvFrom does not allocate a 64 KiB
@@ -83,7 +85,7 @@ use encoding;
 	if out != "cancelled;2" {
 		t.Fatalf("got %q, want %q", out, "cancelled;2")
 	}
-	if d := time.Since(start); d > 3*time.Second {
+	if d := time.Since(start); d > testslow.Scale(3*time.Second) {
 		t.Fatalf("took %v: the cancel did not wake recvFrom", d)
 	}
 }

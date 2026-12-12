@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 func sv(s string) runtime.Value { return runtime.StringVal(s) }
@@ -39,7 +40,7 @@ func TestCatchAndPollSignal(t *testing.T) {
 		t.Fatalf("kill: %v", err)
 	}
 	got := false
-	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); {
+	for deadline := time.Now().Add(testslow.Scale(5 * time.Second)); time.Now().Before(deadline); {
 		v, err := gotSignalFn(runtime.BuiltinCtx{}, []runtime.Value{sv("usr2")})
 		if err != nil {
 			t.Fatalf("gotSignal: %v", err)

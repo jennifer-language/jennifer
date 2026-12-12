@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/dnsconf"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // A name a chosen hosts file lists is taken from the file as written, before
@@ -104,7 +105,7 @@ def c as net.Conn init net.connectWith("slow.jennifer-test:%s", net.ConnectOptio
 	if err == nil {
 		t.Fatal("connect succeeded")
 	}
-	if elapsed > 900*time.Millisecond {
+	if elapsed < 400*time.Millisecond || elapsed > testslow.Scale(900*time.Millisecond) {
 		t.Errorf("connect took %v, want about one 400 ms timeout (%v)", elapsed, err)
 	}
 }

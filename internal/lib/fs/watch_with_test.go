@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // M29.45: fs.watchWith takes the poll interval in an fs.WatchOptions.
@@ -31,11 +32,11 @@ func TestWatchWithDeliversEvents(t *testing.T) {
 	if err := os.WriteFile(target, []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	backdate(t, target)
 	v, err := watchWithFn(runtime.BuiltinCtx{}, []Value{runtime.StringVal(dir), watchOpts(20)})
 	if err != nil {
 		t.Fatalf("fs.watchWith: %v", err)
 	}
-	time.Sleep(60 * time.Millisecond)
 	if err := os.WriteFile(target, []byte("changed"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +50,8 @@ func TestWatchWithDeliversEvents(t *testing.T) {
 		if ev.Kind != runtime.KindStruct || ev.StructName() != "Event" {
 			t.Fatalf("fs.next: %+v", ev)
 		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("no event within 3 s")
+	case <-time.After(testslow.Scale(5 * time.Second)):
+		t.Fatal("no event")
 	}
 	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{v}); err != nil {
 		t.Fatal(err)

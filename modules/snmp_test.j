@@ -481,6 +481,7 @@ use task;
 use time;
 use os;
 use convert;
+use math;
 
 # An SNMPv1 walk ends at the agent's last object: v1 has no endOfMibView, so a
 # GETNEXT past it is a noSuchName error at index 1, which ends the walk. Any
@@ -669,14 +670,16 @@ func testCancelledWaitIsCancelled() {
         Options{
             port: portOf($silent),
             version1: false,
-            timeoutMs: 300,
+            timeoutMs: 5000,
             attempts: 4,
             maxWalkRows: 0
         });
     def t as task of list of Varbind init spawn {
         return get($c, ["1.3.6.1.2.1.1.1.0"]);
     };
-    time.sleep(time.fromMilliseconds(100));
+    # cancel once the first attempt is out: the get waits for its reply
+    net.setReadDeadline($silent, 30000);
+    net.recvFrom($silent, 65535);
     task.cancel($t);
     try {
         task.wait($t);
@@ -994,20 +997,24 @@ func testAgentWalkIsLinear() {
     testing.assertTrue($ms < timeBudget(10000));
 }
 
-# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
-# number, default 1). The release workflow sets it on the rows it runs under
-# QEMU, where the same linear code takes several times as long.
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
 func timeBudget(ms as int) as int {
-    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
-    if ($scale == "") {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
         return $ms;
     }
-    def n as int init convert.toInt($scale);
-    if ($n < 1) {
-        throw Error{
-            kind: "runtime",
-            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
-        };
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
     }
-    return $ms * $n;
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

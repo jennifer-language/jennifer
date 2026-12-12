@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	stdtime "time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // BigInt keeps its digits normalised and hands a value that fits int64 back
@@ -57,7 +59,7 @@ func TestBigIntHugeLinear(t *testing.T) {
 	if !ok || err == nil {
 		t.Fatalf("asFloat of a million-digit int: ok=%v err=%v", ok, err)
 	}
-	if d := stdtime.Since(start); d > 500*stdtime.Millisecond {
+	if d := stdtime.Since(start); d > testslow.Scale(500*stdtime.Millisecond) {
 		t.Errorf("== and asFloat took %v on a million-digit integer", d)
 	}
 	msg := err.Error()

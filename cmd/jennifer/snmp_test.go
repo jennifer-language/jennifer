@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // berTLV wraps content in a tag/length/value with a short-form length (all the
@@ -186,7 +188,7 @@ func testAgentRoundTrip() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("client<->agent round-trip hung")
 	}
 }
@@ -257,7 +259,7 @@ func testWalkTerminates() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("walk against a non-advancing agent did not terminate")
 	}
 }
@@ -304,7 +306,7 @@ func testBadAddress() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("snmp.get on a bad address hung")
 	}
 }
@@ -330,13 +332,13 @@ def const PORT as int init %d;
 
 func testTimeout() {
     def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", snmp.Options{port: PORT, version1: false, timeoutMs: 300, attempts: 2, maxWalkRows: 0});
-    def threw as bool init false;
+    def kind as string init "";
     try {
         snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);
     } catch (e) {
-        $threw = true;
+        $kind = $e.kind;
     }
-    testing.assertTrue($threw);
+    testing.assertEqual($kind, "timeout");
 }
 `, snmpMod, port)
 	progPath := filepath.Join(dir, "prog.j")
@@ -358,7 +360,7 @@ func testTimeout() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("snmp.get did not time out (UDP receive deadline not honoured)")
 	}
 }

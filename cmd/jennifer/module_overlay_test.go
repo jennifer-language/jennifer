@@ -6,8 +6,11 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // A `MODULE_test.j` overlay is spliced onto its `MODULE.j` so the test methods
@@ -92,6 +95,9 @@ func TestShippedModuleOverlays(t *testing.T) {
 	if len(overlays) < 40 {
 		t.Fatalf("expected the full set of module overlays, found only %d", len(overlays))
 	}
+	// The modules' timeBudget reads the slowdown; under -race the interpreter
+	// runs in this instrumented binary, several times slower (M31.29).
+	t.Setenv(testslow.Env, strconv.FormatFloat(testslow.Factor()*raceScale, 'g', -1, 64))
 	for _, overlay := range overlays {
 		name := strings.TrimSuffix(filepath.Base(overlay), "_test.j")
 		t.Run(name, func(t *testing.T) {

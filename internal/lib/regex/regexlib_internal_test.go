@@ -5,10 +5,10 @@ package regexlib
 
 import (
 	"fmt"
+	goruntime "runtime"
 	"strings"
 	"sync"
 	"testing"
-	"time"
 )
 
 func TestPatternProgramSizeCap(t *testing.T) {
@@ -30,13 +30,18 @@ func TestPatternProgramSizeCap(t *testing.T) {
 func TestPatternLengthCap(t *testing.T) {
 	resetCacheForTest()
 	big := strings.Repeat("a", maxPatternBytes+1)
-	t0 := time.Now()
+	// Allocation, not time, shows the parse was skipped: parsing and compiling
+	// this pattern allocates about 450 bytes per pattern byte, refusing it
+	// about 4.
+	var m0, m1 goruntime.MemStats
+	goruntime.ReadMemStats(&m0)
 	_, err := compilePattern("regex.test", big)
+	goruntime.ReadMemStats(&m1)
 	if err == nil || !strings.Contains(err.Error(), "bytes, over the limit") {
 		t.Fatalf("over-long pattern: expected a length error, got %v", err)
 	}
-	if d := time.Since(t0); d > 50*time.Millisecond {
-		t.Errorf("refusing an over-long pattern took %v; it should not parse it", d)
+	if n := m1.TotalAlloc - m0.TotalAlloc; n > 32*uint64(maxPatternBytes) {
+		t.Errorf("refusing an over-long pattern allocated %d bytes; it should not parse it", n)
 	}
 	if _, err := compilePattern("regex.test", strings.Repeat("a", 1000)); err != nil {
 		t.Errorf("a 1000-byte pattern should compile, got %v", err)

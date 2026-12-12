@@ -1161,14 +1161,14 @@ func testADecodingCapIsALimit() {
     }
 }
 
-# Accept one request and answer it as told: "silent" says nothing for 800 ms,
-# "short" promises more body than it sends, "big" sends a body over the cap;
-# then it closes.
-func misbehave(l as net.Listener, how as string) {
+# Accept one request and answer it as told: "silent" says nothing until
+# `release` says the client gave up, "short" promises more body than it sends,
+# "big" sends a body over the cap; then it closes.
+func misbehave(l as net.Listener, how as string, release as channel of bool) {
     def conn as net.Conn init net.accept($l);
     net.readBytes($conn, 65536);
     if ($how == "silent") {
-        time.sleep(time.fromMilliseconds(800));
+        channel.recvTimeout($release, 30000);
     } elseif ($how == "short") {
         net.writeBytes(
             $conn,
@@ -1204,8 +1204,9 @@ func testBoundsAreGenericKinds() {
     ]) {
         def l as net.Listener init net.listen("127.0.0.1:0");
         def how as string init $c[0];
+        def release as channel of bool init channel.make(1);
         def t as task of int init spawn {
-            return misbehave($l, $how);
+            return misbehave($l, $how, $release);
         };
         def totalMs as int init convert.toInt($c[2]);
         try {
@@ -1225,6 +1226,7 @@ func testBoundsAreGenericKinds() {
                 testing.assertContains($e.message, "did not answer within 300 ms");
             }
         }
+        channel.send($release, true);
         task.wait($t);
         net.close($l);
     }
@@ -1235,8 +1237,9 @@ func testBoundsAreGenericKinds() {
 func testAReplyCutShortIsClosed() {
     def zero as Config;
     def l as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
     def t as task of int init spawn {
-        return misbehave($l, "short");
+        return misbehave($l, "short", $release);
     };
     try {
         fetch("GET", "http://" + net.address($l) + "/token", {}, "", $zero.tlsOptions);

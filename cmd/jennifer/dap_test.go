@@ -16,11 +16,13 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // dapWait bounds every wait for a message: a failure bound, never the thing
 // a test checks.
-const dapWait = 20 * time.Second
+var dapWait = testslow.Scale(20 * time.Second)
 
 // dapClient is a scripted DAP client driving a server over a pair of pipes
 // (or a subprocess's stdin and stdout).

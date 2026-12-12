@@ -11,13 +11,13 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // fakeDriver stands in for spidev: it answers SPI_IOC_MESSAGE(1) by echoing
@@ -28,7 +28,8 @@ type fakeDriver struct {
 	bufsiz   int
 	messages int
 	speeds   []uint32
-	hold     time.Duration // how long a transfer takes
+	entered  chan struct{} // closed when a transfer enters the ioctl, if set
+	release  chan struct{} // a transfer in the ioctl waits for it, if set
 }
 
 func (d *fakeDriver) ioctl(_ int, req uintptr, p unsafe.Pointer) error {
@@ -44,7 +45,10 @@ func (d *fakeDriver) ioctl(_ int, req uintptr, p unsafe.Pointer) error {
 	if int(x.length) > bufsiz {
 		return unix.EMSGSIZE
 	}
-	time.Sleep(d.hold)
+	if d.entered != nil {
+		close(d.entered)
+		<-d.release
+	}
 	// The buffer addresses sit in u64 fields; the field's leading
 	// pointer-sized word holds them on 64-bit and little-endian 32-bit targets.
 	tx := unsafe.Slice(*(**byte)(unsafe.Pointer(&x.txBuf)), x.length)
@@ -150,7 +154,7 @@ func TestSpidevBufsiz(t *testing.T) {
 // TestCloseWaitsForTransfer: close waits for a transfer in another task that
 // is still in the ioctl before it releases the fd.
 func TestCloseWaitsForTransfer(t *testing.T) {
-	d := &fakeDriver{bufsiz: 4096, hold: 100 * time.Millisecond}
+	d := &fakeDriver{bufsiz: 4096, entered: make(chan struct{}), release: make(chan struct{})}
 	h := withFake(t, d, 4096)
 	var wg sync.WaitGroup
 	wg.Add(1)
@@ -158,17 +162,24 @@ func TestCloseWaitsForTransfer(t *testing.T) {
 		defer wg.Done()
 		_, _ = transferFn(runtime.BuiltinCtx{}, []Value{h, runtime.BytesVal([]byte{1, 2})})
 	}()
-	time.Sleep(20 * time.Millisecond)
-	start := time.Now()
-	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{h}); err != nil {
+	<-d.entered
+	closed := make(chan error, 1)
+	go func() {
+		_, err := closeFn(runtime.BuiltinCtx{}, []Value{h})
+		closed <- err
+	}()
+	// Close is blocked behind the transfer, not merely not yet run.
+	if err := testslow.AwaitParked("lib/spi.closeFn", 1); err != nil {
+		t.Error(err)
+	}
+	select {
+	case <-closed:
+		t.Error("close returned while a transfer was in flight")
+	default:
+	}
+	close(d.release)
+	if err := <-closed; err != nil {
 		t.Fatal(err)
 	}
-	took := time.Since(start)
 	wg.Wait()
-	d.mu.Lock()
-	n := d.messages
-	d.mu.Unlock()
-	if n == 1 && took < 50*time.Millisecond {
-		t.Errorf("close returned after %v while a transfer was in flight", took)
-	}
 }

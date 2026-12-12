@@ -8,13 +8,13 @@ package gpiolib
 import (
 	"os"
 	"testing"
-	"time"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
 
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestReleaseWaitsForIoctl: a release from another task must not close a line
@@ -77,13 +77,17 @@ func TestReleaseWaitsForIoctl(t *testing.T) {
 				_, err := releaseFn(runtime.BuiltinCtx{}, []Value{chip, runtime.IntVal(5)})
 				released <- err
 			}()
+			// Release must be blocked behind the ioctl, not merely not yet run.
+			if err := testslow.AwaitParked("lib/gpio.releaseFn", 1); err != nil {
+				t.Error(err)
+			}
 			var relErr error
 			early := false
 			select {
 			case relErr = <-released:
 				early = true
 				t.Error("release finished while the ioctl was in flight")
-			case <-time.After(50 * time.Millisecond):
+			default:
 			}
 			close(finish)
 			if err := <-done; err != nil {

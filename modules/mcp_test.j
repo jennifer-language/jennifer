@@ -23,6 +23,8 @@ use path;
 use time;
 use convert;
 use strings;
+use os;
+use math;
 
 # --- handler func values `handle` dispatches to (registered by bare name) -----
 
@@ -495,10 +497,11 @@ func testStdioServerThatKeepsRunning() {
             "\n"));
     def start as int init time.unixMilliseconds(time.now());
     def c as Client init connectStdio([$srv]);
-    $c.stdioTimeoutMs = 20000;
+    # the timeout and the bound stretch together, so the bound stays below it
+    $c.stdioTimeoutMs = timeBudget(20000);
     testing.assertEqual(json.length(listTools($c), ""), 0);
     # replied at once: the grace and the kill, not the timeout
-    testing.assertTrue(time.unixMilliseconds(time.now()) - $start < 10000);
+    testing.assertTrue(time.unixMilliseconds(time.now()) - $start < timeBudget(10000));
 }
 
 # A server that never answers is stopped at the deadline: kind "timeout".
@@ -515,7 +518,8 @@ func testStdioServerThatNeverAnswers() {
     } catch (e) {
         testing.assertEqual($e.kind, "timeout");
     }
-    testing.assertTrue(time.unixMilliseconds(time.now()) - $start < 10000);
+    def took as int init time.unixMilliseconds(time.now()) - $start;
+    testing.assertTrue($took >= 300 and $took < timeBudget(10000));
 }
 
 # A server that replies and exits, with a log line on stderr, works as before.
@@ -905,4 +909,26 @@ func testHttpMalformedResultRefused() {
     }
     task.wait($t);
     net.close($l);
+}
+
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
+func timeBudget(ms as int) as int {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
+        return $ms;
+    }
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
+    }
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

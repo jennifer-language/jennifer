@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // encodeRemLenBroker encodes an MQTT remaining-length varint (broker side).
@@ -264,7 +266,7 @@ mqtt.disconnect($c);`, mqttMod, filepath.Join(filepath.Dir(mqttMod), "transport.
 		if ackedID != 7 {
 			t.Fatalf("client PUBACK acknowledged packet id %d, want 7", ackedID)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("broker never received the client's PUBACK for the pushed QoS-1 message")
 	}
 }

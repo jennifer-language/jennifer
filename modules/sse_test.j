@@ -16,6 +16,7 @@ use math;
 use io;
 use os;
 use convert;
+use channel;
 
 # --- the parser (WHATWG "Server-sent events", "Parsing an event stream") ---
 
@@ -182,6 +183,22 @@ func serve(listener as net.Listener, frames as list of string, pauseMs as int) {
     return $req;
 }
 
+# serveHeld accepts one connection, reads the request, writes `frames`, and
+# keeps the connection open until `release` says so.
+func serveHeld(listener as net.Listener, frames as list of string, release as channel of bool) {
+    def c as net.Conn init net.accept($listener);
+    readHead($c);
+    try {
+        for (def f in $frames) {
+            net.writeBytes($c, encoding.encode("utf-8", $f));
+        }
+    } catch (e) { # lint-disable: L103
+        # the client closed early
+    }
+    channel.recvTimeout($release, 30000);
+    net.close($c);
+}
+
 # Run is what a stream read to the end saw.
 def struct Run {
     events as list of Event,
@@ -248,10 +265,30 @@ func testStreamEvents() {
 
 # The idle timeout bounds each wait: a server silent past it is "timeout".
 func testStreamIdleTimeout() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def release as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        serveHeld($listener, [SSE_HEAD + chunk("data: a\n\n")], $release);
+    };
     def o as http.Options;
     $o.timeoutMs = 150;
-    def r as Run init run([SSE_HEAD + chunk("data: a\n\n"), chunk("data: b\n\n")], 400, $o);
-    testing.assertEqual($r.kind, "timeout");
+    def kind as string init "";
+    try {
+        def s as Stream init open("GET", "http://" + net.address($listener) + "/", {}, "", $o);
+        while (true) {
+            def r as Read init next($s);
+            $s = $r.stream;
+            if ($r.done) {
+                break;
+            }
+        }
+    } catch (e) {
+        $kind = $e.kind;
+    }
+    channel.send($release, true);
+    task.wait($server);
+    net.close($listener);
+    testing.assertEqual($kind, "timeout");
 }
 
 # A cut stream is "closed"; a line or an event's data past 16 MiB is "limit".
@@ -397,14 +434,18 @@ func testStreamLongLineLinear() {
 func testCloseFromAnotherTask() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
-    def server as task of string init spawn {
-        return serve($listener, [SSE_HEAD + chunk("data: a\n\n"), chunk("data: b\n\n")], 600);
+    def release as channel of bool init channel.make(1);
+    def server as task of null init spawn {
+        serveHeld($listener, [SSE_HEAD + chunk("data: a\n\n")], $release);
     };
     def s as Stream init open("GET", "http://" + $addr + "/", {}, "", http.defaultOptions());
     def r as Read init next($s);
     $s = $r.stream;
     testing.assertEqual($r.event.data, "a");
     def shared as Stream init $s;
+    # The server sends nothing more, so `next` blocks until the close. The
+    # pause aims the close at a `next` already blocked; a close that lands
+    # first ends it with "closed" all the same.
     def closer as task of null init spawn {
         time.sleep(time.fromMilliseconds(100));
         close($shared);
@@ -417,25 +458,30 @@ func testCloseFromAnotherTask() {
     }
     task.wait($closer);
     close($s);
+    channel.send($release, true);
     task.wait($server);
     net.close($listener);
     testing.assertEqual($kind, "closed");
 }
 
-# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
-# number, default 1). The release workflow sets it on the rows it runs under
-# QEMU, where the same linear code takes several times as long.
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
 func timeBudget(ms as int) as int {
-    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
-    if ($scale == "") {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
         return $ms;
     }
-    def n as int init convert.toInt($scale);
-    if ($n < 1) {
-        throw Error{
-            kind: "runtime",
-            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
-        };
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
     }
-    return $ms * $n;
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

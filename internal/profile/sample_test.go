@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/profile"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 const sampleProg = `func fib(n as int) as int {
@@ -225,7 +226,7 @@ func TestSampleConcurrentRecord(t *testing.T) {
 func TestStartSamplingTicks(t *testing.T) {
 	c := profile.NewCollector(profile.ModeSample, 0)
 	tick, stop := c.StartSampling(time.Millisecond)
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(testslow.Scale(5 * time.Second))
 	for tick.Load() < 5 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
@@ -235,6 +236,8 @@ func TestStartSamplingTicks(t *testing.T) {
 	if n < 5 {
 		t.Fatalf("clock advanced %d times", n)
 	}
+	// stop waits for the clock goroutine to end; the sleep gives a wrong
+	// one time to tick.
 	time.Sleep(5 * time.Millisecond)
 	if tick.Load() != n {
 		t.Error("clock still running after stop")

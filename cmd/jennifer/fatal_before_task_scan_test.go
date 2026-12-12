@@ -10,20 +10,24 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // A program that dies with an uncaught error while a spawned task is still
 // running reports the error at once and exits without waiting for the task: an
 // early end abandons tasks still in flight, so a script whose worker loops
 // forever - a server's accept loop - neither hangs nor hides the explanation.
-// The task here sleeps far longer than the test waits.
+// The task blocks on a channel nobody sends to, so runFile returning at all is
+// the check; the deadline only bounds the failure.
 func TestFatalErrorPrintsBeforeTaskScan(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "fatal.j")
-	src := `use time;
+	src := `use channel;
 use task;
+def ch as channel of int init channel.make(0);
 def worker as task of null init spawn {
-    time.sleep(time.fromMilliseconds(10000));
+    channel.recv($ch);
     return;
 };
 def x as int init 1 // 0;
@@ -50,7 +54,7 @@ def x as int init 1 // 0;
 	done := make(chan int, 1)
 	go func() { done <- runFile(path, nil, "") }()
 
-	// Returning well inside the task's 10 s sleep is the "does not wait" half;
+	// Returning while the task is still blocked is the "does not wait" half;
 	// the error then being on stderr is the "reports it" half. Ordering the two
 	// against each other would race: runFile may return before the reader has
 	// seen the line it already wrote.
@@ -59,7 +63,7 @@ def x as int init 1 // 0;
 		if code != 1 {
 			t.Errorf("exit code %d, want 1", code)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("runFile waited for the still-running task after a fatal error")
 	}
 	w.Close()
@@ -93,7 +97,7 @@ exit 3;
 		if code != 3 {
 			t.Errorf("exit code %d, want 3", code)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("exit waited for a task blocked in net.accept")
 	}
 }

@@ -18,6 +18,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 func optsVal(fields ...runtime.StructField) Value {
@@ -44,7 +45,7 @@ func TestListenWithTLS(t *testing.T) {
 	serveOnce(srv, func(req Value) {
 		_, _ = respondFn(noCtx, []Value{req, runtime.IntVal(200), runtime.StringVal("tls")})
 	})
-	client := &http.Client{Timeout: 3 * time.Second, Transport: &http.Transport{
+	client := &http.Client{Timeout: testslow.Scale(3 * time.Second), Transport: &http.Transport{
 		TLSClientConfig: &tls.Config{InsecureSkipVerify: true},
 	}}
 	resp, err := client.Get("https://" + addr.Str() + "/")
@@ -145,7 +146,11 @@ func TestClosedServerAndRequest(t *testing.T) {
 	if k := kindOf(err); k != "closed" {
 		t.Errorf("respond to an answered request: kind %q (%v)", k, err)
 	}
-	time.Sleep(50 * time.Millisecond) // the handler unregisters the request
+	// The handler unregisters the request after writing the response.
+	waitFor(t, "the handler to unregister the request", func() bool {
+		_, err := methodFn(noCtx, []Value{req})
+		return err != nil
+	})
 	_, err = methodFn(noCtx, []Value{req})
 	if k := kindOf(err); k != "closed" {
 		t.Errorf("method of a finished request: kind %q (%v)", k, err)
@@ -155,7 +160,7 @@ func TestClosedServerAndRequest(t *testing.T) {
 		_, err := acceptFn(noCtx, []Value{srv})
 		accepted <- err
 	}()
-	time.Sleep(50 * time.Millisecond)
+	waitParked(t, "select", "acceptFn", 1)
 	if _, err := shutdownFn(noCtx, []Value{srv}); err != nil {
 		t.Fatal(err)
 	}

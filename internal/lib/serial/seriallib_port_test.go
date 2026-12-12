@@ -15,6 +15,7 @@ import (
 	"golang.org/x/sys/unix"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // ptyPair opens a pseudo-terminal (no hardware) and returns its master and the
@@ -80,7 +81,9 @@ func TestCloseWakesRead(t *testing.T) {
 		_, err := readFn(runtime.BuiltinCtx{}, []Value{p, runtime.IntVal(16)})
 		done <- err
 	}()
-	time.Sleep(50 * time.Millisecond) // let the read block
+	if err := testslow.AwaitParked("lib/serial.readFn", 1); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := closeFn(runtime.BuiltinCtx{}, []Value{p}); err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +92,7 @@ func TestCloseWakesRead(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), "serial.read") {
 			t.Fatalf("read after close: %v", err)
 		}
-	case <-time.After(2 * time.Second):
+	case <-time.After(testslow.Scale(5 * time.Second)):
 		t.Fatal("close did not wake the pending read")
 	}
 }

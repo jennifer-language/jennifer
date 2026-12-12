@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestContentLengthMaxInt64: a declared Content-Length of MaxInt64 must not
@@ -38,7 +39,7 @@ func TestContentLengthMaxInt64(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	req := "POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 9223372036854775807\r\n\r\n"
 	if _, err := c.Write(append([]byte(req), bytes.Repeat([]byte("x"), 2048)...)); err != nil {
 		t.Fatal(err)

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // The toml-test 1.0.0 invalid documents the decoder used to accept (the
@@ -96,7 +97,7 @@ func TestDottedKeyCostLinear(t *testing.T) {
 	if _, err := decodeToml(sb.String()); err != nil {
 		t.Fatal(err)
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > testslow.Scale(2*time.Second*raceScale) {
 		t.Errorf("1 MB of 990-segment dotted keys took %v", d)
 	}
 }

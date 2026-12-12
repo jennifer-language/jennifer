@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // xoauth2SASL is the reference SASL XOAUTH2 initial response, computed
@@ -66,7 +68,7 @@ func runXoauth2Test(t *testing.T, module, prefix, prog string, serve func(net.Co
 		if got != want {
 			t.Errorf("auth line = %q, want %q", got, want)
 		}
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("timed out waiting for the auth command")
 	}
 }

@@ -1792,10 +1792,19 @@ func parseMillis(src as string) {
 # Links carrying attribute lists parse in linear time: the align check counts
 # the newlines before a link only when it refuses one. Before, every `{...}`
 # rescanned the paragraph so far (4000 links: about 8x the plain-link time).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a rescan per link fails all three.
 func testLinkAttrsLinearTime() {
-    def plain as int init parseMillis(strings.replicate("[a](u) ", 4000));
-    def attrs as int init parseMillis(strings.replicate('[a](u){.c} ', 4000));
-    testing.assertTrue($attrs < 3 * $plain + 500);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def plain as int init parseMillis(strings.replicate("[a](u) ", 4000));
+        def attrs as int init parseMillis(strings.replicate('[a](u){.c} ', 4000));
+        if ($attrs < 3 * $plain + 500) {
+            break;
+        }
+        $tries[] = "plain {$plain} ms, with attributes {$attrs} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
     # The refusal still names the right line, many links into a paragraph.
     def msg as string init "";
     try {
@@ -1812,21 +1821,41 @@ func testLinkAttrsLinearTime() {
 # ATX headings, setext headings and definition terms add their node without
 # copying the parse state: 8 times the blocks take about 8 times as long (the
 # state copy made it 64 times).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testHeadingsAndTermsLinearTime() {
     for (def unit in ["# h\n\n", "h\n=\n\n", "Term\n: def\n"]) {
-        def small as int init parseMillis(strings.replicate($unit, 200));
-        def big as int init parseMillis(strings.replicate($unit, 1600));
-        testing.assertTrue($big < 16 * $small + 500);
+        def tries as list of string init [];
+        while (len($tries) < 3) {
+            def small as int init parseMillis(strings.replicate($unit, 200));
+            def big as int init parseMillis(strings.replicate($unit, 1600));
+            if ($big < 16 * $small + 500) {
+                break;
+            }
+            $tries[] = "200 in {$small} ms, 1600 in {$big} ms";
+        }
+        testing.assertEqual(
+            "{$unit}: {$tries} within bound: {len($tries) < 3}",
+            "{$unit}: {$tries} within bound: true");
     }
 }
 
 # A paragraph with many links parses in linear time: closing a link handed the
 # whole scanner state to the delimiter pass by `return f($sc)`, which copied it
 # once per link (64 KiB of prose with a link per line took 7.6 s, 256 KiB 125 s).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testLinksInOneParagraphLinearTime() {
-    def small as int init parseMillis(strings.replicate("see [a](b) and ", 150));
-    def big as int init parseMillis(strings.replicate("see [a](b) and ", 1200));
-    testing.assertTrue($big < 16 * $small + 500);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init parseMillis(strings.replicate("see [a](b) and ", 150));
+        def big as int init parseMillis(strings.replicate("see [a](b) and ", 1200));
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "150 in {$small} ms, 1200 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
 # The adversarial inputs of the M31.14 measurements stay linear: unclosed
@@ -1837,9 +1866,20 @@ func testAdversarialInlineLinearTime() {
         if (strings.startsWith($unit, "|")) {
             $head = "| a | b |\n|---|---|\n";
         }
-        def small as int init parseMillisAny($head + strings.replicate($unit, 250));
-        def big as int init parseMillisAny($head + strings.replicate($unit, 2000));
-        testing.assertTrue($big < 16 * $small + 500);
+        # Up to three attempts (timing is noisy on a loaded machine); a
+        # quadratic cost fails all three.
+        def tries as list of string init [];
+        while (len($tries) < 3) {
+            def small as int init parseMillisAny($head + strings.replicate($unit, 250));
+            def big as int init parseMillisAny($head + strings.replicate($unit, 2000));
+            if ($big < 16 * $small + 500) {
+                break;
+            }
+            $tries[] = "250 in {$small} ms, 2000 in {$big} ms";
+        }
+        testing.assertEqual(
+            "{$unit}: {$tries} within bound: {len($tries) < 3}",
+            "{$unit}: {$tries} within bound: true");
     }
 }
 
@@ -1856,12 +1896,21 @@ func parseMillisAny(src as string) {
 
 # Nested emphasis runs pair in linear time: the delimiter stack skips retired
 # entries instead of rewalking and reclearing them (60 KB took 108 s).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testNestedEmphasisLinearTime() {
-    def small as int init parseMillisAny(
-        strings.replicate("*a **a ", 200) + "b" + strings.replicate(" a** a*", 200));
-    def big as int init parseMillisAny(
-        strings.replicate("*a **a ", 1600) + "b" + strings.replicate(" a** a*", 1600));
-    testing.assertTrue($big < 16 * $small + 500);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init parseMillisAny(
+            strings.replicate("*a **a ", 200) + "b" + strings.replicate(" a** a*", 200));
+        def big as int init parseMillisAny(
+            strings.replicate("*a **a ", 1600) + "b" + strings.replicate(" a** a*", 1600));
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "200 in {$small} ms, 1600 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
     testing.assertEqual(
         toHtml(strings.replicate("*a **a ", 3) + "b" + strings.replicate(" a** a*", 3)),
         "<p><em>a <strong>a <em>a <strong>a <em>a <strong>a b a</strong> a</em> a</strong> a</em> a</strong> a</em></p>");
@@ -1880,10 +1929,19 @@ func footnoteDoc(n as int) {
 
 # Linking footnote references carries an index, not the Notes maps, so 8 times
 # the notes take about 8 times as long (the per-node map copy made it about 40).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a map copy per node fails all three.
 func testFootnotesLinearTime() {
-    def small as int init parseMillis(footnoteDoc(150));
-    def big as int init parseMillis(footnoteDoc(1200));
-    testing.assertTrue($big < 16 * $small + 500);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init parseMillis(footnoteDoc(150));
+        def big as int init parseMillis(footnoteDoc(1200));
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "150 in {$small} ms, 1200 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
     testing.assertEqual(
         toHtml("a[^x] b[^y] c[^x]\n\n[^x]: X[^y]\n[^y]: Y\n"),
         toHtml("a[^x] b[^y] c[^x]\n\n[^y]: Y\n[^x]: X[^y]\n"));
@@ -1900,9 +1958,18 @@ func testTextMergeLinearTime() {
         $run = 60;
     }
     def tail as string init strings.replicate("a", $run);
-    def plain as int init parseMillis(strings.replicate("!" + $tail, 3200));
-    def pieces as int init parseMillis(strings.replicate("\\!" + $tail, 3200));
-    testing.assertTrue($pieces < 2 * $plain + 300);
+    # Up to three attempts (timing is noisy on a loaded machine); a growing
+    # concatenation fails all three.
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def plain as int init parseMillis(strings.replicate("!" + $tail, 3200));
+        def pieces as int init parseMillis(strings.replicate("\\!" + $tail, 3200));
+        if ($pieces < 2 * $plain + 300) {
+            break;
+        }
+        $tries[] = "one piece {$plain} ms, 3200 pieces {$pieces} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
     testing.assertEqual(toHtml("a\\*b\\_c **d** e\\!"), "<p>a*b_c <strong>d</strong> e!</p>");
 }
 

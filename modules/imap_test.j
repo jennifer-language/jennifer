@@ -19,6 +19,7 @@ use time;
 use channel;
 use os;
 use convert;
+use math;
 
 func testLiteralLength() {
     testing.assertEqual(literalLength('* 1 FETCH (BODY[] {1234}'), 1234);
@@ -1086,20 +1087,24 @@ func testLargeResponseIsLinear() {
     testing.assertTrue($ms < timeBudget(2500));
 }
 
-# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
-# number, default 1). The release workflow sets it on the rows it runs under
-# QEMU, where the same linear code takes several times as long.
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
 func timeBudget(ms as int) as int {
-    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
-    if ($scale == "") {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
         return $ms;
     }
-    def n as int init convert.toInt($scale);
-    if ($n < 1) {
-        throw Error{
-            kind: "runtime",
-            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
-        };
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
     }
-    return $ms * $n;
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

@@ -20,6 +20,7 @@ import (
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	seriallib "jennifer-lang.dev/jennifer/internal/lib/serial"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 func runSerial(t *testing.T, src string) (string, error) {
@@ -96,7 +97,7 @@ serial.close($p);`, slave))
 	// write ("PING\n", still under the default canonical+echo line discipline
 	// before serial.open switched the port to raw) back to the master, so that
 	// echo has to be drained first. Bounded by the read deadline.
-	_ = master.SetReadDeadline(time.Now().Add(2 * time.Second))
+	_ = master.SetReadDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	var acc []byte
 	for !bytes.Contains(acc, []byte("PONG")) {
 		buf := make([]byte, 32)

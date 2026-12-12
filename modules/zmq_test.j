@@ -14,6 +14,7 @@ use task;
 use time;
 use os;
 use convert;
+use math;
 
 func b(s as string) {
     return encoding.encode("utf-8", $s);
@@ -449,14 +450,14 @@ func testPollZeroDoesNotBlock() {
     testing.assertEqual(len(poll($srv, 0)), 0);
     testing.assertTrue(time.milliseconds(time.sub(time.now(), $t0)) < timeBudget(1000));
     sendText($peer, "ready");
-    def got as list of Message init [];
-    for (def i in 0..200) {
-        $got = poll($srv, 0);
-        if (len($got) > 0) {
-            break;
-        }
+    # poll until it arrives; 10 s is the failure bound
+    def deadline as time.Time init time.add(time.now(), time.fromSeconds(10));
+    def got as list of Message init poll($srv, 0);
+    while (len($got) == 0 and time.before(time.now(), $deadline)) {
         time.sleep(time.fromMilliseconds(5));
+        $got = poll($srv, 0);
     }
+    testing.assertEqual(len($got), 1);
     testing.assertEqual(text($got[0]), "ready");
     testing.assertThrows("pollNegative", "zmq");
     close($peer);
@@ -518,20 +519,24 @@ func testAHandshakeRefusalCarriesTheReason() {
     }
 }
 
-# timeBudget scales a wall-clock limit by $JENNIFER_TEST_TIME_SCALE (a whole
-# number, default 1). The release workflow sets it on the rows it runs under
-# QEMU, where the same linear code takes several times as long.
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
 func timeBudget(ms as int) as int {
-    def scale as string init os.getEnv("JENNIFER_TEST_TIME_SCALE");
-    if ($scale == "") {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
         return $ms;
     }
-    def n as int init convert.toInt($scale);
-    if ($n < 1) {
-        throw Error{
-            kind: "runtime",
-            message: "JENNIFER_TEST_TIME_SCALE must be 1 or more, got " + $scale
-        };
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
     }
-    return $ms * $n;
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

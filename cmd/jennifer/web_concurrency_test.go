@@ -8,15 +8,18 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestWebConcurrentRequestsDoNotHeadOfLineBlock is the regression gate for
 // spawn-per-request serving: a slow handler must not stall the requests behind
-// it. A background request occupies a worker in a ~1 s handler; a fast request
-// issued 150 ms later must return in a few ms, not wait ~850 ms behind the slow
-// one. Serial handling (the old behaviour) blocks the fast request until the
-// slow handler finishes; concurrent handling answers it immediately. The 500 ms
-// threshold cleanly separates the two regimes.
+// it. A background request occupies a worker in a handler that blocks until
+// the fast request has been answered; the fast request is sent once the slow
+// handler has signalled that it runs. Serial handling (the old behaviour)
+// queues the fast request behind a handler that never finishes, so it fails
+// with its timeout; concurrent handling answers it.
 //
 // This is also the concurrent-dispatch smoke test: two handlers run at once,
 // both reaching the entry program via meta.callMain, so it doubles as a
@@ -34,12 +37,16 @@ func TestWebConcurrentRequestsDoNotHeadOfLineBlock(t *testing.T) {
 	prog := fmt.Sprintf(`use testing;
 use httpd;
 use task;
-use time;
+use channel;
 import %q as web;
 import %q as http;
 
+def const ENTERED as channel of bool init channel.make(1);
+def const RELEASE as channel of bool init channel.make(1);
+
 func slowHandler(ctx as web.Context) {
-    time.sleep(time.fromMilliseconds(1000));
+    channel.send(ENTERED, true);
+    channel.recv(RELEASE);
     web.text($ctx, 200, "slow");
 }
 func fastHandler(ctx as web.Context) { web.text($ctx, 200, "fast"); }
@@ -57,24 +64,24 @@ def h as map of string to string init {};
 # Occupy a worker with the slow request in the background.
 def slowReq as task of http.Response init spawn { return http.get("http://" + $addr + "/slow", $h); };
 
-# Let the slow request reach its handler before timing the fast one.
-time.sleep(time.fromMilliseconds(150));
+# The slow request is in its handler.
+channel.recv(ENTERED);
 
-def t0 as time.Time init time.now();
-def fast as http.Response init http.get("http://" + $addr + "/fast", $h);
-def elapsedMs as int init time.milliseconds(time.sub(time.now(), $t0));
+# Serial handling would queue this behind the blocked slow handler until the
+# timeout throws; concurrent handling answers it.
+def o as http.Options;
+$o.timeoutMs = %d;
+def fast as http.Response init http.send("GET", "http://" + $addr + "/fast", $h, "", $o);
 testing.assertEqual($fast.status, 200);
 testing.assertEqual($fast.body, "fast");
-# Serial handling would block the fast request behind the slow handler (~850ms
-# remaining); concurrent handling answers in a few ms.
-testing.assertTrue($elapsedMs < 500);
 
-# Drain the slow request and shut the server down cleanly.
+# Release and drain the slow request and shut the server down cleanly.
+channel.send(RELEASE, true);
 def slowResp as http.Response init task.wait($slowReq);
 testing.assertEqual($slowResp.body, "slow");
 httpd.shutdown($srv);
 task.wait($server);
-`, webMod, httpMod)
+`, webMod, httpMod, testslow.Scale(10*time.Second).Milliseconds())
 
 	progPath := filepath.Join(dir, "app.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {

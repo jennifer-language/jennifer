@@ -18,6 +18,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // privateCA mints a CA and a server certificate it signs for 127.0.0.1. It
@@ -208,7 +210,7 @@ func testPrivateCA() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(testslow.Scale(20 * time.Second)):
 		t.Fatal("private-CA round-trip hung")
 	}
 }

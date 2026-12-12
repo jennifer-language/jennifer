@@ -9,6 +9,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // M29.45: time.sleep(0) returns at once and a negative Duration throws
@@ -20,7 +21,7 @@ func TestSleepBounds(t *testing.T) {
 	if _, err := sleepFn(ctx, []runtime.Value{dur(0)}); err != nil {
 		t.Fatalf("time.sleep(0): %v", err)
 	}
-	if el := stdtime.Since(start); el > 100*stdtime.Millisecond {
+	if el := stdtime.Since(start); el > testslow.Scale(100*stdtime.Millisecond) {
 		t.Errorf("time.sleep(0) took %v", el)
 	}
 	_, err := sleepFn(ctx, []runtime.Value{dur(-1)})

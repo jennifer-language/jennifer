@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // M29.45: channel.selectTimeout is channel.select bounded by a deadline.
@@ -66,7 +67,7 @@ func TestSelectTimeoutTimesOut(t *testing.T) {
 	if k := errKind(err); k != "timeout" {
 		t.Errorf("kind = %q, want timeout", k)
 	}
-	if took < 70*time.Millisecond || took > 2*time.Second {
+	if took < 80*time.Millisecond || took > testslow.Scale(2*time.Second) {
 		t.Errorf("took %v, want about 80 ms", took)
 	}
 	if _, err := invoke(t, in, "selectTimeout", chans(a, b), runtime.IntVal(0)); err == nil || !strings.Contains(err.Error(), "timed out after 0 ms") {
@@ -83,14 +84,20 @@ func TestSelectTimeoutTimesOut(t *testing.T) {
 func TestSelectTimeoutWakesOnLaterSend(t *testing.T) {
 	in := newLib(t)
 	a, b := makeChan(t, in, 0), makeChan(t, in, 0)
+	type res struct {
+		v   runtime.Value
+		err error
+	}
+	got := make(chan res, 1)
+	ms := testslow.Scale(5 * time.Second).Milliseconds()
 	go func() {
-		time.Sleep(30 * time.Millisecond)
-		if _, err := sendFn(runtime.BuiltinCtx{}, []runtime.Value{b, runtime.IntVal(7)}); err != nil {
-			panic(err)
-		}
+		v, err := selectTimeoutFn(runtime.BuiltinCtx{}, []runtime.Value{chans(a, b), runtime.IntVal(ms)})
+		got <- res{v, err}
 	}()
-	if v := mustInvoke(t, in, "selectTimeout", chans(a, b), runtime.IntVal(5000)); v.Int() != 7 {
-		t.Errorf("selectTimeout = %d, want 7", v.Int())
+	waitParked(t, "lib/channel.selectRecv")
+	mustInvoke(t, in, "send", b, runtime.IntVal(7))
+	if r := <-got; r.err != nil || r.v.Int() != 7 {
+		t.Errorf("selectTimeout = %v, %v, want 7", r.v, r.err)
 	}
 }
 
@@ -140,7 +147,7 @@ func TestSelectTimeoutNoLeak(t *testing.T) {
 			t.Fatalf("err = %v", err)
 		}
 	}
-	deadline := time.Now().Add(2 * time.Second)
+	deadline := time.Now().Add(testslow.Scale(2 * time.Second))
 	for goruntime.NumGoroutine() > before && time.Now().Before(deadline) {
 		time.Sleep(10 * time.Millisecond)
 	}

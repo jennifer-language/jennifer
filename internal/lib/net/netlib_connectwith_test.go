@@ -17,6 +17,7 @@ import (
 	"time"
 
 	netlib "jennifer-lang.dev/jennifer/internal/lib/net"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // stalledListener accepts connections and never sends a byte, so a TLS
@@ -85,7 +86,7 @@ func kindOf(t *testing.T, body string) string {
 
 func within(t *testing.T, start time.Time, limit time.Duration) {
 	t.Helper()
-	if el := time.Since(start); el > limit {
+	if el := time.Since(start); el > testslow.Scale(limit) {
 		t.Fatalf("took %v, want under %v", el, limit)
 	}
 }
@@ -321,23 +322,29 @@ func TestIdleTimeoutStalledPeer(t *testing.T) {
 }
 
 // TestIdleTimeoutSteadySender: a sender that sends a byte every ms/2.5 is
-// never cut, though the whole transfer takes several times ms.
+// never cut, though the whole transfer takes several times ms. A late
+// scheduler can stretch one gap past ms, so a few attempts are allowed; an
+// idle timeout that bounds the whole read fails every one.
 func TestIdleTimeoutSteadySender(t *testing.T) {
-	addr := scriptedServer(t, trickle(10, 80*time.Millisecond))
-	out, err := runProg(t, fmt.Sprintf(`
-		use io;
-		use net;
-		def c as net.Conn init net.connect(%q);
-		net.setIdleTimeout($c, 200);
-		io.printf("%%d;", len(net.readN($c, 6)));
-		io.printf("%%d", len(net.readAll($c)));
-	`, addr))
-	if err != nil {
-		t.Fatalf("run: %v", err)
-	}
-	if out != "6;4" {
-		t.Fatalf("got %q, want 6;4", out)
-	}
+	idle := testslow.Scale(200 * time.Millisecond)
+	testslow.Attempts(t, 3, func() string {
+		addr := scriptedServer(t, trickle(10, idle*2/5))
+		out, err := runProg(t, fmt.Sprintf(`
+			use io;
+			use net;
+			def c as net.Conn init net.connect(%q);
+			net.setIdleTimeout($c, %d);
+			io.printf("%%d;", len(net.readN($c, 6)));
+			io.printf("%%d", len(net.readAll($c)));
+		`, addr, idle.Milliseconds()))
+		if err != nil {
+			return fmt.Sprintf("run: %v", err)
+		}
+		if out != "6;4" {
+			return fmt.Sprintf("got %q, want 6;4", out)
+		}
+		return ""
+	})
 }
 
 // TestIdleTimeoutCleared: 0 and the largest int clear the idle timeout.
@@ -372,7 +379,7 @@ func TestIdleTimeoutWithReadDeadline(t *testing.T) {
 	if got != "timeout" {
 		t.Fatalf("steady sender under a 300 ms deadline: kind = %q, want timeout", got)
 	}
-	if el := time.Since(start); el > 900*time.Millisecond {
+	if el := time.Since(start); el > testslow.Scale(900*time.Millisecond) {
 		t.Fatalf("deadline fired after %v, want about 300 ms", el)
 	}
 	addr = stalledListener(t)

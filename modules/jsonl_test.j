@@ -246,7 +246,16 @@ func testDecodeTrimIsCheap() {
         $lines[] = $line;
     }
     def text as string init strings.join($lines, "\n");
-    def own as int init decodeBestOf($text, true);
-    def floor as int init decodeBestOf($text, false);
-    testing.assertTrue($own < 3 * ($floor + 5));
+    # Up to three attempts (timing is noisy on a loaded machine); a costly
+    # trim fails all three.
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def own as int init decodeBestOf($text, true);
+        def floor as int init decodeBestOf($text, false);
+        if ($own < 3 * ($floor + 5)) {
+            break;
+        }
+        $tries[] = "decode {$own} ms, floor {$floor} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }

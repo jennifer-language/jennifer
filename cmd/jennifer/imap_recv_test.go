@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // fakeIMAP accepts one connection and serves a minimal IMAP4rev1 dialogue for a
@@ -200,7 +202,8 @@ func fakeIMAPIdle(ln net.Listener) {
 			fmt.Fprintf(conn, "* CAPABILITY IMAP4rev1 IDLE\r\n%s OK CAPABILITY completed\r\n", tag)
 		case "IDLE":
 			// Enter IDLE, then push mailbox changes as distinct writes so each
-			// arrives on its own client read.
+			// usually arrives on its own client read. The pauses only split the
+			// writes; coalesced pushes parse the same, so load cannot fail it.
 			fmt.Fprintf(conn, "+ idling\r\n")
 			time.Sleep(100 * time.Millisecond)
 			fmt.Fprintf(conn, "* 5 EXISTS\r\n")
@@ -245,7 +248,7 @@ testing.assertTrue(imap.supportsIdle($s));
 # Enter IDLE and read the server's pushes as typed notifications.
 imap.idle($s);
 # A bounded poll returns the first push (EXISTS 5) once it arrives in-window.
-def a as imap.Notification init imap.pollNotification($s, 2000);
+def a as imap.Notification init imap.pollNotification($s, %d);
 testing.assertEqual($a.kind, "exists");
 testing.assertEqual($a.number, 5);
 # A blocking receive returns the next push (EXPUNGE 1).
@@ -254,7 +257,8 @@ testing.assertEqual($b.kind, "expunge");
 testing.assertEqual($b.number, 1);
 # Leave IDLE cleanly and log out.
 imap.done($s);
-imap.logout($s);`, imapMod, filepath.Join(filepath.Dir(imapMod), "transport.j"), port)
+imap.logout($s);`, imapMod, filepath.Join(filepath.Dir(imapMod), "transport.j"), port,
+		testslow.Scale(10*time.Second).Milliseconds())
 	progPath := filepath.Join(dir, "idle.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)

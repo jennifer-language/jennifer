@@ -18,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // countingReader counts Read calls, to show the pump starts only on demand.
@@ -38,7 +39,7 @@ func TestNoReadUntilFirstUse(t *testing.T) {
 	if For(src) != r {
 		t.Fatal("For must return the same reader for the same source")
 	}
-	time.Sleep(10 * time.Millisecond)
+	time.Sleep(10 * time.Millisecond) // a window for a stray eager read; passing never depends on it
 	if got := src.n.Load(); got != 0 {
 		t.Fatalf("source read %d times before any read", got)
 	}
@@ -65,7 +66,7 @@ func TestTimeoutThenLine(t *testing.T) {
 	if err != nil || string(line) != "ab\n" {
 		t.Fatalf("ReadDelim = %q, %v; want \"ab\\n\"", line, err)
 	}
-	b, ok, err := r.ReadByteTimeout(time.Second)
+	b, ok, err := r.ReadByteTimeout(testslow.Scale(time.Second))
 	if !ok || err != nil || b != 'c' {
 		t.Fatalf("next byte = %q ok=%v err=%v; want 'c'", b, ok, err)
 	}
@@ -87,7 +88,7 @@ func TestEOFReachesEveryRead(t *testing.T) {
 		if _, err := r.ReadByte(); err != io.EOF {
 			t.Errorf("ReadByte at EOF: %v", err)
 		}
-		if _, ok, err := r.ReadByteTimeout(time.Second); !ok || err != io.EOF {
+		if _, ok, err := r.ReadByteTimeout(testslow.Scale(time.Second)); !ok || err != io.EOF {
 			t.Errorf("ReadByteTimeout at EOF: ok=%v %v", ok, err)
 		}
 		if err := r.Peek(); err != io.EOF {
@@ -113,7 +114,7 @@ func TestClosedSourceReachesEveryRead(t *testing.T) {
 	defer pw.Close()
 	_ = pr.Close()
 	r := For(pr)
-	if _, _, err := r.ReadByteTimeout(time.Second); !errors.Is(err, os.ErrClosed) {
+	if _, _, err := r.ReadByteTimeout(testslow.Scale(time.Second)); !errors.Is(err, os.ErrClosed) {
 		t.Fatalf("ReadByteTimeout on a closed file: %v", err)
 	}
 	if _, err := r.ReadDelim('\n', 100); !errors.Is(err, os.ErrClosed) {
@@ -228,15 +229,20 @@ func TestFileAndPipeSources(t *testing.T) {
 	}
 	defer pr.Close()
 	pr2 := For(pr)
+	gotKey := make(chan struct{})
+	var keyOnce sync.Once
+	keyRead := func() { keyOnce.Do(func() { close(gotKey) }) }
+	defer keyRead()
 	go func() {
 		_, _ = pw.Write([]byte("k"))
-		time.Sleep(30 * time.Millisecond)
+		<-gotKey // the key arrives alone
 		_, _ = pw.Write([]byte("line\n"))
 		_ = pw.Close()
 	}()
-	if b, ok, err := pr2.ReadByteTimeout(time.Second); !ok || err != nil || b != 'k' {
+	if b, ok, err := pr2.ReadByteTimeout(testslow.Scale(time.Second)); !ok || err != nil || b != 'k' {
 		t.Fatalf("pipe key = %q ok=%v err=%v", b, ok, err)
 	}
+	keyRead()
 	if line, err := pr2.ReadDelim('\n', 100); err != nil || string(line) != "line\n" {
 		t.Fatalf("pipe line = %q, %v", line, err)
 	}

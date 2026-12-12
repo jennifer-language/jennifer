@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 var noCtx = runtime.BuiltinCtx{}
@@ -381,7 +382,7 @@ func TestManyAttributes(t *testing.T) {
 	if !a.Equal(b) {
 		t.Error("identical documents should be equal")
 	}
-	if d := time.Since(start); d > 2*time.Second {
+	if d := time.Since(start); d > testslow.Scale(2*time.Second*raceScale) {
 		t.Errorf("decode + compare of 80k attributes took %v", d)
 	}
 	if _, err := decodeXML(`<r a0="" a1="" a2="" a3="" a4="" a5="" a6="" a7="" a8="" a9="" a3=""/>`); err == nil || !strings.Contains(err.Error(), "duplicate attribute") {

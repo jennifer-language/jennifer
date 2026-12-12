@@ -42,35 +42,46 @@ func TestWebErrorAfterRespondTimeoutIsReported(t *testing.T) {
 	}
 }
 
-// runSlowWebHandler serves one route whose handler sleeps past a 150 ms respond
-// timeout and then runs tail, checks the client got 503, and returns stderr.
+// runSlowWebHandler serves one route whose handler blocks past a 150 ms respond
+// timeout and, released once the client got its 503, runs tail; it returns
+// stderr. With maxInFlight 1 web accepts the next request only after the slow
+// worker has finished (its note written); until then a ping gets the engine's
+// 503, so the program pings until it gets 200 before shutting down.
 func runSlowWebHandler(t *testing.T, tail string) string {
 	t.Helper()
 	webMod, _ := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
 	httpMod, _ := filepath.Abs(filepath.Join("..", "..", "modules", "http.j"))
 	path := filepath.Join(t.TempDir(), "late.j")
 	src := fmt.Sprintf(`use io;
-use time;
 use httpd;
 use task;
+use channel;
 use testing;
 import %q as web;
 import %q as http;
+def const RELEASE as channel of bool init channel.make(1);
 func slow(ctx as web.Context) {
-    time.sleep(time.fromMilliseconds(500));
+    channel.recv(RELEASE);
 `+tail+`
 }
+func ping(ctx as web.Context) { web.text($ctx, 200, "pong"); }
 def app as web.App init web.new();
 $app = web.get($app, "/", slow);
+$app = web.get($app, "/ping", ping);
 def srv as httpd.Server init httpd.listenWith("127.0.0.1:0",
-    httpd.Options{maxBodyBytes: 0, maxInFlight: 0, respondTimeoutMs: 150});
+    httpd.Options{maxBodyBytes: 0, maxInFlight: 1, respondTimeoutMs: 150});
 def t as task of null init spawn {
     web.serveOn($app, $srv);
     return;
 };
 def r as http.Response init http.get("http://" + httpd.address($srv) + "/", {});
 testing.assertEqual($r.status, 503);
-time.sleep(time.fromMilliseconds(800));
+channel.send(RELEASE, true);
+def st as int init 503;
+while ($st == 503) {
+    $st = http.get("http://" + httpd.address($srv) + "/ping", {}).status;
+}
+testing.assertEqual($st, 200);
 httpd.shutdown($srv);
 task.wait($t);
 `, webMod, httpMod)

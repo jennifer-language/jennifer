@@ -82,6 +82,10 @@ jobs:
         # is piped through the reporter: the leftmost `go test` sets the
         # pipeline status, go-junit-report writes report.xml before exiting,
         # and -set-exit-code is belt-and-braces. Readable log is teed aside.
+        # Coverage slows every step: timing tests stretch their upper bounds
+        # (internal/testslow, M31.29).
+        env:
+          JENNIFER_TEST_SLOWDOWN: "3"
         run: |
           set -o pipefail
           go test -v -covermode=atomic -coverprofile=cover.out ./... 2>&1 \
@@ -407,4 +411,6 @@ jobs:
         run: GOARCH=386 go vet ./...
 
       - name: go test (386)
+        env:
+          JENNIFER_TEST_SLOWDOWN: "3" # 32-bit atomics and maths run slower (M31.29)
         run: GOARCH=386 CGO_ENABLED=0 go test ./... 2>&1 | tail -80; exit "${PIPESTATUS[0]}"

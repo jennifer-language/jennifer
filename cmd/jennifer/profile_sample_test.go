@@ -8,6 +8,7 @@ package main
 import (
 	"bytes"
 	"compress/gzip"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -15,6 +16,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // --sample and --rate parse strictly: the interval is whole milliseconds
@@ -58,21 +61,22 @@ func TestProfileSampleFlags(t *testing.T) {
 	}
 }
 
-// sampleRowAt returns SELF, WAIT and CUM of the sampling table's row at pos.
-func sampleRowAt(t *testing.T, out, pos string) (self, wait, cum int) {
-	t.Helper()
+// sampleCounts returns SELF, WAIT and CUM of the sampling table's row at pos,
+// or a message for a missing row or a bad count (for testslow.Attempts).
+func sampleCounts(out, pos string) (self, wait, cum int, msg string) {
 	f := rowAt(out, pos)
-	if f == nil {
-		t.Fatalf("no row at %s:\n%s", pos, out)
+	if len(f) < 4 {
+		return 0, 0, 0, fmt.Sprintf("no row at %s:\n%s", pos, out)
 	}
-	n := func(s string) int {
-		v, err := strconv.Atoi(s)
+	var v [3]int
+	for i, k := range []int{0, 2, 3} {
+		n, err := strconv.Atoi(f[k])
 		if err != nil {
-			t.Fatalf("row at %s: %q is not a count:\n%s", pos, s, out)
+			return 0, 0, 0, fmt.Sprintf("row at %s: %q is not a count:\n%s", pos, f[k], out)
 		}
-		return v
+		v[i] = n
 	}
-	return n(f[0]), n(f[2]), n(f[3])
+	return v[0], v[1], v[2], ""
 }
 
 // A sampled run attributes a module's busy loop to the module's lines, its
@@ -95,35 +99,59 @@ export func spin(ms as int) as int {
 	main := filepath.Join(dir, "main.j")
 	if err := os.WriteFile(main, []byte(`use time;
 import "./busy.j" as busy;
-busy.spin(150);
+busy.spin(600);
 time.sleep(time.fromMilliseconds(150));
 `), 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	out := profileOut(t, main, "--sample", "--rate", "2")
-	if !strings.Contains(out, "Jennifer sampling profile:") || !strings.Contains(out, "a sample every 2ms") {
-		t.Fatalf("header:\n%s", out)
-	}
-	self, wait, cum := sampleRowAt(t, out, "main.j:3:1")
-	if self > cum/4 || wait != 0 || cum < 30 {
-		t.Errorf("busy.spin call: self %d wait %d cum %d, want the samples in the module", self, wait, cum)
-	}
-	modSelf := 0
-	for _, pos := range []string{"busy.j:5:5", "busy.j:6:9"} {
-		s, w, _ := sampleRowAt(t, out, pos)
-		modSelf += s
-		if w != 0 {
-			t.Errorf("%s: %d wait samples in a busy loop", pos, w)
+	// The counts are sampled, so a loaded machine may drop ticks: a few runs,
+	// any one in bounds passes. The spin is long because a busy goroutine on a
+	// loaded GOMAXPROCS=1 runner lets the sampler in about every 20 ms only.
+	testslow.Attempts(t, 3, func() string {
+		out := profileOut(t, main, "--sample", "--rate", "2")
+		if !strings.Contains(out, "Jennifer sampling profile:") || !strings.Contains(out, "a sample every 2ms") {
+			t.Fatalf("header:\n%s", out)
 		}
-	}
-	if modSelf < cum/2 {
-		t.Errorf("module loop: %d of the call's %d samples", modSelf, cum)
-	}
-	self, wait, _ = sampleRowAt(t, out, "main.j:4:1")
-	if wait < 30 || self > wait/4 {
-		t.Errorf("time.sleep: self %d wait %d, want the samples as WAIT", self, wait)
-	}
+		var errs []string
+		self, wait, cum, msg := sampleCounts(out, "main.j:3:1")
+		if msg != "" {
+			return msg
+		}
+		if self > cum/4 || wait != 0 || cum < 30 {
+			errs = append(errs, fmt.Sprintf("busy.spin call: self %d wait %d cum %d, want the samples in the module", self, wait, cum))
+		}
+		// The loop's samples split between its two lines by chance; a line
+		// with none has no row and counts 0.
+		modSelf := 0
+		for _, pos := range []string{"busy.j:5:5", "busy.j:6:9"} {
+			if rowAt(out, pos) == nil {
+				continue
+			}
+			s, w, _, msg := sampleCounts(out, pos)
+			if msg != "" {
+				return msg
+			}
+			modSelf += s
+			if w != 0 {
+				errs = append(errs, fmt.Sprintf("%s: %d wait samples in a busy loop", pos, w))
+			}
+		}
+		if modSelf < cum/2 {
+			errs = append(errs, fmt.Sprintf("module loop: %d of the call's %d samples", modSelf, cum))
+		}
+		self, wait, _, msg = sampleCounts(out, "main.j:4:1")
+		if msg != "" {
+			return msg
+		}
+		if wait < 30 || self > wait/4 {
+			errs = append(errs, fmt.Sprintf("time.sleep: self %d wait %d, want the samples as WAIT", self, wait))
+		}
+		if errs != nil {
+			return strings.Join(errs, "; ") + "\n" + out
+		}
+		return ""
+	})
 
 	byFn := profileOut(t, main, "--sample", "--rate", "2", "--by=function")
 	if f := rowAt(byFn, "busy.j:2:8"); f == nil || f[5] != "spin" {

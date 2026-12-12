@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // runHTTPProg writes a .j program that imports the http module as `http` and
@@ -65,19 +67,26 @@ testing.assertEqual($r.body, "plain");
 `, secure.URL+"/start"))
 }
 
-// A server that drains the request body slowly (2 MiB per 100 ms, behind a
-// small receive buffer) makes a 32 MiB upload take about 1.6 s while data
-// keeps flowing. timeoutMs is an idle timeout on the write side too, so an
-// 800 ms timeout must not cut the upload off. (The client send buffer, at most
-// 4 MiB, drains in about 0.2 s after the last write, well inside the timeout.)
+// A server that drains the request body slowly (one chunk per 100 ms, behind a
+// small receive buffer) makes a 32 MiB upload take about twice the timeout
+// while data keeps flowing. timeoutMs is an idle timeout on the write side
+// too, so it must not cut the upload off. The chunk size follows the
+// (scaled) timeout so the upload always outlasts it; the client send buffer,
+// at most 4 MiB, drains in about a quarter of the timeout.
 func TestHttpUploadTimeoutIsIdle(t *testing.T) {
+	const size = 32 << 20
+	const pause = 100 * time.Millisecond
+	timeout := testslow.Scale(800 * time.Millisecond)
+	chunk := size / int(2*timeout/pause)
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
+	took := make(chan time.Duration, 1)
 	srv := &http.Server{
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			buf := make([]byte, 2<<20)
+			start := time.Now()
+			buf := make([]byte, chunk)
 			total := 0
 			for {
 				n, err := io.ReadFull(r.Body, buf)
@@ -85,8 +94,9 @@ func TestHttpUploadTimeoutIsIdle(t *testing.T) {
 				if err != nil {
 					break
 				}
-				time.Sleep(100 * time.Millisecond)
+				time.Sleep(pause)
 			}
+			took <- time.Since(start)
 			fmt.Fprintf(w, "%d", total)
 		}),
 	}
@@ -94,13 +104,17 @@ func TestHttpUploadTimeoutIsIdle(t *testing.T) {
 	defer srv.Close()
 
 	runHTTPProg(t, "upload.j", fmt.Sprintf(`
-def body as bytes init encoding.encode("utf-8", strings.replicate("x", 33554432));
+def body as bytes init encoding.encode("utf-8", strings.replicate("x", %d));
 def o as http.Options;
-$o.timeoutMs = 800;
+$o.timeoutMs = %d;
 def r as http.BytesResponse init http.sendBytes("POST", %q, {"Content-Type": "application/octet-stream"}, $body, $o);
 testing.assertEqual($r.status, 200);
-testing.assertEqual(encoding.decode("utf-8", $r.body), "33554432");
-`, "http://"+ln.Addr().String()+"/upload"))
+testing.assertEqual(encoding.decode("utf-8", $r.body), "%d");
+`, size, timeout.Milliseconds(), "http://"+ln.Addr().String()+"/upload", size))
+	// The upload must have outlasted the timeout, or the test proves nothing.
+	if d := <-took; d <= timeout {
+		t.Errorf("upload took %v, not longer than the %v timeout", d, timeout)
+	}
 }
 
 // smallBufListener shrinks each accepted connection's receive buffer so the

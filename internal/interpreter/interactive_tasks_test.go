@@ -29,14 +29,16 @@ func TestReplRejectsTableWritesWhileTasksRun(t *testing.T) {
 	mathlib.Install(in)
 	timelib.Install(in)
 	tasklib.Install(in)
+	channellib.Install(in)
 	cwd, err := os.Getwd()
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	// Input 1: activate libs and park a task on a sleep.
+	// Input 1: activate libs and park a task on a channel; it runs until the
+	// test sends.
 	if _, err := evalRepl(t, in, cwd,
-		`use time; use task; def tk as task of int init spawn { time.sleep(time.fromMilliseconds(300)); return 1; };`); err != nil {
+		`use task; use channel; def gate as channel of int init channel.make(1); def tk as task of int init spawn { return channel.recv($gate); };`); err != nil {
 		t.Fatalf("input 1: %v", err)
 	}
 	// Method definitions are rejected while the task runs.
@@ -56,7 +58,7 @@ func TestReplRejectsTableWritesWhileTasksRun(t *testing.T) {
 		t.Fatalf("plain statement: %v", err)
 	}
 	// Observe the task; afterwards definitions work again.
-	if _, err := evalRepl(t, in, cwd, `def r as int init task.wait($tk);`); err != nil {
+	if _, err := evalRepl(t, in, cwd, `channel.send($gate, 1); def r as int init task.wait($tk);`); err != nil {
 		t.Fatalf("task.wait: %v", err)
 	}
 	if _, err := evalRepl(t, in, cwd, `func foo() { return 2; }`); err != nil {

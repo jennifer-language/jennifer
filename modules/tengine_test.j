@@ -725,12 +725,21 @@ func testRangeBodyParsedOnce() {
     def small as Set init oneSet('{{ range .a }}{{ "x" | len }}{{ end }}');
     def big as Set init oneSet('{{ range .a }}{{ "' + strings.replicate("x", 1000) +
         '" | len }}{{ end }}');
-    def t0 as int init time.unixMilliseconds(time.now());
-    def a as string init render($small, "main", $d);
-    def t1 as int init time.unixMilliseconds(time.now());
-    def b as string init render($big, "main", $d);
-    def t2 as int init time.unixMilliseconds(time.now());
-    testing.assertEqual($a, strings.replicate("1", 1000));
-    testing.assertEqual($b, strings.replicate("1000", 1000));
-    testing.assertTrue($t2 - $t1 < 4 * ($t1 - $t0) + 300);
+    # Up to three attempts (timing is noisy on a loaded machine); a body
+    # parsed per element fails all three.
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def t0 as int init time.unixMilliseconds(time.now());
+        def a as string init render($small, "main", $d);
+        def t1 as int init time.unixMilliseconds(time.now());
+        def b as string init render($big, "main", $d);
+        def t2 as int init time.unixMilliseconds(time.now());
+        testing.assertEqual($a, strings.replicate("1", 1000));
+        testing.assertEqual($b, strings.replicate("1000", 1000));
+        if ($t2 - $t1 < 4 * ($t1 - $t0) + 300) {
+            break;
+        }
+        $tries[] = "short literal {$t1 - $t0} ms, long literal {$t2 - $t1} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }

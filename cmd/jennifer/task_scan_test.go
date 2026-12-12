@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // writeFiles writes name -> source into a temp dir and returns the dir.
@@ -26,22 +28,25 @@ func writeFiles(t *testing.T, files map[string]string) string {
 
 // A task spawned inside a module function is waited for at exit and its error
 // fails the run, as one spawned in the entry program is. It registered on the
-// module's interpreter before, so the run ended at once with exit code 0.
+// module's interpreter before, so the run ended at once with exit code 0. The
+// task throws only after the program's last statement releases it.
 func TestModuleSpawnWaitedAtExit(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
 		"worker.j": `use task;
-use time;
-export func start() {
+use channel;
+export func start() as channel of bool {
+    def release as channel of bool init channel.make(1);
     def t as task of int init spawn {
-        time.sleep(time.fromMilliseconds(100));
+        channel.recv($release);
         throw Error{kind: "boom", message: "module task failed"};
         return 1;
     };
-    return 0;
+    return $release;
 }
 `,
-		"app.j": `import "./worker.j" as w;
-w.start();
+		"app.j": `use channel;
+import "./worker.j" as w;
+channel.send(w.start(), true);
 `,
 	})
 	var code int
@@ -52,6 +57,8 @@ w.start();
 }
 
 // A task spawned by a task after the exit-time scan began is waited for too.
+// The sleeps only make the late spawn likely: a spawn before the scan is
+// waited for as well, so load can hide the case but not fail the test.
 func TestLateSpawnWaitedAtExit(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
 		"app.j": `use time;
@@ -72,15 +79,18 @@ def t as task of int init spawn {
 }
 
 // profile runs the exit-time scan as run does: it waits for the tasks left
-// running and fails on an unwaited task's error.
+// running and fails on an unwaited task's error. The task throws only after
+// the program's last statement releases it.
 func TestProfileWaitsForTasks(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
-		"app.j": `use time;
+		"app.j": `use channel;
+def release as channel of bool init channel.make(1);
 def t as task of int init spawn {
-    time.sleep(time.fromMilliseconds(100));
+    channel.recv($release);
     throw Error{kind: "bg", message: "background boom"};
     return 1;
 };
+channel.send($release, true);
 `,
 	})
 	out := filepath.Join(dir, "profile.txt")
@@ -90,16 +100,19 @@ def t as task of int init spawn {
 }
 
 // A task a test leaves unobserved is waited for after the test, and its error
-// fails that test (and only that one).
+// fails that test (and only that one). The task throws only after the test's
+// last statement releases it.
 func TestTestRunnerFailsOnTaskError(t *testing.T) {
 	dir := writeFiles(t, map[string]string{
-		"tasks_test.j": `use time;
+		"tasks_test.j": `use channel;
 func testLeavesFailingTask() {
+    def release as channel of bool init channel.make(1);
     def t as task of int init spawn {
-        time.sleep(time.fromMilliseconds(50));
+        channel.recv($release);
         throw Error{kind: "bg", message: "background boom"};
         return 1;
     };
+    channel.send($release, true);
 }
 func testClean() {
 }
@@ -143,7 +156,7 @@ func testClean() {
 	}()
 	select {
 	case <-done:
-	case <-time.After(20 * time.Second):
+	case <-time.After(testslow.Scale(20 * time.Second)):
 		t.Fatal("the runner waited for a task of a failed test")
 	}
 	if code != testExitFail {

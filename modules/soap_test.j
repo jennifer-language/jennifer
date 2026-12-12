@@ -16,10 +16,10 @@ use task;
 use testing;
 use strings;
 use convert;
-use time;
 use net;
 use hash;
 use encoding;
+use channel;
 
 # A canned reply.
 def struct Canned {
@@ -540,18 +540,19 @@ func testSendRespectsMaxBytes() {
 
 /**
  * Accept one request and answer it as told: "silent" waits without a word
- * until the client gives up, "short" promises more body than it sends and
- * closes.
+ * until `release` says the client gave up, "short" promises more body than
+ * it sends and closes.
  *
  * @param l {net.Listener} the listener
  * @param how {string} "silent" or "short"
+ * @param release {channel of bool} the client is done
  * @return {int} 0
  */
-func misbehave(l as net.Listener, how as string) {
+func misbehave(l as net.Listener, how as string, release as channel of bool) {
     def conn as net.Conn init net.accept($l);
     net.readBytes($conn, 65536);
     if ($how == "silent") {
-        time.sleep(time.fromMilliseconds(1500));
+        channel.recvTimeout($release, 30000);
     } else {
         net.writeBytes(
             $conn,
@@ -569,8 +570,9 @@ func testSendKeepsTimeoutAndClosed() {
     for (def c in [["silent", "timeout"], ["short", "closed"]]) {
         def l as net.Listener init net.listen("127.0.0.1:0");
         def how as string init $c[0];
+        def release as channel of bool init channel.make(1);
         def t as task of int init spawn {
-            return misbehave($l, $how);
+            return misbehave($l, $how, $release);
         };
         try {
             send(
@@ -584,6 +586,7 @@ func testSendKeepsTimeoutAndClosed() {
             # the endpoint's query may carry a key: it stays out of the message
             testing.assertFalse(strings.contains($e.message, "s3cr3t"));
         }
+        channel.send($release, true);
         task.wait($t);
         net.close($l);
     }

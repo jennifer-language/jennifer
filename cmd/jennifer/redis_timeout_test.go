@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestRedisTimeout proves the read timeout on a net-based protocol client: a
@@ -18,13 +20,16 @@ import (
 // client fail (a catchable error) rather than block a worker forever. The same
 // net.setReadDeadline mechanism backs memcache / smtp / pop / imap / mqtt. The .j
 // program lowers Session.timeoutMs, wraps the command in try / catch, and asserts
-// it was caught; a watchdog fails the test if the command ever hangs.
+// it was caught with kind "timeout". The server holds the connection until the
+// test ends; a watchdog fails the test if the command ever hangs.
 func TestRedisTimeout(t *testing.T) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ln.Close()
+	hold := make(chan struct{})
+	defer close(hold)
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -32,7 +37,7 @@ func TestRedisTimeout(t *testing.T) {
 				return
 			}
 			go func(c net.Conn) {
-				time.Sleep(3 * time.Second)
+				<-hold
 				c.Close()
 			}(c)
 		}
@@ -54,13 +59,13 @@ import %q as transport;
 def opts as redis.Options init redis.Options{host: %q, port: %d, security: transport.Security.None, user: "", password: "", db: 0};
 def s as redis.Session init redis.connect($opts);
 $s.timeoutMs = 250;
-def caught as bool init false;
+def kind as string init "";
 try {
     def r as redis.Reply init redis.command($s, ["PING"]);
 } catch (e) {
-    $caught = true;
+    $kind = $e.kind;
 }
-testing.assertTrue($caught);`, redisMod, filepath.Join(filepath.Dir(redisMod), "transport.j"), host, port)
+testing.assertEqual($kind, "timeout");`, redisMod, filepath.Join(filepath.Dir(redisMod), "transport.j"), host, port)
 	progPath := filepath.Join(dir, "timeout.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)
@@ -76,7 +81,7 @@ testing.assertTrue($caught);`, redisMod, filepath.Join(filepath.Dir(redisMod), "
 		if code != testExitPass {
 			t.Fatalf("redis timeout program failed with code %d", code)
 		}
-	case <-time.After(5 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("redis command did not time out (read deadline not enforced)")
 	}
 }

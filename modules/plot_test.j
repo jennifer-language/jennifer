@@ -566,10 +566,19 @@ func testBadGeometryThrows() {
 # quadratic: 6000 categories took about 12 s. The check compares 1500 with 6000
 # categories rather than a wall-clock bound, which an emulated CI arch misses:
 # linear, four times the bars take about four times as long; quadratic, sixteen.
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testBarLinearInCategories() {
-    def small as int init barMillis(1500);
-    def big as int init barMillis(6000);
-    testing.assertTrue($big < 8 * $small + 200);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init barMillis(1500);
+        def big as int init barMillis(6000);
+        if ($big < 8 * $small + 200) {
+            break;
+        }
+        $tries[] = "1500 in {$small} ms, 6000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }
 
 # barMillis draws n one-unit bars, checks the rect count and returns the time taken.

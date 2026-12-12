@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // lockCheckConn records every SetReadDeadline made while the conn's readMu
@@ -40,7 +41,7 @@ func TestReadBytesRestoresIdleDeadlineUnderLock(t *testing.T) {
 	a, b := stdnet.Pipe()
 	defer a.Close()
 	defer b.Close()
-	s := &connState{idle: time.Second}
+	s := &connState{idle: testslow.Scale(time.Second)}
 	lc := &lockCheckConn{Conn: a, s: s}
 	s.c, s.r = lc, bufio.NewReader(lc)
 	connsMu.Lock()

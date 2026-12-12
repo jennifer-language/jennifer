@@ -1404,10 +1404,19 @@ func parseMillis(src as string) {
 # A grid table's cell scan keeps its pending corners in a heap and never queues
 # one on the bottom border, so 8 times the columns take about 8 times as long
 # (the pending list made it quadratic: 4000 columns took 6.9 s).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testWideGridTableLinearTime() {
-    def small as int init parseMillis(wideGrid(250));
-    def big as int init parseMillis(wideGrid(2000));
-    testing.assertTrue($big < 16 * $small + 500);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init parseMillis(wideGrid(250));
+        def big as int init parseMillis(wideGrid(2000));
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "250 in {$small} ms, 2000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
     testing.assertEqual(
         h("+---+---+\n| a | b |\n+---+   +\n| c |   |\n+---+---+\n"),
         "<table><tbody><tr><td>a</td><td rowspan=\"2\">b</td></tr>" +

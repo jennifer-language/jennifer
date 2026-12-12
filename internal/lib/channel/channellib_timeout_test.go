@@ -5,6 +5,7 @@ package channellib
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -15,6 +16,7 @@ import (
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestRecvTimeoutReturnsAWaitingValue: a value already in the channel comes
@@ -43,7 +45,7 @@ func TestRecvTimeoutTimesOut(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "channel.recvTimeout: timed out after 80 ms") {
 		t.Fatalf("err = %v, want a timeout", err)
 	}
-	if took < 70*time.Millisecond || took > 2*time.Second {
+	if took < 80*time.Millisecond || took > testslow.Scale(2*time.Second) {
 		t.Errorf("took %v, want about 80 ms", took)
 	}
 	_, err = invoke(t, in, "recvTimeout", ch, runtime.IntVal(0))
@@ -61,14 +63,20 @@ func TestRecvTimeoutTimesOut(t *testing.T) {
 func TestRecvTimeoutWakesOnLaterSend(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 0)
+	type res struct {
+		v   runtime.Value
+		err error
+	}
+	got := make(chan res, 1)
+	ms := testslow.Scale(5 * time.Second).Milliseconds()
 	go func() {
-		time.Sleep(30 * time.Millisecond)
-		if _, err := sendFn(runtime.BuiltinCtx{}, []runtime.Value{ch, runtime.IntVal(7)}); err != nil {
-			panic(err)
-		}
+		v, err := recvTimeoutFn(runtime.BuiltinCtx{}, []runtime.Value{ch, runtime.IntVal(ms)})
+		got <- res{v, err}
 	}()
-	if v := mustInvoke(t, in, "recvTimeout", ch, runtime.IntVal(5000)); v.Int() != 7 {
-		t.Errorf("recvTimeout = %d, want 7", v.Int())
+	waitParked(t, "lib/channel.recvTimeoutFn")
+	mustInvoke(t, in, "send", ch, runtime.IntVal(7))
+	if r := <-got; r.err != nil || r.v.Int() != 7 {
+		t.Errorf("recvTimeout = %v, %v, want 7", r.v, r.err)
 	}
 }
 
@@ -96,15 +104,17 @@ func TestRecvTimeoutInAProgram(t *testing.T) {
 	prog, err := parser.Parse(`use channel; use io; use task; use time;
 def ch as channel of int init channel.make(1);
 try { channel.recvTimeout($ch, 20); } catch (e) { io.printf("%s;", $e.kind); }
+def ready as channel of int init channel.make(1);
 def waiter as task of string init spawn {
+    channel.send($ready, 1);
     try { channel.recvTimeout($ch, 60000); } catch (e) { return $e.message; }
     return "returned";
 };
-time.sleep(time.fromMilliseconds(50));
+channel.recv($ready);
 def t0 as time.Time init time.now();
 task.cancel($waiter);
 io.printf("%s;", task.wait($waiter));
-io.printf("%v", time.milliseconds(time.sub(time.now(), $t0)) < 1000);`)
+io.printf("%v", time.milliseconds(time.sub(time.now(), $t0)) < ` + fmt.Sprint(testslow.Scale(time.Second).Milliseconds()) + `);`)
 	if err != nil {
 		t.Fatal(err)
 	}

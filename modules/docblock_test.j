@@ -348,6 +348,8 @@ func scanBestOf(src as string, own as bool) as int {
 
 # scanDocs jumps between delimiters rather than visiting every byte: on long
 # lines of plain code it costs less than a walk over the lines.
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a per-byte scan fails all three.
 func testScanDocsSkipsPlainCode() {
     def lines as list of string init ["/**\n * A.\n */\nfunc a() as int \{\n    return 1;\n\}"];
     def code as string init "def x as int init " + strings.replicate("1 + ", 50) + "1;";
@@ -356,7 +358,14 @@ func testScanDocsSkipsPlainCode() {
     }
     def src as string init strings.join($lines, "\n");
     testing.assertEqual(len(scanDocs($src)), 1);
-    def own as int init scanBestOf($src, true);
-    def walk as int init scanBestOf($src, false);
-    testing.assertTrue($own < 10 * ($walk + 2));
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def own as int init scanBestOf($src, true);
+        def walk as int init scanBestOf($src, false);
+        if ($own < 10 * ($walk + 2)) {
+            break;
+        }
+        $tries[] = "scan {$own} ms, line walk {$walk} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }

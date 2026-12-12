@@ -608,8 +608,17 @@ func parseMillis(n as int) {
 
 # A parse is linear in the number of tokens: the Result is updated in place, not
 # copied per token. Before, 8000 repeated -I took about 20 times as long as 1000.
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testParseLinearTime() {
-    def small as int init parseMillis(1000);
-    def big as int init parseMillis(8000);
-    testing.assertTrue($big < 12 * $small + 300);
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init parseMillis(1000);
+        def big as int init parseMillis(8000);
+        if ($big < 12 * $small + 300) {
+            break;
+        }
+        $tries[] = "1000 in {$small} ms, 8000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }

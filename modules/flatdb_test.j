@@ -1182,8 +1182,17 @@ func toSqlCols(n as int) as int {
 
 # The column case-collision check is one lookup per column: ten times the
 # columns cost about ten times the time, not a hundred.
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
 func testToSqlManyColumnsLinear() {
-    def small as int init toSqlCols(500);
-    def big as int init toSqlCols(5000);
-    testing.assertTrue($big < 40 * ($small + 5));
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init toSqlCols(500);
+        def big as int init toSqlCols(5000);
+        if ($big < 40 * ($small + 5)) {
+            break;
+        }
+        $tries[] = "500 in {$small} ms, 5000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
 }

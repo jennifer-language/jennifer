@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // serveRawHeld answers each request on a connection with the next reply from
@@ -24,6 +26,8 @@ func serveRawHeld(t *testing.T, replies []string) net.Listener {
 	if err != nil {
 		t.Fatal(err)
 	}
+	hold := make(chan struct{})
+	t.Cleanup(func() { close(hold) })
 	go func() {
 		for {
 			c, err := ln.Accept()
@@ -45,7 +49,7 @@ func serveRawHeld(t *testing.T, replies []string) net.Listener {
 					}
 					fmt.Fprint(c, reply)
 				}
-				time.Sleep(30 * time.Second)
+				<-hold
 			}(c)
 		}
 	}()
@@ -75,7 +79,7 @@ func runHTTPProgram(t *testing.T, body string) {
 		if code != testExitPass {
 			t.Fatalf("program failed with code %d", code)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("request hung: the client waited for a body the response does not have")
 	}
 }

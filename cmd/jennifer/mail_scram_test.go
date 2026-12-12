@@ -21,6 +21,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // These tests stand up an in-process mail server that speaks the real
@@ -208,7 +210,7 @@ func runMailAuthTest(t *testing.T, module, prog string, serve func(*testing.T, n
 	}
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("server did not finish")
 	}
 }

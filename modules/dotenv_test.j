@@ -14,6 +14,9 @@
 # strings / os / path / regex / maps, so the overlay only adds testing.
 use testing;
 use time;
+use os;
+use convert;
+use math;
 
 func testBasic() {
     def m as map of string to string init parse("A=1\nB=two");
@@ -137,7 +140,7 @@ func testLongMultilineIsLinear() {
         strings.replicate("line of a long pem value abcdefghijklmnopqrstuvwxyz\n", 4000) + "\"\nZ=1";
     def t0 as int init time.unixMilliseconds(time.now());
     def m as map of string to string init parse($body);
-    testing.assertTrue(time.unixMilliseconds(time.now()) - $t0 < 5000);
+    testing.assertTrue(time.unixMilliseconds(time.now()) - $t0 < timeBudget(5000));
     testing.assertEqual($m["Z"], "1");
     testing.assertEqual(len($m["K"]), 4000 * 52);
 }
@@ -383,15 +386,44 @@ func testExpansionCapped() {
 
 # Many unclosed `${` scan the value once (each one rescanned the rest of the
 # value, 320k took seconds): they cost less than the same count of references.
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a rescan per `${` fails all three.
 func testUnclosedReferencesLinear() {
-    def t0 as int init time.unixMilliseconds(time.now());
-    def a as map of string to string init parse("A=1\nK=" + strings.replicate('${A}', 160000));
-    def t1 as int init time.unixMilliseconds(time.now());
-    def b as map of string to string init parse("K=" + strings.replicate('${', 320000));
-    def t2 as int init time.unixMilliseconds(time.now());
-    testing.assertEqual(len($a["K"]), 160000);
-    testing.assertEqual(len($b["K"]), 640000);
-    testing.assertEqual(
-        "closed {$t1 - $t0} ms, unclosed {$t2 - $t1} ms: {$t2 - $t1 < 2 * ($t1 - $t0) + 100}",
-        "closed {$t1 - $t0} ms, unclosed {$t2 - $t1} ms: true");
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def t0 as int init time.unixMilliseconds(time.now());
+        def a as map of string to string init parse("A=1\nK=" + strings.replicate('${A}', 160000));
+        def t1 as int init time.unixMilliseconds(time.now());
+        def b as map of string to string init parse("K=" + strings.replicate('${', 320000));
+        def t2 as int init time.unixMilliseconds(time.now());
+        testing.assertEqual(len($a["K"]), 160000);
+        testing.assertEqual(len($b["K"]), 640000);
+        if ($t2 - $t1 < 2 * ($t1 - $t0) + 100) {
+            break;
+        }
+        $tries[] = "closed {$t1 - $t0} ms, unclosed {$t2 - $t1} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+}
+
+# timeBudget stretches a wall-clock upper bound by $JENNIFER_TEST_SLOWDOWN (a
+# number >= 1, default 1; CI sets it on its slow jobs and the release
+# workflow's QEMU rows). Any other value fails the test. Lower bounds are never
+# stretched.
+func timeBudget(ms as int) as int {
+    def name as string init "JENNIFER_TEST_SLOWDOWN";
+    def v as string init os.getEnv($name);
+    if ($v == "") {
+        return $ms;
+    }
+    def f as float init 0.0;
+    try {
+        $f = convert.toFloat($v);
+    } catch (e) {
+        if ($e.kind != "convert") {
+            throw $e;
+        }
+    }
+    testing.assertEqual("{$name}={$v} is >= 1: {$f >= 1.0}", "{$name}={$v} is >= 1: true");
+    return math.ceil($ms * $f);
 }

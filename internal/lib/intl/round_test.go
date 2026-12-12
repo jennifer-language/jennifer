@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 func TestRoundHalfEvenDigits(t *testing.T) {
@@ -50,7 +52,7 @@ func TestLongNumberFormatsInLinearTime(t *testing.T) {
 	if len(g) != len(w)+(len(w)-1)/3 {
 		t.Fatalf("grouped length %d", len(g))
 	}
-	if d := time.Since(start); d > 5*time.Second {
+	if d := time.Since(start); d > testslow.Scale(5*time.Second) {
 		t.Fatalf("took %v", d)
 	}
 }

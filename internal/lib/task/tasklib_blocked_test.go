@@ -5,6 +5,7 @@ package tasklib_test
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 	"time"
 
@@ -14,11 +15,12 @@ import (
 	tasklib "jennifer-lang.dev/jennifer/internal/lib/task"
 	timelib "jennifer-lang.dev/jennifer/internal/lib/time"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
-// runBounded runs src with io, task, channel and time installed and fails the
-// test if it does not finish within limit (a blocked builtin that ignores
-// task.cancel hangs forever).
+// runBounded runs src with io, task, channel, time and the probe installed
+// and fails the test if it does not finish within limit, scaled (a blocked
+// builtin that ignores task.cancel hangs forever).
 func runBounded(t *testing.T, src string, limit time.Duration) string {
 	t.Helper()
 	prog, err := parser.Parse(src)
@@ -32,6 +34,8 @@ func runBounded(t *testing.T, src string, limit time.Duration) string {
 	tasklib.Install(in)
 	channellib.Install(in)
 	timelib.Install(in)
+	testslow.InstallProbe(in)
+	limit = testslow.Scale(limit)
 	done := make(chan error, 1)
 	go func() { done <- in.Run(prog) }()
 	select {
@@ -74,21 +78,25 @@ func TestWaitTimeoutZeroOnFinishedTask(t *testing.T) {
 // time.sleep, channel.recv / send / select or task.wait; the call raises the
 // catchable "task cancelled" the loop checkpoint raises.
 func TestCancelInterruptsBlockedBuiltins(t *testing.T) {
+	// in names the Go function the call blocks in and n how many goroutines
+	// are blocked there once $t is (the inner task's recv counts for recv).
 	cases := []struct {
 		name string
 		call string
+		in   string
+		n    int
 	}{
-		{"sleep", `time.sleep(time.fromSeconds(3600));`},
-		{"recv", `def v as int init channel.recv($ch);`},
-		{"send", `channel.send($ch, 1);`},
-		{"select", `def v as int init channel.select([$ch]);`},
-		{"wait", `def v as int init task.wait($inner);`},
-		{"waitAll", `def v as list of int init task.waitAll([$inner]);`},
-		{"waitAny", `def v as int init task.waitAny([$inner]);`},
-		{"waitTimeout", `def v as int init task.waitTimeout($inner, 3600000);`},
-		{"waitAnyTimeout", `def v as int init task.waitAnyTimeout([$inner], 3600000);`},
-		{"waitAllTimeout", `def v as list of int init task.waitAllTimeout([$inner], 3600000);`},
-		{"selectTimeout", `def v as int init channel.selectTimeout([$ch], 3600000);`},
+		{"sleep", `time.sleep(time.fromSeconds(3600));`, "lib/time.sleepFn", 1},
+		{"recv", `def v as int init channel.recv($ch);`, "(*ChannelState).Recv", 2},
+		{"send", `channel.send($ch, 1);`, "(*ChannelState).Send", 1},
+		{"select", `def v as int init channel.select([$ch]);`, "lib/channel.selectRecv", 1},
+		{"wait", `def v as int init task.wait($inner);`, "lib/task.makeWait.func", 1},
+		{"waitAll", `def v as list of int init task.waitAll([$inner]);`, "lib/task.makeWaitAll.func", 1},
+		{"waitAny", `def v as int init task.waitAny([$inner]);`, "lib/task.waitAnyFn", 1},
+		{"waitTimeout", `def v as int init task.waitTimeout($inner, 3600000);`, "lib/task.makeWaitTimeout.func", 1},
+		{"waitAnyTimeout", `def v as int init task.waitAnyTimeout([$inner], 3600000);`, "lib/task.waitAnyTimeoutFn", 1},
+		{"waitAllTimeout", `def v as list of int init task.waitAllTimeout([$inner], 3600000);`, "lib/task.makeWaitAllTimeout.func", 1},
+		{"selectTimeout", `def v as int init channel.selectTimeout([$ch], 3600000);`, "lib/channel.selectRecv", 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -97,6 +105,7 @@ func TestCancelInterruptsBlockedBuiltins(t *testing.T) {
 				use task;
 				use channel;
 				use time;
+				use probe;
 				def ch as channel of int init channel.make(0);
 				def gate as channel of int init channel.make(0);
 				def inner as task of int init spawn {
@@ -111,7 +120,7 @@ func TestCancelInterruptsBlockedBuiltins(t *testing.T) {
 						return $e.message;
 					}
 				};
-				time.sleep(time.fromMilliseconds(20));
+				probe.parked("`+c.in+`", `+fmt.Sprint(c.n)+`);
 				task.cancel($t);
 				io.printf("%s", task.wait($t));
 				channel.close($gate);

@@ -15,6 +15,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // A program started with SIGINT ignored (a `&` job in a script, nohup) keeps
@@ -54,7 +56,7 @@ func startIgnoringInterrupt(t *testing.T, bin string, wantReady bool, args ...st
 	if wantReady {
 		select {
 		case <-ready:
-		case <-time.After(20 * time.Second):
+		case <-time.After(testslow.Scale(20 * time.Second)):
 			t.Fatal("program never printed ready")
 		}
 	}
@@ -79,6 +81,9 @@ func interruptThenTerm(t *testing.T, cmd *exec.Cmd, done <-chan error) {
 	if err := cmd.Process.Signal(syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
+	// A window for a SIGINT that ends the process: a slow machine can only
+	// hide the bug here, never fail a correct run. The exit status below also
+	// catches a process that a SIGINT ended late.
 	select {
 	case err := <-done:
 		t.Fatalf("an ignored SIGINT ended the process: %v", err)
@@ -89,7 +94,11 @@ func interruptThenTerm(t *testing.T, cmd *exec.Cmd, done <-chan error) {
 	}
 	select {
 	case <-done:
-	case <-time.After(10 * time.Second):
+		ws, _ := cmd.ProcessState.Sys().(syscall.WaitStatus)
+		if (ws.Signaled() && ws.Signal() == syscall.SIGINT) || ws.ExitStatus() == 130 {
+			t.Fatalf("an ignored SIGINT ended the process: %v", cmd.ProcessState)
+		}
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("SIGTERM after an ignored SIGINT did not end the process")
 	}
 }

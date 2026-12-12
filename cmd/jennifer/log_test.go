@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // TestLogFileSink drives the log module's file sink: it appends records to a
@@ -103,7 +105,7 @@ log.warn($lg, "hi there", $f);`, logMod, addr)
 		if !strings.Contains(line, " myapp - - - hi there k=v") {
 			t.Errorf("syslog datagram missing app / msg / fields: %q", line)
 		}
-	case <-time.After(3 * time.Second):
+	case <-time.After(testslow.Scale(10 * time.Second)):
 		t.Fatal("no syslog datagram received")
 	}
 }

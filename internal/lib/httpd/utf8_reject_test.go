@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
 // rawBytesRequest writes one raw HTTP/1.1 request and returns the status and body.
@@ -25,7 +26,7 @@ func rawBytesRequest(t *testing.T, addr, req string) (int, string) {
 		t.Fatal(err)
 	}
 	defer c.Close()
-	_ = c.SetDeadline(time.Now().Add(5 * time.Second))
+	_ = c.SetDeadline(time.Now().Add(testslow.Scale(5 * time.Second)))
 	if _, err := c.Write([]byte(req)); err != nil {
 		t.Fatal(err)
 	}
