@@ -204,8 +204,10 @@ more than one way in sibling blocks is not owned).
   still observe `$v` after a throw is a `try` in the **same function**, so a call
   inside a `try` body is never marked; a global (reachable from the callee and
   from a catch anywhere up the stack) is never in the owned set, which also
-  rules out all top-level code. Callers other than this exact shape pay one
-  copy, at the bind.
+  rules out all top-level code. `return f(..., $v, ...)` is marked by the same
+  rule (M31.28): `$v` is dead once the call starts, and a deferred call holds
+  copies of its arguments taken when it was scheduled. Callers other than
+  these shapes pay one copy, at the bind.
 
 `findImpostorStruct`, which words the error once a module call's argument check
 has failed, skips the elements of a list / map whose element types are
@@ -233,9 +235,13 @@ not their scalars); otherwise it copies and stamps the copy, so an unstamped
 empty inner list is typed exactly as a copy types it. The same check gates a
 borrowed `def`.
 `Interpreter.bindArg` aliases when
-`Param.Borrow && (i.entryGlobalsImmutable || (m.GlobalSafe && !spawnReentry))`
+`Param.Borrow && (i.entryGlobalsImmutable || (m.GlobalSafe && !reentryHazard))`
 and copies (`bindParamValue`) otherwise, per callee function `m`
-(`methodBorrowCtx`). The gate is the soundness boundary: "never writes
+(`methodBorrowCtx`; `boundaryBorrowCtx` for a call arriving from another
+interpreter). Inside a module the hazard is ignored (M31.31): a module holds
+no mutable global, so its values alias a host global only when they crossed
+the boundary, which copies while the hazard holds, or came from a call that
+can re-enter, which `mayCarryHostValue` copies at the bind. The gate is the soundness boundary: "never writes
 the parameter" alone is not enough, because if the argument aliases a
 mutable global and the body mutates that global, a borrowed read would
 see the change where a copy would not. So borrow is enabled only where
@@ -278,7 +284,8 @@ global of its own, but a function reaching `meta.callMain` can mutate a
   time, from outside the call chain the analysis follows; when any spawn in
   the run (in a function or the top-level code, entry program or module) can
   re-enter, the host's `spawnReentry` flag turns the `GlobalSafe` widening
-  off for the whole run. A call the resolver did not see (REPL input) has no
+  off in the entry program and at calls into a module from it, when the host
+  declares a mutable global (`reentryHazard`). A call the resolver did not see (REPL input) has no
   `Method`, so the scan looks its callee up by name in the method table (as
   `computeSpawnCaptures` does); only a name that is not a user function counts
   as unresolved, so an ordinary worker spawn keeps borrow on.

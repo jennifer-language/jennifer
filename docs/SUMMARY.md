@@ -37,6 +37,8 @@
   - [Formatter](technical/cli_fmt.md)
   - [Linter](technical/cli_lint.md)
   - [Fixer](technical/cli_fix.md)
+  - [Language server](technical/cli_lsp.md)
+  - [Symbol index](technical/cli_doc.md)
   - [Profiler](technical/cli_profile.md)
   - [Debugger](technical/cli_debug.md)
   - [Test runner](technical/cli_test.md)

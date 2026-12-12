@@ -162,10 +162,140 @@ ends first; tasks still running stop at their next statement for good.
 `jennifer debug -` (a program on stdin) is refused: the debugger shows source
 lines from the file.
 
+## Editors: `jennifer debug --dap` (`cmd/jennifer/dap.go`)
+
+`jennifer debug --dap` serves the Debug Adapter Protocol on stdin and stdout
+(`Content-Length` framing, JSON), so an editor's debugger UI drives the same
+engine: breakpoints, stepping, the stack, variables and a debug console. It
+takes no other arguments; the editor's `launch` request names the program.
+Default binary only: `jennifer-tiny-dev` has the terminal debugger and refuses
+`--dap`.
+
+### Editor setup
+
+| Editor | Setup |
+| --- | --- |
+| VS Code | The extension in `editors/vscode/` contributes the `jennifer` debug type; <kbd>F5</kbd> in a `.j` file debugs it. The setting `jennifer.path` names the interpreter. |
+| Zed | Install `editors/zed/` as a dev extension (**zed: install dev extension**; Zed registers a debug adapter only through an extension). Copy `editors/zed/debug.json` to `.zed/debug.json`. `dap.Jennifer.binary` in `settings.json` overrides `jennifer` on `PATH`. |
+| Helix | Append `editors/helix/languages.toml` to `~/.config/helix/languages.toml`; `:debug-start launch main.j`. |
+| Neovim (nvim-dap) | The adapter and a configuration, below. |
+
+```lua
+local dap = require("dap")
+dap.adapters.jennifer = { type = "executable", command = "jennifer", args = { "debug", "--dap" } }
+dap.configurations.jennifer = {
+  { type = "jennifer", request = "launch", name = "Debug file", program = "${file}" },
+}
+```
+
+### Launch arguments
+
+| Argument | Effect |
+| --- | --- |
+| `program` | The `.j` file (required). Checked, parsed and loaded by `launch`: an error is the `launch` response's message, with the source line and caret. |
+| `args` | The program's arguments (`os.ARGS` after the file). |
+| `cwd`, `env` | The working directory and added environment variables, applied to the adapter process before the program loads. |
+| `stopOnEntry` | Stop at the entry program's first statement (stop reason `entry`). |
+| `noDebug` | Run without the debugger installed: no stops; breakpoints answer unverified. |
+| `sysmoddir`, `includes`, `vendor` | Module resolution, as `--sysmoddir`, `-I` and `--vendor`. |
+
+The session order is the protocol's: `initialize`, `launch` (the response,
+then the `initialized` event), the breakpoint requests, `configurationDone`
+(the program starts), and at its end `exited` (the exit status, as under
+`run`) and `terminated`. `terminate` and `disconnect` end the program: every
+task stops for good at its next statement, a stopped one at once.
+
+### Requests
+
+| Request | Maps to |
+| --- | --- |
+| `setBreakpoints` | `Break` per line, replacing the file's breakpoints. A line with no statement moves to the next one (the response's `line`); one past the last statement is unverified with the reason. A file not loaded yet is pending (unverified), and a `breakpoint` event reports it once its module loads. |
+| `setFunctionBreakpoints` | `Break` by `FUNC` or `MODULE.FUNC`; a module function is pending until its module loads. |
+| `setExceptionBreakpoints` | The catch, by filter (below). |
+| `threads` | `Tasks`: `main` (thread 1) and `task N (spawned at FILE:LINE)`. |
+| `stackTrace` | The stopped task's frames. For a task that is not stopped, one frame: the statement it runs (or ran last), with no scopes. |
+| `scopes` | `Locals` and `Globals` (the frame's program or module, a spawned task's own copy); a top-level frame has only `Globals`. |
+| `variables` | A frame's variables, or a compound value's parts: list items (`indexedVariables`, paged by `start` / `count`), map entries, struct and enum fields. Each compound value gets a `variablesReference` when listed, the same one for the rest of the stop, expanded only when asked. A moved variable shows `<moved>`. `evaluateName` is set (`$p.x`, `$xs[1]`, `$m["k"]`), so **Add to Watch** works. |
+| `evaluate` | `print`'s evaluator in the given frame (the innermost without `frameId`), with its refusals; a compound result is expandable. Needs a stopped task. |
+| `continue`, `next`, `stepIn`, `stepOut` | `continue`, `next`, `step`, `finish`, for the stopped task only; `stepOut` in the outermost frame is refused. |
+| `pause` | `RequestPause`: the next task to reach a statement stops (the `stopped` event names it), whichever thread was asked. |
+| `exceptionInfo` | The error's kind (`exceptionId`), message, and `breakMode`: `unhandled` when no `try` on the task's stack catches it, else `always`. |
+| `source` | The text of a system module (below). |
+| `terminate`, `disconnect` | End the program; `disconnect` also ends the adapter (status 0). |
+
+Not offered: `attach` (refused), `setVariable`, `restart`, `stepBack`,
+`goto`, data breakpoints.
+
+**Stops.** One task stops at a time, as in the terminal (`allThreadsStopped`
+false); the others run on, and a second task that stops waits for the first to
+resume, then reports its own `stopped` event. Requests that read a task
+(`stackTrace`, `scopes`, `variables`, `evaluate`, `exceptionInfo`) and the
+step requests run on the stopped task's goroutine; frame ids and variable
+references are valid for that stop only, and a reference from an earlier stop
+is refused.
+
+**Conditions, hit counts and logpoints.** The adapter checks them each time a
+task reaches the breakpoint's statement, before anything is reported:
+
+| Field | Meaning |
+| --- | --- |
+| `condition` | An expression, evaluated as `evaluate` does in the innermost frame; the task stops when it is `true`. It is parsed when set (a syntax error, or a statement, leaves the breakpoint unverified with the reason). One that fails to evaluate (an unknown variable, a refused call) or is not a `bool` **stops** the task, with the error as the `stopped` event's `text` and on the console; it is never taken as false. |
+| `hitCondition` | `N` (the Nth hit), `== N`, `> N`, `>= N`, `< N`, `<= N`, `% N` (every Nth), N from 1. Hits count the times the condition held. Anything else is unverified. |
+| `logMessage` | A logpoint: the message is printed as an `output` event (category `console`) and the task goes on. `{EXPR}` is replaced by the value (a string unquoted), `{{` and `}}` are literal braces; every expression is parsed when set. A failing expression stops, as a condition does. |
+
+A step that ends on a breakpoint whose condition is false (or on a logpoint)
+still stops there, as a step.
+
+**Exception filters.** Each stops a task where an error is thrown, before any
+frame unwinds, by `ClassifyError`'s kind:
+
+| Filter | Stops at |
+| --- | --- |
+| `uncaught` (on by default in VS Code) | An error no `try` on the throwing task's stack encloses. An error a spawned task does not catch counts as uncaught there, though `task.wait` rethrows it; one a library catches after it called back into Jennifer code (`web.onError`) is not seen as caught. |
+| `all` | Every error. |
+| `limit`, `timeout`, `closed`, `cancelled`, `value` | The generic kinds. |
+| `kinds` | The kinds listed in its condition (`http, sql`); without a condition it is refused. |
+
+**System modules.** A frame in the system module directory carries a
+`sourceReference` (name `<sys>/web.j`, hint `deemphasize`), and `source`
+returns the file the interpreter loaded, so the editor shows it read-only
+instead of opening the installed copy as an editable file.
+
+**Input and output.** stdin and stdout carry the protocol, so the program's
+stdin is `/dev/null`, and its stdout and stderr go out as `output` events
+(`stdout`, `stderr`; a split UTF-8 sequence is held until complete). On unix the
+adapter moves the protocol to private copies of descriptors 0 and 1 and points
+1 and 2 at pipes it reads, so a library or a child process (`os.spawnWith`
+with `"inherit"`) writing to the real descriptors cannot corrupt the protocol
+stream. The adapter's own diagnostics go to the original stderr, which editors
+keep in their adapter log.
+
+**Protocol errors.** A request out of order (before `initialize`, a second
+`launch`, `configurationDone` before `launch`), an unknown command, or
+arguments of the wrong type get an error response, and the session goes on.
+Broken framing (no `Content-Length`, a header without `:` or not ending in CR
+LF, a body over 16 MiB, the stream ending inside a message) or a body that is
+not a JSON request (no positive `seq`, no `command`, a `response` or an
+`event`: the adapter sends no reverse requests) ends the session with status 1
+and a message on stderr; the end of input between messages ends it with
+status 0. Either way the program is stopped.
+
+**Why launch only.** The engine is installed before the program's first
+statement (`SetDebugger`, statement registration as each module loads); a
+process started by `jennifer run` has neither, and keeping them in every run
+would cost every statement the debugger's check, so there is nothing to
+attach to.
+
+**Why no `setVariable`.** A write from the debugger would bypass what an
+assignment checks and records: the declared type, the move marks of M30.2 and
+M30.29 (a moved variable's value belongs to another owner), the nesting cache
+of a compound and a spawned task's snapshot of the globals. `print` is
+read-only by design; writing is not a small addition to it.
+
 ## Engine (`internal/interpreter/debug.go`)
 
-The front end (the terminal here; a Debug Adapter Protocol server for editors
-is DRAFT#35) drives a `Debugger`: `NewDebugger`, `AddProgram` (registers the
+The front ends (the terminal and the DAP server above) drive a `Debugger`:
+`NewDebugger`, `AddProgram` (registers the
 entry program before it runs), `Interpreter.SetDebugger`, `Break` / `Delete` /
 `SetCatch`, `RequestPause`, `StepIntoEntry`, `Tasks`, `End` / `Kill`. Every stop
 calls `OnStop` on the goroutine of the task that stopped, and its return value
@@ -207,11 +337,23 @@ every task that reaches another statement, and close `Done`.
 **Catch** checks an error when the statement that returned it is the first on
 the chain to see it (an error already reported is remembered, so it does not
 stop again as it propagates), classified by `ClassifyError`'s kind.
+`Stop.Handled` says whether a `try` on the chain's stack encloses the throwing
+statement (the statement above the `try` on the stack is in its body, not its
+catch block); `CatchFilter`, when set, decides from the kind and that whether
+the task stops.
+
+**Front-end hooks** (for the DAP server): `BreakFilter` runs on the task's
+goroutine, with the turn held, when it reaches a breakpoint; false lets the
+statement run as if there were no breakpoint, so a step in progress still
+stops there. `Stop.EvalValue`, `Stop.Globals`, `Var.Raw` and `ShowValue` give
+the values themselves for expansion, and `ParseExpr` checks an expression
+without evaluating it.
 
 **TinyGo.** The engine is in both builds (it costs `jennifer-tiny` the one nil
 check). The `debug` subcommand is built like the other development tools
 (`!tinygo || tinygo_devtools`): `jennifer-tiny` stubs it, `jennifer-tiny-dev`
 has it, without the Ctrl-C pause (signals keep their default dispositions
-there, as in the REPL).
+there, as in the REPL). The DAP server (`dap*.go`, `!tinygo`) is in the
+default binary only; `jennifer-tiny-dev` answers `--dap` with a pointer to it.
 
 Part of the [CLI reference](cli.md).

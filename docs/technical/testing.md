@@ -45,3 +45,28 @@ constraints; its generated `version_gen.go` is checked through
 
 Run everything with `go test ./...`. Run the concurrency-touching packages
 (`internal/interpreter`, `internal/lib/task`) under `-race` too.
+
+## Timing (M31.29)
+
+A test waits for an event, never for time: CI runs on two cores, under
+`-covermode=atomic`, as 386 and under QEMU, where every step is slower and
+scheduling noisier.
+
+| Need | Do |
+|---|---|
+| keep a task, process or server alive | block it on a channel, a pipe or a cancel, released at test end |
+| "this happens before that" | a channel, a ready line on stdout, or `testslow.AwaitParked(fn, n)` (a goroutine blocked in `fn`); from Jennifer code `probe.parked(fn, n)` via `testslow.InstallProbe` |
+| a deadline | a failure bound in seconds, wrapped in `testslow.Scale`; never the thing checked |
+| a duration bound | the lower bound exact, the upper bound in `testslow.Scale` |
+| a statistical check (sampled share, rate, spacing) | `testslow.Attempts(t, 3, ...)`: passes when one attempt is within bounds |
+| a linearity check | a ratio between two sizes, best of several runs, or work counted instead of time |
+
+`JENNIFER_TEST_SLOWDOWN` (a number >= 1, default 1; anything else fails) is
+the factor `testslow.Scale` and the module tests' `timeBudget` stretch upper
+bounds by. CI sets 3 for the coverage and 386 jobs, the release workflow 10
+for its QEMU rows. Packages whose wall-clock checks the race detector slows
+further carry a `raceScale` or `raceEnabled` constant in a
+`race_on_test.go` / `race_off_test.go` pair.
+
+To check a change, load the machine (16 busy loops on 8 cores) and run the
+package with `-race -count=3` and with `-cpu 1`.

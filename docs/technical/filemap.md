@@ -17,8 +17,16 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `fmt.go` | Token-level source formatter; comment + blank-line preservation. |
 | `lint.go` | `lint` subcommand: pipeline + config + suppression + JSON / human / GitHub rendering. |
 | `fix.go` | `fix` subcommand: per-file analysis (overlay splice, an included file's inherited names), floor gating and raise, diff or `-w` then `fmt`, Markdown block and docblock example review. |
+| `lsp.go` | `lsp` subcommand: JSON-RPC framing over stdio, the request loop, open documents, UTF-16 / UTF-8 position conversion. |
+| `lsp_analysis.go` | A document's analysis per change (`lintText`, the fallback parse when an include is missing), diagnostics, other files' text for navigation. |
+| `lsp_features.go` | Formatting, document symbols, semantic tokens, code actions (`jennifer fix`). |
+| `lsp_nav.go` | The name under the cursor; hover, definition, references, rename, signature help. |
+| `lsp_complete.go` | Completion: variables in scope, library / module / enum members, struct fields, names and keywords. |
+| `lsp_tinygo.go` | `lsp` in the TinyGo builds: a pointer to the default binary. |
+| `doc.go` | `doc --json` subcommand: the library side of the symbol index (builtins with `libsig` signatures and summaries, constants, structs, the L301 / L302 and `jennifer fix` tables). |
 | `profile.go` | `profile` subcommand: table / pprof / trace output. |
 | `debug.go` | `debug` subcommand: the terminal debugger's commands, `/dev/tty` or `--commands FILE` input, the stop display. |
+| `dap.go` | `debug --dap`: the Debug Adapter Protocol server (framing, requests, variable references, breakpoint conditions and logpoints, exception filters); `dap_stdio_unix.go` / `dap_stdio_other.go` wire it to stdio, `dap_tinygo.go` stubs it in `jennifer-tiny-dev`. |
 | `profile_signal_unix.go` / `profile_signal_other.go` | Signals under `profile` (Unix): SIGINT / SIGTERM stop the program at its next loop checkpoint and write the report (as it stands after a grace period if no checkpoint comes); SIGUSR1 prints the diagnostics dump and, with `--out`, writes a snapshot to `FILE.<n>`. No-op elsewhere. |
 | `test.go` | `test` subcommand: `test*` discovery, `setUp` / `tearDown`, `--isolated` subprocess mode, text / TAP / JUnit reports. |
 | `coverage.go` | `test --coverage`: the executable-statement walk (coverage denominator) and the text / JSON coverage report. |
@@ -31,7 +39,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `diag_unix.go` / `diag_other.go` | `kill -USR1` interpreter diagnostics dump (Unix); no-op elsewhere. |
 | `termrestore_unix.go` / `termrestore_other.go` | Restore a raw-mode terminal on a terminating signal (Unix); no-op elsewhere. |
 | `memlimit_std.go` / `memlimit_tinygo.go` | At startup, the Go soft memory limit: 90% of the machine or cgroup limit (`internal/memlimit`), unless `GOMEMLIMIT` is set; nothing on TinyGo. |
-| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `fix` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
+| `devtools_tinygo.go`, `serve_tinygo.go`, `spawn_std.go`, `spawn_tinygo.go` | TinyGo build: run-only stubs for `tokens` / `ast` / `fmt` / `lint` / `fix` / `doc` / `profile` / `debug` / `test` (`tinygo && !tinygo_devtools`; the `tinygo_devtools` tag compiles the real ones into `jennifer-tiny-dev`), the `serve` stub (`tinygo`, no network stack), and `canSpawnSelf` (`test --isolated` needs `os/exec`). |
 
 ### CLI tests
 
@@ -50,6 +58,7 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `memcache_test.go` / `session_test.go` / `ratelimit_test.go` | `memcache` and its reference modules against an in-process memcached fake. |
 | `http_test.go` / `rest_test.go` / `oauth_test.go` | `http` client + `rest` / `oauth` against an in-process `net/http` server. |
 | `fix_test.go`, `testdata/fix/` | `jennifer fix`: the corpus (the academy talks' real callers and one call of every rule, each with its `.want` rewrite; `-update-fix` rewrites them), listed sites, floors, strings, aliases, includes and overlays, snippet review. |
+| `doc_test.go` | `jennifer doc --json` covers every installed builtin, constant and struct; the symbol index (`scripts/gen-symbols.j`) covers every builtin and every exported module symbol (found with the Go parser); `scripts/gen-api-site.j` refuses another format. |
 | other `*_test.go` | Further per-module integration tests (`web_test.go`, `mqtt_test.go`, `ldap_test.go`, ...) and CLI / interpreter-boundary tests (`lint_test.go`, `coverage_test.go`, `vendor_test.go`, `concurrent_dispatch_test.go`, `reentry_depth_test.go`, `funcvalue_home_test.go`, ...). |
 
 ## Lexer, preprocessor, module resolution (`internal/`)
@@ -73,10 +82,11 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | ---- | ----------- |
 | `ast.go` | AST node types + `Sprint` (incl. namespaced struct types). |
 | `parser.go` | Recursive-descent parser; namespaced struct literals; `ParseAll` / `ParseAllTokens`. |
-| `recover.go` | Node ranges (setting a node's end where it is complete) and error recovery (resync after an error, the error cap). |
+| `recover.go` | Node ranges (setting a node's end where it is complete) and error recovery (resync after an error, back to a declaration line a broken one ran into, the error cap). |
+| `inspect.go` | `Inspect`: a pre-order walk over every node, a program's declarations in source order (the language server). |
 | `resolver.go` | Parse-time scope / slot resolution; undefined-variable + shadowing errors; enum `match` patterns + exhaustiveness; borrowable-parameter / local and move-on-last-use marking. |
 | `fold.go` | Parse-time constant folding of literal-only subtrees. |
-| `ownership.go` | Ownership analysis run from `Resolve`: which functions return solely owned values (`ReturnsOwned`) and which `$v = f($v, ...)` calls move their argument (`MoveArg`). |
+| `ownership.go` | Ownership analysis run from `Resolve`: which functions return solely owned values (`ReturnsOwned`) and which `$v = f($v, ...)` and `return f($v, ...)` calls move their argument (`MoveArg`). |
 | `parser_test.go` / `fold_test.go` / `ownership_test.go` / `borrow_test.go` | Parser, constant-folding (incl. "runtime error stays runtime"), ownership, and borrow-analysis tests. |
 | `ranges_test.go` / `recover_test.go` | Node-range table over every node kind and range invariants; recovery cases, a corpus of workspace sources broken by truncation and token deletion (`testdata/corpus`), `FuzzParseAll`. |
 
@@ -206,11 +216,13 @@ interpreter.
 | `internal/stdlib/stdlib.go` | `InstallAll`: the single registration point for every system library; `run` / `repl` / `profile` / `test` all call it (the seam for build-time selection). |
 | `internal/stdinbuf/stdinbuf.go`, `internal/stdinbuf/pump_std.go`, `internal/stdinbuf/pump_tinygo.go` | The one buffered reader over stdin shared by `io` and `term`, so their reads mix in input order and a timed-out `term` read loses no byte; `!tinygo` fills from an on-demand pump goroutine, `tinygo` fills inline (no read timeout). |
 | `internal/ownedtest/ownedtest.go` | Test helper: checks that a builtin registered with `RegisterNamespacedOwned` returns a result sharing no backing with its arguments, another call's result, or itself. |
+| `internal/testslow/testslow.go` | Test helper for timing tests (M31.29): `Scale` (upper bounds by `JENNIFER_TEST_SLOWDOWN`), `Attempts` (statistical checks), `AwaitParked` / `InstallProbe` (wait until a goroutine is blocked in a named function). |
 | `internal/lint/lint.go` | `lint` checks: `Diagnostic` + grouped-ID registry (L0nn source / L1nn correctness / L2nn style / L3nn lifecycle) + `KnownIDs` / selectable / `Catalog`. |
 | `internal/lint/run.go` | Check driver + threshold `Config` + source-error diagnostic builder. |
 | `internal/lint/checks.go` | The individual check implementations. |
 | `internal/lint/scope.go` | Scope-aware traversal for binding-visibility checks (L101 unused-local, L104 throw-non-error, and the typed walk L110 / L111 / L117 / L301 / L302 use). |
 | `internal/lint/types.go` | The static typer behind L110 / L111: the type an expression certainly has, struct identity normalised to the linted file's terms, and the runtime-faithful mismatch test. |
+| `internal/lint/ide.go` | The language server's view of the scope walk and typer: `BuildIndex` (every binding and reference), `ScopeAt`, `TypeAt`, `Fields`. |
 | `internal/lint/typecheck.go` | L110 argument-type and L111 binding-type checks over the typer. |
 | `internal/lint/members.go` | L114 unknown-member: a `ns.name` checked against its library's signature table and registered constants / types, or its module's exported surface, with a "did you mean" hint. L115 unknown-library: each `use NAME;` checked against the installed library names. |
 | `internal/lint/returns.go` | L118 missing-return-type and L119 return-tag. |
@@ -223,7 +235,7 @@ interpreter.
 | `internal/fix/floor.go` | A file's floor: the version pragma, a deck manifest's `engines.jennifer` (TOML / YAML / JSON); rule gating and the pragma raise. |
 | `internal/fix/snippets.go`, `diff.go` | Markdown `jennifer` blocks and docblock `@example`s for review; the unified line diff (Myers). |
 | `internal/lint/removed_*.go` | L302 removed call shapes, one file per family (`crypto`, `decoders`, `net`, `rest_handles`, `rest_values`, `sql`, `waits`). |
-| `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type), one file per library, with the deprecated and removed builtins; read by `lint` (L109 / L110 / L111 / L114 / L301 / L302). `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |
+| `internal/libsig/` | Static signature table of every library builtin (arity, argument types, return type) with its one-line summary (`Summary`), one file per library, with the deprecated and removed builtins; read by `lint` (L109 / L110 / L111 / L114 / L301 / L302) and `doc --json`. `internal/stdlib/libsig_test.go` keeps it in lock-step with `InstallAll`. |
 | `internal/lint/walk.go` | Flat AST walker for node-shape checks (L102 / L103 / L105 / L106 / L107 / L108 / L109 / L112 / L113 / L114 / L116 / L201 / L204). |
 | `internal/lint/config.go` | `--checks` / `.jennifer-lint` selection parsing (selectable IDs only). |
 | `internal/lint/suppress.go` | `# lint-disable` directive parsing + application (a line directive also covers a multi-line string / block comment ending on its line, or a docblock right below a lone directive; a line comment may end in one); a malformed / unknown-ID directive becomes an L004 finding. |
@@ -258,8 +270,10 @@ interpreter.
 | `internal/version/version_gen.go` | GENERATED by `scripts/gen-version.sh` (gitignored): sets `Version` and `Prefix` (`make PREFIX=`). |
 | `scripts/version.sh` | Computes the version string from git state. |
 | `scripts/gen-version.sh` | Writes `version_gen.go` before each build. |
-| `scripts/gen-module-docs.j` | Jennifer program that renders the per-module API reference (`docs/api/`) + the `docs/SUMMARY.md` "Module API Reference" region from each module's doc comments, via the `docblock` module. Run at publish time by `docs.yml` before `grimoire build --pdf` (not committed); `test.yml` runs it as a smoke-check. |
-| `docs/api/` | GENERATED by `scripts/gen-module-docs.j` at docs-build time (gitignored, not committed). One API page per shipped module plus `index.md`; the committed `SUMMARY.md` keeps an empty `api:start`/`api:end` region the generator fills. |
+| `scripts/gen-symbols.j` | Jennifer program that writes the symbol index `symbols.json` (default `docs/api/symbols.json`): `jennifer doc --json` plus every bundled module's exported symbols through `docblock.parse`. Run by `docs.yml`, `release.yml`, `test.yml`, `make symbols` and the packaging. |
+| `scripts/gen-module-docs.j` | Jennifer program that renders the per-module API reference (`docs/api/`) + the `docs/SUMMARY.md` "Module API Reference" region from `symbols.json`. Run at publish time by `docs.yml` before `grimoire build --pdf` (not committed); `test.yml` runs it as a smoke-check. |
+| `scripts/gen-api-site.j` | Jennifer program that builds the static API search site from the `symbols.json` of several versions. |
+| `docs/api/` | GENERATED by `scripts/gen-symbols.j` (`symbols.json`) and `scripts/gen-module-docs.j` at docs-build time (gitignored, not committed). One API page per shipped module plus `index.md`; the committed `SUMMARY.md` keeps an empty `api:start`/`api:end` region the generator fills. |
 | `scripts/gen-coverage-docs.sh` | Shell generator for the test-coverage report: `go test -cover` (system libraries) + `jennifer test --coverage` (modules) into a Markdown page. Run at docs-build time by `docs.yml` after building the interpreter; excluded from the PDF. |
 | `docs/technical/coverage.md` | GENERATED by `scripts/gen-coverage-docs.sh` at docs-build time (gitignored, not committed). Library + module statement-coverage tables; the committed `SUMMARY.md` keeps an empty `coverage:start`/`coverage:end` region the generator fills. |
 | `Makefile` | `build` (both binaries) / `build-tinygo` / `build-tinygo-dev` / `build-go` / `test` / `clean` / `gen-version` / `version` / `docker`. |

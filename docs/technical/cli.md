@@ -9,6 +9,7 @@ jennifer ast <file.j>      dump the preprocessed AST as JSON
 jennifer fmt [-w|-l] <file.j>...  format source per style-guide.md (-w rewrites in place, -l lists unformatted files)
 jennifer lint <file.j>...  report compile-legal but suspect patterns
 jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)
+jennifer doc --json        dump the libraries' symbols (signatures, summaries) as JSON
 jennifer profile <file.j>  run with the evaluator instrumented; write a profile
 jennifer debug <file.j>    run under the debugger: breakpoints, stepping, print
 jennifer test <file.j>     discover and run the file's test functions
@@ -38,14 +39,14 @@ its flags after the file and passes no program arguments.
 The `jennifer` binary bundles the interpreter with its development toolchain:
 REPL, formatter, linter, fixer, profiler, debugger, test runner, and token / AST
 inspection. Each subcommand has its own page. The development subcommands
-(`tokens`, `ast`, `fmt`, `lint`, `fix`, `profile`, `debug`, `test`) and `serve` live in
+(`tokens`, `ast`, `fmt`, `lint`, `fix`, `doc`, `profile`, `debug`, `test`) and `serve` live in
 the default `jennifer`
 binary only (the run-only `jennifer-tiny` build stubs them; `serve` runs a
 net-backed `web` app); `run`, `repl`, and `version` work in both binaries.
 
 `jennifer-tiny-dev` is for CI: `jennifer-tiny` built with the
 `tinygo_devtools` tag, so it has the constrained runtime (same stack, same
-caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `fix`, `profile`,
+caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `fix`, `doc`, `profile`,
 `debug` and `test`. Deck CI runs `jennifer-tiny-dev test` on a deck's overlays to
 check its `jennifer-tiny` claim. `serve` and `test --isolated` are not
 available there. The container images and the AUR `jennifer-git` package
@@ -61,8 +62,10 @@ carry it; the release archives and the other packages do not (see
 | `fmt [-w\|-l] <file.j>...` | Format source per the style guide (stdout; `-w`/`--write` rewrites in place, `-l`/`--check` lists unformatted files). | [Formatter](cli_fmt.md)                    |
 | `lint <file.j>...` | Report compile-legal but suspect patterns.              | [Linter](cli_lint.md)                                     |
 | `fix [-w] <path>...` | Rewrite uses of deprecated APIs into their replacements (a diff; `-w` writes and formats). | [Fixer](cli_fix.md)                                       |
+| `lsp`              | Language server (LSP over stdio) for editors: diagnostics, formatting, navigation, completion, rename, `fix` code actions. | [Language server](cli_lsp.md)                             |
+| `doc --json`       | Dump the libraries' builtins (signatures, summaries), constants, structs, deprecated and removed names as JSON; the source of the symbol index. | [Symbol index](cli_doc.md) |
 | `profile <file.j>` | Run the program instrumented; per-statement or per-function hits and timings, or sampled shares (`--sample`). | [Profiler](cli_profile.md)                                |
-| `debug <file.j>`   | Run the program under a terminal debugger: breakpoints by line or function, step / next / finish, print, locals, stack, tasks, catch. | [Debugger](cli_debug.md)                                  |
+| `debug <file.j>`   | Run the program under a terminal debugger: breakpoints by line or function, step / next / finish, print, locals, stack, tasks, catch. `debug --dap` serves the Debug Adapter Protocol for editors. | [Debugger](cli_debug.md)                                  |
 | `test <file.j>`    | Discover and run the file's test functions.             | [Test runner](cli_test.md)                                |
 | `serve <file.j>`  | Run a program; `--watch` re-runs it on change (a web-app reloader, or an autorun loop for any script). | [The `serve` command](#the-serve-command)                 |
 | `version [-v]`     | Print the build version (`-v` adds module-path layers). | [Version injection](#version-injection)                   |

@@ -121,6 +121,12 @@ debugger talks to the terminal. For a scripted session, put the commands in a
 file: `jennifer debug --commands cmds.txt app.j`. The full command list is in
 the [debugger reference](../technical/cli_debug.md).
 
+Editors debug through `jennifer debug --dap`, a Debug Adapter Protocol server
+on the same engine: breakpoints (with conditions, hit counts and logpoints),
+stepping, the stack, expandable variables and a debug console. `editors/` has
+the setup for VS Code, Zed and Helix; see
+[editor setup](../technical/cli_debug.md#editor-setup).
+
 ## AI-assisted coding with `JENNIFER.md`
 
 A general-purpose AI assistant has no built-in knowledge of Jennifer and

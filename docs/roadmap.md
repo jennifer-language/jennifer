@@ -228,15 +228,43 @@ unknown kinds are still refused.
 
 #### M31.10 - measure a Go core for the tree
 
-**Planned.** An evaluation, not a commitment. doctree is 4,700 lines of `.j`;
-`fromJson` of 499,000 nodes takes 25 s, and grimoire builds the PDF manual
-from 121,353 nodes.
+**Done: closed, no Go core.** Measured 2026-12-11 on the Jennifer book
+(172 chapters, 2.7 MB of Markdown, 143,701 nodes without `api/` and the
+coverage page), one core, sampled profiles (`jennifer profile --sample`).
+Node handling does not dominate either grimoire build, so the entry closes.
 
-- Profile grimoire's site and PDF builds and the reader corpora: the share
-  of time in node building, walks, `toJson` / `fromJson` and layout.
-- If node handling dominates, plan a Go library holding `Node`, the JSON form,
-  `checkShape` and `transform`, both binaries, with the `.j` module as a thin
-  layer; otherwise close the entry.
+| Build | Wall | Where the samples go |
+|---|---|---|
+| `grimoire build -j 1 --no-search` | 28 s | `markdown.parse` 57% (inline parsing 39 points, blocks 16); grimoire's own HTML walk 25%; keywords 10%; `doctree.children` and the other accessors under 3% |
+| `grimoire pdf` | 35 s | layout 67% (text measurement 19%, line packing 15%, drawing 10%); `markdown.parse` 26% |
+
+Inside `markdown.parse`, making nodes (`nodeOf`, `textNode`, `buildInline`,
+closing blocks) is about a quarter; the rest is scanning text. A Go `Node`
+would reach at most that quarter and the accessor calls: under 20% of the
+site build and under 10% of the PDF build.
+
+The library calls alone over the same tree, per node:
+
+| Phase | Time | per node |
+|---|---|---|
+| `markdown.parse` | 11.0 s | 77 µs |
+| a plain recursive walk | 0.22 s | 1.5 µs |
+| `transform` (identity) / `normalize` | 3.9 s / 2.7 s | 27 / 19 µs |
+| `toJson` / `fromJson` | 6.1 s / 6.6 s | 43 / 46 µs |
+| `json.encode` + `json.decode` of that form | 0.1 s | |
+| `renderHtml` | 4.2 s | 29 µs |
+| `myst.parse` / `rst.parse` / `html.parse` + `fromHtml` | 16.2 / 18.4 / 14.8 s | 113 / 136 / 103 µs |
+| `markdown.write` / `rst.write` (`onLoss: "drop"`) | 26.6 / 22.0 s | 185 / 153 µs |
+
+`transform` and the JSON form cost 20 to 30 walks: a Go core would make
+them nearly free, but no build path calls them, and their cost is spread over
+the shape and cap checks (`checkShape`, `checkTree`, `jsonCost`) rather than
+one hot spot. The larger costs are text work a node core does not touch:
+the readers, the writers (slower than any reader) and PDF text measurement
+(`isStandardFont` alone takes 6% of the PDF build). Those are cheaper to
+speed up in `.j` and, if a reader or writer is ever moved, one at a time.
+They are M32.8 (PDF text measurement), M32.9 (`markdown.write`) and M32.10
+(`transform` for named kinds).
 
 **Requires:** M31.8.
 
@@ -340,26 +368,65 @@ each listed case; malformed input; snippet review not written.
 
 #### M31.13 - Debug Adapter Protocol: debugging from the editor (was DRAFT#35)
 
-**Planned.** `jennifer debug --dap` runs M30.23's engine behind a Debug
-Adapter Protocol front end (JSON over stdio), so VS Code, Zed, Helix and
-Neovim get breakpoints, stepping, variables, call stacks and a debug console
-without editor-specific code. The adapter is part of the interpreter: no
-separate install, no version skew.
+**Done.** `jennifer debug --dap` runs M30.23's engine behind a Debug Adapter
+Protocol server on stdio (`Content-Length` framing, JSON), so VS Code, Zed,
+Helix and Neovim get breakpoints, stepping, variables, call stacks and a debug
+console without editor-specific code. The adapter is part of the default
+binary: no separate install, no version skew. `jennifer-tiny-dev` keeps the
+terminal debugger and refuses `--dap`.
 
 | Request | Maps to |
 |---|---|
-| `launch` | program, args, sysmoddir, vendor |
-| `setBreakpoints`, `setFunctionBreakpoints`, `setExceptionBreakpoints` | the M30.23 breakpoints; exceptions by error kind |
-| `threads`, `stackTrace` | the main program and each `spawn` |
-| `scopes`, `variables` | locals and globals; a struct, list or map expands lazily |
-| `evaluate` | the REPL evaluator |
-| `continue`, `next`, `stepIn`, `stepOut`, `pause` | the stepping commands |
+| `launch` | `program`, `args`, `cwd`, `env`, `stopOnEntry`, `noDebug`, `sysmoddir`, `includes`, `vendor`; the program is checked and parsed by `launch`, run by `configurationDone` |
+| `setBreakpoints`, `setFunctionBreakpoints` | the M30.23 breakpoints; pending ones resolve with a `breakpoint` event |
+| `setExceptionBreakpoints` | filters `uncaught`, `all`, the generic kinds, and `kinds` with the kinds as its condition |
+| `threads`, `stackTrace` | the main task and each `spawn`; a task that is not stopped shows its current statement |
+| `scopes`, `variables` | `Locals` and `Globals`; a struct, enum, list or map expands lazily, a list paged |
+| `evaluate` | `print`'s evaluator, with its refusals |
+| `continue`, `next`, `stepIn`, `stepOut`, `pause` | the stepping commands and `RequestPause` |
+| `exceptionInfo`, `source` | the error's kind and whether a `try` catches it; a system module's text |
 
-Needs beyond M30.23: a variable reference per compound value shown (stable
-for one stop), source references for system modules, and launch
-configuration for VS Code, Zed and Helix in `editors/`. Settle in the entry:
-conditional breakpoints and logpoints, attach to a running program versus
-launch only, and whether `setVariable` is offered.
+- **Variable references:** one per compound value shown, the same for the
+  rest of the stop (a value's children are cached on its handle), dropped when
+  the task resumes; a reference from an earlier stop is refused. Requests that
+  read a task run on its goroutine, as the engine requires.
+- **Source references:** a frame in the system module directory carries a
+  `sourceReference` (`<sys>/web.j`, `deemphasize`); `source` returns the file
+  loaded, shown read-only.
+- **I/O:** the program's stdin is `/dev/null`, its stdout and stderr are
+  `output` events. On unix the protocol moves to private copies of
+  descriptors 0 and 1, and 1 and 2 become pipes, so a library or child process
+  writing to them cannot corrupt the stream.
+- **Engine hooks:** `BreakFilter` (on the task's goroutine, before a
+  breakpoint stop; false keeps a step in progress), `CatchFilter` and
+  `Stop.Handled` (a `try` on the task's stack encloses the throw),
+  `Stop.EvalValue`, `Stop.Globals`, `Var.Raw`, `ParseExpr`.
+- **Editors:** `editors/vscode/` gains a debugger contribution
+  (`extension.js`, 0.3.0, setting `jennifer.path`), `editors/zed/` is a
+  debug adapter extension (Zed registers adapters only through one) with a
+  `debug.json` example, `editors/helix/languages.toml` the Helix debugger
+  entry; nvim-dap's adapter entry is in `docs/technical/cli_debug.md`.
+
+Settled:
+
+| Question | Decision |
+|---|---|
+| Conditional breakpoints, hit conditions, logpoints | Offered. A condition is evaluated by `print`'s evaluator in the innermost frame; one that fails to evaluate or is not a `bool` stops with the error (the `stopped` event's `text`, and the console), never counts as false. Hit conditions: `N`, `== N`, `> N`, `>= N`, `< N`, `<= N`, `% N`. Logpoints interpolate `{EXPR}` (`{{` `}}` literal). Each is parsed when set; a malformed one is an unverified breakpoint with the reason. |
+| Attach | Launch only. The engine must be installed before the first statement and registers each module as it loads; a `jennifer run` process has neither, and keeping them in every run would cost each statement the debugger's check. `attach` is refused. |
+| `setVariable` | Not offered. A debugger write would bypass the declared type, the move marks (M30.2, M30.29), a compound's nesting cache and a spawned task's snapshot; `print` stays read-only. |
+| Exception breakpoints | By error kind: `uncaught` (no `try` on the throwing task's stack; on by default), `all`, `limit`, `timeout`, `closed`, `cancelled`, `value`, and `kinds` (a list as the filter's condition). `exceptionInfo` gives `breakMode` `unhandled` or `always`. |
+| Protocol errors | A request out of order, unknown, or with arguments of the wrong type gets an error response. Broken framing, a body over 16 MiB, or a body that is not a JSON request ends the session (status 1, message on stderr); the program is stopped. |
+
+- **Tests:** `cmd/jennifer/dap_test.go`, a scripted client over pipes that
+  waits for events, never for time: the session (function and line
+  breakpoints, stepIn / next / stepOut, stack, scopes, expansion with stable
+  references and paging, evaluate), conditions, hit conditions and logpoints
+  (with a step onto a logpoint, and failing conditions), threads with
+  `spawn`, each exception filter and `exceptionInfo`, a system module's
+  source, pause and terminate, request errors, malformed framing and JSON
+  (each ends promptly), and the adapter on real stdio in a subprocess (a
+  child process writing to descriptor 1). The step onto a logpoint and the
+  `uncaught` filter fail without `BreakFilter` and `Stop.Handled`.
 
 **Requires:** M30.23.
 
@@ -521,90 +588,112 @@ it too; a list or map is refused.
 
 #### M31.21 - symbol index and API search site
 
-**Planned.** The docs book has the prose and a generated module API reference
-(`scripts/gen-module-docs.j`, from docblocks), but nothing finds a symbol by
-name: grimoire's search indexes sections. Libraries have no per-symbol
-documentation at all.
+**Done.** The book had the prose and a generated module API reference, but
+nothing found a symbol by name (grimoire's search indexes sections), and
+libraries had no per-symbol documentation.
 
 | Part | Modules | Libraries |
 |---|---|---|
 | Signatures | docblocks (`docblock` module) | `internal/libsig` |
-| Descriptions | docblocks | prose tables in `docs/libraries/*.md` only |
-| Constants, structs, enums | docblocks | registered in the interpreter, undescribed |
-| Deprecated / removed | `@deprecated` | the L301 / L302 tables |
+| Summaries | docblocks | `internal/libsig`, one line per builtin (`libsig.Summary`) |
+| Constants, structs, types | docblocks | registered in the interpreter (`jennifer doc --json`) |
+| Deprecated / removed | `@deprecated` | the L301 / L302 tables, the `jennifer fix` rule table |
 
-- **`jennifer doc --json`:** a dev-tool subcommand (`!tinygo`, like `lint`)
-  that dumps the library side: every builtin's signature and summary, the
-  registered constants and structs with their types, deprecated and removed
-  names with their replacement and release.
-- **Summaries in `libsig`:** one line per builtin next to its signature.
-  `TestLibsigCoversInstalledBuiltins` refuses a builtin without one.
-- **`scripts/gen-symbols.j`:** runs `jennifer doc --json`, adds the bundled
-  modules through `docblock.parse`, and writes `symbols.json`: a format
-  version, the interpreter version, and one entry per function, constant,
-  struct, enum and type with its source (`lib:strings`, `module:csv`), kind,
-  signature, summary, full doc text, status and the link to its library's or
-  module's prose page (`docs/libraries/<lib>.md`, `docs/modules/<mod>.md`).
-  `gen-module-docs.j` renders from the same file, so the book and the site
-  cannot drift.
-- **Provided per tag:** `release.yml` attaches `jennifer-<tag>-symbols.json`
-  and its `.sha256` beside the manual and API PDFs; the packages install it
-  next to `JENNIFER.md` in `/usr/share/doc/jennifer/`, so local tools (REPL,
-  editors, an LSP) read the index of the installed version. `docs.yml`
-  generates it for `main` on every push.
-- **The site** (`api.jennifer-lang.dev`): a static site built by a Jennifer
-  program from the assets of every release plus `main`. Search in the
-  browser on the bare or qualified name and any part of it (`trim`,
-  `strings.tr`), filtered by kind and source; one page per library and
-  module, an anchor per symbol, the docblock text, since / deprecated /
-  removed, and the link to the prose page. Versions from 0.30.0 on; earlier
-  tags have no asset.
+- **`jennifer doc --json`** (`!tinygo`, like `lint`): every builtin's
+  signatures and summary, the registered constants and structs with their
+  types (`object` for an opaque type), the deprecated and removed names with
+  replacement and release. Layout version `format: 1`.
+- **Summaries in `libsig`:** `name(T...) R -- summary` on the signature
+  line. `TestLibsigCoversInstalledBuiltins` refuses a builtin without one,
+  and one that is not one ASCII sentence of at most 160 bytes.
+- **`scripts/gen-symbols.j`** writes `symbols.json` (`make symbols`, default
+  `docs/api/symbols.json`): format and interpreter version, one source per
+  library and module (removed modules with status `removed`), one symbol per
+  function, constant, struct, enum and type with source (`lib:strings`,
+  `module:csv`), kind, signature, summary, doc text, status, replacement,
+  release, `@since`, prose page, a module function's parameters, result,
+  errors and examples, a struct's fields, and deprecated or removed call
+  shapes and fields. It checks that `jennifer doc` is the running
+  interpreter's version.
+- **`gen-module-docs.j`** renders `docs/api/` from `symbols.json`; the output
+  is byte-identical to the docblock-based generator it replaces.
+- **Provided per tag:** `release.yml` writes the index on every build row
+  (a host build of the stamped version), packs it into the tarballs, the
+  `.deb`, the Arch packages, the images, Homebrew and the Windows installer
+  beside `JENNIFER.md` (`/usr/share/doc/jennifer/symbols.json`), and attaches
+  `jennifer-<tag>-symbols.json` and its `.sha256` to the release. `docs.yml`
+  publishes it as `api/symbols.json` with the book and keeps the index of
+  `main` as the artifact `jennifer-main-symbols` on every push.
+- **The site** (`scripts/gen-api-site.j`, for `api.jennifer-lang.dev`): a
+  static site from the indexes of several versions (`main=FILE` labels a
+  development build). Search in the browser on the bare or qualified name
+  and any part of it (`trim`, `strings.tr`), exact matches first, filtered by
+  version, kind and source; one page per library and module, an anchor per
+  symbol, signature, docblock text, "new in", deprecated and removed with the
+  replacement, and the prose link. It refuses another format, a non-SemVer
+  version, a version given twice and a non-empty output directory. Versions
+  from 0.30.0 on; earlier tags have no asset. Not deployed yet.
 - **Later:** third-party decks (`@deckyard`, `@skiffyard`) through the same
   format, generated by their docs tooling or the registry at publish; a
   `source` of `@scope/deck@version` keeps them apart.
-- **Tests:** the index covers every installed builtin and every exported
-  module symbol; the format version is checked by the site builder; a
-  builtin without a summary fails `TestLibsigCoversInstalledBuiltins`.
+- **Tests:** the dump covers every installed builtin, constant and struct;
+  the index covers every installed builtin and every exported module symbol
+  (found with the Go parser, independently of docblock); the site builder
+  refuses an index of another format; a builtin without a summary fails
+  `TestLibsigCoversInstalledBuiltins`.
 
 **Requires:** none.
 
 #### M31.22 - `jennifer lsp`: a language server
 
-**Planned.** Editors get highlighting only (`editors/`: Vim, TextMate and
-VS Code, Sublime, Pygments, Chroma, highlight.js). `jennifer lsp` speaks the
-Language Server Protocol (JSON-RPC over stdio) from the default binary
-(`!tinygo`), as M31.13's `debug --dap` does: no separate install, no version
-skew, and no `pkg/` restructure, since it lives beside the parser and lint.
+**Done.** `jennifer lsp` speaks the Language Server Protocol (JSON-RPC 2.0
+with `Content-Length` framing over stdio) from the default binary
+(`!tinygo`; the TinyGo builds print a pointer to it), so the server matches
+the parser, lint and fmt it ships with. Reference:
+[technical/cli_lsp.md](technical/cli_lsp.md).
 
 | Feature | Built on |
 |---|---|
-| Diagnostics | parse errors and `lint` (on change; `.jennifer-lint` honoured) |
-| Formatting | `jennifer fmt` |
-| Document symbols, semantic tokens | the parser, the lexer |
-| Hover, signature help | `libsig`, docblocks, `symbols.json` (M31.21) |
-| Completion | library members from `libsig`, module exports, locals and struct fields from lint's scope walk and static typer |
-| Go to definition | functions, structs, enums and constants across `include` and `import` (sysmoddir, `-I`, vendor) |
-| References, rename | exact node ranges |
-| Code actions | L301 replacements through `jennifer fix` (M31.12) |
+| Diagnostics | every lex and parse error (M31.30's recovery), else lint's findings, through `lintText`, which `jennifer lint` now shares; `.jennifer-lint` honoured; a source error in an included file shown on its `include` |
+| Formatting | `jennifer fmt`'s `formatTokens` and token self-check, one minimal edit |
+| Document symbols, semantic tokens | the recovering parse; the lexer, interpolation slots classified inside strings |
+| Hover, signature help | `libsig` shapes, docblocks, declarations; a builtin's summary from `librarySummary`, empty until M31.21's summaries are wired in |
+| Completion | variables in scope, library members (`libsig`, constants, structs), module exports, enum variants, struct fields of a typed expression, libraries after `use` |
+| Go to definition | functions, structs, enums, constants, variables, parameters, fields and variants across `include` and `import` (sysmoddir, `-I`, `vendor/`); an import or include path opens its file |
+| References, rename | lint's binding index (`lint.BuildIndex`: every binding and reference of the scope walk), node ranges; across a unit's include files |
+| Code actions | `jennifer fix`'s rewrites: a `quickfix` per site in range, a `source.fixAll` for the file, raising the version pragma as `fix` does |
 
-- **Parser error recovery and end positions** (M31.30): every error of a
-  file being typed, with the symbols around it kept; ranges for diagnostics,
-  rename and references.
-- **Whole-file reparse** on each change; imported modules and a deck's
-  `vendor/` are cached and refreshed on save. Incremental parsing only if
-  measurement asks for it.
-- **Editors:** configuration for Neovim, Helix, Zed and Sublime in
-  `editors/`; the VS Code extension starts the server.
-- **Order:** recovery and end positions, then diagnostics, formatting,
-  symbols, hover, signature help, member completion and definition; then
-  local completion, references and rename; code actions once M31.12 lands.
-- **Tests:** a scripted client drives the server over stdio per request;
-  recovery on a corpus of truncated workspace files (every error found, the
-  symbols before and after the break kept); definitions across `import`,
-  `include` and `vendor/`.
-
-**Requires:** M31.30 (recovery, ranges); M31.21 (hover text for libraries);
-M31.12 (code actions).
+- **Hooks:** `lint.BuildIndex` / `ScopeAt` / `TypeAt` / `Fields` (the scope
+  walk's frames now record the node they cover), `parser.Inspect`,
+  `lexer.Keywords` / `IsKeyword`; `lintText` (from `lintComputeDiags`) and
+  `fixRaiseFloor` (from `fixFile`) in `cmd/jennifer`.
+- **Recovery:** a top-level declaration broken off before its end (`def
+  const X as` with the type not yet typed reads on into `func f(...)`, since
+  `as func` is a type) now resumes at the declaration keyword that starts a
+  line inside it, so the next declaration is kept.
+- **Whole-file reparse** on each change (full document sync). Imported
+  modules, a deck's `vendor/`, the files lint reads beside the source and the
+  unit that includes a file are cached and refreshed on save.
+  `modules/markdown.j` (1,865 lines, three includes): 93 ms per change for
+  reparse, lint and diagnostics on a local disk; semantic tokens 15 ms. No
+  incremental parsing.
+- **Positions:** UTF-16 by default, UTF-8 when the client offers it.
+- **Rename refuses** an exported declaration, a library or module member, an
+  enum variant, a field accessed through a value the typer cannot place, a
+  name taken in scope, and an edit into another file with unsaved changes.
+- **Editors:** VS Code (the extension starts the server through
+  `vscode-languageclient`), Neovim, Helix, Zed (an extension) and Sublime
+  Text (LSP package) in `editors/`.
+- **Tests:** a scripted client over a pipe pair with the protocol's framing,
+  per request; a recovery corpus of every bundled module cut at several
+  points and with the rest of a line deleted (every error published at its
+  position, the declarations before the break and after the declaration it
+  is in kept, an answer to every change); definitions across `import`
+  (local, system module dir, `vendor/`) and `include`; UTF-16 and UTF-8
+  positions with non-ASCII text.
+- **Deferred:** library summaries (M31.21 wiring); references and rename
+  across modules that import the file; incremental sync and parsing; a
+  tree-sitter grammar for Helix and Zed highlighting.
 
 #### M31.23 - links in PDF output
 
@@ -754,53 +843,73 @@ its replacement, and `jennifer fix` rewrites it.
 
 #### M31.28 - `return f($v)` moves `$v`
 
-**Planned.** `$v = f($v, ...)` hands `$v` to `f` without a copy (MoveArg,
-`markMoveArgs`), but `return f($v, ...)` copies it, although `$v` is dead
-once the call starts. A mutate-and-return helper that tail-calls another one
-pays O(size of the value) per call: `processEmphasis` in `markdown_inline`
-copied the scanner state on every delimiter run that way, which made M31.14's
-parser quadratic until it was rewritten as `$sc = retireFrom($sc, ...);
-return $sc;`.
+**Done.** `$v = f($v, ...)` handed `$v` to `f` without a copy (MoveArg,
+`markMoveArgs`), but `return f($v, ...)` copied it, although `$v` is dead
+once the call starts. A mutate-and-return helper that tail-called another one
+paid O(size of the value) per call: `processEmphasis` in `markdown_inline`
+copied the scanner state on every delimiter run that way until M31.14
+rewrote it as `$sc = retireFrom($sc, ...); return $sc;`.
 
-- **The move:** in `return f(..., $v, ...)`, `$v` an owned local or a
-  parameter bound by move, named once in the statement, with no `try` in the
-  method that could read it after a throw, binds `f`'s parameter by move. The
-  same rule as MoveArg, applied to the return statement.
-- **Already free:** `return $v;` of an owned local reaches the caller without
-  a copy (`ReturnsOwned`). A call inside a returned literal is out of scope.
-- **Survey:** count the `return f($v, ...)` sites over `modules/`, the decks
-  and the apps, and drop workarounds like M31.14's where they only exist for
-  this.
-- **Tests:** the parser marks the argument (and not with a `try`, a second
-  mention, or a borrowed parameter); a copy counter shows a chain of 1,000
-  tail calls over a 10,000-element list copying it once, not 1,000 times;
-  value semantics hold when `f` throws and a caller's `try` reads its own
-  copy.
+- **The move:** `markMoveReturn` applies MoveArg's rule to `return f(...)`
+  and `return lib.f(...)`: the first direct argument `$v` that is an owned
+  local or a written (copied-in) parameter, named once in the returned
+  value, outside a `try` body, binds by move. A builtin may change it in
+  place (InPlaceArg), inside a `try` too. A deferred call took its
+  arguments' values when it was scheduled, so it never sees the moved value.
+- **Not moved:** a read-only parameter or `def` (borrowed, so the caller's
+  value), a global, a for-each, catch or match binding, a second mention,
+  a call inside a returned literal.
+- **Survey:** over the workspace's `.j` files about 3,800 of 9,000
+  `return f(...)` sites now move an argument (modules 982 of 2,078). The
+  `$x = f($x); return $x;` pairs are as fast as before; the one in
+  `markdown_inline` that existed only for this is `return retireFrom(...)`
+  again.
+- **Tests:** `TestReturnMoveArgAnalysis` (each case above);
+  `TestReturnMoveChainDoesNotCopy`, 1,000 tail calls over a 10,000-element
+  list (464 MiB before, under 40 now); `TestReturnMoveValueSemantics`: the
+  caller's value, a throwing callee under the caller's `try`, a `try` around
+  the return, a deferred call, an in-place builtin.
 
 #### M31.29 - timing-dependent tests on a loaded runner
 
-**Planned.** Tests that pass locally fail on GitHub's runners: two cores,
+**Done.** Tests that passed locally failed on GitHub's runners: two cores,
 `-covermode=atomic`, and the 386 job make every step slower and the
-scheduling noisier. Two known cases: `TestSampleAttributionMatchesMeasuredShare`
-compares a sampled CPU share with a measured one within 5 points, and
-`TestReplGuardSurvivesDiscardedRunningTask` relied on a 2-second sleep
-outlasting 40 REPL evaluations. About 50 Go test files and 13 module tests
-sleep, measure elapsed time or compare durations.
+scheduling noisier. About 80 Go test files and 31 module tests slept, measured
+elapsed time or compared durations.
 
-- **Rule:** a test waits for an event, never for time. A task kept alive
-  blocks on a channel or a cancel; a "happens before" is a channel, not a
-  sleep; a deadline is a failure bound (seconds), never the thing checked.
-- **Statistical checks** (sampling shares, rate limits, backoff spacing)
-  allow a few attempts and pass when one is within bounds; a wrong result
-  fails every attempt.
-- **Duration bounds** check the lower bound exactly and the upper bound
-  loosely, scaled by `JENNIFER_TEST_SLOWDOWN` (CI sets it for the coverage
-  and 386 jobs).
-- **Sweep:** every `time.Sleep`, `time.Since` and duration comparison in
-  `*_test.go`, and every `time.sleep` in `modules/*_test.j`, rewritten to
-  the rule or noted as safe.
-- **Tests:** the suite passes ten times under `stress-ng --cpu` at twice the
-  core count with `-race`, and with `-cpu 1`.
+- **Rule** (`docs/technical/testing.md`, "Timing"): a test waits for an event,
+  never for time. A task, process or fake server kept alive blocks on a
+  channel, a pipe or a cancel released at test end; "happens before" is a
+  channel, a ready line, or a goroutine blocked in a named function
+  (`testslow.AwaitParked`, `probe.parked` for Jennifer code); a deadline is a
+  failure bound, never the thing checked.
+- **`internal/testslow`:** `Scale` stretches an upper bound by
+  `JENNIFER_TEST_SLOWDOWN` (a number >= 1; anything else fails); `Attempts`
+  runs a statistical check (sampled shares, rates, spacing) up to three times
+  and passes when one attempt is within bounds. The module tests' `timeBudget`
+  reads the same variable, which replaces `JENNIFER_TEST_TIME_SCALE`.
+- **CI:** `JENNIFER_TEST_SLOWDOWN=3` for the coverage job (test and release
+  workflows) and the 386 job, `10` for the release workflow's QEMU rows.
+- **Sweep:** 129 test files. Lower bounds stay exact and upper bounds scale;
+  fake servers that stalled for seconds now hold the connection until the test
+  ends; timeout tests also check the error kind is `"timeout"`; linearity
+  checks compare two sizes (best of several runs) instead of an absolute time;
+  sampling tests run a number of clock ticks instead of milliseconds. Sleeps
+  that only split writes or can only hide a bug, never cause a false failure,
+  are kept and noted.
+- **Verified** under 16 busy loops on 8 cores (no `stress-ng` on the build
+  host): `go test -race ./...` and `go test -cpu 1 ./...` once each, every
+  module suite once; each changed package or suite also `-race -count=3` and
+  `-cpu 1` on its own, and each module suite five times. Not the ten full runs
+  the entry asked for: a loaded `-race` run of `cmd/jennifer` alone takes
+  about an hour. That run found a data race in `TestLSPProtocolErrors` (the
+  serve goroutine read a pipe variable the test reassigned; fixed), and the
+  shipped module tests' wall-clock checks failing under `-race`, which runs
+  the interpreter in the instrumented test binary: `TestShippedModuleOverlays`
+  now multiplies the slowdown by a `raceScale` of 10.
+- **Left:** the `regex` package's cap tests build cap-sized results and take
+  about 12 s (several minutes under `-race` and load); a run time, not a timing
+  check, and CI does not run it under `-race`.
 
 #### M31.30 - parser foundation: end positions and error recovery
 
@@ -821,7 +930,8 @@ where a token starts, and the parser stops at the first error.
   closing the block, counting braces only (a `)` never closes a `{`, and
   counting parentheses made an unclosed `(` swallow the statements after
   it); at the top level to the next declaration (`func`, `def`, `use`,
-  `import`, `include`, `export`). The
+  `import`, `include`, `export`), or back to one that starts a line inside
+  the failed declaration (M31.22). The
   half-parsed statement is dropped; everything before and after is kept. At
   most 100 errors, then one "too many errors". A lexer error skips to the end
   of its line and lexing continues.
@@ -838,50 +948,61 @@ where a token starts, and the parser stops at the first error.
 
 #### M31.31 - a re-entering `spawn` keeps parameter borrow elsewhere
 
-**Planned.** One `spawn` body that can run arbitrary code (a func-value
-call, a callback builtin, `meta.callMain`) sets `spawnReentry` on the host
-for the whole run (`internal/interpreter/globalsafe.go`), and from then on
-no method's read-only parameters are borrowed while the entry program holds
-mutable globals (`interpreter.go`, the `GlobalSafe` check). The spawn need
-not run: grimoire imports a `pluginkit.work` it never calls, and
-`markdown.parse` of a 250 KB chapter with footnotes copies its `Notes` state
-25,601 times (3.0 GiB). The same build without that import takes 2.8 s
-instead of 12.5 s, and a 1 MB chapter 16.8 s instead of 108 s.
+**Done.** One `spawn` body that can run arbitrary code (a func-value call, a
+callback builtin, `meta.callMain`) set `spawnReentry` on the host for the
+whole run (`internal/interpreter/globalsafe.go`), and from then on no
+method's read-only parameters were borrowed while the entry program held
+mutable globals. The spawn need not run: grimoire imports a `pluginkit.work`
+it never calls, and `markdown.parse` of a 250 KB chapter with footnotes
+copied its `Notes` state 25,601 times (3.0 GiB).
 
-- **Scope:** mark only what the re-entering spawn can reach: the globals
-  its body and the code it can call may write, so a method that reads none
-  of them keeps its borrow. A program whose spawns all stay within
-  `GlobalSafe` code is unaffected.
-- **Fallback:** where the reachable set is unknown (a func value from
-  outside the analysed unit), keep today's program-wide flag.
-- **Tests:** a program with an unused re-entering spawn borrows
-  `markdown.parse`'s parameters (copy counter unchanged against the same
-  program without it); a spawn that writes a global through a callback
-  still copies an argument aliasing it.
-
-**Requires:** none.
+- **Scope:** a module holds no mutable global, so a value its code holds
+  aliases a host global only if it crossed the boundary by borrow or came
+  back from a re-entering call. While the hazard holds (`reentryHazard`: a
+  re-entering spawn and a mutable host global), `boundaryBorrowCtx` copies
+  the arguments of a call into a module from another interpreter, and
+  `mayCarryHostValue` copies a module call's argument built from anything
+  but variables, literals and calls that cannot re-enter (a func-value call,
+  a callback builtin, a `task` or `channel` result). Calls inside a module
+  borrow as without the spawn. A host with no mutable global holds no
+  hazard.
+- **Unchanged:** the entry program's own methods keep the program-wide flag.
+  Since `0cad2d52` a task spawned in a module may only read the live host
+  globals (a write throws) and a host-spawned task works on its snapshot, so
+  no task can write a global a borrow aliases; the flag stays as a margin
+  rather than being removed with that argument.
+- **Measured:** 150 KB of Markdown with 1,600 footnotes, importing a module
+  with an unused re-entering spawn: 14.9 s before, 2.4 s now (2.6 s
+  without the import).
+- **Tests:** `TestUnusedReentrySpawnKeepsModuleBorrow` (400 read-only calls
+  over a 20,000-element list allocate 375 MiB before, the same as without the
+  import now); `TestReentryHazardScope` (the hazard, borrow inside the
+  module, a copy at the boundary and of a func-value result, no hazard
+  without a mutable host global).
 
 #### M31.32 - the Markdown reader keeps tabs in code and raw HTML
 
-**Planned.** `markdown.parse` turns a tab into spaces wherever it stands in
-a line's indentation, also where CommonMark keeps it literally: a tab is
-expanded only as far as it marks block structure (a list item's or quote's
-indent, the four columns of an indented code block).
+**Done.** `markdown.parse` turned a tab into spaces wherever it stood in
+a line's indentation, also where CommonMark keeps it literally. A code,
+`$$` or HTML line now takes its text from the source line at the column block
+structure consumed (`rawFrom`): a tab past it stays, a tab it splits leaves
+its remaining columns as spaces.
 
-| Input | Today | CommonMark |
+| Input | Before | Now (CommonMark) |
 |---|---|---|
 | fenced code line `\tx` | `    x` | `\tx` |
 | indented code line `    \tx` | `    x` | `\tx` |
 | HTML block line `\tx` | `    x` | `\tx` |
-| `> \tx` or a list item's `  \tx` inside a fence | `  x` | `  x` (a tab partly consumed by the indent; already right) |
+| a list item's `  \tx` inside a fence, or `> \tx` | `  x` | `\tx` |
+| `>\tx` inside a fence (the quote takes one column of the tab) | `  x` | `  x` |
 
-- Keep the tabs after the indent that block structure consumes; a tab
-  split by that indent still becomes the remaining spaces.
-- `markdown.write` (M31.5) then drops its two refusals of a tab indenting a
-  code or HTML line (`mwLeadTab`), and such text round-trips. MyST reads
-  through the same code.
-- **Tests:** the CommonMark spec's tab examples (1-11) pass; the four
-  cases above; `parse(write(t))` of code and HTML blocks with leading tabs.
+- A list marker inside a quote counted its tab stops from the quote's
+  content, not the line's start: `> -\t\tfoo` gave code `  foo`, now `foo`.
+- `markdown.write` dropped its refusals of a tab indenting a code, TeX or HTML
+  line (`mwLeadTab`); such text round-trips, in MyST too (except in a
+  `{code-block}` directive, which refuses leading white space of any kind).
+- **Tests:** the spec's tab examples (1-11), `testTabsStayInCodeAndHtml`, and
+  `testWriteRoundTripsLeadingTabs` in `markdown_test.j` and `myst_test.j`.
 
 **Requires:** M31.5.
 
@@ -890,8 +1011,9 @@ indent, the four columns of an indented code block).
 Performance groundwork and the function model: map keys that allocate
 nothing, an engine-neutral runtime (types and function values without the
 AST), closures designed on that function reference, the HTTP serve loop in
-Go, and single-file executables on a runtime-only build (`jennifer-rt`),
-optionally compressed with UPX. M32.2 moved to 0.29.0 as M30.48.
+Go, single-file executables on a runtime-only build (`jennifer-rt`),
+optionally compressed with UPX, and the document speed-ups M31.10 measured
+(M32.8 to M32.10). M32.2 moved to 0.29.0 as M30.48.
 
 #### M32.1 - allocation-free map keys
 
@@ -1030,6 +1152,75 @@ runs its payload, `os.ARGS` arrive unchanged, and the sizes and start-up times
 above are re-measured per release (a regression note, not a gate).
 
 **Requires:** M32.6.
+
+#### M32.8 - PDF text measurement without the repeated work
+
+**Planned.** From M31.10's profile of `grimoire pdf` on the Jennifer manual
+(35 s): text measurement is 19% of the build, and most of it repeats work.
+
+| Cost | Share | Change |
+|---|---|---|
+| `isStandardFont`: up to 14 string comparisons, on every `measureEm` and at 8 other call sites | 6.3% self | a lookup in a constant set of the 14 names |
+| `afmSum`: compares the font name again, then sums one table entry per byte in a `.j` loop | 8.3% self | pick the width table once per font; cache a word's width per font (body text repeats its words) in the layout's measuring state |
+| `winAnsi`: encodes the string on every measurement | 2.5% self | encode once per word, together with its cached width |
+
+- Nothing visible changes: the same widths, line breaks and bytes. The
+  manual's PDF and `doctree_pdf_test.j`'s goldens are the oracle.
+- The cache is bounded (a "limit" kind stays impossible to reach through
+  it): per layout run, dropped when the run ends.
+- **Measure:** `grimoire pdf` on the manual before and after, and
+  `apps/grimoire/scripts/bench-md.j`'s PDF phases. Expected: 10 to 15% off
+  the build.
+
+#### M32.9 - `markdown.write` no slower than `markdown.parse`
+
+**Planned.** M31.10 measured `markdown.write` at 185 µs per node with
+`onLoss: "drop"`, against 77 µs for `markdown.parse` of the same text;
+`rst.write` takes 153. On one chapter (`docs/modules/doctree.md`):
+
+| Cost | Share of `write` | Change |
+|---|---|---|
+| `doctree.fitTo` (`reducedAt`, `fieldSet`): fitting the tree to the writer's caps | 38% | first a cheap pass over the kinds and fields the tree uses; fit only when it holds something the writer lacks |
+| `mwText`: escapes text one character at a time, with a `match` per character | 32% | find the characters that may need a backslash with one regex pass and copy the runs between them whole; the context rules (`_` between alphanumerics, `=` pairs, a final `!`) apply only at those characters |
+| `normalize` inside the write | 9% | once per write, not per subtree |
+
+- With the default `onLoss: "refuse"`, `write` also reads its output back
+  (`mwReread`) and compares: a full `parse` more. That check stays; it gets
+  cheaper with `parse` itself.
+- MyST shares the writer; `rst.write` gets the same three changes where its
+  code has the same shape.
+- **Tests:** output byte-identical to today's over `TW_SAMPLES`, both writers'
+  round-trip suites and the Jennifer book; a linear-time test (a paragraph of
+  64 KiB with every escapable character) as for M31.14.
+- **Measure:** the M31.10 phase benchmark: `write` at or under `parse`'s time
+  per node.
+
+#### M32.10 - `doctree.transform` for the kinds a caller names
+
+**Planned.** `transform` rebuilds every node and calls the function on each:
+27 µs per node on the Jennifer book (M31.10), 18 times a plain walk, of
+which the call of an identity function is 30%. Most callers change one or two
+kinds (demote headings, rewrite links, mark images decorative).
+
+- **API:** `transformKinds(tree, fn, kinds as list of string)` calls `fn`
+  only on nodes of those kinds. A subtree without one of them is kept as it
+  is, not rebuilt: an index of the kinds below each node is not needed, as
+  the walk returns the original child when nothing under it changed. An
+  unknown kind name throws `"value"`; an empty list throws too (nothing to
+  do is a caller's mistake).
+- `transform` itself is unchanged; whether it becomes a thin call of the new
+  walk with every kind is decided by the measurements.
+- **Tests:** the same result as `transform` with a function that returns
+  other kinds unchanged, over the reader corpora; the order `fn` sees nodes
+  in (post-order) is kept; a function returning another kind is not called
+  again on its result.
+- **Measure:** demoting headings on the Jennifer book, `transform` against
+  `transformKinds`: expected well under the 3.9 s of an identity
+  `transform`.
+
+A `transform` walked in Go (a builtin rebuilding any recursive struct) was
+considered in M31.10 and left out: the callback still runs in `.j`, so it
+would gain about three times, not the thirty a Go JSON codec would.
 
 ---
 

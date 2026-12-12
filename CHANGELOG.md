@@ -63,6 +63,12 @@ Milestone M31.
 
 ### Added
 
+- `jennifer lsp`: a language server (LSP over stdio) in the default binary:
+  diagnostics from the recovering parser and `lint`, formatting, symbols,
+  semantic tokens, hover, signature help, completion, go to definition across
+  `include` / `import` / `vendor/`, references, rename, and `jennifer fix`
+  code actions; UTF-16 or UTF-8 positions. Setup for VS Code, Neovim, Helix,
+  Zed and Sublime Text in `editors/` (M31.22).
 - `s3.listObjectsWith(client, bucket, s3.ListOptions{prefix, delimiter,
   continuationToken})` lists the keys under a prefix, grouped at a delimiter,
   and `s3.commonPrefixes(xml)` reads the groups, so a folder listing no longer
@@ -165,6 +171,21 @@ Milestone M31.
   (`"duplicate"`) and ids that are not URL fragments (`"fragment"`);
   `doctree.externalLinks(tree)` lists the URLs that leave the document,
   with positions, fetching nothing (M31.26).
+- `jennifer debug --dap` serves the Debug Adapter Protocol on stdio, so VS
+  Code, Zed, Helix and Neovim debug Jennifer with breakpoints (conditions,
+  hit counts, logpoints), function and exception breakpoints (uncaught, all,
+  by error kind), stepping, threads per task, expandable variables and
+  `evaluate`; system modules open read-only through source references.
+  `editors/` has the VS Code debugger contribution, a Zed extension and the
+  Helix configuration. Default binary only (M31.13).
+- The symbol index: `symbols.json` lists every builtin, constant, struct
+  and type of the libraries and every exported symbol of the bundled modules
+  with its signature, one-line summary, doc text, status (deprecated,
+  removed, with the replacement and release) and prose page. The packages
+  install it as `/usr/share/doc/jennifer/symbols.json`, each release attaches
+  it as `jennifer-<tag>-symbols.json`, and `jennifer doc --json` dumps the
+  library side. `scripts/gen-api-site.j` builds a browser-searchable API site
+  from the indexes of several versions (M31.21).
 
 ### Changed
 
@@ -184,6 +205,18 @@ Milestone M31.
   `endLine` and `endCol`. The
   lexer sizes its token list up front: parsing the bundled modules
   allocates about 40% less memory (M31.30).
+- Tests wait for events instead of sleeping, and stretch their upper time
+  bounds by `JENNIFER_TEST_SLOWDOWN` (a number >= 1), which replaces
+  `JENNIFER_TEST_TIME_SCALE` for the module tests: set it when running the test
+  suites on a slow or emulated machine (M31.29).
+- `return f(..., $v, ...)` passes an owned local `$v` to `f` by move, as
+  `$v = f(..., $v, ...)` does, outside a `try`: a chain of mutate-and-return
+  tail calls copies the value once, not once per call (M31.28).
+- A spawn that can re-enter the host (a func-value call, a callback builtin,
+  `meta.callMain`) no longer turns off read-only-parameter borrowing inside
+  modules, only in the entry program and at calls into a module from it. An
+  importer of such a module that never runs it parsed a 150 KB Markdown
+  chapter with footnotes in 14.9 s, now 2.4 s (M31.31).
 
 ### Fixed
 
@@ -208,3 +241,8 @@ Milestone M31.
   the whole inline scanner state, and each unmatched emphasis delimiter grew
   the paragraph's text with `+`. 64 KiB of prose with a link per line took
   7.6 s, now 0.8 s; 256 KiB took 125 s, now 3.8 s (M31.14).
+- `markdown.parse` (and `myst.parse`) keeps a tab in a code block, a `$$`
+  block or raw HTML where CommonMark does: only the columns block structure
+  consumes become spaces, so a fenced line `\tx` stays `\tx`, not `    x`. A
+  tab after a list marker inside a quote counts its stop from the line's start.
+  `markdown.write` and `myst.write` no longer refuse such lines (M31.32).
