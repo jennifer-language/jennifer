@@ -855,6 +855,21 @@ func testLinkAnnotationRenders() {
     testing.assertTrue(pdfContains($out, "/Rect [72 696 112 710]"));
 }
 
+# The name tree's keys sort as the bytes of the names: a name before every
+# name it is a prefix of ("fn-1" before "fn-10"), as ISO 32000 requires.
+func testDestTreeSortsByBytes() {
+    def ds as list of NamedDest init [
+        NamedDest{name: "fn-10", page: 0, y: 1},
+        NamedDest{name: "fn-1", page: 0, y: 2},
+        NamedDest{name: "b", page: 0, y: 3},
+        NamedDest{name: "fn-2", page: 0, y: 4}
+    ];
+    testing.assertEqual(
+        destTree($ds, [5]),
+        "<< /Names [<62> [5 0 R /XYZ null 3 null] <666e2d31> [5 0 R /XYZ null 2 null] " +
+            "<666e2d3130> [5 0 R /XYZ null 1 null] <666e2d32> [5 0 R /XYZ null 4 null]] >>");
+}
+
 func testNoAnnotsWithoutLinks() {
     def out as bytes init render(addPage(
         document(),

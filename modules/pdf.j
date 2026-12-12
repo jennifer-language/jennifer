@@ -2772,9 +2772,15 @@ func annotAction(a as LinkAnnot) {
 
 # destHex is a destination name as a PDF hex string of its UTF-8 bytes, the
 # form a name tree key and a GoTo action's /D take whatever the name holds.
-# Hex digits sort as the bytes they stand for, so the name tree sorts these.
 func destHex(name as string) {
-    return "<" + encoding.toText("hex", encoding.encode("utf-8", $name)) + ">";
+    return "<" + destKey($name) + ">";
+}
+
+# destKey is a destination name's UTF-8 bytes in lowercase hex, without the
+# delimiters: these digits sort as the bytes they stand for (a prefix first),
+# which the name tree's keys must.
+func destKey(name as string) {
+    return encoding.toText("hex", encoding.encode("utf-8", $name));
 }
 
 # checkDests vets the named destinations and the links to them, since a
@@ -2818,11 +2824,11 @@ func checkDests(doc as Document) {
 func destTree(dests as list of NamedDest, pageNum as list of int) {
     def byKey as map of string to string init {};
     for (def d in $dests) {
-        $byKey[destHex($d.name)] = "[{$pageNum[$d.page]} 0 R /XYZ null {$d.y} null]";
+        $byKey[destKey($d.name)] = "[{$pageNum[$d.page]} 0 R /XYZ null {$d.y} null]";
     }
     def parts as list of string init [];
     for (def k in lists.sort(maps.keys($byKey))) {
-        $parts[] = $k + " " + $byKey[$k];
+        $parts[] = "<" + $k + "> " + $byKey[$k];
     }
     return "<< /Names [" + strings.join($parts, " ") + "] >>";
 }
