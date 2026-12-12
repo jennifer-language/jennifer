@@ -286,3 +286,64 @@ func spawnLater(d as D) {
 		}
 	})
 }
+
+// returnMoveArgs lists the MoveArg of every `return call(...)` in a method
+// body, in source order, through nested blocks.
+func returnMoveArgs(m *MethodDef) []int {
+	var out []int
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		if r, ok := s.(*ReturnStmt); ok {
+			switch c := r.Value.(type) {
+			case *CallExpr:
+				out = append(out, c.MoveArg)
+			case *QualifiedCallExpr:
+				out = append(out, c.MoveArg)
+			}
+		}
+	})
+	return out
+}
+
+// `return f(..., $v, ...)` takes `$v` by move like `$v = f(..., $v, ...)`
+// (M31.28).
+func TestReturnMoveArgAnalysis(t *testing.T) {
+	src := `
+def g as list of int init [];
+func f(a as list of int, b as int) { $a[0] = $b; return $a; }
+func h(a as int, b as list of int) { $b[0] = $a; return $b; }
+func run(p as list of int, r as list of int, k as int) {
+    $p[0] = 1;
+    def x as list of int init [1];
+    def y as list of int init $r;
+    if ($k == 0) { return f($x, 1); }
+    if ($k == 1) { return f($x, len($x)); }
+    if ($k == 2) { return f($p, 2); }
+    if ($k == 3) { return f($r, 3); }
+    if ($k == 4) { return f($y, 4); }
+    if ($k == 5) { return f($g, 5); }
+    if ($k == 6) { return h(6, $x); }
+    try {
+        return f($x, 7);
+    } catch (e) {
+        return f($x, 8);
+    }
+    for (def it in [[1]]) {
+        return f($it, 9);
+    }
+    return m.put($x, 10);
+}`
+	prog, err := Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Resolve(prog); err != nil {
+		t.Fatal(err)
+	}
+	got := fmt.Sprint(returnMoveArgs(methodNamed(prog, "run")))
+	// moved; named twice; written parameter (copied in); read-only parameter
+	// (borrowed); read-only def of a parameter (borrowed); global; second
+	// argument; in try; in catch; for-each iterator; module call.
+	if want := "[1 0 1 0 0 0 2 0 1 0 1]"; got != want {
+		t.Errorf("MoveArg = %s, want %s", got, want)
+	}
+}

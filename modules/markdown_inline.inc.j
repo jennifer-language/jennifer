@@ -542,11 +542,7 @@ func processEmphasis(sc as IS, bottom as int) { # lint-disable: L205
             $cur = $sc.at;
         }
     }
-    # Assigned, not returned directly: `$sc = f($sc)` moves the scanner state
-    # into the call, while `return f($sc)` copied all of it, once per closed
-    # link, which made a paragraph with many links quadratic.
-    $sc = retireFrom($sc, $bottom);
-    return $sc;
+    return retireFrom($sc, $bottom);
 }
 
 # --- the scan -----------------------------------------------------------

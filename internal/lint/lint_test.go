@@ -851,8 +851,8 @@ func withTimeout(c as Client, ms as int) { def out as Client init $c; $out.timeo
 
 // TestAccumulatorParamCallSites covers L205's call-site exemption, which reads
 // the resolver's MoveArg / ReturnsOwned: a function whose every call is the
-// in-place `$v = f(..., $v, ...)` form (or passes a constant literal) is not
-// reported; any other call keeps the finding.
+// in-place `$v = f(..., $v, ...)` or `return f(..., $v, ...)` form (or passes
+// a constant literal) is not reported; any other call keeps the finding.
 func TestAccumulatorParamCallSites(t *testing.T) {
 	cfg := lint.DefaultConfig()
 	const flatten = `def enum Item { Num { v as int }, Nest { items as list of Item } };
@@ -881,6 +881,17 @@ def r as list of int init run(3);`, 0},
 		{"a struct literal of constants", `def struct Acc { xs as list of int };
 func grow(a as Acc, x as int) { $a.xs[] = $x; return $a; }
 def r as Acc init grow(Acc{ xs: [1, 2] }, 3);`, 0},
+		{"a tail call moves the accumulator (M31.28)", add + `func run(n as int) {
+    def acc as list of int init [1];
+    $acc[] = $n;
+    return add($acc, $n);
+}
+def r as list of int init run(3);`, 0},
+		{"a tail call in a try", add + `func run(n as int) {
+    def acc as list of int init [1];
+    $acc[] = $n;
+    try { return add($acc, $n); } catch (e) { return []; }
+}`, 1},
 		{"never called: callers unseen", add, 1},
 		{"top-level loop threads a global", add + `def acc as list of int init [];
 for (def i in 0..3) { $acc = add($acc, $i); }`, 1},

@@ -1032,10 +1032,11 @@ type CallExpr struct {
 	// lookup per call.
 	Method *MethodDef
 	// MoveArg is 1 + the index of an argument the call may take by move, 0 for
-	// none: set by Resolve (markOwnership) on `$v = f(..., $v, ...)` where `$v`
-	// is an owned method local named once in the call, outside any `try` in the
-	// method. The old value is dead on every path out of the statement - replaced
-	// on success, its frame unwound on an error - so the parameter binds it
+	// none: set by Resolve (markOwnership) on `$v = f(..., $v, ...)` and on
+	// `return f(..., $v, ...)` (M31.28) where `$v` is an owned method local named
+	// once in the call, outside any `try` in the method. The old value is dead on
+	// every path out of the statement - replaced on success or returned past,
+	// its frame unwound on an error - so the parameter binds it
 	// without the value-semantics copy, and a callee that mutates and returns its
 	// parameter does so in place.
 	MoveArg int
@@ -1143,7 +1144,7 @@ type QualifiedCallExpr struct {
 	// binding site stores it without a copy (M30.6).
 	OwnedResult bool
 	// InPlaceArg is 1 + the index of the argument `$v` in `$v = lib.f(...,
-	// $v, ...)` that a builtin may change in place instead of copying (M30.29),
+	// $v, ...)` or `return lib.f(..., $v, ...)` that a builtin may change in place instead of copying (M30.29),
 	// 0 for none: `$v` is named once in the right-hand side, as that direct
 	// argument, and is an owned local of a method or an owned top-level
 	// variable (InPlaceGlobal). Set by Resolve (markOwnership).

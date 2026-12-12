@@ -741,8 +741,8 @@ func checkAccumulatorParam(c *checkCtx) {
 					continue
 				}
 				c.report("L205", m, fmt.Sprintf(
-					"function `%s` takes %s parameter `%s`, mutates it, and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
-					m.Name, p.Type, p.Name, m.Name))
+					"function `%s` takes %s parameter `%s`, mutates it, and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+					m.Name, p.Type, p.Name, m.Name, m.Name))
 				continue
 			}
 			// The copy-to-local shape: `def x init $p`, grow x with `[] =`, return
@@ -756,8 +756,8 @@ func checkAccumulatorParam(c *checkCtx) {
 						// so the shape costs what mutating the parameter does.
 						if !inPlaceAccumCalls(c, m, pi) {
 							c.report("L205", m, fmt.Sprintf(
-								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
-								m.Name, p.Type, p.Name, ls.local, m.Name))
+								"function `%s` takes %s parameter `%s`, mutates it (as local `%s`), and returns it - a copy-in / copy-out accumulator, O(n^2) in a loop unless every call is `$v = %s($v, ...)` or `return %s($v, ...)` on a local inside a method (outside a `try`), which updates in place; otherwise keep the accumulator in the caller",
+								m.Name, p.Type, p.Name, ls.local, m.Name, m.Name))
 						}
 						break
 					}
@@ -812,8 +812,8 @@ func (c *checkCtx) accumUses() *accumUses {
 // it runs. It follows the interpreter's own elision (parser/ownership.go)
 // rather than a second notion of it: m must return an owned value
 // (ReturnsOwned, so the caller stores the result without a copy), and each call
-// must either pass argument pi by move (MoveArg: `$v = m(..., $v, ...)` on an
-// owned method local, outside a `try`), or pass a literal built from constants
+// must either pass argument pi by move (MoveArg: `$v = m(..., $v, ...)` or
+// `return m(..., $v, ...)` on an owned method local, outside a `try`), or pass a literal built from constants
 // only (`[]`, `{}`, `Acc{n: 0}`), whose copy is a fixed cost and whose result
 // is not threaded back into it. A function that is exported, or used as a func
 // value, has calls this file cannot see, so it keeps the finding; so does any

@@ -232,15 +232,18 @@ func isOwnedRoot(e Expr, owned map[string]bool) bool {
 	return false
 }
 
-// markMoveArgs sets MoveArg on each `$v = f(..., $v, ...)` in stmts whose `$v`
-// is an owned local, named exactly once in the right-hand side, as a direct
-// argument. inTry is true inside a `try` body, where the elision is not made: a
-// catch could read `$v` after the callee mutated the moved value.
+// markMoveArgs sets MoveArg on each `$v = f(..., $v, ...)` and each
+// `return f(..., $v, ...)` in stmts whose `$v` is an owned local, named exactly
+// once in the right-hand side (the returned value), as a direct argument. inTry
+// is true inside a `try` body, where the elision is not made: a catch could read
+// `$v` after the callee mutated the moved value.
 func markMoveArgs(stmts []Stmt, owned map[string]bool, inTry bool) {
 	for _, s := range stmts {
 		switch st := s.(type) {
 		case *AssignStmt:
 			markMoveAssign(st, owned, inTry)
+		case *ReturnStmt:
+			markMoveReturn(st, owned, inTry)
 		case *FieldAssignStmt:
 			markFieldInPlace(st, owned, false)
 		case *IfStmt:
@@ -296,6 +299,49 @@ func markMoveAssign(st *AssignStmt, owned map[string]bool, inTry bool) {
 		c.InPlaceArg = moveArgIndex(st, c.Args, owned)
 		if !inTry {
 			c.MoveArg = c.InPlaceArg
+		}
+	}
+}
+
+// markMoveReturn is markMoveAssign for `return f(..., $v, ...)` (M31.28): once
+// the call starts, `$v` is dead - the frame exits with the call's result, or
+// with its error unless a `try` around the return catches it. A deferred call
+// took its arguments' values when it was scheduled, so it never sees the moved
+// value either. The first direct argument that qualifies is moved.
+func markMoveReturn(st *ReturnStmt, owned map[string]bool, inTry bool) {
+	var args []Expr
+	switch c := st.Value.(type) {
+	case *CallExpr:
+		c.MoveArg = 0
+		args = c.Args
+	case *QualifiedCallExpr:
+		c.MoveArg, c.InPlaceArg, c.InPlaceGlobal = 0, 0, false
+		args = c.Args
+	default:
+		return
+	}
+	idx := 0
+	for k, a := range args {
+		v, ok := a.(*VarExpr)
+		if !ok || !owned[v.Name] {
+			continue
+		}
+		if n, ok := countVarRefs(st.Value, v.Name); ok && n == 1 {
+			idx = k + 1
+			break
+		}
+	}
+	switch c := st.Value.(type) {
+	case *CallExpr:
+		if !inTry {
+			c.MoveArg = idx
+		}
+	case *QualifiedCallExpr:
+		// As in markMoveAssign: a builtin changes the argument in place only
+		// once it can no longer fail, so InPlaceArg holds inside a `try`.
+		c.InPlaceArg = idx
+		if !inTry {
+			c.MoveArg = idx
 		}
 	}
 }
