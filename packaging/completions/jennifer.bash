@@ -9,7 +9,7 @@
 #   source packaging/completions/jennifer.bash
 #
 # It completes the subcommands the binary has (jennifer-tiny: run, repl,
-# version, help; jennifer-tiny-dev: all but serve), each subcommand's flags
+# version, help; jennifer-tiny-dev: all but lsp and serve), each subcommand's flags
 # and their values (formats, lint check IDs, directories for the module
 # flags, files for --out / --commands), .j files for the source argument,
 # and any file for a program's own arguments after it.
@@ -29,8 +29,8 @@ _jennifer() {
     local subcommands
     case "${words[0]##*/}" in
     jennifer-tiny) subcommands="run repl version help" ;;
-    jennifer-tiny-dev) subcommands="run repl tokens ast fmt lint profile debug test version help" ;;
-    *) subcommands="run repl tokens ast fmt lint profile debug test serve version help" ;;
+    jennifer-tiny-dev) subcommands="run repl tokens ast fmt lint fix doc profile debug test version help" ;;
+    *) subcommands="run repl tokens ast fmt lint fix lsp doc profile debug test serve version help" ;;
     esac
 
     # Find the subcommand: the first non-flag word after the program name.
@@ -69,12 +69,21 @@ _jennifer() {
         flags="--checks= --format= --sysmoddir --vendor -I -h --help"
         valflags="--checks --format --sysmoddir --vendor -I"
         ;;
+    fix)
+        flags="--diff -d -w --write --sysmoddir --vendor -I -h --help"
+        valflags="--sysmoddir --vendor -I"
+        ;;
+    lsp)
+        flags="--stdio --sysmoddir --vendor -I -h --help"
+        valflags="--sysmoddir --vendor -I"
+        ;;
+    doc) flags="--json" ;;
     profile)
         flags="--sample --rate --allocs --format= --out --by= --top --focus --sysmoddir --vendor -I -h --help"
         valflags="--rate --out --by --format --top --focus --sysmoddir --vendor -I"
         ;;
     debug)
-        flags="--commands --sysmoddir --vendor -I -h --help"
+        flags="--dap --commands --sysmoddir --vendor -I -h --help"
         valflags="--commands --sysmoddir --vendor -I"
         ;;
     test)
@@ -180,6 +189,10 @@ _jennifer() {
         ;;
     serve)
         (( nfiles == 0 )) && _jennifer_files "$cur"
+        ;;
+    fix)
+        # A path is a .j or .md file or a directory.
+        _jennifer_any_files "$cur"
         ;;
     esac
 }

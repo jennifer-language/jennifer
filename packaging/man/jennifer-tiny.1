@@ -65,7 +65,7 @@ nor
 .BR JENNIFER_HOSTS ,
 and it does not set a memory limit),
 and omits the development subcommands
-.RB ( tokens ", " ast ", " fmt ", " lint ", " profile ", " debug ", " test )
+.RB ( tokens ", " ast ", " fmt ", " lint ", " fix ", " doc ", " lsp ", " profile ", " debug ", " test )
 and
 .BR serve ,
 which live only in the default
@@ -89,7 +89,7 @@ built with the
 .B tinygo_devtools
 tag, for CI: the same constrained runtime (stack, caps, stubbed libraries)
 plus
-.BR tokens ", " ast ", " fmt ", " lint ", " profile ", " debug " and " test ,
+.BR tokens ", " ast ", " fmt ", " lint ", " fix ", " doc ", " profile ", " debug " and " test ,
 with the flags documented in
 .BR jennifer (1).
 Deck CI runs
@@ -99,9 +99,13 @@ on a deck's test overlays. It refuses
 (no process spawning) and
 .B profile \-\-sample
 (the cooperative scheduler runs the sampling clock only while the program
-blocks), and
+blocks);
 .B serve
-stays stubbed (no network stack). The container images and the AUR
+stays stubbed (no network stack), and
+.B lsp
+and
+.B debug \-\-dap
+point at the default binary. The container images and the AUR
 .B jennifer\-git
 package carry it; the release archives and the other packages do not.
 .SH "SEE ALSO"

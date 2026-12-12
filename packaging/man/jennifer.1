@@ -18,7 +18,8 @@ external-program execution
 .RB ( os.run ", " os.spawn ),
 TCP/UDP sockets, DNS lookups, and the rest of the standard library,
 and it bundles the development toolchain: REPL, formatter, linter,
-profiler, debugger, test runner, and token / AST inspection.
+fixer, language server, profiler, debugger, test runner, symbol dump,
+and token / AST inspection.
 .PP
 The smaller, embeddable variant is shipped alongside as
 .BR jennifer-tiny (1);
@@ -178,6 +179,71 @@ file at the tree root sets per-project defaults. Suppress in source with
 Exit status is 0 when clean, 1 when there are findings at or above
 warning severity, 2 on an invocation failure.
 .TP
+.BR fix " " [\fIflags\fR] " " \fIpath\fR...
+Rewrite uses of deprecated or removed APIs into their replacements.
+A directory stands for its
+.B .j
+and
+.B .md
+files (outside
+.I vendor/
+and hidden directories); Markdown
+.B jennifer
+blocks and docblock
+.B @example
+sections are reviewed on standard error, never written.
+.B jennifer fix \-\-help
+lists the rules.
+.RS
+.TP
+.BR \-\-diff ", " \-d
+Print a unified diff of the rewrites on standard output (the default).
+.TP
+.BR \-w ", " \-\-write
+Write each rewritten file, then format it.
+.TP
+.BI \-\-sysmoddir " DIR" "\fR, \fP\-I" " DIR" "\fR, \fP\-\-vendor" " DIR"
+Module resolution, as for
+.BR run .
+.TP
+.BR \-h ", " \-\-help
+Print the usage and the rule table.
+.RE
+.IP
+Exit status is 0 when there is nothing to do, 1 when a rewrite or a
+listed site is pending, 2 on a failure.
+.TP
+.BR lsp " " [\fIflags\fR]
+Language server: the Language Server Protocol on standard input and
+output, started by an editor. Diagnostics (lint), formatting, hover,
+completion, navigation, rename and
+.B fix
+code actions.
+.RS
+.TP
+.B \-\-stdio
+Accepted and ignored (stdio is the only transport).
+.TP
+.BI \-\-sysmoddir " DIR" "\fR, \fP\-I" " DIR" "\fR, \fP\-\-vendor" " DIR"
+Module resolution, as for
+.BR run .
+.TP
+.BR \-h ", " \-\-help
+Print the usage.
+.RE
+.IP
+Exit status is 0 after the client's
+.B shutdown
+and
+.BR exit ,
+1 otherwise.
+.TP
+.B doc \-\-json
+Write the libraries' symbols as one JSON object to standard output:
+every builtin with its signatures and summary, the constants and structs
+with their types, the deprecated and removed names. Any other argument
+is a usage error (exit 2).
+.TP
 .BR profile " " [\fIflags\fR] " " \fIfile.j\fR " " [\fIargs\fR...]
 Run the program with the evaluator instrumented and write a profile
 to standard output; the program's own output is redirected to
@@ -248,6 +314,8 @@ writes the profile so far to
 while the program keeps running.
 .TP
 .BR debug " " [\fIflags\fR] " " \fIfile.j\fR " " [\fIargs\fR...]
+.TQ
+.B debug \-\-dap
 Run the program under the debugger: breakpoints by line or function,
 .BR step ", " next ", " finish ,
 print an expression, the locals, the stack and the tasks, stop on a
@@ -262,6 +330,10 @@ Standard input
 .RB ( \- )
 is refused as the program.
 .RS
+.TP
+.B \-\-dap
+Serve the Debug Adapter Protocol on standard input and output for an
+editor instead; the launch request names the program.
 .TP
 .BI \-\-commands " FILE"
 Read the commands from
