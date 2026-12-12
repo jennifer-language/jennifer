@@ -598,3 +598,94 @@ func lvalueRoot(e parser.Expr) string {
 	}
 	return ""
 }
+
+// mayCarryHostValue reports whether a module's argument expression a may yield
+// a value that aliases a live host global, so the call must not borrow it while
+// a re-entering task could write that global (reentryHazard, M31.31). Module
+// code holds no such alias except what a re-entering call hands back: the host
+// returns `return $g;` without a copy, so `helper(meta.callMain("g"))` would
+// pass the global itself. Only module calls are checked: in the host the
+// hazard already turns borrow off (methodBorrowCtx).
+func (i *Interpreter) mayCarryHostValue(a parser.Expr) bool {
+	if !i.isModule || !i.Host().reentryHazard() {
+		return false
+	}
+	return !i.hostFreeExpr(a)
+}
+
+// hostFreeExpr reports whether e is built only from variables, literals and
+// calls that cannot re-enter the host: a user method proven ReentryFree, a
+// module method stamped ReentryFree, or a builtin that runs no callback. Their
+// results derive from their arguments and module values, which alias no host
+// global. Anything else (a func-value call, a callback builtin, an unresolved
+// call, a node it does not know) counts as carrying a host value.
+func (i *Interpreter) hostFreeExpr(e parser.Expr) bool {
+	all := func(es []parser.Expr) bool {
+		for _, x := range es {
+			if !i.hostFreeExpr(x) {
+				return false
+			}
+		}
+		return true
+	}
+	switch n := e.(type) {
+	case nil, *parser.IntLit, *parser.FloatLit, *parser.StringLit, *parser.BoolLit,
+		*parser.NullLit, *parser.VarExpr, *parser.ConstRefExpr,
+		*parser.QualifiedConstRefExpr, *parser.PreEval:
+		return true
+	case *parser.BinaryExpr:
+		return i.hostFreeExpr(n.Left) && i.hostFreeExpr(n.Right)
+	case *parser.UnaryExpr:
+		return i.hostFreeExpr(n.Operand)
+	case *parser.LenExpr:
+		return i.hostFreeExpr(n.Operand)
+	case *parser.IndexExpr:
+		return i.hostFreeExpr(n.Target) && i.hostFreeExpr(n.Index)
+	case *parser.FieldAccessExpr:
+		return i.hostFreeExpr(n.Target)
+	case *parser.RangeExpr:
+		return i.hostFreeExpr(n.Lo) && i.hostFreeExpr(n.Hi)
+	case *parser.SliceExpr:
+		return i.hostFreeExpr(n.Target) && i.hostFreeExpr(n.Lo) && i.hostFreeExpr(n.Hi)
+	case *parser.ListLit:
+		return all(n.Elements)
+	case *parser.MapLit:
+		return all(n.Keys) && all(n.Values)
+	case *parser.StructLit:
+		for _, f := range n.Fields {
+			if !i.hostFreeExpr(f.Expr) {
+				return false
+			}
+		}
+		return true
+	case *parser.InterpStringExpr:
+		for _, p := range n.Parts {
+			if !i.hostFreeExpr(p.Expr) {
+				return false
+			}
+		}
+		return true
+	case *parser.CallExpr:
+		m := n.Method
+		if m == nil {
+			m = i.methods[n.Callee]
+		}
+		return m != nil && m.ReentryFree && all(n.Args)
+	case *parser.QualifiedCallExpr:
+		if mt, ok := n.Fn.(moduleMethodTarget); ok {
+			return mt.method.ReentryFree && all(n.Args)
+		}
+		if _, isModule := i.moduleAliases[n.Prefix]; isModule {
+			return false // unstamped: errors at run time, or unknown
+		}
+		ns, ok := i.nsPrefixes[n.Prefix]
+		if !ok || jCallbackBuiltins[[2]string{ns, n.Callee}] {
+			return false
+		}
+		if ns == "task" || ns == "channel" {
+			return false // a task's result or a received value: another task's
+		}
+		return all(n.Args)
+	}
+	return false
+}

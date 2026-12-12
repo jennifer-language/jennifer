@@ -334,7 +334,12 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 		}
 	}
 	callFrame := borrowBlockEnv(effectiveGlobal(callee.global), len(md.Params))
-	borrowCtx := callee.methodBorrowCtx(md)
+	// From a module the arguments are module values, which alias no host
+	// global (methodBorrowCtx); from the host they may (boundaryBorrowCtx).
+	borrowCtx := callee.boundaryBorrowCtx(md)
+	if i.isModule {
+		borrowCtx = callee.methodBorrowCtx(md)
+	}
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range md.Params {
 		env.depth.n++
@@ -353,7 +358,7 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 			bound = stampDeclaredType(v, p.Type) // taken by move: no copy
 		} else {
 			// An argument a later one may mutate (ArgSnap) is never borrowed.
-			argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx])
+			argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx]) && !i.mayCarryHostValue(c.Args[idx])
 			var borrowed bool
 			bound, borrowed = callee.bindArg(v, p, argBorrow)
 			if !borrowed {

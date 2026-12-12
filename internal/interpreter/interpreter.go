@@ -139,6 +139,11 @@ type Interpreter struct {
 	// can re-enter the host and write its live globals (computeEntryGlobalSafe),
 	// which voids the per-method GlobalSafe proofs.
 	spawnReentry atomic.Bool
+	// hostGlobalsImmutable is set on the host when its program declares no
+	// mutable top-level global, so a re-entering task has none to write
+	// (reentryHazard). It stays false (the hazard holds) until the host's own
+	// setup has run, as during module loading.
+	hostGlobalsImmutable atomic.Bool
 
 	// structLits collects every struct / enum literal resolveQualifiedRefs walks
 	// past, so Run can check their field sets once the module and namespace
@@ -876,7 +881,9 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		dc = newDepthCounter()
 	}
 	callFrame.depth = dc
-	borrowCtx := i.methodBorrowCtx(m)
+	// The caller may be another interpreter (a func value or meta.call across
+	// a module boundary), so the arguments may alias host globals.
+	borrowCtx := i.boundaryBorrowCtx(m)
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range m.Params {
 		if !args[idx].MatchesDeclared(p.Type) {
@@ -1161,6 +1168,8 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	// about the local interpreter's globals and would miss it.
 	if !i.isModule && !hasMutableTopLevelGlobal(prog) {
 		i.entryGlobalsImmutable = true
+		// No task can write a host global that is not there (reentryHazard).
+		i.hostGlobalsImmutable.Store(true)
 	} else {
 		i.computeEntryGlobalSafe(prog)
 		i.stampArgSnapshots(prog)
@@ -2223,18 +2232,46 @@ func chainBytesLimitErr(env *Environment) *runtime.RuntimeError {
 }
 
 // methodBorrowCtx reports whether read-only-parameter borrow is sound for a call
-// to method m in this interpreter - whether no mutable global an argument may
-// alias can change during the call. That holds for an entry script that
-// declares no mutable top-level global (entryGlobalsImmutable), and for a method
-// the escape analysis proved mutates no global transitively (m.GlobalSafe) as
-// long as no spawned task can re-enter the host and write its globals
-// concurrently (spawnReentry). There is no module short-circuit: a module method
+// to method m in this interpreter from code of the same interpreter - whether no
+// mutable global an argument may alias can change during the call. That holds
+// for an entry script that declares no mutable top-level global
+// (entryGlobalsImmutable), and for a method the escape analysis proved mutates
+// no global transitively (m.GlobalSafe) as long as no spawned task can re-enter
+// the host and write its globals concurrently (reentryHazard). A module method
 // can reach meta.callMain, which mutates host globals; m.GlobalSafe is false for
 // it. Combined with Param.Borrow (never-written, borrow-safe type) at the bind
 // site, and with CallExpr.ArgSnap, which copies an argument a later argument of
 // the same call may mutate.
+//
+// Inside a module a re-entering task is no hazard (M31.31): a module holds no
+// mutable global, so a value its code holds aliases a host global only if it
+// came across the boundary by borrow, and boundaryBorrowCtx copies it there
+// while the hazard holds. Values a module gets back from the host (a callback's
+// or meta.callMain's result) are stored by copy unless they are owned.
 func (i *Interpreter) methodBorrowCtx(m *parser.MethodDef) bool {
-	return i.entryGlobalsImmutable || (m.GlobalSafe && !i.Host().spawnReentry.Load())
+	if i.entryGlobalsImmutable {
+		return true
+	}
+	return m.GlobalSafe && (i.isModule || !i.Host().reentryHazard())
+}
+
+// boundaryBorrowCtx is methodBorrowCtx for a call into method m of this
+// interpreter from another one (a module call, a func value or meta.call
+// crossing a module boundary): the arguments may alias the host's globals, so
+// a re-entering task voids the borrow as it does in the host.
+func (i *Interpreter) boundaryBorrowCtx(m *parser.MethodDef) bool {
+	if i.entryGlobalsImmutable {
+		return true
+	}
+	return m.GlobalSafe && !i.Host().reentryHazard()
+}
+
+// reentryHazard reports whether a spawned task may re-enter the host and write
+// one of its mutable globals while a call holds a borrowed alias of it: some
+// spawn body can re-enter (spawnReentry) and the host declares a mutable
+// global. Called on the host.
+func (i *Interpreter) reentryHazard() bool {
+	return i.spawnReentry.Load() && !i.hostGlobalsImmutable.Load()
 }
 
 // hasMutableTopLevelGlobal reports whether the program declares a mutable
@@ -6112,7 +6149,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 		// for a borrowable parameter (a read-only alias - no copy happens, so no
 		// eager-copy is recorded). An argument a later one may mutate
 		// (argSnap) is never borrowed.
-		argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx])
+		argBorrow := borrowCtx && (argSnap == nil || !argSnap[idx]) && !i.mayCarryHostValue(a)
 		bound, borrowed := i.bindArg(v, p, argBorrow)
 		if !borrowed {
 			i.accountCopy(callFrame, bound)
@@ -6358,7 +6395,7 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 				bound = stampDeclaredType(v, p.Type)
 			} else {
 				// An argument a later one may mutate (ArgSnap) is never borrowed.
-				argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx])
+				argBorrow := borrowCtx && (c.ArgSnap == nil || !c.ArgSnap[idx]) && !i.mayCarryHostValue(a)
 				var borrowed bool
 				bound, borrowed = i.bindArg(v, p, argBorrow)
 				owned = !borrowed || privateValue(a)
