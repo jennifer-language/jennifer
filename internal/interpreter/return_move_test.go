@@ -115,6 +115,46 @@ func run() {
     io.printf("%a %a\n", $a, $b);
 }
 run();`, "[1] [3, 4]\n"},
+
+		// A borrowed binding aliasing the local keeps the value it had: the
+		// local is not moved into the callee, which could change the backing
+		// the binding reads.
+		{"a borrowed def of the local", `
+func f(xs as list of int, ys as list of int) as list of int { $xs[0] = 99; return $ys; }
+func h() as list of int {
+    def v as list of int init [1, 2];
+    def w as list of int init $v;
+    return f($v, $w);
+}
+io.printf("%a\n", h());`, "[1, 2]\n"},
+
+		{"a borrowed def in a branch", `
+func f(xs as list of int, ys as list of int) as list of int { $xs[0] = 99; return $ys; }
+func h(p as int) as list of int {
+    def v as list of int init [1, 2];
+    def w as list of int init $v;
+    if ($p == 1) { return f($v, $w); }
+    return $w;
+}
+io.printf("%a\n", h(1));`, "[1, 2]\n"},
+
+		{"a borrowed def of an element", `
+func f(xs as list of list of int, ys as list of int) as list of int { $xs[0][0] = 99; return $ys; }
+func h() as list of int {
+    def v as list of list of int init [[1, 2]];
+    def e as list of int init $v[0];
+    return f($v, $e);
+}
+io.printf("%a\n", h());`, "[1, 2]\n"},
+
+		{"a for-each over the local", `
+func f(xs as list of list of int, ys as list of int) as list of int { $xs[0][0] = 99; return $ys; }
+func h() as list of int {
+    def v as list of list of int init [[1, 2]];
+    for (def e in $v) { return f($v, $e); }
+    return [];
+}
+io.printf("%a\n", h());`, "[1, 2]\n"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

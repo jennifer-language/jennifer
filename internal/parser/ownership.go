@@ -77,6 +77,12 @@ func markOwnership(p *Program) {
 	}
 	for _, m := range p.Methods {
 		owned[m] = ownedLocals(m)
+		// A name a borrowed binding aliases is never written (the borrow needs
+		// that), so `$v = f($v)` never moves it; `return f($v)` would hand the
+		// shared backing to f while the binding still reads it.
+		for n := range borrowAliased(m) {
+			delete(owned[m], n)
+		}
 		markMoveArgs(m.Body.Stmts, owned[m], false)
 	}
 	// Top-level variables are globals: a user or module function may read one
@@ -172,6 +178,43 @@ func ownedLocals(m *MethodDef) map[string]bool {
 		delete(owned, n)
 	}
 	return owned
+}
+
+// borrowAliased names the parameters and locals of m whose value a borrowed
+// `def` or for-each source may alias (markBorrowableDefs). Such a name is not
+// moved by `return f($v)` (M31.28): f could change the backing the borrowed
+// binding still reads, as an argument next to `$v` or after it.
+func borrowAliased(m *MethodDef) map[string]bool {
+	out := map[string]bool{}
+	all := false
+	add := func(e Expr) {
+		roots, bounded := aliasRoots(e)
+		if !bounded {
+			all = true
+			return
+		}
+		for r := range roots {
+			out[r] = true
+		}
+	}
+	walkStmtTree(m.Body.Stmts, func(s Stmt) {
+		switch st := s.(type) {
+		case *DefineStmt:
+			if st.Borrow {
+				add(st.InitExpr)
+			}
+		case *ForEachStmt:
+			if st.Borrow {
+				add(st.Coll)
+			}
+		}
+	})
+	if all {
+		for n := range ownedLocals(m) {
+			out[n] = true
+		}
+	}
+	return out
 }
 
 // freshOrOwnedInit mirrors the bind site's first case: a fresh literal or a call
