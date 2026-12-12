@@ -306,15 +306,14 @@ func planCalendar(c *planCtx) ([]Edit, error) {
 }
 
 // planAppendFlagged swaps appendWith's flags and message into appendFlagged's
-// order. The swap changes which argument is evaluated first, so at most one of
-// the two may be more than a literal, a variable or a constant.
+// order. The swap changes which argument is evaluated first (swapSafe).
 func planAppendFlagged(c *planCtx) ([]Edit, error) {
 	e, err := c.calleeEdit("appendFlagged")
 	if err != nil {
 		return nil, err
 	}
 	flags, msg := c.site.Call.Args[2], c.site.Call.Args[3]
-	if !inert(flags) && !inert(msg) {
+	if !swapSafe(flags, msg) {
 		return nil, unplaceable("swapping the flags and the message would change the order their calls run in; rewrite it by hand")
 	}
 	fa, fb, err := c.src.span(flags)
@@ -528,14 +527,14 @@ func planTLSField(c *planCtx) ([]Edit, error) {
 			moved = append(moved, i)
 		}
 	}
-	first, last := moved[0], moved[len(moved)-1]
-	allInert := true
-	for _, i := range moved {
-		allInert = allInert && inert(lit.Fields[i].Expr)
-	}
-	for i := first + 1; i < last; i++ {
-		if !allInert && !inert(lit.Fields[i].Expr) && !contains(moved, i) {
-			return nil, unplaceable("moving the TLS fields would change the order the literal's calls run in; rewrite it by hand")
+	// Every moved field after the first now runs before the fields between
+	// it and the first.
+	first := moved[0]
+	for _, j := range moved[1:] {
+		for i := first + 1; i < j; i++ {
+			if !contains(moved, i) && !swapSafe(lit.Fields[i].Expr, lit.Fields[j].Expr) {
+				return nil, unplaceable("moving the TLS fields would change the order the literal's calls run in; rewrite it by hand")
+			}
 		}
 	}
 	var inner []string
@@ -583,13 +582,40 @@ func contains(xs []int, x int) bool {
 	return false
 }
 
+// swapSafe reports whether a and b may run in either order: neither runs any
+// code, or one of them reads nothing a call in the other could change.
+func swapSafe(a, b parser.Expr) bool {
+	return inert(a) && inert(b) || constant(a) || constant(b)
+}
+
+// constant reports whether e is inert and reads no variable: its value is
+// the same whenever it runs.
+func constant(e parser.Expr) bool {
+	reads := false
+	if !inertExpr(e, &reads) {
+		return false
+	}
+	return !reads
+}
+
 // inert reports whether evaluating e runs no code of the program's and has
 // no effect: a literal, a variable, a constant, a field of one, or a list,
-// map or struct literal, a string interpolation or a negation of those.
+// map or struct literal, a string interpolation or a negation of those. A
+// call elsewhere may still change a variable it reads (swapSafe).
 func inert(e parser.Expr) bool {
+	var reads bool
+	return inertExpr(e, &reads)
+}
+
+// inertExpr is inert, setting *reads when e reads a variable.
+func inertExpr(e parser.Expr, reads *bool) bool {
+	inert := func(x parser.Expr) bool { return inertExpr(x, reads) }
 	switch n := e.(type) {
+	case *parser.VarExpr:
+		*reads = true
+		return true
 	case *parser.IntLit, *parser.FloatLit, *parser.StringLit, *parser.BoolLit, *parser.NullLit,
-		*parser.VarExpr, *parser.ConstRefExpr, *parser.QualifiedConstRefExpr:
+		*parser.ConstRefExpr, *parser.QualifiedConstRefExpr:
 		return true
 	case *parser.FieldAccessExpr:
 		return inert(n.Target)

@@ -102,10 +102,10 @@ func TestFixCorpus(t *testing.T) {
 // a reorder that would change evaluation order, headers that are not a
 // literal or differ in case only, options that are not a literal or already
 // set a field, a cap of unknown sign, a wrong arity, a call in an
-// interpolation.
+// interpolation, a variable read moved past a call that may change it.
 func TestFixUnplaceableListed(t *testing.T) {
 	_, notes, _ := fixText(t, "testdata/fix/rules.j")
-	want := "imap.appendWith jsonrpc.clientWith jsonrpc.clientWith mqtt.connectWith mqtt.connectWith net.readAll/2 dot.nodeWith csv.parseWith"
+	want := "imap.appendWith jsonrpc.clientWith jsonrpc.clientWith mqtt.connectWith mqtt.connectWith net.readAll/2 dot.nodeWith csv.parseWith imap.appendWith websocket.Options.caCert websocket.Options.skipVerify"
 	if notes != want {
 		t.Fatalf("notes %q, want %q", notes, want)
 	}

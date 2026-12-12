@@ -89,7 +89,7 @@ func calls(c as net.Conn, s as imap.Session, ctx as web.Context, cfg as oauth.Co
     $d = dec.div(1, 4);
 }
 
-func unplaceable(c as net.Conn, s as imap.Session, h as map of string to string, opts as mqtt.Options, will as mqtt.Will, cap as int) {
+func unplaceable(c as net.Conn, s as imap.Session, h as map of string to string, opts as mqtt.Options, will as mqtt.Will, cap as int, fl as list of string) {
     imap.appendWith($s, "Sent", read("flags"), read("msg"));
     def rpc as jsonrpc.Client init jsonrpc.clientWith("https://rpc.example/api", $h);
     $rpc = jsonrpc.clientWith("https://rpc.example/api", {"A": "1", "a": "2"});
@@ -100,4 +100,6 @@ func unplaceable(c as net.Conn, s as imap.Session, h as map of string to string,
     io.printf("%s\n", "csv.parseWith($t, \";\") in a string stays");
     io.printf("%v\n", 'dot.nodeWith($g, "a", {}) in a raw string stays');
     io.printf("%v\n", "interpolated: {csv.parseWith("a;b", ";")}");
+    imap.appendWith($s, "Sent", $fl, read("msg"));
+    def wx as websocket.Options init websocket.Options{caCert: fs.readBytes("ca.pem"), timeoutMs: $cap, skipVerify: read("v") == "1"};
 }
