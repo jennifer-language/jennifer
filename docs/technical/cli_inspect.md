@@ -61,8 +61,9 @@ trivia tokens (`COMMENT_LINE`, `COMMENT_BLOCK`, `BLANK_LINE`, and
 `ast` runs lex, preproc, parse and scope resolution (`parser.Resolve`)
 and writes the AST as two-space-indented JSON. A resolve error is reported
 as `run` would report it, and nothing is dumped. Every node carries `type`,
-`file`, `line`, `col`, its source span `startLine`, `startCol`, `endLine`,
-`endCol`, plus its node-specific fields:
+`file` (the resolved absolute source path; not on `Program`), `line`, `col`,
+its source span `startLine`, `startCol`, `endLine`, `endCol`, plus its
+node-specific fields:
 
 ```text
 $ jennifer ast snippet.j
@@ -73,8 +74,22 @@ $ jennifer ast snippet.j
   "type": "Program",
   "line": 1,
   "col": 1,
+  "startLine": 1,
+  "startCol": 1,
+  "endLine": 4,
+  "endCol": 1,
   "imports": [
-    { "type": "ImportStmt", "line": 1, "col": 1, "name": "io" }
+    {
+      "type": "ImportStmt",
+      "file": "/work/snippet.j",
+      "line": 1,
+      "col": 1,
+      "startLine": 1,
+      "startCol": 1,
+      "endLine": 1,
+      "endCol": 8,
+      "name": "io"
+    }
   ],
   "moduleImports": [],
   "structs": [],
@@ -83,29 +98,93 @@ $ jennifer ast snippet.j
   "topLevel": [
     {
       "type": "DefineStmt",
-      "line": 2, "col": 1,
+      "file": "/work/snippet.j",
+      "line": 2,
+      "col": 1,
+      "startLine": 2,
+      "startCol": 1,
+      "endLine": 2,
+      "endCol": 22,
       "isConst": false,
       "exported": false,
       "varName": "x",
       "varType": "int",
-      "init": { "type": "IntLit", "line": 2, "col": 19, "value": 41 }
+      "init": {
+        "type": "IntLit",
+        "file": "/work/snippet.j",
+        "line": 2,
+        "col": 19,
+        "startLine": 2,
+        "startCol": 19,
+        "endLine": 2,
+        "endCol": 21,
+        "value": 41
+      }
     },
     {
       "type": "ExprStmt",
-      "line": 3, "col": 1,
+      "file": "/work/snippet.j",
+      "line": 3,
+      "col": 1,
+      "startLine": 3,
+      "startCol": 1,
+      "endLine": 3,
+      "endCol": 27,
       "expr": {
         "type": "QualifiedCallExpr",
-        "line": 3, "col": 1,
+        "file": "/work/snippet.j",
+        "line": 3,
+        "col": 1,
+        "startLine": 3,
+        "startCol": 1,
+        "endLine": 3,
+        "endCol": 26,
         "prefix": "io",
         "callee": "printf",
         "args": [
-          { "type": "StringLit", "line": 3, "col": 11, "value": "%d\n" },
           {
-            "type": "BinaryExpr", "line": 3, "col": 19,
-            "startLine": 3, "startCol": 19, "endLine": 3, "endCol": 25,
+            "type": "StringLit",
+            "file": "/work/snippet.j",
+            "line": 3,
+            "col": 11,
+            "startLine": 3,
+            "startCol": 11,
+            "endLine": 3,
+            "endCol": 17,
+            "value": "%d\n"
+          },
+          {
+            "type": "BinaryExpr",
+            "file": "/work/snippet.j",
+            "line": 3,
+            "col": 19,
+            "startLine": 3,
+            "startCol": 19,
+            "endLine": 3,
+            "endCol": 25,
             "op": "+",
-            "left":  { "type": "VarExpr", "line": 3, "col": 19, "name": "x" },
-            "right": { "type": "IntLit",  "line": 3, "col": 24, "value": 1 }
+            "left": {
+              "type": "VarExpr",
+              "file": "/work/snippet.j",
+              "line": 3,
+              "col": 19,
+              "startLine": 3,
+              "startCol": 19,
+              "endLine": 3,
+              "endCol": 21,
+              "name": "x"
+            },
+            "right": {
+              "type": "IntLit",
+              "file": "/work/snippet.j",
+              "line": 3,
+              "col": 24,
+              "startLine": 3,
+              "startCol": 24,
+              "endLine": 3,
+              "endCol": 25,
+              "value": 1
+            }
           }
         ]
       }
@@ -113,9 +192,6 @@ $ jennifer ast snippet.j
   ]
 }
 ```
-
-Each node also carries a `file` field (the resolved absolute source path)
-and its span, both elided above for width except the `BinaryExpr`'s span.
 
 | Fields | Meaning |
 |---|---|

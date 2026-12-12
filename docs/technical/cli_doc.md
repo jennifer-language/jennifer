@@ -7,7 +7,7 @@ The module API reference in this book, the API search site and local tools
 
 | Piece | What it does |
 |---|---|
-| `jennifer doc --json` | Dumps the library side: every builtin with its signatures and summary, the registered constants and structs with their types, the deprecated and removed names. Default binary only (`!tinygo`). |
+| `jennifer doc --json` | Dumps the library side: every builtin with its signatures and summary, the registered constants and structs with their types, the deprecated and removed names. Default binary and `jennifer-tiny-dev` (`!tinygo \|\| tinygo_devtools`). |
 | `internal/libsig` | The signatures and one-line summaries (`name(T...) R -- summary`); `libsig.Summary(lib, name)` returns a builtin's summary. |
 | `scripts/gen-symbols.j` | Runs `jennifer doc --json`, adds the bundled modules through `docblock.parse`, writes `symbols.json`. |
 | `scripts/gen-module-docs.j` | Renders `docs/api/` (the module API reference) from `symbols.json`. |

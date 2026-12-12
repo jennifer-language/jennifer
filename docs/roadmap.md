@@ -120,8 +120,9 @@ document can now become Markdown, not only HTML or PDF.
 
 - `markdown.write(tree, opts)`, `rst.write(tree, opts)`, `myst.write(tree,
   opts)` and `doctree.renderText(tree, opts)`, each with an options struct
-  (line width, bullet, emphasis or heading characters, `onLoss`, an
-  `extension` hook) and its own caps table (`WRITE_CAPS`, `TEXT_CAPS`).
+  (line width, bullet, emphasis or heading characters, `onLoss`; the three
+  markup writers also an `extension` hook) and its own caps table
+  (`WRITE_CAPS`, `TEXT_CAPS`).
 - Every writer starts from `doctree.fitTo`: a construct the target can't
   express is refused with kind `"doctree"` naming the node's JSON Pointer in
   the normal form, unless the caller accepts the loss (`onLoss: "drop"`).
@@ -220,7 +221,9 @@ unknown kinds are still refused.
 - `Caps.extensions` says what a target does with one: `""` (a loss),
   `"kind"` (written as the container or span it is: HTML, ANSI, PDF) or
   `"whole"` (a hook writes it). Text writers (M31.5) refuse it unless
-  `onLoss` is `"drop"`, or the options' `extension` hook writes it.
+  `onLoss` is `"drop"`, or, in `markdown.write`, `rst.write` and
+  `myst.write`, the options' `extension` hook writes it; `renderText` has
+  no hook.
 - **Tests:** an extension node round-trips through JSON, and through
   `renderHtml` and `fromHtml` (M31.7), unchanged.
 
@@ -599,16 +602,16 @@ libraries had no per-symbol documentation.
 | Constants, structs, types | docblocks | registered in the interpreter (`jennifer doc --json`) |
 | Deprecated / removed | `@deprecated` | the L301 / L302 tables, the `jennifer fix` rule table |
 
-- **`jennifer doc --json`** (`!tinygo`, like `lint`): every builtin's
-  signatures and summary, the registered constants and structs with their
-  types (`object` for an opaque type), the deprecated and removed names with
+- **`jennifer doc --json`** (`!tinygo || tinygo_devtools`, like `lint`):
+  every builtin's signatures and summary, the registered constants and
+  structs with their types (`object` for an opaque type), the deprecated and removed names with
   replacement and release. Layout version `format: 1`.
 - **Summaries in `libsig`:** `name(T...) R -- summary` on the signature
   line. `TestLibsigCoversInstalledBuiltins` refuses a builtin without one,
   and one that is not one ASCII sentence of at most 160 bytes.
-- **`scripts/gen-symbols.j`** writes `symbols.json` (`make symbols`, default
-  `docs/api/symbols.json`): format and interpreter version, one source per
-  library and module (removed modules with status `removed`), one symbol per
+- **`scripts/gen-symbols.j`** writes `symbols.json` (`make symbols` writes
+  `./symbols.json`; the script's default is `docs/api/symbols.json`): format
+  and interpreter version, one source per library and module (removed modules with status `removed`), one symbol per
   function, constant, struct, enum and type with source (`lib:strings`,
   `module:csv`), kind, signature, summary, doc text, status, replacement,
   release, `@since`, prose page, a module function's parameters, result,
@@ -657,7 +660,7 @@ the parser, lint and fmt it ships with. Reference:
 | Diagnostics | every lex and parse error (M31.30's recovery), else lint's findings, through `lintText`, which `jennifer lint` now shares; `.jennifer-lint` honoured; a source error in an included file shown on its `include` |
 | Formatting | `jennifer fmt`'s `formatTokens` and token self-check, one minimal edit |
 | Document symbols, semantic tokens | the recovering parse; the lexer, interpolation slots classified inside strings |
-| Hover, signature help | `libsig` shapes, docblocks, declarations; a builtin's summary from `librarySummary`, empty until M31.21's summaries are wired in |
+| Hover, signature help | `libsig` shapes, docblocks, declarations; a builtin's summary from `librarySummary` (`libsig.Summary`) |
 | Completion | variables in scope, library members (`libsig`, constants, structs), module exports, enum variants, struct fields of a typed expression, libraries after `use` |
 | Go to definition | functions, structs, enums, constants, variables, parameters, fields and variants across `include` and `import` (sysmoddir, `-I`, `vendor/`); an import or include path opens its file |
 | References, rename | lint's binding index (`lint.BuildIndex`: every binding and reference of the scope walk), node ranges; across a unit's include files |
@@ -691,7 +694,7 @@ the parser, lint and fmt it ships with. Reference:
   is in kept, an answer to every change); definitions across `import`
   (local, system module dir, `vendor/`) and `include`; UTF-16 and UTF-8
   positions with non-ASCII text.
-- **Deferred:** library summaries (M31.21 wiring); references and rename
+- **Deferred:** references and rename
   across modules that import the file; incremental sync and parsing; a
   tree-sitter grammar for Helix and Zed highlighting.
 
@@ -936,7 +939,8 @@ where a token starts, and the parser stops at the first error.
   most 100 errors, then one "too many errors". A lexer error skips to the end
   of its line and lexing continues.
 - **Unchanged:** `Parse` still returns the first error with the same message,
-  so `run`, `test`, `fmt` and the checker refuse a broken file as before.
+  so `run`, `test`, `ast`, `profile`, `debug` and `fix` refuse a broken file
+  as before (`fmt` works on tokens and formats a file that does not parse).
   `jennifer lint` reports every parse error of a file instead of the first.
 - **Tests:** the source text of each node kind's range, by a table over the
   grammar; recovery over a corpus of workspace files broken by truncation and
@@ -1184,9 +1188,12 @@ above are re-measured per release (a regression note, not a gate).
 | `mwText`: escapes text one character at a time, with a `match` per character | 32% | find the characters that may need a backslash with one regex pass and copy the runs between them whole; the context rules (`_` between alphanumerics, `=` pairs, a final `!`) apply only at those characters |
 | `normalize` inside the write | 9% | once per write, not per subtree |
 
-- With the default `onLoss: "refuse"`, `write` also reads its output back
-  (`mwReread`) and compares: a full `parse` more. That check stays; it gets
-  cheaper with `parse` itself.
+- `write` also reads its output back (`mwReread`) and compares, under
+  `"drop"` too since 0.30.0: a full `parse` more, and one more write per
+  loss under `"drop"`. That check stays; it gets cheaper with `parse`
+  itself.
+- `write` is quadratic in a paragraph's length: 400 repetitions of a prose
+  sentence take 16 s. The linear-time test below covers it.
 - MyST shares the writer; `rst.write` gets the same three changes where its
   code has the same shape.
 - **Tests:** output byte-identical to today's over `TW_SAMPLES`, both writers'
@@ -1221,6 +1228,44 @@ kinds (demote headings, rewrite links, mark images decorative).
 A `transform` walked in Go (a builtin rebuilding any recursive struct) was
 considered in M31.10 and left out: the callback still runs in `.j`, so it
 would gain about three times, not the thirty a Go JSON codec would.
+
+#### M32.11 - rst: what the reader misreads and the writer cannot write
+
+**Planned.** `rst.write` promises that a tree `rst.parse` built writes back
+as itself. A fuzz of 12,000 generated rst documents (53 fragments, nested in
+lists, quotes and definitions) still has 2,777 refusals after the 0.30.0
+writer fixes. None is a wrong write; each is a refusal, from one of these
+causes.
+
+| Cause | Example | Refusals | Kind |
+|---|---|---|---|
+| A literal block (`- a::`, `- ::`) or a directive (`- .. code:: py`, `- .. image::` with options) opened on a list item's first line is read as text plus a warning or error; docutils opens it there | `- a::\n\n      x\n` | ~1,450 | reader (as in 0.29.0) |
+| No option-list form in the writer: the reader's option lists carry `class` on a codespan | `-a  all\n-b  bold\n` | ~540 | writer |
+| No target before a block: `.. _t:` sets `id` on the next container, list, definition list, topic or code | `.. _t:\n\n- a\n` | ~460 | writer (needs the reader's id rules) |
+| `.. class::` on a paragraph and other blocks | `.. class:: x\n\npara\n` | ~340 | writer |
+| An indented `----` reads as an empty quote, or an empty body in a definition or list item | `term\n   ----\n` | ~330 | reader |
+| A section title nested in a list item or definition: the underline is dropped, the paragraph wrapper kept | `- Title\n  =====\n` | ~170 | reader |
+| `\` and a newline reads as an empty paragraph | `\\\n` | few | reader |
+| A math block whose TeX holds a blank line and deeper indentation is split into a second, indented math node | `.. math::\n\n   x^2\n\n     y\n` | 5 | reader |
+
+- **Reader:** a literal block or directive opens on a list item's first
+  line, as in docutils (checked against `docutils` output for each form). A
+  nested title is refused with an error, as docutils does, rather than half
+  kept. An empty paragraph or quote is not emitted. Math keeps one node.
+- **Writer:** option lists; `.. _name:` before any block whose `id` the
+  reader would give it back (the same rules as the reader, shared, not
+  repeated); `.. class::` where the reader takes it. Under `onLoss: "drop"`
+  the output is read back too, as `markdown.write` and `myst.write` do since
+  0.30.0: it must hold the tree written less what was left out, or the write
+  is refused. Today a `"drop"` write is returned unchecked.
+- **Tests:** each row as a fixture both ways; the fuzz (seeded, in the
+  overlay) runs with no refusal outside what the capability table lists as
+  not expressible in rst, under `"refuse"` and again under `"drop"`; a
+  `"drop"` write whose reading differs from the fitted tree is refused (a
+  test that passes today's writer an input it writes wrongly once dropped
+  must fail on HEAD).
+- **Measure:** the refusal count of the same 8 seeds of 1,500 inputs, from
+  2,777 to the inexpressible ones only.
 
 ---
 

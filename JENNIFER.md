@@ -6,10 +6,12 @@ an assistant with no prior knowledge of it.
 
 Jennifer is a batteries-included, interpreted language (a tree-walking
 interpreter in Go/TinyGo). `jennifer run program.j` runs a program, `jennifer
-repl` starts a REPL. Guides, the full library reference and a cheatsheet of
-every builtin are at <https://jennifer-lang.dev/> (fetch exact signatures
-there; a library's page is `docs.jennifer-lang.dev/libraries/NAME.html`, a
-module's `/modules/NAME.html`); source and issues at
+repl` starts a REPL; `jennifer lsp` (language server) and `jennifer debug
+--dap` (Debug Adapter Protocol) serve editors. Guides, the full library
+reference and a cheatsheet of every builtin are at
+<https://jennifer-lang.dev/> (fetch exact signatures there; a library's page
+is `docs.jennifer-lang.dev/libraries/NAME.html`, a module's
+`/modules/NAME.html`); source and issues at
 <https://github.com/jennifer-language/jennifer>. Where this file and the
 hosted docs disagree, the docs win: tell the maintainer.
 
@@ -581,7 +583,8 @@ request 400. Notation: `f(a)->T`; caps and timeouts `0=default`, `MAX_INT` (=
 `math.MAX_INT`) none, `<0 throws`. An `xWith` takes one options struct, last;
 a parser's fixed safety bounds (size, depth, nodes) throw `"limit"`.
 **Deprecated** names are not listed; `jennifer lint` names the replacement at a
-call of a deprecated (L301) or removed (L302) name.
+call of a deprecated (L301) or removed (L302) name, `jennifer fix -w`
+rewrites it.
 
 - **`io`** - `printf` (stdout)/`eprintf` (stderr)/`sprintf` (to string); verbs
   `%d %f %s %t %v %a`, modifiers `%verb|key=value` (`pad`, `align`, `base`,
@@ -1294,7 +1297,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `wrapText`, `textBlock(pg, x, y, width, font, size, leading, str, align)`/
   `textBlockUnicode` (left/right/center/justify). Links: `goTo(pg, x, y, w,
   h, dest)` + `destinations(doc, list of NamedDest)`. Tagged:
-  `structure(doc, elems, kids)`, `beginTag beginArtifact endTag`, `setLang`,
+  `structure(doc, list of StructElem, list of StructKid)` (tags in
+  `STRUCT_TAGS`), `beginTag beginArtifact endTag`, `setLang`,
   `conformance(doc, ua, "2b")`.
 - **`plot`** - SVG charts. `chart(series, opts)` over `series(name, xs, ys)`
   (`mark` line/points/both/area, `dash`, `yErr`, `shape`); `line scatter`/

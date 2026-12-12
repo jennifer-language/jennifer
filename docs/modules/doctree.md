@@ -870,6 +870,7 @@ $o.headingFace = $o.boldFace;
 $o.tagged = true;
 $o.pdfa = "2b";
 def tree as doctree.Node init doctree.transform(markdown.parse($md), decorate);
+$tree.meta.title = "Report";
 $tree.meta.lang = "en";
 def out as bytes init doctree.renderPdf($tree, $o);
 ```
@@ -917,7 +918,7 @@ a `WriteOptions` (line width, bullet, the delimiters or heading characters,
 | ---- | ------------ |
 | fit | `fitTo` with the writer's table: under `onLoss` `"refuse"` (the default) a loss is a `"doctree"` error naming the first, under `"drop"` it is left out |
 | write | text is escaped wherever markup could take it; a shape the table cannot say (an emphasis no delimiter opens where it stands, inline reST markup holding markup, a section title below the top level) is refused naming the node, or left out under `"drop"` |
-| check | under `"refuse"` the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/level: does not read back as written`) |
+| check | the output is read back and compared with `difference`: a member that does not come back is refused (`rst.write: /root/children/1/level: does not read back as written`). `markdown.write` and `myst.write` do this under `"drop"` too, after leaving out what they report; `rst.write` only under `"refuse"` |
 
 Pointers name nodes of the tree's normal form. A reader may add what it
 derives (a heading's `id` in reST, a code block's `info` in Markdown, the

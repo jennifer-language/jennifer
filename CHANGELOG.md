@@ -57,9 +57,18 @@ Milestone M31.
   2, which 0.29.0 does not read. rst keeps a footnote's or citation's source
   line in `line`, no longer in `level`; a version 2 document refuses a
   `level` outside headings (M31.4).
-- `doctree.Node` gains `line`, `col` and `meta`, and `doctree.HtmlOptions`
-  gains `standalone`: a literal of either in a program run against a module
-  copy outside the system module directory must name them (M31.2, M31.4).
+- New fields in bundled module structs: a literal of one in a program run
+  against a module copy outside the system module directory must name them
+  (M31.2, M31.4, M31.6, M31.23, M31.24):
+
+  | Struct | New fields |
+  |---|---|
+  | `doctree.Node` | `line`, `col`, `meta` |
+  | `doctree.HtmlOptions` | `standalone`, `onLoss` |
+  | `doctree.PdfOptions` | `onLoss`, `tagged`, `pdfa` |
+  | `doctree.PdfResult` | `unresolved` |
+  | `pdf.Document` | `dests`, `structure`, `structKids`, `lang`, `pdfua`, `pdfa` |
+  | `pdf.LinkAnnot` | `dest` |
 
 ### Added
 
@@ -143,7 +152,8 @@ Milestone M31.
 - doctree extensions: a `container` or `span` with class `x-<owner>-<name>`
   and its data in `data-*` attributes. `doctree.extensionName` finds one,
   `Caps.extensions` says what a target does with it, and the text writers
-  refuse it unless `onLoss` is `"drop"` or a hook writes it (M31.9).
+  refuse it unless `onLoss` is `"drop"` or, in `markdown.write`,
+  `rst.write` and `myst.write`, the `extension` hook writes it (M31.9).
 - `doctree.renderPdf` makes links clickable: a URL that passes
   `html.safeUrl` is a URI annotation over each line of the link, and a
   `#id` link, `ref`, note reference, note back link or contents entry is a
@@ -197,8 +207,8 @@ Milestone M31.
 
 - `jennifer lint` reports every lex and parse error of a file (L001, L002)
   in source order instead of the first; past 100 errors one "too many
-  errors" ends the list. `run`, `test`, `fmt` and `check` refuse a broken
-  file with the same first error as before (M31.30).
+  errors" ends the list. `run`, `test`, `ast`, `profile`, `debug` and `fix`
+  still stop at the first error, with the same message (M31.30).
 - Tokens and AST nodes record where they end, and `parser.ParseAll`
   recovers from errors, for `jennifer fix` and the language server.
   `jennifer ast` writes each node's span as `startLine`, `startCol`,

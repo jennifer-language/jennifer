@@ -13,8 +13,11 @@ lexical rules are regular, so highlighting is exact: `$x` is always a variable,
   [`editors/vim/ftdetect/jennifer.vim`](https://github.com/jennifer-language/jennifer/blob/main/editors/vim/ftdetect/jennifer.vim)
   into `~/.vim/` (or `~/.config/nvim/`); `.j` files are detected automatically.
 - **VS Code**: the extension in
-  [`editors/vscode/`](https://github.com/jennifer-language/jennifer/tree/main/editors/vscode); copy or symlink the folder into the
-  extensions directory, or package it as a `.vsix`.
+  [`editors/vscode/`](https://github.com/jennifer-language/jennifer/tree/main/editors/vscode); run `npm install` in the folder
+  (it fetches `vscode-languageclient`, which starts the language server;
+  without it the extension only highlights and debugs), then copy or
+  symlink the folder into the extensions directory, or package it as a
+  `.vsix`.
 - **JetBrains IDEs and other TextMate editors**: the TextMate grammar
   [`editors/textmate/jennifer.tmLanguage.json`](https://github.com/jennifer-language/jennifer/blob/main/editors/textmate/jennifer.tmLanguage.json)
   (scope `source.jennifer`). Zed and Helix read tree-sitter grammars only, so
@@ -40,6 +43,14 @@ Per-editor install steps are in
 GitHub's Linguist assigns the `.j` extension to Objective-J, so GitHub's web UI
 does not highlight Jennifer source as Jennifer; local editors and self-hosted
 sites are unaffected.
+
+## Language server and fixer
+
+| Command | What it does |
+|---|---|
+| `jennifer lsp` | Language server on stdin / stdout, started by the editor: lint diagnostics, formatting, hover, completion, go to definition, references, rename, and `jennifer fix` code actions. Setup files for VS Code, Neovim, Helix, Zed and Sublime Text are in `editors/` ([Language server](../technical/cli_lsp.md#editor-setup)). Default binary only. |
+| `jennifer debug --dap` | The debugger as a Debug Adapter Protocol server, for an editor's debug view ([Debugger](../technical/cli_debug.md)). |
+| `jennifer fix <path>...` | Rewrites uses of deprecated or removed APIs into their replacements; prints a diff, `-w` writes and formats. Lint's L301 / L302 name the sites ([Fixer](../technical/cli_fix.md)). |
 
 ## Jennifer as a shell filter
 

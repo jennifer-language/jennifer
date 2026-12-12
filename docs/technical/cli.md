@@ -9,6 +9,7 @@ jennifer ast <file.j>      dump the preprocessed AST as JSON
 jennifer fmt [-w|-l] <file.j>...  format source per style-guide.md (-w rewrites in place, -l lists unformatted files)
 jennifer lint <file.j>...  report compile-legal but suspect patterns
 jennifer fix [-w] <path>...  rewrite uses of deprecated APIs (diff; -w writes)
+jennifer lsp               language server on stdin / stdout, for editors
 jennifer doc --json        dump the libraries' symbols (signatures, summaries) as JSON
 jennifer profile <file.j>  run with the evaluator instrumented; write a profile
 jennifer debug <file.j>    run under the debugger: breakpoints, stepping, print
@@ -24,9 +25,9 @@ jennifer help              show usage
 
 | Rule | Subcommands |
 |---|---|
-| `-h` / `--help` prints the subcommand's usage and exits 0 | `lint`, `fix`, `profile`, `debug`, `test` (the others treat it as an unknown flag or file; `jennifer help` lists them all) |
+| `-h` / `--help` prints the subcommand's usage and exits 0 | `lint`, `fix`, `lsp`, `doc`, `profile`, `debug`, `test` (the others treat it as an unknown flag or file; `jennifer help` lists them all) |
 | `-` as the file reads the source from stdin | `run`, `tokens`, `ast`, `lint`, `profile` (`fmt -` writes the formatted text to stdout; `debug` and `test --isolated` refuse it) |
-| A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `fix`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
+| A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `fix`, `lsp`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
 | A flag whose value is optional takes `--flag=VALUE` only | `test --coverage=json` (`--coverage json` would read `json` as the file) |
 | A program that cannot be read, lexed or parsed exits 1; a usage or set-up error exits 2 | `run`, `profile` (`test` exits 2 for any runner error, its documented code; `debug` exits 2 when the file cannot be read) |
 
@@ -39,7 +40,7 @@ its flags after the file and passes no program arguments.
 The `jennifer` binary bundles the interpreter with its development toolchain:
 REPL, formatter, linter, fixer, profiler, debugger, test runner, and token / AST
 inspection. Each subcommand has its own page. The development subcommands
-(`tokens`, `ast`, `fmt`, `lint`, `fix`, `doc`, `profile`, `debug`, `test`) and `serve` live in
+(`tokens`, `ast`, `fmt`, `lint`, `fix`, `doc`, `lsp`, `profile`, `debug`, `test`) and `serve` live in
 the default `jennifer`
 binary only (the run-only `jennifer-tiny` build stubs them; `serve` runs a
 net-backed `web` app); `run`, `repl`, and `version` work in both binaries.
@@ -48,7 +49,7 @@ net-backed `web` app); `run`, `repl`, and `version` work in both binaries.
 `tinygo_devtools` tag, so it has the constrained runtime (same stack, same
 caps, same stubbed libraries) plus `tokens`, `ast`, `fmt`, `lint`, `fix`, `doc`, `profile`,
 `debug` and `test`. Deck CI runs `jennifer-tiny-dev test` on a deck's overlays to
-check its `jennifer-tiny` claim. `serve` and `test --isolated` are not
+check its `jennifer-tiny` claim. `serve`, `lsp`, `debug --dap` and `test --isolated` are not
 available there. The container images and the AUR `jennifer-git` package
 carry it; the release archives and the other packages do not (see
 [TinyGo notes](tinygo.md)).

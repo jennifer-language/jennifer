@@ -54,7 +54,7 @@ into another file open with unsaved changes.
 | Includes | An include is read from disk. A source error in an included file shows on the `include` directive; its other findings show when that file is opened. When the preprocessor refuses the file (a missing include), the file is parsed alone for its outline and navigation. |
 | Positions | UTF-16 code units (the protocol's default); UTF-8 bytes when the client lists `utf-8` in `general.positionEncodings`. A position inside a character counts as its start, one past a line's end as its end. A leading BOM is not part of line 1. |
 | Errors | A request for a document that is not open, or one that cannot be answered (formatting a text that does not lex), fails with `RequestFailed` and its reason; an unknown request with `MethodNotFound`; a request before `initialize` with `ServerNotInitialized`. A panic in a handler fails that request only. |
-| Library summaries | Hover, signature help and completion show a library builtin's one-line summary from `librarySummary` (empty until `jennifer doc --json`, M31.21, provides them). |
+| Library summaries | Hover, signature help and completion show a library builtin's one-line summary from `librarySummary` (`libsig.Summary`, the summaries `jennifer doc --json` dumps). |
 
 ## Editor setup
 
