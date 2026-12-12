@@ -8,6 +8,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -81,8 +82,12 @@ type docRetired struct {
 
 // runDoc implements `jennifer doc --json`.
 func runDoc(args []string) int {
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		docUsage(os.Stdout)
+		return 0
+	}
 	if len(args) != 1 || args[0] != "--json" {
-		fmt.Fprintln(os.Stderr, "usage: jennifer doc --json")
+		docUsage(os.Stderr)
 		return 2
 	}
 	dump, err := buildDocDump()
@@ -98,6 +103,15 @@ func runDoc(args []string) int {
 		return 2
 	}
 	return 0
+}
+
+// docUsage prints `jennifer doc`'s usage to w.
+func docUsage(w io.Writer) {
+	fmt.Fprintln(w, "usage: jennifer doc --json")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Print the library side of the symbol index as JSON: every builtin with its")
+	fmt.Fprintln(w, "signatures and summary, the constants, the structs, and the deprecated and")
+	fmt.Fprintln(w, "removed names.")
 }
 
 // buildDocDump collects the dump from a fresh interpreter with every library

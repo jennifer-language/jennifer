@@ -73,6 +73,15 @@ func TestDocDumpCoversInstalled(t *testing.T) {
 	}
 }
 
+// -h and --help print the usage and exit 0, as every subcommand's do.
+func TestDocHelpExitsZero(t *testing.T) {
+	for _, a := range []string{"-h", "--help"} {
+		if code := runDoc([]string{a}); code != 0 {
+			t.Errorf("runDoc(%q) = %d, want 0", a, code)
+		}
+	}
+}
+
 func TestDocRefusesOtherArguments(t *testing.T) {
 	for _, args := range [][]string{nil, {"--text"}, {"--json", "x"}} {
 		if code := runDoc(args); code != 2 {
