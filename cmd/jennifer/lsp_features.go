@@ -38,7 +38,7 @@ func minimalEdit(ix textIndex, old, new string) []lspTextEdit {
 	for p < len(old) && p < len(new) && old[p] == new[p] {
 		p++
 	}
-	for p > 0 && (!utf8.RuneStart(old[p]) || old[p-1] == '\r') {
+	for p > 0 && (p < len(old) && !utf8.RuneStart(old[p]) || old[p-1] == '\r') {
 		p--
 	}
 	sfx := 0
