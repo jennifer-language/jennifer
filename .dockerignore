@@ -1,6 +1,7 @@
 # Keep the Docker build context small and hermetic. The image build (see
 # packaging/docker/Dockerfile) needs the Go/TinyGo sources, go.mod/go.sum, the
-# modules, JENNIFER.md, and packaging/debian/copyright - nothing else.
+# modules, JENNIFER.md, packaging/debian/copyright, and for symbols.json
+# (scripts/gen-symbols.j) docs/libraries/ and docs/modules/ - nothing else.
 
 .git
 .github
@@ -19,8 +20,11 @@ book-output/
 # Regenerated in the build stage from the VERSION build arg (never copied in).
 internal/version/version_gen.go
 
-# Not needed to compile or assemble the image.
-docs/
+# Not needed to compile or assemble the image, but for the prose pages
+# gen-symbols.j reads.
+docs/*
+!docs/libraries/
+!docs/modules/
 site/
 editors/
 theme/
