@@ -13,8 +13,8 @@ navigation, completion and code actions
 The server is the `jennifer` binary itself (the default build, not
 `jennifer-tiny`). The extension starts it through
 [`vscode-languageclient`](https://www.npmjs.com/package/vscode-languageclient),
-its one dependency: run `npm install` in this folder before copying or
-linking it. Without it, or with `jennifer.server.enabled` off, the extension
+its one dependency, which needs VS Code 1.82 or later: run `npm install`
+in this folder before copying or linking it. Without it, or with `jennifer.server.enabled` off, the extension
 only highlights and debugs.
 
 | Setting | Default | Meaning |

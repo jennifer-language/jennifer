@@ -19,7 +19,7 @@
     "url": "https://github.com/jennifer-language/jennifer/issues"
   },
   "engines": {
-    "vscode": "^1.60.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages",
