@@ -2540,6 +2540,75 @@ func testWriteRefusals() {
     }
 }
 
+# A doctest block writes back as one: its lines, ended by a blank line.
+func testWriteDoctestBlock() {
+    testing.assertEqual(write(twTree(">>> x\n"), twDefault()), ">>> x\n");
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    for (def src in [
+        ">>> x\n",
+        ">>>\n",
+        ">>> 1 + 1\n2\n>>> print('a')\na\n... b\n",
+        "Text.\n\n>>> a = 1\n>>> a\n1\n\nAfter.\n",
+        "- >>> b\n  2\n\n- x\n\n  >>> c\n\n     quoted\n\n.. note::\n\n   >>> d\n\nterm\n   >>> e\n"
+    ]) {
+        def t as doctree.Node init twTree($src);
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+        testing.assertEqual(write($t, $drop), write($t, twDefault()));
+    }
+}
+
+# What a doctest block cannot hold is refused, and left out under "drop".
+func testWriteDoctestRefusals() {
+    def cases as map of string to string init {
+        "lang": ": rst writes a doctest block as pycon code with no other attribute",
+        "attr": ": rst writes a doctest block as pycon code with no other attribute",
+        "x\n>>> y": "/text: a doctest block's text starts with \">>> \"",
+        ">>>x": "/text: a doctest block's text starts with \">>> \"",
+        ">>> a\n\n>>> b": "/text: a doctest block cannot hold a blank line",
+        ">>> a\n": "/text: rst cannot keep this code block's text as written"
+    };
+    def drop as WriteOptions init twDefault();
+    $drop.onLoss = "drop";
+    for (def k in $cases) {
+        def t as doctree.Node init twTree(">>> x\n");
+        if ($k == "lang") {
+            $t.children[0].lang = "python";
+        } elseif ($k == "attr") {
+            $t.children[0].attrs["info"] = "pycon";
+        } else {
+            $t.children[0].text = $k;
+        }
+        testing.assertEqual(
+            twRefusal($t),
+            "rst.write: /root/children/0" + $cases[$k] + " (onLoss \"refuse\")");
+        testing.assertEqual(write($t, $drop), "");
+    }
+}
+
+# Shapes the reader builds write back as themselves: lists in a row, a lone
+# image as an item's or definition's body, a paragraph of one backslash.
+func testWriteReaderShapes() {
+    for (def src in [
+        "- a\n\n* b\n",
+        "1. a\n\n..\n\n2. b\n",
+        "a\n  b\n\n..\n\nc\n  d\n",
+        "x\n\n:a: b\n\n..\n\n:c: d\n",
+        "- a\n\n  - b\n\n  * c\n",
+        "- .. image:: a.png\n",
+        "term\n   .. image:: a.png\n      :width: 3em\n",
+        ":f: .. image:: a.png\n",
+        "\\\\\n",
+        "- \\\\\n"
+    ]) {
+        def t as doctree.Node init twTree($src);
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+    }
+    testing.assertEqual(
+        twRefusal(twPara([twText("\\\\")])),
+        "rst.write: /root/children/0: rst reads a line of one repeated punctuation character as an adornment (onLoss \"refuse\")");
+}
+
 func twWriteWith(o as WriteOptions) {
     write(twPara([twText("x")]), $o);
 }

@@ -1609,6 +1609,19 @@ func testWriteDropAndExtensions() {
     testing.assertEqual(write($t, $h), "<aside>Hi</aside>\n\na\n");
 }
 
+# The delimiters of styled runs are chosen with their neighbours and the
+# runs around them in view (markdown's writer, shared): each tree reads back
+# as itself under "refuse" and "drop" alike.
+func testWriteDelimitersInContext() {
+    def o as WriteOptions init twDefault();
+    $o.onLoss = "drop";
+    for (def src in ["_a_**b**c\n", "**&*^__`x__&&**\n"]) {
+        def t as doctree.Node init twTree($src);
+        testing.assertTrue(twBack($t, twDefault()) == $t);
+        testing.assertTrue(twBack($t, $o) == $t);
+    }
+}
+
 # The table lists what the writer writes: each kind it lists occurs in a
 # sample that reads back as itself.
 func testWriteCapsMatchWriter() {

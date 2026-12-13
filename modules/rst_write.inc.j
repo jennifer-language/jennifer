@@ -370,7 +370,9 @@ func rwRun(ns as list of doctree.Node, ctx as RwCtx, at as string, width as int)
     if ($ns[0].kind == "text") {
         $out = rwLineStart($out);
     }
-    if (adornChar(strings.split($out, "\n")[0]) != "") {
+    # A lone line shorter than 4 characters is no transition or overline.
+    def first as string init strings.split($out, "\n")[0];
+    if (adornChar($first) != "" and ($first != $out or len($out) >= 4)) {
         rwLose($ctx, $at, "rst reads a line of one repeated punctuation character as an adornment");
         return "";
     }
@@ -480,6 +482,9 @@ func rwBlocks(
             # An empty comment ends the block before, which would take the
             # quote in.
             $parts[] = "..";
+        } elseif ($b.kind == $prev and ($prev == "list" or $prev == "definition_list")) {
+            # Two lists in a row would read back as one.
+            $parts[] = "..";
         }
         $parts[] = $s;
         $prev = $b.kind;
@@ -541,6 +546,25 @@ func rwLiteral(text as string) as bool {
     return false;
 }
 
+# rwDoctest writes a doctest block (a `pycon` code block of class
+# `doctest-block`, text that rwLiteral accepted) as its lines: the reader takes
+# a body element starting `>>> ` up to the next blank line as one.
+func rwDoctest(n as doctree.Node, ctx as RwCtx, at as string) as string {
+    if ($n.lang != "pycon" or len($n.attrs) != 1) {
+        rwLose($ctx, $at, "rst writes a doctest block as pycon code with no other attribute");
+        return "";
+    }
+    if (not regex.matches(DOCTEST_RE, strings.split($n.text, "\n")[0])) {
+        rwLose($ctx, $at + "/text", "a doctest block's text starts with \">>> \"");
+        return "";
+    }
+    if (strings.contains($n.text, "\n\n")) {
+        rwLose($ctx, $at + "/text", "a doctest block cannot hold a blank line");
+        return "";
+    }
+    return $n.text;
+}
+
 func rwBlock(n as doctree.Node, ctx as RwCtx, at as string, width as int, top as bool) as string {
     if (doctree.extensionName($n) != "" and $ctx.hook != null) {
         def f as func(doctree.Node) as string init $ctx.hook;
@@ -571,6 +595,9 @@ func rwBlock(n as doctree.Node, ctx as RwCtx, at as string, width as int, top as
             }
             if (doctree.attr($n, "class") == "literal-block" and $n.lang == "") {
                 return "::\n\n" + rwIndent($n.text, "   ");
+            }
+            if (doctree.attr($n, "class") == "doctest-block") {
+                return rwDoctest($n, $ctx, $at);
             }
             if (maps.has($n.attrs, "class") or regex.matches('[\sA-Z]', $n.lang)) {
                 rwLose($ctx, $at, "rst writes a code block's language in lowercase and no class");
@@ -681,7 +708,16 @@ func rwImage(img as doctree.Node, ctx as RwCtx, at as string) as string {
 }
 
 func rwItem(item as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
-    return rwBlocks($item.children, $ctx, $at, $width, false);
+    return rwBody($item.children, $ctx, $at, $width);
+}
+
+# rwBody writes a list item's or a definition's body. The reader leaves a lone
+# image there bare, as it does a lone paragraph's text.
+func rwBody(ns as list of doctree.Node, ctx as RwCtx, at as string, width as int) as string {
+    if (len($ns) == 1 and $ns[0].kind == "image") {
+        return rwImage($ns[0], $ctx, $at + "/children/0");
+    }
+    return rwBlocks($ns, $ctx, $at, $width, false);
 }
 
 func rwList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as string {
@@ -745,7 +781,7 @@ func rwDefList(n as doctree.Node, ctx as RwCtx, at as string, width as int) as s
             }
             continue;
         }
-        def body as string init rwBlocks($c.children, $ctx, $here, 0, false);
+        def body as string init rwBody($c.children, $ctx, $here, 0);
         if ($field) {
             $parts[] = rwHang($body, ":" + $term + ": ");
         } else {

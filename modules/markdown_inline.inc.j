@@ -674,6 +674,11 @@ func parseInline(s as string, refs as map of string to list of string, line as i
     def sc as IS;
     $sc.cs = $cs;
     $sc.line = $line;
+    # Every `[` opener below index brLow on the bracket stack is inactive:
+    # closing a link deactivates only those above it, so each opener is
+    # deactivated at most once (walking the whole stack per link was
+    # quadratic on links mixed with unclosed `[`).
+    def brLow as int init 0;
     def i as int init 0;
     def buf as int init 0;
     def ai as int init 0;
@@ -831,6 +836,9 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             }
             def br as Bracket init $sc.brackets[$sc.nbr - 1];
             $sc.nbr = $sc.nbr - 1;
+            if ($brLow > $sc.nbr) {
+                $brLow = $sc.nbr;
+            }
             if (not $br.active) {
                 $i = $i + 1;
                 continue;
@@ -907,11 +915,12 @@ func parseInline(s as string, refs as map of string to list of string, line as i
             $sc.toks[] = $closeT;
             if (not $br.image) {
                 # No links inside a link: the `[` openers below go inactive.
-                for (def b in 0..$sc.nbr) {
+                for (def b in $brLow..$sc.nbr) {
                     if (not $sc.brackets[$b].image) {
                         $sc.brackets[$b].active = false;
                     }
                 }
+                $brLow = $sc.nbr;
             }
             $i = $end;
             $buf = $i;

@@ -1830,12 +1830,13 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * reads back as the same tree. What Markdown cannot express (`WRITE_CAPS`,
  * and shapes the table cannot say, such as an emphasis no delimiter can
  * open where it stands) is refused, or left out with `onLoss` "drop". Every
- * character of text that markup could take is escaped. Under "refuse" the
- * output is read back before it is returned (with `ParseOptions.math` when
- * the tree has maths and `frontMatter` when it has metadata) and must hold
- * the whole tree; what the reader adds of its own, such as a code block's
- * `info`, is allowed (`doctree.difference`). A tree `parse` built writes
- * back as the tree itself.
+ * character of text that markup could take is escaped. The output is read
+ * back before it is returned (with `ParseOptions.math` when the tree has
+ * maths and `frontMatter` when it has metadata) and must hold the whole
+ * tree, less what "drop" left out (the part a loss names: a node, an
+ * attribute, a field); what the reader adds of its own, such as a code
+ * block's `info`, is allowed (`doctree.difference`). A tree `parse` built
+ * writes back as the tree itself.
  * @param tree {doctree.Node} the document (or block) to write
  * @param opts {WriteOptions} the options
  * @return {string} the Markdown, ending in a newline (empty for an empty
@@ -1843,7 +1844,8 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
  *   construct Markdown cannot write, naming its JSON Pointer in the tree's
  *   normal form (`markdown.write: /root/children/2: markdown has no
- *   line_block (onLoss "refuse")`), or output that reads back differently
+ *   line_block (onLoss "refuse")`); under either, output that reads back
+ *   differently
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  * @example

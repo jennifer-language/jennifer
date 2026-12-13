@@ -33,7 +33,10 @@ def struct MwOpts {
 };
 
 # The state of a write: read-only, passed down by value. `heading`, `cell`
-# and `link` say where inline content is written.
+# and `link` say where inline content is written; `open` lists the
+# delimiters of the styled runs around it, whose openers are still unmatched
+# where it stands; `alt` counts the styled runs around it written with a
+# delimiter other than the first tried.
 def struct MwCtx {
     myst as bool,
     math as bool,
@@ -42,8 +45,21 @@ def struct MwCtx {
     o as MwOpts,
     heading as bool,
     cell as bool,
-    link as bool
+    link as bool,
+    open as list of string,
+    alt as int
 };
+
+# A loss under onLoss "drop": `at` is the pointer of what is left out. It is
+# thrown to mwWrite, which takes that part out of the tree and writes again,
+# so what is written is always read back.
+def struct MwLoss {
+    kind as string,
+    message as string,
+    at as string
+};
+
+def const MW_LOSS as string init "markdown-write-loss";
 
 # The marker of a place where a paragraph may wrap: a single space between two
 # words of a text node. A real U+E000 in text is written as an entity, so the
@@ -75,15 +91,14 @@ def const MW_META_KEYS as list of string init [
 
 # --- failing -------------------------------------------------------------
 
-# mwLose refuses a construct (kind "doctree", under onLoss "refuse"); under
-# "drop" it returns and the caller leaves the node out.
+# mwLose refuses a construct: kind "doctree" under onLoss "refuse", an
+# MwLoss naming it under "drop" (mwWrite leaves it out and writes again).
 func mwLose(ctx as MwCtx, at as string, msg as string) {
+    def m as string init $ctx.where + ": " + $at + ": " + $msg;
     if ($ctx.refuse) {
-        throw Error{
-            kind: "doctree",
-            message: $ctx.where + ": " + $at + ": " + $msg + " (onLoss \"refuse\")"
-        };
+        throw Error{kind: "doctree", message: $m + " (onLoss \"refuse\")"};
     }
+    throw MwLoss{kind: MW_LOSS, message: $m + " (onLoss \"drop\")", at: $at};
 }
 
 func mwFail(where as string, msg as string) {
@@ -120,6 +135,25 @@ func mwLast(s as string) as string {
         return "";
     }
     return $s[len($s) - 1..];
+}
+
+# mwTail is the last character of written text as a delimiter after it sees
+# it: MW_PUNCT for an escaped one, which is punctuation and joins no run.
+func mwTail(s as string) as string {
+    def c as string init mwLast($s);
+    if (not regex.matches('^[!-/:-@\[-`{-~]$', $c)) {
+        return $c;
+    }
+    def k as int init len($s) - 2;
+    def odd as bool init false;
+    while ($k >= 0 and $s[$k..$k + 1] == "\\") {
+        $odd = not $odd;
+        $k = $k - 1;
+    }
+    if ($odd) {
+        return MW_PUNCT;
+    }
+    return $c;
 }
 
 # mwEdges writes the white space at either end of `s` as entities: a
@@ -400,26 +434,151 @@ func mwEdgeOf(n as doctree.Node, ctx as MwCtx) as string {
     return MW_PUNCT;
 }
 
+# One way of writing a run up to a node: the last character written, the
+# way it continues (an index into the previous node's ways) and the
+# delimiter its styled node took ("" for another node).
+def struct MwWay {
+    last as string,
+    from as int,
+    delim as string
+};
+
+# mwIsStyled reports whether ns[k] is written between delimiters.
+func mwIsStyled(n as doctree.Node, ctx as MwCtx) as bool {
+    if ($ctx.o.hook != null and doctree.extensionName($n) != "") {
+        return false;
+    }
+    if ($n.kind == "subscript" or $n.kind == "superscript") {
+        return not $ctx.myst;
+    }
+    return lists.contains(["strong", "emphasis", "strikethrough", "highlight"], $n.kind);
+}
+
 # mwInlines writes a run of inline nodes; `prev` and `next` are the
-# characters around the run (a space at a line's ends).
+# characters around the run (a space at a line's ends). A styled node's
+# delimiter depends on what is written before it, so the run is written as a
+# search over the ways of writing it: each node keeps one way per last
+# character, in preference order (the first is the preferred delimiters
+# taken one node at a time), and the first way that reaches the end wins.
 func mwInlines(
     ns as list of doctree.Node,
     ctx as MwCtx,
     prev as string,
     next as string,
     at as string) as string {
-    def out as list of string init [];
-    def last as string init $prev;
     def n as int init len($ns);
+    def pieces as list of string init [];
+    def inners as list of map of string to string init [];
+    def ways as list of list of MwWay init [];
+    def cur as list of MwWay init [MwWay{last: $prev, from: -1, delim: ""}];
     for (def k in 0..$n) {
+        def here as string init $at + "/children/{$k}";
         def after as string init $next;
         if ($k + 1 < $n) {
             $after = mwEdgeOf($ns[$k + 1], $ctx);
         }
-        def piece as string init mwInline($ns, $k, $ctx, $last, $after, $at + "/children/{$k}");
-        if ($piece != "") {
-            $out[] = $piece;
-            $last = mwLast($piece);
+        def nw as list of MwWay init [];
+        def seen as list of string init [];
+        def inner as map of string to string init {};
+        if (not mwIsStyled($ns[$k], $ctx)) {
+            def piece as string init mwInline($ns, $k, $ctx, "", $after, $here);
+            $pieces[] = $piece;
+            for (def w in 0..len($cur)) {
+                def last as string init $cur[$w].last;
+                if ($piece != "") {
+                    $last = mwTail($piece);
+                }
+                if (not lists.contains($seen, $last)) {
+                    $seen[] = $last;
+                    $nw[] = MwWay{last: $last, from: $w, delim: ""};
+                }
+            }
+        } else {
+            $pieces[] = "";
+            mwStyledCheck($ns[$k], $ctx, $here);
+            # The content is written once per delimiter tried. A second
+            # delimiter is tried when the first fails, or when a styled node
+            # follows (which may need this one to end in another character),
+            # and only once on a path of nested runs, which bounds the work.
+            def wantAll as bool init $k + 1 < $n and mwIsStyled($ns[$k + 1], $ctx);
+            def failed as list of string init [];
+            def errKind as string init "";
+            def errMsg as string init "";
+            def errAt as string init "";
+            for (def w in 0..len($cur)) {
+                for (def d in mwDelims($ns[$k].kind, $ctx)) {
+                    def c as string init $d[..1];
+                    if (lists.contains($seen, $c) or lists.contains($failed, $d) or
+                        $cur[$w].last == $c or $after == $c) {
+                        continue;
+                    }
+                    if (not maps.has($inner, $d)) {
+                        def tried as int init len($inner) + len($failed);
+                        if ($tried > 0 and ($ctx.alt > 0 or (len($nw) > 0 and not $wantAll))) {
+                            continue;
+                        }
+                        def ic as MwCtx init $ctx;
+                        if ($tried > 0) {
+                            $ic.alt = $ctx.alt + 1;
+                        }
+                        try {
+                            $inner[$d] = mwStyledInner($ns[$k], $ic, $d, $here);
+                        } catch (e) {
+                            if ($e.kind != "doctree" and $e.kind != MW_LOSS) {
+                                throw $e;
+                            }
+                            $failed[] = $d;
+                            if ($errKind == "") {
+                                $errKind = $e.kind;
+                                $errMsg = $e.message;
+                                if ($e.kind == MW_LOSS) {
+                                    def l as MwLoss init $e;
+                                    $errAt = $l.at;
+                                }
+                            }
+                            continue;
+                        }
+                    }
+                    if (mwDelimFits($d, $inner[$d], $cur[$w].last, $after, $ctx)) {
+                        $seen[] = $c;
+                        $nw[] = MwWay{last: $c, from: $w, delim: $d};
+                    }
+                }
+            }
+            if (len($nw) == 0) {
+                # What failed inside the content is the first cause.
+                if ($errKind == MW_LOSS) {
+                    throw MwLoss{kind: MW_LOSS, message: $errMsg, at: $errAt};
+                }
+                if ($errKind != "") {
+                    throw Error{kind: $errKind, message: $errMsg};
+                }
+                mwLose(
+                    $ctx,
+                    $here,
+                    "no delimiter of this " + $ns[$k].kind + " opens and closes where it stands");
+            }
+        }
+        $inners[] = $inner;
+        $ways[] = $nw;
+        $cur = $nw;
+    }
+    # The delimiters of the first way, from the last node back.
+    def back as list of string init [];
+    def w as int init 0;
+    def k as int init $n - 1;
+    while ($k >= 0) {
+        $back[] = $ways[$k][$w].delim;
+        $w = $ways[$k][$w].from;
+        $k = $k - 1;
+    }
+    def out as list of string init [];
+    for (def j in 0..$n) {
+        def d as string init $back[$n - 1 - $j];
+        if ($d == "") {
+            $out[] = $pieces[$j];
+        } else {
+            $out[] = $d + $inners[$j][$d] + $d;
         }
     }
     return strings.join($out, "");
@@ -465,39 +624,54 @@ func mwFlanks(c as string, before as string, after as string, opening as bool) a
     return $right;
 }
 
-# mwStyled writes a styled run between delimiters that open and close where
-# they stand and do not run into a neighbouring delimiter of the same
-# character.
-func mwStyled(
-    n as doctree.Node,
-    ctx as MwCtx,
-    prev as string,
-    next as string,
-    at as string) as string {
+# mwStyledCheck refuses a subscript or superscript Markdown cannot write.
+func mwStyledCheck(n as doctree.Node, ctx as MwCtx, at as string) {
     if ($n.kind == "subscript" or $n.kind == "superscript") {
         if (len($n.children) != 1 or $n.children[0].kind != "text" or
             regex.matches('[\s\pZ]', $n.children[0].text)) {
             mwLose($ctx, $at, "markdown writes a " + $n.kind + " of text without spaces only");
-            return "";
         }
     }
-    def inner as string init mwEdges(mwInlines($n.children, $ctx, MW_PUNCT, MW_PUNCT, $at));
+}
+
+# mwStyledInner writes the content of a styled run between delimiters `d`.
+func mwStyledInner(n as doctree.Node, ctx as MwCtx, d as string, at as string) as string {
+    def ic as MwCtx init $ctx;
+    $ic.open[] = $d;
+    def c as string init $d[..1];
+    def inner as string init mwEdges(mwInlines($n.children, $ic, $c, $c, $at));
     if ($inner == "") {
         mwLose($ctx, $at, "an empty " + $n.kind + " cannot be written");
-        return "";
     }
-    for (def d in mwDelims($n.kind, $ctx)) {
-        def c as string init $d[..1];
-        if ($prev == $c or $next == $c or mwFirst($inner) == $c or mwLast($inner) == $c) {
-            continue;
-        }
-        if (mwFlanks($c, $prev, mwFirst($inner), true) and
-            mwFlanks($c, mwLast($inner), $next, false)) {
-            return $d + $inner + $d;
+    return $inner;
+}
+
+# mwDelimFits reports whether delimiters `d` around `inner`, between `prev`
+# and `next`, open and close where they stand: they run into no neighbouring
+# delimiter of the same character, and an opener that could also close does
+# not stand inside an unmatched opener it would close instead (one of the
+# same run length: the rule of three keeps `*` from closing `**`).
+func mwDelimFits(
+    d as string,
+    inner as string,
+    prev as string,
+    next as string,
+    ctx as MwCtx) as bool {
+    def c as string init $d[..1];
+    def first as string init mwFirst($inner);
+    def last as string init mwTail($inner);
+    if ($prev == $c or $next == $c or $first == $c or $last == $c) {
+        return false;
+    }
+    if (not mwFlanks($c, $prev, $first, true) or not mwFlanks($c, $last, $next, false)) {
+        return false;
+    }
+    if (mwFlanks($c, $prev, $first, false)) {
+        if (lists.contains($ctx.open, $d)) {
+            return false;
         }
     }
-    mwLose($ctx, $at, "no delimiter of this " + $n.kind + " opens and closes where it stands");
-    return "";
+    return true;
 }
 
 # mwHasLink reports whether a link sits under `n`: links do not nest.
@@ -535,6 +709,8 @@ func mwLink(n as doctree.Node, ctx as MwCtx, at as string) as string {
     }
     def inner as MwCtx init $ctx;
     $inner.link = true;
+    # A link's text is paired on its own: delimiters outside it do not reach in.
+    $inner.open = [];
     def target as string init mwTarget($n, $ctx, $at);
     if ($target == "") {
         return "";
@@ -629,7 +805,7 @@ func mwInline(
     match ($n.kind) {
         when "text" { return mwText($n.text, $ctx); }
         when "strong", "emphasis", "strikethrough", "highlight" {
-            return mwStyled($n, $ctx, $prev, $next, $at);
+            mwFail($ctx.where, "internal: a styled run is written by mwInlines");
         }
         when "subscript", "superscript" {
             if ($ctx.myst) {
@@ -644,7 +820,7 @@ func mwInline(
                     $ctx,
                     $at);
             }
-            return mwStyled($n, $ctx, $prev, $next, $at);
+            mwFail($ctx.where, "internal: a styled run is written by mwInlines");
         }
         when "codespan" {
             if ($ctx.myst and $k > 0 and $ns[$k - 1].kind == "text" and
@@ -664,8 +840,10 @@ func mwInline(
         when "link" { return mwLink($n, $ctx, $at); }
         when "image" { return mwImage($n, $ctx, $at); }
         when "line_break" {
-            if ($ctx.cell or ($ctx.heading and $ctx.o.headingStyle != "setext") or $k == len($ns) -
-                1) {
+            # Last in a run, it ends a block or a styled run (whose closer a
+            # line end before it keeps from closing); a link's `]` may follow.
+            if ($ctx.cell or ($ctx.heading and $ctx.o.headingStyle != "setext") or
+                ($k == len($ns) - 1 and $next != "]")) {
                 mwLose($ctx, $at, "a line break cannot be written here");
                 return "";
             }
@@ -1626,6 +1804,9 @@ func mwCheckOptions(o as MwOpts, where as string) {
 }
 
 # mwWrite is the whole write: fit the tree to `caps`, write it, read it back.
+# Under "drop" a loss the writing finds takes its part out of the tree
+# (mwDropAt) and the write starts again, so the output is read back under
+# either `onLoss` and never holds a shape the tree does not.
 func mwWrite(
     tree as doctree.Node,
     caps as doctree.Caps,
@@ -1638,6 +1819,98 @@ func mwWrite(
         $c.extensions = "whole";
     }
     def t as doctree.Node init doctree.fitTo($tree, $c, $o.onLoss, $where);
+    while (true) {
+        def l as MwLoss;
+        try {
+            return mwWriteFitted($t, $o, $myst, $where);
+        } catch (e) {
+            if ($e.kind != MW_LOSS) {
+                throw $e;
+            }
+            $l = $e;
+        }
+        if ($l.at == "/root") {
+            return "";
+        }
+        $t = mwDropAt($t, $l);
+    }
+    return "";
+}
+
+# mwDropAt is the tree without the member a loss names: a child, an
+# attribute, a metadata key, or a field set to its zero. When that leaves the
+# tree as it was, the node holding the member goes instead.
+func mwDropAt(t as doctree.Node, l as MwLoss) as doctree.Node {
+    def segs as list of string init strings.split($l.at[len("/root/")..], "/");
+    def out as doctree.Node init mwDropPath($t, $segs, 0);
+    if ($out == $t) {
+        # The node holding the member: the path up to its last child step.
+        def k as int init len($segs) - 2;
+        while ($k >= 0 and $segs[$k] != "children") {
+            $k = $k - 1;
+        }
+        if ($k < 0) {
+            mwFail($l.message, "nothing to leave out");
+        }
+        $out = mwDropPath($t, $segs[..$k + 2], 0);
+        if ($out == $t) {
+            mwFail($l.message, "nothing to leave out");
+        }
+    }
+    return doctree.normalize($out);
+}
+
+func mwDropPath(n as doctree.Node, segs as list of string, i as int) as doctree.Node {
+    if ($i >= len($segs)) {
+        return $n;
+    }
+    def seg as string init $segs[$i];
+    def key as string init "";
+    if ($i + 1 < len($segs)) {
+        $key = strings.replace(strings.replace($segs[$i + 1], "~1", "/"), "~0", "~");
+    }
+    def out as doctree.Node init $n;
+    match ($seg) {
+        when "children" {
+            if (not regex.matches('^[0-9]+$', $key)) {
+                return $n;
+            }
+            def k as int init convert.toInt($key);
+            if ($k >= len($n.children)) {
+                return $n;
+            }
+            if ($i + 2 == len($segs)) {
+                def kids as list of doctree.Node init $n.children[..$k];
+                for (def c in $n.children[$k + 1..]) {
+                    $kids[] = $c;
+                }
+                $out.children = $kids;
+            } else {
+                $out.children[$k] = mwDropPath($n.children[$k], $segs, $i + 2);
+            }
+        }
+        when "attrs" {
+            if (maps.has($n.attrs, $key)) {
+                $out.attrs = maps.delete($out.attrs, $key);
+            }
+        }
+        when "meta" {
+            if ($key == "extra" and $i + 2 < len($segs) and maps.has($n.meta.extra, $segs[$i + 2])) {
+                $out.meta.extra = maps.delete($out.meta.extra, $segs[$i + 2]);
+            }
+        }
+        when "title" { $out.title = ""; }
+        when "align" { $out.align = ""; }
+        when "text" { $out.text = ""; }
+        when "url" { $out.url = ""; }
+        when "lang" { $out.lang = ""; }
+        when "level" { $out.level = 0; }
+    }
+    return $out;
+}
+
+# mwWriteFitted writes a fitted tree and reads the output back.
+func mwWriteFitted(t as doctree.Node, o as MwOpts, myst as bool, where as string) as string {
     def ctx as MwCtx;
     $ctx.myst = $myst;
     $ctx.math = mwHas($t, ["math", "math_inline"]);
@@ -1667,7 +1940,7 @@ func mwWrite(
     if ($out != "") {
         $out = $out + "\n";
     }
-    if (not $ctx.refuse or ($o.hook != null and mwHasExtension($t))) {
+    if ($o.hook != null and mwHasExtension($t)) {
         return $out;
     }
     def back as doctree.Node init mwReread($out, $ctx.math, $meta);
@@ -1680,9 +1953,14 @@ func mwWrite(
     }
     def d as string init doctree.difference($want, doctree.normalize($back));
     if ($d != "") {
+        def mode as string init "refuse";
+        if (not $ctx.refuse) {
+            $mode = "drop";
+        }
         throw Error{
             kind: "doctree",
-            message: $where + ": " + $d + ": does not read back as written (onLoss \"refuse\")"
+            message: $where + ": " + $d + ": does not read back as written (onLoss \"" + $mode +
+                "\")"
         };
     }
     return $out;

@@ -339,8 +339,11 @@ inside maths are TeX. Inside, `\$` does not close the maths.
 hand) into Markdown; `parseWith` reads the result back as the same tree, so a
 DOCX, reST or MyST document can become Markdown. What Markdown cannot express
 is refused with a `"doctree"` error naming the node's JSON Pointer, or left
-out when `onLoss` is `"drop"`. Under `"refuse"` the output is read back before
-it is returned (see [doctree](doctree.md#writing-markdown-rest-and-myst)).
+out when `onLoss` is `"drop"`: the part the pointer names (a node, an
+attribute, a field) is taken out of the tree and the rest written again.
+Under either `onLoss` the output is read back before it is returned and must
+hold the tree written, less what was left out; a write that does not read
+back is refused (see [doctree](doctree.md#writing-markdown-rest-and-myst)).
 
 ```jennifer
 def o as markdown.WriteOptions;
@@ -372,12 +375,16 @@ io.printf("%s", markdown.write(rst.parse("Some *text* and ``code``.\n\nA section
 | admonition | a GitHub alert, kinds `note`, `tip`, `important`, `warning`, `caution` |
 | footnote | `[^label]` and `[^label]: ...` |
 
-`WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks: an
-emphasis or other styled run no delimiter opens and closes where it stands
-(`a*(b)*c` has no Markdown form), a subscript or superscript holding a space,
-a code span holding a line end, a line break ending a paragraph or in an ATX
-heading or a cell, a table whose rows differ in length or whose cells in one
-column differ in alignment, a cell holding blocks, a loose list item holding
+`WRITE_CAPS` lists what `write` expresses. A styled run's delimiters (`*` or
+`_`, `**` or `__`) are chosen with its neighbours and the runs around it in
+view, the preferred ones first. Refused besides what it lacks: an emphasis or
+other styled run no delimiter opens and closes where it stands (`a*(b)*c` has
+no Markdown form; nor, as the writer gives every run delimiters of its own, a
+run nested at the edge of others that only a shared run such as `***` can
+open between punctuation), a subscript or superscript holding a space,
+a code span holding a line end, a line break ending a paragraph or a styled
+run (a link's text may end with one) or in an ATX heading or a cell, a table
+whose rows differ in length or whose cells in one column differ in alignment, a cell holding blocks, a loose list item holding
 bare inline content, a definition holding exactly one paragraph, a link in a
 link, an attribute value holding `"`, `{`, `}` or `$`, and a front-matter
 `extra` key the reader gives a meaning of its own. A contents

@@ -186,15 +186,17 @@ title, a table's `headerRows`) is allowed (see
 | --------- | ---------- |
 | section | the title over an underline; levels follow the order the characters first appear, so the first heading is level 1 and none skips a level |
 | inline markup | `*`, `**`, ``` `` ```, roles (`:sub:`, `:sup:`, `:abbr:`, `:math:`, `:literal:`), `` `text <url>`__ ``, with an escaped space (`\ `) where the context needs one |
-| code | `::` for a `literal-block`, `.. code:: lang` otherwise |
-| blocks | lists, definition and field lists, quotes with attributions, line blocks, grid tables, notes, and the directives `parse` reads |
+| code | `::` for a `literal-block`, its lines for a `doctest-block` (`pycon`), `.. code:: lang` otherwise |
+| blocks | lists, definition and field lists (an empty comment `..` between two in a row), quotes with attributions, line blocks, grid tables, notes, and the directives `parse` reads |
 | contents list | `.. contents:: Title` with its `:depth:` |
 
 `WRITE_CAPS` lists what `write` expresses. Refused besides what it lacks:
 inline markup holding markup or starting or ending with a space, text holding
 a tab or line end or a URL or email address (the reader links it), a
-paragraph starting or ending with a space or of one repeated punctuation
-character, a section title or transition below the top level, a code block,
+paragraph starting or ending with a space or written as a line of one
+repeated punctuation character (allowed when it is the only line and shorter
+than 4 characters), a doctest block whose text does not start with `>>>` or
+holds a blank line, a section title or transition below the top level, a code block,
 maths or raw HTML whose lines are all indented or end in spaces, an
 enumerator reST has no form for, cell spans. A heading's, figure's or
 table's [`number`](doctree.md#numbering) is a loss: the reader has no

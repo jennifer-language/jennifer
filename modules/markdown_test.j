@@ -1883,6 +1883,27 @@ func testAdversarialInlineLinearTime() {
     }
 }
 
+# Links mixed with unclosed `[` parse in linear time: closing a link
+# deactivates only the `[` openers not already inactive (walking the whole
+# bracket stack per link took 12 s for 4000 units).
+# Timing is noisy on a loaded machine: up to three attempts, one within the
+# bound passes; a quadratic cost fails all three.
+func testLinksAmongOpenBracketsLinearTime() {
+    def tries as list of string init [];
+    while (len($tries) < 3) {
+        def small as int init parseMillis(strings.replicate("[a](b) [", 500));
+        def big as int init parseMillis(strings.replicate("[a](b) [", 4000));
+        if ($big < 16 * $small + 500) {
+            break;
+        }
+        $tries[] = "500 in {$small} ms, 4000 in {$big} ms";
+    }
+    testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
+    # Earlier `[` openers stay inactive, `![` openers do not.
+    testing.assertEqual(toHtml("[x [a](b) y](c)\n"), "<p>[x <a href=\"b\">a</a> y](c)</p>");
+    testing.assertEqual(toHtml("![x [a](b) y](c)\n"), "<p><img src=\"c\" alt=\"x a y\"></p>");
+}
+
 # parseMillisAny is parseMillis for a source that may throw (any kind).
 func parseMillisAny(src as string) {
     def t0 as time.Time init time.now();
@@ -3089,6 +3110,142 @@ func testWriteDrop() {
         "document",
         [$lb, twKind("paragraph", [twText("a"), twKind("cite", [twText("c")])])]);
     testing.assertEqual(write($t, $o), "a\n");
+}
+
+# twBoth writes `src`'s tree under "refuse" and "drop" and checks both give
+# `want`, which reads back as the tree.
+func twBoth(src as string, want as string) {
+    def t as doctree.Node init twTree($src, false, false);
+    def d as WriteOptions init twDefault();
+    $d.onLoss = "drop";
+    testing.assertEqual(write($t, twDefault()), $want);
+    testing.assertEqual(write($t, $d), $want);
+    testing.assertTrue(twTree($want, false, false) == $t);
+}
+
+# A styled run's delimiter is chosen with its neighbours in view: `*a*`
+# before `**b**c` left `__`, which cannot close before `c` ("refuse" threw,
+# "drop" lost `b`); `_a_` lets `**` follow.
+func testWriteDelimitersAcrossNeighbours() {
+    twBoth("_a_**b**c\n", "_a_**b**c\n");
+    twBoth("*a*__b__ c\n", "*a*__b__ c\n");
+    twBoth("x**a**_b_*c*\n", "x**a**_b_*c*\n");
+    def o as WriteOptions init twDefault();
+    $o.emphasis = "_";
+    $o.strong = "__";
+    testing.assertEqual(write(twTree("_a_**b**c\n", false, false), $o), "_a_**b**c\n");
+}
+
+# An opener that can also close does not stand inside an open run of the
+# same delimiter: `**` after `^` would close the outer `**` ("drop" wrote
+# `**\&\*\^**\`x**\&\&**`, which reads back as two strong runs).
+func testWriteInnerRunDoesNotCloseOuter() {
+    twBoth("**&*^__`x__&&**\n", "**\\&\\*\\^__\\`x__\\&\\&**\n");
+    twBoth("*(_[a]_)*\n", "*(_\\[a\\]_)*\n");
+}
+
+# Under "drop" the output is read back too: what is left out is a part a
+# loss names (an attribute rather than its link), and the rest reads back as
+# the tree without it.
+func testWriteDropReadsBack() {
+    def o as WriteOptions init twDefault();
+    $o.onLoss = "drop";
+    def em as doctree.Node init twKind("emphasis", [twText("(b)")]);
+    testing.assertEqual(write(twPara([twText("a"), $em, twText("c")]), $o), "ac\n");
+    def ln as doctree.Node init twKind("link", [twText("x")]);
+    $ln.url = "u";
+    $ln.attrs = {"title": "q\"", "lang": "de"};
+    testing.assertEqual(write(twPara([$ln]), $o), "[x](<u>)\{lang=\"de\"\}\n");
+}
+
+# twNestedAtEdge reports a styled run holding a styled run first or last.
+func twNestedAtEdge(n as doctree.Node) as bool {
+    def styled as list of string init [
+        "emphasis",
+        "strong",
+        "strikethrough",
+        "highlight",
+        "subscript",
+        "superscript"
+    ];
+    def k as int init len($n.children);
+    if (lists.contains($styled, $n.kind) and $k > 0 and
+        (lists.contains($styled, $n.children[0].kind) or
+        lists.contains($styled, $n.children[$k - 1].kind))) {
+        return true;
+    }
+    for (def c in $n.children) {
+        if (twNestedAtEdge($c)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+# Random inline Markdown reads back as itself after `write`. "refuse" may
+# throw only for a styled run nested at the edge of another that needs a
+# delimiter run shared with it (`***`), which the writer does not write;
+# "drop" then still writes the rest, and otherwise writes the same text.
+func testWriteRoundTripsRandomInline() {
+    def toks as list of string init [
+        "*",
+        "*",
+        "_",
+        "_",
+        "**",
+        "__",
+        "a",
+        "b",
+        " ",
+        "&",
+        "^",
+        "`",
+        "~",
+        "~~",
+        "==",
+        "[",
+        "](u)",
+        "!",
+        "(",
+        ")",
+        ".",
+        "\\",
+        "\n"
+    ];
+    def d as WriteOptions init twDefault();
+    $d.onLoss = "drop";
+    def seed as int init 12345;
+    def refused as int init 0;
+    def runs as int init 800;
+    for (def r in 0..$runs) {
+        $seed = ($seed * 1103515245 + 12345) % 2147483648;
+        def parts as list of string init [];
+        for (def j in 0..1 + ($seed // 65536) % 24) {
+            $seed = ($seed * 1103515245 + 12345) % 2147483648;
+            $parts[] = $toks[($seed // 65536) % len($toks)];
+        }
+        def src as string init strings.join($parts, "") + "\n";
+        def t as doctree.Node init twTree($src, false, false);
+        def got as string init "";
+        def msg as string init "";
+        try {
+            $got = write($t, twDefault());
+        } catch (e) {
+            $msg = $e.message;
+        }
+        def dropped as string init write($t, $d);
+        if ($msg == "") {
+            def same as bool init twTree($got, false, false) == $t;
+            testing.assertEqual("{$src}: {$same}", "{$src}: true");
+            testing.assertEqual($dropped, $got);
+        } else {
+            $refused = $refused + 1;
+            def delim as bool init strings.contains($msg, "no delimiter of this");
+            def edge as bool init twNestedAtEdge($t);
+            testing.assertEqual("{$src}: {$delim} {$edge}", "{$src}: true true");
+        }
+    }
+    testing.assertTrue($refused * 20 < $runs);
 }
 
 # twCollect gathers the kinds, fields and attributes a tree holds, as

@@ -1338,17 +1338,17 @@ func mwReread(src as string, math as bool, meta as bool) as doctree.Node {
  * Write a document tree (or a single block) as MyST that `parse` reads back
  * as the same tree: CommonMark where it serves, directives and roles where
  * it does not. What MyST cannot express (`WRITE_CAPS`, and shapes the table
- * cannot say) is refused, or left out with `onLoss` "drop"; under "refuse"
- * the output is read back before it is returned and must hold the whole
- * tree (`doctree.difference`). A tree `parse` built writes back as the tree
- * itself. The options and checks are `markdown.write`'s.
+ * cannot say) is refused, or left out with `onLoss` "drop"; the output is
+ * read back before it is returned and must hold the whole tree, less what
+ * "drop" left out (`doctree.difference`). A tree `parse` built writes back
+ * as the tree itself. The options and checks are `markdown.write`'s.
  * @param tree {doctree.Node} the document (or block) to write
  * @param opts {WriteOptions} the options
  * @return {string} the MyST, ending in a newline (empty for an empty
  *   document)
  * @throws {Error} kind "doctree": a bad option; under "refuse", a loss or a
  *   construct MyST cannot write, naming its JSON Pointer in the tree's normal
- *   form, or output that reads back differently
+ *   form; under either, output that reads back differently
  * @throws {Error} kind "limit": a tree deeper than 200 nodes or of more than
  *   500,000
  */
