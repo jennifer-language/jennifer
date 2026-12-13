@@ -375,6 +375,16 @@ func TestLSPProtocolErrors(t *testing.T) {
 	expectErr(rpcMethodNotFound)
 	send(`{not json`)
 	expectErr(rpcParseError)
+	// A batch is valid JSON but not a request: Invalid Request, not a parse
+	// error.
+	send(`[{"jsonrpc":"2.0","id":5,"method":"shutdown"}]`)
+	expectErr(rpcInvalidRequest)
+	send(`{"jsonrpc":"2.0","id":"x","method":7}`)
+	expectErr(rpcInvalidRequest)
+	// A Content-Type without a charset is utf-8; the session goes on.
+	m := `{"jsonrpc":"2.0","id":6,"method":"textDocument/frobnicate","params":{}}`
+	io.WriteString(inW, fmt.Sprintf("Content-Length: %d\r\nContent-Type: application/vscode-jsonrpc\r\n\r\n%s", len(m), m))
+	expectErr(rpcMethodNotFound)
 	send(`{"jsonrpc":"2.0","id":4,"method":"textDocument/hover","params":{"textDocument":{"uri":"file:///nowhere.j"},"position":{"line":0,"character":0}}}`)
 	expectErr(rpcRequestFailed)
 	send(`{"jsonrpc":"2.0","method":"exit"}`)
@@ -391,6 +401,17 @@ func TestLSPProtocolErrors(t *testing.T) {
 	io.WriteString(inW, "Content-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n{}")
 	if code := <-done; code != 1 {
 		t.Errorf("a message without Content-Length: exit %d, want 1", code)
+	}
+	inW.Close()
+
+	// Any charset other than utf-8 ends the session with 1.
+	inR, inW = io.Pipe()
+	_, outW = io.Pipe()
+	s = newLSPServer(inR, outW, io.Discard, lintOptions{})
+	go func() { done <- s.serve() }()
+	io.WriteString(inW, "Content-Length: 2\r\nContent-Type: application/vscode-jsonrpc; charset=latin1\r\n\r\n{}")
+	if code := <-done; code != 1 {
+		t.Errorf("charset=latin1: exit %d, want 1", code)
 	}
 	inW.Close()
 }

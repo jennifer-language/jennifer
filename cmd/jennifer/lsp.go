@@ -199,7 +199,9 @@ func (s *lspServer) readMessage() ([]byte, error) {
 			}
 			length = n
 		case "content-type":
-			if !strings.Contains(strings.ToLower(value), "utf-8") && !strings.Contains(strings.ToLower(value), "utf8") {
+			// The charset defaults to utf-8 (the base protocol); any other
+			// is refused.
+			if cs := contentCharset(value); cs != "" && cs != "utf-8" && cs != "utf8" {
 				return nil, fmt.Errorf("an unsupported Content-Type: %q", value)
 			}
 		}
@@ -215,6 +217,19 @@ func (s *lspServer) readMessage() ([]byte, error) {
 		return nil, fmt.Errorf("reading a message body: %w", err)
 	}
 	return body, nil
+}
+
+// contentCharset is the lower-cased charset parameter of a Content-Type
+// value, "" when it has none.
+func contentCharset(value string) string {
+	params := strings.Split(value, ";")
+	for _, p := range params[1:] {
+		k, v, _ := strings.Cut(p, "=")
+		if strings.EqualFold(strings.TrimSpace(k), "charset") {
+			return strings.ToLower(strings.Trim(strings.TrimSpace(v), `"`))
+		}
+	}
+	return ""
 }
 
 func errOr(err, alt error) error {
@@ -253,7 +268,13 @@ func (s *lspServer) notify(method string, params any) {
 func (s *lspServer) handle(body []byte) (done bool, code int) {
 	var msg rpcMessage
 	if err := json.Unmarshal(body, &msg); err != nil {
-		s.reply(nil, nil, &rpcError{Code: rpcParseError, Message: "invalid JSON: " + err.Error()})
+		if !json.Valid(body) {
+			s.reply(nil, nil, &rpcError{Code: rpcParseError, Message: "invalid JSON: " + err.Error()})
+			return false, 0
+		}
+		// JSON, but not a request object: a batch array (LSP has none), a
+		// scalar, or a member of the wrong type.
+		s.reply(nil, nil, &rpcError{Code: rpcInvalidRequest, Message: "not a request object: " + err.Error()})
 		return false, 0
 	}
 	if msg.JSONRPC != "2.0" {
