@@ -50,7 +50,11 @@ command -v go >/dev/null 2>&1 || die "go toolchain not found"
 # Setup installer if we fetch one). The installer bundles jennifer.exe, so we do
 # not keep the standalone copy in the tree.
 cleanup_files=("$repo/jennifer.exe")
-cleanup() { rm -f "${cleanup_files[@]}"; }
+cleanup_dirs=()
+cleanup() {
+    rm -f "${cleanup_files[@]}"
+    if [ ${#cleanup_dirs[@]} -gt 0 ]; then rmdir "${cleanup_dirs[@]}" 2>/dev/null || true; fi
+}
 trap cleanup EXIT
 
 # --- version -----------------------------------------------------------------
@@ -68,6 +72,7 @@ GOOS=windows GOARCH=amd64 CGO_ENABLED=0 \
 echo ">> writing symbols.json"
 host="$(mktemp -d)"
 cleanup_files+=("$repo/symbols.json" "$host/jennifer")
+cleanup_dirs+=("$host")
 go build -o "$host/jennifer" ./cmd/jennifer
 (cd "$repo" && JENNIFER="$host/jennifer" JENNIFER_SYSMODDIR="$repo/modules" \
     "$host/jennifer" run scripts/gen-symbols.j symbols.json)
