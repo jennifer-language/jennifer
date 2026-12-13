@@ -5927,19 +5927,20 @@ func renderQuote(state as Layout, node as Node, depth as int) {
     if (($fill.on or $rule.on) and $state.pageNo == $startPage) {
         def blockH as int init ($top - 2 - $state.y) + 4;
         def bg as pdf.Page init pdf.page($state.opts.pageWidth, $state.opts.pageHeight);
+        if ($state.opts.tagged) {
+            $bg = pdf.beginArtifact($bg);
+        }
         if ($fill.on) {
             $bg = fillRect($bg, $savedX, $top - $blockH, $savedW, $blockH, $fill);
         }
         if ($rule.on) {
             $bg = fillRect($bg, $savedX, $top - $blockH, 3, $blockH, $rule);
         }
-        def c as string init $state.page.content;
-        def paint as string init $bg.content;
         if ($state.opts.tagged) {
-            $paint = pdf.beginArtifact(pdf.page(1, 1)).content + $paint +
-                pdf.endTag(pdf.page(1, 1)).content;
+            $bg = pdf.endTag($bg);
         }
-        $state.page.content = $c[..$startLen] + $paint + $c[$startLen..];
+        def c as string init $state.page.content;
+        $state.page.content = $c[..$startLen] + $bg.content + $c[$startLen..];
     }
     return $state;
 }

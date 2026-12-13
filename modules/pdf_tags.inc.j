@@ -210,6 +210,7 @@ export func conformance(doc as Document, ua as bool, a as string) as Document {
  */
 export func beginTag(pg as Page, tag as string, mcid as int) as Page {
     $pg.content = $pg.content + tagChunk($tag, $mcid);
+    $pg.openTags = $pg.openTags + 1;
     return $pg;
 }
 
@@ -222,6 +223,7 @@ export func beginTag(pg as Page, tag as string, mcid as int) as Page {
  */
 export func beginArtifact(pg as Page) as Page {
     $pg.content = $pg.content + ARTIFACT_CHUNK;
+    $pg.openTags = $pg.openTags + 1;
     return $pg;
 }
 
@@ -229,10 +231,21 @@ export func beginArtifact(pg as Page) as Page {
  * End the marked-content sequence or artifact last begun (`EMC`).
  * @param pg {Page} the page
  * @return {Page} the page with the sequence ended
+ * @throws {Error} kind "pdf" when no sequence or artifact is open
  */
 export func endTag(pg as Page) as Page {
+    checkEndTag($pg, "endTag");
     $pg.content = $pg.content + END_CHUNK;
+    $pg.openTags = $pg.openTags - 1;
     return $pg;
+}
+
+# checkEndTag refuses an `EMC` with nothing open: the content stream would
+# be malformed.
+func checkEndTag(pg as Page, where as string) {
+    if ($pg.openTags <= 0) {
+        fail($where + ": no marked-content sequence or artifact is open");
+    }
 }
 
 def const ARTIFACT_CHUNK as string init "/Artifact BMC\n";

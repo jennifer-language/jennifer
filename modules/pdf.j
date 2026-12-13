@@ -269,6 +269,9 @@ export def struct LinkAnnot {
  *   `glyphUses`, kept by the drawing functions so a `Glyphs` op records each
  *   glyph once without rebuilding the set
  * @field annots {list of LinkAnnot} the page's link annotations
+ * @field openTags {int} the marked-content sequences and artifacts begun and
+ *   not yet ended; `endTag` refuses to end one more than were begun, and
+ *   `render` a page that leaves any open
  */
 export def struct Page {
     width as int,
@@ -277,7 +280,8 @@ export def struct Page {
     fonts as list of string,
     glyphUses as list of GlyphUse,
     glyphSeen as map of string to bool,
-    annots as list of LinkAnnot
+    annots as list of LinkAnnot,
+    openTags as int
 };
 
 /**
@@ -636,7 +640,8 @@ export func page(width as int, height as int) as Page {
         fonts: [],
         glyphUses: $noGlyphs,
         glyphSeen: {},
-        annots: $noAnnots
+        annots: $noAnnots,
+        openTags: 0
     };
 }
 
@@ -813,9 +818,19 @@ export func draw(pg as Page, ops as list of DrawOp) as Page {
                     dest: $gt.dest
                 };
             }
-            when BeginTag(bt) { $parts[] = tagChunk($bt.tag, $bt.mcid); }
-            when BeginArtifact { $parts[] = ARTIFACT_CHUNK; }
-            when EndTag { $parts[] = END_CHUNK; }
+            when BeginTag(bt) {
+                $parts[] = tagChunk($bt.tag, $bt.mcid);
+                $pg.openTags = $pg.openTags + 1;
+            }
+            when BeginArtifact {
+                $parts[] = ARTIFACT_CHUNK;
+                $pg.openTags = $pg.openTags + 1;
+            }
+            when EndTag {
+                checkEndTag($pg, "draw");
+                $parts[] = END_CHUNK;
+                $pg.openTags = $pg.openTags - 1;
+            }
         }
     }
     $pg.content = strings.join($parts, "");
@@ -3071,6 +3086,8 @@ func validColorSpace(cs as string) {
  *   bytes or repeated, a destination past the last page, a link to a name the
  *   document has no destination for, or a link with both a URI and a
  *   destination
+ * @throws {Error} kind "pdf" for a page that leaves a marked-content sequence
+ *   or artifact open
  */
 export func render(doc as Document) as bytes {
     if (len($doc.pages) == 0) {
@@ -3081,6 +3098,14 @@ export func render(doc as Document) as bytes {
             fail("render: bookmark '" + $ent.title + "' points at page {$ent.page}, " +
                 "the document has " + convert.toString(len($doc.pages)) + " pages");
         }
+    }
+    def open as int init 0;
+    while ($open < len($doc.pages)) {
+        if ($doc.pages[$open].openTags != 0) {
+            fail("render: page {$open} leaves " + convert.toString($doc.pages[$open].openTags) +
+                " marked-content sequence(s) open (end each with endTag)");
+        }
+        $open = $open + 1;
     }
     $doc = applyHeadersFooters($doc);
     checkResources($doc);

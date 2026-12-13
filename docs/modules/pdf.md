@@ -90,7 +90,7 @@ the colour for ops after it), `DrawOp.Image` (an image already registered with
 | `pdf.link(pg, x, y, width, height, uri)` | `Page` | a clickable link annotation (`/Link` + `/URI`); an invisible rect over drawn text makes it a hyperlink; a non-ASCII URI is percent-encoded |
 | `pdf.goTo(pg, x, y, width, height, dest)` | `Page` | a link annotation that jumps to the named destination `dest` (see [Internal links](#internal-links-and-named-destinations)) |
 | `pdf.destinations(doc, dests)` | `Document` | add a `list of NamedDest` (`name`, `page`, `y`) |
-| `pdf.beginTag(pg, tag, mcid)` / `pdf.beginArtifact(pg)` / `pdf.endTag(pg)` | `Page` | begin a marked-content sequence of a structure type with its MCID, begin an artifact, end either |
+| `pdf.beginTag(pg, tag, mcid)` / `pdf.beginArtifact(pg)` / `pdf.endTag(pg)` | `Page` | begin a marked-content sequence of a structure type with its MCID, begin an artifact, end either (`endTag` with nothing open is a `pdf` error) |
 | `pdf.structure(doc, elems, kids)` | `Document` | set the structure tree: a `list of StructElem` and their children in reading order, a `list of StructKid` |
 | `pdf.setLang(doc, lang)` | `Document` | the document's language (`/Lang`), a BCP 47 tag |
 | `pdf.conformance(doc, ua, a)` | `Document` | claim PDF/UA-1 (`ua`) and / or PDF/A-2b (`a` `"2b"`) |
@@ -432,7 +432,9 @@ children (`StructKid`): another element (after its parent in the list), a
 marked-content sequence of a page by its MCID, or a link annotation by its
 index in the page's `annots`. Content is marked with `beginTag(pg, tag, mcid)`
 ... `endTag(pg)`; what is not content (a rule, a background, a page number) with
-`beginArtifact(pg)` ... `endTag(pg)`.
+`beginArtifact(pg)` ... `endTag(pg)`. The page counts what is open
+(`Page.openTags`): an `endTag` (or a `draw` `EndTag`) with nothing open, and a
+`render` of a page that leaves a sequence open, are `pdf` errors.
 
 ```jennifer
 import "pdf.j" as pdf;

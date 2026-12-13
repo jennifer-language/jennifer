@@ -870,6 +870,38 @@ func testDestTreeSortsByBytes() {
             "<666e2d3130> [5 0 R /XYZ null 1 null] <666e2d32> [5 0 R /XYZ null 4 null]] >>");
 }
 
+# --- marked content balance -----------------------------------------------
+
+# An EMC with nothing open, or a page left with a sequence open, would be a
+# malformed content stream: endTag, draw's EndTag and render refuse them.
+func endTagNothingOpen() {
+    return endTag(page(100, 100));
+}
+func endTagOnceTooOften() {
+    return endTag(endTag(beginArtifact(page(100, 100))));
+}
+func drawEndTagNothingOpen() {
+    return draw(page(100, 100), [DrawOp.BeginArtifact, DrawOp.EndTag, DrawOp.EndTag]);
+}
+func renderTagLeftOpen() {
+    return render(addPage(document(), beginTag(page(100, 100), "P", 0)));
+}
+func renderDrawnTagLeftOpen() {
+    return render(addPage(document(), draw(page(100, 100), [DrawOp.BeginTag{tag: "P", mcid: 0}])));
+}
+func testMarkedContentBalance() {
+    testing.assertThrows("endTagNothingOpen", "pdf");
+    testing.assertThrows("endTagOnceTooOften", "pdf");
+    testing.assertThrows("drawEndTagNothingOpen", "pdf");
+    testing.assertThrows("renderTagLeftOpen", "pdf");
+    testing.assertThrows("renderDrawnTagLeftOpen", "pdf");
+    def pg as Page init endTag(beginTag(beginArtifact(page(100, 100)), "P", 0));
+    testing.assertEqual($pg.openTags, 1);
+    $pg = draw(endTag($pg), [DrawOp.BeginTag{tag: "P", mcid: 1}, DrawOp.EndTag]);
+    testing.assertEqual($pg.openTags, 0);
+    testing.assertTrue(len(render(addPage(document(), $pg))) > 0);
+}
+
 func testNoAnnotsWithoutLinks() {
     def out as bytes init render(addPage(
         document(),
