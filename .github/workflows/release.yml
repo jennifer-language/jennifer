@@ -622,8 +622,11 @@ jobs:
       - name: Check out Grimoire
         # Grimoire (Jennifer source) renders the manual PDF and the docs site.
         uses: actions/checkout@v7
+        # Pinned to a release, as docs.yml's `uses` and `image` are: move all
+        # three together.
         with:
           repository: jennifer-language/grimoire
+          ref: 0.8.0
           path: .grimoire
 
       - name: Build documentation PDF (Grimoire)

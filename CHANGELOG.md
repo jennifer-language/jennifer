@@ -9,7 +9,7 @@ tags (bare semver, no `v`). Each `(Mxx.n)` reference points at the entry in
 once the release is tagged) that explains the change in depth.
 
 
-## 0.30.0 (unreleased)
+## 0.30.0
 
 Milestone M31.
 

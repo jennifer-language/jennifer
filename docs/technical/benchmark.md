@@ -9,7 +9,7 @@ Reference numbers are from `examples/benchmark.j` on an **AMD Ryzen 5
 suite prints in its own header, from `os.NCPU` plus a `/proc/cpuinfo` read done
 in Jennifer. The numbers are machine-specific; the **ratios and the shape** of
 the comparison are the stable part. Every figure below comes from one
-`--suite all` run of each binary at version `0.29.0-dev+1.09227d4d` (v1 to v4 in
+`--suite all` run of each binary at version `0.29.0-dev+57.48f4dc96` (v1 to v4 in
 one process, under GNU `time`), so the cross-build comparisons are
 like for like, and so is the memory / wall-clock table. Both binaries were built
 on the reference machine with **Go 1.27.4** (`jennifer`) and **TinyGo 0.45.0** on
@@ -49,7 +49,7 @@ Go call.
 ```
 === Jennifer benchmark suite ===
 build:    go
-version:  0.29.0-dev+1.09227d4d
+version:  0.29.0-dev+57.48f4dc96
 cpu:      AMD Ryzen 5 7600X3D 6-Core Processor (12 cores)
 platform: linux/amd64
 host:     bare metal (no VM / container hints)
@@ -57,28 +57,28 @@ host:     bare metal (no VM / container hints)
 ----------------------------------------------------------------------
 Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
-fib(N) recursive                         23            1           17
-primes up to LIMIT                   100000            1         1531
-newton sqrt batch                     10000        10000           80
-monte carlo pi                       500000       500000          303
-list sort/reverse/slice               10000          500          186
-struct list build+read                10000        10000           13
+fib(N) recursive                         23            1           18
+primes up to LIMIT                   100000            1         1520
+newton sqrt batch                     10000        10000           78
+monte carlo pi                       500000       500000          314
+list sort/reverse/slice               10000          500          180
+struct list build+read                10000        10000           12
 string join                           10000        10000            4
-map insert+read                       10000        10000           21
-byte scan naive (per-byte)           500000           10          407
+map insert+read                       10000        10000           20
+byte scan naive (per-byte)           500000           10          406
 byte scan binary.indexOf (Go)        500000           10            0
 ----------------------------------------------------------------------
-total                                                            2562
+total                                                            2552
 
 ----------------------------------------------------------------------
 Parallel comparison (workers = 4, scheduler = go)
 ----------------------------------------------------------------------
 Workload                          serial_ms       par_ms      speedup
 ----------------------------------------------------------------------
-primes up to LIMIT                     1531          538         2.85
-newton sqrt batch                        80           21         3.81
-monte carlo pi                          303          129         2.35
-fib(N) x workers                         68           19         3.58
+primes up to LIMIT                     1520          534         2.85
+newton sqrt batch                        78           22         3.55
+monte carlo pi                          314          123         2.55
+fib(N) x workers                         72           18         4.00
 ----------------------------------------------------------------------
 ```
 
@@ -91,7 +91,7 @@ cores, then reaches multi-core throughput in the parallel section (four
 ```
 === Jennifer benchmark suite ===
 build:    tinygo
-version:  0.29.0-dev+1.09227d4d
+version:  0.29.0-dev+57.48f4dc96
 cpu:      AMD Ryzen 5 7600X3D 6-Core Processor (1 cores)
 platform: linux/amd64
 host:     bare metal (no VM / container hints)
@@ -101,33 +101,33 @@ Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
 fib(N) recursive                         23            1           16
 primes up to LIMIT                   100000            1         1671
-newton sqrt batch                     10000        10000           63
-monte carlo pi                       500000       500000          259
-list sort/reverse/slice               10000          500          261
+newton sqrt batch                     10000        10000           65
+monte carlo pi                       500000       500000          269
+list sort/reverse/slice               10000          500          249
 struct list build+read                10000        10000           13
 string join                           10000        10000            3
 map insert+read                       10000        10000           18
-byte scan naive (per-byte)           500000           10          469
+byte scan naive (per-byte)           500000           10          449
 byte scan binary.indexOf (Go)        500000           10            1
 ----------------------------------------------------------------------
-total                                                            2774
+total                                                            2754
 
 ----------------------------------------------------------------------
 Parallel comparison (workers = 4, scheduler = tinygo)
 ----------------------------------------------------------------------
 Workload                          serial_ms       par_ms      speedup
 ----------------------------------------------------------------------
-primes up to LIMIT                     1671         1697         0.98
-newton sqrt batch                        63           72         0.88
-monte carlo pi                          259          243         1.07
-fib(N) x workers                         64           71         0.90
+primes up to LIMIT                     1671         1633         1.02
+newton sqrt batch                        65           70         0.93
+monte carlo pi                          269          255         1.05
+fib(N) x workers                         64           64         1.00
 ----------------------------------------------------------------------
 ```
 
 `os.NCPU` reports `1` here: the usable parallelism of the cooperative
 `-scheduler=tasks` build, not the machine's 12 threads. Every goroutine
 runs on one OS thread, so the parallel column hovers at ~1.0 by design, dipping
-slightly below on rows where spawn setup has no parallel payoff to offset it.
+slightly below where spawn setup has no parallel payoff to offset it.
 
 ## v1 per-workload comparison (serial section)
 
@@ -136,23 +136,23 @@ Ratios are `tiny_ms / go_ms`; > 1.0 means `jennifer-tiny` is slower, < 1.0
 
 | Workload                       | tiny (ms) | go (ms) | Ratio  | Where the time goes                                                            |
 | ------------------------------ | --------- | ------- | ------ | ------------------------------------------------------------------------------ |
-| `fib(N) recursive`             |        16 |      17 | *0.9x* | Call-heavy dispatch; both effectively free.                                    |
-| `primes up to LIMIT`           |      1671 |    1531 | 1.1x   | The long integer loop, the single biggest row. Go now leads it by ~0.14 s.     |
-| `newton sqrt batch`            |        63 |      80 | *0.8x* | Float arithmetic + dispatch.                                                   |
-| `monte carlo pi`               |       259 |     303 | *0.9x* | Float arithmetic + RNG calls.                                                  |
-| `list sort/reverse/slice`      |       261 |     186 | 1.4x   | Allocation-heavy: Go's concurrent GC absorbs the sort/reverse/slice churn better. |
-| `struct list build+read`       |        13 |      13 | 1.0x   | Append hot loop is O(1); both effectively free.                                |
+| `fib(N) recursive`             |        16 |      18 | *0.9x* | Call-heavy dispatch; both effectively free.                                    |
+| `primes up to LIMIT`           |      1671 |    1520 | 1.1x   | The long integer loop, the single biggest row. Go leads it by ~0.15 s.         |
+| `newton sqrt batch`            |        65 |      78 | *0.8x* | Float arithmetic + dispatch.                                                   |
+| `monte carlo pi`               |       269 |     314 | *0.9x* | Float arithmetic + RNG calls.                                                  |
+| `list sort/reverse/slice`      |       249 |     180 | 1.4x   | Allocation-heavy: Go's concurrent GC absorbs the sort/reverse/slice churn better. |
+| `struct list build+read`       |        13 |      12 | 1.1x   | Append hot loop is O(1); both effectively free.                                |
 | `string join`                  |         3 |       4 | *0.8x* | Build-up-a-string pattern is O(1); both free.                                  |
-| `map insert+read`              |        18 |      21 | *0.9x* | The advisory map hash index keeps keyed insert+read O(1).                      |
-| `byte scan naive (per-byte)`   |       469 |     407 | 1.2x   | A per-byte tree-walker scan of ~500 KB x 10 - the cost the `binary` library exists to remove. |
+| `map insert+read`              |        18 |      20 | *0.9x* | The advisory map hash index keeps keyed insert+read O(1).                      |
+| `byte scan naive (per-byte)`   |       449 |     406 | 1.1x   | A per-byte tree-walker scan of ~500 KB x 10 - the cost the `binary` library exists to remove. |
 | `byte scan binary.indexOf (Go)`|         1 |       0 | -      | The same scan through one `binary.indexOf` call (Go `bytes.Index`, SIMD). Both effectively **0 ms** - see below. |
-| **total**                      |      2774 |    2562 | 1.1x   | Go posts the lower serial total (~8%).                                         |
+| **total**                      |      2754 |    2552 | 1.1x   | Go posts the lower serial total (~7%).                                         |
 
-The serial section has turned: Go now takes it (2.56 s vs 2.77 s) on the two
+Go takes the serial section (2.55 s vs 2.75 s) on the two
 longest rows, the integer loop of `primes` and the per-byte scan, plus the
 allocation-heavy `list` row. TinyGo still leads the float and small-dispatch
 rows (`newton`, `monte carlo`, `string join`, `map`) by 10-25%. **Without the
-two byte-scan rows the totals are 2155 ms (Go) vs 2304 ms (TinyGo)**, so Go's
+two byte-scan rows the totals are 2146 ms (Go) vs 2304 ms (TinyGo)**, so Go's
 lead is not the byte scan alone. (The milliseconds shift run to run; what holds
 is that the builds trade wins by workload shape.)
 
@@ -162,8 +162,8 @@ The two `byte scan` rows are the `binary` library's throughput demonstration:
 the same search for a 6-byte needle at the **end** of a ~500 KB buffer, 10 times
 (so every scan traverses the whole buffer).
 
-- **Naive, per byte** (a `.j` loop comparing bytes one at a time): 407 ms (Go) /
-  469 ms (TinyGo). This is the per-byte tree-walker cost byte-oriented code pays.
+- **Naive, per byte** (a `.j` loop comparing bytes one at a time): 406 ms (Go) /
+  449 ms (TinyGo). This is the per-byte tree-walker cost byte-oriented code pays.
 - **`binary.indexOf`** (one call into Go's assembly/SIMD `bytes.Index`): **0 ms**
   (Go) / 1 ms (TinyGo).
 
@@ -181,25 +181,25 @@ design.
 
 | Workload             | Go serial (ms) | Go par (ms) | Go speedup | TinyGo serial (ms) | TinyGo par (ms) | TinyGo speedup |
 | -------------------- | -------------- | ----------- | ---------- | ------------------ | --------------- | -------------- |
-| `primes up to LIMIT` |           1531 |         538 |   **2.85** |               1671 |            1697 |      0.98      |
-| `newton sqrt batch`  |             80 |          21 |   **3.81** |                 63 |              72 |      0.88      |
-| `monte carlo pi`     |            303 |         129 |   **2.35** |                259 |             243 |      1.07      |
-| `fib(N) x workers`   |             68 |          19 |   **3.58** |                 64 |              71 |      0.90      |
+| `primes up to LIMIT` |           1520 |         534 |   **2.85** |               1671 |            1633 |      1.02      |
+| `newton sqrt batch`  |             78 |          22 |   **3.55** |                 65 |              70 |      0.93      |
+| `monte carlo pi`     |            314 |         123 |   **2.55** |                269 |             255 |      1.05      |
+| `fib(N) x workers`   |             72 |          18 |   **4.00** |                 64 |              64 |      1.00      |
 
-Go reaches 2.4x-3.8x on four workers. `primes` now meets its ceiling: trial
+Go reaches 2.5x-4.0x on four workers. `primes` meets its ceiling: trial
 division costs about `sqrt(n)` per number, so the worker holding the top
 quarter of the range (75 001-100 000) does ~35% of the work and caps the
 speedup near 2.85x, which is the measured figure; spawn and scheduling overhead
-no longer show. `monte carlo` (2.35x) scales worst: it has the most
+no longer show. `monte carlo` (2.55x) scales worst: it has the most
 per-iteration builtin calls and so the most GC and allocation contention
 between workers. `jennifer-tiny` pins the cooperative scheduler, so `spawn`
 there is concurrency without multi-core throughput: its column sits at ~1.0.
 Use the default binary when parallel throughput matters.
 
 **The parallel section widens the end-to-end gap.** Go crunches it in
-**~0.7 s** (538 + 21 + 129 + 19) where TinyGo takes **~2.1 s** (no
+**~0.7 s** (534 + 22 + 123 + 18) where TinyGo takes **~2.0 s** (no
 parallelism). On the wall clock the full `--suite all` run finished in
-**3.79 s on Go vs 5.58 s on TinyGo** (see the memory table below).
+**3.76 s on Go vs 5.49 s on TinyGo** (see the memory table below).
 
 ## Suite v2 - numeric libraries (`stats` / `linalg` / `math` / `ml`)
 
@@ -214,13 +214,13 @@ after v1 in the same process.
 Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
 stats normal cdf                      50000        50000           38
-math regGammaP                        50000        50000           54
-linalg matmul NxN                        30          300            9
-linalg solve NxN                         30          300            8
-ml linreg fit+predict                   500          200           13
-ml kMeans cluster                       500           40            5
+math regGammaP                        50000        50000           56
+linalg matmul NxN                        30          300           10
+linalg solve NxN                         30          300            7
+ml linreg fit+predict                   500          200           12
+ml kMeans cluster                       500           40            7
 ----------------------------------------------------------------------
-total                                                             127
+total                                                             130
 ```
 
 ```
@@ -228,19 +228,19 @@ total                                                             127
 ----------------------------------------------------------------------
 Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
-stats normal cdf                      50000        50000           33
+stats normal cdf                      50000        50000           35
 math regGammaP                        50000        50000           63
-linalg matmul NxN                        30          300            9
-linalg solve NxN                         30          300            7
-ml linreg fit+predict                   500          200           14
+linalg matmul NxN                        30          300           11
+linalg solve NxN                         30          300            5
+ml linreg fit+predict                   500          200           15
 ml kMeans cluster                       500           40            5
 ----------------------------------------------------------------------
-total                                                             131
+total                                                             134
 ```
 
-The two builds tie on v2 (127 ms vs 131 ms); no row differs by more than
-9 ms. The distribution rows (`stats normal cdf`, `math regGammaP`) dominate
-the total (92 of 127 ms on Go, 96 of 131 ms on TinyGo) because they are the
+The two builds tie on v2 (130 ms vs 134 ms); no row differs by more than
+7 ms. The distribution rows (`stats normal cdf`, `math regGammaP`) dominate
+the total (94 of 130 ms on Go, 98 of 134 ms on TinyGo) because they are the
 interpreter-heavy ones: 50 000 tree-walked iterations each, one Go call per
 iteration. The `linalg` / `ml` rows are cheap despite doing matrix work: the
 compute is one Go call over a matrix built once outside the timed loop, so the
@@ -290,14 +290,14 @@ complete struct literals), so every interpreter in the series can run the same
 Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
 owned update g = f(g)                 10000        20000           20
-copy-then-write update                10000         2000            2
-snapshot + write (detach)             10000         2000          180
-borrowed read param                   10000        20000           12
-list append helper                    10000        10000            7
-nested field write                     1000           50           76
-spawn capture                         10000          200           20
+copy-then-write update                10000         2000            1
+snapshot + write (detach)             10000         2000          176
+borrowed read param                   10000        20000           11
+list append helper                    10000        10000            6
+nested field write                     1000           50           74
+spawn capture                         10000          200           21
 ----------------------------------------------------------------------
-total                                                             317
+total                                                             309
 ```
 
 ```
@@ -307,13 +307,13 @@ Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
 owned update g = f(g)                 10000        20000           15
 copy-then-write update                10000         2000            1
-snapshot + write (detach)             10000         2000          234
-borrowed read param                   10000        20000            8
+snapshot + write (detach)             10000         2000          176
+borrowed read param                   10000        20000            9
 list append helper                    10000        10000            5
-nested field write                     1000           50           65
-spawn capture                         10000          200          167
+nested field write                     1000           50           69
+spawn capture                         10000          200          130
 ----------------------------------------------------------------------
-total                                                             495
+total                                                             405
 ```
 
 Per operation on the reference machine (Go / TinyGo), and the cross-build ratio
@@ -321,19 +321,19 @@ Per operation on the reference machine (Go / TinyGo), and the cross-build ratio
 
 | Workload                    | per operation         | Ratio  | What it shows                                                     |
 | --------------------------- | --------------------- | ------ | ----------------------------------------------------------------- |
-| `owned update g = f(g)`     | 1.0 / 0.8 us a call   | *0.8x* | Runs in place: about **90x cheaper than one copy** of the grid on Go, ~150x on TinyGo. |
-| `copy-then-write update`    | 1.0 / 0.5 us a call   | *0.5x* | Runs in place too (M30.29): the defensive local copy no longer costs a copy, ~90x below the snapshot row. |
-| `snapshot + write (detach)` | 0.09 / 0.12 ms a copy | 1.3x   | The price of one full copy of a 10 000-cell grid: the baseline.   |
-| `borrowed read param`       | 0.6 / 0.4 us a call   | *0.7x* | No copy: a read-only parameter is borrowed.                       |
-| `list append helper`        | 0.7 / 0.5 us a call   | *0.7x* | Runs in place: the L205 accumulator is linear when called as `$xs = appendTo($xs, v)`. |
-| `nested field write`        | 1.5 / 1.3 us a step   | *0.9x* | Two deep path writes per step (50 passes over 1 000 units), no copy of the list. |
-| `spawn capture`             | 0.10 / 0.84 ms a task | 8.4x   | On Go, about one grid copy per task: the snapshot is a full copy. TinyGo adds roughly 0.7 ms of per-task overhead on top. |
-| **total**                   |                       | 1.6x   |                                                                   |
+| `owned update g = f(g)`     | 1.0 / 0.8 us a call   | *0.8x* | Runs in place: about **90x cheaper than one copy** of the grid on Go, ~120x on TinyGo. |
+| `copy-then-write update`    | 0.5 / 0.5 us a call   | 1.0x   | Runs in place too (M30.29): the defensive local copy no longer costs a copy, ~180x below the snapshot row. |
+| `snapshot + write (detach)` | 0.09 / 0.09 ms a copy | 1.0x   | The price of one full copy of a 10 000-cell grid: the baseline.   |
+| `borrowed read param`       | 0.6 / 0.5 us a call   | *0.8x* | No copy: a read-only parameter is borrowed.                       |
+| `list append helper`        | 0.6 / 0.5 us a call   | *0.8x* | Runs in place: the L205 accumulator is linear when called as `$xs = appendTo($xs, v)`. |
+| `nested field write`        | 1.5 / 1.4 us a step   | *0.9x* | Two deep path writes per step (50 passes over 1 000 units), no copy of the list. |
+| `spawn capture`             | 0.10 / 0.65 ms a task | 6.2x   | On Go, about one grid copy per task: the snapshot is a full copy. TinyGo adds roughly 0.55 ms of per-task overhead on top. |
+| **total**                   |                       | 1.3x   |                                                                   |
 
 The value model behaves as designed on both builds: every path that may avoid a
 copy does (owned update, the defensive local copy, borrowed read, append helper,
 nested write), and the two paths that must copy cost exactly one copy each. A
-full copy of the grid costs about 0.09 ms on Go and 0.12 ms on TinyGo. The
+full copy of the grid costs about 0.09 ms on both builds. The
 remaining gap is task start-up: each `spawn` costs more under TinyGo's
 cooperative scheduler with a fixed 4 MB stack per task (see
 [tinygo.md](tinygo.md), which also covers the cost of many tasks alive at once).
@@ -362,12 +362,12 @@ examples/benchmark.j --suite v4` shows any copies (eager copies) by call site.
 ----------------------------------------------------------------------
 Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
-nested read param                     10000         2000            4
+nested read param                     10000         2000            5
 wrapped nested read                   10000         2000            1
 sortBy callee read                    10000         2000            5
 module handle call                    10000          200            0
 ----------------------------------------------------------------------
-total                                                              10
+total                                                              11
 ```
 
 ```
@@ -375,53 +375,53 @@ total                                                              10
 ----------------------------------------------------------------------
 Workload                               base        iters      time_ms
 ----------------------------------------------------------------------
-nested read param                     10000         2000            4
+nested read param                     10000         2000            3
 wrapped nested read                   10000         2000            1
 sortBy callee read                    10000         2000            5
 module handle call                    10000          200            0
 ----------------------------------------------------------------------
-total                                                              10
+total                                                               9
 ```
 
 | Workload               | per call (Go / TinyGo) | Ratio  | What it shows |
 | ---------------------- | ---------------------- | ------ | ------------- |
-| `nested read param`    | 2 / 2 us               | 1.0x   | Borrowed (M30.3): ~50x below one copy of the matrix (0.10 ms on Go before), within a couple of microseconds of the wrapped control. |
+| `nested read param`    | 2.5 / 1.5 us           | *0.6x* | Borrowed (M30.3): ~40x below one copy of the matrix (0.10 ms on Go before), within a couple of microseconds of the wrapped control. |
 | `wrapped nested read`  | 0.5 / 0.5 us           | 1.0x   | Borrowed: the same read through a struct parameter. |
 | `sortBy callee read`   | 2.5 / 2.5 us           | 1.0x   | Borrowed (M30.8): the named key no longer turns the borrow off; the cost is the three-element `sortBy` itself. |
 | `module handle call`   | <2.5 / <2.5 us         | -      | A module call with a 10 000-node tree argument: no rebuild at the boundary (M29.14), so the 200 calls round to 0 ms on both builds. |
-| **total**              |                        | 1.0x   | |
+| **total**              |                        | *0.8x* | |
 
 All four gaps are closed: every row sits at its control's level on both builds,
-and the whole suite takes 10 ms where it took 393 ms (Go) and 549 ms (TinyGo)
-in the previous figures.
+and the whole suite takes 11 ms (Go) and 9 ms (TinyGo) where it took 393 ms
+and 549 ms in the 0.27.0-dev+60 figures.
 
 ## Memory, page faults, and wall clock
 
 GNU `time` on the `--suite all` run (v1 + v2 + v3 + v4) on the reference
-machine, version `0.29.0-dev+1.09227d4d`:
+machine, version `0.29.0-dev+57.48f4dc96`:
 
 | Metric                | `jennifer` (Go)  | `jennifer-tiny` (TinyGo) |
 | --------------------- | ---------------- | ------------------------ |
-| wall clock (real)     | 3.79 s           | 5.58 s                   |
-| user / system         | 5.87 s / 0.11 s  | 5.54 s / 0.02 s          |
-| CPU                   | 158%             | 99%                      |
-| peak resident (RSS)   | ~30 MB           | ~80 MB                   |
-| minor page faults     | ~35,300          | ~18,700                  |
+| wall clock (real)     | 3.76 s           | 5.49 s                   |
+| user / system         | 5.80 s / 0.09 s  | 5.35 s / 0.02 s          |
+| CPU                   | 156%             | 97%                      |
+| peak resident (RSS)   | ~30 MB           | ~90 MB                   |
+| minor page faults     | ~36,200          | ~19,500                  |
 | major page faults     | 0                | 0                        |
 
-- **Go finishes clearly faster end-to-end** (3.79 s vs 5.58 s) while spending
-  about the same CPU-seconds (5.9 s user at 158% CPU). The gap between `user`
+- **Go finishes clearly faster end-to-end** (3.76 s vs 5.49 s) while spending
+  about the same CPU-seconds (5.8 s user at 156% CPU). The gap between `user`
   and `real` is the concurrent GC on other cores plus the four `spawn` workers
   running in parallel during the parallel section. TinyGo's `user ~= real` at
-  99% CPU shows single-thread execution: the cooperative scheduler runs every
+  97% CPU shows single-thread execution: the cooperative scheduler runs every
   goroutine on one OS thread.
-- **TinyGo uses ~2.7x the peak RSS** (~80 MB vs ~30 MB). Its cooperative
+- **TinyGo uses ~3x the peak RSS** (~90 MB vs ~30 MB). Its cooperative
   scheduler reserves each goroutine's full `-stack-size` (4 MB, sized above the
   catchable call-depth cap) up front, so spawned workers hold reserved stack
   while they are alive, and its simpler collector lets the heap grow further
   between collections. Go grows goroutine stacks on demand from ~8 KB, so its
   footprint stays small and flat.
-- **Go takes ~1.9x the minor page faults** (~35k vs ~19k): Go keeps a small
+- **Go takes ~1.9x the minor page faults** (~36k vs ~19k): Go keeps a small
   heap and hands pages back between collections, so it touches fresh pages
   again, where TinyGo holds on to the larger heap it already touched. With far
   fewer copies, Go's count fell to a fifth of the previous figure. Neither
@@ -436,15 +436,15 @@ rows are the same work), the previous reference figures
 
 | Suite / metric | Go 0.27.0 | Go 0.27.0-dev+60 | Go now | TinyGo 0.27.0 | TinyGo 0.27.0-dev+60 | TinyGo now |
 | --- | --- | --- | --- | --- | --- | --- |
-| v1 serial total | 6374 ms | 3857 ms | 2562 ms | 6565 ms | 3001 ms | 2774 ms |
-| v1 parallel section | 1665 ms | 1155 ms | 707 ms | 3800 ms | 2072 ms | 2083 ms |
-| v2 total | 253 ms | 138 ms | 127 ms | 284 ms | 136 ms | 131 ms |
-| v3 total | 1195 ms | 519 ms | 317 ms | 4052 ms | 711 ms | 495 ms |
-| v4 total | 1916 ms | 393 ms | 10 ms | 5619 ms | 549 ms | 10 ms |
-| wall clock | 11.54 s | 6.13 s | 3.79 s | 20.53 s | 6.55 s | 5.58 s |
-| user CPU | 22.16 s | 10.20 s | 5.87 s | 20.17 s | 6.48 s | 5.54 s |
-| peak RSS | ~79 MB | ~28 MB | ~30 MB | ~263 MB | ~104 MB | ~80 MB |
-| minor page faults | ~285,900 | ~171,400 | ~35,300 | ~93,300 | ~24,700 | ~18,700 |
+| v1 serial total | 6374 ms | 3857 ms | 2552 ms | 6565 ms | 3001 ms | 2754 ms |
+| v1 parallel section | 1665 ms | 1155 ms | 697 ms | 3800 ms | 2072 ms | 2022 ms |
+| v2 total | 253 ms | 138 ms | 130 ms | 284 ms | 136 ms | 134 ms |
+| v3 total | 1195 ms | 519 ms | 309 ms | 4052 ms | 711 ms | 405 ms |
+| v4 total | 1916 ms | 393 ms | 11 ms | 5619 ms | 549 ms | 9 ms |
+| wall clock | 11.54 s | 6.13 s | 3.76 s | 20.53 s | 6.55 s | 5.49 s |
+| user CPU | 22.16 s | 10.20 s | 5.80 s | 20.17 s | 6.48 s | 5.35 s |
+| peak RSS | ~79 MB | ~28 MB | ~30 MB | ~263 MB | ~104 MB | ~90 MB |
+| minor page faults | ~285,900 | ~171,400 | ~36,200 | ~93,300 | ~24,700 | ~19,500 |
 
 From 0.27.0 to the previous figures, the 48-byte value (M29.11) did most of the
 work: smaller copies, less allocation and GC work, about a third of the
@@ -453,29 +453,30 @@ memory; the one identity per module struct (M29.14) took the v4
 (last-use moves and copy elision, M30.2 / M30.5 / M30.6; borrowed nested
 collections and named callbacks, M30.3 / M30.8; statement results without a
 `Value`, M30.4; in-place `$x = f($x, ...)`, M30.29) took Go's v1 serial section
-another third down (`primes` 2387 to 1531 ms, the per-byte scan 628 to 407 ms,
-`list` 316 to 186 ms), closed the v4 gaps on both builds (393 / 549 ms to
-10 ms), and removed the copy from v3's `copy-then-write update` (194 / 218 ms to
-2 / 1 ms). Go now runs the whole suite 3.0x faster than 0.27.0 and TinyGo 3.7x.
+another third down (`primes` 2387 to 1520 ms, the per-byte scan 628 to 406 ms,
+`list` 316 to 180 ms), closed the v4 gaps on both builds (393 / 549 ms to
+11 / 9 ms), and removed the copy from v3's `copy-then-write update` (194 / 218
+ms to 1 / 1 ms). Go now runs the whole suite 3.1x faster than 0.27.0 and TinyGo
+3.7x.
 
 ## Picking a binary
 
 - **Single-thread compute:** the builds trade rows. `jennifer-tiny` leads the
   float and small-dispatch rows of v1 (~0.8x-0.9x the time); Go leads the long
-  integer loop (`primes`, 1.1x), the per-byte scan (1.2x) and the
+  integer loop (`primes`, 1.1x), the per-byte scan (1.1x) and the
   allocation-heavy `list` row (1.4x), and posts the lower serial total.
 - **End-to-end wall clock / any `spawn` parallelism:** the default **`jennifer`**,
-  the only build with multi-core throughput (2.4x-3.8x here); it finishes the
+  the only build with multi-core throughput (2.5x-4.0x here); it finishes the
   whole suite in two thirds of TinyGo's time.
 - **Footprint:** `jennifer` for a small, on-demand memory profile (~30 MB peak);
-  `jennifer-tiny` trades ~2.7x the RSS for its smaller *binary* and
+  `jennifer-tiny` trades ~3x the RSS for its smaller *binary* and
   embeddability, not for a smaller runtime footprint.
-- **Value-heavy work:** a full copy costs ~1.3x more on `jennifer-tiny`, a
-  `spawn` snapshot ~8x; the copy-avoiding paths (owned update, the defensive
+- **Value-heavy work:** a full copy costs the same on both builds, a `spawn`
+  snapshot ~6x more on `jennifer-tiny`; the copy-avoiding paths (owned update, the defensive
   local copy, borrowed reads, append helper) cost the same or less.
 - **Byte-oriented work:** reach for the `binary` library (and `net.readAll` /
   `readN`) on either build - the `binary.indexOf` row shows a per-byte loop
   collapsing to effectively free.
 - **Numeric work:** `stats` / `linalg` / `math` / `ml` cost the same on both
-  builds (127 ms vs 131 ms); the per-call dispatch loop dominates, not the
+  builds (130 ms vs 134 ms); the per-call dispatch loop dominates, not the
   Go-side math.

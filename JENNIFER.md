@@ -755,12 +755,10 @@ rewrites it.
   tags: `_` = `-`, any case; `setLocale` needs a catalog for the tag or its
   language; misuse throws `"runtime"`.
 - **`httpd`** `[full]` - HTTP/1.1 server engine, a pull loop: `listen(addr) ->
-  Server`/`listenWith(addr, Options{maxBodyBytes, maxInFlight,
-  respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing,
-  followSymlinks, etag, certPem, keyPem, minVersion, keyExchange})`(`certPem` +
-  `keyPem`: TLS + HTTP/2, 1.2 suites AEAD only; `minVersion` `"1.2"`/`"1.3"`,
-  `keyExchange` `"default"`/`"hybrid"` (ML-KEM hybrids only, TLS 1.3)/
-  `"classical"`, `""` = default, other values `"runtime"`);
+  Server`/`listenWith(addr, Options)` (body and
+  in-flight caps, timeouts, `dirListing followSymlinks etag`; `certPem` +
+  `keyPem`: TLS + HTTP/2, AEAD only; `minVersion` `"1.2"`/`"1.3"`,
+  `keyExchange` `"default"`/`"hybrid"` (ML-KEM hybrids, TLS 1.3)/`"classical"`);
   `maxInFlight x maxBodyBytes` must fit `setMaxBufferBudget(bytes)`/
   `setMaxBufferBudgetFromRAM(fraction)`. Loop `accept($srv) -> Request`,
   `respond($req, status, body)`; `method path query rawQuery header host body
@@ -961,11 +959,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   (`crypto.csr`) -> `downloadCertificate`.JWS `RS256 ES256`.
 - **`amqp`** `[full]` - AMQP 0-9-1 (RabbitMQ). `connect(amqp.options(host, user,
   password))` (`withPort withVhost`) -> `Conn`; `declareQueue(c, name, durable)
-  -> QueueInfo{name, messageCount, consumerCount}`/`declareQuorumQueue
-  declareExchange bindQueue`; `publish(c, exchange, routingKey, body)`/
-  `publishText`/`publishWith(..., Properties)`/`publishMandatory(c,
-  exchange, routingKey, body, props)`; `get(c, queue, autoAck) -> Message{empty,
-  deliveryTag, exchange, routingKey, body}` (loop until `empty`); `qos(c,
+  -> QueueInfo`/`declareQuorumQueue declareExchange bindQueue`; `publish(c,
+  exchange, routingKey, body)`/`publishText publishWith publishMandatory`;
+  `get(c, queue, autoAck) -> Message{empty, deliveryTag, body, ...}` (loop
+  until `empty`); `qos(c,
   prefetchCount)` before `consume`, blocking `receiveDelivery`; `ack nack`;
   `confirmSelect waitConfirm` (once per publish); `close`. `AmqpError`
   scope/`replyCode`: `"connection"` 403 bad credentials, `"return"` 312
@@ -1009,57 +1006,24 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `@param @field @return @throws @since @deprecated @see @example @internal
   @module`, types in `{...}`): `parse(source) -> FileDoc` with `Diagnostic`s for
   drift/orphans.
-- **`doctree`** - the document tree `markdown rst myst` build, and its
-  renderers. A `Node` (`kind`, `children`, `attrs`) is walked with `typeOf
-  children text level attr get findAll has`. `render("html" | "xhtml" | "ansi",
-  doc)`, `renderHtml(doc, HtmlOptions{ allowRawHtml, xhtml, onLoss, standalone})`; `renderPdf(doc,
-  opts) -> bytes`/`renderPdfDoc -> pdf.Document`/`layoutPdf ->
-  PdfResult{doc, missing}`, `pdfDefaults()` -> `PdfOptions` (fonts, embedded
-  faces `bodyFace`/... as `pdf.LoadedFont`, `images` keyed by URL from
-  `pdf.loadImage`, metadata, ...); a char no font of its role has is drawn
-  `unencodable` and listed in `missing` (`MissingGlyph`); `pageBreak()`.
-  `toJson(doc) -> json.Value` / `fromJson(v as json.Value) -> Node` save and load a tree (text: `json.encode` / `json.decode`)
-  (`{"doctree":N,"root":...}`, every field; read strictly, kind `"doctree"`;
-  `fromJson` reads versions 1-2, `toJson` writes the oldest that holds the tree).
-  `transform(tree, fn as func(Node) as Node)` (post-order), `normalize(tree)`
-  (adjacent text joined, empty inlines dropped; reader trees are normal),
-  `textOf(node)` (plain text, blocks on lines, cells tab-separated).
-  `losses(tree, caps) -> list of Loss{pointer, kind, what}` (what: `"kind"`,
-  a field, `"attrs/<name>"`) against `Caps{name, kinds as map of string to
-  KindCaps{fields attrs attrPattern inner unwrapped}}`: `HTML_CAPS` (XHTML too)
-  `ANSI_CAPS PDF_CAPS`. `HtmlOptions`/`PdfOptions` `onLoss`: `"drop"`/`""`
-  (default) or `"refuse"` (kind `"doctree"`, names the first loss).
-  `Node` also has `line col` (source position, 1-based, 0 unknown; readers set
-  them on blocks; `normalize` zeroes them) and `meta as Meta{title subtitle
-  authors date lang keywords extra}` (document root only); `standalone` writes
-  a full page with a head from `meta`, `layoutPdf` fills empty Info fields
-  from it. Kinds `math` / `math_inline` (TeX in `text`; HTML `<div|span
-  class="math">` with `\[ \]` / `\( \)`), `underline`, `toc` (attrs `depth`
-  1-6, `title`: the headings as nested links, a `class` `title` heading left
-  out) and `ref` (`url` `"#id"`: its children or the target's title as a
-  link; a missing target is `#id` text). JSON v2 adds `line col meta` and
-  these kinds, and refuses `level` outside headings.
-  `fromHtml(html.parse(h), HtmlReadOptions{strict})` -> document (renderHtml's
-  output reads back unchanged; scripts, styles, forms dropped; URLs via
-  `safeUrl`; strict: unknown element `"doctree"`; spans over 1000, 4 MiB text
-  `"limit"`). `renderText(doc, TextOptions{width bullet headingStyle onLoss})`
-  plain text (`TEXT_CAPS`; `onLoss` default refuse). Writers: `fitTo(tree,
-  caps, onLoss, where)` (normal form, losses refused or dropped),
-  `difference(want, got)` (pointer of the first difference or `""`).
-  Extensions: a `container` / `span` with class `x-<owner>-<name>`, data in
-  `data-*` attrs; `extensionName(node)`; `Caps.extensions` `""` (a loss),
-  `"kind"` (written as container/span) or `"whole"` (a hook writes it).
-  `number(tree, NumberOptions{firstLevel lastLevel perChapter})` sets
-  `attrs.number` on headings (`1.2`), captioned figures, titled tables;
-  renderers print "1.2 Title" / "Figure 3: ..." / "Table 2: ..."; a textless
-  `ref` shows "Section 1.2". `checkLinks(tree) -> list of LinkIssue{pointer
-  line col kind id what}` (`"missing" "duplicate" "fragment"`),
-  `externalLinks(tree) -> list of ExternalLink{pointer line col kind url}`.
-  PDF: links clickable (URI, `#id` GoTo to a destination per node `id`),
-  `PdfResult.unresolved`; `PdfOptions.tagged` (PDF/UA-1: image alt or
-  `decorative="true"`, h1 first, no skipped level, title, `meta.lang`) and
-  `pdfa: "2b"` refuse standard-14 fonts.
-  Rendering caps: 200 levels, 500,000 nodes, heading level 1-6.
+- **`doctree`** - the tree `markdown rst myst` build, and its renderers.
+  `Node` (`kind children attrs text level url title ... line col meta`; `meta`
+  a `Meta{title subtitle authors date lang keywords extra}`, root only); walk with `typeOf
+  children text level attr get findAll has textOf`, rewrite with
+  `transform(tree, fn)` (post-order), `normalize`. Render: `render("html" |
+  "xhtml" | "ansi", doc)`, `renderHtml(doc, HtmlOptions{allowRawHtml xhtml
+  onLoss standalone})`, `renderText(doc, TextOptions)`, `renderPdf(doc,
+  PdfOptions) -> bytes` (`pdfDefaults()`; `renderPdfDoc -> pdf.Document`,
+  `layoutPdf -> PdfResult{doc missing unresolved}`; `tagged` PDF/UA-1, `pdfa:
+  "2b"`). `onLoss` `"drop"` or `"refuse"` (kind `"doctree"`, names the first
+  loss; `renderText` refuses by default); `losses(tree, caps)` against
+  `HTML_CAPS ANSI_CAPS PDF_CAPS TEXT_CAPS`, `fitTo difference` for writers.
+  `toJson(doc) -> json.Value`/`fromJson(v)` save and load (strict);
+  `fromHtml(html.parse(h), HtmlReadOptions{strict})` reads HTML back.
+  `number(tree, NumberOptions)` numbers headings, figures and tables;
+  `checkLinks externalLinks`, `pageBreak()`. Kinds include `math math_inline
+  underline toc ref admonition`; an extension is a `container`/`span` of class
+  `x-<owner>-<name>` (`extensionName`). Caps: 200 levels, 500,000 nodes.
 - **`dot`** - Graphviz DOT text: `digraph(name)`/`graph(name)`, `node`/
   `attributedNode(g, id, attrs)`, `edge(g, src, dst)`/`attributedEdge`,
   `graphAttr nodeAttr edgeAttr`, `render(g)`.
@@ -1084,11 +1048,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   transform)` (locked read-modify-write, `func(db as DB) -> DB`, 120 s stale
   window), `updateWith(path, transform, Options)`; raw `lock` (5 s)/
   `lockWith(path, Options)`/`unlock`. `Options` 0 = default (`waitMs` 5000,
-  `maxBytes` none; `skipDirSync` for `updateWith`'s save; a field the call does
-  not read must be 0). `toSql(db, "mysql" | "postgres" | "ansi",
-  [SqlTable{pointer, name, key}]) -> string`:
-  an SQL dump (`CREATE TABLE` + `INSERT`s, types from the values, nested as
-  JSON) of lists or objects of rows, for moving to a database.
+  `maxBytes` none; a field the call does not read must be 0). `toSql(db,
+  dialect, [SqlTable{pointer, name, key}])`: an SQL dump of its rows.
 - **`font`** - TrueType/OpenType parser: `parse(b)`/`open(path) -> Font`;
   `unitsPerEm name`/`advance(f, cp)`/`kern(f, l, r)`/`ascender descender
   lineGap capHeight xHeight`; `glyphPath(f, cp)` (SVG `d`)/`glyph(f, cp) ->
@@ -1121,13 +1082,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   -> Exchange{response, session}` (thread `$s = $x.session;`), `close`.
   `basic(user, pass)`; Digest `sendDigest(method, url, headers, body, options,
   user, password)`, `digestAuthorization`. Streaming: `openStream(method, url,
-  headers, body, options) -> Stream{status, statusText, headers, ...}` (body
-  unread), `readStream(s) -> StreamRead{data, done, stream}` (a chunk or up to
-  64 KiB; thread `$s = $r.stream;`), `closeStream(s)`; `sendFile(method,
-  url, headers, path, options)`/`sendParts(..., parts as list of
-  multipart.BodyPart{data, path}, options) -> Response` send files from disk
-  (`Content-Length`; a file changing size is `"http"`). These follow no
-  redirects: `maxRedirects`/`maxRetries` must be 0.
+  headers, body, options) -> Stream`, `readStream(s) -> StreamRead{data, done,
+  stream}` (thread `$s = $r.stream;`), `closeStream`; uploads from disk
+  `sendFile sendParts`. These follow no redirects (`maxRedirects`/`maxRetries`
+  0).
 - **`ical`** - iCalendar (RFC 5545): `Calendar` of `Event Todo`. `calendar()`
   (own PRODID: `Calendar{prodid: ...}`),
   `event(uid, start, end, summary)`, `describe locate withAllDay`/
@@ -1190,30 +1148,24 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   firstValue`); filters `parseFilter("(&(a=b)(c=*))")` or `equals present
   substrings allOf anyOf negate`/..., values via `escapeFilterValue`; `add
   modify` (`change`, `MOD_ADD MOD_DELETE MOD_REPLACE`)/`delete modifyDn
-  passwordModify`; `unbind close`. Server: `directory(entries)`/
-  `openDirectory(path)`, `entry group password`, `addEntry modifyEntry
-  getEntry`, `serve(dir, address)`.
+  passwordModify`; `unbind close`. Server: `directory openDirectory
+  serve`, `entry group password addEntry modifyEntry getEntry`.
 - **`log`** - leveled structured logging: `new(format, level) -> Logger`
   (stdout)/`toStderr`/`toFile(format, level, path)`/`toSyslog(level,
   address, app)` `[full]`; levels `debug` < `info` < `warn` < `error`, formats
   `text logfmt json`. `debug(logger, message, fields)`/`info warn error`/
   `at(logger, level, ...)`; `with(logger, fields)`; `fatal` exits 1.
-- **`markdown`** - CommonMark 0.31.2 + GFM tables, task lists, `~~strike~~`,
-  footnotes, `~sub~ ^sup^`/`==mark==`, definition lists, GitHub alerts
-  (`admonition` nodes), `{#id .class}` attributes. `parse(md) -> doctree.Node`;
-  `parseWith(md, ParseOptions{math, frontMatter})` reads `$x$` / `$$...$$` maths
-  and a leading YAML block into `meta` (both off by default);
-  `frontMatterMeta(yaml) -> doctree.Meta` (kind `"markdown"` for a bad shape)
-  (walk and render with `doctree.*`; no `markdown.render renderPdf`). Shortcuts:
-  `toHtml(md)` (raw HTML escaped; `toHtmlWith(md, opts)` with `allowRawHtml` for
-  trusted input), `toXhtml`, `toAnsi`, `toPdf`/`toPdfWith(md,
-  doctree.PdfOptions)`. Authoring: `header style link bullets numbered codeBlock
-  table`, `tablePretty`. `write(tree, WriteOptions{width bullet emphasis strong
-  headingStyle onLoss extension})` -> Markdown that `parse` reads back as the
-  tree (`WRITE_CAPS`; a loss is `"doctree"` naming its pointer unless `onLoss`
-  `"drop"`; output is re-read and checked; maths / metadata need
-  `ParseOptions.math` / `frontMatter`). `rst.write` and `myst.write` the same
-  (`rst.WriteOptions` takes `headingChars`, no emphasis characters).
+- **`markdown`** - CommonMark 0.31.2 + GFM (tables, task lists, `~~strike~~`,
+  footnotes), `~sub~ ^sup^ ==mark==`, definition lists, GitHub alerts, `{#id
+  .class}`. `parse(md) -> doctree.Node`/`parseWith(md, ParseOptions{math,
+  frontMatter})` (`$x$` maths, YAML front matter into `meta`; both off by
+  default), `frontMatterMeta(yaml)`. Render with `doctree.*` or `toHtml` (raw
+  HTML escaped; `toHtmlWith` + `allowRawHtml` for trusted input) `toXhtml
+  toAnsi toPdf toPdfWith`. Authoring: `header style link bullets numbered
+  codeBlock table tablePretty`. `write(tree, WriteOptions{width bullet emphasis
+  strong headingStyle onLoss extension})` -> Markdown that `parse` reads back
+  as the tree (checked; a loss is `"doctree"` unless `onLoss: "drop"`);
+  `rst.write` and `myst.write` the same.
 - **`mcp`** `[full]` - Model Context Protocol (stateless JSON-RPC). Server:
   `server(name, version)`, `addTool(s, name, desc, inputSchema, handler)`/
   `addResource addPrompt` (handlers top-level `func NAME(arg as json.Value)`),
@@ -1248,17 +1200,12 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `text(part)`/`isFile(part)`. Bodies are `bytes`. `fileFrom(name, filename,
   mime, path)` + `buildParts(parts) -> Streamed{contentType, parts as list of
   BodyPart}` leave files on disk for `http.sendParts`.
-- **`myst`** - MyST Markdown on `markdown`: directives in ```` ```{name} ```` or `:::{name}`
-  fences (options as `:key:` lines or a `---` block), roles (`{sub}`, `{abbr}`,
-  `{kbd}`, `{math}`, `{pep}`, `{rfc}`), `(label)=` targets with `{ref}`/
-  `{numref}`/`{eq}`/`{doc}`, `%` comments, `+++`, `frontMatter(src)`,
-  `$x$`/`$$...$$ (label)`; Sphinx directives (`raw` escaped unless
-  `allowRawHtml`, `csv-table` >20,000 cells `"limit"`, `eval-rst`). `parse`/
-  `parseWith(src, Options{strict, allowRawHtml, noDollarMath, noColonFence})`,
-  `toHtml toHtmlWith toXhtml toAnsi`, `check(src) -> list of Diagnostic`. Write
-  MyST as raw `'...'` (cooked strings interpolate `{...}`). Maths gives
-  `math` / `math_inline` nodes, `{ref}` a `ref`, `{contents}` a `toc` (a
-  `topic` with `:local:`); front matter fills `meta`.
+- **`myst`** - MyST on `markdown`: ```` ```{name} ```` / `:::{name}` directives,
+  roles (`{sub} {abbr} {kbd} {math} {ref} {numref} {eq} {doc}`), `(label)=`
+  targets, front matter into `meta`, `$x$` maths. `parse`/`parseWith(src,
+  Options{strict allowRawHtml noDollarMath noColonFence})`, `toHtml toHtmlWith
+  toXhtml toAnsi`, `check(src) -> list of Diagnostic`. Write MyST as raw
+  `'...'` (cooked strings interpolate `{...}`).
 - **`ntp`** `[full]` - SNTP client: `query(host)` (port 123, 5
   s)/`queryWith(host, Options{port, timeoutMs})` (host without port) -> `Result{serverTime, offset,
   delay}`.Never sets the clock. No reply: `"timeout"`.
@@ -1274,13 +1221,12 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   autoIncrement withDefault`. CRUD on a `Session` (`session(conn)`/
   `transaction(tx)`): `insert find update delete all`; records are `map of
   string to string`, a NULL column absent (`maps.has`), an unknown key throws. Queries: `from($schema)` -> `select count aggregate` ->
-  `where orWhere whereIn whereNotIn whereNull whereBetween` -> `join leftJoin
-  rightJoin` -> `groupBy` + `having` -> `orderBy limit offset page` ->
-  `toSql($q) -> Rendered{sql, params}`; identifiers and operators allowlisted.
-  DDL `createTable dropTable addColumn createIndex addForeignKey`; relations
-  `belongsTo oneToOne oneToMany manyToMany` + `joinRelation`, eager `with` +
-  `load -> Result` (`rows related relatedOne`); `upsert insertMany
-  insertReturning updateWhere deleteWhere save`, `first exists findBy pluck`.
+  `where orWhere whereIn whereNull whereBetween ...` -> `join leftJoin` ->
+  `groupBy having orderBy limit offset page` -> `toSql($q) -> Rendered{sql,
+  params}`; identifiers and operators allowlisted.
+  Also DDL (`createTable` ...), relations (`belongsTo oneToMany manyToMany`,
+  eager `with` + `load`), `upsert insertMany updateWhere deleteWhere save first
+  exists findBy pluck`.
 - **`password`** - `schema()` (16 chars, four classes) with `withLength(s, lo,
   hi)`/`withClasses withMinimums withSymbolSet withoutAmbiguous`;
   `generate(schema)` (crypto-grade, length <= 4096), `validate(schema, pw) ->
@@ -1334,17 +1280,13 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`ringbuffer`** - bounded string FIFO, overwrites the oldest:
   `new(capacity)`, `push pop` (O(1)), `first last size capacity isEmpty isFull
   toList` (oldest first). Read `first` before `pop`.
-- **`rst`** - reStructuredText into a `doctree.Node`: the full body syntax
-  (grid/simple tables with spans, footnotes, citations, substitutions, docinfo)
-  and standard directives (`code-block`, `figure`, `raw`, `list-table`,
-  `csv-table`, `contents`, ...). `parse`/`parseWith(src, Options{...})`,
-  `toHtml toHtmlWith toXhtml toAnsi`, `title(doc)`, `docinfo(doc)`; lenient:
-  `check(src) -> list of Diagnostic{severity, line, message}`, `Options{strict:
-  true}` throws the first. Substitution past the node budget: `"limit"`. No file
-  I/O (`include` refused). Blocks carry `line`/`col` (a footnote's line is no
-  longer in `level`); `meta` from the title, subtitle and docinfo. `:math:` /
-  `.. math::` give `math_inline` / `math`, `.. contents::` a `toc` (a `topic`
-  with `:local:`).
+- **`rst`** - reStructuredText into a `doctree.Node`: the body syntax (tables
+  with spans, footnotes, citations, substitutions, docinfo) and the standard
+  directives (`code-block figure raw list-table csv-table contents math`, ...;
+  `include` refused). `parse`/`parseWith(src, Options{strict ...})`, `toHtml
+  toHtmlWith toXhtml toAnsi`, `title docinfo`; lenient by default: `check(src)
+  -> list of Diagnostic{severity line message}`, `strict: true` throws the
+  first.
 - **`s3`** `[full]` - S3-compatible, SigV4, path-style. `connect(endpoint,
   region, accessKey, secretKey)`; `get put delete head copy listObjects` (+
   `objectKeys(xml)`, `isTruncated nextContinuationToken listObjectsFrom`,
@@ -1387,28 +1329,25 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   messages: `open(opts) -> Session`, `sendOn(s, from, recipients, message)`,
   `close`.
 - **`snmp`** `[full]` - SNMP v1/v2c client and agent. `client(host,
-  community)`/`clientWith(host, community, Options{port, version1, timeoutMs,
-  attempts, maxWalkRows})`;
+  community)`/`clientWith(host, community, Options)`;
   `get(c, oids)`/`getNext`/`set(c, varbinds)`/`walk(c, rootOid)` -> `list
-  of Varbind{oid, type, value, number}` (`integer octetString oid counter32
-  gauge32 timeTicks counter64`/...). Agent: `agent(community, version,
+  of Varbind{oid, type, value, number}`. Agent: `agent(community, version,
   bindings)`, `serve(a, address)`/`serveOn(a, socket, stop)`; `intVar
   stringVar oidVar varbind`; `VERSION1 VERSION2C`. No v3/traps. No answer:
   `"timeout"`.
 - **`soap`** `[full]` - SOAP 1.1/1.2 over HTTP. `connect(endpoint)` -> `Client`
-  (`withVersion(c, "1.2")`/`withBasicAuth withToken withDigestAuth
-  withHeader`/`withSoapHeader(c, block)`/`withCA withMaxBytes`); `call(c,
+  (`withVersion(c, "1.2")`, `withBasicAuth withToken withDigestAuth withHeader
+  withSoapHeader withCA withMaxBytes`); `call(c,
   action, body as xml.Value) -> xml.Value` (first Body child; a fault
   throws)/`send -> Reply{status, envelope, isFault, fault}`; `operation(ns,
   name, params, qualified)`, `values(node)`. Server: `handle(body, action,
   handler)`/`handleUnderstood(..., understood)` -> `Response{status, contentType,
   body}`, `handler(req as Request{version, action, headers, body})` returns the
   result element, `senderFault(reason)`, `requestAction(contentType,
-  soapAction)`; codec `envelope parse`/`parseFault -> Fault`/
-  `faultEnvelope`. WSDL 1.1: `parseWsdl(text)`/`parseWsdlWith(text, WsdlOptions{imports, maxDocuments})`
-  -> `Wsdl{ports, bindings}`, `wsdlCall(w, op)`/`wsdlCallAt(w, port, op)`/
-  `wsdlCallTo(w, address, op)` -> `WsdlCall{address, version, operation}`,
-  `wsdlConnect(target)`, `wsdlRequest(target, params)`.
+  soapAction)`; codec `envelope parse parseFault
+  faultEnvelope`. WSDL 1.1: `parseWsdl`/`parseWsdlWith`
+  -> `Wsdl`, `wsdlCall wsdlCallAt wsdlCallTo -> WsdlCall`, `wsdlConnect
+  wsdlRequest`.
 - **`sqlmigrate`** `[full]` - `Migration{version, description, up, down}` (DDL
   strings); `migrate(conn, migrations)` (lexical version order, one transaction
   each, tracked in `schema_migrations`), `rollbackMigrations(conn, migrations,
@@ -1470,27 +1409,23 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `csrfToken csrfCheck`(non-empty secret); `mount($app, prefix, sub)`/
   `joinRoute`. `run($app, addr)`/`serveOn`; `jennifer serve app.j [--watch]`.
 - **`webapi`** `[full]` - JSON-API layer over `web`. `new() -> Api`/`mount(a,
-  version, path)`/`alias`/`deprecate(a, v, sunset)`/`deprecatedSince(a, v,
-  date)` (`Sunset Deprecation` headers)/`authenticator(a, fn)`/`limiter(a,
-  fn)`/`limitKey(a, fn)`/`get post`/... with a `Spec{auth (Auth.None /
+  version, path)`/`alias deprecate deprecatedSince authenticator limiter
+  limitKey`/`get post`/... with a `Spec{auth (Auth.None /
   Auth.Bearer), scopes, rules (validate), rateLimit, produces (Produces.Json /
   Html / Negotiate)}` (`public()` = zero)/`install(a, app, guard)`. Guard shim:
   `func apiGuard(ctx) { return webapi.guard($api, $ctx); }`; `install` makes it
   every route's handler (auth, rate limit 429 + `Retry-After`, 401/400/403/422,
   handler; a handler throw is a 500 envelope rethrown to `web.onError`). Read
   checked input only via `validated(a, ctx)`; pure core `evaluate(spec,
-  identity, data)`. Also `fail notFound denied unauthorized`, `queryData
-  jsonData identity`, `wants`/`negotiate(ctx, offered)`, `page sendPage`,
-  `discovery`.
+  identity, data)`. Also `fail notFound denied unauthorized queryData
+  jsonData identity negotiate page sendPage discovery`.
 - **`webdav`** `[full]` - WebDAV client. `connect(url)` (paths relative to it) +
   `withBasicAuth withToken withHeader withCA`; `readDir walk stat exists` ->
-  `Resource{href, path, name, isDir, size, modified, etag, contentType,
-  quotaUsed, quotaAvailable, props}`; `get(c, path) -> bytes` (64 MiB)/
-  `getWith(c, path, GetOptions{maxBytes})`, `put(c, path, data) -> etag`, `putWith(..., PutOptions{contentType,
-  ifMatch, onlyIfNew})`, `mkdir mkdirAll delete`/`move(c, src, dst,
-  overwrite)`/`copy`; Clark-name properties (`clark(ns, local)`) via
-  `propfind(c, path, depth, props)`/`proppatch`; `parseMultistatus
-  multistatus`.
+  `Resource{path, name, isDir, size, modified, etag, ...}`; `get(c, path) ->
+  bytes` (64 MiB)/`getWith`, `put(c, path, data) -> etag`/`putWith(...,
+  PutOptions{contentType, ifMatch, onlyIfNew})`, `mkdir mkdirAll delete move
+  copy`; properties by Clark name (`clark(ns, local)`) via `propfind
+  proppatch`.
 - **`webhook`** - HMAC: `sign(payload, secret)` (`sha256=` hex, the
   GitHub header)/`verify(payload, signature, secret)`; `stripeSign
   stripeVerify`, `slackSign slackVerify`, `timestampedSign timestampedVerify`
@@ -1503,8 +1438,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   (text/binary/close/pong; pings answered, fragments joined), `ping close`.
 - **`zmq`** `[full]` - ZeroMQ (ZMTP 3.1) without libzmq;one socket per peer
   connection. `connect(kind, "host:port")`/`connectWith(kind, address,
-  Options{mechanism, username, password, identity, timeoutMs, maxMessageBytes})`
-  (`defaultOptions()`), or `listen listenWith` -> `Listener` + `accept(l)` per
+  Options)` (`defaultOptions()`), or `listen listenWith` -> `Listener` + `accept(l)` per
   peer. Kinds `PAIR`, `PUB SUB`, `REQ REP`, `DEALER ROUTER`, `PUSH PULL`.
   `send(sock, frames)`/`sendText`, `receive -> Message{frames, envelope}`,
   `poll(sock, timeoutMs)`, `text(msg)`, `reply(sock, request, frames)`; `$s =
