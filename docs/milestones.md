@@ -1221,4 +1221,52 @@ deprecate are removed in 0.30.0.
 
 ---
 
-Next: the [roadmap](roadmap.md): M31 (0.30.0) to 1.0.0.
+## M31 - 0.30.0
+
+**Done.** The 0.30.0 release: the document model as a conversion hub (text
+writers, an HTML reader, metadata, maths, positions, loss reports,
+transforms, contents and numbering, links and tagged PDF), the developer
+tooling around the language (`jennifer fix`, a language server, a Debug
+Adapter Protocol server, a symbol index, a recovering parser), and the
+removal of what 0.29.0 deprecated. M31.12 was DRAFT#31 and M31.13 DRAFT#35.
+M31.10 closed without a Go core; the speed-ups it measured are M32.8 to
+M32.10.
+
+| M# | Topic | Summary |
+| ----- | ----- | ------- |
+| M31.1 | doctree JSON form version 2 and its versioning rule | `fromJson` reads every version up to the current one, `toJson` writes the oldest that holds the tree; a newer version, or a kind, member or attribute rule newer than the document's version, is refused (`KIND_SINCE`, `MEMBER_SINCE`, `ATTR_SINCE`). Version 2 holds M31.2 to M31.4 and M31.25. |
+| M31.2 | document metadata on the tree | `Meta{title, subtitle, authors, date, lang, keywords, extra}` on the root, filled by myst (front matter), rst (title, docinfo) and markdown (front matter, behind an option); standalone HTML `<head>` and PDF Info use it. |
+| M31.3 | maths and underline kinds | `math`, `math_inline` (TeX source) and `underline`; myst and rst read their maths syntax, markdown behind an option. HTML writes `<span class="math">` / `<div class="math">` for a client renderer, ANSI and PDF the source in the code face. |
+| M31.4 | source positions | `line` and `col` on `Node` (0 unknown), set on block nodes by markdown, rst and myst; rst no longer stores the line in `level`. |
+| M31.5 | text writers: Markdown, reST, MyST, plain text | `markdown.write`, `rst.write`, `myst.write` and `doctree.renderText`, each with options and a caps table. Under `onLoss: "refuse"` (the default) a construct the target lacks is refused by JSON Pointer and the output is read back and compared (`doctree.difference`); `"drop"` accepts the loss. The docs tree (243 pages) round-trips through `markdown.write` and `myst.write`. |
+| M31.6 | capability tables and loss reports | Each writer and renderer publishes a caps table (`doctree.HTML_CAPS`, `markdown.WRITE_CAPS`, ...); `doctree.losses(tree, caps)` lists `Loss{pointer, kind, what}` before writing; renderers keep `"drop"` as their default. |
+| M31.7 | HTML reader | `doctree.fromHtml(node, HtmlReadOptions{strict})` maps the semantic elements and everything `renderHtml` writes; non-content left out, `div` / `span` become `container` / `span` with their class; URLs through `html.safeUrl`; caps 4 MiB of text, spans up to 1000, kind `"limit"`. `renderHtml(fromHtml(...))` reproduces the renderer's output. |
+| M31.8 | transforms and the normal form | `doctree.transform(tree, fn)` (post-order), `normalize` (adjacent text joined, empty inlines removed, so trees compare with `==`), `textOf(node)`. |
+| M31.9 | extension through `container`, `span` and class | A construct outside the kind list is a `container` or `span` with class `x-<owner>-<name>` and `data-*` attributes (`doctree.extensionName`); `Caps.extensions` says whether a target drops it, writes it as its kind or hands it to the writers' `extension` hook. |
+| M31.10 | measure a Go core for the tree | Closed, no Go core. On the Jennifer book (143,701 nodes) node handling is under 20% of the site build and under 10% of the PDF build; the readers, writers and PDF text measurement cost more. Follow-ups M32.8 to M32.10. |
+| M31.11 | channel values move instead of copying | `channel.send` on a value's last use hands it over (`RegisterNamespacedConsuming`, `LastUseArg`); `recv`, `recvTimeout`, `select`, `selectTimeout` are owned. A 2,000-row `csv.reader`: binding copies 6,007 to 2,004. |
+| M31.12 | `jennifer fix`: rewrite code across a breaking change | Was DRAFT#31. `jennifer fix [--diff \| -w]` from one rule table (`internal/fix/rules.go`, which L301 / L302 read too): renames, an argument moved into an options literal, snippets, field moves; sites resolved through lint's typed walk; floors from the pragma and `engines.jennifer`, the pragma raised; a diff by default, unplaceable sites listed; Markdown and `@example` snippets shown for review only. |
+| M31.13 | Debug Adapter Protocol | Was DRAFT#35. `jennifer debug --dap` on stdio: launch, line and function breakpoints with conditions, hit conditions and logpoints, exception filters by error kind, threads per `spawn`, lazy variables, `evaluate`, stepping, pause, system module sources; no attach, no `setVariable`. VS Code, Zed and Helix entries in `editors/`. Refused by `jennifer-tiny-dev`. |
+| M31.14 | linear-time Markdown inline parsing | The scanner state copied per closed link (`return f($v)` did not move, fixed generally in M31.28) and text grown per unmatched delimiter: prose with a link per line at 256 KiB 125 s to 3.8 s. All 652 CommonMark 0.31.2 examples unchanged; rst and myst measured linear. |
+| M31.15 | unknown type names in declarations | L121 (warning): a bare type name in a parameter, return, field, element or signature type that names no struct or enum in scope, naming the qualified form when one import exports it. **Breaking:** an unresolvable declared type fails the program before its first statement. |
+| M31.16 | `s3` listing by prefix and delimiter | `s3.listObjectsWith(client, bucket, ListOptions{prefix, delimiter, continuationToken})`, `commonPrefixes(xml)`. |
+| M31.17 | `s3.getBytes` cap; L104 on declared returns | `getBytes` reads at most 64 MiB, `getBytesWith(..., GetOptions{maxBytes})`, `"limit"` past it (**Breaking** for larger objects). L104 accepts a call whose declared return type is an error struct. |
+| M31.18 | `protobuf` values Jennifer cannot hold, as text | The typed readers keep refusing uint64 from 2^63 and non-finite floats; `asText(kind, f)` and `asPackedText` give every scalar value in ProtoJSON's number form. |
+| M31.19 | float32 writes round as IEEE 754 does | `binary.fromFloat(order, x, 4)`, `fromFloats`, `setFloat` and `protobuf.floatField` accept everything below `MaxFloat32` plus half an ulp (`3.4028235e38`); only a value that rounds to an infinity is refused. |
+| M31.20 | a scalar `json.Value` | `scalar(x)` in the shared document surface (`json`, `yaml`, `toml`, `cbor`, `msgpack`); a list or map is refused. |
+| M31.21 | symbol index and API search site | `jennifer doc --json`; a one-sentence summary per builtin in `libsig`; `scripts/gen-symbols.j` writes `symbols.json` (format 1), which `gen-module-docs.j` renders `docs/api/` from and every release ships (`/usr/share/doc/jennifer/symbols.json`, a release asset); `scripts/gen-api-site.j` builds a searchable site over several versions, not deployed yet. |
+| M31.22 | `jennifer lsp`: a language server | Default binary only: diagnostics (every parse error, else lint), formatting, symbols, semantic tokens, hover, signature help, completion, definitions across `include` and `import`, references and rename within a unit, `jennifer fix` code actions; whole-file reparse, UTF-16 or UTF-8 positions; VS Code, Neovim, Helix, Zed and Sublime Text in `editors/`. |
+| M31.23 | links in PDF output | URI annotations per line box (safe URLs only), a named destination per `id`, GoTo links for `#id`, `ref`, notes and `toc`; an unresolved `#id` is plain text listed in `PdfResult.unresolved`; headings, figures and tables print their `number`. |
+| M31.24 | tagged PDF (PDF/UA) | Opt-in `PdfOptions.tagged`: a structure tree for every kind, artifacts for decoration, `Lang`, `DisplayDocTitle`; refuses missing alt text, skipped heading levels, a missing title or language and standard-14 fonts. `pdfa: "2b"` adds PDF/A-2b. veraPDF passes by hand; `pdf.render` refuses unbalanced marked content. |
+| M31.25 | generated contents and numbering | `doctree.number(tree, NumberOptions{firstLevel, lastLevel, perChapter})` numbers headings, captioned figures and titled tables; renderers print the numbers, `toc` entries and text-less `ref`s show them; rst and myst write `toc` as their contents directive. |
+| M31.26 | link and anchor checking | `doctree.checkLinks(tree)`: `LinkIssue{pointer, line, col, kind, id, what}` for `"missing"`, `"duplicate"` and `"fragment"`; `doctree.externalLinks(tree)` lists outgoing URLs without fetching. |
+| M31.27 | remove what 0.29.0 deprecated | **Breaking.** The `*With` forms of `csv`, `dot`, `ical`, `imap`, `jsonrpc`, `mcp`, `mqtt`, `multipart`, `oauth`, `soap`, `webapi`, `websocket.connectOptions` and its TLS fields, `http`'s `allowCrossOriginRedirect`, `channel.len` and M30.53's call shapes are gone; L302 names the replacement and `jennifer fix` rewrites them. The workspace's callers were rewritten first. |
+| M31.28 | `return f($v)` moves `$v` | `markMoveReturn` applies MoveArg's rule to a returned call: about 3,800 of 9,000 `return f(...)` sites in the workspace move an argument; 1,000 tail calls over a 10,000-element list 464 MiB to under 40. |
+| M31.29 | timing-dependent tests on a loaded runner | A test waits for an event, never for time (`docs/technical/testing.md`); `internal/testslow` (`Scale`, `Attempts`) and `JENNIFER_TEST_SLOWDOWN` (3 for coverage and 386 in CI, 10 under QEMU); 129 test files swept. |
+| M31.30 | parser foundation: end positions and error recovery | Token ends and `Start()` / `End()` on every AST node; `parser.ParseAll` recovers at `;`, `}` or the next declaration, up to 100 errors; `Parse` and its messages unchanged; `jennifer lint` reports every parse error. |
+| M31.31 | a re-entering `spawn` keeps parameter borrow elsewhere | The hazard is scoped to the module boundary (`reentryHazard`, `boundaryBorrowCtx`, `mayCarryHostValue`) instead of disabling borrow for the whole run: 150 KB of Markdown with 1,600 footnotes 14.9 s to 2.4 s when an unused re-entering spawn is imported. |
+| M31.32 | the Markdown reader keeps tabs in code and raw HTML | A code, `$$` or HTML line keeps a tab past the column block structure consumed (`rawFrom`), as CommonMark does; a list marker inside a quote counts tab stops from the line's start; `markdown.write` round-trips leading tabs. |
+
+---
+
+Next: the [roadmap](roadmap.md): M32 (0.31.0) to 1.0.0.
