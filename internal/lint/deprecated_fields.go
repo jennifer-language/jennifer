@@ -16,9 +16,10 @@ import (
 // bundled module to its file stem, so a module of the user's own with the
 // same name is left alone.
 func reportFixField(c *checkCtx, t *typer, e parser.Expr, resolve func(string) *binding, stems map[string]string, gone bool) {
-	id := "L301"
+	id, note := "L301", ""
 	if gone {
-		id = "L302"
+		// As for a removed call: the rule table's rewrite applies.
+		id, note = "L302", " (`jennifer fix` rewrites it)"
 	}
 	switch n := e.(type) {
 	case *parser.StructLit:
@@ -31,7 +32,7 @@ func reportFixField(c *checkCtx, t *typer, e parser.Expr, resolve func(string) *
 		}
 		for _, f := range n.Fields {
 			if r := fix.FieldRule(stem, n.Name, f.Name); r != nil && r.Gone() == gone {
-				c.reportAt(id, f.File, f.Line, f.Col, r.Message(n.NS))
+				c.reportAt(id, f.File, f.Line, f.Col, r.Message(n.NS)+note)
 			}
 		}
 	case *parser.FieldAccessExpr:
@@ -44,7 +45,7 @@ func reportFixField(c *checkCtx, t *typer, e parser.Expr, resolve func(string) *
 			return
 		}
 		if r := fix.FieldRule(stem, st.StructName, n.Field); r != nil && r.Gone() == gone {
-			c.report(id, n, r.Message(st.StructNS))
+			c.report(id, n, r.Message(st.StructNS)+note)
 		}
 	}
 }

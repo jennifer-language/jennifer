@@ -82,7 +82,7 @@ func TestRemovedStructField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	const want = "`h.Options.allowCrossOriginRedirect` was removed in 0.30.0; use `allowInsecureCrossOriginRedirect`"
+	const want = "`h.Options.allowCrossOriginRedirect` was removed in 0.30.0; use `allowInsecureCrossOriginRedirect` (`jennifer fix` rewrites it)"
 	cases := []struct {
 		name    string
 		src     string
@@ -132,10 +132,10 @@ export def struct Options {
 		want      []string
 	}{
 		{"literal", `def o as ws.Options init ws.Options{timeoutMs: 0, skipVerify: true};`,
-			[]string{"`ws.Options.skipVerify` was removed in 0.30.0; use `tlsOptions.skipVerify`"}},
+			[]string{"`ws.Options.skipVerify` was removed in 0.30.0; use `tlsOptions.skipVerify` (`jennifer fix` rewrites it)"}},
 		{"assignment", "def o as ws.Options;\n$o.caCert = $o.caCert;",
-			[]string{"`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert`",
-				"`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert`"}},
+			[]string{"`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert` (`jennifer fix` rewrites it)",
+				"`ws.Options.caCert` was removed in 0.30.0; use `tlsOptions.caCert` (`jennifer fix` rewrites it)"}},
 		{"tlsOptions", "def o as ws.Options;\n$o.tlsOptions.skipVerify = true;", nil},
 	}
 	for _, c := range cases {
