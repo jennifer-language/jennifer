@@ -607,6 +607,11 @@ $o.headingStyles = [doctree.headingStyle(doctree.gray(205)), doctree.headingStyl
 def out as bytes init markdown.toPdfWith($md, $o);
 ```
 
+**Admonition labels.** `admonitionLabels` (a `map of string to string`) names
+each admonition kind for a book in another language (`{"note": "Hinweis",
+...}`). A kind missing from it is called by its own name; an admonition that
+carries its own title shows that title.
+
 **Document metadata + bookmarks.** Set `title` / `author` / `subject` /
 `keywords` on `PdfOptions` to write the PDF Info dictionary (shown in a viewer's
 Document Properties). Each one left empty is taken from the document's `meta`:

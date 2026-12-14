@@ -142,8 +142,8 @@ Feb-29-only schedule can wait eight years across 2100): an impossible schedule
 (e.g. `0 0 31 2 *`, February 31st) throws kind `"cron"` rather than looping
 forever.
 
-Zones are fixed-offset (as in the `time` library), so `next` does no DST
-arithmetic.
+A `time.Time` carries a fixed offset, not a zone, so `next` keeps the offset
+of the time it is given and does no DST arithmetic.
 
 ## Scope
 

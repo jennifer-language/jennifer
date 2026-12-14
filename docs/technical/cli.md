@@ -25,7 +25,7 @@ jennifer help              show usage
 
 | Rule | Subcommands |
 |---|---|
-| `-h` / `--help` prints the subcommand's usage and exits 0 | `lint`, `fix`, `lsp`, `doc`, `profile`, `debug`, `test` (the others treat it as an unknown flag or file; `jennifer help` lists them all) |
+| `-h` / `--help` prints the subcommand's usage on stdout and exits 0 | every subcommand (`run` only before the file: after it, the flag is the program's) |
 | `-` as the file reads the source from stdin | `run`, `tokens`, `ast`, `lint`, `profile` (`fmt -` writes the formatted text to stdout; `debug` and `test --isolated` refuse it) |
 | A valued flag takes `--flag=VALUE` or `--flag VALUE` | `run`, `lint`, `fix`, `lsp`, `profile`, `debug`, `test`, `serve` (`--sysmoddir`, `-I`, `--vendor`, `--env`, `--checks`, `--format`, `--out`, `--rate`, `--top`, `--focus`, `--by`, `--commands`, `--filter`, `--timeout`) |
 | A flag whose value is optional takes `--flag=VALUE` only | `test --coverage=json` (`--coverage json` would read `json` as the file) |
@@ -121,7 +121,7 @@ build, or the system):
 | `vendor root` | `JENNIFER_VENDOR`, the nearest `vendor/` above the current directory |
 
 ```text
-jennifer 0.27.0
+jennifer 0.30.0
 prefix: /usr (build)
 system module dir: /usr/share/jennifer/modules (build)
   build default: /usr/share/jennifer/modules
@@ -156,9 +156,9 @@ Go code names `/usr` or `/etc`.
 no entry point, so the file's top level executes in order and serving happens
 only because the program calls `web.run(...)`. Without `--watch`, `serve` only
 adds a banner (printed after a clean parse).
-Flags may appear before or after the file: `--watch`, `--sysmoddir DIR` and
-`-I DIR` or `-I=DIR` (passed on to the child `run`); `serve` takes no program
-arguments.
+Flags may appear before or after the file: `--watch`, `--sysmoddir DIR`,
+`-I DIR` or `-I=DIR`, and `--vendor DIR` (passed on to the child `run`);
+`serve` takes no program arguments.
 
 ```sh
 jennifer serve app.j            # run the app

@@ -11,7 +11,7 @@
  * Pure Jennifer over `regex` + `uri` + `time` + `password` + `convert` + `lists` +
  * `strings` + `maps`, so it runs on **both binaries**.
  *
- * Values are strings (the shape `web.bodyForm` / `dotenv` / a query string
+ * Values are strings (the shape `web.form` / `dotenv` / a query string
  * produce): a type rule (`integer` / `number` / `boolean`) checks the string parses;
  * `min` / `max` parse then compare; `minLen` / `maxLen` measure the string. A
  * field that is absent or blank passes every rule **except** `required` - so an

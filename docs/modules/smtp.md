@@ -51,7 +51,7 @@ Runnable: [`examples/modules/smtp_demo.j`](https://github.com/jennifer-language/
 | `security`   | A [`transport.Security`](transport.md): `.None` (plaintext), `.Starttls` (upgrade after EHLO), or `.Tls` (implicit TLS on connect). Needs `import "transport.j" as transport;`. |
 | `clientName` | The `EHLO` identity; defaults to `"localhost"` when empty.             |
 | `auth`       | SASL mechanism: `""` (none when `user` is empty, else PLAIN), `"auto"` (negotiate the strongest mechanism `EHLO` advertises, falling back to PLAIN), `"plain"`, `"login"`, `"xoauth2"`, `"cram"` (CRAM-MD5), `"scram-sha-1"`, or `"scram-sha-256"` (via [`sasl`](sasl.md); SASLprep is not applied). |
-| `user`       | SASL username; `""` with `auth: ""` skips authentication.              |
+| `user`       | SASL username; `""` with `auth: ""` or `"auto"` skips authentication.  |
 | `pass`       | SASL password.                                                         |
 | `allowInsecureAuth` | Force SASL `AUTH` over an unencrypted (`security: transport.Security.None`) connection. Default `false`: credentials are **refused** over plaintext (use `.Tls` / `.Starttls`, or set this to force). |
 
@@ -60,12 +60,12 @@ Runnable: [`examples/modules/smtp_demo.j`](https://github.com/jennifer-language/
 One call runs the whole delivery, throwing a catchable `SmtpError` (kind
 `"smtp"`) the moment the server rejects a step:
 
-1. Connect per `security` (`net.connect`, or `net.connectTLS` for `.Tls`),
+1. Connect per `security` (`net.connectWith`, with `tls: true` for `.Tls`),
    bounded by a connection-establishment timeout.
 2. Read the `220` greeting, send `EHLO`.
 3. For `.Starttls`: confirm the `EHLO` response advertised `STARTTLS`
    (an anti-downgrade check - a MITM that strips the capability to keep the
-   session in plaintext is refused), then `STARTTLS`, `net.startTLS`, and a
+   session in plaintext is refused), then `STARTTLS`, `net.startTLSWith`, and a
    second `EHLO`.
 4. Authenticate per `auth` (via the [`sasl`](sasl.md) mechanisms): `AUTH PLAIN`,
    the `AUTH LOGIN` two-step, `AUTH XOAUTH2` (an OAuth2 bearer token in `pass` -
@@ -190,8 +190,8 @@ connection-establishment timeout, so a slow or unreachable server fails the dial
 ## See also
 
 - [mime.md](mime.md) - build the `message` (headers, multipart, encodings).
-- [net.md](../libraries/net.md) - the transport (`connect` / `connectTLS` /
-  `startTLS`) and TLS options `smtp` builds on.
+- [net.md](../libraries/net.md) - the transport (`connectWith` /
+  `startTLSWith`) and TLS options `smtp` builds on.
 - [modules/index.md](index.md) - the module catalog and import rules.
 
 ## Academy talks

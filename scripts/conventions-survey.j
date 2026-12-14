@@ -184,6 +184,18 @@ func libsigDeprecations() {
     return $out;
 }
 
+# signatureOf is a libsig line without its summary: a line is
+# `name(types) returns -- summary`, and the summary is cut off so neither the
+# types nor the return type take any of its text.
+func signatureOf(line as string) as string {
+    def sig as string init strings.trim($line);
+    def dash as int init strings.indexOf($sig, " -- ");
+    if ($dash < 0) {
+        return $sig;
+    }
+    return strings.trim($sig[..$dash]);
+}
+
 # libsigExports reads every `add("lib", `...`)` table in internal/libsig.
 func libsigExports() {
     def out as list of Export init [];
@@ -200,7 +212,7 @@ func libsigExports() {
                 # stores without a copy; it is not part of the name.
                 def m as regex.Match init regex.find(
                     '^(?:owned )?([A-Za-z][A-Za-z0-9]*)\((.*)\) (.+)$',
-                    strings.trim($line));
+                    signatureOf($line));
                 if ($m.start < 0) {
                     continue;
                 }

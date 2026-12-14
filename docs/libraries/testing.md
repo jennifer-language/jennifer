@@ -95,9 +95,6 @@ func testAdd() {
 }
 ```
 
-The former names `runWith` and `assertThrowsWith` were removed in 0.28.0
-(`With` means an options struct everywhere else).
-
 Where `assertThrows` needs a zero-arg wrapper function per failing input,
 `assertThrowsArgs("parse", [input], kind)` calls `parse(input)` directly.
 

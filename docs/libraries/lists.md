@@ -136,8 +136,6 @@ $xs[1..];                  # [20, 30, 40, 50]  (all but the first)
 $xs[..len($xs) - 1];       # [10, 20, 30, 40]  (all but the last)
 ```
 
-`lists.head`, `tail`, `pop` and `slice` were removed in 0.28.0; use slices.
-
 ### Argument order
 
 `lists.contains` takes the *haystack* first and the *needle* second
@@ -169,9 +167,8 @@ does not need `use math;`.
 
 A run of consecutive integers is the language's `start..end`: lazy in a
 `for`, a list where one is declared. `lists.range` is for the sequences
-`..` has no form for, those with a step, counting down included. The
-two-bound `lists.range(start, end)` was removed in 0.28.0: write
-`start..end`, and `lists.range(start, end, -1)` where it counted down.
+`..` has no form for, those with a step, counting down included
+(`lists.range(start, end, -1)`).
 
 Both are **half-open**: **end is exclusive**, as in slices, Python
 `range`, Go slicing and Rust `..`. Rationale (including why this departs

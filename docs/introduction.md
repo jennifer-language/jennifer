@@ -11,7 +11,7 @@ Jennifer is an interpreted programming language written in (Tiny)Go.
 
 It is **batteries-included**:
 **[48 built-in libraries](libraries/index.md) and
-[72 bundled modules](modules/index.md): over 2,500 functions,
+[72 bundled modules](modules/index.md): over 2,600 functions,
 constants, and types**. Query a database with the [SQL](libraries/sql.md) library (MySQL/MariaDB/Galera and
 PostgreSQL, parameterized and injection-safe) or map rows to structs with the
 [ORM](modules/orm.md). Read and write [JSON](libraries/json.md),
@@ -125,7 +125,7 @@ change needs a major bump.
 
 ## Source
 
-Source, issues and pull requests: <https://github.com/jennifer-language/jennifer>.
+Source and issues: <https://github.com/jennifer-language/jennifer>.
 
 License: LGPL-3.0-only.
 

@@ -70,7 +70,7 @@ Runnable: [`examples/modules/oauth_demo.j`](https://github.com/jennifer-language
 | `oauth.devicePoll(config, deviceAuth)`        | Poll once, without waiting -> `DevicePoll`. |
 | `oauth.jwtAssertion(alg, issuer, subject, audience, lifetime, extra, key, kid)` | Build a signed RFC 7523 assertion (`iss` / `sub` / `aud` / `iat` / `exp` plus the `extra` claims map) -> `string`. |
 | `oauth.jwtBearer(config, assertion)`          | The JWT Bearer grant (RFC 7523): trade the assertion for a `Token`. |
-| `oauth.isExpired(token)`                      | Whether the token is past its expiry (30s skew buffer).          |
+| `oauth.isExpired(token)`                      | Whether the token is past its expiry (30s skew buffer); `expiresAt` 0 (unknown) is never expired. |
 | `oauth.save(path, token)` / `oauth.load(path)` | Persist / reload a token as JSON (via `fs`). `save` writes an owner-only `0600` file and renames it into place. |
 
 `oauth` ships with Jennifer, so a literal of its structs (`oauth.Config{...}`)
@@ -103,9 +103,9 @@ Five grants ship:
 Every grant posts the client secret, a refresh token or a code, so the token
 and device endpoints must be https; plain http is accepted only on this
 machine (`127.0.0.1`, `localhost`, `[::1]`), for a test server. A `Config`
-built by hand is checked when it is used. A reply may be at most 1 MiB, a read
-may stall at most 15 s, and a request takes at most 60 s in all; a breach is an
-`oauth` error, and the abandoned request's socket is closed, so a hostile or
+built by hand is checked when it is used. A reply may be at most 1 MiB (over it is
+`"limit"`), a read may stall at most 15 s, and a request takes at most 60 s in
+all (a stall or overrun is `"timeout"`); the abandoned request's socket is closed, so a hostile or
 broken endpoint can neither fill memory nor hold the program or a connection.
 Every request made with a `Config` uses its `tlsOptions` (`net.TLSOptions`): the
 zero value verifies the endpoint's certificate against the system's roots;

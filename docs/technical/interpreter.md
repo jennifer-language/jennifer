@@ -416,10 +416,17 @@ hold; `MatchesDeclared` matches by name (`p` typed `Point` matches
 
 The `def x as Name;` no-init path is handled by `zeroStructFor`,
 which recurses through nested struct-typed fields so every leaf
-field gets its declared zero. Unknown struct names are rejected here
-and at `execDefine` time before the init expression is evaluated, so
-the user sees `"unknown struct type"` rather than a misleading
-type-mismatch error.
+field gets its declared zero.
+
+A declared type naming no struct or enum is a load error:
+`resolveDeclaredTypesOnce` (`module.go`), run once by `Run` after the
+imports are loaded and before the first statement, resolves every
+declared type of the program and returns the first unresolvable one in
+source order, so a program fails before it prints anything even when
+the bad type sits in code that never runs (M31.15). `zeroStructFor` and
+`execDefine` keep their own check, which refuses an unknown struct name
+before the init expression is evaluated; either way the user sees
+`"unknown struct type"` rather than a misleading type-mismatch error.
 
 Module structs resolve by their canonical path, not their stem:
 `zeroStructFor` and `lookupStructDef` take the `ModPath` carried on the

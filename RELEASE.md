@@ -8,10 +8,12 @@ automatically; this document covers the steps a human still has to do.
 Triggered by pushing a bare-semver git tag (e.g. `0.14.1`, no `v`
 prefix per project convention), `.github/workflows/release.yml`:
 
-1. Cross-compiles both binaries (`jennifer` standard Go - default;
-   `jennifer-tiny` TinyGo - constrained) for `linux/amd64` and
-   `linux/arm64` from a single `ubuntu-latest` runner. QEMU
-   user-mode emulation smoke-tests each non-native artifact.
+1. Builds both binaries (`jennifer` standard Go - default;
+   `jennifer-tiny` TinyGo - constrained) for six Linux architectures:
+   `amd64`, `arm64` (on GitHub's native arm64 runner), `armv7`,
+   `armv6`, `386` and `riscv64` (`jennifer` only: TinyGo has no
+   riscv64 target). QEMU user-mode emulation smoke-tests each build
+   that is not native to its runner.
 2. Smoke-tests both binaries on each arch (`hello.j` plus the
    recursion-limit check) and, on the native `linux/amd64` entry,
    runs the full Go suite (JUnit report + coverage attached to the
@@ -20,12 +22,18 @@ prefix per project convention), `.github/workflows/release.yml`:
    run here (CI-runner numbers are too noisy); `test.yml` runs
    `examples/benchmark.j` as a regression check on every push.
 3. Packages per arch:
-   - `jennifer-<TAG>-linux-<ARCH>.tar.gz` (binaries + man pages +
-     MIME definition + README), plus a sidecar `.sha256`.
-   - `jennifer_<TAG>_<ARCH>.deb` via `scripts/build-deb.sh`. Sidecar
+   - `jennifer-<TAG>-linux-<ARCH>.tar.gz`: the binaries, the bundled
+     modules, man pages, the MIME definition, bash completion, the
+     Vim / Neovim and Sublime syntaxes, README, JENNIFER.md and
+     `symbols.json` (the layout is in
+     [docs/user-guide/installing.md](docs/user-guide/installing.md)),
+     plus a sidecar `.sha256`.
+   - `jennifer_<TAG>_<ARCH>.deb` via `scripts/build-deb.sh` for amd64,
+     arm64, armhf (the armv6 binary), i386 and riscv64. Sidecar
      `.sha256` next to the `.deb`.
-   - an OpenWrt `.ipk` via `scripts/build-ipk.sh` (`x86_64` /
-     `aarch64_generic`, from the static `jennifer`).
+   - an OpenWrt `.ipk` via `scripts/build-ipk.sh` for all six
+     architectures, from the static `jennifer`.
+   - `jennifer-<TAG>-symbols.json`, the symbol index of the tag.
 4. Runs jvc's suite (every overlay, lint, a launcher smoke test)
    against the `linux/amd64` tarball from step 3, with jvc checked out
    at the tag the container image bundles (`ARG JVC_REF` in
@@ -47,10 +55,12 @@ The release is live as soon as the workflow finishes, so anything that
 should be in the notes has to land before the tag is pushed.
 
 Separately, `.github/workflows/docker.yml` (same bare-semver tag trigger)
-builds and pushes the multi-arch (`linux/amd64` + `linux/arm64`) container
-images to GHCR - `ghcr.io/<owner>/jennifer` `:latest` / `:<ver>` /
+builds and pushes the container images to GHCR for `linux/amd64`,
+`linux/arm64`, `linux/arm/v7`, `linux/386` and `linux/riscv64` (Alpine
+also `linux/arm/v6`): `ghcr.io/<owner>/jennifer` `:latest` / `:<ver>` /
 `:<major>.<minor>` (Debian-slim), `:alpine` / `:<ver>-alpine` (Alpine) and
-`:static` / `:<ver>-static` (distroless).
+`:static` / `:<ver>-static` (distroless). Every push to `main` also pushes
+the Debian-slim image as `:dev` and `:main`.
 It is independent of `release.yml` and needs no secrets beyond the built-in
 `GITHUB_TOKEN`.
 
@@ -197,8 +207,7 @@ Run on a clean machine after the release is live:
 sudo dpkg -i jennifer_0.14.1_amd64.deb
 jennifer version
 jennifer-tiny version
-jennifer run /usr/share/doc/jennifer/examples/hello.j 2>/dev/null \
-    || echo 'hi' | jennifer run -
+echo 'use io; io.printf("ok\n");' | jennifer run -
 
 # Arch
 yay -S jennifer-bin   # or paru, or any AUR helper
@@ -216,10 +225,9 @@ cd jennifer-0.14.1-linux-amd64
 - AUR push (see above).
 - Homebrew tap push (see above) - a manual `publish.sh` like AUR, best-effort
   unsupported macOS.
-- Snap / Nix flake / `.pacman` standalone artefact - on the "Path to 1.0.0
-  distribution" parallel track in
-  [docs/roadmap.md](docs/roadmap.md), not gated on this
-  release process.
+- Snap / Nix flake / `.pacman` standalone artefact - not planned for a
+  release: extra packaging formats ship when a user asks and a maintainer
+  keeps one green (roadmap, [M35](docs/roadmap.md#m35---multiplatform-promote-macos--windows-to-supported-was-m34)).
 - macOS / Windows: the best-effort **unsupported** binaries and the
   Windows `setup.exe` installer (the `build-unsupported` and
   `build-windows-installer` jobs) are CI-automated and attach to the

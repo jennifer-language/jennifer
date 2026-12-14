@@ -181,6 +181,12 @@ def q2 as orm.Query init orm.whereIn(
 # SELECT * FROM users WHERE age >= $1 OR name = $2 AND id IN ($3, $4, $5)
 ```
 
+A `Query` keeps its parts as structs the builders make: `orm.SelectItem`
+(`select` / `count` / `aggregate`), `orm.Condition` (`where` / `orWhere` /
+`whereIn`, the values in the query's `params`), `orm.Join` (`join` /
+`leftJoin` / `rightJoin`), `orm.Having` (`having`) and `orm.Order` (`orderBy`).
+Build them through those calls; a literal is re-checked at render (below).
+
 ### Render-time validation
 
 Identifiers, operators, aggregate functions, join kinds, sort directions, WHERE /
@@ -204,7 +210,8 @@ chain of N conditions costs O(N). Top-level code copies the query once per call
 ## Relations
 
 Declare associations once on the schema; they are metadata (a `list of Relation`
-on the `Schema`) that `joinRelation` turns into the right `JOIN`. Each builder
+on the `Schema`, each with an `orm.RelationKind`: `BelongsTo`, `HasOne`,
+`HasMany` or `ManyToMany`) that `joinRelation` turns into the right `JOIN`. Each builder
 returns a fresh schema, so they chain like `column`:
 
 | Call | Kind | Foreign key is on ... |
@@ -213,9 +220,6 @@ returns a fresh schema, so they chain like `column`:
 | `orm.oneToOne(schema, name, target, foreignKey)` | one-to-one (has-one) | the **target** table (references this PK) |
 | `orm.oneToMany(schema, name, target, foreignKey)` | one-to-many (has-many) | the **target** table (references this PK) |
 | `orm.manyToMany(schema, name, target, joinTable, localFk, targetFk)` | many-to-many | a **join table** linking the two |
-
-`orm.hasOne` / `orm.hasMany` were removed in 0.28.0 (a `has` name reads as a
-predicate); use `oneToOne` / `oneToMany`.
 
 `orm.joinRelation(query, schema, relationName)` emits the `INNER JOIN` a relation
 implies (two joins for a many-to-many, through its join table), built over the
@@ -245,6 +249,9 @@ query per row.
 | `orm.rows(result)` | `list of map of string to string` | The base rows. |
 | `orm.related(result, row, name)` | `list of map of string to string` | A row's children for a has-many / many-to-many (empty list if none, or if the row's key is `NULL`). |
 | `orm.relatedOne(result, row, name)` | `map of string to string` | A row's single related row for a belongs-to / has-one, or `{}` if none. |
+
+A `Result` holds each loaded relation as an `orm.RelationData` (a parent-key to
+child-rows lookup); read it through `related` / `relatedOne`.
 
 ```jennifer
 def r as orm.Result init orm.load($sess, $authors, orm.with(orm.from($authors), "posts"));

@@ -139,7 +139,8 @@ if ($m.kind == "close") {
 - **`receive` blocks per message** up to `timeoutMs`; there is no non-blocking
   poll (drive one message at a time, or run `receive` in a `spawn`).
 - **Bounded connect and message size.** The connect and opening handshake are
-  bounded by a 10 s timeout (a slow or unreachable server fails the dial), and a
+  bounded by a 10 s timeout (a slow or unreachable server fails the dial), the
+  handshake response is capped at 8 KiB (kind `"limit"` past it), and a
   received message is capped at 64 MiB and 65,536 fragments - a peer that
   declares an oversized frame or reassembled message, or streams endless tiny
   fragments, is refused with a catchable kind `"limit"`

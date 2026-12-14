@@ -67,7 +67,7 @@ stays an ordinary identifier everywhere else (a field or parameter named
 `channel.send` copies the value in, so a later mutation by the sender never
 reaches the receiver. A function's local sent on its last use moves in
 without the copy, and a received value is bound without one, since nothing
-else holds it (M31.11); neither is observable:
+else holds it; neither is observable:
 
 ```jennifer
 def ch as channel of list of int init channel.make(1);

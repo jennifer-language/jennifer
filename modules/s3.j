@@ -536,7 +536,7 @@ func metadataHeaders(o as PutOptions) {
  * @return {http.Response} the response (body = object contents on 200)
  */
 export func get(client as Client, bucketName as string, key as string) as http.Response {
-    # -1 lifts http's body cap: an object may be larger than any fixed cap, and
+    # math.MAX_INT lifts http's body cap: an object may be larger than any fixed cap, and
     # the bucket is the caller's own.
     return doRequest($client, "GET", objectPath($bucketName, $key), "", "", math.MAX_INT);
 }

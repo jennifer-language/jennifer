@@ -119,10 +119,6 @@ defaults, so that a release cannot change a cost under existing data: a
 parameter the algorithm needs and is left out is an error, and so is one it
 does not use.
 
-`crypto.hkdf`, `pbkdf2`, `argon2id` and `scrypt`, one function per
-algorithm with the same checks, were removed in 0.28.0 (lint L302 names the
-`deriveKey` call to write).
-
 Argon2id and scrypt are for formats that fix their parameters (age's
 passphrase stanza, an existing key file); to store a password use
 [`hashPassword`](#password-hashing), which picks the parameters and writes

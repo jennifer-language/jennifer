@@ -104,7 +104,7 @@ Input holding several `VCALENDAR`s parses into one calendar.
 `parse` is strict: malformed input throws an `ical.IcalError` (kind `"ical"`)
 instead of being skipped or repaired. Its `line` is the 1-based physical line
 the fault is on (a folded line counts from its first line), 0 when the fault is
-not tied to one; the `message` starts `line N: `. It throws for:
+not tied to one; when `line` is set, the `message` starts `line N: `. It throws for:
 
 - no `BEGIN:VCALENDAR` (empty or junk input), a property outside it, a line
   without a `:`;

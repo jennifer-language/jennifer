@@ -40,8 +40,8 @@ plaintext; use `Security.Tls` for the TLS-on-connect port.
 | ---- | ------- | - |
 | `transport.encrypted(s)` | `bool` | `true` for `Tls` / `Starttls`, `false` for `None` |
 
-`smtp` uses `encrypted` to refuse sending SASL credentials over a `None` connection unless
-`allowInsecureAuth` is set.
+`smtp`, `pop`, `imap` and `ldap` use `encrypted` to refuse sending credentials over a `None`
+connection unless `allowInsecureAuth` is set.
 
 ## Received-data cap
 

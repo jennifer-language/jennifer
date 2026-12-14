@@ -110,7 +110,9 @@ Because a reference sees only keys defined *before* it, cycles are impossible (a
 forward reference resolves to `""`).
 
 - A **single-quoted** value is fully literal (`'${X}'` stays `${X}`).
-- A `${...}` whose contents are not a valid variable name is kept **literal**.
+- A `${...}` whose contents are not a valid environment name (a letter or `_`,
+  then letters, digits or `_`) is kept **literal**: `${app.port}` stays as
+  written although `app.port` is a valid key.
 - There is **no** `$(...)` / backtick command substitution: those are plain
   characters, so a `.env` value can never execute a command.
 - The references in one file may insert at most 16777216 characters (16 MiB)

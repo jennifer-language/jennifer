@@ -32,10 +32,8 @@ io.printf("%s\n", convert.typeOf(5 // 2));     # "int"
 | `convert.fromCodepoint(n)`          | int                         | the **one-rune** string for code point `n`; errors on a negative / out-of-range / surrogate value |
 
 Text and bytes meet in one place, [`encoding`](encoding.md)`.encode` /
-`decode`. `convert.bytesFromString` / `stringFromBytes`, a
-UTF-8-only copy of them with the same arguments, and the radix form
-`convert.toString(n, radix)` (now `io.sprintf("%d|base=16", n)`) were removed
-in 0.28.0; lint L302 points at a leftover call.
+`decode`. An integer in another base is formatted with
+`io.sprintf("%d|base=16", n)`.
 
 ### `toInt` of a float
 

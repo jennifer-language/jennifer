@@ -9,9 +9,8 @@ language; and stdin input: `readLine` / `readLines` / `eof` for lines,
 
 Writes formatted output to standard output. Two calling shapes: a format string
 alone, or a format string and its arguments. The first argument is always the
-format: a single non-string value (`io.printf($x)`) is an error naming `"%v"`
-(removed in 0.28.0); write `io.printf("%v", $x)` (`jennifer lint` L302 points
-at each use). The same holds for `sprintf` and `eprintf`.
+format: a single non-string value (`io.printf($x)`) is an error naming `"%v"`;
+write `io.printf("%v", $x)`. The same holds for `sprintf` and `eprintf`.
 
 ```jennifer
 io.printf("hi\n");                              # literal string (no verbs)

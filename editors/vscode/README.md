@@ -33,51 +33,66 @@ with escapes and `{expr}` interpolation slots, every numeric form (`0xFF`,
 `0o755`, `0b1010`, `1_000`, `6.022e23`), keywords and type keywords, `$variables`,
 `UPPER_CASE` constants, `CamelCase` type names, `NS.name` namespaced calls, and
 operators. A keyword-spelled name after a `.` or in a field position
-(`strings.repeat`, `$e.to`, `Written{bytes: 0}`) stays a name.
+(`lists.map`, `$e.to`, `Written{bytes: 0}`) stays a name.
 
 ## Install
 
-Copy (or symlink) this folder into your VS Code extensions directory, then reload
-the window. The commands per OS:
-
-### Linux
+Every release has the extension as a `.vsix` among its assets
+(`jennifer-vscode-<version>.vsix`, with a `.sha256`). It holds the language
+client, so it needs no npm, and it installs the same way in VS Code, Code - OSS
+and VSCodium:
 
 ```sh
-cp -r editors/vscode ~/.vscode/extensions/jennifer-0.3.0
-#   or, to track the repo, symlink instead:
-ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/jennifer-0.3.0
+code --install-extension jennifer-vscode-0.3.1.vsix
 ```
 
-### macOS
+The language server and the debugger are the `jennifer` on your `PATH` (or
+`jennifer.path`): install the same release's interpreter.
+
+### From the repository
+
+Copy (or symlink) this folder into your VS Code extensions directory, run
+`npm install` in it for the language client, then reload the window. The
+commands per OS:
+
+#### Linux
+
+```sh
+cp -r editors/vscode ~/.vscode/extensions/jennifer-0.3.1
+#   or, to track the repo, symlink instead:
+ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/jennifer-0.3.1
+```
+
+#### macOS
 
 Same as Linux - the extensions folder is also `~/.vscode/extensions`:
 
 ```sh
-cp -R editors/vscode ~/.vscode/extensions/jennifer-0.3.0
+cp -R editors/vscode ~/.vscode/extensions/jennifer-0.3.1
 #   or symlink:
-ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/jennifer-0.3.0
+ln -s "$(pwd)/editors/vscode" ~/.vscode/extensions/jennifer-0.3.1
 ```
 
-### Windows
+#### Windows
 
 The extensions folder is `%USERPROFILE%\.vscode\extensions`. In **PowerShell**:
 
 ```powershell
 # copy
-Copy-Item -Recurse editors\vscode "$env:USERPROFILE\.vscode\extensions\jennifer-0.3.0"
+Copy-Item -Recurse editors\vscode "$env:USERPROFILE\.vscode\extensions\jennifer-0.3.1"
 
 # or, to track the repo, a symlink (needs an elevated shell or Developer Mode)
 New-Item -ItemType SymbolicLink `
-  -Path   "$env:USERPROFILE\.vscode\extensions\jennifer-0.3.0" `
+  -Path   "$env:USERPROFILE\.vscode\extensions\jennifer-0.3.1" `
   -Target (Resolve-Path editors\vscode)
 ```
 
 From **`cmd.exe`** instead:
 
 ```bat
-xcopy /E /I editors\vscode "%USERPROFILE%\.vscode\extensions\jennifer-0.3.0"
+xcopy /E /I editors\vscode "%USERPROFILE%\.vscode\extensions\jennifer-0.3.1"
 :: or a symlink (run the prompt as Administrator):
-mklink /D "%USERPROFILE%\.vscode\extensions\jennifer-0.3.0" "%CD%\editors\vscode"
+mklink /D "%USERPROFILE%\.vscode\extensions\jennifer-0.3.1" "%CD%\editors\vscode"
 ```
 
 On **WSL**, treat it as Linux above for the Linux-side VS Code, or use the
@@ -130,24 +145,30 @@ Development Host with the extension loaded.
 
 ## Package a `.vsix` (optional)
 
-Needs [`vsce`](https://github.com/microsoft/vscode-vsce). Works the same on every
-OS:
+`package-lock.json` pins the language client and
+[`vsce`](https://github.com/microsoft/vscode-vsce), a dev dependency that stays
+out of the package. The release workflow does the same. Works the same on every
+OS (Node 22 or later):
 
 ```sh
 cd editors/vscode
-npm install
-npx @vscode/vsce package        # -> jennifer-0.3.0.vsix
-code --install-extension jennifer-0.3.0.vsix
+npm ci --ignore-scripts
+npx vsce package -o jennifer-vscode-0.3.1.vsix
+code --install-extension jennifer-vscode-0.3.1.vsix
 ```
 
 The grammar is bundled in `syntaxes/` and the language client in
-`node_modules/`, so the `.vsix` is self-contained.
+`node_modules/`, so the `.vsix` is self-contained. A release refuses to package
+an extension that changed since the previous tag without a new `version` in
+`package.json`.
 
 ## Files
 
 - `package.json` - the extension manifest (language, grammar, settings,
   breakpoint and debugger contributions; the `vscode-languageclient`
-  dependency).
+  dependency, and `vsce` as a dev dependency).
+- `package-lock.json` - the exact dependency tree `npm ci` installs.
+- `.vscodeignore` - what stays out of the `.vsix`.
 - `extension.js` - starts `jennifer lsp` for `jennifer` documents, runs
   `jennifer debug --dap` as the debug adapter, and fills in a configuration
   for <kbd>F5</kbd> without a `launch.json`.

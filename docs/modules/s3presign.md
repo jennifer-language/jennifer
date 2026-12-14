@@ -38,6 +38,7 @@ Each refusal is an `S3Error` of kind `"s3"`, a local check:
 | ----- | - |
 | malformed endpoint (`connect`) | a path, query, fragment, userinfo, bad host or port |
 | `expiresSeconds` outside 1..604800 | SigV4 query signing allows 1 s to 7 days |
+| invalid method | not an uppercase token (`GET`, `PUT`, ...) |
 | invalid bucket name | outside `[A-Za-z0-9._-]{1,255}`, or `.` / `..` |
 | empty key | `/{bucket}/` would address the bucket itself |
 

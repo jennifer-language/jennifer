@@ -89,7 +89,8 @@ Division by zero is `Error{kind: "decimal"}` either way.
 
 ## Rounding modes
 
-`round` and `div` take an optional mode; **`"half-even"`** is the default.
+`roundWith` and `divRoundWith` take the mode in `decimal.RoundOptions{mode}`;
+`round`, `divRound` and a mode of `""` round **`"half-even"`**.
 
 | Mode | Rule | `2.5` | `-2.5` | `1.6` | `-1.1` |
 | ---- | ---- | ----- | ------ | ----- | ------ |

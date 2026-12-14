@@ -156,8 +156,8 @@ never imports `session` / `memcache` / `redis`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `web.sessionId($ctx, cookieName)` | `string` | The request's session id, minting a new UUID + `HttpOnly` / `SameSite=Lax` / path-`/` cookie on first use. |
-| `web.renewSession($ctx, cookieName)` | `string` | Rotate the id: mint a fresh UUID and set it as the cookie, returning the new id. |
+| `web.sessionId($ctx, cookieName)` | `string` | The request's session id, minting a new UUID + `Secure` / `HttpOnly` / `SameSite=Lax` / path-`/` cookie on first use (no `Secure` under `JENNIFER_WEB_INSECURE_COOKIES=1`). |
+| `web.renewSession($ctx, cookieName)` | `string` | Rotate the id: mint a fresh UUID and set it as the cookie (the same attributes as `sessionId`), returning the new id. |
 
 `sessionId` only accepts an incoming cookie that matches the UUID shape it mints;
 a malformed or non-UUID value is discarded and a fresh id issued. That check
@@ -205,7 +205,8 @@ provided; an app can build one over `hash.hmac` / `hash.equal`.
 
 ## Registering routes
 
-Each registrar returns a **new** `App` (value semantics), so build the app by
+Each registrar returns a **new** `App` (value semantics; its `routes` field is a
+list of `web.Route`, which the registrars build), so build the app by
 threading it through:
 
 | Call | |

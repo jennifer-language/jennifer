@@ -88,7 +88,10 @@ statement, but the `func` line for `L201` and the block-introducer line
 for `L202`:
 
 ```jennifer
-try { risky(); } catch (e) { }   # lint-disable: L103
+try {
+    risky();
+} catch (e) { # lint-disable: L103
+}
 ```
 
 A directive is its own `#` comment, so a few lines have nowhere to put one:

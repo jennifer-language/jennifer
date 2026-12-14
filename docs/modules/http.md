@@ -3,7 +3,7 @@
 Import with `import "http.j" as http;`. An **HTTP/1.1 client** over the `net`
 system library: build a request (method, URL, headers, body), send it, and read
 the response back into a `Response` (status, headers, body). `http://` connects
-in the clear; `https://` connects with TLS (`net.connectTLS`); any other
+in the clear; `https://` connects with TLS (`net.connectWith`, `tls: true`); any other
 scheme, or none, is refused before anything is sent. Because it uses
 `net`, this module needs the default **`jennifer`** binary.
 
@@ -521,8 +521,9 @@ try {
   and no request pipelining.
 - **Cookie jar is session-scoped.** `Session` keeps a `name -> value` jar with no
   domain / path scoping or expiry (a full RFC 6265 store is not implemented); the
-  one-shot verbs keep no cookies. No automatic decompression, no multipart
-  builder - set the headers and body you need directly.
+  one-shot verbs keep no cookies. No automatic decompression; a
+  multipart body goes through `sendParts` (see
+  [Streaming request bodies](#streaming-request-bodies)).
 - **Binary bodies** use `sendBytes` / `getBytes`; the text path decodes UTF-8.
 
 ## See also

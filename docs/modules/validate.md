@@ -36,7 +36,7 @@ bool short-circuit. `checkValue` checks a single value, and `ensure` /
 `ensureValue` throw instead of returning failures (see
 [One value, and throwing](#one-value-and-throwing)).
 
-Values are **strings** - the shape `web.bodyForm`, a query string, or `dotenv`
+Values are **strings** - the shape `web.form`, a query string, or `dotenv`
 produce. A type rule (`integer` / `number` / `boolean`) checks the string *parses*;
 `min` / `max` parse then compare; `minLen` / `maxLen` measure the string (in
 runes).
@@ -70,9 +70,6 @@ Two conventions to know:
 | `validate.password(policy)`   | meets a `password.Schema` policy (length + classes)  |
 | `validate.custom(fn, msg)`    | the predicate `fn(value)` returns true (else `msg`)  |
 | `validate.withMessage(r, m)`  | (modifier) replaces rule `r`'s message with `m`      |
-
-`isInt`, `isFloat` and `isBool` were removed in 0.28.0; use `integer`,
-`number` and `boolean`.
 
 `url` accepts any scheme, `javascript://` included. For a link you will put
 in a page, also require the scheme: `validate.pattern("(?i)^https?://")`.
@@ -231,7 +228,7 @@ own English reasons; a `"password"` template replaces the whole message.)
 
 ## Pairs with
 
-- **`web`** - validate `web.bodyForm($ctx)` and respond `422` with
+- **`web`** - validate `web.form($ctx)` and respond `422` with
   `validate.byField` when invalid.
 - **`rest`** - guard a request body before sending or after receiving.
 - **`dotenv`** - validate a loaded config map.

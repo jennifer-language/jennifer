@@ -14,8 +14,7 @@ Enable with `use encoding;`. Four groups of functions:
    bounded memory.
 
 Text becomes bytes, and bytes text, only here: `encoding.encode("utf-8",
-s)` is how a string becomes `bytes`. `convert.bytesFromString` /
-`convert.stringFromBytes` were removed in 0.28.0 (lint L302).
+s)` is how a string becomes `bytes`.
 
 ```jennifer
 use io;
@@ -280,7 +279,7 @@ positioned at the call site.
 | `"limit"` | a request parser's cap (above) | `encoding.parseForm: more than 10000 fields` |
 | `"runtime"` | wrong arity | `encoding.encode expects 2 arguments (codec, string), got 1` |
 | `"runtime"` | wrong argument type | `encoding.encode: second argument must be string, got bytes` |
-| `"runtime"` | unknown format or codec (the message lists every name) | `encoding.encode: unknown codec "klingon"; known: "ascii", "iso-8859-1", ...` |
+| `"runtime"` | unknown format or codec (the message lists every name) | `encoding.encode: unknown codec "klingon"; known: "utf-8", "utf-16", ...` |
 | `"runtime"` | a rune the codec cannot encode, `z85` input not a multiple of 4 bytes | `encoding.encode (ascii): rune U+00E9 at byte position 3 is outside ASCII (0x00..0x7F)` |
 
 ### Length and memory

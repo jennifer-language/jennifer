@@ -170,7 +170,8 @@ io.printf("listening on %s\n", args.asString($r, "port"));
 
 `os.run` and the `os.spawn` / `os.wait` / `os.poll` / `os.kill` quartet
 execute other programs; `os.runBytes` / `os.waitBytes` return the output as
-`bytes`. The library registers three structs:
+`bytes`. The library registers these structs, and `os.SpawnOptions` (see
+"Spawned child stdio" below):
 
 ```text
 def struct os.Result {                  # os.run / os.wait

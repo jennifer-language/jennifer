@@ -28,9 +28,11 @@ Runnable: [`examples/modules/args_demo.j`](https://github.com/jennifer-language/
 
 A `Parser` is a **value-semantic** spec built with copy-returning builders (the
 same pattern as `rest.Client`): each builder returns an updated `Parser`, so you
-chain assignments (`$p = args.flag($p, ...)`). It keeps its arguments as a
-`list of Arg` and its subcommands as a `list of Command`; the builders fill
-both. `args.parse($p, argv)` walks the argument vector and returns a `Result`.
+chain assignments (`$p = args.flag($p, ...)`). It keeps its arguments in
+`args`, a `list of Arg`, and its subcommands in `commands`, a `list of
+Command`; the builders fill both. An `Arg` records its value type in `typ`
+(`"string"`, `"int"`, `"float"`, `"bool"`), its `action` (`"store"`, `"count"`
+or `"append"`), and a default as `fallback` when `hasDefault` is set. `args.parse($p, argv)` walks the argument vector and returns a `Result`.
 
 - `argv` is the full `os.ARGS`; its first element is the program name and is
   **skipped** (like `sys.argv[1:]` / `os.Args[1:]`).

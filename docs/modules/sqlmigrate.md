@@ -55,7 +55,7 @@ version, or a description with a backslash or control character, throws kind
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `mig.migrate(conn, migrations)` | `int` | Apply every pending migration in version order; returns how many ran. Idempotent - applied versions are skipped. |
-| `mig.rollbackMigrations(conn, migrations, steps)` | `int` | Reverse the `steps` most-recently-applied migrations (newest first); returns how many ran. A negative `steps` throws `"sqlmigrate"`. |
+| `mig.rollbackMigrations(conn, migrations, steps)` | `int` | Reverse the `steps` highest-versioned applied migrations (highest first); returns how many ran. A negative `steps` throws `"sqlmigrate"`. |
 | `mig.migrationStatus(conn, migrations)` | `list of MigrationStatus` | The applied / pending state of every migration, in version order. |
 
 `MigrationStatus` is `{version as string, description as string, applied as

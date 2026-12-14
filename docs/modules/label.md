@@ -35,7 +35,7 @@ dots.
 | Call / type                                       | Notes                                             |
 | ------------------------------------------------- | ------------------------------------------------- |
 | `label.Label`                                     | `width`, `height` (mm), `quantity`, `fields`.     |
-| `label.Field`                                     | one placed field (`kind` "text"/"barcode"/"box"/"image"). |
+| `label.Field`                                     | one placed field (`kind` "text"/"barcode"/"box"/"image"; `barcodeType` the symbology of a barcode). |
 | `label.TextOptions`                               | `height` (mm), `points` (pt, wins over height), `rotation` (0/90/180/270), `bold`. |
 | `label.new(width, height)`                        | A new empty label of that size in mm (quantity 1); both must be positive. |
 | `label.text(label, x, y, opts, content)`          | Place text at (x, y); `opts` is a `TextOptions`.  |
@@ -98,7 +98,7 @@ raw literal:
 
 | Constructor | Notes |
 | ----------- | ----- |
-| `label.zpl(dpi)` | A ZPL target at the given printer resolution. |
+| `label.zpl(dpi)` | A ZPL target at the given printer resolution; `render` throws kind `"label"` for a `dpi` of 0 or less. |
 | `label.cab()` | A cab target with default print-setup. |
 | `label.cabWith(setup)` | A cab target carrying an explicit `label.CabSetup`. |
 

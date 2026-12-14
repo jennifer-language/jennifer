@@ -46,6 +46,7 @@ There is no process-wide chip: a call without the `gpio.Chip`
 | Kind | Raised for |
 |---|---|
 | `"closed"` | a call on a closed `gpio.Chip` |
+| `"limit"` | a `gpio.open` past 256 open chips (close some with `gpio.close`) |
 | `"runtime"` | misuse (a missing `gpio.Chip`, a bad direction or value, a pin not set up or set up twice) and an operating-system failure (`gpio.open: /dev/gpiochip0: permission denied (add the user to the group that owns the device, often gpio)`) |
 
 ## See also

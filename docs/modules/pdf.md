@@ -200,7 +200,8 @@ into the module. A layout engine that has already mapped and measured its text
 `textGlyphs(pg, x, y, font, size, gids, cps)` or `DrawOp.Glyphs` instead: the
 font is named by its resource name, `gids` are the glyph ids and `cps` the code
 point each one stands for (for the ToUnicode map). The page records each
-distinct glyph once (`textUnicode` records every glyph drawn), so it stays small
+distinct glyph once, as a `pdf.GlyphUse` (font, glyph id, code point) in its
+`glyphUses` (`textUnicode` records every glyph drawn), so it stays small
 however much text it holds; the rendered PDF is the same bytes as with
 `textUnicode` for the same glyphs. A malformed name, a glyph id outside
 0..65535 or `cps` of another length than `gids` throws `Error{kind: "pdf"}`.

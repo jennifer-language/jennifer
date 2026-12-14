@@ -55,7 +55,9 @@ Runnable: [`examples/modules/webapi_demo.j`](https://github.com/jennifer-languag
 ## The builder
 
 `webapi.new()` returns a value-semantic `Api` you finish before the server runs;
-every builder returns a fresh `Api`.
+every builder returns a fresh `Api`. Its `mounts`, `routes` and `table` fields
+hold `webapi.Mount`, `webapi.RouteDef` and `webapi.RouteEntry` values the
+builders keep up to date; read them if you need to, never build them.
 
 | Call | Does |
 | ---- | ---- |

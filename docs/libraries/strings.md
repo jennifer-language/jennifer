@@ -93,8 +93,6 @@ Slices, `strings.indexOf`, and `len` agree on rune indices. Given
 - `$s[2..5]` = `"llo"`
 - `$s[2..]` = `"llo"` (an open end defaults to `len($s)`)
 
-`strings.substring` was removed in 0.28.0; use a slice.
-
 ## Errors
 
 | Case | Example |

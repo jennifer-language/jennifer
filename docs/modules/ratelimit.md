@@ -48,8 +48,9 @@ increment.
   burst is blocked; its influence decays linearly to zero by the window's end.
   This smooths the fixed-window boundary burst.
 
-The counter is created and armed with the window TTL on the first hit, so it
-resets on its own - nothing to reap.
+The counter is created and armed with a TTL of twice the window on the first
+hit (the sliding window still reads the previous window's counter), so it
+expires on its own - nothing to reap.
 
 ## Building a 429
 

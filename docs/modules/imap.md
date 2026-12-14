@@ -206,10 +206,6 @@ integers, so no criteria field can inject an IMAP command. An inverted range
 (`since` set after `before`) is a catchable `ImapError` (kind `"imap"`) rather
 than a silent empty result; `since == before` is a valid (empty) range.
 
-`SEARCH` is sent without `CHARSET UTF-8`, so a non-ASCII substring may not
-match or may be refused by the server; use `subjectRegex` / `fromRegex` for
-those.
-
 ## UIDs: stable identifiers
 
 Every message verb addresses by UID, never by a sequence number. A sequence
@@ -381,8 +377,7 @@ other command: while idling, the connection is dedicated to the push stream.
 - **Commands.** No `RENAME` / `DELETE` of *folders* (only `CREATE` / `LIST` /
   `STATUS`). `IDLE` is supported (see [IDLE](#idle-server-push)) for the `EXISTS`
   / `EXPUNGE` / `RECENT` pushes (whose numbers are sequence numbers - the one
-  place they surface). Message operations address by UID; `SEARCH` sends
-  ASCII-only criteria (no `CHARSET UTF-8`).
+  place they surface). Message operations address by UID.
 - **Auth.** The supported mechanisms are in [Authentication](#authentication);
   *not* covered are GSSAPI / Kerberos, NTLM, client-certificate auth, and OAuth2
   token **acquisition** / refresh - obtain the access token yourself (e.g. via

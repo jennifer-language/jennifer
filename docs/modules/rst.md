@@ -88,8 +88,7 @@ Blocks:
 - **Positions**: every block node's `line` and `col` say where it starts
   (tabs expanded to 8-column stops; see
   [Source positions](doctree.md#source-positions)). A footnote's or
-  citation's source line is its `line`; 0.29.0 kept it in `level`, which now
-  stays 0 outside headings.
+  citation's source line is its `line`; `level` is 0 outside headings.
 - **Tables**: grid tables, with cells spanning rows and columns and a `+===+`
   line ending the header rows; simple tables, with multi-line rows (a line whose
   first column is blank continues the row), a `-` underline grouping a row's

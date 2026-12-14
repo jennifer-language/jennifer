@@ -128,7 +128,7 @@ if ($b == 27) {
 }
 ```
 
-`term.readByte` and `term.readByteTimeout` are refused inside the REPL, which owns
+`term.makeRaw`, `term.readByte` and `term.readByteTimeout` are refused inside the REPL, which owns
 the terminal for its own line editor.
 
 ## Errors
@@ -139,9 +139,6 @@ the terminal for its own line editor.
 | `"timeout"` | `readByteTimeout` | No byte within `ms`. The read stays in flight: its byte is the next one any read returns. |
 | `"limit"` | `makeRaw` | More than 256 raw-mode states active. |
 | `"runtime"` | every call | A wrong argument, `ms` negative or above 9,223,372,036,854 (the largest a duration holds), a stream that is not a terminal, a read error (a closed stdin), a call inside the REPL. |
-
-0.28.0 replaced the `-1` (end of input) and `-2` (timeout) return values with
-the `"closed"` and `"timeout"` errors.
 
 ## Terminal size
 

@@ -661,21 +661,6 @@ as int`) and never appear in expression position, not even followed by `(`:
 `encoding.encode("utf-8", s)` for `bytes`). See
 [convert.md](convert.md#notes-on-the-verb-naming) for the naming detail.
 
-## Removed in 0.28.0
-
-| Removed | Use |
-| ------- | --- |
-| `strings.substring`, `lists.slice` / `head` / `tail` / `pop`, `binary.slice` | Slices: `$s[a..b]`, `$xs[0..n]` |
-| `strings.repeat` | `strings.replicate` |
-| two-bound `lists.range(a, b)` | `a..b` (or `lists.range(a, b, -1)` to count down) |
-| `convert.bytesFromString` / `stringFromBytes` | `encoding.encode` / `encoding.decode` |
-| `convert.toString(n, radix)` | `io.sprintf("%d\|base=16", n)` |
-| `crypto.hkdf` / `pbkdf2` / `argon2id` / `scrypt` | `crypto.deriveKey` |
-| `testing.runWith` / `assertThrowsWith` | `testing.runArgs` / `assertThrowsArgs` |
-| `io.printf($v)` with one non-string value | `io.printf("%v", $v)` |
-
-`jennifer lint` reports each leftover call (L302).
-
 ## See also
 
 - [index.md](index.md) - library catalog with code samples and the

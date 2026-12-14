@@ -47,7 +47,9 @@ for (def i as int init 1; $i <= 15; $i = $i + 1) {
 use io;
 
 func fact(n as int) {
-    if ($n == 0) { return 1; }
+    if ($n == 0) {
+        return 1;
+    }
     return $n * fact($n - 1);
 }
 

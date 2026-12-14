@@ -88,8 +88,9 @@ setter, or from `render` for a map passed to `attributedNode` / `attributedEdge`
 | `Node` | `id as string`, `attrs as map of string to string` |
 | `Edge` | `from as string`, `to as string`, `attrs as map of string to string` |
 
-The builders (`digraph` / `graph` / `node*` / `edge*` / `*Attr`) validate
-attribute names as they go; fields filled directly are checked by `render`.
+The `*Attr` setters validate attribute names as they go; the maps given to
+`attributedNode` / `attributedEdge` and fields filled directly are checked by
+`render`.
 
 ## Academy talks
 

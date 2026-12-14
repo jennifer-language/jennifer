@@ -22,10 +22,10 @@ library directories - trace back to one of them.
 - [Interpreter](interpreter.md) - runtime values, scoped environment,
   execution model, library/builtins, error model.
 - [CLI](cli.md) - subcommands (`run`, `repl`, `tokens`, `ast`, `fmt`,
-  `lint`, `fix`, `lsp`, `profile`, `debug`, `test`, `serve`, `version`, `help`), each with its
+  `lint`, `fix`, `lsp`, `doc`, `profile`, `debug`, `test`, `serve`, `version`, `help`), each with its
   own page ([REPL](cli_repl.md), [Inspection](cli_inspect.md),
   [Formatter](cli_fmt.md), [Linter](cli_lint.md), [Fixer](cli_fix.md),
-  [Language server](cli_lsp.md), [Profiler](cli_profile.md), [Debugger](cli_debug.md),
+  [Language server](cli_lsp.md), [Symbol index](cli_doc.md), [Profiler](cli_profile.md), [Debugger](cli_debug.md),
   [Test runner](cli_test.md)), plus version injection.
 - [Testing](testing.md) - which packages test what.
 - [File map](filemap.md) - one-line descriptions of the repository's

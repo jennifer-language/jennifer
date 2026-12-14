@@ -528,7 +528,7 @@ Stance 8's catalogue says no library function is spelled like a keyword
 `cbor.list`, `msgpack.map` / `msgpack.list`, `fs.list`, `os.spawn` and
 `asn1.null`. They stay. `channel.len` was one: it became `channel.size` in
 0.29.0 (a container counts its items with `size`) and was removed in 0.30.0.
-`strings.repeat` was the twelfth: when `lists` needed the same operation (0.27.0), the pair was named
+`strings.repeat` was another: when `lists` needed the same operation (0.27.0), the pair was named
 `replicate` in both libraries instead, and `strings.repeat` was removed in
 0.28.0.
 

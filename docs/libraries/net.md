@@ -534,7 +534,7 @@ sockets work and every call of this section is a runtime error.
 | Call                             | Returns          | Notes                                                                     |
 | -------------------------------- | ---------------- | ------------------------------------------------------------------------- |
 | `net.lookup(host)`               | `list of string` | Resolve `host` to a list of IP addresses (v4 and v6 mixed), within the default 30 s. |
-| `net.lookupWith(host, net.LookupOptions)` | `list of string` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list, the IPv4 addresses then the IPv6 ones). `tls` and `tlsOptions` are ignored. |
+| `net.lookupWith(host, net.LookupOptions)` | `list of string` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list, the IPv4 addresses then the IPv6 ones). |
 | `net.reverseLookup(ip)`          | `list of string` | Reverse DNS: IP address to a list of hostnames, within the default 30 s. |
 | `net.reverseLookupWith(ip, net.LookupOptions)` | `list of string` | `reverseLookup` within the options' `timeoutMs`, through the configured resolver; a non-empty `dnsServers` throws `"runtime"`. |
 
@@ -619,7 +619,7 @@ net.close($listener);     # closes a TCP listener
 net.close($socket);       # closes a UDP socket
 ```
 
-A call on a closed handle of any of the three kinds throws kind `"closed"`:
+A call on a closed handle of any kind throws kind `"closed"`:
 `net.readBytes: net.Conn id 3 is not open (already closed, or
 never opened)`.
 
@@ -736,7 +736,7 @@ Windows the Winsock error numbers map to the same reasons.
 | Missing host / unreachable peer | `net.connect: nonexistent.invalid:9999: dial tcp: lookup nonexistent.invalid: no such host` |
 | Bind failure (port in use, permission) | `net.listen: :80: listen tcp :80: bind: permission denied` |
 | Use after close | `net.readBytes: net.Conn id 3 is not open (already closed, or never opened)` |
-| Wrong type on polymorphic close | `net.close: argument must be a net.Conn, net.Listener, or net.UDPSocket; got net.Datagram` |
+| Wrong type on polymorphic close | `net.close: argument must be a net.Conn, net.Listener, net.UDPSocket or net.Fd; got net.Datagram` |
 | Name does not resolve | `net.lookup: whatever: lookup whatever: no such host` |
 | No resolver configuration | `net.lookup: example.com: lookup example.com on 127.0.0.1:53: ...: connection refused (no resolver configuration: JENNIFER_RESOLV_CONF is not set and /etc/resolv.conf does not exist, so lookups go to the loopback default 127.0.0.1:53 / [::1]:53; set JENNIFER_RESOLV_CONF to a resolv.conf naming your DNS servers)` |
 | Peer address parse | `net.sendTo: bogus: address bogus: missing port in address` |

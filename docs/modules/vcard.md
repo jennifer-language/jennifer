@@ -3,7 +3,7 @@
 Import with `import "vcard.j" as vcard;`. Build contact `Card`s and encode them
 to **vCard 4.0** text (`VCARD` records), and parse that text back. The contacts
 counterpart to [`ical`](ical.md): the two share the same content-line codec (TEXT
-escaping, 75-character line folding). Pure Jennifer over `strings` / `lists`,
+escaping, 75-octet line folding). Pure Jennifer over `strings` / `lists`,
 so it runs on **both** binaries.
 
 ```jennifer

@@ -71,8 +71,9 @@ attribute).
 
 Escaping is automatic and context-aware; a value is escaped exactly once:
 
-- **Text nodes** escape `&`, `<`, `>` (with `&` first, so an existing entity
-  is not double-escaped).
+- **Text nodes** escape `&`, `<`, `>` (`&` first, so the escaper does not
+  re-escape its own output; an `&` already in the text, an entity included,
+  is escaped: `&amp;` renders as `&amp;amp;`).
 - **Attribute values** additionally escape `"`, since they render inside
   double quotes.
 - **`html.escape`** (for strings you splice into markup by hand) escapes
