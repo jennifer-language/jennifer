@@ -27,22 +27,35 @@ release is tagged and the section moves to [milestones](milestones.md).
 
 Performance groundwork and the function model: map keys that allocate
 nothing, an engine-neutral runtime (types and function values without the
-AST), closures designed on that function reference, the HTTP serve loop in
-Go, single-file executables on a runtime-only build (`jennifer-rt`),
-optionally compressed with UPX, the document speed-ups M31.10 measured
-(M32.8 to M32.10), struct field defaults with one name per operation
-(M32.12, M32.13), JENNIFER.md's API part generated (M32.14), and L203 in
-included files (M32.15). M32.2 moved
-to 0.29.0 as M30.48.
+AST), closures designed on that function reference, single-file
+executables on a runtime-only build (`jennifer-rt`), optionally compressed
+with UPX, the document speed-ups M31.10 measured (M32.8 to M32.10), struct
+field defaults with one name per operation (M32.12, M32.13), JENNIFER.md's
+API part generated (M32.14), L203 in included files (M32.15) and `web`
+routing without repeated work (M32.16). M32.2 moved to 0.29.0 as M30.48;
+M32.5, the HTTP serve loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
 
-**Planned.** Moved from M30.24's notes. The map index is keyed by the
-encoded key as a new Go string (`"s" + key`, `"i" + FormatInt`): one or two
-heap allocations per read, write or `in` test, and every deep copy
-re-encodes all keys. Key it by a comparable struct (kind, number, string),
-so a lookup allocates nothing and a copy reuses the index. Nothing changes
-for a program; `examples/benchmark.j --suite all` measures it.
+**Done.** Moved from M30.24's notes. The map index was keyed by the encoded
+key as a new Go string (`"s" + key`, `"i" + FormatInt`): one or two heap
+allocations per read, write or `in` test, and every deep copy re-encoded all
+keys. `MapIndex` (`runtime/mapindex.go`) now keeps one Go map per key kind,
+`map[string]int` for strings, `map[uint64]int` for ints and the floats equal
+to one, `map[MapKey]int` for the rest, so each uses Go's fast hashing path;
+a single struct-keyed map was measured slower than the old strings for
+string keys. A deep copy clones the source's index. Nothing changes for a
+program.
+
+| Measured (Go benchmarks, 1,000 entries) | Before | After |
+|---|---|---|
+| lookup, string key | 69.8 ns, 1 allocation | 48.3 ns, 0 |
+| lookup, int key | 74.6 ns, 2 allocations | 37.5 ns, 0 |
+| deep copy | 107 µs, 1,008 allocations | 38 µs, 9 |
+
+In a program (200,000 keys, median of five runs), writing and reading int
+keys takes 16% less time and copying a map a fifth of it; string keys are
+unchanged within noise, as building the key string dominates.
 
 #### M32.3 - types and function values without the AST
 
@@ -80,25 +93,35 @@ current guarantees; reference capture stays rejected.
   them to closures after 1.0 would break those APIs; with closures in 0.31.0
   the migration can happen before the freeze (a follow-on entry per module).
 
-Settle in the entry: the spelling (`func(params) { body }`, a named
-declaration without the name), parameter types required, an optional
-declared return type (`as T`, as M30.21 allows for named functions), and how
-`defer` and `spawn` behave inside a closure body.
+- **Form:** `func(params) [as T] { body }`, a named declaration without the
+  name. Parameter types are required; the return type is optional and
+  checked at each `return` as for named functions (M30.21):
+  `lists.map($xs, func(n as int) as int { return $n * $factor; })`.
+- **What is captured:** the enclosing function's locals and parameters the
+  body reads, deep-copied when the literal is evaluated. Globals are read
+  live, from the task the closure runs in, as any named function reads them;
+  called inside a `spawn`, a closure sees that task's copy. `spawn` copies
+  globals as well because its body runs in parallel with the program; a
+  closure runs in its caller's task.
+- **The body:** `return` returns from the closure; `defer` and `errdefer` are
+  scoped to its body; `spawn` behaves as anywhere else; `break` and
+  `continue` do not cross it.
 
 **Requires:** M32.3.
 
 #### M32.5 - the HTTP serve loop in Go (was DRAFT#25)
 
-**Planned.** `web` already handles each request in its own `spawn`; move the
-accept loop and a bounded worker pool into an `httpd` primitive that calls
-the handler per request. Routing, middleware and `web.Context` stay in `.j`.
-The pool ceiling and queue depth live where the sockets are (`httpd` bounds
-`maxInFlight` already), and the accept loop stops paying tree-walker
-overhead per request.
+**Retired.** The entry was to move `web`'s accept loop and a bounded worker
+pool into an `httpd` primitive, measured first and closed if the loop is not
+a measurable share. It is not, for an application:
 
-Measure first: requests per second and latency percentiles of
-`apps/registry` and a `web` hello-world before and after; close the entry if
-the loop is not a measurable share.
+| Server (`ab`, 8 cores) | Requests/s, 1 / 10 clients | Accept loop's share of statement time |
+|---|---|---|
+| `web` hello world | 2,003 / 9,043 | 22% |
+| `apps/registry`, `/deck` lookups | 885 / 4,037 | 3% |
+
+Routing in `web.j` took 58% of the hello world's statement time and 22% of
+the registry's; M32.16 takes that up.
 
 #### M32.6 - `jennifer pack`: single-file executables (was DRAFT#30)
 
@@ -110,6 +133,9 @@ length) at its end runs the payload instead of the CLI.
 |---|---|
 | Payload | the entry program and every file it reaches: imports, includes, bundled modules, vendored decks. Imports resolve inside the payload only. Source text first; a pre-parsed form can replace it later |
 | Pack-time checks | version and capability pragmas of every packed file against the target binary: a `net` program packed into `jennifer-tiny` fails at pack time |
+| Target info | every build embeds a build-info marker (version, capabilities, build kind), set at link time as the version is; `pack` reads it from the target's bytes without running it, so another platform's build is a valid target |
+| Payload format | chosen by the target's build kind: zip (deflate) for `jennifer` and `jennifer-rt`, tar for `jennifer-tiny`, which carries no deflate reader. `jennifer` and `jennifer-rt` read both; `jennifer-tiny` refuses a zip payload with a message naming the cause |
+| Trailer | at the end of the file: magic, format (`zip` or `tar`), format version, payload length |
 | Targets | `jennifer-rt` (below) by default; `--runtime PATH` packs into another binary: `jennifer`, `jennifer-tiny`, or another platform's build |
 | Arguments | a packed binary takes no interpreter flags; every argument reaches `os.ARGS` |
 | Not obfuscation | the source is readable in the file; appended data invalidates code signatures, so sign after packing |
@@ -175,7 +201,7 @@ above are re-measured per release (a regression note, not a gate).
 
 #### M32.8 - PDF text measurement without the repeated work
 
-**Planned.** From M31.10's profile of `grimoire pdf` on the Jennifer manual
+**Done.** From M31.10's profile of `grimoire pdf` on the Jennifer manual
 (35 s): text measurement is 19% of the build, and most of it repeats work.
 
 | Cost | Share | Change |
@@ -191,6 +217,18 @@ above are re-measured per release (a regression note, not a gate).
 - **Measure:** `grimoire pdf` on the manual before and after, and
   `apps/grimoire/scripts/bench-md.j`'s PDF phases. Expected: 10 to 15% off
   the build.
+
+| Done | Measured |
+|---|---|
+| `isStandardFont`: `maps.has` on `STANDARD_FONTS`, a constant set of the 14 names | 0.59 s to 0.19 s in a profile of `docs/modules` |
+| `afmSum` / `afmCum`: one `for (def b in $raw)` per font instead of an indexed `while`, the table read in place | the sum loop 1.26 s to 0.85 s, same profile |
+| `measureWords`: each font and text measured once per paragraph | 17% of the words are repeats in a paragraph of the manual |
+
+The width cache stays per paragraph: the layout threads no state that a
+whole-run cache could live in. On the whole manual (245 files, 1,777 pages)
+`bench-md.j`'s layout phase went from 27.4 s to 24.7 s (median of three,
+alternating runs), 10%; the PDF is byte-identical. The profile overstated the
+share of measurement, so the build as a whole gains about 4%.
 
 #### M32.9 - `markdown.write` no slower than `markdown.parse`
 
@@ -220,7 +258,7 @@ above are re-measured per release (a regression note, not a gate).
 
 #### M32.10 - `doctree.transform` for the kinds a caller names
 
-**Planned.** `transform` rebuilds every node and calls the function on each:
+**Done.** `transform` rebuilds every node and calls the function on each:
 27 µs per node on the Jennifer book (M31.10), 18 times a plain walk, of
 which the call of an identity function is 30%. Most callers change one or two
 kinds (demote headings, rewrite links, mark images decorative).
@@ -240,6 +278,16 @@ kinds (demote headings, rewrite links, mark images decorative).
 - **Measure:** demoting headings on the Jennifer book, `transform` against
   `transformKinds`: expected well under the 3.9 s of an identity
   `transform`.
+
+Done as two walks. A walk passing a node to a function that calls a function
+value copies the node at every call (the interpreter cannot borrow it, as the
+function value may come from the host), so one recursive walk calling `fn`
+copied 560 MiB on the book and gained nothing. `kindHits` finds the nodes of the
+kinds with no function-value call, so the tree is borrowed, and records the
+paths to them; `applyKinds` then rebuilds only those paths, calling `fn` in
+post-order. Demoting the book's headings (245 files) takes 1.5 to 1.8 s with
+`transformKinds`, against 4.5 to 5.7 s with `transform` and 4.1 to 4.5 s for an
+identity `transform`, with the same result. `transform` itself is unchanged.
 
 A `transform` walked in Go (a builtin rebuilding any recursive struct) was
 considered in M31.10 and left out: the callback still runs in `.j`, so it
@@ -274,6 +322,9 @@ causes.
   the output is read back too, as `markdown.write` and `myst.write` do since
   0.30.0: it must hold the tree written less what was left out, or the write
   is refused. Today a `"drop"` write is returned unchecked.
+- **Reference:** each reader row is checked against docutils' output for
+  the same input; the expected trees are recorded as fixtures in the
+  overlay, so the suite needs no Python.
 - **Tests:** each row as a fixture both ways; the fuzz (seeded, in the
   overlay) runs with no refusal outside what the capability table lists as
   not expressible in rst, under `"refuse"` and again under `"drop"`; a
@@ -309,6 +360,10 @@ default, and the zero-means-default convention gets a way out:
 - **One value for "made without the field".** `def x as T;`, a literal that
   leaves the field out and an omitted options argument (M32.13) all fill it
   with the declared default, else the zero value.
+- **Enum variants too.** A variant's payload fields declare defaults the
+  same way, `def enum Shape { Circle { r as float init 1.0 }, ... }`: a
+  variant literal may leave a defaulted field out, and `def s as Shape;`
+  fills the first variant's defaults.
 - **Constant defaults.** `init` takes a literal, a `def const`, an enum
   variant or a struct literal of those; no calls, so a default is fixed at
   load and the same in every module that builds the value.
@@ -328,16 +383,16 @@ default, and the zero-means-default convention gets a way out:
   break, not the options idiom); an update literal
   (`SortOptions{...defaults(), reverse: true}`), which may still come later
   and composes with defaults.
-
-Decided (2026-12-13):
-
-| Question | Decision |
-|---|---|
-| Spelling | `level as int init 6`, the keyword `def` uses for an initial value |
-| Lint | `L113` reports a missing field only when it has no default ("missing field `x` (it has no default)"); a new info-level check flags a default equal to the zero value (`init false`, `init 0`, `init ""`) as redundant |
-| `jennifer fmt` | keeps `init` on the field's line |
-| Docs | the `@field` tag stays plain; the doc generator, hover and `symbols.json` (a `default` member per field) show the declared default |
-| design-decisions.md | "A library struct literal may leave fields out" is rewritten when this lands |
+- **Spelling:** `level as int init 6`, the keyword `def` uses for an
+  initial value; `jennifer fmt` keeps `init` on the field's line.
+- **Lint:** `L113` reports a missing field only when it has no default
+  ("missing field `x` (it has no default)"); a new info-level check, `L206`,
+  flags a default equal to the zero value (`init false`, `init 0`,
+  `init ""`) as redundant.
+- **Docs:** the `@field` tag stays plain; the doc generator, hover and
+  `symbols.json` (a `default` member per field) show the declared default.
+  `design-decisions.md`'s "A library struct literal may leave fields out" is
+  rewritten with this change.
 
 - **Tests:** a literal leaving out a defaulted field, refused leaving out
   one without; `def x as T;` and the omitted argument equal to the literal;
@@ -379,9 +434,13 @@ nearly every call (`json.decode` 1,539 sites against 6 for `decodeWith`,
   `meta.call` passes it like any argument.
 - **Function types** have no parameter names, so the slot is marked on its
   type there: `func(string, json.DecodeOptions?) as json.Value`, the form
-  `libsig` and hover already show. A function value passed where the plain
-  shape is expected must accept it: designed with M32.3 (function values
-  without the AST) and M32.4 (closures).
+  `libsig` and hover already show. A function value bound to a type with the
+  slot must declare it itself: `json.decode` fits, a closure
+  `func(s as string) as json.Value { ... }` is refused where it is bound,
+  since a call through the binding may pass the options and they would have
+  nowhere to go. A function with the slot also fits the plain shape
+  `func(string) as json.Value`. The function reference of M32.3 and the
+  closures of M32.4 carry the slot.
 - **Docblocks** mirror the declaration, `@param opts? {DecodeOptions}`, and
   lint checks the tag and the declaration agree.
 - **Migration.** Each `x` gains the optional parameter; `xWith` stays one
@@ -405,16 +464,11 @@ nearly every call (`json.decode` 1,539 sites against 6 for `decodeWith`,
 - **Decks follow** once they require 0.31.0; `jennifer fix` migrates their
   pairs as it does the modules' (`@deckyard/oauthext.microsoftWith`, 0.6.0,
   becomes `microsoft(..., opts)`).
-
-Decided (2026-12-13): `opts? as Options` in a declaration, the marker on
-the parameter (the value is never null or absent, and `Options?` there
-would read as "nullable"); `Options?` in a function type, which has no
-names; `@param opts? {Options}` in a docblock. One optional parameter per
-function, the last: with two, a call would have to bind by type (ambiguous
-for two slots of one type) or left to right (the first written out to reach
-the second), and a second struct belongs in the first or among the required
-parameters. Several trailing optionals could be allowed later without
-breaking a caller; the reverse could not.
+- **One optional parameter, the last.** With two, a call would have to
+  bind by type (ambiguous for two slots of one type) or left to right (the
+  first written out to reach the second); a second struct belongs in the
+  first or among the required parameters. Several trailing optionals can be
+  allowed later without breaking a caller; the reverse could not.
 
 - **Tests:** a call with and without the argument; n + 2 arguments and a
   non-struct last argument refused at load and by L109; an omitted argument
@@ -439,13 +493,18 @@ the symbol index (M31.21), with their summaries about 310 KB.
   `symbols.json` at build time: per library and per module one line of its
   function, struct and constant names, plus a short curated note where a
   library has a trap or convention to state (the `[full]` default-binary-only
-  marker, its error kinds). The note lives with the code (a `libsig` line for
-  a library, a docblock tag for a module) so it cannot drift from it. Target:
+  marker, its error kinds). The note lives with the code so it cannot drift
+  from it: a `-- note: ...` line in `internal/libsig/<lib>.go` for a
+  library, a `@note` tag in the file docblock for a module. Target:
   JENNIFER.md about 60 KB, read in one page.
+- **The hand-written part** is a template under `docs/jennifer-md/` with an
+  include marker where the generated index goes.
 - **`jennifer doc <name>`** prints from the running interpreter's own index:
   `jennifer doc strings.split` the signatures, summary, parameters, errors and
   examples of one symbol; `jennifer doc csv` a library or module's surface,
-  one line per symbol; `jennifer doc --json` stays. An agent writing deck code
+  one line per symbol; `jennifer doc --json` stays. A name matches exactly,
+  else by a unique prefix; otherwise the command lists the candidates and
+  exits 1. An agent writing deck code
   looks a call up on demand, always matching the installed version. In the
   default binary and `jennifer-tiny-dev`, stubbed in `jennifer-tiny` as `lint`
   is.
@@ -455,10 +514,7 @@ the symbol index (M31.21), with their summaries about 310 KB.
   fails when the committed JENNIFER.md differs from a fresh build.
 - **Deck copies** keep the sync procedure; the file only gets smaller.
 
-Settle in the entry: where the hand-written part lives (a template file with
-an include marker, or sections in `docs/`), the index line format, the note
-syntax in `libsig` and docblocks, and how `jennifer doc` matches a name
-(exact, then a prefix, else a list of candidates).
+Settle in the entry: the index line format.
 
 - **Tests:** the generated index covers every current export and no removed
   one; `jennifer doc` for a builtin, a module function, a struct, a constant,
@@ -469,8 +525,8 @@ syntax in `libsig` and docblocks, and how `jennifer doc` matches a name
 
 #### M32.15 - L203 in included files
 
-**Planned.** L203 (line-too-long) reads the raw text of the file `jennifer
-lint` is given and nothing else (`checkCtx.source`). Every other check sees
+**Done.** L203 (line-too-long) read the raw text of the file `jennifer lint`
+is given and nothing else (`checkCtx.source`). Every other check sees
 the statements an `include` splices in, but not their lines. A topics deck's
 gate lints `src/<deck>.j`, which includes `src/topics/*.j`, so a long line in
 a topic file passes it; it shows only when the topic file is linted alone,
@@ -478,7 +534,7 @@ where the fragment brings false findings of its own.
 
 | Part | Change |
 |---|---|
-| Source | the preprocessor hands back each included file's raw text with its file tag (it already reads each file once) |
+| Source | `jennifer lint` already reads each included file once, for its `# lint-disable` directives; the same texts go to the check (`Config.Included`, keyed by file tag) |
 | L203 | runs over the primary file and every included one, reporting under that file's path and line |
 | Repeats | a file included more than once, or by several files in one `jennifer lint` run, is reported once |
 | Overlay | a `MODULE_test.j` run drops findings in `MODULE.j`'s includes, as it drops the module's own |
@@ -494,6 +550,23 @@ release.
   twice reports once; an exempt comment line (a table row, an overlong URL)
   stays exempt there; a test overlay reports nothing for the module's
   includes.
+
+#### M32.16 - `web` routing without the repeated work
+
+**Planned.** M32.5's measurement found routing, not the accept loop, the
+largest share of a `web` request: 58% of a hello world's statement time, 22%
+of `apps/registry`'s `/deck` lookups (`jennifer profile`).
+
+| Cost | Change |
+|---|---|
+| The root route `/` has no segments, and `matchPattern` takes empty `segs` for "not split yet", so it splits the pattern again on every request | a route records that it was split; the root route is split once, at registration, like every other |
+| `matchRoute` collapses `//` runs with `regex.replace`, counts the segments with `strings.count`, then splits | one pass over the path that drops empty segments and stops past `MAX_PATH_SEGMENTS` |
+| `splitPath` filters the empty pieces of `strings.split` with an `if` per segment | the same pass |
+
+- Nothing visible changes: the same matches, parameters, 404 / 405 and 400
+  answers; `web_test.j` and `webapi_test.j` are the oracle.
+- **Measure:** the hello world and the registry's `/deck` with `ab`
+  (requests per second, p50 / p99) and `jennifer profile`, before and after.
 
 ---
 
