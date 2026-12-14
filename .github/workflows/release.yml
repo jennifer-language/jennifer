@@ -406,12 +406,16 @@ jobs:
           cp "jennifer${ext}" "$STAGE/"
           cp README.md JENNIFER.md packaging/UNSUPPORTED.txt "$STAGE/"
           cp packaging/debian/copyright "$STAGE/LICENSE.txt"
-          if [ "${{ matrix.os }}" = "android" ]; then
-            # The importable modules, for <prefix>/share/jennifer/modules.
-            mkdir -p "$STAGE/share/jennifer/modules"
+          # The importable modules: for <prefix>/share/jennifer/modules on
+          # Android, and a modules folder JENNIFER_SYSMODDIR names on Windows.
+          moddir=""
+          [ "${{ matrix.os }}" = "android" ] && moddir="$STAGE/share/jennifer/modules"
+          [ "${{ matrix.os }}" = "windows" ] && moddir="$STAGE/modules"
+          if [ -n "$moddir" ]; then
+            mkdir -p "$moddir"
             for m in modules/*.j; do
               case "$m" in *_test.j) continue ;; esac
-              cp "$m" "$STAGE/share/jennifer/modules/"
+              cp "$m" "$moddir/"
             done
           fi
           if [ "${{ matrix.os }}" = "windows" ]; then
@@ -500,6 +504,65 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
+  # The VS Code extension (editors/vscode) as a .vsix, with the language
+  # client inside, so an install needs no npm: `code --install-extension`.
+  # It carries the extension's own version (package.json), not the tag. The
+  # .vsix never gates the release: a failed job leaves it out.
+  build-vsix:
+    name: Package the VS Code extension
+    # Only the GitHub release publishes it.
+    if: github.server_url == 'https://github.com'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Check the version moved with the extension
+        # A changed extension under the previous release's version would
+        # install over it unnoticed, so any change since the previous tag
+        # needs a new package.json version.
+        run: |
+          prev=$(git describe --tags --abbrev=0 --match '[0-9]*.[0-9]*.[0-9]*' "${GITHUB_REF_NAME}^" 2>/dev/null || true)
+          if [ -z "$prev" ] || git diff --quiet "$prev" HEAD -- editors/vscode; then
+            exit 0
+          fi
+          old=$(git show "$prev:editors/vscode/package.json" | jq -r .version)
+          new=$(jq -r .version editors/vscode/package.json)
+          if [ "$old" = "$new" ]; then
+            echo "::error::editors/vscode changed since $prev, but its version is still $new"
+            exit 1
+          fi
+
+      - name: Set up Node
+        # @vscode/vsce needs Node 22 or later.
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: editors/vscode/package-lock.json
+
+      - name: Package
+        working-directory: editors/vscode
+        # npm ci installs exactly package-lock.json; no install scripts run,
+        # and the packager (a dev dependency) stays out of the .vsix.
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          v=$(jq -r .version package.json)
+          mkdir -p ../../dist
+          npx vsce package -o "../../dist/jennifer-vscode-${v}.vsix"
+          (cd ../../dist && sha256sum "jennifer-vscode-${v}.vsix" > "jennifer-vscode-${v}.vsix.sha256")
+
+      - name: Upload the .vsix
+        uses: actions/upload-artifact@v7
+        with:
+          name: jennifer-vscode
+          path: |
+            dist/*.vsix
+            dist/*.vsix.sha256
+          retention-days: 7
+
   # Release gate: jvc, the deck manager, is the language's widest integration
   # test (toml / json / semver / archive / http / fs / os, git through exec,
   # cross-module struct identity, the @vendor resolver, the pragmas). Its suite
@@ -579,7 +642,7 @@ jobs:
     # Wait for every build job, but publish as long as the SUPPORTED Linux
     # build and the jvc gate passed; the unsupported jobs' outcome (pass /
     # fail / partial) never gates the release.
-    needs: [build, jvc, build-unsupported, build-windows-installer]
+    needs: [build, jvc, build-unsupported, build-windows-installer, build-vsix]
     # Publishes to GitHub; skipped on the project's Forgejo, which runs this too.
     if: ${{ github.server_url == 'https://github.com' && (!cancelled() && needs.build.result == 'success' && needs.jvc.result == 'success') }}
     runs-on: ubuntu-latest
@@ -596,7 +659,7 @@ jobs:
         run: |
           mkdir -p release
           find artifacts -type f \
-              \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.deb' -o -name '*.ipk' -o -name '*.sha256' -o -name '*.exe' -o -name '*-symbols.json' \) \
+              \( -name '*.tar.gz' -o -name '*.zip' -o -name '*.deb' -o -name '*.ipk' -o -name '*.sha256' -o -name '*.exe' -o -name '*.vsix' -o -name '*-symbols.json' \) \
               -exec cp {} release/ \;
           # One .deb per Debian arch (armhf: the armv6 binary, not armv7).
           dups=$(ls release/*.deb | sed 's/.*_//' | sort | uniq -d)
@@ -763,6 +826,10 @@ jobs:
               [ -e "$f" ] || continue
               echo "- \`$(basename "$f")\`"
             done
+            for f in release/*.vsix; do
+              [ -e "$f" ] || continue
+              echo "- \`$(basename "$f")\` - the VS Code extension (also Code - OSS, VSCodium): \`code --install-extension $(basename "$f")\`. Its language server and debugger are the \`jennifer\` on your \`PATH\`, so install this release's interpreter with it."
+            done
             [ -e release/jennifer-manual.pdf ] && echo "- \`jennifer-manual.pdf\` - the full documentation as a single PDF."
             [ -e release/jennifer-module-api.pdf ] && echo "- \`jennifer-module-api.pdf\` - the module API reference as a single PDF."
             [ -e "release/jennifer-${TAG}-symbols.json" ] && echo "- \`jennifer-${TAG}-symbols.json\` - the symbol index: every builtin and module symbol with its signature and summary (also installed as \`/usr/share/doc/jennifer/symbols.json\`)."
@@ -795,6 +862,7 @@ jobs:
             release/*.tar.gz
             release/*.zip
             release/*.exe
+            release/*.vsix
             release/*.deb
             release/*.ipk
             release/*.sha256
