@@ -76,6 +76,13 @@ func loadProgramSource(path string) (src, label, absPath, baseDir string, ok boo
 // column-aligned `LINE:COL TYPE [lexeme]` format. Imports are not expanded -
 // the user sees the raw stream the lexer produced from the file as written.
 func dumpTokens(path string) int {
+	if isHelpFlag(path) {
+		fmt.Fprintln(stdout, "usage: jennifer tokens <file.j | ->")
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "Print the lexer's tokens, one per line: LINE:COL TYPE [lexeme]. Includes")
+		fmt.Fprintln(stdout, "and imports are not expanded. `-` reads the source from stdin.")
+		return 0
+	}
 	src, label, absPath, _, ok := loadProgramSource(path)
 	if !ok {
 		return 1
@@ -121,6 +128,13 @@ func dumpTokens(path string) int {
 // for TinyGo safety: TinyGo's encoding/json relies on reflect, which we
 // avoid everywhere else in this codebase for the same reason.
 func dumpAST(path string) int {
+	if isHelpFlag(path) {
+		fmt.Fprintln(stdout, "usage: jennifer ast <file.j | ->")
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "Print the parsed program, includes spliced in, as JSON; each node carries")
+		fmt.Fprintln(stdout, "startLine, startCol, endLine and endCol. `-` reads the source from stdin.")
+		return 0
+	}
 	src, label, absPath, baseDir, ok := loadProgramSource(path)
 	if !ok {
 		return 1

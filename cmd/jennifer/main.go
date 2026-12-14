@@ -53,6 +53,10 @@ func main() {
 		// user-visible `os.ARGS` is the script path, the rest are the
 		// user-supplied args.
 		file, sysmoddirFlag, vendorFlag, envFlag, includes, userArgs, perr := parseRunArgs(os.Args[2:])
+		if errors.Is(perr, errHelp) {
+			runUsage(stdout)
+			os.Exit(exitChecked("run", 0))
+		}
 		if perr != nil {
 			fmt.Fprintf(os.Stderr, "%v\n", perr)
 			usage()
@@ -82,6 +86,12 @@ func main() {
 		oslib.SetUserArgs(append([]string{file}, userArgs...))
 		os.Exit(runFile(file, searchDirs, vendorFlag))
 	case "repl":
+		if len(os.Args) == 3 && isHelpFlag(os.Args[2]) {
+			fmt.Fprintln(stdout, "usage: jennifer repl")
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "Start an interactive session; `:help` inside it lists its commands.")
+			os.Exit(exitChecked("repl", 0))
+		}
 		if len(os.Args) != 2 {
 			usage()
 			os.Exit(2)
@@ -174,6 +184,24 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  jennifer help            show this message")
 }
 
+// errHelp is what an argument parser returns for `-h` / `--help`: the caller
+// prints the subcommand's usage to stdout and exits 0.
+var errHelp = errors.New("help requested")
+
+// isHelpFlag reports whether a is `-h` or `--help`.
+func isHelpFlag(a string) bool {
+	return a == "-h" || a == "--help"
+}
+
+// runUsage prints `run`'s help.
+func runUsage(w io.Writer) {
+	fmt.Fprintln(w, "usage: jennifer run [--sysmoddir DIR] [-I DIR]... [--vendor DIR] [--env=PROFILE] <file.j | -> [args...]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Run a Jennifer program. Flags come before the file; everything after it is")
+	fmt.Fprintln(w, "the program's own arguments (`os.ARGS`). `-` reads the source from stdin.")
+	fmt.Fprintln(w, "--env=PROFILE sets JENNIFER_ENV for the program.")
+}
+
 // parseRunArgs splits `run`'s arguments into the interpreter flags
 // (--sysmoddir, --vendor, --env, and -I which extends the module search path),
 // the source file, and the user program's argv. Flags precede the file; the
@@ -193,6 +221,8 @@ func parseRunArgs(args []string) (file, sysmoddir, vendor, env string, includes,
 			return a, sysmoddir, vendor, env, includes, args[i+1:], nil
 		}
 		switch {
+		case isHelpFlag(a):
+			return "", "", "", "", nil, nil, errHelp
 		case strings.HasPrefix(a, "--sysmoddir="):
 			sysmoddir = strings.TrimPrefix(a, "--sysmoddir=")
 			i++

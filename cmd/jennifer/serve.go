@@ -6,6 +6,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -23,16 +24,24 @@ func printServeUsage(w io.Writer) {
 	fmt.Fprintln(w, "  jennifer serve <file>    run a web app (--watch reloads on change)")
 }
 
-// runServe implements `jennifer serve <file.j> [--watch] [-I dir] [--sysmoddir dir]`:
+// runServe implements `jennifer serve <file.j> [--watch] [-I dir] [--sysmoddir dir] [--vendor dir]`:
 // the Hugo-style convenience for running a `web` (or any `httpd`) app. Without
 // --watch it runs the app in-process, the same as `jennifer run`. With --watch
 // it runs the app in a child process and restarts it whenever the entry file
 // changes - a fast edit / reload loop for development.
 func runServe(args []string) int {
 	file, watch, passthrough, err := parseServeArgs(args)
+	if errors.Is(err, errHelp) {
+		fmt.Fprintln(stdout, serveUsageLine)
+		fmt.Fprintln(stdout)
+		fmt.Fprintln(stdout, "Run a program as `run` does. --watch runs it in a child process and restarts")
+		fmt.Fprintln(stdout, "it when the file changes. Flags may come before or after the file; the program")
+		fmt.Fprintln(stdout, "takes no arguments.")
+		return exitChecked("serve", 0)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "jennifer serve: %v\n", err)
-		fmt.Fprintln(os.Stderr, "usage: jennifer serve <file.j> [--watch] [-I dir] [--sysmoddir dir]")
+		fmt.Fprintln(os.Stderr, serveUsageLine)
 		return 2
 	}
 
@@ -46,7 +55,7 @@ func runServe(args []string) int {
 		oslib.SetUserArgs([]string{file})
 		// Print the banner only after a clean parse, so it never precedes a
 		// syntax error.
-		return runFileHook(file, searchDirs, "", func() {
+		return runFileHook(file, searchDirs, passthrough.vendor, func() {
 			fmt.Fprintf(os.Stderr, "jennifer serve: running %s (pass --watch to reload on change)\n", file)
 		})
 	}
@@ -57,7 +66,11 @@ func runServe(args []string) int {
 type serveFlags struct {
 	sysmoddir string
 	includes  []string
+	vendor    string
 }
+
+// serveUsageLine is serve's usage, for its help and its usage errors.
+const serveUsageLine = "usage: jennifer serve <file.j> [--watch] [--sysmoddir DIR] [-I DIR]... [--vendor DIR]"
 
 // parseServeArgs pulls the entry file, the --watch toggle, and the passthrough
 // interpreter flags out of `server`'s arguments.
@@ -68,8 +81,18 @@ func parseServeArgs(args []string) (string, bool, serveFlags, error) {
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		switch {
+		case isHelpFlag(a):
+			return "", false, f, errHelp
 		case a == "--watch":
 			watch = true
+		case a == "--vendor":
+			if i+1 >= len(args) {
+				return "", false, f, fmt.Errorf("--vendor needs a directory")
+			}
+			i++
+			f.vendor = args[i]
+		case strings.HasPrefix(a, "--vendor="):
+			f.vendor = strings.TrimPrefix(a, "--vendor=")
 		case a == "--sysmoddir":
 			if i+1 >= len(args) {
 				return "", false, f, fmt.Errorf("--sysmoddir needs a directory")
@@ -120,6 +143,9 @@ func childRunArgs(file string, f serveFlags) []string {
 	}
 	for _, inc := range f.includes {
 		out = append(out, "-I", inc)
+	}
+	if f.vendor != "" {
+		out = append(out, "--vendor", f.vendor)
 	}
 	return append(out, file)
 }
