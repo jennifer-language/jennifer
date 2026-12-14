@@ -99,6 +99,7 @@ interpreter.
 | ---- | ----------- |
 | `value.go` | `Value` tagged union, constructors, equality, deep copy, display, `TaskState`, `ChannelState` (incl. struct + namespaced-struct + `KindObject` tags; an object's payload is an `ObjectBox`: a wrapped `Value` tree or a library-native `NativeObject`). |
 | `value_layout.go` | The 48-byte `Value` layout (M29.11): the payload accessors and setters, the interned `Identity`, `mapDesc`. |
+| `mapindex.go` | `MapIndex`, a map's key index (M32.1): a Go map per key kind (strings, ints, the rest), so a lookup or insert allocates nothing; `MapKeyEncode` in `value.go` gives the key. |
 | `errors.go` | `RuntimeError`, `ErrorSignal`, `ExitSignal`, `RaiseError`, `KindedError`, `ClassifyError`, the canonical `Error` struct. |
 | `ctx.go` | `Builtin`, `BuiltinCtx` and the two interfaces the evaluator implements: `Host` (the callbacks) and `Registry` (what a library's `Install` registers on). |
 | `budget.go` | `AllocBudget`, the per-task allocation counter and its `"limit"` error. |

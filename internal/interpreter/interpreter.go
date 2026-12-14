@@ -3223,7 +3223,7 @@ func indexInto(parent *runtime.Value, idx runtime.Value, st positioned) (*runtim
 		// miss in O(1). The index being usable means every key is hashable,
 		// so a hashable key absent from it is a genuine miss.
 		if enc, ok := runtime.MapKeyEncode(idx); ok && parent.MapIndexUsable() {
-			if pos, hit := parent.MapIndex()[enc]; hit {
+			if pos, hit := parent.MapIndex().Get(enc); hit {
 				return &parent.Map()[pos].Value, nil
 			}
 			file, line, col := posOf(st)
@@ -3303,11 +3303,11 @@ func writeIndexedSlot(parent *runtime.Value, idx runtime.Value, newVal runtime.V
 			}
 			if parent.MapIndexUsable() {
 				mi := parent.MapIndex()
-				if pos, hit := mi[enc]; hit {
+				if pos, hit := mi.Get(enc); hit {
 					parent.Map()[pos].Value = stored
 				} else {
 					parent.SetMap(append(parent.Map(), runtime.MapEntry{Key: idx.Copy(), Value: stored}))
-					mi[enc] = len(parent.Map()) - 1
+					mi.Set(enc, len(parent.Map())-1)
 				}
 				return nil
 			}
@@ -4274,7 +4274,7 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (runtime.V
 	// A duplicate key makes a corrupt two-entry map (only the first reachable),
 	// so reject it. Hashable keys go through a seen-set; the rare non-hashable
 	// key (a list / map) falls back to an Equal scan of prior such keys.
-	seen := make(map[string]bool, len(ex.Keys))
+	seen := runtime.NewMapIndex(len(ex.Keys))
 	var nonHashable []runtime.Value
 	h := 0
 	for k, keyExpr := range ex.Keys {
@@ -4288,11 +4288,11 @@ func (i *Interpreter) evalMapLit(ex *parser.MapLit, env *Environment) (runtime.V
 			return runtime.Value{}, err
 		}
 		if enc, hashable := runtime.MapKeyEncode(key); hashable {
-			if seen[enc] {
+			if _, dup := seen.Get(enc); dup {
 				file, line, col := posFor(keyExpr)
 				return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("duplicate key %s in map literal", key.Display()), File: file, Line: line, Col: col}
 			}
-			seen[enc] = true
+			seen.Set(enc, 0)
 		} else {
 			for _, prev := range nonHashable {
 				if prev.Equal(key) {

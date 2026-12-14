@@ -34,7 +34,8 @@ type Value struct {
 
 `Value` is 48 bytes on 64-bit targets. `ref` is the interned `*Identity` of a
 struct or enum, a list's element `*parser.Type`, a map's `mapDesc` (key and
-value types plus the key index), or the `*TaskState`, `*ChannelState`,
+value types plus the key index, a `MapIndex` split by key kind so that a
+lookup allocates nothing and a deep copy clones it), or the `*TaskState`, `*ChannelState`,
 `*ObjectBox` or func handle (`Fn` plus its home interpreter `FnHome`).
 Payloads are read and written only through the accessors in `runtime/value_layout.go`
 (`Int`, `Float`, `Str`, `List`, `SetList`, `Map`, `Fields`, `Identity`,

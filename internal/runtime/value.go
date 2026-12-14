@@ -432,22 +432,41 @@ func CompareNumeric(a, b Value) int {
 	return 0
 }
 
-// MapKeyEncode returns a canonical string encoding for a hashable map key, plus
-// ok. It mirrors Value.Equal exactly, so distinct keys never collide and two
-// keys that compare == encode alike (including an int and an integer-valued
-// float). Encodes string / int / bool / null / float; every compound kind, and
-// a func / task / channel handle, returns ok=false and falls back to the linear
-// scan Value.Equal drives.
-func MapKeyEncode(v Value) (string, bool) {
+// MapKey is the hash-index form of a scalar map key: a comparable struct, so
+// building one and looking it up allocate nothing. kind is one of the mapKey*
+// tags; n holds an int (as its two's-complement bits), a float's bits or a
+// bool; s holds a string key, sharing the string's bytes (Jennifer strings are
+// never written in place).
+type MapKey struct {
+	kind uint8
+	n    uint64
+	s    string
+}
+
+const (
+	mapKeyString uint8 = iota + 1
+	mapKeyInt
+	mapKeyFloat
+	mapKeyBool
+	mapKeyNull
+)
+
+// MapKeyEncode returns the index key of a hashable map key, plus ok. It mirrors
+// Value.Equal exactly, so distinct keys never collide and two keys that compare
+// == encode alike (including an int and an integer-valued float). Encodes
+// string / int / bool / null / float; every compound kind, and a func / task /
+// channel handle, returns ok=false and falls back to the linear scan
+// Value.Equal drives.
+func MapKeyEncode(v Value) (MapKey, bool) {
 	switch v.Kind {
 	case KindString:
-		return "s" + v.Str(), true
+		return MapKey{kind: mapKeyString, s: v.Str()}, true
 	case KindInt:
-		return "i" + strconv.FormatInt(v.Int(), 10), true
+		return MapKey{kind: mapKeyInt, n: uint64(v.Int())}, true
 	case KindFloat:
 		f := v.Float()
 		if f != f { // NaN is unreachable in Jennifer (non-finite results raise); stay off the index if one appears, so this never disagrees with Equal
-			return "", false
+			return MapKey{}, false
 		}
 		// Encode an integer-valued, in-int64-range float like the equal int, so a
 		// float key hashes the same as an int key it compares == to (1.0 and 1) -
@@ -456,19 +475,19 @@ func MapKeyEncode(v Value) (string, bool) {
 		// float encodes its bit pattern.
 		if f >= -9223372036854775808.0 && f < 9223372036854775808.0 {
 			if tf := int64(f); float64(tf) == f {
-				return "i" + strconv.FormatInt(tf, 10), true
+				return MapKey{kind: mapKeyInt, n: uint64(tf)}, true
 			}
 		}
-		return "f" + strconv.FormatUint(math.Float64bits(f), 16), true
+		return MapKey{kind: mapKeyFloat, n: math.Float64bits(f)}, true
 	case KindBool:
 		if v.Bool() {
-			return "b1", true
+			return MapKey{kind: mapKeyBool, n: 1}, true
 		}
-		return "b0", true
+		return MapKey{kind: mapKeyBool}, true
 	case KindNull:
-		return "n", true
+		return MapKey{kind: mapKeyNull}, true
 	}
-	return "", false
+	return MapKey{}, false
 }
 
 // MapIndexUsable reports whether the key index is a complete, position-accurate index
@@ -477,7 +496,7 @@ func MapKeyEncode(v Value) (string, bool) {
 // it" - the caller linear-scans instead, which is always correct.
 func (v Value) MapIndexUsable() bool {
 	idx := v.MapIndex()
-	return idx != nil && len(idx) == v.sn && v.sliceTag() == sliceMap
+	return idx != nil && idx.Len() == v.sn && v.sliceTag() == sliceMap
 }
 
 // buildMapIndex (re)builds the key index from the entries, or leaves it nil
@@ -489,16 +508,16 @@ func (v *Value) buildMapIndex() {
 
 // computeMapIndex returns the key index of entries, or nil when a key is
 // non-hashable or two keys collide.
-func computeMapIndex(entries []MapEntry) map[string]int {
-	idx := make(map[string]int, len(entries))
+func computeMapIndex(entries []MapEntry) *MapIndex {
+	idx := NewMapIndex(len(entries))
 	for i := range entries {
 		enc, ok := MapKeyEncode(entries[i].Key)
 		if !ok {
 			return nil
 		}
-		idx[enc] = i
+		idx.Set(enc, i)
 	}
-	if len(idx) != len(entries) {
+	if idx.Len() != len(entries) {
 		return nil
 	}
 	return idx
@@ -513,7 +532,7 @@ func (v Value) LookupKey(key Value) int {
 		return -1
 	}
 	if enc, hashable := MapKeyEncode(key); hashable && v.MapIndexUsable() {
-		if pos, ok := v.MapIndex()[enc]; ok {
+		if pos, ok := v.MapIndex().Get(enc); ok {
 			return pos
 		}
 		return -1
@@ -542,12 +561,12 @@ func (v *Value) UpsertKey(key, val Value) {
 		}
 		if v.MapIndexUsable() {
 			idx := v.MapIndex()
-			if pos, ok := idx[enc]; ok {
+			if pos, ok := idx.Get(enc); ok {
 				v.Map()[pos].Value = val
 				return
 			}
 			v.SetMap(append(v.Map(), MapEntry{Key: key, Value: val}))
-			idx[enc] = len(v.Map()) - 1
+			idx.Set(enc, len(v.Map())-1)
 			return
 		}
 		// buildMapIndex declined (a non-hashable key elsewhere): fall to scan.
@@ -953,9 +972,17 @@ func deepCopyInto(dst, src *Value) {
 		dst.Nest = src.Nest
 		// A deep copy owns a fresh backing, so give it a fresh index rather
 		// than sharing the source's (which the length stamp would reject
-		// anyway once the copies diverge). One descriptor carries it and the
-		// shared key / value types.
-		if idx := computeMapIndex(out); idx != nil || src.refTag() == refMap {
+		// anyway once the copies diverge). The copied keys equal the source's
+		// at the same positions, so a usable source index is cloned instead of
+		// re-encoding every key. One descriptor carries it and the shared key
+		// / value types.
+		var idx *MapIndex
+		if src.MapIndexUsable() {
+			idx = src.MapIndex().Clone()
+		} else {
+			idx = computeMapIndex(out)
+		}
+		if idx != nil || src.refTag() == refMap {
 			dst.ref = unsafe.Pointer(&mapDesc{key: src.KeyTyp(), val: src.ValTyp(), idx: idx})
 			dst.setRefTag(refMap)
 		}
@@ -1566,7 +1593,7 @@ func (v Value) Equal(o Value) bool {
 			// unique (the normal case - duplicate map literals are
 			// rejected); each v entry must then hit a distinct o entry with
 			// an equal value. O(n) instead of O(n*m).
-			oIdx := make(map[string]int, len(o.Map()))
+			oIdx := NewMapIndex(len(o.Map()))
 			indexable := true
 			for i := range o.Map() {
 				enc, ok := MapKeyEncode(o.Map()[i].Key)
@@ -1574,11 +1601,11 @@ func (v Value) Equal(o Value) bool {
 					indexable = false
 					break
 				}
-				if _, dup := oIdx[enc]; dup {
+				if _, dup := oIdx.Get(enc); dup {
 					indexable = false
 					break
 				}
-				oIdx[enc] = i
+				oIdx.Set(enc, i)
 			}
 			if indexable {
 				seen := make([]bool, len(o.Map()))
@@ -1589,7 +1616,7 @@ func (v Value) Equal(o Value) bool {
 						// o's hashable scalar keys.
 						return false
 					}
-					pos, ok := oIdx[enc]
+					pos, ok := oIdx.Get(enc)
 					if !ok || seen[pos] || !a.Value.Equal(o.Map()[pos].Value) {
 						return false
 					}

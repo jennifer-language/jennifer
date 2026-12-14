@@ -38,12 +38,12 @@ func TestMapKeyEncodeFloat(t *testing.T) {
 	ki, _ := MapKeyEncode(IntVal(1))
 	kf, ok := MapKeyEncode(FloatVal(1.0))
 	if !ok || ki != kf {
-		t.Errorf("1 and 1.0 must encode alike (exact cross-kind ==): %q vs %q", ki, kf)
+		t.Errorf("1 and 1.0 must encode alike (exact cross-kind ==): %+v vs %+v", ki, kf)
 	}
 	z, _ := MapKeyEncode(FloatVal(0.0))
 	nz, _ := MapKeyEncode(FloatVal(math.Copysign(0, -1)))
 	if z != nz {
-		t.Errorf("-0.0 and 0.0 must encode alike: %q vs %q", nz, z)
+		t.Errorf("-0.0 and 0.0 must encode alike: %+v vs %+v", nz, z)
 	}
 	a, oka := MapKeyEncode(FloatVal(1.5))
 	b, _ := MapKeyEncode(FloatVal(1.5))

@@ -322,8 +322,8 @@ func (v *Value) SetElemTyp(t *parser.Type) {
 }
 
 // mapDesc is the out-of-line part of a map value: the recorded key and value
-// types (both nil for a generic map) and idx, an acceleration cache of encoded
-// scalar key -> position in the entries. idx turns the O(n) linear scan in
+// types (both nil for a generic map) and idx, an acceleration cache of scalar
+// key -> position in the entries (MapIndex). idx turns the O(n) linear scan in
 // indexInto / writeIndexedSlot into an O(1) lookup, so building a map with
 // `$m[$k] = $v` in a loop is O(n) instead of O(n^2). It is *advisory*: used
 // only when mapIndexUsable() confirms it is a complete 1:1 index (non-nil and
@@ -339,7 +339,7 @@ func (v *Value) SetElemTyp(t *parser.Type) {
 // covers.
 type mapDesc struct {
 	key, val *parser.Type
-	idx      map[string]int
+	idx      *MapIndex
 }
 
 func (v Value) mapDesc() *mapDesc {
@@ -380,7 +380,7 @@ func (v *Value) SetMapTypes(key, val *parser.Type) {
 }
 
 // MapIndex returns the map's key index (nil when it has none).
-func (v Value) MapIndex() map[string]int {
+func (v Value) MapIndex() *MapIndex {
 	if d := v.mapDesc(); d != nil {
 		return d.idx
 	}
@@ -388,7 +388,7 @@ func (v Value) MapIndex() map[string]int {
 }
 
 // SetMapIndex replaces the map's key index, keeping its types.
-func (v *Value) SetMapIndex(idx map[string]int) {
+func (v *Value) SetMapIndex(idx *MapIndex) {
 	d := v.mapDesc()
 	if d == nil {
 		if idx == nil {

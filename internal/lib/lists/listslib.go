@@ -769,15 +769,15 @@ func uniqueFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 		return runtime.Null(), err
 	}
 	src := args[0].List()
-	seen := make(map[string]struct{}, len(src))
+	seen := runtime.NewMapIndex(len(src))
 	var compounds []int // indexes into kept of the elements MapKeyEncode refuses
 	kept := make([]runtime.Value, 0, len(src))
 	for i := range src {
 		if enc, ok := runtime.MapKeyEncode(src[i]); ok {
-			if _, dup := seen[enc]; dup {
+			if _, dup := seen.Get(enc); dup {
 				continue
 			}
-			seen[enc] = struct{}{}
+			seen.Set(enc, 0)
 		} else {
 			dup := false
 			for _, k := range compounds {
