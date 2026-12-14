@@ -1010,7 +1010,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `Node` (`kind children attrs text level url title ... line col meta`; `meta`
   a `Meta{title subtitle authors date lang keywords extra}`, root only); walk with `typeOf
   children text level attr get findAll has textOf`, rewrite with
-  `transform(tree, fn)` (post-order), `normalize`. Render: `render("html" |
+  `transform(tree, fn)` (post-order)/`transformKinds(tree, fn, kinds)` (only
+  those kinds), `normalize`. Render: `render("html" |
   "xhtml" | "ansi", doc)`, `renderHtml(doc, HtmlOptions{allowRawHtml xhtml
   onLoss standalone})`, `renderText(doc, TextOptions)`, `renderPdf(doc,
   PdfOptions) -> bytes` (`pdfDefaults()`; `renderPdfDoc -> pdf.Document`,

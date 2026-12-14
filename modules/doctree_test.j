@@ -1525,6 +1525,76 @@ func testTransformRefuses() {
     testing.assertTrue(transform(tNested(MAX_JSON_DEPTH), keepNode) == tNested(MAX_JSON_DEPTH));
 }
 
+# markOnce tags a node, refusing one it already tagged.
+func markOnce(n as Node) as Node {
+    if (maps.has($n.attrs, "seen")) {
+        throw Error{kind: "test", message: "node passed twice"};
+    }
+    $n.attrs["seen"] = "1";
+    return $n;
+}
+
+# markHeadingOrText is markOnce on headings and text, the identity elsewhere.
+func markHeadingOrText(n as Node) as Node {
+    if ($n.kind == "heading" or $n.kind == "text") {
+        return markOnce($n);
+    }
+    return $n;
+}
+
+func testTransformKindsWithEveryKindIsTransform() {
+    # The same nodes in the same order: markSeen checks each comes after its
+    # children.
+    def all as list of string init maps.keys(KIND_MODEL);
+    testing.assertTrue(transformKinds(tEveryKind(), markSeen, $all) ==
+        transform(tEveryKind(), markSeen));
+}
+
+func testTransformKindsCallsOnlyTheNamedKinds() {
+    def tree as Node init tEveryKind();
+    def out as Node init transformKinds($tree, markOnce, ["heading", "text"]);
+    testing.assertTrue($out == transform($tree, markHeadingOrText));
+    testing.assertTrue(countTagged($out, "seen")[0] > 0);
+    testing.assertTrue(countTagged($out, "seen")[0] < countTagged($out, "seen")[1]);
+}
+
+func testTransformKindsDoesNotRevisitAChangedKind() {
+    # emphasis becomes strong; strong is named too, but the new node is not
+    # passed again (markOnce would throw on a second visit).
+    def doc as Node init tDoc([tNode("paragraph", [tNode("emphasis", [tText("a")]), tText("b")])]);
+    def out as Node init transformKinds($doc, emphasisToStrong, ["emphasis", "strong"]);
+    testing.assertTrue($out == transform($doc, emphasisToStrong));
+    testing.assertEqual(firstInlineKind($out), "strong");
+}
+
+func testTransformKindsKeepsASubtreeWithoutTheKinds() {
+    def doc as Node init tDoc([tNode("paragraph", [tNode("emphasis", [tText("a")]), tText("b")])]);
+    testing.assertTrue(transformKinds($doc, markOnce, ["heading"]) == $doc);
+}
+
+func transformKindsEmpty() {
+    transformKinds(tPara("x"), keepNode, []);
+}
+
+func transformKindsUnknown() {
+    transformKinds(tPara("x"), keepNode, ["paragraph", "nonsense"]);
+}
+
+func transformKindsTooDeep() {
+    transformKinds(tNested(MAX_JSON_DEPTH + 1), keepNode, ["paragraph"]);
+}
+
+func transformKindsBadResult() {
+    transformKinds(tPara("x"), badResult, ["paragraph"]);
+}
+
+func testTransformKindsRefuses() {
+    testing.assertThrows("transformKindsEmpty", "value");
+    testing.assertThrows("transformKindsUnknown", "value");
+    testing.assertThrows("transformKindsTooDeep", "limit");
+    testing.assertThrows("transformKindsBadResult", "result");
+}
+
 func testNormalizeJoinsTextAndDropsEmptyInlines() {
     def link as Node init tNode("link", []);
     $link.url = "#a";

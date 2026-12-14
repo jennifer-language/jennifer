@@ -420,6 +420,89 @@ export func transform(tree as Node, fn as func(Node) as Node) as Node {
     return transformAt($tree, $fn, 1);
 }
 
+# KindHits marks where `transformKinds` has work: whether the node is of one of
+# the kinds (`here`), and the hits below it by child position (`kids`, only the
+# children that hold one). It is built by a walk that calls no function value,
+# so the interpreter passes the tree to it without copying, and the rebuild then
+# visits only the paths that lead to a hit.
+def struct KindHits {
+    here as bool,
+    kids as map of int to KindHits
+};
+
+func kindHits(n as Node, kinds as map of string to bool, depth as int) as KindHits {
+    checkDepth($depth);
+    def out as KindHits;
+    $out.here = maps.has($kinds, $n.kind);
+    def i as int init 0;
+    for (def c in $n.children) {
+        def h as KindHits init kindHits($c, $kinds, $depth + 1);
+        if ($h.here or len($h.kids) > 0) {
+            $out.kids[$i] = $h;
+        }
+        $i = $i + 1;
+    }
+    return $out;
+}
+
+# applyKinds rebuilds the paths `hits` marks: each child that holds a hit first,
+# in order, then the node itself when it is of one of the kinds (post-order, as
+# transform).
+func applyKinds(n as Node, hits as KindHits, fn as func(Node) as Node) as Node {
+    def out as Node init $n;
+    for (def i in maps.keys($hits.kids)) {
+        $out.children[$i] = applyKinds($out.children[$i], $hits.kids[$i], $fn);
+    }
+    if ($hits.here) {
+        return $fn($out);
+    }
+    return $out;
+}
+
+/**
+ * Rebuild a tree bottom-up, calling `fn` only on the nodes of the named kinds:
+ * `transform` for a function that changes one or two kinds. Nodes are passed
+ * in the same order (post-order, each after its children) and replaced by what
+ * `fn` returns; a subtree holding none of the kinds is kept as it is, not
+ * rebuilt. A node `fn` returns is not passed to it again, whatever its kind.
+ * @param tree {Node} the tree
+ * @param fn {func(Node) as Node} the replacement of each node of the kinds
+ * @param kinds {list of string} the node kinds `fn` is called on
+ * @return {Node} the rebuilt tree
+ * @throws {Error} kind "value": `kinds` is empty or names a kind that does not
+ *   exist
+ * @throws {Error} kind "limit": a tree deeper than 200 nodes
+ * @throws {Error} kind "result": `fn` returned something other than a `Node`
+ * @example
+ * func demote(n as doctree.Node) as doctree.Node {
+ *     if ($n.level < 6) {
+ *         $n.level = $n.level + 1;
+ *     }
+ *     return $n;
+ * }
+ * def lower as doctree.Node init doctree.transformKinds($doc, demote, ["heading"]);
+ */
+export func transformKinds(
+    tree as Node,
+    fn as func(Node) as Node,
+    kinds as list of string) as Node {
+    if (len($kinds) == 0) {
+        throw Error{kind: "value", message: "doctree: transformKinds needs at least one kind"};
+    }
+    def set as map of string to bool init {};
+    for (def k in $kinds) {
+        if (not maps.has(KIND_MODEL, $k)) {
+            throw Error{kind: "value", message: "doctree: transformKinds: unknown node kind " + $k};
+        }
+        $set[$k] = true;
+    }
+    def hits as KindHits init kindHits($tree, $set, 1);
+    if (not $hits.here and len($hits.kids) == 0) {
+        return $tree;
+    }
+    return applyKinds($tree, $hits, $fn);
+}
+
 # plainTextNode reports whether `n` is a text node with nothing but its text.
 func plainTextNode(n as Node) as bool {
     return $n.kind == "text" and len($n.attrs) == 0 and len($n.children) == 0 and
@@ -4997,12 +5080,21 @@ func cjkPieces(key as string, word as string) {
 # line may break between them and no space is set where it does not.
 func measureWords(words as list of IWord, size as int, maxWidth as int, kit as FontKit) {
     def out as list of IWord init [];
+    # Body text repeats its words, so each font and text is measured once per
+    # paragraph; the cache lives as long as this call.
+    def widths as map of string to float init {};
     for (def w in $words) {
         if ($w.text == "\n") {
             $out[] = $w;
             continue;
         }
-        $w.width = measureK($kit, $w.font, $size, $w.text);
+        def key as string init $w.font + "\u0000" + $w.text;
+        if (maps.has($widths, $key)) {
+            $w.width = $widths[$key];
+        } else {
+            $w.width = measureK($kit, $w.font, $size, $w.text);
+            $widths[$key] = $w.width;
+        }
         if ($w.width <= convert.toFloat($maxWidth)) {
             $out[] = $w;
             continue;

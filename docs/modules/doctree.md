@@ -66,6 +66,7 @@ Transforming (see [Transforms](#transforms-and-the-normal-form)):
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
 | `doctree.transform(tree, fn)` | `Node` | Every node replaced by `fn(node)`, children first. |
+| `doctree.transformKinds(tree, fn, kinds)` | `Node` | As `transform`, but `fn` runs only on nodes of the `kinds` (a `list of string`); the rest of the tree is kept as it is. |
 | `doctree.normalize(tree)` | `Node` | Adjacent text joined, empty inline nodes removed, so equal content compares with `==`. |
 | `doctree.number(tree, opts)` | `Node` | Headings, captioned figures and titled tables numbered in `attrs["number"]`, with a `NumberOptions` ([Numbering](#numbering)). |
 
@@ -326,9 +327,21 @@ func demote(n as doctree.Node) as doctree.Node {
 def doc as doctree.Node init doctree.transform(markdown.parse("# A\n\nText.\n"), demote);
 ```
 
+A rewrite that changes one or two kinds names them:
+`transformKinds(tree, fn, kinds)` calls `fn` on those nodes only, in the same
+order, and keeps every subtree that holds none of them as it is instead of
+rebuilding it. Demoting the headings of the Jennifer book takes a third of the
+time `transform` takes. An empty `kinds` or an unknown kind name throws kind
+`"value"`.
+
+```jennifer
+def doc as doctree.Node init doctree.transformKinds($tree, demote, ["heading"]);
+```
+
 | Call | What it does |
 | ---- | ------------ |
 | `transform` | post-order; the result is not checked until it is written (`toJson`, a renderer) |
+| `transformKinds` | as `transform` for the named kinds; a node `fn` returns is not passed to it again, whatever its kind |
 | `normalize` | joins adjacent plain `text` nodes; removes a `text` of `""` and an inline container (`strong`, `span`, ...) with no children, attributes, `url` or `title`; sets `line` and `col` to 0, as the normal form compares content. Text is kept as written. Idempotent |
 | `textOf` | the text of `text`, `codespan`, `code`, `math`, `math_inline` and an image's alt; `\n` for a `line_break` and between blocks, a tab between cells; nothing for raw HTML, note references, breaks, rules and a `toc`; a `ref`'s children. `text` joins every leaf with nothing between |
 
@@ -336,7 +349,7 @@ The markdown, reST and MyST readers produce trees in normal form but for
 their positions, so two trees read from the same text, or one read back from
 its JSON form, compare equal with `==`; the same content read from different
 text compares equal once both are normalized. A hand-built or transformed
-tree may not be normal: normalize both sides before comparing. All three walks refuse a tree deeper than 200 nodes (kind
+tree may not be normal: normalize both sides before comparing. All four walks refuse a tree deeper than 200 nodes (kind
 `"limit"`).
 
 ### Numbering

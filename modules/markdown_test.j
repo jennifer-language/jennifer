@@ -3402,3 +3402,29 @@ func testWriteExtensions() {
     $h.extension = twCallout;
     testing.assertEqual(write($t, $h), "<aside>Hi</aside>\n\na <kbd>K</kbd>\n");
 }
+
+# tkDemote and tkLink are the kind of change transformKinds is for: one kind
+# rewritten, every other node returned as it is.
+func tkDemote(n as doctree.Node) as doctree.Node {
+    if ($n.kind == "heading" and $n.level < 6) {
+        $n.level = $n.level + 1;
+    }
+    return $n;
+}
+
+func tkLink(n as doctree.Node) as doctree.Node {
+    if ($n.kind == "link") {
+        $n.url = "https://mirror.example" + $n.url;
+    }
+    return $n;
+}
+
+func testTransformKindsOverTheSamplesIsTransform() {
+    for (def src in TW_SAMPLES) {
+        def tree as doctree.Node init parse($src);
+        testing.assertTrue(doctree.transformKinds($tree, tkDemote, ["heading"]) ==
+            doctree.transform($tree, tkDemote));
+        testing.assertTrue(doctree.transformKinds($tree, tkLink, ["link"]) ==
+            doctree.transform($tree, tkLink));
+    }
+}
