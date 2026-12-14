@@ -54,10 +54,12 @@ It also suits **[teaching](https://academy.jennifer-lang.dev/talks/mplx/classroo
 and [token and AST dumps](technical/cli_inspect.md) show what an interpreter does
 at each stage, plus a built-in [linter](technical/cli_lint.md),
 [profiler](technical/cli_profile.md), [debugger](technical/cli_debug.md) and
-full [test support](technical/cli_test.md), and a
-[language server](technical/cli_lsp.md) that brings diagnostics, completion,
-go to definition and formatting into VS Code, Neovim, Helix, Zed and Sublime
-Text. Its
+full [test support](technical/cli_test.md). In an editor, the debugger speaks
+the [Debug Adapter Protocol](technical/cli_debug.md#editor-setup): set
+breakpoints, step through a program and watch its variables change in VS Code,
+Neovim, Helix or Zed. A [language server](technical/cli_lsp.md) brings
+diagnostics, completion, go to definition and formatting to the same editors
+and Sublime Text. Its
 [strict, explicit design](design-stances.md) (conditions must be `bool`,
 conversions are spelled out, names never shadow, errors are positioned) turns a
 mistake into a clear message instead of silent misbehavior.

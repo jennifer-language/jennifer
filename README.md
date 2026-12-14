@@ -87,9 +87,11 @@ Jennifer also suits **[teaching](https://academy.jennifer-lang.dev/talks/mplx/cl
 design, plus a built-in [linter](docs/technical/cli_lint.md),
 [profiler](docs/technical/cli_profile.md),
 [debugger](docs/technical/cli_debug.md) and
-[test support](docs/technical/cli_test.md), and a
-[language server](docs/technical/cli_lsp.md) that brings diagnostics,
-completion, go to definition and formatting into VS Code, Neovim, Helix, Zed
+[test support](docs/technical/cli_test.md). In an editor, the debugger speaks
+the [Debug Adapter Protocol](docs/technical/cli_debug.md#editor-setup): set
+breakpoints, step through a program and watch its variables change in VS Code,
+Neovim, Helix or Zed. A [language server](docs/technical/cli_lsp.md) brings
+diagnostics, completion, go to definition and formatting to the same editors
 and Sublime Text. Its
 [strict, explicit design](docs/design-stances.md) - conditions must be
 `bool`, conversions are spelled out, names never shadow, and errors are
