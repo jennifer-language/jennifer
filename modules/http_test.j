@@ -295,7 +295,7 @@ func testParseRawKeepsBinaryBody() {
     testing.assertEqual($r.body[2], 65);
 }
 
-func testParseUrlQueryOnly() { # OM-020
+func testParseUrlQueryOnly() {
     def u as Url init parseUrl("http://host?q=1&k=2");
     testing.assertEqual($u.host, "host");
     testing.assertEqual($u.path, "/?q=1&k=2");
@@ -1245,8 +1245,8 @@ func testTransportFailureFacts() {
 }
 
 # An uncapped body past net.readN's 256 MiB a call is read in pieces: a
-# server that then closes early cuts the reply short ("closed"), where one
-# oversized read was a runtime error before.
+# server that then closes early cuts the reply short ("closed"), not a runtime
+# error from one oversized read.
 func testUncappedBodyPastReadLimit() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def addr as string init net.address($listener);
@@ -2395,8 +2395,8 @@ func headersMillis(n as int) as int {
     return $best;
 }
 
-# 40,000 repeated lines took about 5 s here (15 s in a whole response) when
-# each was appended to the joined string; collected in a list and joined once,
+# 40,000 repeated lines take about 5 s here (15 s in a whole response) when
+# each is appended to the joined string; collected in a list and joined once,
 # eight times the lines take about eight times as long (64 if quadratic).
 # Timing is noisy on a loaded machine: up to three attempts, one within the
 # bound passes; a quadratic cost fails all three.

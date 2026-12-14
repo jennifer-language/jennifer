@@ -12,8 +12,7 @@ import (
 )
 
 // TestRunWaitInvalidUTF8: captured stdout / stderr that is not valid UTF-8
-// is an error naming the function, the stream and the byte offset. Before the
-// fix the raw bytes came back as a string.
+// is an error naming the function, the stream and the byte offset.
 func TestRunWaitInvalidUTF8(t *testing.T) {
 	skipIfNotLinux(t)
 	_, err := runFn(runtime.BuiltinCtx{}, []runtime.Value{

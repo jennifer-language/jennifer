@@ -4,7 +4,7 @@
 package interpreter_test
 
 // M31.31: a spawn that can re-enter the host (here a module spawn calling a
-// func value) no longer turns parameter borrow off inside modules. A module
+// func value) does not turn parameter borrow off inside modules. A module
 // holds no mutable global, so only a value that crosses into it from the host
 // can alias one: the boundary copies it while the hazard holds, and so does a
 // module call whose argument comes straight from a re-entering call

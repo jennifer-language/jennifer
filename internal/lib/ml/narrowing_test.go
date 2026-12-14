@@ -7,7 +7,8 @@ import "testing"
 
 // TestCountsCheckedBeforeNarrowing: a count past the 32-bit int range is
 // rejected, not truncated. On a 32-bit target int(1<<32 + 1) is 1, which
-// passed the range checks as a valid k before they compared the int64 (M29.6).
+// would pass range checks made after narrowing as a valid k, so they compare
+// the int64.
 func TestCountsCheckedBeforeNarrowing(t *testing.T) {
 	X := mat([]float64{1, 1}, []float64{2, 2}, []float64{8, 8}, []float64{9, 9})
 	y := vec(0, 0, 1, 1)

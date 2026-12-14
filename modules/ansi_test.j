@@ -98,7 +98,7 @@ func testColor256RoundTrips() {
     testing.assertEqual(strip(bgColor256("hi", 21)), "hi");
 }
 
-# An out-of-range palette index or channel throws kind "value" (it used to be
+# An out-of-range palette index or channel throws kind "value" (it is never
 # clamped to 0-255 silently), with colour on and off alike.
 func color256High() {
     color256("x", 256);

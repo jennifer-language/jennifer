@@ -1633,8 +1633,8 @@ func writeSynced(path as string, text as string) {
 }
 
 /**
- * Read a token previously written by save. A file saved before 0.26.0 has no
- * `idToken` / `extra` and loads with them empty.
+ * Read a token previously written by save. A file without `idToken` / `extra`
+ * loads with them empty.
  * @param path {string} the file path to read
  * @return {Token} the loaded token
  * @throws {OAuthError} kind "oauth" if the file is unreadable or not a saved token

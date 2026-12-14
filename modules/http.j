@@ -7,7 +7,7 @@
  * An HTTP/1.1 client over the `net` system library. Build a request (method,
  * URL, headers, body), send it, and read the response back into a `Response`
  * (status, headers, body). `http://` connects in the clear; `https://`
- * connects with TLS (`net.connectTLS`). The one-shot verbs (`get` / `post` /
+ * connects with TLS (`net.connectWith`, `tls: true`). The one-shot verbs (`get` / `post` /
  * `request` / ...) use one connection per request (`Connection: close`);
  * `connect` / `exchange` reuse a persistent connection to one origin (keep-alive)
  * so a request loop pays a single handshake. `send` adds a request policy on top
@@ -172,7 +172,7 @@ func parseUrl(url as string) {
     def path as string init "/";
     # The authority ends at the first `/` or `?`. A query-only URL
     # (`http://host?q=1`, no path) is legal - the `?...` is the request target,
-    # not part of the host, so cut on `?` too or it dials `host?q=1:80` (OM-020).
+    # not part of the host, so cut on `?` too or it dials `host?q=1:80`.
     def slash as int init strings.indexOf($rest, "/");
     def query as int init strings.indexOf($rest, "?");
     def cut as int init $slash;

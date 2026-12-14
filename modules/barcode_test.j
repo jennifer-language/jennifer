@@ -111,8 +111,8 @@ func testQrStructure() {
 }
 
 # A version-2 symbol's alignment pattern, centred at (18, 18), is the 5x5
-# dark ring, light ring and dark centre of ISO/IEC 18004 module by module: its
-# centre row and column used to be drawn all dark.
+# dark ring, light ring and dark centre of ISO/IEC 18004 module by module, not
+# with its centre row and column all dark.
 func testQrAlignmentPattern() {
     def o as Options init defaults();
     def qr as Symbol init encode("qr", "HELLO WORLD 1234567890 ABCDE", $o);
@@ -535,7 +535,7 @@ func testUnknownSymbologyThrows() {
 # PERFORMANCE/DOS: QR mask-penalty rule 3 must not forward the whole grid per cell
 # (a `list of list` is not borrow-safe, so each forward deep-copied the grid,
 # making mask scoring O(size^4)). Testing against a 1-D line lifted once per
-# row / column keeps it O(size^2), so a larger QR encodes promptly (~11 s before).
+# row / column keeps it O(size^2), so a larger QR encodes promptly.
 func testQrLargePayloadFast() {
     def o as Options init defaults();
     def qr as Symbol init encode("qr", strings.replicate("x", 120), $o);

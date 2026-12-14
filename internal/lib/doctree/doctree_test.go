@@ -349,7 +349,7 @@ func TestAppendConcurrentBranches(t *testing.T) {
 }
 
 // asDatetime refuses an instant whose UnixNano would wrap (9999-12-31, the
-// usual "never expires" sentinel, used to come back as 1816) and converts the
+// usual "never expires" sentinel, would come back as 1816) and converts the
 // edges of the range exactly.
 func TestAsDatetimeRange(t *testing.T) {
 	lib := &Lib{Name: "t", TimeNode: testLib.TimeNode, AsTime: func(n Node) (stdtime.Time, error) {

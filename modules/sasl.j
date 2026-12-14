@@ -167,7 +167,7 @@ def const MIN_ITERATIONS as int init 4096;
 
 # baseDecode decodes a server's base64 wire token back to its text. A token
 # that is not base64, or not UTF-8 once decoded, is a malformed server message:
-# kind "sasl", like every other fault in one (it was kind "encoding").
+# kind "sasl", like every other fault in one (not kind "encoding").
 func baseDecode(s as string) {
     def raw as bytes init serverBytes($s);
     try {

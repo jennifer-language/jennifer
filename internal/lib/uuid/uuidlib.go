@@ -33,7 +33,7 @@ const hexDigits = "0123456789abcdef"
 var nowFunc = stdtime.Now
 
 // Install registers v4 / v7 / parse / isValid / version and the NIL constant.
-// The version is a real method (`uuid.v4()` / `uuid.v7()`) now that identifiers
+// The version is a real method (`uuid.v4()` / `uuid.v7()`), as identifiers
 // admit interior digits, rather than a string argument to a `generate` verb.
 func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "v4", v4Fn)

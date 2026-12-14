@@ -151,6 +151,5 @@ const MaxAllocBytes = 256 << 20
 // MaxStringBytes caps a string a library builds - strings.replicate,
 // strings.replace, strings.join, regex.replace - where a short input can ask
 // for an output far larger than itself. It is MaxAllocBytes: one cap for every
-// result a single call builds, string or bytes (decided 2026-11-21; it was 1
-// GiB for strings before 0.27.0).
+// result a single call builds, string or bytes.
 const MaxStringBytes = MaxAllocBytes

@@ -322,7 +322,7 @@ func sy(g as Geom, v as float, lo as float, hi as float, isLog as bool) {
 
 func num(x as float) {
     # A magnitude at or beyond 2^63 overflows math.round (int range); render it in
-    # the float's own compact scientific form instead of crashing (DF-002).
+    # the float's own compact scientific form instead of crashing.
     def r as int init 0;
     try {
         $r = math.round($x);
@@ -367,7 +367,7 @@ func svgEsc(s as string) {
 
 # attrEsc escapes a string for use inside a double-quoted SVG attribute value:
 # svgEsc plus the double-quote, so a user-supplied colour / font-family / label
-# can never break out of the attribute and inject markup (DF-001). Applied to
+# can never break out of the attribute and inject markup. Applied to
 # every attribute slot fed a caller-controlled value; a palette / literal colour
 # passes through unchanged.
 func attrEsc(s as string) {
@@ -380,7 +380,7 @@ func attrEsc(s as string) {
 }
 
 # capName bounds a per-mark tooltip string so a pathological series name cannot
-# amplify output by (name-length x mark-count) (DF-004).
+# amplify output by (name-length x mark-count).
 def const MAX_TOOLTIP as int init 64;
 
 func capName(s as string) {
@@ -392,7 +392,7 @@ func capName(s as string) {
 
 # The upper bound on histogram buckets: one int argument drives both the bucket
 # list allocation and the bar-element count, so it is capped to keep a stray
-# large value from a fatal, uncatchable OOM (DF-003).
+# large value from a fatal, uncatchable OOM.
 def const MAX_BINS as int init 10000;
 
 def const MARKS as list of string init ["line", "points", "both", "area"];
@@ -524,7 +524,7 @@ func niceTicks(lo as float, hi as float, count as int) {
     if ($top <= $lo) {
         # Expand a flat range so the span is non-zero. At a large magnitude a
         # `+ 1.0` bump is below the float ULP and collapses back to `lo` (feeding
-        # log10(0) downstream), so scale the bump to the magnitude (DF-002).
+        # log10(0) downstream), so scale the bump to the magnitude.
         def bump as float init 1.0;
         if (math.abs($lo) > 1000.0) {
             $bump = math.abs($lo) * 0.001;
@@ -814,8 +814,9 @@ func errorBars(g as Geom, s as Series, col as string, xa as Axis, ya as Axis) {
 
 func drawSeries(g as Geom, s as Series, col as string, xa as Axis, ya as Axis, opts as Options) {
     # One pass over the points computes each coordinate pair once and formats it
-    # once; the "both" / "area" marks used to re-run sx/sy and num() in a second
-    # loop, doubling the per-point work (the hot path of every line chart).
+    # once; the "both" / "area" marks do not re-run sx/sy and num() in a second
+    # loop, which would double the per-point work (the hot path of every line
+    # chart).
     def out as list of string init [];
     def n as int init len($s.xs);
     def haveLine as bool init $s.mark == "line" or $s.mark == "both" or $s.mark == "area";
@@ -1044,7 +1045,7 @@ export func chart(data as list of Series, opts as Options) as string {
     checkOptions("chart", $opts);
     # Validate the first series before seeding the extrema from its [0] elements,
     # so a malformed first series gives the friendly message, not a raw index
-    # error (DF-005). The per-series loop re-checks every series.
+    # error. The per-series loop re-checks every series.
     requireXY("chart", $data[0].xs, $data[0].ys);
     def xmin as float init $data[0].xs[0];
     def xmax as float init $data[0].xs[0];

@@ -193,7 +193,7 @@ func verifySig(alg string, jwk map[string]any, input, sig []byte) bool {
 			return false
 		}
 		// JOSE binds each ES alg to one curve: ES256<->P-256, etc. Enforce it,
-		// so a P-384 key labelled ES256 (the pre-fix bug) is rejected here.
+		// so a P-384 key labelled ES256 is rejected here.
 		if joseCurve(alg) != crv {
 			return false
 		}
@@ -571,9 +571,8 @@ func TestAcmeFullFlowES256(t *testing.T) {
 	runACMEFlow(t, `crypto.keypair("p256").private`)
 }
 
-// TestAcmeFullFlowES384 drives it with a P-384 key. Before the alg fix the
-// module labelled this JWS "ES256", which the server's curve-bound check
-// rejects - so this test would fail. It is the regression guard for that bug.
+// TestAcmeFullFlowES384 drives it with a P-384 key. The JWS must be labelled
+// "ES384": "ES256" is rejected by the server's curve-bound check.
 func TestAcmeFullFlowES384(t *testing.T) {
 	runACMEFlow(t, `crypto.keypair("p384").private`)
 }

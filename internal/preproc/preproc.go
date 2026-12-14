@@ -307,7 +307,7 @@ func handleInclude(tokens []lexer.Token, i int, baseDir string, visited map[stri
 		}
 	}
 
-	// `include NAME.j ;` - the old unquoted file form
+	// `include NAME.j ;` - an unquoted file name
 	if next.Type == lexer.TOKEN_IDENT && i+4 < len(tokens) &&
 		tokens[i+2].Type == lexer.TOKEN_DOT &&
 		tokens[i+3].Type == lexer.TOKEN_IDENT &&

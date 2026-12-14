@@ -46,9 +46,9 @@ func benchRun(b *testing.B, src string) {
 // a call frame binds parameters and locals through the slot slice without
 // touching the name map, and evalCall binds args without an intermediate slice,
 // so a deeply recursive run allocates a near-constant handful of objects instead
-// of ~2 per call. fib(20) makes ~13.5k calls; before this work that was ~27k
-// allocs, so a 2000 ceiling catches any reintroduction of per-binding /
-// per-call heap traffic with wide margin for one-time setup noise.
+// of ~2 per call. fib(20) makes ~13.5k calls, so ~2 per call would be ~27k
+// allocs: a 2000 ceiling catches any per-binding / per-call heap traffic with
+// wide margin for one-time setup noise.
 func TestFrameAllocationsStayLow(t *testing.T) {
 	if raceEnabled {
 		t.Skip("allocation counts are dominated by race-detector shadow state under -race")

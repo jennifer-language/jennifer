@@ -241,7 +241,7 @@ func TestNestingTooDeep(t *testing.T) {
 }
 
 // TestNestingCountsMatchArm confirms a match statement adds a nesting level and
-// L202 counts blocks inside its arms (before the fix, match arms were skipped).
+// L202 counts blocks inside its arms.
 func TestNestingCountsMatchArm(t *testing.T) {
 	cfg := lint.DefaultConfig()
 	cfg.MaxNesting = 1

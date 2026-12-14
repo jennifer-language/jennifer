@@ -118,8 +118,7 @@ func TestBorrowM252UnsafeFunctionsKeepCopy(t *testing.T) {
 			func key(x as int) { $g[0] = 99; return $x; }
 			func f(p as list of int) { def h as heap.Heap init heap.new(key); heap.push($h, 1); return $p[0]; }
 			io.printf("%d", f($g));`},
-		// The by-name testing dispatchers; their pre-0.27 names stood in the
-		// callback table long after the rename.
+		// The by-name testing dispatchers, which call back into the program.
 		{"by-name dispatch (testing.runArgs)", `
 			use io; use testing; def g as list of int init [1,2,3];
 			func evil(x as int) { $g[0] = 99; }
@@ -361,8 +360,8 @@ func TestBorrowAcrossModuleCallKeepsCopySemantics(t *testing.T) {
 
 // M30.8: a function that only reads its argument and ranks with a named,
 // non-writing key borrows that argument even when the file holds a mutable
-// global. Before, any callback builtin made it copy: 200 calls over a
-// 2000-element list allocated about 700 MiB.
+// global. A callback builtin alone does not force a copy: copying, 200 calls
+// over a 2000-element list allocate about 700 MiB.
 func TestBorrowThroughNamedCallback(t *testing.T) {
 	const src = `
 use lists;

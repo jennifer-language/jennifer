@@ -248,9 +248,9 @@ func hotpNegativeCounter() {
     return hotp("JBSWY3DPEHPK3PXP", -5);
 }
 
-# A negative digits / period used to fall back to the defaults silently, uri()
-# emitted a secret no authenticator (nor verify) could use, and a negative HOTP
-# counter was encoded as a huge unsigned one.
+# A negative digits / period is refused, not replaced by the defaults; uri()
+# refuses a secret no authenticator (nor verify) could use; a negative HOTP
+# counter is refused, not encoded as a huge unsigned one.
 func testInvalidOptionsAndSecretsRejected() {
     testing.assertThrows("negativeDigits", "totp");
     testing.assertThrows("negativePeriod", "totp");

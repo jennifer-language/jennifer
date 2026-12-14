@@ -134,7 +134,7 @@ func testSaveAsEmptyPathThrows() {
     testing.assertThrows("saveAsEmpty", "flatdb");
 }
 
-# OM-014: save must not silently widen a tightened store's permissions, and a
+# save must not silently widen a tightened store's permissions, and a
 # brand-new file defaults to 0600 (not fs.writeString's 0644).
 func testSavePreservesMode() {
     def path as string init os.tempDir() + "/flatdb_mode_scratch.json";
@@ -371,8 +371,8 @@ func testRemoveIfHolderRestoresAMismatch() {
     testing.assertFalse(fs.exists($path));
 }
 
-# A second write of the same length, landing in the same mtime tick, used to slip
-# past an mtime+size token; the content token catches it.
+# A second write of the same length, landing in the same mtime tick, slips past
+# an mtime+size token; the content token catches it.
 func testSaveConflictSeesASameSizeRewrite() {
     def path as string init os.tempDir() + "/flatdb_samesize_" + uuid.v4() + ".json";
     fs.writeString($path, '{"n":1}');
@@ -569,7 +569,7 @@ func testOpenWithEnforcesTheCap() {
         openWith($path, Options{maxBytes: 10, waitMs: 0, skipDirSync: false});
     } catch (e) {
         $threw = true;
-        # a reached cap is the generic kind "limit" (it was "flatdb")
+        # a reached cap is the generic kind "limit", not "flatdb"
         testing.assertEqual($e.kind, "limit");
         testing.assertContains($e.message, "larger than 10 bytes");
     }

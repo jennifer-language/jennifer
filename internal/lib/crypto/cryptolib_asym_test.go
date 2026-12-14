@@ -246,8 +246,8 @@ func TestAsymRejectsBadInput(t *testing.T) {
 	wantErr(t, "ecdsa-sha256 non-PEM key", err, "not valid PEM")
 	_, err = pemVerify("rsa-pkcs1-sha256", msg, make([]byte, 256), []byte("not pem"))
 	wantErr(t, "rsa-pkcs1-sha256 verify non-PEM key", err, "not valid PEM")
-	// Unknown algorithm is an error (the bare hash names of the old rsaSign
-	// are not algorithms of sign).
+	// Unknown algorithm is an error (bare hash names are not algorithms of
+	// sign).
 	for _, algo := range []string{"rsa-md5", "sha256", "rs256"} {
 		_, err = pemSign(algo, msg, priv)
 		wantErr(t, "sign "+algo, err, "unknown algorithm")

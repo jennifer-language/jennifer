@@ -131,7 +131,7 @@ type processState struct {
 var (
 	handlesMu sync.Mutex
 	// handles is keyed by a monotonic internal id, NOT the OS pid. Keying by
-	// pid was a correctness bug: once the reaper Wait()s a child the OS can
+	// pid would be wrong: once the reaper Wait()s a child the OS can
 	// recycle its pid, so a later os.spawn would overwrite the entry and
 	// os.wait / poll / kill on the old handle would hit the wrong process. A
 	// never-reused id makes each os.Process refer to exactly its own child for

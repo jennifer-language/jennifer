@@ -11,8 +11,8 @@ import (
 )
 
 // TestUnpackWithMaxInt64Caps: caps of MaxInt64 mean "no practical limit".
-// limit+1 used to wrap to MinInt64 and every member came back empty (tar,
-// zip) or the tar.gz stream read as zero entries.
+// limit+1 must not wrap to MinInt64, which would bring every member back
+// empty (tar, zip) or read the tar.gz stream as zero entries.
 func TestUnpackWithMaxInt64Caps(t *testing.T) {
 	opts := func(entryBytes int64) runtime.Value {
 		return runtime.NamespacedStructVal("archive", "UnpackOptions", []runtime.StructField{

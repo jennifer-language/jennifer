@@ -501,7 +501,7 @@ func jwksNoKeys() {
     verifyJwks("RS256", $tok, '{"notkeys":1}');
 }
 
-# ---- verifyWithKeys now also accepts a JWK map value (via crypto.jwkToPem) ----
+# ---- verifyWithKeys also accepts a JWK map value (via crypto.jwkToPem) ----
 
 func testVerifyWithKeysAcceptsJwk() {
     # The kid-map value is a raw JWK (from crypto.jwkPublic), not a pre-converted PEM.
@@ -982,8 +982,8 @@ func testLeewayRange() {
 }
 
 # A token segment that is not JSON or not UTF-8 is rejected with kind "value",
-# as every other rejection; it was kind "json" / "encoding". A JSON nesting cap
-# stays kind "limit" (MA-5).
+# as every other rejection, not "json" / "encoding". A JSON nesting cap
+# stays kind "limit".
 func textSeg(s as string) {
     return encodeSegment(encoding.encode("utf-8", $s));
 }

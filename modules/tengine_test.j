@@ -427,7 +427,7 @@ func testExpansionBudgetTrips() {
 # {{block}}) must not be O(N^2). takeBlock scans the shared rune list by index and
 # returns the remainder as a cursor position, so exec advances `$pos` instead of
 # re-chars-ing the whole tail per block. This large template renders promptly
-# (tens of seconds before) and correctly.
+# and correctly.
 func testManyControlBlocksLinear() {
     def s as Set init newSet();
     $s = add($s, "p", strings.replicate('{{ if .x }}a{{ end }}', 4000));
@@ -534,7 +534,7 @@ func testBadEscapesThrow() {
     testing.assertThrows("throwsUnterminatedString", "tengine");
 }
 
-# --- DF-18: keywords end at any whitespace; stray end / else throw ----------
+# --- keywords end at any whitespace; stray end / else throw ----------
 
 func testKeywordAfterTab() {
     def d as json.Value init json.decode('{"x":true}');
@@ -567,7 +567,7 @@ func testStrayEndElseThrow() {
     testing.assertThrows("throwsEndWithWords", "tengine");
 }
 
-# --- DF-1: a work budget beside the output and nesting caps -----------------
+# --- a work budget beside the output and nesting caps -----------------
 
 # Four doublings of a 9 MB value build 144 MB while rendering 9 bytes: the
 # output cap never sees it, the build budget does.
@@ -607,7 +607,7 @@ func testWorkBudgetTrips() {
     testing.assertEqual(len($out), 2000 * 14);
 }
 
-# --- DF-8: malformed templates throw "tengine", not runtime / json / convert -
+# --- malformed templates throw "tengine", not runtime / json / convert -
 
 func malformed(src as string, data as string) {
     render(oneSet($src), "main", json.decode($data));
@@ -697,7 +697,7 @@ func testPrintfLargeFloat() {
         "1.500000000000000000");
 }
 
-# --- DF-9: map keys and path segments are keys, not JSON Pointer paths ------
+# --- map keys and path segments are keys, not JSON Pointer paths ------
 
 func testRangeMapKeysEscaped() {
     def d as json.Value init json.decode('{"m":{"a/b":"FLAT","a":{"b":"NESTED"},"x~0":"T"}}');

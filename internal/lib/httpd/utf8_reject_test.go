@@ -42,7 +42,6 @@ func rawBytesRequest(t *testing.T, addr, req string) (int, string) {
 // TestServerRejectsInvalidUTF8: a request whose decoded path or query, or a
 // header value, is not valid UTF-8 is answered 400 by the engine and never
 // reaches accept; a valid request (percent-encoded UTF-8 included) still does.
-// Before the fix these requests were handed to the program.
 func TestServerRejectsInvalidUTF8(t *testing.T) {
 	ResetForTest()
 	srv, addr := startServer(t)

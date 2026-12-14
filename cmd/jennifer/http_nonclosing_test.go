@@ -15,18 +15,17 @@ import (
 	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
-// TestHttpOneShotNonClosingServer is the regression test for the one-shot
-// request path ignoring response framing (bug-http-report.md). A server that
+// TestHttpOneShotNonClosingServer checks that the one-shot request path
+// honours response framing. A server that
 // frames its response correctly (Content-Length or chunked) but ignores the
 // client's Connection: close and holds the socket open must not make
 // http.send block until the idle timeout: the client must return as soon
 // as the framing says the body is complete.
 //
 // Every *closing* test server (Go net/http, Python http.server, a Jennifer
-// httpd) masks this bug, because EOF arrives and even a read-to-EOF reader
-// completes; only a non-closing peer - a Cisco ASA gateway, some proxies -
-// exposes it. Both framing styles are covered because the one-shot path used to
-// frame neither.
+// httpd) masks a reader that ignores framing, because EOF arrives and even a
+// read-to-EOF reader completes; only a non-closing peer - a Cisco ASA gateway,
+// some proxies - exposes it. Both framing styles are covered.
 func TestHttpOneShotNonClosingServer(t *testing.T) {
 	const body = "<hello/>"
 	cases := []struct {
@@ -91,8 +90,8 @@ func TestHttpOneShotNonClosingServer(t *testing.T) {
 			}
 			dir := t.TempDir()
 			url := "http://" + ln.Addr().String() + "/x"
-			// A 5s idle timeout: if the fix works the request returns in
-			// milliseconds; if it does not, the timeout throws and the program
+			// A 5s idle timeout: when framing is honoured the request returns in
+			// milliseconds; if it is not, the timeout throws and the program
 			// fails. The select below only bounds a hang.
 			prog := fmt.Sprintf(`use testing;
 import %q as http;

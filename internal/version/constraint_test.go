@@ -9,8 +9,8 @@ import (
 )
 
 // TestConstraintSuffixRefused: a pragma constraint with a pre-release or build
-// suffix was cut at the '-' / '+' and compared as its core, so `>=0.25.0+junk`
-// passed as `>=0.25.0`. It is an error now, on every build.
+// suffix is an error on every build, not cut at the '-' / '+' and compared as
+// its core (`>=0.25.0+junk` passing as `>=0.25.0`).
 func TestConstraintSuffixRefused(t *testing.T) {
 	for _, build := range []string{"0.26.0", "0.25.0-dev+183.aa1f0122", "dev"} {
 		withVersion(build, func() {

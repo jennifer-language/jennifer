@@ -180,8 +180,9 @@ func handBuiltNegativeValidate() {
     return validate($s, "");
 }
 
-# A negative / zero length or a negative minimum used to be clamped silently
-# (withLength(0, 0) made generate return "" and validate accept it).
+# A negative / zero length or a negative minimum is refused, not clamped
+# silently (withLength(0, 0) would make generate return "" and validate accept
+# it).
 func testInvalidSchemaRejected() {
     testing.assertThrows("negativeLength", "password");
     testing.assertThrows("zeroLength", "password");

@@ -266,7 +266,7 @@ func testResolveRfcExamples() {
     }
 }
 
-# More dot-segment shapes, and a long path (the old loop was quadratic).
+# More dot-segment shapes, and a long path (linear, not quadratic).
 func testDotSegmentsMore() {
     testing.assertEqual(removeDotSegments("a/../b"), "/b"); # the RFC's own result
     testing.assertEqual(removeDotSegments("a//b/./"), "a//b/");
@@ -308,8 +308,8 @@ func testFileUrls() {
 }
 
 # The authority ends after the host or goes on with ":" and a decimal port of at
-# most 65535. Junk after an IP literal's "]" used to be dropped silently
-# (`http://[::1]junk/` parsed as host [::1]), and a port took any text.
+# most 65535. Junk after an IP literal's "]" is not dropped silently
+# (`http://[::1]junk/` is no host [::1]), and a port is not any text.
 func testParseRejectsMalformedAuthority() {
     testing.assertThrowsArgs("parse", ["http://[::1]junk/"], "uri");
     testing.assertThrowsArgs("parse", ["http://[::1/x"], "uri");

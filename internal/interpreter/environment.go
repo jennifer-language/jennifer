@@ -596,7 +596,7 @@ func (cur *Environment) assignSlot(slot int, name string, val runtime.Value) err
 	}
 	// The slot is authoritative for a slot-backed binding; name-based readers
 	// (Get / GetBinding / snapshotForSpawn) consult the slot when Slot >= 0, so
-	// we no longer mirror the whole Binding into cur.vars on this hot write
+	// we do not mirror the whole Binding into cur.vars on this hot write
 	// path (every `$i = $i + 1;` in a resolved loop). The vars entry from
 	// DefineAt stays as the name -> (Slot, metadata) record.
 	return nil
@@ -673,7 +673,7 @@ func (e *Environment) GetBinding(name string) (Binding, error) {
 
 // copyBindingsInto copies this frame's live bindings into dst as detached,
 // name-based (Slot -1) deep copies - the slot-backed bindings (scanned by Name,
-// the common case now that DefineAt no longer mirrors them into the name map)
+// the common case, as DefineAt does not mirror them into the name map)
 // followed by the name-map fallback. A name already present in dst (an inner
 // binding shadowing an outer one during snapshotForSpawn's local walk) is left
 // untouched. This is the one place a spawn snapshot reconstructs a frame's

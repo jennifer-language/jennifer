@@ -13,8 +13,8 @@ import (
 )
 
 // A chain of 1,000 mutate-and-return tail calls over a 10,000-element list
-// copies the list once, at the chain's entry. Before, every link copied it:
-// about 1,000 copies.
+// copies the list once, at the chain's entry, not at every link (about 1,000
+// copies).
 func TestReturnMoveChainDoesNotCopy(t *testing.T) {
 	const src = `
 func step(v as list of int, n as int) as list of int {

@@ -683,7 +683,7 @@ func testEncodeDatesInEventBasis() {
 
 # A DTEND / EXDATE in another basis than DTSTART cannot be converted (`time`
 # has no IANA zones): it is refused as unsupported, never compared as if both
-# were UTC (a valid Berlin event used to fail "DTEND is before DTSTART").
+# were UTC (which would fail a valid Berlin event "DTEND is before DTSTART").
 func testParseMixedBasisConverts() {
     def berlin as string init "UID:x\r\nDTSTART;TZID=Europe/Berlin:20240101T090000\r\n";
     # A UTC DTEND becomes Berlin's wall clock: 08:30Z is 09:30 CET.
@@ -769,7 +769,7 @@ func testOccurrencesUtcUntilOnZonedEvent() {
     $weekly = recur($weekly, "FREQ=WEEKLY;UNTIL=20240110T000000Z");
     testing.assertEqual(len(occurrences($weekly, 10)), 2);
     # 09:00 New York on Jan 3 is 14:00Z: past an UNTIL one second earlier, and
-    # not past one at 14:00Z (read as UTC it was 09:00Z either way).
+    # not past one at 14:00Z (read as UTC it would be 09:00Z either way).
     testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240103T135959Z"), 10)), 2);
     testing.assertEqual(len(occurrences(zonedDaily("UNTIL=20240103T140000Z"), 10)), 3);
     # A floating UNTIL is the event's own wall clock and compares directly.
@@ -861,7 +861,7 @@ func testOccurrencesExdatesLinear() {
 }
 
 # charsMillis is the time strings.chars takes over `v`: a native linear pass,
-# the yardstick the per-character scans used to be many times slower than.
+# the yardstick a per-character scan would be many times slower than.
 func charsMillis(v as string) {
     def t0 as int init time.unixMilliseconds(time.now());
     def cs as list of string init strings.chars($v);

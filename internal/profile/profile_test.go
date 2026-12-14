@@ -230,7 +230,7 @@ func TestCallCapDropsExcess(t *testing.T) {
 	}
 }
 
-// A negative cap means an explicitly unlimited timeline (0 now applies the
+// A negative cap means an explicitly unlimited timeline (0 applies the
 // bounded DefaultMaxCallEvents instead, so a forgetful caller stays bounded).
 func TestNegativeCapIsUnlimited(t *testing.T) {
 	c := profile.NewCollector(profile.ModeStatement, -1)

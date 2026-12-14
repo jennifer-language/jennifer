@@ -114,7 +114,7 @@ func testRoundTripShortStrOffset() {
     testing.assertEqual($b, "rk");
 }
 
-# OM-004: a broker-declared frame size beyond the cap is rejected before it
+# A broker-declared frame size beyond the cap is rejected before it
 # sizes a read.
 func overFrameCap() {
     checkFrameSize(MAX_FRAME_BYTES + 1, 0);
@@ -218,7 +218,7 @@ func testDecodeDeliverMethod() {
     testing.assertEqual(len($d.body), 0);
 }
 
-# MS-16: a broker method cut short is an AmqpError, never a runtime error
+# A broker method cut short is an AmqpError, never a runtime error
 # from binary.readUint or an index past the end.
 func shortDeliver() {
     def args as bytes;
@@ -854,7 +854,7 @@ func testFrameOverNegotiatedMaxIsALimit() {
     checkFrameSize(5000, 0);
 }
 
-# MS-8: the publishMandatory entries awaiting waitConfirm live in chunks off
+# The publishMandatory entries awaiting waitConfirm live in chunks off
 # the confirm state, which therefore stays small however many are outstanding
 # (it is copied on every publish and every confirm step); the FIFO keeps
 # publish order across chunks, a Basic.Return takes the oldest unconfirmed

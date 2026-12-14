@@ -525,8 +525,8 @@ use encoding;
 	}
 }
 
-// TestSetReadDeadlineDoesNotBlockWrite is the regression test for the read
-// deadline leaking into writes: the documented poll idiom (arm a short deadline,
+// TestSetReadDeadlineDoesNotBlockWrite: the read deadline must not leak into
+// writes. The documented poll idiom (arm a short deadline,
 // read, catch the timeout) leaves the deadline expired, and a write after it must
 // still succeed. net.setReadDeadline governs only reads, so the reply goes out.
 func TestSetReadDeadlineDoesNotBlockWrite(t *testing.T) {
@@ -705,8 +705,8 @@ func TestReadAllCapRejects(t *testing.T) {
 	}
 }
 
-// TestReadAllWithUnlimited proves maxBytes math.MAX_INT reads without a cap
-// (OF-005): the default is a finite 256 MiB cap, so unlimited must be opted
+// TestReadAllWithUnlimited proves maxBytes math.MAX_INT reads without a cap:
+// the default is a finite 256 MiB cap, so unlimited must be opted
 // into.
 func TestReadAllWithUnlimited(t *testing.T) {
 	addr := pickListenerAddr(t)
@@ -850,9 +850,9 @@ func TestReadNGrowsWithData(t *testing.T) {
 // TestReadNRestoresDeadlineAfterIdle pins the deadline-restore contract for the
 // idle-timeout path: readN under net.setIdleTimeout re-arms the conn's read
 // deadline per chunk, and MUST restore the net.setReadDeadline state (zero when
-// none was set) on return. Before the fix the last idle deadline stayed armed,
-// so the plain readBytes below - whose data arrives 400ms later, past the
-// stale 150ms deadline - spuriously failed with "read timed out".
+// none was set) on return. Were the last idle deadline left armed, the plain
+// readBytes below - whose data arrives 400ms later, past the stale 150ms
+// deadline - would fail with "read timed out".
 func TestReadNRestoresDeadlineAfterIdle(t *testing.T) {
 	addr := pickListenerAddr(t)
 	l, err := stdnet.Listen("tcp", addr)

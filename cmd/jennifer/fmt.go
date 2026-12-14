@@ -30,12 +30,24 @@ import (
 // them), the parentheses the user wrote (the AST erases redundant grouping), and
 // comments / blank lines (the lexer emits them as trivia tokens re-placed by
 // position; an in-expression `printf(/* note */ $x)` is positional only).
+// fmtUsage prints the subcommand's help.
+func fmtUsage(w io.Writer) {
+	fmt.Fprintln(w, "usage: jennifer fmt [-w | -l] <file.j | ->...")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "Print a file in the canonical style to stdout (`-` reads stdin).")
+	fmt.Fprintln(w, "  -w, --write          rewrite the files in place")
+	fmt.Fprintln(w, "  -l, --check, --list  list the files that are not formatted; exit 1 if any")
+}
+
 func runFmt(args []string) int {
 	write := false
 	check := false
 	var files []string
 	for _, a := range args {
 		switch a {
+		case "-h", "--help":
+			fmtUsage(stdout)
+			return 0
 		case "-w", "--write":
 			write = true
 		case "-l", "--check", "--list":
@@ -1366,8 +1378,8 @@ func isOperandToken(t lexer.Token) bool {
 // function calls, type-conversion casts, the `len` built-in (a keyword-shaped
 // primary expression that behaves like a call), and a call through a function
 // value - `$f(x)` (VARREF), `getFn()(x)` (RPAREN), `$fns[0](x)` (RBRACKET).
-// Those three only precede a `(` as a first-class-function call (any such
-// juxtaposition was a parse error before), so hugging them changes no existing
+// Those three only precede a `(` as a first-class-function call (any other
+// such juxtaposition is a parse error), so hugging them changes no other
 // program's formatting.
 func noSpaceBeforeLParen(tt lexer.TokenType) bool {
 	switch tt {

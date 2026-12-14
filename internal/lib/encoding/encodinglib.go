@@ -9,7 +9,7 @@
 // `encode` / `decode` are the one place where text becomes bytes in a
 // named encoding and back: the Unicode forms (utfcodecs.go) and the
 // single-byte tables. `convert.bytesFromString` / `stringFromBytes`,
-// the old UTF-8-only pair, are deprecated (removed in 0.28.0).
+// a UTF-8-only pair, were removed in 0.28.0.
 //
 // The library ships `"ascii"`, `"iso-8859-1"`, `"windows-1252"`, and
 // `"ebcdic"` (IBM-1047) as hand-written codecs, plus `"iso-8859-15"`

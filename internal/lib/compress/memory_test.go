@@ -23,7 +23,7 @@ func allocBytes(fn func()) uint64 {
 
 // TestStreamCapBoundsMemory: each open stream holds a DEFLATE compressor of up
 // to ~1 MiB, so the open-stream cap keeps leaked streams within MaxAllocBytes
-// (it was 4096, about 4 GB of compressors).
+// (a cap of 4096 would allow about 4 GB of compressors).
 func TestStreamCapBoundsMemory(t *testing.T) {
 	var opened []runtime.Value
 	defer func() {

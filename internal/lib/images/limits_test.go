@@ -121,8 +121,8 @@ func TestResamplePlanCapped(t *testing.T) {
 	}
 }
 
-// TestRectangleOverflow: x + width past MaxInt used to wrap, and image.Rect
-// then painted / cropped a different rectangle (fill coloured pixel (0,0)).
+// TestRectangleOverflow: x + width past MaxInt must not wrap, or image.Rect
+// paints / crops a different rectangle (fill colours pixel (0,0)).
 func TestRectangleOverflow(t *testing.T) {
 	m := call(t, createFn, num(4), num(4))
 	maxX := runtime.IntVal(int64(^uint(0) >> 1))

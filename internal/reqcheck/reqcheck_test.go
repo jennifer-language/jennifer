@@ -134,8 +134,7 @@ func TestMalformed(t *testing.T) {
 		{"no-colon", "# pragma-jennifer-version >=0.25.0\n", "malformed"},
 		{"bad-version", "# pragma-jennifer-version: >=1.x\n", "malformed version"},
 		{"no-ge", "# pragma-jennifer-version: 0.25.0\n", "must be `>=major.minor.patch`"},
-		// The unknown-key error must name the KEY, not the value (a regression guard:
-		// it previously echoed the value).
+		// The unknown-key error must name the KEY, not echo the value.
 		{"unknown-key", "# pragma-jennifer-platform: linux\n", `unknown pragma key "platform"`},
 		// An absurdly long value / key is a malformed directive, not something echoed
 		// whole into a diagnostic.

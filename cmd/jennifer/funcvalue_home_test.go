@@ -67,10 +67,9 @@ testing.assertEqual($sh("hi"), "HI");
 // TestCrossHomeFuncValueArityErrorIsCatchable pins that calling a func value
 // across a module boundary with the wrong argument count (or a wrong argument
 // type) raises a CATCHABLE runtime error, exactly like a same-interpreter call.
-// The dispatch entry used to return a plain (non-runtimeError) error, which
-// escaped every try/catch - the shape behind the web.onError "unanswered
-// request" hang: a wrong-arity handler threw an uncatchable error that blew
-// through the framework's safety nets.
+// A plain (non-runtimeError) error from the dispatch entry would escape every
+// try/catch, so a wrong-arity web.onError handler would blow through the
+// framework's safety nets and leave the request unanswered.
 func TestCrossHomeFuncValueArityErrorIsCatchable(t *testing.T) {
 	dir := t.TempDir()
 

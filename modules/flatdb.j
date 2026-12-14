@@ -424,7 +424,7 @@ func isRegular(path as string) {
 }
 
 # modeFor is the permission a store file is written with: the existing file's,
-# else 0600 (OM-014).
+# else 0600.
 func modeFor(path as string) {
     if (isRegular($path)) {
         return fs.stat($path).mode;

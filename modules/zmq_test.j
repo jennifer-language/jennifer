@@ -81,7 +81,7 @@ func zeroIdentity() {
     connectWith("DEALER", "127.0.0.1:1", $o);
 }
 
-# MS-25: a handshake name or value that is not UTF-8 is the peer's protocol
+# A handshake name or value that is not UTF-8 is the peer's protocol
 # error, a ZmqError, not an "encoding" error.
 func badUtf8() {
     def raw as bytes init b("xx");

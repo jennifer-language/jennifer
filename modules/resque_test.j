@@ -89,8 +89,7 @@ func testADecodingCapIsALimit() {
 }
 
 # A server error reply in a pipelined batch is the RedisError `command` throws,
-# its code kept. It used to be rewrapped as Error{kind: "resque"}, which lost
-# the code.
+# its code kept (rewrapping it as Error{kind: "resque"} would lose the code).
 func testPipelineErrorKeepsItsCode() {
     def replies as list of redis.Reply init [
         redis.Reply{kind: "int", str: "", num: 1, items: []},

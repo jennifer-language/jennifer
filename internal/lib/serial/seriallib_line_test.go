@@ -56,10 +56,10 @@ func field(name string, v Value) runtime.StructField {
 	return runtime.StructField{Name: name, Value: v}
 }
 
-// TestRawModeClearsLeftoverFlags: a port left with CRTSCTS / IXOFF / IXANY /
-// INPCK / IUCLC / IMAXBEL / CMSPAR by another program used to keep them after
-// serial.open, so output stalled on CTS or XOFF and bytes were altered. The
-// flowControl option sets exactly the requested kind.
+// TestRawModeClearsLeftoverFlags: serial.open clears CRTSCTS / IXOFF / IXANY /
+// INPCK / IUCLC / IMAXBEL / CMSPAR left on a port by another program, which
+// would stall output on CTS or XOFF and alter bytes. The flowControl option
+// sets exactly the requested kind.
 func TestRawModeClearsLeftoverFlags(t *testing.T) {
 	cases := []struct {
 		flow            string

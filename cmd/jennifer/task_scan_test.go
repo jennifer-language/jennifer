@@ -27,8 +27,8 @@ func writeFiles(t *testing.T, files map[string]string) string {
 }
 
 // A task spawned inside a module function is waited for at exit and its error
-// fails the run, as one spawned in the entry program is. It registered on the
-// module's interpreter before, so the run ended at once with exit code 0. The
+// fails the run, as one spawned in the entry program is (registered on the
+// module's interpreter, the run would end at once with exit code 0). The
 // task throws only after the program's last statement releases it.
 func TestModuleSpawnWaitedAtExit(t *testing.T) {
 	dir := writeFiles(t, map[string]string{

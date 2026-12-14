@@ -15,9 +15,9 @@ import (
 // interpreter through a module's meta.callMain, and the reached host method
 // recurses (bumping the call-depth counter) and reads shared global state.
 //
-// Before the depth counter was made per-chain, the recursion inside each
-// concurrently-dispatched host handler mutated one shared host-global
-// callDepth, which `go test -race` flags as a data race. Run this package with
+// The call-depth counter is per chain: one shared host-global callDepth,
+// mutated by the recursion inside each concurrently-dispatched host handler,
+// is a data race `go test -race` flags. Run this package with
 // -race; a clean pass is the gate. It also stands as a plain correctness check
 // (every worker computes the same recursion result) without the detector.
 func TestConcurrentHostDispatchRaceFree(t *testing.T) {
@@ -84,8 +84,8 @@ testing.assertEqual(len($results), 40);
 // reaches the entry program again through a module (meta.callMain, or a func
 // value the module calls) runs against its own global snapshot, as the rest of
 // its code does. Its writes stay in that snapshot; the main program's globals
-// are untouched, and concurrent tasks never share a frame (this was a fatal
-// "concurrent map writes"). Run under -race.
+// are untouched, and concurrent tasks never share a frame (sharing one is a
+// fatal "concurrent map writes"). Run under -race.
 func TestHostTaskReentryWritesItsSnapshot(t *testing.T) {
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "hitmod.j")
@@ -185,8 +185,8 @@ testing.assertEqual(len($xs), 2000);
 
 // TestModuleBorrowValueSemantics proves a module method's never-written list
 // parameter is a value copy, not an alias, even when the method re-enters the
-// host via meta.callMain and the host mutates the original. The module borrow
-// used to be unconditional, so the mutation leaked into the parameter.
+// host via meta.callMain and the host mutates the original. An unconditional
+// module borrow would leak the mutation into the parameter.
 func TestModuleBorrowValueSemantics(t *testing.T) {
 	dir := t.TempDir()
 	modPath := filepath.Join(dir, "peekmod.j")

@@ -166,7 +166,7 @@ func testNotFoundSets() {
     testing.assertTrue($app.hasNotFound);
 }
 
-# An undefined handler is now a parse-time error at the call site (a bare name
+# An undefined handler is a parse-time error at the call site (a bare name
 # that is not a top-level function), so there is no runtime web.route rejection to
 # test - the resolver's own tests cover it.
 
@@ -359,7 +359,7 @@ func hErr(err as Error) {
     return;
 }
 
-# OM-019: a HEAD request matches a route registered with GET.
+# A HEAD request matches a route registered with GET.
 func testHeadFallsBackToGet() {
     def app as App init new();
     $app = get($app, "/home", hHome);
@@ -372,7 +372,7 @@ func testHeadFallsBackToGet() {
     testing.assertTrue(matchRoute($app2, "HEAD", "/ping").found);
 }
 
-# OM-009: web.onError sets the error handler.
+# web.onError sets the error handler.
 func testOnErrorRegisters() {
     def app as App init onError(new(), hErr);
     testing.assertTrue($app.hasOnError);

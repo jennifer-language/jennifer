@@ -10,7 +10,7 @@
 # `NumberOptions`.
 #
 # How every renderer prints a node's `attrs["number"]` (N below; "" or absent:
-# nothing is printed, the node renders as before):
+# nothing is printed, the node renders as if unnumbered):
 #
 #   node            label         plain text (ANSI, renderText, PDF)
 #   heading         N             "N Title": the label, one space, the title

@@ -113,7 +113,7 @@ func trailingBackslashLine() {
 }
 
 # Unterminated single quotes, text after a closing quote and unknown escapes are
-# errors, where they used to be silently accepted or dropped.
+# errors, never silently accepted or dropped.
 func testMalformedQuotesThrow() {
     testing.assertThrows("unterminatedSingle", "dotenv");
     testing.assertThrows("junkAfterDouble", "dotenv");
@@ -133,8 +133,8 @@ func testCommentAfterQuote() {
     testing.assertEqual($m["D"], "q\"\\");
 }
 
-# A long multi-line double-quoted value parses in linear time (it was
-# quadratic: 2000 lines took minutes).
+# A long multi-line double-quoted value parses in linear time (a quadratic
+# parse takes minutes for 2000 lines).
 func testLongMultilineIsLinear() {
     def body as string init "K=\"" +
         strings.replicate("line of a long pem value abcdefghijklmnopqrstuvwxyz\n", 4000) + "\"\nZ=1";
@@ -166,7 +166,7 @@ func testHelpers() {
     testing.assertEqual(parseValue("  bare  "), "bare");
 }
 
-func testEnvNameValidation() { # OM-021
+func testEnvNameValidation() {
     testing.assertTrue(validEnvName("PATH_2"));
     testing.assertTrue(validEnvName("_x"));
     testing.assertFalse(validEnvName("2BAD"));

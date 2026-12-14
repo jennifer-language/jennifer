@@ -310,9 +310,8 @@ func TestFmtSpacingRules(t *testing.T) {
 
 // TestFmtBlockOpeners covers the block-opener token set: `{` after
 // `try`, `spawn`, and `repeat` must expand as a statement block
-// (newline+indent), not collapse to a map-literal-style inline body.
-// Regression for the bug where these three braced constructs
-// stayed inline because openBlock only fired for `)` and `else`.
+// (newline+indent), not collapse to a map-literal-style inline body
+// (openBlock fires for them, not only for `)` and `else`).
 func TestFmtBlockOpeners(t *testing.T) {
 	cases := []struct {
 		name, src, want string
@@ -410,8 +409,8 @@ func TestFmtColumnReflow(t *testing.T) {
 		},
 		{
 			// Fills the line, then breaks after the `+` whose next operand would
-			// overflow - so every line stays under the limit (the old reactive
-			// break left a 108-column first line).
+			// overflow - so every line stays under the limit (a reactive break
+			// would leave a 108-column first line).
 			"long concat auto-wraps after +",
 			`def s as string init "` + strings.Repeat("x", 40) + `" + "` + strings.Repeat("y", 40) + `" + "` + strings.Repeat("z", 40) + `";`,
 			"def s as string init \"" + strings.Repeat("x", 40) + "\" +\n    \"" + strings.Repeat("y", 40) + "\" + \"" + strings.Repeat("z", 40) + "\";\n",
@@ -637,8 +636,8 @@ match ($x) {
 	}
 }
 
-// TestFmtTriviaBeforeCloseBrace covers the fix for a trailing comment or a blank
-// line immediately before a closing `}`: the brace must still dedent to its
+// TestFmtTriviaBeforeCloseBrace covers a trailing comment or a blank line
+// immediately before a closing `}`: the brace must still dedent to its
 // block's indent, not stay at the body indent. A `}` that closes a map literal
 // (which does not dedent) must be unaffected.
 func TestFmtTriviaBeforeCloseBrace(t *testing.T) {
@@ -729,8 +728,8 @@ func TestFmtNeverAuthorsLongLine(t *testing.T) {
 		`def s as string init "prefix aaaaaaaaaaaaaaaaaaaaaaaaaaaa" + $x + " middle bbbbbbbbbbbbbbbbbbbbbbbb " + $y + " suffix cccccccccccccccccccccccccccc";`,
 		// nested literals inside a block (extra indent), decided independently
 		`func f() { def c as Cfg init Cfg{name:"service",tags:["a","b","c"],limits:Limits{max:100,min:1},note:"some longer note to push the width over the limit"}; }`,
-		// long arithmetic chain (*, -): wraps at an operator, not only +/and/or - the
-		// case where fmt used to join past the limit and lint (L203) then rejected it.
+		// long arithmetic chain (*, -): wraps at an operator, not only +/and/or, so
+		// fmt never joins past the limit for lint (L203) to reject.
 		`func h(phi1 as float, phi2 as float, dLambda as float) { def x as float init math.cos($phi1) * math.sin($phi2) - math.sin($phi1) * math.cos($phi2) * math.cos($dLambda); return $x; }`,
 		// long comparison / bitwise chain also wraps.
 		`func b(a as int, b as int, c as int, d as int) { def m as int init ($a << 24) | ($b << 16) | ($c << 8) | $d | ($a & 255) | ($b & 255) | ($c & 255); return $m; }`,
@@ -751,7 +750,7 @@ func TestFmtNeverAuthorsLongLine(t *testing.T) {
 
 // TestFmtForHeaderWrap covers a for-header too wide for one line: it breaks at
 // its `;` separators (one clause per line) instead of wrapping an expression
-// clause at a binary joiner, which used to split `$x = $x + 1` across two lines
+// clause at a binary joiner, which would split `$x = $x + 1` across two lines
 // (`$x = $x +` then `1`) - both over the column limit and unreadable. A header
 // that fits stays on one line.
 func TestFmtForHeaderWrap(t *testing.T) {
@@ -1002,7 +1001,7 @@ func TestFmtPreservesTokenStream(t *testing.T) {
 	}
 }
 
-// TestFmtWriteFollowsSymlink (OF-022): `fmt -w` on a symlink rewrites its target
+// TestFmtWriteFollowsSymlink: `fmt -w` on a symlink rewrites its target
 // and leaves the link a symlink, rather than replacing the link with a file.
 func TestFmtWriteFollowsSymlink(t *testing.T) {
 	dir := t.TempDir()
@@ -1024,7 +1023,7 @@ func TestFmtWriteFollowsSymlink(t *testing.T) {
 	}
 }
 
-// TestFmtWriteRespectsReadOnly (OF-023): `fmt -w` refuses a read-only file and
+// TestFmtWriteRespectsReadOnly: `fmt -w` refuses a read-only file and
 // leaves it untouched, rather than overriding the mode via the atomic rename.
 func TestFmtWriteRespectsReadOnly(t *testing.T) {
 	dir := t.TempDir()
@@ -1039,7 +1038,7 @@ func TestFmtWriteRespectsReadOnly(t *testing.T) {
 	}
 }
 
-// TestSameCodeTokens (OF-025) pins the write-guard predicate: whitespace / comment
+// TestSameCodeTokens pins the write-guard predicate: whitespace / comment
 // differences are equal; a changed value, a dropped token, or a lost digit
 // separator / quote style are not.
 func TestSameCodeTokens(t *testing.T) {
@@ -1066,11 +1065,11 @@ func TestSameCodeTokens(t *testing.T) {
 	}
 }
 
-// TestFmtFuncSignatureBraceWidth pins the fix for the trailing ` {`: fmt counts
+// TestFmtFuncSignatureBraceWidth pins the trailing ` {`: fmt counts
 // the block-opening ` {` of a `func` signature when deciding whether to wrap, so
 // it never emits a signature line wider than the 100-column lint limit. A
-// signature whose joined `) {` form is 102 columns must wrap (and stay wrapped -
-// the bug was a two-state fmt/lint loop).
+// signature whose joined `) {` form is 102 columns must wrap (and stay wrapped,
+// or fmt and lint loop between two states).
 func TestFmtFuncSignatureBraceWidth(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "sig.j")

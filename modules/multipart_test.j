@@ -250,7 +250,7 @@ func parsePhantomFirst() {
 }
 # STRICT: "--boundary" followed by more than transport padding is no delimiter,
 # and RFC 2046 forbids the boundary at the start of a body-part line: kind
-# "multipart". It used to split there, inventing a phantom part.
+# "multipart". Splitting there would invent a phantom part.
 func testPhantomDelimiterRejected() {
     testing.assertThrows("parsePhantomPrefix", "multipart");
     testing.assertThrows("parsePhantomFirst", "multipart");
@@ -339,7 +339,7 @@ func headerNotUtf8() {
         ]));
 }
 # M29.2: parse runs in Go with a 16 KiB part-header and 1 KiB name cap; a
-# header that is not UTF-8 is malformed (it used to be kind "runtime").
+# header that is not UTF-8 is malformed (kind "multipart", not "runtime").
 func testPartHeaderCaps() {
     testing.assertThrows("bigPartHeader", "limit");
     testing.assertThrows("longPartName", "limit");

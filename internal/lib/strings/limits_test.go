@@ -13,7 +13,7 @@ import (
 
 // TestReplaceCap: a replacement whose result passes limits.MaxStringBytes
 // is refused before allocating it. 1 MiB of "a" with each "a" replaced by
-// 1025 bytes is just over 1 GiB (the pre-fix code built it).
+// 1025 bytes is just over 1 GiB.
 func TestReplaceCap(t *testing.T) {
 	in := newLib(t)
 	s := strings.Repeat("a", limits.MaxStringBytes>>10)

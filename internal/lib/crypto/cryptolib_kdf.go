@@ -10,9 +10,9 @@
 // is the wrong thing to leave implicit in a KDF, so every parameter the
 // algorithm needs must be set, and one it does not use must stay zero.
 //
-// The checks and caps are those of the four functions this replaces
-// (hkdf, pbkdf2, argon2id, scrypt, deprecated in 0.27.0): each algorithm runs
-// through their cores, which report under "crypto.deriveKey (<algo>)".
+// Each algorithm runs through its core (hkdfCore, pbkdf2Core, argon2idCore,
+// scryptCore), which holds its checks and caps and reports under
+// "crypto.deriveKey (<algo>)".
 
 package cryptolib
 

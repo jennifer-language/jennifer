@@ -311,7 +311,7 @@ func normDn(dn as string) {
 }
 
 # compareStr returns -1 / 0 / 1 ordering two strings lexicographically (the
-# string operators compare by UTF-8 byte, matching the old hand-rolled loop).
+# string operators compare by UTF-8 byte).
 func compareStr(a as string, b as string) {
     if ($a < $b) {
         return -1;

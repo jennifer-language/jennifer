@@ -91,7 +91,7 @@ const maxHandles = 4096
 // defaultQueryTimeoutMs is what queryTimeoutMs 0 stands for. A connection's
 // deadline bounds a query / exec, the pool-connection acquisition it can block
 // on, and the returned cursor's Next / Scan, so a leaked *sql.Rows that pins a
-// connection cannot make a later call block forever (the OF-007 hang).
+// connection cannot make a later call block forever.
 const defaultQueryTimeoutMs = 30000
 
 // noTimeoutMs is the queryTimeoutMs that asks for no deadline: the largest int.

@@ -13,7 +13,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
-// The toml-test 1.0.0 invalid documents the decoder used to accept (the
+// The toml-test 1.0.0 invalid documents the decoder must refuse (the
 // suite's file name in the comment), and valid neighbours that must still
 // decode.
 func TestDecodeRejectsTomlTestInvalid(t *testing.T) {

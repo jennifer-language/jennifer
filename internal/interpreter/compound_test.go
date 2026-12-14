@@ -144,9 +144,9 @@ io.printf("\n");
 }
 
 // A body-local def must not clobber the iteration variable. Both live in one
-// frame (iterator at slot 0, body defs after it); binding the iterator
-// name-only used to leave slot 0 empty, so the first body def grew the slot
-// slice over it and later reads of the iterator saw null.
+// frame (iterator at slot 0, body defs after it); an iterator bound by name
+// only would leave slot 0 empty, so the first body def would grow the slot
+// slice over it and later reads of the iterator would see null.
 func TestForEachIteratorSurvivesBodyDef(t *testing.T) {
 	out, err := run(t, `
 use io;

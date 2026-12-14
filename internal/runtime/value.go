@@ -584,9 +584,9 @@ func (v *Value) BuildMapIndex() {
 // builtins Copy() before they mutate. No two live bindings ever share a
 // compound backing, so the mutation sites (execAppend / execIndexAssign /
 // execFieldAssign) can mutate a binding's own backing in place - which is what
-// keeps append-in-a-loop amortised O(N). A copy-on-write marker was tried here
-// and removed: it was inert (a value receiver plus by-value Environment reads
-// meant the flag never reached the stored binding, so it never detached). The
+// keeps append-in-a-loop amortised O(N). A copy-on-write marker here is inert:
+// a value receiver plus by-value Environment reads mean the flag never reaches
+// the stored binding, so it never detaches. The
 // write-through alternative is recorded in docs/technical/rejected.md.
 
 func Null() Value { return Value{Kind: KindNull} }
@@ -999,7 +999,7 @@ func deepCopyInto(dst, src *Value) {
 		// The wrapped payload is immutable - the library write surface returns
 		// fresh handles, nothing mutates the tree in place - so share the Obj
 		// pointer instead of deep-copying the whole document at every bind.
-		// Aliasing is unobservable, and a large decoded document is no longer
+		// Aliasing is unobservable, and a large decoded document is not
 		// multiplied into every call / assignment.
 		*dst = *src
 	default:
@@ -1066,8 +1066,8 @@ func (v Value) Display() string {
 
 // DisplayTo writes v's representation into b. One shared builder is threaded
 // through the whole tree, so a leaf is written once - not re-materialised and
-// re-copied at every enclosing level (the old Display-returns-a-string-per-child
-// shape was O(depth x size)). `quoted` quotes a string value (the element form,
+// re-copied at every enclosing level (a string returned per child would be
+// O(depth x size)). `quoted` quotes a string value (the element form,
 // so `[1, "2", 3]` is unambiguous); container children always recurse quoted.
 func (v Value) DisplayTo(b *strings.Builder, quoted bool) {
 	switch v.Kind {
@@ -1614,8 +1614,8 @@ func (v Value) Equal(o Value) bool {
 		}
 	}
 	// Cross-kind int/float: compare exactly. Promoting the int to float64
-	// (the old path) loses precision above 2^53, so e.g.
-	// 9007199254740993 == 9007199254740992.0 wrongly reported true.
+	// loses precision above 2^53, so e.g.
+	// 9007199254740993 == 9007199254740992.0 would report true.
 	if v.Kind == KindInt && o.Kind == KindFloat {
 		return CompareIntFloat(v.Int(), o.Float()) == 0
 	}

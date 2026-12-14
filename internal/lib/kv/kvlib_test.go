@@ -241,10 +241,10 @@ func TestConcurrentIncr(t *testing.T) {
 }
 
 // TestConcurrentCrossProcessFlush simulates N separate processes (each its own
-// registry, so no shared mutex) persisting the same file at once. Before the
-// unique-temp fix these raced on a fixed ".tmp" sibling: one writer renamed it
-// out from under another, crashing with `rename ...: no such file or directory`
-// (and could publish a torn file). With a unique temp per writer and the
+// registry, so no shared mutex) persisting the same file at once. On a fixed
+// ".tmp" sibling they would race: one writer renames it out from under
+// another, crashing with `rename ...: no such file or directory` (and could
+// publish a torn file). With a unique temp per writer and the
 // lost-update check (M29.52), a writer that finds the file changed is refused
 // with kind "kv" - never another error, never a torn file. Run under -race.
 func TestConcurrentCrossProcessFlush(t *testing.T) {

@@ -405,8 +405,8 @@ func emphasisNode(ch as string, count as int) {
 # alive, else a lower bound of the next alive entry above it (len(ds) when
 # there is none yet); `prv[k]` likewise points down (-1 below the first).
 # Following a link halves the path behind it, so no retired entry is walked
-# more than a few times and processEmphasis stays near-linear where rewalking
-# and reclearing retired entries was quadratic in nested runs.
+# more than a few times and processEmphasis stays near-linear (rewalking and
+# reclearing retired entries would be quadratic in nested runs).
 
 # nextAliveIn is the first alive delimiter at or after k (len(ds) if none),
 # left in `$sc.at`; it shortens the links it follows, so call it as

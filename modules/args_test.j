@@ -497,8 +497,8 @@ func builtinShortH() {
     return flag(parser("d", "d"), "host", "h", "", "h");
 }
 
-# A second definition with the same long name or short letter used to be
-# accepted and silently unreachable.
+# A second definition with the same long name or short letter is refused: it
+# would be silently unreachable.
 func testDuplicateDefinitionsRejected() {
     testing.assertThrows("dupLong", "args");
     testing.assertThrows("dupShort", "args");
@@ -520,8 +520,8 @@ func nameSwallowsTerminator() {
     return parse(demo(), ["prog", "--name", "--"]);
 }
 
-# `--name --loud` used to take "--loud" as the name; an option-looking value
-# now has to be passed in the `=` form.
+# `--name --loud` does not take "--loud" as the name; an option-looking value
+# has to be passed in the `=` form.
 func testOptionLookingValueRefused() {
     testing.assertThrows("nameSwallowsFlag", "args");
     testing.assertThrows("shortSwallowsFlag", "args");

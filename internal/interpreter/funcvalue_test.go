@@ -225,7 +225,7 @@ lists.filter([1, 2, 3], idn);
 }
 
 // TestHigherOrderEmptyList: none of the higher-order functions crash on an empty
-// list (sortBy previously panicked fatally in validateSortable). Regression guard.
+// list (sortBy must not panic in validateSortable).
 func TestHigherOrderEmptyList(t *testing.T) {
 	out, err := run(t, `
 use io;

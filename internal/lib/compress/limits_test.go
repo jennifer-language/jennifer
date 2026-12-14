@@ -11,7 +11,8 @@ import (
 )
 
 // TestUnpackMaxInt64Cap: maxBytes of MaxInt64 reads the whole stream.
-// limit+1 used to wrap to MinInt64 and unpack returned empty bytes.
+// limit+1 must not wrap to MinInt64, which would make unpack return empty
+// bytes.
 func TestUnpackMaxInt64Cap(t *testing.T) {
 	for _, algo := range []string{"gzip", "zlib", "deflate"} {
 		p := pack(t, str(algo), b("compress me, please"))

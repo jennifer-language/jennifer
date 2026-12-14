@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 // Package i2clib implements Jennifer's `i2c` library: the I2C (Inter-IC) bus
-// (`/dev/i2c-1`, ...). The name carries a digit, which identifiers now admit.
+// (`/dev/i2c-1`, ...). The name carries a digit, which identifiers admit.
 //
 // Open a bus at a 7-bit slave address, then `read` / `write` raw bytes or the
 // register-oriented `readReg` / `writeReg`. Slave selection is the `I2C_SLAVE`

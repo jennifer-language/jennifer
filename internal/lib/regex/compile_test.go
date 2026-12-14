@@ -38,8 +38,8 @@ func TestBraceFreeProgramSize(t *testing.T) {
 }
 
 // TestCompileMissSingleParse: a cache miss on a short brace-free pattern
-// costs about one regexp.Compile. Before the fix checkProgramSize parsed and
-// compiled it a second time (about twice the allocations).
+// costs about one regexp.Compile: checkProgramSize does not parse and compile
+// it a second time (about twice the allocations).
 func TestCompileMissSingleParse(t *testing.T) {
 	const pattern = `^([a-z0-9._%+-]+)@([a-z0-9-]+(?:\.[a-z0-9-]+)*)\.([a-z]+)$`
 	base := testing.AllocsPerRun(20, func() {
@@ -59,7 +59,6 @@ func TestCompileMissSingleParse(t *testing.T) {
 }
 
 // TestSplitPartCap: split refuses more than limits.MaxSplitParts parts.
-// Before the fix it built one Value per part, up to MaxRangeElements.
 func TestSplitPartCap(t *testing.T) {
 	resetCacheForTest()
 	s := strings.Repeat(",", limits.MaxSplitParts)

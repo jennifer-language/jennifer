@@ -238,7 +238,7 @@ func testStrayDatagramsAreSkipped() {
     net.close($srv);
 }
 
-# A server that never answers is the generic kind "timeout" (it was "ntp").
+# A server that never answers is the generic kind "timeout" (not "ntp").
 func testNoReplyIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
     try {

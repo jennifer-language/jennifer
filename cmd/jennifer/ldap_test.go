@@ -199,7 +199,7 @@ func testWriteOps() {
 // directory server (each a well-framed BER LDAPMessage whose bind op is an empty
 // sequence, so the handler throws reading the dn) and confirms the server keeps
 // serving: a fault-cycling client must not drop the connection silently, leak
-// the socket, or stop the accept loop (audit F1).
+// the socket, or stop the accept loop.
 func TestLdapServerRobustness(t *testing.T) {
 	ldapMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "ldap.j"))
 	if err != nil {

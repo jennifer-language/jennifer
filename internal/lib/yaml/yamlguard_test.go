@@ -61,8 +61,8 @@ func checkBound(t *testing.T, src string) {
 	}
 }
 
-// Documents the old quote-skipping guard under-counted: a quote inside a
-// plain scalar hid the nesting after it.
+// A quote inside a plain scalar must not hide the nesting after it from the
+// guard.
 func TestGuardSeesPastQuotesInPlainScalars(t *testing.T) {
 	deep := strings.Repeat("[", 300) + strings.Repeat("]", 300)
 	for _, src := range []string{
@@ -110,8 +110,8 @@ func TestGuardSeesPastQuotesInPlainScalars(t *testing.T) {
 	}
 }
 
-// Ordinary documents, including the shapes that confused the old guard,
-// stay under the limit.
+// Ordinary documents, including quotes inside plain scalars, stay under the
+// limit.
 func TestGuardAcceptsOrdinaryDocuments(t *testing.T) {
 	docs := []string{
 		"a: it's [not] a list\nb: [1, 2]\n",

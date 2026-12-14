@@ -125,7 +125,7 @@ func stripBoundary(s as string) {
 # wrapLines folds a long unbroken string (base64) into 76-column CRLF lines.
 # The input is ASCII base64, so slicing by rune index equals slicing by column;
 # collecting the 76-char lines and joining once keeps a large attachment linear
-# (a per-character `+` was O(N^2)).
+# (a per-character `+` would be O(N^2)).
 func wrapLines(s as string) {
     def n as int init len($s);
     def lines as list of string init [];
@@ -164,8 +164,8 @@ func emptyBytes() {
 # decodeBytes reverses the transfer encoding to the raw content bytes. Unlike
 # decodeBody it never forces UTF-8, so a binary attachment survives intact. A
 # body that is not valid for its declared encoding cannot be read correctly, so
-# it throws kind "mime" (it used to fall back to the raw text, handing the
-# caller undecoded base64 as if it were the content). Any other transfer
+# it throws kind "mime" rather than hand the caller undecoded base64 as if it
+# were the content. Any other transfer
 # encoding (7bit, 8bit, binary, or an unrecognised label, which RFC 2045 says to
 # treat as opaque data) is taken as is.
 func decodeBytes(raw as string, enc as string) {
@@ -600,7 +600,7 @@ func encodeOneAddress(value as string) {
 # encodeAddressHeader encodes each mailbox of an address-list header, so an
 # international display name survives even in a multi-address To / Cc / From
 # (splitting on top-level commas rather than bailing out on the first comma,
-# which used to serialize the whole value as raw 8-bit).
+# which would serialize the whole value as raw 8-bit).
 func encodeAddressHeader(value as string) {
     def encoded as list of string init [];
     for (def part in splitTopLevelCommas($value)) {
@@ -811,8 +811,8 @@ export func encode(part as Part) as string {
 # --- parsing (exported) --------------------------------------------
 
 # Maximum multipart nesting the parser descends into. A message nested deeper
-# throws kind "limit" (it was kept as an opaque leaf, silently hiding the parts
-# below the cap). This bounds the work an
+# throws kind "limit" (an opaque leaf at the cap would silently hide the parts
+# below it). This bounds the work an
 # attacker-shaped, deeply nested message can force: each level rescans the whole
 # remaining body, so unbounded depth is quadratic in the nesting count. Real mail
 # nests only a handful of levels, so this ceiling is never reached in practice.

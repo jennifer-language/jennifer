@@ -466,7 +466,7 @@ func testDF004CapNameHelper() {
 func testDF004TooltipNameCapped() {
     # Legend off, so the only place the long name could appear is the per-mark
     # tooltips - which are capped. (The legend shows a name once, not per mark,
-    # so it is not the quadratic amplifier DF-004 targets.)
+    # so it is not the quadratic amplifier this test targets.)
     def o as Options init defaults();
     $o.legend = false;
     def s as Series init points(strings.replicate("A", 5000), [1.0, 2.0], [1.0, 2.0]);

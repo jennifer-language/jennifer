@@ -11,17 +11,17 @@ import (
 // Enums declared in one file and consumed in another. The resolver cannot see a
 // module's enum at parse time, so these paths run through the deferred-match
 // machinery: the resolver rewrites the arms and records the match, and the
-// interpreter validates it once the module is loaded. Each test here pins a bug
-// where that hand-off used to be missing.
+// interpreter validates it once the module is loaded. Each test here pins one
+// path through that hand-off.
 
 const enumShapesModule = `
 export def enum Shape { Circle { r as float }, Rect { w as float, h as float }, Empty };
 export func mk(r as float) { return Shape.Circle{ r: $r }; }
 `
 
-// A cross-module match must be able to destructure the payload. This used to
-// fail at parse time with "undefined variable c": the arms were left as value
-// arms, so the binder was never introduced and the body's `$c` dangled.
+// A cross-module match must be able to destructure the payload. Arms left as
+// value arms would never introduce the binder, so the body's `$c` would dangle
+// and parsing fail with "undefined variable c".
 func TestModuleEnumMatchBindsPayload(t *testing.T) {
 	out, err := runModuleMain(t, map[string]string{
 		"shapes.j": enumShapesModule,
@@ -44,9 +44,9 @@ match ($a) {
 	}
 }
 
-// Exhaustiveness has to hold across a module boundary too. This used to load
-// and run, matching nothing and falling silently through - the exact failure
-// the check exists to prevent.
+// Exhaustiveness has to hold across a module boundary too, so the program does
+// not load and run, matching nothing and falling silently through - the exact
+// failure the check exists to prevent.
 func TestModuleEnumMatchExhaustiveness(t *testing.T) {
 	_, err := runModuleMain(t, map[string]string{
 		"shapes.j": enumShapesModule,
@@ -115,8 +115,8 @@ match ($a) {
 }
 
 // Type identity is (namespace, name, module path), not the bare name. A local
-// enum sharing a module enum's name used to hijack the match: the arms were
-// checked against the local declaration, so a valid program was rejected...
+// enum sharing a module enum's name must not hijack the match: arms checked
+// against the local declaration would reject a valid program...
 func TestModuleEnumNotHijackedByLocalEnum(t *testing.T) {
 	out, err := runModuleMain(t, map[string]string{
 		"shapes.j": enumShapesModule,

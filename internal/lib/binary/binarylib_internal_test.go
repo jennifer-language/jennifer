@@ -144,8 +144,8 @@ func TestJoinLimit(t *testing.T) {
 	}
 }
 
-// TestElementLimit: split refuses more than limits.MaxSplitParts parts
-// (MaxRangeElements before 0.27.0), readInts and readFloats more than
+// TestElementLimit: split refuses more than limits.MaxSplitParts parts,
+// readInts and readFloats more than
 // limits.MaxRangeElements values, before allocating the result.
 func TestElementLimit(t *testing.T) {
 	parts := limits.MaxSplitParts
@@ -172,10 +172,10 @@ func TestElementLimit(t *testing.T) {
 }
 
 // TestBulkSpanOverflow: (count-1)*stride wrapping int64 must not pass the
-// span check (it did for buffers above ~3 GiB).
+// span check (it can for buffers above ~3 GiB).
 func TestBulkSpanOverflow(t *testing.T) {
 	const n = int64(1)<<32 + 1
-	// (count-1)*stride = 2^64 wraps to 0, so the old check saw last == off.
+	// (count-1)*stride = 2^64 wraps to 0, so a plain product gives last == off.
 	if err := checkStrided("f", n, 0, n, 1, 1<<32); err == nil {
 		t.Fatal("wrapped span accepted")
 	}

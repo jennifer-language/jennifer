@@ -18,8 +18,8 @@ import (
 )
 
 // TestContentLengthMaxInt64: a declared Content-Length of MaxInt64 must not
-// wrap the read limit (contentLength+1) to MinInt64. Before the fix the body
-// read nothing and the program got an empty body; now an over-cap body is 413.
+// wrap the read limit (contentLength+1) to MinInt64, which would hand the
+// program an empty body; an over-cap body is 413.
 func TestContentLengthMaxInt64(t *testing.T) {
 	ResetForTest()
 	srvV, err := listenWithFn(noCtx, []Value{runtime.StringVal("127.0.0.1:0"), optionsVal(1024, 0)})

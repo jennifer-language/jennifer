@@ -87,8 +87,8 @@ task.wait($server);`, webMod, httpMod)
 
 // TestWebMiddlewareThrowKeepsServing proves a throwing middleware is contained
 // to its own request (answered 500) and does NOT shut the server down: a
-// following normal request still succeeds. Before the fix, a middleware throw
-// propagated to serveOn's catch-all, which read any error as a shutdown signal.
+// following normal request still succeeds. A middleware throw must not reach
+// serveOn's catch-all, which reads any error as a shutdown signal.
 func TestWebMiddlewareThrowKeepsServing(t *testing.T) {
 	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
 	if err != nil {
@@ -145,13 +145,12 @@ task.wait($server);`, webMod, httpMod)
 	}
 }
 
-// TestWebOnErrorWrongArityStillAnswers pins the fix for an onError handler
-// declared with the wrong arity. web.onError calls the hook with one argument
-// (the thrown value); registering a two-parameter handler used to raise an
-// UNCATCHABLE error inside dispatch's reporting try, which blew through every
-// safety net and left the request unanswered (the connection hung until the
-// client timed out). Now the arity error is catchable, so dispatch logs
-// "onError handler failed" and the trailing ensureAnswered still returns 500.
+// TestWebOnErrorWrongArityStillAnswers covers an onError handler declared
+// with the wrong arity. web.onError calls the hook with one argument (the
+// thrown value); a two-parameter handler raises a catchable arity error inside
+// dispatch's reporting try, so dispatch logs "onError handler failed" and the
+// trailing ensureAnswered still returns 500. An uncatchable error there would
+// leave the request unanswered until the client timed out.
 func TestWebOnErrorWrongArityStillAnswers(t *testing.T) {
 	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
 	if err != nil {
@@ -286,7 +285,7 @@ task.wait($server);`, webMod, httpMod)
 	}
 }
 
-// TestWebSessionValidation drives OM-008 end to end: a client-supplied session
+// TestWebSessionValidation drives session validation end to end: a client-supplied session
 // cookie that does not match the minted UUID shape is rejected and re-minted (so
 // a planted cookie cannot fix the session id), while a valid UUID cookie is
 // trusted and echoed back unchanged. renewSession rotates to a fresh id.
@@ -762,8 +761,8 @@ task.wait($server);`, webMod, httpMod)
 // TestWebCsrfMultiForm pins the multi-form fix: a handler that mints a token
 // once per form (here, twice in one request) must get the SAME token both times
 // and emit exactly ONE csrf cookie, so every form on the page validates - not
-// just the last. Before the fix, each web.csrfToken call minted a fresh token
-// and reset the cookie, so all but the final form failed the check.
+// just the last. A fresh token and cookie per web.csrfToken call would fail
+// every form but the final one.
 func TestWebCsrfMultiForm(t *testing.T) {
 	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
 	if err != nil {

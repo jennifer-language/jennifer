@@ -216,8 +216,8 @@ func requireHmacKey(alg as string, key as bytes) {
 func decodeObject(fnName as string, segment as string, what as string) {
     def raw as bytes init decodeSegment($segment);
     def v as json.Value;
-    # Every rejection is kind "value": a segment that is not UTF-8 or not JSON
-    # was kind "encoding" / "json". A cap ("limit", a JSON document nested too
+    # Every rejection is kind "value", also a segment that is not UTF-8 or not
+    # JSON (not "encoding" / "json"). A cap ("limit", a JSON document nested too
     # deep or too large) keeps its generic kind.
     try {
         $v = json.decode(encoding.decode("utf-8", $raw));

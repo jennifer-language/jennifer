@@ -68,7 +68,7 @@ func TestEncodeScalars(t *testing.T) {
 		{runtime.FloatVal(2.0), "2.0"}, // float keeps a decimal so it round-trips as float
 		{runtime.StringVal("hi\n\"x\""), `"hi\n\"x\""`},
 		{runtime.BytesVal([]byte("hi")), `"aGk="`},
-		// OF-003: HTML-sensitive characters escape to \u00xx (Go's default), so a
+		// HTML-sensitive characters escape to \u00xx (Go's default), so a
 		// value embedded in <script> or an attribute cannot break out. Output stays
 		// valid JSON and decodes to the identical string.
 		{runtime.StringVal("</script><b>a&b</b>"), `"\u003c/script\u003e\u003cb\u003ea\u0026b\u003c/b\u003e"`},
@@ -269,7 +269,7 @@ func TestRoundTrip(t *testing.T) {
 	}
 }
 
-// TestEncodeDepthGuard: OF-014 - a value nested past MaxNestingDepth (reachable
+// TestEncodeDepthGuard: a value nested past MaxNestingDepth (reachable
 // only via the json.set/insert/append write API, which can grow a tree past what
 // the decoder allows) must fail encode with a catchable error rather than
 // overflow the Go stack. A tree at exactly the limit still encodes.
@@ -305,7 +305,7 @@ func TestEncodeDepthGuard(t *testing.T) {
 	}
 }
 
-// TestMoveDepthGuard: OF-014 - json.move splices a whole subtree under an
+// TestMoveDepthGuard: json.move splices a whole subtree under an
 // arbitrary location, so it can build a tree deeper than either operand even
 // though set/insert/append cannot. It must run the same construction-time depth
 // guard, or an over-deep tree reaches ==/DeepCopy and overflows the Go stack.

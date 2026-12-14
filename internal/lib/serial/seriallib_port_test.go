@@ -67,8 +67,8 @@ func TestOpenWithDefaults(t *testing.T) {
 }
 
 // TestCloseWakesRead: a read blocked in another task returns an error when the
-// port is closed; it used to stay blocked in the kernel (the fd was taken off
-// the poller), holding a freed fd number.
+// port is closed, rather than staying blocked in the kernel holding a freed fd
+// number.
 func TestCloseWakesRead(t *testing.T) {
 	ResetForTest()
 	_, slave := ptyPair(t)

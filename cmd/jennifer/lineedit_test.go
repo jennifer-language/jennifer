@@ -267,11 +267,11 @@ func TestCrlfWriterTracksTrailingNewline(t *testing.T) {
 	}
 }
 
-// TestEditorEmitsFreshLineAfterRawOutput reproduces the bug where printf
-// output without a trailing newline got wiped by the next prompt's
-// `\r ESC[K` redraw. The fix: when the shared crlfWriter shows
-// lastByteIsNL=false at the start of readLine, the editor first emits
-// `\r\n` so the redraw lands on a clean line. The assertion is that the
+// TestEditorEmitsFreshLineAfterRawOutput covers printf output without a
+// trailing newline, which the next prompt's `\r ESC[K` redraw would wipe:
+// when the shared crlfWriter shows lastByteIsNL=false at the start of
+// readLine, the editor first emits `\r\n` so the redraw lands on a clean
+// line. The assertion is that the
 // editor's output (terminal byte stream) preserves the "5.0" payload -
 // it shouldn't be erased before the prompt appears.
 func TestEditorEmitsFreshLineAfterRawOutput(t *testing.T) {

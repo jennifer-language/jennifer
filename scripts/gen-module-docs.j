@@ -143,7 +143,7 @@ func mdCell(s as string) {
     return strings.replace(mdText($s), "|", "\\|");
 }
 
-# catalogSummary shortens a module summary (now the whole first paragraph) to a
+# catalogSummary shortens a module summary (the whole first paragraph) to a
 # table-cell teaser for the index: its first sentence, hard-capped so a long run-on
 # still fits. The module's own page still shows the full summary.
 func catalogSummary(s as string) {

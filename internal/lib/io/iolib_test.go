@@ -59,9 +59,8 @@ func TestEprintfWritesToErr(t *testing.T) {
 func TestPrintfSingleArgDisplay(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
-	// A single string is the format. A single value of any other kind was
-	// printed as it displays until 0.28.0 (M29.35); now it is an error that
-	// names the format to write.
+	// A single string is the format. A single value of any other kind is an
+	// error that names the format to write.
 	var buf bytes.Buffer
 	if _, err := callPrintf(in, &buf, []runtime.Value{runtime.StringVal("hi")}); err != nil || buf.String() != "hi" {
 		t.Errorf("io.printf(\"hi\"): got %q, %v", buf.String(), err)
@@ -120,7 +119,7 @@ func TestPrintfFormatErrors(t *testing.T) {
 		{[]runtime.Value{runtime.StringVal("hi"), runtime.IntVal(1)}, "too many arguments"},
 		{[]runtime.Value{runtime.StringVal("%")}, "dangling"},
 		{[]runtime.Value{runtime.StringVal("%q"), runtime.IntVal(1)}, "unknown format verb"},
-		// OF-001: an out-of-bound pad / prec / max / group is a catchable error,
+		// An out-of-bound pad / prec / max / group is a catchable error,
 		// not an unbounded strings.Repeat / FormatFloat that OOM-kills the process.
 		{[]runtime.Value{runtime.StringVal("%s|pad=100000000000"), runtime.StringVal("x")}, "exceeds the maximum field value"},
 		{[]runtime.Value{runtime.StringVal("%f|prec=999999999"), runtime.FloatVal(1.5)}, "exceeds the maximum field value"},

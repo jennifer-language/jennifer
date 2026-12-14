@@ -82,7 +82,7 @@ func TestComputeEntryGlobalSafe(t *testing.T) {
 }
 
 // The worklist propagates "unsafe" up a long call chain to its root (and does it
-// in time linear in the chain; the old per-round rescan was quadratic).
+// in time linear in the chain; a per-round rescan would be quadratic).
 func TestComputeEntryGlobalSafeLongChain(t *testing.T) {
 	const n = 3000
 	var b bytes.Buffer

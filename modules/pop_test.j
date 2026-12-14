@@ -81,7 +81,7 @@ func testResponseCapAllowsAtLimit() {
 func injectPop() {
     rejectControl("USER a\r\nPASS x", "USER");
 }
-func testPopInjectionBlocked() { # OM-006
+func testPopInjectionBlocked() {
     testing.assertThrows("injectPop", "pop");
 }
 

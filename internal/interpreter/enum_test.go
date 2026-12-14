@@ -279,8 +279,8 @@ def enum Ev { A, A };
 	}
 }
 
-// TestEnumMatchInsideSpawn pins the fix for pattern matching inside a spawn body
-// (which the resolver skips, so the runtime fallback must recognize the pattern).
+// TestEnumMatchInsideSpawn pins pattern matching inside a spawn body (which the
+// resolver skips, so the runtime fallback must recognize the pattern).
 func TestEnumMatchInsideSpawn(t *testing.T) {
 	out, runErr, _ := runSpawn(t, `
 use io;

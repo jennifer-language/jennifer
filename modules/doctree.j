@@ -3642,8 +3642,8 @@ export def struct PdfOptions {
  * bold / italic / headings, Courier for code, 11-point body. Copy and tweak fields
  * (value semantics) to customise.
  *
- * `images` is empty by default, so `![alt](url)` renders as its `[alt]` text (as
- * before). To draw pictures, load each with `pdf.loadImage(name, bytes)` and put
+ * `images` is empty by default, so `![alt](url)` renders as its `[alt]` text.
+ * To draw pictures, load each with `pdf.loadImage(name, bytes)` and put
  * it in `images` keyed by the image URL exactly as it appears in the Markdown
  * source (`markdown` never touches the filesystem - the caller supplies the
  * bytes); each image `name` must be unique. `imageDpi` (default 96) converts a
@@ -5265,7 +5265,7 @@ func renderHeading(state as Layout, node as Node) {
     # viewer rather than drawn in a font, so `pdf` writes it as UTF-16BE and it
     # carries any script; the WinAnsi fold above exists because the standard-14
     # fonts cannot draw those glyphs, which is a constraint on the page and not
-    # on the sidebar. A Cyrillic heading now reads as itself in the outline even
+    # on the sidebar. A Cyrillic heading reads as itself in the outline even
     # where the page beneath it shows the substitute.
     if ($state.opts.bookmarkLevel > 0 and $lvl <= $state.opts.bookmarkLevel) {
         $state.bks[] = pdf.OutlineEntry{title: $raw, page: $state.pageNo, y: $state.y, level: $lvl};
@@ -6329,7 +6329,7 @@ def struct LaidOut {
 # report entry is collected into local lists, handed to `pdf` once at the end:
 # each call into `pdf` that takes the document rebuilds all of it (pages,
 # outline, images) on the way in and out, so a call per page or per bookmark
-# was O(n^2) over a long book. The page NUMBER a bookmark references is
+# would be O(n^2) over a long book. The page NUMBER a bookmark references is
 # independent of when the page is attached.
 func layoutBlocks(state as Layout, blocks as list of Node) as LaidOut {
     if (blocksHaveGenerated($blocks)) {

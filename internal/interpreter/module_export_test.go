@@ -102,8 +102,8 @@ io.printf("%d %d %d\n", $p.x, points.getX($p), points.getX($q));`,
 
 func TestModuleStructAsFieldTypeInMainStruct(t *testing.T) {
 	// A module struct used as a *field type* in a main-program struct must
-	// type-check (regression: this used to fail "expects points.Point, got
-	// struct" even though the same struct works fine as a variable type). Covers
+	// type-check (not fail "expects points.Point, got struct": the same struct
+	// works fine as a variable type). Covers
 	// construction, a chained lvalue into the nested module-struct field, value
 	// semantics, and passing the nested field back into a module function.
 	out, err := runScopedModuleMain(t, map[string]string{

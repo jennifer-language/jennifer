@@ -13,8 +13,8 @@ import (
 
 // TestHandBuiltOffsetRejected: a time.Time or time.Zone literal with an offset
 // past the 26 h cap is refused at the call boundary, as time.zone refuses it.
-// Before, iso/format printed nonsense offsets and inZone shifted the calendar
-// by centuries.
+// Unchecked, iso/format would print nonsense offsets and inZone shift the
+// calendar by centuries.
 func TestHandBuiltOffsetRejected(t *testing.T) {
 	ctx := runtime.BuiltinCtx{}
 	tm := func(off int64) runtime.Value {

@@ -94,8 +94,8 @@ func namedTypeOf(t *Type) *Type {
 
 // isLocalNamed reports whether t names a type declared in *this* file: no
 // namespace and no module path. A module or library type carries one of those,
-// and must never be matched against a same-named local declaration - that is
-// how a local `def enum Shape` used to hijack a `match` over a module's
+// and must never be matched against a same-named local declaration - else a
+// local `def enum Shape` would hijack a `match` over a module's
 // `sh.Shape` (wrong exhaustiveness, wrong payload shape).
 // declTypeOf returns t when it is a type a match subject can be resolved
 // through - a named (struct / enum) type, or a list / map whose element or value

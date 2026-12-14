@@ -37,9 +37,9 @@ func testSchemaAndColumns() {
     testing.assertEqual($s.columns[1].kind, ColumnKind.String);
 }
 
-# An invalid dialect is now unrepresentable: `Dialect` is a closed enum, so a
-# bad value like "sqlite" is a compile-time error, not a runtime throw - which is
-# exactly why the old testDialectRejected / badDialect pair was removed.
+# An invalid dialect is unrepresentable: `Dialect` is a closed enum, so a bad
+# value like "sqlite" is a compile-time error, not a runtime throw, and there is
+# no runtime rejection to test.
 
 func testSelectAll() {
     testing.assertEqual(toSql(from(usersSchema(Dialect.Mysql))).sql, "SELECT * FROM users");
@@ -173,7 +173,7 @@ func testCreateTableNeedsKeyColumn() {
     testing.assertThrows("createTableKeyNotAColumn", "orm");
 }
 
-# OM-002: identifiers and operators reach the SQL text unparameterized, so they
+# Identifiers and operators reach the SQL text unparameterized, so they
 # are validated at build time. Helpers for assertThrows (called by name).
 func injectOp() {
     where(from(usersSchema(Dialect.Postgres)), "id", "= 1 OR 1=1 --", "7");
@@ -996,8 +996,8 @@ func testPageGuards() {
     testing.assertThrows("pageBadSize", "orm");
 }
 
-# Regression: HAVING placeholders still number after the WHERE ones once the WHERE
-# rendering moved into the shared renderWhereClause (a BETWEEN uses two).
+# HAVING placeholders number after the WHERE ones, which the shared
+# renderWhereClause renders (a BETWEEN uses two).
 func testHavingNumbersAfterBetween() {
     def q as Query init having(
         groupBy(whereBetween(from(usersSchema(Dialect.Postgres)), "age", "18", "65"), ["name"]),
@@ -1021,7 +1021,7 @@ func testNumericLiteralGuards() {
     testing.assertEqual(isFloatLiteral("3.1.4"), false);
 }
 
-# ---- quoting (MS-1) ----
+# ---- quoting ----
 
 # A mixed-case identifier is quoted per dialect, so Postgres keeps its case
 # (unquoted, it creates and returns `authorid` for `authorId`); an all-lowercase
@@ -1120,7 +1120,7 @@ func testDialectlessDdlRefusesMixedCase() {
         "CREATE UNIQUE INDEX idxUsersEmail ON users (email)");
 }
 
-# ---- updateWhere / deleteWhere scope (MS-2) ----
+# ---- updateWhere / deleteWhere scope ----
 
 func ordersSchema() {
     return column(
@@ -1179,7 +1179,7 @@ func testWhereOnlyVerbsRefuseOtherClauses() {
         "DELETE FROM users WHERE age > $1");
 }
 
-# ---- record keys (MS-5, MS-19) ----
+# ---- record keys ----
 
 func insertUnknownKey() {
     buildInsert(usersSchema(Dialect.Postgres), {"id": "1", "nmae": "ada"});
@@ -1216,7 +1216,7 @@ func testRecordKeysMustBeColumns() {
     testing.assertThrows("insertManyUnknownLater", "orm");
 }
 
-# ---- hand-built queries (MS-20) ----
+# ---- hand-built queries ----
 
 func lowercaseIn() {
     def q as Query init from(usersSchema(Dialect.Postgres));
@@ -1262,7 +1262,7 @@ func testHandBuiltQueryChecked() {
     testing.assertThrows("deleteLowercaseIn", "orm");
 }
 
-# ---- dotted DDL names (MS-21) ----
+# ---- dotted DDL names ----
 
 func dottedColumn() {
     column(schema("users", "id", Dialect.Postgres), "users.id", ColumnKind.Int);
@@ -1303,7 +1303,7 @@ func testDottedDdlNamesRefused() {
         "SELECT * FROM app.users");
 }
 
-# ---- builder cost (MS-17) ----
+# ---- builder cost ----
 
 # A long orWhere chain over a large whereIn: each builder step appends in place
 # and the WHERE clause is joined once, so this is linear. It took about 13 s when
@@ -1337,9 +1337,9 @@ func liveDialect(driver as string) {
     return Dialect.Postgres;
 }
 
-# Mixed-case columns round-trip and eager-load on a live server (MS-1), and a
+# Mixed-case columns round-trip and eager-load on a live server, and a
 # NULL column is absent from the row map, so saving a row read back leaves it
-# NULL instead of writing "" (MS-6).
+# NULL instead of writing "".
 func testLiveMixedCaseAndNull() {
     def driver as string init os.getEnv("ORM_TEST_DRIVER");
     def dsn as string init os.getEnv("ORM_TEST_DSN");

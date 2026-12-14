@@ -13,8 +13,8 @@ import (
 
 // An enum whose type name is all uppercase (`RGB`) parses `RGB.Red` as field
 // access on a constant - the `ORIGIN.x` deep-const form - because `RGB` matches
-// the constant-name rule. It used to fail with "undefined name RGB" even though
-// `def c as RGB;` and `match ($c)` both resolved the type fine.
+// the constant-name rule. It must construct the variant, not fail with
+// "undefined name RGB", as `def c as RGB;` and `match ($c)` resolve the type.
 func TestEnumCapsTypeNameConstructs(t *testing.T) {
 	out, err := run(t, `
 use io;
@@ -57,7 +57,7 @@ io.printf("%v %d\n", ORIGIN.x, HOME.x);
 }
 
 // A payload-less variant is written bare. Braces on it are the mirror of
-// constructing a payloaded variant bare, and were silently accepted.
+// constructing a payloaded variant bare, and are refused the same way.
 func TestEnumPayloadlessWithBracesRejected(t *testing.T) {
 	_, err := run(t, `
 def enum S { A { r as float }, Empty };
@@ -71,8 +71,8 @@ def e as S init S.Empty{};
 	}
 }
 
-// A non-exhaustive enum match inside a spawn body is refused like any other;
-// it used to load and silently fall through.
+// A non-exhaustive enum match inside a spawn body is refused like any other,
+// not loaded to fall through silently.
 func TestEnumSpawnMatchExhaustiveness(t *testing.T) {
 	_, err := run(t, `
 def enum S { A, B, C };

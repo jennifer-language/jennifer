@@ -265,11 +265,10 @@ func TestMarkObservedSuppressesLoudFail(t *testing.T) {
 	}
 }
 
-// TestSpawnBodyCanCallUserFunctionWithCapturedArg is the regression
-// guard for the Phase-4.5 bug: a spawn body that called a user
-// `func` with a captured-arg segfaulted under TinyGo because the
-// callee's frame parented to the live i.global the main goroutine
-// was still mutating. The fix routes user-method call frames through
+// TestSpawnBodyCanCallUserFunctionWithCapturedArg: a spawn body that
+// calls a user `func` with a captured arg must not parent the callee's
+// frame to the live i.global the main goroutine is still mutating (a
+// segfault under TinyGo). User-method call frames go through
 // effectiveGlobal(env), which walks to the spawn's snapshot when the
 // frame is inside a spawn (and to i.global otherwise). The body here
 // exercises both: spawn launches a goroutine that immediately calls a

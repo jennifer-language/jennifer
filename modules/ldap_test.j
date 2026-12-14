@@ -756,7 +756,7 @@ func testStartTlsWithPassesCaCert() {
 }
 
 # A refused StartTLS in connectWith closes the plaintext socket: the server
-# sees the client hang up instead of waiting for its read timeout (MA-9).
+# sees the client hang up instead of waiting for its read timeout.
 func testStartTlsRefusedClosesConn() {
     def listener as net.Listener init listen("127.0.0.1:0");
     def addr as string init net.address($listener);
@@ -793,7 +793,7 @@ func testStartTlsRefusedClosesConn() {
 
 # `(cn=**)` has no substring part and `(cn:dn:=x)` is an extensible match: both
 # are refused instead of sending an empty SEQUENCE or an equality on the
-# attribute `cn:dn:` (MA-10).
+# attribute `cn:dn:`.
 func filterOnlyStars() {
     parseFilter("(cn=**)");
 }
@@ -822,8 +822,8 @@ func testFilterEmptySubstringsAndExtensibleRefused() {
 }
 
 # bindSasl maps each algo to one mechanism and hash and refuses any other
-# before sending: "sha512" went out as SCRAM-SHA-256 hashed with SHA-512, and
-# "SHA1" failed only after the exchange started (MA-13).
+# before sending: "sha512" must not go out as SCRAM-SHA-256 hashed with
+# SHA-512, nor "SHA1" fail only after the exchange started.
 func saslAlgoSent(algo as string) {
     def listener as net.Listener init listen("127.0.0.1:0");
     def server as task of int init spawn {
@@ -861,8 +861,8 @@ func testBindSaslRefusesUnknownAlgo() {
     saslAlgoSent("md5");
 }
 
-# An escaped binary value is kept as bytes: `(objectGUID=\a1\b2)` threw kind
-# "encoding" decoding the value as UTF-8 (MA-7).
+# An escaped binary value is kept as bytes: `(objectGUID=\a1\b2)` is not
+# decoded as UTF-8 (which throws kind "encoding").
 func testFilterBinaryValueIsBytes() {
     def f as asn1.Value init parseFilter("(objectGUID=\\a1\\b2\\00)");
     testing.assertEqual(asn1.tagNumber($f), 3);

@@ -588,7 +588,7 @@ func testClientAgentRoundTrip() {
     net.close($socket);
 }
 
-# A Client literal without maxWalkRows (the 0.28.0 fields) walks with the
+# A Client literal without maxWalkRows walks with the
 # default cap, as clientWith reads 0, instead of refusing the first row. Inside
 # the module a literal must name every field; outside it the omitted field is
 # 0, which the literal here spells out.
@@ -690,7 +690,7 @@ func testCancelledWaitIsCancelled() {
     net.close($silent);
 }
 
-# An agent that answers no attempt is the generic kind "timeout" (it was
+# An agent that answers no attempt is the generic kind "timeout" (not
 # "snmp").
 func testNoAnswerIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
@@ -852,7 +852,7 @@ func testWalkRefusesNonAdvancingAgent() {
     net.close($socket);
 }
 
-# --- reply checks (MS-10) and the indexed agent (MS-9) ---
+# --- reply checks and the indexed agent ---
 
 # answerOnce answers one request on socket with the given community ("" echoes
 # the request's) and bindings.
@@ -906,7 +906,7 @@ func replyError(op as string, community as string, vbs as list of Varbind) as st
 
 # A reply must answer the request: the client's community, one binding per
 # requested OID, the same OID for GET and SET, a greater one for GETNEXT. An
-# empty GETNEXT reply no longer ends a walk as if the subtree were complete.
+# empty GETNEXT reply does not end a walk as if the subtree were complete.
 func testReplyMustAnswerTheRequest() {
     def ok as Varbind init stringVar("1.3.6.1.2.1.1.1.0", "a");
     def other as Varbind init stringVar("1.3.6.1.2.1.1.2.0", "b");

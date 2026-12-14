@@ -376,7 +376,7 @@ func tail4(b as bytes) {
 
 # rejectControl throws if s carries a control byte. POP3 commands are CRLF
 # terminated single lines, so a CR/LF in an argument (user, password) would inject
-# extra commands (OM-006). Checked once here, the choke every command passes through.
+# extra commands. Checked once here, the choke every command passes through.
 func rejectControl(s as string, what as string) {
     for (def c in strings.chars($s)) {
         def cp as int init convert.toCodepoint($c);

@@ -96,9 +96,9 @@ func errKind(err error) (string, string) {
 	return kind, msg
 }
 
-// TestTransferOverBufsiz: a transfer over spidev's bufsiz used to reach the
-// kernel and fail with a bare "message too long"; it is now kind "limit",
-// naming bufsiz and how to raise it, and is not split (which would drop chip
+// TestTransferOverBufsiz: a transfer over spidev's bufsiz is kind "limit"
+// before it reaches the kernel (which fails it with a bare "message too
+// long"), naming bufsiz and how to raise it, and is not split (which would drop chip
 // select mid-transfer). Exactly bufsiz bytes still goes out as one message.
 func TestTransferOverBufsiz(t *testing.T) {
 	d := &fakeDriver{bufsiz: 4096}

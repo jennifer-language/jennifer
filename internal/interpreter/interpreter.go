@@ -1069,8 +1069,8 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 		}
 	}
 	// the scope-analysis pass runs here so callers that
-	// obtained a *Program via parser.Parse (which itself no longer
-	// resolves) still get slot annotations before execution.
+	// obtained a *Program via parser.Parse (which itself does not
+	// resolve) still get slot annotations before execution.
 	// Idempotent - re-resolving an already-resolved program produces
 	// the same annotations.
 	if err := parser.Resolve(prog); err != nil {
@@ -5678,9 +5678,8 @@ func floorDiv(a, b float64) float64 {
 // evalLen is the runtime side of the `len(EXPR)` language
 // built-in. Polymorphic across the four kinds where "structural
 // length" is well-defined; any other kind is a positioned runtime
-// error. The shape mirrors what the old core.lenFn did, but the
-// invocation is a parser-level primary expression rather than a
-// library function call.
+// error. The invocation is a parser-level primary expression rather
+// than a library function call.
 func (i *Interpreter) evalLen(ex *parser.LenExpr, env *Environment) (runtime.Value, error) {
 	env.depth.n++
 	v, err := i.evalExpr(ex.Operand, env)

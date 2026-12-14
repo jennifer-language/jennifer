@@ -226,7 +226,7 @@ func TestHmacErrors(t *testing.T) {
 	}
 }
 
-// TestEqualConstantTime pins OF-008: hash.equal is a length-checked, content
+// TestEqualConstantTime: hash.equal is a length-checked, content
 // constant-time byte compare (crypto/subtle), the safe way to verify a MAC.
 func TestEqualConstantTime(t *testing.T) {
 	eq := func(a, b []byte) bool {

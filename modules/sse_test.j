@@ -418,8 +418,8 @@ func timedRun(frames as list of string, want as int) {
 }
 
 # A long line costs what the same bytes in short lines do: the unfinished line
-# is neither copied nor searched again on each read (an 8 MiB line took about
-# 25 times as long before).
+# is neither copied nor searched again on each read (which would make an
+# 8 MiB line take about 25 times as long).
 func testStreamLongLineLinear() {
     def size as int init 8388608;
     def longText as string init "data: " + strings.replicate("x", $size) + "\n\n";

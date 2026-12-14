@@ -424,8 +424,7 @@ io.printf("%v / %v / %s / %s / %t / %v", $a, $b, shapes.describe($a), shapes.des
 // A module enum used as the type of a *struct field* (a Store enum held in a
 // Limiter struct, in kvstore) must type-check across the module boundary: the
 // field type is retagged to the module's (ns, path) identity just like a
-// module-struct field, so a KindEnum value satisfies it. This pins the fix for
-// the retagFieldType enum gap.
+// module-struct field (retagFieldType), so a KindEnum value satisfies it.
 func TestModuleEnumAsStructField(t *testing.T) {
 	out, err := runModuleMain(t, map[string]string{
 		"box.j": `

@@ -2,10 +2,9 @@ package cryptolib
 
 import "jennifer-lang.dev/jennifer/internal/runtime"
 
-// The cap and vector tests were written against the per-algorithm builtins
-// (crypto.hkdf, pbkdf2, argon2id, scrypt), removed in 0.28.0 for
-// crypto.deriveKey. The cores they wrapped are what deriveKey runs, so the
-// tests keep calling them under the old names.
+// The cap and vector tests call the per-algorithm cores crypto.deriveKey
+// runs through these wrappers, one per algorithm, each reporting under a
+// per-algorithm name (crypto.hkdf, pbkdf2, argon2id, scrypt).
 
 func hkdfFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 	return hkdfCore("crypto.hkdf", args)

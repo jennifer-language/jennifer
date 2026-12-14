@@ -15,8 +15,8 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-// TestScryptParallelismCap: p up to 4 runs, p 5 is a "limit" error. Before
-// 0.27.0 the cap was 16 (ln=20, r=8, p=16 took 48 s).
+// TestScryptParallelismCap: p up to 4 runs, p 5 is a "limit" error (ln=20,
+// r=8, p=16 takes 48 s).
 func TestScryptParallelismCap(t *testing.T) {
 	var ce *limits.CapError
 	args := func(p int64) []runtime.Value {

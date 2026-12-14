@@ -169,7 +169,7 @@ true true true
 }
 
 // A signature belongs to the binding, not to the value: a value stored into
-// a plain `func` binding (variable, parameter, list) is no longer checked
+// a plain `func` binding (variable, parameter, list) is not checked
 // against the signature of the binding it came from.
 func TestFuncSignatureBelongsToBinding(t *testing.T) {
 	out, err := runAllLibs(t, `use io;

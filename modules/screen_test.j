@@ -482,8 +482,8 @@ func testFillOutsideTheBufferIsANoOp() {
 }
 
 # After "eof" the reader closes its channel and waitKey returns "eof" on every
-# later call (the reader used to stop after one "eof", leaving the next waitKey
-# blocked forever); hasKey / pollKey report no key, so a drain loop still ends.
+# later call (never just once, which would leave the next waitKey blocked
+# forever); hasKey / pollKey report no key, so a drain loop still ends.
 func testWaitKeyKeepsReturningEof() {
     def keys as channel of Key init channel.make(4);
     def feeder as task of null init spawn {

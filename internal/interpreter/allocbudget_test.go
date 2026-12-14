@@ -361,8 +361,8 @@ func TestAllocBudgetChargesDeepCopiesInFull(t *testing.T) {
 	}
 }
 
-// The review's reproduction: 20 copies of a ~48 MB list of structs under a
-// 100 MB budget raise "limit" (before the fix: 5.7 MB charged, no raise).
+// 20 copies of a ~48 MB list of structs under a 100 MB budget raise "limit":
+// each deep copy is charged in full.
 func TestAllocBudgetDeepCopiesTrip(t *testing.T) {
 	out := runBudget(t, `
 		use io;

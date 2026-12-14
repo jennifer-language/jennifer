@@ -19,7 +19,7 @@
  * CONCURRENCY: the serve loop handles requests **concurrently** - it accepts a
  * request, hands it to its own `spawn`ed worker, and immediately accepts the
  * next, so a handler that blocks (a `sql` query, an outbound `http` call, a slow
- * filesystem read) no longer stalls every other request. In-flight concurrency
+ * filesystem read) does not stall every other request. In-flight concurrency
  * is bounded by the `httpd` engine's accept rate. Dispatch calls each handler
  * func value, which runs in its home (entry-program) context. The workers are
  * tasks started in this module, so a handler reads the entry program's live
@@ -1076,7 +1076,7 @@ func matchRoute(app as App, method as string, path as string) {
     }
     # HTTP requires HEAD to be served wherever GET is: fall back to the GET
     # routes for a HEAD request. net/http suppresses the response body for a HEAD
-    # request automatically, so the handler needs no special-casing (OM-019).
+    # request automatically, so the handler needs no special-casing.
     if ($method == "HEAD") {
         return matchFor($app, "GET", $segs);
     }
@@ -1409,7 +1409,7 @@ export func csrfCheck(ctx as Context, secret as string) as bool {
     if ($submitted == "") {
         # Only fall back to the form field for an actual urlencoded body: a
         # multipart or JSON body is not a form to parse, and trying makes every
-        # such request fail the check for the wrong reason (OM-013).
+        # such request fail the check for the wrong reason.
         def ct as string init strings.lower(header($ctx, "Content-Type"));
         if (strings.startsWith($ct, "application/x-www-form-urlencoded")) {
             $submitted = formValue($ctx, "csrf");

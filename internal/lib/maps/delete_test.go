@@ -20,9 +20,9 @@ func bigMap(n int) runtime.Value {
 	return m
 }
 
-// TestDeleteSingleCopy: delete copies the entries once. Before the fix it
-// deep-copied the map, built a hash index (one allocation per key), then
-// reallocated the entry slice: ~20,000 allocations for 20,000 entries.
+// TestDeleteSingleCopy: delete copies the entries once, with no deep copy of
+// the map, no hash index (one allocation per key) and no second reallocation
+// of the entry slice (together ~20,000 allocations for 20,000 entries).
 func TestDeleteSingleCopy(t *testing.T) {
 	m := bigMap(20000)
 	key := runtime.StringVal("k100")

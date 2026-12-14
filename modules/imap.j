@@ -89,7 +89,7 @@ def const TAG as string init "JEN";
 
 # rejectControl throws if s contains a control byte. RFC 3501's QUOTED-CHAR
 # excludes CR and LF, so a value carrying them cannot be sent as a quoted string
-# at all - unchecked it splits the command line and injects IMAP commands (OM-006).
+# at all - unchecked it splits the command line and injects IMAP commands.
 # A single RE2 character-class scan replaces a per-rune loop (one call, no char
 # list), and it runs on every command, so this is on the command hot path.
 func rejectControl(s as string, what as string) {
@@ -760,7 +760,7 @@ func commandRaw(session as Session, line as string) {
     # Reject a control character in the whole command line at this single choke
     # point (every command passes through here), so a caller-supplied argument
     # interpolated raw - a folder name, a FETCH field list, a STORE flag list -
-    # cannot inject a CR/LF and smuggle a second command (OM-006). Quoted args are
+    # cannot inject a CR/LF and smuggle a second command. Quoted args are
     # additionally control-checked before quoting; this is the backstop.
     rejectControl($line, "command");
     writeAll($session.conn, encoding.encode("utf-8", TAG + " " + $line + "\r\n"), TIMEOUT_MS);
@@ -1257,7 +1257,7 @@ export func status(session as Session, folder as string) as Status {
 /**
  * A message-search filter. Every field is optional; a zero-value `Criteria`
  * (from `imap.criteria()`) matches all messages, so `search($s, imap.criteria())`
- * is the old `SEARCH ALL`. Fields split into two groups by where they run:
+ * is IMAP's `SEARCH ALL`. Fields split into two groups by where they run:
  *
  * Server-side (mapped straight to one IMAP `SEARCH`, one round-trip, no bodies
  * downloaded; all conditions are ANDed): `subject` / `from` / `to` / `text` are

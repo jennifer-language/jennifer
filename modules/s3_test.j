@@ -223,7 +223,7 @@ func testMethodMustBeUppercaseToken() {
 }
 
 # A reply body that is not UTF-8 is bad data from the server: an S3Error of kind
-# "s3" (it was "http"), carrying the status.
+# "s3" (not "http"), carrying the status.
 func testTextResponseNotUtf8IsS3Error() {
     def body as bytes;
     $body[] = 0xff;

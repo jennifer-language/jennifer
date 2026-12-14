@@ -12,10 +12,10 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-// TestIndexNoWrap: an index past 2^32 is an error on every build. Before the
-// fix a 32-bit build (GOARCH=386, jennifer-tiny) narrowed it with int() and
-// wrapped to a valid index: indexOf(..., 2^32+1) returned 3 and
-// substring("hello", 1, 2^32+3) returned "el".
+// TestIndexNoWrap: an index past 2^32 is an error on every build. Narrowed
+// with int() on a 32-bit build (GOARCH=386, jennifer-tiny) it would wrap to a
+// valid index: indexOf(..., 2^32+1) would return 3 and
+// substring("hello", 1, 2^32+3) "el".
 func TestIndexNoWrap(t *testing.T) {
 	in := newLib(t)
 	cases := []struct {
@@ -86,8 +86,8 @@ func TestIndexOfMidRuneHitKeepsCursor(t *testing.T) {
 }
 
 // TestSplitCharsJoinCaps: split and chars refuse more than
-// limits.MaxSplitParts parts (MaxRangeElements before 0.27.0), join a result
-// over the string limit. Before the fix all three built the result.
+// limits.MaxSplitParts parts, join a result over the string limit, before
+// building the result.
 func TestSplitCharsJoinCaps(t *testing.T) {
 	in := newLib(t)
 	commas := strings.Repeat(",", limits.MaxSplitParts)

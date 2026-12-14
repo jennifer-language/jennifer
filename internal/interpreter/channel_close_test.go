@@ -12,8 +12,8 @@ import (
 
 // A send racing a close either fails with ErrChannelClosed or delivers its
 // value: a receiver draining the closed channel gets every value a send
-// reported delivered. Before, a buffered send could land after a receiver had
-// already found the closed channel drained, and the value was lost.
+// reported delivered. A buffered send must not land after a receiver has
+// already found the closed channel drained, which would lose the value.
 func TestSendRacingCloseNeverLosesAValue(t *testing.T) {
 	for round := 0; round < 6000; round++ {
 		c := runtime.NewChannelState(4)

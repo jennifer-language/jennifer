@@ -13,7 +13,7 @@ import (
 )
 
 // M29.45: time.sleep(0) returns at once and a negative Duration throws
-// "runtime" (it used to return at once like Go's time.Sleep).
+// "runtime" (rather than returning at once like Go's time.Sleep).
 func TestSleepBounds(t *testing.T) {
 	dur := makeDuration
 	ctx := runtime.BuiltinCtx{}

@@ -225,7 +225,7 @@ export func parseAddress(s as string) as Address {
  * returned unchanged. Without this, `::ffff:127.0.0.1` stays a version-6
  * `Address` and silently misses a version-4 network in a `contains` allow-list
  * / deny-list check - a bypass of exactly the kind the leading-zero and
- * embedded-IPv4 guards already close (OM-010). `parseAddress` applies it, so a
+ * embedded-IPv4 guards already close. `parseAddress` applies it, so a
  * v4-mapped literal parses straight to a v4 `Address`. The deprecated
  * IPv4-compatible form (`::a.b.c.d`) is intentionally left alone: it is
  * ambiguous with low addresses like `::1` and unmapping it would be wrong.

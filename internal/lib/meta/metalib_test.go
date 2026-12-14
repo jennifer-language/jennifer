@@ -81,8 +81,7 @@ try {
 }
 
 // TestBareVersionNoLongerAvailable confirms bare JENNIFER_VERSION at
-// use site is now an error since the constant moved to meta and was
-// then renamed to meta.VERSION.
+// a use site is an error: the constant is meta.VERSION.
 func TestBareVersionNoLongerAvailable(t *testing.T) {
 	in := interpreter.New()
 	iolib.Install(in)

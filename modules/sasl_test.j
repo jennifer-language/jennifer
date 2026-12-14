@@ -170,8 +170,8 @@ func testScramStartRejectsUnknownAlgo() {
 }
 
 # A server token that is not base64, or not UTF-8 once decoded, is kind
-# "sasl" like every other malformed server message (it was "encoding", which
-# the mail clients passed on as is) (MA-4).
+# "sasl" like every other malformed server message (not "encoding", which the
+# mail clients would pass on as is).
 func firstNotBase64() {
     scramClientFinal(scramStartNonce("sha256", "u", "abc"), "!!!", "p");
 }

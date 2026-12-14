@@ -384,8 +384,8 @@ func patchedFixture(name as string, off as int, v as int) {
     return $b;
 }
 
-# unitsPerEm 0 used to parse and then divide by zero in every scaled metric (a
-# pdf font's widths); the spec range is 16..16384.
+# unitsPerEm 0 would divide by zero in every scaled metric (a pdf font's
+# widths); the spec range is 16..16384.
 func parseUpemZero() {
     parse(patchedFixture("head", 18, 0));
 }
@@ -398,7 +398,8 @@ func testRejectsUnitsPerEmOutOfRange() {
     testing.assertEqual(unitsPerEm(parse(patchedFixture("head", 18, 16))), 16);
 }
 
-# numHMetrics 0 used to parse and read every advance from the table before hmtx.
+# numHMetrics 0 is refused: every advance would be read from the table before
+# hmtx.
 func parseNoHMetrics() {
     parse(patchedFixture("hhea", 34, 0));
 }
@@ -414,8 +415,8 @@ func testRejectsNumHMetricsOutOfRange() {
     testing.assertEqual(advanceGid($f, 3), advanceGid($f, 1));
 }
 
-# A cmap glyph id past numGlyphs used to be returned as is, and its outline and
-# advance read from unrelated bytes. With numGlyphs 3 the fixture's 'C' (gid 3)
+# A cmap glyph id past numGlyphs is not returned: its outline and advance would
+# be read from unrelated bytes. With numGlyphs 3 the fixture's 'C' (gid 3)
 # is out of range, while 'A' and 'B' still map.
 func shortFixture() {
     def b as bytes init patchedFixture("maxp", 4, 3);
@@ -464,8 +465,8 @@ func rewrapValue() {
 func rewrapLimit() {
     malformed(Error{kind: "limit", message: "l"}, "font.x");
 }
-# A cancelled task used to surface as kind "font" ("malformed font: task
-# cancelled"); every generic kind now passes through the readers' catches.
+# A cancelled task surfaces as kind "cancelled", not "font": every generic kind
+# passes through the readers' catches.
 func testRewrapPassesGenericKinds() {
     testing.assertThrows("rewrapRuntime", "font");
     testing.assertThrows("rewrapCancelled", "cancelled");
@@ -543,8 +544,8 @@ func testCompositePointBudgetThrows() {
     testing.assertThrowsArgs("glyphOf", [FIXTURE_POINT_BOMB, 66], "limit");
 }
 
-# flex1 sums only d1..d5 to choose its end direction; d6 was added in and
-# turned this vertical flex horizontal (ending at 10 0).
+# flex1 sums only d1..d5 to choose its end direction; adding d6 in would turn
+# this vertical flex horizontal (ending at 10 0).
 func testFlexOneEndDirection() {
     testing.assertEqual(
         glyphPath(fontOf(FIXTURE_FLEX1), 66),

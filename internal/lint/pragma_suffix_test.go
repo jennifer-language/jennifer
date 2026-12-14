@@ -11,7 +11,7 @@ import (
 )
 
 // TestRequirementHeaderSuffix: L303 reports a version pragma whose floor or
-// bound carries a pre-release or build suffix (it was read as the bare core).
+// bound carries a pre-release or build suffix (not read as the bare core).
 func TestRequirementHeaderSuffix(t *testing.T) {
 	for _, v := range []string{">=0.25.0+junk", ">=0.25.0-rc1", ">=0.25.0 <0.26.0-dev"} {
 		src := "# pragma-jennifer-version: " + v + "\nuse io;\n"

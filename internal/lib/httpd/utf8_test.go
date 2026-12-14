@@ -17,7 +17,6 @@ import (
 // bytes that are not valid UTF-8 (a decoded %FF, raw obs-text), naming the
 // function and the byte offset. The engine answers such requests 400 before
 // accept, so this second line is driven with a request built directly.
-// Before the fix they returned the bytes as a string.
 func TestRequestTextInvalidUTF8(t *testing.T) {
 	ResetForTest()
 	r := &http.Request{

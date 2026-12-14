@@ -91,8 +91,8 @@ func TestReplaceOutputCap(t *testing.T) {
 }
 
 // TestFindAllMatchBudget: a group-less match costs 20 cells, so findAll
-// returns at most MaxRangeElements / 20 matches. Before the fix it counted 8
-// cells and built 2.5 times as many (1.9 GB live at the default cap).
+// returns at most MaxRangeElements / 20 matches. Counting 8 cells would build
+// 2.5 times as many (1.9 GB live at the default cap).
 func TestFindAllMatchBudget(t *testing.T) {
 	resetCacheForTest()
 	budget := int(limits.MaxRangeElements / 20)
@@ -107,7 +107,7 @@ func TestFindAllMatchBudget(t *testing.T) {
 }
 
 // TestCacheInstBudget: the pattern cache evicts by compiled size as well as by
-// entry count. Before the fix 128 patterns near maxProgramSize all stayed
+// entry count. By count alone, 128 patterns near maxProgramSize all stay
 // cached (421 MB measured).
 func TestCacheInstBudget(t *testing.T) {
 	resetCacheForTest()

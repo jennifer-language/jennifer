@@ -6,8 +6,8 @@ package main
 import "strings"
 
 // replHistory is a tiny in-memory ring of past REPL submissions. The line
-// editor walks it with Up/Down. Persistence to disk is a future feature -
-// for now the history lives only for the duration of the session.
+// editor walks it with Up/Down. The history is not persisted to disk: it
+// lives only for the duration of the session.
 //
 // Each entry is one input line: a multi-line block accumulated through the
 // continuation prompt is stored line by line, since the single-line editor

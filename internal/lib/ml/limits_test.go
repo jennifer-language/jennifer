@@ -31,7 +31,7 @@ func intList(n int, f func(i int) int64) runtime.Value {
 }
 
 // refuses runs f and fails unless it errors with want, quickly, without
-// allocating the oversized result (the pre-fix code allocated it).
+// allocating the oversized result.
 func refuses(t *testing.T, want string, maxAlloc uint64, f func() error) {
 	t.Helper()
 	var a, b goruntime.MemStats
@@ -86,7 +86,7 @@ func TestPCACancel(t *testing.T) {
 
 // TestConfusionMatrixLabelCap: just past sqrt(limits.MaxMatrixElements)
 // distinct labels need a matrix past the cap; refused before allocating (40000
-// labels were 12.8 GB, a fatal OOM, before the cap).
+// labels uncapped are 12.8 GB, a fatal OOM).
 func TestConfusionMatrixLabelCap(t *testing.T) {
 	n := int(math.Sqrt(float64(limits.MaxMatrixElements))) + 76
 	y := intList(n, func(i int) int64 { return int64(i) })

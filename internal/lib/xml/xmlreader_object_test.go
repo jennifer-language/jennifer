@@ -45,7 +45,7 @@ func TestReaderNoOpenCap(t *testing.T) {
 	}
 }
 
-// The reader is an opaque object: a struct shaped like the old {id} handle
+// The reader is an opaque object: a struct shaped like an {id} handle
 // is not a reader, so no program can reach another reader's state.
 func TestReaderNotForgeable(t *testing.T) {
 	reader := readerBuiltin(t, "reader")

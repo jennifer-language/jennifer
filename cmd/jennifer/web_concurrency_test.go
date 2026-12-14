@@ -13,11 +13,11 @@ import (
 	"jennifer-lang.dev/jennifer/internal/testslow"
 )
 
-// TestWebConcurrentRequestsDoNotHeadOfLineBlock is the regression gate for
+// TestWebConcurrentRequestsDoNotHeadOfLineBlock is the gate for
 // spawn-per-request serving: a slow handler must not stall the requests behind
 // it. A background request occupies a worker in a handler that blocks until
 // the fast request has been answered; the fast request is sent once the slow
-// handler has signalled that it runs. Serial handling (the old behaviour)
+// handler has signalled that it runs. Serial handling
 // queues the fast request behind a handler that never finishes, so it fails
 // with its timeout; concurrent handling answers it.
 //

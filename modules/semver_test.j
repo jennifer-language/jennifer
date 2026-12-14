@@ -160,7 +160,7 @@ func testRsort() {
     testing.assertEqual(toString($out[2]), "1.0.0");
 }
 
-# --- ranges: single constraints (from the old constraint module) ----
+# --- ranges: single constraints ----
 
 func testWildcardMatchesAnyRelease() {
     testing.assertTrue(satisfies("1.0.0", "*"));
@@ -516,7 +516,7 @@ func testHugePrereleaseNumbersCompare() {
 }
 
 # Caret / tilde bounds at the largest valid part reach the infinity sentinel
-# instead of overflowing, and versions above the old 1e12 sentinel still order.
+# instead of overflowing, and versions above 1e12 still order.
 func testRangesAtTheLargestPart() {
     testing.assertTrue(satisfies("9223372036854775806.0.0", "^9223372036854775806.0.0"));
     testing.assertTrue(satisfies("1.9223372036854775806.5", "~1.9223372036854775806.0"));

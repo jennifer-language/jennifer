@@ -37,7 +37,7 @@ func stdinCtx(r io.Reader) runtime.BuiltinCtx {
 }
 
 // TestReadLineCap: a line past maxLineBytes on stdin is a catchable error.
-// The input is one byte over the cap, so the pre-fix code returned it.
+// The input is one byte over the cap.
 func TestReadLineCap(t *testing.T) {
 	resetInputForTest()
 	in := interpreter.New()

@@ -236,8 +236,9 @@ func testHashCountCapped() {
     testing.assertEqual(new(64, 255).hashes, 255);
 }
 
-# optimal caps k at 255, the most new accepts: optimal(1, 1e-100) used to ask
-# new for 332 hashes and throw for parameters inside optimal's documented range.
+# optimal caps k at 255, the most new accepts: optimal(1, 1e-100) would
+# otherwise ask new for 332 hashes and throw for parameters inside optimal's
+# documented range.
 func testOptimalCapsHashes() {
     def f as Filter init optimal(1, 1e-100);
     testing.assertEqual($f.hashes, MAX_HASHES);
@@ -247,7 +248,7 @@ func testOptimalCapsHashes() {
 }
 
 # A well-formed blob whose size is one bit past MAX_SIZE (2^29 bits, 64 MiB of
-# bits) is refused as new refuses that size; it used to deserialize. The 64 MiB
+# bits) is refused as new refuses that size. The 64 MiB
 # payload is joined from 16 MiB pieces: jennifer-tiny caps one binary.make at
 # 32 MiB.
 func deserializeOversized() {

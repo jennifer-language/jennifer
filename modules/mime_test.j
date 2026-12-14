@@ -458,7 +458,7 @@ func nested(n as int) {
 func parseTooDeep() {
     parse(nested(MAX_MIME_DEPTH + 1));
 }
-# LIMIT: nesting past MAX_MIME_DEPTH throws kind "limit"; it used to keep the
+# LIMIT: nesting past MAX_MIME_DEPTH throws kind "limit" rather than keep the
 # level at the cap as an opaque leaf, silently hiding every part below it. On
 # jennifer-tiny the interpreter's caps (64 value levels, two per Part; a call
 # depth of 400) stop the parse before the module's cap, so there the deepest
@@ -493,7 +493,7 @@ func parseMultipartNoBoundary() {
 }
 # STRICT: a multipart body that never reaches its close delimiter (truncated, or
 # nested without ever closing) or a multipart type without a boundary cannot be
-# read correctly: kind "mime". The truncated last part used to be kept as if it
+# read correctly: kind "mime". The truncated last part is never kept as if it
 # were complete.
 func testUnterminatedMultipartRejected() {
     testing.assertThrows("parseTruncatedMultipart", "mime");
@@ -537,8 +537,8 @@ func parseBadFieldName() {
     parse("Bad Name: x\r\n\r\nbody");
 }
 # STRICT: a header line without a colon, or with a field name holding a space,
-# is not a header field: kind "mime" (it used to become a header named after the
-# whole line).
+# is not a header field: kind "mime" (not a header named after the whole
+# line).
 func testHeaderLineWithoutColonRejected() {
     testing.assertThrows("parseNoColon", "mime");
     testing.assertThrows("parseBadFieldName", "mime");
@@ -550,8 +550,8 @@ func parseBadBase64() {
 func parseBadQuotedPrintable() {
     parse("Content-Type: text/plain\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\na=ZZb");
 }
-# STRICT: a body that is not valid for its transfer encoding throws kind "mime";
-# it used to fall back to the undecoded text as if it were the content. Base64
+# STRICT: a body that is not valid for its transfer encoding throws kind "mime"
+# rather than fall back to the undecoded text as if it were the content. Base64
 # split by spaces / tabs / line breaks and QP soft line breaks still decode.
 func testBadTransferEncodingRejected() {
     testing.assertThrows("parseBadBase64", "mime");
@@ -625,8 +625,8 @@ func testHeaderInjectionStripped() {
 }
 
 # An ASCII body with a line over RFC 5322's 998 characters goes out
-# quoted-printable, whose soft breaks keep every encoded line short; it was sent
-# 7bit and unwrapped (MA-11). A body of short lines stays 7bit.
+# quoted-printable, whose soft breaks keep every encoded line short, not 7bit
+# and unwrapped. A body of short lines stays 7bit.
 func testLongLineIsQuotedPrintable() {
     def long as string init strings.replicate("a", 5000);
     def p as Part init text("text/plain", "short\n" + $long + "\nend");
@@ -644,8 +644,8 @@ func testLongLineIsQuotedPrintable() {
 }
 
 # A child whose encoded form has a line starting with the boundary delimiter is
-# refused: untrusted 7bit text could end its part and inject an attachment
-# (MA-1). Quoted-printable keeps `-`, so it is checked too; base64 cannot hold
+# refused: untrusted 7bit text could end its part and inject an attachment.
+# Quoted-printable keeps `-`, so it is checked too; base64 cannot hold
 # `-`, and a nested boundary that has the outer one as a prefix is refused.
 func injectedBoundary7bit() {
     def body as string init "hello\n--b1\nContent-Type: text/html\n" +
@@ -684,7 +684,7 @@ func testBoundaryInChildRefused() {
 
 # address escapes `\` before `"` in a quoted display name: a trailing `\`
 # escaped the closing quote, so `x\" <evil@attacker.example>, "y` added a
-# recipient. A CR, LF or NUL in the name is refused, not stripped (MA-2).
+# recipient. A CR, LF or NUL in the name is refused, not stripped.
 func addressCrLf() {
     address("Bob\r\nBcc: x", "b@x");
 }

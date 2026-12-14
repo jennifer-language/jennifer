@@ -14,7 +14,7 @@ import (
 // TestLintSuppressionInIncludedFile checks that a `# lint-disable` directive in
 // an included file suppresses findings anchored to that file. The preprocessor
 // strips comments, so the directive is only reachable by re-lexing the included
-// file - the regression the fix restores.
+// file.
 func TestLintSuppressionInIncludedFile(t *testing.T) {
 	dir := t.TempDir()
 	writeFile := func(name, content string) string {

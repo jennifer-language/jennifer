@@ -191,7 +191,7 @@ func testPrefixOutOfRangeThrows() {
     testing.assertTrue($threw);
 }
 
-# --- OM-010: IPv4-mapped IPv6 is folded to a v4 address ----------------------
+# --- IPv4-mapped IPv6 is folded to a v4 address ----------------------
 
 func testUnmapV4Mapped() {
     # ::ffff:a.b.c.d parses straight to a v4 Address, so a v4 allow-list matches.
@@ -209,7 +209,7 @@ func testUnmapV4Mapped() {
     testing.assertEqual(parseAddress("::1.2.3.4").version, 6);
 }
 
-# --- IPv4-mapped CIDR (regression) ------------------------------------------
+# --- IPv4-mapped CIDR -------------------------------------------------------
 
 # A v4-mapped IPv6 block with prefix >= 96 is accepted (prefix taken from the
 # literal, max 128) and folded to its v4 equivalent, translating the prefix by
@@ -556,10 +556,8 @@ func testScopeSpecialPurposeBlocks() {
 }
 
 # PERFORMANCE: aggregate() must be ~O(n log n), not super-quadratic. A contiguous
-# run of 2048 /32s covers exactly 10.0.0.0/21 and collapses to that one block;
-# this was ~18 s for 2000 entries under the old per-round re-sort + re-cover
-# (sortNets rebuilt per insert, dropCovered O(n^2), aggregateSame re-normalised
-# every round) and is prompt now.
+# run of 2048 /32s covers exactly 10.0.0.0/21 and collapses to that one block,
+# promptly (a per-round re-sort + re-cover takes ~18 s for 2000 entries).
 func testAggregateLargeFast() {
     def parts as list of Network init [];
     def i as int init 0;

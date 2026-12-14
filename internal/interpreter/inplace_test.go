@@ -229,9 +229,9 @@ run();`
 }
 
 // M30.2: a built list stored into a literal and appended on its last use, and
-// a fresh struct literal appended, are stored without a copy. Before, each
-// round copied the 2,000-point list twice (literal element, then append) and
-// every appended point once: 293 MiB in all.
+// a fresh struct literal appended, are stored without a copy. Copying, each
+// round would copy the 2,000-point list twice (literal element, then append)
+// and every appended point once: 293 MiB in all.
 func TestLastUseMoveDoesNotCopy(t *testing.T) {
 	const src = `
 def struct Pt { x as float, y as float };
@@ -263,7 +263,7 @@ run();`
 
 // M30.2: a cursor stepped as `$c = step($c)`, where step returns a new struct
 // carrying the old one's table, hands the table on without a copy (the call
-// takes $c by move, so the frame owns it). Before, each step copied the
+// takes $c by move, so the frame owns it). Copying, each step would copy the
 // 5,000-string table, 2,000 times.
 func TestReturnFieldMoveDoesNotCopy(t *testing.T) {
 	const src = `

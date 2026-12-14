@@ -66,7 +66,7 @@ func TestInputErrorsNameFunction(t *testing.T) {
 }
 
 // TestReadBytesCountCap: n over maxReadBytes is an error before any read, like
-// fs.readBytes($f, n); the pre-fix code read the stream up to n.
+// fs.readBytes($f, n), not a read of the stream up to n.
 func TestReadBytesCountCap(t *testing.T) {
 	in := interpreter.New()
 	Install(in)

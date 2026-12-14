@@ -21,8 +21,9 @@ import (
 
 // A program started with SIGINT ignored (a `&` job in a script, nohup) keeps
 // it ignored, and SIGTERM still ends it afterwards. The terminal-restore
-// handler used to stop listening after the first SIGINT: its re-raise was
-// ignored again, and every later SIGTERM went to a channel nobody read.
+// handler keeps listening after the first SIGINT: its re-raise is ignored
+// again, and a handler that stopped would send every later SIGTERM to a
+// channel nobody reads.
 
 const sleepForever = "use io;\nuse time;\nio.printf(\"ready\\n\");\n" +
 	"while (true) {\n    time.sleep(time.fromMilliseconds(50));\n}\n"
@@ -82,7 +83,7 @@ func interruptThenTerm(t *testing.T, cmd *exec.Cmd, done <-chan error) {
 		t.Fatal(err)
 	}
 	// A window for a SIGINT that ends the process: a slow machine can only
-	// hide the bug here, never fail a correct run. The exit status below also
+	// hide a fault here, never fail a correct run. The exit status below also
 	// catches a process that a SIGINT ended late.
 	select {
 	case err := <-done:

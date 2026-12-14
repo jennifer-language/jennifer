@@ -49,8 +49,8 @@ func replInterpWithModules(dir string) *interpreter.Interpreter {
 
 // TestEvalInteractiveModuleImport is the REPL counterpart of the batch module
 // tests: an `import "./dep.j";` typed at the prompt binds the module's stem
-// namespace so a later `dep.member` / `dep.Struct` resolves - the fix for the
-// REPL previously accepting the import yet reporting "unknown namespace".
+// namespace so a later `dep.member` / `dep.Struct` resolves rather than
+// reporting "unknown namespace".
 func TestEvalInteractiveModuleImport(t *testing.T) {
 	dir := t.TempDir()
 	dep := `export def struct Box { n as int };

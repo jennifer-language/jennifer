@@ -268,8 +268,8 @@ func TestInstallRegistersEveryConvertBuiltin(t *testing.T) {
 }
 
 // TestToFloatDecimalOnly: toFloat accepts the decimal form only, like toInt.
-// Before the fix strconv.ParseFloat's Go literal forms got through:
-// "1_000" was 1000.0 and "0x1p4" 16.0.
+// strconv.ParseFloat's Go literal forms are refused: "1_000" is not 1000.0,
+// nor "0x1p4" 16.0.
 func TestToFloatDecimalOnly(t *testing.T) {
 	ok := map[string]float64{
 		"1": 1, "-2.5": -2.5, "+3": 3, "1.": 1, ".5": 0.5, "1e3": 1000, "1E-2": 0.01,
@@ -291,8 +291,8 @@ func TestToFloatDecimalOnly(t *testing.T) {
 	}
 }
 
-// TestToCodepointInvalidUTF8: a lone invalid byte is an error. Before the fix
-// toCodepoint("\xff") returned 65533 (U+FFFD), a character the input lacks.
+// TestToCodepointInvalidUTF8: a lone invalid byte is an error, not 65533
+// (U+FFFD), a character the input lacks.
 func TestToCodepointInvalidUTF8(t *testing.T) {
 	for _, s := range []string{"\xff", "\x80", "\xc3"} {
 		if v, err := toCodepointFn(runtime.BuiltinCtx{}, []runtime.Value{runtime.StringVal(s)}); err == nil {

@@ -8,8 +8,8 @@ import (
 	"testing"
 )
 
-// TestVersionRangeSuffixRefused: `>=0.25.0+junk` was accepted as `>=0.25.0`.
-// A suffix on either bound is an error that says so.
+// TestVersionRangeSuffixRefused: a suffix on either bound is an error that
+// says so; `>=0.25.0+junk` is not read as `>=0.25.0`.
 func TestVersionRangeSuffixRefused(t *testing.T) {
 	for _, in := range []string{
 		">=0.25.0+junk", ">=0.25.0-rc1", ">=0.25.0-dev+183.aa1f0122",

@@ -13,7 +13,7 @@ import (
 // must compute with the general evaluator's semantics (floored `//` / `%`,
 // short-circuit, int/float and int/string comparison), and every error it hands
 // back to the general path, which must raise it with the same message at the
-// same position as before the fast path existed.
+// same position as the general evaluator alone.
 func TestIntFastPathMatchesGeneralEvaluator(t *testing.T) {
 	cases := []struct {
 		name, src, out string

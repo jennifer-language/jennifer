@@ -37,7 +37,7 @@ func testQueryStringMulti() {
     testing.assertEqual(queryString({"a": "1", "b": "2"}), "?a=1&b=2");
 }
 
-# Percent-encoding now lives in the `url` module (tested in url_test.j); rest's
+# Percent-encoding lives in the `url` module (tested in url_test.j); rest's
 # query building is covered by the testQueryString* cases below.
 
 func testBearer() {

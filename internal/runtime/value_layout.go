@@ -26,8 +26,7 @@ import (
 //
 // Every read goes through a method here that checks the tag before it
 // reinterprets the untyped words, and returns the zero value of the field
-// otherwise, which is what the old one-field-per-payload struct returned for a
-// field the value's kind did not use.
+// otherwise, for a field the value's kind does not use.
 
 // Slice payload tags (low nibble of Value.tag).
 const (

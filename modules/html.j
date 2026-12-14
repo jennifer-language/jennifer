@@ -190,7 +190,7 @@ func escapeAttr(s as string) {
 # then letters, digits, or '-'. This is the `^[A-Za-z][A-Za-z0-9-]*$` shape.
 # A name outside it (a space, '>', '=', '/', a quote) is how a data-driven tag
 # or attribute forges markup - `attr("x onclick=alert(1)", "y")` would emit a
-# live event handler - so both constructors reject it (OM-011).
+# live event handler - so both constructors reject it.
 func validName(s as string) {
     return regex.matches('^[A-Za-z][A-Za-z0-9-]*$', $s);
 }
@@ -292,7 +292,7 @@ export func safeUrl(url as string) as string {
     # before any '/', '?', or '#' (else there is no scheme and the reference is
     # relative, hence safe). Index the char list directly (O(1) per char) and
     # collect the scheme into a list joined once, so a long or delimiter-less URL
-    # is O(n) - the old substring-per-char recount plus `+=` concat was O(n^2).
+    # is O(n), where a substring-per-char recount plus `+=` concat is O(n^2).
     # No allowed scheme is more than a few characters, so the run is also capped:
     # a longer prefix cannot match and is not accumulated (the scan still walks to
     # the delimiter to decide hasScheme correctly).
@@ -1076,7 +1076,7 @@ export func parse(src as string) as Node {
     # O(1) - and each open element records where its children begin (`baseStack`).
     # On close, that element's children are lifted out of `output` as one window
     # and folded into a single node, so every node is copied into its parent
-    # exactly once (O(total nodes), vs the old O(siblings^2)). `outLen` is a
+    # exactly once (O(total nodes), not O(siblings^2)). `outLen` is a
     # logical top: nothing is ever physically truncated (a `lists.slice` would copy
     # the kept prefix and its subtrees), so push / pop / close stay O(1) amortised.
     # The ancestor stacks (tag / attrs / base) are indexed by `sp` and never

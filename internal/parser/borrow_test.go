@@ -184,7 +184,7 @@ type unknownStmt struct{ pos }
 
 func (*unknownStmt) stmtNode() {}
 
-// F1: the write-scan fails closed. An unrecognised statement node, or an lvalue
+// The write-scan fails closed. An unrecognised statement node, or an lvalue
 // whose root is not a plain variable, must force every parameter non-borrowable
 // rather than being treated as "no write" - otherwise a future write-capable
 // grammar node could leave a mutated parameter borrowable (a value-semantics

@@ -10,7 +10,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 )
 
-// These cover maps.has (previously 0%) and the error branches of the other
+// These cover maps.has and the error branches of the other
 // builtins (wrong arity, non-map argument) that the happy-path tests skip.
 
 func strIntMap(pairs ...[2]interface{}) runtime.Value {

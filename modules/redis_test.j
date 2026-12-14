@@ -259,8 +259,8 @@ func testEncodeCommandBytesBinary() {
 }
 
 # PERFORMANCE/DOS: readReply must decode an N-element array reply in O(N), not
-# re-parse the whole accumulated buffer after every socket chunk (the old reader
-# was O(N^2) - tens of seconds for a 20k-element LRANGE / SMEMBERS / KEYS). A fake
+# re-parse the whole accumulated buffer after every socket chunk (O(N^2): tens
+# of seconds for a 20k-element LRANGE / SMEMBERS / KEYS). A fake
 # server sends a large array; the incremental reader decodes it promptly and
 # correctly, including the overshoot-carrying path.
 func testReadOneValueLargeArrayFast() {
@@ -385,9 +385,9 @@ func serveBytes(listener as net.Listener, payload as bytes) {
 }
 
 # A multi-MiB bulk reply is read whole and byte-exact, and the reply after it,
-# sent in the same write, stays in `rest` for the next read. Reading 8 MiB took
-# seconds while each 4 KiB read was appended onto the whole buffer; now the
-# payload's missing bytes are one framed read.
+# sent in the same write, stays in `rest` for the next read. The payload's
+# missing bytes are one framed read (appending each 4 KiB read onto the whole
+# buffer takes seconds for 8 MiB).
 func testReadOneValueLargeBulk() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def size as int init 8 * 1024 * 1024;
@@ -473,8 +473,8 @@ func serveSubscribe(listener as net.Listener, answered as channel of bool) {
 
 # subscribe returns only once the server has confirmed it, and the messages
 # read meanwhile or coalesced with the confirmation reach receiveMessage in
-# order. subscribe used to return as soon as the command was written, so a
-# publish right after it could reach no subscriber.
+# order. Returning as soon as the command was written would let a publish right
+# after it reach no subscriber.
 func testSubscribeWaitsForConfirmation() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def answered as channel of bool init channel.make(1);
@@ -625,7 +625,7 @@ func scripted(listener as net.Listener, timeoutMs as int) as Session {
 }
 
 # A reply that arrives after its command timed out must not answer the next
-# command: get(b) used to return a's value. The timeout closes the session, so
+# command (get(b) must not return a's value). The timeout closes the session, so
 # the next call throws kind "closed".
 func testATimeoutClosesTheSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
@@ -713,8 +713,8 @@ func testAnIdleReceiveTimeoutKeepsTheSession() {
 
 # A reply that breaks RESP2 framing is a RedisError: a bad integer or length,
 # a length below -1 (only -1 is nil), a RESP3 or unknown type byte, a bulk
-# string not ending in CRLF, a header line that is no UTF-8. They used to throw
-# kind "convert" / "encoding", or read as nil or as a string.
+# string not ending in CRLF, a header line that is no UTF-8. None throws kind
+# "convert" / "encoding" or reads as nil or as a string.
 func testMalformedRepliesAreRedisErrors() {
     def bad as list of bytes init [
         b(":4x\r\n"),

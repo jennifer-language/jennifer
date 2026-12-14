@@ -941,7 +941,7 @@ func testRenderPdfDocReturnsUsableDocument() {
     testing.assertEqual(countPdfPages($out), 2);
 }
 func testRenderPdfEqualsDocThenRender() {
-    # renderPdf is exactly pdf.render(doctree.renderPdfDoc(...)); the split changed nothing
+    # renderPdf is exactly pdf.render(doctree.renderPdfDoc(...))
     def tree as doctree.Node init parse("# Title\n\nsome **body** text\n\n- a\n- b\n");
     def viaPdf as bytes init doctree.renderPdf($tree, doctree.pdfDefaults());
     def viaDoc as bytes init pdf.render(doctree.renderPdfDoc($tree, doctree.pdfDefaults()));
@@ -1311,7 +1311,7 @@ func testDefinitionList() {
 # PERFORMANCE/DOS: a run of unmatched `[` / `![` must not make parseInline
 # O(N^2) - toHtml is documented safe for untrusted Markdown. Bracket matches are
 # precomputed in one pass, so a large adversarial run renders promptly (this test
-# would time out under the old per-`[` forward re-scan) and the brackets stay
+# would time out under a per-`[` forward re-scan) and the brackets stay
 # literal text, with no link / image produced.
 func testUnmatchedBracketsLinear() {
     def out as string init toHtml(strings.replicate("[", 4000) + ")");
@@ -1321,13 +1321,13 @@ func testUnmatchedBracketsLinear() {
     testing.assertTrue(not strings.contains($out2, "<img "));
 }
 # A nested bracket pair inside a link label still parses (the precompute balances
-# nested `[...]` exactly as the old counter did).
+# nested `[...]`).
 func testNestedBracketLink() {
     testing.assertEqual(toHtml("[a [b] c](http://x)"), '<p><a href="http://x">a [b] c</a></p>');
 }
 # CORRECTNESS + SECURITY: HTML entity references in text are decoded to their
 # character in one pass over the raw text (then re-escaped by the renderer), so a
-# named / numeric reference is no longer double-escaped - and the decode is safe:
+# named / numeric reference is not double-escaped - and the decode is safe:
 # a numeric reference to a metacharacter becomes the escaped form, never an
 # injected tag, and an escaped ampersand stays literal.
 func testEntityDecoding() {
@@ -1460,7 +1460,7 @@ func longDelimiterRun() {
     toHtml(strings.replicate("*", 8000) + "a" + strings.replicate("*", 8000));
 }
 # Each match on a long run adds an opener node to the same token: kept as an
-# append, not a copy, so this is linear (it was quadratic: ~40 s for 8000). The
+# append, not a copy, so this is linear (a copy is quadratic: ~40 s for 8000). The
 # 4000 levels it pairs then pass the inline nesting cap.
 func testLongDelimiterRunNestsInOrder() {
     testing.assertEqual(
@@ -1546,10 +1546,8 @@ func testManyOpenersStayLinear() {
 
 # --- PDF fonts ---
 
-# The standard-14 path is byte-identical to the renderer before embedded faces
-# and the batched calls into pdf: the digest was taken from that version, and
-# retaken when links (M31.23) added the link annotations and the named
-# destinations; every content stream stayed as it was.
+# The standard-14 path's output is pinned by a digest, which covers the link
+# annotations and named destinations (M31.23).
 func testPdfStandard14Golden() {
     def md as string init "# Titel über → Greek α\n\nA **bold** and *italic* run with " +
         "`code`, a [link](https://x.y) and → arrows, ñ and 日本 text that wraps " +
@@ -1790,8 +1788,8 @@ func parseMillis(src as string) {
 }
 
 # Links carrying attribute lists parse in linear time: the align check counts
-# the newlines before a link only when it refuses one. Before, every `{...}`
-# rescanned the paragraph so far (4000 links: about 8x the plain-link time).
+# the newlines before a link only when it refuses one. Rescanning the paragraph
+# so far at every `{...}` costs about 8x the plain-link time for 4000 links.
 # Timing is noisy on a loaded machine: up to three attempts, one within the
 # bound passes; a rescan per link fails all three.
 func testLinkAttrsLinearTime() {

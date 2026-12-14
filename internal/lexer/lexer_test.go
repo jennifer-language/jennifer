@@ -741,7 +741,7 @@ func TestTokenizeLogicalKeywords(t *testing.T) {
 
 func TestTokenizeDefAndFuncKeywords(t *testing.T) {
 	// `def` introduces a variable/constant; `func` introduces a method.
-	// `define` is no longer a keyword - it lexes as a plain identifier.
+	// `define` is not a keyword - it lexes as a plain identifier.
 	defToks, _ := Tokenize("def")
 	funcToks, _ := Tokenize("func")
 	defineToks, _ := Tokenize("define")
@@ -809,7 +809,7 @@ func TestTokenizeMatchKeywords(t *testing.T) {
 }
 
 // TestTokenBudgetAtCap: the real budget, limits.MaxTokens (1<<20 on the
-// default binary since 0.27.0, 1<<22 before), counts the EOF token: a file of
+// default binary), counts the EOF token: a file of
 // MaxTokens-1 ';' lexes, one more ';' is the lex error.
 func TestTokenBudgetAtCap(t *testing.T) {
 	toks, err := Tokenize(strings.Repeat(";", limits.MaxTokens-1))

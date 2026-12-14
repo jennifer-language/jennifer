@@ -24,7 +24,7 @@ func runProgram(t *testing.T, files map[string]string) {
 	}
 }
 
-// TOML: path keys holding the old separator byte stay apart; a lone CR after a
+// TOML: path keys holding a NUL byte stay apart; a lone CR after a
 // line-ending backslash is refused; a leap second is a valid date-time only at
 // 23:59 UTC, with an offset.
 func TestTomlKeysCRAndLeapSecond(t *testing.T) {
@@ -221,8 +221,8 @@ testing.assertThrows("twice", "crypto");
 `})
 }
 
-// Error messages quote a bounded amount of the input: an XML entity or name of
-// a megabyte, and a decimal of a million digits, used to be quoted whole.
+// Error messages quote a bounded amount of the input, never the whole of an XML
+// entity or name of a megabyte or a decimal of a million digits.
 func TestErrorMessagesBounded(t *testing.T) {
 	runProgram(t, map[string]string{"app.j": `use xml;
 use decimal;

@@ -261,9 +261,9 @@ func testParseError() {
 }
 
 # --- hostile input: a malformed request must never crash the server -----------
-# The request is untrusted; a non-string where a string param is expected used to
-# throw an uncaught json.asString error, killing the transport loop (serveStdio).
-# These pin that such a request now yields a clean reply instead.
+# The request is untrusted; a non-string where a string param is expected must
+# not throw an uncaught json.asString error, which would kill the transport loop
+# (serveStdio). These pin that such a request yields a clean reply instead.
 
 func testToolsCallNonStringNameNoCrash() {
     # a numeric tool name -> a clean "unknown tool" tool error, not a crash

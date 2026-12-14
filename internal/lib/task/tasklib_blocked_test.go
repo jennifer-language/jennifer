@@ -50,8 +50,8 @@ func runBounded(t *testing.T, src string, limit time.Duration) string {
 }
 
 // TestWaitTimeoutZeroOnFinishedTask: waitTimeout($t, 0) on a finished task
-// returns its result every time. Before the fix the done and timer cases were
-// both ready and select picked one at random (about half threw "timeout").
+// returns its result every time, though the done and timer cases are both
+// ready (a plain select picks one at random: about half throw "timeout").
 func TestWaitTimeoutZeroOnFinishedTask(t *testing.T) {
 	out := runBounded(t, `
 		use io;

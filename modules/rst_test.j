@@ -1342,8 +1342,8 @@ func testTablesAndDirectivesRenderToAnsiAndPdf() {
 
 # --- unmatched start-strings ---
 
-# Every unmatched start-string searched to the end of the paragraph again: 12 KB
-# of them took over a minute. A search remembers where earlier ones failed.
+# A search remembers where earlier unmatched start-strings failed: searching to
+# the end of the paragraph again for each takes over a minute for 12 KB of them.
 func testManyUnmatchedStartStringsStayLinear() {
     for (def unit in ["*a ", "**a ", "``a ", "`a ", ":sub:`a ", "_`a "]) {
         def kids as list of doctree.Node init inlineNodes(strings.replicate($unit, 4000), 1);

@@ -76,8 +76,8 @@ func TestIsTerminalRegularFileIsNotTerminal(t *testing.T) {
 	}
 }
 
-// TestIsTerminalNullDeviceIsNotTerminal guards the regression the character-
-// device mode bit had: /dev/null is a character device but not a terminal, and
+// TestIsTerminalNullDeviceIsNotTerminal: the character-device mode bit alone
+// does not make a terminal: /dev/null is a character device but not one, and
 // an "am I interactive?" guard must read it as non-interactive. stdos.DevNull is
 // "/dev/null" on Unix and "NUL" on Windows, so this stays portable.
 func TestIsTerminalNullDeviceIsNotTerminal(t *testing.T) {

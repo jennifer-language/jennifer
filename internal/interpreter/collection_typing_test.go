@@ -8,7 +8,7 @@ import "testing"
 // A generic collection - a fresh literal, which records no element type -
 // must be validated entry by entry against the declared element type, at
 // every binding boundary, so a mismatched or heterogeneous collection can't
-// be relabeled as matching. (json.decode results are no longer generic
+// be relabeled as matching. (json.decode results are not generic
 // collections: they come back as an opaque json.Value the accessors walk, so
 // literals are the remaining generic source and stand in here.)
 

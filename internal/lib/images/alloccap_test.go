@@ -15,9 +15,8 @@ import (
 )
 
 // TestMaxPixelsFollowsAllocCap: the canvas cap is one MaxAllocBytes buffer of
-// NRGBA, 64 Mpx on the default binary and 8 Mpx on jennifer-tiny (it was a
-// fixed 64 Mpx, 256 MiB, eight times tiny's cap). Run with -tags tinygo for
-// the tiny figures.
+// NRGBA, 64 Mpx on the default binary and 8 Mpx on jennifer-tiny. Run with
+// -tags tinygo for the tiny figures.
 func TestMaxPixelsFollowsAllocCap(t *testing.T) {
 	if maxPixels*4 != limits.MaxAllocBytes {
 		t.Fatalf("maxPixels = %d, want MaxAllocBytes / 4 = %d", int64(maxPixels), int64(limits.MaxAllocBytes/4))
@@ -54,9 +53,9 @@ func randomImage(rng *rand.Rand, w, h int) *image.NRGBA {
 
 // TestResampleStrips: a resize whose whole horizontal-first buffer is over
 // the cap works in strips, gives the same pixels as the unstripped pass, and
-// allocates no more than the cap for its buffer. An 8192x8192 to 8191x8191
-// resize used to allocate a 1 GiB buffer; here the same shape is scaled down
-// with the cap.
+// allocates no more than the cap for its buffer. Unstripped, an 8192x8192 to
+// 8191x8191 resize allocates a 1 GiB buffer; here the same shape is scaled
+// down with the cap.
 func TestResampleStrips(t *testing.T) {
 	rng := rand.New(rand.NewSource(3))
 	for _, tc := range []struct {

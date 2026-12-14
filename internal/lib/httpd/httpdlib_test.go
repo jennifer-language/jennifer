@@ -403,7 +403,7 @@ func TestRequestScratch(t *testing.T) {
 	}
 }
 
-// TestServeDirRejectsBackslash verifies OF-004: a request path carrying a
+// TestServeDirRejectsBackslash: a request path carrying a
 // backslash (a Windows separator that path.Clean's slash-only cleaning leaves
 // intact but filepath.Join would resolve above root) is answered 400, not served.
 func TestServeDirRejectsBackslash(t *testing.T) {

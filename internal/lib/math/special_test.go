@@ -219,11 +219,11 @@ func TestRegularizedIncomplete(t *testing.T) {
 func TestStrictCDFContract(t *testing.T) {
 	big := 1e308 // reachable via math.pow(10, 308); no NaN literal needed
 
-	// F1: the incomplete gamma / beta builtins no longer leak NaN.
+	// The incomplete gamma / beta builtins do not leak NaN.
 	callErr(t, regGammaPFn, f(big), f(big))
 	callErr(t, regGammaQFn, f(big), f(big))
 	callErr(t, regBetaIFn, f(0.5), f(big), f(1))
-	// F2: lbeta gains the guard its sibling beta already had.
+	// lbeta has the guard its sibling beta has.
 	callErr(t, lbetaFn, f(big), f(big))
 
 	// F4 + contract: every finite CDF result stays within [0, 1] by definition.

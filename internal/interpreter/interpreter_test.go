@@ -23,9 +23,9 @@ import (
 // run lexes/parses/installs the io library/runs a program and returns captured stdout.
 //
 // Convenience: if the source defines `app()` and has no top-level statements
-// other than imports/defs, we append `app();` automatically. This keeps the
-// legacy test style (`func app() { ... }` only) working after the app()
-// requirement was dropped; new tests can simply put statements at top level.
+// other than imports/defs, we append `app();` automatically. This keeps tests
+// written as `func app() { ... }` only working; new tests can simply put
+// statements at top level.
 func run(t *testing.T, src string) (string, error) {
 	t.Helper()
 	if strings.Contains(src, "func app(") {
@@ -127,7 +127,7 @@ io.printf("%d %d %d", SHA256, $x2, sha256($x2));`)
 
 func TestStructSelfReferenceRejected(t *testing.T) {
 	// Direct self-reference has an infinite zero value under value semantics -
-	// must be a positioned error, not the fatal stack overflow it used to be.
+	// must be a positioned error, not a fatal stack overflow.
 	if _, err := run(t, `def struct Node { v as int, next as Node };`); err == nil ||
 		!strings.Contains(err.Error(), "cannot contain itself by value") {
 		t.Fatalf("direct self-ref: got %v, want 'cannot contain itself by value'", err)
@@ -385,7 +385,7 @@ func TestConstSigilRejectedOnRead(t *testing.T) {
 }
 
 func TestEmptyProgramRunsCleanly(t *testing.T) {
-	// app() is no longer required. An empty program (or one with only imports
+	// app() is not required. An empty program (or one with only imports
 	// and method defs that are never called) is valid and produces no output.
 	out, err := run(t, `use io;`)
 	if err != nil {
@@ -2137,7 +2137,7 @@ io.printf(" calls=%d", $calls);`)
 	}
 }
 
-// TestIndexBoundsUseInt64Compare pins OF-002: a far-out-of-range index must
+// TestIndexBoundsUseInt64Compare: a far-out-of-range index must
 // error, not (on a 32-bit build, where int(1<<32)==0) narrow to a small in-range
 // slot and silently read/write element 0. Passes on 64-bit; the int64-before-cast
 // comparison is what makes it hold on 32-bit too.

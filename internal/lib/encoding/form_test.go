@@ -90,7 +90,7 @@ func allocDuring(f func()) uint64 {
 	return after.TotalAlloc - before.TotalAlloc
 }
 
-// A 3 MB `&&&...` body (gigabytes in the old .j split) allocates next to
+// A 3 MB `&&&...` body allocates next to
 // nothing; so does a 64 KiB Cookie header of ";".
 func TestRequestParsersStayBounded(t *testing.T) {
 	amps := strings.Repeat("&", 3<<20)
@@ -215,7 +215,7 @@ func TestParseMultipartKinds(t *testing.T) {
 	}
 }
 
-// A 1 MiB part header (1.6 GB in the old .j scan) is refused after one pass.
+// A 1 MiB part header is refused after one pass.
 func TestParseMultipartHugeHeaderBounded(t *testing.T) {
 	body := []byte("--B\r\nContent-Disposition: form-data; name=\"a\"; " + strings.Repeat("x", 1<<20) + "\r\n\r\nv\r\n--B--\r\n")
 	var err error

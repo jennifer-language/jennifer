@@ -11,8 +11,7 @@ import (
 )
 
 // TestTextReadsInvalidUTF8: readString, readLine and readChars name the
-// function, the path and the offset of the first invalid byte. Before the fix
-// readLine returned the raw bytes and the other two gave no offset.
+// function, the path and the offset of the first invalid byte.
 func TestTextReadsInvalidUTF8(t *testing.T) {
 	p := filepath.Join(t.TempDir(), "t.txt")
 	if err := os.WriteFile(p, []byte("ok\nab\xffc\nnext\n"), 0o644); err != nil {

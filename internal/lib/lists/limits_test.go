@@ -12,8 +12,8 @@ import (
 )
 
 // TestConcatPushCap: concat and push refuse a result over
-// limits.MaxRangeElements elements with a catchable error. Before the fix
-// `$xs = lists.concat($xs, $xs)` doubled until the process ran out of memory.
+// limits.MaxRangeElements elements with a catchable error. Uncapped,
+// `$xs = lists.concat($xs, $xs)` doubles until the process runs out of memory.
 func TestConcatPushCap(t *testing.T) {
 	if maxListElements != limits.MaxRangeElements {
 		t.Fatalf("maxListElements %d, want limits.MaxRangeElements", maxListElements)

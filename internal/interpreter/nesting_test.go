@@ -152,9 +152,9 @@ func TestNestingCachedHeightNeverStale(t *testing.T) {
 	}
 }
 
-// TestNestingOriginalRepro is the entry's case: about 1000 wraps, then a copy
-// into a map literal. It used to crash jennifer-tiny and, at 100,000 wraps,
-// overflow the default binary's stack; now the build loop stops at the cap.
+// TestNestingOriginalRepro: about 1000 wraps, then a copy into a map literal.
+// The build loop stops at the cap, so this neither crashes jennifer-tiny nor,
+// at 100,000 wraps, overflows the default binary's stack.
 func TestNestingOriginalRepro(t *testing.T) {
 	for _, wraps := range []int{1000, 100000} {
 		out, err := runNesting(t, `use io;

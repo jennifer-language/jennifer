@@ -100,14 +100,14 @@ func TestCrossFileParseError(t *testing.T) {
 // TestIncludeDiamondDuplicate pins the report's include finding: a shared file
 // spliced twice (a diamond) fails at PARSE time with a message that names the
 // splice, instead of a runtime "defined more than once" that only fires after
-// output has printed. Struct / func duplicates used to reach this only at
-// runtime; now the resolver catches every declaration kind uniformly.
+// output has printed. The resolver catches every declaration kind uniformly,
+// struct and func duplicates included.
 func TestIncludeDiamondDuplicate(t *testing.T) {
 	dir := t.TempDir()
 	libPath := filepath.Join(dir, "lib.j")
 	mainPath := filepath.Join(dir, "main.j")
 	// A header of a pure type + function - the most natural thing to factor into
-	// a shared include, and exactly the case that used to slip to runtime.
+	// a shared include, and exactly the case that must not slip to runtime.
 	libSrc := "def struct P { x as int };\nfunc twice(n as int) { return $n * 2; }\n"
 	mainSrc := "include \"lib.j\";\ninclude \"lib.j\";\nuse io;\nio.printf(\"%d\\n\", twice(21));\n"
 	if err := os.WriteFile(libPath, []byte(libSrc), 0o644); err != nil {

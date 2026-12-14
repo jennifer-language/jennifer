@@ -288,8 +288,8 @@ io.printf("%s\n", VER);
 }
 
 // Symmetric: importing `beta` alone resolves `VER` to beta's value.
-// This is the regression check for the pre-fix bug where late-registered
-// libraries silently overwrote earlier ones in the resolution map.
+// Late-registered libraries must not overwrite earlier ones in the resolution
+// map.
 func TestOtherSingleGlobalsLibResolves(t *testing.T) {
 	out, err := runWithExtraGlobals(t, `
 use io;

@@ -274,7 +274,7 @@ func parseValue(raw as string) {
 
 # validEnvName reports whether name is a POSIX-shaped environment variable name:
 # a letter or `_`, then letters, digits, or `_`. A malformed key reaching
-# os.setEnv could set the process environment in surprising ways (OM-021).
+# os.setEnv could set the process environment in surprising ways.
 func validEnvName(name as string) {
     return regex.matches('^[A-Za-z_][A-Za-z0-9_]*$', $name);
 }

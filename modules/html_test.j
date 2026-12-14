@@ -163,7 +163,7 @@ func testRenderXhtml() {
         "<br /><hr />");
 }
 
-# --- OM-011: tag / attribute name validation + safeUrl -----------------------
+# --- tag / attribute name validation + safeUrl -----------------------
 
 func injectAttrName() {
     attr("x onclick=alert(1)", "y");
@@ -258,7 +258,7 @@ func testParseDoctype() {
 # many sibling nodes under one parent must not make parse()
 # O(N^2) - html.parse is a tolerant reader for untrusted documents. The flat
 # sibling buffer makes each append O(1), so this large document (tens of seconds
-# under the old per-append subtree copy) parses promptly and correctly. Reaching
+# with a per-append subtree copy) parses promptly and correctly. Reaching
 # the assertions at all is the non-quadratic signal.
 func testManySiblingsLinear() {
     def doc as string init strings.replicate("<p class=\"x\">hi <b>w</b></p>", 4000);
@@ -289,7 +289,7 @@ func testRawTextCaseInsensitiveClose() {
 
 # scanning a long raw-text body (script / style) or a long
 # comment splits the terminator literal once per scan, not once per scanned
-# character (the per-character list allocation is gone). Trees stay identical: a
+# character (no per-character list allocation). Trees stay identical: a
 # long script body is preserved verbatim and closed by a case-insensitive end tag,
 # and the element after it survives; a long comment is skipped.
 func testRawTextAndCommentLongBodyScan() {

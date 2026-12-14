@@ -203,7 +203,7 @@ func checkModeSpeed(fn string, mode, speed int64) error {
 	if mode < 0 || mode > 3 {
 		return fmt.Errorf("%s: mode must be 0..3, got %d", fn, mode)
 	}
-	// speed_hz is a u32: 2^32 used to truncate to 0 ("keep the current max").
+	// speed_hz is a u32: 2^32 would truncate to 0 ("keep the current max").
 	if speed <= 0 || speed > math.MaxUint32 {
 		return fmt.Errorf("%s: speedHz must be in 1..%d, got %d", fn, uint32(math.MaxUint32), speed)
 	}

@@ -128,7 +128,7 @@ func injectImapFlags() {
     def c as net.Conn;
     command(newSession($c), "STORE 1 +FLAGS.SILENT (x)\r\nA1 LOGOUT\r\n(y)");
 }
-func testImapInjectionBlocked() { # OM-006
+func testImapInjectionBlocked() {
     testing.assertThrows("injectImapCRLF", "imap");
     testing.assertThrows("injectImapFlags", "imap");
     quoteArg("normal.user@example.com"); # a valid arg does not throw
@@ -302,7 +302,7 @@ func testParseStatus() {
     testing.assertEqual($partial.uidnext, 0);
 }
 
-# --- regression tests for the review findings -------------------------------
+# --- byte counts, literals and malformed replies ----------------------------
 
 # fetchBody: the {N} is a BYTE count, so a multi-byte body must come back
 # byte-exact, not over-read by (bytes - runes) into the trailing `)`/CRLF/tag.
@@ -658,7 +658,7 @@ func testFlagsMatchTheUid() {
 }
 
 # An 8-bit (Latin-1) body: fetchBytes returns it byte-exact, fetch throws an
-# ImapError naming fetchBytes (it was a runtime error).
+# ImapError naming fetchBytes (not a runtime error).
 func latin1Fetch() {
     def d as Dialogue init dialogue([
         "<",
@@ -685,7 +685,7 @@ func testEightBitBody() {
     testing.assertThrows("latin1Fetch", "imap");
 }
 
-# A LIST name sent as a literal is the literal's content (it was "7").
+# A LIST name sent as a literal is the literal's content (not its count, "7").
 func testListLiteralName() {
     def d as Dialogue init dialogue([
         "<",
@@ -711,8 +711,8 @@ func testListAndStatusStrict() {
     testing.assertThrows("malformedStatus", "imap");
 }
 
-# CRAM-MD5 with an untagged CAPABILITY before the tagged OK (it was read as
-# the completion and thrown). CRAM never sends the password, so it needs no
+# CRAM-MD5 with an untagged CAPABILITY before the tagged OK (not read as the
+# completion). CRAM never sends the password, so it needs no
 # allowInsecureAuth over Security.None.
 func testCramSkipsUntagged() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
@@ -742,7 +742,7 @@ func testCramSkipsUntagged() {
     net.close($listener);
 }
 
-# A peer closing mid-SASL is kind "closed" (it was a runtime slice error).
+# A peer closing mid-SASL is kind "closed" (not a runtime slice error).
 func cramOnClosed() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of list of string init spawn {
@@ -833,7 +833,7 @@ func testStarttlsInjectionRefused() {
 }
 
 # APPEND skips any number of untagged lines before "+", and a tagged OK before
-# the literal is an error (it was read as success).
+# the literal is an error (not read as success).
 func testAppendSkipsUntagged() {
     def script as list of string init ["<"];
     for (def i in 0..40) {
@@ -881,7 +881,7 @@ func testRemovedAppendWith() {
 }
 
 # fetchAll closes the socket when a step after connect fails (a NO to SELECT):
-# the server sees the client hang up instead of waiting for its timeout (MA-9).
+# the server sees the client hang up instead of waiting for its timeout.
 func testFetchAllClosesOnFailure() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def server as task of string init spawn {
@@ -925,7 +925,7 @@ func testFetchAllClosesOnFailure() {
 
 # A server that sends the APPEND continuation and then stops reading: the
 # literal write fills the socket buffers and throws kind "timeout" instead of
-# blocking forever, and the connection is closed (MA-3).
+# blocking forever, and the connection is closed.
 func testStalledAppendTimesOut() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def release as channel of bool init channel.make(1);
@@ -958,7 +958,7 @@ func testStalledAppendTimesOut() {
 }
 
 # Numbers past int64 in a response are an ImapError (a literal count past the
-# response cap is kind "limit"); they were kind "convert" (MA-4).
+# response cap is kind "limit"), not kind "convert".
 func hugeExists() {
     parseExists("* 99999999999999999999 EXISTS\r\nJEN OK\r\n");
 }
@@ -985,7 +985,7 @@ func testHugeNumbersAreImapErrors() {
 
 # Mailbox names go out in modified UTF-7 (RFC 3501 5.1.3) and LIST names are
 # decoded from it; they went out as raw UTF-8 in a quoted string, which RFC
-# 3501 does not allow (MA-6). The RFC's own example round-trips.
+# 3501 does not allow. The RFC's own example round-trips.
 func testModifiedUtf7() {
     testing.assertEqual(encodeMailbox("Entwürfe"), "Entw&APw-rfe");
     testing.assertEqual(encodeMailbox("A & B"), "A &- B");
@@ -1069,9 +1069,9 @@ func testLoginNonAsciiRefused() {
     testing.assertThrows("loginNonAscii", "imap");
 }
 
-# A 4 MB response reads in linear time: each chunk was appended to the read
-# buffer one byte per interpreter step (4.7 s of 6 s on a 2.7 MB response)
-# (MA-8).
+# A 4 MB response reads in linear time (appending each chunk to the read
+# buffer one byte per interpreter step takes 4.7 s of 6 s on a 2.7 MB
+# response).
 func testLargeResponseIsLinear() {
     def line as string init "* OK [ALERT] " + strings.replicate("x", 3986) + "\r\n";
     def big as string init strings.replicate($line, 1000) + "JEN OK\r\n";

@@ -778,7 +778,7 @@ func testConnectTakesUnlimitedQueueCaps() {
     net.close($listener);
 }
 
-# ---- MS-22 to MS-25 and MS-7: validation, QoS 2, poll(0), packet ids ----
+# ---- validation, QoS 2, poll(0), packet ids ----
 
 func keepaliveOver16Bits() {
     def o as Options;
@@ -886,7 +886,7 @@ func pollNegative() {
     def c as Client;
     poll($c, -1);
 }
-# poll(c, 0) takes only a packet already there; it used to clear the deadline
+# poll(c, 0) takes only a packet already there; it does not clear the deadline
 # and block without limit.
 func testPollZeroDoesNotBlock() {
     def listener as net.Listener init net.listen("127.0.0.1:0");

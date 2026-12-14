@@ -1273,7 +1273,7 @@ func looseTempFiles(dir as string) {
 # save's temporary file is owner-only from the moment it exists: a watcher
 # that stats every temporary file it sees never finds group or other bits.
 # It was created 0644 and only then chmodded to 0600, so another process could
-# open it in between (MA-12).
+# open it in between.
 func testSaveTempFileIsNeverWorldReadable() {
     def dir as string init fs.makeTempDir();
     defer fs.removeAll($dir);

@@ -30,14 +30,13 @@ const LibraryName = "strings"
 //
 // **strings is namespaced.** Every name lives behind the `strings.`
 // prefix - call as `strings.upper(s)`, `strings.contains(s, sub)`, etc.
-// The library was previously flat; the hybrid model relocates collision-
-// prone verbs (`contains`, `split`, `replace`, ...) under their domain
-// library so they don't pollute the bare-name pool. Same rule that
-// drove `lists`, `maps`, and `os` into namespaced form.
+// The hybrid model keeps collision-prone verbs (`contains`, `split`,
+// `replace`, ...) under their domain library so they don't pollute the
+// bare-name pool, the same rule as for `lists`, `maps`, and `os`.
 //
-// `len` used to live here as the rune-count function for strings; it
-// is now a language built-in keyword so the same name covers
-// strings, lists, maps, and bytes with one polymorphic dispatch.
+// `len` is not here: it is a language built-in keyword, so the same
+// name covers strings, lists, maps, and bytes with one polymorphic
+// dispatch.
 func Install(in runtime.Registry) {
 	in.RegisterNamespaced(LibraryName, "upper", upperFn)
 	in.RegisterNamespaced(LibraryName, "lower", lowerFn)

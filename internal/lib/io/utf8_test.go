@@ -12,8 +12,7 @@ import (
 )
 
 // TestStdinInvalidUTF8: readLine, readLines and readChars refuse input that
-// is not valid UTF-8, naming the function and the byte offset. Before the fix
-// readLine and readLines returned the raw bytes as a string.
+// is not valid UTF-8, naming the function and the byte offset.
 func TestStdinInvalidUTF8(t *testing.T) {
 	in := interpreter.New()
 	Install(in)
