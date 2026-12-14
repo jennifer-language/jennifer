@@ -2,7 +2,7 @@
   "name": "jennifer",
   "displayName": "Jennifer",
   "description": "Syntax highlighting, the language server (jennifer lsp) and debugging (jennifer debug --dap) for the Jennifer programming language (.j).",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "jennifer-lang",
   "license": "LGPL-3.0-only",
   "author": {
@@ -41,6 +41,19 @@
     "onDebugInitialConfigurations",
     "onDebugDynamicConfigurations:jennifer"
   ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Highlighting and the language server work in Restricted Mode; jennifer.path and the jennifer.server settings are read from user settings only. Debugging needs a trusted workspace.",
+      "restrictedConfigurations": [
+        "jennifer.path",
+        "jennifer.server.args",
+        "jennifer.server.sysmoddir",
+        "jennifer.server.include",
+        "jennifer.server.vendor"
+      ]
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -201,5 +214,8 @@
   },
   "dependencies": {
     "vscode-languageclient": "9.0.1"
+  },
+  "devDependencies": {
+    "@vscode/vsce": "4.1.1"
   }
 }

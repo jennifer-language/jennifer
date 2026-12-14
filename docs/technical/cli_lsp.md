@@ -58,12 +58,12 @@ into another file open with unsaved changes.
 
 ## Editor setup
 
-The files are in [`editors/`](../../editors/). Each starts `jennifer lsp`
+The files are in [`editors/`](https://github.com/jennifer-language/jennifer/tree/main/editors). Each starts `jennifer lsp`
 from the `PATH`; point it at another binary where the editor allows.
 
 | Editor | File | Setup |
 |---|---|---|
-| VS Code | `editors/vscode/` | `npm install` in the folder, then copy or link it into the extensions directory ([README](../../editors/vscode/README.md)). Settings `jennifer.server.*` (path, args, sysmoddir, include, vendor, enabled). |
+| VS Code | `editors/vscode/` | `npm install` in the folder, then copy or link it into the extensions directory ([README](https://github.com/jennifer-language/jennifer/blob/main/editors/vscode/README.md)). Settings `jennifer.path` and `jennifer.server.*` (args, sysmoddir, include, vendor, enabled). In Restricted Mode highlighting and the server still work, but `jennifer.path` and the server paths and arguments come from user settings only. |
 | Neovim | `editors/neovim/jennifer.lua` | Copy to `~/.config/nvim/after/plugin/`; uses `vim.lsp.config` / `vim.lsp.enable` on 0.11+, `vim.lsp.start` before. Highlighting from `editors/vim/`. |
 | Helix | `editors/helix/languages.toml` | Append to `~/.config/helix/languages.toml`. No tree-sitter grammar yet: the server's features without highlighting. |
 | Zed | `editors/zed/` | **Extensions > Install Dev Extension** on the folder (needs Rust for the WebAssembly build). No tree-sitter grammar yet: plain text plus the server's features. |
