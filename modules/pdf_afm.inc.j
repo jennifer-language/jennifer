@@ -1577,47 +1577,39 @@ def const AFM_TIMES_BOLDITALIC as list of int init [
 # Symbol / ZapfDingbats have none), which the caller handles.
 func afmSum(font as string, raw as bytes) {
     def s as int init 0;
-    def i as int init 0;
-    def m as int init len($raw);
     if ($font == "Helvetica" or $font == "Helvetica-Oblique") {
-        while ($i < $m) {
-            $s = $s + AFM_HELVETICA[$raw[$i]];
-            $i = $i + 1;
+        for (def b in $raw) {
+            $s = $s + AFM_HELVETICA[$b];
         }
         return $s;
     }
     if ($font == "Helvetica-Bold" or $font == "Helvetica-BoldOblique") {
-        while ($i < $m) {
-            $s = $s + AFM_HELVETICA_BOLD[$raw[$i]];
-            $i = $i + 1;
+        for (def b in $raw) {
+            $s = $s + AFM_HELVETICA_BOLD[$b];
         }
         return $s;
     }
     if ($font == "Times-Roman") {
-        while ($i < $m) {
-            $s = $s + AFM_TIMES[$raw[$i]];
-            $i = $i + 1;
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES[$b];
         }
         return $s;
     }
     if ($font == "Times-Bold") {
-        while ($i < $m) {
-            $s = $s + AFM_TIMES_BOLD[$raw[$i]];
-            $i = $i + 1;
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES_BOLD[$b];
         }
         return $s;
     }
     if ($font == "Times-Italic") {
-        while ($i < $m) {
-            $s = $s + AFM_TIMES_ITALIC[$raw[$i]];
-            $i = $i + 1;
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES_ITALIC[$b];
         }
         return $s;
     }
     if ($font == "Times-BoldItalic") {
-        while ($i < $m) {
-            $s = $s + AFM_TIMES_BOLDITALIC[$raw[$i]];
-            $i = $i + 1;
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES_BOLDITALIC[$b];
         }
         return $s;
     }
@@ -1633,70 +1625,57 @@ func afmSum(font as string, raw as bytes) {
 # advance-table const directly (no per-call copy of the 256-entry table).
 # Returns [] when the font has no proportional metrics (Symbol / ZapfDingbats).
 func afmCum(font as string, raw as bytes) {
-    def m as int init len($raw);
     if ($font == "Helvetica" or $font == "Helvetica-Oblique") {
         def out as list of int init [0];
         def s as int init 0;
-        def i as int init 0;
-        while ($i < $m) {
-            $s = $s + AFM_HELVETICA[$raw[$i]];
+        for (def b in $raw) {
+            $s = $s + AFM_HELVETICA[$b];
             $out[] = $s;
-            $i = $i + 1;
         }
         return $out;
     }
     if ($font == "Helvetica-Bold" or $font == "Helvetica-BoldOblique") {
         def out as list of int init [0];
         def s as int init 0;
-        def i as int init 0;
-        while ($i < $m) {
-            $s = $s + AFM_HELVETICA_BOLD[$raw[$i]];
+        for (def b in $raw) {
+            $s = $s + AFM_HELVETICA_BOLD[$b];
             $out[] = $s;
-            $i = $i + 1;
         }
         return $out;
     }
     if ($font == "Times-Roman") {
         def out as list of int init [0];
         def s as int init 0;
-        def i as int init 0;
-        while ($i < $m) {
-            $s = $s + AFM_TIMES[$raw[$i]];
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES[$b];
             $out[] = $s;
-            $i = $i + 1;
         }
         return $out;
     }
     if ($font == "Times-Bold") {
         def out as list of int init [0];
         def s as int init 0;
-        def i as int init 0;
-        while ($i < $m) {
-            $s = $s + AFM_TIMES_BOLD[$raw[$i]];
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES_BOLD[$b];
             $out[] = $s;
-            $i = $i + 1;
         }
         return $out;
     }
     if ($font == "Times-Italic") {
         def out as list of int init [0];
         def s as int init 0;
-        def i as int init 0;
-        while ($i < $m) {
-            $s = $s + AFM_TIMES_ITALIC[$raw[$i]];
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES_ITALIC[$b];
             $out[] = $s;
-            $i = $i + 1;
         }
         return $out;
     }
     if ($font == "Times-BoldItalic") {
         def out as list of int init [0];
         def s as int init 0;
-        def i as int init 0;
-        while ($i < $m) {
-            $s = $s + AFM_TIMES_BOLDITALIC[$raw[$i]];
+        for (def b in $raw) {
+            $s = $s + AFM_TIMES_BOLDITALIC[$b];
             $out[] = $s;
-            $i = $i + 1;
         }
         return $out;
     }

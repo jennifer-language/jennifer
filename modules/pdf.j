@@ -415,17 +415,28 @@ func checkName(name as string, what as string) {
     }
 }
 
-# isStandardFont reports whether a name is one of the 14 base fonts every PDF
-# viewer provides. A plain comparison chain instead of building a 14-element
-# list per call - this is the hot path of every text draw and measurement.
+# STANDARD_FONTS is the set of the 14 base fonts every PDF viewer provides.
+def const STANDARD_FONTS as map of string to bool init {
+    "Helvetica": true,
+    "Helvetica-Oblique": true,
+    "Helvetica-Bold": true,
+    "Helvetica-BoldOblique": true,
+    "Times-Roman": true,
+    "Times-Bold": true,
+    "Times-Italic": true,
+    "Times-BoldItalic": true,
+    "Courier": true,
+    "Courier-Bold": true,
+    "Courier-Oblique": true,
+    "Courier-BoldOblique": true,
+    "Symbol": true,
+    "ZapfDingbats": true
+};
+
+# isStandardFont reports whether a name is one of the 14 base fonts: one lookup
+# in STANDARD_FONTS, as this is the hot path of every text draw and measurement.
 func isStandardFont(font as string) {
-    return $font == "Helvetica" or $font == "Helvetica-Oblique" or
-        $font == "Helvetica-Bold" or $font == "Helvetica-BoldOblique" or
-        $font == "Times-Roman" or $font == "Times-Bold" or
-        $font == "Times-Italic" or $font == "Times-BoldItalic" or
-        $font == "Courier" or $font == "Courier-Bold" or
-        $font == "Courier-Oblique" or $font == "Courier-BoldOblique" or
-        $font == "Symbol" or $font == "ZapfDingbats";
+    return maps.has(STANDARD_FONTS, $font);
 }
 
 # --- builders (exported) ----------------------------------------------------
