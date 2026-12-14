@@ -354,3 +354,89 @@ func TestLintReportsEveryParseError(t *testing.T) {
 		t.Errorf("findings:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
+
+// TestLintLongLinesInIncludedFiles checks L203 over the files a program
+// includes: a long line there is reported at its own path and line, a
+// directive in that file silences it, an exempt comment line stays exempt, a
+// file included twice is reported once, and a test overlay reports nothing for
+// the module's includes (linting the module does).
+func TestLintLongLinesInIncludedFiles(t *testing.T) {
+	dir := t.TempDir()
+	writeFile := func(name, content string) string {
+		p := filepath.Join(dir, name)
+		if err := os.WriteFile(p, []byte(content), 0o644); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		return p
+	}
+	long := `io.printf("` + strings.Repeat("x", 110) + `\n");`
+	l203 := func(path string) []string {
+		t.Helper()
+		diags, _, _, failed := lintComputeDiags(path, lintOptions{})
+		if failed {
+			t.Fatalf("lint %s failed", path)
+		}
+		var at []string
+		for _, d := range diags {
+			if d.ID == "L203" {
+				at = append(at, fmt.Sprintf("%s:%d", filepath.Base(d.File), d.Line))
+			}
+		}
+		return at
+	}
+
+	// Reported at the include's own path and line.
+	mainPath := writeFile("main.j", "use io;\ninclude \"part.inc.j\";\n")
+	writeFile("part.inc.j", "io.printf(\"short\\n\");\n"+long+"\n")
+	if got := l203(mainPath); len(got) != 1 || got[0] != "part.inc.j:2" {
+		t.Fatalf("want one L203 at part.inc.j:2, got %v", got)
+	}
+
+	// A directive in the included file silences it.
+	writeFile("part.inc.j", "io.printf(\"short\\n\");\n"+long+" # lint-disable: L203\n")
+	if got := l203(mainPath); len(got) != 0 {
+		t.Fatalf("directive in the include did not silence L203: %v", got)
+	}
+
+	// An exempt comment line (a Markdown table row) stays exempt there.
+	writeFile("part.inc.j", "# | "+strings.Repeat("a | ", 40)+"\nio.printf(\"short\\n\");\n")
+	if got := l203(mainPath); len(got) != 0 {
+		t.Fatalf("exempt table row flagged in the include: %v", got)
+	}
+
+	// Included twice (a diamond): reported once.
+	writeFile("part.inc.j", long+"\n")
+	writeFile("left.inc.j", "include \"part.inc.j\";\n")
+	writeFile("right.inc.j", "include \"part.inc.j\";\n")
+	diamond := writeFile("diamond.j", "use io;\ninclude \"left.inc.j\";\ninclude \"right.inc.j\";\n")
+	if got := l203(diamond); len(got) != 1 || got[0] != "part.inc.j:1" {
+		t.Fatalf("diamond: want one L203 at part.inc.j:1, got %v", got)
+	}
+
+	// Two linted files including the same file: the run reports it once.
+	other := writeFile("other.j", "use io;\ninclude \"part.inc.j\";\n")
+	reported := map[string]bool{}
+	total := 0
+	for _, p := range []string{mainPath, other} {
+		diags, _, _, _ := lintComputeDiags(p, lintOptions{})
+		for _, d := range dropRepeatedLongLines(diags, reported) {
+			if d.ID == "L203" {
+				total++
+			}
+		}
+	}
+	if total != 1 {
+		t.Fatalf("two files including part.inc.j: want 1 L203 in the run, got %d", total)
+	}
+
+	// A test overlay leaves the module's includes to `lint MODULE.j`.
+	writeFile("shape_body.inc.j", "export func size() as int {\n    return "+strings.Repeat("1 + ", 30)+"1;\n}\n")
+	shape := writeFile("shape.j", "include \"shape_body.inc.j\";\n")
+	overlay := writeFile("shape_test.j", "use testing;\nfunc testSize() {\n    testing.assertEqual(size(), 31);\n}\n")
+	if got := l203(overlay); len(got) != 0 {
+		t.Fatalf("overlay reported the module's include: %v", got)
+	}
+	if got := l203(shape); len(got) != 1 || got[0] != "shape_body.inc.j:2" {
+		t.Fatalf("module lint: want one L203 at shape_body.inc.j:2, got %v", got)
+	}
+}

@@ -5,6 +5,7 @@ package lint
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 
@@ -973,11 +974,6 @@ func accumLvalueRoot(e parser.Expr) string {
 	}
 }
 
-// checkLineTooLong (L203) flags a source line longer than the column limit
-// (the style guide's 100-column recommendation). Columns are counted in runes
-// to match the lexer, and the finding is anchored at the first column past the
-// limit. Line-oriented, so it runs on the primary file's raw text; findings in
-// included files are out of scope for v1.
 // checkRequirementHeader (L303) validates a `# pragma-jennifer-*` requirement header
 // that is present: a malformed directive, a duplicate `version` (a file states one
 // range), a version value that is not `>=X.Y.Z` or `>=X.Y.Z <A.B.C`, an unknown pragma key,
@@ -1017,15 +1013,35 @@ func checkRequirementHeader(c *checkCtx) {
 	}
 }
 
+// checkLineTooLong (L203) flags a source line longer than the column limit
+// (the style guide's 100-column recommendation). Columns are counted in runes
+// to match the lexer, and the finding is anchored at the first column past the
+// limit. Line-oriented, so it runs on raw text: the primary file's, then each
+// included file's (Config.Included), every finding under its own file.
 func checkLineTooLong(c *checkCtx) {
-	if c.cfg.MaxLineLength <= 0 || c.source == "" {
+	if c.cfg.MaxLineLength <= 0 {
 		return
 	}
-	for i, line := range strings.Split(c.source, "\n") {
+	linesTooLong(c, c.sourceFile, c.source)
+	files := make([]string, 0, len(c.cfg.Included))
+	for f := range c.cfg.Included {
+		if f != c.sourceFile {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	for _, f := range files {
+		linesTooLong(c, f, c.cfg.Included[f])
+	}
+}
+
+// linesTooLong reports L203 for each over-long line of one file's text.
+func linesTooLong(c *checkCtx, file, text string) {
+	for i, line := range strings.Split(text, "\n") {
 		line = strings.TrimSuffix(line, "\r")
 		n := utf8.RuneCountInString(line)
 		if n > c.cfg.MaxLineLength && !unbreakableCommentLine(line, c.cfg.MaxLineLength) {
-			c.reportAt("L203", c.sourceFile, i+1, c.cfg.MaxLineLength+1,
+			c.reportAt("L203", file, i+1, c.cfg.MaxLineLength+1,
 				fmt.Sprintf("line is %d columns, over the limit of %d", n, c.cfg.MaxLineLength))
 		}
 	}

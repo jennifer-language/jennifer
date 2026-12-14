@@ -61,6 +61,7 @@ func runLint(args []string) int {
 	// wins (failure > finding > clean).
 	worst := lintExitClean
 	var jsonAll []lint.Diagnostic
+	longLines := map[string]bool{}
 	for _, path := range opts.paths {
 		diags, src, absPath, failed := lintComputeDiags(path, opts)
 		if failed {
@@ -69,6 +70,7 @@ func runLint(args []string) int {
 			}
 			continue
 		}
+		diags = dropRepeatedLongLines(diags, longLines)
 		if opts.format == "json" {
 			jsonAll = append(jsonAll, diags...)
 		} else {
@@ -84,6 +86,24 @@ func runLint(args []string) int {
 		renderJSON(jsonAll)
 	}
 	return worst
+}
+
+// dropRepeatedLongLines removes an L203 finding already reported in this run:
+// a file included by several linted files, or linted itself and included too,
+// has its long lines reported once. reported collects the file:line keys.
+func dropRepeatedLongLines(diags []lint.Diagnostic, reported map[string]bool) []lint.Diagnostic {
+	kept := diags[:0]
+	for _, d := range diags {
+		if d.ID == "L203" {
+			k := fmt.Sprintf("%s:%d", d.File, d.Line)
+			if reported[k] {
+				continue
+			}
+			reported[k] = true
+		}
+		kept = append(kept, d)
+	}
+	return kept
 }
 
 // lintComputeDiags lexes / preprocesses / parses / checks one path and returns
@@ -190,7 +210,10 @@ func lintText(src, absPath, baseDir string, opts lintOptions) lintRun {
 	// tokens), but `# lint-disable` directives live in comments the preprocessor
 	// strips. Re-lex each distinct included file with trivia intact and append
 	// its raw tokens, so a directive in an include can suppress its own findings.
+	// The same texts feed L203, which checks an include's lines as well; the
+	// spliced base module of an overlay is left out, as its findings are.
 	suppressTokens := rawTokens
+	included := map[string]string{}
 	seenFile := map[string]bool{absPath: true}
 	for _, t := range tokens {
 		if t.File == "" || seenFile[t.File] {
@@ -206,6 +229,9 @@ func lintText(src, absPath, baseDir string, opts lintOptions) lintRun {
 			continue
 		}
 		suppressTokens = append(suppressTokens, incToks...)
+		if !baseFiles[t.File] {
+			included[t.File] = string(incSrc)
+		}
 	}
 
 	dotfile, hasDotfile := findDotfile(baseDir)
@@ -224,6 +250,7 @@ func lintText(src, absPath, baseDir string, opts lintOptions) lintRun {
 	cfg.DeprecatedExports = lint.ModuleDeprecations(cfg.Modules, lintReadFile)
 	cfg.LibStructs, cfg.LibConsts, cfg.Libraries = lintLibSurface()
 	cfg.UnitTypes = includerTypes(absPath)
+	cfg.Included = included
 	diags := lint.Check(prog, suppressTokens, src, absPath, enabled, cfg)
 	if len(baseFiles) > 0 {
 		// Drop findings that landed in the spliced base module (or its includes);
