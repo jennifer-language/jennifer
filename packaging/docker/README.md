@@ -51,9 +51,10 @@ archives and packages carry `jennifer` and `jennifer-tiny` only. The `slim` and 
 
 - **`slim`** has a full Debian userland: `os.run` / `os.spawn` can shell out,
   `ca-certificates` is present so `net` / `http` TLS verifies peers, and `apt-get`
-  adds packages in a derived image. The default, and the most compatible base.
+  adds packages in a derived image (`git` among them, see [Decks with
+  `jvc`](#decks-with-jvc)). The default, and the most compatible base.
 - **`alpine`** is the small image that is still a **build base**: Alpine's
-  `/bin/sh` and `apk`, `ca-certificates`, and `jvc`, so a `FROM ...:alpine`
+  `/bin/sh` and `apk`, `ca-certificates`, `jvc` and `git`, so a `FROM ...:alpine`
   Dockerfile can `RUN` shell steps and `apk add` what it needs (switch to
   `USER root` for that, then back to `USER jennifer`). The binaries are static,
   so musl does not affect them; a program that `os.run`s a tool gets the busybox
@@ -126,12 +127,13 @@ CMD ["run", "app.j"]
 From the command line, override the entrypoint:
 `docker run --rm -v "$PWD:/work" --entrypoint jvc ghcr.io/jennifer-language/jennifer install`.
 
-Installing decks from a registry needs only HTTPS. `git` is not in the image, so
-a deck taken from a git remote (`[sources]` in `deck.toml`) needs an image that
-adds it (`apt-get install git` as root in a derived `slim` image, `apk add git`
-in a derived `alpine` one). The `static` image does not carry `jvc` (it has no
-`/usr/bin/env` for the launcher's shebang); use the two-stage build above, with
-`slim` or `alpine` as the first stage.
+Most registry decks install over HTTPS alone. `jvc` needs `git` for a deck taken
+from a git remote (`[sources]` in `deck.toml`), a registry deck of kind git,
+`jvc app install` and publishing: `alpine` carries it; `slim` does not, since
+Debian's `git` brings Perl (about 100 MB), so a derived `slim` image adds it
+(`apt-get install -y --no-install-recommends git` as root). The `static` image
+does not carry `jvc` (it has no `/usr/bin/env` for the launcher's shebang); use
+the two-stage build above, with `slim` or `alpine` as the first stage.
 
 ## Build locally
 

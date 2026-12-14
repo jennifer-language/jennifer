@@ -130,7 +130,9 @@ LABEL org.opencontainers.image.title="Jennifer" \
       org.opencontainers.image.source="https://github.com/jennifer-language/jennifer" \
       org.opencontainers.image.licenses="LGPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}"
-# CA certificates so net / http / TLS verify peers out of the box.
+# CA certificates so net / http / TLS verify peers out of the box. No git: on
+# Debian it pulls in Perl (about 100 MB); a derived image that needs it for jvc
+# ([sources] and git-kind decks, `jvc app install`, publishing) adds it.
 RUN set -eux; \
     apt-get update; \
     apt-get install -y --no-install-recommends ca-certificates; \
@@ -162,8 +164,10 @@ LABEL org.opencontainers.image.title="Jennifer" \
       org.opencontainers.image.source="https://github.com/jennifer-language/jennifer" \
       org.opencontainers.image.licenses="LGPL-3.0-only" \
       org.opencontainers.image.version="${VERSION}"
+# git for the bundled jvc ([sources] and git-kind decks, `jvc app install`,
+# publishing).
 RUN set -eux; \
-    apk add --no-cache ca-certificates; \
+    apk add --no-cache ca-certificates git; \
     addgroup -S -g 10001 jennifer; \
     adduser -S -D -u 10001 -G jennifer -h /home/jennifer -s /sbin/nologin jennifer; \
     mkdir -p /work; \
@@ -180,7 +184,7 @@ RUN set -eux; \
     chmod 755 /usr/bin/jvc
 USER jennifer
 WORKDIR /work
-RUN jvc version
+RUN jvc version && git --version
 ENTRYPOINT ["jennifer"]
 CMD ["repl"]
 
