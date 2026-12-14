@@ -85,8 +85,12 @@ Jennifer also suits **[teaching](https://academy.jennifer-lang.dev/talks/mplx/cl
 [easy-to-read grammar](docs/technical/grammar.md), and
 [token and AST dumps](docs/technical/cli_inspect.md) for studying language
 design, plus a built-in [linter](docs/technical/cli_lint.md),
-[profiler](docs/technical/cli_profile.md), and
-[test support](docs/technical/cli_test.md). Its
+[profiler](docs/technical/cli_profile.md),
+[debugger](docs/technical/cli_debug.md) and
+[test support](docs/technical/cli_test.md), and a
+[language server](docs/technical/cli_lsp.md) that brings diagnostics,
+completion, go to definition and formatting into VS Code, Neovim, Helix, Zed
+and Sublime Text. Its
 [strict, explicit design](docs/design-stances.md) - conditions must be
 `bool`, conversions are spelled out, names never shadow, and errors are
 positioned - turns a mistake into a clear message instead of a silent
