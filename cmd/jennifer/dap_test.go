@@ -859,3 +859,76 @@ func TestDAPArgs(t *testing.T) {
 		t.Error("--dap refused")
 	}
 }
+
+const dapLoops = `use io;
+
+func count() as int {
+    def total as int init 0;
+    for (def k as int init 3; $k > 0; $k = $k - 1) {
+        $total = $total + $k;
+    }
+    return $total;
+}
+
+def sum as int init 0;
+for (def n as int init 99; $n > 97; $n = $n - 1) {
+    $sum = $sum + $n;
+}
+for (def w in ["a"]) {
+    io.printf("%s\n", $w);
+}
+io.printf("%d %d\n", $sum, count());
+`
+
+// A variable a loop or a block declares shows under Locals: at the top level,
+// where it is not a global, as well as in a function.
+func TestDAPBlockLocals(t *testing.T) {
+	c, dir := startDAP(t, map[string]string{"main.j": dapLoops})
+	main := filepath.Join(dir, "main.j")
+	c.launch(map[string]any{"program": main})
+	c.do("setBreakpoints", map[string]any{"source": map[string]any{"path": main},
+		"breakpoints": []any{map[string]any{"line": 6}, map[string]any{"line": 13}, map[string]any{"line": 16}}})
+	c.do("configurationDone", nil)
+
+	check := func(want map[string]string, notGlobal []string) {
+		t.Helper()
+		_, raw := c.frames(1)
+		sc := c.scopes(raw[0]["id"])
+		if sc["Locals"] == nil {
+			t.Fatalf("no Locals scope: %v", sc)
+		}
+		locals := c.vars(sc["Locals"])
+		for name, value := range want {
+			if v, ok := locals[name]; !ok || v["value"] != value {
+				t.Errorf("Locals %s = %v (all: %v)", name, v, locals)
+			}
+		}
+		globals := c.vars(sc["Globals"])
+		for _, name := range notGlobal {
+			if _, ok := globals[name]; ok {
+				t.Errorf("%s listed under Globals", name)
+			}
+		}
+	}
+	c.stopped("breakpoint", 1)
+	check(map[string]string{"$n": "99"}, []string{"$n"})
+	c.do("continue", map[string]any{"threadId": 1})
+	c.stopped("breakpoint", 1)
+	check(map[string]string{"$n": "98"}, nil)
+	c.do("continue", map[string]any{"threadId": 1})
+	c.stopped("breakpoint", 1)
+	check(map[string]string{"$w": `"a"`}, []string{"$w"})
+	c.do("continue", map[string]any{"threadId": 1})
+	c.stopped("breakpoint", 1)
+	check(map[string]string{"$k": "3", "$total": "0"}, nil)
+	c.do("continue", map[string]any{"threadId": 1})
+	c.stopped("breakpoint", 1)
+	check(map[string]string{"$k": "2", "$total": "3"}, nil)
+	c.do("continue", map[string]any{"threadId": 1})
+	c.stopped("breakpoint", 1)
+	c.do("continue", map[string]any{"threadId": 1})
+	out, code := c.finish()
+	if code != 0 || out["stdout"] != "a\n197 6\n" {
+		t.Errorf("exit %d, output %q", code, out)
+	}
+}

@@ -1024,6 +1024,24 @@ func (s *Stop) Locals(n int) ([]Var, error) {
 	return listVars(envs, s.moved(e)), nil
 }
 
+// BlockLocals lists the variables frame n declared in the blocks it runs in
+// (a loop's or an if's), innermost scope last. In a function frame it is
+// Locals; in a top-level frame it leaves out the globals, which Globals lists.
+func (s *Stop) BlockLocals(n int) ([]Var, error) {
+	e, err := s.frame(n)
+	if err != nil {
+		return nil, err
+	}
+	if e.info == nil || e.info.fn.name != "<top level>" {
+		return s.Locals(n)
+	}
+	var envs []*Environment
+	for cur := e.env; cur != nil && cur != cur.root && cur.parent != nil; cur = cur.parent {
+		envs = append(envs, cur)
+	}
+	return listVars(envs, s.moved(e)), nil
+}
+
 // IsTopLevel reports whether frame n runs a program's or a module's top
 // level, whose Locals are its globals.
 func (s *Stop) IsTopLevel(n int) bool {

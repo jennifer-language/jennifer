@@ -1565,13 +1565,20 @@ func (s *dapServer) scopes(cs *dapStop, req *dapRequest) {
 		return ref
 	}
 	out := []map[string]any{}
-	if !cs.st.IsTopLevel(h.frame) {
+	if !cs.st.IsTopLevel(h.frame) || hasBlockLocals(cs.st, h.frame) {
 		out = append(out, map[string]any{"name": "Locals", "presentationHint": "locals",
 			"variablesReference": scope("L", hLocals), "expensive": false})
 	}
 	out = append(out, map[string]any{"name": "Globals", "variablesReference": scope("G", hGlobals), "expensive": false})
 	s.mu.Unlock()
 	s.respond(req, map[string]any{"scopes": out})
+}
+
+// hasBlockLocals reports whether a top-level frame runs inside a block that
+// declared variables, which then show under Locals.
+func hasBlockLocals(st *interpreter.Stop, frame int) bool {
+	vars, err := st.BlockLocals(frame)
+	return err == nil && len(vars) > 0
 }
 
 // dapTypeName is a value's type as the variables view shows it.
@@ -1668,7 +1675,7 @@ func (s *dapServer) variables(cs *dapStop, req *dapRequest) {
 	var err error
 	switch h.kind {
 	case hLocals:
-		vars, err = cs.st.Locals(h.frame)
+		vars, err = cs.st.BlockLocals(h.frame)
 	case hGlobals:
 		vars, err = cs.st.Globals(h.frame)
 	}
