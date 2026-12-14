@@ -575,7 +575,8 @@ func (f *fmtState) emit(t, next lexer.Token) {
 			end := spanEnd(f.tokens, f.tokenIdx)
 			if end > f.tokenIdx+1 {
 				w := inlineContainerWidth(f.tokens, f.tokenIdx, end)
-				if f.effectiveStartCol()+w+trailingWidth(f.tokens, end) > maxLineLength {
+				outer := f.wrapStack[:len(f.wrapStack)-1] // the header's own frame is pushed already
+				if f.effectiveStartCol()+w+trailingWidth(f.tokens, end, outer) > maxLineLength {
 					f.wrapStack[len(f.wrapStack)-1].forHeaderWraps = true
 				}
 			}
@@ -1579,25 +1580,50 @@ func inlineSepWidth(prev, cur lexer.Token, prevUnary bool) int {
 // forces it, when it has more than maxInlineElements top-level elements, or when
 // its inline rendering would push the line past maxLineLength. f.col is the
 // column the open bracket lands at, so the check is layout-aware.
-// trailingWidth is the number of columns the emitted line carries immediately
-// after a container's close bracket, so the fit test measures the whole line and
-// not just the bracketed span. A hugging `;` / `,` / `)` / `]` is 1 column; a
-// block-opening ` {` is 2 (the space plus the brace) - that is the `) {` of a
-// `func` signature, which ends in ` {` rather than `);`, so without this its
-// signature would be allowed two columns over the limit.
-func trailingWidth(tokens []lexer.Token, end int) int {
-	if end+1 >= len(tokens) {
-		return 0
+// trailingWidth is the number of columns the emitted line carries after a
+// container's close bracket at tokens[end], up to the next point the line ends
+// or may break, so the fit test measures the whole line and not just the
+// bracketed span. outer holds the frames of the containers around it,
+// innermost last. It adds the close brackets that follow (1 each: a `)` always,
+// as a call closes on its last argument's line; a `]` or `}` while its list,
+// map or struct literal stays inline, as a multiline one puts the bracket on a
+// line of its own), a `.field` access, then a hugging
+// `;` / `,` (1), a block-opening ` {` (2: the `) {` of an `if` / `while`
+// condition or a `func` signature) or a signature's ` as T {`. Any other token
+// ends the count: an operator is where the line may break.
+func trailingWidth(tokens []lexer.Token, end int, outer []wrapFrame) int {
+	w := 0
+	k := len(outer) - 1 // the frame the next close bracket closes
+	for i := end + 1; i < len(tokens); i++ {
+		switch tokens[i].Type {
+		case lexer.TOKEN_SEMI, lexer.TOKEN_COMMA:
+			return w + 1
+		case lexer.TOKEN_LBRACE:
+			return w + 2
+		case lexer.TOKEN_AS:
+			return w + returnTypeWidth(tokens, i)
+		case lexer.TOKEN_RPAREN:
+			// A call closes on its last argument's line even when it is laid
+			// out one argument per line, so a `)` always stays on this line.
+			w++
+			k--
+		case lexer.TOKEN_RBRACKET, lexer.TOKEN_RBRACE:
+			if k < 0 || outer[k].wraps {
+				return w
+			}
+			w++
+			k--
+		case lexer.TOKEN_DOT:
+			if i+1 >= len(tokens) || tokens[i+1].Type != lexer.TOKEN_IDENT {
+				return w
+			}
+			w += 1 + len([]rune(tokens[i+1].Lexeme))
+			i++
+		default:
+			return w
+		}
 	}
-	switch tokens[end+1].Type {
-	case lexer.TOKEN_SEMI, lexer.TOKEN_COMMA, lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET:
-		return 1
-	case lexer.TOKEN_LBRACE:
-		return 2
-	case lexer.TOKEN_AS:
-		return returnTypeWidth(tokens, end+1)
-	}
-	return 0
+	return w
 }
 
 // returnTypeWidth is the width of a signature's ` as T {` tail, starting at the
@@ -1650,7 +1676,7 @@ func (f *fmtState) decideWrap(open int, applyCount bool) bool {
 		return true
 	}
 	w := inlineContainerWidth(f.tokens, open, end)
-	trail := trailingWidth(f.tokens, end)
+	trail := trailingWidth(f.tokens, end, f.wrapStack)
 	return f.effectiveStartCol()+w+trail > maxLineLength
 }
 
@@ -1708,7 +1734,7 @@ func (f *fmtState) decideCallWrap(open int, wrapLone bool) bool {
 		}
 	}
 	w := inlineContainerWidth(f.tokens, open, end)
-	trail := trailingWidth(f.tokens, end)
+	trail := trailingWidth(f.tokens, end, f.wrapStack)
 	return f.effectiveStartCol()+w+trail > maxLineLength
 }
 
@@ -1804,6 +1830,8 @@ func (f *fmtState) decideArmWrap(open int) bool {
 	if semis != 1 {
 		return true
 	}
-	w := inlineContainerWidth(f.tokens, open, end)
+	// An inline arm is written `{ stmt; }`, a space inside each brace, which
+	// inlineContainerWidth (measuring a tight literal body) leaves out.
+	w := inlineContainerWidth(f.tokens, open, end) + 2
 	return f.effectiveStartCol()+w > maxLineLength
 }

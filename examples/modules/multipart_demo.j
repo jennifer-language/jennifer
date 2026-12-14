@@ -16,11 +16,7 @@ import "../../modules/multipart.j" as multipart;
 def parts as list of multipart.Part init [
     multipart.field("title", "quarterly report"),
     multipart.field("author", "alice"),
-    multipart.file(
-        "attachment",
-        "note.txt",
-        "text/plain",
-        encoding.encode("utf-8", "see attached"))
+    multipart.file("attachment", "note.txt", "text/plain", encoding.encode("utf-8", "see attached"))
 ];
 
 def form as multipart.Built init multipart.buildBoundary($parts, "----DemoBoundary");

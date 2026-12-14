@@ -1221,3 +1221,92 @@ func TestFmtSignatureReturnTypeCountsInWidth(t *testing.T) {
 		}
 	}
 }
+
+// TestFmtCallCountsTheRestOfTheLine checks that a call's fit test counts what
+// the line carries after the call: the `) {` of an `if` condition (2 columns
+// more than the old count) and a `.field;` tail. Such calls were joined to 101
+// or 102 columns. A call that fits at exactly 100 stays joined, and a call
+// written at column 0 is measured where fmt puts it.
+func TestFmtCallCountsTheRestOfTheLine(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tail.j")
+	pad := func(prefix, suffix string, width int) string {
+		return prefix + strings.Repeat("q", width-len(prefix)-len(suffix)) + suffix
+	}
+	// Each is written broken after the first argument; joined it is `width`
+	// columns wide at its final indentation (4).
+	broken := func(line string) string {
+		i := strings.Index(line, `", `)
+		return line[:i+2] + "\n            " + line[i+3:]
+	}
+	cond101 := pad(`    if (g("`, `", $name)) {`, 101)
+	cond102 := pad(`    if (g("`, `", $name)) {`, 102)
+	cond100 := pad(`    if (g("`, `", $name)) {`, 100)
+	field101 := pad(`    def v as int init g2("`, `", "b").items;`, 101)
+	col0 := strings.TrimPrefix(pad(`    if (g("`, `", $name)) {`, 102), "    ")
+	src := "def struct R { items as int };\n" +
+		"def name as string init \"x\";\n" +
+		"func g(a as string, b as string) as bool {\n    return true;\n}\n" +
+		"func g2(a as string, b as string) as R {\n    return R{items: 1};\n}\n" +
+		"func h() {\n" +
+		broken(cond101) + "\n    }\n" +
+		broken(cond102) + "\n    }\n" +
+		broken(cond100) + "\n    }\n" +
+		broken(field101) + "\n" +
+		broken(col0) + "\n}\n" +
+		"}\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runFmt([]string{"-w", path}); code != 0 {
+		t.Fatalf("fmt -w exit %d", code)
+	}
+	got, _ := os.ReadFile(path)
+	out := string(got)
+	for i, line := range strings.Split(out, "\n") {
+		if len(line) > 100 {
+			t.Errorf("line %d is %d columns (over 100):\n%s", i+1, len(line), line)
+		}
+	}
+	if !strings.Contains(out, cond100+"\n") {
+		t.Errorf("a call that fits at exactly 100 columns was not joined:\n%s", out)
+	}
+	if code := runFmt([]string{"-w", path}); code != 0 {
+		t.Fatalf("second fmt -w exit %d", code)
+	}
+	if again, _ := os.ReadFile(path); string(again) != out {
+		t.Errorf("fmt not idempotent:\n%s", again)
+	}
+}
+
+// TestFmtArmCountsItsPadding checks that a one-statement `when` arm counts the
+// spaces inside its braces (`{ stmt; }`): at 100 columns it stays inline, at
+// 101 it goes multiline instead of being kept one column over the limit.
+func TestFmtArmCountsItsPadding(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "arm.j")
+	arm := func(width int) string {
+		head, tail := `        when "x" { return f("`, `"); }`
+		return head + strings.Repeat("q", width-len(head)-len(tail)) + tail
+	}
+	src := "func f(a as string) as string {\n    return $a;\n}\n" +
+		"func h(s as string) as string {\n    match ($s) {\n" +
+		arm(100) + "\n" + strings.Replace(arm(101), `"x"`, `"y"`, 1) + "\n" +
+		"        else { return \"\"; }\n    }\n    return \"\";\n}\n"
+	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if code := runFmt([]string{"-w", path}); code != 0 {
+		t.Fatalf("fmt -w exit %d", code)
+	}
+	got, _ := os.ReadFile(path)
+	out := string(got)
+	for i, line := range strings.Split(out, "\n") {
+		if len(line) > 100 {
+			t.Errorf("line %d is %d columns (over 100):\n%s", i+1, len(line), line)
+		}
+	}
+	if !strings.Contains(out, arm(100)+"\n") {
+		t.Errorf("the 100-column arm did not stay inline:\n%s", out)
+	}
+}
