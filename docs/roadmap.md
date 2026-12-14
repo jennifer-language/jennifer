@@ -2,7 +2,7 @@
 
 Where Jennifer is going: the planned releases up to 1.0.0, what 1.0.0
 requires, and the work that follows it: governance and contribution policy
-(M33) and the platforms (M34). What has shipped, up to 0.30.0 (M31), is in
+(M34) and the platforms (M35). What has shipped, up to 0.30.0 (M31), is in
 [milestones](milestones.md), ideas beyond 1.0.0 in the
 [horizon](horizon.md), and deck ideas in Deckyard's
 [IDEAS.md](https://github.com/deckyard/.github/blob/main/IDEAS.md).
@@ -16,9 +16,10 @@ release is tagged and the section moves to [milestones](milestones.md).
 | Milestone | Release | What |
 |---|---|---|
 | [M32](#m32---0310) | 0.31.0 | performance groundwork: allocation-free map keys, types and function values without the AST |
+| [M33](#m33---0320) | 0.32.0 | generic functions and typed variadics |
 | [1.0.0](#requirements-for-100-stable) | 1.0.0 | the requirements for a stable release, the licence terms included |
-| [M33](#m33---project-governance-licensing-and-contribution-policy-was-m32) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
-| [M34](#m34---multiplatform-promote-macos--windows-to-supported-was-m31) | after 1.0.0 | macOS and Windows promoted to supported platforms |
+| [M34](#m34---project-governance-licensing-and-contribution-policy-was-m33) | after 1.0.0, or before the first outside contribution | governance, CLA vs. DCO, contribution policy |
+| [M35](#m35---multiplatform-promote-macos--windows-to-supported-was-m34) | after 1.0.0 | macOS and Windows promoted to supported platforms |
 
 ---
 
@@ -28,8 +29,11 @@ Performance groundwork and the function model: map keys that allocate
 nothing, an engine-neutral runtime (types and function values without the
 AST), closures designed on that function reference, the HTTP serve loop in
 Go, single-file executables on a runtime-only build (`jennifer-rt`),
-optionally compressed with UPX, and the document speed-ups M31.10 measured
-(M32.8 to M32.10). M32.2 moved to 0.29.0 as M30.48.
+optionally compressed with UPX, the document speed-ups M31.10 measured
+(M32.8 to M32.10), struct field defaults with one name per operation
+(M32.12, M32.13), JENNIFER.md's API part generated (M32.14), and L203 in
+included files (M32.15). M32.2 moved
+to 0.29.0 as M30.48.
 
 #### M32.1 - allocation-free map keys
 
@@ -279,6 +283,322 @@ causes.
 - **Measure:** the refusal count of the same 8 seeds of 1,500 inputs, from
   2,777 to the inexpressible ones only.
 
+#### M32.12 - struct field defaults (was DRAFT#34)
+
+**Planned.** A struct literal names every field, except a literal of a
+library or bundled-module struct, which may leave any out (zero value). Two
+places pay for the rule: an options struct, whose caller cannot write only
+the options it changes, and a deck, where every field added to an exported
+struct breaks each consumer's literal at load. A field may now declare its
+default, and the zero-means-default convention gets a way out:
+
+| Today | With a declared default |
+|---|---|
+| `csv.Dialect{}` has `delimiter: ""`, so it cannot stand for `,` and `"` | `delimiter as string init ","`, `quote as string init "\""` |
+| `0` must mean "the default", so a real zero (no compression, depth 0) cannot be asked for | `level as int init 6`; an explicit `0` is 0 |
+| the default lives in the function body and is repeated in the docs | on the type, where docs, hover and `symbols.json` show it |
+| an enum option defaults to its first variant | `mode as Mode init Mode.Fast` |
+
+- **Optional, per field.** A field without `init` keeps its zero value
+  (`false`, `""`, empty, the first variant, a null `func`), which is the
+  right default for most fields; nothing forces a default.
+- **The literal rule follows it.** A literal of a user or deck struct may
+  leave out a field that has a default; a field without one must still be
+  named, so a forgotten field stays a load-time error. Library and
+  bundled-module structs keep their exemption.
+- **One value for "made without the field".** `def x as T;`, a literal that
+  leaves the field out and an omitted options argument (M32.13) all fill it
+  with the declared default, else the zero value.
+- **Constant defaults.** `init` takes a literal, a `def const`, an enum
+  variant or a struct literal of those; no calls, so a default is fixed at
+  load and the same in every module that builds the value.
+- **Deck upgrades.** An exported field added with a default no longer
+  breaks consumers' literals, so it can ship in a minor release.
+- **Built-in libraries too.** A struct a Go library registers
+  (`json.DecodeOptions`, `net.TLSOptions`) declares its defaults the same
+  way, so every options struct behaves alike and `jennifer doc --json` shows
+  them; the Go code reads the filled-in value instead of resolving a zero.
+- **Bundled modules adopt it** where a zero means "default" today, starting
+  with `csv.Dialect` (which M32.13 needs). Turning such a field into a
+  declared default makes an explicit `0` mean 0: a breaking change per
+  field, listed in CHANGELOG.
+- **Weighed and not chosen:** keeping the rule with a `defaults()` function
+  and field assignments (the literal that reads best stays refused);
+  extending the exemption to structs under `vendor/` (fixes the upgrade
+  break, not the options idiom); an update literal
+  (`SortOptions{...defaults(), reverse: true}`), which may still come later
+  and composes with defaults.
+
+Decided (2026-12-13):
+
+| Question | Decision |
+|---|---|
+| Spelling | `level as int init 6`, the keyword `def` uses for an initial value |
+| Lint | `L113` reports a missing field only when it has no default ("missing field `x` (it has no default)"); a new info-level check flags a default equal to the zero value (`init false`, `init 0`, `init ""`) as redundant |
+| `jennifer fmt` | keeps `init` on the field's line |
+| Docs | the `@field` tag stays plain; the doc generator, hover and `symbols.json` (a `default` member per field) show the declared default |
+| design-decisions.md | "A library struct literal may leave fields out" is rewritten when this lands |
+
+- **Tests:** a literal leaving out a defaulted field, refused leaving out
+  one without; `def x as T;` and the omitted argument equal to the literal;
+  a non-constant default refused at load; an enum and a nested struct
+  default; a deck fixture adding a defaulted field loads its consumer's old
+  literal.
+
+**Requires:** none. Lands with M32.13.
+
+#### M32.13 - one name per operation: an optional trailing options struct (was DRAFT#36)
+
+**Planned.** The convention (stance 8) gives every tunable operation two
+names, `x(a)` and `xWith(a, Options)`, `x` being `xWith` with zero options:
+about 40 pairs in the built-in libraries and 45 in the bundled modules. That
+is two spellings of one call, which stance 1 rules out. Dropping `x` and
+always passing the struct was weighed and not chosen: the plain forms carry
+nearly every call (`json.decode` 1,539 sites against 6 for `decodeWith`,
+`httpd.listen` 167 against 8, workspace count of 2026-12-06), and changing
+`x`'s arity in place cannot be deprecated gradually.
+
+**The design:** one name, the options struct as an optional last argument.
+`json.decode($s)` is unchanged, `json.decodeWith($s, o)` becomes
+`json.decode($s, o)`, and the `xWith` names are deprecated, then removed.
+
+- **A language rule.** A function, built-in or user (so modules and decks
+  follow it), may declare its last parameter optional when its type is a
+  struct: `func decode(text as string, opts? as DecodeOptions)`. The marker
+  is on the parameter, which is what is optional; the value is never null
+  or absent, so the type is unchanged (`T?` would read as "nullable"). Only
+  one, only last, only a struct: no optional scalars, which M30.53 removed.
+- **What the function sees.** Left out, the parameter is the struct as
+  M32.12 makes it without fields: declared defaults, else zero values. The
+  function cannot tell an omitted argument from an explicit `Options{}`, so
+  every options struct must mean "the default" by what it holds when made
+  without fields.
+- **Call checking stays strict.** Arity is n or n + 1; the extra argument
+  must be that struct type. Lint `L109` and `libsig` learn the slot
+  (`libsig` already marks it, `net.connectTLS(string, net.TLSOptions?)`);
+  `meta.call` passes it like any argument.
+- **Function types** have no parameter names, so the slot is marked on its
+  type there: `func(string, json.DecodeOptions?) as json.Value`, the form
+  `libsig` and hover already show. A function value passed where the plain
+  shape is expected must accept it: designed with M32.3 (function values
+  without the AST) and M32.4 (closures).
+- **Docblocks** mirror the declaration, `@param opts? {DecodeOptions}`, and
+  lint checks the tag and the declaration agree.
+- **Migration.** Each `x` gains the optional parameter; `xWith` stays one
+  release as an `@deprecated` alias (L301) and is removed in 0.32.0.
+  `jennifer fix` (M31.12) rewrites `xWith(` to `x(`. Docs list one row per
+  operation, and the conventions survey checks no pair is left.
+- **Other families with the same shape:** `csv.parseDialect`,
+  `formatDialect`, `formatSafeDialect`, `readerDialect`, `writerDialect`
+  become `csv.parse(text, d)`, `format(rows, d)`, ... once `csv.Dialect`
+  has declared defaults (M32.12); `oauth.discoverTls` and
+  `discoverMetadataTls` become `oauth.discover(issuer, tls)` and
+  `discoverMetadata(...)`.
+- **What stays apart:** variants that take other data keep their names:
+  `lists.sortWith` (a comparator), the 0.29.0 renames that take a map, list
+  or string (`dot.attributedNode` / `attributedEdge`,
+  `oauth.authorizeParams`, `imap.appendFlagged`, `multipart.buildBoundary`,
+  `soap.handleUnderstood`, `webapi.failFields`), and those that do
+  something else (`oauth.exchangeCodeRaw`, `rst.parseChecked`,
+  `amqp.publishMandatory`). `strings.startsWith` / `endsWith` are not this
+  pattern.
+- **Decks follow** once they require 0.31.0; `jennifer fix` migrates their
+  pairs as it does the modules' (`@deckyard/oauthext.microsoftWith`, 0.6.0,
+  becomes `microsoft(..., opts)`).
+
+Decided (2026-12-13): `opts? as Options` in a declaration, the marker on
+the parameter (the value is never null or absent, and `Options?` there
+would read as "nullable"); `Options?` in a function type, which has no
+names; `@param opts? {Options}` in a docblock. One optional parameter per
+function, the last: with two, a call would have to bind by type (ambiguous
+for two slots of one type) or left to right (the first written out to reach
+the second), and a second struct belongs in the first or among the required
+parameters. Several trailing optionals could be allowed later without
+breaking a caller; the reverse could not.
+
+- **Tests:** a call with and without the argument; n + 2 arguments and a
+  non-struct last argument refused at load and by L109; an omitted argument
+  equal to `Options{}`; `meta.call` with both arities; a function value of
+  each shape; the alias and its L301 finding; `jennifer fix` on each pair.
+
+**Requires:** M32.12, M31.12. Design together with M32.3 and M32.4.
+
+#### M32.14 - JENNIFER.md: a generated API index and `jennifer doc <name>`
+
+**Planned.** JENNIFER.md, the language reference every deck carries, is
+about 94 KB: 32 KB of hand-written language reference and 61 KB of
+hand-curated library and module lists. The lists are where it grows and is
+cut back, and where it goes stale, since every new function is added by hand
+and a removed one lingers until someone notices. Generating them whole does
+not fit: the 2,140 current functions' signatures alone are about 119 KB in
+the symbol index (M31.21), with their summaries about 310 KB.
+
+- **Language part stays hand-written:** rules, types, control flow, imports,
+  concurrency, the common mistakes.
+- **A generated API index** replaces the curated lists, built from
+  `symbols.json` at build time: per library and per module one line of its
+  function, struct and constant names, plus a short curated note where a
+  library has a trap or convention to state (the `[full]` default-binary-only
+  marker, its error kinds). The note lives with the code (a `libsig` line for
+  a library, a docblock tag for a module) so it cannot drift from it. Target:
+  JENNIFER.md about 60 KB, read in one page.
+- **`jennifer doc <name>`** prints from the running interpreter's own index:
+  `jennifer doc strings.split` the signatures, summary, parameters, errors and
+  examples of one symbol; `jennifer doc csv` a library or module's surface,
+  one line per symbol; `jennifer doc --json` stays. An agent writing deck code
+  looks a call up on demand, always matching the installed version. In the
+  default binary and `jennifer-tiny-dev`, stubbed in `jennifer-tiny` as `lint`
+  is.
+- **Generated with the release:** `make` writes JENNIFER.md from the
+  hand-written part and the index, as it writes `symbols.json`, so the
+  release artifacts, the `.deb` and the images ship the matching file; CI
+  fails when the committed JENNIFER.md differs from a fresh build.
+- **Deck copies** keep the sync procedure; the file only gets smaller.
+
+Settle in the entry: where the hand-written part lives (a template file with
+an include marker, or sections in `docs/`), the index line format, the note
+syntax in `libsig` and docblocks, and how `jennifer doc` matches a name
+(exact, then a prefix, else a list of candidates).
+
+- **Tests:** the generated index covers every current export and no removed
+  one; `jennifer doc` for a builtin, a module function, a struct, a constant,
+  a library and an unknown name (non-zero exit, candidates listed); the CI
+  freshness check fails on a stale file.
+
+**Requires:** M31.21.
+
+#### M32.15 - L203 in included files
+
+**Planned.** L203 (line-too-long) reads the raw text of the file `jennifer
+lint` is given and nothing else (`checkCtx.source`). Every other check sees
+the statements an `include` splices in, but not their lines. A topics deck's
+gate lints `src/<deck>.j`, which includes `src/topics/*.j`, so a long line in
+a topic file passes it; it shows only when the topic file is linted alone,
+where the fragment brings false findings of its own.
+
+| Part | Change |
+|---|---|
+| Source | the preprocessor hands back each included file's raw text with its file tag (it already reads each file once) |
+| L203 | runs over the primary file and every included one, reporting under that file's path and line |
+| Repeats | a file included more than once, or by several files in one `jennifer lint` run, is reported once |
+| Overlay | a `MODULE_test.j` run drops findings in `MODULE.j`'s includes, as it drops the module's own |
+| Suppression | unchanged: the directives are read off the spliced token stream, which carries each comment's file |
+| Docs | `cli_lint.md` row for L203; the orphaned `checkLineTooLong` doc comment in `internal/lint/checks.go` moves back above the function |
+
+Decks with topic files see these findings for the first time; the deck gates
+are run once against the change and their long lines wrapped before the
+release.
+
+- **Tests:** a long line in an included file is reported at its own path and
+  line; a `# lint-disable: L203` in that file silences it; a file included
+  twice reports once; an exempt comment line (a table row, an overlong URL)
+  stays exempt there; a test overlay reports nothing for the module's
+  includes.
+
+---
+
+## M33 - 0.32.0
+
+What a built-in can do and a user function cannot: take a type parameter
+(`lists.sort` over any element type) and a variable number of arguments
+(`path.join`). Both change the function signature M32.3, M32.4 and M32.13
+reshape in 0.31.0, so they follow it closely, before the 1.0.0 freeze. The
+release also removes the `xWith` names M32.13 deprecates; that entry is
+added when 0.31.0 is tagged.
+
+#### M33.1 - generic functions (was DRAFT#33)
+
+**Planned.** Every parameter names one concrete type, so an algorithm over
+"a list of things that can be ordered" is written once per element type:
+Rosetta Code's `Sorting algorithms/Quicksort` in `jennifer-language/rosetta`
+sorts `list of int` only, and the bundled `ringbuffer` stores strings and
+tells callers to serialize anything else.
+
+```text
+func quicksort[T ordered](xs as list of T) as list of T {
+    if (len($xs) <= 1) {
+        return $xs;
+    }
+    def pivot as T init $xs[len($xs) // 2];
+    ...
+}
+
+def words as list of string init quicksort(["pear", "apple", "fig"]);
+def nums as list of int init quicksort([3, 1, 2]);
+```
+
+- **Bound per call.** The first argument whose parameter type mentions `T`
+  fixes it; every other occurrence must match exactly (no int / float
+  promotion across a binding). A call where nothing binds `T` (only an
+  empty `[]`) names it: `quicksort[int]([])`. A declared return type
+  (M30.21) may use `T` and is checked at each `return`.
+- **Not `any`.** The rejected top type (rejected.md, "A language `any` /
+  top type") lets one variable hold different types. A type parameter is one
+  concrete type per call: `list of T` stays homogeneous, `def x as T` holds
+  only that type.
+- **A closed set of constraints**, from the operators, since there are no
+  methods to hang interfaces on: none (store, copy, pass, return, and `len`
+  / iterate / index for `list of T`), `ordered` (`<` `<=` `>` `>=`: `int`,
+  `float`, `string`), `number` (arithmetic: `int`, `float`). The body is
+  checked against the constraint at load: `<` on an unconstrained `T` is a
+  load-time error naming the constraint it needs.
+- **The interpreter** checks parameter types at each call already; binding
+  `T` is one more step there, and `def x as T` / `list of T` in the body
+  resolve through the call frame. Across a module boundary `T` binds to the
+  caller's type, a consumer's struct keeping its `alias.Struct` identity.
+- **What it buys:** one quicksort, merge sort or binary search for every
+  ordered type, a `max` / `clamp` / `sum` over `int` and `float`, modules
+  holding any element type, and with closures (M32.4) generic higher-order
+  helpers (`compose`, `memoize`); `args.dispatch[T]` gets a return type
+  (horizon.md, "A return type for `args.dispatch`").
+- **Generic structs and enums** (`def struct Stack[T]`, used as
+  `Stack of int`) are a follow-on entry: functions first.
+
+Settle in the entry: the spelling (`func f[T ordered](...)` against
+`func f(...) for T ordered`); whether `==` / `!=` need a constraint (every
+value kind must compare); map keys of type `T`; a generic function as a
+`func` value (instantiated where it is bound, or at each call through the
+value) and how a function type writes it, with M32.3's signatures;
+`lint`, `jennifer fmt`, `libsig` and docblocks (`@param xs {list of T}`).
+
+- **Tests:** binding per call and its mismatch errors; each constraint's
+  load-time refusal; a return type over `T`; a consumer's struct across a
+  module boundary; the explicit `f[int]([])`; a generic quicksort in
+  `rosetta`.
+
+**Requires:** M32.3. Composes with M32.4 and M33.2.
+
+#### M33.2 - variadic user functions (was DRAFT#32)
+
+**Planned.** Built-ins take a variable number of arguments (`path.join`,
+`os.run`'s optional stdin, `meta.call`); a user function takes a list
+instead (`sum([1, 2, 3])`). The homogeneous form fits the language as it is:
+
+- **`...xs as list of T`, last parameter.** The remaining arguments are
+  collected into a `list of T` (zero or more); in the body it is an
+  ordinary list, so value semantics, borrowing and the frame pool are
+  unchanged. Each argument is checked against `T` at the call site; lint
+  L109 knows variadic counts from `libsig` already.
+- **Spread:** `sum(...$xs)` passes an existing list.
+- **One trailing special parameter.** A function ends in either an optional
+  options struct (M32.13) or a variadic, never both: either one makes the
+  call's last arguments positional by count, and together a call cannot say
+  which it filled.
+- **With generics** (M33.1), `func maxOf[T ordered](first as T, ...rest as
+  list of T) as T` covers what most variadic built-ins do.
+- **Mixed types stay out.** A `printf`-like API needs arguments of
+  different types, which runs into the rejected `any`; that is
+  `DRAFT#37` in horizon.md.
+
+Settle in the entry: how a function type and `meta.call` pass a variadic,
+and the cross-module rebuild cost of a list of a module's own structs.
+
+- **Tests:** zero, one and many arguments; a wrong element type at the call
+  site and by L109; spread, and spread of a wrong element type; a variadic
+  after required parameters; refused next to `opts?`.
+
+**Requires:** none. Composes with M33.1.
+
 ---
 
 ## Requirements for 1.0.0 stable
@@ -291,10 +611,10 @@ causes.
 - **Licence terms final.** 1.0.0 commits to its licence as much as to its
   API: `LGPL-3.0-only` for the interpreter and the bundled modules, with or
   without the static-linking exception for an embedded `jennifer-tiny`
-  ([M33](#m33---project-governance-licensing-and-contribution-policy-was-m32),
+  ([M34](#m34---project-governance-licensing-and-contribution-policy-was-m33),
   "CLA vs. DCO"), and what loading a plugin (M30.16) asks of the plugin's
   licence. Changing any of it after 1.0.0 breaks the stability promise even
-  when no code changes. The rest of the governance work is M33, after 1.0.0.
+  when no code changes. The rest of the governance work is M34, after 1.0.0.
 - **Real apt repository** (replacing the "GitHub Release
   artifact" install of the M15.8 `.deb`) if user demand
   warrants the maintenance.
@@ -314,13 +634,12 @@ causes.
   no CI secret). The `-UNSUPPORTED` macOS tarball stays alongside it.
 
 The extra Linux / macOS distribution formats (Homebrew, Snap,
-Nix, Flatpak, AppImage, ...) are not requirements; they live in
-the [horizon idea collection](horizon.md) and ship when there's
-user demand and a maintainer willing to keep one green.
+Nix, Flatpak, AppImage, ...) are not requirements; they ship when there's
+user demand and a maintainer willing to keep one green (M35).
 
 ---
 
-## M33 - project governance, licensing, and contribution policy (was M32)
+## M34 - project governance, licensing, and contribution policy (was M33)
 
 **Planned. After 1.0.0, or before the first external contribution is merged,
 whichever comes first.** The licence terms themselves, including whether the
@@ -421,11 +740,10 @@ license decision taken first (below).
     the DCO (rights to images and text, CC BY 4.0, the content policy,
     responsibility); the sign-off is added so every repository has one rule,
     and it covers the MIT-0 code samples.
-  - **`@mplx`** (`openconnect-saml`, `deck-clispinner`, MIT): personal
-    repositories outside the policy; using the same check is recommended,
-    since clispinner follows the deck conventions anyway.
-  - **`deckyard`**: run by the project, so the same rule and the same check,
-    through the shared layer. Its decks may use any OSI licence (its
+  - **`@mplx`** (`openconnect-saml`, MIT): a personal repository outside the
+    policy; using the same check is recommended.
+  - **`deckyard`** and **`skiffyard`**: run by the project, so the same rule
+    and the same check, through the shared layer. Its decks may use any OSI licence (its
     CONTRIBUTING); the DCO certifies against each deck's own license, which
     a CLA bound to one license holder would not fit.
   - **Third-party scopes in the registry** (`@acme/...`): outside the policy.
@@ -445,7 +763,7 @@ code prerequisite. Until it is settled, no outside pull request is merged.
 
 ---
 
-## M34 - multiplatform: promote macOS / Windows to supported (was M31)
+## M35 - multiplatform: promote macOS / Windows to supported (was M34)
 
 Linux is the only *supported* platform, but best-effort **unsupported** macOS /
 Windows binaries (the standard-Go `jennifer`, via cross-compile) already ship each
@@ -462,9 +780,9 @@ per-format nice-to-have, shipped only when a user asks and a maintainer keeps it
 green - none blocks a release. Flatpak's sandbox suits desktop apps, not a
 CLI that reads host files and runs host commands, and AppImage bundles shared
 libraries a static binary does not have; the "unpack anywhere and run" case is
-the exe-relative module directory in `M34.1`.
+the exe-relative module directory in `M35.1`.
 
-### M34.1 - Windows: promote to supported (was M31.1)
+### M35.1 - Windows: promote to supported (was M34.1)
 
 **Planned.** The **Windows** track is a handful of concrete gaps, not a rewrite:
 
@@ -510,13 +828,13 @@ the exe-relative module directory in `M34.1`.
 
 **Requires:** none.
 
-### M34.2 - macOS: promote to supported (was M31.2)
+### M35.2 - macOS: promote to supported (was M34.2)
 
 **Planned.** The parallel case: the same "already ships unsupported, promote it"
-shape as `M34.1`, and simpler: the exe-relative module directory from `M34.1`
+shape as `M35.1`, and simpler: the exe-relative module directory from `M35.1`
 covers the tarball and Homebrew layouts, and its separators / EOL / `$HOME`
 match Linux. A `macos-latest` CI test job running `go test ./...` verifies
-correctness (reusing the per-OS osinfo golden strategy from `M34.1`); once green,
+correctness (reusing the per-OS osinfo golden strategy from `M35.1`); once green,
 move darwin/amd64 + darwin/arm64 out of the `build-unsupported` matrix into the
 supported set and drop the "unsupported" labelling. **Requires:** none.
 

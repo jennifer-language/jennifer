@@ -35,273 +35,65 @@ before it is scheduled.
 
 ### Language
 
-#### DRAFT#32 - Variadic user functions
+#### DRAFT#37 - Variadic arguments of mixed types
 
-Built-ins take a variable number of arguments (`io.printf`, `path.join`,
-`os.run`'s optional stdin, `meta.call`); a user function cannot. Its
-arguments are fixed in number and type, so a function that wants "any number
-of these" takes a list (`sum([1, 2, 3])` instead of `sum(1, 2, 3)`), and a
-deck cannot offer a `printf`-like API at all: `@skiffyard/texttransform` ships a
-`t(value, spec)` transform that composes with the real `io.sprintf` for
-exactly this reason.
+M33.2 gives user functions homogeneous variadics (`...xs as list of T`). A
+`printf`-like API needs more: arguments of different types in one call.
+Jennifer has no `any` (rejected, see [rejected.md](technical/rejected.md)
+"A language `any` / top type") and lists are homogeneous, so a deck cannot
+offer its own `printf`: `@skiffyard/texttransform` ships a `t(value, spec)`
+transform that composes with the real `io.sprintf` for that reason.
 
-**Typed variadics fit the language.** A last parameter
-`func sum(...xs as list of int)` collects the remaining arguments into a
-`list of int` (zero or more); inside the body it is an ordinary list, so
-value semantics, borrowing and the frame pool are unchanged. Each argument
-is checked against the element type at the call site, as any argument is,
-and `jennifer lint`'s arity check (L109) already understands variadic
-counts for built-ins through the `libsig` table. Spreading an existing list
-into the call (`sum(...$xs)`) is the matching sugar.
+Ways to get there, to weigh:
 
-**Mixed types are the hard part.** `printf` is useful because its
-arguments differ in type, and Jennifer has no `any` (rejected, see
-[rejected.md](technical/rejected.md) "A language `any` / top type"), and
-lists are homogeneous. Ways to get there, to weigh at graduation:
-
-- **Homogeneous only.** Ship `...xs as list of T` and stop; a mixed call
-  stays a list of an enum the caller builds. Simple, and no type-system
-  change.
 - **A sum type as the element.** `...args as list of Arg`, where `Arg` is a
   user enum (`Arg.Int{v: 1}`); the call site writes the wrapping, so this
-  is mostly sugar for building the list.
+  is mostly sugar for building the list, and works with M33.2 alone.
 - **Implicit wrapping into a library enum.** A built-in `fmt.Value` enum
   (one variant per primitive) that the call site fills in automatically for
   a `...args as list of fmt.Value` parameter. This is what a user-level
   `printf` needs, but it is an implicit conversion, which the language
   otherwise avoids.
 
-Settle at graduation: the spelling (`...name as list of T`, last parameter
-only), whether a variadic may follow optional parameters (there are none
-today), how `func` values and `meta.call` pass variadics, and the
-cross-module rebuild cost of a list of a module's own structs.
+**Requires:** M33.2, and a decision against the `any` rejection for the
+implicit form.
 
-**Requires:** none for the homogeneous form; the mixed form needs a
-decision against the `any` rejection first.
+#### DRAFT#38 - Struct literals with an inferred type
 
-#### DRAFT#33 - Generic functions (type parameters)
+M32.13 passes options as a struct in an optional last argument, so a call
+that changes one option names the struct type in full:
+`s3.getBytes($c, $b, $k, s3.GetOptions{maxBytes: $cap})`. Named parameters
+would drop the type name and were turned down (see
+[rejected.md](technical/rejected.md) "Named parameters"). A literal whose
+type comes from where it stands gets the same brevity and stays one struct
+value:
 
-The built-ins are generic: `lists.sort`, `lists.map`, `lists.reverse` and
-`len` take a list of any element type. A user function cannot be. Every
-parameter names one concrete type, so an algorithm over "a list of things
-that can be ordered" is written once per element type, or for one type
-only. Rosetta Code's `Sorting algorithms/Quicksort` solution in
-`jennifer-language/rosetta` sorts `list of int` and nothing else, where the
-Go, Rust and Haskell entries sort any ordered type. The same holds for
-binary search, a max / min helper, a stack or queue, and a `.j` module's
-containers: `ringbuffer` stores strings only and tells callers to
-serialize anything else.
-
-**Type parameters, bound per call.** A function declares its type
-parameters, each with an optional constraint, and uses them in its
-parameter types and in the types of the body's own `def`s:
-
-```text
-func quicksort[T ordered](xs as list of T) {
-    if (len($xs) <= 1) {
-        return $xs;
-    }
-    def pivot as T init $xs[len($xs) // 2];
-    def less as list of T;
-    ...
-}
-
-def words as list of string init quicksort(["pear", "apple", "fig"]);
-def nums as list of int init quicksort([3, 1, 2]);
+```jennifer
+s3.getBytes($c, $b, $k, .{maxBytes: $cap});
+def o as s3.GetOptions init .{maxBytes: $cap};
 ```
 
-Each call binds `T` from its arguments: the first argument whose parameter
-type mentions `T` fixes it, and every other occurrence must match that type
-exactly (no int / float promotion across a binding). A call where no
-argument binds `T` (only an empty `[]`) names it: `quicksort[int]([])`.
-There is still no declared return type; the caller's `def` checks the
-result, as for every function.
+- **Only where the type is fixed at load.** A parameter of a struct type
+  (built-in through `libsig`, or declared), a `def` or assignment to a
+  variable declared as a struct, `return` from a function declaring a struct
+  return type, and a struct-typed field inside another struct literal. Anywhere
+  else (an untyped binding, `meta.call`, a function value whose type is not
+  known) it is a load-time error that asks for the type name.
+- **The same literal as with the type name.** Every rule of a struct literal
+  holds: fields named, defaults from M32.12, unknown fields refused. Nothing is
+  converted at runtime; it is a spelling the checker resolves.
+- **Spelling to decide.** `{...}` is already a map literal, and accepting it
+  in a struct slot would be the implicit map-to-struct coercion that was
+  rejected (see [rejected.md](technical/rejected.md) "Implicit map-to-struct
+  coercion at binding boundaries"), so a new marker is needed: `.{...}`
+  (Zig's spelling) or `_{...}`. The lexer, `jennifer fmt`, the grammars in
+  `editors/` and the language server learn it.
+- **Worth it only if the type names prove a burden.** Most calls pass no
+  options at all once the `xWith` names are gone (`json.decode`: 1,539 calls
+  against 6 for `decodeWith`). Count the workspace's options
+  literals after M32.13 has landed before scheduling this.
 
-**This is not `any`.** The rejected top type (see
-[rejected.md](technical/rejected.md) "A language `any` / top type") lets one
-variable hold values of different types and dispatches operators on
-whatever arrives. A type parameter stands for one concrete type per call:
-`list of T` stays homogeneous, a `def x as T` holds only that type, and
-inside the body `T` allows only what its constraint names. "You always
-declare what you store" still holds; the declaration says "the type the
-caller chose".
-
-**A small, closed set of constraints, no user-defined interfaces.** Methods
-on structs are rejected, so there are no traits to hang constraints on.
-The language's operators define the constraints instead:
-
-- *none*: store, copy, pass, return, put in a list or map value, and
-  `len` / iterate / index when the parameter type is `list of T`.
-- `ordered`: adds `<` `<=` `>` `>=`, so `int`, `float` or `string` (the
-  types the ordering operators accept).
-- `number`: adds arithmetic, so `int` or `float`.
-
-The body is checked against the constraint when the program loads: `<` on
-an unconstrained `T` is a load-time error naming the constraint it needs,
-as an unknown struct field is today, not a runtime error when the line
-first runs. `lists.sort`'s `bool` ordering stays a library feature; the
-operators do not order `bool`.
-
-**It fits the interpreter.** Parameter types are checked at each call
-already, so binding `T` is one more step at the same place: the call
-resolves `T`, and `def x as T` / `list of T` in the body resolve through
-the call frame. A `func` value of a generic function binds at each call
-through the value, since the `func` type carries no signature. Across a
-module boundary `T` binds to the caller's type, a consumer's struct keeping
-its `alias.Struct` identity; the rebuild cost for a module's own structs
-is unchanged.
-
-**What it buys.** One quicksort, merge sort or binary search for every
-ordered type (Rosetta Code has dozens of `Sorting algorithms/*` tasks), a
-`max` / `clamp` / `sum` over `int` and `float` in user code, and modules
-that hold any element type. With closures ([M32.4](roadmap.md#m324---anonymous-functions-with-value-capture-was-draft28))
-a generic higher-order helper (`compose`, `memoize`) becomes writable at
-all.
-
-Settle at graduation:
-
-- the spelling: `func f[T ordered](...)` (Go's form; brackets are free in
-  a function header) against `func f(...) for T ordered`;
-- whether `==` / `!=` need a constraint, which depends on every value kind
-  comparing (`func`, `task` and `channel` values);
-- map keys of type `T` (which key types maps allow today);
-- `lint`, `jennifer fmt` and the `libsig` table, and how docblocks write a
-  type parameter (`@param xs {list of T}`);
-- generic structs and enums (`def struct Stack[T] { items as list of T }`,
-  used as `Stack of int` like `list of int`), which would let `ringbuffer`
-  and an Option / Result enum be generic. A follow-on, not part of this
-  draft: functions come first.
-
-**Requires:** none. Composes with closures (M32.4) and `DRAFT#32` (a typed
-variadic `...xs as list of T`) but needs neither.
-
-#### DRAFT#34 - Struct literals that leave fields out (user and deck structs)
-
-**Open: to be discussed before any design is chosen.**
-
-A struct literal names every field: there are no field defaults, so a reader
-sees the whole value and a forgotten field is a load-time error. Library
-structs and the bundled modules' structs are exempt and may leave fields
-out, because they change under the program on upgrade (reasoning in
-[design-decisions.md](technical/design-decisions.md) "A library struct
-literal may leave fields out"). User structs and every other module's
-structs, decks included, keep the full rule.
-
-Two places where the rule costs more than it catches:
-
-- **Options structs.** Jennifer has no optional or named parameters, so the
-  idiom is a struct of options. Its caller cannot write only the options it
-  changes: `SortOptions{reverse: true}` fails for the missing fields, so a
-  module offers a `defaults()` function and the caller assigns fields one by
-  one (Rosetta Code's `Optional parameters` and `Named parameters` show
-  both). The literal that reads best is the one that is refused.
-- **Decks.** A deck is vendored, but a consumer updates it on its own
-  schedule, as it updates the interpreter. A deck that adds a field to an
-  exported struct breaks every consumer literal of it, at load, for a
-  change that is no break for code that reads the struct: the reason the
-  library exemption exists, one level up. Today every added field is a
-  breaking (major) release of the deck.
-
-Directions to weigh:
-
-- **Keep the rule** and document the `defaults()` + assignment idiom as
-  the options pattern; decks bump their major version for an added field.
-- **Field defaults in the declaration** (`reverse as bool init false`): a
-  literal may leave out a field that has one, a field without one stays
-  required. The author decides per field, the reader finds the default at
-  the type, and "forgot a field" is still caught where no default exists.
-- **Extend the exemption to deck structs** (a module under `vendor/`), as
-  for bundled modules: decided by where the file lives, not by syntax.
-  Fixes the upgrade break, not the options idiom.
-- **An update literal** (`SortOptions{...defaults(), reverse: true}`):
-  copy a value and override some fields. Explicit about where the rest
-  comes from; no defaults in the type.
-
-These combine (defaults for the options idiom, the vendor exemption for
-upgrades). Settle with them: lint `L113`'s rules, how `jennifer fmt` and the
-docblock `@field` tags show a default, whether a default may be any
-constant expression or only a literal, and what `def x as T;` (the zero
-value) means once a type has defaults.
-
-**Requires:** none.
-
-#### DRAFT#36 - One name per operation: an optional trailing options struct
-
-The convention (stance 8) gives every tunable operation two names: `x(a)`
-and `xWith(a, Options)`, where `x` is exactly `xWith` with zero options
-(about 40 pairs in the built-in libraries, 45 in the bundled modules). A
-user pointed out that the pair is a second spelling of one call, which is
-what stance 1 rules out. Taking the user's suggestion literally (drop `x`,
-rename `xWith` to `x`, always pass the struct) was weighed and not chosen:
-
-| Call | Plain form | `With` form |
-|---|---|---|
-| `json.decode` | 1,539 | 6 |
-| `json.encode` | 633 | 1 |
-| `httpd.listen` | 167 | 8 |
-| `xml.decode` | 107 | 12 |
-| `net.connect` | 65 | 39 |
-
-(Call sites across the workspace's `.j` files, 2026-12-06.) An empty
-`json.DecodeOptions{}` on 1,539 calls states nothing the plain call does
-not, and the rename changes `x`'s arity in place, so it cannot be
-deprecated gradually.
-
-**The design that fits:** one name, and the options struct as an optional
-last argument. `json.decode($s)` is unchanged; `json.decodeWith($s, o)`
-becomes `json.decode($s, o)`; the `xWith` names are deprecated and removed.
-
-- **A language rule, not a library trick.** A function, built-in or user
-  (so modules and decks can follow the convention), may declare its last
-  parameter optional when its type is a struct: omitted, it is that struct's
-  zero value, exactly as `xWith` with `Options{}` behaves today. Only one
-  such parameter, only last, only a struct type: no optional scalars, which
-  M30.53 removed for good.
-- **Call checking stays strict.** Arity is "n or n + 1"; the extra argument
-  must be that struct type. Lint L109 and `libsig` learn the optional slot.
-- **Function types.** A `func` signature type has to say the slot is
-  optional (`func(string, opt json.DecodeOptions) as json.Value` or
-  similar), and a function value passed where the plain shape is expected
-  must accept it. Design this with M32.3 (function values without the AST)
-  and M32.4 (closures), which define what a signature can say.
-- **Migration.** `jennifer fix` (M31.12) rewrites `xWith(` to `x(`
-  mechanically; the old names stay one release as `@deprecated` aliases
-  (L301), then go. Docs list one row per operation.
-- **Built-ins already do it.** `libsig` marks an optional trailing struct
-  with `?`: `net.connectTLS(string, net.TLSOptions?)`, `net.startTLS`,
-  `images.create(int, int, images.Color?)`. The draft makes that a language
-  rule and the only spelling.
-- **Other suffixes with the same shape.** The pattern is "a base call plus
-  one trailing struct", whatever the suffix. A survey of every module and
-  `libsig` (2026-12-07) finds two families besides `xWith`:
-
-  | Family | Becomes |
-  |---|---|
-  | `csv.parseDialect`, `formatDialect`, `formatSafeDialect`, `readerDialect`, `writerDialect` (`+ Dialect`) | `csv.parse(text, d)`, `format(rows, d)`, ... |
-  | `oauth.discoverTls`, `discoverMetadataTls` (`+ net.TLSOptions`) | `oauth.discover(issuer, tls)`, `discoverMetadata(...)` |
-
-  `csv.Dialect{}` is not today's default (its zero `delimiter` and `quote`
-  are `""`, while `csv.parse` uses `,` and `"`), so the family first needs
-  the options convention: an empty field means the default, as
-  `csv.dialect(delim)` fills in now.
-- **What stays apart:** variants that take different data keep their own
-  name: `lists.sortWith` (a comparator), and the 0.29.0 renames in the
-  conventions survey's deprecated list that take a map, list or string
-  (`dot.attributedNode` / `attributedEdge`, `oauth.authorizeParams`,
-  `imap.appendFlagged`, `multipart.buildBoundary`, `soap.handleUnderstood`,
-  `webapi.failFields`), or that do something else (`oauth.exchangeCodeRaw`
-  takes other arguments, `rst.parseChecked` returns a `Result`,
-  `amqp.publishMandatory` sets the mandatory flag). `strings.startsWith` /
-  `endsWith` are not this pattern.
-
-Settle at graduation: the declaration spelling (`opts as Options = {}`?,
-`opts? as Options`?), whether `meta.call` passes the slot, how a docblock
-`@param` marks it, and whether the conventions survey can verify that the
-omitted call equals the zero-options call for every pair.
-
-**Requires:** M31.12 for the migration; design together with M32.3 and
-M32.4. Composes with `DRAFT#34` (struct literals that leave fields out),
-which would let a caller write only the options it changes.
+**Requires:** M32.12, M32.13.
 
 ### Distribution
 
@@ -655,10 +447,10 @@ A grab-bag, loosely grouped and recorded when it comes up.
 - **A return type for `args.dispatch`.** `dispatch` passes on whatever the
   chosen handler returns (an exit code, a struct, a string), so it declares no
   return type and its lint note L118 is suppressed; the caller's `def` checks
-  the result. With generic functions (`DRAFT#33`) and `func` signatures it
+  the result. With generic functions (M33.1) and `func` signatures it
   becomes `dispatch[T](r, handlers as map of string to func(Result) as T) as
   T`, and a handler returning the wrong type is caught where it is passed. Not
-  an `any` return (rejected); waits for `DRAFT#33`.
+  an `any` return (rejected); waits for M33.1.
 
 ### Decks
 

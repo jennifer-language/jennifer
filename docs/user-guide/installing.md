@@ -8,7 +8,7 @@ built from the same source with different compilers:
 | Binary          | Build                  | Pick when                                                                                                                                          |
 | --------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `jennifer`      | standard Go (default)  | **The default.** Every host feature; on compute-heavy work the two builds are within ~1.5x either way per workload on the serial benchmark, and this one wins the end-to-end wall clock once `spawn` parallelism is involved (see [technical/benchmark.md](../technical/benchmark.md)); the reliable choice for multi-core parallel `spawn`. Required for `os.run` / `os.spawn` / `os.wait` / `os.poll` / `os.kill` and the whole `net` library. |
-| `jennifer-tiny` | TinyGo                 | Constrained variant. Smaller binary for minimal-footprint deployments (embedded systems, minimal containers, small scripting hosts). No `os/exec` (a TinyGo runtime gap), no network stack (no netdev driver), no `sql`. Run-only: the `tokens` / `ast` / `fmt` / `lint` / `profile` / `test` / `serve` development subcommands are in the default binary only. Each missing surface throws an error pointing at `jennifer`. |
+| `jennifer-tiny` | TinyGo                 | Constrained variant. Smaller binary for minimal-footprint deployments (embedded systems, minimal containers, small scripting hosts). No `os/exec` (a TinyGo runtime gap), no network stack (no netdev driver), no `sql`. Run-only: the development subcommands (`tokens`, `ast`, `fmt`, `lint`, `fix`, `lsp`, `doc`, `debug`, `profile`, `test`, `serve`) are in the default binary only. Each missing surface throws an error pointing at `jennifer`. |
 
 Both binaries install side by side. The packages below install both, as do
 the tarball and a from-source build. The best-effort **macOS / Windows /
@@ -42,7 +42,7 @@ Pick the right `.deb` for your architecture from the latest
 verify the checksum, and install:
 
 ```sh
-# Replace X.Y.Z with the release version, e.g. 0.27.0
+# Replace X.Y.Z with the release version, e.g. 0.30.0
 ARCH=$(dpkg --print-architecture)   # amd64, arm64, armhf, i386 or riscv64
 curl -LO "https://github.com/jennifer-language/jennifer/releases/download/X.Y.Z/jennifer_X.Y.Z_${ARCH}.deb"
 curl -LO "https://github.com/jennifer-language/jennifer/releases/download/X.Y.Z/jennifer_X.Y.Z_${ARCH}.deb.sha256"
@@ -100,6 +100,7 @@ jennifer-X.Y.Z-linux-ARCH/
 ├── jennifer-tiny          # TinyGo binary (constrained)
 ├── README.md
 ├── JENNIFER.md
+├── symbols.json           # the symbol index of this release
 └── share/
     ├── man/man1/          # jennifer.1, jennifer-tiny.1
     ├── mime/packages/     # jennifer.xml (XDG MIME)
@@ -239,7 +240,7 @@ bind host ports below 1024 without extra configuration: map to a high port
 - **No support.** Bugs specific to macOS / Windows may not be fixed;
   supported development and testing happen on Linux. Supported
   builds for these platforms are planned after 1.0.0 (see
-  [the roadmap, M34](../roadmap.md#m34---multiplatform-promote-macos--windows-to-supported-was-m31)).
+  [the roadmap, M35](../roadmap.md#m35---multiplatform-promote-macos--windows-to-supported-was-m34)).
 - **Android (arm64).** Go links only `android/arm64` without the NDK, so
   that is the one Android build. It is built for
   [Termux](https://termux.dev)'s prefix (`/data/data/com.termux/files/usr`):
@@ -281,16 +282,15 @@ unsupported, but saves the manual setup:
   it adds `jennifer.exe` to `PATH`, so `jennifer` works in a fresh terminal.
 - Bundles the Jennifer-coded system modules and sets `JENNIFER_SYSMODDIR`, so a
   bare `import "name.j";` resolves (on Windows the built-in module path is a
-  Unix path that does not exist, so the plain `.zip` cannot import modules
-  without setting this yourself).
+  Unix path that does not exist, so the plain `.zip` needs it set by hand).
 - Optionally associates `.j` files (opt-in): double-click opens the source in
   Notepad; a "Run with Jennifer" right-click action runs it.
 - Uninstall from **Apps & Features**, which reverses the `PATH`, the
   environment variable, and the association.
 
 Prefer the plain `-UNSUPPORTED.zip` if you want a portable, no-registry copy (or
-you are on 32-bit Windows; the installer is 64-bit only); set
-`JENNIFER_SYSMODDIR` yourself to use modules from the zip.
+you are on 32-bit Windows; the installer is 64-bit only). Its `modules` folder
+holds the same modules; set `JENNIFER_SYSMODDIR` to that folder to import them.
 
 Windows 8.1 and earlier cannot run it: Go (since 1.21) builds binaries that
 require **Windows 10 or newer** (or Windows Server 2016+). The 32-bit build

@@ -32,7 +32,7 @@ first program to writing your own deck.
 **Where it is going.** Jennifer is pre-1.0 ([what that means](#stability)).
 The [roadmap](docs/roadmap.md) lists the next releases, the
 [requirements for 1.0.0](docs/roadmap.md#requirements-for-100-stable) and the
-[governance and licensing plan](docs/roadmap.md#m33---project-governance-licensing-and-contribution-policy-was-m32);
+[governance and licensing plan](docs/roadmap.md#m34---project-governance-licensing-and-contribution-policy-was-m33);
 what has shipped is in the [milestones](docs/milestones.md) and the
 [changelog](CHANGELOG.md). Security reports: [SECURITY.md](SECURITY.md).
 
@@ -99,8 +99,8 @@ embeddable; missing `os/exec` and the network stack). `make build` produces
 both side by side. Source files use the `.j` extension.
 
 Jennifer's supported platform is **Linux**. Best-effort, **unsupported**
-macOS (Intel and Apple Silicon) and Windows (64- and 32-bit) binaries are
-published alongside each release - see [Install](#install) for the caveats.
+macOS (Intel and Apple Silicon), Windows (64- and 32-bit) and Android (arm64,
+for Termux) binaries are published alongside each release - see [Install](#install) for the caveats.
 
 ## Which binary?
 
@@ -125,8 +125,8 @@ the same workload set live in
 
 ## Install
 
-**Linux** is the supported platform. Best-effort **unsupported** macOS
-and Windows binaries (the standard `jennifer` build only, no TinyGo) are
+**Linux** is the supported platform. Best-effort **unsupported** macOS,
+Windows and Android binaries (the standard `jennifer` build only, no TinyGo) are
 attached to each [release](https://github.com/jennifer-language/jennifer/releases);
 read the caveats in
 [docs/user-guide/installing.md](docs/user-guide/installing.md#macos--windows-unsupported)
