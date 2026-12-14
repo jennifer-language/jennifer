@@ -75,8 +75,9 @@ interpreted operations per value. The bulk
 forms read a column: with `stride` set to the record length, `readFloats`
 reads one field of every record in a row-major block.
 
-A `.j` loop of single `read*` calls costs ~1 us per value (1M `readUint`
-~0.8 s); one `readInts` / `readFloats` call reads 1M values in ~30 ms.
+To read many values, prefer one `readInts` / `readFloats` call over a `.j`
+loop of single `read*` calls: the bulk call runs its loop in Go and is many
+times faster.
 
 ```jennifer
 use binary;
@@ -192,8 +193,7 @@ is `O(n^2)`. Pieces already in a list: `binary.join` them once. A buffer from a
 stream: read it in one call, [`net.readAll`](net.md) to EOF or
 [`net.readN`](net.md) for a length-prefixed frame.
 
-Appending single bytes with `$out[] = byte` is linear too (~0.35 us per byte,
-loop included).
+Appending single bytes with `$out[] = byte` is linear too.
 
 ## TinyGo
 

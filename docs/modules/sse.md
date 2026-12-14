@@ -126,9 +126,9 @@ response itself over `net` (or sends a finished batch of events as one body).
 ## Performance
 
 A stream reads at most 4 KiB at a time (`http.Stream.pieceBytes`), which keeps
-the bytes a `Stream` carries between `next` calls small. `next` costs about
-60 microseconds an event on a backlog of small events (200,000 in 11.5 s),
-`parse` about 20.
+the bytes a `Stream` carries between `next` calls small. `next` costs more
+per event than `parse` of the same text, so a finished body is cheaper to
+`parse` whole than to read event by event.
 
 ## See also
 

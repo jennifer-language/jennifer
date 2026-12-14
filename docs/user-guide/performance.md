@@ -236,9 +236,6 @@ preference:
   recomputes each iteration that does not depend on the current element (a config
   read, a constant) belongs above the loop.
 
-A syntax highlighter that called a predicate once per character ran **1.37x**
-faster after this rewrite.
-
 **Do this surgically**, where a profiler shows a five- or six-digit hit count on one
 line. Everywhere else, keep factoring code into small helpers: the call overhead is
 invisible outside the hottest loops.
@@ -282,8 +279,8 @@ through copies the whole argument.
   `map of K to map`) are borrowed when the argument's inner lists and maps
   already carry the declared types, which a variable declared with the
   parameter's type always has. The interpreter checks that per call, one look
-  per inner list or map, not per element: about 0.8 ms per call for 20,000
-  inner lists, where the copy took 3 ms. A literal, or a value of another
+  per inner list or map, not per element, which is cheaper than the copy. A
+  literal, or a value of another
   declared type, is copied. A struct holding the same value skips even the
   check, so for a hot helper over a large matrix it is still the faster
   shape.
