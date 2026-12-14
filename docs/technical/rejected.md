@@ -1068,3 +1068,55 @@ layer down in the [`sql`](../libraries/sql.md) library, which is explicitly the
 "you write the statement, values bind through placeholders" surface. Keeping raw
 SQL out of orm is what lets orm promise "no injection, even from a hand-built
 query".
+
+## Named parameters (`f(a, maxDepth: 10)`)
+
+Considered when M32.13 folded the `x` / `xWith` pairs into one name: instead of
+an optional trailing options struct, let a call name its arguments, with a
+default per parameter (`json.decode($s, maxDepth: 10)`).
+
+Rejected in favor of **one optional trailing options struct** with declared
+field defaults (M32.12, M32.13), because:
+
+- **Two ways to write a call.** If any parameter can be named, `f(a, b)` and
+  `f(b: b, a: a)` are the same call: the redundancy stance #1 rules out, and
+  the one M32.13 removes from the `x` / `xWith` pairs. Allowing names only on
+  optional parameters avoids it, but then they are an options struct without
+  a type.
+- **Optional scalars come back.** `maxDepth: 10` is an optional scalar
+  parameter, which M30.53 deprecated and 0.30.0 removed. M32.13 allows one
+  optional parameter, the last, and only a struct, to keep them out.
+- **Options stop being a value.** A struct can be built once, kept in a
+  config, changed in one field and passed on through a wrapper (a deck over
+  `http`, a client's `Options` with `with*` builders). Named arguments would
+  need a splat (`f(...opts)`) to forward them: a second feature to get back
+  what a struct already does.
+- **Function types would carry parameter names.** They have none today
+  (`func(string, json.DecodeOptions?) as json.Value`). Names would become part
+  of every function type and of assignability, `meta.call`, `libsig`, lint
+  `L109` and the debugger.
+- **Shared option sets get worse.** One struct serves several functions and is
+  documented once; with named parameters each function repeats the list.
+- **The Go libraries already take structs.** About 85 pairs pass a registered
+  options struct that `libsig` knows; named parameters would need a second
+  calling convention in the library registry.
+
+What named parameters gain is a shorter call: no struct type name in the
+options slot. Most calls pass no options at all (`json.decode` 1,539 call sites
+against 6 for `decodeWith`). If the type name proves a burden, a
+struct literal whose type is inferred from the slot (spelling open: `{...}` is
+already a map literal) would shorten it without a second calling convention,
+and could be added later without breaking a caller ([horizon.md](../horizon.md),
+DRAFT#38).
+
+The chosen form: **an optional trailing options struct.**
+
+```jennifer
+def struct GetOptions { maxBytes as int init 67108864 };
+func getBytes(key as string, opts? as GetOptions) as bytes { ... }
+
+getBytes($key);                                 # the declared defaults
+getBytes($key, GetOptions{maxBytes: 1048576});  # one option changed
+```
+
+See [M32.12 and M32.13](../roadmap.md).
