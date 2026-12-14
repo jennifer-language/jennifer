@@ -279,6 +279,36 @@ func testScramWithoutServerFinalIsRefused() {
     net.close($listener);
 }
 
+# send checks the envelope before it connects: a bad address is the address
+# error even with no server to reach (here a port nothing listens on).
+func testSendChecksEnvelopeBeforeConnecting() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def addr as string init net.address($listener);
+    net.close($listener);
+    def opts as Options init Options{
+        host: "127.0.0.1",
+        port: convert.toInt(strings.split($addr, ":")[1]),
+        security: transport.Security.None,
+        clientName: "",
+        user: "",
+        pass: "",
+        auth: "",
+        allowInsecureAuth: false
+    };
+    testing.assertEqual(sendKind($opts, "no-at-sign", ["ok@example.com"]), "smtp");
+    testing.assertEqual(sendKind($opts, "ok@example.com", ["x@y>\r\nRSET"]), "smtp");
+}
+
+# sendKind is the error kind `send` raises ("" when none).
+func sendKind(opts as Options, from as string, recipients as list of string) {
+    try {
+        send($opts, $from, $recipients, "Subject: x\r\n\r\nbody\r\n");
+    } catch (e) {
+        return $e.kind;
+    }
+    return "";
+}
+
 # An address that closes its angle brackets, or carries a space, could append
 # ESMTP parameters to MAIL FROM / RCPT TO (`a@b> NOTIFY=NEVER`): only the RFC
 # 5321 grammar passes - a dot-string or quoted local part, an LDH domain or an
@@ -380,7 +410,7 @@ func serverLine(conn as net.Conn) {
 
 # A server that answers DATA with 354 and then stops reading: the message write
 # fills the socket buffers and throws kind "timeout" instead of blocking forever,
-# and the connection is closed (MA-3).
+# and the connection is closed.
 func testStalledDataWriteTimesOut() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
     def release as channel of bool init channel.make(1);
@@ -427,9 +457,9 @@ func replyKind(chunks as list of bytes) {
     return "ok";
 }
 
-# A hostile reply is an SmtpError: a non-numeric code was kind "convert", bytes
-# that are not UTF-8 kind "encoding", and `-50 hi` was taken for an incomplete
-# reply and waited out the 30 s timeout (MA-4).
+# A hostile reply is an SmtpError: a non-numeric code (not kind "convert"),
+# bytes that are not UTF-8 (not kind "encoding"), and `-50 hi` (not taken for
+# an incomplete reply that waits out the 30 s timeout).
 func testMalformedReplyIsSmtpError() {
     testing.assertEqual(replyKind([encoding.encode("utf-8", "abc hello\r\n")]), "smtp");
     testing.assertEqual(replyKind([encoding.fromText("hex", "fffe0d0a")]), "smtp");

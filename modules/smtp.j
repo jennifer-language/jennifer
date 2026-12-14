@@ -766,6 +766,12 @@ export func send(
     from as string,
     recipients as list of string,
     message as string) as null {
+    # The envelope is checked before connecting, so a bad address is its own
+    # error and costs no connection; sendOn checks it again for its callers.
+    asciiEnvelope($from);
+    for (def r in $recipients) {
+        asciiEnvelope($r);
+    }
     def s as Session init open($opts);
     # Closed (QUIT + socket) however send exits, so a rejected command mid-DATA
     # does not leak the connection.

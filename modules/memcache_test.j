@@ -55,7 +55,7 @@ func injectDEL() {
 }
 
 func testCheckKeyRejectsInjection() {
-    testing.assertThrows("injectCRLF", "memcache"); # OM-001: CRLF would inject commands
+    testing.assertThrows("injectCRLF", "memcache"); # CRLF would inject commands
     testing.assertThrows("injectSpace", "memcache");
     testing.assertThrows("injectEmpty", "memcache");
     testing.assertThrows("injectLong", "memcache"); # > 250 bytes
@@ -63,7 +63,7 @@ func testCheckKeyRejectsInjection() {
     checkKey("sess:abc123-valid_key"); # a normal key does not throw
 }
 
-# OM-004: a server-declared VALUE length beyond the cap is rejected before it
+# A server-declared VALUE length beyond the cap is rejected before it
 # sizes a read (the sibling MAX_*_BYTES house rule). Over the cap is the
 # generic kind "limit"; a negative length is a malformed reply.
 func overValueCap() {
@@ -161,8 +161,8 @@ func testLineAtTheCapIsRead() {
 # A get reply must be `VALUE <requested key> <flags> <bytes>` blocks and an
 # exact `END`: a VALUE line with a CAS field, for another key, with a bad flags
 # or length field, a value not ending in CRLF, an `END` with trailing bytes, or
-# any other line is a MemcacheError. `ENDxx` used to end the reply, any 4-word
-# line to count as VALUE, and a bad number to throw kind "convert".
+# any other line is a MemcacheError: `ENDxx` does not end the reply, a 4-word
+# line is not VALUE by its shape alone, and a bad number is not kind "convert".
 func testStrictValueLines() {
     def bad as list of string init [
         "VALUE k 0 3 9\r\nabc\r\nEND\r\n",
@@ -213,7 +213,33 @@ func serveEach(listener as net.Listener, replies as list of string) {
     net.close($srv);
 }
 
-# A counter reply that is no number is a MemcacheError (it was kind "convert"),
+# A VALUE length over the cap is kind "limit", and the session is closed after
+# it: the value's bytes are still on the wire, where the next command would
+# read them as its reply.
+func testValueOverCapClosesSession() {
+    def listener as net.Listener init net.listen("127.0.0.1:0");
+    def server as task of null init spawn {
+        serveEach($listener, ["VALUE k 0 {MAX_VALUE_BYTES + 1}\r\n", "END\r\n"]);
+    };
+    def s as Session init Session{conn: net.connect(net.address($listener)), timeoutMs: 2000};
+    try {
+        get($s, "k");
+        throw Error{kind: "missed", message: "a value over the cap"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "limit");
+    }
+    try {
+        get($s, "k");
+        throw Error{kind: "missed", message: "an open session after the cap"};
+    } catch (e) {
+        testing.assertEqual($e.kind, "closed");
+    }
+    net.close($s.conn);
+    task.wait($server);
+    net.close($listener);
+}
+
+# A counter reply that is no number is a MemcacheError (not kind "convert"),
 # and the session is closed after it.
 func testBadCounterReply() {
     def listener as net.Listener init net.listen("127.0.0.1:0");
@@ -266,7 +292,7 @@ func serveLate(
 }
 
 # A reply that arrives after its command timed out must not answer the next
-# command: get(b) used to return a's value. The timeout closes the session, so
+# command (get(b) must not return a's value). The timeout closes the session, so
 # the next call throws kind "closed".
 func testATimeoutClosesTheSession() {
     def listener as net.Listener init net.listen("127.0.0.1:0");

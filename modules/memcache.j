@@ -317,7 +317,7 @@ func checkValueLen(n as int) {
 # checkKey rejects a key that would corrupt the text protocol. memcached keys may
 # not be empty, exceed 250 bytes, or contain a space, control byte (<= 0x20), or
 # DEL (0x7f); a CR/LF in particular would inject extra command lines the server
-# executes (OM-001), so this is validated in the module - once - rather than left
+# executes, so this is validated in the module - once - rather than left
 # to every caller (session ids, rate-limit keys, and app data all flow here).
 func checkKey(key as string) {
     def raw as bytes init encoding.encode("utf-8", $key);
@@ -426,6 +426,10 @@ func fetchValues(session as Session, verb as string, keys as list of string, wit
         def nbytes as int init decimal($parts[3]);
         if (decimal($parts[2]) < 0 or $nbytes < 0) {
             outOfStep($session, "bad VALUE flags or length: " + $line.text);
+        }
+        if ($nbytes > MAX_VALUE_BYTES) {
+            # the value is left unread on the wire: close before the throw
+            net.close($session.conn);
         }
         checkValueLen($nbytes);
         def cas as int init 0;
