@@ -39,18 +39,21 @@ func testZplEscape() {
 }
 
 func testRenderZpl() {
-    def want as string init "^XA\n^CI28\n^PW400\n^LL240\n^FO40,40^A0N,32,32^FH^FDHELLO^FS\n^FO16,16^GB368,208,4^FS\n^FO40,160^BY2^BCN,120,Y,N,N^FH^FD12345678^FS\n^PQ2\n^XZ\n";
+    def want as string init "^XA\n^CI28\n^PW400\n^LL240\n^FO40,40^A0N,32,32^FH^FDHELLO^FS\n" +
+        "^FO16,16^GB368,208,4^FS\n^FO40,160^BY2^BCN,120,Y,N,N^FH^FD12345678^FS\n^PQ2\n^XZ\n";
     testing.assertEqual(render(sampleLabel(), zpl(203)), $want);
 }
 
 func testRenderCab() {
-    def want as string init "m m\nJ\nS 0,0,30.0,30.0,50.0\nT 5.0,5.0,0,3,4.0;HELLO\nG 2.0,2.0,0;R:46.0,26.0,0.5,0.5\nB 5.0,20.0,0,CODE128,15.0,0.3;12345678\nA 2\n";
+    def want as string init "m m\nJ\nS 0,0,30.0,30.0,50.0\nT 5.0,5.0,0,3,4.0;HELLO\n" +
+        "G 2.0,2.0,0;R:46.0,26.0,0.5,0.5\nB 5.0,20.0,0,CODE128,15.0,0.3;12345678\nA 2\n";
     testing.assertEqual(render(sampleLabel(), cab()), $want);
 }
 
 func testRenderCabItf() {
     def l as Label init barcode(new(40.0, 20.0), "itf", 5.0, 5.0, noopts(), "1234567890123");
-    def want as string init "m m\nJ\nS 0,0,20.0,20.0,40.0\nB 5.0,5.0,0,2OF5INTERLEAVED,15.0,0.3,3;01234567890123\nA 1\n";
+    def want as string init "m m\nJ\nS 0,0,20.0,20.0,40.0\nB 5.0,5.0,0,2OF5INTERLEAVED,15.0,0.3," +
+        "3;01234567890123\nA 1\n";
     testing.assertEqual(render($l, cab()), $want);
 }
 
@@ -123,7 +126,8 @@ func testZplExtraBarcodes() {
         "(00)300653005555555552");
     testing.assertEqual(
         render($b, zpl(203)),
-        "^XA\n^CI28\n^PW639\n^LL240\n^FO40,40^BY2^BCN,120,Y,N,N,D^FH^FD(00)300653005555555552^FS\n^PQ1\n^XZ\n");
+        "^XA\n^CI28\n^PW639\n^LL240\n^FO40,40^BY2^BCN,120,Y,N,N," +
+            "D^FH^FD(00)300653005555555552^FS\n^PQ1\n^XZ\n");
     def c as Label init barcode(new(30.0, 30.0), "datamatrix", 5.0, 5.0, noopts(), "HELLO");
     testing.assertEqual(
         render($c, zpl(203)),
@@ -154,7 +158,8 @@ func testBarcodeOptionsCab() {
     def lb as Label init barcode(new(80.0, 30.0), "gs1-128", 5.0, 5.0, $b, "(00)30065300555555555");
     testing.assertEqual(
         render($lb, cab()),
-        "m m\nJ\nS 0,0,30.0,30.0,80.0\nB 5.0,5.0,0,EAN128+MOD10,15.0,0.3;(00)30065300555555555\nA 1\n");
+        "m m\nJ\nS 0,0,30.0,30.0,80.0\nB 5.0,5.0,0,EAN128+MOD10,15.0,0.3;" +
+            "(00)30065300555555555\nA 1\n");
     # errorLevel + explicit height override.
     def c as BarcodeOptions;
     $c.errorLevel = "H";
@@ -288,7 +293,8 @@ func testCabSetupPreamble() {
     def l as Label init text(new(20.0, 15.0), 2.2, 10.0, plainPt(8), "U260322");
     testing.assertEqual(
         render($l, cabWith($s)),
-        "m m\nJ Barcode1\nH 100,5,T,R0\nO R\nS l1;0.0,0.0,12.0,15.0,17.0,20.0,4\nT 2.2,10.0,0,5,pt8;U260322\nA 1\n");
+        "m m\nJ Barcode1\nH 100,5,T,R0\nO R\nS l1;0.0,0.0,12.0,15.0,17.0,20.0,4\n" +
+            "T 2.2,10.0,0,5,pt8;U260322\nA 1\n");
 }
 
 func testItfRatioOption() {

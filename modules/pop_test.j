@@ -44,7 +44,8 @@ func testParseDotBodyUnstuffs() {
 }
 
 func testParseUidl() {
-    def ids as list of MessageId init parseUidl("1 whqtswO00WBw418f9t5JxYwZ\r\n2 QhdPYR:00WBw1Ph7x7");
+    def ids as list of MessageId init parseUidl("1 whqtswO00WBw418f9t5JxYwZ\r\n" +
+        "2 QhdPYR:00WBw1Ph7x7");
     testing.assertEqual(len($ids), 2);
     testing.assertEqual($ids[0].number, 1);
     testing.assertEqual($ids[0].id, "whqtswO00WBw418f9t5JxYwZ");

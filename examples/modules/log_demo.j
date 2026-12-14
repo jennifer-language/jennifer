@@ -33,6 +33,9 @@ def payment as map of string to string init {"order": "4711", "reason": "insuffi
 log.error($j, "payment declined", $payment);
 
 # Other sinks (not run here):
-#   def f as log.Logger init log.toFile("json", "info", "/var/log/app.log");   # append to a file
-#   def s as log.Logger init log.toSyslog("info", "localhost:514", "myapp");   # RFC 5424 syslog over UDP (default binary)
-#   def e as log.Logger init log.toStderr("logfmt", "warn");                    # warnings + errors to stderr
+#   # append to a file
+#   def f as log.Logger init log.toFile("json", "info", "/var/log/app.log");
+#   # RFC 5424 syslog over UDP (default binary)
+#   def s as log.Logger init log.toSyslog("info", "localhost:514", "myapp");
+#   # warnings + errors to stderr
+#   def e as log.Logger init log.toStderr("logfmt", "warn");

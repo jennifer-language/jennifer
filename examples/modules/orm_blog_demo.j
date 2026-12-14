@@ -75,7 +75,8 @@ func run(driver as string, dsn as string) {
             orm.createTable($authors),
             orm.createTable($posts),
             orm.createTable($tags),
-            "CREATE TABLE post_tags (post_id INTEGER, tag_id INTEGER, PRIMARY KEY (post_id, tag_id))"
+            "CREATE TABLE post_tags (post_id INTEGER, tag_id INTEGER, PRIMARY KEY " +
+                "(post_id, tag_id))"
         ],
         down: [
             "DROP TABLE post_tags",
@@ -159,8 +160,10 @@ def driver as string init os.getEnv("ORM_TEST_DRIVER");
 def dsn as string init os.getEnv("ORM_TEST_DSN");
 
 if ($dsn == "" or $driver == "") {
-    io.printf("orm_blog_demo: set ORM_TEST_DRIVER (postgres / mysql) and ORM_TEST_DSN to run live.\n");
-    io.printf("it migrates authors / posts / tags (many-to-many), seeds via insertMany / upsert,\n");
+    io.printf("orm_blog_demo: set ORM_TEST_DRIVER (postgres / mysql) and ORM_TEST_DSN to " +
+        "run live.\n");
+    io.printf("it migrates authors / posts / tags (many-to-many), seeds via " +
+        "insertMany / upsert,\n");
     io.printf("and eager-loads authors->posts and posts->tags in a fixed 2 queries each.\n");
 } else {
     run($driver, $dsn);

@@ -19,7 +19,9 @@
  * @module redis
  * @example
  * import "transport.j" as transport;
- * def db as redis.Session init redis.connect(redis.Options{host: "127.0.0.1", port: 6379, security: transport.Security.None, user: "", password: "", db: 0});
+ * def db as redis.Session init redis.connect(redis.Options{
+ *     host: "127.0.0.1", port: 6379, security: transport.Security.None,
+ *     user: "", password: "", db: 0});
  * redis.set($db, "greeting", "hello");
  * io.printf("%s\n", redis.get($db, "greeting"));
  * redis.quit($db);
@@ -39,7 +41,8 @@ import "./kvstore.j" as kvstore;
  * Connection settings.
  * @field host {string} the server host
  * @field port {int} the server port
- * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (rediss); `.Starttls` is rejected (Redis has no in-band upgrade)
+ * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (rediss);
+ *   `.Starttls` is rejected (Redis has no in-band upgrade)
  * @field user {string} the AUTH username ("" for password-only or no auth)
  * @field password {string} the AUTH password; "" skips AUTH
  * @field db {int} the database to SELECT (0 is the default)
@@ -68,8 +71,11 @@ def const MAX_REPLY_BYTES as int init 67108864;
  * A failed Redis command. Every error of kind `"redis"` is one, so its fields
  * are safe to read once the kind matches.
  * @field kind {string} always `"redis"`
- * @field message {string} the server's error reply (`WRONGTYPE Operation against a key ...`), or what went wrong
- * @field code {string} the error reply's first word, its error code (`ERR`, `WRONGTYPE`, `NOAUTH`, `WRONGPASS`, `MOVED`, `LOADING`, `READONLY`, ...); "" for a failure that is no server error reply
+ * @field message {string} the server's error reply (`WRONGTYPE Operation against a key ...`), or
+ *   what went wrong
+ * @field code {string} the error reply's first word, its error code (`ERR`, `WRONGTYPE`, `NOAUTH`,
+ *   `WRONGPASS`, `MOVED`, `LOADING`, `READONLY`, ...); "" for a failure that is no server error
+ *   reply
  * @example
  * try {
  *     redis.command($s, ["INCR", "page:views"]);
@@ -791,7 +797,8 @@ func dial(opts as Options) {
         when Tls { return net.connectWith($addr, connectOptions(true)); }
         when None { return net.connectWith($addr, connectOptions(false)); }
         when Starttls {
-            throw redisError("redis: STARTTLS is not supported; use transport.Security.Tls (rediss) or .None");
+            throw redisError("redis: STARTTLS is not supported; use transport.Security.Tls " +
+                "(rediss) or .None");
         }
     }
 }
@@ -1324,7 +1331,8 @@ export func publish(session as Session, channel as string, message as string) as
  * error on a stall.
  * @param session {Session} the open, subscribed session
  * @return {Message} the next channel / pattern push
- * @throws {RedisError} kind "redis" on a server error reply; kind "closed" when the server closes the connection
+ * @throws {RedisError} kind "redis" on a server error reply; kind "closed" when the server closes
+ *   the connection
  */
 export func receiveMessage(session as Session) as Message {
     while (true) {

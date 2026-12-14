@@ -117,7 +117,8 @@ def const STRUCT_ATTRS as map of string to string init {
     "Scope": '^(Row|Column|Both)$',
     "RowSpan": '^([1-9][0-9]{0,2}|1000)$',
     "ColSpan": '^([1-9][0-9]{0,2}|1000)$',
-    "ListNumbering": '^(None|Disc|Circle|Square|Decimal|UpperRoman|LowerRoman|UpperAlpha|LowerAlpha)$'
+    "ListNumbering": '^(None|Disc|Circle|Square|Decimal|UpperRoman|LowerRoman|UpperAlpha|' +
+        'LowerAlpha)$'
 };
 
 # A language tag as BCP 47 shapes it: letters, then subtags of letters and

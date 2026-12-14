@@ -3,7 +3,8 @@
 
 /**
  * A leaf module: declarations only (def const / def struct / func), no mutable module state.
- * Its constants and functions become the module's surface, reached from an importer as `config.NAME` / `config.fn()`.
+ * Its constants and functions become the module's surface, reached from an importer as
+ * `config.NAME` / `config.fn()`.
  * @module config
  */
 

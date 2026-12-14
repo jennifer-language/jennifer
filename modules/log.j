@@ -38,11 +38,14 @@ use os;
  * A value-semantic logger configuration. Build one with `new` / `toStderr` /
  * `toFile` / `toSyslog`.
  * @field level {string} the minimum level to emit: "debug", "info", "warn", or "error"
- * @field format {string} the record format: "text", "logfmt", or "json" (ignored by the syslog sink)
+ * @field format {string} the record format: "text", "logfmt", or "json" (ignored by the syslog
+ *   sink)
  * @field sink {string} where records go: "stdout", "stderr", "file", or "syslog"
- * @field target {string} the file path (file sink) or "host:port" (syslog sink); "" for a console sink
+ * @field target {string} the file path (file sink) or "host:port" (syslog sink); "" for a console
+ *   sink
  * @field app {string} an application / tag name (the syslog APP-NAME; "" means none)
- * @field fields {map of string to string} persistent context fields attached to every record (see `with`); {} for none
+ * @field fields {map of string to string} persistent context fields attached to every record (see
+ *   `with`); {} for none
  */
 export def struct Logger {
     level as string,

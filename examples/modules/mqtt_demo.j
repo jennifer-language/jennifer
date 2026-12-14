@@ -4,7 +4,9 @@
 
 /**
  * Publish and subscribe over MQTT with the mqtt module.
- * Needs an MQTT broker listening on 127.0.0.1:1883 (e.g. mosquitto) and the default `jennifer` binary (the module uses `net`). With no broker running it prints the connection error rather than failing. Not a golden test (it needs a live broker); it demonstrates the surface.
+ * Needs an MQTT broker listening on 127.0.0.1:1883 (e.g. mosquitto) and the default `jennifer`
+ * binary (the module uses `net`). With no broker running it prints the connection error rather than
+ * failing. Not a golden test (it needs a live broker); it demonstrates the surface.
  * @module mqtt_demo
  */
 use io;

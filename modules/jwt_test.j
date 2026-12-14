@@ -940,7 +940,8 @@ func signEsWithWrongCurve() {
 # (built by hand, since sign refuses it) against that key's public PEM.
 func verifyEsWithWrongCurve() {
     def kp as crypto.Keypair init crypto.keypair("p384");
-    def input as string init encodeSegment(encoding.encode("utf-8", '{"alg":"ES256","typ":"JWT"}')) +
+    def input as string init
+        encodeSegment(encoding.encode("utf-8", '{"alg":"ES256","typ":"JWT"}')) +
         "." +
         encodeSegment(encoding.encode("utf-8", '{"sub":"ada"}'));
     def sig as bytes init crypto.sign(

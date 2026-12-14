@@ -95,7 +95,11 @@ func normName(s as string) {
     return regex.replace('\s+', strings.lower(strings.trim($s)), " ");
 }
 
-func refDiag(refs as Refs, severity as string, line as int, message as string) { # lint-disable: L205
+func refDiag( # lint-disable: L205
+    refs as Refs,
+    severity as string,
+    line as int,
+    message as string) {
     $refs.diags[] = Diagnostic{severity: $severity, line: $line, message: $message};
     return $refs;
 }
@@ -149,7 +153,11 @@ func elementId(node as doctree.Node, firstName as string) {
     return slugOf($firstName);
 }
 
-func addInternal(refs as Refs, names as list of string, lines as list of int, id as string) { # lint-disable: L205
+func addInternal( # lint-disable: L205
+    refs as Refs,
+    names as list of string,
+    lines as list of int,
+    id as string) {
     for (def k in 0..len($names)) {
         $refs = addNamed($refs, normName($names[$k]), "#" + $id, $lines[$k]);
     }

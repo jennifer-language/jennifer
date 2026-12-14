@@ -80,9 +80,15 @@ import "./jsonrpc.j" as jsonrpc;
  * throws `jsonrpc.RpcError`, kind `"jsonrpc"`.)
  * @field kind {string} always `"mcp"`
  * @field message {string} `mcp error <code>: <message>` for an error reply, else what went wrong
- * @field reason {string} `"invalid"` (`addTool` / `addResource` / `addPrompt` refused a name or URI already registered, or `withHeader` was given a stdio client), `"rpc"` (the server answered with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero), `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, a malformed reply, or a result without the members MCP gives it) or `"noreply"` (no reply for the request)
- * @field code {int} the error object's `code` (such as -32602, invalid params); 0 unless `reason` is `"rpc"` or the object had none
- * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or `reason` is not `"rpc"`
+ * @field reason {string} `"invalid"` (`addTool` / `addResource` / `addPrompt` refused a name or URI
+ *   already registered, or `withHeader` was given a stdio client), `"rpc"` (the server answered
+ *   with an error object), `"launch"` (the server could not be run), `"exit"` (it exited non-zero),
+ *   `"protocol"` (its stdout carried something other than JSON-RPC 2.0 messages, a malformed reply,
+ *   or a result without the members MCP gives it) or `"noreply"` (no reply for the request)
+ * @field code {int} the error object's `code` (such as -32602, invalid params); 0 unless `reason`
+ *   is `"rpc"` or the object had none
+ * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or
+ *   `reason` is not `"rpc"`
  * @field exitCode {int} the server's exit code when `reason` is `"exit"`; 0 otherwise
  */
 export def struct McpError {
@@ -919,8 +925,10 @@ func encodeError(id as json.Value, code as int, message as string) {
  * @field rpc {jsonrpc.Client} the underlying JSON-RPC HTTP client (HTTP transport)
  * @field argv {list of string} the stdio server command line (stdio transport)
  * @field isStdio {bool} true for the stdio transport, false for HTTP
- * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a non-loopback host (HTTP transport; default false)
- * @field stdioTimeoutMs {int} how long one stdio exchange may take, launch to reply, before the server is killed (0 = 60 s)
+ * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a
+ *   non-loopback host (HTTP transport; default false)
+ * @field stdioTimeoutMs {int} how long one stdio exchange may take, launch to reply, before the
+ *   server is killed (0 = 60 s)
  */
 export def struct Client {
     rpc as jsonrpc.Client,

@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 /**
- * The idna module (modules/idna.j): convert internationalized domain names to their ASCII-compatible (xn--) form and back.
+ * The idna module (modules/idna.j): convert internationalized domain names to their
+ * ASCII-compatible (xn--) form and back.
  * Run: jennifer run examples/modules/idna_demo.j
  * @module idna_demo
  */

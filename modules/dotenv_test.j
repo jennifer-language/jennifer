@@ -52,7 +52,8 @@ func testSingleQuotesLiteral() {
 }
 
 func testDoubleQuotesEscapes() {
-    def m as map of string to string init parse("A=\"hello world\"\nB=\"line1\\nline2\"\nC=\"tab\\there\"");
+    def m as map of string to string init parse("A=\"hello world\"\nB=\"line1\\nline2\"\n" +
+        "C=\"tab\\there\"");
     testing.assertEqual($m["A"], "hello world");
     testing.assertEqual($m["B"], "line1\nline2"); # \n expands to a newline
     testing.assertEqual($m["C"], "tab\there");
@@ -137,7 +138,8 @@ func testCommentAfterQuote() {
 # parse takes minutes for 2000 lines).
 func testLongMultilineIsLinear() {
     def body as string init "K=\"" +
-        strings.replicate("line of a long pem value abcdefghijklmnopqrstuvwxyz\n", 4000) + "\"\nZ=1";
+        strings.replicate("line of a long pem value abcdefghijklmnopqrstuvwxyz\n", 4000) +
+        "\"\nZ=1";
     def t0 as int init time.unixMilliseconds(time.now());
     def m as map of string to string init parse($body);
     testing.assertTrue(time.unixMilliseconds(time.now()) - $t0 < timeBudget(5000));

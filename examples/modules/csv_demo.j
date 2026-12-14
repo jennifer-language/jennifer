@@ -2,7 +2,8 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 /**
- * The csv module (modules/csv.j): parse RFC 4180 text into rows, read it as named records, and format rows back to CSV.
+ * The csv module (modules/csv.j): parse RFC 4180 text into rows, read it as named records, and
+ * format rows back to CSV.
  * Run: jennifer run examples/modules/csv_demo.j
  * @module csv_demo
  */

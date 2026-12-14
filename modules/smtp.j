@@ -12,8 +12,8 @@
  * on the default `jennifer` binary only (`jennifer-tiny` stubs the network
  * stack). `send` (the one-shot convenience) throws a catchable
  * `smtp.SmtpError` (kind "smtp") when the server rejects a command: its `code`
- * (4xx temporary, 5xx permanent), RFC 3463 `enhancedCode` and the `command`. To deliver a queue of messages over
- * a single TLS + auth handshake, `open` a persistent `Session`, `sendOn` each
+ * (4xx temporary, 5xx permanent), RFC 3463 `enhancedCode` and the `command`. To deliver a queue of
+ * messages over a single TLS + auth handshake, `open` a persistent `Session`, `sendOn` each
  * message, and `close`. TLS certificate verification is the `net` default. An IDN
  * host or envelope domain is IDNA-encoded to its `xn--` form (via the `idna`
  * module); a non-ASCII address local part still throws (it needs SMTPUTF8).
@@ -46,12 +46,16 @@ import "./transport.j" as transport;
  * Connection settings for an SMTP session.
  * @field host {string} the mail server hostname (IDNA-encoded when non-ASCII)
  * @field port {int} the server port (e.g. 25, 465, 587)
- * @field security {transport.Security} `transport.Security.None` (plaintext), `.Tls` (implicit TLS on connect), or `.Starttls` (upgrade after EHLO)
+ * @field security {transport.Security} `transport.Security.None` (plaintext), `.Tls` (implicit TLS
+ *   on connect), or `.Starttls` (upgrade after EHLO)
  * @field clientName {string} the EHLO identity (defaults to "localhost" when empty)
  * @field user {string} the SASL username (empty means no auth)
  * @field pass {string} the SASL password, or the OAuth2 access token for xoauth2
- * @field auth {string} the SASL mechanism: "" (default - no auth when `user` is empty, else PLAIN), "auto" (negotiate the strongest mechanism the server's EHLO advertises, falling back to PLAIN), "plain", "login", "xoauth2", "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
- * @field allowInsecureAuth {bool} force SASL auth over an unencrypted ("none") connection (default false - credentials are refused over plaintext)
+ * @field auth {string} the SASL mechanism: "" (default - no auth when `user` is empty, else PLAIN),
+ *   "auto" (negotiate the strongest mechanism the server's EHLO advertises, falling back to PLAIN),
+ *   "plain", "login", "xoauth2", "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
+ * @field allowInsecureAuth {bool} force SASL auth over an unencrypted ("none") connection (default
+ *   false - credentials are refused over plaintext)
  */
 export def struct Options {
     host as string,
@@ -73,8 +77,10 @@ export def struct Options {
  * @field kind {string} always `"smtp"`
  * @field message {string} `<command>: <code> <reply text>`, or what was refused locally
  * @field code {int} the server's reply code (such as 550); 0 for a local check
- * @field enhancedCode {string} the RFC 3463 enhanced status code at the start of the reply text (such as `5.1.1`), "" when there is none
- * @field command {string} the command the server rejected (`MAIL FROM`, `RCPT TO`, `DATA`, ...), "" for a local check
+ * @field enhancedCode {string} the RFC 3463 enhanced status code at the start of the reply text
+ *   (such as `5.1.1`), "" when there is none
+ * @field command {string} the command the server rejected (`MAIL FROM`, `RCPT TO`, `DATA`, ...), ""
+ *   for a local check
  * @field temporary {bool} true for a 4xx reply: the same message may be accepted later
  * @example
  * use io;
@@ -526,7 +532,8 @@ func authenticate(conn as net.Conn, opts as Options, caps as string) {
     # SASL credentials to the server over an unencrypted connection - "tls" and
     # a completed "starttls" upgrade are encrypted; "none" is plaintext.
     if (not transport.encrypted($opts.security) and not $opts.allowInsecureAuth) {
-        throw localError("smtp: refusing to send SASL credentials over an unencrypted connection (security \"none\"); use \"tls\" or \"starttls\", or set allowInsecureAuth to force");
+        throw localError("smtp: refusing to send SASL credentials over an unencrypted connection " +
+            "(security \"none\"); use \"tls\" or \"starttls\", or set allowInsecureAuth to force");
     }
     match ($mech) {
         when "plain" {
@@ -657,7 +664,8 @@ export func open(opts as Options) as Session {
         # advertised it. A MITM stripping the capability to keep the session
         # in plaintext is refused here rather than silently continuing.
         if (not ehloAdvertises($caps.text, "STARTTLS")) {
-            throw localError("smtp: server did not advertise STARTTLS; refusing to continue (possible downgrade attack)");
+            throw localError("smtp: server did not advertise STARTTLS; refusing to continue " +
+                "(possible downgrade attack)");
         }
         expect(command($conn, "STARTTLS"), 220, 220, "STARTTLS");
         # The handle id survives net.startTLS (the upgrade swaps the registry

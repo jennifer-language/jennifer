@@ -23,7 +23,8 @@
  * import "ntp.j" as ntp;
  * use io; use time;
  * def r as ntp.Result init ntp.query("pool.ntp.org");
- * io.printf("server time: %s  offset: %d ms\n", time.iso($r.serverTime), time.milliseconds($r.offset));
+ * io.printf("server time: %s  offset: %d ms\n", time.iso($r.serverTime),
+ *     time.milliseconds($r.offset));
  */
 use net;
 use time;
@@ -57,7 +58,9 @@ export def struct Result {
  * to read once the kind matches.
  * @field kind {string} always `"ntp"`
  * @field message {string} what went wrong
- * @field kissCode {string} a Kiss-o'-Death's four-letter code (RFC 5905 7.4: `RATE` - poll less often; `DENY`, `RSTR` - stop querying this server; `INIT`, `STEP`, ...), non-printable bytes as `?`; "" for any other failure
+ * @field kissCode {string} a Kiss-o'-Death's four-letter code (RFC 5905 7.4: `RATE` - poll less
+ *   often; `DENY`, `RSTR` - stop querying this server; `INIT`, `STEP`, ...), non-printable bytes as
+ *   `?`; "" for any other failure
  * @example
  * import "ntp.j" as ntp;
  * use io;
@@ -183,7 +186,8 @@ func checkReply(resp as bytes, address as string) {
 /**
  * Settings for `queryWith`. The zero value is `query`'s.
  * @field port {int} the server's UDP port (0 = 123; 1 to 65535)
- * @field timeoutMs {int} how long to wait for the reply, in milliseconds (0 = the 5000 default; `math.MAX_INT` = no deadline; negative throws "ntp")
+ * @field timeoutMs {int} how long to wait for the reply, in milliseconds (0 = the 5000 default;
+ *   `math.MAX_INT` = no deadline; negative throws "ntp")
  * @example
  * import "ntp.j" as ntp;
  * def o as ntp.Options init ntp.Options{port: 1123, timeoutMs: 2000};

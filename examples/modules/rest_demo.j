@@ -4,7 +4,9 @@
 
 /**
  * Talk to a JSON REST API with the rest module.
- * Needs a REST server and the default jennifer binary (rest builds on the http client, which uses net). Point base at any JSON API. With no server reachable it prints the connection error rather than failing.
+ * Needs a REST server and the default jennifer binary (rest builds on the http client, which uses
+ * net). Point base at any JSON API. With no server reachable it prints the connection error rather
+ * than failing.
  * @module rest_demo
  */
 use io;

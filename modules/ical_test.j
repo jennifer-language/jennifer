@@ -166,7 +166,9 @@ func testParseTwoEvents() {
 }
 
 func testParseIgnoresParameters() {
-    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART;VALUE=DATE-TIME:20240615T130000Z\r\nDTEND:20240615T140000Z\r\nSUMMARY:Hi\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n" +
+        "DTSTART;VALUE=DATE-TIME:20240615T130000Z\r\nDTEND:20240615T140000Z\r\nSUMMARY:Hi\r\n" +
+        "END:VEVENT\r\nEND:VCALENDAR\r\n";
     def cal as Calendar init parse($src);
     testing.assertEqual(len($cal.events), 1);
     testing.assertEqual($cal.events[0].summary, "Hi");
@@ -177,7 +179,11 @@ func testParseIgnoresParameters() {
 # overwrite the enclosing VEVENT's fields (real Google / Outlook exports embed
 # alarms). The parser skips a sub-component's properties until its END.
 func testParseIgnoresNestedValarm() {
-    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240615T130000Z\r\nDTEND:20240615T140000Z\r\nSUMMARY:Real Summary\r\nDESCRIPTION:Real Description\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\nDESCRIPTION:Reminder popup\r\nSUMMARY:Alarm summary\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n" +
+        "DTSTART:20240615T130000Z\r\nDTEND:20240615T140000Z\r\nSUMMARY:Real Summary\r\n" +
+        "DESCRIPTION:Real Description\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n" +
+        "DESCRIPTION:Reminder popup\r\nSUMMARY:Alarm summary\r\nTRIGGER:-PT15M\r\nEND:VALARM\r\n" +
+        "END:VEVENT\r\nEND:VCALENDAR\r\n";
     def cal as Calendar init parse($src);
     testing.assertEqual(len($cal.events), 1);
     testing.assertEqual($cal.events[0].summary, "Real Summary");
@@ -185,12 +191,14 @@ func testParseIgnoresNestedValarm() {
 }
 
 func testParseSkipsEventWithoutStart() {
-    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:No start\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nSUMMARY:No start\r\n" +
+        "END:VEVENT\r\nEND:VCALENDAR\r\n";
     testing.assertEqual(len(parse($src).events), 0);
 }
 
 func testParseDefaultsEndToStart() {
-    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240615T130000Z\r\nSUMMARY:Point\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n" +
+        "DTSTART:20240615T130000Z\r\nSUMMARY:Point\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     def cal as Calendar init parse($src);
     testing.assertEqual(len($cal.events), 1);
     testing.assertTrue(time.equal($cal.events[0].end, $cal.events[0].start));
@@ -198,7 +206,9 @@ func testParseDefaultsEndToStart() {
 
 func testParseFoldedLine() {
     # A DESCRIPTION folded across two physical lines unfolds to one value.
-    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240615T130000Z\r\nDTEND:20240615T140000Z\r\nDESCRIPTION:first part \r\n and second part\r\nSUMMARY:Folded\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VEVENT\r\nUID:x\r\n" +
+        "DTSTART:20240615T130000Z\r\nDTEND:20240615T140000Z\r\nDESCRIPTION:first part \r\n" +
+        " and second part\r\nSUMMARY:Folded\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     def cal as Calendar init parse($src);
     testing.assertEqual($cal.events[0].description, "first part and second part");
 }
@@ -340,7 +350,9 @@ func testVtodoRoundTrip() {
 
 # A VTIMEZONE component is parsed and skipped, so an event after it still parses.
 func testVtimezoneSkipped() {
-    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/London\r\nBEGIN:STANDARD\r\nTZOFFSETTO:+0000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240615T130000Z\r\nSUMMARY:After TZ\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
+    def src as string init "BEGIN:VCALENDAR\r\nBEGIN:VTIMEZONE\r\nTZID:Europe/London\r\n" +
+        "BEGIN:STANDARD\r\nTZOFFSETTO:+0000\r\nEND:STANDARD\r\nEND:VTIMEZONE\r\nBEGIN:VEVENT\r\n" +
+        "UID:x\r\nDTSTART:20240615T130000Z\r\nSUMMARY:After TZ\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n";
     def cal as Calendar init parse($src);
     testing.assertEqual(len($cal.events), 1);
     testing.assertEqual($cal.events[0].summary, "After TZ");
@@ -608,7 +620,8 @@ func testParseRejectsRepeatedProperty() {
         parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nDTSTART:20250101T090000Z\r\n")),
         "ical@5");
     testing.assertEqual(
-        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY\r\nRRULE:FREQ=WEEKLY\r\n")),
+        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nRRULE:FREQ=DAILY\r\n" +
+            "RRULE:FREQ=WEEKLY\r\n")),
         "ical@6");
     testing.assertEqual(
         parseFault("BEGIN:VCALENDAR\r\nPRODID:a\r\nPRODID:b\r\nEND:VCALENDAR\r\n"),
@@ -618,13 +631,17 @@ func testParseRejectsRepeatedProperty() {
             "DUE:20240102T090000Z\r\nEND:VTODO\r\nEND:VCALENDAR\r\n"),
         "ical@5");
     testing.assertEqual(
-        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nBEGIN:VALARM\r\nACTION:DISPLAY\r\n" +
+        parseFault(wrapEvent("UID:x\r\nDTSTART:20240101T090000Z\r\nBEGIN:VALARM\r\n" +
+            "ACTION:DISPLAY\r\n" +
             "ACTION:AUDIO\r\nEND:VALARM\r\n")),
         "ical@7");
     # Two events, two alarms and two calendars each hold their own UID / ACTION / PRODID.
-    def two as string init "BEGIN:VCALENDAR\r\nPRODID:a\r\nBEGIN:VEVENT\r\nUID:x\r\nDTSTART:20240101T090000Z\r\n" +
-        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\nEND:VALARM\r\n" +
-        "END:VEVENT\r\nBEGIN:VEVENT\r\nUID:y\r\nDTSTART:20240101T090000Z\r\nEND:VEVENT\r\nEND:VCALENDAR\r\n" +
+    def two as string init "BEGIN:VCALENDAR\r\nPRODID:a\r\nBEGIN:VEVENT\r\nUID:x\r\n" +
+        "DTSTART:20240101T090000Z\r\n" +
+        "BEGIN:VALARM\r\nACTION:DISPLAY\r\nEND:VALARM\r\nBEGIN:VALARM\r\nACTION:AUDIO\r\n" +
+        "END:VALARM\r\n" +
+        "END:VEVENT\r\nBEGIN:VEVENT\r\nUID:y\r\nDTSTART:20240101T090000Z\r\nEND:VEVENT\r\n" +
+        "END:VCALENDAR\r\n" +
         "BEGIN:VCALENDAR\r\nPRODID:b\r\nEND:VCALENDAR\r\n";
     testing.assertEqual(parseFault($two), "ok");
     testing.assertEqual(len(parse($two).events), 2);

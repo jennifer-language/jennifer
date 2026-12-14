@@ -421,7 +421,8 @@ func runCharstring(f as Font, ctx as Cff, gid as int) {
         if ($ops > CFF_MAX_OPS) {
             throw Error{
                 kind: "limit",
-                message: "font.glyph: charstring exceeds operation budget (malformed / hostile font)"
+                message: "font.glyph: charstring exceeds operation budget (malformed / " +
+                    "hostile font)"
             };
         }
         if (len($stack) > CFF_MAX_STACK) {

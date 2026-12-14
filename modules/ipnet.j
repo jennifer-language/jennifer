@@ -1053,7 +1053,8 @@ export func scope(addr as Address) as Scope {
         if (inCidr($a, "224.0.0.0/4")) {
             return Scope.Multicast;
         }
-        if (inCidr($a, "10.0.0.0/8") or inCidr($a, "172.16.0.0/12") or inCidr($a, "192.168.0.0/16")) {
+        if (inCidr($a, "10.0.0.0/8") or inCidr($a, "172.16.0.0/12") or
+            inCidr($a, "192.168.0.0/16")) {
             return Scope.Private;
         }
         if (inAnyCidr($a, RESERVED_V4) and not inAnyCidr($a, GLOBAL_EXCEPTIONS)) {

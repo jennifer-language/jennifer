@@ -7,8 +7,8 @@
 #
 # The overlay splices redis.j in front of this file, so the tests reach its
 # private RESP encoder / decoder (encodeCommand, readOneValue) by bare
-# identifier; the decoder reads a reply a local listener serves. The networked session is verified end to end against an in-process
-# RESP server in the Go suite (TestRedisCommands).
+# identifier; the decoder reads a reply a local listener serves. The networked session is verified
+# end to end against an in-process RESP server in the Go suite (TestRedisCommands).
 use encoding;
 use testing;
 use task;
@@ -191,7 +191,8 @@ func testMessageFromReply() {
 }
 
 func testPmessageFromReply() {
-    def pr as ReadValue init wire("*4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.tec\r\n$2\r\nhi\r\n");
+    def pr as ReadValue init wire("*4\r\n$8\r\npmessage\r\n$6\r\nnews.*\r\n$8\r\nnews.tec\r\n" +
+        "$2\r\nhi\r\n");
     def m as Message init messageFromReply($pr.reply);
     testing.assertEqual($m.kind, "pmessage");
     testing.assertEqual($m.pattern, "news.*");
@@ -291,7 +292,8 @@ func testReadOneValueLargeArrayFast() {
 
 # A server error reply is a RedisError with its code; another failure has none.
 func testErrorRepliesAreRedisErrors() {
-    def e as RedisError init replyError("WRONGTYPE Operation against a key holding the wrong kind of value");
+    def e as RedisError init replyError("WRONGTYPE Operation against a key holding the wrong " +
+        "kind of value");
     testing.assertEqual($e.kind, "redis");
     testing.assertEqual($e.code, "WRONGTYPE");
     testing.assertEqual(

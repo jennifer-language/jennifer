@@ -3,7 +3,9 @@
 
 /**
  * The smtp module (modules/smtp.j) with mime (modules/mime.j): build a message and send it.
- * By default it targets a local SMTP server on 127.0.0.1:2525 (e.g. a dev MailHog / aiosmtpd); with none running it prints the message and the connection error rather than failing. Needs the default jennifer binary (jennifer-tiny has no network stack).
+ * By default it targets a local SMTP server on 127.0.0.1:2525 (e.g. a dev MailHog / aiosmtpd); with
+ * none running it prints the message and the connection error rather than failing. Needs the
+ * default jennifer binary (jennifer-tiny has no network stack).
  * @module smtp_demo
  */
 use io;

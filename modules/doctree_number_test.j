@@ -524,7 +524,8 @@ func testCheckLinksDecodesFragments() {
 # ancestor's, so an inline link reports its paragraph's.
 func testCheckLinksPositions() {
     def x as doctree.Node init markdown.parse(
-        "# Top \{#top\}\n\nText\nand [x](#nope).\n\n- item [y](#top)\n- [z](#gone)\n\n## Top \{#top\}\n");
+        "# Top \{#top\}\n\nText\nand [x](#nope).\n\n- item [y](#top)\n- [z](#gone)\n\n" +
+            "## Top \{#top\}\n");
     testing.assertEqual(
         what($x),
         [
@@ -538,7 +539,8 @@ func testCheckLinksPositions() {
 func testCheckLinksCleanCorpus() {
     for (def src in [
         "# Title\n\nSome *emphasis* and [a](https://x.dev \"t\").\n",
-        "| a | b |\n|:--|--:|\n| 1 | 2 |\n\nText with a footnote[^1] and [^1].\n\n[^1]: The note.\n",
+        "| a | b |\n|:--|--:|\n| 1 | 2 |\n\nText with a footnote[^1] and [^1].\n\n" +
+            "[^1]: The note.\n",
         "## Sub \{#s .cls\}\n\nSee [the sub](#s).\n"
     ]) {
         testing.assertEqual(len(doctree.checkLinks(markdown.parse($src))), 0);

@@ -8,8 +8,8 @@
  * base64url segments. Thirteen algorithms across five families: HMAC
  * (`HS256` / `HS384` / `HS512`, over a shared secret), RSA PKCS#1 v1.5
  * (`RS256` / `RS384` / `RS512`), RSA-PSS (`PS256` / `PS384` / `PS512`), ECDSA
- * (`ES256` / `ES384` / `ES512`), and Ed25519 (`EdDSA`). The key is always `bytes`: an HMAC secret (at least as
- * long as the hash: 32 / 48 / 64 bytes, RFC 7518 3.2), a PEM-encoded RSA / EC
+ * (`ES256` / `ES384` / `ES512`), and Ed25519 (`EdDSA`). The key is always `bytes`: an HMAC secret
+ * (at least as long as the hash: 32 / 48 / 64 bytes, RFC 7518 3.2), a PEM-encoded RSA / EC
  * key, or a raw Ed25519 key from `crypto.keypair("ed25519")`.
  *
  * `verify` takes the algorithm you *expect* and rejects a token whose header
@@ -537,7 +537,8 @@ func signHeader(claims as json.Value, key as bytes, alg as string, headerJson as
  * @param token {string} the compact JWT
  * @param key {bytes} the verification key (HMAC secret / PEM public / Ed25519 public)
  * @return {json.Value} the verified claims
- * @throws {Error} on a malformed token, an algorithm mismatch, a bad signature, or an expired / not-yet-valid token
+ * @throws {Error} on a malformed token, an algorithm mismatch, a bad signature, or an expired /
+ *   not-yet-valid token
  */
 export func verify(alg as string, token as string, key as bytes) as json.Value {
     return verifyLeeway($alg, $token, $key, 0);
@@ -721,7 +722,8 @@ func applyPolicy(fnName as string, claims as json.Value, policy as Policy) {
  * token. This `keysByKid` form is also the one for a `kid -> secret` (HMAC) map.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
- * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* / PS\* / ES\*)
+ * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* /
+ *   PS\* / ES\*)
  * @return {json.Value} the verified claims
  * @throws {Error} on a missing / unknown `kid`, an unusable JWK, or any `verify` failure
  */
@@ -788,7 +790,8 @@ func keyMaterialFor(fnName as string, alg as string, value as string) {
  * more than one audience, or may omit `exp`.
  * @param alg {string} the algorithm the caller requires (e.g. "HS256", "RS256")
  * @param token {string} the compact JWT
- * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* / PS\* / ES\*)
+ * @param keysByKid {map of string to string} `kid` -> HMAC secret, PEM key text, or a JWK (RS\* /
+ *   PS\* / ES\*)
  * @param policy {Policy} the expected issuer / audience, the `exp` requirement, and the leeway
  * @return {json.Value} the verified claims
  * @throws {Error} on anything `verifyWithKeys` rejects, a mismatched issuer /
@@ -826,7 +829,8 @@ export func verifyWithKeysWith(
  * @param token {string} the compact JWT
  * @param jwksJson {string} the JWKS JSON (`{"keys":[{...}, ...]}`)
  * @return {json.Value} the verified claims
- * @throws {Error} on a missing / unknown `kid`, an HMAC or EdDSA `alg`, an unusable or malformed JWK, or any verify failure
+ * @throws {Error} on a missing / unknown `kid`, an HMAC or EdDSA `alg`, an unusable or malformed
+ *   JWK, or any verify failure
  */
 export func verifyJwks(alg as string, token as string, jwksJson as string) as json.Value {
     return jwksVerify("jwt.verifyJwks", $token, $jwksJson, $alg, 0);

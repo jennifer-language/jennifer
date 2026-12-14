@@ -157,7 +157,8 @@ func testComment() {
 }
 
 func testTrimMarkers() {
-    def src as string init "<ul>\n  \{\{- range .xs \}\}\n  <li>\{\{ . \}\}</li>\n  \{\{- end \}\}\n</ul>";
+    def src as string init "<ul>\n  \{\{- range .xs \}\}\n  <li>\{\{ . \}\}</li>\n" +
+        "  \{\{- end \}\}\n</ul>";
     testing.assertEqual(
         render(oneSet($src), "main", json.decode('{"xs":["a","b"]}')),
         "<ul>\n  <li>a</li>\n  <li>b</li>\n</ul>");
@@ -229,7 +230,8 @@ func testAndOrNot() {
 }
 
 func testElseIf() {
-    def tpl as string init '{{ if eq .x 1 }}one{{ else if eq .x 2 }}two{{ else if eq .x 3 }}three{{ else }}other{{ end }}';
+    def tpl as string init '{{ if eq .x 1 }}one{{ else if eq .x 2 }}two{{ else if eq .x 3 ' +
+        '}}three{{ else }}other{{ end }}';
     testing.assertEqual(render(oneSet($tpl), "main", json.decode('{"x":1}')), "one");
     testing.assertEqual(render(oneSet($tpl), "main", json.decode('{"x":2}')), "two");
     testing.assertEqual(render(oneSet($tpl), "main", json.decode('{"x":3}')), "three");

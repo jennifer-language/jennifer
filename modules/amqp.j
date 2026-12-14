@@ -19,7 +19,8 @@
  * `replyText` and whether it closed the channel or the connection; bad
  * credentials are a connection close with 403 ACCESS_REFUSED. A socket
  * failure (refused, reset) is a `net.NetError` (kind `"net"`), a stall kind
- * `"timeout"`, a connection the broker drops mid-frame kind `"closed"`. Needs the default `jennifer` binary (`net`).
+ * `"timeout"`, a connection the broker drops mid-frame kind `"closed"`. Needs the default
+ * `jennifer` binary (`net`).
  * @module amqp
  * @example
  * import "amqp.j" as amqp;
@@ -148,7 +149,9 @@ def const DELIVERY_PERSISTENT as int init 2;
  * @field user {string} the username
  * @field password {string} the password
  * @field vhost {string} the virtual host ("/" by default)
- * @field security {transport.Security} `transport.Security.None` (plaintext AMQP, the default) or `.Tls` (AMQPS - TLS on connect, verifying the broker certificate); `.Starttls` is rejected (AMQP has no in-band upgrade)
+ * @field security {transport.Security} `transport.Security.None` (plaintext AMQP, the default) or
+ *   `.Tls` (AMQPS - TLS on connect, verifying the broker certificate); `.Starttls` is rejected
+ *   (AMQP has no in-band upgrade)
  */
 export def struct Options {
     host as string,
@@ -362,9 +365,13 @@ def struct Frame {
  * A failed AMQP operation. Every error of kind `"amqp"` is one, so its fields
  * are safe to read once the kind matches.
  * @field kind {string} always `"amqp"`
- * @field message {string} `amqp: ` and what failed, with the broker's reply code and text when it closed
- * @field scope {string} `"channel"` or `"connection"` when the broker closed it, `"return"` when it returned a mandatory message; "" for any other failure
- * @field replyCode {int} the broker's reply code (404 NOT_FOUND, 403 ACCESS_REFUSED, 406 PRECONDITION_FAILED, 320 CONNECTION_FORCED, 312 NO_ROUTE for a return, ...); 0 when the broker did not close
+ * @field message {string} `amqp: ` and what failed, with the broker's reply code and text when it
+ *   closed
+ * @field scope {string} `"channel"` or `"connection"` when the broker closed it, `"return"` when it
+ *   returned a mandatory message; "" for any other failure
+ * @field replyCode {int} the broker's reply code (404 NOT_FOUND, 403 ACCESS_REFUSED, 406
+ *   PRECONDITION_FAILED, 320 CONNECTION_FORCED, 312 NO_ROUTE for a return, ...); 0 when the broker
+ *   did not close
  * @field replyText {string} the broker's reply text, "" when none
  * @field classId {int} the class of the method the broker refused; 0 when it named none
  * @field methodId {int} the method the broker refused; 0 when it named none
@@ -1162,7 +1169,8 @@ export func declareQueue(c as Conn, name as string, durable as bool) as QueueInf
  */
 export func declareQuorumQueue(c as Conn, name as string) as QueueInfo {
     if ($name == "") {
-        fail("declareQuorumQueue: a quorum queue must have a non-empty name (server-named quorum queues are not allowed)");
+        fail("declareQuorumQueue: a quorum queue must have a non-empty name (server-named quorum " +
+            "queues are not allowed)");
     }
     def empty as bytes;
     def table as bytes init putStringTable($empty, {"x-queue-type": "quorum"});
@@ -1560,7 +1568,8 @@ export func get(c as Conn, queue as string, autoAck as bool) as Message {
     if (not ($m.classId == CLS_BASIC and $m.methodId == B_GETOK)) {
         fail("unexpected reply to Basic.Get");
     }
-    # Get-Ok: delivery-tag(u64) redelivered(bit) exchange(shortstr) routing-key(shortstr) message-count(u32)
+    # Get-Ok: delivery-tag(u64) redelivered(bit) exchange(shortstr) routing-key(shortstr)
+    # message-count(u32)
     def deliveryTag as int init readLongLong($m.args, 0);
     def off as int init 9; # 8 (delivery-tag) + 1 (redelivered bit)
     def exchange as string init readShortStr($m.args, $off);

@@ -298,7 +298,8 @@ func testSaveTightensPermissions() {
 # ---- token fields beyond the standard five ----
 
 func testTokenKeepsIdTokenAndExtraFields() {
-    def node as json.Value init json.decode('{"access_token":"a","token_type":"Bearer","id_token":"h.p.s",' +
+    def node as json.Value init json.decode('{"access_token":"a","token_type":"Bearer",' +
+        '"id_token":"h.p.s",' +
         '"instance_url":"https://eu1.my.salesforce.com","ext_expires_in":7200,' +
         '"signed":true,"ratio":1.5,"nested":{"x":1},"list":[1],"none":null,"a/b~c":"k"}');
     def t as Token init tokenFromNode($node, 1000);
@@ -496,7 +497,8 @@ func testCodeFromRedirect() {
         "http://127.0.0.1:1/cb?code=abc&state=st4": "the redirect's state does not match",
         "http://127.0.0.1:1/cb?code=abc&state=": "the redirect's state does not match",
         "http://127.0.0.1:1/cb?code=abc": "the redirect's state does not match",
-        "http://127.0.0.1:1/cb?state=st4te&error=access_denied&error_description=User+said+no": "authorization refused: access_denied: User said no",
+        "http://127.0.0.1:1/cb?state=st4te&error=access_denied" +
+            "&error_description=User+said+no": "authorization refused: access_denied: User said no",
         "http://127.0.0.1:1/cb?state=st4te": "the redirect carries no code",
         "http://127.0.0.1:1/cb?state=st4te&code=%zz": "the redirect's query is malformed"
     };
@@ -633,7 +635,8 @@ func testMalformedTokenRepliesAreOauthErrors() {
 
 func testDeviceRepliesAreChecked() {
     def ok as DeviceAuth init deviceFromNode(
-        json.decode('{"device_code":"d","user_code":"WDJB-MJHT","verification_url":"https://g.co/device"}'),
+        json.decode('{"device_code":"d","user_code":"WDJB-MJHT",' +
+            '"verification_url":"https://g.co/device"}'),
         1000);
     testing.assertEqual($ok.verificationUri, "https://g.co/device");
     testing.assertEqual($ok.userCode, "WDJB-MJHT");
@@ -652,7 +655,8 @@ func testDeviceRepliesAreChecked() {
         '{"device_code":"d","user_code":"u","verification_uri":"http://evil.example/d"}',
         '{"device_code":"d","user_code":"u","verification_uri":"https://x","interval":601}',
         '{"device_code":"d","user_code":"u","verification_uri":"https://x","expires_in":86401}',
-        '{"device_code":"d","user_code":"u","verification_uri":"https://x","expires_in":9223372036854775807}'
+        '{"device_code":"d","user_code":"u","verification_uri":"https://x",' +
+            '"expires_in":9223372036854775807}'
     ]) {
         def msg as string init "";
         try {
@@ -826,7 +830,8 @@ func testRedirectsAreCheckedStrictly() {
     def cases as map of string to string init {
         "?code=one&state=S&code=two": "the redirect repeats code",
         "?state=S&state=S&code=x": "the redirect repeats state",
-        "https://evil.example/cb?state=S&code=c": "the redirect goes to https://evil.example/cb, not",
+        "https://evil.example/cb?state=S&code=c": "the redirect goes to " +
+            "https://evil.example/cb, not",
         "http://127.0.0.1:8765/other?state=S&code=c": "not to the redirect URI",
         "http://127.0.0.1:9999/cb?state=S&code=c": "not to the redirect URI",
         "?state=S&error=e%1Bx": "authorization refused: e?x"
@@ -1174,7 +1179,8 @@ func misbehave(l as net.Listener, how as string, release as channel of bool) {
             $conn,
             encoding.encode(
                 "utf-8",
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n\{"));
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+                    "Content-Length: 100\r\n\r\n\{"));
     } else {
         net.writeBytes(
             $conn,

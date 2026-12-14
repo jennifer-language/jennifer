@@ -40,9 +40,11 @@
  * `rest`).
  * @module graphql
  * @example
- * def gql as graphql.Client init graphql.bearer(graphql.client("https://api.example.com/graphql"), $token);
+ * def gql as graphql.Client init graphql.bearer(
+ *     graphql.client("https://api.example.com/graphql"), $token);
  * def vars as json.Value init json.set(json.map(), "/login", "octocat");
- * def resp as json.Value init graphql.query($gql, 'query($login:String!){user(login:$login){name}}', $vars);
+ * def resp as json.Value init graphql.query(
+ *     $gql, 'query($login:String!){user(login:$login){name}}', $vars);
  * io.printf("%s\n", json.asString($resp, "/data/user/name"));
  */
 use json;
@@ -55,11 +57,17 @@ import "./rest.j" as rest;
  * A failed GraphQL operation. Every error of kind `"graphql"` is one, so its
  * fields are safe to read once the kind matches.
  * @field kind {string} always `"graphql"`
- * @field message {string} the server's messages (each with its code in brackets), or the HTTP status and the start of the body
- * @field reason {string} `"graphql"` (the server answered with an `errors` array, at any status), `"http"` (a non-2xx without one), `"json"` (a 2xx whose body is not a JSON GraphQL response), or `"insecure"` (an `Authorization` header refused over plain `http://`; status 0, nothing was sent)
+ * @field message {string} the server's messages (each with its code in brackets), or the HTTP
+ *   status and the start of the body
+ * @field reason {string} `"graphql"` (the server answered with an `errors` array, at any status),
+ *   `"http"` (a non-2xx without one), `"json"` (a 2xx whose body is not a JSON GraphQL response),
+ *   or `"insecure"` (an `Authorization` header refused over plain `http://`; status 0, nothing was
+ *   sent)
  * @field status {int} the HTTP status
- * @field codes {list of string} each error's `extensions.code` (such as `UNAUTHENTICATED`), "" for one without; empty unless `reason` is `"graphql"`
- * @field errors {json.Value} the server's `errors` array, with `message`, `path`, `locations` and `extensions`; JSON `null` unless `reason` is `"graphql"`
+ * @field codes {list of string} each error's `extensions.code` (such as `UNAUTHENTICATED`), "" for
+ *   one without; empty unless `reason` is `"graphql"`
+ * @field errors {json.Value} the server's `errors` array, with `message`, `path`, `locations` and
+ *   `extensions`; JSON `null` unless `reason` is `"graphql"`
  * @example
  * try {
  *     def r as json.Value init graphql.query($gql, $q, json.map());
@@ -85,7 +93,8 @@ export def struct GraphqlError {
  * wrapped `rest.Client`. Build one with `graphql.client`, then layer auth / TLS
  * with the builders (each returns a new `Client`; value semantics, no mutation).
  * @field rest {rest.Client} the underlying REST client (endpoint, headers, TLS)
- * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a non-loopback host (default false)
+ * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a
+ *   non-loopback host (default false)
  */
 export def struct Client {
     rest as rest.Client,
@@ -561,8 +570,9 @@ func hasHeader(headers as map of string to string, name as string) {
  * @param query {string} the GraphQL query or mutation document
  * @param variables {json.Value} the variables object (empty object for none)
  * @return {json.Value} the full decoded response (data under `/data`)
- * @throws {GraphqlError} kind "graphql" on GraphQL errors, a non-2xx HTTP status, a body that is not a GraphQL response, or credentials over plain http
- *   (kind "limit" for one past `json`'s decoding caps)
+ * @throws {GraphqlError} kind "graphql" on GraphQL errors, a non-2xx HTTP status, a body that is
+ *   not a GraphQL response, or credentials over plain http (kind "limit" for one past `json`'s
+ *   decoding caps)
  */
 export func query(c as Client, query as string, variables as json.Value) as json.Value {
     return run($c, $query, $variables, "", true);
@@ -577,8 +587,9 @@ export func query(c as Client, query as string, variables as json.Value) as json
  * @param variables {json.Value} the variables object (empty object for none)
  * @param operationName {string} the name of the operation to execute
  * @return {json.Value} the full decoded response (data under `/data`)
- * @throws {GraphqlError} kind "graphql" on GraphQL errors, a non-2xx HTTP status, a body that is not a GraphQL response, or credentials over plain http
- *   (kind "limit" for one past `json`'s decoding caps)
+ * @throws {GraphqlError} kind "graphql" on GraphQL errors, a non-2xx HTTP status, a body that is
+ *   not a GraphQL response, or credentials over plain http (kind "limit" for one past `json`'s
+ *   decoding caps)
  */
 export func queryNamed(
     c as Client,
@@ -600,8 +611,9 @@ export func queryNamed(
  * @param query {string} the GraphQL query or mutation document
  * @param variables {json.Value} the variables object (empty object for none)
  * @return {json.Value} the full decoded response (data under `/data`, errors under `/errors`)
- * @throws {GraphqlError} kind "graphql" only on a non-2xx HTTP status without an errors array, a body that is not a GraphQL response, or credentials over plain http
- *   (kind "limit" for one past `json`'s decoding caps)
+ * @throws {GraphqlError} kind "graphql" only on a non-2xx HTTP status without an errors array, a
+ *   body that is not a GraphQL response, or credentials over plain http (kind "limit" for one past
+ *   `json`'s decoding caps)
  */
 export func tryQuery(c as Client, query as string, variables as json.Value) as json.Value {
     return run($c, $query, $variables, "", false);
@@ -615,8 +627,9 @@ export func tryQuery(c as Client, query as string, variables as json.Value) as j
  * @param variables {json.Value} the variables object (empty object for none)
  * @param operationName {string} the name of the operation to execute
  * @return {json.Value} the full decoded response (data under `/data`, errors under `/errors`)
- * @throws {GraphqlError} kind "graphql" only on a non-2xx HTTP status without an errors array, a body that is not a GraphQL response, or credentials over plain http
- *   (kind "limit" for one past `json`'s decoding caps)
+ * @throws {GraphqlError} kind "graphql" only on a non-2xx HTTP status without an errors array, a
+ *   body that is not a GraphQL response, or credentials over plain http (kind "limit" for one past
+ *   `json`'s decoding caps)
  */
 export func tryQueryNamed(
     c as Client,

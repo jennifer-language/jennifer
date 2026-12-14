@@ -36,7 +36,8 @@ io.printf("%s\n", html.renderAll($page));
 
 # --- parse existing HTML back into the same node tree, and query it ----------
 io.printf("\n--- parse + query ---\n");
-def doc as html.Node init html.parse("<article><h2>Fruit</h2><ul><li>apples</li><li>figs</li></ul></article>");
+def doc as html.Node init html.parse("<article><h2>Fruit</h2><ul><li>apples</li><li>figs</li>" +
+    "</ul></article>");
 io.printf("heading: %s\n", html.get($doc, "article/h2").children[0].text);
 for (def li in html.findAll($doc, "article/ul/li")) {
     io.printf("  item: %s\n", $li.children[0].text);

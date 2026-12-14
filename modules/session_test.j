@@ -95,7 +95,8 @@ func testLifecycleInProcess() {
     save($st, $id, $d, 60);
     def back as json.Value init load($st, $id);
     testing.assertEqual(json.asString($back, "/user"), "ada");
-    testing.assertEqual(json.asString($back, "/prefs/theme"), "dark"); # nested, richer than a flat map
+    # nested, richer than a flat map
+    testing.assertEqual(json.asString($back, "/prefs/theme"), "dark");
     testing.assertTrue(touch($st, $id, 120));
     testing.assertFalse(touch($st, "no-such-session", 60));
     testing.assertTrue(destroy($st, $id));

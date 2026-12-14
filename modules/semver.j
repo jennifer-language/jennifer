@@ -644,7 +644,8 @@ func operandOf(c as string) {
 # isBareOperator reports whether a token is a comparator operator with no
 # operand attached.
 func isBareOperator(t as string) {
-    return $t == ">=" or $t == "<=" or $t == ">" or $t == "<" or $t == "=" or $t == "^" or $t == "~";
+    return $t == ">=" or $t == "<=" or $t == ">" or $t == "<" or $t == "=" or $t == "^" or
+        $t == "~";
 }
 
 # tokenize splits a clause into comparators on whitespace or commas, then

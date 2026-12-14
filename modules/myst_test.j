@@ -95,7 +95,8 @@ x
 
 Body.
 ```'),
-        "<div class=\"admonition admonition-my-title dropdown\"><p class=\"admonition-title\">My title</p>" +
+        "<div class=\"admonition admonition-my-title dropdown\"><p " +
+            "class=\"admonition-title\">My title</p>" +
             "<p>Body.</p></div>");
     # A specific admonition's argument starts its content.
     testing.assertContains(h('```{tip} Do this.
@@ -111,8 +112,10 @@ Outer.
 Inner *tip*.
 :::
 ::::'),
-        "<div class=\"admonition admonition-important\"><p class=\"admonition-title\">Important</p><p>Outer.</p>" +
-            "<div class=\"admonition admonition-tip\"><p class=\"admonition-title\">Tip</p><p>Inner <em>tip</em>.</p>" +
+        "<div class=\"admonition admonition-important\"><p class=\"admonition-title\">" +
+            "Important</p><p>Outer.</p>" +
+            "<div class=\"admonition admonition-tip\"><p class=\"admonition-title\">Tip</p><p>" +
+            "Inner <em>tip</em>.</p>" +
             "</div></div>");
 }
 
@@ -144,7 +147,8 @@ x = 1
 $$ (eq-one)
 
 See {eq}`eq-one`.'),
-        "<div id=\"eq-one\" class=\"math\">\\[x = 1\\]</div><p>See <a href=\"#eq-one\">(eq-one)</a>.</p>");
+        "<div id=\"eq-one\" class=\"math\">\\[x = 1\\]</div><p>See <a href=\"#eq-one\">" +
+            "(eq-one)</a>.</p>");
     testing.assertEqual(h('Inline $a^2$.'), "<p>Inline <span class=\"math\">\\(a^2\\)</span>.</p>");
 }
 
@@ -166,8 +170,10 @@ Legend.
 ```
 
 See {numref}`fig-one`.'),
-        "<figure id=\"fig-one\"><img src=\"img.png\" alt=\"img.png\"><figcaption><p>The <em>caption</em>.</p>" +
-            "<div class=\"legend\"><p>Legend.</p></div></figcaption></figure><p>See <a href=\"#fig-one\">The caption.</a>.</p>");
+        "<figure id=\"fig-one\"><img src=\"img.png\" alt=\"img.png\"><figcaption><p>The <em>" +
+            "caption</em>.</p>" +
+            "<div class=\"legend\"><p>Legend.</p></div></figcaption></figure><p>See <a " +
+            "href=\"#fig-one\">The caption.</a>.</p>");
 }
 
 func testTables() {
@@ -193,7 +199,8 @@ func testTables() {
 
 {ref}`tbl`'),
         "<table id=\"tbl\"><caption>Caption</caption><thead><tr><th>a</th><th>b</th></tr></thead>" +
-            "<tbody><tr><td>1</td><td>2</td></tr></tbody></table><p><a href=\"#tbl\">Caption</a></p>");
+            "<tbody><tr><td>1</td><td>2</td></tr></tbody></table><p><a href=\"#tbl\">" +
+            "Caption</a></p>");
     testing.assertEqual(
         h('```{csv-table} Prices
 :header: "Treat", "Price"
@@ -222,7 +229,8 @@ func testEvalRst() {
         h('```{eval-rst}
 .. note:: From *rST*.
 ```'),
-        "<div class=\"admonition admonition-note\"><p class=\"admonition-title\">Note</p><p>From <em>rST</em>.</p></div>");
+        "<div class=\"admonition admonition-note\"><p class=\"admonition-title\">Note</p><p>From " +
+            "<em>rST</em>.</p></div>");
     testing.assertEqual(
         diagsOf('Intro.
 
@@ -253,8 +261,10 @@ func testContents() {
 ## A
 
 ## B'),
-        "<h1 id=\"doc\">Doc</h1><nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Contents</p>" +
-            "<ul><li><a href=\"#doc\">Doc</a></li></ul></nav><h2 id=\"a\">A</h2><h2 id=\"b\">B</h2>");
+        "<h1 id=\"doc\">Doc</h1><nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">" +
+            "Contents</p>" +
+            "<ul><li><a href=\"#doc\">Doc</a></li></ul></nav><h2 id=\"a\">A</h2><h2 " +
+            "id=\"b\">B</h2>");
 }
 
 func testUnknownDirectivesAndFilesAreReported() {
@@ -287,9 +297,11 @@ x
 
 func testRoles() {
     testing.assertEqual(
-        h('H{sub}`2`O, mc{sup}`2`, {abbr}`CSS (Cascading Style Sheets)`, {kbd}`Ctrl+C`, {pep}`8`, {rfc}`2119`.'),
+        h('H{sub}`2`O, mc{sup}`2`, {abbr}`CSS (Cascading Style Sheets)`, {kbd}`Ctrl+C`, {pep}`8`,' +
+            ' {rfc}`2119`.'),
         "<p>H<sub>2</sub>O, mc<sup>2</sup>, <abbr title=\"Cascading Style Sheets\">CSS</abbr>, " +
-            "<code class=\"kbd\">Ctrl+C</code>, <a href=\"https://peps.python.org/pep-0008/\">PEP 8</a>, " +
+            "<code class=\"kbd\">Ctrl+C</code>, <a href=\"https://peps.python.org/pep-0008/\">" +
+            "PEP 8</a>, " +
             "<a href=\"https://datatracker.ietf.org/doc/html/rfc2119\">RFC 2119</a>.</p>");
     testing.assertEqual(
         h('{emphasis}`a` {strong}`b` {literal}`c`'),
@@ -354,7 +366,8 @@ func testDirectiveInsideListItem() {
   ```{note}
   inside
   ```'),
-        "<ul><li><p>item</p><div class=\"admonition admonition-note\"><p class=\"admonition-title\">Note</p>" +
+        "<ul><li><p>item</p><div class=\"admonition admonition-note\"><p " +
+            "class=\"admonition-title\">Note</p>" +
             "<p>inside</p></div></li></ul>");
 }
 
@@ -558,14 +571,16 @@ func testImageOptionValues() {
 :width: big
 ```'),
         [
-            "error 1: The \"image\" directive's :width: must be a length or a percentage; \"big\" is invalid."
+            "error 1: The \"image\" directive's :width: must be a length or a percentage;" +
+                " \"big\" is invalid."
         ]);
     testing.assertEqual(
         diagsOf('```{figure} a.png
 :align: bottom
 ```'),
         [
-            "error 1: The \"figure\" directive's :align: must be \"left\", \"center\" or \"right\"; \"bottom\" is invalid."
+            "error 1: The \"figure\" directive's :align: must be \"left\", \"center\" " +
+                "or \"right\"; \"bottom\" is invalid."
         ]);
     testing.assertEqual(
         diagsOf('```{figure} a.png
@@ -578,7 +593,8 @@ func testImageOptionValues() {
 :scale: 1.5
 ```'),
         [
-            "error 1: The \"image\" directive's :scale: must be a non-negative whole percentage; \"1.5\" is invalid."
+            "error 1: The \"image\" directive's :scale: must be a non-negative whole percentage;" +
+                " \"1.5\" is invalid."
         ]);
 }
 
@@ -605,7 +621,8 @@ func testEvalRstDiagnosticsMatchItsParse() {
     testing.assertEqual(
         diagsOf('```{eval-rst}' + "\n" + $body + "```\n"),
         [
-            "warning 1: eval-rst: Sections nest deeper than 6 heading levels; deeper ones render at level 6."
+            "warning 1: eval-rst: Sections nest deeper than 6 heading levels; deeper ones render " +
+                "at level 6."
         ]);
 }
 
@@ -917,11 +934,16 @@ def const TW_SAMPLES as list of string init [
     "```\{note\}\nAn admonition.\n```\n\n```\{code-block\} python\nx = 1\n```\n",
     "(target)=\n## Section\n\nSee \{ref\}`target` and \{math\}`x^2`.\n",
     "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
-    "```\{figure\} img.png\n:alt: An image\n:width: 10px\n:figclass: wide\n\nThe caption.\n\nA legend.\n```\n\n```\{topic\} T\nBody.\n```\n\n```\{sidebar\} S\nSide.\n```\n",
-    "```\{admonition\} My title\n:class: extra\n\nBody *x*.\n```\n\n```\{container\} a b\nIn.\n```\n\n```\{rubric\} R\n```\n",
-    "H\{sub\}`2`O and x\{sup\}`2` \{kbd\}`Ctrl` \{guilabel\}`OK` and $x+1$\n\n$$\na = b\n$$\n\n% comment\n\n+++\n\nText 100% and \\$5.\n",
-    "(para)=\nA paragraph [^1].\n\n[^1]: Note.\n\n> [!TIP] Tip title\n> body\n\n```\{epigraph\}\nQuote.\n```\n\n```\{seealso\}\nOther.\n```\n",
-    "```\{contents\} Contents\n:depth: 2\n```\n\n# A\n\n## B\n\nSee \{ref\}`b-text <para2>`.\n\n(para2)=\nx\n"
+    "```\{figure\} img.png\n:alt: An image\n:width: 10px\n:figclass: wide\n\nThe caption.\n\n" +
+        "A legend.\n```\n\n```\{topic\} T\nBody.\n```\n\n```\{sidebar\} S\nSide.\n```\n",
+    "```\{admonition\} My title\n:class: extra\n\nBody *x*.\n```\n\n```\{container\} a b\nIn.\n" +
+        "```\n\n```\{rubric\} R\n```\n",
+    "H\{sub\}`2`O and x\{sup\}`2` \{kbd\}`Ctrl` \{guilabel\}`OK` and $x+1$\n\n$$\na = b\n$$\n\n" +
+        "% comment\n\n+++\n\nText 100% and \\$5.\n",
+    "(para)=\nA paragraph [^1].\n\n[^1]: Note.\n\n> [!TIP] Tip title\n> body\n\n```\{epigraph\}\n" +
+        "Quote.\n```\n\n```\{seealso\}\nOther.\n```\n",
+    "```\{contents\} Contents\n:depth: 2\n```\n\n# A\n\n## B\n\nSee \{ref\}`b-text <para2>`.\n\n" +
+        "(para2)=\nx\n"
 ];
 
 func twTree(src as string) as doctree.Node {
@@ -1599,7 +1621,8 @@ func testWriteDropAndExtensions() {
         ]);
     testing.assertEqual(
         twRefusal($t),
-        "myst.write: /root/children/0: myst has no extension container (onLoss \"refuse\"; 1 more)");
+        "myst.write: /root/children/0: myst has no extension container " +
+            "(onLoss \"refuse\"; 1 more)");
     def o as WriteOptions init twDefault();
     $o.onLoss = "drop";
     testing.assertEqual(write($t, $o), "a\n");
@@ -1630,7 +1653,8 @@ func testWriteCapsMatchWriter() {
         $seen = twKinds(twTree($src), $seen);
     }
     $seen = twKinds(
-        twTree("Term\n: Def\n\n<div>x</div>\n\n<!-- pagebreak -->\n\n***\n\n**st** [l](u) ~~s~~ ==h== `c` ![i](p.png) <b>x</b> a  \nb\n"),
+        twTree("Term\n: Def\n\n<div>x</div>\n\n<!-- pagebreak -->\n\n***\n\n" +
+            "**st** [l](u) ~~s~~ ==h== `c` ![i](p.png) <b>x</b> a  \nb\n"),
         $seen);
     def missing as list of string init [];
     for (def kind in WRITE_CAPS.kinds) {

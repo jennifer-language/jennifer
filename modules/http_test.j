@@ -582,7 +582,8 @@ func testScanChunks() {
         testing.assertEqual(scanAll($body, $step), 3);
         testing.assertEqual(scanAll($body[..len($body) - 2], $step), 2); # trailers not finished
     }
-    testing.assertEqual(scanAll("6\r\nab\r\n\r\n\r\n", 1000), 0); # CRLFCRLF inside data: next size line awaited
+    # CRLFCRLF inside data: next size line awaited
+    testing.assertEqual(scanAll("6\r\nab\r\n\r\n\r\n", 1000), 0);
     testing.assertThrows("scanBadSize", "http");
 }
 
@@ -693,7 +694,8 @@ func testResponseFramingErrors() {
     testing.assertThrows("clConflict", "http");
     testing.assertThrows("badStatus", "http");
     # two equal lengths fold to "5, 5", which is fine
-    def r as BytesResponse init parseResponseText("HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Length: 5\r\n\r\nhello!");
+    def r as BytesResponse init parseResponseText("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n" +
+        "Content-Length: 5\r\n\r\nhello!");
     testing.assertEqual(len($r.body), 5);
 }
 
@@ -792,7 +794,8 @@ func testResolveLocationRfc() {
 func testRetryDelayNoOverflow() {
     def none as BytesResponse init parseResponseText("HTTP/1.1 503 x\r\n\r\n");
     testing.assertEqual(retryDelayMs($none, 70, 250), MAX_BACKOFF_MS);
-    def huge as BytesResponse init parseResponseText("HTTP/1.1 503 x\r\nRetry-After: 99999999999999999999\r\n\r\n");
+    def huge as BytesResponse init parseResponseText("HTTP/1.1 503 x\r\nRetry-After: " +
+        "99999999999999999999\r\n\r\n");
     testing.assertEqual(retryDelayMs($huge, 0, 100), MAX_BACKOFF_MS);
 }
 
@@ -860,7 +863,8 @@ func digestParam(auth as string, name as string) {
 func testDigestRfc2617Vector() {
     def c as AuthChallenge init pickDigest(
         'Digest realm="testrealm@host.com", qop="auth,auth-int", ' +
-            'nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", opaque="5ccc069c403ebaf9f0171e9517f40e41"');
+            'nonce="dcd98b7102dd2f0e8b11d0f600bfb0c093", ' +
+            'opaque="5ccc069c403ebaf9f0171e9517f40e41"');
     def a as string init digestAnswer(
         $c,
         "GET",
@@ -911,7 +915,8 @@ func testDigestRfc7616Vectors() {
 # auth-int, and the RFC 2069 form without qop.
 func testDigestVariants() {
     def uh as string init digestAnswer(
-        pickDigest('Digest realm="api@example.org", nonce="n", qop=auth, algorithm=SHA-256, userhash=true'),
+        pickDigest('Digest realm="api@example.org", nonce="n", qop=auth, algorithm=SHA-256, ' +
+            'userhash=true'),
         "GET",
         "/",
         "Jäsøn Doe",
@@ -969,7 +974,8 @@ func testDigestChallengeParsing() {
 }
 
 func noUsableDigest() {
-    pickDigest('Basic realm="x", Digest realm="r", nonce="n", algorithm=SHA-512-256, Digest nonce="m", qop=other');
+    pickDigest('Basic realm="x", Digest realm="r", nonce="n", algorithm=SHA-512-256, Digest ' +
+        'nonce="m", qop=other');
 }
 
 func injectedNonce() {
@@ -1287,7 +1293,8 @@ func testRefusedIsNetError() {
 # A Content-Length body read exactly, over-read, or with the head and body in
 # one read comes back whole and cut at its length.
 func testContentLengthBodyCut() {
-    def r as BytesResponse init parseResponseText("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nabcdef");
+    def r as BytesResponse init parseResponseText("HTTP/1.1 200 OK\r\nContent-Length: " +
+        "3\r\n\r\nabcdef");
     testing.assertEqual(encoding.decode("utf-8", $r.body), "abc");
     def big as string init strings.replicate("x", 70000);
     def listener as net.Listener init net.listen("127.0.0.1:0");
@@ -1363,16 +1370,19 @@ func testParseRawRejectsTransferCodings() {
         parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: Chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n"),
         "ok");
     testing.assertEqual(
-        parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n2\r\nok\r\n0\r\n\r\n"),
+        parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked, gzip\r\n\r\n2\r\n" +
+            "ok\r\n0\r\n\r\n"),
         "http");
     testing.assertEqual(
         parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip\r\nContent-Length: 2\r\n\r\nok"),
         "http");
     testing.assertEqual(
-        parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n"),
+        parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: gzip, chunked\r\n\r\n2\r\n" +
+            "ok\r\n0\r\n\r\n"),
         "http");
     testing.assertEqual(
-        parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n2\r\nok\r\n0\r\n\r\n"),
+        parseStrict("HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nContent-Length: 2\r\n\r\n" +
+            "2\r\nok\r\n0\r\n\r\n"),
         "http");
 }
 
@@ -1914,9 +1924,8 @@ func testStreamStatusAndBodiless() {
 
 # A body cut short is kind "closed"; bad chunk framing is kind "http".
 func testStreamCutAndMalformed() {
-    testing.assertEqual(
-        streamRun("GET", ["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc"], defaultOptions()).kind,
-        "closed");
+    def cut as list of string init ["HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nabc"];
+    testing.assertEqual(streamRun("GET", $cut, defaultOptions()).kind, "closed");
     testing.assertEqual(
         streamRun("GET", [CHUNKED_HEAD + "5\r\nab"], defaultOptions()).kind,
         "closed");

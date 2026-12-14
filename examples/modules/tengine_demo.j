@@ -21,7 +21,11 @@ $set = tengine.add(
 $set = tengine.add(
     $set,
     "page",
-    "\{\{ define \"content\" \}\}\{\{ $tagline := .tagline | default \"a small site\" \}\}<p>\{\{ $tagline \}\}</p>\n<ul>\n\{\{- range $i, $post := .posts \}\}\n  <li>\{\{ $i \}\}. <a href=\"/\{\{ $post.title | urlize \}\}\">\{\{ $post.title | html \}\}</a>\{\{ if $post.draft \}\} (draft)\{\{ else if $post.featured \}\} *\{\{ end \}\}</li>\n\{\{- end \}\}\n</ul>\{\{ end \}\}");
+    "\{\{ define \"content\" \}\}\{\{ $tagline := .tagline | default \"a small " +
+        "site\" \}\}<p>\{\{ $tagline \}\}</p>\n<ul>\n\{\{- range $i, $post := .posts \}\}\n" +
+        "  <li>\{\{ $i \}\}. <a href=\"/\{\{ $post.title | urlize \}\}\">\{\{ $post.title | " +
+        "html \}\}</a>\{\{ if $post.draft \}\} (draft)\{\{ else if $post.featured \}\} *\{\{ " +
+        "end \}\}</li>\n\{\{- end \}\}\n</ul>\{\{ end \}\}");
 
 def data as json.Value init json.decode('{"site":"my blog","posts":[' +
     '{"title":"Hello & Welcome","featured":true},' +

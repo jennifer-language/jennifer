@@ -86,7 +86,8 @@ export def struct Route {
  * @field hasOnError {bool} whether an error handler is set (stderr always logs regardless)
  * @field onErrorClient {bool} whether the error handler also sees client faults
  *   (answered 4xx): true for web.onError, false for web.onServerError
- * @field allocBudget {int} the per-request allocation budget in bytes (0 = none); see web.allocBudget
+ * @field allocBudget {int} the per-request allocation budget in bytes (0 = none); see
+ *   web.allocBudget
  */
 export def struct App {
     routes as list of Route,
@@ -1140,7 +1141,8 @@ func dispatch(app as App, handler as func, ctx as Context, req as httpd.Request)
             # Any other error is a real failure (one that happened to come after
             # the timeout) and is reported below as usual.
             io.eprintf(
-                "web: %s: the handler finished after the respond timeout; the client already got 503, so its reply was dropped\n",
+                "web: %s: the handler finished after the respond timeout; the client already got " +
+                    "503, so its reply was dropped\n",
                 $where);
             return;
         }
@@ -1461,7 +1463,8 @@ export func cors(app as App, opts as CorsOptions) as App {
     if ($opts.allowCredentials and $opts.allowOrigin == "*") {
         throw WebError{
             kind: "web",
-            message: "web.cors: allowCredentials cannot be combined with a wildcard allowOrigin; name an explicit origin",
+            message: "web.cors: allowCredentials cannot be combined with a wildcard allowOrigin; " +
+                "name an explicit origin",
             status: 500
         };
     }

@@ -133,7 +133,8 @@ func sortedKeys(m as map of string to string) {
 # (so `/` is encoded too) - the AWS canonical-query-string rule, and the encoding
 # for a presigned URL's query parameters and an opaque continuation token.
 func uriEncodeStrict(s as string) {
-    def unreserved as string init "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.~";
+    def unreserved as string init "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" +
+        "0123456789-_.~";
     def raw as bytes init encoding.encode("utf-8", $s);
     # every byte as two uppercase hex digits, sliced per escaped byte
     def hex as string init strings.upper(encoding.toText("hex", $raw));

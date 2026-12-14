@@ -31,7 +31,9 @@
  * @module mqtt
  * @example
  * import "transport.j" as transport;
- * def c as mqtt.Client init mqtt.connect(mqtt.Options{host: "127.0.0.1", port: 1883, clientId: "demo", keepalive: 30, security: transport.Security.None, username: "", password: ""});
+ * def c as mqtt.Client init mqtt.connect(mqtt.Options{
+ *     host: "127.0.0.1", port: 1883, clientId: "demo", keepalive: 30,
+ *     security: transport.Security.None, username: "", password: ""});
  * $c = mqtt.subscribe($c, "sensors/temp");
  * mqtt.publish($c, "sensors/temp", "21.5");
  * def m as mqtt.Message init mqtt.receive($c);
@@ -69,13 +71,20 @@ export def struct Will {
  * @field port {int} the broker port (1883 plaintext, 8883 TLS by convention)
  * @field clientId {string} the client identifier the broker sees
  * @field keepalive {int} the keepalive interval in seconds, 0 (off) to 65535 (checked at connect)
- * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts); `.Starttls` is rejected (MQTT has no in-band upgrade)
+ * @field security {transport.Security} `transport.Security.None` (plaintext) or `.Tls` (mqtts);
+ *     `.Starttls` is rejected (MQTT has no in-band upgrade)
  * @field username {string} the CONNECT username ("" to omit)
  * @field password {string} the CONNECT password ("" to omit)
- * @field will {Will} the Last-Will registered in the CONNECT (the zero value, topic "", registers none)
- * @field resumeSession {bool} true asks the broker to resume the persistent session keyed by `clientId` (clean-session flag off); false (the default) starts a clean session
- * @field maxPending {int} the most messages queued while a call waits for an ack: 0 is the default `MAX_PENDING` (1000), `math.MAX_INT` lifts it (the queue then stops at 262,144 messages, the channel ceiling); negative throws kind "mqtt"
- * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is the default `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind "mqtt"
+ * @field will {Will} the Last-Will registered in the CONNECT (the zero value, topic "", registers
+ *     none)
+ * @field resumeSession {bool} true asks the broker to resume the persistent session keyed by
+ *     `clientId` (clean-session flag off); false (the default) starts a clean session
+ * @field maxPending {int} the most messages queued while a call waits for an ack: 0 is the default
+ *     `MAX_PENDING` (1000), `math.MAX_INT` lifts it (the queue then stops at 262,144 messages, the
+ *     channel ceiling); negative throws kind "mqtt"
+ * @field maxPendingBytes {int} the most payload bytes queued while a call waits for an ack: 0 is
+ *     the default `MAX_PENDING_BYTES` (64 MiB), `math.MAX_INT` is unlimited; negative throws kind
+ *     "mqtt"
  */
 export def struct Options {
     host as string,
@@ -114,7 +123,8 @@ export def struct Subscription {
  * @field will {Will} the Last-Will registered in the CONNECT ("" topic = none)
  * @field cleanSession {bool} the clean-session flag (false resumes the session)
  * @field subs {list of Subscription} the tracked subscriptions for reconnect
- * @field pending {channel of Message} messages that arrived while `publishQos1` or `subscribe` waited for an ack; `receive` / `poll` return them first
+ * @field pending {channel of Message} messages that arrived while `publishQos1` or `subscribe`
+ *     waited for an ack; `receive` / `poll` return them first
  * @field pendingBytes {channel of int} one value: the payload bytes queued on `pending`
  * @field packetId {channel of int} one value: the last packet identifier used
  */
@@ -159,7 +169,9 @@ def struct DecodedLen {
  * are safe to read once the kind matches.
  * @field kind {string} always `"mqtt"`
  * @field message {string} `mqtt: ` and what went wrong
- * @field connackCode {int} the broker's CONNACK return code when it refused the connection: 1 unacceptable protocol version, 2 identifier rejected, 3 server unavailable, 4 bad user name or password, 5 not authorized; 0 otherwise
+ * @field connackCode {int} the broker's CONNACK return code when it refused the connection: 1
+ *     unacceptable protocol version, 2 identifier rejected, 3 server unavailable, 4 bad user name
+ *     or password, 5 not authorized; 0 otherwise
  * @field topic {string} the topic of a subscription the broker rejected; "" otherwise
  * @example
  * try {
@@ -691,7 +703,8 @@ export func connect(opts as Options) as Client {
         when Tls { $conn = net.connectWith($addr, connectOptions(true)); }
         when None { $conn = net.connectWith($addr, connectOptions(false)); }
         when Starttls {
-            throw mqttError("mqtt: STARTTLS is not supported; use transport.Security.Tls (mqtts) or .None");
+            throw mqttError("mqtt: STARTTLS is not supported; use transport.Security.Tls " +
+                "(mqtts) or .None");
         }
     }
     # A refused / malformed CONNACK must not leak the socket; on success the

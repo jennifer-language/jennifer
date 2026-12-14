@@ -694,10 +694,14 @@ func testCancelledWaitIsCancelled() {
 # "snmp").
 func testNoAnswerIsTimeout() {
     def silent as net.UDPSocket init net.listenUDP("127.0.0.1:0");
-    def c as Client init clientWith(
-        "127.0.0.1",
-        "public",
-        Options{port: portOf($silent), version1: false, timeoutMs: 50, attempts: 2, maxWalkRows: 0});
+    def o as Options init Options{
+        port: portOf($silent),
+        version1: false,
+        timeoutMs: 50,
+        attempts: 2,
+        maxWalkRows: 0
+    };
+    def c as Client init clientWith("127.0.0.1", "public", $o);
     try {
         get($c, ["1.3.6.1.2.1.1.1.0"]);
         throw Error{kind: "missed", message: "a silent agent"};
@@ -760,7 +764,13 @@ func agentBadVersion() {
 }
 
 func testBadOptionsThrowSnmp() {
-    for (def f in ["negativeTimeout", "negativeAttempts", "negativeMaxWalkRows", "agentBadVersion"]) {
+    def fixtures as list of string init [
+        "negativeTimeout",
+        "negativeAttempts",
+        "negativeMaxWalkRows",
+        "agentBadVersion"
+    ];
+    for (def f in $fixtures) {
         testing.assertThrows($f, "snmp");
     }
 }

@@ -1282,7 +1282,8 @@ func closeActionAt(cs as list of string, from as int) {
     # then look for `/*`.
     def k as int init $from;
     while ($k < $n and
-        ($cs[$k] == " " or $cs[$k] == "\t" or $cs[$k] == "\r" or $cs[$k] == "\n" or $cs[$k] == "-")) {
+        ($cs[$k] == " " or $cs[$k] == "\t" or $cs[$k] == "\r" or $cs[$k] == "\n" or
+        $cs[$k] == "-")) {
         $k = $k + 1;
     }
     if ($k + 1 < $n and $cs[$k] == "/" and $cs[$k + 1] == "*") {

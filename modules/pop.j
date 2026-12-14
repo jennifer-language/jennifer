@@ -48,7 +48,9 @@ import "./transport.j" as transport;
  * @field security {transport.Security} `transport.Security.None`, `.Tls`, or `.Starttls`
  * @field user {string} the account username
  * @field pass {string} the password (or access token for xoauth2)
- * @field auth {string} "" (default - USER / PASS), "auto" (pick the strongest mechanism the server offers, falling back to USER / PASS), "apop" (RFC 1939 APOP), "xoauth2" (`pass` holds the access token), "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
+ * @field auth {string} "" (default - USER / PASS), "auto" (pick the strongest mechanism the server
+ *   offers, falling back to USER / PASS), "apop" (RFC 1939 APOP), "xoauth2" (`pass` holds the
+ *   access token), "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
  * @field allowInsecureAuth {bool} send USER / PASS or XOAUTH2 over an unencrypted (`.None`)
  *   connection (default false - the plaintext credentials are refused)
  */
@@ -216,8 +218,10 @@ func parseList(body as string) {
  * @field kind {string} `"pop3"`; `"pop"` for a local guard (a control character in an
  *   argument, plaintext credentials refused over `.None`)
  * @field message {string} `<command>: -ERR ...`, or what went wrong
- * @field command {string} the command the server refused (`PASS`, `RETR`, ...); "" for another failure
- * @field responseCode {string} the bracketed response code of the `-ERR` (RFC 2449 / 3206: `AUTH`, `IN-USE`, `LOGIN-DELAY`, `SYS/TEMP`, `SYS/PERM`), "" when none
+ * @field command {string} the command the server refused (`PASS`, `RETR`, ...); "" for another
+ *   failure
+ * @field responseCode {string} the bracketed response code of the `-ERR` (RFC 2449 / 3206: `AUTH`,
+ *   `IN-USE`, `LOGIN-DELAY`, `SYS/TEMP`, `SYS/PERM`), "" when none
  * @field text {string} the server's text after `-ERR` and the code, "" for another failure
  * @example
  * try {

@@ -44,12 +44,16 @@ use maps;
  * Connection settings for `connectWith` / `listenWith`. `defaultOptions()`
  * gives the NULL mechanism, no identity, a 5 s timeout and a 64 MiB message cap;
  * a zero numeric field also takes its default.
- * @field mechanism {string} the security mechanism: "NULL" (or "") or "PLAIN"; both peers must use the same one
+ * @field mechanism {string} the security mechanism: "NULL" (or "") or "PLAIN"; both peers must use
+ *   the same one
  * @field username {string} PLAIN: the username a client sends, or the one a listener accepts
  * @field password {string} PLAIN: the password a client sends, or the one a listener accepts
- * @field identity {bytes} the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket (empty: the ROUTER picks one); at most 255 bytes, not starting with a zero byte
- * @field timeoutMs {int} how long to wait for a connection and its handshake, and for the rest of a message once `poll` has seen its start, in milliseconds (0 = 5000)
- * @field maxMessageBytes {int} the largest message accepted from the peer, all frames together (0 = 64 MiB); a larger one throws `Error{kind: "limit"}`
+ * @field identity {bytes} the routing id a ROUTER peer sees for this REQ / DEALER / ROUTER socket
+ *   (empty: the ROUTER picks one); at most 255 bytes, not starting with a zero byte
+ * @field timeoutMs {int} how long to wait for a connection and its handshake, and for the rest of a
+ *   message once `poll` has seen its start, in milliseconds (0 = 5000)
+ * @field maxMessageBytes {int} the largest message accepted from the peer, all frames together (0 =
+ *   64 MiB); a larger one throws `Error{kind: "limit"}`
  */
 export def struct Options {
     mechanism as string,
@@ -66,7 +70,8 @@ export def struct Options {
  * @field conn {net.Conn} the TCP connection
  * @field kind {string} this socket's type ("REQ", "SUB", ...)
  * @field peerKind {string} the peer's socket type, from its handshake
- * @field peerIdentity {bytes} the peer's routing id: the identity it sent, or for a ROUTER one generated when it sent none
+ * @field peerIdentity {bytes} the peer's routing id: the identity it sent, or for a ROUTER one
+ *   generated when it sent none
  * @field peerMinor {int} the peer's ZMTP minor version (0 or 1; decides how subscriptions are sent)
  * @field timeoutMs {int} the timeout from the options, in milliseconds
  * @field maxMessageBytes {int} the message size cap from the options
@@ -158,7 +163,8 @@ def const PEERS as map of string to list of string init {
  * `"limit"`.)
  * @field kind {string} always `"zmq"`
  * @field message {string} `zmq: ` and what went wrong
- * @field peerReason {string} the reason of the peer's `ERROR` command when it refused the handshake (a ZAP authentication failure, an unsupported mechanism, ...); "" for any other failure
+ * @field peerReason {string} the reason of the peer's `ERROR` command when it refused the handshake
+ *   (a ZAP authentication failure, an unsupported mechanism, ...); "" for any other failure
  */
 export def struct ZmqError {
     kind as string,
@@ -600,11 +606,12 @@ export func defaultOptions() as Options {
 /**
  * Connect a socket of type `kind` to a peer listening at `address` and run the
  * handshake, with the default options.
- * @param kind {string} the socket type: "PAIR", "PUB", "SUB", "REQ", "REP", "DEALER", "ROUTER", "PULL" or "PUSH"
+ * @param kind {string} the socket type: "PAIR", "PUB", "SUB", "REQ", "REP", "DEALER", "ROUTER",
+ *   "PULL" or "PUSH"
  * @param address {string} the peer, "host:port" or "tcp://host:port" (another scheme throws "zmq")
  * @return {Socket} the connected socket
- * @throws {ZmqError} kind "zmq" for an unknown type, a handshake failure or an incompatible peer; a net error (kind "timeout", "closed",
- *   or a `net.NetError`, kind "net") if the connection fails
+ * @throws {ZmqError} kind "zmq" for an unknown type, a handshake failure or an incompatible peer; a
+ *   net error (kind "timeout", "closed", or a `net.NetError`, kind "net") if the connection fails
  */
 export func connect(kind as string, address as string) as Socket {
     return connectWith($kind, $address, defaultOptions());
@@ -616,7 +623,8 @@ export func connect(kind as string, address as string) as Socket {
  * @param address {string} the peer, "host:port" or "tcp://host:port"
  * @param opts {Options} the options
  * @return {Socket} the connected socket
- * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake; a net error if the connection fails
+ * @throws {ZmqError} kind "zmq" for an unknown type, bad options, a refused or failed handshake; a
+ *   net error if the connection fails
  */
 export func connectWith(kind as string, address as string, opts as Options) as Socket {
     checkKind($kind);
@@ -643,7 +651,8 @@ func stripScheme(address as string) {
  * Listen for peers at `address` with the default options. Each `accept` takes
  * one peer and returns a socket of type `kind` for it.
  * @param kind {string} the socket type of every accepted socket
- * @param address {string} where to listen, "host:port" or "tcp://host:port" (":0" picks a free port)
+ * @param address {string} where to listen, "host:port" or "tcp://host:port" (":0" picks a free
+ *   port)
  * @return {Listener} the listener
  */
 export func listen(kind as string, address as string) as Listener {
@@ -716,7 +725,8 @@ export func closeListener(l as Listener) as null {
  * answer with `reply`; SUB and PULL sockets cannot send.
  * @param s {Socket} the socket
  * @param frames {list of bytes} the message frames (at least one)
- * @throws {ZmqError} kind "zmq" if the socket type cannot send, the message is empty, or (ROUTER) the routing id is not the peer's
+ * @throws {ZmqError} kind "zmq" if the socket type cannot send, the message is empty, or (ROUTER)
+ *   the routing id is not the peer's
  */
 export func send(s as Socket, frames as list of bytes) as null {
     if (len($frames) == 0) {
@@ -952,7 +962,8 @@ func deliver(s as Socket, frames as list of bytes) {
  * are skipped. A PING from the peer is answered on the way.
  * @param s {Socket} the socket
  * @return {Message} the next message
- * @throws {ZmqError} kind "zmq" if the peer reports an error or the socket type cannot receive; kind "limit" for a message over maxMessageBytes; kind "closed" when the peer disconnects
+ * @throws {ZmqError} kind "zmq" if the peer reports an error or the socket type cannot receive;
+ *   kind "limit" for a message over maxMessageBytes; kind "closed" when the peer disconnects
  */
 export func receive(s as Socket) as Message {
     if ($s.kind == "PUB" or $s.kind == "PUSH") {

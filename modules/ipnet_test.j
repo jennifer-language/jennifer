@@ -454,7 +454,8 @@ func testOverlaps() {
 func testSubnetOf() {
     testing.assertTrue(subnetOf(parse("10.1.0.0/16"), parse("10.0.0.0/8")));
     testing.assertTrue(subnetOf(parse("10.0.0.0/8"), parse("10.0.0.0/8"))); # equal is a subnet
-    testing.assertFalse(subnetOf(parse("10.0.0.0/8"), parse("10.1.0.0/16"))); # parent is not a subnet of child
+    # parent is not a subnet of child
+    testing.assertFalse(subnetOf(parse("10.0.0.0/8"), parse("10.1.0.0/16")));
     testing.assertFalse(subnetOf(parse("11.0.0.0/8"), parse("10.0.0.0/8")));
     testing.assertFalse(subnetOf(parse("10.1.0.0/16"), parse("2001:db8::/32"))); # cross-version
 }

@@ -892,23 +892,27 @@ func testEmptyFootnoteStillNumbered() {
 # --- grid tables ---
 
 func testGridTableHeaderAndRowspan() {
-    def src as string init "+-----+-----+\n| a   | b   |\n+=====+=====+\n| 1   | 2   |\n|     |     |\n" +
+    def src as string init "+-----+-----+\n| a   | b   |\n+=====+=====+\n| 1   | 2   |\n" +
+        "|     |     |\n" +
         "| x   | - p |\n+-----+ - q |\n| w   |     |\n+-----+-----+\n";
     testing.assertEqual(
         h($src),
         "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td><p>1</p><p>x</p></td>" +
-            "<td rowspan=\"2\"><p>2</p><ul><li>p</li><li>q</li></ul></td></tr><tr><td>w</td></tr></tbody></table>");
+            "<td rowspan=\"2\"><p>2</p><ul><li>p</li><li>q</li></ul></td></tr><tr><td>w</td></tr>" +
+            "</tbody></table>");
     testing.assertEqual(diagsOf($src), []);
 }
 
 func testGridTableColspanWithoutHeader() {
     testing.assertEqual(
         h("+---+---+\n| span  |\n+---+---+\n| a | b |\n+---+---+\n"),
-        "<table><tbody><tr><td colspan=\"2\">span</td></tr><tr><td>a</td><td>b</td></tr></tbody></table>");
+        "<table><tbody><tr><td colspan=\"2\">span</td></tr><tr><td>a</td><td>b</td></tr>" +
+            "</tbody></table>");
 }
 
 func testGridTableTreeShape() {
-    def t as doctree.Node init parse("+---+---+\n| a | b |\n+===+===+\n| c | d |\n+---+---+\n").children[0];
+    def t as doctree.Node init parse("+---+---+\n| a | b |\n+===+===+\n| c | d |\n" +
+        "+---+---+\n").children[0];
     testing.assertEqual($t.kind, "table");
     testing.assertEqual($t.attrs["headerRows"], "1");
     testing.assertEqual(len($t.children), 2);
@@ -949,21 +953,25 @@ func testGridTableInsideAListItem() {
 # --- simple tables ---
 
 func testSimpleTable() {
-    def src as string init "=====  =====\nA      B\n=====  =====\n1      2\n       more\n3      4\n=====  =====\n";
+    def src as string init "=====  =====\nA      B\n=====  =====\n1      2\n       more\n" +
+        "3      4\n=====  =====\n";
     testing.assertEqual(
         h($src),
-        "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2 more</td></tr>" +
+        "<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2 " +
+            "more</td></tr>" +
             "<tr><td>3</td><td>4</td></tr></tbody></table>");
 }
 
 func testSimpleTableWithoutHeaderAndLongLastColumn() {
     testing.assertEqual(
         h("===  ===\na    b runs on\nc    d\n===  ===\n"),
-        "<table><tbody><tr><td>a</td><td>b runs on</td></tr><tr><td>c</td><td>d</td></tr></tbody></table>");
+        "<table><tbody><tr><td>a</td><td>b runs on</td></tr><tr><td>c</td><td>d</td></tr>" +
+            "</tbody></table>");
 }
 
 func testSimpleTableColumnSpans() {
-    def src as string init "=====  =====  =====\n1      2      3\n------------  -----\nx      y      z\n=====  =====  =====\n";
+    def src as string init "=====  =====  =====\n1      2      3\n------------  -----\n" +
+        "x      y      z\n=====  =====  =====\n";
     testing.assertEqual(
         h($src),
         "<table><tbody><tr><td colspan=\"2\">1      2</td><td>3</td></tr>" +
@@ -987,7 +995,8 @@ func testMalformedSimpleTables() {
 func testTableIsATarget() {
     testing.assertEqual(
         h(".. _tbl:\n\n===  ===\na    b\n===  ===\n\nSee tbl_.\n"),
-        "<table id=\"tbl\"><tbody><tr><td>a</td><td>b</td></tr></tbody></table><p>See <a href=\"#tbl\">tbl</a>.</p>");
+        "<table id=\"tbl\"><tbody><tr><td>a</td><td>b</td></tr></tbody></table><p>See <a " +
+            "href=\"#tbl\">tbl</a>.</p>");
 }
 
 # --- directives: admonitions and friends ---
@@ -1002,13 +1011,16 @@ func testAdmonitionDirectives() {
     }
     testing.assertEqual(
         h(".. admonition:: My Title\n\n   Body.\n"),
-        "<div class=\"admonition admonition-my-title\"><p class=\"admonition-title\">My Title</p><p>Body.</p></div>");
+        "<div class=\"admonition admonition-my-title\"><p class=\"admonition-title\">My Title</p>" +
+            "<p>Body.</p></div>");
 }
 
 func testDirectiveClassAndNameOptions() {
     testing.assertEqual(
-        h(".. warning::\n   :class: Big Red\n   :name: my-warn\n\n   Watch out.\n\nSee my-warn_.\n"),
-        "<div id=\"my-warn\" class=\"admonition admonition-warning big red\"><p class=\"admonition-title\">Warning</p>" +
+        h(".. warning::\n   :class: Big Red\n   :name: my-warn\n\n   Watch out.\n\n" +
+            "See my-warn_.\n"),
+        "<div id=\"my-warn\" class=\"admonition admonition-warning big red\"><p " +
+            "class=\"admonition-title\">Warning</p>" +
             "<p>Watch out.</p></div><p>See <a href=\"#my-warn\">my-warn</a>.</p>");
 }
 
@@ -1040,7 +1052,8 @@ func testIncludeIsRefused() {
 func testTopicSidebarRubric() {
     testing.assertEqual(
         h(".. topic:: A long\n   title here\n\n   Body.\n"),
-        "<aside class=\"topic\"><p class=\"topic-title\">A long title here</p><p>Body.</p></aside>");
+        "<aside class=\"topic\"><p class=\"topic-title\">A long title here</p><p>" +
+            "Body.</p></aside>");
     testing.assertEqual(
         h(".. sidebar:: Side\n\n   Body.\n"),
         "<aside class=\"topic sidebar\"><p class=\"topic-title\">Side</p><p>Body.</p></aside>");
@@ -1102,7 +1115,8 @@ func testRawDirectiveIsGated() {
     testing.assertEqual(
         diagsOf(".. raw:: html\n   :file: x.html\n"),
         [
-            "error 1: The \"raw\" directive's :file: and :url: options are not supported (rst reads no files)."
+            "error 1: The \"raw\" directive's :file: and :url: options are not supported (rst " +
+                "reads no files)."
         ]);
 }
 
@@ -1110,8 +1124,10 @@ func testRawDirectiveIsGated() {
 
 func testImageDirective() {
     testing.assertEqual(
-        h(".. image:: pic.png\n   :alt: A picture\n   :width: 100\n   :align: center\n   :target: https://example.org\n"),
-        "<p><a href=\"https://example.org\"><img src=\"pic.png\" alt=\"A picture\" class=\"align-center\" width=\"100\"></a></p>");
+        h(".. image:: pic.png\n   :alt: A picture\n   :width: 100\n   :align: center\n" +
+            "   :target: https://example.org\n"),
+        "<p><a href=\"https://example.org\"><img src=\"pic.png\" alt=\"A picture\" " +
+            "class=\"align-center\" width=\"100\"></a></p>");
     testing.assertEqual(
         h(".. image:: long/\n   path.png\n"),
         "<p><img src=\"long/path.png\" alt=\"long/path.png\"></p>");
@@ -1123,14 +1139,17 @@ func testImageDirective() {
 func testFigureDirective() {
     testing.assertEqual(
         h(".. figure:: fig.png\n   :figclass: wide\n\n   The *caption*.\n\n   A legend.\n"),
-        "<figure class=\"wide\"><img src=\"fig.png\" alt=\"fig.png\"><figcaption><p>The <em>caption</em>.</p>" +
+        "<figure class=\"wide\"><img src=\"fig.png\" alt=\"fig.png\"><figcaption><p>The <em>" +
+            "caption</em>.</p>" +
             "<div class=\"legend\"><p>A legend.</p></div></figcaption></figure>");
     testing.assertEqual(
         h(".. figure:: f.png\n\n   ..\n\n   Legend only.\n"),
-        "<figure><img src=\"f.png\" alt=\"f.png\"><figcaption><div class=\"legend\"><p>Legend only.</p></div></figcaption></figure>");
+        "<figure><img src=\"f.png\" alt=\"f.png\"><figcaption><div class=\"legend\"><p>Legend " +
+            "only.</p></div></figcaption></figure>");
     testing.assertEqual(
         h(".. figure:: f.png\n   :name: fig1\n\n   Cap.\n\nSee fig1_.\n"),
-        "<figure id=\"fig1\"><img src=\"f.png\" alt=\"f.png\"><figcaption><p>Cap.</p></figcaption></figure>" +
+        "<figure id=\"fig1\"><img src=\"f.png\" alt=\"f.png\"><figcaption><p>Cap.</p>" +
+            "</figcaption></figure>" +
             "<p>See <a href=\"#fig1\">fig1</a>.</p>");
     testing.assertEqual(
         diagsOf(".. figure:: f.png\n\n   - not a caption\n"),
@@ -1142,12 +1161,14 @@ func testFigureDirective() {
 # block. In a substitution definition `align` takes top / middle / bottom.
 func testImageOptionValues() {
     testing.assertEqual(
-        diagsOf(".. image:: a.png\n   :width: 50%\n   :height: 2.5em\n   :scale: 50 %\n   :align: Right\n"),
+        diagsOf(".. image:: a.png\n   :width: 50%\n   :height: 2.5em\n   :scale: 50 %\n" +
+            "   :align: Right\n"),
         []);
     testing.assertEqual(
         diagsOf(".. image:: a.png\n   :width: wide\n"),
         [
-            "error 1: The \"image\" directive's :width: must be a length or a percentage; \"wide\" is invalid."
+            "error 1: The \"image\" directive's :width: must be a length or a percentage;" +
+                " \"wide\" is invalid."
         ]);
     testing.assertEqual(
         diagsOf(".. image:: a.png\n   :height: 50%\n"),
@@ -1155,12 +1176,14 @@ func testImageOptionValues() {
     testing.assertEqual(
         diagsOf(".. figure:: a.png\n   :scale: -5\n"),
         [
-            "error 1: The \"figure\" directive's :scale: must be a non-negative whole percentage; \"-5\" is invalid."
+            "error 1: The \"figure\" directive's :scale: must be a non-negative whole percentage;" +
+                " \"-5\" is invalid."
         ]);
     testing.assertEqual(
         diagsOf(".. figure:: a.png\n   :align: top\n"),
         [
-            "error 1: The \"figure\" directive's :align: must be \"left\", \"center\" or \"right\"; \"top\" is invalid."
+            "error 1: The \"figure\" directive's :align: must be \"left\", \"center\" " +
+                "or \"right\"; \"top\" is invalid."
         ]);
     testing.assertEqual(
         h(".. image:: a.png\n   :width: 1.2.3\n"),
@@ -1170,7 +1193,8 @@ func testImageOptionValues() {
         diagsOf("|x|\n\n.. |x| image:: a.png\n   :align: left\n"),
         [
             "error 1: Undefined substitution referenced: \"x\".",
-            "error 3: The \"image\" directive's :align: must be \"top\", \"middle\" or \"bottom\"; \"left\" is invalid."
+            "error 3: The \"image\" directive's :align: must be \"top\", \"middle\" " +
+                "or \"bottom\"; \"left\" is invalid."
         ]);
 }
 
@@ -1178,21 +1202,26 @@ func testImageOptionValues() {
 
 func testContentsDirective() {
     testing.assertEqual(
-        h("Title\n=====\n\n.. contents:: Table\n   :depth: 1\n\nOne\n---\n\nSub\n~~~\n\nTwo\n---\n"),
+        h("Title\n=====\n\n.. contents:: Table\n   :depth: 1\n\nOne\n---\n\nSub\n~~~\n\n" +
+            "Two\n---\n"),
         # The document title is not listed, as in docutils.
-        "<h1 id=\"title\" class=\"title\">Title</h1><nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Table</p>" +
+        "<h1 id=\"title\" class=\"title\">Title</h1>" +
+            "<nav class=\"toc\" role=\"doc-toc\"><p class=\"toc-title\">Table</p>" +
             "<ul><li><a href=\"#one\">One</a></li><li><a href=\"#two\">Two</a></li></ul></nav>" +
             "<h2 id=\"one\">One</h2><h3 id=\"sub\">Sub</h3><h2 id=\"two\">Two</h2>");
     testing.assertContains(
         h(".. contents::\n\nA\n=\n\nB\n-\n"),
-        "<p class=\"toc-title\">Contents</p><ul><li><a href=\"#a\">A</a><ul><li><a href=\"#b\">B</a></li></ul></li></ul>");
+        "<p class=\"toc-title\">Contents</p><ul><li><a href=\"#a\">A</a><ul><li><a href=\"#b\">" +
+            "B</a></li></ul></li></ul>");
 }
 
 func testLocalContents() {
-    def src as string init "Doc\n===\n\nA\n---\n\n.. contents::\n   :local:\n\nA1\n~~\n\nA2\n~~\n\nB\n---\n\nB1\n~~\n";
+    def src as string init "Doc\n===\n\nA\n---\n\n.. contents::\n   :local:\n\nA1\n~~\n\nA2\n~~\n" +
+        "\nB\n---\n\nB1\n~~\n";
     testing.assertContains(
         h($src),
-        "<aside class=\"topic contents local\"><ul><li><a href=\"#a1\">A1</a></li><li><a href=\"#a2\">A2</a></li></ul></aside>");
+        "<aside class=\"topic contents local\"><ul><li><a href=\"#a1\">A1</a></li><li><a " +
+            "href=\"#a2\">A2</a></li></ul></aside>");
 }
 
 func testNestedContentsIsReported() {
@@ -1208,7 +1237,8 @@ func testListTable() {
         "   * - Treat\n     - Qty\n   * - Albatross\n     - 2.99\n";
     testing.assertEqual(
         h($src),
-        "<table><caption>Frozen</caption><thead><tr><th class=\"stub\">Treat</th><th>Qty</th></tr></thead>" +
+        "<table><caption>Frozen</caption><thead><tr><th class=\"stub\">Treat</th><th>Qty</th>" +
+            "</tr></thead>" +
             "<tbody><tr><td class=\"stub\">Albatross</td><td>2.99</td></tr></tbody></table>");
     testing.assertEqual(diagsOf($src), []);
 }
@@ -1229,24 +1259,28 @@ func testListTableMustBeUniform() {
 }
 
 func testCsvTable() {
-    def src as string init ".. csv-table:: Prices\n   :header: \"Treat\", \"Price\"\n   :widths: 10, 5\n\n" +
+    def src as string init ".. csv-table:: Prices\n   :header: \"Treat\", \"Price\"\n" +
+        "   :widths: 10, 5\n\n" +
         "   \"Albatross\", 2.99\n   \"Crunchy, Frog\", 1.49\n   *short*\n";
     testing.assertEqual(
         h($src),
-        "<table><caption>Prices</caption><thead><tr><th>Treat</th><th>Price</th></tr></thead><tbody>" +
+        "<table><caption>Prices</caption><thead><tr><th>Treat</th><th>Price</th></tr>" +
+            "</thead><tbody>" +
             "<tr><td>Albatross</td><td>2.99</td></tr><tr><td>Crunchy, Frog</td><td>1.49</td></tr>" +
             "<tr><td><em>short</em></td><td></td></tr></tbody></table>");
     testing.assertEqual(diagsOf($src), []);
     testing.assertEqual(
         h(".. csv-table::\n   :delim: ;\n   :header-rows: 1\n\n   a;b\n   1;2\n"),
-        "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>");
+        "<table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr>" +
+            "</tbody></table>");
 }
 
 func testCsvTableReadsNoFiles() {
     testing.assertEqual(
         diagsOf(".. csv-table::\n   :file: x.csv\n"),
         [
-            "error 1: The \"csv-table\" directive's :file: and :url: options are not supported (rst reads no files)."
+            "error 1: The \"csv-table\" directive's :file: and :url: options are not supported " +
+                "(rst reads no files)."
         ]);
 }
 
@@ -1331,7 +1365,8 @@ func testNestedSubstitutionsWithinBudget() {
 }
 
 func testTablesAndDirectivesRenderToAnsiAndPdf() {
-    def src as string init ".. list-table:: T\n\n   * - a\n     - b\n\n+---+---+\n| span  |\n+---+---+\n| a | b |\n+---+---+\n\n" +
+    def src as string init ".. list-table:: T\n\n   * - a\n     - b\n\n+---+---+\n| span  |\n" +
+        "+---+---+\n| a | b |\n+---+---+\n\n" +
         ".. figure:: x.png\n\n   Cap.\n\n.. note:: n\n\n.. math::\n\n   x^2\n";
     def ansiOut as string init toAnsi($src);
     testing.assertContains($ansiOut, "a | b");
@@ -1478,7 +1513,8 @@ use json;
 # first section's level; `:local:` keeps the topic of links it was.
 func testContentsIsAToc() {
     def doc as doctree.Node init parse(
-        "Title\n=====\n\n.. contents:: In here\n   :depth: 2\n   :class: side\n\nOne\n---\n\nSub\n~~~\n");
+        "Title\n=====\n\n.. contents:: In here\n   :depth: 2\n   :class: side\n\nOne\n---\n\n" +
+            "Sub\n~~~\n");
     def toc as doctree.Node init $doc.children[1];
     testing.assertEqual($toc.kind, "toc");
     testing.assertEqual($toc.title, "In here");
@@ -1655,7 +1691,8 @@ func testNoteLineIsAPosition() {
     testing.assertTrue(doctree.fromJson($v) == $doc);
     def old as doctree.Node init doctree.fromJson(json.decode(
         '{"doctree":1,"root":{"kind":"document","children":[{"kind":"footnote","level":3,' +
-            '"attrs":{"label":"1"},"children":[{"kind":"paragraph","children":[{"kind":"text","text":"One."}]}]}]}}'));
+            '"attrs":{"label":"1"},"children":[{"kind":"paragraph","children":[{"kind":"text",' +
+            '"text":"One."}]}]}]}}'));
     testing.assertEqual($old.children[0].level, 3);
     # A duplicate citation is still reported on its line.
     def ds as list of Diagnostic init check(".. [C] One.\n\n.. [C] Two.\n");
@@ -1701,7 +1738,8 @@ func testMetaFromTitleAndDocinfo() {
     def o as Options;
     $o.noTitlePromotion = true;
     testing.assertEqual(parseWith("Title\n=====\n\nText.\n", $o).meta.title, "");
-    def top as doctree.Node init parse("Title\n=====\n\n:Authors: - Ada\n          - Bob\n:Keywords: x, y\n");
+    def top as doctree.Node init parse("Title\n=====\n\n:Authors: - Ada\n          - Bob\n" +
+        ":Keywords: x, y\n");
     testing.assertEqual($top.meta.authors, ["Ada", "Bob"]);
     testing.assertEqual($top.meta.keywords, ["x", "y"]);
 }
@@ -1713,7 +1751,8 @@ func testMetaReachesHtmlAndPdf() {
     $h.standalone = true;
     def page as string init doctree.renderHtml($doc, $h);
     testing.assertContains($page, "<title>Title</title><meta name=\"author\" content=\"Ada\">");
-    def info as map of string to string init doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info;
+    def info as map of string to string init
+        doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info;
     testing.assertEqual($info["Title"], "Title");
     testing.assertEqual($info["Author"], "Ada");
 }
@@ -1742,20 +1781,29 @@ def const TW_SAMPLES as list of string init [
     "Text [#]_ and [CIT]_.\n\n.. [#] A note.\n\n.. [CIT] A citation.\n",
     "| line one\n| line two\n\n.. code:: python\n\n   x = 1\n\n----\n\nEnd.\n",
     "=====  =====\nA      B\n=====  =====\n1      2\n=====  =====\n",
-    "Doc Title\n=========\n\nSubtitle\n--------\n\n:Author: Ada\n:Version: 1\n\nSection\n~~~~~~~\n\n" +
+    "Doc Title\n=========\n\nSubtitle\n--------\n\n:Author: Ada\n:Version: 1\n\nSection\n" +
+        "~~~~~~~\n\n" +
         "Para :sub:`x` :abbr:`HTML (Hyper)` `cite` :math:`x^2` H\\ :sup:`2`\\ O.\n\n" +
         "a. alpha\nb. beta\n\nii. two\niii. three\n\n- one\n\n  para two\n\n- two\n\n" +
         "term : classifier\n   def one\n\n   def two\n",
-    ".. admonition:: Custom Title\n\n   Body.\n\n.. warning:: Inline body.\n\n.. image:: pic.png\n   :alt: Alt\n   :width: 10px\n\n" +
-        ".. figure:: fig.png\n   :figclass: wide\n\n   Caption *x*.\n\n   Legend.\n\n.. topic:: Topic T\n\n   Topic body.\n\n" +
-        ".. sidebar:: S\n\n   Side.\n\n.. rubric:: Rub\n\n.. container:: c1 c2\n\n   In container.\n\n" +
+    ".. admonition:: Custom Title\n\n   Body.\n\n.. warning:: Inline body.\n\n" +
+        ".. image:: pic.png\n   :alt: Alt\n   :width: 10px\n\n" +
+        ".. figure:: fig.png\n   :figclass: wide\n\n   Caption *x*.\n\n   Legend.\n\n" +
+        ".. topic:: Topic T\n\n   Topic body.\n\n" +
+        ".. sidebar:: S\n\n   Side.\n\n.. rubric:: Rub\n\n.. container:: c1 c2\n\n" +
+        "   In container.\n\n" +
         ".. math::\n\n   a = b\n\n.. raw:: html\n\n   <b>x</b>\n\n.. code::\n\n   no lang\n",
-    "+-----+-----+\n| a   | b   |\n+=====+=====+\n| 1   | two |\n|     |     |\n|     | x   |\n+-----+-----+\n\n" +
-        "| one\n|     nested\n| back\n\n:Field: value\n:Other: more\n\n- a\n\n..\n\n    quote\n\n    -- Who\n\n" +
+    "+-----+-----+\n| a   | b   |\n+=====+=====+\n| 1   | two |\n|     |     |\n|     | x   |\n" +
+        "+-----+-----+\n\n" +
+        "| one\n|     nested\n| back\n\n:Field: value\n:Other: more\n\n- a\n\n..\n\n    quote\n\n" +
+        "    -- Who\n\n" +
         "Text [1]_ and `link <http://x.y>`__ and *a*\\ b.\n\n.. [1] Note.\n",
-    "A\n=\n\nB\n=\n\nb1\n--\n\n.. contents:: Contents\n   :depth: 2\n\n.. epigraph::\n\n   Words.\n\n   -- Author\n\n" +
-        "Escapes \\*not\\* and \\`x\\` and a_b and \\|s\\| and 3. and x::\n\n.. compound::\n\n   Part.\n",
-    ".. note::\n   :class: extra\n\n   Note.\n\n.. figure:: f.png\n   :figwidth: 50%\n   :height: 3em\n   :class: pic\n\n.. rubric:: R\n   :class: rc\n\n" +
+    "A\n=\n\nB\n=\n\nb1\n--\n\n.. contents:: Contents\n   :depth: 2\n\n.. epigraph::\n\n" +
+        "   Words.\n\n   -- Author\n\n" +
+        "Escapes \\*not\\* and \\`x\\` and a_b and \\|s\\| and 3. and x::\n\n.. compound::\n\n" +
+        "   Part.\n",
+    ".. note::\n   :class: extra\n\n   Note.\n\n.. figure:: f.png\n   :figwidth: 50%\n" +
+        "   :height: 3em\n   :class: pic\n\n.. rubric:: R\n   :class: rc\n\n" +
         ".. math::\n   :class: m\n\n   x\n"
 ];
 
@@ -1895,10 +1943,11 @@ func testWriteRefusals() {
         twRefusal(twPara([twNode("strikethrough", [twText("x")])])),
         "rst.write: /root/children/0/children/0: rst has no strikethrough (onLoss \"refuse\")");
     def para as doctree.Node init twNode("paragraph", [twText("x")]);
+    def nested as doctree.Node init twPara([twNode("emphasis", [twNode("strong", [twText("x")])])]);
     def cases as map of string to doctree.Node init {
         "a line end, tab or form feed": twPara([twText("a\tb")]),
         "a URL or email address in text": twPara([twText("see https://x.dev")]),
-        "an emphasis of plain text": twPara([twNode("emphasis", [twNode("strong", [twText("x")])])]),
+        "an emphasis of plain text": $nested,
         "a cite of plain text": twPara([twNode("cite", [twText(" x")])]),
         "an abbreviation of plain text": twPara([twNode("abbr", [twText("a (b)")])]),
         "a literal without spaces": twPara([
@@ -2606,7 +2655,8 @@ func testWriteReaderShapes() {
     }
     testing.assertEqual(
         twRefusal(twPara([twText("\\\\")])),
-        "rst.write: /root/children/0: rst reads a line of one repeated punctuation character as an adornment (onLoss \"refuse\")");
+        "rst.write: /root/children/0: rst reads a line of one repeated punctuation character as " +
+            "an adornment (onLoss \"refuse\")");
 }
 
 func twWriteWith(o as WriteOptions) {

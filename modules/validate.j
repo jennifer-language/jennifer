@@ -92,7 +92,8 @@ export def const ERROR_KIND as string init "validation";
 
 # URL_HOST is a registered name (RFC 3986 unreserved, sub-delims and %) or a
 # bracketed IPv6 literal.
-def const URL_HOST as string init "^([A-Za-z0-9._~%!$&'()*+,;=-]+|\\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\\])$";
+def const URL_HOST as string init "^([A-Za-z0-9._~%!$&'()*+,;=-]+|" +
+    "\\[[0-9A-Fa-f:.]*:[0-9A-Fa-f:.]*\\])$";
 
 # alwaysTrue is the default `fn` for every non-custom rule, so a Rule literal has a
 # real func value for the field; only a `custom` rule actually calls `fn`.

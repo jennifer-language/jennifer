@@ -21,7 +21,8 @@
  * `net`).
  * @module memcache
  * @example
- * def mc as memcache.Session init memcache.connect(memcache.Options{host: "127.0.0.1", port: 11211});
+ * def mc as memcache.Session init memcache.connect(
+ *     memcache.Options{host: "127.0.0.1", port: 11211});
  * memcache.set($mc, "greeting", "hello", 60);
  * io.printf("%s\n", memcache.get($mc, "greeting"));
  * memcache.quit($mc);
@@ -219,7 +220,9 @@ func readAtLeast(session as Session, buf as bytes, n as int) as bytes {
  * fields are safe to read once the kind matches.
  * @field kind {string} always `"memcache"`
  * @field message {string} the server's error line, or what went wrong
- * @field reply {string} the server's error reply: `ERROR` (an unknown command), `CLIENT_ERROR` (the request was malformed) or `SERVER_ERROR` (the server failed, e.g. out of memory: retry later); "" for another failure
+ * @field reply {string} the server's error reply: `ERROR` (an unknown command), `CLIENT_ERROR` (the
+ *   request was malformed) or `SERVER_ERROR` (the server failed, e.g. out of memory: retry later);
+ *   "" for another failure
  * @field text {string} the server's text after the reply word, "" when none
  * @example
  * try {

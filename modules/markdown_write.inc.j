@@ -747,7 +747,8 @@ func mwPlain(n as doctree.Node) as MwPlain {
     if (len($n.children) == 0) {
         return MwPlain{ok: true, text: ""};
     }
-    if (len($n.children) == 1 and $n.children[0].kind == "text" and len($n.children[0].attrs) == 0) {
+    if (len($n.children) == 1 and $n.children[0].kind == "text" and
+        len($n.children[0].attrs) == 0) {
         return MwPlain{ok: true, text: $n.children[0].text};
     }
     return MwPlain{ok: false, text: ""};
@@ -878,7 +879,8 @@ func mwInline(
         when "span" {
             def ps as MwPlain init mwPlain($n);
             def cls as string init doctree.attr($n, "class");
-            if (not $ps.ok or ($cls != "guilabel" and $cls != "menuselection") or len($n.attrs) != 1) {
+            if (not $ps.ok or ($cls != "guilabel" and $cls != "menuselection") or
+                len($n.attrs) != 1) {
                 mwLose($ctx, $at, "myst writes a span of class guilabel or menuselection only");
                 return "";
             }
@@ -1579,7 +1581,8 @@ func mwDirective(n as doctree.Node, ctx as MwCtx, at as string, width as int) as
             mwLose($ctx, $at + "/attrs/" + $k, "this directive cannot carry the attribute");
             return "";
         }
-        if ($k == "class" and $n.kind != "container" and $n.kind != "quote" and $n.kind != "topic") {
+        if ($k == "class" and $n.kind != "container" and $n.kind != "quote" and
+            $n.kind != "topic") {
             if (not mwClassOk($n.attrs[$k])) {
                 mwLose($ctx, $at + "/attrs/class", "a directive's class reads back changed");
                 return "";
@@ -1895,7 +1898,8 @@ func mwDropPath(n as doctree.Node, segs as list of string, i as int) as doctree.
             }
         }
         when "meta" {
-            if ($key == "extra" and $i + 2 < len($segs) and maps.has($n.meta.extra, $segs[$i + 2])) {
+            if ($key == "extra" and $i + 2 < len($segs) and
+                maps.has($n.meta.extra, $segs[$i + 2])) {
                 $out.meta.extra = maps.delete($out.meta.extra, $segs[$i + 2]);
             }
         }

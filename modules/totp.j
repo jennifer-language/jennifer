@@ -46,7 +46,8 @@ export def enum Algorithm {
  * common defaults: 6 digits, a 30-second step, and HMAC-SHA1.
  * @field digits {int} the code length 6-8; 0 means 6 (anything else throws kind "totp")
  * @field periodSec {int} the time step in seconds; 0 means 30 (negative throws kind "totp")
- * @field algorithm {Algorithm} the HMAC digest: `totp.Algorithm.Sha1` (the zero-value default), `.Sha256`, or `.Sha512`
+ * @field algorithm {Algorithm} the HMAC digest: `totp.Algorithm.Sha1` (the zero-value default),
+ *   `.Sha256`, or `.Sha512`
  */
 export def struct Options {
     digits as int,

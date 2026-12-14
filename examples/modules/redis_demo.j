@@ -4,7 +4,9 @@
 
 /**
  * Talk to a Redis server with the redis module.
- * Needs a Redis server listening on 127.0.0.1:6379 and the default `jennifer` binary (the module uses `net`). With no server running it prints the connection error rather than failing. Not a golden test (it needs a live server); it demonstrates the surface.
+ * Needs a Redis server listening on 127.0.0.1:6379 and the default `jennifer` binary (the module
+ * uses `net`). With no server running it prints the connection error rather than failing. Not a
+ * golden test (it needs a live server); it demonstrates the surface.
  * @module redis_demo
  */
 use io;

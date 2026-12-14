@@ -180,8 +180,10 @@ export def struct Client {
  * @field message {string} `webdav: <method> <path>: ` and what went wrong
  * @field method {string} the request's method (`GET`, `PUT`, `MOVE`, ...); "" for a local check
  * @field path {string} the request's path; "" for a local check
- * @field status {int} the refused status: the response's (404, 409, 412 a failed `ifMatch`, 423 locked, 507), or for a 207 Multi-Status the first failed member's; 0 when no response was read
- * @field member {string} for a 207 Multi-Status, the path of the first member the server reports as failed; "" otherwise
+ * @field status {int} the refused status: the response's (404, 409, 412 a failed `ifMatch`, 423
+ *   locked, 507), or for a 207 Multi-Status the first failed member's; 0 when no response was read
+ * @field member {string} for a 207 Multi-Status, the path of the first member the server reports as
+ *   failed; "" otherwise
  * @example
  * try {
  *     webdav.putWith($c, "/notes.txt", $data,

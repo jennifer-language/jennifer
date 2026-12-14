@@ -84,9 +84,12 @@ export def struct Client {
  * Settings for `clientWith`. The zero value is what `client` uses.
  * @field port {int} the agent's UDP port (0 = 161; 1 to 65535)
  * @field version1 {bool} speak SNMP v1 (false: v2c, the default)
- * @field timeoutMs {int} the per-attempt receive timeout in milliseconds (0 = the 2000 default; `math.MAX_INT` = none)
- * @field attempts {int} how often a request is sent before it times out, the first included (0 = the default 2: one retry; 1 = no retry)
- * @field maxWalkRows {int} the most rows `walk` returns (0 = the 400000 default; `math.MAX_INT` = unlimited); one more throws "limit"
+ * @field timeoutMs {int} the per-attempt receive timeout in milliseconds (0 = the 2000 default;
+ *   `math.MAX_INT` = none)
+ * @field attempts {int} how often a request is sent before it times out, the first included (0 =
+ *   the default 2: one retry; 1 = no retry)
+ * @field maxWalkRows {int} the most rows `walk` returns (0 = the 400000 default; `math.MAX_INT` =
+ *   unlimited); one more throws "limit"
  * @example
  * import "snmp.j" as snmp;
  * def c as snmp.Client init snmp.clientWith("192.0.2.10", "public",
@@ -172,7 +175,8 @@ def struct ServeResult {
  * are safe to read once the kind matches.
  * @field kind {string} always `"snmp"`
  * @field message {string} what went wrong, with the error-status name when the agent sent one
- * @field errorStatus {int} the agent's error-status (RFC 3416: 1 tooBig, 2 noSuchName, 3 badValue, 4 readOnly, 5 genErr, 6 noAccess, ... 18 inconsistentName); 0 when the agent sent none
+ * @field errorStatus {int} the agent's error-status (RFC 3416: 1 tooBig, 2 noSuchName, 3 badValue,
+ *   4 readOnly, 5 genErr, 6 noAccess, ... 18 inconsistentName); 0 when the agent sent none
  * @field statusName {string} the error-status's name (`noSuchName`, ...), "" when none or unknown
  * @field errorIndex {int} the 1-based index of the varbind at fault; 0 when none
  * @example

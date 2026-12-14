@@ -94,7 +94,8 @@ func rwText(s as string, term as bool) as string {
     def out as list of string init [];
     for (def k in 0..$n) {
         def c as string init $cs[$k];
-        if ($c == "\\" or $c == "*" or $c == "`" or $c == "_" or $c == "|" or ($term and $c == ":")) {
+        if ($c == "\\" or $c == "*" or $c == "`" or $c == "_" or $c == "|" or
+            ($term and $c == ":")) {
             $out[] = "\\" + $c;
         } elseif ($c == " " and $k > 0 and $k + 1 < $n and $cs[$k - 1] != " " and
             regex.matches('^[\pL\pN]$', $cs[$k + 1])) {
@@ -125,7 +126,8 @@ func rwPlain(n as doctree.Node) as RwPlain {
     if (len($n.children) == 0) {
         return RwPlain{ok: true, text: ""};
     }
-    if (len($n.children) == 1 and $n.children[0].kind == "text" and len($n.children[0].attrs) == 0) {
+    if (len($n.children) == 1 and $n.children[0].kind == "text" and
+        len($n.children[0].attrs) == 0) {
         return RwPlain{ok: true, text: $n.children[0].text};
     }
     return RwPlain{ok: false, text: ""};
@@ -233,7 +235,8 @@ func rwInline(
                 rwLose(
                     $ctx,
                     $at,
-                    "rst writes " + rwArticle($n.kind) + " of plain text without spaces at its ends");
+                    "rst writes " + rwArticle($n.kind) + " of plain text without spaces " +
+                        "at its ends");
                 return "";
             }
             def d as string init "*";
@@ -247,7 +250,8 @@ func rwInline(
                 rwLose(
                     $ctx,
                     $at,
-                    "rst writes " + rwArticle($n.kind) + " of plain text without spaces at its ends");
+                    "rst writes " + rwArticle($n.kind) + " of plain text without spaces " +
+                        "at its ends");
                 return "";
             }
             if ($n.kind == "cite") {
@@ -444,7 +448,8 @@ func rwIsInline(n as doctree.Node) as bool {
 # it (a quote would become part of it): anything but a paragraph, a section
 # title or a transition.
 func rwAbsorbs(kind as string) as bool {
-    return $kind != "" and $kind != "paragraph" and $kind != "heading" and $kind != "thematic_break";
+    return $kind != "" and $kind != "paragraph" and $kind != "heading" and
+        $kind != "thematic_break";
 }
 
 func rwBlocks(
@@ -530,7 +535,8 @@ func rwClassOk(cls as string) as bool {
 # form feed, no white space ending a line, no blank line at either end, a
 # line that is not indented.
 func rwLiteral(text as string) as bool {
-    if ($text == "" or regex.matches('[\t\x0b\f\r]', $text) or regex.matches('[ \pZ](\n|$)', $text)) {
+    if ($text == "" or regex.matches('[\t\x0b\f\r]', $text) or
+        regex.matches('[ \pZ](\n|$)', $text)) {
         return false;
     }
     def lines as list of string init strings.split($text, "\n");

@@ -400,7 +400,8 @@ func rawNodes(d as Directive) {
     if (opt($d, "file") != "" or opt($d, "url") != "") {
         return directiveError(
             $d,
-            "The \"raw\" directive's :file: and :url: options are not supported (myst reads no files).");
+            "The \"raw\" directive's :file: and :url: options are not supported (myst " +
+                "reads no files).");
     }
     if (not lists.contains(regex.split('\s+', strings.lower($d.arg)), "html")) {
         return [];
@@ -632,7 +633,8 @@ func csvTableNodes(d as Directive, opts as Options, depth as int) {
     if (opt($d, "file") != "" or opt($d, "url") != "") {
         return directiveError(
             $d,
-            "The \"csv-table\" directive's :file: and :url: options are not supported (myst reads no files).");
+            "The \"csv-table\" directive's :file: and :url: options are not supported (myst " +
+                "reads no files).");
     }
     def delim as string init ",";
     match (strings.lower(opt($d, "delim"))) {

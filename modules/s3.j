@@ -60,7 +60,8 @@ include "./s3_sigv4.inc.j";
  * @field region {string} the signing region, e.g. "us-east-1"
  * @field accessKey {string} the access key id
  * @field secretKey {string} the secret access key
- * @field timeoutMs {int} per-request idle timeout in milliseconds (0 disables it); `connect` defaults it to 30000
+ * @field timeoutMs {int} per-request idle timeout in milliseconds (0 disables it); `connect`
+ *   defaults it to 30000
  * @field allowInsecureHttp {bool} allow plain `http://` to a non-loopback host (default false)
  */
 export def struct Client {
@@ -111,7 +112,8 @@ export func connect(
  * @field kind {string} always `"s3"`
  * @field message {string} `s3: HTTP <status>: <Code>: <Message>`, or what went wrong
  * @field status {int} the response's HTTP status; 0 for a local check
- * @field code {string} S3's error `Code` (`NoSuchKey`, `NoSuchBucket`, `AccessDenied`, `SignatureDoesNotMatch`, `SlowDown`, ...); "" when the body had none
+ * @field code {string} S3's error `Code` (`NoSuchKey`, `NoSuchBucket`, `AccessDenied`,
+ *   `SignatureDoesNotMatch`, `SlowDown`, ...); "" when the body had none
  * @field requestId {string} S3's `RequestId`, for the provider's support; "" when none
  */
 export def struct S3Error {
@@ -125,8 +127,10 @@ export def struct S3Error {
 /**
  * How `putWith` / `putBytesWith` store an object. The zero value is what `put`
  * / `putBytes` send.
- * @field contentType {string} the object's media type (e.g. "text/html"); "" for `application/octet-stream`
- * @field metadata {map of string to string} user metadata, stored as `x-amz-meta-<key>`; {} for none
+ * @field contentType {string} the object's media type (e.g. "text/html"); "" for
+ *   `application/octet-stream`
+ * @field metadata {map of string to string} user metadata, stored as `x-amz-meta-<key>`; {} for
+ *   none
  * @example
  * s3.putWith($c, "site", "index.html", $html,
  *     s3.PutOptions{contentType: "text/html", metadata: {"build": "42"}});
@@ -726,7 +730,8 @@ export func head(client as Client, bucketName as string, key as string) as http.
  * @param dstBucket {string} the destination bucket
  * @param dstKey {string} the destination object key
  * @return {http.Response} the response (200 with a CopyObjectResult body on success)
- * @throws {S3Error} kind "s3" for an `<Error>` body under a 200 (a copy that failed after S3 answered)
+ * @throws {S3Error} kind "s3" for an `<Error>` body under a 200 (a copy that failed after S3
+ *   answered)
  */
 export func copy(
     client as Client,
@@ -978,7 +983,8 @@ export func presign(
  * @param key {string} the object key
  * @param contentType {string} the object content type ("" = default)
  * @return {string} the upload id
- * @throws {S3Error} kind "s3" when S3 refuses the request (its `Code` and status) or the response carries no UploadId
+ * @throws {S3Error} kind "s3" when S3 refuses the request (its `Code` and status) or the response
+ *   carries no UploadId
  */
 export func createMultipartUpload(
     client as Client,

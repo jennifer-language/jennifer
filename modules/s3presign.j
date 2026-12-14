@@ -48,7 +48,8 @@ def const DEFAULT_TIMEOUT_MS as int init 30000;
  * @field accessKey {string} the access key id
  * @field secretKey {string} the secret access key
  * @field timeoutMs {int} per-request timeout of `s3`'s requests (unused here); `connect` sets 30000
- * @field allowInsecureHttp {bool} allow plain `http://` to a non-loopback host in `s3`'s requests (unused here)
+ * @field allowInsecureHttp {bool} allow plain `http://` to a non-loopback host in `s3`'s requests
+ *   (unused here)
  */
 export def struct Client {
     endpoint as string,

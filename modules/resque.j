@@ -18,7 +18,8 @@
  * import "redis.j" as redis;
  * import "transport.j" as transport;
  * def db as redis.Session init redis.connect(redis.Options{
- *     host: "127.0.0.1", port: 6379, security: transport.Security.None, user: "", password: "", db: 0});
+ *     host: "127.0.0.1", port: 6379, security: transport.Security.None,
+ *     user: "", password: "", db: 0});
  * resque.enqueue($db, "email", "SendWelcome", ["user@example.com", "en"]);
  * def job as resque.Job init resque.reserve($db, ["high", "email"]);
  */
@@ -166,9 +167,11 @@ export func enqueue(
     # pipelines the same SADD + RPUSH, and order is preserved on the single
     # connection (SADD executes before RPUSH). checkReplies keeps the fail-loud
     # behaviour `command` gave, which `pipeline` drops.
-    checkReplies(redis.pipeline(
-        $session,
-        [["SADD", queuesKey(), $queue], ["RPUSH", queueKey($queue), encodePayload($class, $args)]]));
+    def commands as list of list of string init [
+        ["SADD", queuesKey(), $queue],
+        ["RPUSH", queueKey($queue), encodePayload($class, $args)]
+    ];
+    checkReplies(redis.pipeline($session, $commands));
 }
 
 # --- consumer (exported) -------------------------------------------

@@ -45,7 +45,8 @@ import "./uri.j" as uri;
  * applied to every call. Value-semantic; thread it per call.
  * @field baseUrl {string} the base URL every path joins onto
  * @field headers {map of string to string} default headers sent with every request
- * @field options {http.Options} the request policy (timeout, cap, redirects, retries, tls); zero value = defaults, full TLS verification, no redirects / retries
+ * @field options {http.Options} the request policy (timeout, cap, redirects, retries, tls); zero
+ *   value = defaults, full TLS verification, no redirects / retries
  */
 export def struct Client {
     baseUrl as string,
@@ -70,7 +71,8 @@ export def struct Response {
  * `getJson`, `paginate` and `paginateCursor`; every error of kind `"rest"` is
  * one, so its fields are safe to read once the kind matches.
  * @field kind {string} always `"rest"`
- * @field message {string} `<function>: HTTP <status>: <body>`, or `rest.paginate: <reason>` for a Link header it cannot follow
+ * @field message {string} `<function>: HTTP <status>: <body>`, or `rest.paginate: <reason>` for a
+ *   Link header it cannot follow
  * @field status {int} the HTTP status code
  * @field headers {map of string to string} the response headers (lowercased keys)
  * @field body {string} the response body text
@@ -492,7 +494,8 @@ func decodeOk(fn as string, r as Response) {
  * @param query {map of string to string} query parameters for the first page ({} for none)
  * @param maxPages {int} the maximum number of pages to fetch
  * @return {list of json.Value} the decoded body of each page, in order
- * @throws {HttpError} kind "rest" on a non-2xx page, a malformed Link header, or a next link to another origin (or not http(s))
+ * @throws {HttpError} kind "rest" on a non-2xx page, a malformed Link header, or a next link to
+ *   another origin (or not http(s))
  */
 export func paginate(
     c as Client,

@@ -69,7 +69,8 @@ use time;
  * @field newAccount {string} the CA's new-account endpoint
  * @field newOrder {string} the CA's new-order endpoint
  * @field accountKey {bytes} the account private key, PEM-encoded
- * @field alg {string} the JWS algorithm for the key: `RS256` for RSA; `ES256` / `ES384` / `ES512` for EC, by curve
+ * @field alg {string} the JWS algorithm for the key: `RS256` for RSA; `ES256` / `ES384` / `ES512`
+ * for EC, by curve
  * @field kid {string} the account URL (empty until `register`)
  * @field allowInsecureHttp {bool} allow `http://` to a non-loopback host (set by `connectWith`)
  */
@@ -261,10 +262,14 @@ def const PROBLEM_MAX as int init 1024;
  * @field kind {string} always `"acme"`
  * @field message {string} what failed, with the status and the start of the CA's answer
  * @field status {int} the HTTP status of the CA's answer; 0 when there was none
- * @field problemType {string} the problem document's `type` (`urn:ietf:params:acme:error:rateLimited`, `...:badCSR`, `...:unauthorized`, ...), "" when the answer had none
+ * @field problemType {string} the problem document's `type`
+ * (`urn:ietf:params:acme:error:rateLimited`, `...:badCSR`, `...:unauthorized`, ...), "" when the
+ * answer had none
  * @field detail {string} the problem document's `detail`, "" when none
- * @field retryAfter {int} the `Retry-After` header in seconds (a rate limit, or a pending order); 0 when absent or given as a date
- * @field problem {json.Value} the whole problem document (with `subproblems` and `identifier`); JSON `null` when the answer was not one
+ * @field retryAfter {int} the `Retry-After` header in seconds (a rate limit, or a pending order); 0
+ * when absent or given as a date
+ * @field problem {json.Value} the whole problem document (with `subproblems` and `identifier`);
+ * JSON `null` when the answer was not one
  * @example
  * use io;
  * use strings;

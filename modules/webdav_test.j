@@ -281,7 +281,8 @@ func testConnect() {
         withBasicAuth($c, "alice", "pw").headers["Authorization"],
         "Basic YWxpY2U6cHc=");
     testing.assertTrue(withSkipVerify($c).tlsOptions.skipVerify);
-    testing.assertFalse(withCA(withSkipVerify($c), encoding.encode("utf-8", "PEM")).tlsOptions.skipVerify);
+    testing.assertFalse(
+        withCA(withSkipVerify($c), encoding.encode("utf-8", "PEM")).tlsOptions.skipVerify);
     for (def bad in ["ftp://host", "https://host/a?x=1", "https://host/a#f", "host/a"]) {
         try {
             connect($bad);

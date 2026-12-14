@@ -380,14 +380,16 @@ func testPodcastAtomRoundTrip() {
 
 # RSS author falls back to Dublin Core <dc:creator> when <author> is absent.
 func testRssAuthorDcCreatorFallback() {
-    def x as string init "<rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\"><channel>" +
+    def x as string init "<rss version=\"2.0\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">" +
+        "<channel>" +
         "<title>C</title><item><title>i</title><dc:creator>Bob</dc:creator></item></channel></rss>";
     testing.assertEqual(parse($x).entries[0].author, "Bob");
 }
 
 # A missing enclosure length is 0 (unknown).
 func testEnclosureBlankLength() {
-    def x as string init "<rss version=\"2.0\"><channel><title>C</title><item><title>i</title><enclosure url=\"http://x/a.mp3\" type=\"audio/mpeg\"/></item></channel></rss>";
+    def x as string init "<rss version=\"2.0\"><channel><title>C</title><item><title>i</title>" +
+        "<enclosure url=\"http://x/a.mp3\" type=\"audio/mpeg\"/></item></channel></rss>";
     def e as Entry init parse($x).entries[0];
     testing.assertEqual($e.enclosure.length, 0);
     testing.assertEqual($e.enclosure.url, "http://x/a.mp3");
@@ -438,13 +440,15 @@ func testFeedItemMetadataIsolation() {
 # under any prefix, and Atom as a default namespace or under a prefix. A <feed>
 # outside the Atom namespace is not an Atom feed.
 func testNamespacesByUri() {
-    def rss as string init "<rss xmlns:creator=\"http://purl.org/dc/elements/1.1/\"><channel><title>T</title>" +
+    def rss as string init "<rss xmlns:creator=\"http://purl.org/dc/elements/1.1/\"><channel>" +
+        "<title>T</title>" +
         "<item><title>I</title><creator:creator>ann</creator:creator></item></channel></rss>";
     testing.assertEqual(parse($rss).entries[0].author, "ann");
     def atom as string init "http://www.w3.org/2005/Atom";
     for (def doc in [
         "<feed xmlns=\"{$atom}\"><title>F</title><entry><title>E</title></entry></feed>",
-        "<a:feed xmlns:a=\"{$atom}\"><a:title>F</a:title><a:entry><a:title>E</a:title></a:entry></a:feed>"
+        "<a:feed xmlns:a=\"{$atom}\"><a:title>F</a:title><a:entry><a:title>E</a:title>" +
+            "</a:entry></a:feed>"
     ]) {
         def f as Feed init parse($doc);
         testing.assertEqual(kind($doc), "atom");

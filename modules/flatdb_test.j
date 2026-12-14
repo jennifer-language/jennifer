@@ -842,7 +842,8 @@ func testToSqlDump() {
             "  \"score\" BIGINT,\n" +
             "  PRIMARY KEY (\"name\")\n" +
             ");\n" +
-            "INSERT INTO \"users\" (\"name\", \"age\", \"admin\", \"tags\", \"note\", \"score\") VALUES\n" +
+            "INSERT INTO \"users\" (\"name\", \"age\", \"admin\", \"tags\", \"note\"," +
+            " \"score\") VALUES\n" +
             "  ('ada', 36, TRUE, '[\"x\"]', 'it''s C:\\new \\', NULL),\n" +
             "  ('bob', 7, FALSE, NULL, NULL, 2);\n" +
             "COMMIT;\n");

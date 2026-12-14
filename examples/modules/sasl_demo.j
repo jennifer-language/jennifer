@@ -3,7 +3,8 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 /**
- * The SASL authentication mechanisms that the mail clients (smtp / pop / imap) use to send credentials: the one-step base64 encoders plus the challenge-response CRAM-MD5 and SCRAM.
+ * The SASL authentication mechanisms that the mail clients (smtp / pop / imap) use to send
+ * credentials: the one-step base64 encoders plus the challenge-response CRAM-MD5 and SCRAM.
  * No networking; each call renders the token a server expects.
  * @module sasl_demo
  */

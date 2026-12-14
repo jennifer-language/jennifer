@@ -101,7 +101,8 @@ def const INLINE_MAX_DEPTH as int init 32;
 def const URI_AUTOLINK_RE as string init '^<([A-Za-z][A-Za-z0-9+.-]{1,31}:[^\s<>]*)>$';
 def const EMAIL_AUTOLINK_RE as string init "^<([a-zA-Z0-9.!#$%&'*+/=?^_`\{|\}~-]+@[a-zA-Z0-9]" +
     '(?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)*)>$';
-def const INLINE_TAG_RE as string init '^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*' +
+def const INLINE_TAG_RE as string init '^(?:<[A-Za-z][A-Za-z0-9-]*' +
+    '(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*' +
     '(?:\s*=\s*(?:[^\s"' + "'" + '=<>`]+|' + "'[^']*'" +
     '|"[^"]*"))?)*\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>' +
     '|<![A-Za-z][^>]*>)$';

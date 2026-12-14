@@ -29,8 +29,8 @@ use kv;
 use net;
 
 /**
- * A remote backend, as `memcache.kvStore` and `redis.kvStore` build it: the connection and the function
- * value that carries out each verb on it. Not built by hand; the function
+ * A remote backend, as `memcache.kvStore` and `redis.kvStore` build it: the connection and the
+ * function value that carries out each verb on it. Not built by hand; the function
  * values are called with the `Backend` itself first, then the verb's
  * arguments.
  * @field name {string} the backend: "memcache" or "redis"

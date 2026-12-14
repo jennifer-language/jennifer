@@ -424,7 +424,8 @@ export func load(path as string) as map of string to string {
         if (not validEnvName($key)) {
             throw Error{
                 kind: "dotenv",
-                message: "dotenv.load: invalid environment variable name (must be letters/digits/`_`, not starting with a digit): " +
+                message: "dotenv.load: invalid environment variable name (must be " +
+                    "letters/digits/`_`, not starting with a digit): " +
                     $key
             };
         }
@@ -519,7 +520,8 @@ export func loadCascade(dir as string, profile as string) as map of string to st
         if (not validEnvName($key)) {
             throw Error{
                 kind: "dotenv",
-                message: "dotenv.loadCascade: invalid environment variable name (must be letters/digits/`_`, not starting with a digit): " +
+                message: "dotenv.loadCascade: invalid environment variable name (must be " +
+                    "letters/digits/`_`, not starting with a digit): " +
                     $key
             };
         }

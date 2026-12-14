@@ -60,7 +60,8 @@ def const CONNECT_TIMEOUT_MS as int init 30000;
  * @field x {float} the x origin in millimetres
  * @field y {float} the y origin in millimetres
  * @field w {float} the box width in millimetres (0 otherwise)
- * @field h {float} box height / barcode height (or 2D module size) / text font height, in millimetres
+ * @field h {float} box height / barcode height (or 2D module size) / text font height, in
+ * millimetres
  * @field thickness {float} the box line thickness in millimetres (0 otherwise)
  * @field barcodeType {string} the symbology for a barcode field (empty otherwise)
  * @field data {string} the text content, barcode data, or image name
@@ -70,7 +71,8 @@ def const CONNECT_TIMEOUT_MS as int init 30000;
  * @field rotation {int} text rotation in degrees counter-clockwise (0, 90, 180, 270)
  * @field points {int} text font size in points; 0 means use `h` as a millimetre height
  * @field bold {bool} bold text face
- * @field moduleWidth {float} a linear barcode's narrow-element width in millimetres (0 = dialect default)
+ * @field moduleWidth {float} a linear barcode's narrow-element width in millimetres (0 = dialect
+ * default)
  * @field ratio {float} a ratio-based barcode's wide:narrow ratio (0 = dialect default)
  */
 export def struct Field {
@@ -115,7 +117,8 @@ export def struct Label {
  * @field height {float} the font height in millimetres (used when `points` is 0)
  * @field points {int} the font size in points; when > 0 it is used instead of `height`
  * @field rotation {int} rotation in degrees counter-clockwise: 0, 90, 180, or 270
- * @field bold {bool} true selects a bold face (cab: Swiss 721 Bold; ZPL ignores it, its `^A0` font being bold already)
+ * @field bold {bool} true selects a bold face (cab: Swiss 721 Bold; ZPL ignores it, its `^A0` font
+ * being bold already)
  */
 export def struct TextOptions {
     height as float,
@@ -133,15 +136,19 @@ export def struct TextOptions {
  * @field jobName {string} the `J` job name; "" emits a bare `J`
  * @field heat {int} the `H` heat/contrast level
  * @field speed {int} the `H` print speed
- * @field mode {string} the trailing `H` tokens verbatim, e.g. "T,R0"; "" and heat/speed 0 omit the `H` line
+ * @field mode {string} the trailing `H` tokens verbatim, e.g. "T,R0"; "" and heat/speed 0 omit the
+ * `H` line
  * @field orientation {string} the `O` orientation token, e.g. "R"; "" omits the `O` line
- * @field sensor {string} the `S` photocell/sensor type, e.g. "l1" (die-cut labels with gap); "" emits no prefix
+ * @field sensor {string} the `S` photocell/sensor type, e.g. "l1" (die-cut labels with gap); ""
+ * emits no prefix
  * @field xOffset {float} the `S` horizontal origin offset in millimetres
  * @field yOffset {float} the `S` vertical origin offset in millimetres
  * @field height {float} the `S` label height in millimetres (transport direction)
  * @field pitch {float} the `S` label pitch in millimetres (label height + gap between labels)
- * @field width {float} the `S` label width in millimetres; 0 derives the whole `S` line (offsets, height, pitch, columns ignored) from the label size
- * @field columnPitch {float} the `S` horizontal distance to the next column in millimetres (multi-up dies)
+ * @field width {float} the `S` label width in millimetres; 0 derives the whole `S` line (offsets,
+ * height, pitch, columns ignored) from the label size
+ * @field columnPitch {float} the `S` horizontal distance to the next column in millimetres
+ * (multi-up dies)
  * @field columns {int} the `S` number of labels across; <= 1 emits a single-up geometry
  */
 export def struct CabSetup {
@@ -224,11 +231,14 @@ export func cabWith(setup as CabSetup) as Device {
  * (`def o as label.BarcodeOptions;`) means no options: default size, no added
  * check digit, default error correction, human-readable line shown.
  * @field height {float} bar height (linear) or module size (2D) in millimetres; 0 uses the default
- * @field checkDigit {string} append an auto-computed check digit: "" (none), "mod10", "mod11", "mod16", "mod36", or "mod43"
+ * @field checkDigit {string} append an auto-computed check digit: "" (none), "mod10", "mod11",
+ * "mod16", "mod36", or "mod43"
  * @field errorLevel {string} 2D error-correction level: "" (default), "L", "M", "Q", or "H"
  * @field hideText {bool} true suppresses a linear barcode's human-readable line
- * @field moduleWidth {float} a linear barcode's narrow-element width in millimetres; 0 uses the dialect default (cab; zpl uses its own default module width)
- * @field ratio {float} the wide:narrow bar ratio for a ratio-based code (Interleaved 2 of 5 / Code 39); 0 uses the default (3)
+ * @field moduleWidth {float} a linear barcode's narrow-element width in millimetres; 0 uses the
+ * dialect default (cab; zpl uses its own default module width)
+ * @field ratio {float} the wide:narrow bar ratio for a ratio-based code (Interleaved 2 of 5 / Code
+ * 39); 0 uses the default (3)
  */
 export def struct BarcodeOptions {
     height as float,
@@ -466,7 +476,8 @@ func checkBarcodeOptions(type as string, opts as BarcodeOptions) {
  * (so a 13-digit body becomes ITF-14). GS1-128 data uses the parenthesised
  * Application Identifier form, e.g. `(00)3006...`.
  * @param label {Label} the label to extend
- * @param type {string} the barcode symbology ("code128"/"ean13"/"ean8"/"itf"/"code39"/"gs1-128"/"datamatrix"/"qr")
+ * @param type {string} the barcode symbology
+ * ("code128"/"ean13"/"ean8"/"itf"/"code39"/"gs1-128"/"datamatrix"/"qr")
  * @param x {float} the x origin in millimetres
  * @param y {float} the y origin in millimetres
  * @param opts {BarcodeOptions} size / check-digit / error-level / text refinements

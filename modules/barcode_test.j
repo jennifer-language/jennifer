@@ -285,7 +285,8 @@ func testCode93Reference() {
     def o as Options init defaults();
     testing.assertEqual(
         barBits(encode("code93", "TEST93", $o)),
-        "1010111101101001101100100101101011001101001101000010101010000101011101101001000101010111101");
+        "10101111011010011011001001011010110011010011010000101010100001010111011010010001" +
+            "01010111101");
 }
 
 # GS1-128 leads with FNC1 (102) and separates a variable-length element string
@@ -386,7 +387,8 @@ func testDmEncodeAscii() {
     # digit pairs -> value+130; a lone char / letter -> value+1
     testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "42")), [172]); # 42+130
     testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "A")), [66]); # 65+1
-    testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "123")), [142, 52]); # "12"->142, "3"->51+1
+    # "12"->142, "3"->51+1
+    testing.assertEqual(dmEncodeAscii(encoding.encode("utf-8", "123")), [142, 52]);
 }
 
 # Non-ASCII (UTF-8) data starts with the UTF-8 ECI (codeword 241, then ECI 26

@@ -5,8 +5,8 @@
 /**
  * A rate limiter over a selectable key/value backend (`kvstore.Store` - the
  * in-process `kv`, or `memcache` / `redis` through their `kvStore`). Each key
- * (an IP, a user, an API token) is counted against a limit per time window; a `check` records a hit and
- * returns a `Result` with the decision plus the metadata for a compliant `429`
+ * (an IP, a user, an API token) is counted against a limit per time window; a `check` records a hit
+ * and returns a `Result` with the decision plus the metadata for a compliant `429`
  * (remaining budget, reset time, and Retry-After). Two algorithms, both driven by
  * the wall clock and window-aligned keys (so they work identically on every
  * backend, needing only atomic increment):
@@ -48,7 +48,8 @@ export def struct Limiter {
  * The outcome of a `check` / `peek`.
  * @field allowed {bool} whether this hit is within the limit
  * @field remaining {int} hits left in the window before the limit (0 once exhausted)
- * @field retryAfter {int} seconds to wait before retrying (0 when allowed) - the `Retry-After` value
+ * @field retryAfter {int} seconds to wait before retrying (0 when allowed) - the `Retry-After`
+ *   value
  * @field resetSeconds {int} seconds until the current window rolls over
  */
 export def struct Result {

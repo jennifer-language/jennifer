@@ -575,7 +575,8 @@ func rawDirective(lines as list of string, i as int, d as Directive) {
             $lines,
             $i,
             $d,
-            "The \"raw\" directive's :file: and :url: options are not supported (rst reads no files).");
+            "The \"raw\" directive's :file: and :url: options are not supported (rst " +
+                "reads no files).");
     }
     if (not hasContent($d)) {
         return directiveError(
@@ -693,7 +694,8 @@ func figureDirective(lines as list of string, i as int, d as Directive, depth as
     def blocks as list of doctree.Node init contentBlocks($d, $depth);
     def k as int init 0;
     def lead as list of doctree.Node init [];
-    while ($k < len($blocks) and (isPlaceholder($blocks[$k].kind) or $blocks[$k].kind == "rst_diag")) {
+    while ($k < len($blocks) and
+        (isPlaceholder($blocks[$k].kind) or $blocks[$k].kind == "rst_diag")) {
         $lead[] = $blocks[$k];
         $k = $k + 1;
     }
@@ -1052,7 +1054,8 @@ func csvTableDirective(lines as list of string, i as int, d as Directive, depth 
             $lines,
             $i,
             $d,
-            "The \"csv-table\" directive's :file: and :url: options are not supported (rst reads no files).");
+            "The \"csv-table\" directive's :file: and :url: options are not supported (rst reads " +
+                "no files).");
     }
     def delim as string init csvDelim(opt($d, "delim"));
     if (len($delim) != 1) {

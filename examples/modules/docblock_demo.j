@@ -4,7 +4,9 @@
 
 /**
  * Extract structured docs from Jennifer source.
- * Parses an embedded sample module and prints the documentation docblock found in it: the module preamble, each documented construct, and any diagnostics (here, a deliberately drifted @param). Self-contained; runs on either binary.
+ * Parses an embedded sample module and prints the documentation docblock found in it: the module
+ * preamble, each documented construct, and any diagnostics (here, a deliberately drifted @param).
+ * Self-contained; runs on either binary.
  * @module docblock_demo
  */
 use io;

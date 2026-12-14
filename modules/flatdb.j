@@ -115,12 +115,15 @@ export def struct SaveOptions {
  * `maxBytes`, `lockWith` only `waitMs`, `updateWith` all three (its open is
  * under the lock, then it saves). A negative field, or a non-zero one the call
  * does not use, throws "flatdb": refused, not ignored.
- * @field maxBytes {int} the largest file accepted, in bytes (0 = no cap of the store's own, only `fs`'s whole-file limit as for `open`; `math.MAX_INT` the same)
- * @field waitMs {int} how long to wait for a held lock, in milliseconds (0 = the 5000 default; `math.MAX_INT` = wait as long as it takes)
+ * @field maxBytes {int} the largest file accepted, in bytes (0 = no cap of the store's own, only
+ *   `fs`'s whole-file limit as for `open`; `math.MAX_INT` the same)
+ * @field waitMs {int} how long to wait for a held lock, in milliseconds (0 = the 5000 default;
+ *   `math.MAX_INT` = wait as long as it takes)
  * @field skipDirSync {bool} `updateWith`'s save skips the directory fsync, as
  *   `SaveOptions.skipDirSync`
  * @example
- * def db as flatdb.DB init flatdb.openWith("upload.json", flatdb.Options{maxBytes: 1048576, waitMs: 0});
+ * def db as flatdb.DB init flatdb.openWith(
+ *     "upload.json", flatdb.Options{maxBytes: 1048576, waitMs: 0});
  */
 export def struct Options {
     maxBytes as int,

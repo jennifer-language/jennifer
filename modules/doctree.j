@@ -2280,7 +2280,10 @@ func inlineNodeToHtml(n as Node, allowRaw as bool) {
         when "strong" {
             return html.element("strong", [], inlineNodesToHtml($n.children, $allowRaw));
         }
-        when "emphasis" { return html.element("em", [], inlineNodesToHtml($n.children, $allowRaw)); }
+        when "emphasis" {
+            def kids as list of html.Node init inlineNodesToHtml($n.children, $allowRaw);
+            return html.element("em", [], $kids);
+        }
         when "strikethrough" {
             return html.element("del", [], inlineNodesToHtml($n.children, $allowRaw));
         }

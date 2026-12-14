@@ -16,7 +16,8 @@ use strings;
 # The signature is GitHub's documented example (secret / payload / expected).
 def const SECRET as string init "It's a Secret to Everybody";
 def const PAYLOAD as string init "Hello, World!";
-def const SIG as string init "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4379c8b043e17";
+def const SIG as string init "sha256=757107ea0eb2509fc211221cce984b8a37570b6d7586c22c46f4" +
+    "379c8b043e17";
 
 func testSignVector() {
     testing.assertEqual(sign(PAYLOAD, SECRET), SIG);

@@ -4,7 +4,10 @@
 
 /**
  * Build one label and render it in both printer dialects.
- * The build and render stages are pure and run on both binaries; this prints the ZPL and cab JScript command streams to stdout. To actually print, pipe a rendered stream to a printer's :9100 raw port with label.send(host, 9100, rendered) - that needs the default `jennifer` binary (it uses `net`) and a printer.
+ * The build and render stages are pure and run on both binaries; this prints the ZPL and cab
+ * JScript command streams to stdout. To actually print, pipe a rendered stream to a printer's :9100
+ * raw port with label.send(host, 9100, rendered) - that needs the default `jennifer` binary (it
+ * uses `net`) and a printer.
  * @module label_demo
  */
 use io;

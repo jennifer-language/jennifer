@@ -578,7 +578,10 @@ func roleNode(role as string, raw as list of string) {
             $mth.text = strings.join($raw, "");
             return gotScan($mth, 0);
         }
-        when "subscript", "sub" { return gotScan(withChildren("subscript", [textOf($content)]), 0); }
+        when "subscript", "sub" {
+            def sub as doctree.Node init withChildren("subscript", [textOf($content)]);
+            return gotScan($sub, 0);
+        }
         when "superscript", "sup" {
             return gotScan(withChildren("superscript", [textOf($content)]), 0);
         }

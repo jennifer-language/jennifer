@@ -4,7 +4,9 @@
 
 /**
  * A file-backed JSON store with the flatdb module.
- * Models the "benchmark history" use case: append a self-describing record per run to a store, save it with a crash-atomic replace, then reopen and query. Self-contained (writes to a temp file it cleans up), so it needs no external service and runs on either binary.
+ * Models the "benchmark history" use case: append a self-describing record per run to a store, save
+ * it with a crash-atomic replace, then reopen and query. Self-contained (writes to a temp file it
+ * cleans up), so it needs no external service and runs on either binary.
  * @module flatdb_demo
  */
 use io;

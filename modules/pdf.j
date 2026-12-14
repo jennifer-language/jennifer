@@ -2983,7 +2983,8 @@ func applyHeadersFooters(doc as Document) {
         def pg as Page init $doc.pages[$p];
         if ($doc.headerOn) {
             if ($tagged) {
-                $pg.content = $pg.content + "/Artifact <</Type /Pagination /Subtype /Header>> BDC\n";
+                $pg.content = $pg.content + "/Artifact <</Type /Pagination /Subtype " +
+                    "/Header>> BDC\n";
             }
             $pg = drawLabel($pg, $doc.header, $p + 1, $total, true, $doc.embedded);
             if ($tagged) {
@@ -2992,7 +2993,8 @@ func applyHeadersFooters(doc as Document) {
         }
         if ($doc.footerOn) {
             if ($tagged) {
-                $pg.content = $pg.content + "/Artifact <</Type /Pagination /Subtype /Footer>> BDC\n";
+                $pg.content = $pg.content + "/Artifact <</Type /Pagination /Subtype " +
+                    "/Footer>> BDC\n";
             }
             $pg = drawLabel($pg, $doc.footer, $p + 1, $total, false, $doc.embedded);
             if ($tagged) {
@@ -3071,8 +3073,8 @@ func validColorSpace(cs as string) {
  * with an embedded FontFile2 and a ToUnicode map. Registered images become image
  * XObjects (with a soft-mask XObject when they carry alpha). An outline (bookmarks)
  * is emitted when the document has any, with the catalog set to open the bookmark
- * panel, and the named destinations as the catalog's `/Dests` name tree. Objects are numbered dynamically, so any mix of pages, fonts, images, and
- * resources references correctly.
+ * panel, and the named destinations as the catalog's `/Dests` name tree. Objects are numbered
+ * dynamically, so any mix of pages, fonts, images, and resources references correctly.
  * @param doc {Document} the document to render
  * @return {bytes} the PDF file contents
  * @throws {Error} kind "pdf" for a header / footer character outside WinAnsi

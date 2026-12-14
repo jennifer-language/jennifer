@@ -295,7 +295,8 @@ func testWalkSingleText() {
 func testFilenameNameFallback() {
     # No Content-Disposition; filename falls back to the Content-Type name= param,
     # and a name= alone still marks the part as an attachment.
-    def p as Part init parse("Content-Type: image/png; name=\"pic.png\"\r\nContent-Transfer-Encoding: base64\r\n\r\naGk=");
+    def p as Part init parse("Content-Type: image/png; name=\"pic.png\"\r\n" +
+        "Content-Transfer-Encoding: base64\r\n\r\naGk=");
     testing.assertEqual(filename($p), "pic.png");
     testing.assertTrue(isAttachment($p));
     testing.assertEqual(disposition($p), "");
@@ -376,13 +377,15 @@ func testFilenameExtended() {
 
 func testFilenameContinuedPlain() {
     def p as Part init parse("Content-Type: application/octet-stream\r\n" +
-        "Content-Disposition: attachment; filename*0=\"a very long \"; filename*1=\"name.dat\"\r\n\r\n");
+        "Content-Disposition: attachment; filename*0=\"a very long \"; " +
+        "filename*1=\"name.dat\"\r\n\r\n");
     testing.assertEqual(filename($p), "a very long name.dat");
 }
 
 func testFilenameContinuedExtended() {
     def p as Part init parse("Content-Type: application/octet-stream\r\n" +
-        "Content-Disposition: attachment; filename*0*=UTF-8''%E2%82%AC%20; filename*1*=rates.txt\r\n\r\n");
+        "Content-Disposition: attachment; filename*0*=UTF-8''%E2%82%AC%20; " +
+        "filename*1*=rates.txt\r\n\r\n");
     testing.assertEqual(filename($p), "€ rates.txt");
 }
 

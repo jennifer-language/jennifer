@@ -34,7 +34,8 @@ io.printf(
 io.printf("  unknownMethod  -> %s\n", jsonrpc.handle('{"jsonrpc":"2.0","method":"nope","id":3}'));
 io.printf(
     "  a batch        -> %s\n",
-    jsonrpc.handle('[{"jsonrpc":"2.0","method":"add","params":[10,20],"id":1},{"jsonrpc":"2.0","method":"add","params":[1,1]}]'));
+    jsonrpc.handle('[{"jsonrpc":"2.0","method":"add","params":[10,20],"id":1},{"jsonrpc":"2.0",' +
+        '"method":"add","params":[1,1]}]'));
 
 # --- client: call a real endpoint if one is configured ---
 

@@ -1348,7 +1348,8 @@ export func header(level as string, text as string) as string {
  * @param text {string} the text to wrap
  * @return {string} the emphasised Markdown span; a code span uses a backtick run
  *   longer than any in the text and reads back as the text (a line break as a space)
- * @throws {Error} kind "value" when kind is not "bold" / "italic" / "code", or the code text is empty
+ * @throws {Error} kind "value" when kind is not "bold" / "italic" / "code", or the code text is
+ *   empty
  */
 export func style(kind as string, text as string) as string {
     match ($kind) {
@@ -1530,7 +1531,8 @@ func alignRow(aligns as list of string, cols as int) {
  * empty cells, extra cells are dropped. Pipes and newlines in a cell are made
  * safe.
  * @param headings {list of string} the column headings
- * @param aligns {list of string} the per-column alignment ("left" / "right" / "center" / "none"; `[]` for all-default)
+ * @param aligns {list of string} the per-column alignment ("left" / "right" / "center" / "none";
+ *   `[]` for all-default)
  * @param rows {list of list of string} the data rows, each a list of cell strings
  * @return {string} the GFM table source
  * @throws {Error} when an align value is not "left" / "right" / "center" / "none"

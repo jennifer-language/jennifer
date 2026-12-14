@@ -653,7 +653,9 @@ func textOf(r as BytesResponse) {
  * @param headers {map of string to string} request headers ({} for none)
  * @param body {string} the request body ("" for no body)
  * @return {Response} the parsed response
- * @throws {Error} kind "http" if the response or the request is malformed, "limit" past a cap, "timeout", "closed" for a reply cut short, or a `net.NetError` (kind "net") when the network fails (see the module docs, "Errors")
+ * @throws {Error} kind "http" if the response or the request is malformed, "limit" past a cap,
+ *   "timeout", "closed" for a reply cut short, or a `net.NetError` (kind "net") when the network
+ *   fails (see the module docs, "Errors")
  */
 export func request(
     method as string,
@@ -824,14 +826,22 @@ def const MAX_BACKOFF_MS as int init 30000;
  * timeout and body cap, TLS fully verified, and **no** redirect-following or
  * retrying (so a bare `send` behaves like `request`). Opt into a behaviour by
  * setting its field. A negative number in any field throws `Error{kind: "http"}`.
- * @field timeoutMs {int} idle timeout for each read and each 16 KiB written, and the connect's deadline (0 = the 30 s default; `math.MAX_INT` = no idle timeout, the connect still giving up after 30 s)
+ * @field timeoutMs {int} idle timeout for each read and each 16 KiB written, and the connect's
+ *   deadline (0 = the 30 s default; `math.MAX_INT` = no idle timeout, the connect still giving up
+ *   after 30 s)
  * @field maxBytes {int} response-body cap (0 = the 64 MiB default; `math.MAX_INT` = unlimited)
  * @field maxRedirects {int} how many 3xx redirects to follow (0 = none; the 3xx is returned)
- * @field maxRetries {int} how many times to retry a 429 / 5xx (0 = none), with exponential backoff honouring `Retry-After`; any method is retried, a `POST` too
- * @field backoffMs {int} base backoff for the first retry (0 = 250ms), doubled each attempt and capped at 30s
- * @field tlsOptions {net.TLSOptions} TLS verification options for `https://` (zero = full verification against the system roots)
- * @field allowInsecureRedirect {bool} follow a redirect from `https://` to plain `http://` (default false = throw `Error{kind: "http"}` instead of sending the next request in the clear)
- * @field allowInsecureCrossOriginRedirect {bool} keep every header and the cookies across a redirect to a different origin (default false = keep only content-negotiation, caching and range headers, and drop the cookies)
+ * @field maxRetries {int} how many times to retry a 429 / 5xx (0 = none), with exponential backoff
+ *   honouring `Retry-After`; any method is retried, a `POST` too
+ * @field backoffMs {int} base backoff for the first retry (0 = 250ms), doubled each attempt and
+ *   capped at 30s
+ * @field tlsOptions {net.TLSOptions} TLS verification options for `https://` (zero = full
+ *   verification against the system roots)
+ * @field allowInsecureRedirect {bool} follow a redirect from `https://` to plain `http://` (default
+ *   false = throw `Error{kind: "http"}` instead of sending the next request in the clear)
+ * @field allowInsecureCrossOriginRedirect {bool} keep every header and the cookies across a
+ *   redirect to a different origin (default false = keep only content-negotiation, caching and
+ *   range headers, and drop the cookies)
  */
 export def struct Options {
     timeoutMs as int,
@@ -1009,7 +1019,8 @@ func authChallenges(header as string) {
     def i as int init 0;
     while ($i < $n) {
         while ($i < $n and
-            (charAt($header, $i) == " " or charAt($header, $i) == "," or charAt($header, $i) == "\t")) {
+            (charAt($header, $i) == " " or charAt($header, $i) == "," or
+            charAt($header, $i) == "\t")) {
             $i = $i + 1;
         }
         if ($i >= $n) {
@@ -1641,7 +1652,9 @@ func sendPolicy(
  * @param body {string} the request body ("" for none), sent UTF-8-encoded
  * @param options {Options} the request policy
  * @return {Response} the final response (after any redirects / retries)
- * @throws {Error} kind "http" if the response or the request is malformed or `options` is out of range, "limit" past a cap, "timeout", "closed" for a reply cut short, or a `net.NetError` (kind "net") when the network fails (see the module docs, "Errors")
+ * @throws {Error} kind "http" if the response or the request is malformed or `options` is out of
+ *   range, "limit" past a cap, "timeout", "closed" for a reply cut short, or a `net.NetError` (kind
+ *   "net") when the network fails (see the module docs, "Errors")
  */
 export func send(
     method as string,
@@ -2321,7 +2334,8 @@ export def struct Exchange {
  * @param url {string} a URL whose origin to connect to
  * @param options {Options} the request options (timeout, cap, tls)
  * @return {Session} an open session
- * @throws {Error} kind "http" for a malformed URL, or a `net.NetError` (kind "net") or "timeout" if the connection cannot be opened
+ * @throws {Error} kind "http" for a malformed URL, or a `net.NetError` (kind "net") or "timeout" if
+ *   the connection cannot be opened
  */
 export func connect(url as string, options as Options) as Session {
     def u as Url init parseUrl($url);
@@ -2350,15 +2364,18 @@ export func connect(url as string, options as Options) as Session {
  * socket turns out stale (the server closed or reset it before any byte of the
  * answer), the request is sent once more on a new connection if that is safe:
  * an idempotent method (GET, HEAD, OPTIONS, TRACE, PUT, DELETE) or an
- * `Idempotency-Key` header; otherwise the `net.NetError` is thrown. Redirects are **not** followed here (that can cross origins and break
- * the socket) - use `send` for redirect-following; `exchange` returns the 3xx.
+ * `Idempotency-Key` header; otherwise the `net.NetError` is thrown. Redirects are **not** followed
+ * here (that can cross origins and break the socket) - use `send` for redirect-following;
+ * `exchange` returns the 3xx.
  * @param session {Session} the session (from `connect` or a prior `exchange`)
  * @param method {string} the HTTP method
  * @param path {string} the request path on the session's origin
  * @param headers {map of string to string} request headers ({} for none)
  * @param body {string} the request body ("" for none)
  * @return {Exchange} the response and the session to thread onward
- * @throws {Error} kind "http" if the response or the request is malformed, "limit" past a cap, "timeout", "closed" for a reply cut short, or a `net.NetError` (kind "net") when the network fails (see the module docs, "Errors")
+ * @throws {Error} kind "http" if the response or the request is malformed, "limit" past a cap,
+ *   "timeout", "closed" for a reply cut short, or a `net.NetError` (kind "net") when the network
+ *   fails (see the module docs, "Errors")
  */
 export func exchange(
     session as Session,
@@ -2518,7 +2535,8 @@ def const CR as bytes init encoding.encode("utf-8", "\r");
  * @field limit {int} the body cap in bytes, -1 for none (internal)
  * @field timeoutMs {int} the idle timeout per read, 0 for none (internal)
  * @field done {bool} whether the body is complete and the connection closed
- * @field pieceBytes {int} the most one `readStream` returns, 1 to 65536 (0 = 64 KiB; outside, `readStream` throws "http"); a caller may set it
+ * @field pieceBytes {int} the most one `readStream` returns, 1 to 65536 (0 = 64 KiB; outside,
+ *   `readStream` throws "http"); a caller may set it
  */
 export def struct Stream {
     status as int,
@@ -2814,7 +2832,9 @@ func consumed(stream as Stream, n as int) {
  * 65536: refused before reading, kind "http", the stream left as it was.
  * @param stream {Stream} the stream (from `openStream` or the last `StreamRead`)
  * @return {StreamRead} the data, whether the body is done, and the stream to read on from
- * @throws {Error} kind "timeout" past the idle timeout, "closed" when the server closes mid body or the stream was closed, "limit" past the body cap or a chunk line cap, "http" for malformed chunked framing or a `pieceBytes` outside 0 to 65536, or a `net.NetError` (kind "net")
+ * @throws {Error} kind "timeout" past the idle timeout, "closed" when the server closes mid body or
+ *   the stream was closed, "limit" past the body cap or a chunk line cap, "http" for malformed
+ *   chunked framing or a `pieceBytes` outside 0 to 65536, or a `net.NetError` (kind "net")
  */
 export func readStream(stream as Stream) as StreamRead {
     if ($stream.pieceBytes < 0 or $stream.pieceBytes > STREAM_PIECE_BYTES) {
@@ -2907,7 +2927,8 @@ func writeFileBody(conn as net.Conn, path as string, size as int, timeoutMs as i
  * @param path {string} the file to send
  * @param options {Options} timeout, body cap and TLS; maxRedirects and maxRetries must be 0
  * @return {Response} the response
- * @throws {Error} as `send`; kind "http" also for a path that is not a regular file, a file that changed size while sent, or a positive maxRedirects or maxRetries
+ * @throws {Error} as `send`; kind "http" also for a path that is not a regular file, a file that
+ *   changed size while sent, or a positive maxRedirects or maxRetries
  */
 export func sendFile(
     method as string,

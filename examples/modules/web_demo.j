@@ -4,7 +4,10 @@
 
 /**
  * A tiny web app with the web framework module.
- * Registers routes against handler func values, serves them on an ephemeral local port in a spawned task, then acts as its own client to exercise the routes and prints the results. Self-contained, so it needs no external service - just the default jennifer binary (the httpd engine is net-backed).
+ * Registers routes against handler func values, serves them on an ephemeral local port in a spawned
+ * task, then acts as its own client to exercise the routes and prints the results. Self-contained,
+ * so it needs no external service - just the default jennifer binary (the httpd engine is
+ * net-backed).
  * @module web_demo
  */
 use io;

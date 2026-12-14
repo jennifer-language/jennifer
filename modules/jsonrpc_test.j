@@ -145,13 +145,16 @@ func testHandleInvalidRequest() {
 func testHandleBatch() {
     # two calls and a notification -> two replies, notification omitted
     testing.assertEqual(
-        handle('[{"jsonrpc":"2.0","method":"add","params":[1,2],"id":1},{"jsonrpc":"2.0","method":"add","params":[3,4]},{"jsonrpc":"2.0","method":"add","params":[5,6],"id":2}]'),
+        handle('[{"jsonrpc":"2.0","method":"add","params":[1,2],"id":1},{"jsonrpc":"2.0",' +
+            '"method":"add","params":[3,4]},{"jsonrpc":"2.0","method":"add","params":[5,' +
+            '6],"id":2}]'),
         '[{"jsonrpc":"2.0","result":3,"id":1},{"jsonrpc":"2.0","result":11,"id":2}]');
 }
 
 func testHandleAllNotificationBatchNoReply() {
     testing.assertEqual(
-        handle('[{"jsonrpc":"2.0","method":"add","params":[1,1]},{"jsonrpc":"2.0","method":"add","params":[2,2]}]'),
+        handle('[{"jsonrpc":"2.0","method":"add","params":[1,1]},{"jsonrpc":"2.0","method":"add",' +
+            '"params":[2,2]}]'),
         "");
 }
 
@@ -266,7 +269,8 @@ func misbehave(
             $conn,
             encoding.encode(
                 "utf-8",
-                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n\{"));
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n" +
+                    "Content-Length: 100\r\n\r\n\{"));
     } else {
         channel.recvTimeout($release, 30000);
     }
@@ -412,7 +416,8 @@ func testNotifyChecksTheStatus() {
 # --- the server refuses requests that are not JSON-RPC 2.0 -------------------
 
 func testHandleRefusesInvalidRequests() {
-    def invalid as string init '{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid Request"},"id":';
+    def invalid as string init '{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid ' +
+        'Request"},"id":';
     testing.assertEqual(handle('{"method":"add","params":[1,2],"id":1}'), $invalid + '1}');
     testing.assertEqual(
         handle('{"jsonrpc":"1.0","method":"add","params":[1,2],"id":1}'),

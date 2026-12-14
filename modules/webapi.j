@@ -159,9 +159,11 @@ export def struct Mount {
  * @field mounts {list of Mount} the version mount points
  * @field authenticator {func} `func(token as string) -> Identity` (only when hasAuthenticator)
  * @field hasAuthenticator {bool} whether an authenticator is set (else every route is public)
- * @field limiter {func} `func(key as string, limit as int) -> ratelimit.Result` (only when hasLimiter)
+ * @field limiter {func} `func(key as string, limit as int) -> ratelimit.Result` (only when
+ *   hasLimiter)
  * @field hasLimiter {bool} whether a rate limiter is set (else no limiting)
- * @field limitKey {func} `func(ctx as web.Context) -> string`, the key of an unauthenticated request (only when hasLimitKey)
+ * @field limitKey {func} `func(ctx as web.Context) -> string`, the key of an unauthenticated
+ *   request (only when hasLimitKey)
  * @field hasLimitKey {bool} whether a key function is set (else the client host, IPv6 by /64)
  * @field table {list of RouteEntry} every mount and route pair, its full pattern split
  *   once, rebuilt by the builders that change routes or mounts
@@ -851,9 +853,9 @@ export func jsonData(ctx as web.Context, fields as list of string) as map of str
 /**
  * Inside a handler: the request data the route's rules were checked against
  * (query, then the body's top-level scalars for a JSON body or its fields for
- * an `application/x-www-form-urlencoded` one; no other body is read). The guard already validated it, so a handler that got
- * this far can trust it. Takes the `Api` because Jennifer has no per-request
- * state to stash it in.
+ * an `application/x-www-form-urlencoded` one; no other body is read). The guard already validated
+ * it, so a handler that got this far can trust it. Takes the `Api` because Jennifer has no
+ * per-request state to stash it in.
  * @param a {Api} the built API
  * @param ctx {web.Context} the request context
  * @return {map of string to string} the request data

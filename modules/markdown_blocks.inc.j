@@ -159,7 +159,8 @@ def const HTML_BLOCK_TAGS as list of string init [
 ];
 
 # An HTML open or closing tag alone on its line (HTML block type 7).
-def const HTML_TAG_LINE_RE as string init '^(?:<[A-Za-z][A-Za-z0-9-]*(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*' +
+def const HTML_TAG_LINE_RE as string init '^(?:<[A-Za-z][A-Za-z0-9-]*' +
+    '(?:\s+[A-Za-z_:][A-Za-z0-9_.:-]*' +
     '(?:\s*=\s*(?:[^\s"' + "'" + '=<>`]+|' + "'[^']*'" +
     '|"[^"]*"))?)*\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>)\s*$';
 
@@ -414,7 +415,8 @@ func startsBlock(rest as string) {
         return false;
     }
     def t as string init $rest[$ind..];
-    if (strings.startsWith($t, ">") or scanAtx($t).ok or fenceOpen($t) != "" or isThematicBreak($t)) {
+    if (strings.startsWith($t, ">") or scanAtx($t).ok or fenceOpen($t) != "" or
+        isThematicBreak($t)) {
         return true;
     }
     def h as int init 0;
@@ -1058,7 +1060,8 @@ func blockLine(st as BP, line as string, source as string) { # lint-disable: L20
                 $ok = false;
             }
         } elseif ($kind == "deflist") {
-            if (not $blank and indentOf($rest) == 0 and not defMarker($rest) and startsBlock($rest)) {
+            if (not $blank and indentOf($rest) == 0 and not defMarker($rest) and
+                startsBlock($rest)) {
                 $ok = false;
             }
         }

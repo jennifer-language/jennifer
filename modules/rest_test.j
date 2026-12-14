@@ -103,7 +103,8 @@ func testJoinUrlAbsolutePassthrough() {
 }
 
 func testParseNextLink() {
-    def link as string init "<https://api/items?page=2>; rel=\"next\", <https://api/items?page=9>; rel=\"last\"";
+    def link as string init "<https://api/items?page=2>; rel=\"next\", <https://api/items?page=9>" +
+        "; rel=\"last\"";
     testing.assertEqual(parseNextLink($link), "https://api/items?page=2");
     # no next relation -> ""
     testing.assertEqual(parseNextLink("<https://api/items?page=1>; rel=\"prev\""), "");
@@ -170,8 +171,8 @@ func testANon2xxIsAnHttpError() {
 
 # ---- paginate over a live server ----
 
-# servePages answers up to `n` connections, until the listener closes; the reply to a request path carries the
-# Link header `links` maps it to (none when absent). Returns the paths seen.
+# servePages answers up to `n` connections, until the listener closes; the reply to a request path
+# carries the Link header `links` maps it to (none when absent). Returns the paths seen.
 func servePages(listener as net.Listener, links as map of string to string, n as int) {
     def seen as list of string init [];
     for (def i in 0..$n) {

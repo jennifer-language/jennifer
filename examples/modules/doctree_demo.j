@@ -134,7 +134,8 @@ $table.title = "What each renderer gives";
 # A fenced code block with its language.
 def code as doctree.Node init node(
     "code",
-    "def doc as doctree.Node init markdown.parse($src);\nio.printf(\"%s\\n\", doctree.render(\"html\", $doc));",
+    "def doc as doctree.Node init markdown.parse($src);\n" +
+        "io.printf(\"%s\\n\", doctree.render(\"html\", $doc));",
     []);
 $code.lang = "jennifer";
 

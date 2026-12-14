@@ -287,11 +287,12 @@ func testHavingParamsAfterWhere() {
 }
 
 func testLeftAndRightJoin() {
+    def users as Query init from(usersSchema(Dialect.Mysql));
     testing.assertEqual(
-        toSql(leftJoin(from(usersSchema(Dialect.Mysql)), "orders", "users.id", "orders.userId")).sql,
+        toSql(leftJoin($users, "orders", "users.id", "orders.userId")).sql,
         "SELECT * FROM users LEFT JOIN orders ON users.id = orders.`userId`");
     testing.assertEqual(
-        toSql(rightJoin(from(usersSchema(Dialect.Mysql)), "orders", "users.id", "orders.userId")).sql,
+        toSql(rightJoin($users, "orders", "users.id", "orders.userId")).sql,
         "SELECT * FROM users RIGHT JOIN orders ON users.id = orders.`userId`");
 }
 
@@ -457,7 +458,8 @@ func testColumnAttributes() {
 func testCreateTableWithAttributesPostgres() {
     testing.assertEqual(
         createTable(attrSchema()),
-        "CREATE TABLE users (id SERIAL, email TEXT NOT NULL UNIQUE, active BOOLEAN DEFAULT TRUE, score INTEGER DEFAULT 0, PRIMARY KEY (id))");
+        "CREATE TABLE users (id SERIAL, email TEXT NOT NULL UNIQUE, active BOOLEAN DEFAULT TRUE, " +
+            "score INTEGER DEFAULT 0, PRIMARY KEY (id))");
 }
 
 func testCreateTableWithAttributesMysql() {
@@ -519,7 +521,8 @@ func testDdlBuilders() {
         "DROP INDEX idxEmail ON users");
     testing.assertEqual(
         addForeignKey("posts", "fkAuthor", "author_id", "authors", "id"),
-        "ALTER TABLE posts ADD CONSTRAINT fkAuthor FOREIGN KEY (author_id) REFERENCES authors (id)");
+        "ALTER TABLE posts ADD CONSTRAINT fkAuthor FOREIGN KEY (author_id) REFERENCES " +
+            "authors (id)");
     testing.assertEqual(
         dropForeignKey("posts", "fkAuthor", Dialect.Postgres),
         "ALTER TABLE posts DROP CONSTRAINT fkAuthor");
@@ -831,7 +834,8 @@ func testBuildUpsertPostgres() {
     def r as Rendered init buildUpsert(upsertSchema(Dialect.Postgres), upsertRecord(), ["id"]);
     testing.assertEqual(
         $r.sql,
-        "INSERT INTO users (id, email, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET email = EXCLUDED.email, name = EXCLUDED.name");
+        "INSERT INTO users (id, email, name) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET " +
+            "email = EXCLUDED.email, name = EXCLUDED.name");
     testing.assertEqual(len($r.params), 3);
 }
 
@@ -839,7 +843,8 @@ func testBuildUpsertMysql() {
     def r as Rendered init buildUpsert(upsertSchema(Dialect.Mysql), upsertRecord(), ["id"]);
     testing.assertEqual(
         $r.sql,
-        "INSERT INTO users (id, email, name) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE email = VALUES(email), name = VALUES(name)");
+        "INSERT INTO users (id, email, name) VALUES (?, ?, ?) ON DUPLICATE KEY UPDATE email = " +
+            "VALUES(email), name = VALUES(name)");
 }
 
 func testBuildUpsertNoUpdateColumns() {

@@ -100,7 +100,8 @@ export def struct Event {
  * @field pending {list of bytes} the start of a line not yet ended, in the pieces read (internal)
  * @field pendingBytes {int} the size of `pending` (internal)
  * @field offset {int} where the unparsed bytes in `buffer` start (internal)
- * @field nextCR {int} the next CR in `buffer` at or after `offset`, `len(buffer)` for none, -1 unknown (internal)
+ * @field nextCR {int} the next CR in `buffer` at or after `offset`, `len(buffer)` for none, -1
+ *   unknown (internal)
  * @field nextLF {int} the same for LF (internal)
  * @field ready {list of Event} an event parsed but not yet returned (internal)
  * @field bomDone {bool} whether the start of the stream was checked for a BOM (internal)
@@ -479,7 +480,8 @@ export func open(
  * closed.
  * @param stream {Stream} the stream (from `open` or the last `Read`)
  * @return {Read} the event, whether the stream is done, and the stream to read on from
- * @throws {Error} kind "limit" for a line or an event's data over 16 MiB (or the body cap), "sse" (`SseError`) for invalid UTF-8, and the errors of `http.readStream` ("timeout", "closed", ...)
+ * @throws {Error} kind "limit" for a line or an event's data over 16 MiB (or the body cap), "sse"
+ *   (`SseError`) for invalid UTF-8, and the errors of `http.readStream` ("timeout", "closed", ...)
  */
 export func next(stream as Stream) as Read {
     # The stream is threaded as `$s = f($s)`, which moves it rather than

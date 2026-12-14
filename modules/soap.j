@@ -243,7 +243,8 @@ export def struct Response {
  * parsed `fault`; `send` returns a fault instead of throwing.
  * @field kind {string} always `"soap"` (`ERROR_KIND`)
  * @field message {string} `soap: ` and what failed (`soap: fault CODE: REASON` for a fault)
- * @field status {int} the HTTP status of the reply; 0 when there was none (a malformed message, a local check, a transport failure)
+ * @field status {int} the HTTP status of the reply; 0 when there was none (a malformed message, a
+ *   local check, a transport failure)
  * @field isFault {bool} whether the server answered with a SOAP fault
  * @field fault {Fault} the fault when `isFault`; empty fields otherwise
  * @example
@@ -1517,8 +1518,10 @@ export def const MAX_WSDL_DOCUMENTS as int init 32;
 /**
  * What `parseWsdlWith` reads besides the WSDL. The zero value reads no import
  * and keeps the default document cap.
- * @field imports {map of string to string} `wsdl:import` location to that document's text, read by the caller
- * @field maxDocuments {int} documents read at most, the WSDL included: 0 is `MAX_WSDL_DOCUMENTS`, which a value may only lower
+ * @field imports {map of string to string} `wsdl:import` location to that document's text, read by
+ *   the caller
+ * @field maxDocuments {int} documents read at most, the WSDL included: 0 is `MAX_WSDL_DOCUMENTS`,
+ *   which a value may only lower
  */
 export def struct WsdlOptions {
     imports as map of string to string,
@@ -2308,7 +2311,8 @@ export func parseWsdlWith(text as string, o as WsdlOptions) as Wsdl {
     def maxDocs as int init $o.maxDocuments;
     if ($maxDocs < 0 or $maxDocs > MAX_WSDL_DOCUMENTS) {
         fail("parseWsdlWith: maxDocuments must be 0 to " + convert.toString(MAX_WSDL_DOCUMENTS) +
-            " (0 = " + convert.toString(MAX_WSDL_DOCUMENTS) + "), got " + convert.toString($maxDocs));
+            " (0 = " + convert.toString(MAX_WSDL_DOCUMENTS) + "), got " +
+            convert.toString($maxDocs));
     }
     if ($maxDocs == 0) {
         $maxDocs = MAX_WSDL_DOCUMENTS;

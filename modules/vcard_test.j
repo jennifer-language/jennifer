@@ -122,7 +122,8 @@ func testEncodeAllAndParseMany() {
 }
 
 func testParseReadsTypeParameters() {
-    def src as string init "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Param User\r\nEMAIL;TYPE=work:work@x.com\r\nTEL;TYPE=cell:+15550000\r\nEND:VCARD\r\n";
+    def src as string init "BEGIN:VCARD\r\nVERSION:4.0\r\nFN:Param User\r\n" +
+        "EMAIL;TYPE=work:work@x.com\r\nTEL;TYPE=cell:+15550000\r\nEND:VCARD\r\n";
     def cards as list of Card init parse($src);
     testing.assertEqual(len($cards), 1);
     testing.assertEqual($cards[0].emails[0].value, "work@x.com");
@@ -203,7 +204,8 @@ func testParseOrgTakesFirstComponent() {
 }
 
 func testParseFoldedNote() {
-    def src as string init "BEGIN:VCARD\r\nFN:Folded\r\nNOTE:first part \r\n and second\r\nEND:VCARD\r\n";
+    def src as string init "BEGIN:VCARD\r\nFN:Folded\r\nNOTE:first part \r\n and second\r\n" +
+        "END:VCARD\r\n";
     def cards as list of Card init parse($src);
     testing.assertEqual($cards[0].note, "first part and second");
 }
@@ -340,7 +342,8 @@ func testParseRejectsRepeatedProperty() {
         parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nBDAY:1990\r\nBDAY:1991\r\nEND:VCARD\r\n"),
         "vcard@5");
     testing.assertEqual(
-        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nEND:VCARD\r\nBEGIN:VCARD\r\nVERSION:4.0\r\nFN:B\r\nEND:VCARD\r\n"),
+        parseFault("BEGIN:VCARD\r\nVERSION:4.0\r\nFN:A\r\nEND:VCARD\r\nBEGIN:VCARD\r\n" +
+            "VERSION:4.0\r\nFN:B\r\nEND:VCARD\r\n"),
         "ok");
 }
 

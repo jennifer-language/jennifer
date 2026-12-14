@@ -75,7 +75,8 @@ export def struct Symbol {
  * @field ecLevel {string} QR error-correction level: "L", "M", "Q", or "H"
  * @field foreground {string} the dark colour (SVG only; PNG is always black), e.g. "#000000"
  * @field background {string} the light colour (SVG only; PNG is always white), e.g. "#ffffff"
- * @field humanReadable {bool} render the data as a text line under a 1D barcode (SVG only; on by default)
+ * @field humanReadable {bool} render the data as a text line under a 1D barcode (SVG only; on by
+ * default)
  * @field maxPixels {int} the largest PNG raster (width x height) `png` builds:
  *     0 is the default `MAX_PIXELS` (67,108,864), `math.MAX_INT` is unlimited; a
  *     negative value is an error (kind "barcode")
@@ -1085,7 +1086,8 @@ func penalty(mods as list of list of int, size as int) {
         def c as int init 0;
         while ($c < $size - 1) {
             def v as int init $mods[$r][$c];
-            if ($mods[$r][$c + 1] == $v and $mods[$r + 1][$c] == $v and $mods[$r + 1][$c + 1] == $v) {
+            if ($mods[$r][$c + 1] == $v and $mods[$r + 1][$c] == $v and
+                $mods[$r + 1][$c + 1] == $v) {
                 $score = $score + 3;
             }
             $c = $c + 1;

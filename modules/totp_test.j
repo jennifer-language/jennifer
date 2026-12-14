@@ -187,7 +187,8 @@ func testUriDefault() {
     def o as Options;
     testing.assertEqual(
         uri("ACME", "jane@acme.example", "JBSWY3DPEHPK3PXP", $o),
-        "otpauth://totp/ACME:jane%40acme.example?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SHA1&digits=6&period=30");
+        "otpauth://totp/ACME:jane%40acme.example?secret=JBSWY3DPEHPK3PXP&issuer=ACME&algorithm=SH" +
+            "A1&digits=6&period=30");
 }
 
 func testUriCustom() {

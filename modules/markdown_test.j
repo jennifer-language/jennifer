@@ -30,7 +30,8 @@ func inlineOf(s as string) {
     return parseInline($s, $no, 1, false);
 }
 
-def const MDIMGPNG as string init "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYGBQYBDBRCwMGiIMDFgQPSQAwgMFakXvt1IAAAAASUVORK5CYII=";
+def const MDIMGPNG as string init "iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYG" +
+    "BQYBDBRCwMGiIMDFgQPSQAwgMFakXvt1IAAAAASUVORK5CYII=";
 
 func testInlinePlain() {
     def ns as list of doctree.Node init inlineOf("just words");
@@ -347,7 +348,8 @@ func testListLazyContinuation() {
     def md as string init "- **a** first item\n  continued on the next line\n- **b** second item\n";
     testing.assertEqual(
         toHtml($md),
-        "<ul><li><strong>a</strong> first item continued on the next line</li><li><strong>b</strong> second item</li></ul>");
+        "<ul><li><strong>a</strong> first item continued on the next line</li><li><strong>" +
+            "b</strong> second item</li></ul>");
 }
 func testListContinuationOrdered() {
     def md as string init "1. one line\n   wraps here\n2. two\n";
@@ -546,7 +548,8 @@ func testParseAligns() {
     testing.assertEqual($a[3], "none");
 }
 func testParseBlocksTable() {
-    def ks as list of doctree.Node init doctree.children(parse("| A | B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |"));
+    def ks as list of doctree.Node init doctree.children(parse("| A | B |\n| --- | ---: |\n" +
+        "| 1 | 2 |\n| 3 | 4 |"));
     testing.assertEqual(len($ks), 1);
     testing.assertEqual($ks[0].kind, "table");
     testing.assertEqual(len($ks[0].children[0].children), 2);
@@ -555,7 +558,8 @@ func testParseBlocksTable() {
     testing.assertEqual(doctree.text($ks[0].children[1].children[1]), "2");
 }
 func testTableInterruptsParagraph() {
-    def ks as list of doctree.Node init doctree.children(parse("intro\n| a | b |\n| --- | --- |\n| 1 | 2 |"));
+    def ks as list of doctree.Node init doctree.children(parse("intro\n| a | b |\n" +
+        "| --- | --- |\n| 1 | 2 |"));
     testing.assertEqual(len($ks), 2);
     testing.assertEqual($ks[0].kind, "paragraph");
     testing.assertEqual($ks[1].kind, "table");
@@ -571,7 +575,8 @@ func testHtmlTable() {
     testing.assertEqual(
         toHtml($src),
         "<table><thead><tr><th align=\"left\">N</th><th align=\"right\">S</th></tr></thead>" +
-            "<tbody><tr><td align=\"left\">Ada</td><td align=\"right\">95</td></tr></tbody></table>");
+            "<tbody><tr><td align=\"left\">Ada</td><td align=\"right\">95</td></tr>" +
+            "</tbody></table>");
 }
 # EPUB 3 refuses `align` on a cell (RSC-005): XHTML writes it as a style.
 func testXhtmlTableAlignIsAStyle() {
@@ -1046,7 +1051,8 @@ func testPdfProducerDefaultKept() {
     testing.assertTrue(pdfContains($out, "/Producer (Jennifer pdf)"));
 }
 func testRenderAllBlockTypes() {
-    def md as string init "# H\n\ntext **b** *i* `c`\n\n- a\n- b\n  - nested\n\n1. one\n2. two\n\n> quoted\n\n```\ncode\n```\n\n| A | B |\n|:--|--:|\n| 1 | 2 |\n";
+    def md as string init "# H\n\ntext **b** *i* `c`\n\n- a\n- b\n  - nested\n\n1. one\n2. two\n" +
+        "\n> quoted\n\n```\ncode\n```\n\n| A | B |\n|:--|--:|\n| 1 | 2 |\n";
     def out as bytes init toPdf($md);
     testing.assertTrue(binary.startsWith($out, pdfMarker()));
 }
@@ -1511,7 +1517,8 @@ func testCaseFoldedLabels() {
 # --- footnotes (GFM) ---
 
 func testFootnotesNumberByFirstReference() {
-    def src as string init "A[^b] and[^a], again[^b].\n\n[^a]: First.\n[^b]: Second,\n    continued.\n[^unused]: Never shown.\n";
+    def src as string init "A[^b] and[^a], again[^b].\n\n[^a]: First.\n[^b]: Second,\n" +
+        "    continued.\n[^unused]: Never shown.\n";
     def out as string init toHtml($src);
     testing.assertContains($out, "A<a id=\"fnref-1\" class=\"footnote-reference\" href=\"#fn-1\"");
     testing.assertContains($out, "again<a id=\"fnref-1-2\"");
@@ -1932,7 +1939,8 @@ func testNestedEmphasisLinearTime() {
     testing.assertEqual("{$tries} within bound: {len($tries) < 3}", "{$tries} within bound: true");
     testing.assertEqual(
         toHtml(strings.replicate("*a **a ", 3) + "b" + strings.replicate(" a** a*", 3)),
-        "<p><em>a <strong>a <em>a <strong>a <em>a <strong>a b a</strong> a</em> a</strong> a</em> a</strong> a</em></p>");
+        "<p><em>a <strong>a <em>a <strong>a <em>a <strong>a b a</strong> a</em> a</strong> a</em>" +
+            " a</strong> a</em></p>");
 }
 
 # footnoteDoc is n footnote references, each to a note of its own.
@@ -2049,7 +2057,8 @@ func noPositions(n as doctree.Node) as doctree.Node {
 
 func testNormalFormOfParsedTrees() {
     def docs as list of string init [
-        "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and [a](https://x.dev \"t\").\n",
+        "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and " +
+            "[a](https://x.dev \"t\").\n",
         "- one\n- two\n  - nested\n\n1. a\n2. b\n\n- [x] done\n- [ ] open\n",
         "> quote\n> more\n\n```go\nfunc main() \{\}\n```\n\n---\n\n<div>raw</div>\n",
         "| a | b |\n|:--|--:|\n| 1 | 2 |\n\nText with a footnote[^1].\n\n[^1]: The note.\n",
@@ -2382,7 +2391,8 @@ func testFrontMatterReachesHtmlAndPdf() {
     testing.assertContains($page, "<title>A &amp; B</title>");
     testing.assertContains($page, "<meta name=\"author\" content=\"Ada\">");
     testing.assertContains($page, "<body>\n<p>Text</p>\n</body>");
-    def info as map of string to string init doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info;
+    def info as map of string to string init
+        doctree.layoutPdf($doc, doctree.pdfDefaults()).doc.info;
     testing.assertEqual($info["Title"], "A & B");
     testing.assertEqual($info["Author"], "Ada");
     testing.assertTrue(doctree.fromJson(doctree.toJson($doc)) == $doc);
@@ -2405,19 +2415,24 @@ def const TW_META as doctree.Meta init doctree.Meta{
 # Sources whose trees the writer must write back as themselves: the normal
 # form corpus above and every other construct `parse` reads.
 def const TW_SAMPLES as list of string init [
-    "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and [a](https://x.dev \"t\").\n",
+    "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and " +
+        "[a](https://x.dev \"t\").\n",
     "- one\n- two\n  - nested\n\n1. a\n2. b\n\n- [x] done\n- [ ] open\n",
     "> quote\n> more\n\n```go\nfunc main() \{\}\n```\n\n---\n\n<div>raw</div>\n",
     "| a | b |\n|:--|--:|\n| 1 | 2 |\n\nText with a footnote[^1].\n\n[^1]: The note.\n",
     "One  \nline two\\\nthree ![alt](img.png) <span>x</span> &amp; *a **b** c*\n",
     "Term\n: Definition\n\n> [!NOTE]\n> An alert.\n",
     "a*b*c and _x_ and snake_case_word and 2*3 = 6 and a == b ==mark== H~2~O x^2^\n",
-    "# Heading with `code` and \\# hash #\n\nSetext\n======\n\n1) one\n2) two\n\n3. three\n\n* star\n+ plus\n",
-    "Para with \\* \\_ \\` \\[ \\] \\< \\& \\\\ escapes and &copy; and &#x41;.\n\n- loose\n\n- list\n\n  second para\n",
+    "# Heading with `code` and \\# hash #\n\nSetext\n======\n\n1) one\n2) two\n\n3. three\n\n" +
+        "* star\n+ plus\n",
+    "Para with \\* \\_ \\` \\[ \\] \\< \\& \\\\ escapes and &copy; and &#x41;.\n\n- loose\n\n" +
+        "- list\n\n  second para\n",
     "<!-- pagebreak -->\n\n***\n\n    indented code\n\n~~~\nwith ``` inside\n~~~\n",
-    "[ref][r] and <https://auto.dev> and <me@x.dev> and ![i](p.png \"T\")\{width=\"5\" .c\}\n\n[r]: /url \"Title\"\n",
+    "[ref][r] and <https://auto.dev> and <me@x.dev> and ![i](p.png \"T\")\{width=\"5\" .c\}\n\n" +
+        "[r]: /url \"Title\"\n",
     "Term 1\n: Def 1\n: Def 2\n\nTerm 2\n: - a list\n  - in def\n",
-    "> [!WARNING] Mind\n> - a list in it\n\n## Two \{.c key=\"v w\"\}\n\n- [ ] \n\n  ```\n  code in a task\n  ```\n",
+    "> [!WARNING] Mind\n> - a list in it\n\n## Two \{.c key=\"v w\"\}\n\n- [ ] \n\n  ```\n" +
+        "  code in a task\n  ```\n",
     "A [^n] and [^m] again [^n].\n\n[^m]: M.\n\n[^n]: N with\n\n    two paragraphs.\n"
 ];
 
@@ -2459,12 +2474,17 @@ func testWriteRoundTripsSamples() {
 
 # Maths needs ParseOptions.math to read back, metadata ParseOptions.frontMatter.
 func testWriteRoundTripsMathAndMeta() {
-    def src as string init "---\ntitle: \"T: \\\"q\\\"\"\nauthors: [Ada, \"B, C\"]\ndate: 2026-12-10\n" +
-        "lang: de\nkeywords: [a, b]\nextra: \"1\"\n---\n\nInline $x^2$ and $$ y $$ and \\$5.\n\n$$\na = b\n$$\n";
+    def src as string init "---\ntitle: \"T: \\\"q\\\"\"\nauthors: [Ada, \"B, C\"]\n" +
+        "date: 2026-12-10\n" +
+        "lang: de\nkeywords: [a, b]\nextra: \"1\"\n---\n\nInline $x^2$ and $$ y $$ and \\$5.\n\n" +
+        "$$\na = b\n$$\n";
     def t as doctree.Node init twTree($src, true, true);
     testing.assertEqual($t.meta.authors, ["Ada", "B, C"]);
     testing.assertTrue(twBack($t, twDefault(), true, true) == $t);
-    testing.assertTrue(strings.startsWith(write($t, twDefault()), "---\ntitle: \"T: \\\"q\\\"\"\n"));
+    testing.assertTrue(strings.startsWith(
+        write($t, twDefault()),
+        "---\ntitle: \"" +
+            "T: \\\"q\\\"\"\n"));
 }
 
 # The docs tree: each page reads back as itself (run from the repository root;
@@ -3373,7 +3393,8 @@ func testWriteExtensions() {
         [$box, twKind("paragraph", [twText("a "), $key])]);
     testing.assertEqual(
         twRefusal($t),
-        "markdown.write: /root/children/0: markdown has no extension container (onLoss \"refuse\"; 1 more)");
+        "markdown.write: /root/children/0: markdown has no extension container " +
+            "(onLoss \"refuse\"; 1 more)");
     def o as WriteOptions init twDefault();
     $o.onLoss = "drop";
     testing.assertEqual(write($t, $o), "a&#32;\n");

@@ -84,9 +84,12 @@ export def struct Conn {
  * `websocket.defaultOptions()`) is what `connect` does: the 30 s receive
  * timeout, no extra headers, no subprotocol, and TLS verified against the
  * system roots.
- * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = the 30 s default; `math.MAX_INT` = none; negative throws "websocket")
- * @field headers {map of string to string} extra headers for the handshake request, such as an API key
- * @field protocols {list of string} the subprotocols to offer, in order of preference (`Sec-WebSocket-Protocol`)
+ * @field timeoutMs {int} the per-receive read timeout in milliseconds (0 = the 30 s default;
+ *   `math.MAX_INT` = none; negative throws "websocket")
+ * @field headers {map of string to string} extra headers for the handshake request, such as an API
+ *   key
+ * @field protocols {list of string} the subprotocols to offer, in order of preference
+ *   (`Sec-WebSocket-Protocol`)
  * @field tlsOptions {net.TLSOptions} the TLS configuration for `wss://` (`caCert` for a private CA
  *   or a self-signed server, `skipVerify`, `minVersion`, `keyExchange`, ...)
  */

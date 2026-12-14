@@ -3,8 +3,12 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 /**
- * Schedule background jobs and drain them from a worker, both sides in one file, with the resque module.
- * Needs a Redis server on 127.0.0.1:6379 and the default jennifer binary (resque runs on the redis module, which uses net). The jobs it enqueues are Resque wire-compatible, so a Ruby-resque worker could process them instead. With no server running it prints the connection error rather than failing.
+ * Schedule background jobs and drain them from a worker, both sides in one file, with the resque
+ * module.
+ * Needs a Redis server on 127.0.0.1:6379 and the default jennifer binary (resque runs on the redis
+ * module, which uses net). The jobs it enqueues are Resque wire-compatible, so a Ruby-resque worker
+ * could process them instead. With no server running it prints the connection error rather than
+ * failing.
  * @module resque_demo
  */
 use io;

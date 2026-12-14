@@ -4,7 +4,9 @@
 
 /**
  * Cache values in memcached with the memcache module.
- * Needs a memcached server on 127.0.0.1:11211 and the default `jennifer` binary (the module uses `net`). With no server running it prints the connection error rather than failing. Not a golden test (it needs a live server); it demonstrates the surface.
+ * Needs a memcached server on 127.0.0.1:11211 and the default `jennifer` binary (the module uses
+ * `net`). With no server running it prints the connection error rather than failing. Not a golden
+ * test (it needs a live server); it demonstrates the surface.
  * @module memcache_demo
  */
 use io;

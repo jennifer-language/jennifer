@@ -1005,7 +1005,8 @@ func pctDecodeBytes(s as string) {
     def i as int init 0;
     while ($i < $n) {
         def c as string init $cs[$i];
-        if ($c == "%" and $i + 2 < $n and hexDigit($cs[$i + 1]) >= 0 and hexDigit($cs[$i + 2]) >= 0) {
+        if ($c == "%" and $i + 2 < $n and hexDigit($cs[$i + 1]) >= 0 and
+            hexDigit($cs[$i + 2]) >= 0) {
             $out[] = hexDigit($cs[$i + 1]) * 16 + hexDigit($cs[$i + 2]);
             $i = $i + 3;
         } else {
@@ -1138,7 +1139,8 @@ func hexByte(code as int) {
 # characters (ALPHA / DIGIT and a few marks) pass through, every other byte
 # becomes `%XX`.
 func pctEncode(s as string) {
-    def safe as string init "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789!#$&+-.^_`|~";
+    def safe as string init "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz" +
+        "0123456789!#$&+-.^_`|~";
     def b as bytes init encoding.encode("utf-8", $s);
     def out as list of string init [];
     def i as int init 0;

@@ -21,8 +21,8 @@
  * (add a matching `VTIMEZONE` for a strict consumer). A `DTEND` / `RDATE` /
  * `EXDATE` in another zone or in UTC is converted into the event's zone through
  * `time`'s IANA zones, and `instantOf` turns a stored wall clock (an occurrence)
- * into its instant; a `TZID` that is no IANA name is kept, but not converted. Text values are RFC 5545-escaped
- * and content lines folded at 75 octets, so `parse(encode(cal))` round-trips;
+ * into its instant; a `TZID` that is no IANA name is kept, but not converted. Text values are RFC
+ * 5545-escaped and content lines folded at 75 octets, so `parse(encode(cal))` round-trips;
  * `parse` throws an `IcalError` for malformed input.
  * @module ical
  * @example

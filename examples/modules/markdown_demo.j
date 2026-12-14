@@ -86,14 +86,17 @@ io.printf("\n=== PDF (markdown.toPdf) ===\nwrote %d bytes to %s\n", len($pdfByte
 # hands them to renderPdfDoc keyed by the image URL exactly as written in the
 # source. A lone-image paragraph is drawn; an image inline in a sentence keeps its
 # [alt] text.
-def pngB64 as string init 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYGBQYBDBRCwMGiIMDFgQPSQAwgMFakXvt1IAAAAASUVORK5CYII=';
-def imgDoc as string init "# Report\n\nProse before the figure.\n\n![a small green rectangle](figure.png)\n\nProse after.\n";
+def pngB64 as string init 'iVBORw0KGgoAAAANSUhEUgAAAAgAAAAGCAIAAABxZ0isAAAAGklEQVR42mNkYGBQYBDBRC' +
+    'wMGiIMDFgQPSQAwgMFakXvt1IAAAAASUVORK5CYII=';
+def imgDoc as string init "# Report\n\nProse before the figure.\n\n" +
+    "![a small green rectangle](figure.png)\n\nProse after.\n";
 def opts as doctree.PdfOptions init doctree.pdfDefaults();
 $opts.images["figure.png"] = pdf.loadImage("Figure", encoding.fromText("base64", $pngB64));
 def withPic as bytes init markdown.toPdfWith($imgDoc, $opts);
 def picPath as string init path.join(os.tempDir(), "markdown_image_demo.pdf");
 fs.writeBytes($picPath, $withPic);
 io.printf(
-    "\n=== PDF with an embedded image (markdown.toPdfWith + PdfOptions.images) ===\nwrote %d bytes to %s\n",
+    "\n=== PDF with an embedded image (markdown.toPdfWith + PdfOptions.images) ===\n" +
+        "wrote %d bytes to %s\n",
     len($withPic),
     $picPath);

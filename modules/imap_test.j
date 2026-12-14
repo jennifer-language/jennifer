@@ -186,9 +186,12 @@ func testSearchInjectionBlocked() {
 }
 
 func testBodyStructureAttachmentHeuristic() {
-    def withAtt as string init "* 1 FETCH (BODYSTRUCTURE ((\"text\" \"plain\" ...)(\"application\" \"pdf\" (\"name\" \"a.pdf\") NIL NIL \"base64\" 1234)(\"attachment\" (\"filename\" \"a.pdf\")) ...))";
+    def withAtt as string init "* 1 FETCH (BODYSTRUCTURE ((\"text\" \"plain\" " +
+        "...)(\"application\" \"pdf\" (\"name\" \"a.pdf\") NIL NIL \"base64\" " +
+        "1234)(\"attachment\" (\"filename\" \"a.pdf\")) ...))";
     testing.assertTrue(bodyStructureShowsAttachment($withAtt));
-    def plain as string init "* 1 FETCH (BODYSTRUCTURE (\"text\" \"plain\" (\"charset\" \"utf-8\") NIL NIL \"7bit\" 42 3))";
+    def plain as string init "* 1 FETCH (BODYSTRUCTURE (\"text\" \"plain\" " +
+        "(\"charset\" \"utf-8\") NIL NIL \"7bit\" 42 3))";
     testing.assertFalse(bodyStructureShowsAttachment($plain));
     # Case-insensitive (some servers upper-case the disposition).
     testing.assertTrue(bodyStructureShowsAttachment("(\"ATTACHMENT\" NIL)"));
@@ -235,10 +238,12 @@ func testRefinePredicates() {
 }
 
 func testParseInternalDate() {
-    def id as time.Time init parseInternalDate("* 1 FETCH (INTERNALDATE \"15-Jan-2026 14:30:00 +0100\")");
+    def id as time.Time init parseInternalDate("* 1 FETCH (INTERNALDATE \"15-Jan-2026 " +
+        "14:30:00 +0100\")");
     testing.assertEqual(time.format($id, "%Y-%m-%dT%H:%M:%S%z"), "2026-01-15T14:30:00+0100");
     # A single-digit day is space-padded on the wire; it still parses.
-    def sp as time.Time init parseInternalDate("* 2 FETCH (INTERNALDATE \" 5-Jan-2026 09:00:00 +0000\")");
+    def sp as time.Time init parseInternalDate("* 2 FETCH (INTERNALDATE \" 5-Jan-2026 " +
+        "09:00:00 +0000\")");
     testing.assertEqual(time.format($sp, "%Y-%m-%dT%H:%M:%S%z"), "2026-01-05T09:00:00+0000");
 }
 func missingInternalDate() {
@@ -281,7 +286,9 @@ func testParseListLine() {
 }
 
 func testParseList() {
-    def resp as string init "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n* LIST (\\HasChildren) \"/\" \"Archive\"\r\n* LIST (\\HasNoChildren) \"/\" \"Archive/2024\"\r\nJEN OK LIST completed\r\n";
+    def resp as string init "* LIST (\\HasNoChildren) \"/\" \"INBOX\"\r\n" +
+        "* LIST (\\HasChildren) \"/\" \"Archive\"\r\n* LIST " +
+        "(\\HasNoChildren) \"/\" \"Archive/2024\"\r\nJEN OK LIST completed\r\n";
     def boxes as list of Folder init parseList(encoding.encode("utf-8", $resp));
     testing.assertEqual(len($boxes), 3);
     testing.assertEqual($boxes[0].name, "INBOX");
@@ -289,14 +296,16 @@ func testParseList() {
 }
 
 func testParseStatus() {
-    def s as Status init parseStatus("* STATUS \"INBOX\" (MESSAGES 231 RECENT 0 UNSEEN 5 UIDNEXT 4321 UIDVALIDITY 1)\r\nJEN OK STATUS completed\r\n");
+    def s as Status init parseStatus("* STATUS \"INBOX\" (MESSAGES 231 RECENT 0 UNSEEN 5 UIDNEXT " +
+        "4321 UIDVALIDITY 1)\r\nJEN OK STATUS completed\r\n");
     testing.assertEqual($s.messages, 231);
     testing.assertEqual($s.unseen, 5);
     testing.assertEqual($s.recent, 0);
     testing.assertEqual($s.uidnext, 4321);
     testing.assertEqual($s.uidvalidity, 1);
     # Items may arrive in any order; only requested keys set, the rest stay 0.
-    def partial as Status init parseStatus("* STATUS \"Sent\" (UNSEEN 2 MESSAGES 40)\r\nJEN OK done\r\n");
+    def partial as Status init parseStatus("* STATUS \"Sent\" (UNSEEN 2 MESSAGES 40)\r\n" +
+        "JEN OK done\r\n");
     testing.assertEqual($partial.messages, 40);
     testing.assertEqual($partial.unseen, 2);
     testing.assertEqual($partial.uidnext, 0);
@@ -366,7 +375,8 @@ func testIsContinuation() {
 # hasCapability detects a whole-token capability, case-insensitively, in a
 # CAPABILITY response (the gate supportsIdle uses).
 func testHasCapability() {
-    def resp as string init "* CAPABILITY IMAP4rev1 IDLE STARTTLS AUTH=PLAIN\r\nJEN OK CAPABILITY completed\r\n";
+    def resp as string init "* CAPABILITY IMAP4rev1 IDLE STARTTLS AUTH=PLAIN\r\n" +
+        "JEN OK CAPABILITY completed\r\n";
     testing.assertTrue(hasCapability($resp, "IDLE"));
     testing.assertTrue(hasCapability($resp, "idle")); # case-insensitive
     testing.assertTrue(hasCapability($resp, "STARTTLS"));

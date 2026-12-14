@@ -282,7 +282,8 @@ func paramValue(nameSection as string, param as string) {
                 $i = $i + 1;
             }
             $val = strings.join($cs[$vs..$i], "");
-            if (len($val) >= 2 and strings.startsWith($val, "\"") and strings.endsWith($val, "\"")) {
+            if (len($val) >= 2 and strings.startsWith($val, "\"") and
+                strings.endsWith($val, "\"")) {
                 $val = $val[1..len($val) - 1];
             }
         }

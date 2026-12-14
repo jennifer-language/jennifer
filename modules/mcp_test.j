@@ -89,7 +89,8 @@ func testSchemaProperty() {
     def sch as json.Value init property(schema(), "text", "string", "text to echo", true);
     testing.assertEqual(
         json.encode($sch),
-        '{"type":"object","properties":{"text":{"type":"string","description":"text to echo"}},"required":["text"]}');
+        '{"type":"object","properties":{"text":{"type":"string","description":"text to echo"}},' +
+            '"required":["text"]}');
 }
 
 func testSchemaPropertyOptional() {
@@ -104,7 +105,8 @@ func testSchemaPropertyOptional() {
 func testInitialize() {
     testing.assertEqual(
         handle(buildServer(), '{"jsonrpc":"2.0","method":"initialize","params":{},"id":1}'),
-        '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{},"resources":{},"prompts":{}},"serverInfo":{"name":"demo","version":"1.0.0"}},"id":1}');
+        '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{},' +
+            '"resources":{},"prompts":{}},"serverInfo":{"name":"demo","version":"1.0.0"}},"id":1}');
 }
 
 func testPing() {
@@ -118,7 +120,12 @@ func testPing() {
 func testToolsList() {
     testing.assertEqual(
         handle(buildServer(), '{"jsonrpc":"2.0","method":"tools/list","id":3}'),
-        '{"jsonrpc":"2.0","result":{"tools":[{"name":"echo","description":"echo text","inputSchema":{"type":"object","properties":{"text":{"type":"string","description":"text to echo"}},"required":["text"]}},{"name":"add","description":"add two ints","inputSchema":{"type":"object","properties":{},"required":[]}},{"name":"boom","description":"always throws","inputSchema":{"type":"object","properties":{},"required":[]}}]},"id":3}');
+        '{"jsonrpc":"2.0","result":{"tools":[{"name":"echo","description":"echo text",' +
+            '"inputSchema":{"type":"object","properties":{"text":{"type":"string",' +
+            '"description":"text to echo"}},"required":["text"]}},{"name":"add",' +
+            '"description":"add two ints","inputSchema":{"type":"object","properties":{},' +
+            '"required":[]}},{"name":"boom","description":"always throws",' +
+            '"inputSchema":{"type":"object","properties":{},"required":[]}}]},"id":3}');
 }
 
 func testToolsCallString() {
@@ -126,8 +133,10 @@ func testToolsCallString() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"echo","arguments":{"text":"hi"}},"id":4}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"hi"}],"isError":false},"id":4}');
+            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"echo",' +
+                '"arguments":{"text":"hi"}},"id":4}'),
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"hi"}],' +
+            '"isError":false},"id":4}');
 }
 
 func testToolsCallJsonValue() {
@@ -135,8 +144,10 @@ func testToolsCallJsonValue() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}},"id":5}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"{\"sum\":5}"}],"isError":false},"id":5}');
+            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"add","arguments":{"a":2,' +
+                '"b":3}},"id":5}'),
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"{\"sum\":5}"}],' +
+            '"isError":false},"id":5}');
 }
 
 func testToolsCallUnknownIsToolError() {
@@ -144,8 +155,10 @@ func testToolsCallUnknownIsToolError() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"nope","arguments":{}},"id":6}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Unknown tool: nope"}],"isError":true},"id":6}');
+            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"nope",' +
+                '"arguments":{}},"id":6}'),
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Unknown tool: nope"}],' +
+            '"isError":true},"id":6}');
 }
 
 func testToolsCallThrowIsToolError() {
@@ -154,8 +167,10 @@ func testToolsCallThrowIsToolError() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"boom","arguments":{}},"id":7}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Tool execution failed"}],"isError":true},"id":7}');
+            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"boom",' +
+                '"arguments":{}},"id":7}'),
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Tool execution failed"}],' +
+            '"isError":true},"id":7}');
 }
 
 func testUnregisteredToolNotDispatchable() {
@@ -165,8 +180,10 @@ func testUnregisteredToolNotDispatchable() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"echoTool","arguments":{"text":"hi"}},"id":8}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Unknown tool: echoTool"}],"isError":true},"id":8}');
+            '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"echoTool",' +
+                '"arguments":{"text":"hi"}},"id":8}'),
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Unknown tool: echoTool"}],' +
+            '"isError":true},"id":8}');
 }
 
 # --- resources ----------------------------------------------------------------
@@ -174,15 +191,18 @@ func testUnregisteredToolNotDispatchable() {
 func testResourcesList() {
     testing.assertEqual(
         handle(buildServer(), '{"jsonrpc":"2.0","method":"resources/list","id":9}'),
-        '{"jsonrpc":"2.0","result":{"resources":[{"uri":"file:///readme","name":"readme","description":"the readme","mimeType":"text/plain"}]},"id":9}');
+        '{"jsonrpc":"2.0","result":{"resources":[{"uri":"file:///readme","name":"readme",' +
+            '"description":"the readme","mimeType":"text/plain"}]},"id":9}');
 }
 
 func testResourcesRead() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"resources/read","params":{"uri":"file:///readme"},"id":10}'),
-        '{"jsonrpc":"2.0","result":{"contents":[{"uri":"file:///readme","mimeType":"text/plain","text":"hello from file:///readme"}]},"id":10}');
+            '{"jsonrpc":"2.0","method":"resources/read",' +
+                '"params":{"uri":"file:///readme"},"id":10}'),
+        '{"jsonrpc":"2.0","result":{"contents":[{"uri":"file:///readme","mimeType":"text/plain",' +
+            '"text":"hello from file:///readme"}]},"id":10}');
 }
 
 func testResourcesReadUnknown() {
@@ -200,7 +220,9 @@ func testPromptsList() {
     # to collect before prompts/get
     testing.assertEqual(
         handle(buildServer(), '{"jsonrpc":"2.0","method":"prompts/list","id":12}'),
-        '{"jsonrpc":"2.0","result":{"prompts":[{"name":"greet","description":"a greeting","arguments":[{"name":"who","description":"who to greet","required":true}]}]},"id":12}');
+        '{"jsonrpc":"2.0","result":{"prompts":[{"name":"greet","description":"a greeting",' +
+            '"arguments":[{"name":"who","description":"who to greet",' +
+            '"required":true}]}]},"id":12}');
 }
 
 func testPromptArgBuilder() {
@@ -222,15 +244,18 @@ func testPromptsGet() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"prompts/get","params":{"name":"greet","arguments":{"who":"ada"}},"id":13}'),
-        '{"jsonrpc":"2.0","result":{"description":"a greeting","messages":[{"role":"user","content":{"type":"text","text":"hi ada"}}]},"id":13}');
+            '{"jsonrpc":"2.0","method":"prompts/get","params":{"name":"greet",' +
+                '"arguments":{"who":"ada"}},"id":13}'),
+        '{"jsonrpc":"2.0","result":{"description":"a greeting","messages":[{"role":"user",' +
+            '"content":{"type":"text","text":"hi ada"}}]},"id":13}');
 }
 
 func testPromptsGetUnknown() {
     testing.assertEqual(
         handle(
             buildServer(),
-            '{"jsonrpc":"2.0","method":"prompts/get","params":{"name":"nope","arguments":{}},"id":14}'),
+            '{"jsonrpc":"2.0","method":"prompts/get","params":{"name":"nope",' +
+                '"arguments":{}},"id":14}'),
         '{"jsonrpc":"2.0","error":{"code":-32602,"message":"Prompt not found"},"id":14}');
 }
 
@@ -271,7 +296,8 @@ func testToolsCallNonStringNameNoCrash() {
         handle(
             buildServer(),
             '{"jsonrpc":"2.0","method":"tools/call","params":{"name":123},"id":20}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Unknown tool: "}],"isError":true},"id":20}');
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"Unknown tool: "}],' +
+            '"isError":true},"id":20}');
 }
 
 func testResourcesReadNonStringUriNoCrash() {
@@ -330,12 +356,14 @@ func testStdioNotificationFormat() {
 func testStdioReplyFindsMatchingId() {
     # stdout carries the initialize reply (id 1) and the op reply (id 2); the op's
     # result is returned, correlated by id regardless of line order
-    def out as string init "\{\"jsonrpc\":\"2.0\",\"result\":\{\"a\":1\},\"id\":1\}\n\{\"jsonrpc\":\"2.0\",\"result\":\{\"ok\":true\},\"id\":2\}\n";
+    def out as string init "\{\"jsonrpc\":\"2.0\",\"result\":\{\"a\":1\},\"id\":1\}\n" +
+        "\{\"jsonrpc\":\"2.0\",\"result\":\{\"ok\":true\},\"id\":2\}\n";
     testing.assertTrue(json.asBool(stdioReply($out, 2), "/ok"));
 }
 
 func testStdioReplyErrorThrows() {
-    def out as string init "\{\"jsonrpc\":\"2.0\",\"error\":\{\"code\":-32601,\"message\":\"nope\"\},\"id\":2\}\n";
+    def out as string init "\{\"jsonrpc\":\"2.0\",\"error\":\{\"code\":-32601,\"message\":\"" +
+        "nope\"\},\"id\":2\}\n";
     def threw as bool init false;
     try {
         stdioReply($out, 2);
@@ -351,7 +379,8 @@ func testStdioReplyErrorThrows() {
 
 # An error reply's data member reaches the McpError.
 func testStdioReplyErrorCarriesData() {
-    def out as string init '{"jsonrpc":"2.0","error":{"code":-32602,"message":"bad","data":{"arg":"x"}},"id":2}' +
+    def out as string init '{"jsonrpc":"2.0","error":{"code":-32602,"message":"bad",' +
+        '"data":{"arg":"x"}},"id":2}' +
         "\n";
     try {
         stdioReply($out, 2);
@@ -408,7 +437,8 @@ func testStdioReplyRefusesNonMessages() {
         testing.assertEqual(stdioReason($junk + "\n" + $reply + "\n"), "protocol");
     }
     # a server's own request or notification is a message, passed over
-    def note as string init '{"jsonrpc":"2.0","method":"notifications/message","params":{"level":"info","data":"hi"}}';
+    def note as string init '{"jsonrpc":"2.0","method":"notifications/message",' +
+        '"params":{"level":"info","data":"hi"}}';
     testing.assertEqual(json.asInt(stdioReply($note + "\n" + $reply + "\n", 2), "/v"), 9);
 }
 
@@ -533,7 +563,8 @@ func testStdioServerRoundTrip() {
                 'cat >/dev/null',
                 'echo starting >&2',
                 shEcho(
-                    '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}'),
+                    '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},' +
+                        '"serverInfo":{"name":"s","version":"1"}},"id":1}'),
                 "printf %s " + shQuote('{"jsonrpc":"2.0","result":{"tools":[{"name":"t"}]},"id":2}')
             ],
             "\n"));
@@ -547,7 +578,8 @@ func testStdioServerRoundTrip() {
 # --- the server refuses requests that are not JSON-RPC 2.0 ---------------------
 
 func testHandleRefusesInvalidRequests() {
-    def invalid as string init '{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid Request"},"id":';
+    def invalid as string init '{"jsonrpc":"2.0","error":{"code":-32600,"message":"Invalid ' +
+        'Request"},"id":';
     testing.assertEqual(handle(buildServer(), '{"method":"ping","id":1}'), $invalid + '1}');
     testing.assertEqual(
         handle(buildServer(), '{"jsonrpc":"1.0","method":"ping","id":1}'),
@@ -562,7 +594,8 @@ func testHandleRefusesInvalidRequests() {
         handle(buildServer(), '{"jsonrpc":"2.0","method":"ping","id":null}'),
         $invalid + 'null}');
     testing.assertEqual(handle(buildServer(), '[1]'), $invalid + 'null}');
-    def badParams as string init '{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid params"},"id":';
+    def badParams as string init '{"jsonrpc":"2.0","error":{"code":-32602,"message":"Invalid ' +
+        'params"},"id":';
     testing.assertEqual(
         handle(buildServer(), '{"jsonrpc":"2.0","method":"tools/call","params":[1],"id":3}'),
         $badParams + '3}');
@@ -634,7 +667,8 @@ func testHttpHeadersAndEventStream() {
             $l,
             200,
             "application/json",
-            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}');
+            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},' +
+                '"serverInfo":{"name":"s","version":"1"}},"id":1}');
     };
     def n as task of string init spawn {
         task.wait($t);
@@ -691,7 +725,8 @@ func testWithHeaderBeforeInitialize() {
             $l,
             200,
             "application/json",
-            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},"serverInfo":{"name":"s","version":"1"}},"id":1}');
+            '{"jsonrpc":"2.0","result":{"protocolVersion":"2025-06-18","capabilities":{},' +
+                '"serverInfo":{"name":"s","version":"1"}},"id":1}');
     };
     def n as task of string init spawn {
         task.wait($t);
@@ -782,7 +817,8 @@ func callReply(tool as string, args as string) {
     $sch = json.set(
         $sch,
         "/properties/box",
-        json.decode('{"type":"object","properties":{"w":{"type":"number"}},"required":["w"],"additionalProperties":false}'));
+        json.decode('{"type":"object","properties":{"w":{"type":"number"}},"required":["w"],' +
+            '"additionalProperties":false}'));
     def s as Server init addTool(server("t", "1"), "typed", "typed", $sch, echoTool);
     return handle(
         $s,
@@ -822,7 +858,8 @@ func testToolsCallValidatesArguments() {
     # and a property the schema does not name is allowed at the top level
     testing.assertEqual(
         callReply("typed", '{"text":"ok","n":2.0,"tags":["a"],"opt":null,"box":{"w":1.5},"x":1}'),
-        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"ok"}],"isError":false},"id":41}');
+        '{"jsonrpc":"2.0","result":{"content":[{"type":"text","text":"ok"}],' +
+            '"isError":false},"id":41}');
     # an unknown tool stays a tool error
     testing.assertContains(callReply("nope", '{}'), '"isError":true');
 }

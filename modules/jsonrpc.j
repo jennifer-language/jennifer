@@ -51,11 +51,18 @@ import "./http.j" as http;
  * A failed call or notification. Every error of kind `"jsonrpc"` is one, so its
  * fields are safe to read once the kind matches.
  * @field kind {string} always `"jsonrpc"`
- * @field message {string} `jsonrpc error <code>: <message>` for an error reply, else what went wrong
- * @field reason {string} `"rpc"` (the server answered with an error object), `"transport"` (a malformed HTTP answer), `"protocol"` (an answer that is not a JSON-RPC 2.0 response object: not JSON, a `jsonrpc` other than `"2.0"`, neither or both of result and error, a malformed error object, or another id), `"http"` (a notification answered with a non-2xx status) or `"insecure"` (an `Authorization` header refused over plain `http://`; nothing was sent)
+ * @field message {string} `jsonrpc error <code>: <message>` for an error reply, else what went
+ *   wrong
+ * @field reason {string} `"rpc"` (the server answered with an error object), `"transport"` (a
+ *   malformed HTTP answer), `"protocol"` (an answer that is not a JSON-RPC 2.0 response object: not
+ *   JSON, a `jsonrpc` other than `"2.0"`, neither or both of result and error, a malformed error
+ *   object, or another id), `"http"` (a notification answered with a non-2xx status) or
+ *   `"insecure"` (an `Authorization` header refused over plain `http://`; nothing was sent)
  * @field status {int} the HTTP status of the answer; 0 for `"transport"` and `"insecure"`
- * @field code {int} the error object's `code` (such as -32601, method not found); 0 unless `reason` is `"rpc"` or the object had none
- * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or `reason` is not `"rpc"`
+ * @field code {int} the error object's `code` (such as -32601, method not found); 0 unless `reason`
+ *   is `"rpc"` or the object had none
+ * @field data {json.Value} the error object's `data` member; JSON `null` when it has none or
+ *   `reason` is not `"rpc"`
  * @example
  * try {
  *     jsonrpc.call($c, "add", $args);
@@ -117,7 +124,8 @@ def const NULL_VALUE as json.Value init json.decode("null");
  * `client`, add headers with `withHeader`.
  * @field endpoint {string} the JSON-RPC endpoint URL (`http://` or `https://`)
  * @field headers {map of string to string} extra request headers (auth, ...)
- * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a non-loopback host (default false)
+ * @field allowInsecureHttp {bool} allow an `Authorization` header over plain `http://` to a
+ *   non-loopback host (default false)
  */
 export def struct Client {
     endpoint as string,
@@ -345,7 +353,8 @@ func parseResult(body as string, status as int, expectId as int) {
     if (json.typeOf($reply, "") != "map") {
         throw rpcError("protocol", "jsonrpc: reply is not a JSON object", $status);
     }
-    if (json.typeOf($reply, "/jsonrpc") != "string" or json.asString($reply, "/jsonrpc") != VERSION) {
+    if (json.typeOf($reply, "/jsonrpc") != "string" or
+        json.asString($reply, "/jsonrpc") != VERSION) {
         throw rpcError("protocol", "jsonrpc: reply is not JSON-RPC 2.0", $status);
     }
     def hasResult as bool init json.has($reply, "/result");
@@ -382,8 +391,8 @@ func parseResult(body as string, status as int, expectId as int) {
  * @param status {int} the HTTP status it came with (0 for none), carried into an error
  * @param id {int} the id of the request it answers
  * @return {json.Value} the `result` member
- * @throws {RpcError} kind "jsonrpc": reason "rpc" for an error object, "protocol" for a body that is not a JSON-RPC 2.0 response to `id`
- *   (kind "limit" for one past `json`'s decoding caps)
+ * @throws {RpcError} kind "jsonrpc": reason "rpc" for an error object, "protocol" for a body that
+ *   is not a JSON-RPC 2.0 response to `id` (kind "limit" for one past `json`'s decoding caps)
  */
 export func parseReply(body as string, status as int, id as int) as json.Value {
     return parseResult($body, $status, $id);
@@ -438,7 +447,8 @@ func handleOne(req as json.Value) {
     def hasId as bool init json.has($req, "/id");
     # An id is a string, a number or null (section 4); any other cannot be
     # echoed, so the request is invalid and answered with a null id.
-    if ($hasId and not lists.contains(["string", "int", "float", "null"], json.typeOf($req, "/id"))) {
+    if ($hasId and
+        not lists.contains(["string", "int", "float", "null"], json.typeOf($req, "/id"))) {
         return encodeError(NULL_VALUE, INVALID_REQUEST, "Invalid Request");
     }
     # The version must be exactly "2.0", the method a string, and params, when

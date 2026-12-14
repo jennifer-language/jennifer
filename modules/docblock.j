@@ -339,7 +339,8 @@ export func parse(source as string) as FileDoc {
                 '^(export\s+)?def\s+struct\s+([A-Za-z][A-Za-z0-9]*)\s*\{((?:[^}#]|#[^\n]*)*)\}',
                 $tail);
             def cm as regex.Match init regex.find(
-                "^(export\\s+)?def\\s+const\\s+([A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)*)\\s+as\\s+([A-Za-z][A-Za-z. ]*?)\\s+init",
+                "^(export\\s+)?def\\s+const\\s+([A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)*)\\s+as\\s+([A-" +
+                    "Za-z][A-Za-z. ]*?)\\s+init",
                 $tail);
             # An enum's variants (which may carry `{ ... }` payloads) are not
             # tag-documented, so we only match the name - no field cross-check.
@@ -381,7 +382,8 @@ export func parse(source as string) as FileDoc {
                         severity: "warning",
                         line: $line,
                         message: "enum " + $em.groups[1] +
-                            " has @param/@field/@return tags (enums document variants in prose; is a struct's doc mis-attached?)"
+                            " has @param/@field/@return tags (enums document variants in prose; " +
+                            "is a struct's doc mis-attached?)"
                     };
                 }
             } elseif (not ($cm.start == -1)) {

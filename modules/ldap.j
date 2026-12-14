@@ -228,8 +228,10 @@ def struct PagedState {
  * A failed LDAP operation. Every error of kind `"ldap"` is one, so its fields
  * are safe to read once the kind matches.
  * @field kind {string} always `"ldap"`
- * @field message {string} `ldap: ` and what failed, with the result code and diagnostic when the server sent them
- * @field code {int} the server's LDAP result code (such as 32, noSuchObject, or 50, insufficientAccessRights); 0 when the failure is not a server result
+ * @field message {string} `ldap: ` and what failed, with the result code and diagnostic when the
+ *   server sent them
+ * @field code {int} the server's LDAP result code (such as 32, noSuchObject, or 50,
+ *   insufficientAccessRights); 0 when the failure is not a server result
  * @field matchedDn {string} the matched DN of the server's result, "" when none
  * @field diagnostic {string} the server's diagnostic message, "" when none
  * @example

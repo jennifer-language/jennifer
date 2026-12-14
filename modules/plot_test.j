@@ -185,7 +185,8 @@ func testDateAxisLabels() {
     # 2024-06-15 12:00 UTC .. one day later
     def ax as Axis init dateAxis(1718452800.0, 1718539200.0, 6, "");
     testing.assertTrue(len($ax.ticks) >= 2);
-    testing.assertTrue(strings.contains($ax.labels[0], ":") or strings.contains($ax.labels[0], "-"));
+    testing.assertTrue(
+        strings.contains($ax.labels[0], ":") or strings.contains($ax.labels[0], "-"));
 }
 
 func testXDateChartUsesDateLabels() {

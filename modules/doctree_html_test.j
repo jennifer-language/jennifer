@@ -103,13 +103,15 @@ func withAttrs(x as doctree.Node, attrs as map of string to string) as doctree.N
 
 func testStableMarkdown() {
     def docs as list of string init [
-        "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and [a](https://x.dev \"t\").\n",
+        "# Title \{#top\}\n\nSome *emphasis*, **strong**, `code`, ~~gone~~ and " +
+            "[a](https://x.dev \"t\").\n",
         "- one\n- two\n  - nested\n\n1. a\n2. b\n\n- [x] done\n- [ ] open\n",
         "> quote\n> more\n\n```go\nfunc main() \{\}\n```\n\n---\n",
         "| a | b |\n|:--|--:|\n| 1 | 2 |\n\nText with a footnote[^1].\n\n[^1]: The note.\n",
         "One  \nline two\\\nthree ![alt](img.png \"t\") <span>x</span> &amp; *a **b** c*\n",
         "Term\n: Definition\n\n> [!NOTE]\n> An alert.\n\n> [!WARNING] Careful\n> Text.\n",
-        "3. three\n4. four\n\n## Sub \{.cls data-x=\"1\"\}\n\n[link](javascript:alert(1)) ![i](data:x)\n",
+        "3. three\n4. four\n\n## Sub \{.cls data-x=\"1\"\}\n\n" +
+            "[link](javascript:alert(1)) ![i](data:x)\n",
         "- a\n\n  para\n\n- b\n\n```\nplain\n\n  indented\n```\n"
     ];
     for (def src in $docs) {
@@ -129,7 +131,8 @@ func testStableRst() {
         "| line one\n| line two\n\n.. code:: python\n\n   x = 1\n\n----\n\nEnd.\n",
         "=====  =====\nA      B\n=====  =====\n1      2\n=====  =====\n",
         ".. contents:: Index\n\nOne\n===\n\nTwo\n---\n\nThree\n=====\n",
-        ".. topic:: About\n\n   Topic text.\n\n.. rubric:: A rubric\n\nH\\ :sub:`2`\\ O and x\\ :sup:`2`.\n",
+        ".. topic:: About\n\n   Topic text.\n\n.. rubric:: A rubric\n\n" +
+            "H\\ :sub:`2`\\ O and x\\ :sup:`2`.\n",
         ".. math::\n\n   e^\{i\\pi\} + 1 = 0\n\nInline :math:`a^2`.\n",
         "+---+---+\n| a | b |\n+===+===+\n| c     |\n+---+---+\n| d | e |\n+---+---+\n",
         ".. admonition:: Custom title\n\n   Body.\n\n.. warning:: Mind.\n",
@@ -146,7 +149,8 @@ func testStableMyst() {
         "```\{note\}\nAn admonition.\n```\n\n```\{code-block\} python\nx = 1\n```\n",
         "(target)=\n## Section\n\nSee \{ref\}`target` and \{math\}`x^2`.\n",
         "- one\n- two\n\n| a | b |\n|---|---|\n| 1 | 2 |\n",
-        "```\{math\}\nx + y\n```\n\n```\{figure\} img.png\n:alt: A picture\n\nThe caption.\n\nThe legend.\n```\n"
+        "```\{math\}\nx + y\n```\n\n```\{figure\} img.png\n:alt: A picture\n\nThe caption.\n\n" +
+            "The legend.\n```\n"
     ];
     for (def src in $docs) {
         stable(myst.parse($src));
@@ -363,7 +367,8 @@ func testEscapedHtmlBlockReadsAsParagraph() {
 # --- the element mapping ---
 
 func testHeadingsAndParagraphs() {
-    def doc as doctree.Node init read("<h1 id=\"a\" class=\"b\" lang=\"en\" style=\"x\" onclick=\"y\">One</h1><h6>Six</h6><p>Text</p>");
+    def doc as doctree.Node init read("<h1 id=\"a\" class=\"b\" lang=\"en\" style=\"x\" " +
+        "onclick=\"y\">One</h1><h6>Six</h6><p>Text</p>");
     testing.assertEqual(kinds($doc), ["heading", "heading", "paragraph"]);
     testing.assertEqual($doc.children[0].level, 1);
     testing.assertEqual($doc.children[1].level, 6);
@@ -371,7 +376,8 @@ func testHeadingsAndParagraphs() {
 }
 
 func testInlineElements() {
-    def p as doctree.Node init first("<p><em>a</em><i>b</i><strong>c</strong><b>d</b><s>e</s><del>f</del>" +
+    def p as doctree.Node init first("<p><em>a</em><i>b</i><strong>c</strong><b>d</b><s>e</s>" +
+        "<del>f</del>" +
         "<mark>g</mark><sub>h</sub><sup>i</sup><u>j</u><code>k</code><cite>l</cite>" +
         "<abbr title=\"t\">m</abbr><br></p>");
     def got as list of string init [];
@@ -419,7 +425,8 @@ func testLinksAndImagesPassSafeUrl() {
 func testNonContentLeftOut() {
     def doc as doctree.Node init read("<head><title>T</title><style>p\{\}</style></head>" +
         "<script>alert(1)</script><p>a<script>x</script>b</p><template><p>t</p></template>" +
-        "<iframe src=\"x\">f</iframe><object>o</object><form><input name=\"q\"><button>Go</button>" +
+        "<iframe src=\"x\">f</iframe><object>o</object><form><input name=\"q\"><button>" +
+        "Go</button>" +
         "<select><option>1</option></select><textarea>w</textarea><p>in form</p></form><!-- c -->");
     testing.assertEqual(kinds($doc), ["paragraph", "paragraph"]);
     testing.assertEqual(doctree.textOf($doc), "ab\nin form");
@@ -427,7 +434,8 @@ func testNonContentLeftOut() {
 }
 
 func testDivAndSpanKeepClass() {
-    def doc as doctree.Node init read("<div class=\"x-deck-box\" id=\"d\"><p>a <span class=\"k\">b</span></p></div>" +
+    def doc as doctree.Node init read("<div class=\"x-deck-box\" id=\"d\"><p>a <span class=\"k\">" +
+        "b</span></p></div>" +
         "<section><p>s</p></section>");
     testing.assertEqual(kinds($doc), ["container", "container"]);
     testing.assertEqual($doc.children[0].attrs, {"class": "x-deck-box", "id": "d"});
@@ -437,25 +445,29 @@ func testDivAndSpanKeepClass() {
 }
 
 func testUnknownElementUnwrapped() {
-    def doc as doctree.Node init read("<p>a <blink>b</blink> <kbd>c</kbd></p><marquee><p>d</p></marquee>");
+    def doc as doctree.Node init read("<p>a <blink>b</blink> <kbd>c</kbd></p><marquee><p>d</p>" +
+        "</marquee>");
     testing.assertEqual(kinds($doc), ["paragraph", "paragraph"]);
     testing.assertEqual(doctree.textOf($doc), "a b c\nd");
 }
 
 func testBlockInInlineFlattened() {
-    def doc as doctree.Node init read("<h2>a<div>b</div></h2><p><a href=\"/x\"><div><p>c</p></div></a></p>");
+    def doc as doctree.Node init read("<h2>a<div>b</div></h2><p><a href=\"/x\"><div><p>c</p>" +
+        "</div></a></p>");
     testing.assertEqual(doctree.textOf($doc), "ab\nc");
     testing.assertEqual($doc.children[1].children[0].kind, "link");
 }
 
 func testLooseInlineBecomesParagraph() {
-    def doc as doctree.Node init read("Loose <b>text</b>\n<p>p</p>\n  \n<blockquote>q<p>r</p></blockquote>");
+    def doc as doctree.Node init read("Loose <b>text</b>\n<p>p</p>\n  \n" +
+        "<blockquote>q<p>r</p></blockquote>");
     testing.assertEqual(kinds($doc), ["paragraph", "paragraph", "quote"]);
     testing.assertEqual(kinds($doc.children[2]), ["paragraph", "paragraph"]);
 }
 
 func testLists() {
-    def doc as doctree.Node init read("<ol start=\"07\" type=\"a\"><li>a</li><li>b<ul><li>c</li></ul></li></ol>" +
+    def doc as doctree.Node init read("<ol start=\"07\" type=\"a\"><li>a</li><li>b<ul><li>c</li>" +
+        "</ul></li></ol>" +
         "<ul><li class=\"task-list-item\"><input type=\"checkbox\" disabled checked> done</li>" +
         "<li><input type=\"checkbox\"> open</li></ul><ol start=\"1\" type=\"1\"><li>x</li></ol>");
     def ol as doctree.Node init $doc.children[0];
@@ -476,7 +488,8 @@ func testListStrayContentJoinsItem() {
 }
 
 func testDefinitionList() {
-    def dl as doctree.Node init first("<dl><dt>t</dt><dd>d</dd><div><dt>t2</dt><dd><p>d2</p></dd></div></dl>");
+    def dl as doctree.Node init first("<dl><dt>t</dt><dd>d</dd><div><dt>t2</dt><dd><p>d2</p></dd>" +
+        "</div></dl>");
     def got as list of string init [];
     for (def c in $dl.children) {
         $got[] = $c.kind;
@@ -485,7 +498,8 @@ func testDefinitionList() {
 }
 
 func testTableSections() {
-    def tbl as doctree.Node init first("<table><caption>Cap <b>b</b></caption><colgroup><col></colgroup>" +
+    def tbl as doctree.Node init first("<table><caption>Cap <b>b</b></caption><colgroup><col>" +
+        "</colgroup>" +
         "<tfoot><tr><td>f</td></tr></tfoot><tbody><tr><td align=\"center\">b</td></tr></tbody>" +
         "<thead><tr><th>h1</th></tr><tr><th>h2</th></tr></thead></table>");
     testing.assertEqual($tbl.title, "Cap b");
@@ -495,20 +509,23 @@ func testTableSections() {
 }
 
 func testTableHeaderFromThRows() {
-    def tbl as doctree.Node init first("<table><tr><th>a</th><th>b</th></tr><tr><th>r</th><td>1</td></tr></table>");
+    def tbl as doctree.Node init first("<table><tr><th>a</th><th>b</th></tr><tr><th>r</th><td>" +
+        "1</td></tr></table>");
     testing.assertEqual($tbl.attrs, {});
     def none as doctree.Node init first("<table><tr><td>a</td></tr></table>");
     testing.assertEqual($none.attrs, {"headerRows": "0"});
 }
 
 func testTableSpans() {
-    def tbl as doctree.Node init first("<table><tbody><tr><td colspan=\" 3 \" rowspan=\"0\">a</td></tr>" +
+    def tbl as doctree.Node init first("<table><tbody><tr><td colspan=\" 3 \" rowspan=\"0\">" +
+        "a</td></tr>" +
         "<tr><td>b</td></tr><tr><td>c</td></tr></tbody></table>");
     testing.assertEqual($tbl.children[0].children[0].attrs, {"colspan": "3", "rowspan": "3"});
 }
 
 func testPreAndCode() {
-    def doc as doctree.Node init read("<pre class=\"k\"><code class=\"hl language-py\">x = 1\n</code></pre>" +
+    def doc as doctree.Node init read("<pre class=\"k\"><code class=\"hl language-py\">x = 1\n" +
+        "</code></pre>" +
         "<pre>\nplain <b>bold</b>\n</pre>");
     testing.assertEqual($doc.children[0].lang, "py");
     testing.assertEqual($doc.children[0].text, "x = 1\n");
@@ -517,7 +534,8 @@ func testPreAndCode() {
 }
 
 func testFigure() {
-    def fig as doctree.Node init first("<figure>\n<img src=\"a.png\" alt=\"A\">\n<figcaption>The <em>cap</em></figcaption>\n</figure>");
+    def fig as doctree.Node init first("<figure>\n<img src=\"a.png\" alt=\"A\">\n" +
+        "<figcaption>The <em>cap</em></figcaption>\n</figure>");
     def got as list of string init [];
     for (def c in $fig.children) {
         $got[] = $c.kind;
@@ -526,7 +544,8 @@ func testFigure() {
 }
 
 func testSphinxAdmonition() {
-    def ad as doctree.Node init first("<div class=\"admonition note\"><p class=\"admonition-title\">Note</p><p>x</p></div>");
+    def ad as doctree.Node init first("<div class=\"admonition note\"><p " +
+        "class=\"admonition-title\">Note</p><p>x</p></div>");
     testing.assertEqual($ad.kind, "admonition");
     testing.assertEqual($ad.lang, "note");
     testing.assertEqual($ad.title, "");
@@ -616,7 +635,8 @@ func testHugeSpansAreLimit() {
         ["<table><tr><td rowspan=\"1001\">a</td></tr></table>"],
         "limit");
     testing.assertThrowsArgs("read", ["<ol start=\"1234567890\"><li>a</li></ol>"], "limit");
-    def tbl as doctree.Node init first("<table><tr><td colspan=\"1000\" rowspan=\"0001000\">a</td></tr></table>");
+    def tbl as doctree.Node init first("<table><tr><td colspan=\"1000\" rowspan=\"0001000\">" +
+        "a</td></tr></table>");
     testing.assertEqual($tbl.children[0].children[0].attrs, {"colspan": "1000", "rowspan": "1000"});
 }
 

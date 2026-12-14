@@ -24,8 +24,10 @@
 #   S {ptype;}xo,yo,ho,dy,wd{,dx}{,col}  label size: sensor type, x/y offset, label
 #                                    height, pitch (height+gap), width, and - for
 #                                    multi-up dies - the column pitch + column count
-#   T x,y,r,font,size;text           text (r = rotation; font 3 = Swiss 721, 5 = Bold, 596 = Monospace; size = "ptN" or mm)
-#   B x,y,r,type,size;data           barcode (UPPERCASE type = human-readable line, lowercase = suppressed)
+#   T x,y,r,font,size;text           text (r = rotation; font 3 = Swiss 721, 5 = Bold,
+#                                    596 = Monospace; size = "ptN" or mm)
+#   B x,y,r,type,size;data           barcode (UPPERCASE type = human-readable line,
+#                                    lowercase = suppressed)
 #   G x,y,r;R:w,h,hD,vD              rectangle (hD/vD = horizontal/vertical line thickness)
 #   A quantity                       print n copies
 # Barcode `size` by type: code128 / EAN-13 / EAN-8 = height,ne; 2 of 5 Interleaved

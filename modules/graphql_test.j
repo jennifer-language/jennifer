@@ -58,7 +58,8 @@ func testHasGraphqlErrorsFalseOnEmptyArray() {
 
 func testHasGraphqlErrorsWithPartialData() {
     # GraphQL allows data + errors together; the errors still signal a failure.
-    def resp as json.Value init json.decode('{"data":{"x":null},"errors":[{"message":"x failed"}]}');
+    def resp as json.Value init json.decode('{"data":{"x":null},"errors":[{"message":"x ' +
+        'failed"}]}');
     testing.assertTrue(hasErrors($resp));
 }
 
@@ -113,7 +114,8 @@ func testIsQuery() {
 # --- error codes, and what goes into a raised message ---
 
 func testErrorCodes() {
-    def resp as json.Value init json.decode('{"errors":[{"message":"a","extensions":{"code":"FORBIDDEN"}},{"message":"b"}]}');
+    def resp as json.Value init json.decode('{"errors":[{"message":"a","extensions":{"code":"FORB' +
+        'IDDEN"}},{"message":"b"}]}');
     testing.assertEqual(errorCodes($resp), ["FORBIDDEN", ""]);
     testing.assertEqual(describeErrors($resp), "a [FORBIDDEN]; b");
     testing.assertEqual(errorCodes(json.decode('{"data":{}}')), []);

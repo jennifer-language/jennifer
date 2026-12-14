@@ -56,11 +56,16 @@ import "./transport.j" as transport;
  * The parameters for opening an IMAP session.
  * @field host {string} the server hostname
  * @field port {int} the server port (e.g. 993 for implicit TLS)
- * @field security {transport.Security} the transport: `transport.Security.None` (plaintext) / `.Tls` (implicit) / `.Starttls`
+ * @field security {transport.Security} the transport: `transport.Security.None` (plaintext) /
+ *   `.Tls` (implicit) / `.Starttls`
  * @field user {string} the login username
  * @field pass {string} the login password, or the OAuth2 access token when auth is "xoauth2"
- * @field auth {string} the auth mechanism: "" (default - LOGIN), "auto" (probe CAPABILITY and pick the strongest mechanism, falling back to LOGIN), "xoauth2", "cram" (CRAM-MD5), "scram-sha-1", or "scram-sha-256"
- * @field allowInsecureAuth {bool} send LOGIN / XOAUTH2 credentials over an unencrypted (`transport.Security.None`) connection (default false - they are refused; CRAM-MD5 and SCRAM need no opt-in)
+ * @field auth {string} the auth mechanism: "" (default - LOGIN), "auto" (probe CAPABILITY and pick
+ *   the strongest mechanism, falling back to LOGIN), "xoauth2", "cram" (CRAM-MD5), "scram-sha-1",
+ *   or "scram-sha-256"
+ * @field allowInsecureAuth {bool} send LOGIN / XOAUTH2 credentials over an unencrypted
+ *   (`transport.Security.None`) connection (default false - they are refused; CRAM-MD5 and SCRAM
+ *   need no opt-in)
  */
 export def struct Options {
     host as string,
@@ -75,7 +80,8 @@ export def struct Options {
 /**
  * An open IMAP session.
  * @field conn {net.Conn} the underlying connection
- * @field rx {channel of bytes} the bytes read past the last line or response, shared by every copy of the session (internal)
+ * @field rx {channel of bytes} the bytes read past the last line or response, shared by every copy
+ *   of the session (internal)
  */
 export def struct Session {
     conn as net.Conn,
@@ -421,8 +427,11 @@ func parseSearch(response as string) {
  * are safe to read once the kind matches.
  * @field kind {string} always `"imap"`
  * @field message {string} the server's completion line, or what went wrong
- * @field status {string} `"NO"` (the command failed) or `"BAD"` (the server did not accept it) for a tagged completion; "" for another failure
- * @field responseCode {string} the bracketed response code's name (RFC 5530: `AUTHENTICATIONFAILED`, `TRYCREATE`, `NONEXISTENT`, `OVERQUOTA`, `UNAVAILABLE`, ...), "" when none
+ * @field status {string} `"NO"` (the command failed) or `"BAD"` (the server did not accept it) for
+ *   a tagged completion; "" for another failure
+ * @field responseCode {string} the bracketed response code's name (RFC 5530:
+ *   `AUTHENTICATIONFAILED`, `TRYCREATE`, `NONEXISTENT`, `OVERQUOTA`, `UNAVAILABLE`, ...), "" when
+ *   none
  * @field text {string} the server's human-readable text after the code, "" for another failure
  * @example
  * try {
@@ -1101,7 +1110,8 @@ func scramAuth(session as Session, opts as Options, mech as string) {
  * @param session {Session} the open session
  * @param name {string} the folder name
  * @return {int} the number of messages in the folder
- * @throws {ImapError} on a "NO" / "BAD" completion or a reply without its EXISTS count (kind "imap")
+ * @throws {ImapError} on a "NO" / "BAD" completion or a reply without its EXISTS count (kind
+ *   "imap")
  */
 export func selectFolder(session as Session, name as string) as int {
     return parseExists(command($session, "SELECT " + mailbox($name)));
@@ -1246,7 +1256,8 @@ func parseStatus(resp as string) {
  * @param session {Session} the open session
  * @param folder {string} the folder name
  * @return {Status} the folder counts
- * @throws {ImapError} on a "NO" / "BAD" completion or a missing / malformed STATUS line (kind "imap")
+ * @throws {ImapError} on a "NO" / "BAD" completion or a missing / malformed STATUS line (kind
+ *   "imap")
  */
 export func status(session as Session, folder as string) as Status {
     return parseStatus(command(
@@ -1368,7 +1379,8 @@ func buildSearchCommand(c as Criteria) {
     # almost always a mistake - reject it as a catchable error rather than
     # silently returning no messages. `since == before` (empty range) is allowed.
     if ($hasSince and $hasBefore and time.before($c.before, $c.since)) {
-        throw imapError("imap.search: `since` must be on or before `before` (the date range is inverted)");
+        throw imapError("imap.search: `since` must be on or before `before` (the date " +
+            "range is inverted)");
     }
     if ($hasSince) {
         # SINCE is inclusive on the calendar date, already a superset of an
@@ -1622,8 +1634,8 @@ export func fetchPartial(session as Session, uid as int, offset as int, length a
  * @param offset {int} the 0-based byte offset into the body
  * @param length {int} the number of octets to retrieve
  * @return {bytes} the requested byte range of the body
- * @throws {ImapError} kind "imap" on a bad range, a "NO" / "BAD" completion, or no message with that
- *   UID
+ * @throws {ImapError} kind "imap" on a bad range, a "NO" / "BAD" completion, or no message with
+ *   that UID
  */
 export func fetchPartialBytes(
     session as Session,
@@ -1737,7 +1749,8 @@ export func removeFlags(session as Session, uid as int, flags as string) as null
  * create-if-missing.
  * @param session {Session} the open session
  * @param folder {string} the folder name to create
- * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap"), including when the folder already exists
+ * @throws {ImapError} on a "NO" / "BAD" completion (kind "imap"), including when the folder already
+ *   exists
  */
 export func createFolder(session as Session, folder as string) as null {
     command($session, "CREATE " + mailbox($folder));
@@ -1905,7 +1918,8 @@ export func fetchAll(opts as Options, folder as string) as list of string {
  * One server-pushed mailbox change delivered during IDLE (RFC 2177). A `kind` of
  * "" is the idle-gap sentinel (`imap.pollNotification` timed out, or the server ended IDLE)
  * carrying no push.
- * @field kind {string} the push kind: "exists" (new message count), "expunge" (a message was removed), "recent" (recent-count change), or "" (no push / idle gap)
+ * @field kind {string} the push kind: "exists" (new message count), "expunge" (a message was
+ *   removed), "recent" (recent-count change), or "" (no push / idle gap)
  * @field number {int} the sequence number or count the push carried (0 for the sentinel)
  */
 export def struct Notification {

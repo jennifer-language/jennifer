@@ -170,7 +170,8 @@ func testBuildEscapesParams() {
 }
 
 func testParseHandWritten() {
-    def raw as string init "--B\r\nContent-Disposition: form-data; name=\"user\"\r\n\r\nalice\r\n--B--\r\n";
+    def raw as string init "--B\r\nContent-Disposition: form-data; name=\"user\"\r\n\r\n" +
+        "alice\r\n--B--\r\n";
     def back as list of Part init parse(
         "multipart/form-data; boundary=B",
         encoding.encode("utf-8", $raw));

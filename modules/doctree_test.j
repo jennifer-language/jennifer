@@ -3087,7 +3087,8 @@ func testMetaIsChecked() {
             "/root: only a document has meta"
         ],
         [
-            '{"doctree":2,"root":{"kind":"document","children":[{"kind":"quote","meta":{"lang":"en"}}]}}',
+            '{"doctree":2,"root":{"kind":"document","children":[{"kind":"quote",' +
+                '"meta":{"lang":"en"}}]}}',
             "/root/children/0: only a document has meta"
         ]
     ];
@@ -3136,7 +3137,8 @@ func testStandaloneHtmlPage() {
             "<title>A &lt;b&gt; &amp; \"c\"</title><meta name=\"author\" content=\"Ada\">" +
             "<meta name=\"author\" content=\"Bob\"><meta name=\"description\" content=\"Sub\">" +
             "<meta name=\"dcterms.date\" content=\"2026-12-09\">" +
-            "<meta name=\"keywords\" content=\"x, y\"></head>\n<body>\n<p>a</p>\n</body>\n</html>\n");
+            "<meta name=\"keywords\" content=\"x, y\"></head>\n<body>\n<p>a</p>\n" +
+            "</body>\n</html>\n");
     testing.assertEqual(
         mtHtml($doc, true, true),
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE html>\n" +
@@ -3145,7 +3147,8 @@ func testStandaloneHtmlPage() {
             "<meta name=\"author\" content=\"Ada\" /><meta name=\"author\" content=\"Bob\" />" +
             "<meta name=\"description\" content=\"Sub\" />" +
             "<meta name=\"dcterms.date\" content=\"2026-12-09\" />" +
-            "<meta name=\"keywords\" content=\"x, y\" /></head>\n<body>\n<p>a</p>\n</body>\n</html>\n");
+            "<meta name=\"keywords\" content=\"x, y\" /></head>\n<body>\n<p>a</p>\n" +
+            "</body>\n</html>\n");
     # Without metadata: no lang, an empty title.
     testing.assertEqual(
         mtHtml(tDoc([tPara("a")]), false, true),
@@ -3523,12 +3526,13 @@ func testRenderTextLayout() {
         [$taskItem, tNode("item", [tText("u"), tNode("list", [tNode("item", [tText("v")])])])]);
     def link as Node init tNode("link", [tText("site")]);
     $link.url = "https://x.dev";
+    def para as Node init tNode(
+        "paragraph",
+        [tText("one two three four five "), tNode("strong", [tText("six")]), tText(" "), $link]);
     def doc as Node init tDoc([
         $h1,
         $h2,
-        tNode(
-            "paragraph",
-            [tText("one two three four five "), tNode("strong", [tText("six")]), tText(" "), $link]),
+        $para,
         $ol,
         $ul,
         tNode("quote", [tPara("q")]),

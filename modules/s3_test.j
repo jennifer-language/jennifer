@@ -36,7 +36,9 @@ func testAuthorizationVector() {
         "20130524");
     testing.assertEqual(
         $auth,
-        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, SignedHeaders=host;x-amz-content-sha256;x-amz-date, Signature=df548e2ce037944d03f3e68682813b093763996d597cf890ca3d9037fd231eb4");
+        "AWS4-HMAC-SHA256 Credential=AKIAIOSFODNN7EXAMPLE/20130524/us-east-1/s3/aws4_request, " +
+            "SignedHeaders=host;x-amz-content-sha256;x-amz-date, " +
+            "Signature=df548e2ce037944d03f3e68682813b093763996d597cf890ca3d9037fd231eb4");
 }
 
 func testConnectDefaults() {
@@ -56,8 +58,10 @@ func testSigningKeyWidth() {
 }
 
 func testHostOf() {
-    testing.assertEqual(hostOf("https://s3.amazonaws.com"), "s3.amazonaws.com"); # default https port omitted
-    testing.assertEqual(hostOf("https://s3.amazonaws.com:443"), "s3.amazonaws.com"); # explicit default omitted
+    # default https port omitted
+    testing.assertEqual(hostOf("https://s3.amazonaws.com"), "s3.amazonaws.com");
+    # explicit default omitted
+    testing.assertEqual(hostOf("https://s3.amazonaws.com:443"), "s3.amazonaws.com");
     testing.assertEqual(hostOf("http://example.com"), "example.com"); # default http port omitted
     testing.assertEqual(hostOf("http://localhost:9000"), "localhost:9000"); # non-default port kept
     testing.assertEqual(hostOf("https://minio.example.com:9000"), "minio.example.com:9000");
@@ -77,7 +81,8 @@ func testObjectPath() {
 }
 
 func testObjectKeys() {
-    def xml as string init "<ListBucketResult><Contents><Key>a.txt</Key></Contents><Contents><Key>dir/b.txt</Key></Contents></ListBucketResult>";
+    def xml as string init "<ListBucketResult><Contents><Key>a.txt</Key></Contents><Contents>" +
+        "<Key>dir/b.txt</Key></Contents></ListBucketResult>";
     def keys as list of string init objectKeys($xml);
     testing.assertEqual(len($keys), 2);
     testing.assertEqual($keys[0], "a.txt");
@@ -87,7 +92,8 @@ func testObjectKeys() {
 
 # XML-escaped keys are decoded so they round-trip back into get / delete.
 func testObjectKeysDecodesEntities() {
-    def xml as string init "<ListBucketResult><Contents><Key>reports&amp;data.txt</Key></Contents><Contents><Key>a&lt;b&gt;c.txt</Key></Contents></ListBucketResult>";
+    def xml as string init "<ListBucketResult><Contents><Key>reports&amp;data.txt</Key>" +
+        "</Contents><Contents><Key>a&lt;b&gt;c.txt</Key></Contents></ListBucketResult>";
     def keys as list of string init objectKeys($xml);
     testing.assertEqual($keys[0], "reports&data.txt");
     testing.assertEqual($keys[1], "a<b>c.txt");
@@ -116,7 +122,10 @@ func testPresignVector() {
         "20130524T000000Z");
     testing.assertEqual(
         $url,
-        "https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=733255ef022bec3f2a8701cd61d4b371f3f28c9f193a1f02279211d48d5193d7");
+        "https://s3.amazonaws.com/examplebucket/test.txt?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-C" +
+            "redential=AKIAIOSFODNN7EXAMPLE%2F20130524%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date" +
+            "=20130524T000000Z&X-Amz-Expires=86400&X-Amz-SignedHeaders=host&X-Amz-Signature=73325" +
+            "5ef022bec3f2a8701cd61d4b371f3f28c9f193a1f02279211d48d5193d7");
 }
 
 # presignAt for a key with a space, parens and `+` - the path is encoded (slashes
@@ -136,7 +145,10 @@ func testPresignSpecialKey() {
         "20260101T000000Z");
     testing.assertEqual(
         $url,
-        "https://s3.amazonaws.com/my-bucket/reports/2026%20Q1%20%28final%29%2Bdraft.pdf?X-Amz-Algorithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20260101%2Fus-east-1%2Fs3%2Faws4_request&X-Amz-Date=20260101T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X-Amz-Signature=ac48b447297c626a38786a3f6abcea0131bf79994f8e486df50dba5383c28c7a");
+        "https://s3.amazonaws.com/my-bucket/reports/2026%20Q1%20%28final%29%2Bdraft.pdf?X-Amz-Alg" +
+            "orithm=AWS4-HMAC-SHA256&X-Amz-Credential=AKIDEXAMPLE%2F20260101%2Fus-east-1%2Fs3%2Fa" +
+            "ws4_request&X-Amz-Date=20260101T000000Z&X-Amz-Expires=900&X-Amz-SignedHeaders=host&X" +
+            "-Amz-Signature=ac48b447297c626a38786a3f6abcea0131bf79994f8e486df50dba5383c28c7a");
 }
 
 # The SigV4 canonical header value collapses internal space runs (so a metadata
@@ -173,7 +185,9 @@ func testCompleteXml() {
     def etags as list of string init ["\"aaa\"", "\"bbb\""];
     testing.assertEqual(
         completeXml($etags),
-        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"aaa\"</ETag></Part><Part><PartNumber>2</PartNumber><ETag>\"bbb\"</ETag></Part></CompleteMultipartUpload>");
+        "<CompleteMultipartUpload><Part><PartNumber>1</PartNumber><ETag>\"aaa\"</ETag></Part>" +
+            "<Part><PartNumber>2</PartNumber><ETag>\"bbb\"</ETag></Part>" +
+            "</CompleteMultipartUpload>");
 }
 
 func testMetadataHeaders() {
@@ -297,7 +311,8 @@ func testBucketAndKeyGuards() {
 
 # Numeric character references in a listing decode; &amp; stays one level.
 func testObjectKeysCharRefs() {
-    def xml as string init "<Key>a&#13;b</Key><Key>c&#x41;</Key><Key>&amp;#13;</Key><Key>bad&#0;</Key>";
+    def xml as string init "<Key>a&#13;b</Key><Key>c&#x41;</Key><Key>&amp;#13;</Key><Key>" +
+        "bad&#0;</Key>";
     testing.assertEqual(objectKeys($xml), ["a\rb", "cA", "&#13;", "bad&#0;"]);
 }
 

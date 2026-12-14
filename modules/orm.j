@@ -46,7 +46,8 @@
  * @example
  * import "orm.j" as orm;
  * def s as orm.Schema init orm.column(orm.column(
- *     orm.schema("users", "id", orm.Dialect.Postgres), "id", orm.ColumnKind.Int), "name", orm.ColumnKind.String);
+ *     orm.schema("users", "id", orm.Dialect.Postgres), "id", orm.ColumnKind.Int),
+ *     "name", orm.ColumnKind.String);
  * def q as orm.Query init orm.limit(orm.where(orm.from($s), "name", "=", "ada"), 10);
  * def sql as orm.Rendered init orm.toSql($q);       # SELECT * FROM users WHERE name = $1 LIMIT 10
  */
@@ -105,7 +106,8 @@ export def enum ColumnKind {
  * @field nullable {bool} whether the column allows NULL (true = no NOT NULL clause)
  * @field unique {bool} whether the column carries a UNIQUE constraint
  * @field hasDefault {bool} whether a DEFAULT is set (guards `default`)
- * @field default {string} the DEFAULT value (rendered by kind: numeric/bool bare, string quoted+escaped)
+ * @field default {string} the DEFAULT value (rendered by kind: numeric/bool bare, string
+ *   quoted+escaped)
  * @field autoIncrement {bool} whether the column auto-increments (`SERIAL` / `AUTO_INCREMENT`)
  */
 export def struct Column {
@@ -340,7 +342,8 @@ export def struct Having {
  * @field limitN {int} the LIMIT value
  * @field hasOffset {bool} whether an OFFSET is set
  * @field offsetN {int} the OFFSET value
- * @field withRelations {list of string} relation names to eager-load (consumed by `load`, ignored by `toSql`)
+ * @field withRelations {list of string} relation names to eager-load (consumed by `load`, ignored
+ *   by `toSql`)
  * @field distinctSelect {bool} whether to render `SELECT DISTINCT`
  */
 export def struct Query {
@@ -432,7 +435,10 @@ func checkOp(op as string) {
     def norm as string init strings.upper(strings.trim($op));
     match ($norm) {
         when "=", "!=", "<>", "<", ">", "<=", ">=", "LIKE", "NOT LIKE" { return $norm; }
-        when "IN", "NOT IN" { fail("use orm.whereIn for an IN condition, not a single-value where"); }
+        when "IN", "NOT IN" {
+            fail("use orm.whereIn for an IN condition, " +
+                "not a single-value where");
+        }
         else {
             fail("operator not allowed: \"" + $op +
                 "\" (use = != <> < > <= >= LIKE or \"NOT LIKE\")");
@@ -447,7 +453,8 @@ func checkOp(op as string) {
 func checkRenderedOp(op as string) {
     def norm as string init strings.upper(strings.trim($op));
     match ($norm) {
-        when "=", "!=", "<>", "<", ">", "<=", ">=", "LIKE", "NOT LIKE", "IN", "NOT IN", "IS NULL", "IS NOT NULL",
+        when "=", "!=", "<>", "<", ">", "<=", ">=", "LIKE", "NOT LIKE", "IN", "NOT IN", "IS NULL",
+             "IS NOT NULL",
              "BETWEEN" { return $norm; }
         else { fail("operator not allowed: \"" + $op + "\""); }
     }
@@ -633,7 +640,8 @@ export func schema(table as string, primaryKey as string, dialect as Dialect) as
  * A copy of `s` with a column appended.
  * @param s {Schema} the source schema
  * @param name {string} the column name
- * @param kind {ColumnKind} the value kind (`orm.ColumnKind.Int` / `String` / `Float` / `Bool` / `Bytes`)
+ * @param kind {ColumnKind} the value kind (`orm.ColumnKind.Int` / `String` / `Float` / `Bool` /
+ *   `Bytes`)
  * @return {Schema} the extended schema
  */
 export func column(s as Schema, name as string, kind as ColumnKind) as Schema {
@@ -2103,7 +2111,8 @@ func buildInsertManyChunk(
         # would otherwise be dropped silently.
         if (len($rec) != len($cols)) {
             checkRecordKeys($s, $rec, "insertMany");
-            fail("insertMany: every record must set the same columns (a later record sets extra columns)");
+            fail("insertMany: every record must set the same columns (a later record " +
+                "sets extra columns)");
         }
         $rowGroups[] = "(" + strings.join($phs, ", ") + ")";
     }
@@ -2249,7 +2258,8 @@ func runQuery(session as Session, q as Query) as QueryRows {
  * through `orm.related` / `orm.relatedOne`, not directly.
  * @field name {string} the relation name
  * @field parentKeyColumn {string} the base-row column whose value indexes the lookup
- * @field byParentKey {map of string to list of map of string to string} parent-key value -> its child rows
+ * @field byParentKey {map of string to list of map of string to string} parent-key value -> its
+ *   child rows
  */
 export def struct RelationData {
     name as string,

@@ -642,7 +642,8 @@ def const EXTENSION_RE as string init '^x-[a-z0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*$';
  * doctree.extensionName($callout);   # "x-acme-callout"
  */
 export func extensionName(node as Node) as string {
-    if (($node.kind != "container" and $node.kind != "span") or not maps.has($node.attrs, "class")) {
+    if (($node.kind != "container" and $node.kind != "span") or
+        not maps.has($node.attrs, "class")) {
         return "";
     }
     for (def c in strings.split($node.attrs["class"], " ")) {

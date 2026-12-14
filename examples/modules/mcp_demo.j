@@ -91,7 +91,8 @@ io.printf(
     "tools/call    -> %s\n\n",
     mcp.handle(
         $srv,
-        '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"add","arguments":{"a":2,"b":3}},"id":3}'));
+        '{"jsonrpc":"2.0","method":"tools/call","params":{"name":"add","arguments":{"a":2,' +
+            '"b":3}},"id":3}'));
 
 io.printf(
     "resources/read-> %s\n\n",
@@ -103,7 +104,8 @@ io.printf(
     "prompts/get   -> %s\n\n",
     mcp.handle(
         $srv,
-        '{"jsonrpc":"2.0","method":"prompts/get","params":{"name":"greet","arguments":{"who":"Ada"}},"id":5}'));
+        '{"jsonrpc":"2.0","method":"prompts/get","params":{"name":"greet",' +
+            '"arguments":{"who":"Ada"}},"id":5}'));
 
 io.printf("unknown method-> %s\n\n", mcp.handle($srv, '{"jsonrpc":"2.0","method":"bogus","id":6}'));
 

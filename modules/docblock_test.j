@@ -30,7 +30,8 @@ func testCleanLine() {
 # --- constructs -------------------------------------------------------------
 
 func testModulePreamble() {
-    def doc as FileDoc init parse("/**\n * The greet lib.\n * @module greet\n * @author edv\n * @version 2.0\n */\nuse io;");
+    def doc as FileDoc init parse("/**\n * The greet lib.\n * @module greet\n * @author edv\n" +
+        " * @version 2.0\n */\nuse io;");
     testing.assertEqual($doc.module.summary, "The greet lib.");
     testing.assertEqual($doc.module.author, "edv");
     testing.assertEqual($doc.module.version, "2.0");
@@ -40,7 +41,8 @@ func testModulePreamble() {
 # A module-level @deprecated is kept on the preamble, with its reason (or the
 # bare marker "deprecated" when it gives none).
 func testModuleDeprecated() {
-    def doc as FileDoc init parse("/**\n * Old lib.\n * @module old\n * @deprecated use the @jennifer/old deck\n */\nuse io;");
+    def doc as FileDoc init parse("/**\n * Old lib.\n * @module old\n * @deprecated use the " +
+        "@jennifer/old deck\n */\nuse io;");
     testing.assertEqual($doc.module.deprecated, "use the @jennifer/old deck");
     $doc = parse("/**\n * Old lib.\n * @module old\n * @deprecated\n */\nuse io;");
     testing.assertEqual($doc.module.deprecated, "deprecated");
@@ -49,7 +51,9 @@ func testModuleDeprecated() {
 # A wrapped @param / @return description (continuation lines) is captured, not
 # truncated to its first line.
 func testParamContinuationLines() {
-    def doc as FileDoc init parse("/**\n * F.\n * @param name \{string\} who to greet,\n * spanning two lines\n * @return \{string\} the greeting\n * also wrapped\n */\nexport func f(name as string) \{ return \"x\"; \}");
+    def doc as FileDoc init parse("/**\n * F.\n * @param name \{string\} who to greet,\n" +
+        " * spanning two lines\n * @return \{string\} the greeting\n * also wrapped\n */\n" +
+        "export func f(name as string) \{ return \"x\"; \}");
     def fn as FuncDoc init $doc.funcs[0];
     testing.assertEqual($fn.params[0].name, "name");
     testing.assertContains($fn.params[0].description, "spanning two lines");
@@ -57,7 +61,9 @@ func testParamContinuationLines() {
 }
 
 func testExportedFuncWithParams() {
-    def doc as FileDoc init parse("/**\n * Greet.\n * @param name \{string\} who\n * @return \{string\} greeting\n */\nexport func greet(name as string) \{ return \"x\"; \}");
+    def doc as FileDoc init parse("/**\n * Greet.\n * @param name \{string\} who\n" +
+        " * @return \{string\} greeting\n */\nexport func greet(name as string) \{ " +
+        "return \"x\"; \}");
     testing.assertEqual(len($doc.funcs), 1);
     def f as FuncDoc init $doc.funcs[0];
     testing.assertEqual($f.name, "greet");
@@ -77,7 +83,8 @@ func testPrivateFuncNotExported() {
 }
 
 func testStructFields() {
-    def doc as FileDoc init parse("/**\n * A point.\n * @field x \{int\} the x\n * @field y \{int\} the y\n */\nexport def struct Point \{ x as int, y as int \};");
+    def doc as FileDoc init parse("/**\n * A point.\n * @field x \{int\} the x\n" +
+        " * @field y \{int\} the y\n */\nexport def struct Point \{ x as int, y as int \};");
     testing.assertEqual(len($doc.structs), 1);
     def s as StructDoc init $doc.structs[0];
     testing.assertEqual($s.name, "Point");
@@ -99,7 +106,8 @@ func testConst() {
 # no orphaned-comment diagnostic, and payload-carrying variants are fine (only
 # the name is read).
 func testEnumRecognized() {
-    def doc as FileDoc init parse("/**\n * A shape.\n * A longer note.\n */\nexport def enum Shape \{ Circle\{r as int\}, Square, Empty \};");
+    def doc as FileDoc init parse("/**\n * A shape.\n * A longer note.\n */\n" +
+        "export def enum Shape \{ Circle\{r as int\}, Square, Empty \};");
     testing.assertEqual(len($doc.enums), 1);
     testing.assertEqual(len($doc.diagnostics), 0);
     def e as EnumDoc init $doc.enums[0];
@@ -119,7 +127,8 @@ func testEnumUnexported() {
 # An enum documents its variants in prose, so a stray @field / @return usually
 # means a struct's doc drifted onto the enum below it - flagged as a diagnostic.
 func testEnumWithFieldTagsWarns() {
-    def doc as FileDoc init parse("/**\n * Mislabelled.\n * @field x \{int\} a field\n */\nexport def enum Bad \{ A, B \};");
+    def doc as FileDoc init parse("/**\n * Mislabelled.\n * @field x \{int\} a field\n */\n" +
+        "export def enum Bad \{ A, B \};");
     testing.assertEqual(len($doc.enums), 1);
     testing.assertEqual(len($doc.diagnostics), 1);
     testing.assertTrue(strings.contains($doc.diagnostics[0].message, "mis-attached"));
@@ -129,7 +138,8 @@ func testEnumWithFieldTagsWarns() {
 
 # A func name with an interior/trailing digit (uuid.v4-style) parses.
 func testFuncNameWithDigit() {
-    def doc as FileDoc init parse("/**\n * Make a v4 UUID.\n * @return \{string\} the uuid\n */\nexport func v4() \{ return \"x\"; \}");
+    def doc as FileDoc init parse("/**\n * Make a v4 UUID.\n * @return \{string\} the uuid\n */\n" +
+        "export func v4() \{ return \"x\"; \}");
     testing.assertEqual(len($doc.funcs), 1);
     testing.assertEqual($doc.funcs[0].name, "v4");
     testing.assertTrue($doc.funcs[0].exported);
@@ -137,7 +147,8 @@ func testFuncNameWithDigit() {
 
 # A @param name with a trailing digit binds to a real parameter (no diagnostic).
 func testParamNameWithDigit() {
-    def doc as FileDoc init parse("/**\n * F.\n * @param x2 \{int\} second x\n */\nfunc f(x2 as int) \{ return; \}");
+    def doc as FileDoc init parse("/**\n * F.\n * @param x2 \{int\} second x\n */\n" +
+        "func f(x2 as int) \{ return; \}");
     testing.assertEqual(len($doc.funcs), 1);
     testing.assertEqual($doc.funcs[0].params[0].name, "x2");
     testing.assertEqual($doc.funcs[0].params[0].type, "int");
@@ -146,7 +157,8 @@ func testParamNameWithDigit() {
 
 # A struct field name with a trailing digit (md5) parses and matches (no diag).
 func testStructFieldWithDigit() {
-    def doc as FileDoc init parse("/**\n * Hashes.\n * @field md5 \{string\} the md5 hex\n */\nexport def struct Hashes \{ md5 as string \};");
+    def doc as FileDoc init parse("/**\n * Hashes.\n * @field md5 \{string\} the md5 hex\n */\n" +
+        "export def struct Hashes \{ md5 as string \};");
     testing.assertEqual(len($doc.structs), 1);
     testing.assertEqual($doc.structs[0].fields[0].name, "md5");
     testing.assertEqual(len($doc.diagnostics), 0);
@@ -162,7 +174,8 @@ func testConstNameWithDigit() {
 
 # A multi-chunk constant with a digit chunk (SCRAM_SHA256) parses.
 func testConstNameMultiChunkDigit() {
-    def doc as FileDoc init parse("/** scram mechanism */\nexport def const SCRAM_SHA256 as string init \"x\";");
+    def doc as FileDoc init parse("/** scram mechanism */\nexport def const SCRAM_SHA256 as " +
+        "string init \"x\";");
     testing.assertEqual(len($doc.consts), 1);
     testing.assertEqual($doc.consts[0].name, "SCRAM_SHA256");
     testing.assertTrue($doc.consts[0].exported);
@@ -178,7 +191,8 @@ func testDigitInitialParamNotIdent() {
 # --- diagnostics ------------------------------------------------------------
 
 func testBadParamDiagnostic() {
-    def doc as FileDoc init parse("/**\n * F.\n * @param bogus \{int\} nope\n */\nfunc f(real as int) \{ return; \}");
+    def doc as FileDoc init parse("/**\n * F.\n * @param bogus \{int\} nope\n */\n" +
+        "func f(real as int) \{ return; \}");
     # bogus is not a parameter -> one diag; real is undocumented -> one diag
     testing.assertEqual(len($doc.diagnostics), 2);
 }
@@ -193,7 +207,9 @@ func testUndocumentedParamDiagnostic() {
 # signature parameter keeps its commas to itself.
 func testDeclaredReturnType() {
     def doc as FileDoc init parse(
-        "/**\n * F\n * @param g \{func(int, string) as bool\} guard\n * @param n \{int\} n\n * @return \{string\} the text\n */\nexport func f(g as func(int, string) as bool, n as int) as list of string \{ return []; \}");
+        "/**\n * F\n * @param g \{func(int, string) as bool\} guard\n * @param n \{int\} n\n" +
+            " * @return \{string\} the text\n */\nexport func f(g as func(int, string) as bool, " +
+            "n as int) as list of string \{ return []; \}");
     testing.assertEqual(len($doc.funcs), 1);
     testing.assertEqual($doc.funcs[0].returns.type, "list of string");
     testing.assertEqual($doc.funcs[0].returns.description, "the text");
@@ -216,7 +232,8 @@ func testDocStartInStringIgnored() {
 }
 
 func testNestedBlockCommentInBody() {
-    def doc as FileDoc init parse("/**\n * summary\n * nested /* c */ inside\n */\nexport func g() \{ return; \}");
+    def doc as FileDoc init parse("/**\n * summary\n * nested /* c */ inside\n */\n" +
+        "export func g() \{ return; \}");
     testing.assertEqual(len($doc.funcs), 1);
     testing.assertEqual($doc.funcs[0].name, "g");
     testing.assertEqual($doc.funcs[0].summary, "summary nested /* c */ inside");
@@ -232,7 +249,8 @@ func testPlainBlockCommentInvisible() {
 # The summary is the first paragraph: a wrapped opening sentence stays whole (not
 # split at the source line break), and a blank line separates it from the description.
 func testSummaryIsFirstParagraph() {
-    def doc as FileDoc init parse("/**\n * A wrapped opening sentence that runs\n * across two source lines.\n *\n * A second paragraph of detail.\n * @module m\n */");
+    def doc as FileDoc init parse("/**\n * A wrapped opening sentence that runs\n" +
+        " * across two source lines.\n *\n * A second paragraph of detail.\n * @module m\n */");
     testing.assertEqual(
         $doc.module.summary,
         "A wrapped opening sentence that runs across two source lines.");

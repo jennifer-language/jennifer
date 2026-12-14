@@ -3,8 +3,13 @@
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
 
 /**
- * Sign in to Gmail in the browser (the authorization-code flow with PKCE, the redirect caught on a loopback server), then show how the token feeds SASL XOAUTH2 for mail.
- * Needs a real OAuth2 provider and the default `jennifer` binary (the module uses `net` via `http`). Supply the credentials of a Google "Desktop app" OAuth client through the environment so nothing is committed. It prints a URL to open in a browser, then waits for the sign-in. With the variables unset it prints a hint instead of running. Not a golden test (it needs a live provider and a human). Google's device flow cannot ask for Gmail access, hence the browser.
+ * Sign in to Gmail in the browser (the authorization-code flow with PKCE, the redirect caught on a
+ * loopback server), then show how the token feeds SASL XOAUTH2 for mail.
+ * Needs a real OAuth2 provider and the default `jennifer` binary (the module uses `net` via
+ * `http`). Supply the credentials of a Google "Desktop app" OAuth client through the environment so
+ * nothing is committed. It prints a URL to open in a browser, then waits for the sign-in. With the
+ * variables unset it prints a hint instead of running. Not a golden test (it needs a live provider
+ * and a human). Google's device flow cannot ask for Gmail access, hence the browser.
  * @module oauth_demo
  */
 use httpd;

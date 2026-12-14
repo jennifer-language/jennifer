@@ -65,7 +65,8 @@ import "./jwt.j" as jwt;
 def const JWT_BEARER as string init "urn:ietf:params:oauth:grant-type:jwt-bearer";
 def const ASSERTION_CLAIMS as list of string init ["iss", "sub", "aud", "iat", "exp"];
 # A client assertion (RFC 7523 section 2.2): its type, and how long it lives.
-def const CLIENT_ASSERTION_TYPE as string init "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
+def const CLIENT_ASSERTION_TYPE as string init "urn:ietf:params:oauth:" +
+    "client-assertion-type:jwt-bearer";
 def const CLIENT_ASSERTION_LIFETIME as int init 300;
 # The token-response fields Token has a field for; the rest go to `extra`.
 def const TOKEN_FIELDS as list of string init [
@@ -103,11 +104,14 @@ def const MAX_VERIFICATION_URI as int init 2048;
  * The OAuth2 client settings for one provider / application.
  * @field tokenUrl {string} the token endpoint URL
  * @field deviceUrl {string} the device-authorization endpoint URL ("" if the provider has none)
- * @field authorizeUrl {string} the authorization endpoint URL, for `authorize` ("" if the provider has none)
+ * @field authorizeUrl {string} the authorization endpoint URL, for `authorize` ("" if the provider
+ *   has none)
  * @field clientId {string} the OAuth2 client identifier
  * @field clientSecret {string} the OAuth2 client secret
  * @field scope {string} the space-separated requested scopes
- * @field tlsOptions {net.TLSOptions} how the endpoints' certificates are checked: the zero value verifies against the system's roots; `caCert` (PEM) trusts a private CA instead, as for a self-hosted provider
+ * @field tlsOptions {net.TLSOptions} how the endpoints' certificates are checked: the zero value
+ *   verifies against the system's roots; `caCert` (PEM) trusts a private CA instead, as for a
+ *   self-hosted provider
  */
 export def struct Config {
     tokenUrl as string,
@@ -128,7 +132,8 @@ export def struct Config {
  * @field scope {string} the scopes granted with this token
  * @field expiresAt {int} Unix expiry timestamp in seconds (0 = unknown)
  * @field idToken {string} the OpenID Connect ID token ("" if none)
- * @field extra {map of string to string} the response's other top-level string, number and boolean fields, as text (e.g. Salesforce's `instance_url`)
+ * @field extra {map of string to string} the response's other top-level string, number and boolean
+ *   fields, as text (e.g. Salesforce's `instance_url`)
  */
 export def struct Token {
     accessToken as string,
@@ -175,10 +180,13 @@ export def struct DeviceAuth {
 
 /**
  * The outcome of one device-flow poll, from `devicePoll`.
- * @field state {string} "ok" (`token` is set), "pending" (authorization_pending), "slow_down", or "failed" (any other answer: see `errorCode` and `status`)
+ * @field state {string} "ok" (`token` is set), "pending" (authorization_pending), "slow_down", or
+ *   "failed" (any other answer: see `errorCode` and `status`)
  * @field token {Token} the issued token when `state` is "ok"
- * @field errorCode {string} the provider's `error` code ("" when it sent none, e.g. an HTML 5xx page)
- * @field description {string} the provider's `error_description`, or what was wrong with the reply ("" when none)
+ * @field errorCode {string} the provider's `error` code ("" when it sent none, e.g. an HTML 5xx
+ *   page)
+ * @field description {string} the provider's `error_description`, or what was wrong with the reply
+ *   ("" when none)
  * @field status {int} the HTTP status of the reply
  */
 export def struct DevicePoll {
@@ -192,8 +200,10 @@ export def struct DevicePoll {
 /**
  * A provider's metadata, from `discoverMetadata`.
  * @field config {Config} the client settings, as `discover` returns them
- * @field userinfoUrl {string} the OpenID Connect UserInfo endpoint ("" when the provider names none), checked like the others
- * @field metadata {json.Value} the whole metadata document, for the fields the module does not read (`jwks_uri`, `end_session_endpoint`, ...)
+ * @field userinfoUrl {string} the OpenID Connect UserInfo endpoint ("" when the provider names
+ *   none), checked like the others
+ * @field metadata {json.Value} the whole metadata document, for the fields the module does not read
+ *   (`jwks_uri`, `end_session_endpoint`, ...)
  */
 export def struct Discovery {
     config as Config,
@@ -216,10 +226,13 @@ func formBody(params as map of string to string) {
  * `access_denied` or `expired_token`; otherwise it is `""` and the message
  * says what was wrong.
  * @field kind {string} always `"oauth"`
- * @field message {string} what went wrong, with the provider's code and description when it sent them
- * @field errorCode {string} the provider's `error`, "" when the failure is not a provider's OAuth error
+ * @field message {string} what went wrong, with the provider's code and description when it sent
+ *   them
+ * @field errorCode {string} the provider's `error`, "" when the failure is not a provider's OAuth
+ *   error
  * @field description {string} the provider's `error_description`, "" when it sent none
- * @field status {int} the HTTP status of the provider's reply; 0 when no reply was involved (a redirect, a local check)
+ * @field status {int} the HTTP status of the provider's reply; 0 when no reply was involved (a
+ *   redirect, a local check)
  * @example
  * try {
  *     $token = oauth.refresh($config, $token.refreshToken);
@@ -720,7 +733,8 @@ export func refresh(config as Config, refreshToken as string) as Token {
  * @param key {bytes} the signing key: a PEM private key for RS* / ES*, an HMAC secret for HS*
  * @param kid {string} the key id for the JWT header ("" for none)
  * @return {string} the compact signed assertion
- * @throws {OAuthError} kind "oauth" on a bad issuer / audience / lifetime / `extra` (jwt errors pass)
+ * @throws {OAuthError} kind "oauth" on a bad issuer / audience / lifetime / `extra` (jwt errors
+ *   pass)
  */
 export func jwtAssertion(
     alg as string,
@@ -828,7 +842,8 @@ func deviceFromNode(node as json.Value, nowUnix as int) {
  * @param config {Config} the client settings
  * @param deviceAuth {DeviceAuth} the handle from `deviceStart`
  * @return {Token} the issued access token
- * @throws {OAuthError} kind "oauth" if device authorization fails or expires, or the handle's interval is not 1 to 600 s or it has no expiry
+ * @throws {OAuthError} kind "oauth" if device authorization fails or expires, or the handle's
+ *   interval is not 1 to 600 s or it has no expiry
  */
 export func deviceWait(config as Config, deviceAuth as DeviceAuth) as Token {
     def interval as int init $deviceAuth.intervalSec;
@@ -922,9 +937,10 @@ func devicePollParams(config as Config, deviceAuth as DeviceAuth) {
  * `expiresAt`.
  * @param config {Config} the client settings
  * @param deviceAuth {DeviceAuth} the handle from `deviceStart` (or one rebuilt from its fields)
- * @return {DevicePoll} the outcome: "ok" with the token, "pending", "slow_down", or "failed" with the error code and HTTP status
- * @throws {OAuthError} kind "oauth" if the endpoint is not https, gives no usable reply, or sends a malformed error or token;
- *   a socket failure is a `net.NetError` (kind "net")
+ * @return {DevicePoll} the outcome: "ok" with the token, "pending", "slow_down", or "failed" with
+ *   the error code and HTTP status
+ * @throws {OAuthError} kind "oauth" if the endpoint is not https, gives no usable reply, or sends a
+ *   malformed error or token; a socket failure is a `net.NetError` (kind "net")
  */
 export func devicePoll(config as Config, deviceAuth as DeviceAuth) as DevicePoll {
     if ($deviceAuth.deviceCode == "") {
@@ -1041,7 +1057,8 @@ func metadataEndpoint(node as json.Value, name as string, required as bool) {
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
  * @return {Config} the client settings
- * @throws {OAuthError} kind "oauth" if the issuer is not https, no metadata is found, or it is malformed or names another issuer
+ * @throws {OAuthError} kind "oauth" if the issuer is not https, no metadata is found, or it is
+ *   malformed or names another issuer
  */
 export func discover(
     issuer as string,
@@ -1109,7 +1126,8 @@ export func discoverMetadata(
  * @param clientSecret {string} the client secret ("" for a public client)
  * @param scope {string} the space-separated requested scopes
  * @param tls {net.TLSOptions} how the certificates are checked
- * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the document
+ * @return {Discovery} the client settings (`tlsOptions` included), the UserInfo URL and the
+ *   document
  * @throws {OAuthError} kind "oauth" as `discover`
  */
 export func discoverMetadataTls(
@@ -1293,7 +1311,8 @@ func redirectOk(url as string) {
  * @param config {Config} the client settings (`authorizeUrl`, `clientId`, `scope`)
  * @param redirectUri {string} the redirect URI registered with the provider
  * @return {AuthRequest} the sign-in in progress
- * @throws {OAuthError} kind "oauth" if the config has no usable authorize URL or no client id, or the redirect URI is unusable
+ * @throws {OAuthError} kind "oauth" if the config has no usable authorize URL or no client id, or
+ *   the redirect URI is unusable
  */
 export func authorize(config as Config, redirectUri as string) as AuthRequest {
     return authorizeParams($config, $redirectUri, {});
@@ -1309,7 +1328,8 @@ export func authorize(config as Config, redirectUri as string) as AuthRequest {
  * @param redirectUri {string} the redirect URI registered with the provider
  * @param extra {map of string to string} the added parameters
  * @return {AuthRequest} the sign-in in progress
- * @throws {OAuthError} kind "oauth" as `authorize`, or if `extra` names a parameter `authorize` sets
+ * @throws {OAuthError} kind "oauth" as `authorize`, or if `extra` names a parameter `authorize`
+ *   sets
  * @example
  * def req as oauth.AuthRequest init oauth.authorizeParams($cfg, $redirect,
  *     {"access_type": "offline", "prompt": "consent"});
@@ -1455,7 +1475,8 @@ func sameEndpoint(redirected as string, redirectUri as string) {
  * @param req {AuthRequest} the sign-in, from `authorize`
  * @param redirected {string} the redirected URL, or its query
  * @return {string} the authorization code
- * @throws {OAuthError} kind "oauth" on another redirect target, a state mismatch, a repeated parameter, a provider error (e.g. access_denied), or no code
+ * @throws {OAuthError} kind "oauth" on another redirect target, a state mismatch, a repeated
+ *   parameter, a provider error (e.g. access_denied), or no code
  */
 export func codeFromRedirect(req as AuthRequest, redirected as string) as string {
     def q as string init $redirected;
@@ -1485,7 +1506,8 @@ export func codeFromRedirect(req as AuthRequest, redirected as string) as string
  * @param req {AuthRequest} the sign-in, from `authorize`; its redirect URI points at `srv`
  * @param srv {httpd.Server} the listening server
  * @return {string} the authorization code
- * @throws {OAuthError} kind "oauth" on a provider error (e.g. access_denied) or a redirect without a code
+ * @throws {OAuthError} kind "oauth" on a provider error (e.g. access_denied) or a redirect without
+ *   a code
  */
 export func awaitCode(req as AuthRequest, srv as httpd.Server) as string {
     def want as string init uri.parse($req.redirectUri).path;
@@ -1548,10 +1570,12 @@ export func exchangeCode(config as Config, req as AuthRequest, code as string) a
  * client's verifier.
  * @param config {Config} the client settings (`tokenUrl`, `clientId`, optional `clientSecret`)
  * @param code {string} the authorization code
- * @param verifier {string} the PKCE code verifier (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`, RFC 7636)
+ * @param verifier {string} the PKCE code verifier (43 to 128 characters of `A-Z a-z 0-9 - . _ ~`,
+ *   RFC 7636)
  * @param redirectUri {string} the redirect URI the sign-in used
  * @return {Token} the issued token
- * @throws {OAuthError} kind "oauth" on an empty code, a malformed verifier, an unusable redirect URI, or a token-endpoint error
+ * @throws {OAuthError} kind "oauth" on an empty code, a malformed verifier, an unusable redirect
+ *   URI, or a token-endpoint error
  * @example
  * def tok as oauth.Token init oauth.exchangeCodeRaw($cfg, $code, $verifier, $redirect);
  */
@@ -1638,7 +1662,8 @@ func writeSynced(path as string, text as string) {
  * @param path {string} the file path to read
  * @return {Token} the loaded token
  * @throws {OAuthError} kind "oauth" if the file is unreadable or not a saved token
- * @throws {Error} kind "limit" for a file past `fs`'s read cap (other generic kinds pass through too)
+ * @throws {Error} kind "limit" for a file past `fs`'s read cap (other generic kinds pass through
+ *   too)
  */
 export func load(path as string) as Token {
     def text as string init "";
