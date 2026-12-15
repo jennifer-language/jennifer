@@ -303,6 +303,9 @@ func (l *Lexer) next() (Token, error) {
 	case ch == ':':
 		l.advance()
 		return Token{Type: TOKEN_COLON, Lexeme: ":", Line: startLine, Col: startCol}, nil
+	case ch == '?':
+		l.advance()
+		return Token{Type: TOKEN_QUESTION, Lexeme: "?", Line: startLine, Col: startCol}, nil
 	case ch == ',':
 		l.advance()
 		return Token{Type: TOKEN_COMMA, Lexeme: ",", Line: startLine, Col: startCol}, nil

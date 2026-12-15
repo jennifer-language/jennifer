@@ -1406,14 +1406,17 @@ func (v Value) MatchesDeclared(t types.Type) bool {
 // FuncFitsSig reports whether the user function a func value holds can be
 // called through signature sig: the same number of parameters, each declared
 // parameter accepting every value of the signature's type, and, when both
-// declare one, a result the signature's result accepts. True for a builtin
-// and the null func, whose signature is not known here.
+// declare one, a result the signature's result accepts. A signature with an
+// optional last parameter needs a function that declares it optional too (a
+// call through it may leave the argument out); a function with an optional
+// last parameter also fits the signature without it. True for a builtin and
+// the null func, whose signature is not known here.
 func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 	m := v.Fn()
 	if m == nil {
 		return true
 	}
-	if m.FuncParamCount() != len(sig.Params) {
+	if !arityFits(m.FuncParamCount(), m.FuncOptional(), len(sig.Params), sig.Optional) {
 		return false
 	}
 	for k := range sig.Params {
@@ -1427,6 +1430,17 @@ func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 	return true
 }
 
+// arityFits reports whether a function of n parameters (the last optional when
+// opt) can be called through a signature of sn (the last optional when sopt):
+// the same count, and an optional slot only on a function that has it; or the
+// function's optional parameter beyond a signature without it.
+func arityFits(n int, opt bool, sn int, sopt bool) bool {
+	if n == sn {
+		return opt || !sopt
+	}
+	return opt && !sopt && n == sn+1
+}
+
 // typeAccepts reports whether every value of type narrow fits type wide: the
 // same type, or a plain `func` slot taking any function type.
 func typeAccepts(wide, narrow types.Type) bool {
@@ -1434,7 +1448,7 @@ func typeAccepts(wide, narrow types.Type) bool {
 		if wide.Sig == nil {
 			return true
 		}
-		if narrow.Sig == nil || len(wide.Sig.Params) != len(narrow.Sig.Params) {
+		if narrow.Sig == nil || !arityFits(len(narrow.Sig.Params), narrow.Sig.Optional, len(wide.Sig.Params), wide.Sig.Optional) {
 			return false
 		}
 		for k := range wide.Sig.Params {
@@ -1735,7 +1749,7 @@ func TypeLabel(v Value) string {
 		// A user function names its declared signature (`func g(int) as
 		// bool`), so a binding that refuses it says why.
 		if m := v.Fn(); m != nil {
-			sig := types.FuncSig{Params: make([]types.Type, m.FuncParamCount()), Result: m.FuncResult()}
+			sig := types.FuncSig{Params: make([]types.Type, m.FuncParamCount()), Result: m.FuncResult(), Optional: m.FuncOptional()}
 			for k := range sig.Params {
 				sig.Params[k] = m.FuncParamType(k)
 			}

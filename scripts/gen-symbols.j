@@ -48,12 +48,14 @@ def const DEFAULT_OUT as string init "docs/api/symbols.json";
  * @field description {string} the doc comment's text for it
  * @field default {string} a struct field's declared default as source, "" for
  *   none and for a parameter
+ * @field optional {bool} an optional last parameter (`opts? as T`)
  */
 def struct Param {
     name as string,
     type as string,
     description as string,
-    default as string
+    default as string,
+    optional as bool
 };
 
 /**
@@ -294,7 +296,8 @@ func librarySymbols(d as json.Value, srcs as map of string to Source) as list of
                 name: json.asString($st, "/fields/{$k}/name"),
                 type: json.asString($st, "/fields/{$k}/type"),
                 description: "",
-                default: $dflt
+                default: $dflt,
+                optional: false
             };
         }
         $s.signature = [structSignature($s.qualified, $s.fields)];
@@ -360,7 +363,8 @@ func moduleParams(ps as list of docblock.ParamDoc) as list of Param {
             name: $p.name,
             type: $p.type,
             description: $p.description,
-            default: $p.default
+            default: $p.default,
+            optional: $p.optional
         };
     }
     return $out;
@@ -375,6 +379,14 @@ func deprecate(s as Symbol, text as string) as Symbol {
     return $s;
 }
 
+# paramDecl is a parameter as declared: `name as T`, `opts? as T`.
+func paramDecl(p as docblock.ParamDoc) as string {
+    if ($p.optional) {
+        return $p.name + "? as " + $p.type;
+    }
+    return $p.name + " as " + $p.type;
+}
+
 func moduleSymbols(mod as string, doc as docblock.FileDoc, prose as string) as list of Symbol {
     def out as list of Symbol;
     def src as string init "module:" + $mod;
@@ -384,7 +396,7 @@ func moduleSymbols(mod as string, doc as docblock.FileDoc, prose as string) as l
             $s.params = moduleParams($f.params);
             def parts as list of string;
             for (def p in $f.params) {
-                $parts[] = $p.name + " as " + $p.type;
+                $parts[] = paramDecl($p);
             }
             def sig as string init $s.qualified + "(" + strings.join($parts, ", ") + ")";
             if ($f.returns.type != "") {

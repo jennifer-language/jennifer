@@ -85,6 +85,7 @@ const (
 	TOKEN_SEMI     // ;
 	TOKEN_COMMA    // ,
 	TOKEN_COLON    // : (map literal key-value separator)
+	TOKEN_QUESTION // ? (an optional last parameter: `opts? as T`, `func(T?)`)
 	TOKEN_ASSIGN   // =
 	TOKEN_DOT      // . (qualified names `ns.name`, field access `$p.x`)
 	TOKEN_DOTDOT   // .. (half-open range: `a..b`, `$xs[a..b]`, `for i in a..b`)
@@ -192,6 +193,7 @@ var tokenNames = map[TokenType]string{
 	TOKEN_SEMI:          "SEMI",
 	TOKEN_COMMA:         "COMMA",
 	TOKEN_COLON:         "COLON",
+	TOKEN_QUESTION:      "QUESTION",
 	TOKEN_ASSIGN:        "ASSIGN",
 	TOKEN_DOT:           "DOT",
 	TOKEN_DOTDOT:        "DOTDOT",

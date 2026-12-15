@@ -858,7 +858,7 @@ func methodLabel(prefix string, m *parser.MethodDef) (string, [][2]int) {
 			sb.WriteString(", ")
 		}
 		a := sb.Len()
-		sb.WriteString(p.Name + " as " + p.Type.String())
+		sb.WriteString(p.Display())
 		offs = append(offs, [2]int{a, sb.Len()})
 	}
 	sb.WriteString(")")

@@ -16,3 +16,4 @@ func (f *testFunc) FuncParamCount() int            { return 0 }
 func (f *testFunc) FuncParamType(k int) types.Type { return types.Type{} }
 func (f *testFunc) FuncResult() *types.Type        { return nil }
 func (f *testFunc) FuncReturnsOwned() bool         { return false }
+func (f *testFunc) FuncOptional() bool             { return false }

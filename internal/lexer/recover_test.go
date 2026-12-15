@@ -50,9 +50,9 @@ func TestTokenizeRecoverErrors(t *testing.T) {
 		{"a ! b;\nc;\n", []string{"lex error at x.j:1:3: unexpected character '!'; use `not` for logical negation, or `!=` for inequality"}, "a c ;"},
 		{"a;\ndef s as string init 'abc\nb;\n", []string{"lex error at x.j:2:22: unterminated string literal"}, "a ; def s as string init b ;"},
 		{"a;\n/* open\nb;\n", []string{"lex error at x.j:2:1: unterminated block comment"}, "a ; b ;"},
-		{"a @;\nb #;\nc ?;\nd;", []string{
+		{"a @;\nb #;\nc `;\nd;", []string{
 			"lex error at x.j:1:3: unexpected character '@'",
-			"lex error at x.j:3:3: unexpected character '?'",
+			"lex error at x.j:3:3: unexpected character '`'",
 		}, "a b #; c d ;"},
 		{"x\xff;\ny;", []string{
 			"lex error at x.j:1:2: invalid UTF-8 (byte 0xFF); a source file must be UTF-8",

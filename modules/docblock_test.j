@@ -94,6 +94,22 @@ func testStructFields() {
     testing.assertEqual($s.fields[1].type, "int");
 }
 
+# A struct whose fields run past the 4096-byte window after its doc comment
+# is read whole: every documented field is declared, none is reported.
+func testStructPastTheWindow() {
+    def tags as list of string init [];
+    def decls as list of string init [];
+    for (def i in 0..300) {
+        $tags[] = " * @field field{$i} \{int\} field {$i}";
+        $decls[] = "    field{$i} as int";
+    }
+    def doc as FileDoc init parse("/**\n * Big.\n" + strings.join($tags, "\n") +
+        "\n */\nexport def struct Big \{\n" + strings.join($decls, ",\n") + "\n\};");
+    testing.assertEqual(len($doc.structs), 1);
+    testing.assertEqual(len($doc.structs[0].fields), 300);
+    testing.assertEqual(len($doc.diagnostics), 0);
+}
+
 # A field's declared default is read from the declaration; a default holding
 # commas, brackets, braces and a `}` in a string does not end the field list.
 func testStructFieldDefaults() {
@@ -225,6 +241,28 @@ func testBadParamDiagnostic() {
         "func f(real as int) \{ return; \}");
     # bogus is not a parameter -> one diag; real is undocumented -> one diag
     testing.assertEqual(len($doc.diagnostics), 2);
+}
+
+func testOptionalParam() {
+    def doc as FileDoc init parse("/**\n * F.\n * @param x \{int\} x\n * @param o? \{O\} options\n */\n" +
+        "func f(x as int, o? as O) \{ return; \}");
+    testing.assertEqual(len($doc.diagnostics), 0);
+    testing.assertEqual($doc.funcs[0].params[1].name, "o");
+    testing.assertTrue($doc.funcs[0].params[1].optional);
+    testing.assertFalse($doc.funcs[0].params[0].optional);
+}
+
+func testOptionalParamMismatch() {
+    def untagged as FileDoc init parse("/**\n * F.\n * @param o \{O\} options\n */\n" +
+        "func f(o? as O) \{ return; \}");
+    testing.assertEqual(len($untagged.diagnostics), 1);
+    testing.assertContains(
+        $untagged.diagnostics[0].message,
+        "tagged required but declared optional");
+    def tagged as FileDoc init parse("/**\n * F.\n * @param o? \{O\} options\n */\n" +
+        "func f(o as O) \{ return; \}");
+    testing.assertEqual(len($tagged.diagnostics), 1);
+    testing.assertContains($tagged.diagnostics[0].message, "tagged optional but declared required");
 }
 
 func testUndocumentedParamDiagnostic() {

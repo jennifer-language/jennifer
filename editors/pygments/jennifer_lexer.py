@@ -145,7 +145,7 @@ class JenniferLexer(RegexLexer):
             (r"[a-z][A-Za-z0-9]*(?=\s*\()", Name.Function),
             (r"[A-Za-z][A-Za-z0-9_]*", Name),
             (r"//|<<|>>|<=|>=|==|!=|[\-+*/%&|^~<>=]", Operator),
-            (r"[{}()\[\];,.:]", Punctuation),
+            (r"[{}()\[\];,.:?]", Punctuation),
         ],
         "comment": [
             (r"/\*", Comment.Multiline, "#push"),

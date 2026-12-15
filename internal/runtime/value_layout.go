@@ -450,6 +450,8 @@ type Func interface {
 	// FuncReturnsOwned reports that every value the function returns is one
 	// nothing else references, so a caller may keep it without a copy.
 	FuncReturnsOwned() bool
+	// FuncOptional reports an optional last parameter (M32.13).
+	FuncOptional() bool
 }
 
 // funcRef is the out-of-line part of a func value: the referenced top-level

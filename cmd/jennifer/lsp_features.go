@@ -547,7 +547,7 @@ func classifyName(t, prev, prev2, next lexer.Token, inStruct, inParams bool, n *
 		return semVariable, modDeclaration
 	case prev.Type == lexer.TOKEN_CONST:
 		return semVariable, modDeclaration | modReadonly
-	case next.Type == lexer.TOKEN_AS && inParams:
+	case (next.Type == lexer.TOKEN_AS || next.Type == lexer.TOKEN_QUESTION) && inParams:
 		return semParameter, modDeclaration
 	case next.Type == lexer.TOKEN_AS && inStruct:
 		return semProperty, modDeclaration

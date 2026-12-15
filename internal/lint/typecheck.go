@@ -21,6 +21,9 @@ func typedWalk(c *checkCtx, onStmt func(*typer, parser.Stmt, func(string) *bindi
 	skip := matchArmHeads(c.prog)
 	s := &scoped{
 		iterType: func(coll parser.Expr, resolve func(string) *binding) types.Type {
+			if el, ok := literalElemType(t, coll, resolve); ok {
+				return el
+			}
 			ct, ok := t.typeOf(coll, resolve)
 			if !ok {
 				return types.Type{}
@@ -53,6 +56,34 @@ func typedWalk(c *checkCtx, onStmt func(*typer, parser.Stmt, func(string) *bindi
 	s.program(c.prog)
 }
 
+// literalElemType is the element type of a list literal whose elements all
+// certainly have one primitive type (`for (def m in ["up", "down"])` binds a
+// string), so a loop over it types its variable; false for an empty literal,
+// mixed or unknown elements, or a container element.
+func literalElemType(t *typer, coll parser.Expr, resolve func(string) *binding) (types.Type, bool) {
+	lit, ok := coll.(*parser.ListLit)
+	if !ok || len(lit.Elements) == 0 {
+		return types.Type{}, false
+	}
+	var el types.Type
+	for i, e := range lit.Elements {
+		ty, ok := t.typeOf(e, resolve)
+		if !ok {
+			return types.Type{}, false
+		}
+		switch ty.Kind {
+		case types.TypeInt, types.TypeFloat, types.TypeString, types.TypeBool, types.TypeBytes:
+		default:
+			return types.Type{}, false
+		}
+		if i > 0 && ty.Kind != el.Kind {
+			return types.Type{}, false
+		}
+		el = ty
+	}
+	return el, true
+}
+
 // matchArmHeads collects every `when` arm value, which checks that read calls
 // must skip.
 func matchArmHeads(p *parser.Program) map[parser.Expr]bool {
@@ -80,7 +111,7 @@ func checkArgTypes(c *checkCtx) {
 	typedWalk(c, nil, func(t *typer, e parser.Expr, resolve func(string) *binding) {
 		switch call := e.(type) {
 		case *parser.CallExpr:
-			if m := t.methods[call.Callee]; m != nil && len(call.Args) == len(m.Params) {
+			if m := t.methods[call.Callee]; m != nil && m.TakesArgs(len(call.Args)) {
 				for i, a := range call.Args {
 					if want, ok := t.norm(m.Params[i].Type); ok {
 						t.reportArg(a, i, call.Callee, want, false, resolve)
@@ -91,7 +122,7 @@ func checkArgTypes(c *checkCtx) {
 			name := call.Prefix + "." + call.Callee
 			if mod := c.cfg.Modules[call.Prefix]; mod != nil {
 				m := exportedMethod(mod, call.Callee)
-				if m == nil || len(call.Args) != len(m.Params) {
+				if m == nil || !m.TakesArgs(len(call.Args)) {
 					return
 				}
 				for i, a := range call.Args {

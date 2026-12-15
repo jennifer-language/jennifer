@@ -36,7 +36,7 @@ SKIP_DIRS = {"vendor", ".git", "node_modules"}
 LINE = re.compile(r'^(\d+):(\d+)\s+([A-Z_]+)(?:\s+"(.*)")?$')
 
 PUNCT = {"LPAREN", "RPAREN", "LBRACE", "RBRACE", "LBRACKET", "RBRACKET",
-         "COMMA", "SEMI", "COLON", "DOT"}
+         "COMMA", "SEMI", "COLON", "QUESTION", "DOT"}
 WORD_OPS = {"AND", "OR", "NOT"}
 OPERATORS = {"ASSIGN", "PLUS", "MINUS", "STAR", "SLASH", "DIV", "PERCENT",
              "EQ", "NEQ", "LT", "LE", "GT", "GE", "SHL", "SHR", "BIT_AND",

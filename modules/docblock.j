@@ -59,12 +59,14 @@ export def struct Diagnostic {
  * @field description {string} the prose description
  * @field default {string} a struct field's declared default as source
  *   (`init ","` gives `","`), "" when it declares none or for a parameter
+ * @field optional {bool} an optional last parameter, tagged `@param opts? {T}`
  */
 export def struct ParamDoc {
     name as string,
     type as string,
     description as string,
-    default as string
+    default as string,
+    optional as bool
 };
 /**
  * A documented return value.
@@ -307,9 +309,9 @@ export func parse(source as string) as FileDoc {
         } else {
             # Match against a bounded window past the doc comment, not the whole
             # remaining source: a per-block `substring(... len(source))` copy is
-            # O(doc-count * file-size). The window must clear the whole construct
-            # head, including a `def struct` with many fields (`{ ... }`), so it is
-            # generous - a struct with dozens of fields still fits comfortably.
+            # O(doc-count * file-size). The window clears any construct's head; a
+            # struct whose fields run past it reads them from the rest of the
+            # source below.
             def tailEnd as int init $raw.after + 4096;
             if ($tailEnd > len($sb)) {
                 $tailEnd = len($sb);
@@ -365,7 +367,15 @@ export func parse(source as string) as FileDoc {
                     $diags[] = $d;
                 }
             } elseif (not ($sm.start == -1)) {
-                def fields as list of string init fieldParts($tail[$sm.end..len($tail)]);
+                def body as string init $tail[$sm.end..len($tail)];
+                if ($tailEnd < len($sb)) {
+                    # A struct can run past the window: read its fields from the
+                    # rest of the source (fieldParts stops at its closing brace).
+                    def rest as string init strings.trimLeft(
+                        encoding.decode("utf-8", $sb[$raw.after..len($sb)]));
+                    $body = $rest[$sm.end..len($rest)];
+                }
+                def fields as list of string init fieldParts($body);
                 $structs[] = buildStruct($p, $sm.groups[1], not ($sm.groups[0] == ""), $fields);
                 for (def d in crossCheck(
                     "field",
@@ -872,18 +882,36 @@ func isTag(line as string) {
     return strings.startsWith($line, "@");
 }
 
-# parseParam parses `name {type} desc`.
+# parseParam parses `name {type} desc`, or `name? {type} desc` for an optional
+# parameter.
 func parseParam(rest as string) {
-    def m as regex.Match init regex.find('^([A-Za-z][A-Za-z0-9]*)\s+\{([^}]*)\}\s*(.*)$', $rest);
+    def m as regex.Match init regex.find(
+        '^([A-Za-z][A-Za-z0-9]*)(\??)\s+\{([^}]*)\}\s*(.*)$',
+        $rest);
     if ($m.start == -1) {
-        return ParamDoc{name: firstWord($rest), type: "", description: "", default: ""};
+        return ParamDoc{
+            name: bareName(firstWord($rest)),
+            type: "",
+            description: "",
+            default: "",
+            optional: strings.endsWith(firstWord($rest), "?")
+        };
     }
     return ParamDoc{
         name: $m.groups[0],
-        type: strings.trim($m.groups[1]),
-        description: strings.trim($m.groups[2]),
-        default: ""
+        type: strings.trim($m.groups[2]),
+        description: strings.trim($m.groups[3]),
+        default: "",
+        optional: $m.groups[1] == "?"
     };
+}
+
+# bareName drops the `?` that marks an optional parameter.
+func bareName(word as string) as string {
+    if (strings.endsWith($word, "?")) {
+        return $word[0..len($word) - 1];
+    }
+    return $word;
 }
 
 # parseTyped parses `{type} desc` (for @return / @throws).
@@ -1061,6 +1089,30 @@ func crossCheck(
     for (def d in $docParams) {
         $docNames[] = $d.name;
     }
+    # A declared name ending in `?` is an optional parameter: its tag must say
+    # so too, `@param opts? {T}`, and only its tag.
+    def bare as list of string init [];
+    for (def rn in $realNames) {
+        $bare[] = bareName($rn);
+    }
+    for (def d in $docParams) {
+        def declOptional as bool init lists.contains($realNames, $d.name + "?");
+        if (lists.contains($bare, $d.name) and not ($declOptional == $d.optional)) {
+            def said as string init "required";
+            def decl as string init "optional";
+            if ($d.optional) {
+                $said = "optional";
+                $decl = "required";
+            }
+            $diags[] = Diagnostic{
+                severity: "warning",
+                line: $line,
+                message: "@" + $kind + " \"" + $d.name + "\" of " + $cname + " is tagged " + $said +
+                    " but declared " + $decl
+            };
+        }
+    }
+    $realNames = $bare;
     for (def dn in $docNames) {
         if (not lists.contains($realNames, $dn)) {
             $diags[] = Diagnostic{

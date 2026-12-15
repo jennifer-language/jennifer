@@ -51,12 +51,14 @@ def const END as string init "<!-- api:end -->";
  * @field type {string} the declared type
  * @field description {string} what it means
  * @field default {string} a struct field's declared default as source, "" for none
+ * @field optional {bool} an optional last parameter (`opts? as T`)
  */
 def struct Param {
     name as string,
     type as string,
     description as string,
-    default as string
+    default as string,
+    optional as bool
 };
 
 /**
@@ -176,7 +178,11 @@ func ofKind(syms as list of Sym, kind as string) as list of Sym {
 func signature(mod as string, f as Sym) {
     def parts as list of string;
     for (def p in $f.params) {
-        $parts[] = $p.name + " as " + $p.type;
+        if ($p.optional) {
+            $parts[] = $p.name + "? as " + $p.type;
+        } else {
+            $parts[] = $p.name + " as " + $p.type;
+        }
     }
     def head as string init $mod + "." + $f.name + "(";
     def oneLine as string init $head + strings.join($parts, ", ") + ")";
@@ -301,7 +307,11 @@ func renderOneFunc(mod as string, f as Sym) {
         $out[] = "";
     }
     for (def p in $f.params) {
-        $out = lists.concat($out, definition("`" + $p.name + "`", $p.description));
+        def label as string init "`" + $p.name + "`";
+        if ($p.optional) {
+            $label = "`" + $p.name + "` (optional)";
+        }
+        $out = lists.concat($out, definition($label, $p.description));
     }
     if ($f.returns.type != "") {
         $out = lists.concat(
@@ -530,7 +540,8 @@ func params(v as json.Value, ptr as string) as list of Param {
             name: json.asString($p, "/name"),
             type: json.asString($p, "/type"),
             description: json.asString($p, "/description"),
-            default: $dflt
+            default: $dflt,
+            optional: json.has($p, "/optional") and json.asBool($p, "/optional")
         };
     }
     return $out;

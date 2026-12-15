@@ -101,6 +101,9 @@ type Type struct {
 type FuncSig struct {
 	Params []Type
 	Result *Type
+	// Optional marks the last parameter optional (`func(string, T?)`, M32.13):
+	// a call through the binding passes it or leaves it out.
+	Optional bool
 }
 
 func (t Type) String() string {
@@ -143,6 +146,9 @@ func (t Type) String() string {
 				s += ", "
 			}
 			s += p.String()
+		}
+		if t.Sig.Optional {
+			s += "?"
 		}
 		s += ")"
 		if t.Sig.Result != nil {
