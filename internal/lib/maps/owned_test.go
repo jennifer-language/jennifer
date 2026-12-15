@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // TestOwnedResults covers every maps builtin registered with
@@ -17,8 +17,8 @@ import (
 func TestOwnedResults(t *testing.T) {
 	bv := func(s string) runtime.Value { return runtime.BytesVal([]byte(s)) }
 	sv := runtime.StringVal
-	strT := parser.PrimitiveType(parser.TypeString)
-	bytesT := parser.PrimitiveType(parser.TypeBytes)
+	strT := types.PrimitiveType(types.TypeString)
+	bytesT := types.PrimitiveType(types.TypeBytes)
 	m := runtime.MapVal(strT, bytesT, []runtime.MapEntry{
 		{Key: sv("a"), Value: bv("one")},
 		{Key: sv("b"), Value: bv("two")},

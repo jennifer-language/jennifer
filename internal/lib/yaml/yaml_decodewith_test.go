@@ -9,8 +9,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func yamlCall(t *testing.T, name string, args ...runtime.Value) (runtime.Value, error) {
@@ -117,7 +117,7 @@ func TestAsBytes(t *testing.T) {
 		t.Errorf("asBytes on a string: %v, want a runtime error", err)
 	}
 	// encode writes bytes as !!binary, which asBytes reads back.
-	enc := mustYaml(t, "encode", runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeBytes),
+	enc := mustYaml(t, "encode", runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeBytes),
 		[]runtime.MapEntry{{Key: s("b"), Value: runtime.BytesVal([]byte{0, 1, 255})}}))
 	back := mustYaml(t, "asBytes", mustYaml(t, "decode", enc), s("/b"))
 	if string(back.Bytes()) != "\x00\x01\xff" {

@@ -26,8 +26,8 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -235,14 +235,14 @@ func quoted(pattern string) string {
 // -------- Install --------
 
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Match", []parser.StructField{
-		{Name: "text", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "start", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "end", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "groups", Type: parser.ListType(parser.PrimitiveType(parser.TypeString))},
-		{Name: "groupsNamed", Type: parser.MapType(
-			parser.PrimitiveType(parser.TypeString),
-			parser.PrimitiveType(parser.TypeString),
+	in.RegisterNamespacedStruct(LibraryName, "Match", []types.Field{
+		{Name: "text", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "start", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "end", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "groups", Type: types.ListType(types.PrimitiveType(types.TypeString))},
+		{Name: "groupsNamed", Type: types.MapType(
+			types.PrimitiveType(types.TypeString),
+			types.PrimitiveType(types.TypeString),
 		)},
 	})
 
@@ -338,11 +338,11 @@ func buildMatch(re *regexp.Regexp, s string, submatch []string, indices []int, t
 		{Name: "start", Value: runtime.IntVal(int64(startRune))},
 		{Name: "end", Value: runtime.IntVal(int64(endRune))},
 		{Name: "groups", Value: runtime.ListVal(
-			parser.PrimitiveType(parser.TypeString), positional,
+			types.PrimitiveType(types.TypeString), positional,
 		)},
 		{Name: "groupsNamed", Value: runtime.MapVal(
-			parser.PrimitiveType(parser.TypeString),
-			parser.PrimitiveType(parser.TypeString),
+			types.PrimitiveType(types.TypeString),
+			types.PrimitiveType(types.TypeString),
 			named,
 		)},
 	})
@@ -357,11 +357,11 @@ func sentinelMatch() Value {
 		{Name: "start", Value: runtime.IntVal(-1)},
 		{Name: "end", Value: runtime.IntVal(-1)},
 		{Name: "groups", Value: runtime.ListVal(
-			parser.PrimitiveType(parser.TypeString), nil,
+			types.PrimitiveType(types.TypeString), nil,
 		)},
 		{Name: "groupsNamed", Value: runtime.MapVal(
-			parser.PrimitiveType(parser.TypeString),
-			parser.PrimitiveType(parser.TypeString),
+			types.PrimitiveType(types.TypeString),
+			types.PrimitiveType(types.TypeString),
 			nil,
 		)},
 	})
@@ -458,7 +458,7 @@ func findAllFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		results[i] = buildMatch(re, s, submatchFromIndex(s, allIdx[i]), allIdx[i], tr)
 	}
 	return runtime.ListVal(
-		parser.NamespacedStructType(LibraryName, "Match"),
+		types.NamespacedStructType(LibraryName, "Match"),
 		results,
 	), nil
 }
@@ -539,7 +539,7 @@ func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		out[i] = runtime.StringVal(p)
 	}
 	return runtime.ListVal(
-		parser.PrimitiveType(parser.TypeString), out,
+		types.PrimitiveType(types.TypeString), out,
 	), nil
 }
 

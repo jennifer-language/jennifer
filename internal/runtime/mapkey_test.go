@@ -7,13 +7,13 @@ import (
 	"strconv"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // stringMap builds a map of string -> int with n entries "key0".."key<n-1>",
 // through UpsertKey so it carries its key index.
 func stringMap(n int) Value {
-	m := MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), nil)
+	m := MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeInt), nil)
 	for i := 0; i < n; i++ {
 		m.UpsertKey(StringVal("key"+strconv.Itoa(i)), IntVal(int64(i)))
 	}
@@ -22,7 +22,7 @@ func stringMap(n int) Value {
 
 // intMap builds a map of int -> int with keys 0..n-1.
 func intMap(n int) Value {
-	m := MapVal(parser.PrimitiveType(parser.TypeInt), parser.PrimitiveType(parser.TypeInt), nil)
+	m := MapVal(types.PrimitiveType(types.TypeInt), types.PrimitiveType(types.TypeInt), nil)
 	for i := 0; i < n; i++ {
 		m.UpsertKey(IntVal(int64(i)), IntVal(int64(i)))
 	}
@@ -110,7 +110,7 @@ func BenchmarkMapDeepCopy(b *testing.B) {
 // ints (found by an equal float too), other floats, bools and null; a deep
 // copy's index is independent in every part.
 func TestMapIndexMixedKinds(t *testing.T) {
-	m := MapVal(parser.Type{}, parser.Type{}, nil)
+	m := MapVal(types.Type{}, types.Type{}, nil)
 	keys := []Value{StringVal("a"), IntVal(3), FloatVal(2.5), BoolVal(true), Null(), StringVal(""), IntVal(-1)}
 	for i, k := range keys {
 		m.UpsertKey(k, IntVal(int64(i)))

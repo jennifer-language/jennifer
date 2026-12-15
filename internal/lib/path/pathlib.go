@@ -19,8 +19,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions.
@@ -133,5 +133,5 @@ func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	}
 	dir, file := filepath.Split(p)
 	out := []Value{runtime.StringVal(dir), runtime.StringVal(file)}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }

@@ -23,6 +23,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/preproc"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdlib"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Exit codes, mirroring gofmt -l / shellcheck: 0 clean, 1 findings at or
@@ -405,7 +406,7 @@ func withoutFragmentChecks(enabled map[string]bool) map[string]bool {
 var (
 	libSurfaceOnce    sync.Once
 	libSurfaceStructs map[string]*parser.StructDef
-	libSurfaceConsts  map[string]parser.Type
+	libSurfaceConsts  map[string]types.Type
 	libSurfaceLibs    []string
 )
 
@@ -413,7 +414,7 @@ var (
 // constant types (keyed "lib.Name") and the library names, read once from an
 // interpreter with every library installed, so lint types a library struct's
 // fields and a library constant exactly as registered and checks each `use`.
-func lintLibSurface() (map[string]*parser.StructDef, map[string]parser.Type, []string) {
+func lintLibSurface() (map[string]*parser.StructDef, map[string]types.Type, []string) {
 	libSurfaceOnce.Do(func() {
 		in := interpreter.New()
 		stdlib.InstallAll(in)
@@ -422,7 +423,7 @@ func lintLibSurface() (map[string]*parser.StructDef, map[string]parser.Type, []s
 		for k, def := range in.NSStructs {
 			libSurfaceStructs[k.NS+"."+k.Name] = def
 		}
-		libSurfaceConsts = map[string]parser.Type{}
+		libSurfaceConsts = map[string]types.Type{}
 		for k, v := range in.NSConstants {
 			if t, ok := constType(v); ok {
 				libSurfaceConsts[k.NS+"."+k.Name] = t
@@ -435,32 +436,32 @@ func lintLibSurface() (map[string]*parser.StructDef, map[string]parser.Type, []s
 // constType returns the static type of a library constant's value: a scalar's
 // kind, a struct's identity, a collection with its recorded element type (open
 // when none is recorded). ok=false for any other kind.
-func constType(v runtime.Value) (parser.Type, bool) {
+func constType(v runtime.Value) (types.Type, bool) {
 	switch v.Kind {
 	case runtime.KindInt:
-		return parser.Type{Kind: parser.TypeInt}, true
+		return types.Type{Kind: types.TypeInt}, true
 	case runtime.KindFloat:
-		return parser.Type{Kind: parser.TypeFloat}, true
+		return types.Type{Kind: types.TypeFloat}, true
 	case runtime.KindString:
-		return parser.Type{Kind: parser.TypeString}, true
+		return types.Type{Kind: types.TypeString}, true
 	case runtime.KindBool:
-		return parser.Type{Kind: parser.TypeBool}, true
+		return types.Type{Kind: types.TypeBool}, true
 	case runtime.KindBytes:
-		return parser.Type{Kind: parser.TypeBytes}, true
+		return types.Type{Kind: types.TypeBytes}, true
 	case runtime.KindStruct, runtime.KindObject:
 		if v.StructNS() == "" || v.ModPath() != "" {
-			return parser.Type{}, false
+			return types.Type{}, false
 		}
-		return parser.Type{Kind: parser.TypeStruct, StructNS: v.StructNS(), StructName: v.StructName()}, true
+		return types.Type{Kind: types.TypeStruct, StructNS: v.StructNS(), StructName: v.StructName()}, true
 	case runtime.KindList:
-		return parser.Type{Kind: parser.TypeList, Element: v.ElemTyp()}, true
+		return types.Type{Kind: types.TypeList, Element: v.ElemTyp()}, true
 	case runtime.KindMap:
 		if v.KeyTyp() == nil || v.ValTyp() == nil {
-			return parser.Type{Kind: parser.TypeMap}, true
+			return types.Type{Kind: types.TypeMap}, true
 		}
-		return parser.Type{Kind: parser.TypeMap, KeyType: v.KeyTyp(), ValType: v.ValTyp()}, true
+		return types.Type{Kind: types.TypeMap, KeyType: v.KeyTyp(), ValType: v.ValTyp()}, true
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // lintModuleCache, when set, keeps the modules lintModules parsed by path

@@ -10,7 +10,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/libsig"
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // TestLibsigCoversInstalledBuiltins keeps the static signature table that
@@ -47,18 +47,18 @@ func TestLibsigCoversInstalledBuiltins(t *testing.T) {
 	for k := range in.NSStructs {
 		structs[k.NS+"."+k.Name] = true
 	}
-	var checkType func(where string, ty parser.Type)
-	checkType = func(where string, ty parser.Type) {
+	var checkType func(where string, ty types.Type)
+	checkType = func(where string, ty types.Type) {
 		switch ty.Kind {
-		case parser.TypeStruct:
+		case types.TypeStruct:
 			if ty.StructNS != "" && !structs[ty.StructNS+"."+ty.StructName] {
 				t.Errorf("%s: unregistered library type %s.%s", where, ty.StructNS, ty.StructName)
 			}
-		case parser.TypeList, parser.TypeTask, parser.TypeChannel:
+		case types.TypeList, types.TypeTask, types.TypeChannel:
 			if ty.Element != nil {
 				checkType(where, *ty.Element)
 			}
-		case parser.TypeMap:
+		case types.TypeMap:
 			if ty.KeyType != nil {
 				checkType(where, *ty.KeyType)
 				checkType(where, *ty.ValType)

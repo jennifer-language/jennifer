@@ -6,6 +6,7 @@ package lint
 import (
 	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // FixSites finds what `jennifer fix` rewrites (M31.12): the qualified calls,
@@ -51,7 +52,7 @@ func FixSites(prog *parser.Program, cfg Config) []fix.Site {
 			}
 		case *parser.FieldAccessExpr:
 			st, ok := t.typeOf(n.Target, resolve)
-			if !ok || st.Kind != parser.TypeStruct || st.StructNS == "" {
+			if !ok || st.Kind != types.TypeStruct || st.StructNS == "" {
 				return
 			}
 			stem, ok := stems[st.StructNS]

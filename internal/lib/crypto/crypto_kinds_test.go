@@ -12,8 +12,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // M29.21: input data found bad (a ciphertext that does not open, a malformed
@@ -66,7 +66,7 @@ func TestErrorKinds(t *testing.T) {
 		{"sign rsa bad DER", call(signFn, s("rsa-pkcs1-sha256"), b(nil), b(notPEM)), "crypto"},
 		{"sign ecdsa bad DER", call(signFn, s("ecdsa-sha256"), b(nil), b(notPEM)), "crypto"},
 		{"jwkPublic bad DER", call(jwkPublicFn, b(notPEM)), "crypto"},
-		{"csr bad DER", call(csrFn, b(notPEM), runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{s("a.example")})), "crypto"},
+		{"csr bad DER", call(csrFn, b(notPEM), runtime.ListVal(types.PrimitiveType(types.TypeString), []runtime.Value{s("a.example")})), "crypto"},
 		{"unwrap rsa garbage", call(unwrapFn, s("rsa-oaep-sha256"), b(make([]byte, 256)), b(opField(rsa, "private"))), "crypto"},
 		{"unwrap sealedbox tampered", call(unwrapFn, s("nacl-sealedbox"), b(sealed), b(opField(x, "private"))), "crypto"},
 		{"unwrap sealedbox short", call(unwrapFn, s("nacl-sealedbox"), b([]byte{1}), b(opField(x, "private"))), "crypto"},

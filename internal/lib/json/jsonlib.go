@@ -25,8 +25,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`json.`) and the `use` name.
@@ -49,11 +49,11 @@ func Install(in runtime.Registry) {
 	// Options for encodeWith. The zero value is json.encode's output, so
 	// `json.EncodeOptions{}` changes nothing and each field opts into one
 	// difference.
-	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []parser.StructField{
-		{Name: "indent", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "sortKeys", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "rawHtml", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "canonical", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []types.Field{
+		{Name: "indent", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "sortKeys", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "rawHtml", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "canonical", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespaced(LibraryName, "encodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return encodeWithFn(args)

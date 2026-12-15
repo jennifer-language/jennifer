@@ -7,13 +7,13 @@ import (
 	"bytes"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // childListType is the element type of the Jennifer lists the tests pass to
 // sequence / set; the builders never check it.
-var childListType = parser.PrimitiveType(parser.TypeNull)
+var childListType = types.PrimitiveType(types.TypeNull)
 
 func call(fn runtime.Builtin, args ...runtime.Value) (runtime.Value, error) {
 	return fn(runtime.BuiltinCtx{}, args)

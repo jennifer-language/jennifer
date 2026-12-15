@@ -24,8 +24,8 @@ import (
 	"sync"
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // evKind is a stream event's kind.
@@ -269,11 +269,11 @@ func installReader(in runtime.Registry) {
 	// No zero payload: an uninitialised `def r as xml.Reader;` is refused by
 	// every call.
 	in.RegisterNamespacedObject(LibraryName, "Reader", nil)
-	in.RegisterNamespacedStruct(LibraryName, "Event", []parser.StructField{
-		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "tag", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "text", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "depth", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Event", []types.Field{
+		{Name: "kind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "tag", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "text", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "depth", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "node", Type: valueType()},
 	})
 	in.RegisterNamespaced(LibraryName, "reader", readerFn)

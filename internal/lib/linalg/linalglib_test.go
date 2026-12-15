@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // vec builds a `list of float` Value from raw floats.
@@ -18,12 +18,12 @@ func vec(fs ...float64) runtime.Value {
 	for i, f := range fs {
 		cells[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), cells)
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), cells)
 }
 
 // mat builds a `list of list of float` Value from raw rows.
 func mat(rows ...[]float64) runtime.Value {
-	rowType := parser.ListType(parser.PrimitiveType(parser.TypeFloat))
+	rowType := types.ListType(types.PrimitiveType(types.TypeFloat))
 	vals := make([]runtime.Value, len(rows))
 	for i, r := range rows {
 		vals[i] = vec(r...)

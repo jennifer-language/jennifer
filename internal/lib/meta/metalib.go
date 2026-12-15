@@ -29,8 +29,8 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/capabilities"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
 
@@ -42,7 +42,7 @@ func capabilitiesConstant() runtime.Value {
 	for i, c := range caps {
 		data[i] = runtime.StringVal(c)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), data)
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), data)
 }
 
 // LibraryName is the Jennifer name programs `use` to enable these

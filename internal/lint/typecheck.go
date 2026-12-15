@@ -9,6 +9,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // typedWalk runs a scope-aware walk with the typer wired in: for-each iterators
@@ -19,24 +20,24 @@ func typedWalk(c *checkCtx, onStmt func(*typer, parser.Stmt, func(string) *bindi
 	t := newTyper(c)
 	skip := matchArmHeads(c.prog)
 	s := &scoped{
-		iterType: func(coll parser.Expr, resolve func(string) *binding) parser.Type {
+		iterType: func(coll parser.Expr, resolve func(string) *binding) types.Type {
 			ct, ok := t.typeOf(coll, resolve)
 			if !ok {
-				return parser.Type{}
+				return types.Type{}
 			}
 			switch ct.Kind {
-			case parser.TypeList:
+			case types.TypeList:
 				if ct.Element != nil {
 					return *ct.Element
 				}
-			case parser.TypeMap:
+			case types.TypeMap:
 				if ct.KeyType != nil {
 					return *ct.KeyType
 				}
-			case parser.TypeBytes:
-				return parser.PrimitiveType(parser.TypeInt)
+			case types.TypeBytes:
+				return types.PrimitiveType(types.TypeInt)
 			}
-			return parser.Type{}
+			return types.Type{}
 		},
 	}
 	if onStmt != nil {
@@ -108,7 +109,7 @@ func checkArgTypes(c *checkCtx) {
 }
 
 // reportArg reports argument i (0-based) when it certainly mismatches want.
-func (t *typer) reportArg(a parser.Expr, i int, callee string, want parser.Type, shallow bool, resolve func(string) *binding) {
+func (t *typer) reportArg(a parser.Expr, i int, callee string, want types.Type, shallow bool, resolve func(string) *binding) {
 	bad, w, got := t.mismatch(want, a, shallow, resolve)
 	if bad == nil {
 		return
@@ -155,11 +156,11 @@ func (t *typer) checkLibArgs(call *parser.QualifiedCallExpr, name string, sigs [
 	}
 	for _, b := range first {
 		got, _ := t.typeOf(b.a, resolve)
-		if _, isList := b.a.(*parser.ListLit); isList && got.Kind == parser.TypeList {
+		if _, isList := b.a.(*parser.ListLit); isList && got.Kind == types.TypeList {
 			t.c.report("L110", b.a, fmt.Sprintf("argument %d to `%s` must be %s; this list literal has an element of another type", b.i+1, name, altsText(b.p.Alts)))
 			continue
 		}
-		if _, isMap := b.a.(*parser.MapLit); isMap && got.Kind == parser.TypeMap {
+		if _, isMap := b.a.(*parser.MapLit); isMap && got.Kind == types.TypeMap {
 			t.c.report("L110", b.a, fmt.Sprintf("argument %d to `%s` must be %s; this map literal has an entry of another type", b.i+1, name, altsText(b.p.Alts)))
 			continue
 		}
@@ -243,25 +244,25 @@ func checkBindingTypes(c *checkCtx) {
 // elementSlot returns the type an element write into ct must have: a list's
 // element type, a map's value type, an int for bytes. append is the `$xs[]`
 // form, which a map does not take.
-func elementSlot(ct parser.Type, appendForm bool) (parser.Type, bool) {
+func elementSlot(ct types.Type, appendForm bool) (types.Type, bool) {
 	switch ct.Kind {
-	case parser.TypeList:
+	case types.TypeList:
 		if ct.Element != nil {
 			return *ct.Element, true
 		}
-	case parser.TypeMap:
+	case types.TypeMap:
 		if !appendForm && ct.ValType != nil {
 			return *ct.ValType, true
 		}
-	case parser.TypeBytes:
-		return parser.Type{Kind: parser.TypeInt}, true
+	case types.TypeBytes:
+		return types.Type{Kind: types.TypeInt}, true
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // litFields returns the declared fields of a struct literal's struct or enum
 // variant, a converter into the linted file's terms, and a display name.
-func (t *typer) litFields(lit *parser.StructLit) ([]parser.StructField, func(parser.Type) (parser.Type, bool), string) {
+func (t *typer) litFields(lit *parser.StructLit) ([]parser.StructField, func(types.Type) (types.Type, bool), string) {
 	variant := func(ed *parser.EnumDef) []parser.StructField {
 		for _, v := range ed.Variants {
 			if v.Name == lit.Name {
@@ -273,7 +274,7 @@ func (t *typer) litFields(lit *parser.StructLit) ([]parser.StructField, func(par
 	if lit.Enum != "" {
 		if mod := t.c.cfg.Modules[lit.NS]; mod != nil {
 			if ed := exportedEnum(mod, lit.Enum); ed != nil {
-				return variant(ed), func(ty parser.Type) (parser.Type, bool) { return t.fromModule(mod, lit.NS, ty) },
+				return variant(ed), func(ty types.Type) (types.Type, bool) { return t.fromModule(mod, lit.NS, ty) },
 					fmt.Sprintf("variant `%s.%s.%s`", lit.NS, lit.Enum, lit.Name)
 			}
 		}
@@ -295,7 +296,7 @@ func (t *typer) litFields(lit *parser.StructLit) ([]parser.StructField, func(par
 
 // reportBinding reports value (or an element of a literal value) that
 // certainly mismatches want; msg renders the finding from the "got" phrase.
-func (t *typer) reportBinding(value parser.Expr, want parser.Type, resolve func(string) *binding, msg func(got string) string) {
+func (t *typer) reportBinding(value parser.Expr, want types.Type, resolve func(string) *binding, msg func(got string) string) {
 	bad, w, got := t.mismatch(want, value, false, resolve)
 	if bad == nil {
 		return
@@ -309,13 +310,13 @@ func (t *typer) reportBinding(value parser.Expr, want parser.Type, resolve func(
 
 // typeText renders a type for a message; an open collection element prints as
 // the bare collection kind ("list"), not "list of <?>".
-func typeText(t parser.Type) string {
+func typeText(t types.Type) string {
 	switch t.Kind {
-	case parser.TypeList, parser.TypeTask, parser.TypeChannel:
+	case types.TypeList, types.TypeTask, types.TypeChannel:
 		if t.Element == nil {
 			return t.Kind.String()
 		}
-	case parser.TypeMap:
+	case types.TypeMap:
 		if t.KeyType == nil {
 			return "map"
 		}
@@ -324,7 +325,7 @@ func typeText(t parser.Type) string {
 }
 
 // altsText renders a parameter's accepted types: "string or bytes".
-func altsText(alts []parser.Type) string {
+func altsText(alts []types.Type) string {
 	parts := make([]string, len(alts))
 	for i, a := range alts {
 		parts[i] = typeText(a)

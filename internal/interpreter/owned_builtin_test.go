@@ -15,6 +15,7 @@ import (
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/profile"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // ownedTable runs src with a test library `t` registered: t.fresh() builds a
@@ -35,7 +36,7 @@ func ownedTable(t *testing.T, src string) string {
 		for k := range vs {
 			vs[k] = runtime.IntVal(int64(k))
 		}
-		return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), vs), nil
+		return runtime.ListVal(types.PrimitiveType(types.TypeInt), vs), nil
 	}
 	in.RegisterNamespacedOwned("t", "fresh", build)
 	in.RegisterNamespaced("t", "plain", build)
@@ -121,7 +122,7 @@ io.printf("%d %d %d %d", $a[0], $a[1], $b[0], $c[1]);
 	in.Out = &out
 	iolib.Install(in)
 	in.RegisterNamespacedOwned("t", "fresh", func(runtime.BuiltinCtx, []runtime.Value) (runtime.Value, error) {
-		return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{runtime.IntVal(0), runtime.IntVal(1)}), nil
+		return runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{runtime.IntVal(0), runtime.IntVal(1)}), nil
 	})
 	if err := in.Run(prog); err != nil {
 		t.Fatal(err)

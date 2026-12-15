@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func intList(vs ...int64) runtime.Value {
@@ -313,7 +313,7 @@ func TestRangeElementCap(t *testing.T) {
 func TestSortLargeInts(t *testing.T) {
 	// Two ints that round to the same float64 must still sort by exact value.
 	out, err := sortFn(runtime.BuiltinCtx{}, []runtime.Value{
-		runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{
+		runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{
 			runtime.IntVal(9007199254740993), runtime.IntVal(9007199254740992),
 		}),
 	})

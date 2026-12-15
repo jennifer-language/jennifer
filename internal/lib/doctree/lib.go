@@ -15,8 +15,8 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	decimallib "jennifer-lang.dev/jennifer/internal/lib/decimal"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Lib is one document library (`json`, `toml`, `yaml`) over the shared tree:
@@ -115,8 +115,8 @@ func (l *Lib) Zero() runtime.Value { return l.Wrap(Null()) }
 
 // ValueType is the parser type of a `NAME.Value`, stamped on a returned
 // `list of NAME.Value` so it binds to a declared one.
-func (l *Lib) ValueType() parser.Type {
-	return parser.Type{Kind: parser.TypeStruct, StructNS: l.Name, StructName: "Value"}
+func (l *Lib) ValueType() types.Type {
+	return types.Type{Kind: types.TypeStruct, StructNS: l.Name, StructName: "Value"}
 }
 
 // AsNode returns the node a `NAME.Value` handle holds. A handle with no native
@@ -504,7 +504,7 @@ func (l *Lib) keys(fnName string, args []runtime.Value) (runtime.Value, error) {
 	for i, k := range n.c.keys {
 		out[i] = runtime.StringVal(strings.Clone(k)) // not a slice of the input
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // length is a list's element count or a map's member count.
@@ -654,21 +654,21 @@ func (l *Lib) asFloats(fnName string, args []runtime.Value) (runtime.Value, erro
 		}
 		out[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), out), nil
 }
 
 // asInts reads a list of int nodes as a list of int, as asInt reads each.
 func (l *Lib) asInts(fnName string, args []runtime.Value) (runtime.Value, error) {
-	return l.scalarList(fnName, args, KindInt, "an int", parser.TypeInt)
+	return l.scalarList(fnName, args, KindInt, "an int", types.TypeInt)
 }
 
 // asStrings reads a list of string nodes as a list of string, as asString
 // reads each.
 func (l *Lib) asStrings(fnName string, args []runtime.Value) (runtime.Value, error) {
-	return l.scalarList(fnName, args, KindString, "a string", parser.TypeString)
+	return l.scalarList(fnName, args, KindString, "a string", types.TypeString)
 }
 
-func (l *Lib) scalarList(fnName string, args []runtime.Value, k Kind, what string, elem parser.TypeKind) (runtime.Value, error) {
+func (l *Lib) scalarList(fnName string, args []runtime.Value, k Kind, what string, elem types.TypeKind) (runtime.Value, error) {
 	elems, err := l.listAt(fnName, args)
 	if err != nil {
 		return runtime.Null(), err
@@ -683,7 +683,7 @@ func (l *Lib) scalarList(fnName string, args []runtime.Value, k Kind, what strin
 		}
 		out[i] = e.ScalarValue()
 	}
-	return runtime.ListVal(parser.PrimitiveType(elem), out), nil
+	return runtime.ListVal(types.PrimitiveType(elem), out), nil
 }
 
 func (l *Lib) asString(fnName string, args []runtime.Value) (runtime.Value, error) {
@@ -992,7 +992,7 @@ func (l *Lib) keyKinds(fnName string, args []runtime.Value) (runtime.Value, erro
 		}
 		out[i] = runtime.StringVal(kind)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // setIntKey upserts an integer-keyed member of the map the pointer addresses:

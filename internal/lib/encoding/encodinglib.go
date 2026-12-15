@@ -34,8 +34,8 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -539,7 +539,7 @@ func codecsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error)
 	for i, name := range canonicalCodecOrder {
 		out[i] = runtime.StringVal(name)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // checkASCII85Groups refuses a group of five characters whose value passes

@@ -19,6 +19,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lint"
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // lsp_nav.go resolves the name under the cursor and answers hover,
@@ -65,7 +66,7 @@ type lspTarget struct {
 	fi     int                  // field index in sd (or fields)
 	fields []parser.StructField // a field's struct fields, when sd is not known (a library struct)
 	owner  string               // a field's struct, as written
-	ftype  parser.Type          // a field's struct type, normalised
+	ftype  types.Type           // a field's struct type, normalised
 	lib    string               // the library of a builtin
 	prefix string               // the namespace a member is written with
 	mod    *parser.Program      // the module of a module member
@@ -257,7 +258,7 @@ func (s *lspServer) resolveToken(an *lspAnalysis, toks []lexer.Token, i int) *ls
 			for k, f := range sd.Fields {
 				if f.Line == tok.Line && f.Col == tok.Col {
 					tg.kind, tg.sd, tg.fi, tg.owner = tField, sd, k, sd.Name
-					tg.ftype = parser.Type{Kind: parser.TypeStruct, StructName: sd.Name}
+					tg.ftype = types.Type{Kind: types.TypeStruct, StructName: sd.Name}
 					return tg
 				}
 			}
@@ -428,7 +429,7 @@ func libMember(an *lspAnalysis, tg *lspTarget, lib, prefix, name string) *lspTar
 	switch {
 	case len(libsig.Lookup(lib, name)) > 0:
 		tg.kind = tLibFunc
-	case an.cfg.LibConsts[lib+"."+name].Kind != parser.TypeInvalid:
+	case an.cfg.LibConsts[lib+"."+name].Kind != types.TypeInvalid:
 		tg.kind = tLibConst
 	case an.cfg.LibStructs[lib+"."+name] != nil:
 		tg.kind = tLibStruct
@@ -468,8 +469,8 @@ func moduleMember(tg *lspTarget, mod *parser.Program, prefix, name string) *lspT
 }
 
 // fieldTarget resolves field name of the (normalised) struct type st.
-func fieldTarget(an *lspAnalysis, tg *lspTarget, st parser.Type, name string) *lspTarget {
-	if st.Kind != parser.TypeStruct {
+func fieldTarget(an *lspAnalysis, tg *lspTarget, st types.Type, name string) *lspTarget {
+	if st.Kind != types.TypeStruct {
 		return nil
 	}
 	tg.kind, tg.ftype, tg.owner = tField, st, st.String()
@@ -756,7 +757,7 @@ func (s *lspServer) describe(an *lspAnalysis, tg *lspTarget) (string, string) {
 			if k > 0 {
 				sb.WriteString(",")
 			}
-			sb.WriteString("\n    " + f.Name + " as " + f.Type.String())
+			sb.WriteString("\n    " + fieldSig(f))
 		}
 		sb.WriteString("\n}")
 		return sb.String(), s.docblock(tg.sd)
@@ -780,7 +781,7 @@ func (s *lspServer) describe(an *lspAnalysis, tg *lspTarget) (string, string) {
 		} else {
 			f = tg.fields[tg.fi]
 		}
-		return "(field of " + tg.owner + ") " + f.Name + " as " + f.Type.String(), ""
+		return "(field of " + tg.owner + ") " + fieldSig(f), ""
 	case tModConst:
 		return "def const " + prefix + tg.def.VarName + " as " + tg.def.VarType.String(), s.docblock(tg.def)
 	case tLibFunc:
@@ -804,7 +805,7 @@ func (s *lspServer) describe(an *lspAnalysis, tg *lspTarget) (string, string) {
 			if k > 0 {
 				sb.WriteString(",")
 			}
-			sb.WriteString("\n    " + f.Name + " as " + f.Type.String())
+			sb.WriteString("\n    " + fieldSig(f))
 		}
 		sb.WriteString("\n}")
 		return sb.String(), librarySummary(tg.lib, tg.name)
@@ -835,7 +836,7 @@ func variantText(v parser.EnumVariant) string {
 	}
 	var parts []string
 	for _, f := range v.Fields {
-		parts = append(parts, f.Name+" as "+f.Type.String())
+		parts = append(parts, fieldSig(f))
 	}
 	return v.Name + " { " + strings.Join(parts, ", ") + " }"
 }
@@ -1453,4 +1454,13 @@ func (s *lspServer) signatureHelp(params json.RawMessage) (any, *rpcError) {
 		}
 	}
 	return map[string]any{"signatures": sigs, "activeSignature": activeSig, "activeParameter": activeParam}, nil
+}
+
+// fieldSig is a struct or variant field as declared: `name as T`, with
+// ` init DEFAULT` when it declares a default.
+func fieldSig(f parser.StructField) string {
+	if f.DefaultText != "" {
+		return f.Name + " as " + f.Type.String() + " init " + f.DefaultText
+	}
+	return f.Name + " as " + f.Type.String()
 }

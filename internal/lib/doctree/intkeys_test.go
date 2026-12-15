@@ -6,8 +6,8 @@ package doctree
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func kinds(n Node) string {
@@ -69,7 +69,7 @@ func TestIntKeysSurviveEdits(t *testing.T) {
 // With IntKeys, a Jennifer map's int keys become integer keys; without it
 // they are refused.
 func TestToNodeIntKeys(t *testing.T) {
-	v := runtime.MapVal(parser.PrimitiveType(parser.TypeInt), parser.PrimitiveType(parser.TypeInt), []runtime.MapEntry{
+	v := runtime.MapVal(types.PrimitiveType(types.TypeInt), types.PrimitiveType(types.TypeInt), []runtime.MapEntry{
 		{Key: runtime.IntVal(1), Value: runtime.IntVal(2)},
 		{Key: runtime.IntVal(-1), Value: runtime.IntVal(3)},
 	})

@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Host is what a builtin can ask of the engine that called it: the callbacks
@@ -24,7 +24,7 @@ type Host interface {
 	// CallInHost runs a top-level method of the entry program by name.
 	CallInHost(c BuiltinCtx, name string, args []Value) (Value, error)
 	// MethodParams returns the parameters of the calling interpreter's method.
-	MethodParams(name string) ([]parser.Param, bool)
+	MethodParams(name string) ([]types.Type, bool)
 	// HasMethod reports whether the calling interpreter defines the method.
 	HasMethod(name string) bool
 	// HostHasMethod reports whether the entry program defines the method.
@@ -51,7 +51,7 @@ type Registry interface {
 	RegisterNamespacedConsuming(lib, name string, arg int, fn Builtin)
 	RegisterNamespacedConst(lib, name string, value Value)
 	RegisterNamespacedConstError(lib, name string, err error)
-	RegisterNamespacedStruct(lib, name string, fields []parser.StructField)
+	RegisterNamespacedStruct(lib, name string, fields []types.Field)
 	RegisterNamespacedObject(lib, name string, display ObjectDisplayer)
 	SetNativeObjectZero(lib, name string, zero NativeObject)
 	LookupNamespacedBuiltin(ns, name string) Builtin
@@ -166,7 +166,7 @@ func FuncReturnsOwned(fn Value) bool {
 		return false
 	}
 	m := fn.Fn()
-	return m != nil && m.ReturnsOwned
+	return m != nil && m.FuncReturnsOwned()
 }
 
 // CallByName invokes a top-level method of this call's interpreter by name,
@@ -190,10 +190,10 @@ func (c BuiltinCtx) CallHost(name string, args ...Value) (Value, error) {
 	return c.Host.CallInHost(c, name, args)
 }
 
-// MethodParams returns the parameters of the top-level method CallByName would
-// dispatch to, ok=false when none is defined. A dispatcher checks it first to
-// tell a usage error (unknown name, wrong arity) from an error the body raises.
-func (c BuiltinCtx) MethodParams(name string) ([]parser.Param, bool) {
+// MethodParams returns the parameter types of the top-level method CallByName
+// would dispatch to, ok=false when none is defined. A dispatcher checks it first
+// to tell a usage error (unknown name, wrong arity) from an error the body raises.
+func (c BuiltinCtx) MethodParams(name string) ([]types.Type, bool) {
 	if c.Host == nil {
 		return nil, false
 	}

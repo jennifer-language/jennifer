@@ -27,8 +27,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`images.`) and the `use` name.
@@ -80,14 +80,14 @@ func Install(in runtime.Registry) {
 	// An uninitialised `def m as images.Image;` is a 1x1 transparent pixel, so
 	// every accessor works on it.
 	in.SetNativeObjectZero(LibraryName, "Image", &imageValue{img: image.NewNRGBA(image.Rect(0, 0, 1, 1))})
-	intField := func(name string) parser.StructField {
-		return parser.StructField{Name: name, Type: parser.PrimitiveType(parser.TypeInt)}
+	intField := func(name string) types.Field {
+		return types.Field{Name: name, Type: types.PrimitiveType(types.TypeInt)}
 	}
-	in.RegisterNamespacedStruct(LibraryName, "Color", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Color", []types.Field{
 		intField("r"), intField("g"), intField("b"), intField("a"),
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Info", []parser.StructField{
-		{Name: "format", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "Info", []types.Field{
+		{Name: "format", Type: types.PrimitiveType(types.TypeString)},
 		intField("width"), intField("height"),
 	})
 
@@ -96,12 +96,12 @@ func Install(in runtime.Registry) {
 	regOwned := func(name string, fn runtime.Builtin) { in.RegisterNamespacedOwned(LibraryName, name, fn) }
 	reg("decode", decodeFn)
 	// The pixel cap of decodeWith: 0 is the default, math.MAX_INT none.
-	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []parser.StructField{intField("maxPixels")})
+	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []types.Field{intField("maxPixels")})
 	reg("decodeWith", decodeWithFn)
 	regOwned("info", infoFn)
 	regOwned("encode", encodeFn)
 	// The JPEG quality of encodeWith: 0 is the default (90), 1..100 "jpeg" only.
-	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []parser.StructField{intField("quality")})
+	in.RegisterNamespacedStruct(LibraryName, "EncodeOptions", []types.Field{intField("quality")})
 	regOwned("encodeWith", encodeWithFn)
 	reg("create", createFn)
 	reg("fromPixels", fromPixelsFn)
@@ -130,8 +130,8 @@ func Install(in runtime.Registry) {
 	reg("fit", fitFn)
 	// The resampling filter of resizeWith / fitWith: "nearest", "bilinear",
 	// "catmullrom"; "" is the default (catmullrom).
-	in.RegisterNamespacedStruct(LibraryName, "ResizeOptions", []parser.StructField{
-		{Name: "filter", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "ResizeOptions", []types.Field{
+		{Name: "filter", Type: types.PrimitiveType(types.TypeString)},
 	})
 	reg("resizeWith", resizeWithFn)
 	reg("fitWith", fitWithFn)

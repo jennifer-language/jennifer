@@ -23,8 +23,8 @@ import (
 	"math"
 	"sort"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // isFinite reports whether r is neither NaN nor infinite.
@@ -59,7 +59,7 @@ func rawFloatListVal(fs []float64) runtime.Value {
 	for i, f := range fs {
 		out[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), out)
 }
 
 // percentileOf returns the p-th percentile (p in [0, 100]) of an
@@ -172,9 +172,9 @@ func Install(in runtime.Registry) {
 
 	// stats.Summary is the struct describe() returns: the count plus the
 	// five-number summary, the mean, and the population standard deviation.
-	fl := parser.PrimitiveType(parser.TypeFloat)
-	in.RegisterNamespacedStruct(LibraryName, "Summary", []parser.StructField{
-		{Name: "count", Type: parser.PrimitiveType(parser.TypeInt)},
+	fl := types.PrimitiveType(types.TypeFloat)
+	in.RegisterNamespacedStruct(LibraryName, "Summary", []types.Field{
+		{Name: "count", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "min", Type: fl},
 		{Name: "q1", Type: fl},
 		{Name: "median", Type: fl},

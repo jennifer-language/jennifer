@@ -10,8 +10,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // wrap makes a yaml.Value handle over a decoded tree.
@@ -296,7 +296,7 @@ func TestBytesBinary(t *testing.T) {
 		t.Fatalf("decoded !!binary = %s %q", inner.TypeName(), inner.Str())
 	}
 	// A raw bytes value encodes to a !!binary scalar and round-trips.
-	m := runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeNull), []runtime.MapEntry{{Key: runtime.StringVal("blob"), Value: runtime.BytesVal([]byte("hi"))}})
+	m := runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeNull), []runtime.MapEntry{{Key: runtime.StringVal("blob"), Value: runtime.BytesVal([]byte("hi"))}})
 	text, err := encodeYaml(m, false)
 	if err != nil {
 		t.Fatal(err)

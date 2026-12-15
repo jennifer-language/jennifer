@@ -12,6 +12,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // envPool recycles short-lived Environment frames (block bodies + method
@@ -111,7 +112,7 @@ func releaseBlockEnv(e *Environment) {
 // "no slot mirror" (resolver-less path, REPL, tests).
 type Binding struct {
 	Value    runtime.Value
-	DeclType parser.Type
+	DeclType types.Type
 	IsConst  bool
 	// Owned is set on a parameter the call bound by copy or by move, never on
 	// one it borrowed: the frame then solely owns the value, and a `return`
@@ -395,7 +396,7 @@ func (e *Environment) markOwned(slot int) {
 	}
 }
 
-func (e *Environment) DefineAt(slot int, name string, val runtime.Value, declType parser.Type, isConst bool) error {
+func (e *Environment) DefineAt(slot int, name string, val runtime.Value, declType types.Type, isConst bool) error {
 	b := Binding{Value: val, DeclType: declType, IsConst: isConst, Slot: slot, Name: name}
 	if slot < 0 {
 		// Name-based fallback (REPL, hand-built ASTs): the resolver did not
@@ -605,7 +606,7 @@ func (cur *Environment) assignSlot(slot int, name string, val runtime.Value) err
 // Define introduces a new binding in the current frame.
 // Returns an error if the name already exists in this frame or any enclosing
 // scope (spec: lower scopes may not overwrite existing bindings).
-func (e *Environment) Define(name string, val runtime.Value, declType parser.Type, isConst bool) error {
+func (e *Environment) Define(name string, val runtime.Value, declType types.Type, isConst bool) error {
 	if e.existsInChain(name) {
 		return fmt.Errorf("name %q is already defined in an enclosing scope", name)
 	}

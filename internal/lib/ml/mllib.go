@@ -21,8 +21,8 @@ import (
 
 	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions.
@@ -213,36 +213,36 @@ func Install(in runtime.Registry) {
 // registerStructs registers the plain-data result structs (split, confusion)
 // and the fit options.
 func registerStructs(in runtime.Registry) {
-	intT := parser.PrimitiveType(parser.TypeInt)
-	in.RegisterNamespacedStruct(LibraryName, "LogisticOptions", []parser.StructField{
-		{Name: "learningRate", Type: parser.PrimitiveType(parser.TypeFloat)},
+	intT := types.PrimitiveType(types.TypeInt)
+	in.RegisterNamespacedStruct(LibraryName, "LogisticOptions", []types.Field{
+		{Name: "learningRate", Type: types.PrimitiveType(types.TypeFloat)},
 		{Name: "epochs", Type: intT},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "TreeOptions", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "TreeOptions", []types.Field{
 		{Name: "maxDepth", Type: intT},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "ForestOptions", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "ForestOptions", []types.Field{
 		{Name: "nTrees", Type: intT},
 		{Name: "maxDepth", Type: intT},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "KMeansOptions", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "KMeansOptions", []types.Field{
 		{Name: "maxIter", Type: intT},
 	})
-	fl := parser.PrimitiveType(parser.TypeFloat)
-	matF := parser.ListType(parser.ListType(fl))
-	vecF := parser.ListType(fl)
-	in.RegisterNamespacedStruct(LibraryName, "Split", []parser.StructField{
+	fl := types.PrimitiveType(types.TypeFloat)
+	matF := types.ListType(types.ListType(fl))
+	vecF := types.ListType(fl)
+	in.RegisterNamespacedStruct(LibraryName, "Split", []types.Field{
 		{Name: "trainX", Type: matF},
 		{Name: "trainY", Type: vecF},
 		{Name: "testX", Type: matF},
 		{Name: "testY", Type: vecF},
 	})
-	vecI := parser.ListType(parser.PrimitiveType(parser.TypeInt))
-	in.RegisterNamespacedStruct(LibraryName, "Confusion", []parser.StructField{
+	vecI := types.ListType(types.PrimitiveType(types.TypeInt))
+	in.RegisterNamespacedStruct(LibraryName, "Confusion", []types.Field{
 		{Name: "labels", Type: vecI},
-		{Name: "matrix", Type: parser.ListType(vecI)},
+		{Name: "matrix", Type: types.ListType(vecI)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Fold", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Fold", []types.Field{
 		{Name: "trainIdx", Type: vecI},
 		{Name: "testIdx", Type: vecI},
 	})
@@ -388,7 +388,7 @@ func floatVec(fs []float64) runtime.Value {
 	for i, f := range fs {
 		out[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), out)
 }
 
 func intVec(is []int64) runtime.Value {
@@ -396,7 +396,7 @@ func intVec(is []int64) runtime.Value {
 	for i, n := range is {
 		out[i] = runtime.IntVal(n)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out)
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), out)
 }
 
 func floatMat(m [][]float64) runtime.Value {
@@ -404,7 +404,7 @@ func floatMat(m [][]float64) runtime.Value {
 	for i, row := range m {
 		out[i] = floatVec(row)
 	}
-	return runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), out)
+	return runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeFloat)), out)
 }
 
 func intMat(m [][]int64) runtime.Value {
@@ -412,7 +412,7 @@ func intMat(m [][]int64) runtime.Value {
 	for i, row := range m {
 		out[i] = intVec(row)
 	}
-	return runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeInt)), out)
+	return runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeInt)), out)
 }
 
 // --- predict / transform dispatch ---

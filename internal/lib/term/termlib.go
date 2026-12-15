@@ -26,8 +26,8 @@
 package termlib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -41,13 +41,13 @@ type Value = runtime.Value
 // registers the shared struct types and wires the verbs.
 func Install(in runtime.Registry) {
 	// term.State is the raw-mode handle passed back to term.restore.
-	in.RegisterNamespacedStruct(LibraryName, "State", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "State", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// term.Size is what term.size returns.
-	in.RegisterNamespacedStruct(LibraryName, "Size", []parser.StructField{
-		{Name: "rows", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "cols", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Size", []types.Field{
+		{Name: "rows", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "cols", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	in.RegisterNamespaced(LibraryName, "makeRaw", makeRawFn)

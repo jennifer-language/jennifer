@@ -24,8 +24,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 const (
@@ -54,15 +54,15 @@ func named(fn string, err error) error {
 	return err
 }
 
-var stringType = parser.PrimitiveType(parser.TypeString)
+var stringType = types.PrimitiveType(types.TypeString)
 
 // installForm registers the parsers and their result struct.
 func installForm(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "FormPart", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "FormPart", []types.Field{
 		{Name: "name", Type: stringType},
 		{Name: "filename", Type: stringType},
 		{Name: "contentType", Type: stringType},
-		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
+		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "parseForm", parseFormFn)
 	in.RegisterNamespacedOwned(LibraryName, "parseCookies", parseCookiesFn)
@@ -247,7 +247,7 @@ func parseMultipartFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value
 			{Name: "data", Value: runtime.BytesVal(p.data)},
 		})
 	}
-	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "FormPart"), out), nil
+	return runtime.ListVal(types.NamespacedStructType(LibraryName, "FormPart"), out), nil
 }
 
 // parseMultipart splits body on "\r\n--boundary" as if body were preceded by

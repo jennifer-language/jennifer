@@ -16,8 +16,8 @@ import (
 	"fmt"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions.
@@ -286,7 +286,7 @@ func splitFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		b = b[j+len(sep):]
 	}
 	out[n-1] = runtime.BytesVal(bytes.Clone(b))
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeBytes), out), nil
 }
 
 // startsWithFn reports whether b begins with prefix: binary.startsWith(b, prefix).

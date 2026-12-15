@@ -58,11 +58,11 @@ func (i *Interpreter) checkStructLit(ex *parser.StructLit) error {
 	}
 	return litFieldsError(ex, def.Fields,
 		func(name string) string { return fmt.Sprintf("unknown field %q in struct %q", name, ex.Name) },
-		func(name string) string {
-			if _, optional := errorLocationZero(ex, name); optional || library {
+		func(f parser.StructField) string {
+			if _, optional := errorLocationZero(ex, f.Name); optional || library || f.Default != nil {
 				return ""
 			}
-			return fmt.Sprintf("missing field %q in struct %q literal", name, ex.Name)
+			return fmt.Sprintf("missing field %q in struct %q literal (it has no default)", f.Name, ex.Name)
 		})
 }
 
@@ -102,8 +102,11 @@ func (i *Interpreter) checkEnumLit(ex *parser.StructLit) error {
 		func(name string) string {
 			return fmt.Sprintf("unknown field %q in variant %s.%s", name, def.Name, ex.Name)
 		},
-		func(name string) string {
-			return fmt.Sprintf("missing field %q in variant %s.%s literal", name, def.Name, ex.Name)
+		func(f parser.StructField) string {
+			if f.Default != nil {
+				return ""
+			}
+			return fmt.Sprintf("missing field %q in variant %s.%s literal (it has no default)", f.Name, def.Name, ex.Name)
 		})
 }
 
@@ -111,7 +114,7 @@ func (i *Interpreter) checkEnumLit(ex *parser.StructLit) error {
 // unknown field is reported at that field, a missing one at the literal (unless
 // missing returns "", marking a field the literal may leave out).
 // Unknown fields are reported first, as the evaluators do.
-func litFieldsError(ex *parser.StructLit, declared []parser.StructField, unknown, missing func(string) string) error {
+func litFieldsError(ex *parser.StructLit, declared []parser.StructField, unknown func(string) string, missing func(parser.StructField) string) error {
 	known := make(map[string]bool, len(declared))
 	for _, f := range declared {
 		known[f.Name] = true
@@ -125,7 +128,7 @@ func litFieldsError(ex *parser.StructLit, declared []parser.StructField, unknown
 	}
 	for _, f := range declared {
 		if !provided[f.Name] {
-			msg := missing(f.Name)
+			msg := missing(f)
 			if msg == "" {
 				continue // a field the literal may leave out
 			}

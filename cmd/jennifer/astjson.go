@@ -618,7 +618,8 @@ func emitStmtListField(b *bytes.Buffer, key string, items []parser.Stmt, indent 
 }
 
 // emitFieldsField renders a declared field list (a struct's fields, or an enum
-// variant's payload) as name/type pairs.
+// variant's payload) as name/type pairs, with the declared default's
+// expression as "default" when the field has one.
 func emitFieldsField(b *bytes.Buffer, key string, fields []parser.StructField, indent int) {
 	writeIndent(b, indent)
 	fmt.Fprintf(b, "%q: ", key)
@@ -632,6 +633,9 @@ func emitFieldsField(b *bytes.Buffer, key string, fields []parser.StructField, i
 		b.WriteString("{\n")
 		emitStringField(b, "name", f.Name, indent+2)
 		emitStringField(b, "type", f.Type.String(), indent+2)
+		if f.Default != nil {
+			emitNodeField(b, "default", f.Default, indent+2)
+		}
 		trimTrailingComma(b)
 		writeIndent(b, indent+1)
 		b.WriteByte('}')

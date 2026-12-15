@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // TestOwnedResults covers every crypto builtin registered with
@@ -106,6 +106,6 @@ func TestOwnedResults(t *testing.T) {
 	ecPriv := fld(keys["p256"], "private")
 	jwk := must(jwkPublicFn(noCtx, []runtime.Value{ecPriv}))
 	ownedtest.Check(t, "jwkToPem", ownedtest.Func(t, jwkToPemFn, jwk))
-	domains := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{s("example.org")})
+	domains := runtime.ListVal(types.PrimitiveType(types.TypeString), []runtime.Value{s("example.org")})
 	ownedtest.Check(t, "csr", ownedtest.Func(t, csrFn, ecPriv, domains), ecPriv, domains)
 }

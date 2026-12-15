@@ -16,8 +16,8 @@ package gpiolib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -30,8 +30,8 @@ type Value = runtime.Value
 func Install(in runtime.Registry) {
 	in.RegisterNamespacedConst(LibraryName, "IN", runtime.StringVal("in"))
 	in.RegisterNamespacedConst(LibraryName, "OUT", runtime.StringVal("out"))
-	in.RegisterNamespacedStruct(LibraryName, "Chip", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Chip", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "close", closeFn)

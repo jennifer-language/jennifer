@@ -8,6 +8,7 @@ import (
 	"sort"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // checkUnknownType reports (L121) a bare type name in a declaration that
@@ -32,12 +33,12 @@ func checkUnknownType(c *checkCtx) {
 		known[n] = true
 	}
 
-	var declType func(ty *parser.Type, file string, line, col int)
-	declType = func(ty *parser.Type, file string, line, col int) {
+	var declType func(ty *types.Type, file string, line, col int)
+	declType = func(ty *types.Type, file string, line, col int) {
 		if ty == nil {
 			return
 		}
-		if ty.Kind == parser.TypeStruct && ty.StructNS == "" && ty.StructName != "" && !known[ty.StructName] {
+		if ty.Kind == types.TypeStruct && ty.StructNS == "" && ty.StructName != "" && !known[ty.StructName] {
 			c.reportAt("L121", file, line, col, unknownTypeMessage(c, ty.StructName, known))
 		}
 		declType(ty.Element, file, line, col)

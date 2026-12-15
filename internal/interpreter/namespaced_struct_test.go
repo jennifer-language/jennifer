@@ -11,6 +11,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	iolib "jennifer-lang.dev/jennifer/internal/lib/io"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // newWidgetInterp registers a synthetic `widgets` namespace carrying a
@@ -23,13 +24,18 @@ func newWidgetInterp() (*interpreter.Interpreter, *bytes.Buffer) {
 	var buf bytes.Buffer
 	in.Out = &buf
 	iolib.Install(in)
-	in.RegisterNamespacedStruct("widgets", "Point", []parser.StructField{
-		{Name: "x", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "y", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct("widgets", "Point", []types.Field{
+		{Name: "x", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "y", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct("widgets", "Box", []parser.StructField{
-		{Name: "topLeft", Type: parser.NamespacedStructType("widgets", "Point")},
-		{Name: "bottomRight", Type: parser.NamespacedStructType("widgets", "Point")},
+	in.RegisterNamespacedStruct("widgets", "Style", []types.Field{
+		{Name: "sep", Type: types.PrimitiveType(types.TypeString), Default: `","`},
+		{Name: "level", Type: types.PrimitiveType(types.TypeInt), Default: "-6"},
+		{Name: "quiet", Type: types.PrimitiveType(types.TypeBool)},
+	})
+	in.RegisterNamespacedStruct("widgets", "Box", []types.Field{
+		{Name: "topLeft", Type: types.NamespacedStructType("widgets", "Point")},
+		{Name: "bottomRight", Type: types.NamespacedStructType("widgets", "Point")},
 	})
 	return in, &buf
 }
@@ -239,5 +245,24 @@ def p as widgets.Point init widgets.Point{ x: 1, y: 2, z: 3 };
 `)
 	if err == nil || !strings.Contains(err.Error(), `unknown field "z"`) {
 		t.Fatalf("got %v", err)
+	}
+}
+
+// A library struct's declared default (M32.12) fills a left-out field and
+// `def x as ns.T;`; an explicit zero stays zero.
+func TestNamespacedStructFieldDefaults(t *testing.T) {
+	out, err := runWidget(t, `
+use io;
+use widgets;
+def a as widgets.Style init widgets.Style{quiet: true};
+def b as widgets.Style;
+def c as widgets.Style init widgets.Style{sep: "", level: 0};
+io.printf("%v\n%v\n%v\n", $a, $b, $c);
+`)
+	want := "widgets.Style{sep: \",\", level: -6, quiet: true}\n" +
+		"widgets.Style{sep: \",\", level: -6, quiet: false}\n" +
+		"widgets.Style{sep: \"\", level: 0, quiet: false}\n"
+	if err != nil || out != want {
+		t.Fatalf("got %q, %v", out, err)
 	}
 }

@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func xmlOpts(depth, nodes int64, ns runtime.Value) runtime.Value {
@@ -28,7 +28,7 @@ func prefixes(kv ...string) runtime.Value {
 	for i := 0; i+1 < len(kv); i += 2 {
 		es = append(es, runtime.MapEntry{Key: sval(kv[i]), Value: sval(kv[i+1])})
 	}
-	st := parser.PrimitiveType(parser.TypeString)
+	st := types.PrimitiveType(types.TypeString)
 	return runtime.MapVal(st, st, es)
 }
 

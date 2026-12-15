@@ -19,8 +19,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // independentJWK rebuilds the RFC 7638 canonical public JWK from a PEM private
@@ -170,7 +170,7 @@ func TestJWKRejectsEd25519(t *testing.T) {
 
 func TestCSRForDomains(t *testing.T) {
 	_, kv := genKeypair(t, "p256")
-	domains := runtime.ListVal(parser.PrimitiveType(parser.TypeString),
+	domains := runtime.ListVal(types.PrimitiveType(types.TypeString),
 		[]runtime.Value{runtime.StringVal("example.com"), runtime.StringVal("www.example.com")})
 	dv, err := csrFn(noCtx, []runtime.Value{bytesArg(kv), domains})
 	if err != nil {
@@ -188,7 +188,7 @@ func TestCSRForDomains(t *testing.T) {
 		t.Errorf("csr SANs = %v, want [example.com www.example.com]", csr.DNSNames)
 	}
 	// An empty domain list is rejected.
-	empty := runtime.ListVal(parser.PrimitiveType(parser.TypeString), nil)
+	empty := runtime.ListVal(types.PrimitiveType(types.TypeString), nil)
 	if _, err := csrFn(noCtx, []runtime.Value{bytesArg(kv), empty}); err == nil {
 		t.Error("csr accepted an empty domain list")
 	}

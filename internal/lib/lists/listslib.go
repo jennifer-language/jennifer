@@ -21,8 +21,8 @@ import (
 
 	mathlib "jennifer-lang.dev/jennifer/internal/lib/math"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these
@@ -752,7 +752,7 @@ func rangeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 			v = next
 		}
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), data), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), data), nil
 }
 
 // uniqueFn: lists.unique(xs) -> a new list without repeated elements: the

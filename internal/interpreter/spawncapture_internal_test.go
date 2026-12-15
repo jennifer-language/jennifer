@@ -11,6 +11,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/runtime"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // computeSpawnCaptures stamps each SpawnExpr with the global names its body
@@ -185,8 +186,8 @@ run();`
 	}
 	// The snapshot built from a frame holding both holds only the read one.
 	env := NewEnvironment(in.global)
-	_ = env.Define("big", runtime.IntVal(1), parser.Type{}, false)
-	_ = env.Define("used", runtime.IntVal(2), parser.Type{}, false)
+	_ = env.Define("big", runtime.IntVal(1), types.Type{}, false)
+	_ = env.Define("used", runtime.IntVal(2), types.Type{}, false)
 	snap := in.snapshotForSpawn(env, &parser.SpawnCaptures{AllGlobals: true, Locals: map[string]bool{"used": true}})
 	if _, ok := snap.vars["big"]; ok {
 		t.Error("snapshot copied an unread local")

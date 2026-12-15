@@ -8,8 +8,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // getNode walks a decoded tree by JSON Pointer, failing the test on any error.
@@ -48,11 +48,11 @@ func toValue(n node) runtime.Value {
 }
 
 func listVal(elems []runtime.Value) runtime.Value {
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeNull), elems)
+	return runtime.ListVal(types.PrimitiveType(types.TypeNull), elems)
 }
 
 func mapVal(entries []runtime.MapEntry) runtime.Value {
-	return runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeNull), entries)
+	return runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeNull), entries)
 }
 
 func TestDecodeScalars(t *testing.T) {

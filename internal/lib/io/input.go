@@ -13,9 +13,9 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdinbuf"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // inputMu guards the shared stdin reader state below. The stdin reader is one
@@ -298,7 +298,7 @@ func readLines(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 		}
 		out = append(out, runtime.StringVal(stripLineEnding(line)))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // eofFn reports whether the next `readLine()` would error. Implementation

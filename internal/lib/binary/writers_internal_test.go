@@ -12,8 +12,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func fv(x float64) Value { return runtime.FloatVal(x) }
@@ -23,7 +23,7 @@ func intList(ns ...int64) Value {
 	for i, n := range ns {
 		vs[i] = iv(n)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), vs)
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), vs)
 }
 
 func floatList(xs ...float64) Value {
@@ -31,7 +31,7 @@ func floatList(xs ...float64) Value {
 	for i, x := range xs {
 		vs[i] = fv(x)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), vs)
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), vs)
 }
 
 // TestWriteIntRoundTrip: every size and order, at both ends of the range and

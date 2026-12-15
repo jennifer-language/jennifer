@@ -12,8 +12,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func mlCall(name string, args ...runtime.Value) (runtime.Value, error) {
@@ -27,7 +27,7 @@ func intList(n int, f func(i int) int64) runtime.Value {
 	for i := range out {
 		out[i] = runtime.IntVal(f(i))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out)
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), out)
 }
 
 // refuses runs f and fails unless it errors with want, quickly, without
@@ -53,7 +53,7 @@ func TestPCAFeatureCap(t *testing.T) {
 	row := func(off int64) runtime.Value {
 		return intList(d, func(i int) int64 { return int64(i)*off + 1 })
 	}
-	x := runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{row(1), row(2)})
+	x := runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeInt)), []runtime.Value{row(1), row(2)})
 	refuses(t, "ml.pca: ", 4<<20, func() error {
 		_, err := mlCall("pca", x, runtime.IntVal(1))
 		var ce *limits.CapError

@@ -11,9 +11,9 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/testslow"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // These tests call the builtins directly, so an aliased result shows even
@@ -25,7 +25,7 @@ func bv(b []byte) Value { return runtime.BytesVal(b) }
 func iv(n int64) Value  { return runtime.IntVal(n) }
 func sv(s string) Value { return runtime.StringVal(s) }
 func listOf(vs []Value) Value {
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), vs)
+	return runtime.ListVal(types.PrimitiveType(types.TypeBytes), vs)
 }
 
 func call(t *testing.T, fn runtime.Builtin, args ...Value) Value {
@@ -89,7 +89,7 @@ func TestResultsDoNotAlias(t *testing.T) {
 	}
 	scribble(call(t, setFloatFn, sv("le"), bv(src), iv(0), runtime.FloatVal(1), iv(4)).Bytes())
 	check("setFloat")
-	ints := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{iv(1), iv(2)})
+	ints := runtime.ListVal(types.PrimitiveType(types.TypeInt), []Value{iv(1), iv(2)})
 	scribble(call(t, fromIntsFn, sv("le"), ints, iv(1)).Bytes())
 	if ints.List()[0].Int() != 1 || ints.List()[1].Int() != 2 {
 		t.Fatalf("fromInts: result aliased its input list")
@@ -103,7 +103,7 @@ func TestResultsDoNotAlias(t *testing.T) {
 			return call(t, fromFloatFn, sv("le"), runtime.FloatVal(1), iv(8))
 		},
 		"fromFloats": func() Value {
-			return call(t, fromFloatsFn, sv("le"), runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), []Value{runtime.FloatVal(1)}), iv(8))
+			return call(t, fromFloatsFn, sv("le"), runtime.ListVal(types.PrimitiveType(types.TypeFloat), []Value{runtime.FloatVal(1)}), iv(8))
 		},
 	} {
 		a, b := fn(), fn()

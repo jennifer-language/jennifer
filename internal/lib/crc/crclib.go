@@ -25,8 +25,8 @@ import (
 	"sync"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -77,8 +77,8 @@ type streamEntry struct {
 
 // Install registers the crc surface.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Stream", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	in.RegisterNamespaced(LibraryName, "compute", computeFn)

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // removedRSANames are the `crypto.sign` / `verify` names removed in 0.29.0
@@ -46,7 +47,7 @@ func checkRemovedCrypto(c *checkCtx, t *typer, lib string, qc *parser.QualifiedC
 		if len(qc.Args) <= i {
 			return
 		}
-		if ty, ok := t.typeOf(qc.Args[i], resolve); ok && ty.Kind == parser.TypeString {
+		if ty, ok := t.typeOf(qc.Args[i], resolve); ok && ty.Kind == types.TypeString {
 			c.report("L302", qc.Args[i], fmt.Sprintf("a `string` password to `%s.%s` %s; pass `bytes`: `encoding.encode(\"utf-8\", password)`", p, qc.Callee, removed))
 		}
 	}
@@ -66,5 +67,5 @@ func removedCryptoPassword(t *typer, lib string, qc *parser.QualifiedCallExpr, r
 		return false
 	}
 	ty, ok := t.typeOf(qc.Args[i], resolve)
-	return ok && ty.Kind == parser.TypeString
+	return ok && ty.Kind == types.TypeString
 }

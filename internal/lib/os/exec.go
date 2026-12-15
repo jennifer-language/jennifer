@@ -21,8 +21,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // procWaitDelay bounds how long cmd.Wait waits for a child's stdout / stderr
@@ -918,4 +918,4 @@ func terminateProcess(p *stdos.Process) error {
 // parser import for the package - used in oslib.go's Install for
 // struct field types. Re-exported here so go build doesn't drop the
 // import when oslib.go is the only consumer.
-var _ = parser.PrimitiveType
+var _ = types.PrimitiveType

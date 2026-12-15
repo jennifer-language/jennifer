@@ -6,8 +6,8 @@ package mapslib
 import (
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // These cover maps.has and the error branches of the other
@@ -21,7 +21,7 @@ func strIntMap(pairs ...[2]interface{}) runtime.Value {
 			Value: runtime.IntVal(int64(p[1].(int))),
 		}
 	}
-	return runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), entries)
+	return runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeInt), entries)
 }
 
 func TestHasFn(t *testing.T) {

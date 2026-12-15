@@ -19,8 +19,8 @@ package pluginlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the name programs `use` and the namespace prefix.
@@ -28,9 +28,9 @@ const LibraryName = "plugin"
 
 // Install registers the plugin library.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Module", []parser.StructField{
-		{Name: "name", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "path", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "Module", []types.Field{
+		{Name: "name", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "path", Type: types.PrimitiveType(types.TypeString)},
 	})
 	in.RegisterNamespaced(LibraryName, "load", loadFn)
 	in.RegisterNamespaced(LibraryName, "function", functionFn)
@@ -166,5 +166,5 @@ func exportsFn(ctx runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 	for i, n := range names {
 		out[i] = runtime.StringVal(n)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }

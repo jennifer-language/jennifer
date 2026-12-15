@@ -6,6 +6,7 @@ package lint
 import (
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // types.go is the static typer behind L110 (argument type) and L111 (binding
@@ -80,15 +81,15 @@ func newTyper(c *checkCtx) *typer {
 
 // errorFields is the reserved Error struct's shape.
 var errorFields = []parser.StructField{
-	{Name: "kind", Type: parser.Type{Kind: parser.TypeString}},
-	{Name: "message", Type: parser.Type{Kind: parser.TypeString}},
-	{Name: "file", Type: parser.Type{Kind: parser.TypeString}},
-	{Name: "line", Type: parser.Type{Kind: parser.TypeInt}},
-	{Name: "col", Type: parser.Type{Kind: parser.TypeInt}},
+	{Name: "kind", Type: types.Type{Kind: types.TypeString}},
+	{Name: "message", Type: types.Type{Kind: types.TypeString}},
+	{Name: "file", Type: types.Type{Kind: types.TypeString}},
+	{Name: "line", Type: types.Type{Kind: types.TypeInt}},
+	{Name: "col", Type: types.Type{Kind: types.TypeInt}},
 }
 
 // known reports whether t carries a type (TypeInvalid is "unknown").
-func known(t parser.Type) bool { return t.Kind != parser.TypeInvalid }
+func known(t types.Type) bool { return t.Kind != types.TypeInvalid }
 
 // modNS returns the canonical prefix of a module import prefix.
 func (t *typer) modNS(prefix string) string {
@@ -117,36 +118,36 @@ func (t *typer) isLibType(lib, name string) bool {
 // norm normalises a type written in the linted file. ok=false when a struct in
 // it cannot be placed; a collection whose element cannot be placed stays known
 // with an open element.
-func (t *typer) norm(ty parser.Type) (parser.Type, bool) {
+func (t *typer) norm(ty types.Type) (types.Type, bool) {
 	switch ty.Kind {
-	case parser.TypeInvalid:
+	case types.TypeInvalid:
 		return ty, false
-	case parser.TypeStruct:
+	case types.TypeStruct:
 		switch ns := ty.StructNS; {
 		case ns == "":
 			if ty.StructName == "Error" || t.structs[ty.StructName] != nil || t.enums[ty.StructName] != nil {
-				return parser.Type{Kind: parser.TypeStruct, StructName: ty.StructName}, true
+				return types.Type{Kind: types.TypeStruct, StructName: ty.StructName}, true
 			}
 		case t.c.cfg.Modules[ns] != nil:
 			mod := t.c.cfg.Modules[ns]
 			if exportedStruct(mod, ty.StructName) != nil || exportedEnum(mod, ty.StructName) != nil {
-				return parser.Type{Kind: parser.TypeStruct, StructNS: t.modNS(ns), StructName: ty.StructName}, true
+				return types.Type{Kind: types.TypeStruct, StructNS: t.modNS(ns), StructName: ty.StructName}, true
 			}
 		case t.libs[ns] != "":
 			lib := t.libs[ns]
 			if t.isLibType(lib, ty.StructName) {
-				return parser.Type{Kind: parser.TypeStruct, StructNS: lib, StructName: ty.StructName}, true
+				return types.Type{Kind: types.TypeStruct, StructNS: lib, StructName: ty.StructName}, true
 			}
 		}
-		return parser.Type{}, false
+		return types.Type{}, false
 	}
 	return mapElems(ty, t.norm), true
 }
 
 // mapElems rebuilds a collection type with f applied to its element / key /
 // value types; an element f cannot place becomes open (nil).
-func mapElems(ty parser.Type, f func(parser.Type) (parser.Type, bool)) parser.Type {
-	sub := func(p *parser.Type) *parser.Type {
+func mapElems(ty types.Type, f func(types.Type) (types.Type, bool)) types.Type {
+	sub := func(p *types.Type) *types.Type {
 		if p == nil {
 			return nil
 		}
@@ -156,14 +157,14 @@ func mapElems(ty parser.Type, f func(parser.Type) (parser.Type, bool)) parser.Ty
 		return nil
 	}
 	switch ty.Kind {
-	case parser.TypeList, parser.TypeTask, parser.TypeChannel:
-		return parser.Type{Kind: ty.Kind, Element: sub(ty.Element)}
-	case parser.TypeMap:
+	case types.TypeList, types.TypeTask, types.TypeChannel:
+		return types.Type{Kind: ty.Kind, Element: sub(ty.Element)}
+	case types.TypeMap:
 		k, v := sub(ty.KeyType), sub(ty.ValType)
 		if k == nil || v == nil {
-			return parser.Type{Kind: parser.TypeMap}
+			return types.Type{Kind: types.TypeMap}
 		}
-		return parser.Type{Kind: parser.TypeMap, KeyType: k, ValType: v}
+		return types.Type{Kind: types.TypeMap, KeyType: k, ValType: v}
 	}
 	return ty
 }
@@ -172,40 +173,40 @@ func mapElems(ty parser.Type, f func(parser.Type) (parser.Type, bool)) parser.Ty
 // prefix into the linted file's terms: the module's own struct / enum gains the
 // prefix, a library type its canonical name (through the module's own `use`).
 // ok=false for a struct the translation cannot place (a nested module's type).
-func (t *typer) fromModule(mod *parser.Program, prefix string, ty parser.Type) (parser.Type, bool) {
-	if ty.Kind != parser.TypeStruct {
-		if ty.Kind == parser.TypeInvalid {
+func (t *typer) fromModule(mod *parser.Program, prefix string, ty types.Type) (types.Type, bool) {
+	if ty.Kind != types.TypeStruct {
+		if ty.Kind == types.TypeInvalid {
 			return ty, false
 		}
-		return mapElems(ty, func(e parser.Type) (parser.Type, bool) { return t.fromModule(mod, prefix, e) }), true
+		return mapElems(ty, func(e types.Type) (types.Type, bool) { return t.fromModule(mod, prefix, e) }), true
 	}
 	if ty.StructNS == "" {
 		if ty.StructName == "Error" {
 			return ty, true
 		}
 		if exportedStruct(mod, ty.StructName) != nil || exportedEnum(mod, ty.StructName) != nil {
-			return parser.Type{Kind: parser.TypeStruct, StructNS: t.modNS(prefix), StructName: ty.StructName}, true
+			return types.Type{Kind: types.TypeStruct, StructNS: t.modNS(prefix), StructName: ty.StructName}, true
 		}
-		return parser.Type{}, false
+		return types.Type{}, false
 	}
 	for _, im := range mod.Imports {
 		if im.AsName == ty.StructNS || (im.AsName == "" && im.Name == ty.StructNS) {
 			if t.isLibType(im.Name, ty.StructName) {
-				return parser.Type{Kind: parser.TypeStruct, StructNS: im.Name, StructName: ty.StructName}, true
+				return types.Type{Kind: types.TypeStruct, StructNS: im.Name, StructName: ty.StructName}, true
 			}
 		}
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // fromLib translates a library struct's field type: the library's own structs
 // are written bare in its registration.
-func (t *typer) fromLib(lib string, ty parser.Type) (parser.Type, bool) {
-	if ty.Kind != parser.TypeStruct {
-		if ty.Kind == parser.TypeInvalid {
+func (t *typer) fromLib(lib string, ty types.Type) (types.Type, bool) {
+	if ty.Kind != types.TypeStruct {
+		if ty.Kind == types.TypeInvalid {
 			return ty, false
 		}
-		return mapElems(ty, func(e parser.Type) (parser.Type, bool) { return t.fromLib(lib, e) }), true
+		return mapElems(ty, func(e types.Type) (types.Type, bool) { return t.fromLib(lib, e) }), true
 	}
 	ns := ty.StructNS
 	if ns == "" {
@@ -215,16 +216,16 @@ func (t *typer) fromLib(lib string, ty parser.Type) (parser.Type, bool) {
 		ns = lib
 	}
 	if t.libStruct(ns, ty.StructName) != nil {
-		return parser.Type{Kind: parser.TypeStruct, StructNS: ns, StructName: ty.StructName}, true
+		return types.Type{Kind: types.TypeStruct, StructNS: ns, StructName: ty.StructName}, true
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // fieldsOf returns the declared fields of a (normalised) struct type, already
 // in the linted file's terms via conv, or nil when the shape is not known (an
 // enum, an opaque library type, an unplaced struct).
-func (t *typer) fieldsOf(st parser.Type) ([]parser.StructField, func(parser.Type) (parser.Type, bool)) {
-	if st.Kind != parser.TypeStruct {
+func (t *typer) fieldsOf(st types.Type) ([]parser.StructField, func(types.Type) (types.Type, bool)) {
+	if st.Kind != types.TypeStruct {
 		return nil, nil
 	}
 	switch ns := st.StructNS; {
@@ -238,45 +239,45 @@ func (t *typer) fieldsOf(st parser.Type) ([]parser.StructField, func(parser.Type
 	case t.c.cfg.Modules[ns] != nil:
 		mod := t.c.cfg.Modules[ns]
 		if sd := exportedStruct(mod, st.StructName); sd != nil {
-			return sd.Fields, func(ty parser.Type) (parser.Type, bool) { return t.fromModule(mod, ns, ty) }
+			return sd.Fields, func(ty types.Type) (types.Type, bool) { return t.fromModule(mod, ns, ty) }
 		}
 	default:
 		if sd := t.libStruct(ns, st.StructName); sd != nil {
-			return sd.Fields, func(ty parser.Type) (parser.Type, bool) { return t.fromLib(ns, ty) }
+			return sd.Fields, func(ty types.Type) (types.Type, bool) { return t.fromLib(ns, ty) }
 		}
 	}
 	return nil, nil
 }
 
 // fieldType returns the declared type of field name of struct type st.
-func (t *typer) fieldType(st parser.Type, name string) (parser.Type, bool) {
+func (t *typer) fieldType(st types.Type, name string) (types.Type, bool) {
 	fields, conv := t.fieldsOf(st)
 	for _, f := range fields {
 		if f.Name == name {
 			return conv(f.Type)
 		}
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // litType returns the type a struct / enum literal builds, normalised.
-func (t *typer) litType(lit *parser.StructLit) (parser.Type, bool) {
+func (t *typer) litType(lit *parser.StructLit) (types.Type, bool) {
 	if lit.Enum != "" {
 		if mod := t.c.cfg.Modules[lit.NS]; mod != nil && exportedEnum(mod, lit.Enum) != nil {
-			return parser.Type{Kind: parser.TypeStruct, StructNS: t.modNS(lit.NS), StructName: lit.Enum}, true
+			return types.Type{Kind: types.TypeStruct, StructNS: t.modNS(lit.NS), StructName: lit.Enum}, true
 		}
-		return parser.Type{}, false
+		return types.Type{}, false
 	}
 	if lit.NS == "" {
-		return t.norm(parser.Type{Kind: parser.TypeStruct, StructName: lit.Name})
+		return t.norm(types.Type{Kind: types.TypeStruct, StructName: lit.Name})
 	}
 	if t.c.cfg.Modules[lit.NS] != nil || t.libs[lit.NS] != "" {
-		return t.norm(parser.Type{Kind: parser.TypeStruct, StructNS: lit.NS, StructName: lit.Name})
+		return t.norm(types.Type{Kind: types.TypeStruct, StructNS: lit.NS, StructName: lit.Name})
 	}
 	if ed := t.enums[lit.NS]; ed != nil && hasVariant(ed, lit.Name) {
-		return parser.Type{Kind: parser.TypeStruct, StructName: ed.Name}, true
+		return types.Type{Kind: types.TypeStruct, StructName: ed.Name}, true
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 func hasVariant(ed *parser.EnumDef, name string) bool {
@@ -311,30 +312,30 @@ func matchingSigs(sigs []libsig.Sig, n int) []libsig.Sig {
 
 // typeOf returns the type e certainly has, or ok=false. resolve finds the
 // binding a `$name` / bare name refers to in the current scope.
-func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Type, bool) {
-	prim := func(k parser.TypeKind) (parser.Type, bool) { return parser.Type{Kind: k}, true }
+func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type, bool) {
+	prim := func(k types.TypeKind) (types.Type, bool) { return types.Type{Kind: k}, true }
 	switch n := e.(type) {
 	case *parser.IntLit:
-		return prim(parser.TypeInt)
+		return prim(types.TypeInt)
 	case *parser.FloatLit:
-		return prim(parser.TypeFloat)
+		return prim(types.TypeFloat)
 	case *parser.StringLit, *parser.InterpStringExpr:
-		return prim(parser.TypeString)
+		return prim(types.TypeString)
 	case *parser.BoolLit:
-		return prim(parser.TypeBool)
+		return prim(types.TypeBool)
 	case *parser.NullLit:
-		return prim(parser.TypeNull)
+		return prim(types.TypeNull)
 	case *parser.LenExpr:
-		return prim(parser.TypeInt)
+		return prim(types.TypeInt)
 	case *parser.ListLit:
-		return prim(parser.TypeList) // a literal is generic: no recorded element type
+		return prim(types.TypeList) // a literal is generic: no recorded element type
 	case *parser.MapLit:
-		return prim(parser.TypeMap)
+		return prim(types.TypeMap)
 	case *parser.RangeExpr:
-		el := parser.Type{Kind: parser.TypeInt}
-		return parser.Type{Kind: parser.TypeList, Element: &el}, true
+		el := types.Type{Kind: types.TypeInt}
+		return types.Type{Kind: types.TypeList, Element: &el}, true
 	case *parser.SpawnExpr:
-		return prim(parser.TypeTask)
+		return prim(types.TypeTask)
 	case *parser.VarExpr:
 		if b := resolve(n.Name); b != nil {
 			return t.norm(b.typ)
@@ -344,7 +345,7 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Typ
 			return t.norm(b.typ)
 		}
 		if t.methods[n.Name] != nil {
-			return prim(parser.TypeFunc)
+			return prim(types.TypeFunc)
 		}
 	case *parser.QualifiedConstRefExpr:
 		if mod := t.c.cfg.Modules[n.Prefix]; mod != nil {
@@ -353,14 +354,14 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Typ
 					return t.fromModule(mod, n.Prefix, d.VarType)
 				}
 			}
-			return parser.Type{}, false
+			return types.Type{}, false
 		}
 		if lib := t.libs[n.Prefix]; lib != "" {
 			ty, ok := t.c.cfg.LibConsts[lib+"."+n.Name]
 			return ty, ok && known(ty)
 		}
 		if ed := t.enums[n.Prefix]; ed != nil && hasVariant(ed, n.Name) {
-			return parser.Type{Kind: parser.TypeStruct, StructName: ed.Name}, true
+			return types.Type{Kind: types.TypeStruct, StructName: ed.Name}, true
 		}
 	case *parser.StructLit:
 		return t.litType(n)
@@ -371,22 +372,22 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Typ
 	case *parser.IndexExpr:
 		if ct, ok := t.typeOf(n.Target, resolve); ok {
 			switch ct.Kind {
-			case parser.TypeList:
+			case types.TypeList:
 				if ct.Element != nil {
 					return *ct.Element, true
 				}
-			case parser.TypeMap:
+			case types.TypeMap:
 				if ct.ValType != nil {
 					return *ct.ValType, true
 				}
-			case parser.TypeBytes:
-				return prim(parser.TypeInt)
+			case types.TypeBytes:
+				return prim(types.TypeInt)
 			}
 		}
 	case *parser.SliceExpr:
 		if ct, ok := t.typeOf(n.Target, resolve); ok {
 			switch ct.Kind {
-			case parser.TypeList, parser.TypeBytes, parser.TypeString:
+			case types.TypeList, types.TypeBytes, types.TypeString:
 				return ct, true
 			}
 		}
@@ -402,16 +403,16 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Typ
 					return t.fromModule(mod, n.Prefix, *m.ReturnType)
 				}
 			}
-			return parser.Type{}, false
+			return types.Type{}, false
 		}
 		lib, ok := t.libCall(n.Prefix)
 		if !ok {
-			return parser.Type{}, false
+			return types.Type{}, false
 		}
-		var ret *parser.Type
+		var ret *types.Type
 		for _, s := range matchingSigs(libsig.Lookup(lib, n.Callee), len(n.Args)) {
 			if len(s.Ret) != 1 || (ret != nil && !ret.Equal(s.Ret[0])) {
-				return parser.Type{}, false
+				return types.Type{}, false
 			}
 			r := s.Ret[0]
 			ret = &r
@@ -422,49 +423,49 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (parser.Typ
 	case *parser.UnaryExpr:
 		switch n.Op {
 		case parser.OpNot:
-			return prim(parser.TypeBool)
+			return prim(types.TypeBool)
 		case parser.OpBitNot:
-			return prim(parser.TypeInt)
+			return prim(types.TypeInt)
 		case parser.OpNeg:
-			if ot, ok := t.typeOf(n.Operand, resolve); ok && (ot.Kind == parser.TypeInt || ot.Kind == parser.TypeFloat) {
+			if ot, ok := t.typeOf(n.Operand, resolve); ok && (ot.Kind == types.TypeInt || ot.Kind == types.TypeFloat) {
 				return ot, true
 			}
 		}
 	case *parser.BinaryExpr:
 		return t.binaryType(n, resolve)
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // binaryType types an operator expression: comparisons and logic give bool,
 // bitwise ops int, `/` float; `+ - * // %` follow their operands (int with int
 // stays int, a float operand makes float, `+` of two strings is a string).
-func (t *typer) binaryType(n *parser.BinaryExpr, resolve func(string) *binding) (parser.Type, bool) {
+func (t *typer) binaryType(n *parser.BinaryExpr, resolve func(string) *binding) (types.Type, bool) {
 	switch {
 	case n.Op.IsComparison(), n.Op.IsLogical():
-		return parser.Type{Kind: parser.TypeBool}, true
+		return types.Type{Kind: types.TypeBool}, true
 	}
 	switch n.Op {
 	case parser.OpBitOr, parser.OpBitXor, parser.OpBitAnd, parser.OpShl, parser.OpShr:
-		return parser.Type{Kind: parser.TypeInt}, true
+		return types.Type{Kind: types.TypeInt}, true
 	case parser.OpDiv:
-		return parser.Type{Kind: parser.TypeFloat}, true
+		return types.Type{Kind: types.TypeFloat}, true
 	}
 	l, lok := t.typeOf(n.Left, resolve)
 	r, rok := t.typeOf(n.Right, resolve)
 	if !lok || !rok {
-		return parser.Type{}, false
+		return types.Type{}, false
 	}
-	num := func(k parser.TypeKind) bool { return k == parser.TypeInt || k == parser.TypeFloat }
+	num := func(k types.TypeKind) bool { return k == types.TypeInt || k == types.TypeFloat }
 	switch {
-	case l.Kind == parser.TypeInt && r.Kind == parser.TypeInt:
-		return parser.Type{Kind: parser.TypeInt}, true
+	case l.Kind == types.TypeInt && r.Kind == types.TypeInt:
+		return types.Type{Kind: types.TypeInt}, true
 	case num(l.Kind) && num(r.Kind):
-		return parser.Type{Kind: parser.TypeFloat}, true
-	case n.Op == parser.OpAdd && l.Kind == parser.TypeString && r.Kind == parser.TypeString:
-		return parser.Type{Kind: parser.TypeString}, true
+		return types.Type{Kind: types.TypeFloat}, true
+	case n.Op == parser.OpAdd && l.Kind == types.TypeString && r.Kind == types.TypeString:
+		return types.Type{Kind: types.TypeString}, true
 	}
-	return parser.Type{}, false
+	return types.Type{}, false
 }
 
 // typeClash reports whether a value of type a certainly fails a slot of type d.
@@ -472,22 +473,22 @@ func (t *typer) binaryType(n *parser.BinaryExpr, resolve func(string) *binding) 
 // only when both sides record one, and not at all when shallow (a library
 // builtin checks a collection's elements one by one, so an empty collection of
 // another element type still passes it).
-func typeClash(d, a parser.Type, shallow bool) bool {
+func typeClash(d, a types.Type, shallow bool) bool {
 	if !known(d) || !known(a) {
 		return false
 	}
 	if d.Kind != a.Kind {
 		return true
 	}
-	elem := func(x, y *parser.Type) bool {
+	elem := func(x, y *types.Type) bool {
 		return !shallow && x != nil && y != nil && typeClash(*x, *y, false)
 	}
 	switch d.Kind {
-	case parser.TypeList, parser.TypeChannel:
+	case types.TypeList, types.TypeChannel:
 		return elem(d.Element, a.Element)
-	case parser.TypeMap:
+	case types.TypeMap:
 		return elem(d.KeyType, a.KeyType) || elem(d.ValType, a.ValType)
-	case parser.TypeStruct:
+	case types.TypeStruct:
 		return d.StructNS != a.StructNS || d.StructName != a.StructName
 	}
 	return false
@@ -497,13 +498,13 @@ func typeClash(d, a parser.Type, shallow bool) bool {
 // (e itself, or an element of a list / map literal) and that expression's type,
 // or nil when e may fit. A literal collection is checked element by element,
 // the way the runtime validates a generic collection against a declared type.
-func (t *typer) mismatch(d parser.Type, e parser.Expr, shallow bool, resolve func(string) *binding) (parser.Expr, parser.Type, parser.Type) {
+func (t *typer) mismatch(d types.Type, e parser.Expr, shallow bool, resolve func(string) *binding) (parser.Expr, types.Type, types.Type) {
 	if !known(d) || e == nil {
-		return nil, parser.Type{}, parser.Type{}
+		return nil, types.Type{}, types.Type{}
 	}
 	switch lit := e.(type) {
 	case *parser.ListLit:
-		if d.Kind == parser.TypeList && d.Element != nil {
+		if d.Kind == types.TypeList && d.Element != nil {
 			for _, el := range lit.Elements {
 				if bad, want, got := t.mismatch(*d.Element, el, shallow, resolve); bad != nil {
 					return bad, want, got
@@ -511,7 +512,7 @@ func (t *typer) mismatch(d parser.Type, e parser.Expr, shallow bool, resolve fun
 			}
 		}
 	case *parser.MapLit:
-		if d.Kind == parser.TypeMap && d.KeyType != nil {
+		if d.Kind == types.TypeMap && d.KeyType != nil {
 			for i := range lit.Keys {
 				if bad, want, got := t.mismatch(*d.KeyType, lit.Keys[i], shallow, resolve); bad != nil {
 					return bad, want, got
@@ -526,11 +527,11 @@ func (t *typer) mismatch(d parser.Type, e parser.Expr, shallow bool, resolve fun
 	if ok && typeClash(d, a, shallow) {
 		return e, d, a
 	}
-	return nil, parser.Type{}, parser.Type{}
+	return nil, types.Type{}, types.Type{}
 }
 
 // fitsAny reports whether e may fit at least one of alts (nil alts: any value).
-func (t *typer) fitsAny(alts []parser.Type, e parser.Expr, resolve func(string) *binding) bool {
+func (t *typer) fitsAny(alts []types.Type, e parser.Expr, resolve func(string) *binding) bool {
 	if alts == nil {
 		return true
 	}

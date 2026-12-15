@@ -9,8 +9,8 @@ import (
 	"math"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Fixed-width number readers: integers of 1, 2, 4 or 8 bytes and IEEE 754
@@ -247,7 +247,7 @@ func readIntsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		p := off + i*stride
 		out[i] = runtime.IntVal(signed(rawUint(b[p:], size, order), size))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), out), nil
 }
 
 // readFloatsFn reads count IEEE 754 floats: binary.readFloats(order, b,
@@ -267,5 +267,5 @@ func readFloatsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		}
 		out[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), out), nil
 }

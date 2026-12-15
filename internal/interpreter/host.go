@@ -9,6 +9,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // The evaluator's side of runtime.Host: the calls a builtin makes back into
@@ -47,9 +48,9 @@ func fnHome(v runtime.Value) *Interpreter {
 func (i *Interpreter) InvokeFunc(c runtime.BuiltinCtx, fn runtime.Value, move int, args []runtime.Value) (runtime.Value, error) {
 	chain := ctxChain(c)
 	if home := fnHome(fn); home != nil && home != i {
-		return home.callFromModule(fn.Fn(), chain, move, args)
+		return home.callFromModule(methodOf(fn), chain, move, args)
 	}
-	return i.callMethodWithDepthRoot(fn.Fn(), chain, ctxFrame(c), move, args...)
+	return i.callMethodWithDepthRoot(methodOf(fn), chain, ctxFrame(c), move, args...)
 }
 
 // CallNamed invokes a top-level method by name for a builtin
@@ -74,14 +75,26 @@ func (i *Interpreter) CallInHost(c runtime.BuiltinCtx, name string, args []runti
 	return i.CallHostWithDepth(name, ctxChain(c), args...)
 }
 
-// MethodParams returns the parameters of the top-level method CallByName would
-// dispatch to, ok=false when none is defined.
-func (i *Interpreter) MethodParams(name string) ([]parser.Param, bool) {
+// MethodParams returns the parameter types of the top-level method CallByName
+// would dispatch to, ok=false when none is defined.
+func (i *Interpreter) MethodParams(name string) ([]types.Type, bool) {
 	m, ok := i.methods[name]
 	if !ok {
 		return nil, false
 	}
-	return m.Params, true
+	out := make([]types.Type, len(m.Params))
+	for k := range m.Params {
+		out[k] = m.Params[k].Type
+	}
+	return out, true
+}
+
+// methodOf returns the method a func value holds: the tree-walker's own
+// function type behind the runtime's opaque Func (nil for a builtin or the
+// null func).
+func methodOf(fn runtime.Value) *parser.MethodDef {
+	m, _ := fn.Fn().(*parser.MethodDef)
+	return m
 }
 
 // HostHasMethod reports whether the entry program defines a top-level method.

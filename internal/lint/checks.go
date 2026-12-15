@@ -15,6 +15,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/reqcheck"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // checkUnusedLocal (L101) flags a local `def` binding that is never read.
@@ -56,8 +57,8 @@ func checkUnusedImport(c *checkCtx) {
 		return
 	}
 	used := map[string]bool{}
-	var markType func(t parser.Type)
-	markType = func(t parser.Type) {
+	var markType func(t types.Type)
+	markType = func(t types.Type) {
 		if t.StructNS != "" {
 			used[t.StructNS] = true
 		}
@@ -270,7 +271,7 @@ func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
 		for _, m := range c.prog.Methods {
 			if m.Name == n.Callee {
 				rt := m.ReturnType
-				return rt != nil && rt.Kind == parser.TypeStruct && shaped(rt.StructNS, rt.StructName, nil)
+				return rt != nil && rt.Kind == types.TypeStruct && shaped(rt.StructNS, rt.StructName, nil)
 			}
 		}
 	case *parser.QualifiedCallExpr:
@@ -279,7 +280,7 @@ func callDeclaresError(c *checkCtx, e parser.Expr, shaped errorShape) bool {
 			return false
 		}
 		m := exportedMethod(mod, n.Callee)
-		if m == nil || m.ReturnType == nil || m.ReturnType.Kind != parser.TypeStruct {
+		if m == nil || m.ReturnType == nil || m.ReturnType.Kind != types.TypeStruct {
 			return false
 		}
 		if m.ReturnType.StructNS != "" {
@@ -339,7 +340,7 @@ func importsModuleAs(prog *parser.Program, prefix string) bool {
 func hasStringField(sd *parser.StructDef, name string) bool {
 	for _, f := range sd.Fields {
 		if f.Name == name {
-			return f.Type.Kind == parser.TypeString
+			return f.Type.Kind == types.TypeString
 		}
 	}
 	return false
@@ -367,7 +368,7 @@ func throwsError(e parser.Expr, resolve func(string) *binding, errFns map[string
 			// rethrowing what a catch received passes on whatever was thrown
 			return true
 		}
-		return b != nil && b.typ.Kind == parser.TypeStruct && shaped(b.typ.StructNS, b.typ.StructName, nil)
+		return b != nil && b.typ.Kind == types.TypeStruct && shaped(b.typ.StructNS, b.typ.StructName, nil)
 	case *parser.CallExpr:
 		return errFns[n.Callee]
 	}
@@ -702,9 +703,9 @@ type accumState struct {
 
 // accumType reports whether a parameter type is a compound a call deep-copies,
 // so threading it through as an accumulator costs a full copy per call.
-func accumType(t parser.Type) bool {
+func accumType(t types.Type) bool {
 	switch t.Kind {
-	case parser.TypeList, parser.TypeMap, parser.TypeBytes, parser.TypeStruct:
+	case types.TypeList, types.TypeMap, types.TypeBytes, types.TypeStruct:
 		return true
 	}
 	return false
@@ -734,7 +735,7 @@ func checkAccumulatorParam(c *checkCtx) {
 			// builder idiom (`withTimeout(c, ms)`), called a handful of times, not
 			// an accumulator.
 			grows := ps.written
-			if p.Type.Kind == parser.TypeStruct || p.Type.Kind == parser.TypeBytes {
+			if p.Type.Kind == types.TypeStruct || p.Type.Kind == types.TypeBytes {
 				grows = ps.appended
 			}
 			if grows && ps.returned {
@@ -1741,10 +1742,53 @@ func (c *checkCtx) reportLitFieldsAllowMissing(lit *parser.StructLit, declared [
 		return
 	}
 	for _, f := range declared {
-		if !provided[f.Name] {
-			c.report("L113", lit, fmt.Sprintf("%s literal is missing field `%s` (a literal must name every field)", what, f.Name))
+		if !provided[f.Name] && f.Default == nil {
+			c.report("L113", lit, fmt.Sprintf("%s literal is missing field `%s` (it has no default)", what, f.Name))
 		}
 	}
+}
+
+// checkRedundantDefault (L206) flags a struct or enum variant field whose
+// declared default is its type's zero value (`init false`, `init 0`,
+// `init 0.0`, `init ""`, `init []`, `init {}`): a field without `init` takes
+// that value already, so the default only adds noise.
+func checkRedundantDefault(c *checkCtx) {
+	check := func(fields []parser.StructField) {
+		for _, f := range fields {
+			if f.Default != nil && zeroLiteral(f.Default) {
+				c.reportAt("L206", f.File, f.Line, f.Col, fmt.Sprintf(
+					"field `%s` defaults to its type's zero value, which it has without `init`", f.Name))
+			}
+		}
+	}
+	for _, s := range c.prog.Structs {
+		check(s.Fields)
+	}
+	for _, e := range c.prog.Enums {
+		for _, v := range e.Variants {
+			check(v.Fields)
+		}
+	}
+}
+
+// zeroLiteral reports whether e is a literal of a zero value: false, 0, 0.0,
+// "", an empty list or an empty map.
+func zeroLiteral(e parser.Expr) bool {
+	switch ex := e.(type) {
+	case *parser.BoolLit:
+		return !ex.Value
+	case *parser.IntLit:
+		return ex.Value == 0
+	case *parser.FloatLit:
+		return ex.Value == 0
+	case *parser.StringLit:
+		return ex.Value == ""
+	case *parser.ListLit:
+		return len(ex.Elements) == 0
+	case *parser.MapLit:
+		return len(ex.Keys) == 0
+	}
+	return false
 }
 
 // checkDeprecated (L301) reports a call to a deprecated builtin (the table in
@@ -1834,7 +1878,7 @@ func checkPrintfFormat(c *checkCtx) {
 				continue
 			}
 			ty, known := t.typeOf(values[i], resolve)
-			if !known || ty.Kind == parser.TypeInvalid || (ty.Kind == parser.TypeNull && v.NullOK) {
+			if !known || ty.Kind == types.TypeInvalid || (ty.Kind == types.TypeNull && v.NullOK) {
 				continue
 			}
 			if !kindIn(want, ty.Kind) {
@@ -1845,17 +1889,17 @@ func checkPrintfFormat(c *checkCtx) {
 }
 
 // verbTypes are the static types each printf verb takes (`%v` takes any).
-var verbTypes = map[byte][]parser.TypeKind{
-	'd': {parser.TypeInt},
-	'f': {parser.TypeFloat},
-	's': {parser.TypeString},
-	't': {parser.TypeBool},
-	'a': {parser.TypeList, parser.TypeMap},
+var verbTypes = map[byte][]types.TypeKind{
+	'd': {types.TypeInt},
+	'f': {types.TypeFloat},
+	's': {types.TypeString},
+	't': {types.TypeBool},
+	'a': {types.TypeList, types.TypeMap},
 }
 
 var verbWants = map[byte]string{'d': "int", 'f': "float", 's': "string", 't': "bool", 'a': "a list or map"}
 
-func kindIn(ks []parser.TypeKind, k parser.TypeKind) bool {
+func kindIn(ks []types.TypeKind, k types.TypeKind) bool {
 	for _, x := range ks {
 		if x == k {
 			return true
@@ -1931,7 +1975,7 @@ func checkRemoved(c *checkCtx) {
 		}
 		if lib == "io" && len(qc.Args) == 1 &&
 			(qc.Callee == "printf" || qc.Callee == "sprintf" || qc.Callee == "eprintf") {
-			if ty, ok := t.typeOf(qc.Args[0], resolve); ok && ty.Kind != parser.TypeString {
+			if ty, ok := t.typeOf(qc.Args[0], resolve); ok && ty.Kind != types.TypeString {
 				c.report("L302", qc, fmt.Sprintf("`%s.%s` with one non-string value was removed in 0.28.0; use `%s.%s(\"%%v\", ...)`", qc.Prefix, qc.Callee, qc.Prefix, qc.Callee))
 			}
 		}

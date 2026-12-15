@@ -6,17 +6,15 @@ package runtime
 import (
 	"math"
 	"testing"
-
-	"jennifer-lang.dev/jennifer/internal/parser"
 )
 
 func TestEqualFuncAndObject(t *testing.T) {
-	m := &parser.MethodDef{Name: "f"}
+	m := &testFunc{name: "f"}
 	f1, f2 := FuncVal(m), FuncVal(m)
 	if !f1.Equal(f1) || !f1.Equal(f2) {
 		t.Error("func values for the same method must be equal (incl. to themselves)")
 	}
-	if f1.Equal(FuncVal(&parser.MethodDef{Name: "g"})) {
+	if f1.Equal(FuncVal(&testFunc{name: "g"})) {
 		t.Error("func values for different methods must differ")
 	}
 

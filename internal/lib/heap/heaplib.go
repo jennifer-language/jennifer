@@ -23,8 +23,8 @@ import (
 	"unsafe"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`heap.`) and the `use` name.
@@ -42,8 +42,8 @@ var maxElements = limits.MaxRangeElements
 func Install(in runtime.Registry) {
 	in.RegisterNamespacedObject(LibraryName, typeName, nil)
 	// order: "" or "min" (the smallest key first, as heap.new), "max".
-	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
-		{Name: "order", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
+		{Name: "order", Type: types.PrimitiveType(types.TypeString)},
 	})
 	in.RegisterNamespaced(LibraryName, "new", newFn)
 	in.RegisterNamespaced(LibraryName, "newWith", newWithFn)

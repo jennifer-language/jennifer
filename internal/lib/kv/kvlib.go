@@ -34,8 +34,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -333,8 +333,8 @@ func bind(fn func(*registry, runtime.BuiltinCtx, []runtime.Value) (runtime.Value
 // via the host interpreter, so a kv.Store handle is valid across module
 // boundaries for the whole run (see hostRegistry).
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Store", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Store", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	in.RegisterNamespaced(LibraryName, "open", bind((*registry).openFn))
 	in.RegisterNamespaced(LibraryName, "openFile", bind((*registry).openFileFn))
@@ -721,7 +721,7 @@ func (r *registry) keysFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.V
 	for i, k := range keys {
 		out[i] = runtime.StringVal(k)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // deleteFn implements `kv.delete(store, key) -> bool`: remove the key; returns

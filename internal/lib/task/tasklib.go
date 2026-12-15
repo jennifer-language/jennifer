@@ -23,8 +23,8 @@ import (
 	"math"
 	"time"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -164,7 +164,7 @@ func makeDiscard(in runtime.Registry) runtime.Builtin {
 // element is a KindTask. Returns the slice of *TaskState plus the
 // element type carried on the input list (the `T` in `list of task
 // of T`) so waitAll can stamp the right type on its output list.
-func extractTaskList(fnName string, v runtime.Value) ([]*runtime.TaskState, *parser.Type, error) {
+func extractTaskList(fnName string, v runtime.Value) ([]*runtime.TaskState, *types.Type, error) {
 	if v.Kind != runtime.KindList {
 		return nil, nil, fmt.Errorf("%s: argument must be a list of task, got %s", fnName, v.Kind)
 	}
@@ -178,8 +178,8 @@ func extractTaskList(fnName string, v runtime.Value) ([]*runtime.TaskState, *par
 	}
 	// The input's declared element type is `task of T`; pull T out
 	// so waitAll's returned list carries the right type.
-	var innerT *parser.Type
-	if v.ElemTyp() != nil && v.ElemTyp().Kind == parser.TypeTask && v.ElemTyp().Element != nil {
+	var innerT *types.Type
+	if v.ElemTyp() != nil && v.ElemTyp().Kind == types.TypeTask && v.ElemTyp().Element != nil {
 		innerT = v.ElemTyp().Element
 	}
 	return out, innerT, nil
@@ -211,7 +211,7 @@ func makeWaitAll(in runtime.Registry) runtime.Builtin {
 // collectAll marks every (finished) task observed and returns their results,
 // or re-raises the first error in list order once all are observed, so the
 // exit-time loud-fail doesn't fire on the survivors.
-func collectAll(in runtime.Registry, states []*runtime.TaskState, innerT *parser.Type) (runtime.Value, error) {
+func collectAll(in runtime.Registry, states []*runtime.TaskState, innerT *types.Type) (runtime.Value, error) {
 	results := make([]runtime.Value, 0, len(states))
 	var firstErr error
 	for _, state := range states {

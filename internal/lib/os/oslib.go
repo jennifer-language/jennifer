@@ -25,8 +25,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these names,
@@ -95,18 +95,18 @@ func Install(in runtime.Registry) {
 	}
 
 	// External-program execution result/handle types.
-	str := parser.PrimitiveType(parser.TypeString)
-	in.RegisterNamespacedStruct(LibraryName, "Result", []parser.StructField{
-		{Name: "exitCode", Type: parser.PrimitiveType(parser.TypeInt)},
+	str := types.PrimitiveType(types.TypeString)
+	in.RegisterNamespacedStruct(LibraryName, "Result", []types.Field{
+		{Name: "exitCode", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "stdout", Type: str},
 		{Name: "stderr", Type: str},
 	})
-	byt := parser.PrimitiveType(parser.TypeBytes)
-	in.RegisterNamespacedStruct(LibraryName, "BytesResult", []parser.StructField{
-		{Name: "exitCode", Type: parser.PrimitiveType(parser.TypeInt)},
+	byt := types.PrimitiveType(types.TypeBytes)
+	in.RegisterNamespacedStruct(LibraryName, "BytesResult", []types.Field{
+		{Name: "exitCode", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "stdout", Type: byt},
 		{Name: "stderr", Type: byt},
-		{Name: "truncated", Type: parser.PrimitiveType(parser.TypeBool)},
+		{Name: "truncated", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	// Options of spawnWith: where each child stream goes. "" (the zero
 	// value) or "capture" captures it for os.wait; "inherit", "discard", or
@@ -115,17 +115,17 @@ func Install(in runtime.Registry) {
 	// environment, or of an empty one with cleanEnv; group starts the child
 	// as the leader of a new process group (Unix), which os.signal then
 	// addresses as a whole. Every zero value keeps os.spawn's behaviour.
-	in.RegisterNamespacedStruct(LibraryName, "SpawnOptions", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "SpawnOptions", []types.Field{
 		{Name: "stdout", Type: str},
 		{Name: "stderr", Type: str},
 		{Name: "dir", Type: str},
-		{Name: "env", Type: parser.MapType(str, str)},
-		{Name: "cleanEnv", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "group", Type: parser.PrimitiveType(parser.TypeBool)},
+		{Name: "env", Type: types.MapType(str, str)},
+		{Name: "cleanEnv", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "group", Type: types.PrimitiveType(types.TypeBool)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Process", []parser.StructField{
-		{Name: "handle", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "pid", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Process", []types.Field{
+		{Name: "handle", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "pid", Type: types.PrimitiveType(types.TypeInt)},
 	})
 }
 
@@ -142,7 +142,7 @@ func argsConstant() (runtime.Value, error) {
 		}
 		data[i] = runtime.StringVal(a)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), data), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), data), nil
 }
 
 // argsBytesFn implements `os.argsBytes() -> list of bytes`: the arguments of
@@ -156,7 +156,7 @@ func argsBytesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 	for i, a := range src {
 		data[i] = runtime.BytesVal([]byte(a))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), data), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeBytes), data), nil
 }
 
 // getEnvFn reads an environment variable. Unset variables produce the

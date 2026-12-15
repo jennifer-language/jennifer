@@ -16,8 +16,8 @@ import (
 	"strconv"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`decimal.`) and the `use` name.
@@ -56,8 +56,8 @@ func Install(in runtime.Registry) {
 	reg("normalize", unary("normalize", func(d dec) (dec, error) { return normalize(d), nil }))
 	reg("round", roundFn)
 	// The rounding of roundWith / divRoundWith: mode "" is "half-even".
-	in.RegisterNamespacedStruct(LibraryName, "RoundOptions", []parser.StructField{
-		{Name: "mode", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "RoundOptions", []types.Field{
+		{Name: "mode", Type: types.PrimitiveType(types.TypeString)},
 	})
 	reg("roundWith", roundWithFn)
 	reg("divRound", divRoundFn)

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func str(s string) Value { return runtime.StringVal(s) }
@@ -251,11 +251,11 @@ func TestHelpers(t *testing.T) {
 	}
 	fails(t, "limit", "more than", powFn, str("10"), num(2*maxDigits))
 	fails(t, "limit", "more than", powFn, str("1.5"), num(maxDigits))
-	list := runtime.ListVal(parser.Type{}, []Value{str("19.99"), num(5), call(t, fromFn, str("0.01"))})
+	list := runtime.ListVal(types.Type{}, []Value{str("19.99"), num(5), call(t, fromFn, str("0.01"))})
 	if got := s(call(t, sumFn, list)); got != "25.00" {
 		t.Errorf("sum = %s", got)
 	}
-	if got := s(call(t, sumFn, runtime.ListVal(parser.Type{}, nil))); got != "0" {
+	if got := s(call(t, sumFn, runtime.ListVal(types.Type{}, nil))); got != "0" {
 		t.Errorf("empty sum = %s", got)
 	}
 	if got := call(t, info("isInteger", func(d dec) Value { return runtime.BoolVal(isInteger(d)) }), str("3.000")); !got.Bool() {

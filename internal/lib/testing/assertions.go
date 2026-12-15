@@ -137,8 +137,8 @@ func checkDispatch(ctx runtime.BuiltinCtx, fnName, name string, args []Value) er
 		return fmt.Errorf("%s: function %q takes %d parameter(s), got %d", fnName, name, len(params), len(args))
 	}
 	for i, p := range params {
-		if !args[i].MatchesDeclared(p.Type) {
-			return fmt.Errorf("%s: argument %d to %q must be %s, got %s", fnName, i+1, name, p.Type, args[i].Kind)
+		if !args[i].MatchesDeclared(p) {
+			return fmt.Errorf("%s: argument %d to %q must be %s, got %s", fnName, i+1, name, p, args[i].Kind)
 		}
 	}
 	return nil

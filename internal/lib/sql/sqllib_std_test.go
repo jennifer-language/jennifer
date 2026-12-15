@@ -13,8 +13,8 @@ import (
 	"sync"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // -------- a canned in-memory database/sql driver (test only) --------
@@ -220,7 +220,7 @@ func TestErrorsAndBinding(t *testing.T) {
 	}
 	// A lone list argument is spread into the parameter sequence (what the orm
 	// module relies on): a list of scalars binds element by element.
-	list := runtime.ListVal(parser.PrimitiveType(parser.TypeInt),
+	list := runtime.ListVal(types.PrimitiveType(types.TypeInt),
 		[]Value{runtime.IntVal(1), runtime.IntVal(2)})
 	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ? ?"), list}); err != nil {
 		t.Errorf("a lone list param should spread and bind, got %v", err)
@@ -231,7 +231,7 @@ func TestErrorsAndBinding(t *testing.T) {
 		t.Errorf("a list among other params should not bind, got %v", err)
 	}
 	// A lone list whose element is itself non-scalar errors after the spread.
-	nested := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []Value{list})
+	nested := runtime.ListVal(types.PrimitiveType(types.TypeInt), []Value{list})
 	if _, err := execFn(ctx(), []Value{conn, sv("INSERT ?"), nested}); err == nil || !strings.Contains(err.Error(), "placeholder") {
 		t.Errorf("a spread list of lists should error, got %v", err)
 	}

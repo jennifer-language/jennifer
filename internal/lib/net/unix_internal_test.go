@@ -25,9 +25,9 @@ import (
 	fslib "jennifer-lang.dev/jennifer/internal/lib/fs"
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/testslow"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 var noCtx = runtime.BuiltinCtx{}
@@ -408,7 +408,7 @@ func TestFdPassedListenerAccepts(t *testing.T) {
 }
 
 func fdListOf(vs ...Value) Value {
-	return runtime.ListVal(parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"}, vs)
+	return runtime.ListVal(types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "Fd"}, vs)
 }
 
 func errHas(err error, sub string) bool { return err != nil && strings.Contains(err.Error(), sub) }

@@ -8,6 +8,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/limits"
@@ -673,7 +674,16 @@ func (p *parser) parseStructDef() (*StructDef, error) {
 			if err != nil {
 				return nil, err
 			}
-			fields = append(fields, StructField{Name: fname.Lexeme, Type: ftype, File: fname.File, Line: fname.Line, Col: fname.Col})
+			field := StructField{Name: fname.Lexeme, Type: ftype, File: fname.File, Line: fname.Line, Col: fname.Col}
+			if _, ok := p.match(lexer.TOKEN_INIT); ok {
+				from := p.pos
+				if field.Default, err = p.parseExpr(); err != nil {
+					return nil, err
+				}
+				field.DefaultText = tokenText(p.tokens[from:p.pos])
+				field.DefaultMemo = &atomic.Value{}
+			}
+			fields = append(fields, field)
 			if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
 				break
 			}
@@ -760,7 +770,16 @@ func (p *parser) parseEnumDef() (*EnumDef, error) {
 					if err != nil {
 						return nil, err
 					}
-					fields = append(fields, StructField{Name: fname.Lexeme, Type: ftype, File: fname.File, Line: fname.Line, Col: fname.Col})
+					field := StructField{Name: fname.Lexeme, Type: ftype, File: fname.File, Line: fname.Line, Col: fname.Col}
+					if _, ok := p.match(lexer.TOKEN_INIT); ok {
+						from := p.pos
+						if field.Default, err = p.parseExpr(); err != nil {
+							return nil, err
+						}
+						field.DefaultText = tokenText(p.tokens[from:p.pos])
+						field.DefaultMemo = &atomic.Value{}
+					}
+					fields = append(fields, field)
 					if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
 						break
 					}
@@ -2921,4 +2940,22 @@ func (p *parser) parseMapLit() (Expr, error) {
 		return nil, err
 	}
 	return &MapLit{pos: pos{File: brace.File, Line: brace.Line, Col: brace.Col}, Keys: keys, Values: vals}, nil
+}
+
+// tokenText spells a run of tokens as source, the way `jennifer fmt` would for
+// the constant forms a field default takes: literals in their source spelling,
+// a space after `,` and `:`, none elsewhere.
+func tokenText(toks []lexer.Token) string {
+	var sb strings.Builder
+	for _, t := range toks {
+		if t.Raw != "" {
+			sb.WriteString(t.Raw)
+		} else {
+			sb.WriteString(t.Lexeme)
+		}
+		if t.Type == lexer.TOKEN_COMMA || t.Type == lexer.TOKEN_COLON {
+			sb.WriteByte(' ')
+		}
+	}
+	return sb.String()
 }

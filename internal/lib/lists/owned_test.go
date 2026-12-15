@@ -10,6 +10,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/ownedtest"
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // grabCtx runs a one-line program to obtain a BuiltinCtx bound to an
@@ -39,7 +40,7 @@ func grabCtx(t *testing.T) runtime.BuiltinCtx {
 func TestOwnedResults(t *testing.T) {
 	ctx := grabCtx(t)
 	bv := func(s string) runtime.Value { return runtime.BytesVal([]byte(s)) }
-	bytesT := parser.PrimitiveType(parser.TypeBytes)
+	bytesT := types.PrimitiveType(types.TypeBytes)
 	xs := runtime.ListVal(bytesT, []runtime.Value{bv("ab"), bv("cd"), bv("ef")})
 	one := runtime.ListVal(bytesT, []runtime.Value{bv("gh")})
 	empty := runtime.ListVal(bytesT, nil)

@@ -5,6 +5,7 @@ package lint
 
 import (
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // ide.go exposes lint's scope walk and static typer to the language server
@@ -29,7 +30,7 @@ type Binding struct {
 	Kind BindingKind
 	// Type is the declared type as written (TypeInvalid when there is none);
 	// a for-each variable carries its collection's element type when known.
-	Type parser.Type
+	Type types.Type
 	// Decl is the declaring node: the *parser.DefineStmt of a `def`, the
 	// *parser.MethodDef of a parameter (Param is its index), the
 	// *parser.ForEachStmt, the *parser.TryStmt of a catch variable, the
@@ -100,24 +101,24 @@ func BuildIndex(prog *parser.Program, cfg Config) *Index {
 		return w
 	}
 	s := &scoped{
-		iterType: func(coll parser.Expr, resolve func(string) *binding) parser.Type {
+		iterType: func(coll parser.Expr, resolve func(string) *binding) types.Type {
 			ct, ok := ix.t.typeOf(coll, resolve)
 			if !ok {
-				return parser.Type{}
+				return types.Type{}
 			}
 			switch ct.Kind {
-			case parser.TypeList:
+			case types.TypeList:
 				if ct.Element != nil {
 					return *ct.Element
 				}
-			case parser.TypeMap:
+			case types.TypeMap:
 				if ct.KeyType != nil {
 					return *ct.KeyType
 				}
-			case parser.TypeBytes:
-				return parser.PrimitiveType(parser.TypeInt)
+			case types.TypeBytes:
+				return types.PrimitiveType(types.TypeInt)
 			}
-			return parser.Type{}
+			return types.Type{}
 		},
 	}
 	s.onPush = func(f *sframe) {
@@ -216,7 +217,7 @@ func (ix *Index) ScopeAt(file string, line, col int) []*Binding {
 
 // TypeAt returns the type e certainly has when written at (line, col) of
 // file, resolving its names in the scope there.
-func (ix *Index) TypeAt(e parser.Expr, file string, line, col int) (parser.Type, bool) {
+func (ix *Index) TypeAt(e parser.Expr, file string, line, col int) (types.Type, bool) {
 	scope := ix.ScopeAt(file, line, col)
 	resolve := func(name string) *binding {
 		for _, b := range scope {
@@ -231,13 +232,13 @@ func (ix *Index) TypeAt(e parser.Expr, file string, line, col int) (parser.Type,
 
 // Norm normalises a type written in the program: a library struct takes its
 // canonical library name, an imported module's struct the import prefix.
-func (ix *Index) Norm(t parser.Type) (parser.Type, bool) {
+func (ix *Index) Norm(t types.Type) (types.Type, bool) {
 	return ix.t.norm(t)
 }
 
 // Fields returns the fields of a normalised struct type with their types in
 // the program's terms, or nil when its shape is not known.
-func (ix *Index) Fields(t parser.Type) []parser.StructField {
+func (ix *Index) Fields(t types.Type) []parser.StructField {
 	fields, conv := ix.t.fieldsOf(t)
 	if fields == nil {
 		return nil

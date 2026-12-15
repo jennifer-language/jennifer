@@ -12,8 +12,8 @@
 package spilib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -24,15 +24,15 @@ type Value = runtime.Value
 
 // Install registers the spi surface. The device verbs are build-tag-selected.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Device", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Device", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// Configuration for openWith; open() is openWith with every field zero
 	// (mode 0, 500 kHz, 8 bits per word).
-	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
-		{Name: "mode", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "speedHz", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "bitsPerWord", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
+		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "speedHz", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "bitsPerWord", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)

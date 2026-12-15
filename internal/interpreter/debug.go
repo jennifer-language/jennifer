@@ -16,6 +16,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // The debugger engine of `jennifer debug` (M30.23). A front end (the terminal
@@ -1086,7 +1087,7 @@ func listVars(envs []*Environment, moved []string) []Var {
 		if !b.IsConst {
 			v.Name = "$" + name
 		}
-		if b.DeclType.Kind != parser.TypeInvalid {
+		if b.DeclType.Kind != types.TypeInvalid {
 			v.Type = b.DeclType.String()
 		}
 		for _, m := range moved {
@@ -1419,7 +1420,7 @@ func rootName(e parser.Expr) []string {
 }
 
 var (
-	typeOfType = reflect.TypeOf(parser.Type{})
+	typeOfType = reflect.TypeOf(types.Type{})
 )
 
 func (w *dbgWalker) fields(v reflect.Value, fn *dbgFunc, owner *stmtInfo) {

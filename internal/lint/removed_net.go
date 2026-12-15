@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // removedNetShape names the fix for a `net` call shape removed in 0.29.0
@@ -19,7 +20,7 @@ func removedNetShape(t *typer, qc *parser.QualifiedCallExpr, resolve func(string
 	const removed = "was removed in 0.29.0"
 	intArg := func(i int) bool {
 		ty, ok := t.typeOf(qc.Args[i], resolve)
-		return ok && ty.Kind == parser.TypeInt
+		return ok && ty.Kind == types.TypeInt
 	}
 	switch {
 	case qc.Callee == "connect" && n == 2:

@@ -40,8 +40,8 @@ import (
 	"golang.org/x/crypto/blake2s"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`crypto.`) and the `use` name.
@@ -97,13 +97,13 @@ func Install(in runtime.Registry) {
 	// identifiers), so it reads exactly as the standard names it.
 	// One function per operation, the algorithm its first argument (see
 	// cryptolib_ops.go).
-	in.RegisterNamespacedStruct(LibraryName, "Keypair", []parser.StructField{
-		{Name: "public", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "private", Type: parser.PrimitiveType(parser.TypeBytes)},
+	in.RegisterNamespacedStruct(LibraryName, "Keypair", []types.Field{
+		{Name: "public", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "private", Type: types.PrimitiveType(types.TypeBytes)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Encapsulation", []parser.StructField{
-		{Name: "ciphertext", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "sharedSecret", Type: parser.PrimitiveType(parser.TypeBytes)},
+	in.RegisterNamespacedStruct(LibraryName, "Encapsulation", []types.Field{
+		{Name: "ciphertext", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "sharedSecret", Type: types.PrimitiveType(types.TypeBytes)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "encrypt", encryptFn)
 	in.RegisterNamespacedOwned(LibraryName, "decrypt", decryptFn)

@@ -6,6 +6,8 @@ package parser
 import (
 	"fmt"
 	"sync/atomic"
+
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Node is the root interface for all AST nodes. Pos returns the source line/col
@@ -83,207 +85,39 @@ func clamp32(n int) int32 {
 	return int32(n)
 }
 
-// TypeKind tags the static kind of a declared type. Primitive kinds
-// (TypeInt..TypeNull) don't need any payload; compound kinds (TypeList,
-// TypeMap) carry their element / key+value type via the pointers on the
-// surrounding Type struct.
-type TypeKind int
-
-const (
-	TypeInvalid TypeKind = iota
-	TypeInt
-	TypeFloat
-	TypeString
-	TypeBool
-	TypeNull
-	TypeBytes // mutable byte sequence; elements are int in [0, 255]
-	TypeList
-	TypeMap
-	TypeStruct  // user-defined record; carries the struct's name in Type.StructName
-	TypeTask    // `task of T` - a pending or completed spawned computation
-	TypeFunc    // `func` - a first-class function value (an immutable handle to a top-level method)
-	TypeChannel // `channel of T` - a CSP channel carrying values of type T between goroutines
+// The type descriptors live in internal/types (M32.3). These aliases keep the
+// parser's own code and the AST fields spelled as before.
+type (
+	TypeKind = types.TypeKind
+	Type     = types.Type
+	FuncSig  = types.FuncSig
 )
 
-func (k TypeKind) String() string {
-	switch k {
-	case TypeInt:
-		return "int"
-	case TypeFloat:
-		return "float"
-	case TypeString:
-		return "string"
-	case TypeBool:
-		return "bool"
-	case TypeNull:
-		return "null"
-	case TypeBytes:
-		return "bytes"
-	case TypeList:
-		return "list"
-	case TypeMap:
-		return "map"
-	case TypeStruct:
-		return "struct"
-	case TypeTask:
-		return "task"
-	case TypeFunc:
-		return "func"
-	case TypeChannel:
-		return "channel"
-	default:
-		return "<invalid>"
-	}
-}
+const (
+	TypeInvalid = types.TypeInvalid
+	TypeInt     = types.TypeInt
+	TypeFloat   = types.TypeFloat
+	TypeString  = types.TypeString
+	TypeBool    = types.TypeBool
+	TypeNull    = types.TypeNull
+	TypeBytes   = types.TypeBytes
+	TypeList    = types.TypeList
+	TypeMap     = types.TypeMap
+	TypeStruct  = types.TypeStruct
+	TypeTask    = types.TypeTask
+	TypeFunc    = types.TypeFunc
+	TypeChannel = types.TypeChannel
+)
 
-// Type is the declared static type of a variable, constant, or method
-// parameter. For primitives only `Kind` matters; for compound kinds the
-// pointer fields are non-nil and themselves point at full Type values,
-// which is how `list of list of int` and `map of string to list of int`
-// fall out without special casing.
-type Type struct {
-	Kind       TypeKind
-	Element    *Type  // TypeList: element type
-	KeyType    *Type  // TypeMap:  key type
-	ValType    *Type  // TypeMap:  value type
-	StructName string // TypeStruct: name of the struct definition
-	StructNS   string // TypeStruct: display namespace prefix (library name or a
-	//                  module's file stem). Empty for user-defined structs
-	//                  (`def struct Name`); set for library-registered structs
-	//                  (`os.Result`) and stamped module structs.
-	ModPath string // TypeStruct: module identity (the module's canonical path)
-	//                stamped onto a module-struct type by resolveDeclaredStructNS;
-	//                empty for library / user structs. Keeps two same-stem module
-	//                types distinct while StructNS stays the readable stem.
-	// Resolved is an interpreter annotation, not parser output: set once
-	// resolveDeclaredStructNS has stamped a declared type's namespace
-	// (importer alias -> module stem, or library alias -> canonical). It makes
-	// re-resolution an idempotent no-op, so a shared type node reached from
-	// concurrent spawn / method-call goroutines is only read, never re-stamped
-	// (the write-write race that would otherwise be), and distinguishes a
-	// stamped node from a user-written canonical-when-aliased name. Equal()
-	// ignores it.
-	Resolved bool
-	// Sig is a TypeFunc's optional signature, `func(string, int) as bool`
-	// (M30.21): a call through a binding of this type checks the arguments
-	// and the result. nil for a plain `func`. Equal() ignores it: any
-	// function value matches any func type, the check is at the call.
-	Sig *FuncSig
-}
-
-// FuncSig is the signature a `func` type may carry: the parameter types and,
-// when it has `as T`, the result type (nil: not checked).
-type FuncSig struct {
-	Params []Type
-	Result *Type
-}
-
-func (t Type) String() string {
-	switch t.Kind {
-	case TypeList:
-		if t.Element == nil {
-			return "list of <?>"
-		}
-		return "list of " + t.Element.String()
-	case TypeMap:
-		if t.KeyType == nil || t.ValType == nil {
-			return "map of <?> to <?>"
-		}
-		return "map of " + t.KeyType.String() + " to " + t.ValType.String()
-	case TypeStruct:
-		if t.StructName == "" {
-			return "struct"
-		}
-		if t.StructNS != "" {
-			return t.StructNS + "." + t.StructName
-		}
-		return t.StructName
-	case TypeTask:
-		if t.Element == nil {
-			return "task of <?>"
-		}
-		return "task of " + t.Element.String()
-	case TypeChannel:
-		if t.Element == nil {
-			return "channel of <?>"
-		}
-		return "channel of " + t.Element.String()
-	case TypeFunc:
-		if t.Sig == nil {
-			return "func"
-		}
-		s := "func("
-		for k, p := range t.Sig.Params {
-			if k > 0 {
-				s += ", "
-			}
-			s += p.String()
-		}
-		s += ")"
-		if t.Sig.Result != nil {
-			s += " as " + t.Sig.Result.String()
-		}
-		return s
-	}
-	return t.Kind.String()
-}
-
-// Equal reports whether two types are structurally identical (same kind
-// and, for compound kinds, recursively equal element / key / value types).
-// Used by the type-mismatch checks at assignment and call sites.
-func (t Type) Equal(o Type) bool {
-	if t.Kind != o.Kind {
-		return false
-	}
-	switch t.Kind {
-	case TypeList:
-		if (t.Element == nil) != (o.Element == nil) {
-			return false
-		}
-		if t.Element == nil {
-			return true
-		}
-		return t.Element.Equal(*o.Element)
-	case TypeMap:
-		if (t.KeyType == nil) != (o.KeyType == nil) || (t.ValType == nil) != (o.ValType == nil) {
-			return false
-		}
-		if t.KeyType == nil {
-			return true
-		}
-		return t.KeyType.Equal(*o.KeyType) && t.ValType.Equal(*o.ValType)
-	case TypeStruct:
-		return t.StructName == o.StructName && t.StructNS == o.StructNS && t.ModPath == o.ModPath
-	case TypeTask, TypeChannel:
-		if (t.Element == nil) != (o.Element == nil) {
-			return false
-		}
-		if t.Element == nil {
-			return true
-		}
-		return t.Element.Equal(*o.Element)
-	}
-	return true
-}
-
-// Primitive type-value constructors. Compound types are built from these
-// at parse time: `Type{Kind: TypeList, Element: &elem}`,
-// `Type{Kind: TypeMap, KeyType: &k, ValType: &v}`.
-func PrimitiveType(k TypeKind) Type { return Type{Kind: k} }
-func ListType(elem Type) Type       { return Type{Kind: TypeList, Element: &elem} }
-func MapType(k, v Type) Type        { return Type{Kind: TypeMap, KeyType: &k, ValType: &v} }
-func StructType(name string) Type   { return Type{Kind: TypeStruct, StructName: name} }
-func TaskType(elem Type) Type       { return Type{Kind: TypeTask, Element: &elem} }
-func ChannelType(elem Type) Type    { return Type{Kind: TypeChannel, Element: &elem} }
-
-// NamespacedStructType is a struct type registered by a
-// library and reachable behind that library's namespace prefix
-// (`os.Result`). `ns` is the library prefix at the use site; the
-// interpreter resolves aliases (`use os as o;` -> `o.Result`) when
-// looking the type up.
-func NamespacedStructType(ns, name string) Type {
-	return Type{Kind: TypeStruct, StructNS: ns, StructName: name}
-}
+var (
+	PrimitiveType        = types.PrimitiveType
+	ListType             = types.ListType
+	MapType              = types.MapType
+	StructType           = types.StructType
+	TaskType             = types.TaskType
+	ChannelType          = types.ChannelType
+	NamespacedStructType = types.NamespacedStructType
+)
 
 // ---- Top-level program ----
 
@@ -360,6 +194,17 @@ type StructField struct {
 	File string
 	Line int
 	Col  int
+	// Default is the field's declared default, `name as T init EXPR` (M32.12):
+	// what a literal that leaves the field out, `def x as T;` and an omitted
+	// options argument fill it with. nil: the field takes its type's zero value.
+	// The interpreter checks at load that it is a constant.
+	Default Expr
+	// DefaultText is the default's source spelling, for docs and hover ("" when
+	// there is none).
+	DefaultText string
+	// DefaultMemo is the interpreter's memo of the evaluated default, shared by
+	// every copy of the field (nil when there is no default).
+	DefaultMemo *atomic.Value
 }
 
 // StructDef is a top-level `def struct Name { field as type, ... };`
@@ -438,6 +283,25 @@ type MethodDef struct {
 	// of (markLastUseMoves, M30.2). The borrow passes count them as written.
 	moved map[string]bool
 }
+
+// A MethodDef is the tree-walker's function, so it is what a func value holds:
+// these methods are the runtime's Func interface (runtime.Func), which keeps the
+// runtime from depending on the syntax tree.
+
+// FuncName is the function's name.
+func (m *MethodDef) FuncName() string { return m.Name }
+
+// FuncParamCount is the number of parameters.
+func (m *MethodDef) FuncParamCount() int { return len(m.Params) }
+
+// FuncParamType is the declared type of parameter k.
+func (m *MethodDef) FuncParamType(k int) types.Type { return m.Params[k].Type }
+
+// FuncResult is the declared result type, nil when none is declared.
+func (m *MethodDef) FuncResult() *types.Type { return m.ReturnType }
+
+// FuncReturnsOwned reports the ownership analysis's ReturnsOwned.
+func (m *MethodDef) FuncReturnsOwned() bool { return m.ReturnsOwned }
 
 func (*MethodDef) stmtNode() {}
 

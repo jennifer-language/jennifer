@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 	"unsafe"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // ValueCellBytes is the in-memory size of one Value cell. A compound's backing
@@ -176,7 +176,7 @@ type TaskState struct {
 	// binding and read from any goroutine, so it is an atomic pointer: a generic
 	// task shared into two spawns that bind it concurrently would otherwise race
 	// on a plain field.
-	ElemTyp atomic.Pointer[parser.Type]
+	ElemTyp atomic.Pointer[types.Type]
 	// waiters are the task.waitAny / waitAnyTimeout callers to wake when the
 	// task finishes (see waitset.go).
 	waiters waitSet
@@ -253,7 +253,7 @@ type ChannelState struct {
 	// (CAS) at the first typed binding and read from any goroutine, so it is an
 	// atomic pointer: a generic channel (e.g. one held in a list) bound by two
 	// spawns concurrently would otherwise race on a plain field.
-	ElemTyp atomic.Pointer[parser.Type]
+	ElemTyp atomic.Pointer[types.Type]
 	// waiters are the channel.select callers to wake on a send or close, and
 	// pending counts Sends in flight (see waitset.go).
 	waiters waitSet
@@ -385,7 +385,7 @@ type Value struct {
 	sn, sc int
 
 	// ref points at the out-of-line part; tag says what it is: *Identity
-	// (struct / enum), *parser.Type (a list's element type), *mapDesc (a map's
+	// (struct / enum), *types.Type (a list's element type), *mapDesc (a map's
 	// key / value types and its key index), *TaskState, *ChannelState,
 	// *ObjectBox or *funcRef.
 	ref unsafe.Pointer
@@ -685,13 +685,13 @@ func StructValOf(t *Identity, fields []StructField) Value {
 // (no deep copy) - the value-semantics stance holds because a function value
 // aliases nothing mutable. A nil m is the uninitialized zero (`def f as func;`),
 // which errors if called.
-func FuncVal(m *parser.MethodDef) Value {
+func FuncVal(m Func) Value {
 	return FuncValIn(m, nil)
 }
 
 // FuncValIn is FuncVal with the interpreter that defined m (its home context:
 // a func value called from another interpreter dispatches back there).
-func FuncValIn(m *parser.MethodDef, home Host) Value {
+func FuncValIn(m Func, home Host) Value {
 	v := Value{Kind: KindFunc, tag: refFunc << 4}
 	if m != nil || home != nil {
 		v.ref = unsafe.Pointer(&funcRef{fn: m, home: home})
@@ -862,7 +862,7 @@ func objectDisplayer(ns, name string) ObjectDisplayer {
 // ListVal constructs a list value with the given element type and data.
 // The data slice is taken by reference; callers that need value-semantics
 // guarantees (assignment, parameter binding) must call Value.Copy.
-func ListVal(elemT parser.Type, data []Value) Value {
+func ListVal(elemT types.Type, data []Value) Value {
 	t := elemT
 	v := Value{Kind: KindList}
 	v.SetList(data)
@@ -890,7 +890,7 @@ func GenericMapVal(entries []MapEntry) Value {
 // TaskVal wraps an existing TaskState in a Value of kind KindTask. The
 // state pointer is shared - subsequent copies of this Value reference
 // the same underlying task (see TaskState).
-func TaskVal(elemT parser.Type, state *TaskState) Value {
+func TaskVal(elemT types.Type, state *TaskState) Value {
 	t := elemT
 	state.ElemTyp.Store(&t)
 	return TaskHandleVal(state)
@@ -906,11 +906,11 @@ func ChannelVal(state *ChannelState) Value {
 
 // MapVal constructs a map value with the given key + value types and
 // entries. Insertion order is whatever the entries slice expresses.
-func MapVal(keyT, valT parser.Type, entries []MapEntry) Value {
+func MapVal(keyT, valT types.Type, entries []MapEntry) Value {
 	// One allocation holds the descriptor and both types.
 	d := &struct {
 		mapDesc
-		k, v parser.Type
+		k, v types.Type
 	}{k: keyT, v: valT}
 	d.key, d.val = &d.k, &d.v
 	v := Value{Kind: KindMap, tag: refMap << 4, ref: unsafe.Pointer(&d.mapDesc)}
@@ -1034,26 +1034,26 @@ func deepCopyInto(dst, src *Value) {
 	}
 }
 
-// ZeroFor returns the zero value for a declared parser.Type. Used when a
+// ZeroFor returns the zero value for a declared types.Type. Used when a
 // variable is defined without an `init` clause. For lists and maps the
 // zero value is an *empty* container of the declared element / key+value
 // type, not null - that matches the spec's "zero value of the declared
 // type" rule and keeps `len($xs)` immediately well-defined.
-func ZeroFor(t parser.Type) Value {
+func ZeroFor(t types.Type) Value {
 	switch t.Kind {
-	case parser.TypeInt:
+	case types.TypeInt:
 		return IntVal(0)
-	case parser.TypeFloat:
+	case types.TypeFloat:
 		return FloatVal(0)
-	case parser.TypeString:
+	case types.TypeString:
 		return StringVal("")
-	case parser.TypeBool:
+	case types.TypeBool:
 		return BoolVal(false)
-	case parser.TypeNull:
+	case types.TypeNull:
 		return Null()
-	case parser.TypeBytes:
+	case types.TypeBytes:
 		return BytesVal([]byte{})
-	case parser.TypeStruct:
+	case types.TypeStruct:
 		// a zero struct is constructed by the interpreter when it
 		// has access to the StructDef registry. ZeroFor only sees the
 		// type name (Type.StructName), not the field list, so it returns
@@ -1061,14 +1061,14 @@ func ZeroFor(t parser.Type) Value {
 		// struct declarations through a dedicated path that consults the
 		// interpreter's struct table.
 		return StructVal(t.StructName, nil)
-	case parser.TypeList:
-		var et parser.Type
+	case types.TypeList:
+		var et types.Type
 		if t.Element != nil {
 			et = *t.Element
 		}
 		return ListVal(et, []Value{})
-	case parser.TypeMap:
-		var kt, vt parser.Type
+	case types.TypeMap:
+		var kt, vt types.Type
 		if t.KeyType != nil {
 			kt = *t.KeyType
 		}
@@ -1076,7 +1076,7 @@ func ZeroFor(t parser.Type) Value {
 			vt = *t.ValType
 		}
 		return MapVal(kt, vt, []MapEntry{})
-	case parser.TypeFunc:
+	case types.TypeFunc:
 		// The zero function value is a null handle - calling it is a positioned
 		// runtime error until it is assigned a real method.
 		return FuncVal(nil)
@@ -1238,7 +1238,7 @@ func (v Value) DisplayTo(b *strings.Builder, quoted bool) {
 		} else if v.Fn() == nil {
 			b.WriteString("<func null>")
 		} else {
-			b.WriteString("<func " + v.Fn().Name + ">")
+			b.WriteString("<func " + v.Fn().FuncName() + ">")
 		}
 	case KindChannel:
 		// A channel is an opaque handle; label it open / closed rather than
@@ -1257,7 +1257,7 @@ func (v Value) DisplayTo(b *strings.Builder, quoted bool) {
 }
 
 // MatchesDeclared reports whether v's runtime kind matches a declared
-// parser.Type. For lists and maps the inner types are compared too -
+// types.Type. For lists and maps the inner types are compared too -
 // `list of int` does not accept a value built as `list of string`. Empty
 // containers with the right shape pass.
 // ShallowType is the type of v as far as v itself records it: the kind, a
@@ -1265,51 +1265,51 @@ func (v Value) DisplayTo(b *strings.Builder, quoted bool) {
 // collection carries (nil, which matches any, when it carries none). It types a
 // binding that has no declared type of its own: the variable of a for-each over
 // an untyped collection, the catch variable of a value that is not an Error.
-func ShallowType(v Value) parser.Type {
+func ShallowType(v Value) types.Type {
 	switch v.Kind {
 	case KindInt:
-		return parser.PrimitiveType(parser.TypeInt)
+		return types.PrimitiveType(types.TypeInt)
 	case KindFloat:
-		return parser.PrimitiveType(parser.TypeFloat)
+		return types.PrimitiveType(types.TypeFloat)
 	case KindString:
-		return parser.PrimitiveType(parser.TypeString)
+		return types.PrimitiveType(types.TypeString)
 	case KindBool:
-		return parser.PrimitiveType(parser.TypeBool)
+		return types.PrimitiveType(types.TypeBool)
 	case KindNull:
-		return parser.PrimitiveType(parser.TypeNull)
+		return types.PrimitiveType(types.TypeNull)
 	case KindBytes:
-		return parser.PrimitiveType(parser.TypeBytes)
+		return types.PrimitiveType(types.TypeBytes)
 	case KindList:
-		return parser.Type{Kind: parser.TypeList, Element: v.ElemTyp()}
+		return types.Type{Kind: types.TypeList, Element: v.ElemTyp()}
 	case KindMap:
-		return parser.Type{Kind: parser.TypeMap, KeyType: v.KeyTyp(), ValType: v.ValTyp()}
+		return types.Type{Kind: types.TypeMap, KeyType: v.KeyTyp(), ValType: v.ValTyp()}
 	case KindStruct, KindObject, KindEnum:
-		return parser.Type{Kind: parser.TypeStruct, StructName: v.StructName(), StructNS: v.StructNS(), ModPath: v.ModPath()}
+		return types.Type{Kind: types.TypeStruct, StructName: v.StructName(), StructNS: v.StructNS(), ModPath: v.ModPath()}
 	case KindTask:
-		return parser.Type{Kind: parser.TypeTask}
+		return types.Type{Kind: types.TypeTask}
 	case KindChannel:
-		return parser.Type{Kind: parser.TypeChannel}
+		return types.Type{Kind: types.TypeChannel}
 	case KindFunc:
-		return parser.Type{Kind: parser.TypeFunc}
+		return types.Type{Kind: types.TypeFunc}
 	}
-	return parser.Type{}
+	return types.Type{}
 }
 
-func (v Value) MatchesDeclared(t parser.Type) bool {
+func (v Value) MatchesDeclared(t types.Type) bool {
 	switch t.Kind {
-	case parser.TypeInt:
+	case types.TypeInt:
 		return v.Kind == KindInt
-	case parser.TypeFloat:
+	case types.TypeFloat:
 		return v.Kind == KindFloat
-	case parser.TypeString:
+	case types.TypeString:
 		return v.Kind == KindString
-	case parser.TypeBool:
+	case types.TypeBool:
 		return v.Kind == KindBool
-	case parser.TypeNull:
+	case types.TypeNull:
 		return v.Kind == KindNull
-	case parser.TypeBytes:
+	case types.TypeBytes:
 		return v.Kind == KindBytes
-	case parser.TypeStruct:
+	case types.TypeStruct:
 		// struct types match by (namespace, name). This also covers the
 		// opaque KindObject types (json.Value): they register like a
 		// namespaced struct for parsing / declaration and carry the same
@@ -1318,7 +1318,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 		// an enum name after `as`); a KindEnum value carries its enum type in
 		// StructName, so the same (name, ns, modPath) identity check binds it.
 		return (v.Kind == KindStruct || v.Kind == KindObject || v.Kind == KindEnum) && v.StructName() == t.StructName && v.StructNS() == t.StructNS && v.ModPath() == t.ModPath
-	case parser.TypeList:
+	case types.TypeList:
 		if v.Kind != KindList {
 			return false
 		}
@@ -1336,7 +1336,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 			}
 		}
 		return true
-	case parser.TypeMap:
+	case types.TypeMap:
 		if v.Kind != KindMap {
 			return false
 		}
@@ -1357,7 +1357,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 			}
 		}
 		return true
-	case parser.TypeTask:
+	case types.TypeTask:
 		// `task of T` matches a Value of KindTask whose recorded
 		// element type equals T. A task value without a recorded element
 		// type (shouldn't happen post-construction, but defensive) is
@@ -1365,7 +1365,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 		if v.Kind != KindTask {
 			return false
 		}
-		var et *parser.Type
+		var et *types.Type
 		if v.Task() != nil {
 			et = v.Task().ElemTyp.Load()
 		}
@@ -1373,7 +1373,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 			return true
 		}
 		return t.Element.Equal(*et)
-	case parser.TypeChannel:
+	case types.TypeChannel:
 		// `channel of T` matches a KindChannel whose recorded element type equals
 		// T. A channel without a recorded element type (a fresh channel.make result
 		// before its first typed binding) is compatible with any channel type, so
@@ -1381,7 +1381,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 		if v.Kind != KindChannel {
 			return false
 		}
-		var et *parser.Type
+		var et *types.Type
 		if v.Chan() != nil {
 			et = v.Chan().ElemTyp.Load()
 		}
@@ -1389,7 +1389,7 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 			return true
 		}
 		return t.Element.Equal(*et)
-	case parser.TypeFunc:
+	case types.TypeFunc:
 		// Any function value matches the untyped `func` slot. A signature slot
 		// (`func(string) as bool`) also refuses a user function whose declared
 		// parameters or result cannot fit it, so a mismatch fails at the binding,
@@ -1408,29 +1408,29 @@ func (v Value) MatchesDeclared(t parser.Type) bool {
 // parameter accepting every value of the signature's type, and, when both
 // declare one, a result the signature's result accepts. True for a builtin
 // and the null func, whose signature is not known here.
-func FuncFitsSig(v Value, sig *parser.FuncSig) bool {
+func FuncFitsSig(v Value, sig *types.FuncSig) bool {
 	m := v.Fn()
 	if m == nil {
 		return true
 	}
-	if len(m.Params) != len(sig.Params) {
+	if m.FuncParamCount() != len(sig.Params) {
 		return false
 	}
 	for k := range sig.Params {
-		if !typeAccepts(m.Params[k].Type, sig.Params[k]) {
+		if !typeAccepts(m.FuncParamType(k), sig.Params[k]) {
 			return false
 		}
 	}
-	if sig.Result != nil && m.ReturnType != nil {
-		return typeAccepts(*sig.Result, *m.ReturnType)
+	if res := m.FuncResult(); sig.Result != nil && res != nil {
+		return typeAccepts(*sig.Result, *res)
 	}
 	return true
 }
 
 // typeAccepts reports whether every value of type narrow fits type wide: the
 // same type, or a plain `func` slot taking any function type.
-func typeAccepts(wide, narrow parser.Type) bool {
-	if wide.Kind == parser.TypeFunc && narrow.Kind == parser.TypeFunc {
+func typeAccepts(wide, narrow types.Type) bool {
+	if wide.Kind == types.TypeFunc && narrow.Kind == types.TypeFunc {
 		if wide.Sig == nil {
 			return true
 		}
@@ -1735,11 +1735,11 @@ func TypeLabel(v Value) string {
 		// A user function names its declared signature (`func g(int) as
 		// bool`), so a binding that refuses it says why.
 		if m := v.Fn(); m != nil {
-			sig := parser.FuncSig{Params: make([]parser.Type, len(m.Params)), Result: m.ReturnType}
-			for k := range m.Params {
-				sig.Params[k] = m.Params[k].Type
+			sig := types.FuncSig{Params: make([]types.Type, m.FuncParamCount()), Result: m.FuncResult()}
+			for k := range sig.Params {
+				sig.Params[k] = m.FuncParamType(k)
 			}
-			return "func " + m.Name + strings.TrimPrefix(parser.Type{Kind: parser.TypeFunc, Sig: &sig}.String(), "func")
+			return "func " + m.FuncName() + strings.TrimPrefix(types.Type{Kind: types.TypeFunc, Sig: &sig}.String(), "func")
 		}
 	}
 	return v.Kind.String()

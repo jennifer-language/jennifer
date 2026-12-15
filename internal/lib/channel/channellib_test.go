@@ -12,9 +12,9 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/testslow"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // waitParked waits until a goroutine with fn on its stack is parked on a Go
@@ -149,7 +149,7 @@ func TestSendRecvRoundTrip(t *testing.T) {
 func TestSendDeepCopiesValue(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 1)
-	orig := runtime.ListVal(parser.PrimitiveType(parser.TypeInt),
+	orig := runtime.ListVal(types.PrimitiveType(types.TypeInt),
 		[]runtime.Value{runtime.IntVal(1), runtime.IntVal(2)})
 	mustInvoke(t, in, "send", ch, orig)
 	orig.List()[0] = runtime.IntVal(999) // mutate the original after the send
@@ -212,7 +212,7 @@ func TestSelectReturnsReadyValue(t *testing.T) {
 	a := makeChan(t, in, 1)
 	b := makeChan(t, in, 1)
 	mustInvoke(t, in, "send", b, runtime.IntVal(99))
-	chans := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{a, b})
+	chans := runtime.ListVal(types.ChannelType(types.PrimitiveType(types.TypeInt)), []runtime.Value{a, b})
 	got := mustInvoke(t, in, "select", chans)
 	if got.Kind != runtime.KindInt || got.Int() != 99 {
 		t.Errorf("select returned %+v, want int 99 from the ready channel", got)
@@ -227,7 +227,7 @@ func TestSelectSkipsClosedChannel(t *testing.T) {
 	b := makeChan(t, in, 1)
 	mustInvoke(t, in, "send", a, runtime.IntVal(7))
 	mustInvoke(t, in, "close", b) // b is closed and empty
-	chans := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{b, a})
+	chans := runtime.ListVal(types.ChannelType(types.PrimitiveType(types.TypeInt)), []runtime.Value{b, a})
 	got := mustInvoke(t, in, "select", chans)
 	if got.Int() != 7 {
 		t.Errorf("select over [closed b, live a] = %+v, want 7 from a", got)
@@ -240,7 +240,7 @@ func TestSelectAllClosedErrors(t *testing.T) {
 	b := makeChan(t, in, 0)
 	mustInvoke(t, in, "close", a)
 	mustInvoke(t, in, "close", b)
-	chans := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{a, b})
+	chans := runtime.ListVal(types.ChannelType(types.PrimitiveType(types.TypeInt)), []runtime.Value{a, b})
 	wantErr(t, in, "select", "all channels are closed", chans)
 }
 
@@ -249,9 +249,9 @@ func TestSelectArgumentErrors(t *testing.T) {
 	// not a list
 	wantErr(t, in, "select", "list of channel", runtime.IntVal(1))
 	// empty list
-	wantErr(t, in, "select", "empty", runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), nil))
+	wantErr(t, in, "select", "empty", runtime.ListVal(types.ChannelType(types.PrimitiveType(types.TypeInt)), nil))
 	// a non-channel element
-	bad := runtime.ListVal(parser.ChannelType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{runtime.IntVal(1)})
+	bad := runtime.ListVal(types.ChannelType(types.PrimitiveType(types.TypeInt)), []runtime.Value{runtime.IntVal(1)})
 	wantErr(t, in, "select", "must be a channel", bad)
 }
 
@@ -305,7 +305,7 @@ func TestArityErrors(t *testing.T) {
 func TestSendElementTypeCheck(t *testing.T) {
 	in := newLib(t)
 	ch := makeChan(t, in, 1)
-	intT := parser.PrimitiveType(parser.TypeInt)
+	intT := types.PrimitiveType(types.TypeInt)
 	ch.Chan().ElemTyp.Store(&intT)
 	wantErr(t, in, "send", "must be int", ch, runtime.StringVal("nope"))
 	mustInvoke(t, in, "send", ch, runtime.IntVal(1)) // right type is accepted

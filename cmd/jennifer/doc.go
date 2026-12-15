@@ -16,9 +16,9 @@ import (
 	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/libsig"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
 	"jennifer-lang.dev/jennifer/internal/stdlib"
+	"jennifer-lang.dev/jennifer/internal/types"
 	"jennifer-lang.dev/jennifer/internal/version"
 )
 
@@ -62,8 +62,9 @@ type docStruct struct {
 }
 
 type docField struct {
-	Name string `json:"name"`
-	Type string `json:"type"`
+	Name    string `json:"name"`
+	Type    string `json:"type"`
+	Default string `json:"default,omitempty"` // the declared default as source (M32.12)
 }
 
 // docRetired is a deprecated or removed name. Kind is "function" (a builtin
@@ -150,7 +151,7 @@ func buildDocDump() (*docDump, error) {
 	for k, def := range in.NSStructs {
 		s := docStruct{Lib: k.NS, Name: k.Name, Object: in.IsObjectType(k.NS, k.Name), Fields: []docField{}}
 		for _, f := range def.Fields {
-			s.Fields = append(s.Fields, docField{Name: f.Name, Type: docTypeText(f.Type)})
+			s.Fields = append(s.Fields, docField{Name: f.Name, Type: docTypeText(f.Type), Default: f.DefaultText})
 		}
 		d.Structs = append(d.Structs, s)
 	}
@@ -219,7 +220,7 @@ func qualLess(lib1, name1, lib2, name2 string) bool {
 
 // docTypeText renders a declared type in Jennifer's syntax, `any` for an open
 // element.
-func docTypeText(t parser.Type) string {
+func docTypeText(t types.Type) string {
 	return strings.ReplaceAll(t.String(), "<?>", "any")
 }
 

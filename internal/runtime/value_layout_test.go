@@ -7,9 +7,10 @@ import (
 	"fmt"
 	"math"
 	"sync"
+	"sync/atomic"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // The scalar word is shared by int, float and bool; each accessor answers
@@ -132,7 +133,7 @@ func TestIdentityInterningConcurrent(t *testing.T) {
 // A map's types and key index live in one descriptor; replacing either never
 // writes the descriptor a copy still shares.
 func TestMapDescriptorIsNotWrittenInPlace(t *testing.T) {
-	kt, vt := parser.Type{Kind: parser.TypeString}, parser.Type{Kind: parser.TypeInt}
+	kt, vt := types.Type{Kind: types.TypeString}, types.Type{Kind: types.TypeInt}
 	m := MapVal(kt, vt, nil)
 	m.UpsertKey(StringVal("a"), IntVal(1))
 	if !m.MapIndexUsable() || m.LookupKey(StringVal("a")) != 0 {
@@ -143,12 +144,12 @@ func TestMapDescriptorIsNotWrittenInPlace(t *testing.T) {
 	if m.MapIndexUsable() || !shared.MapIndexUsable() {
 		t.Fatalf("dropping the index reached the copy")
 	}
-	if m.KeyTyp() == nil || m.KeyTyp().Kind != parser.TypeString || m.ValTyp().Kind != parser.TypeInt {
+	if m.KeyTyp() == nil || m.KeyTyp().Kind != types.TypeString || m.ValTyp().Kind != types.TypeInt {
 		t.Fatalf("dropping the index lost the types")
 	}
-	other := parser.Type{Kind: parser.TypeFloat}
+	other := types.Type{Kind: types.TypeFloat}
 	m.SetMapTypes(m.KeyTyp(), &other)
-	if shared.ValTyp().Kind != parser.TypeInt {
+	if shared.ValTyp().Kind != types.TypeInt {
 		t.Fatalf("retyping reached the copy")
 	}
 	c := shared.DeepCopy()
@@ -166,7 +167,7 @@ func TestFuncValueHandle(t *testing.T) {
 	if z.Fn() != nil || z.FnHome() != nil || !z.Equal(Null()) {
 		t.Fatalf("zero func value")
 	}
-	m := &parser.MethodDef{Name: "f"}
+	m := &testFunc{name: "f"}
 	var in Host = &stubHost{}
 	f := FuncValIn(m, in)
 	if f.Fn() != m || f.FnHome() != in || !f.Equal(FuncVal(m)) || f.Display() != "<func f>" {
@@ -190,7 +191,7 @@ func BenchmarkInternIdentity(b *testing.B) {
 // node is resolved to different identities from many goroutines at once (the
 // memo is checked against the strings before use); run with -race.
 func TestLiteralIdentityMemo(t *testing.T) {
-	ex := &parser.StructLit{Name: "Point"}
+	var memo atomic.Value // a struct literal node's memo slot
 	want := []*Identity{
 		InternIdentity("", "", "Point", ""),
 		InternIdentity("m", "/x/m.j", "Point", ""),
@@ -205,7 +206,7 @@ func TestLiteralIdentityMemo(t *testing.T) {
 			defer wg.Done()
 			for k := 0; k < 2000; k++ {
 				j := (g + k/100) % 3
-				if got := LiteralIdentity(ex, args[j][0], args[j][1], "Point", ""); got != want[j] {
+				if got := LiteralIdentity(&memo, args[j][0], args[j][1], "Point", ""); got != want[j] {
 					bad <- fmt.Sprintf("goroutine %d: %+v, want %+v", g, *got, *want[j])
 					return
 				}
@@ -222,11 +223,11 @@ func TestLiteralIdentityMemo(t *testing.T) {
 // BenchmarkLiteralIdentity: the identity lookup of one struct literal
 // evaluated by many tasks at once; run with -cpu 1,8.
 func BenchmarkLiteralIdentity(b *testing.B) {
-	ex := &parser.StructLit{Name: "Point"}
-	LiteralIdentity(ex, "m", "/x/m.j", "Point", "")
+	var memo atomic.Value // a struct literal node's memo slot
+	LiteralIdentity(&memo, "m", "/x/m.j", "Point", "")
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			LiteralIdentity(ex, "m", "/x/m.j", "Point", "")
+			LiteralIdentity(&memo, "m", "/x/m.j", "Point", "")
 		}
 	})
 }

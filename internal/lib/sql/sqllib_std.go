@@ -27,8 +27,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lib/devio"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // A driver's connect / ping error can echo back the DSN, which for
@@ -725,7 +725,7 @@ func columnsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	for i, c := range r.cols {
 		out[i] = runtime.StringVal(c)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // column returns the current row's raw value for a column named or indexed by

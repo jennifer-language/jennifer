@@ -13,8 +13,8 @@ import (
 	"math"
 	"sort"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // sampleVarOf is the Bessel-corrected (n-1) sample variance of a slice with
@@ -63,9 +63,9 @@ func twoSidedT(t, df float64) (float64, bool) {
 // registerInferenceStructs registers the result structs the inference functions
 // return. Called from Install.
 func registerInferenceStructs(in runtime.Registry) {
-	fl := parser.PrimitiveType(parser.TypeFloat)
-	in.RegisterNamespacedStruct(LibraryName, "Regression", []parser.StructField{
-		{Name: "n", Type: parser.PrimitiveType(parser.TypeInt)},
+	fl := types.PrimitiveType(types.TypeFloat)
+	in.RegisterNamespacedStruct(LibraryName, "Regression", []types.Field{
+		{Name: "n", Type: types.PrimitiveType(types.TypeInt)},
 		{Name: "slope", Type: fl},
 		{Name: "intercept", Type: fl},
 		{Name: "r", Type: fl},
@@ -73,14 +73,14 @@ func registerInferenceStructs(in runtime.Registry) {
 		{Name: "stdErr", Type: fl},
 		{Name: "pValue", Type: fl},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Interval", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Interval", []types.Field{
 		{Name: "lower", Type: fl},
 		{Name: "upper", Type: fl},
 	})
 	// A general hypothesis-test result: the statistic, its degrees of freedom
 	// (df2 is 0 for a single-df test like the t or chi-square; both are set for
 	// an F test / ANOVA), and the p-value.
-	in.RegisterNamespacedStruct(LibraryName, "Test", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Test", []types.Field{
 		{Name: "statistic", Type: fl},
 		{Name: "df1", Type: fl},
 		{Name: "df2", Type: fl},
@@ -538,5 +538,5 @@ func histogramFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 	for i, c := range counts {
 		out[i] = runtime.IntVal(c)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), out), nil
 }

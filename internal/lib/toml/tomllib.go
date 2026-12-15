@@ -23,8 +23,8 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`toml.decode`, `toml.get`, ...).
@@ -121,11 +121,11 @@ func Install(in runtime.Registry) {
 	// its write surface (internal/lib/doctree).
 	lib.Install(in)
 
-	intField := func(name string) parser.StructField {
-		return parser.StructField{Name: name, Type: parser.PrimitiveType(parser.TypeInt)}
+	intField := func(name string) types.Field {
+		return types.Field{Name: name, Type: types.PrimitiveType(types.TypeInt)}
 	}
 	// A local date-time, date or time (no offset), as toml.asLocal reads it.
-	in.RegisterNamespacedStruct(LibraryName, "Local", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Local", []types.Field{
 		intField("year"), intField("month"), intField("day"),
 		intField("hour"), intField("minute"), intField("second"), intField("nanosecond"),
 	})

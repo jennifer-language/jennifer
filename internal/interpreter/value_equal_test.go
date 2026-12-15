@@ -8,7 +8,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/runtime"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func mkMap(pairs ...[2]runtime.Value) runtime.Value {
@@ -16,7 +16,7 @@ func mkMap(pairs ...[2]runtime.Value) runtime.Value {
 	for i, p := range pairs {
 		entries[i] = runtime.MapEntry{Key: p[0], Value: p[1]}
 	}
-	return runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), entries)
+	return runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeInt), entries)
 }
 
 func kv(k string, v int64) [2]runtime.Value {

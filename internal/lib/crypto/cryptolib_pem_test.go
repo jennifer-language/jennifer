@@ -15,8 +15,8 @@ import (
 	"encoding/pem"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func TestKeyPemRoundTrip(t *testing.T) {
@@ -98,7 +98,7 @@ func TestCSRWithRawKeyAlgorithms(t *testing.T) {
 	for _, algo := range []string{"ed25519", "mldsa65"} {
 		kp := opCall(t, keypairFn, opStr(algo))
 		keyPem := opCall(t, privateKeyPemFn, opStr(algo), opBytes(opField(kp, "private"))).Bytes()
-		der := opCall(t, csrFn, opBytes(keyPem), runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{runtime.StringVal("pq.example.internal")})).Bytes()
+		der := opCall(t, csrFn, opBytes(keyPem), runtime.ListVal(types.PrimitiveType(types.TypeString), []runtime.Value{runtime.StringVal("pq.example.internal")})).Bytes()
 		req, err := x509.ParseCertificateRequest(der)
 		if err != nil {
 			t.Fatalf("%s: %v", algo, err)

@@ -26,8 +26,8 @@
 package sqllib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -36,8 +36,8 @@ const LibraryName = "sql"
 // Value keeps builtin signatures short.
 type Value = runtime.Value
 
-func idField() []parser.StructField {
-	return []parser.StructField{{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)}}
+func idField() []types.Field {
+	return []types.Field{{Name: "id", Type: types.PrimitiveType(types.TypeInt)}}
 }
 
 // Install registers the sql surface. The engine-driving verbs are provided by
@@ -49,26 +49,26 @@ func Install(in runtime.Registry) {
 	in.RegisterNamespacedStruct(LibraryName, "Tx", idField())
 	in.RegisterNamespacedStruct(LibraryName, "Statement", idField())
 	// A result is a plain value struct (no live handle): read its fields.
-	in.RegisterNamespacedStruct(LibraryName, "Result", []parser.StructField{
-		{Name: "affected", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "lastId", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Result", []types.Field{
+		{Name: "affected", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "lastId", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	// sql.openWith's options: allowInsecure accepts a DSN that weakens TLS;
 	// queryTimeoutMs is the connection's client query deadline (0 = the
 	// default, 30 s; the largest int = none).
-	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
-		{Name: "allowInsecure", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "queryTimeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
+		{Name: "allowInsecure", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "queryTimeoutMs", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// A server error, or bad data read from a column: kind "sql". code is the
 	// MySQL error number (0 on Postgres and for bad data), sqlState the
 	// five-character SQLSTATE ("" if none).
-	in.RegisterNamespacedStruct(LibraryName, "SqlError", []parser.StructField{
-		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "message", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "code", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "sqlState", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "SqlError", []types.Field{
+		{Name: "kind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "message", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "code", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "sqlState", Type: types.PrimitiveType(types.TypeString)},
 	})
 
 	// Connection lifecycle.

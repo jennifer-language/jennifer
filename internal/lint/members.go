@@ -10,6 +10,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/libsig"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // checkUnknownMember (L114) flags a `ns.name` whose namespace is declared but
@@ -113,12 +114,12 @@ func checkUnknownMember(c *checkCtx) {
 		}
 	}
 
-	var declType func(ty parser.Type, file string, line, col int)
-	declType = func(ty parser.Type, file string, line, col int) {
-		if ty.Kind == parser.TypeStruct && ty.StructNS != "" {
+	var declType func(ty types.Type, file string, line, col int)
+	declType = func(ty types.Type, file string, line, col int) {
+		if ty.Kind == types.TypeStruct && ty.StructNS != "" {
 			typeName(nil, file, line, col, ty.StructNS, ty.StructName)
 		}
-		for _, sub := range []*parser.Type{ty.Element, ty.KeyType, ty.ValType} {
+		for _, sub := range []*types.Type{ty.Element, ty.KeyType, ty.ValType} {
 			if sub != nil {
 				declType(*sub, file, line, col)
 			}

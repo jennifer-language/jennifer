@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func numbersCall(fn func([]runtime.Value) (runtime.Value, error), args ...runtime.Value) (runtime.Value, error) {
@@ -34,7 +34,7 @@ func asStringsFn(args []runtime.Value) (runtime.Value, error) {
 func TestAsStringsReadsList(t *testing.T) {
 	d := doc(t, `{"tags": ["a", "é", ""], "e": []}`)
 	got, err := numbersCall(asStringsFn, d, ptr("/tags"))
-	if err != nil || len(got.List()) != 3 || got.List()[1].Str() != "é" || got.ElemTyp().Kind != parser.TypeString {
+	if err != nil || len(got.List()) != 3 || got.List()[1].Str() != "é" || got.ElemTyp().Kind != types.TypeString {
 		t.Fatalf("asStrings = %v, %v", got, err)
 	}
 	if e, err := numbersCall(asStringsFn, d, ptr("/e")); err != nil || len(e.List()) != 0 {
@@ -53,7 +53,7 @@ func TestAsFloatsReadsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Kind != runtime.KindList || got.ElemTyp().Kind != parser.TypeFloat {
+	if got.Kind != runtime.KindList || got.ElemTyp().Kind != types.TypeFloat {
 		t.Fatalf("asFloats returned %s, want a list of float", got.Kind)
 	}
 	want := []float64{1, -2.5, 300, 0}
@@ -66,7 +66,7 @@ func TestAsFloatsReadsList(t *testing.T) {
 		}
 	}
 	// an empty list, and the node itself with no pointer
-	if e, err := numbersCall(asFloatsFn, d, ptr("/e")); err != nil || len(e.List()) != 0 || e.ElemTyp().Kind != parser.TypeFloat {
+	if e, err := numbersCall(asFloatsFn, d, ptr("/e")); err != nil || len(e.List()) != 0 || e.ElemTyp().Kind != types.TypeFloat {
 		t.Errorf("empty asFloats = %v, %v", e, err)
 	}
 	if e, err := numbersCall(asFloatsFn, doc(t, `[7]`)); err != nil || len(e.List()) != 1 || e.List()[0].Float() != 7 {
@@ -80,7 +80,7 @@ func TestAsIntsReadsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.Kind != runtime.KindList || got.ElemTyp().Kind != parser.TypeInt {
+	if got.Kind != runtime.KindList || got.ElemTyp().Kind != types.TypeInt {
 		t.Fatalf("asInts returned %s, want a list of int", got.Kind)
 	}
 	want := []int64{0, 1, -9223372036854775808, 42}
@@ -89,7 +89,7 @@ func TestAsIntsReadsList(t *testing.T) {
 			t.Errorf("[%d] = %v, want int %d", i, got.List()[i], w)
 		}
 	}
-	if e, err := numbersCall(asIntsFn, d, ptr("/e")); err != nil || len(e.List()) != 0 || e.ElemTyp().Kind != parser.TypeInt {
+	if e, err := numbersCall(asIntsFn, d, ptr("/e")); err != nil || len(e.List()) != 0 || e.ElemTyp().Kind != types.TypeInt {
 		t.Errorf("empty asInts = %v, %v", e, err)
 	}
 }

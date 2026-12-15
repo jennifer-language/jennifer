@@ -8,14 +8,14 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // nestValue wraps leaf in depth containers, cycling list / map / struct.
 func nestValue(depth int, leaf runtime.Value) runtime.Value {
 	v := leaf
-	str := parser.PrimitiveType(parser.TypeString)
+	str := types.PrimitiveType(types.TypeString)
 	for i := 0; i < depth; i++ {
 		switch i % 3 {
 		case 0:

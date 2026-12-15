@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 const (
@@ -33,7 +33,7 @@ func nsMap(kv ...string) runtime.Value {
 	for i := 0; i < len(kv); i += 2 {
 		entries = append(entries, runtime.MapEntry{Key: sval(kv[i]), Value: sval(kv[i+1])})
 	}
-	str := parser.PrimitiveType(parser.TypeString)
+	str := types.PrimitiveType(types.TypeString)
 	return runtime.MapVal(str, str, entries)
 }
 

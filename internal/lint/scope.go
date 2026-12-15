@@ -3,7 +3,10 @@
 
 package lint
 
-import "jennifer-lang.dev/jennifer/internal/parser"
+import (
+	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
+)
 
 // scope.go carries a scope-aware traversal mirroring the resolver's frame
 // model (internal/parser/resolver.go): a frame per method-params, block,
@@ -16,7 +19,7 @@ import "jennifer-lang.dev/jennifer/internal/parser"
 // not a param / for-each iterator / catch var / spawn-local / global).
 type binding struct {
 	name       string
-	typ        parser.Type
+	typ        types.Type
 	def        parser.Node // node to anchor a diagnostic at
 	used       bool
 	reportable bool
@@ -65,7 +68,7 @@ type scoped struct {
 	onExpr func(e parser.Expr, resolve func(string) *binding)
 	// iterType, when set, gives a for-each iterator the element type of its
 	// collection, so a typed check can see through the loop variable.
-	iterType func(coll parser.Expr, resolve func(string) *binding) parser.Type
+	iterType func(coll parser.Expr, resolve func(string) *binding) types.Type
 }
 
 func (s *scoped) push(isGlobal bool) *sframe {
@@ -310,7 +313,7 @@ func (s *scoped) doStmt(st parser.Stmt) {
 			owner = n.CatchBody
 		}
 		s.pushFor(false, owner)
-		s.declare(&binding{name: n.CatchName, typ: parser.Type{}, caught: true, decl: n})
+		s.declare(&binding{name: n.CatchName, typ: types.Type{}, caught: true, decl: n})
 		if n.CatchBody != nil {
 			s.stmts(n.CatchBody.Stmts)
 		}

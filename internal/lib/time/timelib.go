@@ -23,8 +23,8 @@ import (
 	stdtime "time"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // durationFromUnits scales a signed count of a time unit into nanoseconds,
@@ -54,16 +54,16 @@ var sleepFunc = stdtime.Sleep
 // Install registers the `time` library: two structs and the
 // function set (constructors, accessors, arithmetic, comparison).
 func Install(in runtime.Registry) {
-	intT := parser.PrimitiveType(parser.TypeInt)
-	strT := parser.PrimitiveType(parser.TypeString)
-	in.RegisterNamespacedStruct(LibraryName, "Time", []parser.StructField{
+	intT := types.PrimitiveType(types.TypeInt)
+	strT := types.PrimitiveType(types.TypeString)
+	in.RegisterNamespacedStruct(LibraryName, "Time", []types.Field{
 		{Name: "nanos", Type: intT},
 		{Name: "offset", Type: intT},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Duration", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Duration", []types.Field{
 		{Name: "nanos", Type: intT},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Zone", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Zone", []types.Field{
 		{Name: "offset", Type: intT},
 		{Name: "name", Type: strT},
 	})

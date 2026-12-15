@@ -12,8 +12,8 @@ import (
 	"testing"
 	stdtime "time"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // testLib is a library with every optional feature on.
@@ -180,7 +180,7 @@ func TestToNode(t *testing.T) {
 	if n, _ := testLib.ToNode(b, true); n.Kind() != KindBytes || n.Str() != "hi" {
 		t.Errorf("bytes keepBytes -> %s %q", n.TypeName(), n.Str())
 	}
-	m := runtime.MapVal(parser.PrimitiveType(parser.TypeInt), parser.PrimitiveType(parser.TypeInt),
+	m := runtime.MapVal(types.PrimitiveType(types.TypeInt), types.PrimitiveType(types.TypeInt),
 		[]runtime.MapEntry{{Key: runtime.IntVal(1), Value: runtime.IntVal(2)}})
 	if _, err := testLib.ToNode(m, false); err == nil || !strings.Contains(err.Error(), "key must be string") {
 		t.Errorf("int-keyed map: %v", err)
@@ -407,7 +407,7 @@ func TestSharedWritesBoundExpandedSize(t *testing.T) {
 		t.Errorf("refused only after %d doublings", rounds)
 	}
 	// list([v, v]) of the largest accepted value is refused the same way.
-	pair := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{v, v})
+	pair := runtime.ListVal(types.PrimitiveType(types.TypeString), []runtime.Value{v, v})
 	if _, err := listB(ctx, []runtime.Value{pair}); err == nil || !strings.Contains(err.Error(), "expands to more than") {
 		t.Errorf("list([v, v]): err = %v", err)
 	}

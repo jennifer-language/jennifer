@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // A float encodes the way JavaScript and Go's encoding/json print it: plain
@@ -152,7 +152,7 @@ func TestWritesAcceptEnums(t *testing.T) {
 	if got := jstr(t, v); got != `{"s":{"Circle":{"r":2.5}},"e":"Empty"}` {
 		t.Errorf("set enums = %s", got)
 	}
-	list := runtime.ListVal(parser.Type{}, []runtime.Value{payload, bare})
+	list := runtime.ListVal(types.Type{}, []runtime.Value{payload, bare})
 	if got, want := jstr(t, call(t, listFn, list)), enc(t, list); got != want {
 		t.Errorf("json.list(enums) = %s, json.encode = %s", got, want)
 	}

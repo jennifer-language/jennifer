@@ -11,6 +11,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/lint"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // lintSrc lints src with the given checks enabled and returns the findings. It
@@ -589,11 +590,11 @@ func TestUnusedImport(t *testing.T) {
 }
 
 func TestKnownIDs(t *testing.T) {
-	if n := len(lint.KnownIDs()); n != 33 {
-		t.Fatalf("expected 33 known IDs (4 source + 29 checks), got %d", n)
+	if n := len(lint.KnownIDs()); n != 34 {
+		t.Fatalf("expected 34 known IDs (4 source + 30 checks), got %d", n)
 	}
-	if len(lint.Catalog()) != 33 {
-		t.Fatalf("catalog should list all 33 IDs")
+	if len(lint.Catalog()) != 34 {
+		t.Fatalf("catalog should list all 34 IDs")
 	}
 }
 
@@ -1311,7 +1312,7 @@ func hidden() { return 3; }`)
 	}
 	cfg := lint.DefaultConfig()
 	cfg.Modules = map[string]*parser.Program{"m": mod}
-	cfg.LibConsts = map[string]parser.Type{"math.PI": {Kind: parser.TypeFloat}}
+	cfg.LibConsts = map[string]types.Type{"math.PI": {Kind: types.TypeFloat}}
 	cfg.LibStructs = map[string]*parser.StructDef{"time.Time": {Name: "Time"}}
 	src := `use strings as s;
 use math;
@@ -1554,5 +1555,28 @@ func TestReturnTypes(t *testing.T) {
 				t.Fatalf("%s count = %d, want %d: %v", c.id, got, c.want, diags)
 			}
 		})
+	}
+}
+
+// L113 leaves out a field that has a default (M32.12) and names the one that
+// has none; L206 flags a default equal to the type's zero value.
+func TestFieldDefaultsInLint(t *testing.T) {
+	src := "def struct A { x as int, y as int init 2, q as bool init false, s as string init \"\", " +
+		"n as list of int init [], k as int init 7 };\n" +
+		"def a as A init A{y: 3};\n" +
+		"def b as A init A{x: 1};\n"
+	diags := lintSrc(t, src, only("L113"), lint.DefaultConfig())
+	if countID(diags, "L113") != 1 || diags[0].Line != 2 ||
+		!strings.Contains(diags[0].Message, "missing field `x` (it has no default)") {
+		t.Fatalf("L113: want one finding for x on line 2, got %v", diags)
+	}
+	red := lintSrc(t, src, only("L206"), lint.DefaultConfig())
+	if countID(red, "L206") != 3 {
+		t.Fatalf("L206: want q, s and n, got %v", red)
+	}
+	for _, d := range red {
+		if strings.Contains(d.Message, "`y`") || strings.Contains(d.Message, "`k`") {
+			t.Errorf("L206 flagged a non-zero default: %v", d)
+		}
 	}
 }

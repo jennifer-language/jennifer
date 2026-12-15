@@ -12,8 +12,8 @@ import (
 	"time"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Polling filesystem watch. Deliberately mtime-polling (pure stdlib,
@@ -74,8 +74,8 @@ var (
 func installWatch(in runtime.Registry) {
 	// Options of watchWith: intervalMs 0 is the default (300 ms); otherwise
 	// at least 20.
-	in.RegisterNamespacedStruct(LibraryName, "WatchOptions", []parser.StructField{
-		{Name: "intervalMs", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "WatchOptions", []types.Field{
+		{Name: "intervalMs", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	in.RegisterNamespaced(LibraryName, "watch", watchFn)
 	in.RegisterNamespaced(LibraryName, "watchWith", watchWithFn)

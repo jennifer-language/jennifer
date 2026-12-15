@@ -21,8 +21,8 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`msgpack.`) and the `use` name.
@@ -75,10 +75,10 @@ func Install(in runtime.Registry) {
 	// Malformed MessagePack, kind "msgpack" (a reached cap is a plain
 	// Error{kind: "limit"}); offset is the byte offset of the failing object,
 	// -1 where no input offset applies (an accessor reading a decoded value).
-	in.RegisterNamespacedStruct(LibraryName, "MsgpackError", []parser.StructField{
-		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "message", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "offset", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "MsgpackError", []types.Field{
+		{Name: "kind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "message", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "offset", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields())
 	in.RegisterNamespaced(LibraryName, "decode", decodeFn)

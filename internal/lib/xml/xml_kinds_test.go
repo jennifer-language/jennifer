@@ -10,8 +10,8 @@ import (
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/interpreter"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // M29.21: malformed input is kind "xml", a cap stays "limit", and misuse
@@ -31,7 +31,7 @@ func TestErrorKinds(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	strT := parser.PrimitiveType(parser.TypeString)
+	strT := types.PrimitiveType(types.TypeString)
 	badNS := runtime.MapVal(strT, strT, []runtime.MapEntry{{Key: str("xmlns"), Value: str("urn:x")}})
 	deep := strings.Repeat("<a>", limits.MaxNestingDepth+2)
 	cases := []struct {

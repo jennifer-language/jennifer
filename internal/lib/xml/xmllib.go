@@ -16,8 +16,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Install registers the xml surface.
@@ -34,9 +34,9 @@ func Install(in runtime.Registry) {
 	})
 	// Caps for decodeWith, each at most xml.decode's and 0 for that default,
 	// and the namespace bindings in scope at the root.
-	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields(parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", doctree.DecodeOptionFields(types.Field{
 		Name: "namespaces",
-		Type: parser.MapType(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeString)),
+		Type: types.MapType(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeString)),
 	}))
 	in.RegisterNamespaced(LibraryName, "decodeWith", func(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) {
 		return decodeWithFn(args)

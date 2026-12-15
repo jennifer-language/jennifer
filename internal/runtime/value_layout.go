@@ -6,9 +6,10 @@ package runtime
 import (
 	"math"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // The packed layout of Value and its accessors. Value holds Kind and two small
@@ -17,7 +18,7 @@ import (
 // every evaluation step lives behind the pointer:
 //
 //	struct / enum   *Identity      interned (ns, modPath, name, variant)
-//	list            *parser.Type   the element type (nil = generic)
+//	list            *types.Type   the element type (nil = generic)
 //	map             *mapDesc       key / value types and the key index
 //	task            *TaskState     shared handle
 //	channel         *ChannelState  shared handle
@@ -244,16 +245,17 @@ func InternIdentity(ns, modPath, name, variant string) *Identity {
 // one memoised on the node when it was interned for the same strings (a node
 // is resolved the same way on every evaluation, so after the first this is a
 // load and four string compares that hit on pointer equality), else
-// InternIdentity, memoised for the next evaluation. Tasks may evaluate one
-// node at once; the memo is an atomic value holding an immutable *Identity.
-func LiteralIdentity(ex *parser.StructLit, ns, modPath, name, variant string) *Identity {
-	if t, _ := ex.Ident.Load().(*Identity); t != nil &&
+// InternIdentity, memoised for the next evaluation. memo is the literal node's
+// slot (the runtime does not see the node itself). Tasks may evaluate one node
+// at once; the memo is an atomic value holding an immutable *Identity.
+func LiteralIdentity(memo *atomic.Value, ns, modPath, name, variant string) *Identity {
+	if t, _ := memo.Load().(*Identity); t != nil &&
 		t.name == name && t.variant == variant && t.ns == ns && t.modPath == modPath {
 		return t
 	}
 	t := InternIdentity(ns, modPath, name, variant)
 	if t != nil {
-		ex.Ident.Store(t)
+		memo.Store(t)
 	}
 	return t
 }
@@ -308,15 +310,15 @@ func sameType(a, b Value) bool { return a.Identity() == b.Identity() }
 
 // ElemTyp returns a list's recorded element type, nil for a generic list (a
 // fresh literal or a decoder result) and for any other value.
-func (v Value) ElemTyp() *parser.Type {
+func (v Value) ElemTyp() *types.Type {
 	if v.refTag() != refElem {
 		return nil
 	}
-	return (*parser.Type)(v.ref)
+	return (*types.Type)(v.ref)
 }
 
 // SetElemTyp records a list's element type. The type is shared, never written.
-func (v *Value) SetElemTyp(t *parser.Type) {
+func (v *Value) SetElemTyp(t *types.Type) {
 	v.ref = unsafe.Pointer(t)
 	v.setRefTag(refElem)
 }
@@ -338,7 +340,7 @@ func (v *Value) SetElemTyp(t *parser.Type) {
 // new mapDesc), only the index's entries are added to, which the length check
 // covers.
 type mapDesc struct {
-	key, val *parser.Type
+	key, val *types.Type
 	idx      *MapIndex
 }
 
@@ -350,7 +352,7 @@ func (v Value) mapDesc() *mapDesc {
 }
 
 // KeyTyp returns a map's recorded key type (nil for a generic map).
-func (v Value) KeyTyp() *parser.Type {
+func (v Value) KeyTyp() *types.Type {
 	if d := v.mapDesc(); d != nil {
 		return d.key
 	}
@@ -358,7 +360,7 @@ func (v Value) KeyTyp() *parser.Type {
 }
 
 // ValTyp returns a map's recorded value type (nil for a generic map).
-func (v Value) ValTyp() *parser.Type {
+func (v Value) ValTyp() *types.Type {
 	if d := v.mapDesc(); d != nil {
 		return d.val
 	}
@@ -366,7 +368,7 @@ func (v Value) ValTyp() *parser.Type {
 }
 
 // SetMapTypes records a map's key and value types, keeping its key index.
-func (v *Value) SetMapTypes(key, val *parser.Type) {
+func (v *Value) SetMapTypes(key, val *types.Type) {
 	d := v.mapDesc()
 	if d != nil && d.key == key && d.val == val {
 		return
@@ -435,12 +437,27 @@ func (v Value) Obj() *ObjectBox {
 	return (*ObjectBox)(v.ref)
 }
 
+// Func is a user function as the runtime sees it: enough to name it, check it
+// against a signature and know whether its result is owned, without the syntax
+// tree that defines it. The engine's own function type implements it (the
+// tree-walker's *parser.MethodDef); the runtime never looks further.
+type Func interface {
+	FuncName() string
+	FuncParamCount() int
+	FuncParamType(k int) types.Type
+	// FuncResult is the declared result type, nil when none is declared.
+	FuncResult() *types.Type
+	// FuncReturnsOwned reports that every value the function returns is one
+	// nothing else references, so a caller may keep it without a copy.
+	FuncReturnsOwned() bool
+}
+
 // funcRef is the out-of-line part of a func value: the referenced top-level
-// method and the interpreter that defined it (its home context; a func value
+// function and the interpreter that defined it (its home context; a func value
 // called from another interpreter dispatches back there so the body resolves
 // its own namespace imports, nil = the caller's). Immutable, shared on copy.
 type funcRef struct {
-	fn   *parser.MethodDef
+	fn   Func
 	home Host
 	// bi is a library builtin held as a value (`math.sin`, M30.20), named by
 	// its namespace-qualified name; fn and home are nil then.
@@ -449,12 +466,12 @@ type funcRef struct {
 	// sig is the signature of the binding the value was last stored in
 	// (M30.21), checked on each call through it; nil after a plain `func`
 	// binding, which clears it. Equality ignores it.
-	sig *parser.FuncSig
+	sig *types.FuncSig
 }
 
 // WithSig returns v carrying signature sig (a fresh handle: the one v holds
 // may be shared by other values).
-func (v Value) WithSig(sig *parser.FuncSig) Value {
+func (v Value) WithSig(sig *types.FuncSig) Value {
 	if v.Kind != KindFunc || v.refTag() != refFunc || v.ref == nil {
 		return v
 	}
@@ -469,7 +486,7 @@ func (v Value) WithSig(sig *parser.FuncSig) Value {
 }
 
 // FuncSig returns the signature a func value carries, nil when none.
-func (v Value) FuncSig() *parser.FuncSig {
+func (v Value) FuncSig() *types.FuncSig {
 	if v.Kind != KindFunc || v.refTag() != refFunc || v.ref == nil {
 		return nil
 	}
@@ -506,9 +523,9 @@ func (v Value) IsNullFunc() bool {
 	return r.fn == nil && r.bi == nil
 }
 
-// Fn returns the method a func value references (nil for the uninitialized
-// zero and for any other value).
-func (v Value) Fn() *parser.MethodDef {
+// Fn returns the function a func value references (nil for the uninitialized
+// zero, a builtin and any other value).
+func (v Value) Fn() Func {
 	if v.refTag() != refFunc || v.ref == nil {
 		return nil
 	}

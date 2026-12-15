@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // jstr encodes a json.Value result to compact JSON for comparison.
@@ -34,11 +34,11 @@ func TestConstructors(t *testing.T) {
 // build a document from Jennifer values (json.Value handles included).
 func TestConstructorsFromValues(t *testing.T) {
 	e := doc(t, `{"a":1}`)
-	xs := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{e, runtime.IntVal(2), e})
+	xs := runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{e, runtime.IntVal(2), e})
 	if got := jstr(t, call(t, listFn, xs)); got != `[{"a":1},2,{"a":1}]` {
 		t.Errorf("json.list(xs) = %q", got)
 	}
-	m := runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt), []runtime.MapEntry{
+	m := runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeInt), []runtime.MapEntry{
 		{Key: runtime.StringVal("z"), Value: runtime.IntVal(1)},
 		{Key: runtime.StringVal("a"), Value: e},
 	})
@@ -76,7 +76,7 @@ func TestScalarConstructor(t *testing.T) {
 			t.Errorf("json.scalar(%v) = %q, want %q", c.v, got, c.want)
 		}
 	}
-	xs := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{runtime.IntVal(1)})
+	xs := runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{runtime.IntVal(1)})
 	for _, bad := range [][]runtime.Value{{xs}, {doc(t, `{"a":1}`)}, {}, {runtime.IntVal(1), runtime.IntVal(2)}} {
 		if _, err := scalarFn(runtime.BuiltinCtx{}, bad); err == nil {
 			t.Errorf("json.scalar(%v) accepted", bad)
@@ -153,7 +153,7 @@ func TestToNodeNormalizes(t *testing.T) {
 		t.Errorf("struct store = %q", got)
 	}
 	// a list literal stores as an array
-	xs := runtime.ListVal(parser.PrimitiveType(parser.TypeInt),
+	xs := runtime.ListVal(types.PrimitiveType(types.TypeInt),
 		[]runtime.Value{runtime.IntVal(1), runtime.IntVal(2)})
 	if got := jstr(t, call(t, setFn, d, ptr("/xs"), xs)); got != `{"xs":[1,2]}` {
 		t.Errorf("list store = %q", got)

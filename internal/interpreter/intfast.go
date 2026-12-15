@@ -6,6 +6,7 @@ package interpreter
 import (
 	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Integer fast path. A Value is a large struct, and the general evaluator moves
@@ -237,12 +238,12 @@ func fastAssign(st *parser.AssignStmt, env *Environment) bool {
 	}
 	v := &b.Value
 	switch {
-	case b.DeclType.Kind == parser.TypeInt && v.Kind == runtime.KindInt:
+	case b.DeclType.Kind == types.TypeInt && v.Kind == runtime.KindInt:
 		if n, ok := intOperand(st.Value, env); ok {
 			v.SetInt(n)
 			return true
 		}
-	case b.DeclType.Kind == parser.TypeBool && v.Kind == runtime.KindBool:
+	case b.DeclType.Kind == types.TypeBool && v.Kind == runtime.KindBool:
 		if r, ok := fastCondition(st.Value, env); ok {
 			v.SetBool(r)
 			return true

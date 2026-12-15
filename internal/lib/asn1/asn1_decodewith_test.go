@@ -9,8 +9,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func asn1Opts(depth, nodes int64) runtime.Value {
@@ -25,8 +25,8 @@ func asn1Opts(depth, nodes int64) runtime.Value {
 func TestDecodeWithCaps(t *testing.T) {
 	// SEQUENCE { SEQUENCE { INTEGER 1 }, INTEGER 2 }: 4 elements, 2 levels
 	// below the top.
-	inner := mustBuild(t, sequenceFn, runtime.ListVal(parser.Type{}, []runtime.Value{mustBuild(t, integerFn, runtime.IntVal(1))}))
-	outer := mustBuild(t, sequenceFn, runtime.ListVal(parser.Type{}, []runtime.Value{inner, mustBuild(t, integerFn, runtime.IntVal(2))}))
+	inner := mustBuild(t, sequenceFn, runtime.ListVal(types.Type{}, []runtime.Value{mustBuild(t, integerFn, runtime.IntVal(1))}))
+	outer := mustBuild(t, sequenceFn, runtime.ListVal(types.Type{}, []runtime.Value{inner, mustBuild(t, integerFn, runtime.IntVal(2))}))
 	data := runtime.BytesVal(der(t, outer))
 	plain := decode(t, data.Bytes())
 	for _, o := range []runtime.Value{asn1Opts(0, 0), asn1Opts(2, 4)} {

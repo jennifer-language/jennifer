@@ -29,8 +29,8 @@ package httpdlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -43,30 +43,30 @@ type Value = runtime.Value
 // implementations come from the build-tag-selected file (httpdlib_std.go or
 // httpdlib_tinygo.go); this file registers them and the shared struct types.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Server", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Server", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Request", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Request", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// Options carries the per-server limits, TLS certificate and switches for
 	// httpd.listenWith. A 0 field selects that limit's built-in default.
-	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
-		{Name: "maxBodyBytes", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "maxInFlight", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "respondTimeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "bodyTimeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "writeTimeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "maxHeaderBytes", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "dirListing", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "followSymlinks", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "certPem", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "keyPem", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "etag", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
+		{Name: "maxBodyBytes", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxInFlight", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "respondTimeoutMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "bodyTimeoutMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "writeTimeoutMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxHeaderBytes", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "dirListing", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "followSymlinks", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "certPem", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "keyPem", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "etag", Type: types.PrimitiveType(types.TypeBool)},
 		// TLS only: "" / "1.2" / "1.3", and "" / "default" / "hybrid" /
 		// "classical" (internal/tlsconf).
-		{Name: "minVersion", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "keyExchange", Type: parser.PrimitiveType(parser.TypeString)},
+		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString)},
 	})
 
 	// Lifecycle.

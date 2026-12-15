@@ -51,13 +51,13 @@ import (
 	"strings"
 	"sync"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Param is one parameter of a signature. Alts lists the accepted types; nil
 // means any value. Optional and Variadic follow the `?` / `...` suffixes.
 type Param struct {
-	Alts     []parser.Type
+	Alts     []types.Type
 	Optional bool
 	Variadic bool
 }
@@ -66,7 +66,7 @@ type Param struct {
 // types; nil means the return type is not statically known.
 type Sig struct {
 	Params []Param
-	Ret    []parser.Type
+	Ret    []types.Type
 	// Owned is the line's `owned` marker.
 	Owned bool
 	// Summary is the line's text after ` -- `; empty when the line has none.
@@ -351,8 +351,8 @@ func parseLine(lib, line string) (string, Sig, error) {
 
 // parseAlts parses `T` or `T1|T2|...`; a top-level `any` anywhere in the
 // union makes the whole set nil (any value).
-func parseAlts(lib, s string) ([]parser.Type, error) {
-	var out []parser.Type
+func parseAlts(lib, s string) ([]types.Type, error) {
+	var out []types.Type
 	anyVal := false
 	for _, alt := range strings.Split(s, "|") {
 		words := strings.Fields(alt)
@@ -380,18 +380,18 @@ func parseAlts(lib, s string) ([]parser.Type, error) {
 
 // parseType parses one type from words and returns the rest. A nil type is
 // `any` (only meaningful as a collection element).
-func parseType(lib string, words []string) (*parser.Type, []string, error) {
+func parseType(lib string, words []string) (*types.Type, []string, error) {
 	if len(words) == 0 {
 		return nil, nil, fmt.Errorf("missing type")
 	}
 	w, rest := words[0], words[1:]
-	prim := map[string]parser.TypeKind{
-		"int": parser.TypeInt, "float": parser.TypeFloat, "string": parser.TypeString,
-		"bool": parser.TypeBool, "null": parser.TypeNull, "bytes": parser.TypeBytes,
-		"func": parser.TypeFunc,
+	prim := map[string]types.TypeKind{
+		"int": types.TypeInt, "float": types.TypeFloat, "string": types.TypeString,
+		"bool": types.TypeBool, "null": types.TypeNull, "bytes": types.TypeBytes,
+		"func": types.TypeFunc,
 	}
 	if k, ok := prim[w]; ok {
-		return &parser.Type{Kind: k}, rest, nil
+		return &types.Type{Kind: k}, rest, nil
 	}
 	switch w {
 	case "any":
@@ -404,8 +404,8 @@ func parseType(lib string, words []string) (*parser.Type, []string, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		kind := map[string]parser.TypeKind{"list": parser.TypeList, "task": parser.TypeTask, "channel": parser.TypeChannel}[w]
-		return &parser.Type{Kind: kind, Element: el}, rest2, nil
+		kind := map[string]types.TypeKind{"list": types.TypeList, "task": types.TypeTask, "channel": types.TypeChannel}[w]
+		return &types.Type{Kind: kind, Element: el}, rest2, nil
 	case "map":
 		if len(rest) == 0 || rest[0] != "of" {
 			return nil, nil, fmt.Errorf("`map` needs `of K to V`")
@@ -423,18 +423,18 @@ func parseType(lib string, words []string) (*parser.Type, []string, error) {
 		}
 		if k == nil || v == nil {
 			// An open key or value leaves the whole map open.
-			return &parser.Type{Kind: parser.TypeMap}, rest3, nil
+			return &types.Type{Kind: types.TypeMap}, rest3, nil
 		}
-		return &parser.Type{Kind: parser.TypeMap, KeyType: k, ValType: v}, rest3, nil
+		return &types.Type{Kind: types.TypeMap, KeyType: k, ValType: v}, rest3, nil
 	}
 	if ns, name, ok := strings.Cut(w, "."); ok {
 		if !isIdent(ns) || !isIdent(name) {
 			return nil, nil, fmt.Errorf("bad struct type %q", w)
 		}
-		return &parser.Type{Kind: parser.TypeStruct, StructNS: ns, StructName: name}, rest, nil
+		return &types.Type{Kind: types.TypeStruct, StructNS: ns, StructName: name}, rest, nil
 	}
 	if w == "Error" {
-		return &parser.Type{Kind: parser.TypeStruct, StructName: "Error"}, rest, nil
+		return &types.Type{Kind: types.TypeStruct, StructName: "Error"}, rest, nil
 	}
 	return nil, nil, fmt.Errorf("unknown type %q (write a library type as `%s.%s`)", w, lib, w)
 }

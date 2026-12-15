@@ -11,8 +11,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func enc(t *testing.T, v runtime.Value) string {
@@ -82,13 +82,13 @@ func TestEncodeScalars(t *testing.T) {
 }
 
 func TestEncodeCompound(t *testing.T) {
-	list := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{
+	list := runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{
 		runtime.IntVal(1), runtime.IntVal(2),
 	})
 	if got := enc(t, list); got != "[1,2]" {
 		t.Errorf("list = %q", got)
 	}
-	m := runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt),
+	m := runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeInt),
 		[]runtime.MapEntry{
 			{Key: runtime.StringVal("a"), Value: runtime.IntVal(1)},
 			{Key: runtime.StringVal("b"), Value: runtime.IntVal(2)},
@@ -106,7 +106,7 @@ func TestEncodeCompound(t *testing.T) {
 }
 
 func TestEncodePretty(t *testing.T) {
-	m := runtime.MapVal(parser.PrimitiveType(parser.TypeString), parser.PrimitiveType(parser.TypeInt),
+	m := runtime.MapVal(types.PrimitiveType(types.TypeString), types.PrimitiveType(types.TypeInt),
 		[]runtime.MapEntry{{Key: runtime.StringVal("a"), Value: runtime.IntVal(1)}})
 	out, err := encodeFn([]runtime.Value{m}, true)
 	if err != nil {
@@ -117,7 +117,7 @@ func TestEncodePretty(t *testing.T) {
 		t.Errorf("pretty = %q, want %q", out.Str(), want)
 	}
 	// empty collections stay compact even when pretty
-	empty := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), nil)
+	empty := runtime.ListVal(types.PrimitiveType(types.TypeInt), nil)
 	got, _ := encodeFn([]runtime.Value{empty}, true)
 	if got.Str() != "[]" {
 		t.Errorf("empty pretty list = %q, want []", got.Str())
@@ -126,7 +126,7 @@ func TestEncodePretty(t *testing.T) {
 
 func TestEncodeErrors(t *testing.T) {
 	// non-string map key
-	badKey := runtime.MapVal(parser.PrimitiveType(parser.TypeInt), parser.PrimitiveType(parser.TypeInt),
+	badKey := runtime.MapVal(types.PrimitiveType(types.TypeInt), types.PrimitiveType(types.TypeInt),
 		[]runtime.MapEntry{{Key: runtime.IntVal(1), Value: runtime.IntVal(2)}})
 	if _, err := encodeFn([]runtime.Value{badKey}, false); err == nil {
 		t.Error("expected error for non-string map key")
@@ -253,7 +253,7 @@ func TestRoundTrip(t *testing.T) {
 	vals := []runtime.Value{
 		runtime.Null(), runtime.BoolVal(true), runtime.IntVal(5),
 		runtime.FloatVal(2.0), runtime.StringVal("hi"),
-		runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{runtime.IntVal(1)}),
+		runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{runtime.IntVal(1)}),
 	}
 	for _, v := range vals {
 		s := enc(t, v)
@@ -277,7 +277,7 @@ func TestEncodeDepthGuard(t *testing.T) {
 	nest := func(levels int) runtime.Value {
 		v := runtime.IntVal(1)
 		for i := 0; i < levels; i++ {
-			v = runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{v})
+			v = runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeInt)), []runtime.Value{v})
 		}
 		return v
 	}
@@ -352,7 +352,7 @@ func TestEncodeEnum(t *testing.T) {
 		t.Errorf("payload-less variant: got %s", got)
 	}
 	// Nested inside a list, so the seq path is exercised too.
-	list := runtime.ListVal(parser.Type{}, []runtime.Value{payload, bare})
+	list := runtime.ListVal(types.Type{}, []runtime.Value{payload, bare})
 	if got := enc(t, list); got != `[{"Circle":{"r":2.5,"n":3}},"Empty"]` {
 		t.Errorf("list of variants: got %s", got)
 	}

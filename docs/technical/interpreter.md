@@ -33,7 +33,7 @@ type Value struct {
 ```
 
 `Value` is 48 bytes on 64-bit targets. `ref` is the interned `*Identity` of a
-struct or enum, a list's element `*parser.Type`, a map's `mapDesc` (key and
+struct or enum, a list's element `*types.Type`, a map's `mapDesc` (key and
 value types plus the key index, a `MapIndex` split by key kind so that a
 lookup allocates nothing and a deep copy clones it), or the `*TaskState`, `*ChannelState`,
 `*ObjectBox` or func handle (`Fn` plus its home interpreter `FnHome`).
@@ -60,7 +60,7 @@ string keeps its cursor while it slices substrings of it, and a string and its
 own prefix each keep theirs. Only strings of 256 bytes or more are entered; the
 table keeps at most 64 of them alive.
 
-`ZeroFor(t parser.Type)` returns the zero value for each declared type and is
+`ZeroFor(t types.Type)` returns the zero value for each declared type and is
 used when a `def` omits its `init` clause: `0`, `0.0`, `""`, `false`,
 `null`, an empty `[]` list (typed by the declaration), or an empty `{}` map.
 `Value.AsFloat()` handles int->float promotion for arithmetic and
@@ -71,7 +71,11 @@ equality for maps).
 
 ### Parameterized Type
 
-`parser.Type` is a recursive struct: `{ Kind TypeKind; Element,
+The type descriptors live in `internal/types`, below both the parser and the
+runtime (M32.3): the runtime and the libraries carry and compare types without
+importing the parser, which keeps `Type`, `TypeKind`, `FuncSig` and the
+constructors (`PrimitiveType`, ...) as aliases for its own code. `types.Type`
+is a recursive struct: `{ Kind TypeKind; Element,
 KeyType, ValType *Type; StructName, StructNS, ModPath string; Resolved;
 Sig *FuncSig }`. Compound types nest (`list of list of int`). Equality
 (`Type.Equal`) is structural. `Sig` is a `func` type's optional signature
@@ -951,7 +955,7 @@ once an argument check has failed. So the consumer can type a module struct
 (`points.Point{...}`), read its fields and pass it back, while `a.Point` and
 `b.Point` stay distinct. Struct identity is keyed by the
 module's **canonical path**, carried in the `ModPath` field on both `Value` and
-`parser.Type` (empty for library / user structs) and compared by `Value.Equal` /
+`types.Type` (empty for library / user structs) and compared by `Value.Equal` /
 `MatchesDeclared`; `StructNS` holds the file **stem** purely for display, so two
 module files sharing a basename (`a/util.j`, `b/util.j`, or `@jennifer/benchmark` vs
 `@alice/benchmark`) are distinct types while both still render as
@@ -961,7 +965,7 @@ does. Declared-type
 stamping happens once, single-threaded, before execution:
 `resolveDeclaredTypesOnce` (run from `Run` after `loadModuleImports`) walks
 every declared type - top-level, function bodies, and spawn bodies - stamps it,
-and marks the AST node `parser.Type.Resolved`. The per-execution
+and marks the AST node `types.Type.Resolved`. The per-execution
 `resolveDeclaredStructNS` in `execDefine` early-returns on a resolved node, so a
 `def` inside a loop, or a shared function / spawn body reached from concurrent
 goroutines, re-reads the marker instead of re-stamping - no write-write race on
@@ -980,7 +984,10 @@ names the module's type.
 ### Func values across the module boundary
 
 A `func` value is a handle to a top-level function (`Value.Fn()`, a
-`*parser.MethodDef`). It also carries **`Value.FnHome()`**, the `*Interpreter`
+`runtime.Func`: its name, parameter and result types and whether it returns an
+owned value, all the runtime needs. The tree-walker's `*parser.MethodDef`
+implements it, and the interpreter gets its method back with `methodOf`; the
+runtime holds no syntax tree, M32.3). It also carries **`Value.FnHome()`**, the `*Interpreter`
 that *defined* the function, stamped when a bare function name is evaluated as a value
 (`i.methods[name]` -> `FuncVal(m)` with `FnHome = i`). This matters only across a
 module boundary: a func value is a value like any other, so it is routinely
@@ -1527,7 +1534,7 @@ outside the consenting frame.
 
 ### Type stamping for `task of T`
 
-`parser.TypeTask` joins `TypeList` / `TypeMap` / `TypeBytes` /
+`types.TypeTask` joins `TypeList` / `TypeMap` / `TypeBytes` /
 `TypeStruct` in the `Type.Kind` enum. `Type.Element` holds the
 `T` for `task of T`; `Type.String` and `Type.Equal` handle
 recursion the same way as `list of T`. `MatchesDeclared` rejects

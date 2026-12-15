@@ -20,8 +20,8 @@ import (
 	"math"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions and
@@ -172,12 +172,12 @@ func vectorVal(name string, v []float64) (runtime.Value, error) {
 		}
 		cells[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), cells), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), cells), nil
 }
 
 // matrixVal builds a `list of list of float`, rejecting a non-finite element.
 func matrixVal(name string, m [][]float64) (runtime.Value, error) {
-	rowType := parser.ListType(parser.PrimitiveType(parser.TypeFloat))
+	rowType := types.ListType(types.PrimitiveType(types.TypeFloat))
 	rows := make([]runtime.Value, len(m))
 	for i, r := range m {
 		cells := make([]runtime.Value, len(r))
@@ -187,7 +187,7 @@ func matrixVal(name string, m [][]float64) (runtime.Value, error) {
 			}
 			cells[j] = runtime.FloatVal(f)
 		}
-		rows[i] = runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), cells)
+		rows[i] = runtime.ListVal(types.PrimitiveType(types.TypeFloat), cells)
 	}
 	return runtime.ListVal(rowType, rows), nil
 }
@@ -561,7 +561,7 @@ func shapeFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	if err != nil {
 		return runtime.Null(), err
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{
 		runtime.IntVal(int64(len(a))),
 		runtime.IntVal(int64(len(a[0]))),
 	}), nil

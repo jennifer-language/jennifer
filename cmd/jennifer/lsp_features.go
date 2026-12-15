@@ -18,6 +18,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/lint"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // lsp_features.go answers the requests that need no name resolution:
@@ -205,8 +206,8 @@ func declSymbol(an *lspAnalysis, ix textIndex, n parser.Node) (lspSymbol, bool) 
 }
 
 // typeText renders a declared type; "" when there is none.
-func typeText(t parser.Type) string {
-	if t.Kind == parser.TypeInvalid {
+func typeText(t types.Type) string {
+	if t.Kind == types.TypeInvalid {
 		return ""
 	}
 	return t.String()

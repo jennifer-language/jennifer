@@ -41,8 +41,8 @@ import (
 	"golang.org/x/crypto/blake2s"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -105,8 +105,8 @@ var (
 
 // Install registers the hash surface.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Stream", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	in.RegisterNamespacedOwned(LibraryName, "compute", computeFn)

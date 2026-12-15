@@ -19,8 +19,8 @@ import (
 	"unicode/utf8"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`protobuf.`) and the `use` name.
@@ -32,41 +32,41 @@ const ErrorKind = "protobuf"
 type Value = runtime.Value
 
 var (
-	intType   = parser.PrimitiveType(parser.TypeInt)
-	floatType = parser.PrimitiveType(parser.TypeFloat)
-	boolType  = parser.PrimitiveType(parser.TypeBool)
-	fieldType = parser.NamespacedStructType(LibraryName, "Field")
+	intType   = types.PrimitiveType(types.TypeInt)
+	floatType = types.PrimitiveType(types.TypeFloat)
+	boolType  = types.PrimitiveType(types.TypeBool)
+	fieldType = types.NamespacedStructType(LibraryName, "Field")
 )
 
 // Install registers the protobuf surface.
 func Install(in runtime.Registry) {
 	// One field occurrence: value holds a varint or a fixed32 / fixed64's raw
 	// bits, data a length-delimited payload; the other is 0 / empty.
-	in.RegisterNamespacedStruct(LibraryName, "Field", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "Field", []types.Field{
 		{Name: "number", Type: intType},
-		{Name: "wire", Type: parser.PrimitiveType(parser.TypeString)},
+		{Name: "wire", Type: types.PrimitiveType(types.TypeString)},
 		{Name: "value", Type: intType},
-		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
+		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "VarintRead", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "VarintRead", []types.Field{
 		{Name: "value", Type: intType},
 		{Name: "next", Type: intType},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "DelimitedRead", []parser.StructField{
-		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
+	in.RegisterNamespacedStruct(LibraryName, "DelimitedRead", []types.Field{
+		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
 		{Name: "next", Type: intType},
 	})
 	// Malformed wire data, kind "protobuf" (a reached cap is a plain
 	// Error{kind: "limit"}); offset is the byte offset of the failing field,
 	// -1 where no input offset applies (a typed reader given a Field).
-	in.RegisterNamespacedStruct(LibraryName, "ProtobufError", []parser.StructField{
-		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "message", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "ProtobufError", []types.Field{
+		{Name: "kind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "message", Type: types.PrimitiveType(types.TypeString)},
 		{Name: "offset", Type: intType},
 	})
 
 	// decodeWith's options: maxFields lowers the field budget (0 keeps it).
-	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []parser.StructField{
+	in.RegisterNamespacedStruct(LibraryName, "DecodeOptions", []types.Field{
 		{Name: "maxFields", Type: intType},
 	})
 
@@ -769,7 +769,7 @@ func readPacked(ctx runtime.BuiltinCtx, fn string, args []Value, asText bool) (V
 	}
 	if asText {
 		conv = textScalar
-		elemType = parser.PrimitiveType(parser.TypeString)
+		elemType = types.PrimitiveType(types.TypeString)
 	}
 	bad := func(off int, msg string, data bool) error {
 		msg = fmt.Sprintf("%s: field %d (%s): %s", fn, f.number, kind, msg)

@@ -19,6 +19,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // callFromModule runs one of this interpreter's functions, called as a func
@@ -390,8 +391,16 @@ func (i *Interpreter) RegisterNamespacedConstError(lib, name string, err error) 
 // path. Same gating model as the other Register* methods: active
 // only after `use <lib>;`. Field shape is fixed at registration
 // time; the library can't add fields later.
-func (i *Interpreter) RegisterNamespacedStruct(lib, name string, fields []parser.StructField) {
-	def := &parser.StructDef{Name: name, Fields: fields}
+func (i *Interpreter) RegisterNamespacedStruct(lib, name string, fields []types.Field) {
+	def := &parser.StructDef{Name: name, Fields: make([]parser.StructField, len(fields))}
+	for k, f := range fields {
+		def.Fields[k] = parser.StructField{Name: f.Name, Type: f.Type}
+		if f.Default != "" {
+			def.Fields[k].Default = libraryDefault(lib, name, f)
+			def.Fields[k].DefaultText = f.Default
+			def.Fields[k].DefaultMemo = &atomic.Value{}
+		}
+	}
 	i.NSStructs[nsKey{NS: lib, Name: name}] = def
 	i.knownLibs[lib] = true
 	i.knownNamespaces[lib] = true
@@ -496,8 +505,8 @@ func unhandledLoopFlowError(r blockResult) error {
 // startup. Field order matches the spec:
 // kind, message, file, line, col.
 func canonicalErrorStructDef() *parser.StructDef {
-	str := parser.PrimitiveType(parser.TypeString)
-	in := parser.PrimitiveType(parser.TypeInt)
+	str := types.PrimitiveType(types.TypeString)
+	in := types.PrimitiveType(types.TypeInt)
 	return &parser.StructDef{
 		Name: runtime.ErrorStructName,
 		Fields: []parser.StructField{
@@ -583,7 +592,7 @@ func (i *Interpreter) checkEnumZeroCycles() error {
 	color := make(map[string]int)
 	// localNamedDep returns ("E"|"S", name, true) when t is a direct local enum
 	// or struct field type - the only by-value zero edges.
-	localNamedDep := func(t parser.Type) (string, string, bool) {
+	localNamedDep := func(t types.Type) (string, string, bool) {
 		if !i.localTypeRef(t) {
 			return "", "", false
 		}
@@ -1117,6 +1126,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	if err := i.checkEnumZeroCycles(); err != nil {
 		return err
 	}
+	if err := i.checkFieldDefaults(prog); err != nil {
+		return err
+	}
 	// Methods: collect first so call order doesn't matter
 	for _, m := range prog.Methods {
 		if _, exists := i.methods[m.Name]; exists {
@@ -1461,6 +1473,9 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 		return runtime.Null(), err
 	}
 	if err := i.checkEnumZeroCycles(); err != nil {
+		return runtime.Null(), err
+	}
+	if err := i.checkFieldDefaults(prog); err != nil {
 		return runtime.Null(), err
 	}
 	for _, m := range prog.Methods {
@@ -2031,19 +2046,19 @@ func (i *Interpreter) execDefine(st *parser.DefineStmt, env *Environment) error 
 		// populate every field's zero value. Route through a dedicated
 		// helper that materialises the full field list (and validates
 		// that the named struct actually exists).
-		if st.VarType.Kind == parser.TypeStruct && i.isEnumType(st.VarType.StructNS, st.VarType.StructName, st.VarType.ModPath) {
+		if st.VarType.Kind == types.TypeStruct && i.isEnumType(st.VarType.StructNS, st.VarType.StructName, st.VarType.ModPath) {
 			// an enum zeroes to its first declared variant (payload zeroed).
 			zero, err := i.zeroEnumFor(st.VarType.StructNS, st.VarType.StructName, st.VarType.ModPath, st)
 			if err != nil {
 				return err
 			}
 			val = zero
-		} else if st.VarType.Kind == parser.TypeStruct && i.isObjectType(st.VarType.StructNS, st.VarType.StructName) {
+		} else if st.VarType.Kind == types.TypeStruct && i.isObjectType(st.VarType.StructNS, st.VarType.StructName) {
 			// an opaque object type (json.Value) zeroes to an empty payload:
 			// the library's registered native zero, else a wrapped null node -
 			// not a struct.
 			val = zeroObject(st.VarType.StructNS, st.VarType.StructName)
-		} else if st.VarType.Kind == parser.TypeStruct {
+		} else if st.VarType.Kind == types.TypeStruct {
 			zero, err := i.zeroStructFor(st.VarType.StructNS, st.VarType.StructName, st.VarType.ModPath, st)
 			if err != nil {
 				return err
@@ -2099,39 +2114,39 @@ func mismatchLabel(v runtime.Value) string {
 // Called at every binding boundary: Define, Assign, parameter pass,
 // for-each iteration variable. Operates in place on v (caller is
 // expected to have already Copy()'d if independence matters).
-func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
+func stampDeclaredType(v runtime.Value, declType types.Type) runtime.Value {
 	switch declType.Kind {
-	case parser.TypeFunc:
+	case types.TypeFunc:
 		// The binding's own signature replaces whatever the value carried, and
 		// a plain `func` clears it: a check belongs to the binding, not the value.
 		return v.WithSig(declType.Sig)
-	case parser.TypeList:
+	case types.TypeList:
 		if v.Kind != runtime.KindList {
 			return v
 		}
 		v.SetElemTyp(declType.Element)
 		if declType.Element != nil {
 			et := declType.Element
-			if et.Kind == parser.TypeList || et.Kind == parser.TypeMap || et.Kind == parser.TypeFunc {
+			if et.Kind == types.TypeList || et.Kind == types.TypeMap || et.Kind == types.TypeFunc {
 				for i := range v.List() {
 					v.List()[i] = stampDeclaredType(v.List()[i], *et)
 				}
 			}
 		}
-	case parser.TypeMap:
+	case types.TypeMap:
 		if v.Kind != runtime.KindMap {
 			return v
 		}
 		v.SetMapTypes(declType.KeyType, declType.ValType)
 		if declType.ValType != nil {
 			vt := declType.ValType
-			if vt.Kind == parser.TypeList || vt.Kind == parser.TypeMap || vt.Kind == parser.TypeFunc {
+			if vt.Kind == types.TypeList || vt.Kind == types.TypeMap || vt.Kind == types.TypeFunc {
 				for k := range v.Map() {
 					v.Map()[k].Value = stampDeclaredType(v.Map()[k].Value, *vt)
 				}
 			}
 		}
-	case parser.TypeTask:
+	case types.TypeTask:
 		// Stamp the declared element type onto the task's shared state if it
 		// doesn't already have one. The shared pointer means every Value referring
 		// to the same task sees the same element type from now on. CompareAndSwap
@@ -2144,7 +2159,7 @@ func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 			et := *declType.Element
 			v.Task().ElemTyp.CompareAndSwap(nil, &et)
 		}
-	case parser.TypeChannel:
+	case types.TypeChannel:
 		// Mirror the task arm: stamp the channel's element type onto its shared
 		// state (set-once via CompareAndSwap) so every Value referring to the same
 		// channel agrees on T without racing on the stamp.
@@ -2170,7 +2185,7 @@ func stampDeclaredType(v runtime.Value, declType parser.Type) runtime.Value {
 // likewise immutable (Copy shares the *MethodDef pointer), so it takes the
 // same no-copy path; it only takes the parameter's signature, or loses the
 // one it carried for a plain `func` parameter.
-func bindParamValue(v runtime.Value, declType parser.Type) runtime.Value {
+func bindParamValue(v runtime.Value, declType types.Type) runtime.Value {
 	switch v.Kind {
 	case runtime.KindInt, runtime.KindFloat, runtime.KindBool, runtime.KindNull, runtime.KindString:
 		return v
@@ -2320,32 +2335,32 @@ func (i *Interpreter) bindArg(v runtime.Value, p parser.Param, borrowCtx bool) (
 // its declared type (stampedAs, a read-only walk over the containers, not their
 // scalars): then the stamp changes nothing below the header. Otherwise the
 // caller copies, and stamps the copy (M30.3).
-func borrowable(v runtime.Value, t parser.Type) bool {
+func borrowable(v runtime.Value, t types.Type) bool {
 	return !nestedCollectionType(t) || stampedAs(v, t)
 }
 
 // nestedCollectionType reports whether stampDeclaredType recurses into a value
 // of type t: a list whose elements, or a map whose values, are lists or maps.
-func nestedCollectionType(t parser.Type) bool {
+func nestedCollectionType(t types.Type) bool {
 	switch t.Kind {
-	case parser.TypeList:
-		return t.Element != nil && (t.Element.Kind == parser.TypeList || t.Element.Kind == parser.TypeMap)
-	case parser.TypeMap:
-		return t.ValType != nil && (t.ValType.Kind == parser.TypeList || t.ValType.Kind == parser.TypeMap)
+	case types.TypeList:
+		return t.Element != nil && (t.Element.Kind == types.TypeList || t.Element.Kind == types.TypeMap)
+	case types.TypeMap:
+		return t.ValType != nil && (t.ValType.Kind == types.TypeList || t.ValType.Kind == types.TypeMap)
 	}
 	return false
 }
 
 // stampTopLevel is stampDeclaredType without the recursion into nested
 // elements: it writes only v's own header.
-func stampTopLevel(v runtime.Value, t parser.Type) runtime.Value {
+func stampTopLevel(v runtime.Value, t types.Type) runtime.Value {
 	switch t.Kind {
-	case parser.TypeList:
+	case types.TypeList:
 		if v.Kind == runtime.KindList {
 			v.SetElemTyp(t.Element)
 		}
 		return v
-	case parser.TypeMap:
+	case types.TypeMap:
 		if v.Kind == runtime.KindMap {
 			v.SetMapTypes(t.KeyType, t.ValType)
 		}
@@ -2358,11 +2373,11 @@ func stampTopLevel(v runtime.Value, t parser.Type) runtime.Value {
 // list, the values of a map, at each level t nests) already carries the type
 // stampDeclaredType would give it, so stamping v changes nothing below v's own
 // header. Only containers are visited, never their scalar elements.
-func stampedAs(v runtime.Value, t parser.Type) bool {
+func stampedAs(v runtime.Value, t types.Type) bool {
 	switch t.Kind {
-	case parser.TypeList:
+	case types.TypeList:
 		et := t.Element
-		if v.Kind != runtime.KindList || et == nil || (et.Kind != parser.TypeList && et.Kind != parser.TypeMap) {
+		if v.Kind != runtime.KindList || et == nil || (et.Kind != types.TypeList && et.Kind != types.TypeMap) {
 			return true
 		}
 		for _, e := range v.List() {
@@ -2370,9 +2385,9 @@ func stampedAs(v runtime.Value, t parser.Type) bool {
 				return false
 			}
 		}
-	case parser.TypeMap:
+	case types.TypeMap:
 		vt := t.ValType
-		if v.Kind != runtime.KindMap || vt == nil || (vt.Kind != parser.TypeList && vt.Kind != parser.TypeMap) {
+		if v.Kind != runtime.KindMap || vt == nil || (vt.Kind != types.TypeList && vt.Kind != types.TypeMap) {
 			return true
 		}
 		for _, e := range v.Map() {
@@ -2387,13 +2402,13 @@ func stampedAs(v runtime.Value, t parser.Type) bool {
 // stampedNode reports whether the container e carries t's header stamp and,
 // below it, stampedAs. A non-container where a container is declared does
 // not match, so the caller copies (and the copy's check reports it).
-func stampedNode(e runtime.Value, t parser.Type) bool {
+func stampedNode(e runtime.Value, t types.Type) bool {
 	switch t.Kind {
-	case parser.TypeList:
+	case types.TypeList:
 		if e.Kind != runtime.KindList || !sameRecordedType(e.ElemTyp(), t.Element) {
 			return false
 		}
-	case parser.TypeMap:
+	case types.TypeMap:
 		if e.Kind != runtime.KindMap || !sameRecordedType(e.KeyTyp(), t.KeyType) || !sameRecordedType(e.ValTyp(), t.ValType) {
 			return false
 		}
@@ -2402,7 +2417,7 @@ func stampedNode(e runtime.Value, t parser.Type) bool {
 }
 
 // sameRecordedType compares two recorded types structurally (nil is generic).
-func sameRecordedType(a, b *parser.Type) bool {
+func sameRecordedType(a, b *types.Type) bool {
 	if a == nil || b == nil {
 		return a == b
 	}
@@ -3372,7 +3387,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 	// for maps it's the key type; for bytes it's int. A string is refused:
 	// its elements could be bytes, code points or graphemes, and the loop
 	// must say which (strings.chars, an index loop over a byte slice, ...).
-	var iterType parser.Type
+	var iterType types.Type
 	switch coll.Kind {
 	case runtime.KindList:
 		if coll.ElemTyp() != nil {
@@ -3383,7 +3398,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 			iterType = *coll.KeyTyp()
 		}
 	case runtime.KindBytes:
-		iterType = parser.PrimitiveType(parser.TypeInt)
+		iterType = types.PrimitiveType(types.TypeInt)
 	default:
 		file, line, col := posFor(st)
 		return blockResult{}, &runtime.RuntimeError{Msg: fmt.Sprintf("for-each requires a list, map or bytes, got %s", coll.Kind), File: file, Line: line, Col: col}
@@ -3408,7 +3423,7 @@ func (i *Interpreter) execForEach(st *parser.ForEachStmt, env *Environment) (blo
 		// A collection that records no element type (a literal, a function's
 		// result) gives the variable the type of the element it holds.
 		t := iterType
-		if t.Kind == parser.TypeInvalid {
+		if t.Kind == types.TypeInvalid {
 			t = runtime.ShallowType(iter)
 		}
 		// iter comes from the loop's own deep-copied snapshot (below), so it is
@@ -3632,9 +3647,9 @@ func (i *Interpreter) runPatternArm(arm *parser.MatchArm, bind string, subject r
 	frame := borrowBlockEnv(env, arm.Body.NumSlots)
 	var derr error
 	if arm.BindSlot >= 0 {
-		derr = frame.DefineAt(arm.BindSlot, bind, payload, parser.Type{}, true)
+		derr = frame.DefineAt(arm.BindSlot, bind, payload, types.Type{}, true)
 	} else {
-		derr = frame.Define(bind, payload, parser.Type{}, true)
+		derr = frame.Define(bind, payload, types.Type{}, true)
 	}
 	if derr != nil {
 		releaseBlockEnv(frame)
@@ -4029,7 +4044,7 @@ func (i *Interpreter) execTry(st *parser.TryStmt, env *Environment) (blockResult
 	// so DefineAt falls back to the name map and still runs the
 	// no-shadowing check (the resolver rejects shadowing at parse time
 	// on the batch path).
-	declType := parser.StructType(runtime.ErrorStructName)
+	declType := types.StructType(runtime.ErrorStructName)
 	if caught.Kind != runtime.KindStruct || caught.StructName() != runtime.ErrorStructName {
 		// User threw a non-Error value (any kind is permitted by the
 		// spec). The variable takes the type of that value, so the catch
@@ -4418,6 +4433,13 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (run
 				out = append(out, runtime.StructField{Name: decl.Name, Value: zero})
 				continue
 			}
+			if dv, ok, err := i.typeOwner(resolvedModPath).fieldDefault(decl); ok {
+				if err != nil {
+					return runtime.Value{}, err
+				}
+				out = append(out, runtime.StructField{Name: decl.Name, Value: dv})
+				continue
+			}
 			if resolvedNS != "" && resolvedModPath == "" {
 				// A library struct literal may leave a field out: it takes the
 				// field's zero value, as `def x as lib.T;` gives every field. The
@@ -4451,7 +4473,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (run
 				continue
 			}
 			file, line, col := posFor(ex)
-			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("missing field %q in struct %q literal", decl.Name, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("missing field %q in struct %q literal (it has no default)", decl.Name, ex.Name), File: file, Line: line, Col: col}
 		}
 		lit := &ex.Fields[idx[k]]
 		env.depth.n++
@@ -4473,7 +4495,7 @@ func (i *Interpreter) evalStructLit(ex *parser.StructLit, env *Environment) (run
 		resolvedModPath = "" // a user struct: the bare name is its identity
 	}
 	// resolvedModPath: module identity (empty for a library struct).
-	sv := runtime.StructValOf(runtime.LiteralIdentity(ex, resolvedNS, resolvedModPath, ex.Name, ""), out)
+	sv := runtime.StructValOf(runtime.LiteralIdentity(&ex.Ident, resolvedNS, resolvedModPath, ex.Name, ""), out)
 	// Cache the height only when every field came from the literal; a field
 	// left out took a zero value that literalChild did not measure.
 	if len(ex.Fields) == len(def.Fields) {
@@ -4648,15 +4670,22 @@ func checkEnumArms(st *parser.MatchStmt, ed *parser.EnumDef, typeName string) er
 func (i *Interpreter) zeroPayload(declFields []parser.StructField, st parser.Node) ([]runtime.StructField, error) {
 	fields := make([]runtime.StructField, len(declFields))
 	for k, decl := range declFields {
+		if dv, ok, err := i.fieldDefault(decl); ok {
+			if err != nil {
+				return nil, err
+			}
+			fields[k] = runtime.StructField{Name: decl.Name, Value: dv}
+			continue
+		}
 		var fv runtime.Value
 		switch {
-		case decl.Type.Kind == parser.TypeStruct && i.isEnumType(decl.Type.StructNS, decl.Type.StructName, decl.Type.ModPath):
+		case decl.Type.Kind == types.TypeStruct && i.isEnumType(decl.Type.StructNS, decl.Type.StructName, decl.Type.ModPath):
 			sub, err := i.zeroEnumFor(decl.Type.StructNS, decl.Type.StructName, decl.Type.ModPath, st)
 			if err != nil {
 				return nil, err
 			}
 			fv = sub
-		case decl.Type.Kind == parser.TypeStruct:
+		case decl.Type.Kind == types.TypeStruct:
 			subNS := decl.Type.StructNS
 			if subNS != "" {
 				if canonical, err := i.resolveNamespacePrefix(subNS); err == nil {
@@ -4720,7 +4749,7 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runti
 			file, line, col := posFor(ex)
 			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("variant %s.%s carries a payload; construct it as %s.%s{ ... }", def.Name, ex.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 		}
-		return runtime.EnumValOf(runtime.LiteralIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), nil), nil
+		return runtime.EnumValOf(runtime.LiteralIdentity(&ex.Ident, resolvedNS, resolvedModPath, def.Name, ex.Name), nil), nil
 	}
 	// The mirror of the check above: a payload-less variant is written bare, so
 	// `Shape.Empty{}` is a mistake worth naming rather than silently accepting.
@@ -4737,8 +4766,15 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runti
 	h := 0
 	for k, decl := range vdef.Fields {
 		if idx[k] < 0 {
+			if dv, ok, err := i.typeOwner(resolvedModPath).fieldDefault(decl); ok {
+				if err != nil {
+					return runtime.Value{}, err
+				}
+				out = append(out, runtime.StructField{Name: decl.Name, Value: dv})
+				continue
+			}
 			file, line, col := posFor(ex)
-			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("missing field %q in variant %s.%s literal", decl.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
+			return runtime.Value{}, &runtime.RuntimeError{Msg: fmt.Sprintf("missing field %q in variant %s.%s literal (it has no default)", decl.Name, def.Name, ex.Name), File: file, Line: line, Col: col}
 		}
 		lit := &ex.Fields[idx[k]]
 		env.depth.n++
@@ -4756,7 +4792,7 @@ func (i *Interpreter) evalEnumLit(ex *parser.StructLit, env *Environment) (runti
 		}
 		out = append(out, runtime.StructField{Name: decl.Name, Value: stampDeclaredType(i.literalElementValue(env, lit.Expr, v), declType)})
 	}
-	ev := runtime.EnumValOf(runtime.LiteralIdentity(ex, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
+	ev := runtime.EnumValOf(runtime.LiteralIdentity(&ex.Ident, resolvedNS, resolvedModPath, def.Name, ex.Name), out)
 	ev.Nest = uint16(h + 1)
 	if b := env.allocBudget(); b != nil {
 		if err := b.ChargeAt(literalFieldsBytes(out, ex.Fields, idx), ex); err != nil {
@@ -4957,7 +4993,7 @@ func (i *Interpreter) evalRange(ex *parser.RangeExpr, env *Environment) (runtime
 	for n := lo; n < hi; n++ {
 		out = append(out, runtime.IntVal(n))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeInt), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeInt), out), nil
 }
 
 // rangeBounds evaluates a range's endpoints (both required) and checks they are
@@ -4993,7 +5029,7 @@ func (i *Interpreter) execForEachRange(st *parser.ForEachStmt, rng *parser.Range
 	if err != nil {
 		return blockResult{}, err
 	}
-	iterType := parser.PrimitiveType(parser.TypeInt)
+	iterType := types.PrimitiveType(types.TypeInt)
 	for n := lo; n < hi; n++ {
 		if err := i.loopCheckpoint(env, st); err != nil {
 			return blockResult{}, err
@@ -6267,11 +6303,11 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 // arguments are checked against the signature's parameter types before the
 // call, and the result against its result type after it. A wrong result throws
 // kind "result", apart from a fault inside the function.
-func (i *Interpreter) callWithSig(fv runtime.Value, sig *parser.FuncSig, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
+func (i *Interpreter) callWithSig(fv runtime.Value, sig *types.FuncSig, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
 	file, line, col := posFor(c)
 	if len(c.Args) != len(sig.Params) {
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("a %s value takes %d argument(s), got %d", parser.Type{Kind: parser.TypeFunc, Sig: sig}, len(sig.Params), len(c.Args)),
+			Msg:  fmt.Sprintf("a %s value takes %d argument(s), got %d", types.Type{Kind: types.TypeFunc, Sig: sig}, len(sig.Params), len(c.Args)),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6286,7 +6322,7 @@ func (i *Interpreter) callWithSig(fv runtime.Value, sig *parser.FuncSig, c *pars
 		if !v.MatchesDeclared(sig.Params[idx]) {
 			af, al, ac := posFor(a)
 			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, parser.Type{Kind: parser.TypeFunc, Sig: sig}, sig.Params[idx], runtime.TypeLabel(v)),
+				Msg:  fmt.Sprintf("argument %d to a %s value must be %s, got %s", idx+1, types.Type{Kind: types.TypeFunc, Sig: sig}, sig.Params[idx], runtime.TypeLabel(v)),
 				File: af, Line: al, Col: ac,
 			}
 		}
@@ -6303,7 +6339,7 @@ func (i *Interpreter) callWithSig(fv runtime.Value, sig *parser.FuncSig, c *pars
 	if sig.Result != nil && !res.MatchesDeclared(*sig.Result) {
 		return runtime.Value{}, &runtime.RuntimeError{
 			Kind: "result",
-			Msg:  fmt.Sprintf("a %s value returned %s", parser.Type{Kind: parser.TypeFunc, Sig: sig}, runtime.TypeLabel(res)),
+			Msg:  fmt.Sprintf("a %s value returned %s", types.Type{Kind: types.TypeFunc, Sig: sig}, runtime.TypeLabel(res)),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6333,9 +6369,10 @@ func (i *Interpreter) callFuncValue(fv runtime.Value, c *parser.CallValueExpr, e
 			}
 			args[idx] = snapArg(v, c.ArgSnap, idx)
 		}
-		return home.callFromModule(fv.Fn(), env.depth, 0, args)
+		return home.callFromModule(methodOf(fv), env.depth, 0, args)
 	}
-	return i.callUserMethod(fv.Fn(), c.Args, c.ArgSnap, env, fv.Fn().Name, c)
+	m := methodOf(fv)
+	return i.callUserMethod(m, c.Args, c.ArgSnap, env, m.Name, c)
 }
 
 func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Value, error) {

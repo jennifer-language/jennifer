@@ -19,8 +19,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/graphemes"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the Jennifer name programs `use` to enable these functions.
@@ -542,7 +542,7 @@ const maxRepeatBytes int64 = limits.MaxStringBytes
 // stringListType is the `list of string` declared type stamped onto
 // results of split / chars / join's inverse. Built once and reused so we
 // don't allocate a fresh Type tree per call.
-var stringListType = parser.ListType(parser.PrimitiveType(parser.TypeString))
+var stringListType = types.ListType(types.PrimitiveType(types.TypeString))
 
 // splitFn returns the substrings of s separated by sep. A literal Go
 // `strings.Split` with an empty separator splits on runes; we expose
@@ -573,7 +573,7 @@ func splitFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	for i, p := range parts {
 		out[i] = runtime.StringVal(p)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // charsFn returns the runes of s as a list of single-rune strings.
@@ -595,7 +595,7 @@ func charsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	for _, r := range s {
 		out = append(out, runtime.StringVal(string(r)))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // graphemesFn implements `strings.graphemes(s) -> list of string`: the
@@ -620,7 +620,7 @@ func graphemesFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, err
 		out = append(out, runtime.StringVal(c))
 		return true
 	})
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // joinFn concatenates the strings in `parts` with `sep` between them.

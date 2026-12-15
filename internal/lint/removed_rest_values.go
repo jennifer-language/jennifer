@@ -8,6 +8,7 @@ import (
 	"math"
 
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // checkRemovedRestValues reports (L302) a call shape removed in 0.29.0
@@ -34,7 +35,7 @@ func removedRestValues(t *typer, lib string, qc *parser.QualifiedCallExpr, resol
 		if lit, ok := qc.Args[0].(*parser.FloatLit); ok && lit.Value == math.Trunc(lit.Value) {
 			return ""
 		}
-		if ty, ok := t.typeOf(qc.Args[0], resolve); ok && ty.Kind == parser.TypeFloat {
+		if ty, ok := t.typeOf(qc.Args[0], resolve); ok && ty.Kind == types.TypeFloat {
 			return fmt.Sprintf("`%s.toInt(float)` throws for a fractional float since 0.29.0 (it truncated); use `math.trunc` / `round` / `floor` / `ceil`, which return the int", p)
 		}
 	case "ml":

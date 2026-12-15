@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // --- test helpers ---
@@ -19,14 +19,14 @@ func mat(rows ...[]float64) runtime.Value {
 	for i, r := range rows {
 		out[i] = vec(r...)
 	}
-	return runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), out)
+	return runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeFloat)), out)
 }
 func vec(fs ...float64) runtime.Value {
 	out := make([]runtime.Value, len(fs))
 	for i, f := range fs {
 		out[i] = runtime.FloatVal(f)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), out)
+	return runtime.ListVal(types.PrimitiveType(types.TypeFloat), out)
 }
 func iv(n int64) runtime.Value { return runtime.IntVal(n) }
 
@@ -339,7 +339,7 @@ func TestResourceCaps(t *testing.T) {
 	for i := range wideRows {
 		wideRows[i] = r8
 	}
-	bigMat := runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), wideRows)
+	bigMat := runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeFloat)), wideRows)
 	fails(t, polynomialFeaturesFn, bigMat, iv(8))
 
 	// Multiclass logistic caps the class count (continuous y mistaken for
@@ -350,8 +350,8 @@ func TestResourceCaps(t *testing.T) {
 		manyRows[i] = vec(float64(i))
 		manyLabels[i] = runtime.FloatVal(float64(i)) // all distinct
 	}
-	bigX := runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeFloat)), manyRows)
-	bigY := runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), manyLabels)
+	bigX := runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeFloat)), manyRows)
+	bigY := runtime.ListVal(types.PrimitiveType(types.TypeFloat), manyLabels)
 	fails(t, logisticRegressionFn, bigX, bigY)
 }
 

@@ -26,8 +26,8 @@ package netlib
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -48,80 +48,80 @@ func Install(in runtime.Registry) {
 	setupDNS()
 
 	// Structs.
-	in.RegisterNamespacedStruct(LibraryName, "Conn", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Conn", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Listener", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Listener", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "UDPSocket", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "UDPSocket", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Datagram", []parser.StructField{
-		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "peer", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "Datagram", []types.Field{
+		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "peer", Type: types.PrimitiveType(types.TypeString)},
 		// truncated: the datagram was longer than recvFrom's n, so data holds
 		// only its first n bytes (the rest is gone - a datagram is read whole).
-		{Name: "truncated", Type: parser.PrimitiveType(parser.TypeBool)},
+		{Name: "truncated", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	// TLS handshake options; the zero value verifies against the system
 	// roots. `skipVerify: true` accepts any certificate (insecure); a
 	// non-empty `caCert` (PEM) trusts a specific / self-signed certificate.
 	// `minVersion` ("1.2" / "1.3") and `keyExchange` ("default" / "hybrid" /
 	// "classical"), empty = the default (internal/tlsconf).
-	in.RegisterNamespacedStruct(LibraryName, "TLSOptions", []parser.StructField{
-		{Name: "skipVerify", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "caCert", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "minVersion", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "keyExchange", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "TLSOptions", []types.Field{
+		{Name: "skipVerify", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "caCert", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "minVersion", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "keyExchange", Type: types.PrimitiveType(types.TypeString)},
 	})
 	// Options of connectWith / startTLSWith / lookupWith / reverseLookupWith;
 	// the zero value is a plaintext connect within the default deadline.
 	// timeoutMs: 0 = DefaultTimeoutMs, the largest int = none, negative throws.
-	in.RegisterNamespacedStruct(LibraryName, "ConnectOptions", []parser.StructField{
-		{Name: "timeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "tls", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "tlsOptions", Type: parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "TLSOptions"}},
+	in.RegisterNamespacedStruct(LibraryName, "ConnectOptions", []types.Field{
+		{Name: "timeoutMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "tls", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "tlsOptions", Type: types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "TLSOptions"}},
 	})
 	// The options of lookupWith / reverseLookupWith. timeoutMs as in
 	// ConnectOptions. dnsServers ("ip" or "ip:port", port 53 by default, at
 	// most 16): lookupWith asks those servers alone (no hosts file, no search
 	// list); empty is the configured resolver. reverseLookupWith refuses it.
-	in.RegisterNamespacedStruct(LibraryName, "LookupOptions", []parser.StructField{
-		{Name: "timeoutMs", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "dnsServers", Type: parser.ListType(parser.PrimitiveType(parser.TypeString))},
+	in.RegisterNamespacedStruct(LibraryName, "LookupOptions", []types.Field{
+		{Name: "timeoutMs", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "dnsServers", Type: types.ListType(types.PrimitiveType(types.TypeString))},
 	})
 	// The options of readAllWith. maxBytes: 0 = the default cap (256 MiB),
 	// math.MAX_INT = none, negative throws.
-	in.RegisterNamespacedStruct(LibraryName, "ReadOptions", []parser.StructField{
-		{Name: "maxBytes", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "ReadOptions", []types.Field{
+		{Name: "maxBytes", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// A transport failure (refused, reset, unreachable, DNS, TLS): kind "net",
 	// thrown by every call that touches a socket. `op` names the call that
 	// failed, `reason` why; `sent` and `replied` are the exchange facts a
 	// protocol module (http) fills in, false from net itself.
-	in.RegisterNamespacedStruct(LibraryName, "NetError", []parser.StructField{
-		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "message", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "op", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "reason", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "sent", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "replied", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "NetError", []types.Field{
+		{Name: "kind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "message", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "op", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "reason", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "sent", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "replied", Type: types.PrimitiveType(types.TypeBool)},
 	})
 
 	// Unix domain sockets: the peer's credentials, and open descriptors
 	// passed over a unix: stream connection (SCM_RIGHTS).
-	in.RegisterNamespacedStruct(LibraryName, "Cred", []parser.StructField{
-		{Name: "pid", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "uid", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "gid", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Cred", []types.Field{
+		{Name: "pid", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "uid", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "gid", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Fd", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Fd", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "FdRead", []parser.StructField{
-		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "fds", Type: parser.ListType(parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"})},
+	in.RegisterNamespacedStruct(LibraryName, "FdRead", []types.Field{
+		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "fds", Type: types.ListType(types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "Fd"})},
 	})
 
 	// TCP.
@@ -201,7 +201,7 @@ func makeFd(id int64) Value {
 }
 
 func makeFdRead(data []byte, fds []Value) Value {
-	fdType := parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Fd"}
+	fdType := types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "Fd"}
 	return runtime.NamespacedStructVal(LibraryName, "FdRead", []runtime.StructField{
 		{Name: "data", Value: runtime.BytesVal(data)},
 		{Name: "fds", Value: runtime.ListVal(fdType, fds)},
@@ -297,7 +297,7 @@ func stringSlice(ss []string) Value {
 	for i, s := range ss {
 		out[i] = runtime.StringVal(s)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out)
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out)
 }
 
 // closeFn dispatches on the argument's struct tag. Every handle kind (Conn,

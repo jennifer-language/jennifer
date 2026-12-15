@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/interpreter"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // M29.52: `%f|prec` rounds the shortest round-trip decimal half to even, as
@@ -81,7 +81,7 @@ func TestPrintfPrecRoundsDecimal(t *testing.T) {
 	}
 	// %a's per-element prec shares the rule.
 	var buf bytes.Buffer
-	list := runtime.ListVal(parser.PrimitiveType(parser.TypeFloat), []runtime.Value{f(1002.675), f(2.5), f(-0.125)})
+	list := runtime.ListVal(types.PrimitiveType(types.TypeFloat), []runtime.Value{f(1002.675), f(2.5), f(-0.125)})
 	if _, err := callPrintf(in, &buf, vals("%a|prec=2", list)); err != nil {
 		t.Fatal(err)
 	}

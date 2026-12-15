@@ -24,8 +24,8 @@ import (
 	"strings"
 
 	"jennifer-lang.dev/jennifer/internal/lib/doctree"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix (`xml.`) and the `use` name.
@@ -63,8 +63,8 @@ func takeNode(fn string, v runtime.Value) (node, error) {
 
 // valueType is the parser type stamped on a returned `list of xml.Value` so it
 // binds to a declared `list of xml.Value`.
-func valueType() parser.Type {
-	return parser.Type{Kind: parser.TypeStruct, StructNS: LibraryName, StructName: "Value"}
+func valueType() types.Type {
+	return types.Type{Kind: types.TypeStruct, StructNS: LibraryName, StructName: "Value"}
 }
 
 func requireElement(fn string, n node) error {
@@ -357,7 +357,7 @@ func attrsFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 	for i, a := range n.el.attrs {
 		out[i] = own(a.name)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // childrenFn: xml.children(node) -> list of xml.Value, the element children.

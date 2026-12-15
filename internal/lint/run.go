@@ -8,6 +8,7 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/lexer"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // Config holds the tunable thresholds for the checks that have one. The
@@ -40,7 +41,7 @@ type Config struct {
 	// library constant and L114 can tell a misspelt one. Left nil, those reads are
 	// simply unknown.
 	LibStructs map[string]*parser.StructDef
-	LibConsts  map[string]parser.Type
+	LibConsts  map[string]types.Type
 	// Libraries lists every library a `use NAME;` accepts, sorted; the CLI
 	// fills it from the same interpreter. L115 checks each `use` against it.
 	// Left nil, L115 is skipped.

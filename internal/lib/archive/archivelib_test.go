@@ -15,8 +15,8 @@ import (
 	"strings"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func str(s string) runtime.Value { return runtime.StringVal(s) }
@@ -26,7 +26,7 @@ func entriesVal(es []entry) runtime.Value {
 	for i, e := range es {
 		vs[i] = makeEntry(e)
 	}
-	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), vs)
+	return runtime.ListVal(types.NamespacedStructType(LibraryName, "Entry"), vs)
 }
 
 func roundtrip(t *testing.T, format string, in []entry) []entry {
@@ -132,7 +132,7 @@ func TestErrors(t *testing.T) {
 		t.Error("pack: non-list second argument should error")
 	}
 	// a list whose element is not an archive.Entry
-	badList := runtime.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), []runtime.Value{runtime.IntVal(3)})
+	badList := runtime.ListVal(types.NamespacedStructType(LibraryName, "Entry"), []runtime.Value{runtime.IntVal(3)})
 	if _, err := packFn(ctx, []runtime.Value{str("tar"), badList}); err == nil {
 		t.Error("pack: non-Entry list element should error")
 	}

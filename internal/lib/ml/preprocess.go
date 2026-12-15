@@ -8,8 +8,8 @@ import (
 	"math"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // scalerModel is a fitted feature scaler: standardize (z-score) or min-max.
@@ -258,5 +258,5 @@ func kFoldFn(_ runtime.BuiltinCtx, args []runtime.Value) (runtime.Value, error) 
 		})
 		start += sz
 	}
-	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "Fold"), folds), nil
+	return runtime.ListVal(types.NamespacedStructType(LibraryName, "Fold"), folds), nil
 }

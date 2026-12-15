@@ -25,8 +25,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // dataKind is the error kind for input unpack cannot decompress: a bad
@@ -139,22 +139,22 @@ var (
 
 // Install registers the compress surface.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Stream", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Stream", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
 	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
 	// The output cap of unpackWith: 0 is the default, math.MAX_INT none.
 	// lateChange reads LZW without early change (PDF's /EarlyChange 0).
-	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []parser.StructField{
-		{Name: "maxBytes", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "lateChange", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []types.Field{
+		{Name: "maxBytes", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "lateChange", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "unpackWith", unpackWithFn)
 	// The level of packWith / streamWith: "fast", "default" or "best"; "" is
 	// the default. lzw takes none.
-	in.RegisterNamespacedStruct(LibraryName, "PackOptions", []parser.StructField{
-		{Name: "level", Type: parser.PrimitiveType(parser.TypeString)},
+	in.RegisterNamespacedStruct(LibraryName, "PackOptions", []types.Field{
+		{Name: "level", Type: types.PrimitiveType(types.TypeString)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "packWith", packWithFn)
 	in.RegisterNamespaced(LibraryName, "stream", streamFn)

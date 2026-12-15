@@ -6,8 +6,8 @@ package doctree
 import (
 	"fmt"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // DecodeCaps are the caps of one decode: the nesting depth and the node count.
@@ -18,10 +18,10 @@ type DecodeCaps struct {
 
 // DecodeOptionFields are the fields every `NAME.DecodeOptions` has (json,
 // toml, yaml, xml, asn1); a library appends its own (xml's namespaces).
-func DecodeOptionFields(extra ...parser.StructField) []parser.StructField {
-	return append([]parser.StructField{
-		{Name: "maxDepth", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "maxNodes", Type: parser.PrimitiveType(parser.TypeInt)},
+func DecodeOptionFields(extra ...types.Field) []types.Field {
+	return append([]types.Field{
+		{Name: "maxDepth", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxNodes", Type: types.PrimitiveType(types.TypeInt)},
 	}, extra...)
 }
 

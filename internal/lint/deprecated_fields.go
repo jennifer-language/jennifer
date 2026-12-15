@@ -6,6 +6,7 @@ package lint
 import (
 	"jennifer-lang.dev/jennifer/internal/fix"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // reportFixField reports a field of a bundled module's struct that the fix
@@ -37,7 +38,7 @@ func reportFixField(c *checkCtx, t *typer, e parser.Expr, resolve func(string) *
 		}
 	case *parser.FieldAccessExpr:
 		st, ok := t.typeOf(n.Target, resolve)
-		if !ok || st.Kind != parser.TypeStruct || st.StructNS == "" {
+		if !ok || st.Kind != types.TypeStruct || st.StructNS == "" {
 			return
 		}
 		stem, ok := stems[st.StructNS]

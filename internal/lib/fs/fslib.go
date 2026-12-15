@@ -35,8 +35,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -52,35 +52,35 @@ func Install(in runtime.Registry) {
 	// `time.Time` (fs stays decoupled from time at the Go-package
 	// level). Callers who want a time.Time for the mtime write
 	// `time.fromUnixNanos($stat.mtimeNanos)` explicitly.
-	in.RegisterNamespacedStruct(LibraryName, "Stat", []parser.StructField{
-		{Name: "path", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "size", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "isDir", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "mtimeNanos", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "mode", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Stat", []types.Field{
+		{Name: "path", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "size", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "isDir", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "mtimeNanos", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// fs.StatBytes is fs.Stat with the path as bytes, for fs.walkBytes: a
 	// name the filesystem holds need not be UTF-8 (M29.50).
-	in.RegisterNamespacedStruct(LibraryName, "StatBytes", []parser.StructField{
-		{Name: "path", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "size", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "isDir", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "mtimeNanos", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "mode", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "StatBytes", []types.Field{
+		{Name: "path", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "size", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "isDir", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "mtimeNanos", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	// fs.File wraps an integer id into the handle registry. See
 	// handles.go for the open/close/read/write/eof machinery.
-	in.RegisterNamespacedStruct(LibraryName, "File", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "File", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Watcher", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Watcher", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
-	in.RegisterNamespacedStruct(LibraryName, "Event", []parser.StructField{
-		{Name: "path", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "kind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "isDir", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "Event", []types.Field{
+		{Name: "path", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "kind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "isDir", Type: types.PrimitiveType(types.TypeBool)},
 	})
 
 	// One-shot ops. Several verbs (writeString, writeBytes, readBytes)
@@ -814,7 +814,7 @@ func listFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		}
 		out[i] = runtime.StringVal(n)
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeString), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeString), out), nil
 }
 
 // listBytesFn implements fs.listBytes(path) -> list of bytes: fs.list with
@@ -835,7 +835,7 @@ func listBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 	for i, n := range names {
 		out[i] = runtime.BytesVal([]byte(n))
 	}
-	return runtime.ListVal(parser.PrimitiveType(parser.TypeBytes), out), nil
+	return runtime.ListVal(types.PrimitiveType(types.TypeBytes), out), nil
 }
 
 // walkReported maps a path under the resolved walk root back under the
@@ -942,7 +942,7 @@ func walkFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		}
 		results[i] = st
 	}
-	statType := parser.NamespacedStructType(LibraryName, "Stat")
+	statType := types.NamespacedStructType(LibraryName, "Stat")
 	return runtime.ListVal(statType, results), nil
 }
 
@@ -970,5 +970,5 @@ func walkBytesFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		fields[0].Value = runtime.BytesVal([]byte(e.path))
 		results[i] = runtime.NamespacedStructVal(LibraryName, "StatBytes", fields)
 	}
-	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "StatBytes"), results), nil
+	return runtime.ListVal(types.NamespacedStructType(LibraryName, "StatBytes"), results), nil
 }

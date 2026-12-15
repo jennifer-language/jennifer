@@ -15,6 +15,7 @@ import (
 	"jennifer-lang.dev/jennifer/internal/limits"
 	"jennifer-lang.dev/jennifer/internal/module"
 	"jennifer-lang.dev/jennifer/internal/parser"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // moduleReg is the module registry shared across one program run: the
@@ -94,12 +95,12 @@ func (m *loadedModule) isOwnStruct(name string) bool {
 // stamped with one can hold only values of that kind (every element write is
 // checked against it), so no struct can sit among its elements and a walk
 // looking for one (findImpostorStruct) need not visit them.
-func primitiveType(t *parser.Type) bool {
+func primitiveType(t *types.Type) bool {
 	if t == nil {
 		return false
 	}
 	switch t.Kind {
-	case parser.TypeInt, parser.TypeFloat, parser.TypeString, parser.TypeBool, parser.TypeBytes, parser.TypeNull:
+	case types.TypeInt, types.TypeFloat, types.TypeString, types.TypeBool, types.TypeBytes, types.TypeNull:
 		return true
 	}
 	return false
@@ -454,7 +455,7 @@ func moduleArgError(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCa
 // canonical path (identity), so it matches the identity a module value carries
 // once it crosses the boundary - and stays distinct from a same-stem struct in
 // another module.
-func (i *Interpreter) stampModuleStructType(t *parser.Type, mod *loadedModule, at parser.Node) error {
+func (i *Interpreter) stampModuleStructType(t *types.Type, mod *loadedModule, at parser.Node) error {
 	file, line, col := posFor(at)
 	if !mod.isOwnStruct(t.StructName) {
 		return &runtime.RuntimeError{Msg: fmt.Sprintf("module %q has no struct %q", t.StructNS, t.StructName), File: file, Line: line, Col: col}
@@ -473,7 +474,7 @@ func (i *Interpreter) stampModuleStructType(t *parser.Type, mod *loadedModule, a
 // loaded module's file stem is also ns and declares Name: the module's type
 // is still reachable by its alias (`jm.Value`), the library's by no other
 // spelling.
-func (i *Interpreter) libraryOwnsType(t *parser.Type) bool {
+func (i *Interpreter) libraryOwnsType(t *types.Type) bool {
 	if t.ModPath != "" {
 		return false
 	}
@@ -503,8 +504,8 @@ func (i *Interpreter) ownModPath(modPath string) bool {
 // localTypeRef reports whether t names a struct or enum declared in this
 // interpreter: a bare name (not yet stamped, or the entry program's own) or one
 // stamped with this module's own identity.
-func (i *Interpreter) localTypeRef(t parser.Type) bool {
-	if t.Kind != parser.TypeStruct {
+func (i *Interpreter) localTypeRef(t types.Type) bool {
+	if t.Kind != types.TypeStruct {
 		return false
 	}
 	if t.ModPath != "" {
@@ -523,7 +524,7 @@ func (i *Interpreter) localTypeRef(t parser.Type) bool {
 // like a bare `alias.Struct` and matches the identity a value carries once it
 // crosses the boundary. Non-struct types (scalars, list-of-int, ...) simply
 // recurse into their nil sub-types and are left untouched.
-func (i *Interpreter) resolveDeclaredStructNS(t *parser.Type, at parser.Node) error {
+func (i *Interpreter) resolveDeclaredStructNS(t *types.Type, at parser.Node) error {
 	if t == nil {
 		return nil
 	}
@@ -533,10 +534,10 @@ func (i *Interpreter) resolveDeclaredStructNS(t *parser.Type, at parser.Node) er
 	if t.Resolved {
 		return nil
 	}
-	if t.Kind == parser.TypeStruct && i.ownModPath(t.ModPath) {
+	if t.Kind == types.TypeStruct && i.ownModPath(t.ModPath) {
 		// This module's own type, stamped by an earlier pass whose element /
 		// key / value sub-type failed to resolve: nothing to redo at this level.
-	} else if t.Kind == parser.TypeStruct {
+	} else if t.Kind == types.TypeStruct {
 		// A module struct is named either by the importer's alias (first pass)
 		// or, once stamped, by the module's own stem. Recognising the stem
 		// keeps re-resolution idempotent: this same DefineStmt type is
@@ -973,18 +974,18 @@ func checkReferentialClosure(prog *parser.Program, exports map[string]bool) erro
 	}
 	// privateStructIn returns the name of a private module struct reachable
 	// through t (directly or as a list / map / task element), or "".
-	var privateStructIn func(t parser.Type) string
-	privateStructIn = func(t parser.Type) string {
+	var privateStructIn func(t types.Type) string
+	privateStructIn = func(t types.Type) string {
 		switch t.Kind {
-		case parser.TypeStruct:
+		case types.TypeStruct:
 			if t.StructNS == "" && moduleStructs[t.StructName] && !exports[t.StructName] {
 				return t.StructName
 			}
-		case parser.TypeList, parser.TypeTask:
+		case types.TypeList, types.TypeTask:
 			if t.Element != nil {
 				return privateStructIn(*t.Element)
 			}
-		case parser.TypeMap:
+		case types.TypeMap:
 			if t.KeyType != nil {
 				if n := privateStructIn(*t.KeyType); n != "" {
 					return n

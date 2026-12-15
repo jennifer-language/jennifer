@@ -27,8 +27,8 @@ import (
 	stdtime "time"
 	"unicode"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -71,15 +71,15 @@ func ResetForTest() {
 // libraries, `testing.run` needs to invoke user methods; capture
 // the interpreter reference so runFn can dispatch.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Result", []parser.StructField{
-		{Name: "name", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "ms", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "passed", Type: parser.PrimitiveType(parser.TypeBool)},
-		{Name: "errorKind", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "errorMessage", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "file", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "line", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "col", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Result", []types.Field{
+		{Name: "name", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "ms", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "passed", Type: types.PrimitiveType(types.TypeBool)},
+		{Name: "errorKind", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "errorMessage", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "file", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "line", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "col", Type: types.PrimitiveType(types.TypeInt)},
 	})
 
 	in.RegisterNamespaced(LibraryName, "run", makeRunFn(in))
@@ -242,7 +242,7 @@ func resultsFn(_ runtime.BuiltinCtx, args []Value) (Value, error) {
 		out[i] = recToValue(r)
 	}
 	return runtime.ListVal(
-		parser.NamespacedStructType(LibraryName, "Result"), out,
+		types.NamespacedStructType(LibraryName, "Result"), out,
 	), nil
 }
 

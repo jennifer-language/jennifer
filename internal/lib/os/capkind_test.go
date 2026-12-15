@@ -9,8 +9,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // TestSpawnHandleCapIsKindLimit: os.spawn past the live-child cap is kind
@@ -32,7 +32,7 @@ func TestSpawnHandleCapIsKindLimit(t *testing.T) {
 		handles = saved
 		handlesMu.Unlock()
 	}()
-	argv := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{runtime.StringVal("true")})
+	argv := runtime.ListVal(types.PrimitiveType(types.TypeString), []runtime.Value{runtime.StringVal("true")})
 	_, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{argv})
 	var ce *limits.CapError
 	if !errors.As(err, &ce) {
@@ -51,7 +51,7 @@ func TestWaitKeepsHandle(t *testing.T) {
 	if !execSupported() {
 		t.Skip("no exec on this build")
 	}
-	argv := runtime.ListVal(parser.PrimitiveType(parser.TypeString), []runtime.Value{runtime.StringVal("true")})
+	argv := runtime.ListVal(types.PrimitiveType(types.TypeString), []runtime.Value{runtime.StringVal("true")})
 	p, err := spawnFn(runtime.BuiltinCtx{}, []runtime.Value{argv})
 	if err != nil {
 		t.Fatal(err)

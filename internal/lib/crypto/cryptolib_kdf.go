@@ -20,20 +20,20 @@ import (
 	"fmt"
 	"strings"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // kdfParamFields is crypto.KdfParams in declaration order.
-var kdfParamFields = []parser.StructField{
-	{Name: "info", Type: parser.PrimitiveType(parser.TypeBytes)},
-	{Name: "iterations", Type: parser.PrimitiveType(parser.TypeInt)},
-	{Name: "time", Type: parser.PrimitiveType(parser.TypeInt)},
-	{Name: "memoryKiB", Type: parser.PrimitiveType(parser.TypeInt)},
-	{Name: "threads", Type: parser.PrimitiveType(parser.TypeInt)},
-	{Name: "n", Type: parser.PrimitiveType(parser.TypeInt)},
-	{Name: "r", Type: parser.PrimitiveType(parser.TypeInt)},
-	{Name: "p", Type: parser.PrimitiveType(parser.TypeInt)},
+var kdfParamFields = []types.Field{
+	{Name: "info", Type: types.PrimitiveType(types.TypeBytes)},
+	{Name: "iterations", Type: types.PrimitiveType(types.TypeInt)},
+	{Name: "time", Type: types.PrimitiveType(types.TypeInt)},
+	{Name: "memoryKiB", Type: types.PrimitiveType(types.TypeInt)},
+	{Name: "threads", Type: types.PrimitiveType(types.TypeInt)},
+	{Name: "n", Type: types.PrimitiveType(types.TypeInt)},
+	{Name: "r", Type: types.PrimitiveType(types.TypeInt)},
+	{Name: "p", Type: types.PrimitiveType(types.TypeInt)},
 }
 
 // kdfSpec says which KdfParams an algorithm takes: required ones must be set,

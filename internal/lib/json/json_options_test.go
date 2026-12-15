@@ -10,8 +10,8 @@ import (
 	"testing"
 
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // opts builds a json.EncodeOptions value as a program would.
@@ -41,7 +41,7 @@ func sample(t *testing.T) runtime.Value {
 		{Name: "name", Value: runtime.StringVal("<a&b>" + "\u2028")},
 		{Name: "age", Value: runtime.FloatVal(36)},
 	})
-	return runtime.MapVal(parser.Type{}, parser.Type{}, []runtime.MapEntry{
+	return runtime.MapVal(types.Type{}, types.Type{}, []runtime.MapEntry{
 		{Key: runtime.StringVal("m"), Value: d},
 		{Key: runtime.StringVal("k"), Value: st},
 		{Key: runtime.StringVal("c"), Value: runtime.IntVal(7)},
@@ -98,9 +98,9 @@ func TestEncodeWithRawHtml(t *testing.T) {
 // RFC 8785: sorted keys (UTF-16 order), no whitespace, minimal escapes,
 // ECMAScript numbers.
 func TestEncodeWithCanonical(t *testing.T) {
-	v := runtime.MapVal(parser.Type{}, parser.Type{}, []runtime.MapEntry{
+	v := runtime.MapVal(types.Type{}, types.Type{}, []runtime.MapEntry{
 		{Key: runtime.StringVal("b"), Value: runtime.IntVal(1)},
-		{Key: runtime.StringVal("a"), Value: runtime.ListVal(parser.Type{}, []runtime.Value{
+		{Key: runtime.StringVal("a"), Value: runtime.ListVal(types.Type{}, []runtime.Value{
 			runtime.FloatVal(1), runtime.FloatVal(math.Copysign(0, -1)), runtime.FloatVal(1e21),
 			runtime.FloatVal(1e-7), runtime.FloatVal(0.000001), runtime.FloatVal(2.5),
 			runtime.IntVal(1 << 53), runtime.IntVal(-(1 << 53)),
@@ -127,7 +127,7 @@ func TestCanonicalKeyOrder(t *testing.T) {
 	for i, k := range keys {
 		entries[i] = runtime.MapEntry{Key: runtime.StringVal(k), Value: runtime.IntVal(int64(i))}
 	}
-	got := encWith(t, runtime.MapVal(parser.Type{}, parser.Type{}, entries), opts(0, false, false, true))
+	got := encWith(t, runtime.MapVal(types.Type{}, types.Type{}, entries), opts(0, false, false, true))
 	want := `{"\r":1,"1":3,"` + "\u0080" + `":5,"` + "\u00f6" + `":6,"` + "\u20ac" + `":0,"` + "\U0001f600" + `":4,"` + "\ufb33" + `":2}`
 	if got != want {
 		t.Errorf("canonical key order =\n%q\nwant\n%q", got, want)
@@ -198,7 +198,7 @@ func TestMergePatchValues(t *testing.T) {
 	}
 	sb.WriteString("}")
 	target := doc(t, sb.String())
-	patch := runtime.MapVal(parser.Type{}, parser.Type{}, []runtime.MapEntry{
+	patch := runtime.MapVal(types.Type{}, types.Type{}, []runtime.MapEntry{
 		{Key: runtime.StringVal("kc"), Value: runtime.Null()},
 		{Key: runtime.StringVal("kq"), Value: runtime.Null()},
 		{Key: runtime.StringVal("ka"), Value: runtime.StringVal("x")},
@@ -233,7 +233,7 @@ func TestMergePatchValues(t *testing.T) {
 func TestMergePatchDepthIsLimit(t *testing.T) {
 	deep := runtime.IntVal(1)
 	for i := 0; i < limits.MaxNestingDepth+5; i++ {
-		deep = runtime.ListVal(parser.ListType(parser.PrimitiveType(parser.TypeInt)), []runtime.Value{deep})
+		deep = runtime.ListVal(types.ListType(types.PrimitiveType(types.TypeInt)), []runtime.Value{deep})
 	}
 	small := doc(t, `{"a":1}`)
 	for _, args := range [][]runtime.Value{{deep, small}, {small, deep}} {

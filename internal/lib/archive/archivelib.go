@@ -27,8 +27,8 @@ import (
 
 	"jennifer-lang.dev/jennifer/internal/dataerr"
 	"jennifer-lang.dev/jennifer/internal/limits"
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // maxDecompressed / maxEntries are the DEFAULT caps for archive.unpack: the total
@@ -176,22 +176,22 @@ type entry struct {
 
 // Install registers the archive surface.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Entry", []parser.StructField{
-		{Name: "name", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "data", Type: parser.PrimitiveType(parser.TypeBytes)},
-		{Name: "mode", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "mtime", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "stored", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "Entry", []types.Field{
+		{Name: "name", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "data", Type: types.PrimitiveType(types.TypeBytes)},
+		{Name: "mode", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "mtime", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "stored", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	// Caps for unpackWith: a 0 field takes the default, a positive field sets
 	// it, math.MAX_INT disables it, a negative field throws. The zero value is
 	// all defaults, so a bare `archive.UnpackOptions{}` behaves like
 	// archive.unpack.
-	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []parser.StructField{
-		{Name: "maxTotalBytes", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "maxEntryBytes", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "maxEntries", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "skipSpecial", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "UnpackOptions", []types.Field{
+		{Name: "maxTotalBytes", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxEntryBytes", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "maxEntries", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "skipSpecial", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespacedOwned(LibraryName, "pack", packFn)
 	in.RegisterNamespacedOwned(LibraryName, "unpack", unpackFn)
@@ -391,7 +391,7 @@ func finishUnpack(ctx runtime.BuiltinCtx, fnName string, entries []entry, err er
 	for i, e := range entries {
 		out[i] = makeEntry(e)
 	}
-	return runtime.ListVal(parser.NamespacedStructType(LibraryName, "Entry"), out), nil
+	return runtime.ListVal(types.NamespacedStructType(LibraryName, "Entry"), out), nil
 }
 
 // capsFromOptions reads an archive.UnpackOptions into unpackCaps: a 0 field takes

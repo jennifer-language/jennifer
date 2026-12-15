@@ -90,6 +90,12 @@ described in [index.md](index.md#pipeline); this page is the file-level index.
 | `parser_test.go` / `fold_test.go` / `ownership_test.go` / `borrow_test.go` | Parser, constant-folding (incl. "runtime error stays runtime"), ownership, and borrow-analysis tests. |
 | `ranges_test.go` / `recover_test.go` | Node-range table over every node kind and range invariants; recovery cases, a corpus of workspace sources broken by truncation and token deletion (`testdata/corpus`), `FuzzParseAll`. |
 
+## Type descriptors (`internal/types/`)
+
+| File | Description |
+| ---- | ----------- |
+| `types.go` | `Type`, `TypeKind`, `FuncSig`, `Field` and the constructors (`PrimitiveType`, `ListType`, `MapType`, ...): the static types, below the parser and the runtime (M32.3). The parser keeps the names as aliases. |
+
 ## Runtime (`internal/runtime/`)
 
 The value layer below the evaluator (M30.24). The libraries import it, not the
@@ -120,7 +126,8 @@ interpreter.
 | `spawncapture.go` | Spawn-capture analysis: the globals each `spawn` body reads, so the snapshot copies only those. |
 | `argsnap.go` | Argument snapshots: marks call arguments that alias a global a later argument may mutate, so they are copied (never borrowed). |
 | `intfast.go` | In-place int / bool fast path for operands, conditions and assignments; falls back to the general evaluator on anything it does not handle exactly. |
-| `structlit_check.go` | `checkStructLits`: load-time field-set check of every struct / enum-variant literal. |
+| `structlit_check.go` | `checkStructLits`: load-time field-set check of every struct / enum-variant literal (a field with a default may be left out). |
+| `fielddefault.go` | Struct field defaults (M32.12): `checkFieldDefaults` (constant forms, at load), `fieldDefault` (evaluated once in the declaring module, memoised on the field), `libraryDefault` (a Go library's `types.Field.Default`). |
 | `nesting.go` | Value-nesting cap (M28.37): list / map / struct / enum literals and index / field / append writes check that the value they build stays within `limits.MaxNestingDepth` levels (`nestHeight`, cached in `Value.Nest`) and raise a catchable `"limit"` error. |
 | `stackguard_std.go` / `stackguard_tiny.go` | `stackTooDeep`: on `jennifer-tiny`, a call chain past 3 MB of the fixed 4 MB stack raises the call-depth `"limit"` error (M28.72); no-op on the default binary, which relies on `MaxCallDepth`. |
 | `profiling.go` | The optional `Profiler` interface and `eagerCopy` hook. |

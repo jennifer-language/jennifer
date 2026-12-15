@@ -7,8 +7,8 @@ import (
 	"math"
 	"testing"
 
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 func intList(ns ...int64) runtime.Value {
@@ -306,7 +306,7 @@ func TestGeometricHarmonicMean(t *testing.T) {
 func TestSelectionLargeInts(t *testing.T) {
 	// min/max/range/mode on ints above 2^53 must use exact comparison, not a
 	// lossy float64 view that merges or mis-orders them.
-	xs := runtime.ListVal(parser.PrimitiveType(parser.TypeInt), []runtime.Value{
+	xs := runtime.ListVal(types.PrimitiveType(types.TypeInt), []runtime.Value{
 		runtime.IntVal(9007199254740993), runtime.IntVal(9007199254740992),
 		runtime.IntVal(1), runtime.IntVal(1),
 	})

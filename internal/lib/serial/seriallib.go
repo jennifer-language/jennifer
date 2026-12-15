@@ -18,8 +18,8 @@
 package seriallib
 
 import (
-	"jennifer-lang.dev/jennifer/internal/parser"
 	"jennifer-lang.dev/jennifer/internal/runtime"
+	"jennifer-lang.dev/jennifer/internal/types"
 )
 
 // LibraryName is the namespace prefix and `use` name.
@@ -32,18 +32,18 @@ type Value = runtime.Value
 // / read / write / flush / close / setReadDeadline / setWriteDeadline) are
 // provided by the build-tag-selected file.
 func Install(in runtime.Registry) {
-	in.RegisterNamespacedStruct(LibraryName, "Port", []parser.StructField{
-		{Name: "id", Type: parser.PrimitiveType(parser.TypeInt)},
+	in.RegisterNamespacedStruct(LibraryName, "Port", []types.Field{
+		{Name: "id", Type: types.PrimitiveType(types.TypeInt)},
 	})
 	// Full line configuration for openWith; open() is the 8N1 shorthand. A
 	// zero field takes the default (9600 8N1, no flow control, exclusive).
-	in.RegisterNamespacedStruct(LibraryName, "Options", []parser.StructField{
-		{Name: "baud", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "dataBits", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "parity", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "stopBits", Type: parser.PrimitiveType(parser.TypeInt)},
-		{Name: "flowControl", Type: parser.PrimitiveType(parser.TypeString)},
-		{Name: "shared", Type: parser.PrimitiveType(parser.TypeBool)},
+	in.RegisterNamespacedStruct(LibraryName, "Options", []types.Field{
+		{Name: "baud", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "dataBits", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "parity", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "stopBits", Type: types.PrimitiveType(types.TypeInt)},
+		{Name: "flowControl", Type: types.PrimitiveType(types.TypeString)},
+		{Name: "shared", Type: types.PrimitiveType(types.TypeBool)},
 	})
 	in.RegisterNamespaced(LibraryName, "open", openFn)
 	in.RegisterNamespaced(LibraryName, "openWith", openWithFn)
