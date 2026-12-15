@@ -48,9 +48,9 @@ func fnHome(v runtime.Value) *Interpreter {
 func (i *Interpreter) InvokeFunc(c runtime.BuiltinCtx, fn runtime.Value, move int, args []runtime.Value) (runtime.Value, error) {
 	chain := ctxChain(c)
 	if home := fnHome(fn); home != nil && home != i {
-		return home.callFromModule(methodOf(fn), chain, move, args)
+		return home.callFromModule(methodOf(fn), capturedOf(fn), chain, move, args)
 	}
-	return i.callMethodWithDepthRoot(methodOf(fn), chain, ctxFrame(c), move, args...)
+	return i.callMethodWithDepthRoot(methodOf(fn), capturedOf(fn), chain, ctxFrame(c), move, args...)
 }
 
 // CallNamed invokes a top-level method by name for a builtin
@@ -64,7 +64,7 @@ func (i *Interpreter) CallNamed(c runtime.BuiltinCtx, name string, args []runtim
 		if !ok {
 			return runtime.Value{}, fmt.Errorf("function %q is not defined", name)
 		}
-		return i.callFromModule(m, ctxChain(c), 0, args)
+		return i.callFromModule(m, nil, ctxChain(c), 0, args)
 	}
 	return i.CallByNameWithRoot(name, ctxChain(c), ctxFrame(c), args...)
 }
@@ -76,25 +76,31 @@ func (i *Interpreter) CallInHost(c runtime.BuiltinCtx, name string, args []runti
 }
 
 // MethodParams returns the parameter types of the top-level method CallByName
-// would dispatch to, ok=false when none is defined.
-func (i *Interpreter) MethodParams(name string) ([]types.Type, bool) {
+// would dispatch to and whether its last one is optional (M32.13), ok=false
+// when none is defined.
+func (i *Interpreter) MethodParams(name string) ([]types.Type, bool, bool) {
 	m, ok := i.methods[name]
 	if !ok {
-		return nil, false
+		return nil, false, false
 	}
 	out := make([]types.Type, len(m.Params))
 	for k := range m.Params {
 		out[k] = m.Params[k].Type
 	}
-	return out, true
+	return out, m.FuncOptional(), true
 }
 
 // methodOf returns the method a func value holds: the tree-walker's own
 // function type behind the runtime's opaque Func (nil for a builtin or the
 // null func).
 func methodOf(fn runtime.Value) *parser.MethodDef {
-	m, _ := fn.Fn().(*parser.MethodDef)
-	return m
+	switch f := fn.Fn().(type) {
+	case *parser.MethodDef:
+		return f
+	case *closure:
+		return f.MethodDef
+	}
+	return nil
 }
 
 // HostHasMethod reports whether the entry program defines a top-level method.

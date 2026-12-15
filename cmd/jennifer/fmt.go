@@ -415,6 +415,10 @@ type fmtState struct {
 	// `{` outside the parameter list, a block even after a declared return
 	// type that ends in a struct name (`) as Tree {`).
 	pendingFuncBody bool
+	// pendingFuncDepth is the paren depth at which that body's `{` comes: 0
+	// for a named function, the literal's own depth for a func literal
+	// (M32.4), which may sit inside a call's arguments.
+	pendingFuncDepth int
 	// tokens is the full token slice and tokenIdx the index of the token
 	// currently being emitted, so emit() can look ahead over a whole
 	// container (to the matching close bracket) to decide whether it wraps.
@@ -512,7 +516,7 @@ func (f *fmtState) emit(t, next lexer.Token) {
 		case f.pendingStructBrace:
 			kind = braceStruct
 			f.pendingStructBrace = false
-		case f.pendingFuncBody && f.parenDepth == 0:
+		case f.pendingFuncBody && f.parenDepth == f.pendingFuncDepth:
 			kind = braceBlock
 			f.pendingFuncBody = false
 		case f.hasPrev && f.prev.Type == lexer.TOKEN_ELSE && f.currentBraceKind() == braceMatch:
@@ -624,6 +628,10 @@ func (f *fmtState) emit(t, next lexer.Token) {
 		// type (`as func`, `func(int) as bool`).
 		if next.Type == lexer.TOKEN_IDENT {
 			f.pendingFuncBody = true
+			f.pendingFuncDepth = 0
+		} else if f.hasPrev && isFuncLiteral(f.tokens, f.tokenIdx, f.prev.Type) {
+			f.pendingFuncBody = true
+			f.pendingFuncDepth = f.parenDepth
 		}
 	case lexer.TOKEN_MATCH:
 		f.pendingMatchBrace = true
@@ -823,7 +831,7 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 		f.pendingTriviaSpace = false
 		switch t.Type {
 		case lexer.TOKEN_RPAREN, lexer.TOKEN_COMMA, lexer.TOKEN_SEMI,
-			lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON:
+			lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON, lexer.TOKEN_QUESTION:
 			return
 		}
 		f.writeByte(' ')
@@ -1042,7 +1050,7 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 	// close, comma, semi, dot, or `:` (map-literal key/value separator).
 	switch t.Type {
 	case lexer.TOKEN_RPAREN, lexer.TOKEN_COMMA, lexer.TOKEN_SEMI,
-		lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON:
+		lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON, lexer.TOKEN_QUESTION:
 		return
 	}
 	if f.prev.Type == lexer.TOKEN_LPAREN || f.prev.Type == lexer.TOKEN_DOT ||
@@ -1064,8 +1072,10 @@ func (f *fmtState) writeSeparator(t lexer.Token) {
 // tokens[i] (the token right after a binary joiner), up to the next same-depth
 // joiner or boundary (`;`, `,`, or a close bracket that ends the enclosing
 // group), and followW: the width of ` <joiner>` when another binary joiner
-// immediately follows the operand (0 at a boundary). Used to decide whether
-// appending this operand - plus the operator that would hang after it - fits.
+// immediately follows the operand, else what the line carries after the
+// operand up to where it ends or may break (trailingWidth: the close brackets,
+// `;`, `,` or the ` {` of an `if (... > 0) {` header). Used to decide whether
+// appending this operand - plus what follows it on the line - fits.
 func (f *fmtState) nextOperandWidth(i int) (int, int) {
 	depth := 0
 	width := 0
@@ -1076,12 +1086,12 @@ func (f *fmtState) nextOperandWidth(i int) (int, int) {
 			depth++
 		case lexer.TOKEN_RPAREN, lexer.TOKEN_RBRACKET, lexer.TOKEN_RBRACE:
 			if depth == 0 {
-				return width, 0
+				return width, f.operandTail(i, j)
 			}
 			depth--
 		case lexer.TOKEN_SEMI, lexer.TOKEN_COMMA:
 			if depth == 0 {
-				return width, 0
+				return width, f.operandTail(i, j)
 			}
 		default:
 			// Every binary joiner is a wrap point (isBinaryJoiner), so the
@@ -1100,6 +1110,16 @@ func (f *fmtState) nextOperandWidth(i int) (int, int) {
 		width += tokenWidth(t)
 	}
 	return width, 0
+}
+
+// operandTail is the width the line carries after an operand that runs from
+// tokens[i] to the boundary at tokens[j], as trailingWidth measures it for a
+// container; 0 for an empty operand.
+func (f *fmtState) operandTail(i, j int) int {
+	if j <= i {
+		return 0
+	}
+	return trailingWidth(f.tokens, j-1, f.wrapStack)
 }
 
 // prevContainerWraps reports whether the container we are currently *inside*
@@ -1556,7 +1576,7 @@ func inlineSepWidth(prev, cur lexer.Token, prevUnary bool) int {
 	}
 	switch cur.Type {
 	case lexer.TOKEN_RPAREN, lexer.TOKEN_COMMA, lexer.TOKEN_SEMI,
-		lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON:
+		lexer.TOKEN_DOT, lexer.TOKEN_DOTDOT, lexer.TOKEN_RBRACKET, lexer.TOKEN_COLON, lexer.TOKEN_QUESTION:
 		return 0
 	}
 	switch prev.Type {
@@ -1834,4 +1854,64 @@ func (f *fmtState) decideArmWrap(open int) bool {
 	// inlineContainerWidth (measuring a tight literal body) leaves out.
 	w := inlineContainerWidth(f.tokens, open, end) + 2
 	return f.effectiveStartCol()+w > maxLineLength
+}
+
+// isFuncLiteral reports whether the `func` at tokens[i] starts a func literal
+// (M32.4) rather than a `func(...)` type: a type follows `as`, `of` or `to`,
+// or sits in another signature, and is never followed by a body. A literal's
+// `)` is followed by its `{` body, directly or after `as T`. prev is the token
+// before the `func`.
+func isFuncLiteral(tokens []lexer.Token, i int, prev lexer.TokenType) bool {
+	switch prev {
+	case lexer.TOKEN_AS, lexer.TOKEN_OF, lexer.TOKEN_TO:
+		return false
+	}
+	j := nextReal(tokens, i)
+	if j < 0 || tokens[j].Type != lexer.TOKEN_LPAREN {
+		return false
+	}
+	end := spanEnd(tokens, j)
+	if end < 0 {
+		return false
+	}
+	k := nextReal(tokens, end)
+	if k >= 0 && tokens[k].Type == lexer.TOKEN_AS {
+		// Skip the result type: up to the first token that cannot be part of
+		// one at this depth, balancing a signature's own parentheses.
+		depth := 0
+		for k = nextReal(tokens, k); k >= 0; k = nextReal(tokens, k) {
+			switch tokens[k].Type {
+			case lexer.TOKEN_LPAREN:
+				depth++
+				continue
+			case lexer.TOKEN_RPAREN:
+				if depth == 0 {
+					return false
+				}
+				depth--
+				continue
+			case lexer.TOKEN_LBRACE:
+				return depth == 0
+			case lexer.TOKEN_SEMI, lexer.TOKEN_COMMA, lexer.TOKEN_INIT, lexer.TOKEN_RBRACE, lexer.TOKEN_EOF:
+				if depth == 0 {
+					return false
+				}
+			}
+		}
+		return false
+	}
+	return k >= 0 && tokens[k].Type == lexer.TOKEN_LBRACE
+}
+
+// nextReal is the index of the first non-trivia token after tokens[i], -1 at
+// the end.
+func nextReal(tokens []lexer.Token, i int) int {
+	for j := i + 1; j < len(tokens); j++ {
+		switch tokens[j].Type {
+		case lexer.TOKEN_COMMENT_LINE, lexer.TOKEN_COMMENT_BLOCK, lexer.TOKEN_COMMENT_SHEBANG, lexer.TOKEN_BLANK_LINE:
+			continue
+		}
+		return j
+	}
+	return -1
 }

@@ -73,6 +73,8 @@ func TestUnusedLocal(t *testing.T) {
 		{"used only in a range expression", `func f() { def hi as int init 3; def r as list of int init 0..$hi; return len($r); }`, 0},
 		{"used only as a func-value callee", `func g() { return; } func f() { def fn as func init g; $fn(); return 0; }`, 0},
 		{"used only as a func-value call arg", `func g(n as int) { return; } func f() { def fn as func init g; def a as int init 5; $fn($a); return 0; }`, 0},
+		{"used only in a func literal", `func f() as func { def k as int init 2; return func(n as int) as int { return $n * $k; }; }`, 0},
+		{"unused inside a func literal flagged", `func f() as func { return func() { def dead as int init 2; return; }; }`, 1},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -781,6 +783,20 @@ func many() { return paint("x", 3, 9); }`
 		diags := lintSrc(t, src, only("L109"), cfg)
 		if got := countID(diags, "L109"); got != 2 {
 			t.Fatalf("L109 count = %d, want 2 (few + many): %v", got, diags)
+		}
+	})
+	t.Run("an optional last parameter takes n or n + 1 arguments", func(t *testing.T) {
+		src := `def struct O { a as int };
+func paint(title as string, o? as O) { return $title; }
+func ok() { paint("x"); return paint("x", O{a: 1}); }
+func few() { return paint(); }
+func many() { return paint("x", O{a: 1}, 9); }`
+		diags := lintSrc(t, src, only("L109"), cfg)
+		if got := countID(diags, "L109"); got != 2 {
+			t.Fatalf("L109 count = %d, want 2 (few + many): %v", got, diags)
+		}
+		if !strings.Contains(diags[0].Message, "takes 1 or 2 argument(s)") {
+			t.Errorf("message: %s", diags[0].Message)
 		}
 	})
 	t.Run("a func-value binding call and an undefined call are not arity-checked", func(t *testing.T) {

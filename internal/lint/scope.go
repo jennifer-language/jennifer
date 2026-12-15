@@ -381,6 +381,10 @@ func (s *scoped) doExpr(e parser.Expr) {
 		}
 	case *parser.LenExpr:
 		s.doExpr(n.Operand)
+	case *parser.FuncLit:
+		// A func literal is a function in place: its parameters frame and body,
+		// with the enclosing frames still visible, so a captured local is used.
+		s.method(n.Method)
 	case *parser.SpawnExpr:
 		// Spawn bodies get their own frame. References inside still mark
 		// outer bindings used (the spawn captures the enclosing scope), but

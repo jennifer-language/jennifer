@@ -352,6 +352,13 @@ func (s *refScan) walkExpr(e parser.Expr) {
 		for _, a := range n.Args {
 			s.walkExpr(a)
 		}
+	case *parser.FuncLit:
+		// Evaluating a func literal reads exactly what it captures. Its body
+		// runs only when the value is called, through a func value (which
+		// marks all above) or a callback builtin (qualifiedCall).
+		for _, c := range n.Method.Captured {
+			s.use(c.Name)
+		}
 	case *parser.SpawnExpr:
 		// Descend into a nested spawn: it snapshots from this frame, so this
 		// snapshot must hold whatever the nested one needs. Its own locals are

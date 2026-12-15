@@ -159,6 +159,7 @@ var rangeCases = []struct {
 	{"CallValueExpr", "f($fn(1)(2));", []string{"$fn(1)(2)", "$fn(1)"}},
 	{"LenExpr", "f(len($xs));", []string{"len($xs)"}},
 	{"SpawnExpr", "def t as task of int init spawn { return 1; };", []string{"spawn { return 1; }"}},
+	{"FuncLit", "def g as func init func(n as int) as int { return $n; };", []string{"func(n as int) as int { return $n; }"}},
 	{"QualifiedCallExpr", "io.print(1);\ntask.wait($t);", []string{"io.print(1)", "task.wait($t)"}},
 	{"QualifiedConstRefExpr", "f(math.PI, Shape.Empty);", []string{"math.PI", "Shape.Empty"}},
 	{"UnaryExpr", "f(not -~$x);", []string{"not -~$x", "-~$x", "~$x"}},

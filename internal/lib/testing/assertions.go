@@ -129,14 +129,18 @@ func assertContainsFn(ctx runtime.BuiltinCtx, args []Value) (Value, error) {
 // a defined method or args don't fit its parameters, so a misspelt name or a
 // wrong argument list can't read as "the function threw".
 func checkDispatch(ctx runtime.BuiltinCtx, fnName, name string, args []Value) error {
-	params, ok := ctx.MethodParams(name)
+	params, optional, ok := ctx.MethodParams(name)
 	if !ok {
 		return fmt.Errorf("%s: function %q is not defined", fnName, name)
 	}
-	if len(params) != len(args) {
-		return fmt.Errorf("%s: function %q takes %d parameter(s), got %d", fnName, name, len(params), len(args))
+	if len(args) != len(params) && !(optional && len(args) == len(params)-1) {
+		want := fmt.Sprint(len(params))
+		if optional {
+			want = fmt.Sprintf("%d or %d", len(params)-1, len(params))
+		}
+		return fmt.Errorf("%s: function %q takes %s parameter(s), got %d", fnName, name, want, len(args))
 	}
-	for i, p := range params {
+	for i, p := range params[:len(args)] {
 		if !args[i].MatchesDeclared(p) {
 			return fmt.Errorf("%s: argument %d to %q must be %s, got %s", fnName, i+1, name, p, args[i].Kind)
 		}

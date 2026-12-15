@@ -1448,6 +1448,12 @@ func (w *dbgWalker) field(f reflect.Value, fn *dbgFunc, owner *stmtInfo) {
 				name = "<spawn in " + fn.display() + ">"
 			}
 			w.stmts(x.Body, &dbgFunc{name: name}, true)
+		case *parser.FuncLit:
+			name := "<func literal>"
+			if !strings.HasPrefix(fn.name, "<") {
+				name = "<func literal in " + fn.display() + ">"
+			}
+			w.stmts(x.Method.Body.Stmts, &dbgFunc{name: name, module: fn.module}, true)
 		case parser.Stmt:
 			w.stmt(x, fn, false, false)
 		case parser.Expr:

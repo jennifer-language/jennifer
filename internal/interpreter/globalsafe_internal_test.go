@@ -67,6 +67,8 @@ func TestComputeEntryGlobalSafe(t *testing.T) {
 		{"binding match arm body writes a global", `def enum V { Num { n as int }, Formula { src as string } }; def g as int init 0; func f(v as V) { match ($v) { when Formula(x) { $g = 1; } else { } } }`, map[string]bool{"f": false}},
 		// A value arm's values do run, so a call there still counts.
 		{"value match arm calling a writer", `def g as int init 0; func h() { $g = 1; return 1; } func f(n as int) { match ($n) { when h() { return 1; } else { return 0; } } }`, map[string]bool{"f": false}},
+		// Making a func literal runs none of its body (M32.4).
+		{"makes a func literal that writes a global", `def g as int init 0; func f(xs as list of int) { def h as func init func() { $g = 1; }; return $xs[0]; }`, map[string]bool{"f": true}},
 		{"deep transitive: safe -> safe -> writer", `def g as int init 0; func c() { $g = 1; } func b() { c(); } func a(xs as list of int) { b(); return $xs[0]; }`, map[string]bool{"a": false, "b": false, "c": false}},
 	}
 	for _, c := range cases {
@@ -176,5 +178,40 @@ func TestStampArgSnapshots(t *testing.T) {
 			t.Errorf("call %d: ArgSnap = %v, want %v", k, c.ArgSnap, want[k])
 		}
 		k++
+	}
+}
+
+// A func literal's own function (M32.4) is analysed like a method: GlobalSafe
+// by its body, and a spawn in it that re-enters counts for the host.
+func TestComputeEntryGlobalSafeFuncLiterals(t *testing.T) {
+	analyse := func(t *testing.T, src string) (*Interpreter, []*parser.MethodDef) {
+		t.Helper()
+		prog, err := parser.Parse(src)
+		if err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		in := New()
+		var buf bytes.Buffer
+		in.Out = &buf
+		if err := in.Run(prog); err != nil {
+			t.Fatalf("run: %v", err)
+		}
+		return in, funcLiterals(prog, in.methods)
+	}
+	_, lits := analyse(t, `def g as int init 0;
+func f() as list of func { return [func(xs as list of int) as int { return $xs[0]; }, func() { $g = 1; }]; }`)
+	if len(lits) != 2 || !lits[0].GlobalSafe || lits[1].GlobalSafe {
+		t.Fatalf("literals: got %d, safe %v", len(lits), func() []bool {
+			var out []bool
+			for _, l := range lits {
+				out = append(out, l.GlobalSafe)
+			}
+			return out
+		}())
+	}
+	in, _ := analyse(t, `def g as int init 0;
+func mk(f as func) as func { return func() as task of int { return spawn { return $f(); }; }; }`)
+	if !in.Host().spawnReentry.Load() {
+		t.Error("a re-entering spawn inside a func literal did not set spawnReentry")
 	}
 }

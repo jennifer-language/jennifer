@@ -112,7 +112,15 @@ func (i *Interpreter) computeEntryGlobalSafe(prog *parser.Program) {
 	}
 	states := make(map[*parser.MethodDef]*mstate, len(i.methods))
 	scans := make(map[*parser.MethodDef]*globalHazardScan, len(i.methods))
+	// Func literals' functions (M32.4) are scanned like methods: their own
+	// writes, re-entry and spawns. Making a literal does neither, so the
+	// function that writes one is not charged with its body.
+	fns := make([]*parser.MethodDef, 0, len(i.methods))
 	for _, m := range i.methods {
+		fns = append(fns, m)
+	}
+	fns = append(fns, funcLiterals(prog, i.methods)...)
+	for _, m := range fns {
 		locals := make(map[string]bool, len(m.Params))
 		for _, p := range m.Params {
 			locals[p.Name] = true
@@ -539,6 +547,10 @@ func (s *globalHazardScan) walkExpr(e parser.Expr) {
 		for _, a := range n.Args {
 			s.walkExpr(a)
 		}
+	case *parser.FuncLit:
+		// Making a func literal reads its captured locals and nothing else; its
+		// body runs only when the value is called, a func-value call or a
+		// callback builtin, which this scan already treats as re-entering.
 	case *parser.SpawnExpr:
 		// The body's global writes land in its snapshot; only re-entry matters.
 		s.inSpawn++
@@ -688,4 +700,25 @@ func (i *Interpreter) hostFreeExpr(e parser.Expr) bool {
 		return all(n.Args)
 	}
 	return false
+}
+
+// funcLiterals returns the functions of every func literal in the program's
+// top-level code and methods, nested ones included.
+func funcLiterals(prog *parser.Program, methods map[string]*parser.MethodDef) []*parser.MethodDef {
+	var out []*parser.MethodDef
+	visit := func(n parser.Node) bool {
+		if fl, ok := n.(*parser.FuncLit); ok {
+			out = append(out, fl.Method)
+		}
+		return true
+	}
+	if prog != nil {
+		for _, s := range prog.TopLevel {
+			parser.Inspect(s, visit)
+		}
+	}
+	for _, m := range methods {
+		parser.Inspect(m, visit)
+	}
+	return out
 }

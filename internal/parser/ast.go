@@ -176,6 +176,9 @@ type Param struct {
 	File string
 	Line int
 	Col  int
+	// Optional marks the last parameter optional, `opts? as T` (M32.13): a
+	// call may leave it out, and it is then T made without fields.
+	Optional bool
 	// Borrow is set by Resolve when the method body never writes this
 	// parameter and its type is borrow-safe (a compound whose type stamp does
 	// not recurse into element backing). The interpreter may then bind the
@@ -282,7 +285,37 @@ type MethodDef struct {
 	// moved names the parameters and locals a last-use move takes the value
 	// of (markLastUseMoves, M30.2). The borrow passes count them as written.
 	moved map[string]bool
+	// Literal marks the function of a func literal (M32.4), named FuncLitName.
+	Literal bool
+	// Captured lists, for a func literal, the enclosing locals its body reads:
+	// each is copied from the enclosing frame (FromDepth, FromSlot, as a
+	// VarExpr's Depth and Slot from the literal) when the literal is evaluated,
+	// and bound read-only into Slot of every call's frame, after the
+	// parameters. Set by the resolver.
+	Captured []Capture
 }
+
+// FuncLitName is the name a func literal's function carries in messages.
+const FuncLitName = "func literal"
+
+// Capture is one enclosing local a func literal's body reads.
+type Capture struct {
+	Name      string
+	Slot      int // in the closure's call frame
+	FromDepth int // from the frame the literal is evaluated in
+	FromSlot  int // -1: read by name (a constant reached through a spawn)
+	IsConst   bool
+}
+
+// FuncLit is a func literal in expression position, `func(params) [as T] {
+// body }` (M32.4). Its value is a func value whose captured locals are a
+// snapshot taken when the literal is evaluated.
+type FuncLit struct {
+	pos
+	Method *MethodDef
+}
+
+func (*FuncLit) exprNode() {}
 
 // A MethodDef is the tree-walker's function, so it is what a func value holds:
 // these methods are the runtime's Func interface (runtime.Func), which keeps the
@@ -302,6 +335,35 @@ func (m *MethodDef) FuncResult() *types.Type { return m.ReturnType }
 
 // FuncReturnsOwned reports the ownership analysis's ReturnsOwned.
 func (m *MethodDef) FuncReturnsOwned() bool { return m.ReturnsOwned }
+
+// Display is the parameter as declared: `name as T`, `opts? as T`.
+func (p Param) Display() string {
+	if p.Optional {
+		return p.Name + "? as " + p.Type.String()
+	}
+	return p.Name + " as " + p.Type.String()
+}
+
+// FuncOptional reports whether the last parameter is optional (M32.13).
+func (m *MethodDef) FuncOptional() bool {
+	return len(m.Params) > 0 && m.Params[len(m.Params)-1].Optional
+}
+
+// TakesArgs reports whether a call with n arguments fits: all parameters, or
+// all but an optional last one.
+func (m *MethodDef) TakesArgs(n int) bool {
+	return n == len(m.Params) || (n == len(m.Params)-1 && m.FuncOptional())
+}
+
+// ArityText is the parameter count as an arity message states it: "2", or
+// "1 or 2" with an optional last parameter.
+func (m *MethodDef) ArityText() string {
+	n := len(m.Params)
+	if m.FuncOptional() {
+		return fmt.Sprintf("%d or %d", n-1, n)
+	}
+	return fmt.Sprint(n)
+}
 
 func (*MethodDef) stmtNode() {}
 
@@ -1218,7 +1280,7 @@ func Sprint(n Node) string {
 			if i > 0 {
 				params += ", "
 			}
-			params += fmt.Sprintf("%s as %s", p.Name, p.Type)
+			params += p.Display()
 		}
 		return fmt.Sprintf("Method(%s(%s), %s)", v.Name, params, Sprint(v.Body))
 	case *Block:
@@ -1332,6 +1394,22 @@ func Sprint(n Node) string {
 		return s + ")"
 	case *LenExpr:
 		return fmt.Sprintf("Len(%s)", Sprint(v.Operand))
+	case *FuncLit:
+		s := "Func("
+		for i, p := range v.Method.Params {
+			if i > 0 {
+				s += ", "
+			}
+			s += p.Name + " " + p.Type.String()
+		}
+		s += "){"
+		for i, st := range v.Method.Body.Stmts {
+			if i > 0 {
+				s += "; "
+			}
+			s += Sprint(st)
+		}
+		return s + "}"
 	case *SpawnExpr:
 		s := "Spawn{"
 		for i, st := range v.Body {

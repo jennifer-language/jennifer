@@ -137,14 +137,21 @@ type scopeFrame struct {
 	// spawnExpr is the spawn this frame belongs to, which records the
 	// captured locals given slots here (SpawnExpr.Captured).
 	spawnExpr *SpawnExpr
+	// closure marks the call frame of a func literal's function (M32.4). It is
+	// a root like a method's, globals beyond it, but an enclosing local the
+	// body reads is captured: it takes a read-only slot here, after the
+	// parameters, recorded in closure.Captured.
+	closure *MethodDef
 }
 
 type slotInfo struct {
 	Slot    int
 	IsConst bool
-	// ReadOnly marks a `match` arm binder (`when Circle(c)`): read with `$`
-	// like a variable, but neither reassigned nor mutated in place.
+	// ReadOnly marks a `match` arm binder (`when Circle(c)`) or a func
+	// literal's captured local (Captured): read with `$` like a variable, but
+	// neither reassigned nor mutated in place.
 	ReadOnly bool
+	Captured bool
 	// DeclType points at the binding's declared type when it is a named (struct
 	// or enum) type or a list / map (whose element may be one; see declTypeOf),
 	// or nil for a primitive / untyped binding. Recorded for
@@ -771,9 +778,17 @@ func (r *resolver) existsInChain(name string) bool {
 // lookupChain is existsInChain that also returns the binding it found, so a
 // collision can inspect where the name was first bound. Same walk rule.
 func (r *resolver) lookupChain(name string) (slotInfo, bool) {
+	crossed := false // walked past a func literal's frame
 	for i := len(r.scopes) - 1; i >= 0; i-- {
 		if info, ok := r.scopes[i].slots[name]; ok {
+			if crossed && i > 0 {
+				info.ReadOnly, info.Captured = true, true
+			}
 			return info, true
+		}
+		if r.scopes[i].closure != nil {
+			crossed = true
+			continue
 		}
 		if r.scopes[i].isRoot {
 			// Root frames terminate the walk downward (the frames
@@ -817,6 +832,12 @@ func (r *resolver) lookupFrom(name string, top int) (depth, slot int, isConst, o
 			// body calls reads globals from the snapshot's global frame, which
 			// must see the body's writes.
 			fi, info, found := r.findFrame(name, i-1)
+			if !found && r.enclosingLocal(name, i-1) {
+				// A local beyond a func literal the spawn sits in: the literal
+				// captures it first, then the spawn copies it from there.
+				r.lookupFrom(name, i-1)
+				fi, info, found = r.findFrame(name, i-1)
+			}
 			if !found {
 				return -1, -1, false, false
 			}
@@ -824,10 +845,22 @@ func (r *resolver) lookupFrom(name string, top int) (depth, slot int, isConst, o
 				return -1, -1, info.IsConst, true
 			}
 			slot := f.count
-			f.slots[name] = slotInfo{Slot: slot, ReadOnly: info.ReadOnly, DeclType: info.DeclType}
+			f.slots[name] = slotInfo{Slot: slot, ReadOnly: info.ReadOnly, Captured: info.Captured, DeclType: info.DeclType}
 			f.count++
 			f.spawnExpr.Captured = append(f.spawnExpr.Captured, CapturedSlot{Name: name, Slot: slot})
 			return depth, slot, false, true
+		}
+		if f := r.scopes[i]; f.closure != nil && r.enclosingLocal(name, i-1) {
+			// A func literal's body reading an enclosing local: copy it when
+			// the literal is evaluated, from where the literal's own frame
+			// sees it, into a read-only slot of the call frame.
+			fd, fs, fc, _ := r.lookupFrom(name, i-1)
+			_, info, _ := r.findFrame(name, i-1)
+			slot := f.count
+			f.slots[name] = slotInfo{Slot: slot, IsConst: fc, ReadOnly: true, Captured: true, DeclType: info.DeclType}
+			f.count++
+			f.closure.Captured = append(f.closure.Captured, Capture{Name: name, Slot: slot, FromDepth: fd, FromSlot: fs, IsConst: fc})
+			return depth, slot, fc, true
 		}
 		depth++
 		if r.scopes[i].isRoot && i > 0 {
@@ -844,6 +877,21 @@ func (r *resolver) lookupFrom(name string, top int) (depth, slot int, isConst, o
 		}
 	}
 	return -1, -1, false, false
+}
+
+// enclosingLocal reports whether name is a local (not a global) of the
+// function being resolved or of a func literal enclosing frame top, looking
+// through spawn and func literal frames: what a func literal's body captures.
+func (r *resolver) enclosingLocal(name string, top int) bool {
+	for i := top; i > 0; i-- {
+		if _, hit := r.scopes[i].slots[name]; hit {
+			return true
+		}
+		if r.scopes[i].isRoot && r.scopes[i].closure == nil {
+			return false
+		}
+	}
+	return false
 }
 
 // findFrame returns the index of the frame lookupFrom(name, top) finds name
@@ -933,6 +981,12 @@ func (r *resolver) resolveMutTarget(e Expr) error {
 func (r *resolver) readOnlyBinder(name string, at Node) error {
 	if info, ok := r.lookupChain(name); ok && info.ReadOnly {
 		file, line, col := posFor(at)
+		if info.Captured {
+			return &ParseError{
+				Msg:  fmt.Sprintf("`%s` is captured by a func literal and read-only in it; the literal holds a copy taken when it was evaluated (def a variable from it to change it)", name),
+				File: file, Line: line, Col: col,
+			}
+		}
 		return &ParseError{
 			Msg:  fmt.Sprintf("the match binder `%s` is read-only; its payload is a copy (def a variable from it to change it)", name),
 			File: file, Line: line, Col: col,
@@ -948,7 +1002,7 @@ func (r *resolver) bindingType(name string) *Type {
 		if info, hit := r.scopes[i].slots[name]; hit {
 			return info.DeclType
 		}
-		if r.scopes[i].isRoot && i > 0 {
+		if r.scopes[i].isRoot && i > 0 && r.scopes[i].closure == nil {
 			if info, hit := r.scopes[0].slots[name]; hit {
 				return info.DeclType
 			}
@@ -1725,6 +1779,8 @@ func (r *resolver) resolveExpr(e Expr) error {
 		return nil
 	case *LenExpr:
 		return r.resolveExpr(ex.Operand)
+	case *FuncLit:
+		return r.resolveFuncLit(ex.Method)
 	case *SpawnExpr:
 		// The body's own bindings get slots in its frame (the block the task
 		// runs, sized by NumSlots), so its loops run on the slot fast paths.
@@ -1862,4 +1918,44 @@ func dupDeclError(kind, name string, first, second Node) *ParseError {
 		Msg:  fmt.Sprintf("%s %q is defined more than once%s", kind, name, extra),
 		File: f2, Line: l2, Col: c2,
 	}
+}
+
+// resolveFuncLit resolves a func literal's function (M32.4) as resolveMethod
+// does a method, on the current scope stack: its call frame is a root whose
+// globals are the program's, and an enclosing local its body reads is
+// captured (lookupFrom). The parameters may not shadow an enclosing name.
+func (r *resolver) resolveFuncLit(m *MethodDef) error {
+	m.Captured = m.Captured[:0]
+	callFrame := &scopeFrame{slots: map[string]slotInfo{}, isRoot: true, closure: m}
+	for i, p := range m.Params {
+		if _, ok := callFrame.slots[p.Name]; ok {
+			return &ParseError{
+				Msg:  fmt.Sprintf("parameter %q duplicated in a func literal", p.Name),
+				File: p.File, Line: p.Line, Col: p.Col,
+			}
+		}
+		if _, exists := r.lookupChain(p.Name); exists {
+			return &ParseError{
+				Msg:  fmt.Sprintf("name %q is already defined in an enclosing scope", p.Name),
+				File: p.File, Line: p.Line, Col: p.Col,
+			}
+		}
+		callFrame.slots[p.Name] = slotInfo{Slot: i, DeclType: declTypeOf(&m.Params[i].Type)}
+		callFrame.count = i + 1
+	}
+	r.push(callFrame)
+	fn := r.fn
+	r.fn = m
+	err := r.resolveBlock(m.Body)
+	r.fn = fn
+	r.pop()
+	if err != nil {
+		return err
+	}
+	markLastUseDefs(m)
+	markLastUseMoves(m)
+	markReturnFieldMoves(m)
+	markBorrowableParams(m)
+	markBorrowableDefs(m)
+	return nil
 }

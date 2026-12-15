@@ -544,9 +544,10 @@ export func feature(a as Api, feature as string) as Api {
 /**
  * Register every route on the `web.App`, once per mount path (via `web.mount`),
  * with the guard as its `web` handler. `guard` must be an entry-program `func`
- * value that calls `webapi.guard($api, $ctx)`; the shim is only needed to bind
- * the `Api` (Jennifer has no closures yet for the guard to capture it
- * directly). For each request of a route the guard enforces the `Spec`, then
+ * value that calls `webapi.guard($api, $ctx)`, which binds the `Api`: a
+ * one-line function, or a func literal (from 0.31.0) such as
+ * `func(ctx as web.Context) { return webapi.guard($api, $ctx); }`. For each
+ * request of a route the guard enforces the `Spec`, then
  * runs the route's handler (see `guard`), so it runs after every `web.before`
  * middleware, whether registered before or after `install`.
  * @param a {Api} the built API

@@ -524,6 +524,13 @@ func (p *parser) parseMethodDef() (*MethodDef, error) {
 	if _, err := p.expect(lexer.TOKEN_LPAREN, "after function name"); err != nil {
 		return nil, err
 	}
+	return p.parseFuncRest(def, name.Lexeme)
+}
+
+// parseFuncRest parses a function after its `(`: the parameters, the optional
+// `as T` result and the body. A named declaration and a func literal (M32.4)
+// share it.
+func (p *parser) parseFuncRest(def lexer.Token, name string) (*MethodDef, error) {
 	var params []Param
 	if !p.check(lexer.TOKEN_RPAREN) {
 		for {
@@ -541,6 +548,7 @@ func (p *parser) parseMethodDef() (*MethodDef, error) {
 			if containsUnderscore(pname.Lexeme) {
 				return nil, &ParseError{Msg: fmt.Sprintf("parameter name %q may not contain `_` (use camelCase)", pname.Lexeme), File: pname.File, Line: pname.Line, Col: pname.Col}
 			}
+			_, optional := p.match(lexer.TOKEN_QUESTION)
 			if _, err := p.expect(lexer.TOKEN_AS, "after parameter name"); err != nil {
 				return nil, err
 			}
@@ -548,9 +556,17 @@ func (p *parser) parseMethodDef() (*MethodDef, error) {
 			if err != nil {
 				return nil, err
 			}
-			params = append(params, Param{Name: pname.Lexeme, Type: ptype, File: pname.File, Line: pname.Line, Col: pname.Col})
+			params = append(params, Param{Name: pname.Lexeme, Type: ptype, File: pname.File, Line: pname.Line, Col: pname.Col, Optional: optional})
 			if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
 				break
+			}
+		}
+	}
+	for _, prm := range params[:max(len(params)-1, 0)] {
+		if prm.Optional {
+			return nil, &ParseError{
+				Msg:  fmt.Sprintf("parameter %q is optional but not the last: only the last parameter may be optional", prm.Name),
+				File: prm.File, Line: prm.Line, Col: prm.Col,
 			}
 		}
 	}
@@ -569,7 +585,7 @@ func (p *parser) parseMethodDef() (*MethodDef, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &MethodDef{pos: pos{File: def.File, Line: def.Line, Col: def.Col}, Name: name.Lexeme, Params: params, ReturnType: ret, Body: body}, nil
+	return &MethodDef{pos: pos{File: def.File, Line: def.Line, Col: def.Col}, Name: name, Params: params, ReturnType: ret, Body: body}, nil
 }
 
 // parseExported consumes a leading `export` and the top-level declaration it
@@ -830,6 +846,19 @@ func (p *parser) parseBlock() (*Block, error) {
 	for !p.check(lexer.TOKEN_RBRACE) && !p.check(lexer.TOKEN_EOF) {
 		if p.recovering {
 			if p.unwind || p.halted {
+				p.close(block)
+				return block, nil
+			}
+			if p.typeDeclNext() {
+				// `def struct` / `def enum` inside a block: the block was left
+				// unclosed. Reading it as a `def` would consume the declaration,
+				// so report it here and leave it to the top level.
+				t := p.peek()
+				p.recordErr(&ParseError{
+					Msg:  fmt.Sprintf("`def %s` is only valid at the top level: a `}` is missing before it", p.tokens[p.pos+1].Lexeme),
+					File: t.File, Line: t.Line, Col: t.Col,
+				})
+				p.unwind = true
 				p.close(block)
 				return block, nil
 			}
@@ -1724,6 +1753,12 @@ func (p *parser) parseType() (Type, error) {
 					return Type{}, err
 				}
 				sig.Params = append(sig.Params, pt)
+				if q, ok := p.match(lexer.TOKEN_QUESTION); ok {
+					if !p.check(lexer.TOKEN_RPAREN) {
+						return Type{}, &ParseError{Msg: "only the last parameter of a `func(...)` signature may be optional", File: q.File, Line: q.Line, Col: q.Col}
+					}
+					sig.Optional = true
+				}
 				if _, ok := p.match(lexer.TOKEN_COMMA); !ok {
 					break
 				}
@@ -2779,6 +2814,25 @@ func (p *parser) parsePrimaryAtom() (Expr, error) {
 			return nil, err
 		}
 		return &LenExpr{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Operand: operand}, nil
+	case lexer.TOKEN_FUNC:
+		// A func literal, `func(n as int) as int { return $n * $k; }` (M32.4):
+		// an anonymous function whose value captures the enclosing locals its
+		// body reads, copied when the literal is evaluated.
+		// `func NAME` here is a declaration out of place (often after an
+		// unfinished line): reported as the unexpected token it is.
+		if p.pos+1 >= len(p.tokens) || p.tokens[p.pos+1].Type != lexer.TOKEN_LPAREN {
+			return nil, &ParseError{Msg: fmt.Sprintf("unexpected token %s (%q) in expression", t.Type, t.Lexeme), File: t.File, Line: t.Line, Col: t.Col}
+		}
+		p.advance()
+		p.advance()
+		restore := p.allowStructLit()
+		m, err := p.parseFuncRest(t, FuncLitName)
+		restore()
+		if err != nil {
+			return nil, err
+		}
+		m.Literal = true
+		return &FuncLit{pos: pos{File: t.File, Line: t.Line, Col: t.Col}, Method: m}, nil
 	case lexer.TOKEN_SPAWN:
 		// `spawn { body }` is a block primary expression that
 		// returns a `task of T`. The body is a statement list - same

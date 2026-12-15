@@ -25,12 +25,12 @@ import (
 // callFromModule runs one of this interpreter's functions, called as a func
 // value from another interpreter's code. When this is the entry program, the
 // global frame depends on the calling chain (hostgate.go).
-func (i *Interpreter) callFromModule(m *parser.MethodDef, chain *CallChain, move int, args []runtime.Value) (runtime.Value, error) {
+func (i *Interpreter) callFromModule(m *parser.MethodDef, captured []Binding, chain *CallChain, move int, args []runtime.Value) (runtime.Value, error) {
 	if !i.isHost() {
-		return i.callMethodWithDepthRoot(m, chain, nil, move, args...)
+		return i.callMethodWithDepthRoot(m, captured, chain, nil, move, args...)
 	}
 	root, ro := i.enterHost(chain)
-	v, err := i.callMethodWithDepthRoot(m, chain, root, move, args...)
+	v, err := i.callMethodWithDepthRoot(m, captured, chain, root, move, args...)
 	if ro {
 		i.exitHost(chain)
 	}
@@ -829,7 +829,7 @@ func (i *Interpreter) CallByNameWithRoot(name string, callerDepth *CallChain, ca
 	if !ok {
 		return runtime.Value{}, fmt.Errorf("function %q is not defined", name)
 	}
-	return i.callMethodWithDepthRoot(m, callerDepth, callerRoot, 0, args...)
+	return i.callMethodWithDepthRoot(m, nil, callerDepth, callerRoot, 0, args...)
 }
 
 // CallMethodWith dispatches an already-resolved *MethodDef with the given args,
@@ -849,7 +849,7 @@ func (i *Interpreter) CallMethodWith(m *parser.MethodDef, args ...runtime.Value)
 // (the CLI invoking the entry program, a `testing` harness) where there is no
 // caller chain to continue and each entry should stand alone.
 func (i *Interpreter) callMethodWithDepth(m *parser.MethodDef, callerDepth *CallChain, args ...runtime.Value) (runtime.Value, error) {
-	return i.callMethodWithDepthRoot(m, callerDepth, nil, 0, args...)
+	return i.callMethodWithDepthRoot(m, nil, callerDepth, nil, 0, args...)
 }
 
 // callMethodWithDepthRoot is callMethodWithDepth with an explicit caller global
@@ -862,7 +862,11 @@ func (i *Interpreter) callMethodWithDepth(m *parser.MethodDef, callerDepth *Call
 // call, meta.callMain), which must use the callee interpreter's own global.
 // moveArg is 1 + the index of an argument taken by move (parser.CallExpr.MoveArg:
 // that parameter binds it without the value-semantics copy), 0 for none.
-func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *CallChain, callerRoot *Environment, moveArg int, args ...runtime.Value) (runtime.Value, error) {
+func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, captured []Binding, callerDepth *CallChain, callerRoot *Environment, moveArg int, args ...runtime.Value) (runtime.Value, error) {
+	args, err := i.withOmitted(m, args)
+	if err != nil {
+		return runtime.Value{}, err
+	}
 	if len(args) != len(m.Params) {
 		// A *runtime.RuntimeError (not a plain fmt.Errorf) so this is catchable by a
 		// surrounding try/catch, exactly like the same-interpreter callUserMethod
@@ -873,7 +877,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 		// leave the request unanswered instead of raising a catchable error.
 		mf, ml, mc := posFor(m)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("function %q takes %d parameter(s), got %d", m.Name, len(m.Params), len(args)),
+			Msg:  fmt.Sprintf("function %q takes %s parameter(s), got %d", m.Name, m.ArityText(), len(args)),
 			File: mf, Line: ml, Col: mc,
 		}
 	}
@@ -884,7 +888,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 	if callerRoot != nil {
 		parent = callerRoot
 	}
-	callFrame := borrowBlockEnv(parent, len(m.Params))
+	callFrame := borrowBlockEnv(parent, len(m.Params)+len(m.Captured))
 	dc := callerDepth
 	if dc == nil {
 		dc = newDepthCounter()
@@ -928,6 +932,7 @@ func (i *Interpreter) callMethodWithDepthRoot(m *parser.MethodDef, callerDepth *
 			callFrame.markOwned(idx)
 		}
 	}
+	bindCaptured(callFrame, m, captured)
 	// Count this cross-boundary dispatch as one call-depth unit: it adds Go
 	// stack frames just like an ordinary call, so recursion that bounces through
 	// the dispatch entry (meta.call self-recursion, a module method that calls
@@ -1192,6 +1197,9 @@ func (i *Interpreter) Run(prog *parser.Program) error {
 	// re-resolve in execDefine is a guarded no-op and a shared type node
 	// reached from concurrent goroutines never write-races.
 	if err := i.resolveDeclaredTypesOnce(prog); err != nil {
+		return err
+	}
+	if err := i.checkOptionalParams(prog); err != nil {
 		return err
 	}
 	// Stamp each spawn with the globals it needs so the snapshot copies only
@@ -1476,6 +1484,9 @@ func (i *Interpreter) EvalInteractive(prog *parser.Program) (runtime.Value, erro
 		return runtime.Null(), err
 	}
 	if err := i.checkFieldDefaults(prog); err != nil {
+		return runtime.Null(), err
+	}
+	if err := i.checkOptionalParams(prog); err != nil {
 		return runtime.Null(), err
 	}
 	for _, m := range prog.Methods {
@@ -4217,6 +4228,8 @@ func (i *Interpreter) evalExpr(e parser.Expr, env *Environment) (runtime.Value, 
 		return i.evalCallValue(ex, env)
 	case *parser.LenExpr:
 		return i.evalLen(ex, env)
+	case *parser.FuncLit:
+		return i.evalFuncLit(ex, env)
 	case *parser.SpawnExpr:
 		return i.evalSpawn(ex, env)
 	case *parser.QualifiedCallExpr:
@@ -6143,11 +6156,11 @@ func wrapTask(state *runtime.TaskState) runtime.Value {
 // guard while concurrent chains stay isolated), runs the body, and maps the block
 // result to a return value. `calleeName` and `node` supply the display name and
 // positions for errors / the profiler.
-func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr, argSnap []bool, env *Environment, calleeName string, node parser.Expr) (runtime.Value, error) {
-	if len(argExprs) != len(m.Params) {
+func (i *Interpreter) callUserMethod(m *parser.MethodDef, captured []Binding, argExprs []parser.Expr, argSnap []bool, env *Environment, calleeName string, node parser.Expr) (runtime.Value, error) {
+	if !m.TakesArgs(len(argExprs)) {
 		file, line, col := posFor(node)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("function %q takes %d argument(s), got %d", calleeName, len(m.Params), len(argExprs)),
+			Msg:  fmt.Sprintf("function %q takes %s argument(s), got %d", calleeName, m.ArityText(), len(argExprs)),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6157,10 +6170,23 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 	// parameter slots; its parent is globals - not the caller env - so a
 	// partially-bound frame is never visible to arg evaluation.
 	numParams := len(m.Params)
-	callFrame := borrowBlockEnv(effectiveGlobal(env), numParams)
+	callFrame := borrowBlockEnv(effectiveGlobal(env), numParams+len(m.Captured))
 	borrowCtx := i.methodBorrowCtx(m)
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range m.Params {
+		if idx == len(argExprs) {
+			// The optional last parameter, left out (M32.13).
+			v, err := i.omittedArg(m)
+			if err == nil {
+				err = callFrame.DefineAt(idx, p.Name, v, p.Type, false)
+			}
+			if err != nil {
+				releaseBlockEnv(callFrame)
+				return runtime.Value{}, err
+			}
+			callFrame.markOwned(idx)
+			continue
+		}
 		a := argExprs[idx]
 		env.depth.n++
 		v, err := i.evalExpr(a, env)
@@ -6205,6 +6231,7 @@ func (i *Interpreter) callUserMethod(m *parser.MethodDef, argExprs []parser.Expr
 			callFrame.markOwned(idx)
 		}
 	}
+	bindCaptured(callFrame, m, captured)
 	// Call-depth guard. The counter is threaded from the caller frame onto the
 	// callee frame (rather than read off effectiveGlobal's shared root), so a
 	// chain shares one counter while concurrent chains stay isolated: parallel
@@ -6305,9 +6332,13 @@ func (i *Interpreter) evalCallValue(c *parser.CallValueExpr, env *Environment) (
 // kind "result", apart from a fault inside the function.
 func (i *Interpreter) callWithSig(fv runtime.Value, sig *types.FuncSig, c *parser.CallValueExpr, env *Environment) (runtime.Value, error) {
 	file, line, col := posFor(c)
-	if len(c.Args) != len(sig.Params) {
+	if n := len(sig.Params); len(c.Args) != n && (!sig.Optional || len(c.Args) != n-1) {
+		want := fmt.Sprint(n)
+		if sig.Optional {
+			want = fmt.Sprintf("%d or %d", n-1, n)
+		}
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("a %s value takes %d argument(s), got %d", types.Type{Kind: types.TypeFunc, Sig: sig}, len(sig.Params), len(c.Args)),
+			Msg:  fmt.Sprintf("a %s value takes %s argument(s), got %d", types.Type{Kind: types.TypeFunc, Sig: sig}, want, len(c.Args)),
 			File: file, Line: line, Col: col,
 		}
 	}
@@ -6369,10 +6400,10 @@ func (i *Interpreter) callFuncValue(fv runtime.Value, c *parser.CallValueExpr, e
 			}
 			args[idx] = snapArg(v, c.ArgSnap, idx)
 		}
-		return home.callFromModule(methodOf(fv), env.depth, 0, args)
+		return home.callFromModule(methodOf(fv), capturedOf(fv), env.depth, 0, args)
 	}
 	m := methodOf(fv)
-	return i.callUserMethod(m, c.Args, c.ArgSnap, env, m.Name, c)
+	return i.callUserMethod(m, capturedOf(fv), c.Args, c.ArgSnap, env, m.Name, c)
 }
 
 func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Value, error) {
@@ -6395,10 +6426,10 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 		// to callUserMethod (which serves the rarer dynamic `$f(args)` path); the
 		// deliberate duplication trades a little repetition for the inlined hot
 		// path. Keep the two in lock-step if either changes.
-		if len(c.Args) != len(m.Params) {
+		if !m.TakesArgs(len(c.Args)) {
 			file, line, col := posFor(c)
 			return runtime.Value{}, &runtime.RuntimeError{
-				Msg:  fmt.Sprintf("function %q takes %d argument(s), got %d", c.Callee, len(m.Params), len(c.Args)),
+				Msg:  fmt.Sprintf("function %q takes %s argument(s), got %d", c.Callee, m.ArityText(), len(c.Args)),
 				File: file, Line: line, Col: col,
 			}
 		}
@@ -6407,6 +6438,19 @@ func (i *Interpreter) evalCall(c *parser.CallExpr, env *Environment) (runtime.Va
 		borrowCtx := i.methodBorrowCtx(m)
 		callFrame.borrowDefs = borrowCtx
 		for idx, p := range m.Params {
+			if idx == len(c.Args) {
+				// The optional last parameter, left out (M32.13).
+				v, err := i.omittedArg(m)
+				if err == nil {
+					err = callFrame.DefineAt(idx, p.Name, v, p.Type, false)
+				}
+				if err != nil {
+					releaseBlockEnv(callFrame)
+					return runtime.Value{}, err
+				}
+				callFrame.markOwned(idx)
+				continue
+			}
 			a := c.Args[idx]
 			env.depth.n++
 			v, err := i.evalExpr(a, env)
@@ -6985,6 +7029,10 @@ func (i *Interpreter) walkExprForQualifiedRefs(e parser.Expr) {
 		}
 	case *parser.SpawnExpr:
 		for _, s := range ex.Body {
+			i.walkStmtForQualifiedRefs(s)
+		}
+	case *parser.FuncLit:
+		for _, s := range ex.Method.Body.Stmts {
 			i.walkStmtForQualifiedRefs(s)
 		}
 	case *parser.CallValueExpr:

@@ -529,6 +529,13 @@ func countVarRefs(e Expr, name string) (n int, ok bool) {
 			for _, a := range x.Args {
 				walk(a)
 			}
+		case *FuncLit:
+			// The literal reads exactly what it captures, when it is evaluated.
+			for _, c := range x.Method.Captured {
+				if c.Name == name {
+					n++
+				}
+			}
 		default:
 			ok = false // a spawn body, or a node this count does not know
 		}

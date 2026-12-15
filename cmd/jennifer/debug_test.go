@@ -423,3 +423,37 @@ func TestDebugArgs(t *testing.T) {
 		t.Errorf("program arguments %+v", opts)
 	}
 }
+
+// A breakpoint inside a func literal (M32.4) stops in the literal's own frame,
+// named after the function that wrote it, with its captured locals listed.
+func TestDebugFuncLiteral(t *testing.T) {
+	src := `use io;
+
+func makeAdder(k as int) as func(int) as int {
+    return func(n as int) as int {
+        return $n + $k;
+    };
+}
+
+def add as func(int) as int init makeAdder(5);
+io.printf("%d\n", $add(1));
+`
+	session, out, code := debugScript(t, map[string]string{"main.j": src}, `
+break 5
+continue
+locals
+stack
+continue
+`)
+	if code != 0 {
+		t.Fatalf("exit %d\n%s", code, session)
+	}
+	if out != "6\n" {
+		t.Errorf("program output %q", out)
+	}
+	expectInOrder(t, session,
+		"breakpoint 1 at main.j:5:9",
+		"breakpoint 1: <func literal in makeAdder> at main.j:5:9",
+		"$n as int = 1", "$k as int = 5",
+		"#0  <func literal in makeAdder> at main.j:5:9", "#1  <top level> at main.j:10:")
+}

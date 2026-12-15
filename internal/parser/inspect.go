@@ -153,6 +153,8 @@ func Inspect(n Node, f func(Node) bool) {
 		for _, s := range n.Body {
 			stmt(s)
 		}
+	case *FuncLit:
+		Inspect(n.Method, f)
 	case *UnaryExpr:
 		expr(n.Operand)
 	case *BinaryExpr:

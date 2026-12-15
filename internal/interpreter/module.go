@@ -327,10 +327,10 @@ type moduleMethodTarget struct {
 // slice (a func value from another module, meta.call, meta.callMain).
 func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef, c *parser.QualifiedCallExpr, env *Environment) (runtime.Value, error) {
 	callee := m.interp
-	if len(c.Args) != len(md.Params) {
+	if !md.TakesArgs(len(c.Args)) {
 		mf, ml, mc := posFor(md)
 		return runtime.Value{}, &runtime.RuntimeError{
-			Msg:  fmt.Sprintf("function %q takes %d parameter(s), got %d", md.Name, len(md.Params), len(c.Args)),
+			Msg:  fmt.Sprintf("function %q takes %s parameter(s), got %d", md.Name, md.ArityText(), len(c.Args)),
 			File: mf, Line: ml, Col: mc,
 		}
 	}
@@ -343,6 +343,19 @@ func (i *Interpreter) dispatchModuleMethod(m *loadedModule, md *parser.MethodDef
 	}
 	callFrame.borrowDefs = borrowCtx
 	for idx, p := range md.Params {
+		if idx == len(c.Args) {
+			// The optional last parameter, left out (M32.13).
+			v, err := callee.omittedArg(md)
+			if err == nil {
+				err = callFrame.DefineAt(idx, p.Name, v, p.Type, false)
+			}
+			if err != nil {
+				releaseBlockEnv(callFrame)
+				return runtime.Value{}, err
+			}
+			callFrame.markOwned(idx)
+			continue
+		}
 		env.depth.n++
 		v, err := i.evalExpr(c.Args[idx], env)
 		env.depth.n--
@@ -665,27 +678,32 @@ func (i *Interpreter) resolveDeclaredTypesOnce(prog *parser.Program) error {
 		i.declTypesStmt(s)
 	}
 	for _, m := range prog.Methods {
-		if m == nil {
-			continue
-		}
-		// Stamp parameter types so a `func f(s as mod.Struct)` param carries the
-		// module's (stem, path) identity and matches the value passed in - the
-		// arg check at the call site is the only place a module-struct param is
-		// compared, and it happens in the module's own interpreter.
-		for pi := range m.Params {
-			p := &m.Params[pi]
-			i.noteDeclType(i.resolveDeclaredStructNS(&p.Type, m), p.File, p.Line, p.Col)
-		}
-		// The declared return type, checked at every `return` (M30.21).
-		i.noteDeclType(i.resolveDeclaredStructNS(m.ReturnType, m), "", 0, 0)
-		if m.Body == nil {
-			continue
-		}
-		for _, s := range m.Body.Stmts {
-			i.declTypesStmt(s)
+		if m != nil {
+			i.declTypesMethod(m)
 		}
 	}
 	return i.declTypeErr
+}
+
+// declTypesMethod stamps a function's parameter and result types and the
+// declarations in its body: a named function's or a func literal's.
+func (i *Interpreter) declTypesMethod(m *parser.MethodDef) {
+	// Stamp parameter types so a `func f(s as mod.Struct)` param carries the
+	// module's (stem, path) identity and matches the value passed in - the
+	// arg check at the call site is the only place a module-struct param is
+	// compared, and it happens in the module's own interpreter.
+	for pi := range m.Params {
+		p := &m.Params[pi]
+		i.noteDeclType(i.resolveDeclaredStructNS(&p.Type, m), p.File, p.Line, p.Col)
+	}
+	// The declared return type, checked at every `return` (M30.21).
+	i.noteDeclType(i.resolveDeclaredStructNS(m.ReturnType, m), "", 0, 0)
+	if m.Body == nil {
+		return
+	}
+	for _, s := range m.Body.Stmts {
+		i.declTypesStmt(s)
+	}
 }
 
 // noteDeclType keeps the first declared-type error in source order. file, line
@@ -806,6 +824,8 @@ func (i *Interpreter) declTypesExpr(e parser.Expr) {
 		for _, s := range ex.Body {
 			i.declTypesStmt(s)
 		}
+	case *parser.FuncLit:
+		i.declTypesMethod(ex.Method)
 	case *parser.CallExpr:
 		for _, a := range ex.Args {
 			i.declTypesExpr(a)

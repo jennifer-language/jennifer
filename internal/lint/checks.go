@@ -614,6 +614,11 @@ func (c *checkCtx) nestExpr(e parser.Expr, depth int) {
 		d := depth + 1
 		c.maybeReportNest(n, d)
 		c.nestStmts(n.Body, d)
+	case *parser.FuncLit:
+		// A func literal's body nests like a spawn's, one level in.
+		d := depth + 1
+		c.maybeReportNest(n, d)
+		c.nestStmts(n.Method.Body.Stmts, d)
 	case *parser.ListLit:
 		for _, el := range n.Elements {
 			c.nestExpr(el, depth)
@@ -1170,7 +1175,7 @@ func callInside(e parser.Expr) bool {
 	found := false
 	w := walker{expr: func(x parser.Expr) {
 		switch x.(type) {
-		case *parser.CallExpr, *parser.QualifiedCallExpr, *parser.CallValueExpr, *parser.SpawnExpr:
+		case *parser.CallExpr, *parser.QualifiedCallExpr, *parser.CallValueExpr, *parser.SpawnExpr, *parser.FuncLit:
 			found = true
 		}
 	}}
@@ -1405,8 +1410,8 @@ func checkCallArity(c *checkCtx) {
 			if mod := c.cfg.Modules[qc.Prefix]; mod != nil {
 				// A call into an imported module: check it against the module's
 				// exported method. An unexported or unknown name is L114.
-				if m := exportedMethod(mod, qc.Callee); m != nil && len(qc.Args) != len(m.Params) {
-					c.report("L109", qc, fmt.Sprintf("function `%s.%s` takes %d argument(s), got %d", qc.Prefix, qc.Callee, len(m.Params), len(qc.Args)))
+				if m := exportedMethod(mod, qc.Callee); m != nil && !m.TakesArgs(len(qc.Args)) {
+					c.report("L109", qc, fmt.Sprintf("function `%s.%s` takes %s argument(s), got %d", qc.Prefix, qc.Callee, m.ArityText(), len(qc.Args)))
 				}
 				return
 			}
@@ -1434,8 +1439,8 @@ func checkCallArity(c *checkCtx) {
 		if !ok {
 			return // undefined (L107) or a func-value binding - not an arity question
 		}
-		if len(call.Args) != len(m.Params) {
-			c.report("L109", call, fmt.Sprintf("function `%s` takes %d argument(s), got %d", call.Callee, len(m.Params), len(call.Args)))
+		if !m.TakesArgs(len(call.Args)) {
+			c.report("L109", call, fmt.Sprintf("function `%s` takes %s argument(s), got %d", call.Callee, m.ArityText(), len(call.Args)))
 		}
 	}}
 	check.program(c.prog)
@@ -1813,7 +1818,7 @@ func checkDeprecated(c *checkCtx) {
 		if d, ok := libsig.Deprecated(lib, qc.Callee); ok {
 			c.report("L301", qc, fmt.Sprintf("`%s.%s` is deprecated and removed in %s; use %s", qc.Prefix, qc.Callee, d.Removed, d.Instead))
 		}
-		if msg := deprecatedShape(lib, qc); msg != "" {
+		if msg := deprecatedLibCall(t, lib, qc, resolve); msg != "" {
 			c.report("L301", qc, msg)
 		}
 	})
@@ -1830,7 +1835,7 @@ func removedShape(t *typer, lib string, qc *parser.QualifiedCallExpr, resolve fu
 			(qc.Callee == "printf" || qc.Callee == "sprintf" || qc.Callee == "eprintf")) {
 		return true
 	}
-	if removedDecoderShape(lib, qc) != "" || removedWaitShape(lib, qc) != "" || removedPinOnly(lib, qc) || goneShape(lib, qc) {
+	if removedDecoderShape(t, lib, qc, resolve) != "" || removedWaitShape(t, lib, qc, resolve) != "" || removedPinOnly(lib, qc) || goneShape(t, lib, qc, resolve) {
 		return true
 	}
 	if resolve == nil {
@@ -1952,7 +1957,7 @@ func checkRemoved(c *checkCtx) {
 		}
 		// A function, builtin or call shape of the fix table removed in this
 		// release (M31.27): `jennifer fix` rewrites it.
-		if r := fixCallRule(c, t, bundledStem, qc); r != nil && r.Gone() {
+		if r := fixCallRule(c, t, bundledStem, qc, resolve); r != nil && r.Gone() {
 			c.report("L302", qc, r.Message(qc.Prefix)+" (`jennifer fix` rewrites it)")
 			return
 		}
@@ -1995,10 +2000,10 @@ func checkRemoved(c *checkCtx) {
 			}
 		}
 		checkRemovedCrypto(c, t, lib, qc, resolve)
-		checkRemovedDecoders(c, lib, qc)
+		checkRemovedDecoders(c, t, lib, qc, resolve)
 		checkRemovedSQLDriver(c, lib, qc)
 		checkRemovedRestValues(c, t, lib, qc, resolve)
 		checkRemovedRestHandles(c, lib, qc)
-		checkRemovedWaits(c, lib, qc)
+		checkRemovedWaits(c, t, lib, qc, resolve)
 	})
 }

@@ -119,7 +119,8 @@ func (w *argSnapWalker) mayWrite(e parser.Expr, roots map[string]bool) bool {
 	switch n := e.(type) {
 	case *parser.IntLit, *parser.FloatLit, *parser.StringLit, *parser.BoolLit,
 		*parser.NullLit, *parser.VarExpr, *parser.ConstRefExpr,
-		*parser.QualifiedConstRefExpr, *parser.PreEval:
+		*parser.QualifiedConstRefExpr, *parser.PreEval, *parser.FuncLit:
+		// A func literal only copies its captured locals; its body runs later.
 		return false
 	case *parser.BinaryExpr:
 		return w.mayWrite(n.Left, roots) || w.mayWrite(n.Right, roots)
@@ -377,5 +378,7 @@ func (w *argSnapWalker) expr(e parser.Expr) {
 		}
 	case *parser.SpawnExpr:
 		w.stmts(n.Body)
+	case *parser.FuncLit:
+		w.stmts(n.Method.Body.Stmts)
 	}
 }

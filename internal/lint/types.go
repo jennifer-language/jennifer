@@ -336,6 +336,8 @@ func (t *typer) typeOf(e parser.Expr, resolve func(string) *binding) (types.Type
 		return types.Type{Kind: types.TypeList, Element: &el}, true
 	case *parser.SpawnExpr:
 		return prim(types.TypeTask)
+	case *parser.FuncLit:
+		return prim(types.TypeFunc)
 	case *parser.VarExpr:
 		if b := resolve(n.Name); b != nil {
 			return t.norm(b.typ)

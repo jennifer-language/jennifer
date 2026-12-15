@@ -23,8 +23,9 @@ type Host interface {
 	CallNamed(c BuiltinCtx, name string, args []Value) (Value, error)
 	// CallInHost runs a top-level method of the entry program by name.
 	CallInHost(c BuiltinCtx, name string, args []Value) (Value, error)
-	// MethodParams returns the parameters of the calling interpreter's method.
-	MethodParams(name string) ([]types.Type, bool)
+	// MethodParams returns the parameters of the calling interpreter's method
+	// and whether the last one is optional.
+	MethodParams(name string) (params []types.Type, optional, ok bool)
 	// HasMethod reports whether the calling interpreter defines the method.
 	HasMethod(name string) bool
 	// HostHasMethod reports whether the entry program defines the method.
@@ -191,11 +192,12 @@ func (c BuiltinCtx) CallHost(name string, args ...Value) (Value, error) {
 }
 
 // MethodParams returns the parameter types of the top-level method CallByName
-// would dispatch to, ok=false when none is defined. A dispatcher checks it first
-// to tell a usage error (unknown name, wrong arity) from an error the body raises.
-func (c BuiltinCtx) MethodParams(name string) ([]types.Type, bool) {
+// would dispatch to and whether its last one is optional, ok=false when none is
+// defined. A dispatcher checks it first to tell a usage error (unknown name,
+// wrong arity) from an error the body raises.
+func (c BuiltinCtx) MethodParams(name string) ([]types.Type, bool, bool) {
 	if c.Host == nil {
-		return nil, false
+		return nil, false, false
 	}
 	return c.Host.MethodParams(name)
 }

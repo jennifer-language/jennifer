@@ -315,6 +315,16 @@ func emitNode(b *bytes.Buffer, n parser.Node, indent int) {
 		emitNodeListField(b, "args", asNodes(v.Args), indent+1)
 		endObj(b, indent)
 
+	case *parser.FuncLit:
+		startObj(b, indent)
+		emitTypeAndPos(b, "FuncLit", v, indent+1)
+		emitParamsField(b, "params", v.Method.Params, indent+1)
+		if v.Method.ReturnType != nil {
+			emitStringField(b, "returnType", v.Method.ReturnType.String(), indent+1)
+		}
+		emitNodeField(b, "body", v.Method.Body, indent+1)
+		endObj(b, indent)
+
 	case *parser.SpawnExpr:
 		startObj(b, indent)
 		emitTypeAndPos(b, "SpawnExpr", v, indent+1)
@@ -695,6 +705,9 @@ func emitParamsField(b *bytes.Buffer, key string, params []parser.Param, indent 
 		b.WriteString("{\n")
 		emitStringField(b, "name", p.Name, indent+2)
 		emitStringField(b, "type", p.Type.String(), indent+2)
+		if p.Optional {
+			emitField(b, "optional", "true", indent+2)
+		}
 		if p.File != "" {
 			emitStringField(b, "file", p.File, indent+2)
 		}

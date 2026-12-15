@@ -173,6 +173,8 @@ func (w walker) doExpr(e parser.Expr) {
 		w.doExpr(n.Operand)
 	case *parser.SpawnExpr:
 		w.stmts(n.Body)
+	case *parser.FuncLit:
+		w.block(n.Method.Body)
 	case *parser.BinaryExpr:
 		// Folded is a derived duplicate of the subtree; walking Left/Right
 		// is enough and avoids double-visiting a folded literal.

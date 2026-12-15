@@ -1310,3 +1310,58 @@ func TestFmtArmCountsItsPadding(t *testing.T) {
 		t.Errorf("the 100-column arm did not stay inline:\n%s", out)
 	}
 }
+
+// A func literal's body (M32.4) is a block wherever the literal sits: after its
+// parameters or its `as T`, in a call's arguments or a map value; a `func(...)`
+// type next to it stays a type.
+func TestFmtFuncLiteral(t *testing.T) {
+	src := "func g(xs as list of int) as list of int {\n" +
+		"    def h as func(int) as int init func(n as int) as int { return $n; };\n" +
+		"    def m as map of string to func init {\"a\": func() { return; }};\n" +
+		"    return lists.map($xs, func(n as int) as int { return $n * 2; });\n}\n"
+	want := "func g(xs as list of int) as list of int {\n" +
+		"    def h as func(int) as int init func(n as int) as int {\n        return $n;\n    };\n" +
+		"    def m as map of string to func init {\"a\": func() {\n        return;\n    }};\n" +
+		"    return lists.map($xs, func(n as int) as int {\n        return $n * 2;\n    });\n}\n"
+	got := fmtSource(t, src)
+	if got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+	if again := fmtSource(t, got); again != got {
+		t.Fatalf("not idempotent:\n%s", again)
+	}
+}
+
+// An optional parameter and a signature's optional slot keep `?` tight on the
+// left (M32.13).
+func TestFmtOptionalParam(t *testing.T) {
+	src := "func f(x as int, o ? as O) { return; }\ndef g as func(int, O ?) init f;\n"
+	want := "func f(x as int, o? as O) {\n    return;\n}\ndef g as func(int, O?) init f;\n"
+	if got := fmtSource(t, src); got != want {
+		t.Fatalf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// TestFmtOperandCountsTheRestOfTheLine: the fit test at a binary operator
+// counts what the line carries after the next operand (the `) {` of an `if`
+// header, a `;`), so the last operand of a condition cannot leave the line at
+// 101 or 102 columns.
+func TestFmtOperandCountsTheRestOfTheLine(t *testing.T) {
+	for _, src := range []string{
+		"func f(x as list of string, n as int) as list of string { return $x; }\nfunc main() {\n" +
+			"    if (len(f([\"alpha\", \"beta\", \"gamma\", \"delta\", \"epsilon\", \"zeta\", \"eta\", \"thx\"], (12 + 3))) > 0) {\n" +
+			"        return;\n    }\n}\n",
+		"func main() {\n    def s as string init \"a\";\n" +
+			"    $s = \"alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi\" + $s;\n}\n",
+	} {
+		got := fmtSource(t, src)
+		for _, line := range strings.Split(got, "\n") {
+			if w := len([]rune(line)); w > maxLineLength {
+				t.Errorf("line is %d columns:\n%s", w, got)
+			}
+		}
+		if again := fmtSource(t, got); again != got {
+			t.Errorf("not stable:\n%s\nthen\n%s", got, again)
+		}
+	}
+}

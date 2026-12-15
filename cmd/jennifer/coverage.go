@@ -58,6 +58,10 @@ func statementPositions(prog *parser.Program) (map[profile.Position]struct{}, ma
 			for _, s := range ex.Body {
 				visitStmt(s)
 			}
+		case *parser.FuncLit:
+			for _, s := range ex.Method.Body.Stmts {
+				visitStmt(s)
+			}
 		case *parser.BinaryExpr:
 			visitExprs(ex.Left, ex.Right)
 		case *parser.UnaryExpr:
