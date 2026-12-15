@@ -15,6 +15,13 @@ Milestone M32.
 
 ### Added
 
+- Struct field defaults: `level as int init 6` on a struct or enum variant
+  field. A literal may leave the field out and `def x as T;` takes the default;
+  an explicit `0` stays 0. The default is a constant (a literal, `def const`,
+  enum variant, or list, map or struct literal of those), checked at load.
+  `jennifer lint` reports a left-out field only when it has no default (L113)
+  and flags a default equal to the zero value (L206); hover, `jennifer doc
+  --json` and `symbols.json` (a `default` member per field) show it (M32.12).
 - `doctree.transformKinds(tree, fn, kinds)`: `transform` for the named node
   kinds only, keeping every subtree without them as it is; demoting the
   headings of a 245-file book takes a third of `transform`'s time (M32.10).
@@ -27,6 +34,10 @@ Milestone M32.
 
 ### Changed
 
+- `web` routes a request with less repeated work: the root route's pattern is
+  not split again per request, and a path is split without a per-segment
+  loop or a regex. A hello-world handler spends about a quarter less
+  interpreter time per request (M32.16).
 - PDF layout through `doctree` measures text with less repeated work: a
   standard-14 font check is one lookup, a width sum one loop per font, and a
   word is measured once per paragraph. The manual's layout takes 10% less

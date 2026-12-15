@@ -180,7 +180,11 @@ function value), `channel of T` (CSP channel between goroutines).
 - **list** literals: `[1, 2, 3]`, `[]`; homogeneous (one element type).
 - **map** literals: `{"a": 1, "b": 2}`, `{}`. Insertion-ordered.
 - **struct** literals: `Point{x: 1, y: 2}` after `def struct Point { x as int, y
-  as int };`. Every field must be named, except: an `Error` literal may omit
+  as int };`. A field may declare a constant default, `level as int init 6`
+  (a literal, `def const`, enum variant, or list / map / struct literal of
+  those; anything else is refused at load): a literal may leave it out and
+  `def x as T;` takes it; an explicit `0` stays 0. Every other field must be
+  named, except: an `Error` literal may omit
   `file` / `line` / `col`; a literal of a **library** struct
   (`net.Datagram{peer: $p}`, `os.Result{...}`) or of a struct from a module
   shipped with Jennifer (`jwt.Policy{iss: $i}`) may omit any field (zero value).
@@ -191,8 +195,9 @@ function value), `channel of T` (CSP channel between goroutines).
   level. A value is one variant: `Shape.Circle{r: 2.0}` or payload-less
   `Shape.Empty` (cross-module: `alias.Shape.Circle{...}`). Value semantics +
   equality like structs. `def s as Shape;` zeroes to the **first** variant,
-  payload zeroed. Payload only through `match` (no `$enum.field`). Names any
-  case (all-`UPPERCASE` is a constant, so no all-caps types).
+  payload zeroed (or its declared defaults). Payload only through `match` (no
+  `$enum.field`). Names any case (all-`UPPERCASE` is a constant, so no all-caps
+  types).
 - **func** (first-class function value): a bare function name in expression
   position **is** the value, a library or module function too
   (`lists.map($xs, math.sqrt)`, `semver.isValid`); name + `(` is a call.

@@ -480,11 +480,22 @@ It lives instead in **`internal/libsig`**: one file per library, a text block of
 The cost is one more file to touch when a builtin is added or its arity changes;
 the coverage test names the missing line.
 
-## A library struct literal may leave fields out
+## Struct field defaults and the literal rule
 
-A struct literal names every field: there are no field defaults, so a reader
-sees the whole value and a forgotten field is a load-time error, not a silent
-zero. That rule assumes the author controls both the type and its literals. For
+A struct literal names every field that has no declared default, so a
+forgotten field is a load-time error, not a silent zero. A field may declare
+one, `level as int init 6`, and a literal may then leave it out:
+
+| Rule | Why |
+|---|---|
+| A default is per field and optional | the zero value (`false`, `""`, empty, the first variant) is the right default for most fields |
+| It is a constant: a literal, a `def const`, an enum variant, or a list, map or struct literal of those, checked at load | it is fixed before the program runs and the same in every module that builds the value; a call or variable would run at an unknown time, in an unknown scope |
+| `def x as T;`, a literal leaving the field out, and an omitted options argument all use it | one value for "made without the field" |
+| It is evaluated in the module that declares the type | a `def const` it names means what its author wrote, whatever the importer defines |
+| An explicit value, `0` included, is kept | a real zero (no compression, depth 0) can be asked for; a zero that means "the default" cannot |
+| A field added with a default does not break a literal written before it | a deck can add an exported field in a minor release |
+
+The literal rule assumes the author controls both the type and its literals. For
 a **library** struct (`net.Datagram`, `os.Result`, `archive.UnpackOptions`) the
 author does not: the library adds fields as it grows, and each addition broke
 every literal of the type in user code. Adding `truncated` to `net.Datagram`
@@ -492,16 +503,17 @@ did exactly that to a downstream test that built a fake datagram, at load, for a
 change that was no break at all for code reading the struct.
 
 So a library struct literal may leave any field out, and the field takes its
-zero value - the value `def d as net.Datagram;` gives it, built by the same
-zero-value walk. Reasons this does not give up what the rule protects:
+declared default, else its zero value - the value `def d as net.Datagram;`
+gives it. Reasons this does not give up what the rule protects:
 
 - **It adds no new behaviour.** Zero-declaring the type and assigning fields
   was always legal and yields the same value; the literal is the shorter
   spelling of it.
 - **The typo check stays.** An unknown field is still an error at load, so
   `os.Result{exitCod: 1}` is caught exactly as before.
-- **User and module structs keep the full rule.** There the author owns both
-  sides, and "forgot a field" is the bug worth catching. A module is code the
+- **User and module structs keep the full rule** for fields without a
+  default. There the author owns both sides, and "forgot a field" is the bug
+  worth catching. A module is code the
   importer vendors or pins and can update its literals with; a library ships
   inside the interpreter and changes under the program on upgrade.
 - **Except a module in the system module directory.** A bundled module (the
@@ -513,7 +525,8 @@ zero-value walk. Reasons this does not give up what the rule protects:
   is where the file lives (its canonical path is inside the system module
   directory), not how it was imported, so a local, `-I` or vendored module stays
   strict, and so does a bundled module's literal of its own struct. `jennifer
-  lint` follows suit: `L113` reports only an unknown field in such a literal.
+  lint` follows suit: `L113` reports only an unknown field in such a literal,
+and elsewhere a left-out field only when it has no default.
 
 The precedent is `Error`, whose literal could already leave out its location
 fields. The alternatives were weaker: a documentation note that library structs

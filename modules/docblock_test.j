@@ -94,6 +94,36 @@ func testStructFields() {
     testing.assertEqual($s.fields[1].type, "int");
 }
 
+# A field's declared default is read from the declaration; a default holding
+# commas, brackets, braces and a `}` in a string does not end the field list.
+func testStructFieldDefaults() {
+    def src as string init '/**
+ * Options.
+ * @field sep {string} the separator
+ * @field tags {list of string} the tags
+ * @field inner {Inner} nested
+ * @field level {int} the level
+ * @field plain {bool} no default
+ */
+export def struct Opts {
+    sep as string init ",",   # a comma
+    tags as list of string init ["a", "b"],
+    inner as Inner init Inner{name: "}"},
+    level as int
+        init 6,
+    plain as bool
+};';
+    def doc as FileDoc init parse($src);
+    testing.assertEqual(len($doc.diagnostics), 0);
+    def f as list of ParamDoc init $doc.structs[0].fields;
+    testing.assertEqual(len($f), 5);
+    testing.assertEqual($f[0].default, '","');
+    testing.assertEqual($f[1].default, '["a", "b"]');
+    testing.assertEqual($f[2].default, 'Inner{name: "}"}');
+    testing.assertEqual($f[3].default, "6");
+    testing.assertEqual($f[4].default, "");
+}
+
 func testConst() {
     def doc as FileDoc init parse("/** max retries */\ndef const MAX_RETRIES as int init 5;");
     testing.assertEqual(len($doc.consts), 1);

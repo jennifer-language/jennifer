@@ -65,7 +65,7 @@ the running interpreter's.
 | `since` | the docblock's `@since` |
 | `prose` | the prose page, `docs/libraries/<lib>.md` or `docs/modules/<mod>.md`, `""` if none |
 | `params`, `returns`, `throws`, `examples` | a module function's docblock parts |
-| `fields` | a struct's fields `{name, type, description}` |
+| `fields` | a struct's fields `{name, type, description, default}`; `default` is the declared default as source (`","`, `Mode.Fast`), `""` for none |
 | `changes` | deprecated or removed parts of the symbol: a call shape (`net.readAll/2`) or a field (`websocket.Options.caCert`) |
 
 A removed module is a source with status `removed`; a removed function is a

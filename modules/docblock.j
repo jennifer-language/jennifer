@@ -57,11 +57,14 @@ export def struct Diagnostic {
  * @field name {string} the parameter or field name
  * @field type {string} the declared type, verbatim in Jennifer syntax
  * @field description {string} the prose description
+ * @field default {string} a struct field's declared default as source
+ *   (`init ","` gives `","`), "" when it declares none or for a parameter
  */
 export def struct ParamDoc {
     name as string,
     type as string,
-    description as string
+    description as string,
+    default as string
 };
 /**
  * A documented return value.
@@ -336,7 +339,7 @@ export func parse(source as string) as FileDoc {
                     '\(((?:[^()]|\([^()]*\))*)\)\s*(?:as\s+([^{]*?))?\s*\{',
                 $tail);
             def sm as regex.Match init regex.find(
-                '^(export\s+)?def\s+struct\s+([A-Za-z][A-Za-z0-9]*)\s*\{((?:[^}#]|#[^\n]*)*)\}',
+                '^(export\s+)?def\s+struct\s+([A-Za-z][A-Za-z0-9]*)\s*\{',
                 $tail);
             def cm as regex.Match init regex.find(
                 "^(export\\s+)?def\\s+const\\s+([A-Z][A-Z0-9]*(?:_[A-Z][A-Z0-9]*)*)\\s+as\\s+([A-" +
@@ -362,13 +365,14 @@ export func parse(source as string) as FileDoc {
                     $diags[] = $d;
                 }
             } elseif (not ($sm.start == -1)) {
-                $structs[] = buildStruct($p, $sm.groups[1], not ($sm.groups[0] == ""));
+                def fields as list of string init fieldParts($tail[$sm.end..len($tail)]);
+                $structs[] = buildStruct($p, $sm.groups[1], not ($sm.groups[0] == ""), $fields);
                 for (def d in crossCheck(
                     "field",
                     $sm.groups[1],
                     $line,
                     $p.params,
-                    declNames($sm.groups[2]))) {
+                    fieldNames($fields))) {
                     $diags[] = $d;
                 }
             } elseif (not ($em.start == -1)) {
@@ -436,13 +440,23 @@ func buildFunc(p as Parsed, name as string, exported as bool, declared as string
     };
 }
 
-func buildStruct(p as Parsed, name as string, exported as bool) {
+# buildStruct adds each documented field's declared default (`init ...`) from
+# the declaration's fields.
+func buildStruct(p as Parsed, name as string, exported as bool, decl as list of string) {
+    def fields as list of ParamDoc init $p.params;
+    for (def k in 0..len($fields)) {
+        for (def part in $decl) {
+            if (firstWord($part) == $fields[$k].name) {
+                $fields[$k].default = fieldDefault($part);
+            }
+        }
+    }
     return StructDoc{
         name: $name,
         exported: $exported,
         summary: $p.summary,
         description: $p.description,
-        fields: $p.params,
+        fields: $fields,
         since: $p.since,
         deprecated: $p.deprecated,
         see: $p.see,
@@ -862,12 +876,13 @@ func isTag(line as string) {
 func parseParam(rest as string) {
     def m as regex.Match init regex.find('^([A-Za-z][A-Za-z0-9]*)\s+\{([^}]*)\}\s*(.*)$', $rest);
     if ($m.start == -1) {
-        return ParamDoc{name: firstWord($rest), type: "", description: ""};
+        return ParamDoc{name: firstWord($rest), type: "", description: "", default: ""};
     }
     return ParamDoc{
         name: $m.groups[0],
         type: strings.trim($m.groups[1]),
-        description: strings.trim($m.groups[2])
+        description: strings.trim($m.groups[2]),
+        default: ""
     };
 }
 
@@ -917,6 +932,101 @@ func stripComments(sig as string) as string {
         return $sig;
     }
     return regex.replace('#[^\n]*|/\*(?s:.)*?\*/', $sig, " ");
+}
+
+# fieldParts splits a struct body, the source after its `{`, into its field
+# declarations up to the closing `}` ("level as int init 6"), comments
+# dropped. A default may hold brackets, braces, strings and commas of its own
+# (`init ["a", "b"]`, `init Inner{name: "}"}`), so only a comma or brace
+# outside all of them counts.
+func fieldParts(body as string) as list of string {
+    def out as list of string init [];
+    def chars as list of string init strings.chars($body);
+    def cur as list of string init [];
+    def depth as int init 0;
+    def k as int init 0;
+    while ($k < len($chars)) {
+        def c as string init $chars[$k];
+        if ($c == "#") {
+            while ($k < len($chars) and $chars[$k] != "\n") {
+                $k = $k + 1;
+            }
+            continue;
+        }
+        if ($c == "/" and $k + 1 < len($chars) and $chars[$k + 1] == "*") {
+            $k = $k + 2;
+            while ($k + 1 < len($chars) and not ($chars[$k] == "*" and $chars[$k + 1] == "/")) {
+                $k = $k + 1;
+            }
+            $k = $k + 2;
+            continue;
+        }
+        if ($c == "\"" or $c == "'") {
+            # a string literal, copied whole
+            def from as int init $k;
+            $k = stringEnd($chars, $k);
+            for (def s in $chars[$from..$k]) {
+                $cur[] = $s;
+            }
+            continue;
+        }
+        if ($c == "(" or $c == "[" or $c == '{') {
+            $depth = $depth + 1;
+        } elseif ($c == ")" or $c == "]" or $c == '}') {
+            if ($depth == 0) {
+                break;
+            }
+            $depth = $depth - 1;
+        } elseif ($c == "," and $depth == 0) {
+            $out[] = strings.trim(strings.join($cur, ""));
+            $cur = [];
+            $k = $k + 1;
+            continue;
+        }
+        $cur[] = $c;
+        $k = $k + 1;
+    }
+    def last as string init strings.trim(strings.join($cur, ""));
+    if ($last != "") {
+        $out[] = $last;
+    }
+    return $out;
+}
+
+# stringEnd is the index just past the string literal opening at chars[k]
+# (`"` with backslash escapes, `'` raw), or len(chars) when it is unterminated.
+func stringEnd(chars as list of string, k as int) as int {
+    def q as string init $chars[$k];
+    def i as int init $k + 1;
+    while ($i < len($chars) and $chars[$i] != $q) {
+        if ($q == "\"" and $chars[$i] == "\\") {
+            $i = $i + 1;
+        }
+        $i = $i + 1;
+    }
+    if ($i >= len($chars)) {
+        return len($chars);
+    }
+    return $i + 1;
+}
+
+# fieldNames is the declared name of each field declaration.
+func fieldNames(parts as list of string) as list of string {
+    def out as list of string init [];
+    for (def part in $parts) {
+        $out[] = firstWord($part);
+    }
+    return $out;
+}
+
+# fieldDefault is a field declaration's default, the source after ` init `
+# ("" when it has none). The type before it never contains the word.
+func fieldDefault(part as string) as string {
+    def m as regex.Match init regex.find('\sinit\s+((?s:.)*)$', $part);
+    if ($m.start == -1) {
+        return "";
+    }
+    return strings.trim(regex.replace('\s*\n\s*', $m.groups[0], " "));
 }
 
 # declNames splits a parameter / field signature ("a as int, b as string") into

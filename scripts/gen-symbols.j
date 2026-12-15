@@ -46,11 +46,14 @@ def const DEFAULT_OUT as string init "docs/api/symbols.json";
  * @field name {string} the parameter or field name
  * @field type {string} the declared type
  * @field description {string} the doc comment's text for it
+ * @field default {string} a struct field's declared default as source, "" for
+ *   none and for a parameter
  */
 def struct Param {
     name as string,
     type as string,
-    description as string
+    description as string,
+    default as string
 };
 
 /**
@@ -283,10 +286,15 @@ func librarySymbols(d as json.Value, srcs as map of string to Source) as list of
             $s.kind = "type";
         }
         for (def k in 0..json.length($st, "/fields")) {
+            def dflt as string init "";
+            if (json.has($st, "/fields/{$k}/default")) {
+                $dflt = json.asString($st, "/fields/{$k}/default");
+            }
             $s.fields[] = Param{
                 name: json.asString($st, "/fields/{$k}/name"),
                 type: json.asString($st, "/fields/{$k}/type"),
-                description: ""
+                description: "",
+                default: $dflt
             };
         }
         $s.signature = [structSignature($s.qualified, $s.fields)];
@@ -302,7 +310,11 @@ func librarySymbols(d as json.Value, srcs as map of string to Source) as list of
 func structSignature(qualified as string, fields as list of Param) as string {
     def parts as list of string;
     for (def f in $fields) {
-        $parts[] = $f.name + " as " + $f.type;
+        if ($f.default == "") {
+            $parts[] = $f.name + " as " + $f.type;
+        } else {
+            $parts[] = $f.name + " as " + $f.type + " init " + $f.default;
+        }
     }
     if (len($parts) == 0) {
         return "def struct " + $qualified + ' {}';
@@ -344,7 +356,12 @@ func withPartials(src as string) as string {
 func moduleParams(ps as list of docblock.ParamDoc) as list of Param {
     def out as list of Param;
     for (def p in $ps) {
-        $out[] = Param{name: $p.name, type: $p.type, description: $p.description};
+        $out[] = Param{
+            name: $p.name,
+            type: $p.type,
+            description: $p.description,
+            default: $p.default
+        };
     }
     return $out;
 }

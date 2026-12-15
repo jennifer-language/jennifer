@@ -588,9 +588,9 @@ and digits, up to 64 characters). The trailing `;` is required.
 ### Constructing, reading, writing
 
 ```jennifer
-# Construct: every field must be named at the literal (the built-in `Error`
-# may leave out file / line / col, see control flow; a library struct may leave
-# out any field, see below).
+# Construct: every field must be named at the literal, except one with a
+# declared default (see below; the built-in `Error` may leave out file / line /
+# col, see control flow; a library struct may leave out any field).
 def p as Point init Point{x: 3, y: 4};
 
 # Read.
@@ -600,8 +600,8 @@ io.printf("%d %d\n", $p.x, $p.y);    # 3 4
 $p.x = 30;
 ```
 
-The struct literal `Point{x: 3, y: 4}` requires **every** field; a
-missing field is a positioned error, and so is an unknown one (`z: 5`
+The struct literal `Point{x: 3, y: 4}` requires **every** field that has
+no default; a missing one is a positioned error, and so is an unknown one (`z: 5`
 on a `Point`). Both are caught when the program **loads**, before its first
 statement runs, even for a literal in a branch that never executes; the same
 holds for an enum variant's payload fields and for library and module struct
@@ -624,6 +624,37 @@ and its literals.
 `def p as Point;` (no `init`) gives every field its declared zero,
 recursing through nested struct fields. So `def L as Line;` produces
 `Line{from: Point{x: 0, y: 0}, to: Point{x: 0, y: 0}}`.
+
+### Field defaults
+
+A field may declare a default with `init`. A literal may leave that field
+out, and `def x as T;` fills it with the default instead of the zero value:
+
+```jennifer
+def const LEVEL as int init 6;
+def struct Options {
+    level as int init LEVEL,
+    sep as string init ",",
+    tags as list of string init ["main"],
+    quiet as bool
+};
+
+def o as Options init Options{quiet: true};   # level 6, sep ",", tags ["main"]
+def z as Options;                              # the same, quiet false
+def n as Options init Options{level: 0, quiet: false};   # an explicit 0 stays 0
+```
+
+| | |
+|---|---|
+| Allowed | a literal, `-` and a number, a `def const` (also `alias.NAME`), an enum variant, and a list, map or struct literal of those |
+| Refused at load | a call, a variable, an operator, an interpolated string: `default of field "x" in struct "A" must be a constant` |
+| Type | checked against the field's type when the default is first used |
+| Enum variants | a payload field takes a default the same way: `Circle { r as float init 1.0 }`, `Shape.Circle{}`; `def s as Shape;` fills the first variant's defaults |
+| Modules | the default is evaluated in the module that declares the type, so a `def const` it names is that module's |
+
+A field without `init` keeps its zero value, the right default for most
+fields. `jennifer lint` flags `init false`, `init 0`, `init ""`, `init []`
+and `init {}` as redundant (`L206`).
 
 ### Nested structs and chained access
 

@@ -50,11 +50,13 @@ def const END as string init "<!-- api:end -->";
  * @field name {string} the parameter or field name
  * @field type {string} the declared type
  * @field description {string} what it means
+ * @field default {string} a struct field's declared default as source, "" for none
  */
 def struct Param {
     name as string,
     type as string,
-    description as string
+    description as string,
+    default as string
 };
 
 /**
@@ -364,7 +366,11 @@ func renderOneStruct(mod as string, s as Sym) {
     }
     def decl as list of string;
     for (def fld in $s.fields) {
-        $decl[] = "    " + $fld.name + " as " + $fld.type;
+        if ($fld.default == "") {
+            $decl[] = "    " + $fld.name + " as " + $fld.type;
+        } else {
+            $decl[] = "    " + $fld.name + " as " + $fld.type + " init " + $fld.default;
+        }
     }
     $out[] = "```jennifer";
     $out[] = "def struct " + $s.name + ' {';
@@ -466,7 +472,8 @@ func renderIndex(stems as list of string, summaries as map of string to string) 
     $out[] = "";
     # The single-file PDF (built by Grimoire, grimoire-api.toml) sits beside the
     # index in the published site.
-    $out[] = "The whole reference as a single PDF: [`jennifer-module-api.pdf`](jennifer-module-api.pdf).";
+    $out[] = "The whole reference as a single PDF: " +
+        "[`jennifer-module-api.pdf`](jennifer-module-api.pdf).";
     $out[] = "";
     $out[] = "| Module | Summary |";
     $out[] = "| ------ | ------- |";
@@ -515,10 +522,15 @@ func params(v as json.Value, ptr as string) as list of Param {
     def out as list of Param;
     for (def i in 0..json.length($v, $ptr)) {
         def p as json.Value init json.get($v, $ptr + "/{$i}");
+        def dflt as string init "";
+        if (json.has($p, "/default")) {
+            $dflt = json.asString($p, "/default");
+        }
         $out[] = Param{
             name: json.asString($p, "/name"),
             type: json.asString($p, "/type"),
-            description: json.asString($p, "/description")
+            description: json.asString($p, "/description"),
+            default: $dflt
         };
     }
     return $out;
