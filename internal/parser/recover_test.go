@@ -398,3 +398,22 @@ func TestParseAllParenInsideBraces(t *testing.T) {
 	}
 	checkAgainstParse(t, "paren in braces", src, errs)
 }
+
+// A `def struct` or `def enum` reached inside a block ends it, as `func` does:
+// a block cannot hold one, so the block was left unclosed (here the function's
+// `}` closed a struct literal cut short). The declaration is kept.
+func TestParseAllTypeDeclEndsBlock(t *testing.T) {
+	for _, kw := range []string{"struct Pre {\n    text as string\n};", "enum Pre { A, B };"} {
+		src := "func f(n as int) {\n    return Pre{text: strings.join\n}\n\ndef " + kw + "\nfunc g() { return; }\n"
+		prog, errs := ParseAll(src)
+		if len(errs) == 0 {
+			t.Fatalf("%q: no error", kw)
+		}
+		if len(prog.Structs)+len(prog.Enums) != 1 {
+			t.Errorf("%q: the type declaration is lost: %v", kw, errTexts(errs))
+		}
+		if got := methodNames(prog); len(got) != 2 {
+			t.Errorf("%q: methods %v", kw, got)
+		}
+	}
+}

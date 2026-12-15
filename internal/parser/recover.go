@@ -175,6 +175,16 @@ func topLevelOnly(t lexer.TokenType) bool {
 	return false
 }
 
+// typeDeclNext reports a `def struct` or `def enum` next: a declaration a
+// block cannot hold either, so a block reaching one was left unclosed.
+func (p *parser) typeDeclNext() bool {
+	if !p.check(lexer.TOKEN_DEFINE) || p.pos+1 >= len(p.tokens) {
+		return false
+	}
+	t := p.tokens[p.pos+1].Type
+	return t == lexer.TOKEN_STRUCT || t == lexer.TOKEN_ENUM
+}
+
 // declStart reports whether t starts a top-level declaration, where the
 // top-level resync stops.
 func declStart(t lexer.TokenType) bool {
