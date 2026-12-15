@@ -30,6 +30,36 @@ func testSplitPath() {
     testing.assertEqual(len(splitPath("")), 0);
 }
 
+# pathSegments, after matchRoute's collapse of "//" runs, gives the segments
+# splitPath gives.
+func testPathSegmentsIsSplitPath() {
+    for (def p in [
+        "",
+        "/",
+        "a",
+        "/a",
+        "a/",
+        "/a/b/",
+        "/a//b",
+        "///",
+        "//a///7//",
+        "/x/y/z",
+        "x//"
+    ]) {
+        def collapsed as string init regex.replace('/+', $p, "/");
+        testing.assertEqual(pathSegments($collapsed), splitPath($p));
+    }
+}
+
+# The root route is not split again per request, and still matches only "/".
+func testRootRouteMatchesOnlyTheRoot() {
+    def app as App init get(new(), "/", hHome);
+    testing.assertEqual(len($app.routes[0].segs), 0);
+    testing.assertTrue(matchRoute($app, "GET", "/").found);
+    testing.assertTrue(matchRoute($app, "GET", "").found);
+    testing.assertFalse(matchRoute($app, "GET", "/a").found);
+}
+
 func testMatchExact() {
     def app as App init new();
     $app = get($app, "/home", hHome);

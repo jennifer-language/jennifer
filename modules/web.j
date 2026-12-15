@@ -989,6 +989,20 @@ func splitPath(p as string) {
     return $out;
 }
 
+# pathSegments splits a request path that holds no empty segment between two
+# slashes (matchRoute collapses `//` runs first) into its segments: only the
+# first and the last piece can be empty, for the leading and a trailing "/".
+func pathSegments(p as string) as list of string {
+    def segs as list of string init strings.split($p, "/");
+    if (len($segs) > 0 and $segs[0] == "") {
+        $segs = $segs[1..];
+    }
+    if (len($segs) > 0 and $segs[len($segs) - 1] == "") {
+        $segs = $segs[..len($segs) - 1];
+    }
+    return $segs;
+}
+
 # matchMiss is the "no match" Match value.
 func matchMiss() {
     def empty as map of string to string init {};
@@ -1003,9 +1017,10 @@ func matchMiss() {
 # path. The wildcard is only special as the last pattern segment.
 func matchPattern(r as Route, segs as list of string) {
     # Split once at registration; a Route built some other way (an empty
-    # `segs`) is split here as before.
+    # `segs`) is split here as before. The root route's `segs` is empty because
+    # "/" has no segment, so a pattern that short is not split again.
     def pat as list of string init $r.segs;
-    if (len($pat) == 0) {
+    if (len($pat) == 0 and len($r.pattern) > 1) {
         $pat = splitPath($r.pattern);
     }
     def wildKey as string init "";
@@ -1066,11 +1081,16 @@ func matchFor(app as App, method as string, segs as list of string) {
 def const MAX_PATH_SEGMENTS as int init 128;
 
 func matchRoute(app as App, method as string, path as string) {
-    def collapsed as string init regex.replace('/+', $path, "/");
+    # A request reaching routing holds no "//" (handleOne answers 400), so the
+    # collapse only runs for a caller that passes one.
+    def collapsed as string init $path;
+    if (strings.contains($path, "//")) {
+        $collapsed = regex.replace('/+', $path, "/");
+    }
     if (strings.count($collapsed, "/") > MAX_PATH_SEGMENTS) {
         return matchMiss();
     }
-    def segs as list of string init splitPath($collapsed);
+    def segs as list of string init pathSegments($collapsed);
     def m as Match init matchFor($app, $method, $segs);
     if ($m.found) {
         return $m;
