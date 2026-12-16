@@ -1365,3 +1365,31 @@ func TestFmtOperandCountsTheRestOfTheLine(t *testing.T) {
 		}
 	}
 }
+
+// TestFmtFuncLiteralLastArgHugs: a func literal as a call's last argument
+// keeps the call on one line up to the body's `{` when that head fits, however
+// long the body (always on lines of its own), and closes with `});`. A head
+// that does not fit wraps the call one argument per line, and a literal that
+// is not the last argument does not hug.
+func TestFmtFuncLiteralLastArgHugs(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"long body",
+			"$app = web.get($app, \"/users/:id\", func(ctx as web.Context) { web.text($ctx, 200, \"some fairly long text \" + $tag); });\n",
+			"$app = web.get($app, \"/users/:id\", func(ctx as web.Context) {\n    web.text($ctx, 200, \"some fairly long text \" + $tag);\n});\n"},
+		{"comment in the body",
+			"$app = web.before($app, func(ctx as web.Context) as bool {\n    # note\n    return true;\n});\n",
+			"$app = web.before($app, func(ctx as web.Context) as bool {\n    # note\n    return true;\n});\n"},
+		{"head too long",
+			"$app = web.get($app, \"/a-really-long-route-pattern/with/many/segments/:id/and/more/:x\", func(ctx as web.Context) { return; });\n",
+			"$app = web.get(\n    $app,\n    \"/a-really-long-route-pattern/with/many/segments/:id/and/more/:x\",\n    func(ctx as web.Context) {\n        return;\n    });\n"},
+	}
+	for _, c := range cases {
+		got := fmtSource(t, c.src)
+		if got != c.want {
+			t.Errorf("%s:\ngot\n%s\nwant\n%s", c.name, got, c.want)
+		}
+		if again := fmtSource(t, got); again != got {
+			t.Errorf("%s: not stable:\n%s\nthen\n%s", c.name, got, again)
+		}
+	}
+}

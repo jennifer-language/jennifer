@@ -1744,8 +1744,16 @@ func (f *fmtState) decideCallWrap(open int, wrapLone bool) bool {
 		// unformattable).
 		return false
 	}
+	// A func literal as the last argument hugs the call: its body is a block,
+	// always on lines of its own, so only the head up to the body's ` {` has to
+	// fit (`web.get($app, "/x", func(ctx as web.Context) {` ... `});`).
+	body := lastArgFuncBody(f.tokens, open, end)
+	scanEnd := end
+	if body > 0 {
+		scanEnd = body
+	}
 	if n >= 2 {
-		for i := open + 1; i < end; i++ {
+		for i := open + 1; i < scanEnd; i++ {
 			switch f.tokens[i].Type {
 			case lexer.TOKEN_COMMENT_LINE, lexer.TOKEN_COMMENT_BLOCK,
 				lexer.TOKEN_COMMENT_SHEBANG, lexer.TOKEN_BLANK_LINE, lexer.TOKEN_SPAWN:
@@ -1753,9 +1761,52 @@ func (f *fmtState) decideCallWrap(open int, wrapLone bool) bool {
 			}
 		}
 	}
+	if body > 0 {
+		return f.effectiveStartCol()+inlineContainerWidth(f.tokens, open, body)+1 > maxLineLength
+	}
 	w := inlineContainerWidth(f.tokens, open, end)
 	trail := trailingWidth(f.tokens, end, f.wrapStack)
 	return f.effectiveStartCol()+w+trail > maxLineLength
+}
+
+// lastArgFuncBody returns the index of the body `{` of a func literal that is
+// the whole last argument of the call tokens[open..end], else -1.
+func lastArgFuncBody(tokens []lexer.Token, open, end int) int {
+	start := open
+	depth := 0
+	for i := open; i < end; i++ {
+		switch tokens[i].Type {
+		case lexer.TOKEN_LBRACE, lexer.TOKEN_LBRACKET, lexer.TOKEN_LPAREN:
+			depth++
+		case lexer.TOKEN_RBRACE, lexer.TOKEN_RBRACKET, lexer.TOKEN_RPAREN:
+			depth--
+		case lexer.TOKEN_COMMA:
+			if depth == 1 {
+				start = i
+			}
+		}
+	}
+	s := nextReal(tokens, start)
+	if s < 0 || s >= end || tokens[s].Type != lexer.TOKEN_FUNC || !isFuncLiteral(tokens, s, tokens[start].Type) {
+		return -1
+	}
+	params := nextReal(tokens, s)
+	close := spanEnd(tokens, params)
+	if close < 0 {
+		return -1
+	}
+	for i := close + 1; i < end; i++ {
+		switch tokens[i].Type {
+		case lexer.TOKEN_LBRACE:
+			if spanEnd(tokens, i) == end-1 || nextReal(tokens, spanEnd(tokens, i)) == end {
+				return i
+			}
+			return -1
+		case lexer.TOKEN_SEMI, lexer.TOKEN_COMMA, lexer.TOKEN_RBRACE:
+			return -1
+		}
+	}
+	return -1
 }
 
 // effectiveStartCol is the column the token about to be emitted will actually
