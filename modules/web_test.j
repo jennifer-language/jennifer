@@ -60,6 +60,17 @@ func testRootRouteMatchesOnlyTheRoot() {
     testing.assertFalse(matchRoute($app, "GET", "/a").found);
 }
 
+# A Route built without `segs` is split when it is matched, however short its
+# pattern: "a" is the one segment "a", not the root.
+func testHandBuiltRouteIsSplit() {
+    def r as Route init Route{method: "GET", pattern: "a", handler: hHome, segs: []};
+    testing.assertTrue(matchPattern($r, ["a"]).found);
+    testing.assertFalse(matchPattern($r, []).found);
+    def root as Route init Route{method: "GET", pattern: "/", handler: hHome, segs: []};
+    testing.assertTrue(matchPattern($root, []).found);
+    testing.assertFalse(matchPattern($root, ["a"]).found);
+}
+
 func testMatchExact() {
     def app as App init new();
     $app = get($app, "/home", hHome);

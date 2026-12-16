@@ -1017,10 +1017,10 @@ func matchMiss() {
 # path. The wildcard is only special as the last pattern segment.
 func matchPattern(r as Route, segs as list of string) {
     # Split once at registration; a Route built some other way (an empty
-    # `segs`) is split here as before. The root route's `segs` is empty because
-    # "/" has no segment, so a pattern that short is not split again.
+    # `segs`) is split here. The root route's `segs` is empty because "/" has
+    # no segment, so "/" is not split again.
     def pat as list of string init $r.segs;
-    if (len($pat) == 0 and len($r.pattern) > 1) {
+    if (len($pat) == 0 and $r.pattern != "/") {
         $pat = splitPath($r.pattern);
     }
     def wildKey as string init "";
