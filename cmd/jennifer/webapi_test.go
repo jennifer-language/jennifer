@@ -39,6 +39,7 @@ func webapiRoundTrip(t *testing.T, wiring string) {
 	}
 	dir := t.TempDir()
 	prog := fmt.Sprintf(`use testing;
+use time;
 use httpd;
 use task;
 use json;
@@ -292,6 +293,12 @@ def boomR as http.Response init http.get($base + "/v1/boom", $h);
 testing.assertEqual($boomR.status, 500);
 testing.assertEqual(json.asString(json.decode($boomR.body), "/error"), "internal server error");
 testing.assertFalse(strings.contains($boomR.body, "secret"));
+# The hook runs on the worker after the 500 is sent: wait for it.
+def waits as int init 0;
+while (kv.get($store, "hooked") == "" and $waits < 200) {
+    time.sleep(time.fromMilliseconds(10));
+    $waits = $waits + 1;
+}
 testing.assertEqual(kv.get($store, "hooked"), "db");
 
 # a deprecated version: Deprecation (RFC 9745) and Sunset (RFC 8594) headers;
