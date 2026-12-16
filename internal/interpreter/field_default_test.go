@@ -154,3 +154,59 @@ match ($f) {
 		t.Fatalf("got %q, %v", out, err)
 	}
 }
+
+// Defaults that build each other without end are refused at load: a literal in
+// a default leaving out a field whose default leads back, directly, through
+// another struct, through an enum payload or through a zero value. A literal
+// that gives the field is fine.
+func TestFieldDefaultCycles(t *testing.T) {
+	cases := []struct{ name, src, want string }{
+		{"self", `def struct A { n as int, next as list of A init [A{n: 1}] };`,
+			`default of field "next" in A builds itself without end`},
+		{"mutual", "def struct A { b as list of B init [B{}] };\ndef struct B { a as list of A init [A{}] };",
+			`default of field "b" in A builds itself without end`},
+		{"enum payload", `def enum E { A { v as list of E init [E.A{}] }, B };`,
+			`default of field "v" in E.A builds itself without end`},
+		{"through a zero value", "def struct A { c as C, l as list of A init [A{}] };\ndef struct C { x as int };",
+			`default of field "l" in A builds itself without end`},
+		{"through a nested zero value", "def struct C { a as list of A init [A{}] };\ndef struct A { c as C };",
+			`default of field "a" in C builds itself without end`},
+	}
+	for _, tc := range cases {
+		if _, err := run(t, tc.src); err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%s: got %v", tc.name, err)
+		}
+	}
+	out, err := run(t, `
+use io;
+def struct A { n as int, next as list of A init [A{n: 1, next: []}] };
+def a as A;
+io.printf("%d %d\n", len($a.next), $a.next[0].n);
+`)
+	if err != nil || out != "1 1\n" {
+		t.Fatalf("given field: got %q, %v", out, err)
+	}
+}
+
+// Tasks building values with defaults do not touch the main goroutine's call
+// chain (run under -race).
+func TestFieldDefaultInTasks(t *testing.T) {
+	out, err := runAllLibs(t, `
+use io;
+use task;
+def struct O { tags as list of list of string init [["a", "b"], ["c"]], m as map of string to list of int init {"k": [1, 2]} };
+def ts as list of task of O init [];
+for (def i in 0..16) {
+    $ts[] = spawn { def o as O; return $o; };
+}
+def n as int init 0;
+for (def t in $ts) {
+    def o as O init task.wait($t);
+    $n = $n + len($o.tags) + len($o.m["k"]);
+}
+io.printf("%d\n", $n);
+`)
+	if err != nil || out != "64\n" {
+		t.Fatalf("got %q, %v", out, err)
+	}
+}
