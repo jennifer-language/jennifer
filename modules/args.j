@@ -1107,8 +1107,10 @@ export func has(r as Result, name as string) as bool {
  * `r.done` and prints `r.helpText` before calling this. A missing handler for
  * the selected subcommand, or a selection of none, is a catchable error.
  *
- * The handlers are ordinary `func` values, not names - a func value called here
- * runs in the entry program's own context, so it resolves its own imports.
+ * The handlers are ordinary `func` values, not names: named functions or func
+ * literals, which can capture a setting computed before dispatch. A func value
+ * called here runs in the entry program's own context, so it resolves its own
+ * imports.
  * `dispatch` declares no return type on purpose: it passes on whatever its
  * handler returns (an exit code, a struct, a string), and `null` for `done`;
  * the caller's `def x as T init args.dispatch(...)` checks it.

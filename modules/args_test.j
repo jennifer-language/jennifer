@@ -448,6 +448,31 @@ func testDispatchRoutesSecond() {
     testing.assertEqual(dispatch($r, $h), "removed");
 }
 
+# A handler map of func literals: each reads what it captured (a setting the
+# program computed before dispatch) and returns an exit code.
+func testDispatchLiteralHandlers() {
+    def stock as map of string to int init {"gadget": 3};
+    def strict as bool init true;
+    def h as map of string to func init {
+        "add": func(r as Result) as int {
+            def name as string init asString($r, "name");
+            if (maps.has($stock, $name)) {
+                return $stock[$name];
+            }
+            if ($strict) {
+                return 2;
+            }
+            return 0;
+        },
+        "remove": func(r as Result) as int {
+            return 0;
+        }
+    };
+    testing.assertEqual(dispatch(parse(twoCmdParser(), ["tool", "add", "gadget"]), $h), 3);
+    testing.assertEqual(dispatch(parse(twoCmdParser(), ["tool", "add", "other"]), $h), 2);
+    testing.assertEqual(dispatch(parse(twoCmdParser(), ["tool", "remove"]), $h), 0);
+}
+
 func testDispatchDoneReturnsNull() {
     def r as Result init parse(twoCmdParser(), ["tool", "--help"]);
     def h as map of string to func init {"add": cmdAdd};
