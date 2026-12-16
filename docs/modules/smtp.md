@@ -60,7 +60,7 @@ Runnable: [`examples/modules/smtp_demo.j`](https://github.com/jennifer-language/
 One call runs the whole delivery, throwing a catchable `SmtpError` (kind
 `"smtp"`) the moment the server rejects a step:
 
-1. Connect per `security` (`net.connectWith`, with `tls: true` for `.Tls`),
+1. Connect per `security` (`net.connect` with `ConnectOptions{tls: true}` for `.Tls`),
    bounded by a connection-establishment timeout.
 2. Read the `220` greeting, send `EHLO`.
 3. For `.Starttls`: confirm the `EHLO` response advertised `STARTTLS`

@@ -8,7 +8,7 @@ exchange).
 ```jennifer
 use spi;
 
-def dev as spi.Device init spi.openWith("/dev/spidev0.0", spi.Options{mode: 0, speedHz: 1000000});
+def dev as spi.Device init spi.open("/dev/spidev0.0", spi.Options{mode: 0, speedHz: 1000000});
 # JEDEC "read ID": the 0x9f command, then three dummy bytes that clock the
 # reply in; rx[1..4] holds the manufacturer and device id.
 def tx as bytes;
@@ -22,8 +22,7 @@ spi.close($dev);
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `spi.open(path)` | `spi.Device` | `spi.openWith(path, spi.Options{})`: mode 0, 500 kHz, 8 bits per word. |
-| `spi.openWith(path, spi.Options)` | `spi.Device` | Opens the device with the options below. At most 256 devices are open at once; one more throws `Error{kind: "limit"}` (both opens). |
+| `spi.open(path, opts?)` | `spi.Device` | Opens the device with the options below; without them mode 0, 500 kHz, 8 bits per word. At most 256 devices are open at once; one more throws `Error{kind: "limit"}`. `openWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
 | `spi.transfer(dev, data)` | `bytes` | Clocks out `len(data)` bytes and returns the `len(data)` bytes clocked in at the same time, with chip select held for the whole exchange. Empty in -> empty out. More than spidev's buffer (default 4096 bytes) throws `Error{kind: "limit"}`. Above 8 bits per word a word takes 2 bytes (9-16 bits) or 4 (17-32), and `data` must be whole words. |
 | `spi.close(dev)` | `null` | Closes the device. A second `close` does nothing; any other call on a closed device throws `Error{kind: "closed"}`. |
 

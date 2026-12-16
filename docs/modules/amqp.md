@@ -105,9 +105,8 @@ their queue). Any other method in their place is still a protocol error.
 | ---- | ------- | - |
 | `amqp.declareQueue(c, name, durable)` | `QueueInfo` | declare a classic queue (`""` name = server-generated); `durable` survives a restart |
 | `amqp.declareQuorumQueue(c, name)` | `QueueInfo` | declare a quorum queue (`x-queue-type=quorum`); always durable, name required |
-| `amqp.publish(c, exchange, routingKey, body)` | | publish a `bytes` body |
+| `amqp.publish(c, exchange, routingKey, body, props?)` | | publish a `bytes` body, with message properties when given; `publishWith` is a deprecated alias, removed in 0.32.0 |
 | `amqp.publishText(c, exchange, routingKey, text)` | | publish a UTF-8 string |
-| `amqp.publishWith(c, exchange, routingKey, body, props)` | | publish carrying message properties |
 | `amqp.publishMandatory(c, exchange, routingKey, body, props)` | | publish with the mandatory flag: an unroutable message comes back (use in confirm mode) |
 
 `declareQueue` returns `QueueInfo{name, messageCount, consumerCount}`.
@@ -141,7 +140,7 @@ amqp.publishText($c, "events", "order.created", '{}');
 
 ## Message properties
 
-`publishWith` attaches message properties to a publish. Build a `Properties` and
+`publish`'s optional last argument attaches message properties. Build a `Properties` and
 leave any field unset (`""` or `false`) to omit it from the wire:
 
 | Field | Type | Meaning |
@@ -155,7 +154,7 @@ leave any field unset (`""` or `false`) to omit it from the wire:
 def p as amqp.Properties init amqp.Properties{
     contentType: "application/json", persistent: true, correlationId: "req-42", replyTo: "replies"
 };
-amqp.publishWith($c, "", "jobs", encoding.encode("utf-8", '{}'), $p);
+amqp.publish($c, "", "jobs", encoding.encode("utf-8", '{}'), $p);
 ```
 
 `persistent` is the message-level durability flag (delivery-mode 2); combine it
@@ -348,7 +347,7 @@ method 50 (a returned mandatory message: ...)`).
   not implemented.
 - **Prefetch per consumer.** `qos` sets the prefetch count with `global`
   false; a byte limit (`prefetch-size`) is not exposed.
-- **Message properties.** `publishWith` carries content-type, persistence
+- **Message properties.** `publish` carries content-type, persistence
   (delivery-mode 2), correlation-id, and reply-to; other properties (headers,
   priority, timestamp, ...) are not exposed.
 - **SASL PLAIN only.** TLS (`amqps`) is available via `Options.security =

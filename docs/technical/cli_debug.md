@@ -265,7 +265,7 @@ instead of opening the installed copy as an editable file.
 stdin is `/dev/null`, and its stdout and stderr go out as `output` events
 (`stdout`, `stderr`; a split UTF-8 sequence is held until complete). On unix the
 adapter moves the protocol to private copies of descriptors 0 and 1 and points
-1 and 2 at pipes it reads, so a library or a child process (`os.spawnWith`
+1 and 2 at pipes it reads, so a library or a child process (`os.spawn`
 with `"inherit"`) writing to the real descriptors cannot corrupt the protocol
 stream. The adapter's own diagnostics go to the original stderr, which editors
 keep in their adapter log.

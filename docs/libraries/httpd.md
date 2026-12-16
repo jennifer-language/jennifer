@@ -54,9 +54,8 @@ for (def i in 0..4) {
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `httpd.listen(addr)` | `httpd.Server` | Start listening. `"127.0.0.1:8080"` (TCP), `":0"` (ephemeral TCP port), or `"unix:/run/app.sock"` (a Unix domain socket). |
-| `httpd.listenWith(addr, opts)` | `httpd.Server` | Like `listen`, with an `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)): per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `minVersion` / `keyExchange` for its TLS, `etag` for the static-file verbs. |
-| `httpd.setMaxBufferBudget(bytes)` | `null` | Move the process-wide memory-guard ceiling (default 4 GiB) that `listenWith` enforces; raise it for a big-RAM host, lower it for a small one (below 10 MiB or above 4 PiB is an error). |
+| `httpd.listen(addr, opts?)` | `httpd.Server` | Start listening. `"127.0.0.1:8080"` (TCP), `":0"` (ephemeral TCP port), or `"unix:/run/app.sock"` (a Unix domain socket). An `httpd.Options` (see [Tuning the body / concurrency limits](#tuning-the-body--concurrency-limits)) sets per-server limits, `certPem` / `keyPem` for HTTPS (PEM `bytes`, both or neither; HTTP/2 negotiated automatically, `unix:` addresses included), `minVersion` / `keyExchange` for its TLS, `etag` for the static-file verbs. `listenWith(addr, opts)` is a deprecated alias (removed in 0.32.0). |
+| `httpd.setMaxBufferBudget(bytes)` | `null` | Move the process-wide memory-guard ceiling (default 4 GiB) that every `listen` enforces; raise it for a big-RAM host, lower it for a small one (below 10 MiB or above 4 PiB is an error). |
 | `httpd.setMaxBufferBudgetFromRAM(fraction)` | `int` | Opt-in, cgroup-aware: set the budget to `fraction` (`0 < f <= 1`) of the detected machine limit (min of host RAM and any cgroup limit); returns the bytes it set. Errors on a host where the limit can't be determined. |
 | `httpd.address(srv)` | `string` | The actual bound address (resolve `":0"` to the chosen port). |
 | `httpd.maxInFlight(srv)` | `int` | The server's in-flight request limit (`maxInFlight`), so a serve loop can bound its own workers to match (`web.serveOn` does). |
@@ -116,7 +115,7 @@ finished request (`httpd.Request id 7 is not open ...`) throws
 | Kind | Raised for |
 |---|---|
 | `"closed"` | `accept` on a shut-down server (a parked `accept` included), any call on a shut-down server or a finished request, a second answer, a write after the engine answered at the respond timeout |
-| `"limit"` | a `listen` / `listenWith` with 4096 servers open |
+| `"limit"` | a `listen` with 4096 servers open |
 | `"runtime"` | misuse: a wrong argument, a bad `httpd.Options` value or a pair over the memory budget, an invalid header name or value, a status outside `200` to `999`, a listen or TLS failure |
 
 ## Request-scoped notes
@@ -350,7 +349,7 @@ at the defaults), held as bytes actually received rather than per slot.
 Raising the body cap also raises that ceiling; the two knobs
 split a fixed memory budget the way your traffic needs it.
 
-`httpd.listenWith(addr, opts)` opens a server with an explicit `httpd.Options`:
+`httpd.listen(addr, opts)` opens a server with an explicit `httpd.Options`:
 
 | Field | Meaning |
 | ----- | ------- |
@@ -368,7 +367,7 @@ split a fixed memory budget the way your traffic needs it.
 | `keyExchange as string` | TLS key exchanges: `"default"` (also `""`: Go's list, hybrid `X25519MLKEM768` preferred, classical curves accepted), `"hybrid"` (the ML-KEM hybrids only, `X25519MLKEM768`, `SecP256r1MLKEM768`, `SecP384r1MLKEM1024`: a client without it is refused; implies `minVersion` `"1.3"`, an explicit `"1.2"` is an error) or `"classical"` (X25519, P-256, P-384; no ML-KEM). |
 
 `minVersion` and `keyExchange` apply to TLS: either one set without `certPem` /
-`keyPem` is an error, and so is any other value (`"runtime"`, at `listenWith`).
+`keyPem` is an error, and so is any other value (`"runtime"`, at `listen`).
 
 A `0` field takes that limit's default, so you can tune one and leave the others
 (as a library struct, `httpd.Options{...}` may also leave a field out; it takes
@@ -379,12 +378,13 @@ use httpd;
 
 # A dedicated upload endpoint on a low-concurrency server: 100 MiB bodies, but
 # only 40 at once (100 MiB x 40 = 4 GiB worst case).
-def srv as httpd.Server init httpd.listenWith(":8080",
+def srv as httpd.Server init httpd.listen(":8080",
     httpd.Options{ maxBodyBytes: 100 * 1024 * 1024, maxInFlight: 40, respondTimeoutMs: 0 });
 ```
 
-**The memory guard.** `listenWith` validates the pair at listen time and refuses
-a combination whose worst-case buffered memory (`maxInFlight x maxBodyBytes`)
+**The memory guard.** `listen` validates the pair at listen time, the defaults
+(256 x 10 MiB) included when the options are left out, and refuses a
+combination whose worst-case buffered memory (`maxInFlight x maxBodyBytes`)
 exceeds the process **memory budget**, or a `maxInFlight` over 65536, or a
 negative value. The budget starts at **4 GiB**, a typo-catcher sized for a
 general host (it stops a slip like `maxBodyBytes: 1 GiB` at the default 256
@@ -392,7 +392,7 @@ concurrency from silently arming a ~256 GiB worst case), **not** a hardware
 limit. The rejection names both values, and what to do:
 
 ```text
-httpd.listenWith: maxInFlight (256) x maxBodyBytes (104857600) of worst-case
+httpd.listen: maxInFlight (256) x maxBodyBytes (104857600) of worst-case
 buffered memory exceeds the 4096 MiB budget; lower one of them, or raise the
 budget with httpd.setMaxBufferBudget if the host has the RAM
 ```
@@ -406,7 +406,7 @@ server, is an error, as is one above 4 PiB:
 ```jennifer
 use httpd;
 httpd.setMaxBufferBudget(6 * 1024 * 1024 * 1024); # this 8 GiB VPS can spend 6 GiB
-def srv as httpd.Server init httpd.listenWith(":8080",
+def srv as httpd.Server init httpd.listen(":8080",
     httpd.Options{ maxBodyBytes: 500 * 1024 * 1024, maxInFlight: 12, respondTimeoutMs: 0 });
 ```
 
@@ -430,10 +430,11 @@ minimum of the host's `MemTotal` and any cgroup memory limit found by walking
 this process's cgroup to the root, so inside a container it uses the
 **container's** limit, not the host's RAM (auto-sizing off host RAM in a
 container is the classic over-commit that gets a process OOM-killed, which is an
-uncatchable `SIGKILL`, not a 413). Because it only acts when you call it, a plain
-`httpd.listen` is never affected; and on a host where no limit can be determined
-(a non-Linux box) it **errors** rather than guessing, pointing you at the
-explicit `setMaxBufferBudget`. The result is floored at one default body (10 MiB)
+uncatchable `SIGKILL`, not a 413). It only acts when you call it; a budget it
+sets below 2.56 GiB refuses a `listen` that keeps the default 256 x 10 MiB, so
+pass `maxInFlight` or `maxBodyBytes` to fit. On a host where no limit can be
+determined (a non-Linux box) it **errors** rather than guessing, pointing you
+at the explicit `setMaxBufferBudget`. The result is floored at one default body (10 MiB)
 and, since `fraction <= 1`, never exceeds the detected limit. You still choose the
 fraction: leave headroom for the interpreter heap, response buffers, the page
 cache, and anything else on the box.
@@ -447,7 +448,7 @@ hand it to `web.serveOn(app, srv)` instead of `web.run(app, addr)` (which uses
 the defaults):
 
 ```jennifer
-def srv as httpd.Server init httpd.listenWith(":8080",
+def srv as httpd.Server init httpd.listen(":8080",
     httpd.Options{ maxBodyBytes: 50 * 1024 * 1024, maxInFlight: 64, respondTimeoutMs: 0 });
 web.serveOn($app, $srv);
 ```
@@ -477,7 +478,7 @@ handler:
 use httpd;
 
 # Report generation can take a few minutes; give each request five.
-def srv as httpd.Server init httpd.listenWith(":8080",
+def srv as httpd.Server init httpd.listen(":8080",
     httpd.Options{ maxBodyBytes: 0, maxInFlight: 32, respondTimeoutMs: 5 * 60 * 1000 });
 ```
 

@@ -69,11 +69,13 @@ and write times out after `Conn.timeoutMs` (5000 ms by default).
 
 Both TLS modes verify the server certificate against the system roots and the
 host name. For a directory with a private CA or a self-signed certificate, pass
-a [`net.TLSOptions`](../libraries/net.md) to `ldap.connectWith(address,
-security, tls)` (or `ldap.startTlsWith(conn, tls)`): `caCert` is a PEM
-certificate to trust in place of the system roots (the server is still
-authenticated), `skipVerify` accepts any certificate (insecure: no server
-authentication, for testing only). A zero `net.TLSOptions` is plain `connect`.
+a [`net.TLSOptions`](../libraries/net.md) as the optional last argument of
+`ldap.connect(address, security, tls?)` (or `ldap.startTls(conn, tls?)`):
+`caCert` is a PEM certificate to trust in place of the system roots (the
+server is still authenticated), `skipVerify` accepts any certificate
+(insecure: no server authentication, for testing only). Left out, or zero, it
+verifies against the system roots. `connectWith` and `startTlsWith` are
+deprecated aliases, removed in 0.32.0.
 
 ```jennifer
 use fs;
@@ -81,7 +83,7 @@ use net;
 
 def t as net.TLSOptions;
 $t.caCert = fs.readBytes("/etc/ssl/corp-ca.pem");
-def d as ldap.Conn init ldap.connectWith("dir.corp.example:636", transport.Security.Tls, $t);
+def d as ldap.Conn init ldap.connect("dir.corp.example:636", transport.Security.Tls, $t);
 ```
 
 A password is never sent over a plaintext (`transport.Security.None`)

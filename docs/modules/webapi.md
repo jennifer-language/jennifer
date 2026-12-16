@@ -96,13 +96,15 @@ exhaustiveness-checked and a typo is a compile error.
 
 Routes, the authenticator, the limiter, and the guard are all `func` values,
 called through their home interpreter so they resolve their own imports and can
-build a `webapi.Identity` across the module boundary. The one thing a `func` value
-cannot do is **capture** the built `Api` (Jennifer has no closures), so
-`install` registers a `func` value you supply as every route's `web` handler,
-backed by a one-line entry-program shim that binds the `Api`:
+build a `webapi.Identity` across the module boundary. `install` registers a
+`func` value you supply as every route's `web` handler; it is the one place that
+binds the built `Api`, a one-line function in the entry program or a func
+literal:
 
 ```jennifer
 func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
+# or, inline:
+$app = webapi.install($api, $app, func(ctx as web.Context) { return webapi.guard($api, $ctx); });
 ```
 
 The guard runs after every `web.before` middleware (registered before or after

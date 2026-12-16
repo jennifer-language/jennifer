@@ -57,7 +57,8 @@ should be in the notes has to land before the tag is pushed.
 Separately, `.github/workflows/docker.yml` (same bare-semver tag trigger)
 builds and pushes the container images to GHCR for `linux/amd64`,
 `linux/arm64`, `linux/arm/v7`, `linux/386` and `linux/riscv64` (Alpine
-also `linux/arm/v6`): `ghcr.io/<owner>/jennifer` `:latest` / `:<ver>` /
+also `linux/arm/v6`, the distroless `:static` only the first three):
+`ghcr.io/<owner>/jennifer` `:latest` / `:<ver>` /
 `:<major>.<minor>` (Debian-slim), `:alpine` / `:<ver>-alpine` (Alpine) and
 `:static` / `:<ver>-static` (distroless). Every push to `main` also pushes
 the Debian-slim image as `:dev` and `:main`.

@@ -33,8 +33,7 @@ timestamps. A positive `offset` means the local clock is behind the server.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `ntp.query(host)` | `Result` | `queryWith` with the zero `Options`: port 123, a 5-second timeout |
-| `ntp.queryWith(host, ntp.Options)` | `Result` | query with a port and timeout |
+| `ntp.query(host, o?)` | `Result` | query, with an `ntp.Options` port and timeout; left out, port 123 and a 5-second timeout. `queryWith` is a deprecated alias, removed in 0.32.0 |
 
 `host` is a host name or IP address without a port; an IPv6 literal (`"::1"`
 or `"[::1]"`) is bracketed before the port is added. A host that carries a

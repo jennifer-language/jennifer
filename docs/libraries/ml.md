@@ -47,22 +47,32 @@ no model, and every call refuses it.
 | `ml.kNN(X, y, k)` | classifier | k-nearest-neighbours majority vote (Euclidean). |
 | `ml.kNNRegressor(X, y, k)` | regression | k-NN averaging the `k` nearest targets. |
 | `ml.naiveBayes(X, y)` | classifier | Gaussian naive Bayes (multiclass). |
-| `ml.logisticRegression(X, y)` / `ml.logisticRegressionWith(X, y, ml.LogisticOptions)` | classifier | Binary or **multiclass** (one-vs-rest); gradient descent. Only the binary case has `predictProba`. |
-| `ml.decisionTree(X, y)` / `ml.decisionTreeWith(X, y, ml.TreeOptions)` | classifier | CART with Gini impurity. |
-| `ml.decisionTreeRegressor(X, y)` / `ml.decisionTreeRegressorWith(X, y, ml.TreeOptions)` | regression | CART with variance-reduction splits, leaf = mean target. |
-| `ml.randomForest(X, y)` / `ml.randomForestWith(X, y, ml.ForestOptions)` | classifier | Bagged trees; each split considers a fresh random `sqrt(features)` subset. |
-| `ml.randomForestRegressor(X, y)` / `ml.randomForestRegressorWith(X, y, ml.ForestOptions)` | regression | Bagged regression trees with the same per-split feature subsets (mean of tree predictions). |
-| `ml.kMeans(X, k)` / `ml.kMeansWith(X, k, ml.KMeansOptions)` | clustering | Lloyd's algorithm, k-means++ seeding. |
+| `ml.logisticRegression(X, y, opts?)` | classifier | Binary or **multiclass** (one-vs-rest); gradient descent. Only the binary case has `predictProba`. |
+| `ml.decisionTree(X, y, opts?)` | classifier | CART with Gini impurity. |
+| `ml.decisionTreeRegressor(X, y, opts?)` | regression | CART with variance-reduction splits, leaf = mean target. |
+| `ml.randomForest(X, y, opts?)` | classifier | Bagged trees; each split considers a fresh random `sqrt(features)` subset. |
+| `ml.randomForestRegressor(X, y, opts?)` | regression | Bagged regression trees with the same per-split feature subsets (mean of tree predictions). |
+| `ml.kMeans(X, k, opts?)` | clustering | Lloyd's algorithm, k-means++ seeding. |
 | `ml.pca(X, nComponents)` | transform | Principal component analysis (covariance eigendecomposition). |
 | `ml.standardScaler(X)` | transform | Fit a z-score scaler (per-feature mean / stddev). |
 | `ml.minMaxScaler(X)` | transform | Fit a `[0, 1]` min-max scaler. |
 
 ### Options
 
-The base form is the `With` form with zero options and takes no further
-argument: a hyper-parameter after `X, y` (or `X, k`) throws, naming the `With`
-form. A zero field is the default, a negative one throws (`"runtime"`), and a
-count past its ceiling throws `"limit"`.
+A fit function's optional last argument `opts` is its options struct below;
+left out, it is the struct with zero fields. A third argument of another type
+throws. A zero field is the default, a negative one throws (`"runtime"`), and
+a count past its ceiling throws `"limit"`. Each `xWith(..., opts)` form
+(`logisticRegressionWith`, `kMeansWith`, `decisionTreeWith`,
+`decisionTreeRegressorWith`, `randomForestWith`, `randomForestRegressorWith`)
+is a deprecated alias of `x(..., opts)`, removed in 0.32.0.
+
+| Function | `opts` |
+| --- | --- |
+| `logisticRegression` | `ml.LogisticOptions` |
+| `kMeans` | `ml.KMeansOptions` |
+| `decisionTree`, `decisionTreeRegressor` | `ml.TreeOptions` |
+| `randomForest`, `randomForestRegressor` | `ml.ForestOptions` |
 
 | Struct | Field | Type | Default | Ceiling |
 | --- | --- | --- | --- | --- |
@@ -77,7 +87,7 @@ count past its ceiling throws `"limit"`.
 use ml;
 def X as list of list of float init [[0.0], [1.0], [5.0], [6.0]];
 def y as list of int init [0, 0, 1, 1];
-def f as ml.Model init ml.randomForestWith($X, $y, ml.ForestOptions{nTrees: 50, maxDepth: 4});
+def f as ml.Model init ml.randomForest($X, $y, ml.ForestOptions{nTrees: 50, maxDepth: 4});
 ```
 
 ## Inspecting a fitted model

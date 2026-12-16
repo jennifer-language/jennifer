@@ -20,7 +20,7 @@ Rejected in favor of `defer` (which shipped) because:
   into pyramids and separates open (top) from close (bottom).
 - **It fits the language.** With value semantics and handle-into-registry
   resources, `defer`'s "capture args now, run the call at block exit" needs no
-  closures (which Jennifer lacks).
+  closures.
 - **One-obvious-way.** Shipping both `finally` and `defer` would be two
   constructs for one job. Familiarity is `finally`'s only real edge, and
   `defer` is easy to teach ("cleanup that runs when the block exits").
@@ -29,8 +29,8 @@ See [M20.7](../milestones.md) for the `defer` design.
 
 ## Reference-capturing (mutable-capture) closures
 
-Distinct from the **value-capturing** closure literal on the roadmap
-([`DRAFT#28`](../horizon.md)): what is rejected here is the JS / Python flavor,
+Distinct from the **value-capturing** func literal (M32.4, [Func
+literals](../user-guide/functions.md#func-literals)): what is rejected here is the JS / Python flavor,
 where a closure captures its enclosing bindings **by live reference** so a mutation
 on either side is visible to the other. Value-capture (a deep-copy snapshot at
 literal-evaluation time, the way `spawn` already captures) is accepted;
@@ -58,8 +58,7 @@ Rejected because:
 The **snapshot surprise** value-capture carries (a captured variable is frozen at
 creation, so a later outer mutation is invisible inside the closure) is the
 deliberate, teachable trade for keeping value semantics, and is the same model
-`spawn` already establishes. See [`DRAFT#28`](../horizon.md) for the accepted
-design.
+`spawn` already establishes.
 
 ## Increment / decrement (`++`/`--`)
 

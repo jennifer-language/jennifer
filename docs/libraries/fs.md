@@ -394,8 +394,7 @@ other work (a dev server rebuilding on save, a live reloader).
 
 | Call                     | Returns      | Notes                                                                        |
 | ------------------------ | ------------ | ---------------------------------------------------------------------------- |
-| `fs.watch(path)`         | `fs.Watcher` | Watch a file, or a directory recursively. Default poll ~300 ms.              |
-| `fs.watchWith(path, fs.WatchOptions)` | `fs.Watcher` | Same, polling every `WatchOptions.intervalMs`: `0` is the ~300 ms default, otherwise at least 20 and small enough to fit a duration (a smaller, negative or larger value is a catchable error). |
+| `fs.watch(path, opts?)`  | `fs.Watcher` | Watch a file, or a directory recursively, polling every `fs.WatchOptions.intervalMs`: `0` (or no options) is the ~300 ms default, otherwise at least 20 and small enough to fit a duration (a smaller, negative or larger value is a catchable error). `watchWith(path, opts)` is a deprecated alias (removed in 0.32.0). |
 | `fs.next($w)`            | `fs.Event`   | Block until the next change; throws kind `"closed"` if the watcher is closed (which is how a blocked loop is released). A changed path that is not valid UTF-8 throws kind `"fs"` (the event is consumed). The baseline the changes are measured against is taken before `fs.watch` returns. |
 | `fs.hasEvent($w)`        | `bool`       | Whether an event is queued (non-blocking peek).                              |
 | `fs.close($w)`           | `null`       | Stop the watcher. `fs.close` is polymorphic over `fs.File` and `fs.Watcher`. |
@@ -407,7 +406,7 @@ An `fs.Event` is `{ path as string, kind as string, isDir as bool }`, where
 
 ```jennifer
 use fs; use io;
-def w as fs.Watcher init fs.watchWith("content", fs.WatchOptions{intervalMs: 200});
+def w as fs.Watcher init fs.watch("content", fs.WatchOptions{intervalMs: 200});
 def worker as task of null init spawn {
     try {
         while (true) {

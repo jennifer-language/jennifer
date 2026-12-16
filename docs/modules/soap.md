@@ -82,7 +82,7 @@ keeps the first; read those with `xml.findAll`.
 
 ## WSDL
 
-`parseWsdl` reads a WSDL 1.1 document; `parseWsdlWith` also takes the
+`parseWsdl` reads a WSDL 1.1 document; given a `WsdlOptions`, also the
 documents it imports, in `WsdlOptions.imports`, a map from each `wsdl:import`
 `location` to the text (nothing is fetched). Only SOAP 1.1 and 1.2 bindings over HTTP and their
 ports are kept; HTTP GET / POST and MIME bindings, and SOAP over another
@@ -104,8 +104,7 @@ io.printf("%s\n", soap.values($result)["valid"]);
 
 | Function | Returns | Does |
 |---|---|---|
-| `soap.parseWsdl(text)` | `Wsdl` | a description that imports no other WSDL |
-| `soap.parseWsdlWith(text, o)` | `Wsdl` | `o` a `WsdlOptions{imports, maxDocuments}`. `imports`: `location` -> document text; an import of an import is looked up in the same map, each location and each document text read once (an import back to the importing document is no error). `maxDocuments`: 0 is `MAX_WSDL_DOCUMENTS` (32), a value may only lower it; past it is `"limit"` |
+| `soap.parseWsdl(text, o?)` | `Wsdl` | `o` a `WsdlOptions{imports, maxDocuments}`; left out, a description that imports no other WSDL. `imports`: `location` -> document text; an import of an import is looked up in the same map, each location and each document text read once (an import back to the importing document is no error). `maxDocuments`: 0 is `MAX_WSDL_DOCUMENTS` (32), a value may only lower it; past it is `"limit"`. `parseWsdlWith` is a deprecated alias, removed in 0.32.0 |
 | `soap.wsdlCall(w, name)` | `WsdlCall` | the operation at the first SOAP port that offers it |
 | `soap.wsdlCallAt(w, port, name)` | `WsdlCall` | the operation at the named port |
 | `soap.wsdlCallTo(w, address, name)` | `WsdlCall` | the operation from the first SOAP binding that has it, sent to `address`: for a description with no `service` (ONVIF's device WSDLs) or whose ports name another host |
@@ -248,7 +247,7 @@ again comes back equal.
 | `soap.FAULT_KIND` | `"soapFault"`, the kind `senderFault` throws |
 | `soap.DEFAULT_MAX_BYTES` | `16777216`, a new client's response cap |
 | `soap.WSDL_NS` | `http://schemas.xmlsoap.org/wsdl/`, the WSDL 1.1 namespace |
-| `soap.MAX_WSDL_DOCUMENTS` | `32`, the documents one `parseWsdlWith` reads at most |
+| `soap.MAX_WSDL_DOCUMENTS` | `32`, the documents one `parseWsdl` reads at most |
 
 ## Errors and safety
 

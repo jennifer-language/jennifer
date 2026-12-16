@@ -99,8 +99,7 @@ raw literal:
 | Constructor | Notes |
 | ----------- | ----- |
 | `label.zpl(dpi)` | A ZPL target at the given printer resolution; `render` throws kind `"label"` for a `dpi` of 0 or less. |
-| `label.cab()` | A cab target with default print-setup. |
-| `label.cabWith(setup)` | A cab target carrying an explicit `label.CabSetup`. |
+| `label.cab(setup?)` | A cab target, carrying an explicit `label.CabSetup` when given (left out: the default print-setup). `cabWith` is a deprecated alias, removed in 0.32.0. |
 
 The resolution converts millimetres to dots for raster dialects; millimetre-
 native dialects ignore it. An unknown dialect throws (kind `"label"`).
@@ -133,7 +132,7 @@ native dialects ignore it. An unknown dialect throws (kind `"label"`).
 
 The `J` (job name), `H` (heat/speed), `O` (orientation), and `S` (label sensor +
 geometry) lines are printer/media setup with no ZPL equivalent, so they live in a
-cab-only `label.CabSetup` passed via `label.cabWith(setup)`. Every field is
+cab-only `label.CabSetup` passed via `label.cab(setup)`. Every field is
 optional; the encoder emits a command only when the matching field is set, and a
 zero-value setup (`label.cab()`) emits a bare `J`, no `H`/`O`, and an `S` line
 derived from the label size. ZPL ignores the struct entirely.
@@ -164,7 +163,7 @@ $setup.orientation = "R";
 $setup.sensor = "l1";
 $setup.height = 12.0; $setup.pitch = 15.0; $setup.width = 17.0;
 $setup.columnPitch = 20.0; $setup.columns = 4;   # -> S l1;0.0,0.0,12.0,15.0,17.0,20.0,4
-def job as string init label.render($l, label.cabWith($setup));
+def job as string init label.render($l, label.cab($setup));
 ```
 
 > **cab dialect note.** The encoder follows the cab JScript Programming Manual

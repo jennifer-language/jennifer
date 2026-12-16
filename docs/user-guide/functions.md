@@ -25,6 +25,36 @@ the wrong kind, is a positioned error.
 **Return values** use `return EXPR;` to return a value or `return;` to return
 `null`. A body that runs to the end without `return` also yields `null`.
 
+### An optional options struct
+
+The last parameter may be optional when its type is a struct: `name? as T`.
+A call passes it or leaves it out; left out, the parameter is `T` made without
+fields, so its [field defaults](types-and-values.md), else zero values. This
+is how a function takes tuning options under one name:
+
+```jennifer
+def struct FetchOptions {
+    retries as int init 3,
+    timeoutMs as int init 5000
+};
+
+func fetch(url as string, opts? as FetchOptions) as string {
+    # ... $opts.retries, $opts.timeoutMs ...
+}
+
+fetch("https://example.org/");                              # the defaults
+fetch("https://example.org/", FetchOptions{retries: 0});    # timeoutMs 5000
+```
+
+| | |
+|---|---|
+| Which parameter | the last one only, and only one per function |
+| Its type | a struct: a user, module or library struct. Not a scalar, list, map, enum or opaque library type (load error) |
+| Left out | `T` made without fields; the function cannot tell it from an explicit `T{}`, so every options struct must mean "the default" when made without fields |
+| Arity | `n - 1` or `n` arguments; the last, when given, must be a `T` |
+| Signature | `func(string, FetchOptions?)`: a function bound to it must declare the slot (a call through it may leave the argument out). A function with the slot also fits `func(string)` |
+| Docblock | `@param opts? {FetchOptions} ...`; a tag that disagrees with the declaration is a docblock warning |
+
 ### Declared return types
 
 A function may declare the type it returns, written like any other type:
@@ -68,9 +98,26 @@ func fact(n as int) {
 io.printf("%d\n", fact(5));    # 120
 ```
 
-Functions can only be defined at the top level (not inside another function's
-body). Function bodies inherit the global scope, so top-level variables are
-visible inside functions (subject to the no-shadowing rule).
+Named functions can only be defined at the top level (not inside another
+function's body); a function in place is a [func literal](#func-literals).
+Function bodies inherit the global scope, so top-level variables are visible
+inside functions (subject to the no-shadowing rule).
+
+### What each scope reads and changes
+
+| Name | Top level | Named function | [Func literal](#func-literals) | [`spawn`](concurrency.md) block |
+|---|---|---|---|---|
+| Global (top-level `def`) | read, change | read, change | read, change; live, in the task the literal is called in | read, change its own copy, taken at launch; the parent never sees the change |
+| Constant (`def const`, module constant) | read | read | read | read |
+| Own parameter | - | read, change; the caller's variable is unaffected | read, change | - |
+| Own local (`def`, loop variable, `catch` binding) | is a global | read, change | read, change | read, change |
+| Enclosing function's local or parameter | - | not visible | **read only**: a copy taken when the literal is evaluated | read, change its own copy, taken at launch |
+| `match` binder | read only | read only | read only | read only |
+
+A local ends at the `}` of the block that declares it. Writing a captured name
+or a match binder is refused at load, with a message naming which it is; a
+constant is written bare, so `C = 2;` does not parse. A `spawn` inside a func
+literal copies the literal's captures and keeps them read only.
 
 ## Names
 
@@ -123,3 +170,63 @@ throws when `f` takes an `int`, takes two parameters, or declares `as string`.
 A builtin, and a function without a declared result, are checked at each call
 instead. The signature belongs to the binding: storing the value in a plain
 `func` variable or parameter drops the check.
+
+## Func literals
+
+A **func literal** is a function without a name, written where a value goes:
+`func(params) [as T] { body }`, the declaration without its name. Its value
+is a `func` like any other:
+
+```jennifer
+use lists;
+
+func scale(xs as list of int, k as int) as list of int {
+    return lists.map($xs, func(n as int) as int {
+        return $n * $k;
+    });
+}
+
+func adder(k as int) as func(int) as int {
+    return func(n as int) as int { return $n + $k; };
+}
+
+def add5 as func(int) as int init adder(5);
+io.printf("%v %d\n", scale([1, 2, 3], 3), $add5(1));   # [3, 6, 9] 6
+```
+
+| | |
+|---|---|
+| Parameters | types required, as in a declaration |
+| Result | `as T` optional; when declared, checked at every `return` |
+| Enclosing locals and parameters the body reads | **captured**: copied when the literal is evaluated; a later change outside is not seen |
+| Captured names in the body | read-only; assigning or appending to one is an error at load (`def` a variable from it to change a copy) |
+| Globals | read live, from the task the literal is called in, as a named function reads them |
+| Names | a parameter or local of the literal may not shadow an enclosing name |
+| `return` | leaves the literal |
+| `defer` / `errdefer` | run when the literal's call returns |
+| `break` / `continue` | do not cross the literal |
+| Modules | a literal written in a module runs in that module, wherever it is called |
+
+Each evaluation captures anew, so a literal in a loop sees that iteration's
+values:
+
+```jennifer
+def fs as list of func init [];
+for (def i in 0..3) {
+    $fs[] = func() as int { return $i; };
+}
+# calling each gives 0, 1, 2
+```
+
+Every call starts from the same captured values: a literal holds no state
+that persists between calls. Displayed, a literal's value is `<func literal>`.
+
+In the REPL a literal captures nothing (see
+[REPL](../technical/cli_repl.md#func-literals)):
+
+| In the REPL | |
+|---|---|
+| A literal reading only its own parameters, locals and globals | works as in a file |
+| A literal reading an enclosing local or parameter (in a function, or a top-level loop variable) | `undefined variable` when the literal is called |
+| Assigning to an enclosing name in the body | not refused at load; `undefined` when called |
+

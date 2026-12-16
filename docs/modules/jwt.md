@@ -39,15 +39,16 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
 | ----------------------------- | ------------ | --------------------------------------------------------------------- |
 | `jwt.sign(alg, claims, key)`  | `string`     | Sign `claims` (a `json.Value`) into a compact JWT.                     |
 | `jwt.signWithKid(alg, claims, key, kid)` | `string` | Like `sign`, with a `kid` (key id) in the header so the verifier can select the key; an empty `kid` is the same as `sign`. |
-| `jwt.verify(alg, token, key)` | `json.Value` | Verify the signature, the header algorithm, and `exp` / `nbf`; return the claims. Throws on any failure. |
+| `jwt.verify(alg, token, key, policy?)` | `json.Value` | Verify the signature, the header algorithm, and `exp` / `nbf`; return the claims. A `jwt.Policy` adds the claim checks (issuer / audience / required `exp`) and its `leeway`. Throws on any failure. |
 | `jwt.verifyLeeway(alg, token, key, leeway)` | `json.Value` | Like `verify`, but widen the `exp` / `nbf` checks by `leeway` seconds each way for clock skew. `verify` is `verifyLeeway(..., 0)`. |
 | `jwt.Policy`                  | struct       | `{iss, aud, requireExp, leeway}`: the expected issuer and audience (`""` skips a check), whether `exp` is required, and the clock-skew leeway in seconds. |
-| `jwt.verifyWith(alg, token, key, policy)` | `json.Value` | Like `verifyLeeway` with `policy.leeway`, then additionally enforce the `jwt.Policy` claim checks (issuer / audience / required `exp`). Throws on any failure. |
-| `jwt.verifyWithKeys(alg, token, keysByKid)` | `json.Value` | Select the verification key by the header's `kid` from a `map of string to string` (secret, PEM text, or a JWK), then `verify`. |
-| `jwt.verifyJwks(alg, token, jwksJson)` | `json.Value` | Verify against a **JWKS** (`{"keys":[...]}`): select the JWK by the header's `kid`, check it is meant for this `alg`, convert it with `crypto.jwkToPem`, then `verify`. RS\* / PS\* / ES\* only; needs the default binary. |
+| `jwt.verifyWithKeys(alg, token, keysByKid, policy?)` | `json.Value` | Select the verification key by the header's `kid` from a `map of string to string` (secret, PEM text, or a JWK), then `verify` with the policy. |
+| `jwt.verifyJwks(alg, token, jwksJson, policy?)` | `json.Value` | Verify against a **JWKS** (`{"keys":[...]}`): select the JWK by the header's `kid`, check it is meant for this `alg`, convert it with `crypto.jwkToPem`, then `verify` with the policy - with one, the form to use for an OIDC issuer's tokens. RS\* / PS\* / ES\* only; needs the default binary. |
 | `jwt.jwksKeys(alg, jwksJson)` | `map of string to string` | Convert a JWKS once into `kid -> PEM` for the keys usable with `alg`, for `verifyWithKeys` - no per-token parse. RS\* / PS\* / ES\* only; needs the default binary. |
-| `jwt.verifyWithKeysWith(alg, token, keysByKid, policy)` | `json.Value` | `verifyWithKeys`, then the same `jwt.Policy` checks as `verifyWith`. |
-| `jwt.verifyJwksWith(alg, token, jwksJson, policy)` | `json.Value` | `verifyJwks`, then the same `jwt.Policy` checks as `verifyWith` - the form to use for an OIDC issuer's tokens. |
+
+`policy?` is optional; left out it is `jwt.Policy{}`, which checks no claim.
+`verifyWith`, `verifyWithKeysWith` and `verifyJwksWith` are deprecated
+aliases, removed in 0.32.0.
 | `jwt.decode(token)`           | `json.Value` | The payload claims **without verifying** - for inspection only.        |
 | `jwt.header(token)`           | `json.Value` | The token header (its `alg` / `kid`), also without verifying.          |
 
@@ -79,7 +80,7 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
   `now < exp + leeway` and `now >= nbf - leeway`. `jwt.verify` is
   `verifyLeeway(..., 0)`; use a small leeway (30-60 s is typical) only where
   clock drift is real. `leeway` must be 0..86400 (one day); anything else is an
-  `Error` of kind `"value"`. The `...With` verifiers take it from
+  `Error` of kind `"value"`. Given a policy, the verifiers take it from
   `jwt.Policy.leeway`.
 - **HMAC comparison is constant-time** (`hash.equal`): a wrong MAC leaks
   nothing through timing.
@@ -96,7 +97,7 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
 - **Issuer / audience are application policy.** `jwt.verify` checks the
   signature, algorithm, and time claims; it does not check `iss` or `aud`,
   because the expected values are the application's, not the library's. Use
-  `jwt.verifyWith($alg, $token, $key, jwt.Policy{iss: "https://issuer.example",
+  `jwt.verify($alg, $token, $key, jwt.Policy{iss: "https://issuer.example",
   aud: "my-api", requireExp: true, leeway: 30})` to additionally require them. An
   empty `iss` (or `aud`) skips that check; a non-empty one must match. `aud` may
   be a JSON string or an array of strings (RFC 7519), and the check passes when
@@ -104,7 +105,7 @@ Runnable: [`examples/modules/jwt_demo.j`](https://github.com/jennifer-language/j
 - **A missing `exp` is accepted unless the policy requires it.** RFC 7519 makes
   `exp` optional, so `jwt.verify` accepts a token that never expires. A service
   issuing short-lived tokens should set `requireExp: true` on its `jwt.Policy`:
-  `verifyWith` then refuses a token without `exp` (a `value` error), so one
+  `verify` then refuses a token without `exp` (a `value` error), so one
   minted by a bug or a leaked key cannot stay valid forever.
 
 `jwt.decode` and `jwt.header` do not verify anything. Use them only to read
@@ -201,13 +202,13 @@ def keys as map of string to string init jwt.jwksKeys("RS256", $jwks);
 def claims as json.Value init jwt.verifyWithKeys("RS256", $token, $keys);
 ```
 
-**Check the issuer and audience on key-set tokens.** `verifyWithKeys` and
-`verifyJwks` verify the signature and the `exp` / `nbf` times, and nothing
+**Check the issuer and audience on key-set tokens.** Without a policy,
+`verifyWithKeys` and `verifyJwks` verify the signature and the `exp` / `nbf` times, and nothing
 more: they accept a token with no `exp` (it never expires), and a token minted
 for any audience. A JWKS is what an OIDC issuer publishes - CI identity tokens,
 login ID tokens - and that issuer serves many relying parties, so without an
 audience check a token minted for another service replays against yours. Use the
-`...With` forms, which apply the same `jwt.Policy` as `verifyWith`:
+policy argument, which applies the same `jwt.Policy` checks as `verify`'s:
 
 ```jennifer
 def policy as jwt.Policy init jwt.Policy{
@@ -216,7 +217,7 @@ def policy as jwt.Policy init jwt.Policy{
     requireExp: true,
     leeway: 30
 };
-def claims as json.Value init jwt.verifyJwksWith("RS256", $token, $jwks, $policy);
+def claims as json.Value init jwt.verifyJwks("RS256", $token, $jwks, $policy);
 ```
 
 ## JWT as web auth (`jwt_auth`)

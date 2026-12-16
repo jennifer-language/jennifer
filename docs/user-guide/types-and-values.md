@@ -268,9 +268,10 @@ Key properties:
 - **The zero is a null function.** `def f as func;` with no `init` is a null
   handle: `$f == null` is true (test whether a callback was set), and calling
   it is a positioned error until you assign a function.
-- **No `&name` and no closures.** There is no reference sigil (it would read
-  as a pointer the language does not have), and no anonymous-function / closure
-  literal: a function value always names a top-level `func`.
+- **No `&name`.** There is no reference sigil (it would read as a pointer the
+  language does not have). A function value names a top-level `func`, a
+  library or module function, or is a [func literal](functions.md#func-literals),
+  which captures a copy of the enclosing locals it reads.
 
 The payoff is the higher-order [`lists`](../libraries/lists.md) layer, which takes
 a `func` per element: `lists.map` / `filter` / `reduce` / `find` / `any` / `all` /
@@ -648,7 +649,9 @@ def n as Options init Options{level: 0, quiet: false};   # an explicit 0 stays 0
 |---|---|
 | Allowed | a literal, `-` and a number, a `def const` (also `alias.NAME`), an enum variant, and a list, map or struct literal of those |
 | Refused at load | a call, a variable, an operator, an interpolated string: `default of field "x" in struct "A" must be a constant` |
+| Refused at load, too | a default whose literal leaves out a field leading back to it: `next as list of A init [A{n: 1}]` on `A` (give the field: `[A{n: 1, next: []}]`) |
 | Type | checked against the field's type when the default is first used |
+| `def const` | defined above the first value of the type that is built, as for any global |
 | Enum variants | a payload field takes a default the same way: `Circle { r as float init 1.0 }`, `Shape.Circle{}`; `def s as Shape;` fills the first variant's defaults |
 | Modules | the default is evaluated in the module that declares the type, so a `def const` it names is that module's |
 

@@ -3,7 +3,7 @@
 Import with `import "http.j" as http;`. An **HTTP/1.1 client** over the `net`
 system library: build a request (method, URL, headers, body), send it, and read
 the response back into a `Response` (status, headers, body). `http://` connects
-in the clear; `https://` connects with TLS (`net.connectWith`, `tls: true`); any other
+in the clear; `https://` connects with TLS (`net.connect`, `tls: true`); any other
 scheme, or none, is refused before anything is sent. Because it uses
 `net`, this module needs the default **`jennifer`** binary.
 

@@ -26,8 +26,7 @@ io.printf("%s\n", xml.text(xml.get($root, "book/title"))); # Go
 
 | Call                    | Returns     | Notes                                          |
 | ----------------------- | ----------- | ---------------------------------------------- |
-| `xml.decode(s)`         | `xml.Value` | Parse a document into the root element. Errors (with line / column) on malformed XML, including a raw character XML 1.0 does not allow (see [Building](#building)), anywhere in the document. |
-| `xml.decodeWith(s, o)`  | `xml.Value` | Same, with an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}`: lower caps (see [Notes and limits](#notes-and-limits)), and `namespaces` (a `map of string to string`, prefix to namespace URI) puts bindings in scope at the root, for a fragment cut out of a larger document (see [Namespaces](#namespaces)). |
+| `xml.decode(s, opts?)`  | `xml.Value` | Parse a document into the root element. Errors (with line / column) on malformed XML, including a raw character XML 1.0 does not allow (see [Building](#building)), anywhere in the document. `opts` is an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}`: lower caps (see [Notes and limits](#notes-and-limits)), and `namespaces` (a `map of string to string`, prefix to namespace URI) puts bindings in scope at the root, for a fragment cut out of a larger document (see [Namespaces](#namespaces)). `decodeWith(s, opts)` is a deprecated alias, removed in 0.32.0. |
 | `xml.encode(v)`         | `string`    | Serialize compactly.                           |
 | `xml.encodePretty(v)`   | `string`    | Serialize with 2-space indentation.            |
 
@@ -141,8 +140,7 @@ pulls it one event at a time, holding only the input and the open elements
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `xml.reader(src)` | `xml.Reader` | A reader over a `string` or `bytes` document (bytes are copied once). Checks UTF-8 and the characters XML allows up front. |
-| `xml.readerWith(src, o)` | `xml.Reader` | Same, with an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` as `decodeWith` takes it: lower caps for the stream, and `namespaces` in scope at the root. `reader(src)` is `readerWith` with zero options. |
+| `xml.reader(src, opts?)` | `xml.Reader` | A reader over a `string` or `bytes` document (bytes are copied once). Checks UTF-8 and the characters XML allows up front. `opts` is an `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` as `decode` takes it: lower caps for the stream, and `namespaces` in scope at the root. `readerWith(src, opts)` is a deprecated alias, removed in 0.32.0. |
 | `xml.next(r)` | `xml.Event` | The next event: `"start"`, `"text"`, `"end"`, then `"eof"` on every later call. |
 | `xml.nextElement(r, name [, ns])` | `xml.Event` | Skips to the next element matching `name` at any depth and reads it whole: kind `"element"`, `node` the element's sub-tree; or `"eof"`. `name` is one path step: `name`, `*:local` (any namespace) or `*`; with a prefix map it matches by namespace, as in [Namespaces](#namespaces). |
 | `xml.close(r)` | `null` | Drops the reader's input early. Optional: an unclosed reader is freed by the garbage collector. A second close does nothing; any other call on a closed reader throws kind `"closed"`. |
@@ -182,7 +180,7 @@ Errors surface where the stream reaches them: events before a malformed
 part are delivered, then `next` throws kind `"xml"` with line and column,
 and again on every later call. The depth cap applies as in `decode`; the
 node cap applies per element's attributes and per `nextElement` sub-tree,
-not to the whole stream; `readerWith` lowers both. A reader that reaches
+not to the whole stream; `reader`'s options lower both. A reader that reaches
 `"eof"` or an error drops its input at once.
 
 An `xml.Reader` is an opaque value holding the parser state; it holds no
@@ -232,7 +230,7 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
   written names. `*:name` matches a local name in any namespace either way.
 - **Fragments.** A piece cut out of a larger document (`<gpx:trkpt>...` without
   the root's `xmlns:gpx`) has an undeclared prefix. Pass the root's bindings
-  as `namespaces`: `xml.decodeWith($frag, xml.DecodeOptions{namespaces: {"gpx": GPX}})`.
+  as `namespaces`: `xml.decode($frag, xml.DecodeOptions{namespaces: {"gpx": GPX}})`.
 - **Encoding.** A decoded document keeps its own `xmlns` attributes, so it
   re-encodes with the same declarations. A sub-tree encoded on its own, and a
   tree built with `elementNS` / `setAttrNS`, gets an `xmlns` declaration exactly where an
@@ -265,9 +263,9 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
   `jennifer-tiny`) raises a catchable error. `xml.append` applies the same cap
   to the expanded tree, a sub-tree appended several times counted at each
   place.
-- **Lower caps per call.** `xml.decodeWith`'s and `xml.readerWith`'s
-  `maxDepth` (element nesting) and `maxNodes` lower the two decode caps, as
-  `json.decodeWith` does: 0
+- **Lower caps per call.** The options' `maxDepth` (element nesting) and
+  `maxNodes` of `xml.decode` and `xml.reader` lower the two decode caps, as
+  `json.decode`'s do: 0
   keeps the default; a value above it, or a negative one, is a `"runtime"`
   error naming the allowed range.
 - **Memory**: a decoded `xml.Value` is a compact element tree (name, ordered
@@ -284,7 +282,7 @@ def docs as list of xml.Value init xml.findAll($root, "g:Document/g:Placemark", 
 
 | Kind | Raised for |
 |---|---|
-| `"xml"` | malformed text in `decode` / `decodeWith` / a reader, with line and column: a syntax error, a mismatched or unclosed tag, a duplicate attribute, an unknown entity, an undeclared prefix, a character XML 1.0 does not allow, invalid UTF-8 |
+| `"xml"` | malformed text in `decode` / a reader, with line and column: a syntax error, a mismatched or unclosed tag, a duplicate attribute, an unknown entity, an undeclared prefix, a character XML 1.0 does not allow, invalid UTF-8 |
 | `"limit"` | a reached cap (above) |
 | `"closed"` | a closed `xml.Reader` |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, a bad `namespaces` map, a name or text the program builds that XML does not allow, a malformed path, `attr` / `get` / `lookupPrefix` finding nothing |

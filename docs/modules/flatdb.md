@@ -49,8 +49,7 @@ only side effect.
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `flatdb.open(path)` | `DB` | Load the file (an **empty** store if it's absent, so first run never fails). |
-| `flatdb.openWith(path, flatdb.Options)` | `DB` | `open`, refusing a file over `Options.maxBytes` (kind `"limit"`) before decoding it; at most `maxBytes + 1` bytes are read. For a file another party controls. |
+| `flatdb.open(path, o?)` | `DB` | Load the file (an **empty** store if it's absent, so first run never fails). `Options.maxBytes` refuses a larger file (kind `"limit"`) before decoding it; at most `maxBytes + 1` bytes are read. For a file another party controls. |
 | `flatdb.openString(text)` | `DB` | Load from an in-memory JSON string - a **read-only** DB with no backing file (`save` throws). For a store fetched over the network or embedded in the program. |
 | `flatdb.get(db, pointer)` | `json.Value` | The sub-document at a JSON Pointer (`""` = the whole document). |
 | `flatdb.getOr(db, pointer, fallback)` | `json.Value` | The node at the pointer, or `fallback` when nothing is there (a malformed pointer still throws). |
@@ -60,25 +59,24 @@ only side effect.
 | `flatdb.set(db, pointer, value)` | `DB` | Upsert an object key / replace a list index (strict: no auto-vivify). |
 | `flatdb.append(db, pointer, value)` | `DB` | Push onto the list at the pointer (create it first with `set`). |
 | `flatdb.remove(db, pointer)` | `DB` | Drop the key / element at the pointer. |
-| `flatdb.save(db)` | `DB` | Write back atomically (temp + rename) and return a **rebound DB** (thread it - `$db = flatdb.save($db)` - to save again). Throws for a read-only DB, or a `flatdb` **conflict** if the file changed since `open`. |
-| `flatdb.saveWith(db, opts)` | `DB` | `save` with `SaveOptions`: `pretty` (indented JSON), `backup` (keep the previous content as `<path>.bak`) and `skipDirSync` (see [shared folders](#virtualbox-shared-folders)). Start from `flatdb.saveDefaults()`. |
-| `flatdb.saveAs(db, path)` | `DB` | Write the document to `path` and return a **fresh DB bound to `path`** (`db` unchanged). First dump for an `openString` DB, or a copy / new version of an on-disk one. |
-| `flatdb.saveAsWith(db, path, opts)` | `DB` | `saveAs` with `SaveOptions` `pretty` and `skipDirSync`; `backup: true` throws `"flatdb"` (a new copy has no previous version). |
-| `flatdb.update(path, transform)` | `DB` | **Locked** read-modify-write: take the lock, open the current doc, apply `transform` (a `func(db as DB) -> DB`), save, release (via `defer`). The safe path when concurrent writers may touch one store - no lost update. |
-| `flatdb.updateWith(path, transform, flatdb.Options)` | `DB` | `update` with your own lock wait bound (`waitMs`), a size cap on the store it opens (`maxBytes`) and `skipDirSync` for its save. |
-| `flatdb.lock(dbPath)` / `flatdb.unlock(lk)` | `Lock` / `null` | The raw advisory lock (cross-process, over `fs.writeNew`) behind `update`, for a multi-step transaction. Waits up to 5 s for a held lock. Prefer `update`. |
-| `flatdb.lockWith(dbPath, flatdb.Options)` | `Lock` | `lock` with your own wait bound (`Options.waitMs`; `1` tries about once); for a writer that must queue behind a slow one. |
+| `flatdb.save(db, opts?)` | `DB` | Write back atomically (temp + rename) and return a **rebound DB** (thread it - `$db = flatdb.save($db)` - to save again). Throws for a read-only DB, or a `flatdb` **conflict** if the file changed since `open`. `SaveOptions`: `pretty` (indented JSON), `backup` (keep the previous content as `<path>.bak`) and `skipDirSync` (see [shared folders](#virtualbox-shared-folders)). |
+| `flatdb.saveAs(db, path, opts?)` | `DB` | Write the document to `path` and return a **fresh DB bound to `path`** (`db` unchanged). First dump for an `openString` DB, or a copy / new version of an on-disk one. `SaveOptions` `pretty` and `skipDirSync`; `backup: true` throws `"flatdb"` (a new copy has no previous version). |
+| `flatdb.update(path, transform, o?)` | `DB` | **Locked** read-modify-write: take the lock, open the current doc, apply `transform` (a `func(db as DB) -> DB`), save, release (via `defer`). The safe path when concurrent writers may touch one store - no lost update. `Options`: your own lock wait bound (`waitMs`), a size cap on the store it opens (`maxBytes`) and `skipDirSync` for its save. |
+| `flatdb.lock(dbPath, o?)` / `flatdb.unlock(lk)` | `Lock` / `null` | The raw advisory lock (cross-process, over `fs.writeNew`) behind `update`, for a multi-step transaction. Waits up to 5 s for a held lock, or `Options.waitMs` (`1` tries about once). Prefer `update`. |
 | `flatdb.toSql(db, dialect, tables)` | `string` | An SQL dump of the parts of the store named by `SqlTable`s, for moving to a database. See [Moving to a database](#moving-to-a-database). |
 
-`Options` is shared by `openWith`, `lockWith` and `updateWith`; its zero value
-is what `open`, `lock` and `update` do. A negative field, or a non-zero one the
-call does not read ("Read by" below), throws `"flatdb"`: refused, not ignored.
+`o?` and `opts?` are optional: left out, they are `Options{}` and
+`SaveOptions{}` (the same as `saveDefaults()`). `Options` is shared by `open`,
+`lock` and `update`. A negative field, or a non-zero one the call does not
+read ("Read by" below), throws `"flatdb"`: refused, not ignored. `openWith`,
+`saveWith`, `saveAsWith`, `lockWith` and `updateWith` are deprecated aliases,
+removed in 0.32.0.
 
 | `Options` field | Default | Read by | |
 | --------------- | ------- | ------- | - |
-| `maxBytes` | `0`: no cap of its own (`fs`'s whole-file limit, as for `open`) | `openWith`, `updateWith` | the largest file accepted, in bytes; `math.MAX_INT` = the same as `0` |
-| `waitMs` | `0`: 5000 | `lockWith`, `updateWith` | how long to wait for a held lock, in milliseconds; `math.MAX_INT` = until it is free |
-| `skipDirSync` | `false`: sync | `updateWith` | its save skips the directory fsync, as `SaveOptions.skipDirSync` |
+| `maxBytes` | `0`: no cap of its own (`fs`'s whole-file limit) | `open`, `update` | the largest file accepted, in bytes; `math.MAX_INT` = the same as `0` |
+| `waitMs` | `0`: 5000 | `lock`, `update` | how long to wait for a held lock, in milliseconds; `math.MAX_INT` = until it is free |
+| `skipDirSync` | `false`: sync | `update` | its save skips the directory fsync, as `SaveOptions.skipDirSync` |
 
 `value` is any JSON value - a `json.Value`. Build objects and lists with
 `json.map()` / `json.list()` (then `json.set` / `json.append` into them), and
@@ -113,8 +111,8 @@ Runnable: [`examples/modules/flatdb_demo.j`](https://github.com/jennifer-languag
 
 ## Hand-edited files and backups
 
-`saveWith` takes a `SaveOptions`; start from `saveDefaults()` (compact, no
-backup) and set what you need:
+`save` takes an optional `SaveOptions`; start from `saveDefaults()` (compact,
+no backup) and set what you need:
 
 ```jennifer
 use json;
@@ -124,16 +122,16 @@ def db as flatdb.DB init flatdb.set(flatdb.open("state.json"), "/n", json.decode
 def opts as flatdb.SaveOptions init flatdb.saveDefaults();
 $opts.pretty = true;   # indented, for a config file people edit
 $opts.backup = true;   # keep the previous content as state.json.bak
-$db = flatdb.saveWith($db, $opts);
+$db = flatdb.save($db, $opts);
 ```
 
 The backup is exactly the content the conflict check read, written
 crash-atomically before the store is replaced, with the store's own
 permissions (never an older backup's wider ones). A first save, with no
 previous file, writes none, and a save that fails its conflict check writes
-neither. One backup generation is kept. `save`, `saveAs` and `update` write
-compact JSON with no backup, so a pretty file saved through them comes out
-compact.
+neither. One backup generation is kept. `save` and `saveAs` without options
+and `update` write compact JSON with no backup, so a pretty file saved through
+them comes out compact.
 
 ## VirtualBox shared folders
 
@@ -144,9 +142,9 @@ out:
 
 | Write | Opt-out |
 |---|---|
-| `saveWith` | `SaveOptions.skipDirSync` |
-| `saveAsWith` | `SaveOptions.skipDirSync` |
-| `updateWith` | `Options.skipDirSync` |
+| `save` | `SaveOptions.skipDirSync` |
+| `saveAs` | `SaveOptions.skipDirSync` |
+| `update` | `Options.skipDirSync` |
 
 The data is still fsynced before the rename, the replace is still atomic and
 conflict-checked, and the locks work as before. What is given up: a crash
@@ -196,7 +194,7 @@ There is no hidden "active file" state.
 Errors: a filesystem failure while writing (`save`, `saveAs`, `update`: a
 missing directory, a full disk, a refused rename or sync) is kind `"flatdb"`,
 its message the `fs` call's. A file that is not valid UTF-8 is kind `"fs"` from
-`open` and `openWith` alike, whatever `maxBytes` is. Only JSON whitespace
+`open`, whatever `maxBytes` is. Only JSON whitespace
 (space, tab, CR, LF) counts as an empty store: a file of other spaces
 (U+00A0) is not JSON and throws `"json"`.
 
@@ -270,7 +268,7 @@ that returns a DB bound to another file, which would write outside the lock.
 Waiters that find the same stale lock break it one at a time, under an exclusive `.lock.break` file, and remove the lock
 only while it still holds the holder they judged stale - so a lock a faster waiter
 has already re-taken is never removed. A waiter gives up after 5 s
-(`flatdb.lockWith` sets another bound) with a `flatdb` error naming the current
+(`Options.waitMs` sets another bound) with a `flatdb` error naming the current
 holder. A lock file that cannot be created at all - a missing directory, a read-only mount, a data directory owned by another
 user - has no holder to wait for, so `lock` / `update` fail **at once** with the
 create's own error (`cannot create the lock file ...: permission denied`) instead

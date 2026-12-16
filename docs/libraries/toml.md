@@ -17,8 +17,7 @@ compare two handles by value), so use the accessors below.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `toml.decode(text)` | `toml.Value` | Parse a TOML document into an opaque handle. |
-| `toml.decodeWith(text, o)` | `toml.Value` | Same, under the lower caps of a `toml.DecodeOptions{maxDepth, maxNodes}` (see [Decode caps](#decode-caps)). |
+| `toml.decode(text, opts?)` | `toml.Value` | Parse a TOML document into an opaque handle, under the lower caps of a `toml.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). `decodeWith(text, opts)` is a deprecated alias, removed in 0.32.0. |
 | `toml.encode(v)` | `string` | Render a `toml.Value` (or a native `map` / `list` / scalar) to TOML text. |
 | `toml.encodePretty(v)` | `string` | Same, with a blank line separating `[table]` / `[[array]]` sections. |
 | `toml.typeOf(v[, ptr])` | `string` | Node type: `null` / `bool` / `int` / `float` / `string` / `list` / `map` / `datetime` (an offset date-time) / `local-datetime` / `local-date` / `local-time`, or `missing` when `ptr` does not resolve (where `has` is false). |
@@ -56,12 +55,12 @@ returns a fresh handle: `$v = toml.set($v, ...)`, as with lists and maps.
 | Nesting depth (containers, header and dotted-key segments) | 1000 / 64 | `maxDepth` |
 | Nodes: values, and the tables and arrays of tables that headers and dotted keys create | 2,097,152 / 262,144 | `maxNodes` |
 
-A reached cap is kind `"limit"`. `toml.decodeWith` lowers the caps per call,
-as `json.decodeWith` does: 0 keeps the default; a value above it, or a
+A reached cap is kind `"limit"`. `toml.decode`'s options lower the caps per
+call, as `json.decode`'s do: 0 keeps the default; a value above it, or a
 negative one, is a `"runtime"` error naming the allowed range.
 
 ```jennifer
-def doc as toml.Value init toml.decodeWith($text, toml.DecodeOptions{maxDepth: 16, maxNodes: 10000});
+def doc as toml.Value init toml.decode($text, toml.DecodeOptions{maxDepth: 16, maxNodes: 10000});
 ```
 
 ### Errors
@@ -72,7 +71,7 @@ bracket is due reads `unexpected end of input`.
 
 | Kind | Raised for |
 |---|---|
-| `"toml"` | malformed text in `decode` / `decodeWith`: a syntax error, a duplicate key or table, an invalid escape, number or date-time, invalid UTF-8, an integer outside int64 (TOML 1.0 requires the error; quote it as a string); an integer `asFloat` cannot return exactly |
+| `"toml"` | malformed text in `decode`: a syntax error, a duplicate key or table, an invalid escape, number or date-time, invalid UTF-8, an integer outside int64 (TOML 1.0 requires the error; quote it as a string); an integer `asFloat` cannot return exactly |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, an unencodable value (`null`, a non-table root), an accessor on a node of another type (`asDatetime` on a local form, `asLocal` on an offset date-time), a malformed pointer |
 

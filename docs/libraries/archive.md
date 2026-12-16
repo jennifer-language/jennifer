@@ -9,11 +9,11 @@ file bundles here); the container format is a string argument. Backed by Go's
 An `archive.Entry` holds a regular file, so `unpack` refuses a symbolic link,
 device or FIFO member by default; a `git archive` tarball of a repository
 holding one symlink is the usual case. Pass
-`archive.UnpackOptions{skipSpecial: true}` to `archive.unpackWith` to skip such
+`archive.UnpackOptions{skipSpecial: true}` to `archive.unpack` to skip such
 members and keep the rest:
 
 ```jennifer
-def files as list of archive.Entry init archive.unpackWith("tar.gz", $tgz,
+def files as list of archive.Entry init archive.unpack("tar.gz", $tgz,
     archive.UnpackOptions{skipSpecial: true});
 ```
 
@@ -22,8 +22,7 @@ def files as list of archive.Entry init archive.unpackWith("tar.gz", $tgz,
 | Call                            | Returns                 | Notes                                          |
 | ------------------------------- | ----------------------- | ---------------------------------------------- |
 | `archive.pack(format, entries)` | `bytes`                 | Bundle a `list of archive.Entry`.              |
-| `archive.unpack(format, b)`     | `list of archive.Entry` | Read a bundle back (default caps).             |
-| `archive.unpackWith(format, b, opts)` | `list of archive.Entry` | Read a bundle with caller-set caps (`archive.UnpackOptions`). |
+| `archive.unpack(format, b, opts?)` | `list of archive.Entry` | Read a bundle back, under the default caps or those of an `archive.UnpackOptions`. `unpackWith(format, b, opts)` is a deprecated alias, removed in 0.32.0. |
 
 `format` is `"tar"`, `"zip"`, or the gzip combo `"tar.gz"`. Errors are
 listed [below](#errors).
@@ -33,7 +32,7 @@ listed [below](#errors).
 (32 MiB on `jennifer-tiny`) and the member count at 65536; past either cap it
 raises a catchable `Error{kind: "limit"}` instead of expanding a small "zip
 bomb" into gigabytes of memory. Peak memory is a small multiple of the cap;
-lower it with `unpackWith` on constrained hosts.
+lower it with `unpack`'s options on constrained hosts.
 
 It also rejects member names that a naive extraction loop
 (`fs.writeBytes($dir + "/" + $e.name, $e.data)`) would turn into a write
@@ -63,14 +62,14 @@ must appear earlier in the archive); its bytes count against the size caps like
 a copy. A **symbolic link**, device, FIFO or socket has no content an `Entry`
 can carry, so `unpack` **refuses** an archive holding one with an
 `"archive"` error naming the member, rather than dropping it unnoticed. To
-unpack such an archive anyway, pass `skipSpecial: true` to `unpackWith`, which
+unpack such an archive anyway, pass `skipSpecial: true` in `unpack`'s options, which
 leaves those members out (and a hard link to one of them too). Tar and zip
 behave the same (a zip symlink is not returned as a file holding its target
 path).
 
 ### `archive.UnpackOptions`
 
-`archive.unpackWith(format, b, opts)` is `unpack` with caller-set caps,
+`archive.unpack(format, b, opts)` sets the caps per call,
 for an input whose trusted size differs from the defaults:
 
 ```jennifer
@@ -80,7 +79,7 @@ def opts as archive.UnpackOptions init archive.UnpackOptions{
     maxEntries: 1000,
     skipSpecial: false                 # true: leave symlinks / devices out
 };
-def entries as list of archive.Entry init archive.unpackWith("zip", $kmz, $opts);
+def entries as list of archive.Entry init archive.unpack("zip", $kmz, $opts);
 ```
 
 | Cap field value | Cap |
@@ -98,7 +97,7 @@ field is `0`, the default cap.
 
 | Kind | Raised for |
 |---|---|
-| `"archive"` | a bundle `unpack` / `unpackWith` cannot read: not the format, truncated (a tar without its end-of-archive marker included), corrupt compressed data or a checksum mismatch (a tar.gz's gzip trailer included), data after the end (anything but NUL padding after a tar's end-of-archive marker, bytes after a tar.gz's gzip member that are not another one), an absolute, drive-letter or `..` member name, a symbolic link / device / FIFO / socket member (without `skipSpecial`), a hard link to no earlier regular file |
+| `"archive"` | a bundle `unpack` cannot read: not the format, truncated (a tar without its end-of-archive marker included), corrupt compressed data or a checksum mismatch (a tar.gz's gzip trailer included), data after the end (anything but NUL padding after a tar's end-of-archive marker, bytes after a tar.gz's gzip member that are not another one), an absolute, drive-letter or `..` member name, a symbolic link / device / FIFO / socket member (without `skipSpecial`), a hard link to no earlier regular file |
 | `"limit"` | a reached cap: the total size, an entry's size, the member count |
 | `"runtime"` | misuse: a wrong argument, an unknown format, a negative `UnpackOptions` cap, an entry `pack` refuses (an unsafe name, a `mode` outside `0` to `0o7777`) |
 

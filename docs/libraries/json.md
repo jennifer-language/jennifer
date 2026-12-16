@@ -8,11 +8,9 @@ both binaries.
 
 | Call                     | Returns      | Notes                                                          |
 | ------------------------ | ------------ | -------------------------------------------------------------- |
-| `json.encode(v)`         | `string`     | Compact JSON for any encodable value (including a `json.Value`). |
+| `json.encode(v, opts?)`  | `string`     | Compact JSON for any encodable value (including a `json.Value`), or shaped by a `json.EncodeOptions` (see [Encode options](#encode-options)). `encodeWith(v, opts)` is a deprecated alias, removed in 0.32.0. |
 | `json.encodePretty(v)`   | `string`     | Same, 2-space indented; empty lists / maps stay `[]`/`{}`.     |
-| `json.encodeWith(v, o)`  | `string`     | Same, shaped by a `json.EncodeOptions` (see [Encode options](#encode-options)). |
-| `json.decode(s)`         | `json.Value` | Parse JSON text into an opaque handle (see below).             |
-| `json.decodeWith(s, o)`  | `json.Value` | Same, under the lower caps of a `json.DecodeOptions{maxDepth, maxNodes}` (see [Decode caps](#decode-caps)). |
+| `json.decode(s, opts?)`  | `json.Value` | Parse JSON text into an opaque handle (see below), under the lower caps of a `json.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). `decodeWith(s, opts)` is a deprecated alias, removed in 0.32.0. |
 
 `json.decode` rejects an object that repeats a key (`{"a": 1, "a": 2}`) with a
 catchable decode error positioned at the second copy, at any depth, the same as
@@ -39,7 +37,7 @@ value too large to encode or compare.
 
 | Kind | Raised for |
 |---|---|
-| `"json"` | malformed text in `decode` / `decodeWith`: a syntax error, a repeated key, trailing content; a number an accessor cannot return exactly (`asInt` past int64, `asFloat` past what a float holds) |
+| `"json"` | malformed text in `decode`: a syntax error, a repeated key, trailing content; a number an accessor cannot return exactly (`asInt` past int64, `asFloat` past what a float holds) |
 | `"limit"` | a reached cap (below) |
 | `"runtime"` | misuse: a wrong argument, an unencodable value (`NaN`, a non-string map key), an accessor on a node of another type, a malformed pointer |
 
@@ -59,7 +57,7 @@ use json;
 def o as json.DecodeOptions;
 $o.maxDepth = 32;        # 0 keeps the default (1000; 64 on jennifer-tiny)
 $o.maxNodes = 100000;    # 0 keeps the default (about 2M; 256K on jennifer-tiny)
-def doc as json.Value init json.decodeWith($text, $o);
+def doc as json.Value init json.decode($text, $o);
 ```
 
 The options only lower a cap: a value above the default, or a negative one,
@@ -148,7 +146,7 @@ io.printf("%s\n", json.encode({"id": 1, "tags": ["a", "b"], "ok": true}));
 
 ### Encode options
 
-`json.encodeWith(v, opts)` takes a `json.EncodeOptions`. Every field's zero
+`json.encode(v, opts)` takes a `json.EncodeOptions`. Every field's zero
 value is `json.encode`'s behaviour, so `json.EncodeOptions{}` changes nothing
 and each field opts into one difference:
 
@@ -172,9 +170,9 @@ use json;
 def o as json.EncodeOptions;
 $o.indent = 4;
 $o.sortKeys = true;
-fs.writeString("config.json", json.encodeWith($cfg, $o));
+fs.writeString("config.json", json.encode($cfg, $o));
 
-def signed as string init json.encodeWith($claims, json.EncodeOptions{canonical: true});
+def signed as string init json.encode($claims, json.EncodeOptions{canonical: true});
 ```
 
 ## Decoding
@@ -422,5 +420,5 @@ why the decode coercion was declined.
 | [A JSON store on disk with flatdb](https://academy.jennifer-lang.dev/talks/mplx/flatdb/) | reading and building the json.Value records a store holds |
 | [Healthcare data with Jennifer](https://academy.jennifer-lang.dev/talks/mplx/healthcare-data/) | building FHIR Patient and Observation resources from HL7 |
 | [Invoicing with web services: VAT, SOAP and GraphQL](https://academy.jennifer-lang.dev/talks/mplx/invoicing/) | reading GraphQL replies and building invoice data |
-| [Jennifer facing hostile input](https://academy.jennifer-lang.dev/talks/mplx/security/) | depth and node caps with json.decodeWith |
+| [Jennifer facing hostile input](https://academy.jennifer-lang.dev/talks/mplx/security/) | depth and node caps with json.decode's options |
 | [YAML, TOML, JSON and XML](https://academy.jennifer-lang.dev/talks/mplx/data-formats/) | one config decoded, typed, written back and capped |

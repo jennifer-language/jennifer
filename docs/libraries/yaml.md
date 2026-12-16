@@ -23,8 +23,7 @@ binaries**.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `yaml.decode(text)` | `yaml.Value` | Parse a single-document YAML string into an opaque handle. A multi-document stream errors (use `decodeAll`); an empty string decodes to `null`. |
-| `yaml.decodeWith(text, o)` | `yaml.Value` | `decode` under the lower caps of a `yaml.DecodeOptions{maxDepth, maxNodes}` (see [Decode caps](#decode-caps)). |
+| `yaml.decode(text, opts?)` | `yaml.Value` | Parse a single-document YAML string into an opaque handle, under the lower caps of a `yaml.DecodeOptions{maxDepth, maxNodes}` when given (see [Decode caps](#decode-caps)). A multi-document stream errors (use `decodeAll`); an empty string decodes to `null`. `decodeWith(text, opts)` is a deprecated alias, removed in 0.32.0. |
 | `yaml.decodeAll(text)` | `list of yaml.Value` | Parse every document of a `---`-separated stream. |
 | `yaml.encode(v)` | `string` | Render to **compact flow style** (`{a: 1, b: [x, y]}`). |
 | `yaml.encodePretty(v)` | `string` | Render to **readable block style** (indented, one entry per line). |
@@ -116,12 +115,12 @@ block of defaults merged into many places is held once in memory.
 | Nesting depth of the text, before the parse | 128 | - |
 | Input size | 4 MiB / 512 KiB | - |
 
-A reached cap is kind `"limit"`. `yaml.decodeWith` lowers the first two per
-call, as `json.decodeWith` does: 0 keeps the default; a value above it, or a
+A reached cap is kind `"limit"`. `yaml.decode`'s options lower the first two
+per call, as `json.decode`'s do: 0 keeps the default; a value above it, or a
 negative one, is a `"runtime"` error naming the allowed range.
 
 ```jennifer
-def doc as yaml.Value init yaml.decodeWith($text, yaml.DecodeOptions{maxDepth: 16, maxNodes: 10000});
+def doc as yaml.Value init yaml.decode($text, yaml.DecodeOptions{maxDepth: 16, maxNodes: 10000});
 ```
 
 `yaml.encode` refuses a value nested deeper than 128 levels (kind `"limit"`):
@@ -143,7 +142,7 @@ each reference the previous one twice) from exhausting memory.
 
 | Kind | Raised for |
 |---|---|
-| `"yaml"` | malformed text in `decode` / `decodeWith` / `decodeAll`: a syntax error, a duplicate key, an undefined alias, a scalar that does not fit its tag, a float past float64's range, a YAML 1.1-only number, a bad merge source, invalid UTF-8; more than one document in `decode`; a number an accessor cannot return exactly (`asInt` past int64, `asFloat` past what a float holds) |
+| `"yaml"` | malformed text in `decode` / `decodeAll`: a syntax error, a duplicate key, an undefined alias, a scalar that does not fit its tag, a float past float64's range, a YAML 1.1-only number, a bad merge source, invalid UTF-8; more than one document in `decode`; a number an accessor cannot return exactly (`asInt` past int64, `asFloat` past what a float holds) |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, an unencodable value, an accessor on a node of another type (`asBytes` on a string), a malformed pointer |
 

@@ -211,7 +211,12 @@ function value), `channel of T` (CSP channel between goroutines).
   through a plain `func` copy). A wrong result, here or from a function's own
   `as T`, throws kind `"result"`. Immutable. Zero value (`def f as
   func;`) is a **null** function: `$f == null` is true, calling it errors. No
-  `&NAME` sigil, no anonymous-function / closure literal (yet). Powers the
+  `&NAME` sigil. A **func literal** `func(params) [as T] { body }` is an
+  anonymous function in expression position; it **captures a copy** of the
+  enclosing locals its body reads, taken when the literal is evaluated
+  (read-only in the body: assigning one is a load error); globals are read
+  live. `return` leaves the literal; `break` / `continue` do not cross it; no
+  name of the literal may shadow an enclosing one. Powers the
   higher-order `lists` layer (`map` / `filter` / `reduce` / `find` / `any` /
   `all` / `sortBy`). A func value a module hands out runs in that module (also
   as a `lists.map` / `filter` / ... callback); a struct it throws keeps its
@@ -224,6 +229,12 @@ function value), `channel of T` (CSP channel between goroutines).
   def xs as list of int init [1, 2, 3, 4];
   def doubled as list of int init lists.map($xs, dbl);      # [2, 4, 6, 8]
   def evens as list of int init lists.filter($xs, isEven);  # [2, 4]
+
+  func scale(xs as list of int, k as int) as list of int {
+      return lists.map($xs, func(n as int) as int {
+          return $n * $k;                                    # $k captured
+      });
+  }
   ```
 
 ## Variables and constants
@@ -408,6 +419,12 @@ greet("ada");
   the error names the function, both types and the `return`. `as null`
   declares a function that returns nothing: a `return EXPR;` in it is a
   parse error. Untyped, the caller's `def x as T init f();` checks the value.
+- **Optional last parameter**, a struct only: `func decode(text as string,
+  opts? as Options)`. Left out, it is `Options` made without fields (declared
+  defaults, else zero values), as `def o as Options;` makes it. One per function,
+  last; no optional scalars. In a signature: `func(string, Options?)`; a
+  function bound to it must declare the slot, and one with the slot also
+  fits `func(string)`.
 - Functions are **top-level only** (not nested). Recursion works.
 - Bodies see globals; a **parameter** may shadow one (a `def` may not). No
   function may share a name with a builtin of an imported library.
@@ -585,7 +602,8 @@ parameters, optional last. **`[full]`** = library (or part) needing the default
 (`io` / `fs` text reads, `os.run` / `wait` output) throws on invalid UTF-8,
 naming the byte offset; read `bytes` for binary data; `httpd` answers such a
 request 400. Notation: `f(a)->T`; caps and timeouts `0=default`, `MAX_INT` (=
-`math.MAX_INT`) none, `<0 throws`. An `xWith` takes one options struct, last;
+`math.MAX_INT`) none, `<0 throws`. `Opts?` is an optional options struct,
+last (left out: `Opts{}`, the defaults);
 a parser's fixed safety bounds (size, depth, nodes) throw `"limit"`.
 **Deprecated** names are not listed; `jennifer lint` names the replacement at a
 call of a deprecated (L301) or removed (L302) name, `jennifer fix -w`
@@ -613,8 +631,7 @@ rewrites it.
 - **`decimal`** - exact base-10 in opaque `decimal.Decimal`; operands Decimal,
   `int` or decimal string (`"12.34"`), never float (`from(f)` converts). `add
   sub mul sum`/`pow(d, n)`; `div(a, b)` exact or throws, `divRound(a, b,
-  scale)`/`divRoundWith(a, b, scale, RoundOptions{mode})` round; `round(d,
-  scale)`/`roundWith(d, scale, RoundOptions{mode})`; modes `"half-even"` (default)
+  scale, RoundOptions{mode}?)` rounds; `round(d, scale, RoundOptions?)`; modes `"half-even"` (default)
   `"half-up"` `"half-down"` `"up"` `"down"` `"ceiling"` `"floor"`. `==` numeric
   (`1.0 == 1.00`), `%v` keeps scale; order via `compare(a, b)` (`<` throws);
   `sign scale isInteger normalize neg abs`; `toInt` (exact only)/`toFloat`;
@@ -635,8 +652,8 @@ rewrites it.
   predictProba`. `linearRegression ridge lasso kNNRegressor
   decisionTreeRegressor randomForestRegressor kNN naiveBayes logisticRegression
   decisionTree randomForest kMeans pca standardScaler minMaxScaler`;
-  hyper-parameters: `xWith(X, y, LogisticOptions`/`TreeOptions
-  ForestOptions`/`KMeansOptions)`. `coefficients intercept centroids
+  hyper-parameters: `x(X, y, LogisticOptions`/`TreeOptions
+  ForestOptions?)`, `kMeans(X, k, KMeansOptions?)`. `coefficients intercept centroids
   components explainedVariance featureImportances`; `trainTestSplit -> Split`,
   `kFold -> list of Fold`, `polynomialFeatures`; `accuracy precision recall f1
   confusionMatrix rocAuc logLoss rmse mse mae r2`.X: rows (`list of list of
@@ -658,8 +675,8 @@ rewrites it.
   ints: `a..b`); higher-order `map filter reduce find any all sortBy sortWith`
   (take `func` values; `sortWith` `cmp(a, b)` int, <0 puts `a` first).
   Non-mutating. `mismatch(a, b[, from])`: first differing index or `-1`.
-- **`heap`** - priority queue as a value: `new(keyFn) -> heap.Heap`,
-  `newWith(keyFn, heap.Options{order: "max"})`, `$h = push($h, x)`, `peek`,
+- **`heap`** - priority queue as a value: `new(keyFn, heap.Options{order:
+  "max"}?) -> heap.Heap`, `$h = push($h, x)`, `peek`,
   `$h = pop($h)` (smallest key first, largest with `"max"`; equal keys in
   push order), `size`. Keys: int/float, string or bool, one kind per heap.
   Persistent (copies are free). Empty `peek`/`pop` throws.
@@ -682,8 +699,8 @@ rewrites it.
 - **`os`** - `getEnv setEnv unsetEnv hasEnv` (true for `""`), `getEnvBytes`,
   `argsBytes()` (`getEnv ARGS` throw `"os"` on non-UTF-8; flags: `args` module),
   `isTerminal`, `cwd homeDir tempDir`. Blocking `run(argv[, stdin]) ->
-  Result{exitCode, stdout, stderr}`; `spawn(argv)`/`spawnWith(argv,
-  SpawnOptions{stdout, stderr, dir, env, cleanEnv, group})` -> `Process{handle,
+  Result{exitCode, stdout, stderr}`; `spawn(argv,
+  SpawnOptions{stdout, stderr, dir, env, cleanEnv, group}?)` -> `Process{handle,
   pid}`, `wait`/`waitTimeout(p, ms)` (`"timeout"`, child keeps running)/`poll
   kill release`; `runBytes waitBytes waitBytesTimeout` -> `BytesResult{exitCode,
   stdout, stderr as bytes, truncated}`; streams `""` (capture), `"inherit"`,
@@ -703,20 +720,21 @@ rewrites it.
   decimal.Decimal` reads it (also `yaml`; `toml` refuses at decode); `asFloat`
   refuses an int a float cannot hold. Build in one step: `json.list(xs)`/
   `json.map(m)`, not a `set` per item; one scalar: `json.scalar(x)` (also
-  `yaml toml cbor msgpack`). `encodeWith(v, EncodeOptions{indent
-  sortKeys rawHtml canonical})`; `mergePatch(target, patch)` RFC 7386.
-  `decodeWith(s, DecodeOptions{maxDepth, maxNodes})`only lowers caps (1000/2M);
-  cap reached: `"limit"`. Same `decodeWith` in `toml`, `yaml`, `xml`, `asn1`
-  (asn1 takes bytes, xml adds `namespaces`).
-- **`asn1`** - BER decode/DER encode, `json`-shaped: `decode(bytes)`/
-  `decodeWith` `-> asn1.Value` with child-index pointers (`typeOf tagClass
+  `yaml toml cbor msgpack`). `encode(v, EncodeOptions{indent
+  sortKeys rawHtml canonical}?)`; `mergePatch(target, patch)` RFC 7386.
+  `decode(s, DecodeOptions{maxDepth, maxNodes}?)` only lowers caps (1000/2M);
+  cap reached: `"limit"`. The same `DecodeOptions?` in `toml`, `yaml`, `xml`,
+  `asn1`, `cbor`, `msgpack` (asn1/cbor/msgpack take bytes, xml adds
+  `namespaces`).
+- **`asn1`** - BER decode/DER encode, `json`-shaped: `decode(bytes,
+  DecodeOptions?) -> asn1.Value` with child-index pointers (`typeOf tagClass
   tagNumber isConstructed get has length asInt asBool asString asBytes asOid
   isNull`); build `integer enumerated boolean null octetString utf8String
   printableString ia5String oid sequence set`, `tagged` (explicit)/`retag`
   (implicit), then `encode(v)`.
 - **`protobuf`** - wire format, no schema: `decode(b) -> list of Field{number,
   wire, value, data}` (one level, wire order; `wire` `"varint" "fixed64"
-  "bytes" "fixed32"`; nested: `decode($f.data)`), `decodeWith(b, DecodeOptions{maxFields})` (lower only), `encode(fields)`, `find`/
+  "bytes" "fixed32"`; nested: `decode($f.data)`), `decode(b, DecodeOptions{maxFields}?)` (lower only), `encode(fields)`, `find`/
   `first(fields, n)`. Read `asSint` (zigzag/sfixed) `asUint64` (>= 2^63 throws)
   `asBool asFloat asDouble asString`, `asPacked(kind, f) -> list` (`"int32"
   "sint64" "double" "bool"`/...); exact text of any value (uint64 >= 2^63,
@@ -743,10 +761,10 @@ rewrites it.
   (1-based), `*`, `*:local` in `get findAll has`; build `element setAttr setText
   append`. Namespaces: `localName namespace lookupPrefix attrNS hasAttrNS`, a
   prefix map as 3rd path argument (`xml.findAll($r, "k:Document", {"k":
-  KML_URI})`), fragments via `decodeWith($frag, DecodeOptions{namespaces: {"p":
+  KML_URI})`), fragments via `decode($frag, DecodeOptions{namespaces: {"p":
   URI}})`; build `elementNS setAttrNS`. C0 controls but tab/LF/CR, U+FFFE,
-  U+FFFF: error. Streaming: `reader(string|bytes)`/`readerWith(src,
-  DecodeOptions)`, `next nextElement(r, step[, ns])`, optional `close` ->
+  U+FFFF: error. Streaming: `reader(string|bytes,
+  DecodeOptions?)`, `next nextElement(r, step[, ns])`, optional `close` ->
   `xml.Event{kind tag text depth node}`; copies share the cursor.
 - **`yaml`** - YAML 1.2, the `json` API name for name (`decode` one document,
   `decodeAll`; `encode` flow, `encodePretty` block), plus `asDatetime isDatetime
@@ -759,8 +777,8 @@ rewrites it.
   digits, half-even): CLDR separators and grouping (`de` `1.234,5`). Locale
   tags: `_` = `-`, any case; `setLocale` needs a catalog for the tag or its
   language; misuse throws `"runtime"`.
-- **`httpd`** `[full]` - HTTP/1.1 server engine, a pull loop: `listen(addr) ->
-  Server`/`listenWith(addr, Options)` (body and
+- **`httpd`** `[full]` - HTTP/1.1 server engine, a pull loop: `listen(addr, Options?) ->
+  Server` (body and
   in-flight caps, timeouts, `dirListing followSymlinks etag`; `certPem` +
   `keyPem`: TLS + HTTP/2, AEAD only; `minVersion` `"1.2"`/`"1.3"`,
   `keyExchange` `"default"`/`"hybrid"` (ML-KEM hybrids, TLS 1.3)/`"classical"`);
@@ -782,14 +800,14 @@ rewrites it.
   close`; parity error `"serial"` with offset; `openWith(path, Options)` adds
   `flowControl` `"none"|"rtscts"|"xonxoff"`, `shared`; `setReadDeadline
   setWriteDeadline` as in `net`; `"timeout"`, `"closed"` also on hangup);
-  `spi.open(path)` = `openWith(path, Options{mode, speedHz, bitsPerWord})` ->
+  `spi.open(path, Options{mode, speedHz, bitsPerWord}?)` ->
   `Device`, `transfer(dev, bytes)` (over spidev bufsiz: `"limit"`);
   `i2c.open(path, addr) -> Bus`, `read write`/`readReg(bus, reg, n)`/
   `writeReg`/`writeRead(bus, data, n)` (repeated start; >8192 bytes:
   `"limit"`); `gpio.open(path) -> Chip` over `/dev/gpiochipN`, `setup(chip, pin,
   IN | OUT)`/`read write release`/`close(chip)`.
-- **`sql`** `[full]` - MySQL/MariaDB/PostgreSQL (no SQLite): `open(driver, dsn)`
-  = `openWith(driver, dsn, Options{allowInsecure, queryTimeoutMs})`, driver
+- **`sql`** `[full]` - MySQL/MariaDB/PostgreSQL (no SQLite): `open(driver, dsn,
+  Options{allowInsecure, queryTimeoutMs}?)`, driver
   `"mysql" "postgres"` (`queryTimeoutMs` 0=30 s). A DSN to another host gets
   verified TLS (`sslmode=verify-full`/`tls=true`), weaker modes need
   `allowInsecure`; Unix socket/loopback used as written (`localhost` dials
@@ -824,13 +842,13 @@ rewrites it.
   `"fs"`, also `readlink realpath`; `listBytes walkBytes` give `bytes` names),
   `makeTempFile makeTempDir`, `fs.File` handles (`open`, `readLine`, ...,
   `sync`, `close`; `seek(f, offset)` from the start, not on append; `tell(f)`
-  = logical position), polling `watch(path)`/`watchWith(path,
-  WatchOptions{intervalMs})` -> `Watcher` (`next hasEvent close`).
-- **`net`** `[full]` - TCP `connect(addr)`/`connectWith(addr,
-  ConnectOptions{timeoutMs, tls, tlsOptions})`/`listen accept
+  = logical position), polling `watch(path,
+  WatchOptions{intervalMs}?)` -> `Watcher` (`next hasEvent close`).
+- **`net`** `[full]` - TCP `connect(addr,
+  ConnectOptions{timeoutMs, tls, tlsOptions}?)`/`listen accept
   readBytes` (empty once the peer closed)/`writeBytes readAll readN` (>256 MiB
-  per call: `"limit"`, also `recvFrom`; `readAllWith(conn,
-  ReadOptions{maxBytes})`, `math.MAX_INT` none). `timeoutMs` (0=30 s) bounds connect +
+  per call: `"limit"`, also `recvFrom`; `readAll(conn,
+  ReadOptions{maxBytes}?)`, `math.MAX_INT` none). `timeoutMs` (0=30 s) bounds connect +
   handshake or a lookup, never later reads; for streams `setReadDeadline
   setWriteDeadline` (ms, whole exchange) and `setIdleTimeout` (a stall), `0`
   clears. Errors `"timeout"`, `"closed"`, `"net"` = `NetError{kind, message, op,
@@ -840,8 +858,8 @@ rewrites it.
   ConnectOptions)` (`TLSOptions{skipVerify, caCert, minVersion, keyExchange}`,
   the last two as in `httpd.Options`); UDP `listenUDP sendTo`/
   `recvFrom -> Datagram{data, peer, truncated}`/`setBroadcast bindToDevice`;
-  DNS `lookup reverseLookup lookupWith reverseLookupWith` (`LookupOptions{
-  timeoutMs, dnsServers}`; `dnsServers` `"ip"`/`"ip:port"`: only those); `close address`. `unix:path`/`unix:@abs`
+  DNS `lookup reverseLookup` (`LookupOptions{timeoutMs,
+  dnsServers}?`; `dnsServers` `"ip"`/`"ip:port"`: only those); `close address`. `unix:path`/`unix:@abs`
   streams, `unixgram:` on the UDP calls; `peerCred`; `Fd`: `fdOf writeWithFds
   readWithFds fdToFile fdToConn fdToListener inheritedFd` (`close` takes a `Fd`). Resolver: `$JENNIFER_RESOLV_CONF`/
   `$JENNIFER_HOSTS`, else `<PREFIX>/etc`, `/etc`.
@@ -877,28 +895,28 @@ rewrites it.
   "mldsa44"`..: PKCS#8 / PKIX); `jwkPublic`/`jwkToPem -> bytes`/`csr` (RSA,
   EC, Ed25519, ML-DSA PEM). `[full]`: RSA, ECDSA, ML-KEM, HPKE, ML-DSA, JWK,
   CSR, PEM.
-- **`compress`** - `pack unpack` for `"gzip" "zlib" "deflate"` (`packWith` /
-  `streamWith` take `PackOptions{level}`: `"fast" "default" "best"`) and
+- **`compress`** - `pack unpack` for `"gzip" "zlib" "deflate"` (`pack` /
+  `stream` take `PackOptions{level}?`: `"fast" "default" "best"`) and
   `"lzw"` (PDF / TIFF, early change), streaming
   `compress.Stream` (as `hash`; not lzw). `unpack(algo, b)` output cap 256 MiB
-  (`"limit"`); `unpackWith(algo, b, UnpackOptions{maxBytes, lateChange})`.
+  (`"limit"`); `unpack(algo, b, UnpackOptions{maxBytes, lateChange}?)`.
   zlib/deflate/lzw refuse trailing bytes; gzip reads every member.
-- **`images`** - opaque immutable 8-bit RGBA `images.Image`. `decode(bytes)`/
-  `decodeWith(bytes, DecodeOptions{maxPixels})` (PNG/JPEG/GIF; 64 Mpx, tiny 8
+- **`images`** - opaque immutable 8-bit RGBA `images.Image`. `decode(bytes,
+  DecodeOptions{maxPixels}?)` (PNG/JPEG/GIF; 64 Mpx, tiny 8
   Mpx; `"limit"`), `info(bytes) -> Info{format, width, height}`, `encode("png" |
-  "jpeg" | "gif", img)`/`encodeWith(..., EncodeOptions{quality})`; `create(w,
+  "jpeg" | "gif", img, EncodeOptions{quality}?)`; `create(w,
   h[, color])`/`fromPixels(w, h,
   rgba)`; `width height`/`pixel(img, x, y) -> Color{r, g, b, a}`/
   `pixels(img)` (RGBA)/`colorPixels` (RGB)/`alphaPixels`; `rgb`/
   `hex("#rrggbb[aa]")` (`Color{}` omitted `a` is 0); `crop`/`resize(img, w,
-  h)` (0 keeps aspect)/`fit`, `resizeWith`/`fitWith(..., ResizeOptions{filter:
-  "catmullrom" | "bilinear" | "nearest"})`/`rotate flip
+  h)` (0 keeps aspect)/`fit`, both with `ResizeOptions{filter:
+  "catmullrom" | "bilinear" | "nearest"}?`/`rotate flip
   grayscale threshold dither fill`/`draw(dst, src, x, y)`. No `setPixel`: edit
   `pixels`, `fromPixels`.
 - **`archive`** - tar/zip/tar.gz over `bytes`: `pack unpack` of `list of
   Entry{name, data, mode, mtime, stored}` (`stored`: a zip member written
   uncompressed, no extra field: ODF / EPUB `mimetype` first). `unpack`
-  refuses absolute names, `..`, special files (`unpackWith(format, b,
+  refuses absolute names, `..`, special files (`unpack(format, b,
   UnpackOptions{skipSpecial: true})` skips them).
 - **`encoding`** - `isAscii lenBytes lenRunes`; `toText fromText` with `hex
   base32 base64 base64-url ascii85 z85 quoted-printable uri-percent
@@ -952,7 +970,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **Strict:** malformed replies, files and options throw (no silent default or
   clamp). Credentials need TLS unless opted in: `allowInsecureAuth` (`imap`
   `pop` `ldap` `smtp` Options), `allowInsecureHttp` (`graphql` `jsonrpc` `soap`
-  `mcp` `s3` `webdav` clients, `acme.connectWith`). 8-bit mail as bytes:
+  `mcp` `s3` `webdav` clients, `acme.connect` options). 8-bit mail as bytes:
   `imap.fetchBytes pop.retrieveBytes`.
 - Keyword names avoided: `listObjects readDir`, not `list`.
 
@@ -965,7 +983,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`amqp`** `[full]` - AMQP 0-9-1 (RabbitMQ). `connect(amqp.options(host, user,
   password))` (`withPort withVhost`) -> `Conn`; `declareQueue(c, name, durable)
   -> QueueInfo`/`declareQuorumQueue declareExchange bindQueue`; `publish(c,
-  exchange, routingKey, body)`/`publishText publishWith publishMandatory`;
+  exchange, routingKey, body, props?)`/`publishText publishMandatory`;
   `get(c, queue, autoAck) -> Message{empty, deliveryTag, body, ...}` (loop
   until `empty`); `qos(c,
   prefetchCount)` before `consume`, blocking `receiveDelivery`; `ack nack`;
@@ -1001,10 +1019,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   fromRecords` (header-keyed maps), `fromJson(v, header)` (JSON list of
   objects -> rows, `[]` = keys first seen; nested refused)/`toJson(rows) ->
   json.Value` (all strings), `formatSafe(rows)` (defuses formulas),
-  `dialect(delim)` -> `Dialect` for `parseDialect formatDialect
-  formatSafeDialect` (quote, comment, trim, `width` 0 = first record/n/-1 =
-  any), streaming `reader`/`readerDialect readRow writer`/`writerDialect
-  writeRow writeRowSafe` over an
+  `dialect(delim)` -> `Dialect` (`Dialect{}` = standard CSV) for `parse(text,
+  d?) format(rows, d?) formatSafe(rows, d?)` (quote, comment, trim, `width` 0
+  = first record/n/-1 = any), streaming `reader(file, d?) readRow writer(file,
+  d?) writeRow writeRowSafe` over an
   `fs.File` (a record over `MAX_RECORD_BYTES`, 16 MiB, is `"limit"`). Bad
   quoting, ragged records, mismatched keys throw `csv` with line and column.
 - **`docblock`** - the `/** ... */` doc-comment format (summary, description,
@@ -1019,7 +1037,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   those kinds), `normalize`. Render: `render("html" |
   "xhtml" | "ansi", doc)`, `renderHtml(doc, HtmlOptions{allowRawHtml xhtml
   onLoss standalone})`, `renderText(doc, TextOptions)`, `renderPdf(doc,
-  PdfOptions) -> bytes` (`pdfDefaults()`; `renderPdfDoc -> pdf.Document`,
+  PdfOptions) -> bytes` (`pdfDefaults()` = `PdfOptions{}`; `renderPdfDoc -> pdf.Document`,
   `layoutPdf -> PdfResult{doc missing unresolved}`; `tagged` PDF/UA-1, `pdfa:
   "2b"`). `onLoss` `"drop"` or `"refuse"` (kind `"doctree"`, names the first
   loss; `renderText` refuses by default); `losses(tree, caps)` against
@@ -1044,16 +1062,14 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   entrySummary entryContent entryAuthor entryCategory entryEnclosure
   hasEnclosure`; `build("rss" | "atom", f)`/`parse(text)`/`kind(text)`.
 - **`flatdb`** - crash-atomic JSON file store (small data). `open(path) -> DB`
-  (empty if absent)/`openWith(path, Options{maxBytes, waitMs, skipDirSync})`/
+  (empty if absent; `open(path, Options{maxBytes, waitMs, skipDirSync}?)`)/
   `openString(text)` (read-only); JSON Pointer `get`/`getOr(db, ptr,
   fallback)`/`has keys length set append remove`; `$db = flatdb.save($db)`
-  (atomic; throws on a conflicting writer)/`saveWith(db, opts)`
-  (`SaveOptions{pretty, backup, skipDirSync}` from `saveDefaults()`; backup
-  `<path>.bak`; `skipDirSync` for a VirtualBox shared folder)/`saveAs(db,
-  path)`/`saveAsWith(db, path, opts)`. Several writers: `update(path,
-  transform)` (locked read-modify-write, `func(db as DB) -> DB`, 120 s stale
-  window), `updateWith(path, transform, Options)`; raw `lock` (5 s)/
-  `lockWith(path, Options)`/`unlock`. `Options` 0 = default (`waitMs` 5000,
+  (atomic; throws on a conflicting writer; `save(db, SaveOptions{pretty,
+  backup, skipDirSync}?)`, backup `<path>.bak`, `skipDirSync` for a
+  VirtualBox shared folder)/`saveAs(db, path, opts?)`. Several writers:
+  `update(path, transform, Options?)` (locked read-modify-write, `func(db as
+  DB) -> DB`, 120 s stale window); raw `lock(path, Options?)` (5 s)/`unlock`. `Options` 0 = default (`waitMs` 5000,
   `maxBytes` none; a field the call does not read must be 0). `toSql(db,
   dialect, [SqlTable{pointer, name, key}])`: an SQL dump of its rows.
 - **`font`** - TrueType/OpenType parser: `parse(b)`/`open(path) -> Font`;
@@ -1129,10 +1145,10 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   them). Claims a `json.Value` object, `key` always `bytes`. `HS256/384/512`
   (key >= 32/48/64 bytes: `crypto.randBytes(32)`), `RS*`, `ES*` (key on the
   alg's curve), `EdDSA`; `RS* ES*` `[full]`. `verify` pins the algorithm, checks
-  `exp nbf`, constant-time; rejections kind `"value"`. `verifyWith(alg, token,
-  key, Policy{iss, aud, requireExp, leeway})`/`verifyLeeway`; by `kid`:
-  `verifyWithKeys(alg, token, keysByKid)`/`verifyJwks(alg, token, jwksJson)`/
-  `jwksKeys` (convert once), Policy forms `verifyWithKeysWith verifyJwksWith`.
+  `exp nbf`, constant-time; rejections kind `"value"`. `verify(alg, token,
+  key, Policy{iss, aud, requireExp, leeway}?)`/`verifyLeeway`; by `kid`:
+  `verifyWithKeys(alg, token, keysByKid, Policy?)`/`verifyJwks(alg, token,
+  jwksJson, Policy?)`/`jwksKeys` (convert once).
   OIDC/CI tokens need a `Policy`: else `iss aud` are unchecked and a missing
   `exp` passes.
 - **`kvstore`** - one key/value API over backends, per-key TTL: `Store` enum
@@ -1144,10 +1160,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   TextOptions{height, points, rotation, bold}, content)`/`barcode(label, type,
   x, y, BarcodeOptions{height, moduleWidth, ratio, checkDigit, errorLevel,
   hideText}, data)`/`box`/`image(label, x, y, name)`/`quantity`.
-  `render(label, device)` with `zpl(dpi)` (Zebra) or `cab()`/
-  `cabWith(CabSetup)`; `send(host, port, rendered)` `[full]` (port 9100).
+  `render(label, device)` with `zpl(dpi)` (Zebra) or `cab(CabSetup?)`;
+  `send(host, port, rendered)` `[full]` (port 9100).
 - **`ldap`** `[full]` - LDAP v3 client and server. `connect(address, security)
-  -> Conn`/`connectWith(address, security, net.TLSOptions)`, `bind(c, dn,
+  -> Conn`/`connect(address, security, net.TLSOptions?)` (also `startTls(c,
+  tls?)`), `bind(c, dn,
   password)` (empty password refused)/`bindSasl(c, algo, user, password) ->
   Result{code, matchedDn, message}`, `search(c, baseDn, scope, filter, attrs)`
   (`SCOPE_BASE SCOPE_ONE SCOPE_SUB`)/`searchPaged` -> `list of Entry` (`values
@@ -1163,11 +1180,11 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   `at(logger, level, ...)`; `with(logger, fields)`; `fatal` exits 1.
 - **`markdown`** - CommonMark 0.31.2 + GFM (tables, task lists, `~~strike~~`,
   footnotes), `~sub~ ^sup^ ==mark==`, definition lists, GitHub alerts, `{#id
-  .class}`. `parse(md) -> doctree.Node`/`parseWith(md, ParseOptions{math,
-  frontMatter})` (`$x$` maths, YAML front matter into `meta`; both off by
-  default), `frontMatterMeta(yaml)`. Render with `doctree.*` or `toHtml` (raw
-  HTML escaped; `toHtmlWith` + `allowRawHtml` for trusted input) `toXhtml
-  toAnsi toPdf toPdfWith`. Authoring: `header style link bullets numbered
+  .class}`. `parse(md, ParseOptions{math, frontMatter}?) -> doctree.Node`
+  (`$x$` maths, YAML front matter into `meta`; both off by default),
+  `frontMatterMeta(yaml)`. Render with `doctree.*` or `toHtml(md,
+  HtmlOptions?)` (raw HTML escaped; `allowRawHtml` for trusted input)
+  `toXhtml toAnsi toPdf(md, doctree.PdfOptions?)`. Authoring: `header style link bullets numbered
   codeBlock table tablePretty`. `write(tree, WriteOptions{width bullet emphasis
   strong headingStyle onLoss extension})` -> Markdown that `parse` reads back
   as the tree (checked; a loss is `"doctree"` unless `onLoss: "drop"`);
@@ -1208,17 +1225,17 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   BodyPart}` leave files on disk for `http.sendParts`.
 - **`myst`** - MyST on `markdown`: ```` ```{name} ```` / `:::{name}` directives,
   roles (`{sub} {abbr} {kbd} {math} {ref} {numref} {eq} {doc}`), `(label)=`
-  targets, front matter into `meta`, `$x$` maths. `parse`/`parseWith(src,
-  Options{strict allowRawHtml noDollarMath noColonFence})`, `toHtml toHtmlWith
-  toXhtml toAnsi`, `check(src) -> list of Diagnostic`. Write MyST as raw
+  targets, front matter into `meta`, `$x$` maths. `parse(src,
+  Options{strict allowRawHtml noDollarMath noColonFence}?)`, `toHtml(src,
+  Options?) toXhtml toAnsi`, `check(src) -> list of Diagnostic`. Write MyST as raw
   `'...'` (cooked strings interpolate `{...}`).
-- **`ntp`** `[full]` - SNTP client: `query(host)` (port 123, 5
-  s)/`queryWith(host, Options{port, timeoutMs})` (host without port) -> `Result{serverTime, offset,
+- **`ntp`** `[full]` - SNTP client: `query(host, Options{port, timeoutMs}?)`
+  (port 123, 5 s; host without port) -> `Result{serverTime, offset,
   delay}`.Never sets the clock. No reply: `"timeout"`.
 - **`oauth`** `[full]` - OAuth2 -> `Token`: `clientCredentials[Jwt]`,
   `clientAssertion`, `refresh`, `deviceStart` -> `deviceWait devicePoll`, PKCE
   `authorize[Params]` -> `awaitCode codeFromRedirect` -> `exchangeCode[Raw]`,
-  `jwtBearer(cfg, jwtAssertion(...))`, `discover[Metadata][Tls](issuer, ...)`;
+  `jwtBearer(cfg, jwtAssertion(...))`, `discover[Metadata](issuer, ..., net.TLSOptions?)`;
   `Config.tlsOptions` (`net.TLSOptions`, private CA); `isExpired`, `save`/`load`
   (0600). Presets: `@deckyard/oauthext`. Feeds `sasl`.
 - **`orm`** `[full]` - data mapper over `sql` (structs have no methods). Schema:
@@ -1289,17 +1306,17 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`rst`** - reStructuredText into a `doctree.Node`: the body syntax (tables
   with spans, footnotes, citations, substitutions, docinfo) and the standard
   directives (`code-block figure raw list-table csv-table contents math`, ...;
-  `include` refused). `parse`/`parseWith(src, Options{strict ...})`, `toHtml
-  toHtmlWith toXhtml toAnsi`, `title docinfo`; lenient by default: `check(src)
+  `include` refused). `parse(src, Options{strict ...}?)`, `toHtml(src,
+  Options?) toXhtml toAnsi`, `title docinfo`; lenient by default: `check(src)
   -> list of Diagnostic{severity line message}`, `strict: true` throws the
   first.
 - **`s3`** `[full]` - S3-compatible, SigV4, path-style. `connect(endpoint,
   region, accessKey, secretKey)`; `get put delete head copy listObjects` (+
   `objectKeys(xml)`, `isTruncated nextContinuationToken listObjectsFrom`,
-  `listObjectsWith(c, bucket, ListOptions{prefix, delimiter,
-  continuationToken})` + `commonPrefixes(xml)`) -> `http.Response`; `getBytes`
-  (64 MiB cap) / `getBytesWith(..., GetOptions{maxBytes})` `putBytes`,
-  `putWith`/`putBytesWith(..., PutOptions{contentType, metadata})`; `createMultipartUpload uploadPart
+  `listObjects(c, bucket, ListOptions{prefix, delimiter,
+  continuationToken}?)` + `commonPrefixes(xml)`) -> `http.Response`;
+  `getBytes(..., GetOptions{maxBytes}?)` (64 MiB cap),
+  `put`/`putBytes(..., PutOptions{contentType, metadata}?)`; `createMultipartUpload uploadPart
   completeMultipartUpload abortMultipartUpload`; `errorOf(resp)` -> `S3Error`
   (`code`, `requestId`); `presign(client, method, bucket, key, expiresSeconds)`.
 - **`s3presign`** - `s3`'s `Client connect S3Error presign`, same names, no
@@ -1335,7 +1352,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   messages: `open(opts) -> Session`, `sendOn(s, from, recipients, message)`,
   `close`.
 - **`snmp`** `[full]` - SNMP v1/v2c client and agent. `client(host,
-  community)`/`clientWith(host, community, Options)`;
+  community, Options?)`;
   `get(c, oids)`/`getNext`/`set(c, varbinds)`/`walk(c, rootOid)` -> `list
   of Varbind{oid, type, value, number}`. Agent: `agent(community, version,
   bindings)`, `serve(a, address)`/`serveOn(a, socket, stop)`; `intVar
@@ -1351,7 +1368,7 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   body}`, `handler(req as Request{version, action, headers, body})` returns the
   result element, `senderFault(reason)`, `requestAction(contentType,
   soapAction)`; codec `envelope parse parseFault
-  faultEnvelope`. WSDL 1.1: `parseWsdl`/`parseWsdlWith`
+  faultEnvelope`. WSDL 1.1: `parseWsdl(text, WsdlOptions{imports, maxDocuments}?)`
   -> `Wsdl`, `wsdlCall wsdlCallAt wsdlCallTo -> WsdlCall`, `wsdlConnect
   wsdlRequest`.
 - **`sqlmigrate`** `[full]` - `Migration{version, description, up, down}` (DDL
@@ -1428,8 +1445,8 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
 - **`webdav`** `[full]` - WebDAV client. `connect(url)` (paths relative to it) +
   `withBasicAuth withToken withHeader withCA`; `readDir walk stat exists` ->
   `Resource{path, name, isDir, size, modified, etag, ...}`; `get(c, path) ->
-  bytes` (64 MiB)/`getWith`, `put(c, path, data) -> etag`/`putWith(...,
-  PutOptions{contentType, ifMatch, onlyIfNew})`, `mkdir mkdirAll delete move
+  bytes` (64 MiB; `GetOptions?`), `put(c, path, data, PutOptions{contentType,
+  ifMatch, onlyIfNew}?) -> etag`, `mkdir mkdirAll delete move
   copy`; properties by Clark name (`clark(ns, local)`) via `propfind
   proppatch`.
 - **`webhook`** - HMAC: `sign(payload, secret)` (`sha256=` hex, the
@@ -1437,14 +1454,14 @@ copy), then `NAME.fn(...)` / `NAME.Struct`. Conventions for every entry:
   stripeVerify`, `slackSign slackVerify`, `timestampedSign timestampedVerify`
   (reject stale). Sign the raw body; empty secret throws. Deliver with
   `http.post(url, ct, body, signedHeaders(body, secret))`.
-- **`websocket`** `[full]` - RFC 6455 client: `connect(url)`/`connectWith(url,
-  Options{timeoutMs, headers, protocols, tlsOptions})` -> `Conn` (`tlsOptions` a
+- **`websocket`** `[full]` - RFC 6455 client: `connect(url,
+  Options{timeoutMs, headers, protocols, tlsOptions}?)` -> `Conn` (`tlsOptions` a
   `net.TLSOptions`) (`Conn.protocol`); `send(c, text)`/
   `sendBytes`, `receive(c) -> Message{kind, text, data}`
   (text/binary/close/pong; pings answered, fragments joined), `ping close`.
 - **`zmq`** `[full]` - ZeroMQ (ZMTP 3.1) without libzmq;one socket per peer
-  connection. `connect(kind, "host:port")`/`connectWith(kind, address,
-  Options)` (`defaultOptions()`), or `listen listenWith` -> `Listener` + `accept(l)` per
+  connection. `connect(kind, "host:port", Options?)` (`defaultOptions()` =
+  `Options{}`), or `listen(kind, address, Options?)` -> `Listener` + `accept(l)` per
   peer. Kinds `PAIR`, `PUB SUB`, `REQ REP`, `DEALER ROUTER`, `PUSH PULL`.
   `send(sock, frames)`/`sendText`, `receive -> Message{frames, envelope}`,
   `poll(sock, timeoutMs)`, `text(msg)`, `reply(sock, request, frames)`; `$s =

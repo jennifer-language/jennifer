@@ -34,8 +34,7 @@ while (heap.size($q) > 0) {
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `heap.new(keyFn)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. |
-| `heap.newWith(keyFn, opts)` | `heap.Heap` | An empty heap with `heap.Options{order}`: `""` or `"min"` (the smallest key first, as `new`), `"max"` (the largest first). |
+| `heap.new(keyFn, opts?)` | `heap.Heap` | An empty heap. `keyFn(x)` returns the key of element `x`: an `int`, `float`, `string` or `bool`. `opts` is a `heap.Options{order}`: `""` or `"min"` (the smallest key first, the default), `"max"` (the largest first). `newWith(keyFn, opts)` is a deprecated alias, removed in 0.32.0. |
 | `heap.push(h, x)` | `heap.Heap` | `h` with a copy of `x` added. Calls `keyFn` once. |
 | `heap.peek(h)` | the element | A copy of the element with the smallest key (the largest with `"max"`). |
 | `heap.pop(h)` | `heap.Heap` | `h` without the element `peek` returns. |
@@ -45,7 +44,7 @@ while (heap.size($q) > 0) {
 
 - **Smallest key first.** Keys compare as `lists.sortBy` compares them: `int`
   and `float` together and exactly, strings by byte, `false` before `true`.
-  `heap.newWith(keyFn, heap.Options{order: "max"})` takes the largest key
+  `heap.new(keyFn, heap.Options{order: "max"})` takes the largest key
   first, for any key kind.
 - **Ties leave in push order,** in a max heap too. Two elements with equal
   keys come out in the order they went in, so a heap keyed by priority alone

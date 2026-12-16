@@ -240,7 +240,7 @@ result instead of returning it. A result that fits is returned:
 `mean`, `variance`, `stddev`, `sampleVariance`, `sampleStddev`, `zscore` and
 `describe` scale by the largest magnitude when a sum or square overflows
 (`stats.mean([1.7e308, 1.6e308])` is `1.6499999999999999e+308`, `stats.variance([1e154,
--1e154])` is `1e308`).
+-1e154])` is `1e+308`).
 
 ## Academy talks
 

@@ -58,10 +58,9 @@ a `ZmqError` on both sides.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `zmq.defaultOptions()` | `Options` | NULL mechanism, no identity, 5 s timeout, 64 MiB message cap. |
-| `zmq.connect(kind, address)` | `Socket` | Dial `"host:port"` (a `tcp://` prefix is accepted) and run the handshake. |
-| `zmq.connectWith(kind, address, opts)` | `Socket` | The same, with options. |
-| `zmq.listen(kind, address)` / `zmq.listenWith(kind, address, opts)` | `Listener` | Listen; `":0"` / `"127.0.0.1:0"` picks a free port. |
+| `zmq.defaultOptions()` | `Options` | NULL mechanism, no identity, 5 s timeout, 64 MiB message cap; `Options{}` means the same. |
+| `zmq.connect(kind, address, opts?)` | `Socket` | Dial `"host:port"` (a `tcp://` prefix is accepted) and run the handshake, with options when given. `connectWith` is a deprecated alias, removed in 0.32.0. |
+| `zmq.listen(kind, address, opts?)` | `Listener` | Listen; `":0"` / `"127.0.0.1:0"` picks a free port. `listenWith` is a deprecated alias, removed in 0.32.0. |
 | `zmq.accept(listener)` | `Socket` | Wait for the next peer and run the handshake. A failed handshake closes that connection and throws; call `accept` again. |
 | `zmq.address(listener)` | `string` | The bound `"host:port"`. |
 | `zmq.send(sock, frames)` | `null` | Send a message, one frame per `list of bytes` element. |
@@ -151,7 +150,7 @@ text**: use it only on a trusted network, or tunnel the connection (SSH, a VPN,
 An empty `password` throws kind `zmq` when the socket is built: a PLAIN
 listener with no password would accept anyone sending empty credentials.
 
-- The **listening** side is the PLAIN server. `listenWith` with
+- The **listening** side is the PLAIN server. `listen` with
   `mechanism: "PLAIN"` accepts a peer only if it sends exactly the options'
   `username` and `password` (compared in constant time); otherwise it answers
   with an ERROR and `accept` throws.

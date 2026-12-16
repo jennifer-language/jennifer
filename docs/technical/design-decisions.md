@@ -424,7 +424,7 @@ more than a shipped library's marker syntax; see the M24.19 milestone.
 
 M24.21 added Markdown -> PDF layout. The question was where it lives: a separate
 `mdpdf` module over `markdown` + `pdf`, or folded into one of them. It is **folded
-into `markdown`** as `toPdf` / `toPdfWith` / `renderPdf`, beside the existing
+into `markdown`** as `toPdf` / `renderPdf`, beside the existing
 `toHtml` / `toAnsi`.
 
 The argument *against* folding is real and was measured. `markdown` gains
@@ -604,7 +604,7 @@ far above real data while the whole input keeps a cap the caller sets:
 | --- | --- | --- |
 | `csv.MAX_RECORD_BYTES`: one record | 16 MiB | the input the caller reads |
 | `sse`: one line, or one event's data | 16 MiB | `Options.maxBytes` of the stream (64 MiB) |
-| `doctree.fromJson`: nesting depth, nodes | 200, 500,000 | `json.decodeWith`'s caps, applied when the JSON was read |
+| `doctree.fromJson`: nesting depth, nodes | 200, 500,000 | `json.decode`'s option caps, applied when the JSON was read |
 
 A bound that only a malformed document reaches is not a cap either: `rst`
 follows a substitution through at most 8 levels and an indirect target
@@ -782,7 +782,7 @@ optional like `binary.join`'s;
 - **`math.round` rounds half away from zero, `decimal.round` half to even.**
   Floats are measurements, where schoolbook rounding is expected; decimals are
   money, where banker's rounding avoids a bias over many sums.
-  `decimal.roundWith` takes a mode for the other.
+  `decimal.round` takes a mode in its options for the other.
 - **`decimal` accepts a decimal string as an operand** (`decimal.add($a,
   "0.05")`): a literal is the common case and is exact, where a float literal
   would not be; a float is still refused.

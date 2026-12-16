@@ -249,9 +249,9 @@ your own modules and decks, so all APIs read alike.
 - **Then the other parameters**: keys, nonces, offsets, options.
 - **Optional arguments come last**: `strings.join(xs[, sep])`,
   `json.get(v[, path])`. A tuning parameter (a level, quality, filter,
-  rounding mode or cap) is not one: it goes in the options struct of an
-  `xWith` form, `compress.packWith(algo, b, compress.PackOptions{level:
-  "best"})`.
+  rounding mode or cap) is not one: it goes in the options struct the
+  function takes as its optional last argument, `compress.pack(algo, b,
+  compress.PackOptions{level: "best"})`.
 - **No plain name hides a fixed algorithm.** If a function could reasonably
   support more than one algorithm, take it as an argument instead of
   putting it in the function name (`hash.compute("sha256", b)`, not

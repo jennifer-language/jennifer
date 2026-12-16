@@ -21,13 +21,11 @@ io.printf("%s\n", encoding.decode("utf-8", $reply));
 
 | Call                             | Returns         | Notes                                                                                     |
 | -------------------------------- | --------------- | ----------------------------------------------------------------------------------------- |
-| `net.connect(address)`           | `net.Conn`      | TCP client. `address` is `"host:port"` (Go's convention). The connect gives up after the default 30 s (kind `"timeout"`). Same as `connectWith(address, net.ConnectOptions{})`. |
-| `net.connectWith(address, net.ConnectOptions)` | `net.Conn` | Connect with options: a deadline other than the default, and TLS on connect. See [Connect options](#connect-options). |
+| `net.connect(address, opts?)`    | `net.Conn`      | TCP client. `address` is `"host:port"` (Go's convention). The connect gives up after the default 30 s (kind `"timeout"`). A `net.ConnectOptions` sets another deadline and TLS on connect; see [Connect options](#connect-options). `connectWith(address, opts)` is a deprecated alias (removed in 0.32.0). |
 | `net.listen(address)`            | `net.Listener`  | Bind and listen. `":0"` selects an ephemeral port.                                        |
 | `net.accept($listener)`          | `net.Conn`      | Blocking accept. Non-blocking use pairs with `spawn`.                                     |
 | `net.readBytes($conn, n)`        | `bytes`         | Blocks for at least one byte; returns what is available, capped at `n` (and at 64 KiB when nothing was buffered yet, so a large `n` costs no up-front buffer). Once the peer has closed it returns **empty** `bytes` (length 0), and keeps doing so (sticky EOF), which tells "peer closed" apart from "nothing yet". |
-| `net.readAll($conn)` | `bytes`         | Read until EOF and return the whole remaining stream as one `bytes`, under the default **256 MiB** cap (so a hostile endless stream is a catchable error of kind `"limit"`, not an OOM). See [Whole-stream reads](#whole-stream-reads). |
-| `net.readAllWith($conn, o)` | `bytes`   | Same, with a `net.ReadOptions{maxBytes}`: `0` the default cap, a positive value its own cap, `math.MAX_INT` no cap; a negative value throws. |
+| `net.readAll($conn, opts?)` | `bytes`  | Read until EOF and return the whole remaining stream as one `bytes`, under the default **256 MiB** cap (so a hostile endless stream is a catchable error of kind `"limit"`, not an OOM). A `net.ReadOptions{maxBytes}` sets the cap: `0` the default, a positive value its own cap, `math.MAX_INT` no cap; a negative value throws. `readAllWith($conn, opts)` is a deprecated alias (removed in 0.32.0). See [Whole-stream reads](#whole-stream-reads). |
 | `net.readN($conn, n)`            | `bytes`         | Read **exactly** `n` bytes (a length-prefixed frame). A peer that closes before `n` bytes is a catchable error of kind `"closed"`, never a truncated return. `n` above 256 MiB is an error of kind `"limit"`; the buffer grows as bytes arrive, so a large `n` costs nothing up front. In a spawned task, `task.cancel` ends a blocked `readBytes` / `readN` / `readAll` (and UDP `recvFrom`) at once with "task cancelled". A `readN` or `readAll` that times out puts the bytes it had read back in front of the stream, so a poll-with-timeout loop reads the frame whole on its next try. |
 | `net.writeBytes($conn, b)`       | `null`          | Blocking write of every byte.                                                             |
 | `net.setReadDeadline($conn, ms)`  | `null`         | Arm a **read** deadline `ms` out; `0` clears it. A read past it fails with a catchable `Error{kind: "timeout"}` (`... read timed out`); the write side is untouched. The poll-with-timeout primitive; see [Deadlines](#deadlines-single-threaded-poll-with-timeout). Accepts a `net.Conn` or a `net.UDPSocket`. |
@@ -78,8 +76,8 @@ def body as bytes init net.readAll($c);           # default 256 MiB cap
 def frame as bytes init net.readN($c, $n);
 ```
 
-`net.readAll` reads until the peer closes (or the cap is hit; `readAllWith`
-sets another, `net.ReadOptions{maxBytes: 1048576}`); `net.readN`
+`net.readAll` reads until the peer closes (or the cap is hit; its options
+set another, `net.ReadOptions{maxBytes: 1048576}`); `net.readN`
 reads a known count and treats an early close as an error rather than a short
 read. Both grow one Go slice, so a megabyte-scale transfer runs at native
 speed. To search or split the result, use [`binary`](binary.md) (`indexOf` /
@@ -198,30 +196,29 @@ arrived yet" (`timeout`), "we closed it" (`closed`) and "the network failed"
 
 ### Connect options
 
-`net.connectWith(address, net.ConnectOptions)` and `net.startTLSWith($conn,
-net.ConnectOptions)` take a `ConnectOptions`, `net.lookupWith(host,
-net.LookupOptions)` and `net.reverseLookupWith(ip, net.LookupOptions)` a
-`LookupOptions`; the zero value is the plain call (`connect`, `startTLS`,
-`lookup`, `reverseLookup`).
+`net.connect(address, opts?)` and `net.startTLSWith($conn,
+net.ConnectOptions)` take a `ConnectOptions`, `net.lookup(host, opts?)` and
+`net.reverseLookup(ip, opts?)` a `LookupOptions`; the zero value is the call
+without options (`connect`, `startTLS`, `lookup`, `reverseLookup`).
 
 ```text
 def struct net.ConnectOptions {
     timeoutMs as int,           # bound on the connect and the TLS handshake
-    tls as bool,                # connectWith: TLS handshake on connect (as connectTLS)
+    tls as bool,                # connect: TLS handshake on connect (as connectTLS)
     tlsOptions as net.TLSOptions
 };
 def struct net.LookupOptions {
     timeoutMs as int,           # bound on the lookup
-    dnsServers as list of string # lookupWith: ask these DNS servers only
+    dnsServers as list of string # lookup: ask these DNS servers only
 };
 ```
 
 | Field | Zero value | Read by | Notes |
 | --- | --- | --- | --- |
 | `timeoutMs` | the default, 30000 (30 s) | all four | `math.MAX_INT` is no deadline; a negative value throws `"runtime"`. A deadline past is kind `"timeout"`. |
-| `ConnectOptions.tls` | `false`: plaintext | `connectWith` | `startTLSWith` ignores it (the call is the request for TLS). |
-| `ConnectOptions.tlsOptions` | verify against the system roots | `connectWith` with `tls`, `startTLSWith` | See [`net.TLSOptions`](#nettlsoptions). |
-| `LookupOptions.dnsServers` | `[]`: the [configured resolver](#resolver-configuration) (hosts file, then the resolv.conf nameservers, with the search list) | `lookupWith` | Each entry is `"ip"` or `"ip:port"` (port 53 by default); at most 16. `lookupWith` asks only these, each in turn (UDP, TCP when the answer is truncated, at most 5 s each, all within `timeoutMs`): no hosts file, no search list, the IPv4 addresses then the IPv6 ones. A host name instead of an address, or more than 16 entries, throws `"runtime"`. `reverseLookupWith` asks the configured resolver and throws `"runtime"` for a non-empty list. |
+| `ConnectOptions.tls` | `false`: plaintext | `connect` | `startTLSWith` ignores it (the call is the request for TLS). |
+| `ConnectOptions.tlsOptions` | verify against the system roots | `connect` with `tls`, `startTLSWith` | See [`net.TLSOptions`](#nettlsoptions). |
+| `LookupOptions.dnsServers` | `[]`: the [configured resolver](#resolver-configuration) (hosts file, then the resolv.conf nameservers, with the search list) | `lookup` | Each entry is `"ip"` or `"ip:port"` (port 53 by default); at most 16. `lookup` asks only these, each in turn (UDP, TCP when the answer is truncated, at most 5 s each, all within `timeoutMs`): no hosts file, no search list, the IPv4 addresses then the IPv6 ones. A host name instead of an address, or more than 16 entries, throws `"runtime"`. `reverseLookup` asks the configured resolver and throws `"runtime"` for a non-empty list. |
 
 The deadline bounds the connect together with its TLS handshake (one
 deadline for all the addresses a name has, tried in turn), a
@@ -235,12 +232,12 @@ use math;
 use net;
 
 # No deadline at all: math.MAX_INT.
-def slow as net.Conn init net.connectWith("tape.internal:9000", net.ConnectOptions{timeoutMs: math.MAX_INT});
+def slow as net.Conn init net.connect("tape.internal:9000", net.ConnectOptions{timeoutMs: math.MAX_INT});
 
 # A 5 s connect + handshake to a server with a private CA:
 def o as net.ConnectOptions init net.ConnectOptions{timeoutMs: 5000, tls: true};
 $o.tlsOptions.caCert = fs.readBytes("server-ca.pem");
-def c as net.Conn init net.connectWith("db.internal:5433", $o);
+def c as net.Conn init net.connect("db.internal:5433", $o);
 ```
 
 ### Read errors are catchable - including inside `spawn`
@@ -293,7 +290,7 @@ so `readBytes` / `writeBytes` / `close` / `address` work unchanged.
 
 | Call                            | Returns    | Notes                                                                                          |
 | ------------------------------- | ---------- | ---------------------------------------------------------------------------------------------- |
-| `net.connectTLS(address[, net.TLSOptions])` | `net.Conn` | Dial `address` (`"host:port"`, same as `net.connect`) and complete a TLS handshake (implicit TLS: 465 / 993 / 995, HTTPS), both within the default 30 s. Same as `connectWith(address, net.ConnectOptions{tls: true, tlsOptions: ...})`. |
+| `net.connectTLS(address[, net.TLSOptions])` | `net.Conn` | Dial `address` (`"host:port"`, same as `net.connect`) and complete a TLS handshake (implicit TLS: 465 / 993 / 995, HTTPS), both within the default 30 s. Same as `connect(address, net.ConnectOptions{tls: true, tlsOptions: ...})`. |
 | `net.startTLS($conn[, net.TLSOptions])` | `net.Conn` | Upgrade an open plaintext connection to TLS in place (STARTTLS: 587 / 143 / 110); same handle. The handshake gives up after the default 30 s. |
 | `net.startTLSWith($conn, net.ConnectOptions)` | `net.Conn` | `startTLS` with the options' `timeoutMs` and `tlsOptions`. |
 
@@ -378,7 +375,7 @@ silent timeout.
 ### Structs
 
 ```text
-def struct net.ReadOptions { maxBytes as int };   # readAllWith: 0 = 256 MiB, math.MAX_INT = no cap
+def struct net.ReadOptions { maxBytes as int };   # readAll: 0 = 256 MiB, math.MAX_INT = no cap
 
 def struct net.UDPSocket { id as int };
 
@@ -424,7 +421,7 @@ an abstract name; an empty path, a NUL byte or a lone `@` is a runtime error.
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; `connectWith` takes a `timeoutMs`. TLS (`tls: true`, `connectTLS`, `startTLS`) is refused. |
+| `net.connect("unix:path")` | `net.Conn` | Within the default 30 s; a `net.ConnectOptions` sets a `timeoutMs`. TLS (`tls: true`, `connectTLS`, `startTLS`) is refused. |
 | `net.listen("unix:path")` | `net.Listener` | The socket file is created `0660` whatever the umask, never looser even briefly. A socket file already there is removed only when a probe connect is refused (stale); a live socket, or a file of another kind, is a `NetError` of op `"listen"`. `net.close` removes the file, unless something else has replaced it. |
 | `net.listenUDP("unixgram:path")` | `net.UDPSocket` | Bound as `listen` binds (off Linux tightened right after the bind), removed on close. |
 | `net.sendTo($s, "unixgram:path", b)` | `null` | From a `unixgram:` socket only; a UDP socket and a unix peer (or the reverse) are refused. |
@@ -533,10 +530,8 @@ sockets work and every call of this section is a runtime error.
 
 | Call                             | Returns          | Notes                                                                     |
 | -------------------------------- | ---------------- | ------------------------------------------------------------------------- |
-| `net.lookup(host)`               | `list of string` | Resolve `host` to a list of IP addresses (v4 and v6 mixed), within the default 30 s. |
-| `net.lookupWith(host, net.LookupOptions)` | `list of string` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list, the IPv4 addresses then the IPv6 ones). |
-| `net.reverseLookup(ip)`          | `list of string` | Reverse DNS: IP address to a list of hostnames, within the default 30 s. |
-| `net.reverseLookupWith(ip, net.LookupOptions)` | `list of string` | `reverseLookup` within the options' `timeoutMs`, through the configured resolver; a non-empty `dnsServers` throws `"runtime"`. |
+| `net.lookup(host, opts?)`        | `list of string` | Resolve `host` to a list of IP addresses (v4 and v6 mixed), within the default 30 s or a `net.LookupOptions`' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list, the IPv4 addresses then the IPv6 ones). `lookupWith(host, opts)` is a deprecated alias (removed in 0.32.0). |
+| `net.reverseLookup(ip, opts?)`   | `list of string` | Reverse DNS: IP address to a list of hostnames, within the default 30 s or the options' `timeoutMs`, through the configured resolver; a non-empty `dnsServers` throws `"runtime"`. `reverseLookupWith(ip, opts)` is a deprecated alias (removed in 0.32.0). |
 
 ```jennifer
 use io;
@@ -559,7 +554,7 @@ use io;
 use net;
 
 # What does this server answer?
-def ips as list of string init net.lookupWith("intranet.example",
+def ips as list of string init net.lookup("intranet.example",
     net.LookupOptions{dnsServers: ["192.0.2.53", "[2001:db8::53]:5353"], timeoutMs: 2000});
 io.printf("%v\n", $ips);
 ```
@@ -599,7 +594,7 @@ files in effect and the ones looked for.
   search list is tried, and `myhost.corp.example` is asked of the DNS like
   any other name. Names in the file that are not valid DNS names (an empty
   label, a label over 63 bytes) are skipped.
-- `lookupWith` with `dnsServers` reads none of these files. Each query
+- `lookup` with `dnsServers` reads none of these files. Each query
   carries a random ID; a reply counts only when it echoes the question, and
   only its records for the name asked (or its CNAME chain) are used.
 - On Windows only the variables apply; the adapters' DNS settings are the
@@ -703,7 +698,7 @@ address or handle id in the message. A handler dispatches on the kind:
 | --- | --- |
 | `"timeout"` | A deadline (`setReadDeadline` / `setWriteDeadline`, the idle timeout, the connect, handshake or lookup deadline) passed: `net.readBytes: read timed out` |
 | `"closed"` | The handle was closed before or under the call, or the peer closed in the middle of a `readN` |
-| `"limit"` | A cap was reached: `readAllWith`'s `maxBytes`, a per-call count over 256 MiB (`readBytes` / `readN` / `recvFrom`), 4096 open connections, listeners, UDP sockets or descriptors (each kind counted on its own), or more than 253 descriptors in one `writeWithFds` |
+| `"limit"` | A cap was reached: `readAll`'s `maxBytes`, a per-call count over 256 MiB (`readBytes` / `readN` / `recvFrom`), 4096 open connections, listeners, UDP sockets or descriptors (each kind counted on its own), or more than 253 descriptors in one `writeWithFds` |
 | `"cancelled"` | `task.cancel` woke a read blocked in a spawned task |
 | `"net"` | The network failed; always a `net.NetError` (below) |
 | `"runtime"` | A bad argument (a negative `timeoutMs` too), a malformed address (`missing port in address`), or an option the socket does not support |
@@ -789,7 +784,7 @@ Each ships if a concrete workload needs it.
   `SO_BROADCAST` (`net.setBroadcast`) and `SO_BINDTODEVICE`
   (`net.bindToDevice`) ship, both for UDP.
 - **DNS record-type helpers** (`net.lookupMX`, `net.lookupTXT`,
-  `net.lookupSRV`). `lookupWith`'s `dnsServers` asks for A and AAAA records
+  `net.lookupSRV`). `lookup`'s `dnsServers` asks for A and AAAA records
   only.
 - **Explicit IPv6 control.** The resolver picks the family; force one
   by writing `"[::1]:port"` or `"127.0.0.1:port"`.

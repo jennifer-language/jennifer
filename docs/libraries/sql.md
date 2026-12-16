@@ -31,8 +31,7 @@ while (sql.next($rows)) {
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `sql.open(driver, dsn)` | `sql.Connection` | `sql.openWith(driver, dsn, sql.Options{})`. |
-| `sql.openWith(driver, dsn, options)` | `sql.Connection` | `driver`: `"mysql"` (MySQL, MariaDB, Galera Cluster) or `"postgres"`. Applies the TLS rules below, then pings, so a bad DSN or an unreachable server fails here. The ping is bounded by the query timeout. |
+| `sql.open(driver, dsn, opts?)` | `sql.Connection` | `driver`: `"mysql"` (MySQL, MariaDB, Galera Cluster) or `"postgres"`. Applies the TLS rules below, then pings, so a bad DSN or an unreachable server fails here. The ping is bounded by the query timeout. Without options, the zero `sql.Options`. `openWith(driver, dsn, opts)` is a deprecated alias (removed in 0.32.0). |
 | `sql.close(conn)` | `null` | Closes the connection pool and the statements prepared on it. A second `close` does nothing. |
 
 | `sql.Options` field | Type | Default (zero value) |
@@ -72,7 +71,7 @@ no host the driver's default applies (MySQL `127.0.0.1:3306`, Postgres
 `PGHOST` or the local socket). A refusal is `"runtime"` and names the fix:
 
 ```text
-sql.open: sslmode=disable sends the password and the data in plaintext (host db.example.com); use sslmode=verify-full, or sql.openWith(driver, dsn, sql.Options{allowInsecure: true}) to accept that
+sql.open: sslmode=disable sends the password and the data in plaintext (host db.example.com); use sslmode=verify-full, or sql.open(driver, dsn, sql.Options{allowInsecure: true}) to accept that
 ```
 
 No error carries the DSN's password: a driver's text that quotes the DSN is

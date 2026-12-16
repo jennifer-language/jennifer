@@ -140,7 +140,7 @@ set - e.g. a footer backlink to a website, drawn on every page. (It is a
 
 `getTotalPages` / `getCurrentPageNr` report the page count while building (the
 total is known only once every page is added, which is why the placeholders resolve
-at render). Because Jennifer has no closures, per-page footer text beyond the
+at render). `pdf` takes no per-page callback, so per-page footer text beyond the
 `%page%` / `%pages%` placeholders is not expressible; for fully custom per-page
 labels, build all pages, then loop them drawing with `pdf.text` and
 `getTotalPages(doc)`.

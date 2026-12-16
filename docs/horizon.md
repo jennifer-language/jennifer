@@ -290,6 +290,34 @@ isolation).
 
 ### Interpreter internals
 
+#### DRAFT#39 - Resolve REPL input
+
+The REPL parses each input and hands it to `EvalInteractive` without running
+the resolver, so nothing it evaluates has slots, and a func literal captures
+nothing: one reading an enclosing local or parameter fails with `undefined
+variable` when it is called, and the load-time refusal of a write to a
+captured name never runs ([REPL](technical/cli_repl.md#func-literals)).
+`parser.Resolve` cannot run as it is: every reference to a global from an
+earlier input would be an undefined-name error.
+
+- **A resolver mode seeded with the session.** `parser.ResolveInteractive(p,
+  globals, consts, methods)` pre-declares the session's globals, constants and
+  functions in the root frame before it walks the input, so an earlier
+  global resolves and an unknown name is still an error.
+- **Globals stay by name.** The REPL's global frame grows across inputs, so
+  the mode leaves global references unslotted (the `-1` sentinel the
+  evaluator already looks up by name) and assigns slots only inside
+  functions, blocks, literals and spawn bodies. A redefinition of a global or a
+  function keeps working as it does now.
+- **One check set.** The REPL then gets the file checks the resolver makes:
+  shadowing, `$` on a constant, a write to a captured name, a return type on
+  `return`.
+- **Tests.** The REPL cases in [REPL](technical/cli_repl.md#func-literals)
+  behave as in a file; a session that defines a global, then a function using
+  it, then redefines both, still runs.
+
+**Requires:** none.
+
 #### DRAFT#17 - Bytecode execution model
 
 The tree-walker re-walks the AST and re-resolves shapes on every pass through a

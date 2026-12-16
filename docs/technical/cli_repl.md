@@ -17,6 +17,24 @@ and map write"). Observe the task first - `task.wait($t)` or
 normally in the meantime (spawn snapshots are isolated from the live
 global frame).
 
+## Func literals
+
+A func literal entered at the prompt captures nothing. Capture is computed by
+the resolver (`parser.Resolve`), which `runRepl` does not run: it would refuse
+every reference to a global defined by an earlier input as undefined. So
+`MethodDef.Captured` stays empty, and the literal's body looks an enclosing
+local up by name when it is called:
+
+| Input | REPL | File |
+|---|---|---|
+| `func h(p as int) as int { def f as func init func() as int { return $p; }; return $f(); }` then `h(7)` | `undefined variable "p"` | `7` |
+| `for (def i in 0..3) { $fs[] = func() as int { return $i; }; }` then `$fs[1]()` | `undefined variable "i"` | `1` |
+| a body assigning to a captured name | `undefined` when called | refused at load |
+| a body reading only its parameters, its locals and globals | works | works |
+
+The fix, a resolver mode seeded with the session's globals, is
+[DRAFT#39](../horizon.md#draft39---resolve-repl-input).
+
 Both import kinds work at the prompt: `use LIB;` activates a library
 namespace, and `import "PATH.j";` loads a module (`runRepl` calls
 `EnableModules` with the current directory as the local-import base and the

@@ -621,9 +621,10 @@ Three compounded moves cut the recursive-call cost:
   frame on entry and returns it before returning to the caller.
   Release zeroes both the `vars` map (delete-in-place) and every
   used slot entry so the pool doesn't retain compound-value
-  backings live between uses. Jennifer has no closures - no value,
-  no library, no AST node can capture an env pointer past its
-  block's dynamic extent - so the pool is safe by construction.
+  backings live between uses. No value, no library and no AST node
+  can capture an env pointer past its block's dynamic extent (a func
+  literal copies the values it captures, never the frame), so the
+  pool is safe by construction.
   The two envs that outlive their creating call (`i.global`, the
   goroutine-root snapshots from `snapshotForSpawn`) stay on the
   non-pooled `NewEnvironment` path. `snapshotForSpawn` copies the
@@ -981,6 +982,18 @@ beside `import "./json.j" as jm;` declaring `Value`), names the library's type;
 the module's type keeps its alias (`jm.Value`). Without the `use`, the stem
 names the module's type.
 
+### Func literals
+
+A func literal (M32.4) parses to a `parser.FuncLit` holding an anonymous
+`MethodDef` (`Literal`, name `func literal`).
+
+| Stage | What happens |
+|---|---|
+| Resolve (`resolveFuncLit`) | The literal's call frame is a root (globals beyond it) marked `closure`. A name it misses that is a local of an enclosing function (`enclosingLocal`, looking through spawn and literal frames) is **captured**: a read-only slot after the parameters, recorded in `MethodDef.Captured` with the depth and slot it is read from where the literal is evaluated. A capture through a nested literal or spawn captures in each frame in between. A write to a captured name, or a literal name shadowing an enclosing one, is a parse error. The ownership passes run on the literal's function as on a method; `countVarRefs` counts a literal's captures as reads, so a last-use move never takes a value a later literal captures. |
+| Evaluate (`evalFuncLit`) | Copies each captured value (`Copy`, charged to the allocation budget like a spawn snapshot) into a `closure{MethodDef, captured}`, the value's `runtime.Func`, with this interpreter as `FnHome`. |
+| Call | `callUserMethod` / `callMethodWithDepthRoot` size the frame for parameters plus captures and bind the captures by alias after the parameters (`bindCaptured`), not owned, so they are never moved or mutated; every call starts from the same snapshot. |
+| Analyses | The walkers that see spawn bodies see literal bodies (declared types, qualified refs, argument snapshots, debugger statements, coverage, lint). Creating a literal writes and re-enters nothing (`globalsafe`, `spawncapture`, `argsnap`); its body runs only through a func-value call or a callback builtin, which those analyses already treat as unknown. A literal's own function is not `GlobalSafe`, so its parameters are copied, never borrowed. |
+
 ### Func values across the module boundary
 
 A `func` value is a handle to a top-level function (`Value.Fn()`, a
@@ -1000,7 +1013,7 @@ namespace" against the wrong interpreter.
 
 So `evalCallValue`, when `fv.FnHome()` is set and is not `i`, dispatches the call
 to the home: it evaluates the arguments in the caller, then runs
-`home.callFromModule(fv.Fn(), env.depth, args)` - the body executes in its
+`home.callFromModule(methodOf(fv), capturedOf(fv), env.depth, args)` - the body executes in its
 home context, its aliases resolve, and `env.depth` threads the caller's
 call-depth counter so recursion bouncing through a cross-boundary func call still
 trips the catchable guard (as it does through `dispatchModuleMethod` /
@@ -1060,7 +1073,7 @@ reference docs are split per library:
 - [libraries/convert.md](../libraries/convert.md) - `toInt`, `toFloat`, `toString`, `toBool`, `toCodepoint`, `fromCodepoint`, `typeOf`, `objectType`
 - [libraries/math.md](../libraries/math.md) - `math.abs`, `min`, `max`, `sqrt`, `pow`, `floor`, `ceil`, `round`, trigonometric, logarithmic and special functions, `rand`, `randInt`, `randSeed`; constants `math.PI`, `math.E`, `math.TAU`, `math.MAX_INT`, `math.MIN_INT`
 - [libraries/strings.md](../libraries/strings.md) - `upper`, `lower`, `fold`, `contains`, `startsWith`, `endsWith`, `indexOf`, `lastIndexOf`, `count`, `trim` / `trimLeft` / `trimRight` (and their `Set` forms), `trimPrefix`, `trimSuffix`, `replace`, `replicate`, `split`, `chars`, `graphemes`, `join`
-- [libraries/os.md](../libraries/os.md) - `os.PLATFORM`, `os.ARCH`, `os.EOL`, `os.DIRSEP`, `os.PATHSEP`, `os.ARGS`, `os.argsBytes`, `os.getEnv`, `os.getEnvBytes`, `os.run`, `os.spawn`, `os.spawnWith`, `os.wait`, `os.waitTimeout`, `os.poll`, `os.kill`, `os.release`
+- [libraries/os.md](../libraries/os.md) - `os.PLATFORM`, `os.ARCH`, `os.EOL`, `os.DIRSEP`, `os.PATHSEP`, `os.ARGS`, `os.argsBytes`, `os.getEnv`, `os.getEnvBytes`, `os.run`, `os.spawn`, `os.wait`, `os.waitTimeout`, `os.poll`, `os.kill`, `os.release`
 - [libraries/meta.md](../libraries/meta.md) - `meta.VERSION` (build version), `meta.BUILD` (toolchain), `meta.SYSMODDIR`, `meta.CAPABILITIES`, `meta.call` / `meta.callMain`
 - [libraries/index.md](../libraries/index.md) - catalog and organizing principles (every other library has its own page there)
 - `len(EXPR)` is a language built-in primary, not a library function. See [grammar.md](grammar.md).

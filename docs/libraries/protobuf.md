@@ -51,8 +51,7 @@ call. A field that occurs more than once where the schema has one value
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `protobuf.decode(b)` | `list of protobuf.Field` | One message level, in wire order. |
-| `protobuf.decodeWith(b, protobuf.DecodeOptions{maxFields})` | `list of protobuf.Field` | `decode` under a lower field budget (below). |
+| `protobuf.decode(b, opts?)` | `list of protobuf.Field` | One message level, in wire order; `opts` is a `protobuf.DecodeOptions{maxFields}` with a lower field budget (below). `decodeWith(b, opts)` is a deprecated alias, removed in 0.32.0. |
 | `protobuf.encode(fields)` | `bytes` | Writes the fields in order (minimal varints). |
 | `protobuf.find(fields, n)` | `list of protobuf.Field` | Every occurrence of field `n`, in order; `[]` if none. |
 | `protobuf.first(fields, n)` | `protobuf.Field` | The first occurrence; `"runtime"` error if none (`find` + `len` for an optional field). |
@@ -121,10 +120,10 @@ since it takes about twice a node's memory; a packed value costs one. `decode`
 checks the whole input and counts its fields before it builds anything, so an
 input over the cap is refused without allocating the list.
 
-`decodeWith(b, protobuf.DecodeOptions{maxFields})` lowers the field budget
-for one call, as json's and cbor's `decodeWith` lower theirs: `0` keeps the
+`decode(b, protobuf.DecodeOptions{maxFields})` lowers the field budget for
+one call, as json's and cbor's `decode` options lower theirs: `0` keeps the
 default, a value above it or a negative one is a `"runtime"` error, reaching
-it throws `"limit"`. `decode(b)` is `decodeWith` with zero options. The
+it throws `"limit"`. `decode(b)` is `decode` with zero options. The
 `asPacked` cap has no option: every value takes at least one byte of the
 field's `data`, so `len($f.data)` bounds the count before the call.
 
@@ -150,7 +149,7 @@ try {
 
 | Kind | Raised for |
 |---|---|
-| `"protobuf"` | malformed wire data in `decode` / `decodeWith`, `readVarint`, `readDelimited` (above); a `"bytes"` field that is not UTF-8 (`asString`); a bool other than 0 / 1 (`asBool`, `asPacked`, `asText`, `asPackedText`); a malformed packed payload or a value outside its 32-bit kind (`asPacked`, `asText`, `asPackedText`) |
+| `"protobuf"` | malformed wire data in `decode`, `readVarint`, `readDelimited` (above); a `"bytes"` field that is not UTF-8 (`asString`); a bool other than 0 / 1 (`asBool`, `asPacked`, `asText`, `asPackedText`); a malformed packed payload or a value outside its 32-bit kind (`asPacked`, `asText`, `asPackedText`) |
 | `"limit"` | the field budget or a lower `maxFields` (above); the `asPacked` value cap |
 | `"runtime"` | misuse: a wrong argument, a field number or value out of range for a maker, an invalid `Field` given to `encode` or a reader; a reader on a field of another wire type; `first` with no such field; a well-formed value Jennifer cannot hold (a `uint64` / `fixed64` of 2^63 or more, a NaN or infinite float) in `asUint64`, `asFloat`, `asDouble` or `asPacked` |
 

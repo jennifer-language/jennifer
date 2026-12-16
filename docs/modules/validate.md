@@ -138,8 +138,8 @@ def rules as map of string to list of validate.Rule init {
 };
 ```
 
-Because Jennifer has no closures, the policy travels in the `Rule` itself (a
-`schema` field), so `validate` imports `password` - it stays pure and runs on both
+The policy travels in the `Rule` itself as data (a `schema` field), not as a
+function, so `validate` imports `password` - it stays pure and runs on both
 binaries (the rule only reads a policy, it never generates).
 
 ## Reading failures

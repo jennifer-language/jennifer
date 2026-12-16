@@ -461,7 +461,7 @@ leaves CORS off), `allowMethods`, `allowHeaders`, `allowCredentials` (bool), and
 file server (`httpd.serveFile` / `httpd.serveDir`), which sets `Last-Modified`
 and answers `If-Modified-Since` (and `Range`) on its own. They add a
 content-hash `ETag` when the server was opened with `httpd.Options{etag: true}`
-(`httpd.listenWith`). **Plain cache headers** are a one-liner -
+(`httpd.listen` with options). **Plain cache headers** are a one-liner -
 `web.setHeader($ctx, "Cache-Control", "max-age=3600")` - so there is no wrapper
 for them.
 
@@ -518,7 +518,7 @@ func sendReport(ctx as web.Context) {
 
 `web.run` is the common path. Use `web.serveOn` when you want the server handle,
 e.g. to shut down from another task, or to open the server with
-`httpd.listenWith` and its `httpd.Options` (body cap, in-flight limit, respond
+`httpd.listen` and its optional `httpd.Options` (body cap, in-flight limit, respond
 timeout):
 
 ```jennifer
@@ -565,7 +565,7 @@ legitimately runs longer needs a server opened with a larger
 ```jennifer
 use httpd;
 
-def srv as httpd.Server init httpd.listenWith(":8080",
+def srv as httpd.Server init httpd.listen(":8080",
     httpd.Options{respondTimeoutMs: 5 * 60 * 1000});   # other fields 0: defaults
 web.serveOn($app, $srv);
 ```

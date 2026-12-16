@@ -13,12 +13,9 @@ both binaries.
 
 | Call                              | Returns           | Notes                                                          |
 | --------------------------------- | ----------------- | -------------------------------------------------------------- |
-| `compress.pack(algo, b)`          | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. |
-| `compress.packWith(algo, b, o)`   | `bytes`           | Same, with a `compress.PackOptions{level}` (not for `"lzw"`). |
-| `compress.unpack(algo, b)`        | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`). |
-| `compress.unpackWith(algo, b, o)` | `bytes`           | Same, with a `compress.UnpackOptions{maxBytes, lateChange}` (see below). |
-| `compress.stream(algo)`           | `compress.Stream` | Start a streaming compressor (not `"lzw"`).                    |
-| `compress.streamWith(algo, o)`    | `compress.Stream` | Same, with a `compress.PackOptions{level}`.                    |
+| `compress.pack(algo, b, opts?)`   | `bytes`           | Compress; `algo` is `"gzip"` / `"zlib"` / `"deflate"` / `"lzw"`. `opts` is a `compress.PackOptions{level}` (not for `"lzw"`). `packWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `compress.unpack(algo, b, opts?)` | `bytes`           | Decompress; same `algo`. Output is capped at 256 MiB (32 MiB on `jennifer-tiny`); `opts` is a `compress.UnpackOptions{maxBytes, lateChange}` (see below). `unpackWith(algo, b, opts)` is a deprecated alias, removed in 0.32.0. |
+| `compress.stream(algo, opts?)`    | `compress.Stream` | Start a streaming compressor (not `"lzw"`); `opts` is a `compress.PackOptions{level}`. `streamWith(algo, opts)` is a deprecated alias, removed in 0.32.0. |
 | `compress.update(stream, b)`      | `null`            | Feed one chunk of input.                                       |
 | `compress.finalize(stream)`       | `bytes`           | Close and return the full compressed output.                   |
 | `compress.discard(stream)`        | `null`            | Drop a stream without flushing/returning output, releasing its state. On a finalized or discarded stream it does nothing, so `defer compress.discard($s);` is safe. |
@@ -33,7 +30,7 @@ catchable `Error{kind: "limit"}` naming it (the same kind
 32 MiB on `jennifer-tiny`). Reaching it can cost two to three times that in peak
 memory: `gzip` sizes its output from the stream's size trailer, `zlib` and
 `deflate` grow the buffer as data arrives, and binding the result copies it.
-`compress.unpackWith` sets the cap per call: the size the data declares, or a
+`compress.unpack`'s options set the cap per call: the size the data declares, or a
 fixed maximum, when the input is untrusted (a compressed frame from a file, an
 HTTP body with `Content-Encoding: gzip`):
 
@@ -46,7 +43,7 @@ HTTP body with `Content-Encoding: gzip`):
 
 ```jennifer
 try {
-    def body as bytes init compress.unpackWith("gzip", $raw, compress.UnpackOptions{maxBytes: 16777216});   # 16 MiB
+    def body as bytes init compress.unpack("gzip", $raw, compress.UnpackOptions{maxBytes: 16777216});   # 16 MiB
 } catch (e) {
     # e.kind == "limit": the body expands past 16 MiB
 }
@@ -70,7 +67,7 @@ included) are kind `"compress"`.
 
 | Kind | Raised for |
 |---|---|
-| `"compress"` | input `unpack` / `unpackWith` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member; for `"lzw"` a code past the table, a missing end code, or bytes after it |
+| `"compress"` | input `unpack` cannot decompress: a bad header, corrupt data, a CRC-32 / Adler-32 mismatch, a stream that ends early, any byte after a zlib or deflate stream, bytes after a gzip member that are not another member; for `"lzw"` a code past the table, a missing end code, or bytes after it |
 | `"limit"` | output past the cap, more than the open-stream cap |
 | `"closed"` | `update` / `finalize` on a finalized or discarded stream (`compress.update: stream 3 has already been finalized or discarded, or never existed`) |
 | `"runtime"` | misuse: a wrong argument, an unknown `algo` or `level`, a negative `maxBytes`, a `level` or a stream for `"lzw"`, `lateChange` for another `algo` |
@@ -83,7 +80,7 @@ use io;
 use compress;
 
 def raw as bytes init encoding.encode("utf-8", "hello hello hello world");
-def packed as bytes init compress.packWith("gzip", $raw, compress.PackOptions{level: "best"});
+def packed as bytes init compress.pack("gzip", $raw, compress.PackOptions{level: "best"});
 def back as bytes init compress.unpack("gzip", $packed);
 io.printf("%t\n", encoding.decode("utf-8", $back) == "hello hello hello world");
 ```

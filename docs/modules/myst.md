@@ -34,11 +34,9 @@ names `doctree.` itself (to type a tree or walk / render it).
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `myst.parse(src)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`). |
-| `myst.parseWith(src, opts)` | `doctree.Node` | `parse` with an `Options`. |
+| `myst.parse(src, opts?)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`), with an `Options` when given. `parseWith` is a deprecated alias, removed in 0.32.0. |
 | `myst.check(src)` | `list of Diagnostic` | The problems in the document, in source order; empty when it is clean. |
-| `myst.toHtml(src)` | `string` | HTML; raw HTML is escaped and link targets filtered. |
-| `myst.toHtmlWith(src, opts)` | `string` | `toHtml` with an `Options`. |
+| `myst.toHtml(src, opts?)` | `string` | HTML; raw HTML is escaped (unless `Options.allowRawHtml`) and link targets filtered. `toHtmlWith` is a deprecated alias, removed in 0.32.0. |
 | `myst.toXhtml(src)` / `myst.toAnsi(src)` | `string` | XHTML; styled terminal text. |
 | `myst.frontMatter(src)` | `string` | The YAML between the opening `---` lines, or `""`; decode it with `yaml`. |
 | `myst.write(tree, opts)` | `string` | Write a `doctree` tree as MyST that `parse` reads back as the tree, with a `WriteOptions` (see [Writing a tree](#writing-a-tree)). |

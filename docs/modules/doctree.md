@@ -33,7 +33,7 @@ Rendering:
 | `doctree.renderPdf(doc, opts)` | `bytes` | Lay the tree out to a paginated PDF. A `"document"` lays out its children; any other node is laid out as one block. |
 | `doctree.renderPdfDoc(doc, opts)` | `pdf.Document` | Lay the tree out to a `pdf.Document` (not yet serialized), so document-level work (a running header / footer, extra metadata) can happen before `pdf.render`. |
 | `doctree.layoutPdf(doc, opts)` | `PdfResult` | `renderPdfDoc` plus the list of characters that could not be drawn (`missing`, a `list of MissingGlyph`; see [Fonts](#fonts-standard-14-and-embedded-truetype)) and of the internal links that lead nowhere (`unresolved`, a `list of LinkIssue`; see [Links](#links-in-pdf-output)). |
-| `doctree.pdfDefaults()` | `PdfOptions` | US Letter, 54-pt margins, Helvetica / Courier; copy it and tweak the fields. |
+| `doctree.pdfDefaults()` | `PdfOptions` | US Letter, 54-pt margins, Helvetica / Courier: `PdfOptions{}`, the field defaults; copy it and tweak the fields. |
 | `doctree.gray(level)` / `doctree.rgb(r, g, b)` / `doctree.noFill()` | `Fill` | A background colour (or none) for headings, table headers, code and quotes. |
 | `doctree.headingStyle(fill)` | `HeadingStyle` | One heading level's style, for `PdfOptions.headingStyles`. |
 | `doctree.pageBreak()` | `Node` | A page-break node; `renderPdf` starts the next content on a fresh page, HTML and ANSI ignore it. |
@@ -43,7 +43,7 @@ Writing other markup (see [Writing Markdown, reST and MyST](#writing-markdown-re
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| [`markdown.write(tree, opts)`](markdown.md) | `string` | CommonMark that `markdown.parseWith` reads back as the tree. |
+| [`markdown.write(tree, opts)`](markdown.md) | `string` | CommonMark that `markdown.parse` reads back as the tree. |
 | [`rst.write(tree, opts)`](rst.md) | `string` | reStructuredText that `rst.parse` reads back as the tree. |
 | [`myst.write(tree, opts)`](myst.md) | `string` | MyST that `myst.parse` reads back as the tree. |
 
@@ -330,8 +330,8 @@ def doc as doctree.Node init doctree.transform(markdown.parse("# A\n\nText.\n"),
 A rewrite that changes one or two kinds names them:
 `transformKinds(tree, fn, kinds)` calls `fn` on those nodes only, in the same
 order, and keeps every subtree that holds none of them as it is instead of
-rebuilding it. Demoting the headings of the Jennifer book takes a third of the
-time `transform` takes. An empty `kinds` or an unknown kind name throws kind
+rebuilding it, so a rewrite that touches a few nodes of a large tree is much
+cheaper than `transform`. An empty `kinds` or an unknown kind name throws kind
 `"value"`.
 
 ```jennifer
@@ -588,13 +588,15 @@ untrusted Markdown cannot emit its own escape sequences;
 `renderPdf(doc, opts)` lays a tree out to a paginated PDF over [`pdf`](pdf.md)'s
 layout primitives (`pdf` pulls in `font`, so importing `doctree`, and with it
 `markdown` or `rst`, carries that weight even for an HTML-only program; see
-[design-decisions.md](../technical/design-decisions.md)). `markdown.toPdf(md)` /
-`markdown.toPdfWith(md, opts)` are the Markdown-text shortcuts. Text a font
+[design-decisions.md](../technical/design-decisions.md)). `markdown.toPdf(md, opts?)`
+is the Markdown-text shortcut. Text a font
 cannot draw (outside WinAnsi for a standard-14 font, missing from an embedded
 face) is replaced per the `unencodable` option (below) rather than aborting the
-render, and `layoutPdf` lists every replaced character. `PdfOptions` comes from
-`doctree.pdfDefaults()` (US Letter 612 x 792 pt, 54-pt margins, Helvetica 11 pt /
-Courier, `tablePad` 4); copy it and tweak the fields (`pageWidth` /
+render, and `layoutPdf` lists every replaced character. `PdfOptions` declares
+the defaults `doctree.pdfDefaults()` returns (US Letter 612 x 792 pt, 54-pt
+margins, Helvetica 11 pt / Courier, `tablePad` 4, `unencodable` `?`,
+`imageDpi` 96), so `doctree.PdfOptions{}` and a literal naming only the fields
+that differ start from them; or copy it and tweak the fields (`pageWidth` /
 `pageHeight` / `margin` / `bodyFont` / `boldFont` / `italicFont` / `monoFont` /
 `headingFont` / `bodySize` / `tablePad`). A level-1 heading starts a new page,
 and `tablePad` tunes cell density. Each quote, list or description
@@ -617,7 +619,7 @@ heading level. Build a colour with `doctree.gray(level)` / `doctree.rgb(r, g, b)
 def o as doctree.PdfOptions init doctree.pdfDefaults();
 $o.tableHeaderFill = doctree.gray(232);
 $o.headingStyles = [doctree.headingStyle(doctree.gray(205)), doctree.headingStyle(doctree.gray(225))];
-def out as bytes init markdown.toPdfWith($md, $o);
+def out as bytes init markdown.toPdf($md, $o);
 ```
 
 **Admonition labels.** `admonitionLabels` (a `map of string to string`) names
@@ -639,7 +641,7 @@ def o as doctree.PdfOptions init doctree.pdfDefaults();
 $o.title = "My Report";
 $o.author = "Ada Lovelace";
 $o.bookmarkLevel = 2;
-def out as bytes init markdown.toPdfWith($md, $o);
+def out as bytes init markdown.toPdf($md, $o);
 ```
 
 **Block panels + un-encodable text.** `codeFill` / `codeBorder` (each a `Fill`,
@@ -672,7 +674,7 @@ $o.codeBorder = doctree.gray(150);
 $o.quoteFill = doctree.gray(244);
 $o.quoteRule = doctree.gray(150);
 $o.creator = "Grimoire";
-def out as bytes init markdown.toPdfWith($md, $o);
+def out as bytes init markdown.toPdf($md, $o);
 ```
 
 **Images.** By default `![alt](url)` renders as its `[alt]` text in the PDF (the
@@ -689,7 +691,7 @@ import "pdf.j" as pdf;
 use fs;
 def o as doctree.PdfOptions init doctree.pdfDefaults();
 $o.images["figure.png"] = pdf.loadImage("Figure", fs.readBytes("figure.png"));
-def out as bytes init markdown.toPdfWith("# Report\n\n![a diagram](figure.png)\n", $o);
+def out as bytes init markdown.toPdf("# Report\n\n![a diagram](figure.png)\n", $o);
 ```
 
 Only a paragraph that is a single image (a picture on its own line) is drawn;

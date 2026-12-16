@@ -26,19 +26,20 @@ Reading and rendering (Markdown text in):
 
 | Call                  | Returns  | Notes                                                            |
 | --------------------- | -------- | --------------------------------------------------------------- |
-| `markdown.parse(md)`  | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). |
-| `markdown.parseWith(md, opts)` | `doctree.Node` | `parse` with a `ParseOptions`: `math: true` reads TeX maths (see [Maths](#maths)), `frontMatter: true` a YAML front-matter block into the root's `meta` (see [Front matter](#front-matter)). |
+| `markdown.parse(md, opts?)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). `ParseOptions`: `math: true` reads TeX maths (see [Maths](#maths)), `frontMatter: true` a YAML front-matter block into the root's `meta` (see [Front matter](#front-matter)). |
 | `markdown.frontMatterMeta(yaml)` | `doctree.Meta` | The metadata a front-matter block's YAML gives; kind `"markdown"` for one of the wrong shape. |
-| `markdown.toHtml(md)` | `string` | Render to HTML: block elements concatenated, no indentation. Safe by default: raw HTML in the source is escaped. |
-| `markdown.toHtmlWith(md, opts)` | `string` | `toHtml` with an `HtmlOptions`; set `allowRawHtml: true` to pass raw HTML blocks through (trusted input only). |
+| `markdown.toHtml(md, opts?)` | `string` | Render to HTML: block elements concatenated, no indentation. Safe by default: raw HTML in the source is escaped; `HtmlOptions{allowRawHtml: true}` passes it through (trusted input only). |
 | `markdown.toXhtml(md)` | `string` | Render to well-formed XHTML (void elements self-close, boolean attributes expand, a table cell's alignment is `style="text-align: ..."` instead of `align`) - an XHTML / EPUB content document. Raw HTML is escaped, as `toHtml`. |
 | `markdown.toAnsi(md)` | `string` | Render to terminal text with `ansi` styling (self-suppressing). |
-| `markdown.toPdf(md)`  | `bytes`  | Lay the document out to a paginated PDF.                         |
-| `markdown.toPdfWith(md, opts)` | `bytes` | `toPdf` with a `doctree.PdfOptions` (page size, margins, fonts, metadata, bookmarks, images). |
-| `markdown.write(tree, opts)` | `string` | Write any `doctree` tree as Markdown that `parseWith` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
+| `markdown.toPdf(md, opts?)` | `bytes` | Lay the document out to a paginated PDF; a `doctree.PdfOptions` sets page size, margins, fonts, metadata, bookmarks, images (left out: `doctree.pdfDefaults()`). |
+| `markdown.write(tree, opts)` | `string` | Write any `doctree` tree as Markdown that `parse` reads back as the tree (see [Writing a tree](#writing-a-tree)). |
+
+`opts?` is optional; left out it is the options struct made without fields.
+`parseWith`, `toHtmlWith` and `toPdfWith` are deprecated aliases, removed in
+0.32.0.
 
 The `to*` calls are shortcuts: `toHtml(md)` is `doctree.render("html",
-markdown.parse(md))`, `toPdfWith(md, opts)` is `doctree.renderPdf(markdown.parse(md), opts)`.
+markdown.parse(md))`, `toPdf(md, opts)` is `doctree.renderPdf(markdown.parse(md), opts)`.
 Reach for `parse` and the [`doctree`](doctree.md) calls to inspect or transform a
 document before rendering it, or for a running header / footer
 (`doctree.renderPdfDoc`).
@@ -189,10 +190,10 @@ passthrough of both kinds:
 ```jennifer
 def opts as markdown.HtmlOptions;
 $opts.allowRawHtml = true;
-markdown.toHtmlWith($trustedMd, $opts);
+markdown.toHtml($trustedMd, $opts);
 ```
 
-`allowRawHtml` defaults to false, so `toHtml(md)` and `toHtmlWith` with the
+`allowRawHtml` defaults to false, so `toHtml(md)` and `toHtml` with the
 zero options are identical. Markup inside a raw tag is never parsed:
 `<a title="*x*">` keeps its asterisks either way.
 
@@ -301,7 +302,7 @@ keeps its dashes), data cells follow the column's alignment, and an escaped
 ### Front matter
 
 `---` is a thematic break in CommonMark, so a YAML front-matter block is read
-only with `ParseOptions{frontMatter: true}` (`parseWith`): a first line
+only with `ParseOptions{frontMatter: true}`: a first line
 `---`, the YAML, then a `---` or `...` line. Its keys fill the document root's
 [`meta`](doctree.md#document-metadata) (`title`, `subtitle`, `author` /
 `authors`, `date`, `lang` / `language`, `keywords`, other scalars into
@@ -320,7 +321,7 @@ line and no column; inline nodes have no position.
 ### Maths
 
 `$` is ordinary text in CommonMark, so maths is read only with
-`ParseOptions{math: true}` (`parseWith`). The TeX is kept as written,
+`ParseOptions{math: true}`. The TeX is kept as written,
 backslashes and all, in a [`math` / `math_inline`](doctree.md#more-kinds)
 node:
 
@@ -336,7 +337,7 @@ inside maths are TeX. Inside, `\$` does not close the maths.
 ## Writing a tree
 
 `write(tree, opts)` turns a tree (from `parse`, another reader, or built by
-hand) into Markdown; `parseWith` reads the result back as the same tree, so a
+hand) into Markdown; `parse` reads the result back as the same tree, so a
 DOCX, reST or MyST document can become Markdown. What Markdown cannot express
 is refused with a `"doctree"` error naming the node's JSON Pointer, or left
 out when `onLoss` is `"drop"`: the part the pointer names (a node, an
@@ -408,7 +409,7 @@ list (`toc`) and a table's `number` are losses.
 
 ## PDF output
 
-`toPdf` / `toPdfWith` lay the document out through doctree's PDF renderer:
+`toPdf` lays the document out through doctree's PDF renderer:
 `PdfOptions` (from `doctree.pdfDefaults()`) sets the page, fonts, backgrounds,
 metadata, bookmarks and images, and a lone `<!-- pagebreak -->` comment in the
 source forces a page break. [doctree.md](doctree.md#pdf-output) has the options.
@@ -420,7 +421,7 @@ import "doctree.j" as doctree;
 def o as doctree.PdfOptions init doctree.pdfDefaults();
 $o.title = "My Report";
 $o.bookmarkLevel = 2;
-def out as bytes init markdown.toPdfWith($md, $o);
+def out as bytes init markdown.toPdf($md, $o);
 ```
 
 ## Limits

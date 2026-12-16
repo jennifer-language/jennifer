@@ -56,10 +56,8 @@ a trusted LAN, set `$c.allowInsecureHttp = true;`.
 | `webdav.walk(c, path)` | `list of Resource` | everything below a collection, `Depth: 1` per level |
 | `webdav.stat(c, path)` | `Resource` | one file or collection |
 | `webdav.exists(c, path)` | `bool` | whether it exists (404 is `false`) |
-| `webdav.get(c, path)` | `bytes` | read a file of at most 64 MiB (`"limit"` past it): `getWith` with the zero `GetOptions` |
-| `webdav.getWith(c, path, webdav.GetOptions{maxBytes})` | `bytes` | read a file; `maxBytes` 0 for 64 MiB, `math.MAX_INT` for no limit, a negative value throws `WebdavError` |
-| `webdav.put(c, path, data)` | `string` | write a file; its new ETag, or "" |
-| `webdav.putWith(c, path, data, options)` | `string` | write with a media type, `ifMatch` or `onlyIfNew` |
+| `webdav.get(c, path, opts?)` | `bytes` | read a file of at most 64 MiB (`"limit"` past it); `webdav.GetOptions{maxBytes}`: 0 for 64 MiB, `math.MAX_INT` for no limit, a negative value throws `WebdavError`. `getWith` is a deprecated alias, removed in 0.32.0 |
+| `webdav.put(c, path, data, options?)` | `string` | write a file, with a `PutOptions` media type, `ifMatch` or `onlyIfNew`; its new ETag, or "". `putWith` is a deprecated alias, removed in 0.32.0 |
 | `webdav.mkdir(c, path)` | | create a collection (`MKCOL`) |
 | `webdav.mkdirAll(c, path)` | | create it and any missing parents |
 | `webdav.delete(c, path)` | | delete a file, or a collection and its contents |
@@ -80,15 +78,15 @@ is sent there once.
 
 ### Not overwriting a change
 
-`putWith` writes only if the file is unchanged since you read its ETag, or
+`put` with `PutOptions` writes only if the file is unchanged since you read its ETag, or
 only if it does not exist yet; a failed condition is an error with HTTP 412.
 The ETag has to be strong: Apache reports a weak one (`W/"..."`) for a file
-changed within the last second, and `putWith` refuses that rather than send
+changed within the last second, and `put` refuses that rather than send
 a condition that can never hold:
 
 ```jennifer
 def r as webdav.Resource init webdav.stat($c, "/notes.txt");
-webdav.putWith($c, "/notes.txt", $data, webdav.PutOptions{contentType: "text/plain", ifMatch: $r.etag, onlyIfNew: false});
+webdav.put($c, "/notes.txt", $data, webdav.PutOptions{contentType: "text/plain", ifMatch: $r.etag, onlyIfNew: false});
 ```
 
 ## `Resource`
@@ -185,8 +183,8 @@ other generic kinds: `"timeout"` for a server that stops answering,
 `"closed"` for a reply cut short. A reply past `xml`'s decoding caps is kind
 `"limit"`, the `207 Multi-Status` reply of a `delete`, `move` or `copy` too.
 
-Files are held in memory: `get` refuses one over 64 MiB and `getWith` one over
-its `maxBytes` (an `Error` of kind `"limit"`, `webdav: GET <path>: ...`; a
+Files are held in memory: `get` refuses one over 64 MiB, or one over
+`GetOptions.maxBytes` (an `Error` of kind `"limit"`, `webdav: GET <path>: ...`; a
 reply over `http`'s cap on any other request is too), and `put` sends one
 buffer. Locks (`LOCK` / `UNLOCK`)
 are not covered.

@@ -32,8 +32,7 @@ function; see [rejected.md > `os.exit(n)`](../technical/rejected.md#osexitn).
 | `os.hasEnv(name)` | bool | Whether the variable is set, even to `""` - the case `getEnv` cannot tell from unset. Save `hasEnv` + `getEnv` before changing a variable, then restore with `setEnv` or `unsetEnv`. |
 | `os.run(argv[, stdin])` | `os.Result` | **Blocking.** Run `argv` to completion; capture stdout/stderr (must be valid UTF-8, else a catchable error; see "External programs"). An optional `stdin` (`string` or `bytes`) is fed to the child then closed. A non-zero exit is a value in `exitCode` (a child killed by a signal: 128 + the signal number, 137 for `KILL`); a program that cannot be started (not found, not executable) **throws** a catchable `Error{kind: "runtime"}`. See "External programs" below. |
 | `os.runBytes(argv[, stdin])` | `os.BytesResult` | As `os.run`, with both streams returned as unchecked `bytes`. See "Binary output" below. |
-| `os.spawn(argv)` | `os.Process` | **Non-blocking.** Start `argv`, return a handle; both streams captured. |
-| `os.spawnWith(argv, os.SpawnOptions)` | `os.Process` | As `os.spawn`, with each stream routed by `SpawnOptions{stdout, stderr}`, and the working directory, environment and process group set by `dir`, `env`, `cleanEnv`, `group`. See "Spawned child stdio" and "Directory, environment and process group" below. |
+| `os.spawn(argv, opts?)` | `os.Process` | **Non-blocking.** Start `argv`, return a handle; both streams captured. An `os.SpawnOptions` routes each stream (`stdout`, `stderr`) and sets the working directory, environment and process group (`dir`, `env`, `cleanEnv`, `group`). See "Spawned child stdio" and "Directory, environment and process group" below. `spawnWith(argv, opts)` is a deprecated alias (removed in 0.32.0). |
 | `os.wait(p)`       | `os.Result`  | Block until `$p` terminates; return captured streams + exit code. Idempotent. Non-UTF-8 output errors, like `os.run`. |
 | `os.waitBytes(p)`  | `os.BytesResult` | As `os.wait`, with both streams as `bytes`. |
 | `os.waitTimeout(p, ms)` | `os.Result` | As `os.wait`, waiting at most `ms` milliseconds; throws `"timeout"` and leaves `$p` running. `0` polls. |
@@ -293,7 +292,7 @@ if ($png.exitCode == 0 and not $png.truncated) {
 **Spawned child stdio.** By default `os.spawn` **captures** both streams (so
 `os.wait` returns them, like `os.run`). A child never `os.wait`ed then
 produces no visible output, and a child that fails at startup leaves its
-diagnostics only in the capture buffer. `os.spawnWith(argv,
+diagnostics only in the capture buffer. `os.spawn(argv,
 os.SpawnOptions{stdout, stderr})` routes each stream independently; each field
 is one of:
 
@@ -305,15 +304,15 @@ is one of:
 | a path containing `/`         | A **file**; the stream is written to it (created, truncated). Write `./out.log` for a file in the working directory. If `"stdout"` and `"stderr"` name the same file, both streams share one descriptor and interleave in write order. |
 
 Any other value is an error, so a typo such as `"inhert"` does not create a
-file. `os.spawnWith(argv, os.SpawnOptions{})` is `os.spawn(argv)`.
+file. `os.spawn(argv, os.SpawnOptions{})` is `os.spawn(argv)`.
 
 ```jennifer
 # See a child's diagnostics as it runs (e.g. a browser that may fail at startup):
-def p as os.Process init os.spawnWith(["chromium", "--headless", $url],
+def p as os.Process init os.spawn(["chromium", "--headless", $url],
     os.SpawnOptions{stderr: "inherit"});
 
 # Or send them to a log file without building a shell line:
-def q as os.Process init os.spawnWith(["worker", "--job", $id],
+def q as os.Process init os.spawn(["worker", "--job", $id],
     os.SpawnOptions{stderr: "/var/log/worker.err"});
 ```
 
@@ -334,13 +333,13 @@ def struct os.SpawnOptions {
 
 | Field | Effect |
 | --- | --- |
-| `dir` | The child's working directory. It must exist and be a directory, else `os.spawnWith` throws `"runtime"` before anything starts (no redirect file is created). A relative program path in `argv[0]` (`./tool`) is resolved against `dir`; a redirect file path against the parent's directory. |
+| `dir` | The child's working directory. It must exist and be a directory, else `os.spawn` throws `"runtime"` before anything starts (no redirect file is created). A relative program path in `argv[0]` (`./tool`) is resolved against `dir`; a redirect file path against the parent's directory. |
 | `env` | Variables set for the child, replacing an inherited variable of the same name. A name must be non-empty with no `=` or NUL, a value no NUL (else `"runtime"`). |
 | `cleanEnv` | `true` drops the inherited environment: the child sees only `env`. Keeps the parent's secrets (tokens, keys in variables) out of a child. `PATH` is then unset in the child, but `argv[0]` is still looked up on the parent's `PATH`. |
 | `group` | `true` starts the child as the leader of a new process group (`setpgid`), whose id is `$p.pid`. `os.signal` then reaches every process in it, e.g. the jobs a shell started in the background. Unix only: on other platforms `group: true` throws `"runtime"`. |
 
 ```jennifer
-def p as os.Process init os.spawnWith(
+def p as os.Process init os.spawn(
     ["sh", "-c", $script],
     os.SpawnOptions{
         dir: $workdir,
@@ -429,10 +428,10 @@ func hasGit() {
 
 **Stream buffering.** A captured stream is held in memory up to the
 16 MiB cap. For more output, redirect it to a file:
-`os.spawnWith(argv, os.SpawnOptions{stdout: "/tmp/out"})`.
+`os.spawn(argv, os.SpawnOptions{stdout: "/tmp/out"})`.
 
 **TinyGo limitation.** `jennifer-tiny` does not support `os.run`,
-`os.runBytes`, `os.spawn`, `os.spawnWith`, `os.wait`, `os.waitBytes`, their
+`os.runBytes`, `os.spawn`, `os.wait`, `os.waitBytes`, their
 timeout forms, `os.poll`, `os.kill`, or `os.signal`:
 TinyGo's runtime does not implement the underlying `os/exec` syscalls. On
 `jennifer-tiny` these raise a runtime error pointing at the default `jennifer`
@@ -444,7 +443,7 @@ follows the same pattern.
 | Kind | Raised for |
 |---|---|
 | `"os"` | text that is not valid UTF-8: a child's captured stdout or stderr in `os.run` / `os.wait`, an environment variable in `os.getEnv`, an argument when `os.ARGS` is read |
-| `"limit"` | `os.spawn` / `spawnWith` with 4096 handles not yet released (`os.wait` keeps the handle; `os.release` frees it) |
+| `"limit"` | `os.spawn` with 4096 handles not yet released (`os.wait` keeps the handle; `os.release` frees it) |
 | `"timeout"` | `os.waitTimeout` / `waitBytesTimeout`: the process did not exit within `ms` (it keeps running) |
 | `"cancelled"` | `task.cancel` of a task blocked in `os.waitTimeout` / `waitBytesTimeout` |
 | `"closed"` | a released process handle (or one never spawned) passed to `os.wait`, `waitTimeout`, `poll`, `kill` or `signal`; `os.release` of it returns `false` |

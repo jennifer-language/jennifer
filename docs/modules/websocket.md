@@ -23,13 +23,12 @@ Runnable: [`examples/modules/websocket_demo.j`](https://github.com/jennifer-lang
 
 ## Connecting
 
-`ws://` is a plain TCP connection; `wss://` is TLS (`net.connectWith` with `tls: true`). The port
+`ws://` is a plain TCP connection; `wss://` is TLS (`net.connect` with `tls: true`). The port
 defaults to 80 / 443 and may be overridden in the URL (`ws://host:9001/path`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `websocket.connect(url)` | `Conn` | handshake with the zero `Options` (a 30 s receive timeout) |
-| `websocket.connectWith(url, websocket.Options)` | `Conn` | handshake with extra headers, subprotocols, TLS trust and a timeout |
+| `websocket.connect(url, options?)` | `Conn` | handshake; a `websocket.Options` adds extra headers, subprotocols, TLS trust and a timeout (left out: a 30 s receive timeout). `connectWith` is a deprecated alias, removed in 0.32.0 |
 | `websocket.defaultOptions()` | `Options` | the zero `Options`, which is what `connect` uses |
 
 A `Conn` has `socket` (the plain or TLS `net.Conn`), `timeoutMs` (the
@@ -68,7 +67,7 @@ def o as websocket.Options init websocket.defaultOptions();
 $o.headers = {"x-api-key": os.getEnv("API_KEY")};
 $o.protocols = ["graphql-transport-ws"];
 $o.tlsOptions.caCert = fs.readBytes("server-ca.pem");
-def ws as websocket.Conn init websocket.connectWith("wss://tower.lan/graphql", $o);
+def ws as websocket.Conn init websocket.connect("wss://tower.lan/graphql", $o);
 if ($ws.protocol != "graphql-transport-ws") {
     websocket.close($ws);   # the server speaks none of the offered subprotocols
 }

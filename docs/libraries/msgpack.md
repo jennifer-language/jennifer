@@ -17,8 +17,7 @@ The shared read and write builtins are listed, with their details, in
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `msgpack.decode(b)` | `msgpack.Value` | Decode exactly one object; trailing bytes are an error. |
-| `msgpack.decodeWith(b, o)` | `msgpack.Value` | Same, under the lower caps of a `msgpack.DecodeOptions{maxDepth, maxNodes}`. |
+| `msgpack.decode(b, opts?)` | `msgpack.Value` | Decode exactly one object; trailing bytes are an error. `opts` is a `msgpack.DecodeOptions{maxDepth, maxNodes}` with lower caps. `decodeWith(b, opts)` is a deprecated alias, removed in 0.32.0. |
 | `msgpack.encode(v)` | `bytes` | A `msgpack.Value` or a native value, each value in its smallest format. |
 | `msgpack.typeOf(v[, ptr])` | `string` | `null` / `bool` / `int` / `float` / `string` / `bytes` / `datetime` / `list` / `map`, or `missing`. |
 | `msgpack.get` / `has` / `keys` / `length` | | As in `json`; `keys` lists an integer key in decimal. |
@@ -95,8 +94,8 @@ count against the node budget, before anything is allocated. What a
 container reserves for its items comes from one budget of as many slots as
 the input has bytes, shared by every level: nested headers that each declare
 the rest of the input reserve it once, and the rest grow as their items are
-read. `decodeWith`
-lowers the caps as `json.decodeWith` does.
+read. `decode`'s options
+lower the caps as `json.decode`'s do.
 
 ### Errors
 
@@ -116,7 +115,7 @@ try {
 
 | Kind | Raised for |
 |---|---|
-| `"msgpack"` | malformed input in `decode` / `decodeWith`: truncation, `0xc1`, trailing bytes, invalid UTF-8, the unsupported items above; an integer `asFloat` cannot return exactly |
+| `"msgpack"` | malformed input in `decode`: truncation, `0xc1`, trailing bytes, invalid UTF-8, the unsupported items above; an integer `asFloat` cannot return exactly |
 | `"limit"` | a reached cap (above) |
 | `"runtime"` | misuse: a wrong argument, `DecodeOptions` out of range, an unencodable value (text that is not UTF-8), an accessor on a node of another type, a malformed pointer |
 

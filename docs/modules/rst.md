@@ -33,13 +33,11 @@ you write `doctree.` yourself, to type a tree or to walk or render it.
 
 | Call | Returns | Notes |
 | --- | --- | --- |
-| `rst.parse(src)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`); walk, transform and render it with [`doctree`](doctree.md). |
-| `rst.parseWith(src, opts)` | `doctree.Node` | `parse` with an `Options`. |
+| `rst.parse(src, opts?)` | `doctree.Node` | Parse to the document root (`typeOf` `"document"`), with an `Options` when given; walk, transform and render it with [`doctree`](doctree.md). `parseWith` is a deprecated alias, removed in 0.32.0. |
 | `rst.check(src)` | `list of Diagnostic` | The problems in the document, in source order; empty when it is clean. |
-| `rst.parseChecked(src, opts)` | `Result` | `parseWith` and the problems of that same parse, from one run: `Result{doc, diags}`. |
+| `rst.parseChecked(src, opts)` | `Result` | `parse` and the problems of that same parse, from one run: `Result{doc, diags}`. |
 | `rst.roleLink(role, content)` | `doctree.Node` | The `link` a `:pep:` / `:rfc:` role makes of `content`, for another reader offering those roles; throws `"rst"` with the diagnostic `check` would report for an invalid number or another role. |
-| `rst.toHtml(src)` | `string` | Render to HTML. Safe by default: everything is escaped and link targets go through doctree's URL filter. |
-| `rst.toHtmlWith(src, opts)` | `string` | `toHtml` with an `Options` (`allowRawHtml`, heading levels, strictness). |
+| `rst.toHtml(src, opts?)` | `string` | Render to HTML. Safe by default: everything is escaped and link targets go through doctree's URL filter. An `Options` sets `allowRawHtml`, heading levels, strictness. `toHtmlWith` is a deprecated alias, removed in 0.32.0. |
 | `rst.toXhtml(src)` | `string` | Well-formed XHTML (void elements self-close). |
 | `rst.toAnsi(src)` | `string` | Terminal text with `ansi` styling (self-suppressing). |
 | `rst.title(doc)` | `string` | The promoted document title's text, or `""`. |

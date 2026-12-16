@@ -10,9 +10,9 @@ authoritative.
 | ----------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
 | [`archive`](archive.md)`.pack(format, entries)`      | Bundle a `list of archive.Entry` into `bytes`; `format` `"tar"`/`"zip"`/`"tar.gz"`.                                              |
 | [`archive`](archive.md)`.unpack(format, b)`          | Read a bundle back into a `list of archive.Entry` (256 MiB / 65536-entry caps; over a cap raises `Error{kind:"limit"}`).            |
-| [`archive`](archive.md)`.unpackWith(format, b, opts)`| `unpack` with caller caps (`archive.UnpackOptions{maxTotalBytes, maxEntryBytes, maxEntries, skipSpecial}`; `0` = default, `math.MAX_INT` = unlimited, negative throws). |
+| [`archive`](archive.md)`.unpack(format, b, opts)`| `unpack` with caller caps (`archive.UnpackOptions{maxTotalBytes, maxEntryBytes, maxEntries, skipSpecial}`; `0` = default, `math.MAX_INT` = unlimited, negative throws). |
 | [`asn1`](asn1.md)`.decode(b)` / `.encode(v)`         | Parse BER `bytes` into an opaque `asn1.Value` / serialise one back to DER `bytes`.                                                 |
-| [`asn1`](asn1.md)`.decodeWith(b, o)` | `decode` under lower caps (`asn1.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
+| [`asn1`](asn1.md)`.decode(b, o)` | `decode` under lower caps (`asn1.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
 | [`asn1`](asn1.md)`.typeOf/tagClass/tagNumber/isConstructed(v[, ptr])` | Element type name / class / numeric tag / constructed-ness; pointer tokens are child indices (`"/0/2"`).       |
 | [`asn1`](asn1.md)`.get(v[, ptr])` / `.has(v, ptr)` / `.length(v[, ptr])` | Sub-element as `asn1.Value` / whether a pointer resolves / child count of a constructed node.               |
 | [`asn1`](asn1.md)`.asInt/asBool/asString/asBytes/asOid/isNull(v[, ptr])` | Read a leaf: integer/enum, boolean, string type or octets, raw octets, dotted OID, or whether `NULL`.       |
@@ -36,7 +36,7 @@ authoritative.
 | [`binary`](binary.md)`.split(b, sep)`                | Split `bytes` on a non-empty `sep` -> `list of bytes` (e.g. a MIME body on its boundary, one Go pass).                             |
 | [`binary`](binary.md)`.startsWith(b, prefix)`        | True iff `bytes` `b` begins with `prefix`.                                                                                         |
 | [`cbor`](cbor.md)`.decode(b)` / `.encode(v)` | CBOR (RFC 8949) `bytes` to an opaque `cbor.Value` / a value to its core deterministic encoding (shortest forms, sorted keys). |
-| [`cbor`](cbor.md)`.decodeWith(b, o)` | `decode` under lower caps (`cbor.DecodeOptions{maxDepth, maxNodes}`; `0` = default). Tags 0 / 1 as datetimes, bignums within int64, indefinite lengths; other tags, `undefined`, duplicate keys, integers outside int64 are kind `"cbor"` (`cbor.CborError{kind, message, offset}`). |
+| [`cbor`](cbor.md)`.decode(b, o)` | `decode` under lower caps (`cbor.DecodeOptions{maxDepth, maxNodes}`; `0` = default). Tags 0 / 1 as datetimes, bignums within int64, indefinite lengths; other tags, `undefined`, duplicate keys, integers outside int64 are kind `"cbor"` (`cbor.CborError{kind, message, offset}`). |
 | [`cbor`](cbor.md)`.typeOf/get/has/keys/length/asInt/asFloat/asString/asBool/asDecimal/isNull(v[, ptr])` | The shared document surface of [`json`](json.md), by JSON Pointer; `typeOf` adds `bytes` and `datetime`. |
 | [`cbor`](cbor.md)`.asFloats/asInts/asStrings(v[, ptr])` | Read a whole list in one call. |
 | [`cbor`](cbor.md)`.asBytes(v[, ptr])` / `.asDatetime(v[, ptr])` / `.isDatetime(v[, ptr])` | A binary string as `bytes` / a datetime as `time.Time` / whether the node is one. |
@@ -53,9 +53,9 @@ authoritative.
 | [`channel`](channel.md)`.size(ch)` / `.capacity(ch)` | Buffered value count / buffer capacity.                                                                                             |
 | [`compress`](compress.md)`.discard(stream)`          | Drop a streaming compressor without returning output; releases its state. A no-op on a finalized or discarded stream. |
 | [`compress`](compress.md)`.finalize(stream)`         | Close a streaming compressor; returns all compressed `bytes`.                                                                      |
-| [`compress`](compress.md)`.pack(algo, b)` / `.packWith(algo, b, o)`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`/`"lzw"`; `PackOptions{level}` `"fast"`/`"default"`/`"best"` (also `streamWith`). |
-| [`compress`](compress.md)`.stream(algo)` / `.streamWith(algo, o)` | Start a streaming compressor -> `compress.Stream`; `PackOptions{level}` as for `packWith`.                                  |
-| [`compress`](compress.md)`.unpack(algo, b)` / `.unpackWith(algo, b, o)` | Decompress `bytes`; output past 256 MiB, or `compress.UnpackOptions{maxBytes}` (`0` = default, `math.MAX_INT` = none), raises `Error{kind:"limit"}`. zlib / deflate refuse trailing bytes; gzip reads every member. |
+| [`compress`](compress.md)`.pack(algo, b[, o])`  | Compress `bytes`; `algo` `"gzip"`/`"zlib"`/`"deflate"`/`"lzw"`; `PackOptions{level}` `"fast"`/`"default"`/`"best"` (also `stream`). |
+| [`compress`](compress.md)`.stream(algo[, o])` | Start a streaming compressor -> `compress.Stream`; `PackOptions{level}` as for `pack`.                                  |
+| [`compress`](compress.md)`.unpack(algo, b[, o])` | Decompress `bytes`; output past 256 MiB, or `compress.UnpackOptions{maxBytes}` (`0` = default, `math.MAX_INT` = none), raises `Error{kind:"limit"}`. zlib / deflate refuse trailing bytes; gzip reads every member. |
 | [`compress`](compress.md)`.update(stream, b)`        | Feed one chunk into a streaming compressor.                                                                                        |
 | [`convert`](convert.md)`.fromCodepoint(n)`            | One-rune string for Unicode code point `n` (whole range, 1-4 UTF-8 bytes); errors on out-of-range / surrogate.                      |
 | [`convert`](convert.md)`.toBool(v)`                   | Canonical conversion to `bool` (`0`/`1`, `0.0`/`1.0`, `"true"`/`"false"`).                                                          |
@@ -89,8 +89,8 @@ authoritative.
 | [`decimal`](decimal.md)`.from(x)`                    | A `decimal.Decimal` from a decimal string, an `int`, or a `float` (by its shortest form: `0.1` -> `0.1`). |
 | [`decimal`](decimal.md)`.add(a, b)` / `.sub` / `.mul` | Exact arithmetic; operands may be Decimals, ints or decimal strings. |
 | [`decimal`](decimal.md)`.div(a, b)` | Exact quotient, or an error when it has no finite decimal form (`divRound` takes a scale). |
-| [`decimal`](decimal.md)`.round(d, scale)` / `.roundWith(d, scale, o)` | Exactly `scale` places, `"half-even"` / by `RoundOptions{mode}`: `"half-up"` / `"half-down"` / `"up"` / `"down"` / `"ceiling"` / `"floor"`. |
-| [`decimal`](decimal.md)`.divRound(a, b, scale)` / `.divRoundWith(a, b, scale, o)` | The quotient at exactly `scale` places, `"half-even"` / by `RoundOptions{mode}` (`div(a, b)` is exact or throws). |
+| [`decimal`](decimal.md)`.round(d, scale[, o])` | Exactly `scale` places, `"half-even"` / by `RoundOptions{mode}`: `"half-up"` / `"half-down"` / `"up"` / `"down"` / `"ceiling"` / `"floor"`. |
+| [`decimal`](decimal.md)`.divRound(a, b, scale[, o])` | The quotient at exactly `scale` places, `"half-even"` / by `RoundOptions{mode}` (`div(a, b)` is exact or throws). |
 | [`decimal`](decimal.md)`.compare(a, b)` / `.sign(d)` / `.scale(d)` / `.isInteger(d)` | Ordering (-1 / 0 / 1), sign, digits after the point, no fractional part. |
 | [`decimal`](decimal.md)`.neg` / `.abs` / `.normalize` / `.pow(d, n)` / `.sum(xs)` | Negate, absolute value, drop trailing zeros, exact integer power, sum of a list. |
 | [`decimal`](decimal.md)`.toInt(d)` / `.toFloat(d)` | An exact `int` (errors on a fraction / overflow); the nearest `float`. |
@@ -138,7 +138,7 @@ authoritative.
 | [`fs`](fs.md)`.syncDir(path)`                        | fsync a directory, so a file created, renamed or removed in it survives a crash. |
 | [`fs`](fs.md)`.seek($f, offset)` / `.tell($f)`        | Move a handle to `offset` bytes from the start / current position in bytes. |
 | [`fs`](fs.md)`.walk(path)`                            | Depth-first, sorted, includes `path`. Returns `list of fs.Stat`. Skips symlinks below the root; unreadable subdirectories are not descended.          |
-| [`fs`](fs.md)`.watch(path)` / `.watchWith(path, fs.WatchOptions{intervalMs})` | Watch a file / dir (recursive) for changes -> `fs.Watcher` (`intervalMs` 0 = ~300 ms, else >= 20); pull with `fs.next` / `fs.hasEvent`, stop with `fs.close`. |
+| [`fs`](fs.md)`.watch(path[, fs.WatchOptions{intervalMs}])` | Watch a file / dir (recursive) for changes -> `fs.Watcher` (`intervalMs` 0 = ~300 ms, else >= 20); pull with `fs.next` / `fs.hasEvent`, stop with `fs.close`. |
 | [`fs`](fs.md)`.writeBytes(path, content)` / `.writeBytes($f, b)` | Whole-file overwrite (path form) or write via handle (fs.File form).                                                      |
 | [`fs`](fs.md)`.writeString(path, content)` / `.writeString($f, s)` | Whole-file overwrite (path form) or write via handle (fs.File form).                                                    |
 | [`fs`](fs.md)`.writeNew(path, content)`               | Create `path` with `content`, failing (catchable) if it exists (`O_EXCL`). Atomic test-and-set for a file lock.                     |
@@ -151,14 +151,14 @@ authoritative.
 | [`hash`](hash.md)`.equal(a, b)`                       | Constant-time equality of two `bytes` (for MAC / token / digest checks); `false` on a length or content difference.                |
 | [`hash`](hash.md)`.discard($s)`                       | Drop a `hash.Stream` without computing its digest; releases its state. A no-op on a finalized or discarded stream. |
 | [`heap`](heap.md)`.new(keyFn)`                        | An empty `heap.Heap`, a value like a list; `keyFn(x)` returns an `int` / `float` / `string` / `bool` key. |
-| [`heap`](heap.md)`.newWith(keyFn, opts)`              | `new` with `heap.Options{order}`: `""`/`"min"` smallest first, `"max"` largest first (any key kind). |
+| [`heap`](heap.md)`.new(keyFn, opts)`                   | `new` with `heap.Options{order}`: `""`/`"min"` smallest first, `"max"` largest first (any key kind). |
 | [`heap`](heap.md)`.push(h, x)` / `.pop(h)`            | A new heap with a copy of `x` / without the top element (O(log n)); equal keys leave in push order. |
 | [`heap`](heap.md)`.peek(h)` / `.size(h)`              | A copy of the element with the smallest key (largest with `"max"`) / the number of elements. |
 | [`hash`](hash.md)`.finalize($s)`                      | Final digest as bytes; consumes the handle (later calls error).                                                                     |
 | [`hash`](hash.md)`.stream(algo)`                      | Allocate a `hash.Stream` for `algo`; feed chunks via `hash.update` then close with `hash.finalize`.                                 |
 | [`hash`](hash.md)`.update($s, $bytes)`                | Feed one chunk into a `hash.Stream` (mutates by side effect).                                                                       |
-| [`httpd`](httpd.md)`.listen(addr)` / `.listenWith(addr, opts)` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
-| [`httpd`](httpd.md)`.setMaxBufferBudget(bytes)` | Move the process-wide memory-guard ceiling (default 4 GiB) `listenWith` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
+| [`httpd`](httpd.md)`.listen(addr[, opts])` | Start an HTTP server -> `httpd.Server`; `httpd.Options{maxBodyBytes, maxInFlight, respondTimeoutMs, bodyTimeoutMs, writeTimeoutMs, maxHeaderBytes, dirListing, followSymlinks, etag, certPem, keyPem, minVersion, keyExchange}` (`certPem` + `keyPem`: HTTPS; `minVersion` `"1.2"`/`"1.3"`, `keyExchange` `"default"`/`"hybrid"`/`"classical"`; `etag`: content-hash ETags from `serveFile` / `serveDir`; `0` = default). |
+| [`httpd`](httpd.md)`.setMaxBufferBudget(bytes)` | Move the process-wide memory-guard ceiling (default 4 GiB) `listen` enforces; raise it for a big-RAM host, lower it for a small one (floored at 10 MiB). |
 | [`httpd`](httpd.md)`.setMaxBufferBudgetFromRAM(fraction)` | Opt-in, cgroup-aware: set the budget to `fraction` of the detected machine limit (min of host RAM and cgroup limit) -> the bytes set; errors if undeterminable. |
 | [`httpd`](httpd.md)`.address($srv)` / `.shutdown($srv)`  | Bound address of a server / graceful drain (unblocks parked `accept`).                                                            |
 | [`httpd`](httpd.md)`.maxInFlight($srv)`                 | The server's in-flight request limit (bound a serve loop's workers to it).                                                         |
@@ -175,9 +175,9 @@ authoritative.
 | [`i2c`](i2c.md)`.readReg($bus, reg, n)` / `.writeReg($bus, reg, data)` | Register read (set pointer, read back) / register write. |
 | [`i2c`](i2c.md)`.writeRead($bus, data, n)`           | Write `data`, then read exactly `n` bytes in one combined transfer (repeated START, no STOP). |
 | [`i2c`](i2c.md)`.close($bus)`                        | Close the bus. |
-| [`images`](images.md)`.decode(data)` / `.decodeWith(data, o)` | Decode PNG / JPEG / GIF `bytes` -> `images.Image`; over 64 Mpx (8 Mpx on `jennifer-tiny`), or `images.DecodeOptions{maxPixels}`, raises `Error{kind:"limit"}` from the header alone. |
+| [`images`](images.md)`.decode(data[, o])` | Decode PNG / JPEG / GIF `bytes` -> `images.Image`; over 64 Mpx (8 Mpx on `jennifer-tiny`), or `images.DecodeOptions{maxPixels}`, raises `Error{kind:"limit"}` from the header alone. |
 | [`images`](images.md)`.info(data)`                    | Format and size from the header without decoding -> `images.Info{format, width, height}`. |
-| [`images`](images.md)`.encode(format, img)` / `.encodeWith(format, img, o)` | Encode to `"png"` / `"jpeg"` (`EncodeOptions{quality}` 1..100, default 90) / `"gif"` -> `bytes`. |
+| [`images`](images.md)`.encode(format, img[, o])` | Encode to `"png"` / `"jpeg"` (`EncodeOptions{quality}` 1..100, default 90) / `"gif"` -> `bytes`. |
 | [`images`](images.md)`.create(w, h[, color])`         | A new image filled with `color` (default transparent). |
 | [`images`](images.md)`.fromPixels(w, h, data)` / `.pixels(img)` | Build from / export raw RGBA `bytes`, 4 per pixel, row by row. |
 | [`images`](images.md)`.width(img)` / `.height(img)`   | The size in pixels. |
@@ -185,8 +185,8 @@ authoritative.
 | [`images`](images.md)`.colorPixels(img)` / `.alphaPixels(img)`| Export the RGB bytes (3 per pixel, alpha left out) / the alpha byte of each pixel, row by row.|
 | [`images`](images.md)`.rgb(r, g, b)` / `.hex(s)` / `images.Color{r, g, b, a}` | Build an `images.Color`; `hex` takes `"#rgb"` / `"#rrggbb"` / `"#rrggbbaa"`; a literal's omitted `a` is 0. |
 | [`images`](images.md)`.crop(img, x, y, w, h)`         | A rectangle inside the image. |
-| [`images`](images.md)`.resize(img, w, h)` / `.resizeWith(img, w, h, o)` | Scale; `0` for one side keeps the aspect; `ResizeOptions{filter}` `"catmullrom"` (default) / `"bilinear"` / `"nearest"`. |
-| [`images`](images.md)`.fit(img, maxW, maxH)` / `.fitWith(img, maxW, maxH, o)` | Shrink to fit the box, keeping the aspect; never enlarges. |
+| [`images`](images.md)`.resize(img, w, h[, o])` | Scale; `0` for one side keeps the aspect; `ResizeOptions{filter}` `"catmullrom"` (default) / `"bilinear"` / `"nearest"`. |
+| [`images`](images.md)`.fit(img, maxW, maxH[, o])` | Shrink to fit the box, keeping the aspect; never enlarges. |
 | [`images`](images.md)`.rotate(img, degrees)` / `.flip(img, direction)` | Turn by a multiple of 90 clockwise / mirror `"horizontal"` or `"vertical"`. |
 | [`images`](images.md)`.grayscale(img)` / `.threshold(img, level)` / `.dither(img)` | Luminance / black-and-white at a level / black-and-white by Floyd-Steinberg. |
 | [`images`](images.md)`.fill(img, x, y, w, h, color)` / `.draw(dst, src, x, y)` | Paint a rectangle / composite one image onto another, alpha-blended and clipped. |
@@ -204,10 +204,10 @@ authoritative.
 | [`io`](io.md)`.sprintf(format, args...)`              | Like `printf`, but returns the string. Same verbs and `\|key=value` modifiers.                                                      |
 | `len(v)` *(language built-in)*                        | Structural length: rune count (string), element count (list), entry count (map), byte count (bytes).                                |
 | [`json`](json.md)`.decode(s)`                         | Parse JSON text into an opaque `json.Value` handle (walk it with the accessors below).                                             |
-| [`json`](json.md)`.decodeWith(s, opts)`               | `decode` under lower caps: `json.DecodeOptions{maxDepth, maxNodes}` (`0` keeps a default).                                         |
+| [`json`](json.md)`.decode(s, opts)`                   | `decode` under lower caps: `json.DecodeOptions{maxDepth, maxNodes}` (`0` keeps a default).                                         |
 | [`json`](json.md)`.encode(v)`                         | Compact JSON string for an encodable value (struct/map -> object, `bytes` -> base64, `json.Value` round-trips; task / non-string keys error). |
 | [`json`](json.md)`.encodePretty(v)`                   | Like `encode`, 2-space indented.                                                                                                    |
-| [`json`](json.md)`.encodeWith(v, opts)`               | `encode` with a `json.EncodeOptions{indent, sortKeys, rawHtml, canonical}`; `canonical` is RFC 8785 (for signing / hashing).          |
+| [`json`](json.md)`.encode(v, opts)`                   | `encode` with a `json.EncodeOptions{indent, sortKeys, rawHtml, canonical}`; `canonical` is RFC 8785 (for signing / hashing).          |
 | [`json`](json.md)`.mergePatch(target, patch)`         | RFC 7386 merge patch: patch objects merge, a `null` member removes, anything else replaces. Returns a new `json.Value`.             |
 | [`json`](json.md)`.typeOf(v[, ptr])`                  | JSON type at an optional JSON Pointer: `null` `bool` `int` `float` `string` `list` `map`, or `missing`.                               |
 | [`json`](json.md)`.get(v[, ptr])`                     | Sub-node at a JSON Pointer, as a `json.Value` (walk stays opaque; no pointer = the node itself).                                    |
@@ -280,9 +280,9 @@ authoritative.
 | [`meta`](meta.md)`.callMain(name, args...)` / `.definedMain(name)` | Like `call` / `defined` but against the **entry program's** functions (a module reaching its host's handlers).             |
 | [`ml`](ml.md)`.linearRegression(X, y)` / `.ridge(X, y, alpha)` | Fit OLS / L2-ridge regression -> ml.Model (regressor). |
 | [`ml`](ml.md)`.kNN(X, y, k)` / `.naiveBayes(X, y)` | Fit a k-NN / Gaussian naive-Bayes classifier -> ml.Model. |
-| [`ml`](ml.md)`.logisticRegression(X, y)` / `.logisticRegressionWith(X, y, ml.LogisticOptions{learningRate, epochs})` | Fit a binary (0/1) logistic classifier (gradient descent) -> ml.Model. |
-| [`ml`](ml.md)`.decisionTree(X, y)` / `.randomForest(X, y)`, `...With(X, y, ml.TreeOptions{maxDepth} / ml.ForestOptions{nTrees, maxDepth})` | Fit a CART tree / bagged forest classifier -> ml.Model. |
-| [`ml`](ml.md)`.kMeans(X, k)` / `.kMeansWith(X, k, ml.KMeansOptions{maxIter})` | Fit k-means clustering (k-means++ seed) -> ml.Model. Uses `math.randSeed`. |
+| [`ml`](ml.md)`.logisticRegression(X, y[, ml.LogisticOptions{learningRate, epochs}])` | Fit a binary (0/1) logistic classifier (gradient descent) -> ml.Model. |
+| [`ml`](ml.md)`.decisionTree(X, y[, ml.TreeOptions{maxDepth}])` / `.randomForest(X, y[, ml.ForestOptions{nTrees, maxDepth}])` | Fit a CART tree / bagged forest classifier -> ml.Model. |
+| [`ml`](ml.md)`.kMeans(X, k[, ml.KMeansOptions{maxIter}])` | Fit k-means clustering (k-means++ seed) -> ml.Model. Uses `math.randSeed`. |
 | [`ml`](ml.md)`.pca(X, nComponents)` | Fit PCA (covariance eigendecomposition) -> ml.Model (transform). |
 | [`ml`](ml.md)`.standardScaler(X)` / `.minMaxScaler(X)` | Fit a z-score / [0,1] feature scaler -> ml.Model (transform). |
 | [`ml`](ml.md)`.predict(model, X)` | Predicted labels (int, classifier/cluster) or values (float, regressor) per row. |
@@ -295,15 +295,15 @@ authoritative.
 | [`ml`](ml.md)`.rocAuc(yTrue, scores)` | Binary ROC-AUC from 0/1 labels and predicted scores (tie-aware). |
 | [`ml`](ml.md)`.rmse/mae/r2(yTrue, yPred)` | Regression error metrics (r2 = coefficient of determination). |
 | [`ml`](ml.md)`.lasso(X, y, alpha)` | Fit L1-regularized regression (coordinate descent; sparse coefficients) -> ml.Model. |
-| [`ml`](ml.md)`.kNNRegressor(X, y, k)` / `.decisionTreeRegressor(X, y)` / `.decisionTreeRegressorWith(X, y, ml.TreeOptions{maxDepth})` | Regression variants of k-NN / CART (predict a continuous value). |
-| [`ml`](ml.md)`.randomForestRegressor(X, y)` / `.randomForestRegressorWith(X, y, ml.ForestOptions{nTrees, maxDepth})` | Bagged regression trees -> ml.Model (regressor). |
+| [`ml`](ml.md)`.kNNRegressor(X, y, k)` / `.decisionTreeRegressor(X, y[, ml.TreeOptions{maxDepth}])` | Regression variants of k-NN / CART (predict a continuous value). |
+| [`ml`](ml.md)`.randomForestRegressor(X, y[, ml.ForestOptions{nTrees, maxDepth}])` | Bagged regression trees -> ml.Model (regressor). |
 | [`ml`](ml.md)`.coefficients(model)` / `.intercept(model)` | Read a linear/logistic model's learned weights / bias. |
 | [`ml`](ml.md)`.centroids(model)` / `.components(model)` / `.explainedVariance(model)` | k-means centres / PCA axes / PCA per-component variance ratios. |
 | [`ml`](ml.md)`.featureImportances(model)` | Gini feature importances of a tree / forest (sum to 1). |
 | [`ml`](ml.md)`.polynomialFeatures(X, degree)` | Expand X to all monomials up to `degree` (+ bias); stateless. Degree in [1,8]. |
 | [`ml`](ml.md)`.mse(yTrue, yPred)` / `.logLoss(yTrue, probas)` | Mean-squared error / binary cross-entropy. |
 | [`msgpack`](msgpack.md)`.decode(b)` / `.encode(v)` | MessagePack `bytes` to an opaque `msgpack.Value` / a value in its smallest formats, map order kept. |
-| [`msgpack`](msgpack.md)`.decodeWith(b, o)` | `decode` under lower caps (`msgpack.DecodeOptions{maxDepth, maxNodes}`; `0` = default). The timestamp extension as datetime; other extension types, a uint 64 above int64, duplicate keys are kind `"msgpack"` (`msgpack.MsgpackError{kind, message, offset}`). |
+| [`msgpack`](msgpack.md)`.decode(b, o)` | `decode` under lower caps (`msgpack.DecodeOptions{maxDepth, maxNodes}`; `0` = default). The timestamp extension as datetime; other extension types, a uint 64 above int64, duplicate keys are kind `"msgpack"` (`msgpack.MsgpackError{kind, message, offset}`). |
 | [`msgpack`](msgpack.md)`.typeOf/get/has/keys/length/asInt/asFloat/asString/asBool/asDecimal/isNull(v[, ptr])` | The shared document surface of [`json`](json.md), by JSON Pointer; `typeOf` adds `bytes` and `datetime`. |
 | [`msgpack`](msgpack.md)`.asFloats/asInts/asStrings(v[, ptr])` | Read a whole list in one call. |
 | [`msgpack`](msgpack.md)`.asBytes(v[, ptr])` / `.asDatetime(v[, ptr])` / `.isDatetime(v[, ptr])` | A binary string as `bytes` / a datetime as `time.Time` / whether the node is one. |
@@ -315,7 +315,7 @@ authoritative.
 | [`net`](net.md)`.address($h)`                         | Polymorphic. Conn -> peer address; Listener / UDPSocket -> local bound address.                                                     |
 | [`net`](net.md)`.close($h)`                           | Polymorphic. Closes a `net.Conn`, `net.Listener`, or `net.UDPSocket`.                                                               |
 | [`net`](net.md)`.connect(address)` | TCP client: dial `"host:port"` (or a `"unix:path"` socket) and return a `net.Conn`, within the default 30 s. |
-| [`net`](net.md)`.connectWith(address, net.ConnectOptions)` | Connect with options: `timeoutMs` (0 = 30 s, `math.MAX_INT` = none), `tls`, `tlsOptions`. |
+| [`net`](net.md)`.connect(address, net.ConnectOptions)` | Connect with options: `timeoutMs` (0 = 30 s, `math.MAX_INT` = none), `tls`, `tlsOptions`. |
 | [`net`](net.md)`.connectTLS(address[, net.TLSOptions])` | TLS client: dial `"host:port"` + handshake within the default 30 s, verifying the cert against the host. `net.TLSOptions` for caCert / skipVerify / minVersion / keyExchange. |
 | [`net`](net.md)`.startTLS($conn[, net.TLSOptions])` | Upgrade an open plaintext `net.Conn` to TLS in place (STARTTLS) within the default 30 s; host reused from connect; same handle. |
 | [`net`](net.md)`.startTLSWith($conn, net.ConnectOptions)` | `startTLS` with the options' `timeoutMs` and `tlsOptions`. |
@@ -327,15 +327,15 @@ authoritative.
 | [`net`](net.md)`.listen(address)`                     | Bind TCP `"host:port"` (use `":0"` for ephemeral) or a `"unix:path"` socket (`0660`). Returns a `net.Listener`.                     |
 | [`net`](net.md)`.listenUDP(address)`                  | Bind a UDP socket, or a `"unixgram:path"` one (`"unixgram:"`: unbound). Returns a `net.UDPSocket`; usable as both client and server. |
 | [`net`](net.md)`.lookup(host)` | DNS: resolve `host` to a `list of string` IPs, within the default 30 s. |
-| [`net`](net.md)`.lookupWith(host, net.LookupOptions)` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list). |
+| [`net`](net.md)`.lookup(host, net.LookupOptions)` | `lookup` within the options' `timeoutMs`; with `dnsServers`, ask those DNS servers only (no hosts file, no search list). |
 | [`net`](net.md)`.peerCred($conn)` | `net.Cred{pid, uid, gid}` of a `unix:` connection's peer (`SO_PEERCRED`); Linux only. |
-| [`net`](net.md)`.readAll($conn)` / `.readAllWith($conn, o)` | Read to EOF, returning the whole stream as one `bytes` in a single Go loop (whole-body / object download). Capped at 256 MiB by default; `ReadOptions{maxBytes}` sets the cap, `math.MAX_INT` removes it; past the cap, kind `"limit"`. |
+| [`net`](net.md)`.readAll($conn[, o])` | Read to EOF, returning the whole stream as one `bytes` in a single Go loop (whole-body / object download). Capped at 256 MiB by default; `ReadOptions{maxBytes}` sets the cap, `math.MAX_INT` removes it; past the cap, kind `"limit"`. |
 | [`net`](net.md)`.readBytes($conn, n)`                 | Read up to `n` bytes; blocks for at least one byte. Empty `bytes` once the peer closed (sticky EOF).                                |
 | [`net`](net.md)`.readN($conn, n)` | Read **exactly** `n` bytes for a length-prefixed frame; a close before `n` bytes is a catchable error, not a truncated return. |
 | [`net`](net.md)`.readWithFds($conn, n)` | Read up to `n` bytes of a `unix:` connection with the descriptors that came with them: `net.FdRead{data, fds}`. |
 | [`net`](net.md)`.recvFrom($sock, n)`                  | Block for one UDP datagram, up to `n` bytes. Returns `net.Datagram{data, peer, truncated}` (`truncated`: it was longer than `n`). |
 | [`net`](net.md)`.reverseLookup(ip)`                   | Reverse DNS: IP address to a `list of string` of hostnames.                                                                         |
-| [`net`](net.md)`.reverseLookupWith(ip, net.LookupOptions)` | `reverseLookup` within the options' `timeoutMs`. |
+| [`net`](net.md)`.reverseLookup(ip, net.LookupOptions)` | `reverseLookup` within the options' `timeoutMs`. |
 | [`net`](net.md)`.sendTo($sock, peer, bytes)`          | Send one UDP datagram to `peer` (`"host:port"`).                                                                                    |
 | [`net`](net.md)`.setBroadcast($sock, on)`             | Enable/disable `SO_BROADCAST` so a `sendTo` may target a broadcast address. Off by default; Linux/Unix only.                         |
 | [`net`](net.md)`.bindToDevice($sock, iface)`          | Pin a UDP socket's egress/ingress to one interface via `SO_BINDTODEVICE` (`""` clears). The multi-homed-host fix a wildcard bind can't give. Linux-only; unprivileged on 5.7+ for an unbound socket, else `CAP_NET_RAW`. |
@@ -348,7 +348,7 @@ authoritative.
 | [`plugin`](plugin.md)`.function(m, name)` | An exported function as a `func` value that runs in its module; call it at once with `plugin.function($m, name)(args)`. |
 | [`plugin`](plugin.md)`.constant(m, name)` / `.has(m, name)` / `.exports(m)` | Read an exported constant / whether `name` is exported / every exported name, sorted. |
 | [`protobuf`](protobuf.md)`.decode(b)` / `.encode(fields)` | One message level to a `list of protobuf.Field{number, wire, value, data}` in wire order / back to `bytes`. |
-| [`protobuf`](protobuf.md)`.decodeWith(b, o)` | `decode` under a lower field budget (`protobuf.DecodeOptions{maxFields}`; `0` = default). |
+| [`protobuf`](protobuf.md)`.decode(b, o)` | `decode` under a lower field budget (`protobuf.DecodeOptions{maxFields}`; `0` = default). |
 | [`protobuf`](protobuf.md)`.find(fields, n)` / `.first(fields, n)` | Every occurrence of field `n` / the first one (`"runtime"` error if none). |
 | [`protobuf`](protobuf.md)`.asSint/asUint64/asBool/asFloat/asDouble/asString(f)` | Typed reading of a `Field`: zigzag or sfixed, unsigned (refuses >= 2^63), 0/1, float32, float64, UTF-8. |
 | [`protobuf`](protobuf.md)`.asPacked(kind, f)` | A packed repeated scalar (`"int32"`, `"sint64"`, `"double"`, `"bool"`, ...) as a list; the unpacked form reads as one element. |
@@ -367,9 +367,9 @@ authoritative.
 | [`serial`](serial.md)`.read($port, n)` / `.write($port, data)` | Read up to `n` bytes (blocks for >=1; a parity error: kind `"serial"`) / write all bytes (-> null). |
 | [`serial`](serial.md)`.flush($port)` / `.close($port)` | Discard buffered I/O / close the port. |
 | [`serial`](serial.md)`.setReadDeadline($port, ms)` / `.setWriteDeadline($port, ms)` | Arm (or with 0 clear) a read / write deadline; past it the call throws kind `"timeout"`. |
-| [`spi`](spi.md)`.open(path)` / `.openWith(path, spi.Options{mode, speedHz, bitsPerWord})` | Open an SPI device -> `spi.Device` (defaults mode 0, 500 kHz, 8 bits). Linux only. |
+| [`spi`](spi.md)`.open(path[, spi.Options{mode, speedHz, bitsPerWord}])` | Open an SPI device -> `spi.Device` (defaults mode 0, 500 kHz, 8 bits). Linux only. |
 | [`spi`](spi.md)`.transfer($dev, data)` / `.close($dev)` | Full-duplex exchange (out and in together) / close the device. |
-| [`sql`](sql.md)`.open(driver, dsn)` / `.openWith(driver, dsn, sql.Options{allowInsecure, queryTimeoutMs})` / `.close($c)` | Open a MySQL / Postgres connection -> sql.Connection / close it. Verified TLS to another host; a weaker DSN mode needs `allowInsecure`. Default binary only. |
+| [`sql`](sql.md)`.open(driver, dsn[, sql.Options{allowInsecure, queryTimeoutMs}])` / `.close($c)` | Open a MySQL / Postgres connection -> sql.Connection / close it. Verified TLS to another host; a weaker DSN mode needs `allowInsecure`. Default binary only. |
 | [`sql`](sql.md)`.query(target, sql, params...)` / `.exec(target, sql, params...)` | Query -> sql.Rows / statement -> sql.Result{affected, lastId}. target = Connection or Tx; params bind through placeholders. |
 | [`sql`](sql.md)`.next($rows)` / `.columns($rows)` / `.closeRows($rows)` | Advance the cursor (false at end) / column names / close early. |
 | [`sql`](sql.md)`.asInt` / `.asFloat` / `.asString` / `.asBool` / `.asBytes($rows, col)` / `.isNull($rows, col)` | Read the current row's column (name or index), typed; a NULL column is an error (check isNull). |
@@ -441,7 +441,7 @@ authoritative.
 | [`os`](os.md)`.release(p)`                            | Drop a finished process handle from the registry (frees captured output); errors if `$p` still runs.                                |
 | [`os`](os.md)`.run(argv)`                             | Blocking: run `argv` to completion, return `os.Result{exitCode, stdout, stderr}`.                                                   |
 | [`os`](os.md)`.runBytes(argv)`                        | Like `run`, returns `os.BytesResult{exitCode, stdout, stderr as bytes, truncated}` for binary output.                               |
-| [`os`](os.md)`.spawn(argv)` / `.spawnWith(argv, os.SpawnOptions{stdout, stderr})` | Non-blocking: start `argv`, return an `os.Process`; each stream `""` (capture), `"inherit"`, `"discard"` or a path. |
+| [`os`](os.md)`.spawn(argv[, os.SpawnOptions{stdout, stderr}])` | Non-blocking: start `argv`, return an `os.Process`; each stream `""` (capture), `"inherit"`, `"discard"` or a path. |
 | [`os`](os.md)`.wait(p)`                               | Block until spawned process `$p` exits; return `os.Result`. Idempotent.                                                             |
 | [`os`](os.md)`.waitTimeout(p, ms)` / `.waitBytesTimeout(p, ms)` | `wait` / `waitBytes` waiting at most `ms`; else `"timeout"`, the child keeps running; `0` polls. |
 | [`os`](os.md)`.waitBytes(p)`                          | Like `wait`, returns `os.BytesResult`. Either form may read the same handle.                                                        |
@@ -571,7 +571,7 @@ authoritative.
 | [`time`](time.md)`.year($t)`                          | Calendar year (int).                                                                                                                |
 | [`time`](time.md)`.zone(offset, name)`                | Build a `time.Zone` from an integer offset (seconds east of UTC) and a display name.                                                |
 | [`toml`](toml.md)`.decode(s)`                         | Parse TOML text into an opaque `toml.Value` handle (walk it with the accessors below).                                             |
-| [`toml`](toml.md)`.decodeWith(s, o)` | `decode` under lower caps (`toml.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
+| [`toml`](toml.md)`.decode(s, o)` | `decode` under lower caps (`toml.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
 | [`toml`](toml.md)`.encode(v)` / `.encodePretty(v)`    | TOML string for a `toml.Value` (or native map / list / scalar); `encodePretty` blank-lines sections. Null value / non-table root errors. |
 | [`toml`](toml.md)`.typeOf(v[, ptr])`                  | Node type at an optional JSON Pointer: `null` `bool` `int` `float` `string` `list` `map` `datetime`, or `missing`.                    |
 | [`toml`](toml.md)`.get(v[, ptr])`                     | Sub-node at a JSON Pointer, as a `toml.Value` (walk stays opaque; no pointer = the node itself).                                    |
@@ -589,7 +589,7 @@ authoritative.
 | [`uuid`](uuid.md)`.isValid(s)`                        | Whether `s` is a well-formed UUID string.                                                                                           |
 | [`uuid`](uuid.md)`.parse(s)`                          | The 16 `bytes` of a UUID string; errors on malformed input.                                                                         |
 | [`uuid`](uuid.md)`.version(s)`                        | Version digit (4, 7, ...; 0 for NIL); errors on malformed input.                                                                     |
-| [`xml`](xml.md)`.decode(s)` / `.decodeWith(s, o)` | Parse XML into an opaque `xml.Value` (root element); errors with line / column on malformed or not namespace-well-formed input. `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` lowers the caps; `namespaces` (prefix -> URI) seeds bindings for a fragment. |
+| [`xml`](xml.md)`.decode(s[, o])` | Parse XML into an opaque `xml.Value` (root element); errors with line / column on malformed or not namespace-well-formed input. `xml.DecodeOptions{maxDepth, maxNodes, namespaces}` lowers the caps; `namespaces` (prefix -> URI) seeds bindings for a fragment. |
 | [`xml`](xml.md)`.encode(v)` / `.encodePretty(v)`      | Serialize an `xml.Value` (compact / 2-space indented).                                                                              |
 | [`xml`](xml.md)`.typeOf(node)`                        | `"element"` or `"text"`.                                                                                                            |
 | [`xml`](xml.md)`.tag(node)`                           | The element's tag name as written (with prefix).                                                                                    |
@@ -608,11 +608,11 @@ authoritative.
 | [`xml`](xml.md)`.setAttrNS(node, uri, qname, value)`  | The element with the namespaced attribute added/updated (fresh handle).                                                            |
 | [`xml`](xml.md)`.setText(node, s)`                    | The element with its children replaced by one text node (fresh handle).                                                            |
 | [`xml`](xml.md)`.append(parent, child)`               | The parent element with `child` appended (fresh handle).                                                                            |
-| [`xml`](xml.md)`.reader(src)` / `.readerWith(src, o)` / `.close(r)` | Open a streaming `xml.Reader` over a string or bytes document (`o`: `xml.DecodeOptions`, lower caps, root namespaces) / release it early (optional; the garbage collector frees it). |
+| [`xml`](xml.md)`.reader(src[, o])` / `.close(r)` | Open a streaming `xml.Reader` over a string or bytes document (`o`: `xml.DecodeOptions`, lower caps, root namespaces) / release it early (optional; the garbage collector frees it). |
 | [`xml`](xml.md)`.next(r)`                             | The next `xml.Event{kind, tag, text, depth, node}`: `"start"` / `"text"` / `"end"`, then `"eof"`.                                  |
 | [`xml`](xml.md)`.nextElement(r, step[, ns])`          | The next element matching one path step (`name`/`*:local`/`*`), read whole: kind `"element"`, `node` its sub-tree; or `"eof"`.     |
 | [`yaml`](yaml.md)`.decode(s)` / `.decodeAll(s)`       | Parse one YAML document (multi-doc errors) / every document of a `---` stream (`list of yaml.Value`), into opaque handles.          |
-| [`yaml`](yaml.md)`.decodeWith(s, o)` | `decode` under lower caps (`yaml.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
+| [`yaml`](yaml.md)`.decode(s, o)` | `decode` under lower caps (`yaml.DecodeOptions{maxDepth, maxNodes}`; `0` = default). |
 | [`yaml`](yaml.md)`.encode(v)` / `.encodePretty(v)`    | YAML string for a `yaml.Value` (or native map / list / scalar): flow (compact) vs block (readable) style.                           |
 | [`yaml`](yaml.md)`.typeOf(v[, ptr])`                  | Node type at an optional JSON Pointer: `null` `bool` `int` `float` `string` `bytes` `list` `map` `datetime`, or `missing`.             |
 | [`yaml`](yaml.md)`.get(v[, ptr])`                     | Sub-node at a JSON Pointer, as a `yaml.Value` (walk stays opaque; no pointer = the node itself).                                    |

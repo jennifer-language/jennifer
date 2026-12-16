@@ -31,8 +31,9 @@ AST), closures designed on that function reference, single-file
 executables on a runtime-only build (`jennifer-rt`), optionally compressed
 with UPX, the document speed-ups M31.10 measured (M32.8 to M32.10), struct
 field defaults with one name per operation (M32.12, M32.13), JENNIFER.md's
-API part generated (M32.14), L203 in included files (M32.15) and `web`
-routing without repeated work (M32.16). M32.2 moved to 0.29.0 as M30.48;
+API part generated (M32.14), L203 in included files (M32.15), `web`
+routing without repeated work (M32.16) and the handler-taking modules moved
+to func literals (M32.17 to M32.19). M32.2 moved to 0.29.0 as M30.48;
 M32.5, the HTTP serve loop in Go, was measured and retired.
 
 #### M32.1 - allocation-free map keys
@@ -59,7 +60,7 @@ unchanged within noise, as building the key string dominates.
 
 #### M32.3 - types and function values without the AST
 
-**Planned.** Moved from M30.24's notes; groundwork for any second engine
+**Done.** Moved from M30.24's notes; groundwork for any second engine
 (DRAFT#17, the bytecode VM), done while the internals may still change.
 
 - **Types out of the parser:** `Value.ElemTyp` / `KeyTyp` / `ValTyp` are
@@ -73,9 +74,20 @@ unchanged within noise, as building the key string dominates.
 No behaviour change: the suite, the module overlays and the example and
 TinyGo goldens are the oracle, as for M30.24.
 
+| Done | |
+|---|---|
+| `internal/types` | `Type`, `TypeKind`, `FuncSig`, the constructors, and `Field` (a library struct's field, which replaced `parser.StructField` in the libraries); the parser keeps the old names as aliases for its own code |
+| Callers | 127 files moved from `parser.X` to `types.X`; no library imports the parser outside its tests |
+| `runtime.Func` | the function a func value holds: name, parameter and result types, `ReturnsOwned`; `*parser.MethodDef` implements it, `MethodParams` returns types, `LiteralIdentity` takes the literal's memo slot |
+| Result | `internal/runtime` imports no project package but `internal/types`, its tests included |
+
 #### M32.4 - anonymous functions with value capture (was DRAFT#28)
 
-**Planned.** A `func` literal in expression position,
+**Done.** Captured bindings are read-only in the literal's body: assigning
+one is a load error, so every call starts from the same snapshot and the
+copies are bound without a copy per call. The follow-on work in the
+modules that take handlers is M32.17 (`webapi`), M32.18 (`web`) and M32.19
+(`args.dispatch`). A `func` literal in expression position,
 `func(n as int) { return $n * $factor; }`, evaluates to a `func` value whose
 captured bindings are a deep-copy snapshot taken when the literal is
 evaluated: what `spawn` already does to its enclosing scope. No live
@@ -88,10 +100,11 @@ current guarantees; reference capture stays rejected.
   body is a resolver and borrow-analysis boundary like a `spawn` body, and a
   captured closure stays out of the frame pool. Across a module boundary it
   carries its defining interpreter, as `FnHome` does.
-- **Before 1.0 because of the APIs:** without closures, `web` handlers,
-  `args.dispatch` and `webapi`'s guards route through function names. Moving
-  them to closures after 1.0 would break those APIs; with closures in 0.31.0
-  the migration can happen before the freeze (a follow-on entry per module).
+- **Before 1.0 because of the APIs:** without closures, a handler for `web`,
+  `args.dispatch` or `webapi` is a top-level function, and any state it needs
+  goes through a top-level variable; `webapi.install` takes an entry-program
+  shim for that reason. Changing those APIs after 1.0 would break them; with
+  closures in 0.31.0 it happens before the freeze (M32.17 to M32.19).
 
 - **Form:** `func(params) [as T] { body }`, a named declaration without the
   name. Parameter types are required; the return type is optional and
@@ -336,7 +349,10 @@ causes.
 
 #### M32.12 - struct field defaults (was DRAFT#34)
 
-**Planned.** A struct literal names every field, except a literal of a
+**Done**, except the adoption by library and bundled-module structs, which
+comes with M32.13: a Go library declares a default in `types.Field.Default`
+(Jennifer source), and `csv.Dialect` is the first module struct to take one.
+A struct literal names every field, except a literal of a
 library or bundled-module struct, which may leave any out (zero value). Two
 places pay for the rule: an options struct, whose caller cannot write only
 the options it changes, and a deck, where every field added to an exported
@@ -391,8 +407,8 @@ default, and the zero-means-default convention gets a way out:
   `init ""`) as redundant.
 - **Docs:** the `@field` tag stays plain; the doc generator, hover and
   `symbols.json` (a `default` member per field) show the declared default.
-  `design-decisions.md`'s "A library struct literal may leave fields out" is
-  rewritten with this change.
+  `design-decisions.md`'s section is now "Struct field defaults and the
+  literal rule".
 
 - **Tests:** a literal leaving out a defaulted field, refused leaving out
   one without; `def x as T;` and the omitted argument equal to the literal;
@@ -404,7 +420,19 @@ default, and the zero-means-default convention gets a way out:
 
 #### M32.13 - one name per operation: an optional trailing options struct (was DRAFT#36)
 
-**Planned.** The convention (stance 8) gives every tunable operation two
+**Done.** 37 builtins and 38 module functions merged, the csv `*Dialect`
+and oauth `*Tls` families included; each `xWith` is an alias with an L301
+rule, removed in 0.32.0. Left apart: `serial.openWith` (its options replace
+`baud`, not extend `open`) and `net.startTLSWith` (`startTLS` already has an
+optional `net.TLSOptions` slot, and a slot takes one struct type). The
+0.30.0 call-shape rules that share an argument count with the new form
+(`images.resize(img, w, h, filter)`) match only when the last argument is
+certainly not the options struct. `csv.Dialect` and `doctree.PdfOptions`
+gained field defaults so `Opts{}` means the default. One difference stays:
+`httpd.listen(addr)` skips the buffer-budget check that an explicit
+`httpd.Options` argument runs, as `listen` and `listenWith` did.
+
+The convention (stance 8) gives every tunable operation two
 names, `x(a)` and `xWith(a, Options)`, `x` being `xWith` with zero options:
 about 40 pairs in the built-in libraries and 45 in the bundled modules. That
 is two spellings of one call, which stance 1 rules out. Dropping `x` and
@@ -553,20 +581,100 @@ release.
 
 #### M32.16 - `web` routing without the repeated work
 
-**Planned.** M32.5's measurement found routing, not the accept loop, the
+**Done.** M32.5's measurement found routing, not the accept loop, the
 largest share of a `web` request: 58% of a hello world's statement time, 22%
 of `apps/registry`'s `/deck` lookups (`jennifer profile`).
 
 | Cost | Change |
 |---|---|
-| The root route `/` has no segments, and `matchPattern` takes empty `segs` for "not split yet", so it splits the pattern again on every request | a route records that it was split; the root route is split once, at registration, like every other |
-| `matchRoute` collapses `//` runs with `regex.replace`, counts the segments with `strings.count`, then splits | one pass over the path that drops empty segments and stops past `MAX_PATH_SEGMENTS` |
-| `splitPath` filters the empty pieces of `strings.split` with an `if` per segment | the same pass |
+| The root route `/` has no segments, and `matchPattern` takes empty `segs` for "not split yet", so it splits the pattern again on every request | a pattern of one character (`/`) is not split again; a hand-built `Route` with empty `segs` and a longer pattern still is |
+| `matchRoute` collapses `//` runs with `regex.replace` on every request | only when the path holds `//`; a request from `handleOne` never does (it answers 400) |
+| `splitPath` filters the empty pieces of `strings.split` with an `if` per segment | `pathSegments`: after the collapse only the first and the last piece can be empty, so they are dropped and the rest kept as split |
 
 - Nothing visible changes: the same matches, parameters, 404 / 405 and 400
   answers; `web_test.j` and `webapi_test.j` are the oracle.
 - **Measure:** the hello world and the registry's `/deck` with `ab`
   (requests per second, p50 / p99) and `jennifer profile`, before and after.
+
+Measured with `jennifer profile` under the same `ab` load: routing's own
+statement time in the hello world went from 2.98 s to 1.67 s per 20,000
+requests (`splitPath` 1.16 s to none), the hello world's total from 6.23 s to
+4.74 s (-24%), and the registry's `/deck` total from 18.4 s to 15.0 s (-18%).
+Requests per second on the 8-core VM moved within their run-to-run noise.
+
+#### M32.17 - `webapi.install` without the guard shim
+
+**Planned.** `install(a, app, guard)` takes an entry-program shim,
+`func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }`,
+whose only job is to bind the built `Api`. With M32.4 `install` builds that
+guard itself, a func literal capturing `a`, and the shim goes.
+
+| Now | After |
+|---|---|
+| `$app = webapi.install($api, $app, apiGuard);` plus the shim | `$app = webapi.install($api, $app);` |
+| the guard reads `$api` live, so the `Api` is whatever the top-level variable holds at the request | the guard holds the `Api` as built when `install` ran |
+| the module header says "no closures yet" | the header and docs show the two-argument call |
+
+- **Open: the name.** `install` cannot change its arity in place and be
+  deprecated for one release (M32.13's reasoning). Either a new name with
+  `install` `@deprecated` (L301) until 0.32.0, or the arity change in 0.31.0
+  with `jennifer fix` dropping the third argument. Decided before work
+  starts; `webapi.guard` stays exported either way, for a program that wires
+  the guard by hand.
+- **`markInstalled`:** the middleware `install` adds so `guard` knows it
+  runs as a route's handler. The literal can tell `guard` directly; whether
+  the note is still needed for the hand-wired case is checked then.
+- **Tests:** `webapi_test.j` with the new call; an `Api` changed after
+  `install` does not reach the guard; a guard literal across the module
+  boundary runs the entry program's route handlers in the entry program.
+- **Callers:** `apps/registry`, the `webapi` examples and any deck that
+  installs an API (grep `webapi.install` across the workspace).
+
+**Requires:** M32.4.
+
+#### M32.18 - `web`: handlers as func literals
+
+**Planned.** `web` already takes handlers as `func` values, so no signature
+changes. What changes is how a handler gets its configuration: today a
+top-level `def` it reads (and may not write, from a worker task), after M32.4
+a value it captures.
+
+```jennifer
+func listing(db as flatdb.DB, path as string) as func(web.Context) {
+    return func(ctx as web.Context) {
+        web.sendJson($ctx, 200, flatdb.get($db, $path));
+    };
+}
+$app = web.get($app, "/decks", listing($store, "/decks"));
+```
+
+- **Check first:** a literal handler run on `web`'s worker tasks: its
+  captures, the entry program's globals it reads, the `"runtime"` throw on
+  assigning one, `web.before` middleware and `web.onError` given as literals.
+- **Cost:** a captured value is copied once, when the literal is evaluated
+  at route registration, not per request; a `json.Value` or other opaque
+  value is shared, not copied. Measured with the M32.16 hello world.
+- **Docs:** `docs/modules/web.md`, "Handlers" and "Sharing a large parsed
+  document", show the factory form beside the top-level function; the module
+  header stops saying "a top-level function".
+- **Tests:** `web_test.j` routes, middleware and the not-found handler as
+  literals.
+
+**Requires:** M32.4.
+
+#### M32.19 - `args.dispatch`: handlers as func literals
+
+**Planned.** As M32.18 for `args`: `dispatch(r, handlers)` already takes a
+map of `func` values, so the API stays. A handler that needs a setting the
+program computed before dispatch (a config file, an opened store) captures it
+instead of reading a top-level variable.
+
+- **Docs:** `docs/modules/args.md` shows a handler map of literals beside the
+  named-function one.
+- **Tests:** `args_test.j` dispatches to a literal that reads a capture and
+  returns an exit code.
+
+**Requires:** M32.4.
 
 ---
 

@@ -65,8 +65,7 @@ then tell the CA it is ready with `accept`.
 
 | Call | Returns | Notes |
 | ---- | ------- | ----- |
-| `acme.connect(directoryUrl, accountKey)` | `Client` | Fetch the CA directory; build a client around the account key (PEM `bytes`). |
-| `acme.connectWith(directoryUrl, accountKey, options)` | `Client` | `connect` with `Options{allowInsecureHttp}` (plain `http://` to a test CA). |
+| `acme.connect(directoryUrl, accountKey, options?)` | `Client` | Fetch the CA directory; build a client around the account key (PEM `bytes`). `Options{allowInsecureHttp}` allows plain `http://` to a test CA. `connectWith` is a deprecated alias, removed in 0.32.0. |
 | `acme.register(client, email)` | `Client` | Register the account (agrees to the ToS); returns a client with its `kid`. |
 | `acme.order(client, domains)` | `Order` | Create an order for a `list of string` of domains. |
 | `acme.authorization(client, authzUrl)` | `Authorization` | Fetch an authorization and its challenges. |
@@ -122,7 +121,7 @@ use crypto;
 import "acme.j" as acme;
 
 def key as bytes init crypto.keypair("p256").private;
-def client as acme.Client init acme.connectWith(
+def client as acme.Client init acme.connect(
     "http://ca.lab.internal:4001/directory", $key,
     acme.Options{allowInsecureHttp: true});
 ```

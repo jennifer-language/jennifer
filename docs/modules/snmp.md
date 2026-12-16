@@ -27,12 +27,11 @@ Runnable: [`examples/modules/snmp_demo.j`](https://github.com/jennifer-language/
 A `Client` has `address` (`"host:port"`), `community`, `version`, `timeoutMs`
 (per attempt, 0 for none), `retries` (extra attempts after the first) and
 `maxWalkRows` (0 or less: the 400000 default, so a literal without it walks
-like `clientWith`).
+like `client`).
 
 | Call | Returns | |
 | ---- | ------- | - |
-| `snmp.client(host, community)` | `Client` | `clientWith` with the zero `Options`: port 161, SNMP v2c, 2s timeout, 1 retry. |
-| `snmp.clientWith(host, community, snmp.Options)` | `Client` | Full control. |
+| `snmp.client(host, community, o?)` | `Client` | A client; an `snmp.Options` sets port, version, timing and walk cap (left out: port 161, SNMP v2c, 2s timeout, 1 retry). `clientWith` is a deprecated alias, removed in 0.32.0. |
 
 `host` is a host name or IP address without a port; an IPv6 literal (`"::1"`
 or `"[::1]"`) is bracketed before the port is added. A host that carries a
@@ -139,7 +138,7 @@ def server as task of null init spawn { snmp.serveOn($a, $sock, $stop); };
 def o as snmp.Options;
 $o.port = 16161;
 $o.attempts = 4;
-def c as snmp.Client init snmp.clientWith("127.0.0.1", "public", $o);
+def c as snmp.Client init snmp.client("127.0.0.1", "public", $o);
 snmp.get($c, ["1.3.6.1.2.1.1.1.0"]);      # -> "Jennifer SNMP agent"
 channel.send($stop, true);                # graceful shutdown ...
 task.wait($server);                       # ... then join the agent
