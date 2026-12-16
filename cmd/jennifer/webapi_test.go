@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -17,9 +18,17 @@ import (
 // rate limiting (429, counted before validation), pagination, a throwing
 // handler (500 envelope, onError still called), Deprecation / Sunset headers,
 // and one authenticator call per request. The authenticator and limiter are
-// entry-program func values, and one guard shim binds the built Api into web
-// as every route's handler - the honest no-closures wiring.
+// entry-program func values. It runs once with `attach`, whose handler holds
+// the Api as attached (an authenticator swapped in afterwards that denies
+// every token is not seen), and once with the deprecated `install` and its
+// guard shim.
 func TestWebapiRoundTrip(t *testing.T) {
+	for _, wiring := range []string{"attach", "install"} {
+		t.Run(wiring, func(t *testing.T) { webapiRoundTrip(t, wiring) })
+	}
+}
+
+func webapiRoundTrip(t *testing.T, wiring string) {
 	mods := map[string]string{}
 	for _, m := range []string{"web", "webapi", "http", "validate", "ratelimit"} {
 		p, err := filepath.Abs(filepath.Join("..", "..", "modules", m+".j"))
@@ -126,6 +135,11 @@ func failed(err as Error) {
 
 func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
 
+func denyAll(token as string) {
+    def none as webapi.Identity;
+    return $none;
+}
+
 def api as webapi.Api init webapi.new();
 $api = webapi.mount($api, 1, "/v1");
 $api = webapi.alias($api, 1);
@@ -173,7 +187,7 @@ $api = webapi.post($api, "/publish", publish, webapi.Spec{
 });
 
 def app as web.App init web.new();
-$app = webapi.install($api, $app, apiGuard);
+WIRING
 $app = webapi.onError($app, failed);
 
 def srv as httpd.Server init httpd.listen("127.0.0.1:0");
@@ -293,6 +307,11 @@ testing.assertEqual(http.header($cur, "Sunset"), "");
 httpd.shutdown($srv);
 task.wait($server);`, mods["web"], mods["webapi"], mods["http"], mods["validate"], mods["ratelimit"])
 
+	wire := "$app = webapi.install($api, $app, apiGuard);"
+	if wiring == "attach" {
+		wire = "$app = webapi.attach($api, $app);\n$api = webapi.authenticator($api, denyAll);"
+	}
+	prog = strings.Replace(prog, "WIRING", wire, 1)
 	progPath := filepath.Join(dir, "apiapp.j")
 	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
 		t.Fatal(err)

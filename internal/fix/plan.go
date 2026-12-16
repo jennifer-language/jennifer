@@ -220,6 +220,33 @@ func (c *planCtx) wrapLast(to, before, after string) ([]Edit, error) {
 	return []Edit{e, {a, a, before}, {b, b, after}}, nil
 }
 
+// planDropLast renames the call and drops its last argument with the comma
+// before it.
+func planDropLast(to string) func(*planCtx) ([]Edit, error) {
+	return func(c *planCtx) ([]Edit, error) {
+		e, err := c.calleeEdit(to)
+		if err != nil {
+			return nil, err
+		}
+		args := c.site.Call.Args
+		if len(args) < 2 {
+			return nil, unplaceable("`%s.%s` has no argument to drop", c.p, c.site.Rule.Name)
+		}
+		_, a, err := c.src.span(args[len(args)-2])
+		if err != nil {
+			return nil, err
+		}
+		_, b, err := c.src.span(args[len(args)-1])
+		if err != nil {
+			return nil, err
+		}
+		if err := c.noComment(a, b); err != nil {
+			return nil, err
+		}
+		return []Edit{e, {a, b, ""}}, nil
+	}
+}
+
 func planDialect(to string) func(*planCtx) ([]Edit, error) {
 	return func(c *planCtx) ([]Edit, error) {
 		return c.wrapLast(to, c.p+".dialect(", ")")

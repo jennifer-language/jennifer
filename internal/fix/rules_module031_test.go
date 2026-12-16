@@ -81,3 +81,34 @@ func typeOf(param string) string {
 	_, ty, _ := strings.Cut(param, " as ")
 	return ty
 }
+
+// Each 0.31.0 module rule that drops the last argument names a bundled
+// function still exported with Arity parameters and marked deprecated, and a
+// replacement exported with the same parameters but the last.
+func TestModuleDropRules(t *testing.T) {
+	for _, r := range moduleDropRules {
+		if r.Gone() || r.Shape || r.Module == "" || r.Since != v031 || r.Removed != v032 {
+			t.Errorf("%s: want a 0.31.0 module rule removed in 0.32.0", r.ID())
+		}
+		b, err := os.ReadFile("../../modules/" + r.Module + ".j")
+		if err != nil {
+			t.Fatal(err)
+		}
+		src := string(b)
+		to := strings.TrimPrefix(r.To, "{p}.")
+		to = to[:strings.Index(to, "(")]
+		old, cur := exportedParams(src, r.Name), exportedParams(src, to)
+		if len(old) != r.Arity || len(cur) != r.Arity-1 {
+			t.Errorf("%s: %s takes %d, %s %d parameters, want %d and %d", r.ID(), r.Name, len(old), to, len(cur), r.Arity, r.Arity-1)
+			continue
+		}
+		for i := range cur {
+			if typeOf(old[i]) != typeOf(cur[i]) {
+				t.Errorf("%s: parameter %d is %s in %s, %s in %s", r.ID(), i+1, typeOf(old[i]), r.Name, typeOf(cur[i]), to)
+			}
+		}
+		if !regexp.MustCompile(`(?s)@deprecated use ` + "`" + r.Module + `\.` + to + `[^@]*?removed in 0\.32\.0\s*\*/\s*export func ` + r.Name + `\(`).MatchString(src) {
+			t.Errorf("%s: its docblock does not end with a deprecation naming %s.%s and 0.32.0", r.ID(), r.Module, to)
+		}
+	}
+}

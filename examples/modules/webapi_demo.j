@@ -64,15 +64,6 @@ func publish(ctx as web.Context) {
     webapi.sendJson($ctx, 201, $doc);
 }
 
-# The one guard shim: it binds the built Api into web. It is an entry-program
-# handler (so it can see the global `$api`), which webapi.install registers as
-# every route's handler; the guard checks the Spec, then runs the route's own
-# handler - the honest wiring, since a func value crossing the module boundary
-# could not capture the Api.
-func apiGuard(ctx as web.Context) {
-    return webapi.guard($api, $ctx);
-}
-
 # --- build the API -----------------------------------------------------------
 
 def api as webapi.Api init webapi.new();
@@ -98,7 +89,7 @@ $api = webapi.post(
 $api = webapi.feature($api, "publish-deck");
 
 def app as web.App init web.new();
-$app = webapi.install($api, $app, apiGuard);
+$app = webapi.attach($api, $app);
 
 # The discovery document is derived from the route table, so it never drifts.
 io.printf("discovery: %s\n", json.encode(webapi.discovery($api, "jennifer-registry", "1.0")));

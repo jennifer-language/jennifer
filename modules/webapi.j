@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LGPL-3.0-only
 # SPDX-FileCopyrightText: Copyright (C) 2026 mplx <mplx@jennifer-lang.dev>
-# pragma-jennifer-version: >=0.29.0
+# pragma-jennifer-version: >=0.31.0
 # pragma-jennifer-capability: net
 
 /**
@@ -14,12 +14,8 @@
  *
  * It is a value-semantic builder finished once, before the server runs:
  * `webapi.new()` -> add mounts, an authenticator, routes with a `Spec` ->
- * `webapi.install($api, $app, apiGuard)`. Routes and the authenticator / limiter
- * are `func` values; the one small guard shim in the entry program exists only to
- * bind the built `Api` into `web` as every route's handler (Jennifer has no
- * closures yet, so the shim captures `$api` through a top-level binding):
- *
- *     func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
+ * `webapi.attach($api, $app)`. Routes and the authenticator / limiter are
+ * `func` values.
  *
  * The `Spec`-evaluation core (`webapi.evaluate`) is a pure function of
  * `(Spec, Identity, data)`, testable without a server. Needs the default
@@ -34,8 +30,7 @@
  * def api as webapi.Api init webapi.new();
  * $api = webapi.mount($api, 1, "/v1");
  * $api = webapi.get($api, "/deck", getDeck, webapi.public());
- * func apiGuard(ctx as web.Context) { return webapi.guard($api, $ctx); }
- * $app = webapi.install($api, $app, apiGuard);
+ * $app = webapi.attach($api, $app);
  * web.run($app, "127.0.0.1:8080");
  */
 use strings;
@@ -237,7 +232,7 @@ export func new() as Api {
 }
 
 # compiled rebuilds the guard's route table: every mount with every route, in
-# the order web tries them after `install` (mounts first, then routes), each
+# the order web tries them after `attach` (mounts first, then routes), each
 # full pattern split once here instead of on every request.
 func compiled(a as Api) {
     def table as list of RouteEntry init [];
@@ -270,7 +265,7 @@ export func public() as Spec {
 
 /**
  * Serve this version's routes under `path`, returning a new Api. A version may be
- * mounted at several paths (`mount` then `alias`); each is served by `install`.
+ * mounted at several paths (`mount` then `alias`); each is served by `attach`.
  * @param a {Api} the builder to extend
  * @param version {int} the version label (surfaced in discovery)
  * @param path {string} the base path to mount under
@@ -542,36 +537,54 @@ export func feature(a as Api, feature as string) as Api {
 }
 
 /**
- * Register every route on the `web.App`, once per mount path (via `web.mount`),
- * with the guard as its `web` handler. `guard` must be an entry-program `func`
- * value that calls `webapi.guard($api, $ctx)`, which binds the `Api`: a
- * one-line function, or a func literal (from 0.31.0) such as
- * `func(ctx as web.Context) { return webapi.guard($api, $ctx); }`. For each
- * request of a route the guard enforces the `Spec`, then
- * runs the route's handler (see `guard`), so it runs after every `web.before`
- * middleware, whether registered before or after `install`.
+ * Register every route on the `web.App`, once per mount path (via `web.mount`).
+ * For each request of a route its `web` handler enforces the `Spec`, then runs
+ * the route's handler (see `guard`), so it runs after every `web.before`
+ * middleware, whether registered before or after `attach`. The handler holds
+ * the `Api` as it is when `attach` runs: change the `Api` first.
  * @param a {Api} the built API
  * @param app {web.App} the web router to register onto
- * @param guard {func} the entry-program guard shim func value
+ * @return {web.App} a new App with the routes attached
+ */
+export func attach(a as Api, app as web.App) as web.App {
+    def handler as func init func(ctx as web.Context) as bool {
+        return check($a, $ctx, true);
+    };
+    return register($a, $app, $handler);
+}
+
+/**
+ * Register every route on the `web.App` with `guard` as its `web` handler, a
+ * function of the entry program that calls `webapi.guard($api, $ctx)`.
+ * @param a {Api} the built API
+ * @param app {web.App} the web router to register onto
+ * @param guard {func} the entry program's guard function
  * @return {web.App} a new App with the routes and guard installed
+ * @deprecated use `webapi.attach($api, $app)`, which needs no guard function;
+ *     removed in 0.32.0
  */
 export func install(a as Api, app as web.App, guard as func) as web.App {
+    return web.before(register($a, $app, $guard), markInstalled);
+}
+
+# register adds every route of the Api to app with handler as its web
+# handler: a sub-router holding each route once, mounted under each path.
+func register(a as Api, app as web.App, handler as func) {
     def out as web.App init $app;
-    # Build a sub-router holding every route once, then mount it under each path.
     def sub as web.App init web.new();
     for (def r in $a.routes) {
-        $sub = web.route($sub, $r.method, $r.pattern, $guard);
+        $sub = web.route($sub, $r.method, $r.pattern, $handler);
     }
     for (def m in $a.mounts) {
         $out = web.mount($out, $m.path, $sub);
     }
-    $out = web.before($out, markInstalled);
     return $out;
 }
 
-# The request note that tells `guard` it runs as an installed route's handler
-# (so it dispatches the route's handler itself) rather than as a middleware a
-# program wired by hand; and the note holding the identity guard computed.
+# The request note that tells `guard` it runs as the handler of a route
+# `install` registered (so it dispatches the route's handler itself) rather
+# than as a middleware a program wired by hand; and the note holding the
+# identity guard computed.
 def const INSTALLED_NOTE as string init "webapi.installed";
 def const IDENTITY_NOTE as string init "webapi.identity";
 
@@ -647,7 +660,7 @@ func matchSegs(pat as list of string, segs as list of string) {
 # Spec / feature / params. It must pick the route web's router dispatches to,
 # or guard would check one route's spec and web run another's handler (or,
 # finding none, let the request through unchecked): so mounts are tried in
-# order, each with every route (install's mount order), and a HEAD request falls
+# order, each with every route (attach's mount order), and a HEAD request falls
 # back to the GET routes, as web serves it.
 func findRoute(a as Api, method as string, path as string) {
     def m as Matched init findFor($a, $method, pathSegs($path));
@@ -980,10 +993,8 @@ export func evaluate(
 # --- the guard (engine-facing) ----------------------------------------------
 
 /**
- * The `Spec`-enforcing guard. Wire it from an entry-program shim named in
- * `install`: `func apiGuard(ctx) { return webapi.guard($api, $ctx); }`.
- * `install` registers the shim as each route's `web` handler. For a request it
- * matches the route, then in this order: sets `Deprecation` / `Sunset` for a
+ * The `Spec`-enforcing guard, which `attach` registers as each route's `web`
+ * handler. For a request it matches the route, then in this order: sets `Deprecation` / `Sunset` for a
  * deprecated version, authenticates, rate-limits (every request counts,
  * keyed on the identity's subject or else the client, so a flood of bad
  * tokens or invalid bodies is limited too), answers a missing bearer token
@@ -998,7 +1009,7 @@ export func evaluate(
  * body parser's cap: 413) is not answered here but rethrown as it is, so
  * `web` answers it with its status, as a client fault.
  *
- * Wired by hand as a `web.before` middleware instead (without `install`), it
+ * Wired by hand as a `web.before` middleware instead (without `attach`), it
  * only checks: it returns true for a request that may proceed (or matches no
  * API route), false when it has answered.
  * @param a {Api} the built API
@@ -1006,6 +1017,12 @@ export func evaluate(
  * @return {bool} true to proceed to the handler, false when it has answered
  */
 export func guard(a as Api, ctx as web.Context) as bool {
+    return check($a, $ctx, httpd.requestValue($ctx.req, INSTALLED_NOTE) != "");
+}
+
+# check is guard: it enforces the matched route's Spec and, when dispatch is
+# true (the route's own web handler), runs the route's handler.
+func check(a as Api, ctx as web.Context, dispatch as bool) {
     try {
         def m as Matched init findRoute($a, web.method($ctx), web.path($ctx));
         if (not $m.found) {
@@ -1014,7 +1031,7 @@ export func guard(a as Api, ctx as web.Context) as bool {
         if (not admit($a, $ctx, $m)) {
             return false;
         }
-        if (httpd.requestValue($ctx.req, INSTALLED_NOTE) != "") {
+        if ($dispatch) {
             def handler as func init $m.handler;
             $handler($ctx);
         }
@@ -1216,7 +1233,7 @@ export func unauthorized(ctx as web.Context, message as string) as null {
 
 /**
  * Register a `web.onError` hook on `app` (it is `web.onError`). A throw from an
- * installed route's handler is already answered by the guard with a `500`
+ * attached route's handler is already answered by the guard with a `500`
  * envelope `{"error": "internal server error"}`; it is then rethrown, so `web`
  * writes it to stderr and calls this hook with it, for logging or alerting.
  * The hook runs after the response is sent and cannot change it.

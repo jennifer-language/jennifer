@@ -107,7 +107,7 @@ const (
 )
 
 // Rules is every rewrite fix knows, in the order the docs list them.
-var Rules = concatRules(rules030, libWithRules, moduleWithRules)
+var Rules = concatRules(rules030, libWithRules, moduleWithRules, moduleDropRules)
 
 func concatRules(sets ...[]*Rule) []*Rule {
 	var out []*Rule

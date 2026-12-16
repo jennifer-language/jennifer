@@ -46,3 +46,12 @@ var moduleWithRules = []*Rule{
 	moduleWith("zmq", "connectWith", 3, "connect"),
 	moduleWith("zmq", "listenWith", 3, "listen"),
 }
+
+// moduleDropRules are the bundled functions 0.31.0 deprecates for one that
+// takes the same arguments but the last, removed in 0.32.0.
+var moduleDropRules = []*Rule{
+	// webapi.attach builds the guard install took as a function (M32.17); the
+	// guard function the call named is left unused.
+	{Module: "webapi", Name: "install", Arity: 3, Since: v031, Removed: v032, Kind: KindSnippet,
+		To: "{p}.attach(api, app)", plan: planDropLast("attach")},
+}
