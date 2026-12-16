@@ -135,6 +135,12 @@ func main() {
 	case "serve":
 		os.Exit(runServe(os.Args[2:]))
 	case "version", "--version", "-v":
+		if len(os.Args) == 3 && isHelpFlag(os.Args[2]) {
+			fmt.Fprintln(stdout, "usage: jennifer version [-v]")
+			fmt.Fprintln(stdout)
+			fmt.Fprintln(stdout, "Print the build version; -v (also -vv..., --verbose) adds the module-path layers.")
+			os.Exit(exitChecked("version", 0))
+		}
 		for k, a := range os.Args[2:] {
 			if k > 0 || !isVerboseFlag(a) {
 				fmt.Fprintf(os.Stderr, "jennifer %s: unexpected argument %q (only one verbose flag is allowed)\n", os.Args[1], a)
@@ -226,16 +232,22 @@ func parseRunArgs(args []string) (file, sysmoddir, vendor, env string, includes,
 		case strings.HasPrefix(a, "--sysmoddir="):
 			sysmoddir = strings.TrimPrefix(a, "--sysmoddir=")
 			i++
+			if sysmoddir == "" {
+				return fail("jennifer run: --sysmoddir needs a directory argument")
+			}
 		case a == "--sysmoddir":
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || args[i+1] == "" {
 				return fail("jennifer run: --sysmoddir needs a directory argument")
 			}
 			sysmoddir, i = args[i+1], i+2
 		case strings.HasPrefix(a, "--vendor="):
 			vendor = strings.TrimPrefix(a, "--vendor=")
 			i++
+			if vendor == "" {
+				return fail("jennifer run: --vendor needs a directory argument")
+			}
 		case a == "--vendor":
-			if i+1 >= len(args) {
+			if i+1 >= len(args) || args[i+1] == "" {
 				return fail("jennifer run: --vendor needs a directory argument")
 			}
 			vendor, i = args[i+1], i+2

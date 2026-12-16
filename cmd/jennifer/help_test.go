@@ -18,7 +18,7 @@ import (
 // subcommands that took them as an unknown flag or a file name.
 func TestSubcommandHelp(t *testing.T) {
 	bin := profileBinary(t)
-	for _, cmd := range []string{"run", "repl", "tokens", "ast", "fmt", "serve"} {
+	for _, cmd := range []string{"run", "repl", "tokens", "ast", "fmt", "serve", "version"} {
 		for _, flag := range []string{"-h", "--help"} {
 			var stdout, stderr strings.Builder
 			c := exec.Command(bin, cmd, flag)

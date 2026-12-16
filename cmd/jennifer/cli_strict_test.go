@@ -201,3 +201,31 @@ func TestContextLineSeesAnEditedFile(t *testing.T) {
 		t.Errorf("after the edit: %q", got)
 	}
 }
+
+// An empty directory value is refused, in either spelling, by run and serve.
+func TestEmptyDirFlagsRefused(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "x.j")
+	if err := os.WriteFile(file, []byte("def x as int init 1;\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{
+		{"--vendor=", file}, {"--vendor", "", file},
+		{"--sysmoddir=", file}, {"--sysmoddir", "", file},
+	} {
+		if _, _, _, _, _, _, err := parseRunArgs(args); err == nil {
+			t.Errorf("run %q: want an error", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"--vendor=", file}, {"--vendor", "", file},
+		{"--sysmoddir=", file}, {"--sysmoddir", "", file},
+		{"-I=", file}, {"-I", "", file},
+	} {
+		if _, _, _, err := parseServeArgs(args); err == nil {
+			t.Errorf("serve %q: want an error", args)
+		}
+	}
+	if _, _, f, err := parseServeArgs([]string{"--vendor=v", "--sysmoddir", "s", file}); err != nil || f.vendor != "v" || f.sysmoddir != "s" {
+		t.Errorf("serve with values: %+v, %v", f, err)
+	}
+}
