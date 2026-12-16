@@ -207,6 +207,36 @@ func testNotFoundSets() {
     testing.assertTrue($app.hasNotFound);
 }
 
+# A route, a middleware and the not-found handler given as func literals are
+# stored like named functions; a matched literal runs with what it captured.
+func testLiteralHandlers() {
+    def seen as list of string init [];
+    def tag as string init "users";
+    def app as App init new();
+    $app = get($app, "/users/:id", func(ctx as Context) {
+        throw Error{kind: "seen", message: $tag};
+    });
+    $app = before($app, func(ctx as Context) as bool {
+        return true;
+    });
+    $app = notFound($app, func(ctx as Context) {
+        return;
+    });
+    testing.assertEqual(len($app.middleware), 1);
+    testing.assertTrue($app.hasNotFound);
+    def m as Match init matchRoute($app, "GET", "/users/7");
+    testing.assertTrue($m.found);
+    testing.assertEqual($m.params["id"], "7");
+    def ctx as Context;
+    try {
+        def h as func init $m.handler;
+        $h($ctx);
+    } catch (e) {
+        $seen[] = $e.message;
+    }
+    testing.assertEqual($seen, ["users"]);
+}
+
 # An undefined handler is a parse-time error at the call site (a bare name
 # that is not a top-level function), so there is no runtime web.route rejection to
 # test - the resolver's own tests cover it.

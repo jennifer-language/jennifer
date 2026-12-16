@@ -6,11 +6,11 @@
 /**
  * An ergonomic HTTP framework over the `httpd` server engine. Register routes
  * against handler **func values**, then `web.run` owns the accept loop, matches
- * each request, and dispatches to the handler. A handler is a `func` value -
- * `func name(ctx as web.Context) { ... }`, passed by its bare name
- * (`web.get($app, "/x", showUser)`) - and it is called through its home
- * interpreter, so an entry-program handler runs in the entry program's context
- * across the module boundary. Routing supports `:param` segments, a middleware
+ * each request, and dispatches to the handler. A handler is a `func` value: a
+ * function passed by its bare name (`web.get($app, "/x", showUser)`) or a func
+ * literal (`func(ctx as web.Context) { ... }`), which can capture what it
+ * needs. It is called through its home interpreter, so an entry-program
+ * handler runs in the entry program's context across the module boundary. Routing supports `:param` segments, a middleware
  * chain, and a custom not-found handler. Response and request helpers hang off
  * the `web.Context` so a handler rarely reaches for `httpd` directly. Needs the
  * default `jennifer` binary (the `httpd` engine is net-backed; the constrained

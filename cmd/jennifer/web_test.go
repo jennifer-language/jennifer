@@ -891,3 +891,98 @@ task.wait($server);`, webMod, httpMod)
 		t.Fatalf("web wildcard program failed with code %d", code)
 	}
 }
+
+// TestWebLiteralHandlers serves routes, a middleware, the not-found handler and
+// the onError hook given as func literals (M32.18) on web's worker tasks: a
+// factory's literal serves what it captured, a global the main program changes
+// is read live, and a literal assigning a global gets the "runtime" throw
+// (answered 500, reported to the onError literal).
+func TestWebLiteralHandlers(t *testing.T) {
+	webMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "web.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	httpMod, err := filepath.Abs(filepath.Join("..", "..", "modules", "http.j"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prog := fmt.Sprintf(`use testing;
+use time;
+use httpd;
+use task;
+use json;
+use kv;
+import %q as web;
+import %q as http;
+
+def store as kv.Store init kv.open();
+def greeting as string init "hello";
+def hits as int init 0;
+
+func listing(doc as json.Value, path as string) as func(web.Context) {
+    return func(ctx as web.Context) {
+        web.sendJson($ctx, 200, json.get($doc, $path));
+    };
+}
+
+func counter(name as string) as func(web.Context) {
+    def label as string init "count:" + $name;
+    return func(ctx as web.Context) {
+        kv.incr($store, $label, 1);
+        web.text($ctx, 200, $label + "=" + kv.get($store, $label) + " " + $greeting);
+    };
+}
+
+def app as web.App init web.new();
+$app = web.before($app, func(ctx as web.Context) as bool {
+    web.setHeader($ctx, "X-Lit", "yes");
+    return true;
+});
+$app = web.get($app, "/decks", listing(json.decode('{"decks": ["a", "b"]}'), "/decks"));
+$app = web.get($app, "/count", counter("c"));
+$app = web.get($app, "/write", func(ctx as web.Context) {
+    $hits = $hits + 1;
+    web.text($ctx, 200, "wrote");
+});
+$app = web.notFound($app, func(ctx as web.Context) {
+    web.text($ctx, 404, "literal 404");
+});
+$app = web.onError($app, func(err as Error) {
+    kv.set($store, "err", $err.kind, 0);
+});
+
+def srv as httpd.Server init httpd.listen("127.0.0.1:0");
+def base as string init "http://" + httpd.address($srv);
+def server as task of null init spawn { web.serveOn($app, $srv); };
+def h as map of string to string init {};
+
+def r as http.Response init http.get($base + "/decks", $h);
+testing.assertEqual($r.status, 200);
+testing.assertEqual($r.body, '["a","b"]');
+testing.assertEqual(http.header($r, "X-Lit"), "yes");
+testing.assertEqual(http.get($base + "/count", $h).body, "count:c=1 hello");
+$greeting = "changed";
+testing.assertEqual(http.get($base + "/count", $h).body, "count:c=2 changed");
+testing.assertEqual(http.get($base + "/write", $h).status, 500);
+# The hook runs on the worker after the 500 is sent: wait for it.
+def waits as int init 0;
+while (kv.get($store, "err") == "" and $waits < 200) {
+    time.sleep(time.fromMilliseconds(10));
+    $waits = $waits + 1;
+}
+testing.assertEqual(kv.get($store, "err"), "runtime");
+testing.assertEqual($hits, 0);
+$r = http.get($base + "/nope", $h);
+testing.assertEqual($r.status, 404);
+testing.assertEqual($r.body, "literal 404");
+
+httpd.shutdown($srv);
+task.wait($server);`, webMod, httpMod)
+	progPath := filepath.Join(t.TempDir(), "app.j")
+	if err := os.WriteFile(progPath, []byte(prog), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, code := loadForTest(progPath); code != testExitPass {
+		t.Fatalf("web literal-handler program failed with code %d", code)
+	}
+}
